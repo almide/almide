@@ -16,7 +16,9 @@ has a refused frame or an event that could not be stated while the unpatched one
 tag: per module, the accesses of a variant's field past the tag: under their tag test (placed,
 in an accepted frame), refused, not placed. The rule tells the modules apart when none ran out
 of time, both hold as many such accesses, and fewer of them are under their tag test in the
-defect module (or it has a refused frame and the unpatched one has none).
+defect module (or it has a refused frame and the unpatched one has none); or, read as a gate,
+when every such access of the unpatched module is under its tag test and some access of the
+defect module is not. The verdict line says which.
 """
 import collections
 import os
@@ -79,6 +81,12 @@ def main():
         elif d["refused"] > 0 and b["refused"] == 0:
             print(f"VERDICT {name}: the tag rule tells them apart: {d['refused']} frame(s) refused in the defect module, none in "
                   f"the unpatched module")
+        elif b["under test"] == b["accesses"] and d["under test"] < d["accesses"]:
+            # the rule read as a gate: every access of a variant's field past the tag must be
+            # under its tag test
+            print(f"VERDICT {name}: the tag rule tells them apart, read as a gate: every such access is under its tag test "
+                  f"in the unpatched module ({b['under test']} of {b['accesses']}), {d['accesses'] - d['under test']} of "
+                  f"{d['accesses']} in the defect module have no accepted statement that they are")
         else:
             print(f"VERDICT {name}: the tag rule does not tell them apart (under their tag test: unpatched {b['under test']} of "
                   f"{b['accesses']}, defect {d['under test']} of {d['accesses']})")
