@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Mechanical defects in a SHIPPED module, and what the ownership rules say of each.
+
+The rules were designed while looking at twelve historical bugs, and the re-injection drills
+were written by hand. Here the defects are made by a program, in the module's own bytes, one
+instruction at a time, and each is judged with no healthy twin to compare with: a mutant is
+REFUSED when the frame it changed is no longer accepted by a rule that accepts every recorded
+frame of the unchanged module.
+
+A mutant changes one instruction of one recorded function and keeps every byte's place (the
+record's positions still mean what they meant):
+
+  inc-dropped       a live call of the rc_inc routine becomes `drop` (the share is not taken)
+  inc-other-local   the `local.get` that hands rc_inc its operand reads another i32 local
+  rel-other-local   the `local.get` that hands a release routine its operand reads another one
+  rel-dropped       a live call of a release routine becomes `drop` (a leak: no rule here is
+                    about leaks; kept apart, to show what is NOT claimed)
+
+  mutants.py make <module.wasm> <anchors> <work dir> <label> <per kind> <seed>
+      writes <work>/<label>.m<n>.wasm, <work>/sites.tsv (mutant, kind, position, instruction,
+      what was changed), cuts the changed frame of each mutant and of the unchanged module
+      (<work>/acq/*.cut, <work>/rel/*.cut), and writes the statements (<work>/acqgoals,
+      <work>/relgoals) with acquire_goals.py and release_goals.py.
+  mutants.py verdict <work dir> [--timeout-code N]
+      reads the kernel's answers (<goal>.rc beside each statement) and prints one line a
+      mutant (`MUTANT <name> <kind> <outcome> ...`) and the totals by kind.
+
+Outcomes, per mutant:
+  refused, kernel         a rule's statement about the changed frame was put to the kernel and
+                          not accepted, or the kernel's own count of rc_inc calls is below the
+                          record's named acquires
+  refused, not proposed   the proposer could give no certificate for the changed frame (a gate
+                          that wants every recorded frame accepted refuses it; the kernel was
+                          not asked)
+  accepted                every rule still accepts the changed frame: the defect is not seen
+  not in a rule's reach   the unchanged frame was not accepted by that rule to begin with, or
+                          the frame has no event the rule is about
+  out of time
+"""
+import collections
+import os
+import random
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import wasm_read as W
+import cut_paths as CP
+import cut_acquires as CA
+import cut_releases as CR
+import diff_windows as DW
+
+I32 = 0x7F
+KINDS = ("inc-dropped", "inc-other-local", "rel-other-local", "rel-dropped")
+
+
+def frames_of(anchors):
+    inc, alloc, frames = CA.read_anchors(anchors)
+    rel = []
+    for line in open(anchors, encoding="utf-8"):
+        t = line.rstrip("\n").split(" ", 1)
+        if t[0] == "rcfns" and len(t) > 1:
+            rel = [int(x) for x in t[1].split()[1:] if x.isdigit()]
+    return inc, rel, frames
+
+
+def sites(m, anchors):
+    """Every place a mutant can be made: (kind, position, instruction index, new local or None)."""
+    inc, rel, frames = frames_of(anchors)
+    out = []
+    for pos in sorted(frames):
+        if pos >= len(m.bodies):
+            continue
+        try:
+            ins = W.instructions(m, pos)
+        except W.Unread:
+            continue
+        live = CR.liveness(ins)
+        types = None
+        used = sorted({x.imm for x in ins if x.op in (0x20, 0x21, 0x22)})
+        for j, x in enumerate(ins):
+            if x.op != 0x10 or not live[j]:
+                continue
+            what = "inc" if x.imm == inc else "rel" if x.imm in rel else None
+            if what is None:
+                continue
+            out.append((f"{what}-dropped", pos, j, None))
+            p = ins[j - 1] if j else None
+            if p is not None and p.op == 0x20 and p.end - p.at == 2:
+                if types is None:
+                    types = DW.local_types(m, pos)
+                others = [y for y in used if y != p.imm and y < 128 and y < len(types) and types[y] == I32]
+                if others:
+                    out.append((f"{what}-other-local", pos, j, others))
+    return out
+
+
+def run(args):
+    return subprocess.run([sys.executable, "-I"] + args, capture_output=True, text=True)
+
+
+def cut(tool, wasm, anchors, word, positions, path):
+    """The cutter's lines for the frames at `positions` (and its SECTIONS line)."""
+    r = run([f"{HERE}/{tool}", wasm, anchors])
+    keep = []
+    for line in r.stdout.splitlines():
+        t = line.split()
+        if t and (t[0] == "SECTIONS" or (t[0] == word and int(t[1]) in positions)):
+            keep.append(line)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(keep) + ("\n" if keep else ""))
+    return r.returncode == 0 and any(k.startswith(word) for k in keep)
+
+
+def make(wasm, anchors, work, label, per, seed):
+    rng = random.Random(seed)
+    m = W.Module(wasm)
+    for d in ("acq", "rel", "acqgoals", "relgoals"):
+        os.makedirs(f"{work}/{d}", exist_ok=True)
+    by_kind = collections.defaultdict(list)
+    for s in sites(m, anchors):
+        by_kind[s[0]].append(s)
+    rows, positions = [], set()
+    for kind in KINDS:
+        cand = by_kind[kind]
+        rng.shuffle(cand)
+        for kind_, pos, j, others in cand[:per]:
+            ins = W.instructions(m, pos)
+            b = bytearray(m.bytes)
+            x = ins[j]
+            if others is None:
+                b[x.at] = 0x1A
+                for k in range(x.at + 1, x.end):
+                    b[k] = 0x01
+                text = f"call {x.imm} at instruction {j} becomes drop"
+            else:
+                y = rng.choice(others)
+                p = ins[j - 1]
+                b[p.at + 1] = y
+                text = f"local.get {p.imm} before call {x.imm} at instruction {j} becomes local.get {y}"
+            name = f"{label}.m{len(rows)}"
+            with open(f"{work}/{name}.wasm", "wb") as f:
+                f.write(bytes(b))
+            rows.append((name, kind, str(pos), str(j), text))
+            positions.add(pos)
+    with open(f"{work}/sites.tsv", "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write("\t".join(r) + "\n")
+    if not rows:
+        print(f"{label}: no place for a mutant")
+        return
+    acq, rel = [], []
+    if cut("cut_acquires.py", wasm, anchors, "FRAME", positions, f"{work}/acq/{label}.base.cut"):
+        acq.append(f"{label}.base={work}/acq/{label}.base.cut")
+    if cut("cut_releases.py", wasm, anchors, "RELEASE", positions, f"{work}/rel/{label}.base.cut"):
+        rel.append(f"{label}.base={work}/rel/{label}.base.cut")
+    for name, kind, pos, j, text in rows:
+        if cut("cut_acquires.py", f"{work}/{name}.wasm", anchors, "FRAME", {int(pos)}, f"{work}/acq/{name}.cut"):
+            acq.append(f"{name}={work}/acq/{name}.cut")
+        if cut("cut_releases.py", f"{work}/{name}.wasm", anchors, "RELEASE", {int(pos)}, f"{work}/rel/{name}.cut"):
+            rel.append(f"{name}={work}/rel/{name}.cut")
+    for tool, gdir, args in (("acquire_goals.py", "acqgoals", acq), ("release_goals.py", "relgoals", rel)):
+        if not args:
+            open(f"{work}/{gdir}/index.tsv", "w").close()
+            continue
+        r = run([f"{HERE}/{tool}", f"{work}/{gdir}"] + args)
+        if r.returncode != 0:
+            sys.exit(f"{label}: {tool} failed: {r.stderr[-300:] or r.stdout[-300:]}")
+    print(f"{label}: {len(rows)} mutant(s): " + ", ".join(f"{k} {sum(1 for r in rows if r[1] == k)}" for k in KINDS))
+
+
+def answers(work, gdir, timeout_code):
+    """(label, position) -> the rule's answer for that frame."""
+    out, rc = {}, {}
+
+    def code(goal):
+        if goal not in rc:
+            p = f"{work}/{gdir}/{goal}.rc"
+            rc[goal] = open(p, encoding="utf-8").read().split()[0] if os.path.exists(p) else "?"
+        return rc[goal]
+
+    path = f"{work}/{gdir}/index.tsv"
+    if not os.path.exists(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        c = line.rstrip("\n").split("\t")
+        goal, label, pos = c[0], c[1], c[2]
+        if goal == "-":
+            v = "not proposed"
+        else:
+            k = code(goal)
+            if k in (timeout_code, "97", "98", "?"):
+                v = "out of time"
+            elif goal.startswith("S_"):
+                v = "too few calls" if k == "0" else "not proposed"
+            elif k != "0":
+                v = "refused"
+            else:
+                v = "accepted"
+                if gdir == "relgoals" and c[6] != "-" and code(c[6]) != "0":
+                    v = "out of time" if code(c[6]) in (timeout_code, "97", "98", "?") else "refused"
+        out[(label, pos)] = v
+    return out
+
+
+def verdict(work, timeout_code):
+    acq = answers(work, "acqgoals", timeout_code)
+    rel = answers(work, "relgoals", timeout_code)
+    totals = collections.defaultdict(collections.Counter)
+    path = f"{work}/sites.tsv"
+    if not os.path.exists(path):
+        return
+    for line in open(path, encoding="utf-8"):
+        name, kind, pos, j, text = line.rstrip("\n").split("\t")
+        label = name.rsplit(".m", 1)[0]
+        said = []
+        for rule, ans in (("acquire", acq), ("release", rel)):
+            base = ans.get((f"{label}.base", pos))
+            now = ans.get((name, pos))
+            if base != "accepted":
+                continue                    # the rule did not accept this frame to begin with
+            said.append((rule, now or "no frame"))
+        if not said:
+            out = "not in a rule's reach"
+        elif any(v == "out of time" for _, v in said):
+            out = "out of time"
+        elif any(v in ("refused", "too few calls") for _, v in said):
+            out = "refused, kernel"
+        elif any(v in ("not proposed", "no frame") for _, v in said):
+            out = "refused, not proposed"
+        else:
+            out = "accepted"
+        totals[kind][out] += 1
+        print(f"MUTANT {name} {kind} | {out} | " + ", ".join(f"{r}: {v}" for r, v in said) + f" | position {pos}: {text}")
+    for kind in KINDS:
+        c = totals[kind]
+        n = sum(c.values())
+        if n:
+            print(f"TOTAL {kind}: {n} mutant(s): " + ", ".join(f"{k} {v}" for k, v in sorted(c.items())))
+
+
+def total(path):
+    """The totals over every program's `MUTANT` lines, and the first mutants a rule accepted."""
+    t = collections.defaultdict(collections.Counter)
+    why = collections.defaultdict(collections.Counter)
+    kept = collections.defaultdict(list)
+    for line in open(path, encoding="utf-8"):
+        if not line.startswith("MUTANT "):
+            continue
+        head, out, said, text = [x.strip() for x in line.split("|", 3)]
+        kind = head.split()[2]
+        t[kind][out] += 1
+        why[kind][said] += 1
+        if out == "accepted" and len(kept[kind]) < 5:
+            kept[kind].append(f"{head.split()[1]}: {text}")
+    order = ("refused, kernel", "refused, not proposed", "accepted", "not in a rule's reach", "out of time")
+    print("== mutants, by kind (each judged alone, with no healthy twin: the changed frame against the rules)")
+    print(f"   {'kind':<18} {'made':>6} {'in reach':>9} {'refused':>8} {'  by the kernel':>15} {'  not proposed':>15} {'accepted':>9} {'out of time':>12}")
+    for kind in KINDS:
+        c = t[kind]
+        n = sum(c.values())
+        if not n:
+            continue
+        reach = n - c["not in a rule's reach"]
+        ref = c["refused, kernel"] + c["refused, not proposed"]
+        pct = f"{100.0 * ref / reach:.1f}%" if reach else "-"
+        print(f"   {kind:<18} {n:>6} {reach:>9} {ref:>8} {c['refused, kernel']:>15} {c['refused, not proposed']:>15} "
+              f"{c['accepted']:>9} {c['out of time']:>12}   refused of those in reach: {pct}")
+    for kind in KINDS:
+        for said, n in why[kind].most_common(6):
+            print(f"   {kind}: {n} with [{said}]")
+    for kind in KINDS:
+        for k in kept[kind]:
+            print(f"   ACCEPTED {kind} {k}")
+    harm = [k for k in KINDS if k != "rel-dropped"]
+    reach = sum(sum(t[k].values()) - t[k]["not in a rule's reach"] for k in harm)
+    ref = sum(t[k]["refused, kernel"] + t[k]["refused, not proposed"] for k in harm)
+    ker = sum(t[k]["refused, kernel"] for k in harm)
+    print(f"VERDICT mutants: of {reach} mutant(s) that break a share or a release in a frame the rules accept unchanged, "
+          f"{ref} refused ({ker} by a kernel answer, {ref - ker} with no certificate proposed), "
+          f"{sum(t[k]['accepted'] for k in harm)} accepted, {sum(t[k]['out of time'] for k in harm)} out of time; "
+          f"rel-dropped (a leak, not claimed): {t['rel-dropped']['accepted']} of {sum(t['rel-dropped'].values())} accepted")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "sum":
+        total(sys.argv[2])
+    elif sys.argv[1] == "make":
+        make(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), int(sys.argv[7]))
+    elif sys.argv[1] == "verdict":
+        tc = sys.argv[sys.argv.index("--timeout-code") + 1] if "--timeout-code" in sys.argv else "124"
+        verdict(sys.argv[2], tc)
+    else:
+        sys.exit(__doc__)
