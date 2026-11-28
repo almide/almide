@@ -49,8 +49,8 @@ cut)
   bash "$ROOT/scripts/probe-keep-corpus.sh" "$KEEP" || { echo "the corpus could not be kept"; exit 1; }
   cp "$KEEP/list.tsv" "$KEEP/not-emitted.txt" "$KEEP/outside.txt" "$OUT/"
   git -C "$ROOT" rev-parse HEAD > "$OUT/revision.txt"
-  mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/acc" "$OUT/st" \
-           "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/dumps"
+  mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/hdc" "$OUT/relc" "$OUT/acc" "$OUT/st" \
+           "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/header" "$OUT/release" "$OUT/dumps"
   export KEEP
   cutone() {
     local n="$1" m="$KEEP/m/$1" alloc
@@ -68,6 +68,12 @@ cut)
       || { echo "tag-cutter-failed" > "$OUT/st/$n"; return 0; }
     python3 -I "$TOOLS/cut_static.py" "$m.wasm" "$m.anchors" > "$OUT/stc/$n.cut" 2> "$OUT/st/$n.static-err" \
       || { echo "static-cutter-failed" > "$OUT/st/$n"; return 0; }
+    # the two rules added last do not take a module out of the count when their proposer fails
+    # on it: the module then has no proposal of theirs, and is named below
+    python3 -I "$TOOLS/cut_headers.py" "$m.wasm" "$m.anchors" > "$OUT/hdc/$n.cut" 2> "$OUT/st/$n.header-err" \
+      || { : > "$OUT/hdc/$n.cut"; echo "header" > "$OUT/st/$n.late-failed"; }
+    python3 -I "$TOOLS/cut_releases.py" "$m.wasm" "$m.anchors" > "$OUT/relc/$n.cut" 2> "$OUT/st/$n.release-err" \
+      || { : > "$OUT/relc/$n.cut"; echo "release" >> "$OUT/st/$n.late-failed"; }
     echo "ok" > "$OUT/st/$n"
   }
   export -f cutone
@@ -75,7 +81,7 @@ cut)
   cut -f2 "$OUT/list.tsv" | xargs -P "${JOBS:-4}" -I{} bash -c 'cutone "$1"' _ {}
   echo "== listed and cut in $(( $(date +%s) - t0 )) s"
   : > "$OUT/modules.tsv"
-  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=()
+  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=(); HEADERS=(); RELS=()
   while IFS=$'\t' read -r f n; do
     st="$(cat "$OUT/st/$n" 2>/dev/null || echo missing)"
     printf '%s\t%s\t%s\n' "$n" "$f" "$st" >> "$OUT/modules.tsv"
@@ -84,9 +90,13 @@ cut)
       # a module with nothing for a rule to judge prints no line for it
       if grep -q '^TAGS ' "$OUT/tagc/$n.cut"; then TAGS+=("$n=$OUT/tagc/$n.cut"); fi
       if grep -q '^STATIC ' "$OUT/stc/$n.cut"; then STATICS+=("$n=$OUT/stc/$n.cut"); fi
+      if grep -q '^HEADER ' "$OUT/hdc/$n.cut"; then HEADERS+=("$n=$OUT/hdc/$n.cut"); fi
+      if grep -q '^RELEASE ' "$OUT/relc/$n.cut"; then RELS+=("$n=$OUT/relc/$n.cut"); fi
     fi
   done < "$OUT/list.tsv"
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
+  echo "== modules on which the header or the release proposer failed (no proposal of that rule there): $(find "$OUT/st" -name '*.late-failed' | wc -l | tr -d ' ')"
+  find "$OUT/st" -name '*.late-failed' | head -n 10 | while IFS= read -r f; do echo "   $(basename "$f" .late-failed): $(tr '\n' ' ' < "$f")"; done
   awk -F'\t' '$3 != "ok" { print "   not cut: " $1 " (" $3 ")" }' "$OUT/modules.tsv" | head -n 40
   [ "${#PATHS[@]}" -gt 0 ] || { echo "no module was cut"; exit 1; }
   echo "== loads and stores listed: $(cat "$OUT"/acc/*.tsv | grep -c -v '^UNREAD')"
@@ -106,6 +116,16 @@ cut)
   if [ "${#STATICS[@]}" -gt 0 ]; then
     python3 -I "$TOOLS/static_goals.py" "$OUT/static" "${STATICS[@]}" | sed 's/^/   /' || exit 1
   fi
+  echo "== header rule statements (${#HEADERS[@]} module(s))"
+  : > "$OUT/header/index.tsv"; : > "$OUT/header/acc.tsv"
+  if [ "${#HEADERS[@]}" -gt 0 ]; then
+    python3 -I "$TOOLS/header_goals.py" "$OUT/header" "${HEADERS[@]}" | sed 's/^/   /' || exit 1
+  fi
+  echo "== release rule statements (${#RELS[@]} module(s))"
+  : > "$OUT/release/index.tsv"
+  if [ "${#RELS[@]}" -gt 0 ]; then
+    python3 -I "$TOOLS/release_goals.py" "$OUT/release" "${RELS[@]}" | sed 's/^/   /' || exit 1
+  fi
   # The dumps the four checks read: `MODULE <label>` and the cutter's output.
   : > "$OUT/dumps/shipped"; : > "$OUT/dumps/windows"; : > "$OUT/dumps/fresh"; : > "$OUT/dumps/loops"
   while IFS=$'\t' read -r f n; do
@@ -119,7 +139,8 @@ cut)
   echo "== dumps: $(wc -l "$OUT"/dumps/* | tr '\n' ' ')"
   echo "   statements: $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path, $(find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' | wc -l | tr -d ' ') acquire, $(find "$OUT/field" -maxdepth 1 -name 'F_*.v' | wc -l | tr -d ' ') field"
   echo "   more statements: $(find "$OUT/tag" -maxdepth 1 -name 'T_*.v' | wc -l | tr -d ' ') tag, $(find "$OUT/static" -maxdepth 1 -name 'K_*.v' | wc -l | tr -d ' ') static-area"
-  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
+  echo "   and: $(find "$OUT/header" -maxdepth 1 -name 'H_*.v' | wc -l | tr -d ' ') header, $(find "$OUT/release" -maxdepth 1 -name 'D_*.v' | wc -l | tr -d ' ') release"
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
   echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
   ;;
 
@@ -160,11 +181,12 @@ judge)
   if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
         && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
         && coqc -Q . AlmideTrust GuardField.v && coqc -Q . AlmideTrust GuardTag.v \
-        && coqc -Q . AlmideTrust GuardStatic.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardStatic.v && coqc -Q . AlmideTrust GuardHeader.v \
+        && coqc -Q . AlmideTrust GuardRelease.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== the probe rules compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-  grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 18
+  grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 26
   DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
   export DEADLINE
   one() {
@@ -179,7 +201,8 @@ judge)
   }
   export -f one
   ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v'
-    find "$OUT/tag" -maxdepth 1 -name 'T_*.v'; find "$OUT/static" -maxdepth 1 -name 'K_*.v' ) | sort \
+    find "$OUT/tag" -maxdepth 1 -name 'T_*.v'; find "$OUT/static" -maxdepth 1 -name 'K_*.v'
+    find "$OUT/header" -maxdepth 1 -name 'H_*.v'; find "$OUT/release" -maxdepth 1 -name 'D_*.v' ) | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s)"
   t0=$(date +%s)
@@ -193,7 +216,8 @@ judge)
 
 sum)
   missing=0
-  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v; do
+  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v \
+           "$OUT"/header/H_*.v "$OUT"/release/D_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done
@@ -206,6 +230,12 @@ sum)
   python3 -I "$TOOLS/field_verdicts.py" "$OUT/field" "$OUT/field-frames.tsv" || exit 1
   python3 -I "$TOOLS/tag_verdicts.py" "$OUT/tag" "$OUT/tag-frames.tsv" || exit 1
   python3 -I "$TOOLS/static_verdicts.py" "$OUT/static" "$OUT/static-functions.tsv" || exit 1
+  python3 -I "$TOOLS/header_verdicts.py" "$OUT/header" "$OUT/header-functions.tsv" || exit 1
+  python3 -I "$TOOLS/release_verdicts.py" "$OUT/release" "$OUT/release-frames.tsv" || exit 1
+  echo "== release rule, frames by group of programs:"
+  awk -F'\t' '{ g = ($1 ~ /^spec_/) ? "the contract programs" : "the outside programs"; n[g]++; v[g "\t" $6]++ }
+              END { for (g in n) printf "   %s: %d frame(s): %d accepted, %d refused, %d not placed, %d out of time\n", g, n[g],
+                      v[g "\taccepted"] + 0, v[g "\trefused"] + 0, v[g "\tnot placed"] + 0, v[g "\tout of time"] + 0 }' "$OUT/release-frames.tsv"
   echo "== frames with a named acquire, by group of programs:"
   awk -F'\t' '{ g = ($1 ~ /^spec_/) ? "the contract programs" : "the outside programs"; n[g]++; if ($6 == "accepted") a[g]++ }
               END { for (g in n) printf "   %s: %d of %d frame(s) accepted\n", g, a[g] + 0, n[g] }' "$OUT/frames.tsv"

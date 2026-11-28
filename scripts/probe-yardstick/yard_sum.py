@@ -24,6 +24,9 @@ check's fixture list has another prefix).
                          located field judged in full, any other stays `layout only`
   static/acc.tsv, .rc    static_goals.py's (goal, label, position, instruction): an access at a
                          constant address the kernel put below the heap
+  header/acc.tsv, .rc    header_goals.py's (goal, label, position, instruction, base): an access
+                         to one of a block's three header words, through the address a local
+                         holds or an allocation returned (position only)
 
 A file that is missing counts nothing and is named in the output.
 
@@ -43,8 +46,16 @@ The two columns:
                          counted by BODY (the shipped body is one the kernel decodes to a proven
                          routine), with what the per-access checks judge there listed beside it
   the recorded column    functions the witness has an ownership record for: counted ACCESS BY
-                         ACCESS (windows, fresh blocks, loops, located fields, constant
-                         addresses, paths)
+                         ACCESS
+
+TWO KINDS of access-by-access check, shown apart and never added together without saying so:
+
+  placed          a statement with arithmetic or a test in it: the range lies in a block's
+                  payload (windows, fresh blocks, loops, paths) or below the heap (constant
+                  addresses)
+  position only   the access sits at a fixed place of a block that a named place holds: a
+                  located field (fields), a header word (header words). That the place holds a
+                  live block of that shape is the premise, and is not shown
 
 Kept apart from both, and never in a column's total:
 
@@ -203,6 +214,8 @@ def main():
         put("tag tests", key, st)
     for key, st, _ in answers("static"):
         put("constant addresses", key, st)
+    for key, st, _ in answers("header"):
+        put("header words", key, st)
     # a variant field past the tag is judged in full only with BOTH statements accepted: its
     # layout by the field rule, its case by the tag rule
     tagged = judged("tag tests")
@@ -216,9 +229,22 @@ def main():
     for rule, n in sorted(stray.items()):
         print(f"   {rule}: {n} verdict(s) name an instruction that is no listed load or store (not counted)")
 
-    access_rules = ["windows", "fresh blocks", "loops", "fields", "constant addresses", "paths"]
+
+    # TWO KINDS of access-by-access check, never added together without saying so:
+    #   PLACED         a statement with arithmetic or a test in it: the range lies in a block's
+    #                  payload (windows, fresh blocks, loops, paths) or below the heap (constant
+    #                  addresses)
+    #   POSITION ONLY  the access sits at a fixed place of a block that a named place holds: a
+    #                  located field (fields), a header word (header words). That the place
+    #                  holds a live block of that shape is the premise, and is not shown
+    PLACED = ["windows", "fresh blocks", "loops", "constant addresses", "paths"]
+    POSITION = ["fields", "header words"]
+    access_rules = PLACED + POSITION
     J = {r: judged(r) for r in access_rules}
-    by_access = set().union(*J.values())
+    placed = set().union(*(J[r] for r in PLACED))
+    position = set().union(*(J[r] for r in POSITION))
+    by_access = placed | position
+    gates = J["windows"] | J["fresh blocks"] | J["loops"]
     carried = judged(CARRIED) - by_access
     parts = {k for k, c in cls.items() if not c.startswith("recorded")}
     recorded = set(cls) - parts
@@ -228,7 +254,8 @@ def main():
     for r in access_rules + ["tag tests"]:
         c = collections.Counter(status[r].values())
         extra = f"   (+ {c['layout only']} accepted for the layout only)" if c["layout only"] else ""
-        print(f"   {r:<22} {len(status[r]):>9} {c['accepted']:>9} {c['not accepted']:>13} {c['out of time']:>12}{extra}")
+        kind_ = "placed" if r in PLACED else "position only" if r in POSITION else "a test"
+        print(f"   {r:<22} {len(status[r]):>9} {c['accepted']:>9} {c['not accepted']:>13} {c['out of time']:>12}   [{kind_}]{extra}")
     c = collections.Counter(status[CARRIED].values())
     print(f"   {CARRIED:<22} {len(status[CARRIED]):>9} {c['accepted']:>9}   (the kernel accepted the statement; a script "
           f"carried it to the access: kept out of every total below)")
@@ -238,49 +265,52 @@ def main():
 
     def table(title, col, body_rule):
         n = len(col)
+        base = proven if body_rule else set()
         print(f"\n== {title}: {n} loads and stores ({pct(n, total)} of the corpus)")
         sub = collections.Counter(cls[k].split(":")[0] if not cls[k].startswith("proven:") else cls[k] for k in col)
         print("   by kind of function: " + ", ".join(f"{c} {m}" for c, m in sub.most_common()))
+
+        def line(text, s):
+            print(f"   {text:<62} {len(s & col):>8}  {pct(len(s & col), n)}")
+
         if body_rule:
-            b = proven & col
-            print(f"   in a body the kernel decodes to a proven routine   {len(b):>8}  {pct(len(b), n)} of the column, {pct(len(b), total)} of the corpus")
-        for r in access_rules:
-            x = J[r] & col
-            print(f"   {r:<50} {len(x):>8}  {pct(len(x), n)}")
-        x = under & col
-        print(f"   (of the fields: a variant field under its tag test {len(x):>8}  {pct(len(x), n)})")
-        u = by_access & col
-        print(f"   ANY access-by-access check (each access once)      {len(u):>8}  {pct(len(u), n)}")
-        if body_rule:
-            a = (proven | by_access) & col
-            print(f"   A PROVEN BODY, OR AN ACCESS-BY-ACCESS CHECK        {len(a):>8}  {pct(len(a), n)}")
-        x = (carried & col) - (proven if body_rule else set())
-        print(f"   beside the total: {CARRIED:<32} {len(x):>8}  {pct(len(x), n)}")
-        x = (layout_only & col) - by_access - (proven if body_rule else set())
-        print(f"   beside the total: {VAR:<32} {len(x):>8}  {pct(len(x), n)}")
+            line("in a body the kernel decodes to a proven routine", proven)
+        line("BEFORE: develop's three access checks (each access once)" + (" and the proven bodies" if body_rule else ""),
+             gates | base)
+        for r in PLACED:
+            line("placed: " + r, J[r])
+        line("PLACED, any of the five (each access once)" + (", or a proven body" if body_rule else ""), placed | base)
+        for r in POSITION:
+            line("position only: " + r, J[r])
+        line("   (of the fields: a variant field under its tag test)", under)
+        line("POSITION ONLY and not placed" + (" nor in a proven body" if body_rule else ""), position - placed - base)
+        line("PLACED OR POSITION ONLY" + (", or a proven body" if body_rule else ""), by_access | base)
+        line("beside every total: " + CARRIED, carried - base)
+        line("beside every total: " + VAR, layout_only - by_access - base)
 
     table("the parts' column (functions with no ownership record)", parts, True)
     table("the recorded column (functions with an ownership record)", recorded, False)
 
+    acc_placed = proven | placed
     acc_all = proven | by_access
-    print(f"\n== both columns: {len(acc_all)} of {total} ({pct(len(acc_all), total)})")
-    gates = J["windows"] | J["fresh blocks"] | J["loops"]
-    print(f"   develop's three access checks together                {len(gates):>8}  {pct(len(gates), total)}")
-    print(f"   with the proven bodies                                {len(gates | proven):>8}  {pct(len(gates | proven), total)}")
-    print(f"   the path rule alone                                   {len(J['paths']):>8}  {pct(len(J['paths']), total)}")
-    print(f"   the three checks and the path rule together           {len(gates | J['paths']):>8}  {pct(len(gates | J['paths']), total)}")
-    print(f"   the field rule alone                                  {len(J['fields']):>8}  {pct(len(J['fields']), total)}")
-    print(f"   the static-area rule alone                            {len(J['constant addresses']):>8}  {pct(len(J['constant addresses']), total)}")
+    print(f"\n== both columns: {total} loads and stores")
+    print(f"   BEFORE: develop's three access checks and the proven bodies   {len(gates | proven):>8}  {pct(len(gates | proven), total)}")
+    print(f"   a proven body, or PLACED                                      {len(acc_placed):>8}  {pct(len(acc_placed), total)}")
+    print(f"   a proven body, or PLACED, or POSITION ONLY                    {len(acc_all):>8}  {pct(len(acc_all), total)}")
+    print(f"   develop's three access checks together                        {len(gates):>8}  {pct(len(gates), total)}")
+    for r in access_rules:
+        print(f"   {r + ' alone':<61} {len(J[r]):>8}  {pct(len(J[r]), total)}")
     whole = collections.Counter()
     for k in cls:
         whole[(k[0], k[1])] += 1
-    hit = collections.Counter()
-    for k in acc_all:
-        hit[(k[0], k[1])] += 1
-    full = {f for f, n in whole.items() if hit[f] == n}
-    in_full = sum(whole[f] for f in full)
-    print(f"   functions whose EVERY load and store is judged: {len(full)} of {len(whole)} with one; they hold "
-          f"{in_full} of the {total} ({pct(in_full, total)})")
+    for name, ok in (("a proven body or placed", acc_placed), ("a proven body, placed or position only", acc_all)):
+        hit = collections.Counter()
+        for k in ok:
+            hit[(k[0], k[1])] += 1
+        full = {f for f, n in whole.items() if hit[f] == n}
+        in_full = sum(whole[f] for f in full)
+        print(f"   functions whose EVERY load and store is judged ({name}): {len(full)} of {len(whole)} with one; "
+              f"they hold {in_full} of the {total} ({pct(in_full, total)})")
     print("   overlaps (accesses two checks both judge):")
     names = ["proven body"] + access_rules
     sets = dict(J)
@@ -310,34 +340,40 @@ def main():
     print(f"\n== every body once: {nbodies} distinct function bodies hold {len(where)} distinct loads and stores "
           f"(the {total} above are these as often as they ship; the most shipped body is in {most} module(s))")
 
-    def once(title, col, with_proven):
-        ok = (proven | by_access) if with_proven else by_access
+    def once(title, col, ok):
         keys = [bk for bk, ks in where.items() if ks[0] in col]
         every = sum(1 for bk in keys if all(k in ok for k in where[bk]))
         some = sum(1 for bk in keys if any(k in ok for k in where[bk])) - every
-        print(f"   {title:<28} {len(keys):>8} distinct; judged wherever the body ships {every:>8} ({pct(every, len(keys))}); "
+        print(f"   {title:<52} {len(keys):>8} distinct; judged wherever the body ships {every:>8} ({pct(every, len(keys))}); "
               f"judged in some modules and not in others {some}")
 
-    once("the parts' column", parts, True)
-    once("the recorded column", recorded, False)
-    once("both columns", set(cls), True)
+    once("the parts' column, a proven body or placed", parts, acc_placed)
+    once("the parts' column, with position only", parts, acc_all)
+    once("the recorded column, placed", recorded, placed)
+    once("the recorded column, with position only", recorded, by_access)
+    once("both columns, a proven body or placed", set(cls), acc_placed)
+    once("both columns, with position only", set(cls), acc_all)
 
     # ── program by program ──
     per_all, per_rec = collections.Counter(), collections.Counter()
-    hit_all, hit_rec = collections.Counter(), collections.Counter()
     for k in cls:
         per_all[k[0]] += 1
         if k in recorded:
             per_rec[k[0]] += 1
-    for k in acc_all:
-        hit_all[k[0]] += 1
-    for k in by_access & recorded:
-        hit_rec[k[0]] += 1
-    print("\n== program by program (the share of a program's loads and stores that is judged)")
-    print("   both columns:        " + quantiles([100.0 * hit_all[l] / per_all[l] for l in labels if per_all[l]]))
     have = [l for l in labels if per_rec[l]]
-    print(f"   the recorded column: " + quantiles([100.0 * hit_rec[l] / per_rec[l] for l in have])
-          + f"   ({len(have)} program(s) have a recorded function with a load or store)")
+
+    def spread(title, ok, per, over):
+        hit = collections.Counter()
+        for k in ok:
+            hit[k[0]] += 1
+        print(f"   {title:<52} " + quantiles([100.0 * hit[l] / per[l] for l in over if per[l]]))
+
+    print("\n== program by program (the share of a program's loads and stores that is judged)")
+    spread("both columns, a proven body or placed", acc_placed, per_all, labels)
+    spread("both columns, with position only", acc_all, per_all, labels)
+    spread("the recorded column, placed", placed & recorded, per_rec, have)
+    spread("the recorded column, with position only", by_access & recorded, per_rec, have)
+    print(f"   ({len(have)} of the {len(labels)} program(s) have a recorded function with a load or store)")
 
 
 if __name__ == "__main__":
