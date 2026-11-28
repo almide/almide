@@ -17,7 +17,12 @@ writes is itself a range that counts as proved (the largest set of ranges that s
 itself: when a write runs, every write before it lay in a block's payload, and the heap
 model says a length word is not in any payload). A range is
 
-  proved        one of its guesses is proved, and carried if it is about a length word
+  proved        one of its guesses is proved, and carried if it is about a length word.
+                Its basis is `direct` when the statement is about the memory the access itself
+                finds (a block the path allocated, or a length word with nothing the cutter
+                lists after the memory it was read in), `carried` when this script carried it
+                over an allocation or over writes proved to lie in payloads: that step is
+                this script's and the heap model's, not the kernel's
   not carried   a guess is proved, but something between may have written the length word
   out of time   none is proved and one ran out of time
   no guess      the cutter named no block
@@ -25,8 +30,8 @@ model says a length word is not in any payload). A range is
   not proved    otherwise
 
 Writes one line per range to <ranges.tsv> (label, function, instruction, kind, signature,
-range, verdict, the guess that counted or the guesses tried, seconds) and prints totals per
-label.
+range, verdict, the guess that counted or the guesses tried, seconds, basis) and prints totals
+per label.
 
 With --replay, the two labels must be `unpatched` and `defect`. The same access is found in
 both modules by its function, kind, signature (the access and the eight instructions before
@@ -66,6 +71,7 @@ def main():
                                              for e in evs.split()]
     # what each proved guess needs: None when it stands on its own, else the writes between
     got = {}
+    direct = set()      # (key, guess): the statement is about the memory the access itself finds
     for key, tries in ranges.items():
         if tries[0][0] in ("-", "h"):
             continue
@@ -77,6 +83,10 @@ def main():
             if v == "proved" and m:
                 later = [e for e in events[key] if e[0] > int(m.group(1))]
                 need = "x" if any(tag == "x" for _, tag, _ in later) else {i for _, tag, i in later if tag == "w"}
+                if not later:
+                    direct.add((key, guess))
+            elif v == "proved":
+                direct.add((key, guess))
             got[key].append((guess, v, secs, need))
     written = collections.defaultdict(list)     # (label, function, instruction) -> its written ranges
     for key in ranges:
@@ -101,15 +111,18 @@ def main():
                     break
     solid = {}
     for key, gs in got.items():
-        for guess, _, _, _ in gs:
-            if (key, guess) in cand:
-                solid[key] = guess
-                break
+        # a guess that needs no carrying is taken before one that does
+        for want_direct in (True, False):
+            for guess, _, _, _ in gs:
+                if (key, guess) in cand and ((key, guess) in direct) == want_direct:
+                    solid.setdefault(key, guess)
+                    break
     out, totals = [], collections.defaultdict(collections.Counter)
     by_sig = collections.defaultdict(lambda: collections.defaultdict(list))
     for key, tries in ranges.items():
         label, func, at, kind, sig, side = key
         secs = 0
+        basis = "-"
         if tries == [("-", "-")]:
             v, how = "no guess", "-"
         elif tries == [("h", "-")]:
@@ -119,6 +132,8 @@ def main():
             secs = sum(x[2] for x in gs)
             if key in solid:
                 v, how = "proved", solid[key]
+                basis = "direct" if (key, solid[key]) in direct else "carried"
+                totals[label][basis] += 1
             elif any(x[1] == "proved" for x in gs):
                 v, how = "not carried", " ".join(x[0] for x in gs if x[1] == "proved")
             elif any(x[1] == "out of time" for x in gs):
@@ -127,14 +142,17 @@ def main():
                 v, how = "not proved", " ".join(x[0] for x in gs)
         totals[label][v] += 1
         by_sig[label][(func, kind, sig, side)].append((at, v, how))
-        out.append((label, func, at, kind, sig, side, v, how, str(secs)))
+        out.append((label, func, at, kind, sig, side, v, how, str(secs), basis))
     with open(out_path, "w", encoding="utf-8") as f:
         for r in out:
             f.write("\t".join(r) + "\n")
     nopath = collections.Counter(line.split("\t")[0] for line in open(f"{goals}/nopath.tsv", encoding="utf-8"))
+    VERDICTS = ("proved", "not carried", "not proved", "no guess", "header", "out of time")
     for label in list(totals) or sorted(nopath):
         t = totals[label]
-        print(f"{label}: {sum(t.values())} range(s): {t['proved']} proved, {t['not carried']} proved but not carried, "
+        n = sum(t[v] for v in VERDICTS)
+        print(f"{label}: {n} range(s): {t['proved']} proved ({t['direct']} about the memory the access finds, "
+              f"{t['carried']} carried to it), {t['not carried']} proved but not carried, "
               f"{t['not proved']} not proved, {t['no guess']} with no guess, {t['header']} header word(s), "
               f"{t['out of time']} out of time; {nopath[label]} access(es) with no path")
     if "--replay" not in rest:
@@ -146,7 +164,7 @@ def main():
     with open(summary_path, "a", encoding="utf-8") as f:
         for label in shas:
             t = totals[label]
-            f.write(f"{replay}\t{label}\t{shas[label]}\t{sum(t.values())}\t{t['proved']}\t{t['not carried']}\t"
+            f.write(f"{replay}\t{label}\t{shas[label]}\t{sum(t[v] for v in VERDICTS)}\t{t['proved']}\t{t['not carried']}\t"
                     f"{t['not proved']}\t{t['no guess']}\t{t['header']}\t{t['out of time']}\t{nopath[label]}\n")
     base, bug = by_sig["unpatched"], by_sig["defect"]
     kernel = ("proved", "not carried")      # the kernel checked a proof of the statement
@@ -180,7 +198,7 @@ def main():
     else:
         tb, td = totals["unpatched"], totals["defect"]
         print(f"VERDICT {replay}: the path rule does not tell them apart (ranges proved: unpatched {tb['proved']} "
-              f"of {sum(tb.values())}, defect {td['proved']} of {sum(td.values())}); {note}")
+              f"of {sum(tb[v] for v in VERDICTS)}, defect {td['proved']} of {sum(td[v] for v in VERDICTS)}); {note}")
 
 
 if __name__ == "__main__":
