@@ -2,7 +2,7 @@ name: Probe — the view rule and the tag rule over every certified fixture
 # A one-off measurement on its own branch. Not a gate.
 on:
   push:
-    branches: [probe/view-rule, probe/tag-rule, probe/arm-temps]
+    branches: [probe/view-rule, probe/tag-rule, probe/arm-temps, probe/release-rule]
 
 permissions:
   contents: read
@@ -11,7 +11,7 @@ jobs:
   views:
     name: Build every fixture, list who may rebind each counted global, ask the kernel
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
