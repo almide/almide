@@ -39,7 +39,12 @@ it) and range; a signature may occur several times (one per call site inlined). 
 tells the modules apart when some signature occurs equally often in both, none of its ranges
 ran out of time, and the kernel checked a proof for fewer of them in the defect module
 (`proved` or `not carried`: what lies between is the cutter's reading, so a difference in
-that alone is listed and not counted).
+that alone is listed and not counted). When no signature does (a defect that changes the test
+in front of an access changes the access's signature), the ranges are paired a second way:
+a function whose ranges are of the same kinds in the same order in both modules has them
+paired by that order, and the rule tells the modules apart when a range proved in the
+unpatched module has a counterpart the kernel did not prove in the defect module. The verdict
+line says which pairing it rests on.
 """
 import collections
 import re
@@ -199,10 +204,42 @@ def main():
     for func, kind, sig, side in carry:
         print(f"  function {func}, {kind} {sig}, bytes {side}: as many statements proved in both modules, fewer "
               f"carried in the defect module (the cutter's reading of what lies between; not counted)")
+    # A defect that changes the test in front of an access changes that access's signature
+    # (it hashes the eight instructions before it), and then no signature pairs it. The second
+    # pairing: a function whose ranges are of the same kinds in the same order in both modules
+    # has them paired by that order.
+    seq = {"unpatched": collections.defaultdict(list), "defect": collections.defaultdict(list)}
+    for (label, func, at, kind, sig, side), _ in ranges.items():
+        if label in seq:
+            seq[label][func].append((int(at), kind, side, sig))
+    by_key = {(r[0], r[1], r[2], r[3], r[5]): (r[6], r[7]) for r in out}     # label, func, at, kind, side
+    order_lost, order_goals = [], []
+    for func in sorted(set(seq["unpatched"]) & set(seq["defect"]), key=int):
+        b, d = sorted(seq["unpatched"][func]), sorted(seq["defect"][func])
+        if [(k, s) for _, k, s, _ in b] != [(k, s) for _, k, s, _ in d]:
+            continue
+        for (ab, kind, side, sb), (ad, _, _, sd) in zip(b, d):
+            vb, _ = by_key[("unpatched", func, str(ab), kind, side)]
+            vd, how = by_key[("defect", func, str(ad), kind, side)]
+            if vb in kernel and vd not in kernel and vd != "out of time":
+                order_lost.append((func, kind, side, ab, ad, vd, how, sb == sd))
+                order_goals += [g for g, _ in ranges[("defect", func, str(ad), kind, sd, side)]
+                                if g not in order_goals and g not in ("-", "h")]
     note = f"{uneven} signature(s) occur unequally often and {timed} have a range out of time (neither counted)"
+    if order_lost and not lost:
+        with open(out_path + ".lost", "w", encoding="utf-8") as f:
+            for g in order_goals:
+                f.write(g + "\n")
     if lost:
         print(f"VERDICT {replay}: the path rule tells them apart: {sum(x[2] - x[3] for x in lost)} range(s) of "
               f"{len(lost)} signature(s) proved in the unpatched module are not proved in the defect module; {note}")
+    elif order_lost:
+        for func, kind, side, ab, ad, vd, how, same in order_lost:
+            print(f"  function {func}, {kind}, bytes {side}: instruction {ab} of the unpatched module is proved; its "
+                  f"counterpart by order, instruction {ad} of the defect module, is {vd} ({how})")
+        print(f"VERDICT {replay}: the path rule tells them apart, pairing by order: {len(order_lost)} range(s) proved in "
+              f"the unpatched module have a counterpart (the same place in the same function's ranges, of the same "
+              f"kinds in the same order) that is not proved in the defect module; {note}")
     else:
         tb, td = totals["unpatched"], totals["defect"]
         print(f"VERDICT {replay}: the path rule does not tell them apart (ranges proved: unpatched {tb['proved']} "
