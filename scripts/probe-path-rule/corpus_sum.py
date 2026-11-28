@@ -67,13 +67,15 @@ def path_totals(d):
     per_access = collections.defaultdict(list)
     kind_of = {}
     for line in open(f"{d}/ranges.tsv", encoding="utf-8"):
-        label, func, at, kind, sig, side, v, how, _ = line.rstrip("\n").split("\t")
+        label, func, at, kind, sig, side, v, how, _, basis = line.rstrip("\n").split("\t")
         if v in ("not proved", "out of time") and any(prc.get(g, ("98", 0))[0] in NOT_ASKED for g in tried[(label, func, at, side)]):
             v = "not asked"
         ranges[v] += 1
         by_kind[f"{kind} {side}"][v] += 1
         if v == "proved":
-            how_proved["a block the path allocated" if how.startswith("F") else "a block's length word"] += 1
+            how_proved["a block the path allocated" if how.startswith("F")
+                       else "a block's length word, in the memory the access finds" if basis == "direct"
+                       else "a block's length word, carried to the access by the script"] += 1
         per_access[(label, func, at)].append(v)
         kind_of[(label, func, at)] = kind
     nopath = 0
