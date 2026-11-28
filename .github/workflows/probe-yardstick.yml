@@ -187,4 +187,10 @@ jobs:
             ${{ runner.temp }}/yard/acquire/index.tsv
             ${{ runner.temp }}/yard/field/index.tsv
             ${{ runner.temp }}/yard/field/acc.tsv
+            ${{ runner.temp }}/yard/tag-frames.tsv
+            ${{ runner.temp }}/yard/tag/index.tsv
+            ${{ runner.temp }}/yard/tag/acc.tsv
+            ${{ runner.temp }}/yard/static-functions.tsv
+            ${{ runner.temp }}/yard/static/index.tsv
+            ${{ runner.temp }}/yard/static/acc.tsv
           retention-days: 30
