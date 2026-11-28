@@ -2,7 +2,7 @@ name: Probe — the acquire rule over every certified fixture, windows that cros
 # A one-off measurement on its own branch. Not a gate.
 on:
   push:
-    branches: [probe/acquire-wide-window, probe/acquire-arm-windows, probe/arm-temps]
+    branches: [probe/acquire-wide-window, probe/acquire-arm-windows, probe/arm-temps, probe/calls-in-windows]
 
 permissions:
   contents: read

@@ -18,8 +18,15 @@
        an instruction of the body and ends in a call of the rc_inc routine;
      - run over expressions, the path leaves as the call's operand the very
        expression its acquire's holder stands for: the value the local
-       holds at the call (`HLocal`), a word loaded through the address that
-       local holds (`HCell`: the occupant of a cell), or a global (`HGlobal`);
+       holds at the call (`HLocal`), ONE named 32-bit word of the block that
+       local holds, read from the memory the call finds (`HCell`: a cell's
+       occupant, an element, a field), or a global as the call finds it
+       (`HGlobal`);
+     - with the record's names (`acquire_named`): certificate number i is
+       acquire number i's, and its holder is one that acquire's name stands
+       for (`aname`: a plain name is its local or a payload word of that
+       local's block, never a header word; a cell's pseudo local is the
+       cell's first payload word);
      - no two acquires share a call, unless the frame's record holds the two
        as one alternative (one share on this arm, one on the other: never
        both in one run) AND their windows come out of the two arms of one
@@ -75,24 +82,44 @@ Qed.
 
 (* ── one acquire's holder and what the call must be handed ── *)
 
+(* What the call is handed: what a local holds; ONE named 32-bit word of the
+   block a local holds, as the memory is at the call; a global as it is at
+   the call. (A word read before a write or a call on the way is not known
+   to be the word the block holds when the share is taken.) *)
 Inductive holder : Type :=
   | HLocal (l : Z)
-  | HCell (l : Z)
+  | HCell (l off : Z)
   | HGlobal (g : Z).
 
-Definition held (h : holder) (e : list (Z * ptm)) (t : ptm) : bool :=
+(* `m`, `gl`: the numbers of the memory and of the globals at the call. *)
+Definition held (h : holder) (e : list (Z * ptm)) (m gl : nat) (t : ptm) : bool :=
   match h with
   | HLocal l => ptm_eqb t (plook e l)
-  | HCell l =>
+  | HCell l off =>
       match t with
-      | XM _ op _ a => (op =? 40) && ptm_eqb a (plook e l)
+      | XM v op off' a => (op =? 40) && (off' =? off) && Nat.eqb v m && ptm_eqb a (plook e l)
       | _ => false
       end
   | HGlobal g =>
       match t with
-      | XG _ g' => g' =? g
+      | XG v g' => (g' =? g) && Nat.eqb v gl
       | _ => false
       end
+  end.
+
+(* What a recorded name stands for. A plain name is a local: what the local
+   holds, or a word of the PAYLOAD of the block it holds (offset 12 or more:
+   an element, a field; never one of the block's three header words). The
+   recorder's pseudo locals: 0xA000_0000 | local is the occupant of the
+   C-319 cell that local holds, its first payload word; 0xC000_0000 | global
+   is a global. *)
+Definition aname (h : holder) (n : Z) : bool :=
+  match h with
+  | HLocal l => (l =? n) && (n <? 2684354560)
+  | HCell l off =>
+      ((l =? n) && (n <? 2684354560) && (12 <=? off))
+      || ((n =? 2684354560 + l) && (0 <=? l) && (l <? 536870912) && (off =? 12))
+  | HGlobal g => (n =? 3221225472 + g) && (0 <=? g) && (g <? 1073741824)
   end.
 
 (* A window: a path that ends in a call of `inc`, whose operand is the
@@ -104,7 +131,7 @@ Definition node_ok (alloc inc : Z) (bs : list Z) (h : holder) : bool :=
       && match prun ws (mkP [] [] [] O O O []) with
          | Some s =>
              match pstk s with
-             | t :: _ => held h (penv s) t
+             | t :: _ => held h (penv s) (pmem s) (pglo s) t
              | [] => false
              end
          | None => false
@@ -113,13 +140,13 @@ Definition node_ok (alloc inc : Z) (bs : list Z) (h : holder) : bool :=
   end.
 
 (* The same in the machine's own terms: the value on top of the stack is the
-   holder's. *)
-Definition handed (mem : nat -> Z -> Z -> Z) (G : nat -> Z -> Z)
+   holder's; `mv` and `gv` number the memory and the globals the call finds. *)
+Definition handed (mem : nat -> Z -> Z -> Z) (G : nat -> Z -> Z) (mv gv : nat)
                   (h : holder) (loc : Z -> Z) (a : Z) : Prop :=
   match h with
   | HLocal l => a = loc l
-  | HCell l => exists v off, a = mem v 40 (u32 (loc l) + off)
-  | HGlobal g => exists v, a = G v g
+  | HCell l off => a = mem mv 40 (u32 (loc l) + off)
+  | HGlobal g => a = G gv g
   end.
 
 Theorem node_sound : forall alloc inc bs h,
@@ -128,7 +155,7 @@ Theorem node_sound : forall alloc inc bs h,
     pdeco alloc (S (length bs + 0)) bs [] [] = Some (ws, FCall inc)
     /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
          qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
-         exists a r, stk = a :: r /\ handed mem G h loc a.
+         exists a r, stk = a :: r /\ handed mem G mv gv h loc a.
 Proof.
   intros alloc inc bs h H. unfold node_ok in H.
   destruct (pdeco alloc (S (length bs + 0)) bs [] []) as [[ws f]|] eqn:Ed; [| discriminate H].
@@ -141,20 +168,25 @@ Proof.
   { cbn [sim penv pstk pfacts pver pmem pglo pallocs map app den_log plook pden].
     repeat split; auto. }
   pose proof (prun_sound L0 G mem ret hav jv uo bo ws under _ _ s _ H0 Es Hrun) as Hs.
-  cbn [sim] in Hs. destruct Hs as (Hstk & Hl & _).
+  cbn [sim] in Hs. destruct Hs as (Hstk & Hl & _ & _ & Hm & Hg & _).
   destruct (pstk s) as [|t r] eqn:Et; [discriminate H |].
   exists (pden L0 G mem ret hav jv uo bo t), (map (pden L0 G mem ret hav jv uo bo) r ++ under).
   split; [subst stk; reflexivity |].
-  destruct h as [l | l | g]; cbn [held handed] in *.
+  destruct h as [l | l off | g]; cbn [held handed] in *.
   - apply ptm_eqb_eq in H. subst t. symmetry. apply Hl.
   - destruct t as [x | v1 g1 | z | v1 op1 off1 a1 | k | k x | k | o a1 | o a1 b1 | a1 b1 c1];
       try discriminate H.
-    apply andb_prop in H. destruct H as [Ho H]. apply Z.eqb_eq in Ho. subst op1.
-    apply ptm_eqb_eq in H. subst a1.
-    exists v1, off1. cbn [pden]. rewrite <- Hl. reflexivity.
+    apply andb_prop in H. destruct H as [H Ha].
+    apply andb_prop in H. destruct H as [H Hv].
+    apply andb_prop in H. destruct H as [Ho Hoff].
+    apply Z.eqb_eq in Ho. apply Z.eqb_eq in Hoff. apply Nat.eqb_eq in Hv.
+    apply ptm_eqb_eq in Ha. subst op1 off1 v1 a1.
+    cbn [pden]. rewrite <- Hl. rewrite Hm. reflexivity.
   - destruct t as [x | v1 g1 | z | v1 op1 off1 a1 | k | k x | k | o a1 | o a1 b1 | a1 b1 c1];
       try discriminate H.
-    apply Z.eqb_eq in H. subst g1. exists v1. reflexivity.
+    apply andb_prop in H. destruct H as [Hx Hv].
+    apply Z.eqb_eq in Hx. apply Nat.eqb_eq in Hv. subst g1 v1.
+    cbn [pden]. rewrite Hg. reflexivity.
 Qed.
 
 (* ── the frame: every acquire has its own call ── *)
@@ -305,7 +337,7 @@ Theorem acquire_alt_sound : forall alloc inc body cs ps,
           pdeco alloc (S (length (sub body a n) + 0)) (sub body a n) [] [] = Some (ws, FCall inc)
           /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
                qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
-               exists x r, stk = x :: r /\ handed mem G h loc x)
+               exists x r, stk = x :: r /\ handed mem G mv gv h loc x)
   /\ shares_ok body ps O cs = true.
 Proof.
   intros alloc inc body cs ps H. unfold acquire_alt in H.
@@ -327,7 +359,7 @@ Theorem acquire_sound : forall alloc inc body cs,
           pdeco alloc (S (length (sub body a n) + 0)) (sub body a n) [] [] = Some (ws, FCall inc)
           /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
                qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
-               exists x r, stk = x :: r /\ handed mem G h loc x)
+               exists x r, stk = x :: r /\ handed mem G mv gv h loc x)
   /\ shares_ok body [] O cs = true.
 Proof.
   intros alloc inc body cs H. exact (acquire_alt_sound alloc inc body cs [] H).
@@ -505,6 +537,44 @@ Definition acquire_full (alloc inc : Z) (body : list Z) (cs : list cert)
   forallb (cert_ok alloc inc body) cs
   && forallb (rcert_ok alloc inc body) rs
   && shares_ok body ps O (cs ++ map rplace rs).
+
+(* ── the record's names ──
+
+   `evs`: the names of the frame's named acquires that have a certificate of
+   the first kind, in the record's order; certificate number i is acquire
+   number i's, and its holder is one that acquire's name stands for. (A
+   certificate of the second kind carries its local itself.) Without this
+   the frame says only that calls exist that are handed SOME holders: which
+   acquire is which holder's would be the proposer's word. *)
+Fixpoint named_ok (evs : list Z) (cs : list cert) : bool :=
+  match evs, cs with
+  | [], [] => true
+  | n :: r, c :: s => aname (fst (fst c)) n && named_ok r s
+  | _, _ => false
+  end.
+
+Definition acquire_named (alloc inc : Z) (body : list Z) (evs : list Z) (cs : list cert)
+                         (ps : list (nat * nat)) (rs : list rcert) : bool :=
+  acquire_full alloc inc body cs ps rs && named_ok evs cs.
+
+Lemma named_ok_sound : forall evs cs,
+  named_ok evs cs = true ->
+  Forall2 (fun n c => aname (fst (fst c)) n = true) evs cs.
+Proof.
+  induction evs as [|n r IH]; intros [|c s] H; cbn [named_ok] in H; try discriminate H.
+  - constructor.
+  - apply andb_prop in H. destruct H as [Hn Hr]. constructor; [exact Hn | exact (IH s Hr)].
+Qed.
+
+Theorem acquire_named_sound : forall alloc inc body evs cs ps rs,
+  acquire_named alloc inc body evs cs ps rs = true ->
+  acquire_full alloc inc body cs ps rs = true
+  /\ Forall2 (fun n c => aname (fst (fst c)) n = true) evs cs.
+Proof.
+  intros alloc inc body evs cs ps rs H. unfold acquire_named in H.
+  apply andb_prop in H. destruct H as [Hf Hn].
+  split; [exact Hf | exact (named_ok_sound evs cs Hn)].
+Qed.
 
 Theorem acquire_full_sound : forall alloc inc body cs ps rs,
   acquire_full alloc inc body cs ps rs = true ->

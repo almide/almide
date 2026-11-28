@@ -138,7 +138,9 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc
   # routine (`rcfns`, first index) that is handed the value that local holds.
-  # The cutter proposes the calls; the kernel evaluates `acquire_ok`. Where
+  # The cutter proposes the calls; the kernel evaluates `acquire_named` (the
+  # record's names with them: each call's holder is one its acquire's name
+  # stands for). Where
   # an acquire has no call and the body holds fewer rc_inc calls than the
   # frame has named acquires, the kernel is asked to count them itself
   # (`acquire_short`).
