@@ -1,0 +1,83 @@
+name: Probe — mechanical defects in shipped modules, judged by the ownership rules
+# A measurement on its own branch. Not a gate.
+on:
+  push:
+    branches: [probe/mutants]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The run whose kept corpus (every contract program as it ships) the mutants are made of.
+  CORPUS_RUN: "46182903200"
+
+jobs:
+  mutants:
+    name: Mutants, shard ${{ matrix.shard }} of 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Download the kept corpus
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-corpus
+          path: ${{ runner.temp }}/corpus
+          run-id: ${{ env.CORPUS_RUN }}
+          github-token: ${{ github.token }}
+      - name: Make the mutants and ask the kernel
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: "6"
+          PER_KIND: "3"
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus/x"
+          tar -C "$RUNNER_TEMP/corpus/x" -xzf "$RUNNER_TEMP/corpus/corpus.tar.gz"
+          bash scripts/probe-mutants.sh "$RUNNER_TEMP/mutants" "$RUNNER_TEMP/corpus/x"
+          cp "$RUNNER_TEMP/mutants/mutants.txt" "$RUNNER_TEMP/mutants-${SHARD}.txt"
+      - name: Upload this shard's mutants
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: ${{ runner.temp }}/mutants-${{ matrix.shard }}.txt
+          retention-days: 30
+          if-no-files-found: warn
+
+  sum:
+    name: Every mutant
+    needs: mutants
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download every shard's mutants
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-*
+          path: ${{ runner.temp }}/all
+          merge-multiple: true
+      - name: The totals
+        run: |
+          ls "$RUNNER_TEMP/all"
+          echo "== mutants from $(ls "$RUNNER_TEMP"/all/mutants-*.txt | wc -l | tr -d ' ') of 6 shard(s)"
+          cat "$RUNNER_TEMP"/all/mutants-*.txt > "$RUNNER_TEMP/all.txt"
+          python3 -I scripts/probe-path-rule/mutants.py sum "$RUNNER_TEMP/all.txt"

@@ -141,10 +141,12 @@ def region(ins, a, b):
     return xs, m, g
 
 
-def units(ins, sh, j, alloc, cap):
+def units(ins, sh, j, alloc, cap, arity=None):
     """The path's units before instruction j, nearest first: (first, effect, need), where
     effect is the stack change and need the depth it must find. Stops at anything `pdec`
-    does not read."""
+    does not read. With `arity` (a function index -> (operands, results)), a call of a
+    function other than the allocator that leaves at most one value is a unit too
+    (GuardPath's `pdecs`, given that function's signature)."""
     out, k = [], j - 1
     while k >= 0 and j - k <= cap:
         x = ins[k]
@@ -188,9 +190,13 @@ def units(ins, sh, j, alloc, cap):
         elif op == 0x1B:
             out.append((k, -2, 3))
         elif op == 0x10:
-            if x.imm != alloc:
+            if x.imm == alloc:
+                out.append((k, 0, 1))
+            elif arity is not None and arity(x.imm)[1] <= 1:
+                np, nr = arity(x.imm)
+                out.append((k, nr - np, np))
+            else:
                 break
-            out.append((k, 0, 1))
         elif 0x28 <= op <= 0x35 or is_un(op):
             out.append((k, 0, 1))
         elif is_bin(op):
@@ -208,9 +214,11 @@ def units(ins, sh, j, alloc, cap):
 class Run:
     """The symbolic run of instructions s..j-1 as `pdec` and `prun` do it."""
 
-    def __init__(self, ins, sh, s, j, alloc, stk=(), ver=0):
+    def __init__(self, ins, sh, s, j, alloc, stk=(), ver=0, arity=None):
         # `stk` / `ver`: a run that starts on a stack that already holds values (what a call
         # before the window left), the unknowns below `ver` being theirs
+        # `arity`: as `units`; the functions whose calls the run passed are in `passed`
+        self.arity, self.passed = arity, set()
         self.env, self.stk, self.reads = {}, list(stk), set()
         self.ver = ver
         self.mem = self.glo = 0
@@ -313,6 +321,18 @@ class Run:
         elif op == 0x1B:
             c, b, a = stk.pop(), stk.pop(), stk.pop()
             stk.append(("S", a, b, c))
+        elif op == 0x10 and x.imm != alloc and self.arity is not None:
+            # a call of another function on the way (`pdecs`): its operands taken, memory
+            # and the globals new, an unknown value left if it leaves one; no local touched
+            np, nr = self.arity(x.imm)
+            for _ in range(np):
+                stk.pop()
+            if nr:
+                stk.append(("J", self.ver))
+            self.ver += 1
+            self.mem = self.glo = self.ver
+            self.events.append((self.ver, "x", i))
+            self.passed.add(x.imm)
         elif op == 0x10:
             stk.pop()
             stk.append(("A", self.ver))

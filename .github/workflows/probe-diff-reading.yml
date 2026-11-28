@@ -1,0 +1,62 @@
+name: Probe — the kernel's reading of straight-line code against two engines
+# A measurement on its own branch. Not a gate.
+on:
+  push:
+    branches: [probe/diff-reading]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The run whose kept corpus (every contract program as it ships) the tests are cut from.
+  CORPUS_RUN: "46182903200"
+
+jobs:
+  diff:
+    name: The reading against node and wasmtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Install wasmtime (the pin the nightly checked-allocator job uses)
+        run: |
+          VERSION=v50.0.1
+          TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
+          bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
+          tar -xf "$TARBALL"
+          sudo mv wasmtime-*/wasmtime /usr/local/bin/
+          wasmtime --version
+          node --version
+      - name: Download the kept corpus
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-corpus
+          path: ${{ runner.temp }}/corpus
+          run-id: ${{ env.CORPUS_RUN }}
+          github-token: ${{ github.token }}
+      - name: Put the reading to the engines
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus/x"
+          tar -C "$RUNNER_TEMP/corpus/x" -xzf "$RUNNER_TEMP/corpus/corpus.tar.gz"
+          bash scripts/probe-diff-reading.sh "$RUNNER_TEMP/diff" "$RUNNER_TEMP/corpus/x"
+      - name: Upload the tests and the answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diff-reading
+          path: ${{ runner.temp }}/diff/diff-reading.tgz
+          retention-days: 30
+          if-no-files-found: warn

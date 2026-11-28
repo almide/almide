@@ -22,14 +22,16 @@ take one arm window of a call nothing else took.
 
 Prints, per frame that has a named acquire,
 
-  FRAME <position> <function> <allocator> <rc_inc> <placed>/<acquires> <calls> | <certificates> | <not placed> | <body bytes>
+  FRAME <position> <function> <allocator> <rc_inc> <placed>/<acquires> <calls> | <certificates> | <not placed> | <body bytes> | <names>
 
 <calls> being how many calls of the rc_inc routine the body holds (4294967295 stands for a
 module with no rc_inc routine: no call is one of it), a certificate being
-`L<local>:<start>:<length>`, `C<local>:<start>:<length>` (a cell's occupant) or
-`G<global>:<start>:<length>`: the window's first byte and length in the body; and
-`P<i>-<j>` saying certificates number i and j (from 0, in the order printed) are an
-alternative of the record that shares one call.
+`L<local>:<start>:<length>`, `C<local>.<offset>:<start>:<length>` (the word at that offset of
+the block the local holds, in the memory at the call) or `G<global>:<start>:<length>`: the
+window's first byte and length in the body; and `P<i>-<j>` saying certificates number i and j
+(from 0, in the order printed) are an alternative of the record that shares one call.
+<names>: per certificate of these kinds, in order, the number the record names its acquire
+by (the kernel checks that the holder is one that name stands for).
 
 An acquire named after a local and still not placed may take a call that is handed what
 ANOTHER call left (`x = f(x, ..); rc_inc(x)`), when that call was passed the local's value
@@ -98,29 +100,49 @@ def exclusive(p, q):
 
 
 def holders(run, top):
-    """What the call's operand is, as holders: `L<x>` when local x holds it there, `C<x>`
-    when it is a word loaded through the address local x holds, `G<g>` a global."""
+    """What the call's operand is, as GuardAcquire.v's `held` would accept it: `L<x>` when
+    local x holds it at the call; `C<x>.<off>` when it is the 32-bit word at `off` of the
+    block local x holds, read from the memory the call finds; `G<g>` global g as the call
+    finds it."""
     out = set()
     now = {x: run.look(x) for x in run.seen}
     for x, t in now.items():
         if t == top:
             out.add(f"L{x}")
-    if top[0] == "M" and top[2] == 0x28:
+    if top[0] == "M" and top[2] == 0x28 and top[1] == run.mem:
         for x, t in now.items():
             if t == top[4]:
-                out.add(f"C{x}")
-    if top[0] == "G":
+                out.add(f"C{x}.{top[3]}")
+    if top[0] == "G" and top[1] == run.glo:
         out.add(f"G{top[2]}")
     return out
 
 
-def wanted(n):
-    """The holders an acquire named n may be placed on (the byte-level check's `through`)."""
+def stands(n, h):
+    """Does the recorded name n stand for holder h (GuardAcquire.v's `aname`)? A plain name:
+    the local, or a word of the payload of the block it holds (offset 12 or more). The cell
+    pseudo local: that cell's first payload word. The global pseudo local: the global."""
     if n & GLOBAL_HOLDER == GLOBAL_HOLDER:
-        return {f"G{n & 0x3FFFFFFF}"}
+        return h == f"G{n & 0x3FFFFFFF}"
     if n & CELL_HOLDER == CELL_HOLDER:
-        return {f"C{n & 0x1FFFFFFF}"}
-    return {f"L{n}", f"C{n}"}
+        return h == f"C{n & 0x1FFFFFFF}.12"
+    if h == f"L{n}":
+        return True
+    return h.startswith(f"C{n}.") and int(h.split(".")[1]) >= 12
+
+
+class Wanted:
+    """The holders an acquire named n may be placed on; `self & holders` is those of a set."""
+
+    def __init__(self, n):
+        self.n = n
+
+    def __and__(self, hs):
+        return {h for h in hs if stands(self.n, h)}
+
+
+def wanted(n):
+    return Wanted(n)
 
 
 def match(want, nodes):
@@ -155,20 +177,21 @@ def start_of(us):
     return None
 
 
-def node(ins, sh, base, us, j, alloc):
+def node(ins, sh, base, us, j, alloc, arity=None):
     best = start_of(us)
     if best is None:
         return None
-    run = CP.Run(ins, sh, best, j, alloc)
+    run = CP.Run(ins, sh, best, j, alloc, arity=arity)
     if not run.stk:
         return None
     return (ins[best].at - base, ins[j].end - ins[best].at), holders(run, run.stk[-1])
 
 
-def windows(ins, sh, base, j, alloc):
+def windows(ins, sh, base, j, alloc, arity=None):
     """The call's windows: the plain one, and, when the bytes before it are the `end` of an
-    `if` with an `else` (after any instructions the path reads), one out of each arm."""
-    us = CP.units(ins, sh, j, alloc, 200)
+    `if` with an `else` (after any instructions the path reads), one out of each arm.
+    With `arity` (cut_paths.units) the windows may pass a call of another function."""
+    us = CP.units(ins, sh, j, alloc, 200, arity)
     # the window does not start outside a loop the call stands in: `acquire_alt` is given
     # no bytes after the call, so a loop entered on the way could not be closed. An
     # `if` or a `block` entered on the way needs nothing after the call.
@@ -176,7 +199,7 @@ def windows(ins, sh, base, j, alloc):
         if ins[first].op == 0x03 and sh.end.get(first, -1) >= j:
             us = us[:n]
             break
-    plain = node(ins, sh, base, us, j, alloc)
+    plain = node(ins, sh, base, us, j, alloc, arity)
     then = other = None
     for n, (first, _, _) in enumerate(us):
         e = sh.end.get(first, -1)
@@ -184,22 +207,22 @@ def windows(ins, sh, base, j, alloc):
             el = sh.els[first]
             tail = us[:n]
             arm1 = []
-            for u in CP.units(ins, sh, el, alloc, 200):
+            for u in CP.units(ins, sh, el, alloc, 200, arity):
                 if u[0] <= first:
                     break
                 arm1.append(u)
             arm2 = []
-            for u in CP.units(ins, sh, e, alloc, 200):
+            for u in CP.units(ins, sh, e, alloc, 200, arity):
                 if u[0] <= el:
                     break
                 arm2.append(u)
             # a window out of an arm starts inside it: with nothing of the arm it says nothing
             if arm1:
-                then = node(ins, sh, base, tail + [(el, 0, 0)] + arm1, j, alloc)
+                then = node(ins, sh, base, tail + [(el, 0, 0)] + arm1, j, alloc, arity)
                 if then is not None and then[0][0] >= ins[el].at - base:
                     then = None
             if arm2:
-                other = node(ins, sh, base, tail + [(e, 0, 0)] + arm2, j, alloc)
+                other = node(ins, sh, base, tail + [(e, 0, 0)] + arm2, j, alloc, arity)
                 if other is not None and other[0][0] >= ins[e].at - base:
                     other = None
             break
@@ -418,13 +441,14 @@ def main():
             again = place(where, names, named, want, calls, call_at, True)
             if len(again[3]) < len(left):
                 placed, pairs, rets, left = again
-        certs, order = [], {}
+        certs, order, given = [], {}, []
         for e, n in enumerate(names):
             if e in placed:
                 (start, length), hs = placed[e]
                 h = sorted(want[e] & hs)[0]
                 order[e] = len(certs)
                 certs.append(f"{h}:{start}:{length}")
+                given.append(str(n))
         certs += [f"P{order[a]}-{order[b]}" for a, b in pairs]
         for e in sorted(rets):
             n, k, npar, start, n1, n2, f, fbody = rets[e]
@@ -433,7 +457,8 @@ def main():
         body = m.bytes[base:ins[-1].end]
         ncalls = len(calls)
         print(f"FRAME {pos} {pos + m.nimp} {alloc} {CP.NONE if inc is None else inc} {len(placed) + len(rets)}/{len(names)} {ncalls} | "
-              f"{' '.join(certs) or '-'} | {' '.join(missing) or '-'} | {' '.join(str(b) for b in body)}")
+              f"{' '.join(certs) or '-'} | {' '.join(missing) or '-'} | {' '.join(str(b) for b in body)} | "
+              f"{' '.join(given) or '-'}")
 
 
 if __name__ == "__main__":

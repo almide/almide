@@ -32,11 +32,11 @@ def main():
     timeout_code = "124"
     if "--timeout-code" in rest:
         timeout_code = rest[rest.index("--timeout-code") + 1]
-    answers, out = {}, []
+    answers, sig_answers, out = {}, {}, []
     t = collections.defaultdict(collections.Counter)
     by_pos = collections.defaultdict(dict)
     for line in open(f"{goals}/index.tsv", encoding="utf-8"):
-        goal, label, pos, func, calls, got = line.rstrip("\n").split("\t")
+        goal, label, pos, func, calls, got, sgoal = line.rstrip("\n").split("\t")
         secs = "0"
         if goal == "-":
             v = "not placed"
@@ -45,6 +45,14 @@ def main():
                 answers[goal] = open(f"{goals}/{goal}.rc", encoding="utf-8").read().split()
             rc, secs = answers[goal]
             v = "accepted" if rc == "0" else "out of time" if rc in (timeout_code, "97", "98") else "refused"
+            if v == "accepted" and sgoal != "-":
+                # the signatures its windows use, read by the kernel from the module's sections
+                if sgoal not in sig_answers:
+                    sig_answers[sgoal] = open(f"{goals}/{sgoal}.rc", encoding="utf-8").read().split()
+                src = sig_answers[sgoal][0]
+                if src != "0":
+                    v = "out of time" if src in (timeout_code, "97", "98") else "refused"
+                t[label]["passing a call"] += 1
         t[label][v] += 1
         t[label]["frames"] += 1
         t[label]["calls"] += int(calls)
@@ -65,6 +73,10 @@ def main():
         for v in ("accepted", "refused", "not placed", "out of time"):
             print(f"   {v:<12} {tot[v]:>7}  {100.0 * tot[v] / n if n else 0:.2f}%")
         print(f"   release calls in accepted frames: {tot['calls judged']} of {tot['calls']}")
+        bad = sum(1 for a in sig_answers.values() if a[0] != "0")
+        print(f"   frames with a window that passes a call of another function: {tot['passing a call']}; "
+              f"the signatures, read by the kernel from the module's sections: {len(sig_answers)} statement(s), "
+              f"{len(sig_answers) - bad} accepted")
         return
     name = rest[rest.index("--replay") + 1]
     b, d = t["unpatched"], t["defect"]

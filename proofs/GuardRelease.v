@@ -20,10 +20,17 @@
      - a certificate that gives the call an event which names nothing is
        taken as it is; one that gives it an event naming a local comes with
        a holder that local's name stands for and a window, a path
-       (GuardPath.v's `pdec`: it leaves no block it did not open, so it
+       (GuardPath.v's `pdecs`: it leaves no block it did not open, so it
        lies on every way to the call) that ends in this call, and run over
        expressions the path leaves the holder's expression as the call's
-       operand (`rnode_ok`);
+       operand (`rnode_ok`). A holder is what a local holds, or ONE named
+       word of the block a local holds as the memory is at the call, or a
+       global as it is at the call (`rheld`); a plain name stands for its
+       local or a payload word of that local's block, never a header word
+       (`names`). The window may pass a call of another function, given
+       what that function takes and leaves (`sigs`): the call assigns no
+       local of this function, so a value put aside in a local before it
+       is still there at the release;
      - no two calls take the same event, unless they stand in the two arms
        of one `if` (`apart`): a run goes through one arm.
 
@@ -49,7 +56,11 @@
    function, that `rels` are the release routines' indices (the anchor
    file's `rcfns`), that `evs` are the frame's events of a kind that may be
    a release (`d`, `o`, `m`, `h`, `r` of the anchor file's `rc` line, which
-   the script reads), and GuardPath.v's own list for a path. *)
+   the script reads), and GuardPath.v's own list for a path. `sigs` is not
+   trusted as given: GuardSigs.v's `sigs_ok` has the kernel read the same
+   signatures from the module's type, import and function sections, in a
+   statement of its own per module; that a frame's table is part of the one
+   so checked is the script's join of the two answers. *)
 
 From Stdlib Require Import ZArith List Lia Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire.
@@ -123,14 +134,48 @@ Fixpoint rel_calls (fuel : nat) (rels : list Z) (bs : list Z) (pos : nat)
    window leave the block it starts in (one way to the call; an acquire asks
    only that an instruction exists). Here the window says what the call is
    handed, so it must lie on every way to the call: `pdec`. *)
-Definition rnode_ok (alloc r : Z) (bs : list Z) (h : holder) : bool :=
-  match pdec alloc (S (length bs + 0)) bs [] [] with
+(* What a release call is handed, as a certificate says it. A release frees:
+   the certificate names the very word, and the memory and the globals are
+   the ones the call finds (a word read before a write or a call on the way
+   is not the word the block holds at the release). *)
+Inductive rholder : Type :=
+  | RLocal (l : Z)        (* what local `l` holds *)
+  | RWord (l off : Z)     (* the 32-bit word at `off` of the block local `l` holds, in the memory at the call *)
+  | RGlobal (g : Z).      (* what global `g` holds at the call *)
+
+Definition rheld (h : rholder) (e : list (Z * ptm)) (m g : nat) (t : ptm) : bool :=
+  match h with
+  | RLocal l => ptm_eqb t (plook e l)
+  | RWord l off =>
+      match t with
+      | XM v op off' a => (op =? 40) && (off' =? off) && Nat.eqb v m && ptm_eqb a (plook e l)
+      | _ => false
+      end
+  | RGlobal x =>
+      match t with
+      | XG v x' => (x' =? x) && Nat.eqb v g
+      | _ => false
+      end
+  end.
+
+(* The same in the machine's own terms: `mv` and `gv` number the memory and
+   the globals the call finds. *)
+Definition rhanded (mem : nat -> Z -> Z -> Z) (G : nat -> Z -> Z) (mv gv : nat)
+                   (h : rholder) (loc : Z -> Z) (a : Z) : Prop :=
+  match h with
+  | RLocal l => a = loc l
+  | RWord l off => a = mem mv 40 (u32 (loc l) + off)
+  | RGlobal x => a = G gv x
+  end.
+
+Definition rnode_ok (sigs : list (Z * (nat * bool))) (alloc r : Z) (bs : list Z) (h : rholder) : bool :=
+  match pdecs sigs alloc (S (length bs + 0)) bs [] [] with
   | Some (ws, FCall f) =>
       (f =? r)
       && match prun ws (mkP [] [] [] O O O []) with
          | Some s =>
              match pstk s with
-             | t :: _ => held h (penv s) t
+             | t :: _ => rheld h (penv s) (pmem s) (pglo s) t
              | [] => false
              end
          | None => false
@@ -138,16 +183,16 @@ Definition rnode_ok (alloc r : Z) (bs : list Z) (h : holder) : bool :=
   | _ => false
   end.
 
-Theorem rnode_sound : forall alloc r bs h,
-  rnode_ok alloc r bs h = true ->
+Theorem rnode_sound : forall sigs alloc r bs h,
+  rnode_ok sigs alloc r bs h = true ->
   exists ws,
-    pdec alloc (S (length bs + 0)) bs [] [] = Some (ws, FCall r)
+    pdecs sigs alloc (S (length bs + 0)) bs [] [] = Some (ws, FCall r)
     /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
          qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
-         exists a rr, stk = a :: rr /\ handed mem G h loc a.
+         exists a rr, stk = a :: rr /\ rhanded mem G mv gv h loc a.
 Proof.
-  intros alloc r bs h H. unfold rnode_ok in H.
-  destruct (pdec alloc (S (length bs + 0)) bs [] []) as [[ws f]|] eqn:Ed; [| discriminate H].
+  intros sigs alloc r bs h H. unfold rnode_ok in H.
+  destruct (pdecs sigs alloc (S (length bs + 0)) bs [] []) as [[ws f]|] eqn:Ed; [| discriminate H].
   destruct f as [| | off w | off w | f]; try discriminate H.
   apply andb_prop in H. destruct H as [Hf H]. apply Z.eqb_eq in Hf. subst f.
   exists ws. split; [reflexivity |].
@@ -157,26 +202,31 @@ Proof.
   { cbn [sim penv pstk pfacts pver pmem pglo pallocs map app den_log plook pden].
     repeat split; auto. }
   pose proof (prun_sound L0 G mem ret hav jv uo bo ws under _ _ s _ H0 Es Hrun) as Hs.
-  cbn [sim] in Hs. destruct Hs as (Hstk & Hl & _).
+  cbn [sim] in Hs. destruct Hs as (Hstk & Hl & _ & _ & Hm & Hg & _).
   destruct (pstk s) as [|t rr] eqn:Et; [discriminate H |].
   exists (pden L0 G mem ret hav jv uo bo t), (map (pden L0 G mem ret hav jv uo bo) rr ++ under).
   split; [subst stk; reflexivity |].
-  destruct h as [l | l | g]; cbn [held handed] in *.
+  destruct h as [l | l off | g]; cbn [rheld rhanded] in *.
   - apply ptm_eqb_eq in H. subst t. symmetry. apply Hl.
   - destruct t as [x | v1 g1 | z | v1 op1 off1 a1 | k | k x | k | o a1 | o a1 b1 | a1 b1 c1];
       try discriminate H.
-    apply andb_prop in H. destruct H as [Ho H]. apply Z.eqb_eq in Ho. subst op1.
-    apply ptm_eqb_eq in H. subst a1.
-    exists v1, off1. cbn [pden]. rewrite <- Hl. reflexivity.
+    apply andb_prop in H. destruct H as [H Ha].
+    apply andb_prop in H. destruct H as [H Hv].
+    apply andb_prop in H. destruct H as [Ho Hoff].
+    apply Z.eqb_eq in Ho. apply Z.eqb_eq in Hoff. apply Nat.eqb_eq in Hv.
+    apply ptm_eqb_eq in Ha. subst op1 off1 v1 a1.
+    cbn [pden]. rewrite <- Hl. rewrite Hm. reflexivity.
   - destruct t as [x | v1 g1 | z | v1 op1 off1 a1 | k | k x | k | o a1 | o a1 b1 | a1 b1 c1];
       try discriminate H.
-    apply Z.eqb_eq in H. subst g1. exists v1. reflexivity.
+    apply andb_prop in H. destruct H as [Hx Hv].
+    apply Z.eqb_eq in Hx. apply Nat.eqb_eq in Hv. subst g1 v1.
+    cbn [pden]. rewrite Hg. reflexivity.
 Qed.
 
 (* ── one call's certificate ── *)
 
 Inductive rcert : Type :=
-  | RNamed (e : nat) (h : holder) (a : nat)
+  | RNamed (e : nat) (h : rholder) (a : nat)
        (* event number `e` names a local; `h` is a holder that name stands
           for; the window starts at byte `a` and ends in the call *)
   | RFree (e : nat).
@@ -185,17 +235,22 @@ Inductive rcert : Type :=
 Definition ev_of (c : rcert) : nat :=
   match c with RNamed e _ _ => e | RFree e => e end.
 
-(* The holders a recorded name stands for (the recorder's pseudo locals: a
-   C-319 cell is 0xA000_0000 | local, a global 0xC000_0000 | global; a plain
-   local's value, or the occupant of the cell that local holds). *)
-Definition names (h : holder) (n : Z) : bool :=
+(* What a recorded name stands for. A plain name is a local: what the local
+   holds, or a word of the PAYLOAD of the block it holds (offset 12 or more:
+   an element, a field; never one of the block's own three header words).
+   The recorder's pseudo locals: 0xA000_0000 | local is the occupant of the
+   C-319 cell that local holds, its first payload word; 0xC000_0000 | global
+   is a global. *)
+Definition names (h : rholder) (n : Z) : bool :=
   match h with
-  | HLocal l => (l =? n) && (n <? 2684354560)
-  | HCell l => ((l =? n) && (n <? 2684354560)) || ((n =? 2684354560 + l) && (0 <=? l) && (l <? 536870912))
-  | HGlobal g => (n =? 3221225472 + g) && (0 <=? g) && (g <? 1073741824)
+  | RLocal l => (l =? n) && (n <? 2684354560)
+  | RWord l off =>
+      ((l =? n) && (n <? 2684354560) && (12 <=? off))
+      || ((n =? 2684354560 + l) && (0 <=? l) && (l <? 536870912) && (off =? 12))
+  | RGlobal g => (n =? 3221225472 + g) && (0 <=? g) && (g <? 1073741824)
   end.
 
-Definition rel_ok1 (alloc : Z) (body : list Z) (evs : list (option Z))
+Definition rel_ok1 (sigs : list (Z * (nat * bool))) (alloc : Z) (body : list Z) (evs : list (option Z))
                    (call : nat * nat * Z) (c : rcert) : bool :=
   let '(p, used, r) := call in
   match c with
@@ -210,7 +265,7 @@ Definition rel_ok1 (alloc : Z) (body : list Z) (evs : list (option Z))
           names h n
           && (a <=? p)%nat
           && starts (S (length body)) body a
-          && rnode_ok alloc r (sub body a (p + used - a)) h
+          && rnode_ok sigs alloc r (sub body a (p + used - a)) h
       | _ => false
       end
   end.
@@ -259,18 +314,18 @@ Fixpoint distinct (body : list Z) (xs : list ((nat * nat * Z) * rcert)) : bool :
 
 (* ── the frame ── *)
 
-Definition release_ok (alloc : Z) (rels : list Z) (body : list Z)
+Definition release_ok (sigs : list (Z * (nat * bool))) (alloc : Z) (rels : list Z) (body : list Z)
                       (evs : list (option Z)) (cs : list rcert) : bool :=
   match rel_calls (S (length body)) rels body O false [] with
   | Some calls =>
       Nat.eqb (length calls) (length cs)
-      && forallb (fun x => rel_ok1 alloc body evs (fst x) (snd x)) (combine calls cs)
+      && forallb (fun x => rel_ok1 sigs alloc body evs (fst x) (snd x)) (combine calls cs)
       && distinct body (combine calls cs)
   | None => false
   end.
 
 (* What a certificate says of its call, in the machine's own terms. *)
-Definition says (alloc : Z) (body : list Z) (evs : list (option Z))
+Definition says (sigs : list (Z * (nat * bool))) (alloc : Z) (body : list Z) (evs : list (option Z))
                 (call : nat * nat * Z) (c : rcert) : Prop :=
   let '(p, used, r) := call in
   match c with
@@ -280,36 +335,36 @@ Definition says (alloc : Z) (body : list Z) (evs : list (option Z))
         nth_error evs e = Some (Some n)
         /\ names h n = true
         /\ exists ws,
-             pdec alloc (S (length (sub body a (p + used - a)) + 0)) (sub body a (p + used - a)) [] []
+             pdecs sigs alloc (S (length (sub body a (p + used - a)) + 0)) (sub body a (p + used - a)) [] []
              = Some (ws, FCall r)
              /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
                   qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
-                  exists x rr, stk = x :: rr /\ handed mem G h loc x
+                  exists x rr, stk = x :: rr /\ rhanded mem G mv gv h loc x
   end.
 
-Lemma rel_ok1_sound : forall alloc body evs call c,
-  rel_ok1 alloc body evs call c = true -> says alloc body evs call c.
+Lemma rel_ok1_sound : forall sigs alloc body evs call c,
+  rel_ok1 sigs alloc body evs call c = true -> says sigs alloc body evs call c.
 Proof.
-  intros alloc body evs [[p used] r] c H. unfold rel_ok1 in H. unfold says.
+  intros sigs alloc body evs [[p used] r] c H. unfold rel_ok1 in H. unfold says.
   destruct c as [e h a | e].
   - destruct (nth_error evs e) as [[n|]|] eqn:En; try discriminate H.
     apply andb_prop in H. destruct H as [H Hn].
     apply andb_prop in H. destruct H as [H _].
     apply andb_prop in H. destruct H as [Hnm _].
     exists n. split; [reflexivity |]. split; [exact Hnm |].
-    exact (rnode_sound alloc r (sub body a (p + used - a)) h Hn).
+    exact (rnode_sound sigs alloc r (sub body a (p + used - a)) h Hn).
   - destruct (nth_error evs e) as [[n|]|] eqn:En; try discriminate H. reflexivity.
 Qed.
 
-Theorem release_sound : forall alloc rels body evs cs,
-  release_ok alloc rels body evs cs = true ->
+Theorem release_sound : forall sigs alloc rels body evs cs,
+  release_ok sigs alloc rels body evs cs = true ->
   exists calls,
     rel_calls (S (length body)) rels body O false [] = Some calls
     /\ length calls = length cs
-    /\ (forall call c, In (call, c) (combine calls cs) -> says alloc body evs call c)
+    /\ (forall call c, In (call, c) (combine calls cs) -> says sigs alloc body evs call c)
     /\ distinct body (combine calls cs) = true.
 Proof.
-  intros alloc rels body evs cs H. unfold release_ok in H.
+  intros sigs alloc rels body evs cs H. unfold release_ok in H.
   destruct (rel_calls (S (length body)) rels body O false []) as [calls|] eqn:Ec; [| discriminate H].
   apply andb_prop in H. destruct H as [H Hd].
   apply andb_prop in H. destruct H as [Hl Hf].
@@ -318,7 +373,7 @@ Proof.
   split; [| exact Hd].
   intros call c Hin.
   rewrite forallb_forall in Hf.
-  exact (rel_ok1_sound alloc body evs call c (Hf (call, c) Hin)).
+  exact (rel_ok1_sound sigs alloc body evs call c (Hf (call, c) Hin)).
 Qed.
 
 Print Assumptions release_sound.
@@ -328,78 +383,149 @@ Print Assumptions release_sound.
 (* `local.get 0 ; call 7 ; end`, function 7 a release routine, the record
    holding one release of local 0. *)
 Example a_recorded_release_is_accepted :
-  release_ok 99 [7] [ 32; 0; 16; 7; 11 ] [ Some 0 ] [ RNamed O (HLocal 0) O ] = true.
+  release_ok [] 99 [7] [ 32; 0; 16; 7; 11 ] [ Some 0 ] [ RNamed O (RLocal 0) O ] = true.
 Proof. vm_compute. reflexivity. Qed.
 
 (* The record holds a release of local 1; the call releases local 0. *)
 Example a_release_of_another_local_is_refused :
-  release_ok 99 [7] [ 32; 0; 16; 7; 11 ] [ Some 1 ] [ RNamed O (HLocal 0) O ] = false.
+  release_ok [] 99 [7] [ 32; 0; 16; 7; 11 ] [ Some 1 ] [ RNamed O (RLocal 0) O ] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 Example nor_may_the_certificate_name_the_recorded_local_and_point_at_another :
-  release_ok 99 [7] [ 32; 0; 16; 7; 11 ] [ Some 1 ] [ RNamed O (HLocal 1) O ] = false.
+  release_ok [] 99 [7] [ 32; 0; 16; 7; 11 ] [ Some 1 ] [ RNamed O (RLocal 1) O ] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* A release the record does not hold at all: no certificate can be given,
    and none is no answer. *)
 Example a_release_with_no_event_is_refused :
-  release_ok 99 [7] [ 32; 0; 16; 7; 11 ] [] [] = false.
+  release_ok [] 99 [7] [ 32; 0; 16; 7; 11 ] [] [] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* `local.get 0 ; call 7 ; local.get 0 ; call 7 ; end`: one recorded release,
    two calls. The second has no event of its own. *)
 Example a_doubled_release_is_refused :
-  release_ok 99 [7] [ 32; 0; 16; 7; 32; 0; 16; 7; 11 ] [ Some 0 ]
-    [ RNamed O (HLocal 0) O; RNamed O (HLocal 0) 4%nat ] = false.
+  release_ok [] 99 [7] [ 32; 0; 16; 7; 32; 0; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RLocal 0) O; RNamed O (RLocal 0) 4%nat ] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* With two recorded releases it is two events. *)
 Example two_recorded_releases_are_two_calls :
-  release_ok 99 [7] [ 32; 0; 16; 7; 32; 0; 16; 7; 11 ] [ Some 0; Some 0 ]
-    [ RNamed O (HLocal 0) O; RNamed 1%nat (HLocal 0) 4%nat ] = true.
+  release_ok [] 99 [7] [ 32; 0; 16; 7; 32; 0; 16; 7; 11 ] [ Some 0; Some 0 ]
+    [ RNamed O (RLocal 0) O; RNamed 1%nat (RLocal 0) 4%nat ] = true.
 Proof. vm_compute. reflexivity. Qed.
 
 (* `local.get 1 ; if ; local.get 0 ; call 7 ; else ; local.get 0 ; call 7 ;
    end ; end`: one recorded release, a call in each arm. A run goes through
    one of them. *)
 Example the_two_arms_of_an_if_share_one_event :
-  release_ok 99 [7] [ 32; 1; 4; 64; 32; 0; 16; 7; 5; 32; 0; 16; 7; 11; 11 ] [ Some 0 ]
-    [ RNamed O (HLocal 0) 4%nat; RNamed O (HLocal 0) 9%nat ] = true.
+  release_ok [] 99 [7] [ 32; 1; 4; 64; 32; 0; 16; 7; 5; 32; 0; 16; 7; 11; 11 ] [ Some 0 ]
+    [ RNamed O (RLocal 0) 4%nat; RNamed O (RLocal 0) 9%nat ] = true.
 Proof. vm_compute. reflexivity. Qed.
 
 (* `local.get 1 ; if ; local.get 0 ; call 7 ; end ; local.get 0 ; call 7 ;
    end`: the second call follows the `if`; a run may make both. *)
 Example a_call_after_the_if_does_not_share_with_one_inside :
-  release_ok 99 [7] [ 32; 1; 4; 64; 32; 0; 16; 7; 11; 32; 0; 16; 7; 11 ] [ Some 0 ]
-    [ RNamed O (HLocal 0) 4%nat; RNamed O (HLocal 0) 9%nat ] = false.
+  release_ok [] 99 [7] [ 32; 1; 4; 64; 32; 0; 16; 7; 11; 32; 0; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RLocal 0) 4%nat; RNamed O (RLocal 0) 9%nat ] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* `local.get 0 ; call 7 ; return ; local.get 0 ; call 7 ; end`: the second
    call is after a `return` in its block. It is not live and needs no event. *)
 Example a_call_after_a_return_is_not_live :
-  release_ok 99 [7] [ 32; 0; 16; 7; 15; 32; 0; 16; 7; 11 ] [ Some 0 ]
-    [ RNamed O (HLocal 0) O ] = true.
+  release_ok [] 99 [7] [ 32; 0; 16; 7; 15; 32; 0; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RLocal 0) O ] = true.
 Proof. vm_compute. reflexivity. Qed.
 
 (* `local.get 1 ; if ; return ; end ; local.get 0 ; call 7 ; end`: a `return`
    inside an `if` leaves the code after the `if` live. *)
 Example a_return_inside_an_if_stops_only_that_arm :
-  release_ok 99 [7] [ 32; 1; 4; 64; 15; 11; 32; 0; 16; 7; 11 ] [] [] = false.
+  release_ok [] 99 [7] [ 32; 1; 4; 64; 15; 11; 32; 0; 16; 7; 11 ] [] [] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* An event that names nothing takes any release call. *)
 Example an_unnamed_event_takes_any_call :
-  release_ok 99 [7] [ 32; 0; 40; 2; 12; 16; 7; 11 ] [ None ] [ RFree O ] = true.
+  release_ok [] 99 [7] [ 32; 0; 40; 2; 12; 16; 7; 11 ] [ None ] [ RFree O ] = true.
 Proof. vm_compute. reflexivity. Qed.
 
 (* A call of a function that is no release routine is not asked about. *)
 Example a_call_of_another_function_needs_no_event :
-  release_ok 99 [7] [ 32; 0; 16; 8; 26; 11 ] [] [] = true.
+  release_ok [] 99 [7] [ 32; 0; 16; 8; 26; 11 ] [] [] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 0 ; local.set 5 ; local.get 1 ; call 8 ; drop ; local.get 5 ;
+   call 7 ; end`: local 0's value is put aside in local 5, function 8 is
+   called (one operand, one value left), and the release is handed local 5.
+   The record names local 0. The call of function 8 assigns no local of this
+   function, so local 5 still holds what local 0 holds: with function 8's
+   signature the window starts at the copy and shows it. *)
+Example a_copy_made_before_a_call_is_still_the_holders_value :
+  release_ok [(8, (1%nat, true))] 99 [7] [ 32; 0; 33; 5; 32; 1; 16; 8; 26; 32; 5; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RLocal 0) O ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Without the signature no window passes the call, and one that starts
+   after it shows only "local 5". *)
+Example and_a_window_that_starts_after_the_call_does_not_show_it :
+  release_ok [] 99 [7] [ 32; 0; 33; 5; 32; 1; 16; 8; 26; 32; 5; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RLocal 0) 9%nat ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 0 ; i32.load offset=12 ; local.set 5 ; local.get 1 ; call 8 ;
+   drop ; local.get 5 ; call 7 ; end`: the occupant of the cell local 0 holds
+   was read BEFORE function 8 is called and is released after it. The call
+   may have written the cell: what was read is not known to be the occupant
+   at the release, and the certificate is refused. *)
+Example a_word_read_before_a_call_is_not_the_word_at_the_release :
+  release_ok [(8, (1%nat, true))] 99 [7]
+    [ 32; 0; 40; 2; 12; 33; 5; 32; 1; 16; 8; 26; 32; 5; 16; 7; 11 ] [ Some 2684354560 ]
+    [ RNamed O (RWord 0 12) O ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* A signature that takes one operand too many empties the stack: no path. *)
+Example a_signature_the_stack_cannot_pay_is_no_path :
+  release_ok [(8, (2%nat, true))] 99 [7] [ 32; 0; 33; 5; 32; 1; 16; 8; 26; 32; 5; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RLocal 0) O ] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* `local.get 0 ; i32.load offset=12 ; call 7 ; end`: the occupant of the
    cell local 0 holds, recorded under the cell's pseudo local. *)
 Example a_cell_occupant_is_released_under_the_cells_name :
-  release_ok 99 [7] [ 32; 0; 40; 2; 12; 16; 7; 11 ] [ Some 2684354560 ]
-    [ RNamed O (HCell 0) O ] = true.
+  release_ok [] 99 [7] [ 32; 0; 40; 2; 12; 16; 7; 11 ] [ Some 2684354560 ]
+    [ RNamed O (RWord 0 12) O ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The same call under a plain name: a word of the payload of the block
+   local 0 holds (an element, a field). *)
+Example a_payload_word_is_released_under_the_locals_name :
+  release_ok [] 99 [7] [ 32; 0; 40; 2; 16; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RWord 0 16) O ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 0 ; i32.load offset=4 ; call 7 ; end`: the block's LENGTH word
+   handed to the release routine. The record's "release of local 0" does not
+   stand for a header word of the block local 0 holds. *)
+Example a_header_word_is_no_release_of_the_local :
+  release_ok [] 99 [7] [ 32; 0; 40; 2; 4; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RWord 0 4) O ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Nor may the certificate name one word and the call be handed another. *)
+Example nor_is_the_word_at_another_offset_the_word_named :
+  release_ok [] 99 [7] [ 32; 0; 40; 2; 4; 16; 7; 11 ] [ Some 0 ]
+    [ RNamed O (RWord 0 12) O ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* A cell's occupant is its first payload word and no other. *)
+Example a_cells_occupant_is_at_offset_twelve :
+  release_ok [] 99 [7] [ 32; 0; 40; 2; 16; 16; 7; 11 ] [ Some 2684354560 ]
+    [ RNamed O (RWord 0 16) O ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 0 ; i32.load offset=12 ; local.get 0 ; local.get 1 ; i32.store
+   offset=12 ; call 7 ; end`: the occupant is read, the cell is overwritten,
+   and what was read is released. It is the OLD occupant: not the word the
+   cell holds at the call. *)
+Example a_word_read_before_a_store_is_not_the_word_at_the_release :
+  release_ok [] 99 [7] [ 32; 0; 40; 2; 12; 32; 0; 32; 1; 54; 2; 12; 16; 7; 11 ] [ Some 2684354560 ]
+    [ RNamed O (RWord 0 12) O ] = false.
 Proof. vm_compute. reflexivity. Qed.
