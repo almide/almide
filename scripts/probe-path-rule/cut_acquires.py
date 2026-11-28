@@ -30,6 +30,13 @@ module with no rc_inc routine: no call is one of it), a certificate being
 `G<global>:<start>:<length>`: the window's first byte and length in the body; and
 `P<i>-<j>` saying certificates number i and j (from 0, in the order printed) are an
 alternative of the record that shares one call.
+
+An acquire named after a local and still not placed may take a call that is handed what
+ANOTHER call left (`x = f(x, ..); rc_inc(x)`), when that call was passed the local's value
+and the function it calls hands that parameter back on every exit:
+`R<local>:<parameter>:<parameters>:<start>:<length to the end of the call>:<length from there
+to the end of the rc_inc call>:<function>:<its body, bytes joined by commas>`
+(GuardAcquire.v's `rcert_ok`). These stand after every other certificate.
 """
 import os
 import sys
@@ -202,34 +209,122 @@ def windows(ins, sh, base, j, alloc):
     return plain, then, other
 
 
-def main():
-    m = W.Module(sys.argv[1])
-    inc, alloc, frames = read_anchors(sys.argv[2])
-    alloc = CP.NONE if alloc is None else alloc
-    for pos in sorted(frames):
-        named = acquires_in(frames[pos])
-        names = [n for n, _ in named]
-        if not names or pos >= len(m.bodies):
-            continue
-        try:
-            ins = W.instructions(m, pos)
-        except W.Unread as e:
-            print(f"UNREAD {pos} {e}")
-            continue
-        sh = CP.Shape(ins)
-        base = ins[0].at
-        calls = []
+def returns_param(m, f, cache):
+    """(parameter, how many parameters, body bytes) when function index f leaves one value and
+    hands back one of its parameters on every exit, the way GuardAcquire's `ret_walk` reads
+    it: the parameter is never assigned; every `return`, and the `end` that closes the body,
+    directly follows `local.get` of it; no tail call, no `br_table`, no branch out of the
+    body. None otherwise."""
+    if f in cache:
+        return cache[f]
+    cache[f] = None
+    k = f - m.nimp
+    if k < 0 or k >= len(m.bodies):
+        return None
+    params, results = m.sig(f)
+    if len(results) != 1:
+        return None
+    try:
+        ins = W.instructions(m, k)
+    except W.Unread:
+        return None
+    for p in range(len(params)):
+        ok, depth = True, 0
         for j, x in enumerate(ins):
-            if x.op != 0x10 or x.imm != inc or inc is None:
-                continue
-            calls.append(windows(ins, sh, base, j, alloc))
-        want = [wanted(n) for n in names]
-        plain = [(i, c[0]) for i, c in enumerate(calls) if c[0] is not None]
-        got = match(want, [n for _, n in plain])
-        placed = {e: plain[k][1] for e, k in got.items()}       # acquire -> ((start, length), holders)
-        taken = {plain[k][0] for k in got.values()}                # calls in use
-        pairs = []
-        left = [e for e in range(len(names)) if e not in placed]
+            got = j > 0 and ins[j - 1].op == 0x20 and ins[j - 1].imm == p
+            if x.op in (0x21, 0x22) and x.imm == p:
+                ok = False
+            elif x.op in (0x12, 0x13, 0x0E):
+                ok = False
+            elif x.op in (0x0C, 0x0D) and x.imm >= depth:
+                ok = False
+            elif x.op == 0x0F and not got:
+                ok = False
+            elif x.op in (0x02, 0x03, 0x04):
+                depth += 1
+            elif x.op == 0x0B:
+                if depth == 0:
+                    ok = j == len(ins) - 1 and got
+                else:
+                    depth -= 1
+            if not ok:
+                break
+        if ok:
+            cache[f] = (p, len(params), m.bytes[ins[0].at:ins[-1].end])
+            break
+    return cache[f]
+
+
+def returned(m, ins, sh, base, j, alloc, inc, n, cache):
+    """A certificate that the rc_inc call at j is handed the value local n held, by way of a
+    call that hands its parameter back: (n, parameter, parameters, start, first window's
+    length, second window's length, the function called, its body). None when the bytes
+    before j do not read that way."""
+    us = CP.units(ins, sh, j, alloc, 200)
+    if any(ins[first].op == 0x03 and sh.end.get(first, -1) >= j for first, _, _ in us):
+        return None
+    c = (us[-1][0] if us else j) - 1
+    if c < 0 or ins[c].op != 0x10 or ins[c].imm in (alloc, inc):
+        return None
+    f = ins[c].imm
+    rp = returns_param(m, f, cache)
+    if rp is None:
+        return None
+    k, npar, fbody = rp
+    # from the call to the rc_inc call, on a stack that holds what the call left
+    try:
+        after = CP.Run(ins, sh, c + 1, j, alloc, [("J", 0)], 1)
+    except IndexError:
+        return None
+    if not after.stk or after.stk[-1] != ("J", 0):
+        return None
+    # the longest window before the call that leaves it every operand
+    us = CP.units(ins, sh, c, alloc, 200)
+    for i, (first, _, _) in enumerate(us):
+        if ins[first].op == 0x03 and sh.end.get(first, -1) >= c:
+            us = us[:i]
+            break
+    best = None
+    for cut in range(len(us), 0, -1):
+        depth, ok = 0, True
+        for first, eff, need in reversed(us[:cut]):
+            if depth < need:
+                ok = False
+                break
+            depth += eff
+        if ok and depth >= npar:
+            best = us[cut - 1][0]
+            break
+    if best is None:
+        return None
+    try:
+        before = CP.Run(ins, sh, best, c, alloc)
+    except IndexError:
+        return None
+    if len(before.stk) < npar or before.stk[len(before.stk) - npar + k] != before.look(n):
+        return None
+    return (n, k, npar, ins[best].at - base, ins[c].end - ins[best].at, ins[j].end - ins[c].end, f, fbody)
+
+
+def place(where, names, named, want, calls, call_at, pairs_first):
+    """Give the frame's acquires their calls. Returns (acquire -> ((start, length), holders),
+    the pairs that share one call, acquire -> a certificate of the handed-back kind, the
+    acquires left). `pairs_first`: look for what two arms of an alternative share before
+    giving each acquire a call of its own (neither order is the better one for every frame;
+    the kernel judges whichever is proposed)."""
+    m, ins, sh, base, alloc, inc, handed = where
+    placed, taken, pairs, rets = {}, set(), [], {}
+    left = list(range(len(names)))
+
+    def one_each():
+        free = [(i, c[0]) for i, c in enumerate(calls) if c[0] is not None and i not in taken]
+        got = match([want[e] for e in left], [n for _, n in free])
+        for q, k in got.items():
+            placed[left[q]] = free[k][1]
+            taken.add(free[k][0])
+        left[:] = [e for e in left if e not in placed]
+
+    def shared():
         # two acquires of one alternative, the two arm windows of one call nothing else took
         for a in list(left):
             if a not in left:
@@ -255,17 +350,74 @@ def main():
                     left.remove(a)
                     left.remove(b)
                     break
-        # an acquire still left: one arm window of a call nothing else took
-        for a in list(left):
-            for i, (_, t, o) in enumerate(calls):
-                if i in taken:
-                    continue
-                pick = t if t is not None and want[a] & t[1] else o if o is not None and want[a] & o[1] else None
-                if pick is not None:
-                    placed[a] = pick
-                    taken.add(i)
-                    left.remove(a)
-                    break
+
+    if pairs_first:
+        shared()
+        one_each()
+    else:
+        one_each()
+        shared()
+    # an acquire still left: one arm window of a call nothing else took
+    for a in list(left):
+        for i, (_, t, o) in enumerate(calls):
+            if i in taken:
+                continue
+            pick = t if t is not None and want[a] & t[1] else o if o is not None and want[a] & o[1] else None
+            if pick is not None:
+                placed[a] = pick
+                taken.add(i)
+                left.remove(a)
+                break
+    # an acquire still left, named after a local: a call nothing else took that is handed
+    # what another call left, when that call was passed the local's value and the function
+    # it calls hands that parameter back
+    for a in list(left):
+        n = names[a]
+        if n & CELL_HOLDER == CELL_HOLDER or n & GLOBAL_HOLDER == GLOBAL_HOLDER:
+            continue
+        for i, j in enumerate(call_at):
+            if i in taken:
+                continue
+            r = returned(m, ins, sh, base, j, alloc, inc, n, handed)
+            if r is not None:
+                rets[a] = r
+                taken.add(i)
+                left.remove(a)
+                break
+    return placed, pairs, rets, left
+
+
+def main():
+    m = W.Module(sys.argv[1])
+    inc, alloc, frames = read_anchors(sys.argv[2])
+    alloc = CP.NONE if alloc is None else alloc
+    handed = {}
+    for pos in sorted(frames):
+        named = acquires_in(frames[pos])
+        names = [n for n, _ in named]
+        if not names or pos >= len(m.bodies):
+            continue
+        try:
+            ins = W.instructions(m, pos)
+        except W.Unread as e:
+            print(f"UNREAD {pos} {e}")
+            continue
+        sh = CP.Shape(ins)
+        base = ins[0].at
+        calls, call_at = [], []
+        for j, x in enumerate(ins):
+            if x.op != 0x10 or x.imm != inc or inc is None:
+                continue
+            calls.append(windows(ins, sh, base, j, alloc))
+            call_at.append(j)
+        want = [wanted(n) for n in names]
+        where = (m, ins, sh, base, alloc, inc, handed)
+        placed, pairs, rets, left = place(where, names, named, want, calls, call_at, False)
+        if left:
+            # the other order: what two arms of an alternative share first, then one call each
+            again = place(where, names, named, want, calls, call_at, True)
+            if len(again[3]) < len(left):
+                placed, pairs, rets, left = again
         certs, order = [], {}
         for e, n in enumerate(names):
             if e in placed:
@@ -274,10 +426,13 @@ def main():
                 order[e] = len(certs)
                 certs.append(f"{h}:{start}:{length}")
         certs += [f"P{order[a]}-{order[b]}" for a, b in pairs]
-        missing = [str(names[e]) for e in range(len(names)) if e not in placed]
+        for e in sorted(rets):
+            n, k, npar, start, n1, n2, f, fbody = rets[e]
+            certs.append(f"R{n}:{k}:{npar}:{start}:{n1}:{n2}:{f}:{','.join(str(b) for b in fbody)}")
+        missing = [str(names[e]) for e in range(len(names)) if e not in placed and e not in rets]
         body = m.bytes[base:ins[-1].end]
         ncalls = len(calls)
-        print(f"FRAME {pos} {pos + m.nimp} {alloc} {CP.NONE if inc is None else inc} {len(placed)}/{len(names)} {ncalls} | "
+        print(f"FRAME {pos} {pos + m.nimp} {alloc} {CP.NONE if inc is None else inc} {len(placed) + len(rets)}/{len(names)} {ncalls} | "
               f"{' '.join(certs) or '-'} | {' '.join(missing) or '-'} | {' '.join(str(b) for b in body)}")
 
 

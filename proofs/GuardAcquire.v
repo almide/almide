@@ -334,6 +334,190 @@ Qed.
 
 Print Assumptions acquire_alt_sound.
 
+(* ── a share taken on what a call handed back ──
+
+   `x = f(x, ..)` and then `rc_inc(x)`: the record names the share after the
+   variable, and the instruction is handed the RESULT of a call. That result
+   is the variable's value when the function called hands back the parameter
+   it was given — which is read from that function's own bytes. *)
+
+(* The body hands back parameter `p` on every exit: `p` is never assigned;
+   every `return`, and the `end` that closes the body, directly follows
+   `local.get p`; there is no tail call, no `br_table`, and no branch whose
+   label reaches the body itself. `prev`: the instruction before was
+   `local.get p`. Computed, with no theorem of its own: nothing in these
+   files gives a whole function body a meaning. *)
+Fixpoint ret_walk (fuel : nat) (p : Z) (depth : Z) (prev : bool) (bs : list Z) : bool :=
+  match fuel with
+  | O => false
+  | S f =>
+      match bs with
+      | [] => false
+      | op :: r =>
+          if (op =? 18) || (op =? 19) || (op =? 14) then false
+          else if op =? 15 then prev && ret_walk f p depth false r
+          else if (op =? 12) || (op =? 13) then
+            match uleb 5 r with
+            | Some (l, r') => (l <? depth) && ret_walk f p depth false r'
+            | None => false
+            end
+          else if op =? 32 then
+            match uleb 5 r with
+            | Some (x, r') => ret_walk f p depth (x =? p) r'
+            | None => false
+            end
+          else
+            match step1 bs with
+            | Some (w, r') =>
+                match w with
+                | WSet x => negb (x =? p) && ret_walk f p depth false r'
+                | WOpen => ret_walk f p (depth + 1) false r'
+                | WEnd =>
+                    if depth =? 0 then prev && (match r' with [] => true | _ :: _ => false end)
+                    else ret_walk f p (depth - 1) false r'
+                | _ => ret_walk f p depth false r'
+                end
+            | None => false
+            end
+      end
+  end.
+
+Definition returns_param_ok (fbody : list Z) (p : Z) : bool :=
+  ret_walk (S (length fbody)) p 0 false fbody.
+
+(* A certificate of this kind: the local `l` whose value is passed; which
+   parameter (`k`, from 0) of how many (`np`); a first window (start `a`,
+   length `n1`) that ends in the call of `f`; a second (the `n2` bytes after
+   it) that ends in the call of the rc_inc routine; `f` and its body. *)
+Definition rcert : Type := (Z * nat * nat * nat * nat * nat * Z * list Z)%type.
+
+Definition rcert_ok (alloc inc : Z) (body : list Z) (c : rcert) : bool :=
+  let '(l, k, np, a, n1, n2, f, fb) := c in
+  let w1 := sub body a n1 in
+  let w2 := sub body (a + n1) n2 in
+  (a + n1 + n2 <=? length body)%nat
+  && starts (S (length body)) body a
+  && (k <? np)%nat
+  && negb (f =? inc)
+  && returns_param_ok fb (Z.of_nat k)
+  && match pdec alloc (S (length w1 + 0)) w1 [] [] with
+     | Some (ws, FCall g) =>
+         (g =? f)
+         && match prun ws (mkP [] [] [] O O O []) with
+            | Some s =>
+                match nth_error (pstk s) (np - 1 - k) with
+                | Some t => ptm_eqb t (plook (penv s) l)
+                | None => false
+                end
+            | None => false
+            end
+     | _ => false
+     end
+  && match pdec alloc (S (length w2 + 0)) w2 [] [] with
+     | Some (ws, FCall g) =>
+         (g =? inc)
+         && match prun ws (mkP [] [XJ O] [] 1 O O []) with
+            | Some s =>
+                match pstk s with
+                | t :: _ => ptm_eqb t (XJ O)
+                | [] => false
+                end
+            | None => false
+            end
+     | _ => false
+     end.
+
+(* What `rcert_ok` computed, in the machine's terms. In every run of the
+   first window that reaches the call of `f`, the value `np - 1 - k` below
+   the top of the stack (the call's parameter `k`) is the value local `l`
+   holds; and in every run of the second window from a stack with a value
+   `R` on top (what that call left), the rc_inc routine is handed `R`. That
+   `R` IS the parameter is `returns_param_ok`'s reading of `f`'s body, and
+   that `f` takes `np` parameters and leaves one value is the module's type
+   section, which the script reads. That `fb` is the body of function `f`
+   is, like `body` being the frame's, what the script cut from the module:
+   nothing here checks it. *)
+Theorem rcert_sound : forall alloc inc body l k np a n1 n2 f fb,
+  rcert_ok alloc inc body (l, k, np, a, n1, n2, f, fb) = true ->
+  returns_param_ok fb (Z.of_nat k) = true
+  /\ exists ws1 ws2,
+       pdec alloc (S (length (sub body a n1) + 0)) (sub body a n1) [] [] = Some (ws1, FCall f)
+       /\ pdec alloc (S (length (sub body (a + n1) n2) + 0)) (sub body (a + n1) n2) [] [] = Some (ws2, FCall inc)
+       /\ (forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
+             qrun G mem ret hav jv uo bo ws1 (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
+             nth_error stk (np - 1 - k) = Some (loc l))
+       /\ (forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
+             qrun G mem ret hav jv uo bo ws2 (L0, jv O :: under, 1%nat, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
+             exists r, stk = jv O :: r).
+Proof.
+  intros alloc inc body l k np a n1 n2 f fb H. unfold rcert_ok in H.
+  apply andb_prop in H. destruct H as [H H2].
+  apply andb_prop in H. destruct H as [H H1].
+  apply andb_prop in H. destruct H as [_ Hret].
+  split; [exact Hret |].
+  destruct (pdec alloc (S (length (sub body a n1) + 0)) (sub body a n1) [] []) as [[ws1 f1]|] eqn:Ed1;
+    [| discriminate H1].
+  destruct f1 as [| | off1 w1 | off1 w1 | g1]; try discriminate H1.
+  apply andb_prop in H1. destruct H1 as [Hg1 H1]. apply Z.eqb_eq in Hg1. subst g1.
+  destruct (pdec alloc (S (length (sub body (a + n1) n2) + 0)) (sub body (a + n1) n2) [] []) as [[ws2 f2]|] eqn:Ed2;
+    [| discriminate H2].
+  destruct f2 as [| | off2 w2 | off2 w2 | g2]; try discriminate H2.
+  apply andb_prop in H2. destruct H2 as [Hg2 H2]. apply Z.eqb_eq in Hg2. subst g2.
+  exists ws1, ws2. split; [reflexivity |]. split; [reflexivity |]. split.
+  - intros L0 G mem ret hav jv uo bo under loc stk v mv gv log Hrun.
+    destruct (prun ws1 (mkP [] [] [] O O O [])) as [s|] eqn:Es; [| discriminate H1].
+    assert (H0 : sim L0 G mem ret hav jv uo bo under (mkP [] [] [] O O O []) (L0, under, O, O, O, [])).
+    { cbn [sim penv pstk pfacts pver pmem pglo pallocs map app den_log plook pden].
+      repeat split; auto. }
+    pose proof (prun_sound L0 G mem ret hav jv uo bo ws1 under _ _ s _ H0 Es Hrun) as Hs.
+    cbn [sim] in Hs. destruct Hs as (Hstk & Hl & _).
+    destruct (nth_error (pstk s) (np - 1 - k)) as [t|] eqn:En; [| discriminate H1].
+    apply ptm_eqb_eq in H1. subst t.
+    subst stk. rewrite nth_error_app1.
+    + rewrite (map_nth_error (pden L0 G mem ret hav jv uo bo) _ _ En). rewrite Hl. reflexivity.
+    + rewrite length_map. apply nth_error_Some. rewrite En. discriminate.
+  - intros L0 G mem ret hav jv uo bo under loc stk v mv gv log Hrun.
+    destruct (prun ws2 (mkP [] [XJ O] [] 1 O O [])) as [s|] eqn:Es; [| discriminate H2].
+    assert (H0 : sim L0 G mem ret hav jv uo bo under (mkP [] [XJ O] [] 1 O O [])
+                     (L0, jv O :: under, 1%nat, O, O, [])).
+    { cbn [sim penv pstk pfacts pver pmem pglo pallocs map app den_log plook pden].
+      repeat split; auto. }
+    pose proof (prun_sound L0 G mem ret hav jv uo bo ws2 under _ _ s _ H0 Es Hrun) as Hs.
+    cbn [sim] in Hs. destruct Hs as (Hstk & _).
+    destruct (pstk s) as [|t r] eqn:Et; [discriminate H2 |].
+    apply ptm_eqb_eq in H2. subst t.
+    exists (map (pden L0 G mem ret hav jv uo bo) r ++ under).
+    subst stk. reflexivity.
+Qed.
+
+Print Assumptions rcert_sound.
+
+(* The frame, with certificates of both kinds: every one holds, and every
+   two of them end in different calls or are a listed alternative in the two
+   arms of one `if`. A certificate of the second kind takes its place among
+   the others by its second window. *)
+Definition rplace (c : rcert) : cert :=
+  let '(l, _, _, a, n1, n2, _, _) := c in (HLocal l, (a + n1)%nat, n2).
+
+Definition acquire_full (alloc inc : Z) (body : list Z) (cs : list cert)
+                        (ps : list (nat * nat)) (rs : list rcert) : bool :=
+  forallb (cert_ok alloc inc body) cs
+  && forallb (rcert_ok alloc inc body) rs
+  && shares_ok body ps O (cs ++ map rplace rs).
+
+Theorem acquire_full_sound : forall alloc inc body cs ps rs,
+  acquire_full alloc inc body cs ps rs = true ->
+  forallb (cert_ok alloc inc body) cs = true
+  /\ (forall c, In c rs -> rcert_ok alloc inc body c = true)
+  /\ shares_ok body ps O (cs ++ map rplace rs) = true.
+Proof.
+  intros alloc inc body cs ps rs H. unfold acquire_full in H.
+  apply andb_prop in H. destruct H as [H Hs].
+  apply andb_prop in H. destruct H as [Hc Hr].
+  split; [exact Hc |]. split; [| exact Hs].
+  intros c Hin. rewrite forallb_forall in Hr. exact (Hr c Hin).
+Qed.
+
 (* ── the other answer: too few calls ── *)
 
 (* How many instructions of `bs` are a call of function `f`, a tail call
@@ -444,4 +628,63 @@ Proof. vm_compute. reflexivity. Qed.
 
 Example one_call_is_not_short_of_one_acquire :
   acquire_short 10 [ 65; 0; 26; 32; 3; 33; 10; 32; 10; 16; 10; 32; 10; 26 ] 1 = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* ── a share taken on what a call handed back ──
+
+   `local.get 3 ; local.get 5 ; call 9 ; local.set 3 ; local.get 3 ; call 7`:
+   function 9 takes two parameters and its body is `local.get 0 ; end`, so
+   what it leaves is the value local 3 held, and the rc_inc routine (7) is
+   handed that. *)
+Example hands_its_parameter_back : returns_param_ok [ 32; 0; 11 ] 0 = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Example hands_it_back_on_an_early_return : returns_param_ok [ 32; 0; 15; 32; 0; 11 ] 0 = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Example a_share_on_what_the_call_handed_back :
+  acquire_full 4 7 [ 32; 3; 32; 5; 16; 9; 33; 3; 32; 3; 16; 7; 11 ] [] []
+    [ (3, 0%nat, 2%nat, 0%nat, 6%nat, 6%nat, 9, [ 32; 0; 11 ]) ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Refused: a body that hands back another parameter; one that assigns the
+   parameter first; one that leaves through a branch; one whose `return`
+   follows something else. *)
+Example refuses_another_parameter : returns_param_ok [ 32; 1; 11 ] 0 = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_an_assigned_parameter : returns_param_ok [ 32; 1; 33; 0; 32; 0; 11 ] 0 = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_a_branch_out_of_the_body :
+  returns_param_ok [ 2; 64; 32; 1; 12; 1; 11; 32; 0; 11 ] 0 = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_a_return_of_something_else :
+  returns_param_ok [ 32; 1; 15; 32; 0; 11 ] 0 = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Refused: the certificate names the parameter the callee does not hand
+   back; the local it names is not the one passed there; the rc_inc routine
+   is handed something other than what the call left; and a call that is
+   already another certificate's. *)
+Example refuses_the_wrong_parameter :
+  acquire_full 4 7 [ 32; 3; 32; 5; 16; 9; 33; 3; 32; 3; 16; 7; 11 ] [] []
+    [ (5, 1%nat, 2%nat, 0%nat, 6%nat, 6%nat, 9, [ 32; 0; 11 ]) ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_a_local_not_passed_there :
+  acquire_full 4 7 [ 32; 3; 32; 5; 16; 9; 33; 3; 32; 3; 16; 7; 11 ] [] []
+    [ (5, 0%nat, 2%nat, 0%nat, 6%nat, 6%nat, 9, [ 32; 0; 11 ]) ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_a_share_on_something_else :
+  acquire_full 4 7 [ 32; 3; 32; 5; 16; 9; 33; 3; 32; 5; 16; 7; 11 ] [] []
+    [ (3, 0%nat, 2%nat, 0%nat, 6%nat, 6%nat, 9, [ 32; 0; 11 ]) ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_a_call_another_certificate_has :
+  acquire_full 4 7 [ 32; 3; 32; 5; 16; 9; 33; 3; 32; 3; 16; 7; 11 ]
+    [ (HLocal 3, 6%nat, 6%nat) ] []
+    [ (3, 0%nat, 2%nat, 0%nat, 6%nat, 6%nat, 9, [ 32; 0; 11 ]) ] = false.
 Proof. vm_compute. reflexivity. Qed.

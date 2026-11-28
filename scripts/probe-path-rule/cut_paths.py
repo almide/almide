@@ -193,9 +193,12 @@ def units(ins, sh, j, alloc, cap):
 class Run:
     """The symbolic run of instructions s..j-1 as `pdec` and `prun` do it."""
 
-    def __init__(self, ins, sh, s, j, alloc):
-        self.env, self.stk, self.reads = {}, [], set()
-        self.ver = self.mem = self.glo = 0
+    def __init__(self, ins, sh, s, j, alloc, stk=(), ver=0):
+        # `stk` / `ver`: a run that starts on a stack that already holds values (what a call
+        # before the window left), the unknowns below `ver` being theirs
+        self.env, self.stk, self.reads = {}, list(stk), set()
+        self.ver = ver
+        self.mem = self.glo = 0
         self.loop = None
         self.seen = set()
         self.alloc = alloc
