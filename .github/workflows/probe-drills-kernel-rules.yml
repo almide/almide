@@ -1,0 +1,87 @@
+name: Probe — the kernel's rules against the re-injection drills
+# A one-off measurement on its own branch. Not a gate.
+#
+# The drills of proofs/fixtures/<witness>/reinject/ are compiler patches that
+# put one defect back each, with a program that shows it; on develop each is a
+# standing test that the byte-level check refuses the module. They were not
+# written with the kernel's rules in view. Here each drill's program is
+# emitted by the unpatched compiler and by the patched one, and every rule
+# of the kernel is asked whether it tells the two modules apart.
+on:
+  push:
+    branches: [probe/drills-kernel-rules]
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    name: List the drills
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      drills: ${{ steps.names.outputs.drills }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: names
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import glob, json, os
+          names = []
+          for d in "rc-witness anchors-witness bounds-witness fields-witness init-witness".split():
+              for p in sorted(glob.glob(f"proofs/fixtures/{d}/reinject/*.patch")):
+                  names.append(f"{d}.{os.path.basename(p)[:-len('.patch')]}")
+          print("drills=" + json.dumps(names))
+          PY
+
+  drill:
+    name: ${{ matrix.drill }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        drill: ${{ fromJSON(needs.list.outputs.drills) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.97.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          workspaces: "."
+          prefix-key: "trust-spine"
+      - name: Emit both modules and ask the kernel
+        env:
+          DRILL_DIRS: rc-witness anchors-witness bounds-witness fields-witness init-witness
+          ONLY: ${{ matrix.drill }}
+        run: bash scripts/probe-replay-path-rule.sh "$RUNNER_TEMP/path"
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drill-${{ matrix.drill }}
+          path: |
+            ${{ runner.temp }}/path/summary.tsv
+            ${{ runner.temp }}/path/acquire-summary.tsv
+            ${{ runner.temp }}/path/view-summary.tsv
+            ${{ runner.temp }}/path/*.frames.tsv
+            ${{ runner.temp }}/path/*.views.tsv
+            ${{ runner.temp }}/path/*.ranges.tsv
+          retention-days: 30
+          if-no-files-found: warn

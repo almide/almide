@@ -35,7 +35,8 @@ export LIMIT="${PATH_GOAL_SECONDS:-300}"
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardPathShipped.v \
-      && coqc -Q . AlmideTrust GuardAcquire.v && coqc -Q . AlmideTrust GuardView.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardAcquire.v && coqc -Q . AlmideTrust GuardView.v \
+      && coqc -Q . AlmideTrust GuardField.v && coqc -Q . AlmideTrust GuardTag.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -58,11 +59,28 @@ export -f one
 
 : > "$OUT/summary.tsv"
 build || { echo "the unpatched tree does not build"; exit 1; }
-for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-replay/*.patch; do
-  name="$(basename "$p" .patch)"
+# DRILL_DIRS="<dir> ...": instead of the replayed bugs, the re-injection
+# drills of proofs/fixtures/<dir>/reinject/ (each a patch and a program of the
+# same name, written to test the byte-level check). A drill is named
+# <dir>.<patch name>.
+if [ -n "${DRILL_DIRS:-}" ]; then
+  PATCHES=()
+  for d in $DRILL_DIRS; do
+    for p in proofs/fixtures/"$d"/reinject/*.patch; do [ -f "$p" ] && PATCHES+=("$p"); done
+  done
+else
+  PATCHES=(proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-replay/*.patch)
+fi
+for p in "${PATCHES[@]}"; do
+  if [ -n "${DRILL_DIRS:-}" ]; then
+    name="$(basename "$(dirname "$(dirname "$p")")").$(basename "$p" .patch)"
+    repro="${p%.patch}.almd"
+  else
+    name="$(basename "$p" .patch)"
+    issue="${name%%-*}"
+    repro="$(ls proofs/fixtures/heap-check/reinject/"$issue"-*.almd 2>/dev/null | head -1)"
+  fi
   case " ${ONLY:-$name} " in *" $name "*) ;; *) continue ;; esac
-  issue="${name%%-*}"
-  repro="$(ls proofs/fixtures/heap-check/reinject/"$issue"-*.almd 2>/dev/null | head -1)"
   [ -f "$repro" ] || { echo "== $name: no reproduction"; continue; }
   if ! git apply --check "$p" 2>/dev/null; then
     echo "== $name ($p): the patch no longer applies"
@@ -136,6 +154,32 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/view-summary.tsv" | sed 's/^/   /'
+  # The field rule (proofs/GuardField.v) and the tag rule (proofs/GuardTag.v):
+  # every instruction the FIELDS witness locates is an access of its field
+  # inside its layout, and a variant's field past the tag is accessed only
+  # where the block's tag word is its case. Both read the bundle's witness.
+  F="$OUT/$name.field"
+  mkdir -p "$F"
+  if python3 -I "$TOOLS/cut_fields.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.bundle" "$OUT/$name.base/a.anchors" > "$F/base.cut" 2> "$F/base.err" \
+     && python3 -I "$TOOLS/cut_fields.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.bundle" "$OUT/$name.bug/a.anchors" > "$F/bug.cut" 2> "$F/bug.err"; then
+    python3 -I "$TOOLS/field_goals.py" "$F" "unpatched=$F/base.cut" "defect=$F/bug.cut" | sed 's/^/   /'
+    find "$F" -maxdepth 1 -name 'F_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    python3 -I "$TOOLS/two_sided.py" field "$F" "$name" | sed 's/^/   /'
+  else
+    echo "   the field cutter failed: $(head -n 1 "$F/base.err" "$F/bug.err" 2>/dev/null | cut -c1-200 | tr '\n' ' ')"
+    echo "   VERDICT $name: the field rule gives no verdict: the cutter could not read a witness"
+  fi
+  G2="$OUT/$name.tag"
+  mkdir -p "$G2"
+  if python3 -I "$TOOLS/cut_tags.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.bundle" "$OUT/$name.base/a.anchors" > "$G2/base.cut" 2> "$G2/base.err" \
+     && python3 -I "$TOOLS/cut_tags.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.bundle" "$OUT/$name.bug/a.anchors" > "$G2/bug.cut" 2> "$G2/bug.err"; then
+    python3 -I "$TOOLS/tag_goals.py" "$G2" "unpatched=$G2/base.cut" "defect=$G2/bug.cut" | sed 's/^/   /'
+    find "$G2" -maxdepth 1 -name 'T_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    python3 -I "$TOOLS/two_sided.py" tag "$G2" "$name" | sed 's/^/   /'
+  else
+    echo "   the tag cutter failed: $(head -n 1 "$G2/base.err" "$G2/bug.err" 2>/dev/null | cut -c1-200 | tr '\n' ' ')"
+    echo "   VERDICT $name: the tag rule gives no verdict: the cutter could not read a witness"
+  fi
 done
 echo "== view rule summary (replay, module, sha, counted globals, with a closed list, functions with a call that may rebind one, such calls, accepted, refused, out of time)"
 cat "$OUT/view-summary.tsv" 2>/dev/null
