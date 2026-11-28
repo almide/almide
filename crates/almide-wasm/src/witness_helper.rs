@@ -122,7 +122,7 @@ pub(crate) fn finish(hw: Option<HelperWitness>, w: Option<WitnessRecorder>, fp: 
     // The bundle's coverage record places the helper's body by this name.
     crate::witness::anchor::name(anchor_serial, &hw.name);
     if audited(&w, &fp, f) {
-        push_recorded(&hw.name, &w);
+        push_recorded(&hw.name, w);
         crate::witness::rc::frame(anchor_serial, &hw.name);
     } else {
         push_decline(&hw.name, &format!("{}:rc-unrecorded", hw.kind));

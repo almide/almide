@@ -40,8 +40,9 @@ fn build(n: usize) -> (u64, String) {
     almide_wasm::witness::start_collecting();
     let before = almide_wasm::witness::path_walk_steps();
     let bytes = almide_wasm::emit_program(&ir).expect("the structural leg lowers the probe");
-    let steps = almide_wasm::witness::path_walk_steps() - before;
+    // The path walk runs when the sink is read (witness.rs `Cert`).
     let certs = almide_wasm::witness::take();
+    let steps = almide_wasm::witness::path_walk_steps() - before;
     assert!(!certs.is_empty(), "the armed build recorded no witness");
     let out = run_wasm(&bytes).expect("run");
     assert_eq!(out.exit, 0, "{}", out.stderr);
