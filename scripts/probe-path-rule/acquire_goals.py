@@ -4,7 +4,9 @@
   acquire_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
 
 For a frame whose acquires are all placed: <work>/A_<n>.v (`Example c : acquire_ok <alloc>
-<rc_inc> [body] [certificates] = true. Proof. vm_compute. reflexivity. Qed.`). For a frame
+<rc_inc> [body] [certificates] = true. Proof. vm_compute. reflexivity. Qed.`; `acquire_alt`
+with the pairs when two certificates are an alternative that shares one call; `acquire_full`
+with the `R` certificates when a share is taken on what a call handed back). For a frame
 with an acquire not placed whose body holds fewer calls of the rc_inc routine than the frame
 has named acquires: <work>/S_<n>.v (`Example c : acquire_short <rc_inc> [body] <acquires> =
 true.`), the kernel's own count. <work>/index.tsv has one line per frame with a named
@@ -18,6 +20,7 @@ import sys
 
 CERT = re.compile(r"^([LCG])(\d+):(\d+):(\d+)$")
 PAIR = re.compile(r"^P(\d+)-(\d+)$")
+RET = re.compile(r"^R(\d+):(\d+):(\d+):(\d+):(\d+):(\d+):(\d+):(\d+(?:,\d+)*)$")
 KIND = {"L": "HLocal", "C": "HCell", "G": "HGlobal"}
 HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire.\n"
         "From Stdlib Require Import ZArith List.\nImport ListNotations.\nOpen Scope Z_scope.\n\n")
@@ -53,11 +56,17 @@ def main():
                 else:
                     rows.append(("-", label, pos, func, total, placed, left))
                 continue
-            cs, ps = [], []
+            cs, ps, rs = [], [], []
             for c in certs.split():
                 p = PAIR.match(c)
                 if p:
                     ps.append(f"({p.group(1)}%nat, {p.group(2)}%nat)")
+                    continue
+                r = RET.match(c)
+                if r:
+                    l, k, npar, a, n1, n2, fn, fb = r.groups()
+                    rs.append(f"({l}, {k}%nat, {npar}%nat, {a}%nat, {n1}%nat, {n2}%nat, {fn}, "
+                              f"[{'; '.join(fb.split(','))}])")
                     continue
                 m = CERT.match(c)
                 if not m:
@@ -66,7 +75,10 @@ def main():
             name = f"A_{na:05d}"
             na += 1
             # with an alternative of the record sharing one call: `acquire_alt` and its pairs
-            stated = (f"acquire_alt {alloc} {inc}\n  [{bs}]\n  [{'; '.join(cs)}]\n  [{'; '.join(ps)}]" if ps
+            # and with a share taken on what a call handed back: `acquire_full`
+            stated = (f"acquire_full {alloc} {inc}\n  [{bs}]\n  [{'; '.join(cs)}]\n  [{'; '.join(ps)}]\n"
+                      f"  [{'; '.join(rs)}]" if rs
+                      else f"acquire_alt {alloc} {inc}\n  [{bs}]\n  [{'; '.join(cs)}]\n  [{'; '.join(ps)}]" if ps
                       else f"acquire_ok {alloc} {inc}\n  [{bs}]\n  [{'; '.join(cs)}]")
             with open(f"{work}/{name}.v", "w", encoding="utf-8") as f:
                 f.write(HEAD + f"Example c : {stated} = true.\n"
