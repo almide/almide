@@ -266,18 +266,55 @@ fn availability_rows() -> &'static std::collections::BTreeMap<String, AvailRow> 
     use std::collections::BTreeMap;
     use std::sync::OnceLock;
     static ROWS: OnceLock<BTreeMap<String, AvailRow>> = OnceLock::new();
-    ROWS.get_or_init(|| {
-        let toml = include_str!("../../proofs/target-availability.toml");
-        let mut out = BTreeMap::new();
-        for block in toml.split("\n[[unavailable]]\n").skip(1) {
-            let legs = block.lines().find_map(|l| l.strip_prefix("legs = [")).unwrap_or("").to_string();
-            let row = AvailRow { legs, block: block.to_string() };
-            if let Some(fn_name) = row.field("fn") {
-                out.insert(fn_name, row);
+    ROWS.get_or_init(|| parse_availability_rows(include_str!("../../proofs/target-availability.toml")))
+}
+
+/// The rows of an availability table's text. Split on the `[[unavailable]]`
+/// header LINE, whatever the line ending: a checkout with CRLF endings (git's
+/// default on Windows) has no `\n[[unavailable]]\n`, and a split on it read
+/// the whole table as no rows there, so no row walled any leg.
+fn parse_availability_rows(toml: &str) -> std::collections::BTreeMap<String, AvailRow> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut blocks: Vec<String> = Vec::new();
+    for line in toml.lines() {
+        if line == "[[unavailable]]" {
+            blocks.push(String::new());
+        } else if let Some(b) = blocks.last_mut() {
+            b.push_str(line);
+            b.push('\n');
+        }
+    }
+    for block in blocks {
+        let legs = block.lines().find_map(|l| l.strip_prefix("legs = [")).unwrap_or("").to_string();
+        let row = AvailRow { legs, block };
+        if let Some(fn_name) = row.field("fn") {
+            out.insert(fn_name, row);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod availability_rows_tests {
+    use super::parse_availability_rows;
+
+    /// The shipped table read with LF and with CRLF endings gives the same
+    /// rows, each walling the same legs (the CRLF read gave none before).
+    #[test]
+    fn the_table_reads_the_same_rows_with_crlf_line_endings() {
+        let lf = include_str!("../../proofs/target-availability.toml").replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let (a, b) = (parse_availability_rows(&lf), parse_availability_rows(&crlf));
+        assert!(a.len() > 10, "the LF read found {} rows", a.len());
+        assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+        for (k, row) in &a {
+            for leg in ["stock-p1", "embedded", "rustc-wasip1"] {
+                assert_eq!(row.walls(leg), b[k].walls(leg), "{k} on {leg}");
+                assert_eq!(row.alt_on(leg), b[k].alt_on(leg), "{k} alt on {leg}");
             }
         }
-        out
-    })
+        assert!(b["process.pid"].walls("rustc-wasip1"));
+    }
 }
 
 /// The reachable calls into a stdlib fn whose row walls `leg`, by key,
