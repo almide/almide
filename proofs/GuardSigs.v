@@ -177,7 +177,7 @@ Definition entry_ok (ts : list (nat * nat)) (fs : list Z) (e : Z * (nat * bool))
 
 Definition sigs_ok (types imps funcs : list Z) (sigs : list (Z * (nat * bool))) : bool :=
   match type_section types, import_section imps, function_section funcs with
-  | Some ts, Some is, Some fs => forallb (entry_ok ts (is ++ fs)) sigs
+  | Some ts, Some ims, Some fs => forallb (entry_ok ts (ims ++ fs)) sigs
   | _, _, _ => false
   end.
 
@@ -186,21 +186,21 @@ Definition sigs_ok (types imps funcs : list Z) (sigs : list (Z * (nat * bool))) 
 Theorem sigs_ok_sound : forall types imps funcs sigs x np res,
   sigs_ok types imps funcs sigs = true ->
   In (x, (np, res)) sigs ->
-  exists ts is fs nr,
+  exists ts ims fs nr,
     type_section types = Some ts
-    /\ import_section imps = Some is
+    /\ import_section imps = Some ims
     /\ function_section funcs = Some fs
-    /\ sig_in ts (is ++ fs) x = Some (np, nr)
+    /\ sig_in ts (ims ++ fs) x = Some (np, nr)
     /\ nr = (if res then 1%nat else 0%nat).
 Proof.
   intros types imps funcs sigs x np res H Hin. unfold sigs_ok in H.
   destruct (type_section types) as [ts|]; [| discriminate H].
-  destruct (import_section imps) as [is|]; [| discriminate H].
+  destruct (import_section imps) as [ims|]; [| discriminate H].
   destruct (function_section funcs) as [fs|]; [| discriminate H].
   rewrite forallb_forall in H. specialize (H _ Hin). unfold entry_ok in H.
-  destruct (sig_in ts (is ++ fs) x) as [[np' nr']|] eqn:Es; [| discriminate H].
+  destruct (sig_in ts (ims ++ fs) x) as [[np' nr']|] eqn:Es; [| discriminate H].
   apply andb_prop in H. destruct H as [Hn Hr]. apply Nat.eqb_eq in Hn. subst np'.
-  exists ts, is, fs, nr'.
+  exists ts, ims, fs, nr'.
   split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
   split; [exact Es |].
   destruct res; apply Nat.eqb_eq in Hr; exact Hr.
