@@ -37,7 +37,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardPathShipped.v \
       && coqc -Q . AlmideTrust GuardAcquire.v && coqc -Q . AlmideTrust GuardView.v \
       && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardSigs.v \
-      && coqc -Q . AlmideTrust GuardPathRefute.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardPathRefute.v && coqc -Q . AlmideTrust GuardPathDiff.v \
+      && coqc -Q . AlmideTrust GuardPathFalse.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -108,10 +109,11 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # The defect module's statements the kernel did not accept, in full (at most
   # thirty; first the ones whose counterpart in the unpatched module it
   # proved): `not proved` does not say a statement is false. Where
-  # proofs/fixtures/history-replay/refuted/ holds a proof of the NEGATION of
-  # the very same statement (one state that passes the path's tests and
-  # leaves the range outside the block: proofs/GuardPathRefute.v), the kernel
-  # checks it, and the statement is REFUTED.
+  # proofs/fixtures/history-replay/refuted/ holds a proof that the very same
+  # statement is FALSE (proofs/GuardPathFalse.v's `path_false`: the bytes are
+  # a path, and in one state, its memory given as bytes, every test on the
+  # path passes and the range lies outside the block), the kernel checks it,
+  # and the statement is REFUTED.
   if [ -s "$OUT/$name.ranges.tsv.lost" ]; then
     nref=0; npaired=0; nrefpaired=0
     while IFS= read -r g; do
