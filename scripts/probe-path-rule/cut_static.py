@@ -106,6 +106,13 @@ def main():
                     break
             if best is None:
                 continue
+            # most addresses are no constant: the longest window says so in one run
+            try:
+                whole = CP.Run(ins, sh, best, j, alloc)
+            except IndexError:
+                continue
+            if len(whole.stk) < need or const_of(whole.stk[-need]) is None:
+                continue
             # the shortest window that still shows the constant keeps the statement small:
             # the address expression's own instructions end the search from the access back
             pick = None
