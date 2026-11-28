@@ -31,8 +31,9 @@ frame with a live release call,
 
 <events>: per event that may be a release, in the record's order, the number it names or
 `-`. <certificates>: per call in the order the calls stand, `N<event>:<holder>:<start byte>`
-(holder `L<local>`, `C<local>`, `G<global>`), `F<event>` (an unnamed event), or `?` (no event
-could be given: the frame is not put to the kernel). <signatures>: per function a certificate's
+(holder `L<local>`: what the local holds; `W<local>.<offset>`: the word at that offset of the
+block the local holds, in the memory at the call; `G<global>`), `F<event>` (an unnamed event),
+or `?` (no event could be given: the frame is not put to the kernel). <signatures>: per function a certificate's
 window passes on its way, `<index>:<operands>:<results>`, or `-`.
 """
 import os
@@ -91,13 +92,35 @@ def events_of(evs):
     return out
 
 
-def stands_for(n):
-    """The holders a recorded name stands for (GuardRelease.v's `names`)."""
+def handed(run, top):
+    """What the call's operand is, as GuardRelease.v's `rheld` would accept it: `L<x>` when
+    local x holds it at the call; `W<x>.<off>` when it is the 32-bit word at `off` of the block
+    local x holds, read from the memory the call finds; `G<g>` global g as the call finds it."""
+    out = set()
+    now = {x: run.look(x) for x in run.seen}
+    for x, t in now.items():
+        if t == top:
+            out.add(f"L{x}")
+    if top[0] == "M" and top[2] == 0x28 and top[1] == run.mem:
+        for x, t in now.items():
+            if t == top[4]:
+                out.add(f"W{x}.{top[3]}")
+    if top[0] == "G" and top[1] == run.glo:
+        out.add(f"G{top[2]}")
+    return out
+
+
+def stands(n, h):
+    """Does the recorded name n stand for holder h (GuardRelease.v's `names`)? A plain name:
+    the local, or a word of the payload of the block it holds (offset 12 or more). The cell
+    pseudo local: that cell's first payload word. The global pseudo local: the global."""
     if n >= CA.GLOBAL_HOLDER:
-        return {f"G{n - CA.GLOBAL_HOLDER}"}
+        return h == f"G{n - CA.GLOBAL_HOLDER}"
     if n >= CA.CELL_HOLDER:
-        return {f"C{n - CA.CELL_HOLDER}"}
-    return {f"L{n}", f"C{n}"}
+        return h == f"W{n - CA.CELL_HOLDER}.12"
+    if h == f"L{n}":
+        return True
+    return h.startswith(f"W{n}.") and int(h.split(".")[1]) >= 12
 
 
 def match(calls, nev, fits, apart):
@@ -171,13 +194,17 @@ def main():
         sh = CP.Shape(ins)
         base = ins[0].at
         evs = events_of(frames[pos])
+        at = {x.at - base: i for i, x in enumerate(ins)}
         win = {}
         for j in calls:
+            win[j] = None
             if ins[j].op != 0x10:
-                win[j] = None
                 continue
             plain = CA.windows(ins, sh, base, j, alloc, arity)[0]
-            win[j] = plain            # ((start byte, length), holders) or None
+            if plain is None:
+                continue
+            run = CP.Run(ins, sh, at[plain[0][0]], j, alloc, arity=arity)
+            win[j] = (plain[0], handed(run, run.stk[-1]), run.passed)   # (start byte, length), holders, calls passed
         arm = {}
         for j in calls:
             a = {}
@@ -194,7 +221,7 @@ def main():
         def fits(j, e):
             if evs[e] is None:
                 return True
-            return win[j] is not None and bool(stands_for(evs[e]) & win[j][1])
+            return win[j] is not None and any(stands(evs[e], h) for h in win[j][1])
 
         got = match(calls, len(evs), fits, apart)
         certs = []
@@ -204,15 +231,14 @@ def main():
             elif evs[got[j]] is None:
                 certs.append(f"F{got[j]}")
             else:
-                h = sorted(stands_for(evs[got[j]]) & win[j][1])[0]
+                h = sorted(h for h in win[j][1] if stands(evs[got[j]], h))[0]
                 certs.append(f"N{got[j]}:{h}:{win[j][0][0]}")
         body = m.bytes[base:ins[-1].end]
         # the functions a window of a named certificate passes on its way: their signatures
-        at = {x.at - base: i for i, x in enumerate(ins)}
         passed = set()
         for j in calls:
             if j in got and evs[got[j]] is not None:
-                passed |= CP.Run(ins, sh, at[win[j][0][0]], j, alloc, arity=arity).passed
+                passed |= win[j][2]
         sigs = " ".join(f"{x}:{arity(x)[0]}:{arity(x)[1]}" for x in sorted(passed)) or "-"
         print(f"RELEASE {pos} {pos + m.nimp} {alloc} {len(got)}/{len(calls)} | {' '.join(str(r) for r in rel)} | "
               f"{' '.join('-' if n is None else str(n) for n in evs) or '-'} | {' '.join(certs)} | "

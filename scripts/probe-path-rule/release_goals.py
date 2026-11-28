@@ -24,10 +24,18 @@ import sys
 
 HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire GuardRelease GuardSigs.\n"
         "From Stdlib Require Import ZArith List.\nImport ListNotations.\nOpen Scope Z_scope.\n\n")
-NAMED = re.compile(r"^N(\d+):([LCG])(\d+):(\d+)$")
+NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
 SIG = re.compile(r"^(\d+):(\d+):([01])$")
-HOLDER = {"L": "HLocal", "C": "HCell", "G": "HGlobal"}
+
+
+def holder(n):
+    """A certificate's holder as GuardRelease.v spells it."""
+    if n.group(3) is not None:
+        return f"RLocal {n.group(3)}"
+    if n.group(4) is not None:
+        return f"RWord {n.group(4)} {n.group(5)}"
+    return f"RGlobal {n.group(6)}"
 
 
 def numbers(text):
@@ -78,7 +86,7 @@ def main():
             for c in cs:
                 n, f = NAMED.match(c), FREE.match(c)
                 if n:
-                    given.append(f"RNamed {n.group(1)}%nat ({HOLDER[n.group(2)]} {n.group(3)}) {n.group(4)}%nat")
+                    given.append(f"RNamed {n.group(1)}%nat ({holder(n)}) {n.group(7)}%nat")
                 elif f:
                     given.append(f"RFree {f.group(1)}%nat")
                 else:
