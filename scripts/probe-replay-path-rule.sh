@@ -35,10 +35,10 @@ export LIMIT="${PATH_GOAL_SECONDS:-300}"
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardPathShipped.v \
-      && coqc -Q . AlmideTrust GuardAcquire.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardAcquire.v && coqc -Q . AlmideTrust GuardView.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
-echo "== proofs/GuardPath.v, GuardPathShipped.v and GuardAcquire.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
 grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 12
 
 build() { cargo build -q -p almide-wasm --example emit_structural_bundle; }
@@ -120,7 +120,25 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/acquire-summary.tsv" | sed 's/^/   /'
+  # The view rule (proofs/GuardView.v): a function does not carry a value it
+  # read from a counted global (one the `rc` line names as a holder), with no
+  # share, into a call that may rebind that global. The cutter proposes, per
+  # counted global, the functions that may rebind it; the kernel checks the
+  # list against every function body (`rebinders_closed`), counts the calls
+  # itself (`rebind_points`) and judges every function (`views_ok`).
+  V="$OUT/$name.view"
+  mkdir -p "$V"
+  python3 -I "$TOOLS/cut_views.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$V/base.cut" || { echo "   the view cutter failed on the unpatched module"; continue; }
+  python3 -I "$TOOLS/cut_views.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$V/bug.cut" || { echo "   the view cutter failed on the defect module"; continue; }
+  python3 -I "$TOOLS/view_goals.py" "$V" "unpatched=$V/base.cut" "defect=$V/bug.cut" | sed 's/^/   /'
+  find "$V" -maxdepth 1 -name '[WVC]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  python3 -I "$TOOLS/view_verdicts.py" "$V" "$OUT/$name.views.tsv" --replay "$name" \
+    "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
+    "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
+    "$OUT/view-summary.tsv" | sed 's/^/   /'
 done
+echo "== view rule summary (replay, module, sha, counted globals, with a closed list, functions with a call that may rebind one, such calls, accepted, refused, out of time)"
+cat "$OUT/view-summary.tsv" 2>/dev/null
 echo "== acquire rule summary (replay, module, sha, frames with a named acquire, acquires, accepted, too few calls by the kernel's count, refused, with an acquire not placed, out of time)"
 cat "$OUT/acquire-summary.tsv" 2>/dev/null
 echo "== summary (replay, module, sha, ranges, proved, proved but not carried, not proved, no guess, header words, out of time, accesses with no path)"

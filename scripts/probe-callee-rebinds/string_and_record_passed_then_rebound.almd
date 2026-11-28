@@ -1,0 +1,34 @@
+// Probe: a function is passed a module-level String var that lives on the heap
+// and rebinds that var before it reads its parameter. Operands are values
+// (C-258): the parameter keeps the string it was passed.
+var gs: String = string.repeat("ab", 20)
+
+type Box = { name: String, n: Int }
+
+var gb: Box = Box { name: string.repeat("xy", 12), n: 1 }
+
+fn str_after_reset(s: String) -> String = {
+  gs = string.repeat("cd", 20)
+  let t = string.repeat("ef", 20)
+  s + "|" + t
+}
+
+fn box_after_reset(b: Box) -> String = {
+  gb = Box { name: string.repeat("zw", 12), n: 2 }
+  let t = string.repeat("uv", 12)
+  b.name + "|" + int.to_string(b.n) + "|" + t
+}
+
+fn name_after_reset(s: String) -> String = {
+  gb = Box { name: string.repeat("zw", 12), n: 2 }
+  let t = string.repeat("uv", 12)
+  s + "|" + t
+}
+
+fn main() -> Unit = {
+  println(str_after_reset(gs))
+  println(gs)
+  println(box_after_reset(gb))
+  gb = Box { name: string.repeat("xy", 12), n: 1 }
+  println(name_after_reset(gb.name))
+}

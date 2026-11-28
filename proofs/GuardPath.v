@@ -844,50 +844,77 @@ Definition memarg2 (bs : list Z) : option (Z * list Z) :=
 
 (* An arm that only computes, up to the `else` or `end` that closes it: its
    instructions (onto `acc`), how many values it leaves, which of the two
-   closed it, and the bytes after. It reads nothing below where it starts. *)
-Fixpoint parm (fuel : nat) (bs : list Z) (acc : list pin) (depth : Z)
-  : option (list pin * Z * Z * list Z) :=
+   closed it, the bytes after, and the locals it assigned. It reads nothing
+   below where it starts.
+
+   An arm may keep a value in a local on the way (`local.set`, `local.tee`):
+   `xs` collects the locals it assigned. The run reads BOTH arms, one after
+   the other, and only one of them ran: so the second arm is not let read a
+   local the first assigned (`bad`) unless it assigned it itself before, and
+   after the two arms every local either assigned is forgotten (`pdec`). *)
+Fixpoint parm (fuel : nat) (bs : list Z) (acc : list pin) (depth : Z) (xs bad : list Z)
+  : option (list pin * Z * Z * list Z * list Z) :=
   match fuel with
   | O => None
   | S f =>
       match bs with
       | [] => None
       | op :: r =>
-          if (op =? 5) || (op =? 11) then Some (acc, depth, op, r)
+          if (op =? 5) || (op =? 11) then Some (acc, depth, op, r, xs)
           else if op =? 32 then
-            match uleb 5 r with Some (x, r') => parm f r' (PGet x :: acc) (depth + 1) | None => None end
+            match uleb 5 r with
+            | Some (x, r') =>
+                if inb x bad && negb (inb x xs) then None
+                else parm f r' (PGet x :: acc) (depth + 1) xs bad
+            | None => None
+            end
+          else if op =? 33 then
+            match uleb 5 r with
+            | Some (x, r') =>
+                if 1 <=? depth then parm f r' (PSet x :: acc) (depth - 1) (x :: xs) bad else None
+            | None => None
+            end
+          else if op =? 34 then
+            match uleb 5 r with
+            | Some (x, r') =>
+                if 1 <=? depth then parm f r' (PTee x :: acc) depth (x :: xs) bad else None
+            | None => None
+            end
           else if op =? 35 then
-            match uleb 5 r with Some (x, r') => parm f r' (PGlobal x :: acc) (depth + 1) | None => None end
+            match uleb 5 r with Some (x, r') => parm f r' (PGlobal x :: acc) (depth + 1) xs bad | None => None end
           else if op =? 65 then
             match sleb 5 r with
-            | Some (z, r') => parm f r' (PConst (z mod M32) :: acc) (depth + 1)
+            | Some (z, r') => parm f r' (PConst (z mod M32) :: acc) (depth + 1) xs bad
             | None => None
             end
           else if op =? 66 then
             match sleb 10 r with
-            | Some (z, r') => parm f r' (PConst (z mod M64) :: acc) (depth + 1)
+            | Some (z, r') => parm f r' (PConst (z mod M64) :: acc) (depth + 1) xs bad
             | None => None
             end
           else if is_un op then
-            if 1 <=? depth then parm f r (PUn (uop_of op) :: acc) depth else None
+            if 1 <=? depth then parm f r (PUn (uop_of op) :: acc) depth xs bad else None
           else if is_bin op then
-            if 2 <=? depth then parm f r (PBin (bop_of op) :: acc) (depth - 1) else None
+            if 2 <=? depth then parm f r (PBin (bop_of op) :: acc) (depth - 1) xs bad else None
           else if (40 <=? op) && (op <=? 53) then
             match memarg2 r with
-            | Some (off, r') => if 1 <=? depth then parm f r' (PLoad op off :: acc) depth else None
+            | Some (off, r') => if 1 <=? depth then parm f r' (PLoad op off :: acc) depth xs bad else None
             | None => None
             end
           else None
       end
   end.
 
-(* Both arms of an `if` / `else` / `end`, each leaving one value. *)
-Definition pure_arms (f : nat) (bs : list Z) (acc : list pin) : option (list pin * list Z) :=
-  match parm f bs acc 0 with
-  | Some (acc1, d1, t1, r2) =>
+(* Both arms of an `if` / `else` / `end`, each leaving one value: their
+   instructions, the locals either assigned, and the bytes after. *)
+Definition pure_arms (f : nat) (bs : list Z) (acc : list pin)
+  : option (list pin * list Z * list Z) :=
+  match parm f bs acc 0 [] [] with
+  | Some (acc1, d1, t1, r2, xs1) =>
       if (d1 =? 1) && (t1 =? 5) then
-        match parm f r2 acc1 0 with
-        | Some (acc2, d2, t2, r3) => if (d2 =? 1) && (t2 =? 11) then Some (acc2, r3) else None
+        match parm f r2 acc1 0 [] xs1 with
+        | Some (acc2, d2, t2, r3, xs2) =>
+            if (d2 =? 1) && (t2 =? 11) then Some (acc2, xs1 ++ xs2, r3) else None
         | None => None
         end
       else None
@@ -1016,7 +1043,15 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
                           | SOut => pdec alloc f r2 rest (PZero :: acc)
                           | SAt _ xs' m' g' r3 =>
                               match (if is_val bt then pure_arms f r1 acc else None) with
-                              | Some (acc', r3') => pdec alloc f r3' rest (PPick :: acc')
+                              | Some (acc', txs, r3') =>
+                                  (* the value is picked first; then the locals
+                                     the arms assigned are forgotten: only one
+                                     arm ran *)
+                                  match txs with
+                                  | [] => pdec alloc f r3' rest (PPick :: acc')
+                                  | _ :: _ =>
+                                      pdec alloc f r3' rest (PHavoc txs false false false :: PPick :: acc')
+                                  end
                               | None =>
                                   pdec alloc f r3 rest (PHavoc xs' m' g' (is_val bt) :: PDrop :: acc)
                               end
