@@ -103,6 +103,15 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/summary.tsv" | sed 's/^/   /'
+  # The defect module's statements the kernel did not accept, in full (at most
+  # six): `not proved` does not say a statement is false, and a reader who
+  # wants to show one false needs its bytes.
+  if [ -s "$OUT/$name.ranges.tsv.lost" ]; then
+    head -n 6 "$OUT/$name.ranges.tsv.lost" | while IFS= read -r g; do
+      echo "   LOST-STATEMENT $name $g:"
+      sed -n '/^Example c/,/^Proof/p' "$G/$g.v" | sed 's/^/   | /'
+    done
+  fi
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc
   # routine (`rcfns`, first index) that is handed the value that local holds.

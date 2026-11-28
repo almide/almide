@@ -182,12 +182,20 @@ def main():
             lost.append((key, len(b), nb, nd, [(at, v, how) for at, v, how in d if v not in kernel]))
         elif sum(v == "proved" for _, v, _ in d) < sum(v == "proved" for _, v, _ in b):
             carry.append(key)
+    lost_goals = []
     for key, n, nb, nd, bad in lost:
         func, kind, sig, side = key
         print(f"  function {func}, {kind} {sig}, bytes {side}: {n} occurrence(s); proved {nb} in the unpatched "
               f"module, {nd} in the defect module")
         for at, v, how in bad:
-            print(f"    defect module, instruction {at}: {v} ({how})")
+            goals_tried = [g for g, _ in ranges[("defect", func, at, kind, sig, side)]]
+            lost_goals += [g for g in goals_tried if g not in lost_goals]
+            print(f"    defect module, instruction {at}: {v} ({how}; statement(s) {' '.join(goals_tried)})")
+    # the statements of the defect module the kernel did not accept, for whoever wants to show
+    # one of them FALSE (a state that passes the path's tests and leaves the range outside)
+    with open(out_path + ".lost", "w", encoding="utf-8") as f:
+        for g in lost_goals:
+            f.write(g + "\n")
     for func, kind, sig, side in carry:
         print(f"  function {func}, {kind} {sig}, bytes {side}: as many statements proved in both modules, fewer "
               f"carried in the defect module (the cutter's reading of what lies between; not counted)")
