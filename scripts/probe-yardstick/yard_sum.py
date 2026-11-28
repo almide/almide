@@ -15,6 +15,11 @@
                          range, verdict, ...): an access counts when every range of it is `proved`
   field/acc.tsv          field_goals.py's (goal, label, position, instruction, kind) and
   field/<goal>.rc        the kernel's answer for the frame's statement (`0 <seconds>`: accepted)
+  tag/acc.tsv, .rc       tag_goals.py's (goal, label, position, instruction): a variant field past
+                         the tag the kernel put under its tag test; such a field counts as a
+                         located field judged in full, any other stays `layout only`
+  static/acc.tsv, .rc    static_goals.py's (goal, label, position, instruction): an access at a
+                         constant address the kernel put below the heap
 
 A file that is missing counts nothing and is named in the output. The two columns:
 
@@ -113,6 +118,38 @@ def main():
             add("fields: a variant field past the tag (inside its layout; its tag test is not judged)" if k_ == "v"
                 else "fields", (label, int(pos), int(j)))
 
+    def accepted(sub):
+        """The accesses <dir>/<sub>/acc.tsv lists (goal, label, position, instruction) whose
+        statement the kernel accepted."""
+        ok, out = {}, []
+        for r in rows(f"{d}/{sub}/acc.tsv", missing):
+            if len(r) < 4:
+                continue
+            goal, label, pos, j = r[:4]
+            if goal not in ok:
+                try:
+                    ok[goal] = open(f"{d}/{sub}/{goal}.rc", encoding="utf-8").read().split()[0] == "0"
+                except OSError:
+                    ok[goal] = False
+            if ok[goal]:
+                out.append((label, int(pos), int(j)))
+        return out
+
+    # the tag rule: a variant field past the tag that the kernel put under its tag test is a
+    # located field judged in full (its layout by the field rule, its case by this one)
+    VAR = "fields: a variant field past the tag (inside its layout; its tag test is not judged)"
+    tagged = set()
+    for key in accepted("tag"):
+        if key in cls:
+            tagged.add(key)
+        else:
+            stray["tag tests"] += 1
+    under = judged[VAR] & tagged
+    judged["fields"] |= under
+    judged[VAR] -= under
+    for key in accepted("static"):
+        add("constant addresses", key)
+
     for p in missing:
         print(f"   MISSING, counted as nothing: {os.path.relpath(p, d)}")
     for rule, n in sorted(stray.items()):
@@ -121,8 +158,7 @@ def main():
         print("   bulk copies and fills are not in this count; the path rule's ranges for them: "
               + ", ".join(f"{k} {v} {n}" for (k, v), n in sorted(bulk.items())))
 
-    VAR = "fields: a variant field past the tag (inside its layout; its tag test is not judged)"
-    access_rules = ["windows", "fresh blocks", "loops", "fields", "paths"]
+    access_rules = ["windows", "fresh blocks", "loops", "fields", "constant addresses", "paths"]
     by_access = set().union(*(judged[r] for r in access_rules)) if judged else set()
 
     parts = {k for k, c in cls.items() if not c.startswith("recorded")}
@@ -139,6 +175,8 @@ def main():
         for r in access_rules:
             x = judged[r] & col
             print(f"   {r:<50} {len(x):>8}  {pct(len(x), n)}")
+        x = under & col
+        print(f"   (of the fields: a variant field under its tag test {len(x):>8}  {pct(len(x), n)})")
         x = judged[VAR] & col
         print(f"   fields, a variant field past the tag (layout only) {len(x):>8}  {pct(len(x), n)}")
         u = by_access & col
@@ -159,6 +197,17 @@ def main():
     print(f"   the path rule alone                                   {len(judged['paths']):>8}  {pct(len(judged['paths']), total)}")
     print(f"   the three checks and the path rule together           {len(gates | judged['paths']):>8}  {pct(len(gates | judged['paths']), total)}")
     print(f"   the field rule alone                                  {len(judged['fields']):>8}  {pct(len(judged['fields']), total)}")
+    print(f"   the static-area rule alone                            {len(judged['constant addresses']):>8}  {pct(len(judged['constant addresses']), total)}")
+    whole = collections.Counter()
+    for k in cls:
+        whole[(k[0], k[1])] += 1
+    hit = collections.Counter()
+    for k in acc_all:
+        hit[(k[0], k[1])] += 1
+    full = {f for f, n in whole.items() if hit[f] == n}
+    in_full = sum(whole[f] for f in full)
+    print(f"   functions whose EVERY load and store is judged: {len(full)} of {len(whole)} with one; they hold "
+          f"{in_full} of the {total} ({pct(in_full, total)})")
     print("   overlaps (accesses two checks both judge):")
     names = ["proven body"] + access_rules
     for i, a in enumerate(names):

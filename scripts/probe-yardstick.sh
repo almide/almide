@@ -47,7 +47,8 @@ cut)
   bash "$ROOT/scripts/probe-keep-corpus.sh" "$KEEP" || { echo "the corpus could not be kept"; exit 1; }
   cp "$KEEP/list.tsv" "$OUT/list.tsv"
   git -C "$ROOT" rev-parse HEAD > "$OUT/revision.txt"
-  mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/acc" "$OUT/st" "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/dumps"
+  mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/acc" "$OUT/st" \
+           "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/dumps"
   export KEEP
   cutone() {
     local n="$1" m="$KEEP/m/$1" alloc
@@ -61,6 +62,10 @@ cut)
       || { echo "acquire-cutter-failed" > "$OUT/st/$n"; return 0; }
     python3 -I "$TOOLS/cut_fields.py" "$m.wasm" "$m.bundle" "$m.anchors" > "$OUT/fld/$n.cut" 2> "$OUT/st/$n.fld-err" \
       || { echo "field-cutter-failed" > "$OUT/st/$n"; return 0; }
+    python3 -I "$TOOLS/cut_tags.py" "$m.wasm" "$m.bundle" "$m.anchors" > "$OUT/tagc/$n.cut" 2> "$OUT/st/$n.tag-err" \
+      || { echo "tag-cutter-failed" > "$OUT/st/$n"; return 0; }
+    python3 -I "$TOOLS/cut_static.py" "$m.wasm" "$m.anchors" > "$OUT/stc/$n.cut" 2> "$OUT/st/$n.static-err" \
+      || { echo "static-cutter-failed" > "$OUT/st/$n"; return 0; }
     echo "ok" > "$OUT/st/$n"
   }
   export -f cutone
@@ -68,12 +73,15 @@ cut)
   cut -f2 "$OUT/list.tsv" | xargs -P "${JOBS:-4}" -I{} bash -c 'cutone "$1"' _ {}
   echo "== listed and cut in $(( $(date +%s) - t0 )) s"
   : > "$OUT/modules.tsv"
-  PATHS=(); ACQS=(); FLDS=()
+  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=()
   while IFS=$'\t' read -r f n; do
     st="$(cat "$OUT/st/$n" 2>/dev/null || echo missing)"
     printf '%s\t%s\t%s\n' "$n" "$f" "$st" >> "$OUT/modules.tsv"
     if [ "$st" = ok ]; then
       PATHS+=("$n=$OUT/cut/$n.cut"); ACQS+=("$n=$OUT/acq/$n.cut"); FLDS+=("$n=$OUT/fld/$n.cut")
+      # a module with nothing for a rule to judge prints no line for it
+      if grep -q '^TAGS ' "$OUT/tagc/$n.cut"; then TAGS+=("$n=$OUT/tagc/$n.cut"); fi
+      if grep -q '^STATIC ' "$OUT/stc/$n.cut"; then STATICS+=("$n=$OUT/stc/$n.cut"); fi
     fi
   done < "$OUT/list.tsv"
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
@@ -86,6 +94,16 @@ cut)
   python3 -I "$TOOLS/acquire_goals.py" "$OUT/acquire" "${ACQS[@]}" | sed 's/^/   /' || exit 1
   echo "== field rule statements"
   python3 -I "$TOOLS/field_goals.py" "$OUT/field" "${FLDS[@]}" | sed 's/^/   /' || exit 1
+  echo "== tag rule statements (${#TAGS[@]} module(s))"
+  : > "$OUT/tag/index.tsv"; : > "$OUT/tag/acc.tsv"
+  if [ "${#TAGS[@]}" -gt 0 ]; then
+    python3 -I "$TOOLS/tag_goals.py" "$OUT/tag" "${TAGS[@]}" | sed 's/^/   /' || exit 1
+  fi
+  echo "== static-area rule statements (${#STATICS[@]} module(s))"
+  : > "$OUT/static/index.tsv"; : > "$OUT/static/acc.tsv"
+  if [ "${#STATICS[@]}" -gt 0 ]; then
+    python3 -I "$TOOLS/static_goals.py" "$OUT/static" "${STATICS[@]}" | sed 's/^/   /' || exit 1
+  fi
   # The dumps the four checks read: `MODULE <label>` and the cutter's output.
   : > "$OUT/dumps/shipped"; : > "$OUT/dumps/windows"; : > "$OUT/dumps/fresh"; : > "$OUT/dumps/loops"
   while IFS=$'\t' read -r f n; do
@@ -98,7 +116,8 @@ cut)
   done < "$OUT/list.tsv"
   echo "== dumps: $(wc -l "$OUT"/dumps/* | tr '\n' ' ')"
   echo "   statements: $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path, $(find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' | wc -l | tr -d ' ') acquire, $(find "$OUT/field" -maxdepth 1 -name 'F_*.v' | wc -l | tr -d ' ') field"
-  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field acc dumps list.tsv modules.tsv revision.txt || exit 1
+  echo "   more statements: $(find "$OUT/tag" -maxdepth 1 -name 'T_*.v' | wc -l | tr -d ' ') tag, $(find "$OUT/static" -maxdepth 1 -name 'K_*.v' | wc -l | tr -d ' ') static-area"
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static acc dumps list.tsv modules.tsv revision.txt || exit 1
   echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
   ;;
 
@@ -138,7 +157,8 @@ judge)
   t0=$(date +%s)
   if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
         && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
-        && coqc -Q . AlmideTrust GuardField.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardField.v && coqc -Q . AlmideTrust GuardTag.v \
+        && coqc -Q . AlmideTrust GuardStatic.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== the probe rules compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -156,7 +176,8 @@ judge)
     echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
   }
   export -f one
-  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v' ) | sort \
+  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v'
+    find "$OUT/tag" -maxdepth 1 -name 'T_*.v'; find "$OUT/static" -maxdepth 1 -name 'K_*.v' ) | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s)"
   t0=$(date +%s)
@@ -170,7 +191,7 @@ judge)
 
 sum)
   missing=0
-  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v; do
+  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done
@@ -181,6 +202,8 @@ sum)
   echo "== frames whose acquires the kernel did not accept:"
   awk -F'\t' '$6 != "accepted" { printf "   %s frame %s fn %s: %s (%s of %s placed; not placed: %s)\n", $1, $2, $3, $6, $5, $4, $7 }' "$OUT/frames.tsv" | head -n 80
   python3 -I "$TOOLS/field_verdicts.py" "$OUT/field" "$OUT/field-frames.tsv" || exit 1
+  python3 -I "$TOOLS/tag_verdicts.py" "$OUT/tag" "$OUT/tag-frames.tsv" || exit 1
+  python3 -I "$TOOLS/static_verdicts.py" "$OUT/static" "$OUT/static-functions.tsv" || exit 1
   python3 -I "$YARD/yard_sum.py" "$OUT" || exit 1
   ;;
 
