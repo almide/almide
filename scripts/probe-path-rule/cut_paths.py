@@ -92,22 +92,37 @@ def aborting(ins, i):
     return None
 
 
-def pure_arm(ins, a, b):
-    """Instructions a..b-1 only compute and leave one value (GuardPath's `parm`)."""
-    depth = 0
+def pure_arm(ins, a, b, bad=()):
+    """The locals instructions a..b-1 assign, when they only compute and leave one value
+    (GuardPath's `parm`); None otherwise. An arm may keep a value in a local on the way;
+    it may not read a local in `bad` (what the other arm assigned) before assigning it."""
+    depth, xs = 0, []
     for x in ins[a:b]:
-        if x.op in (0x20, 0x23, 0x41, 0x42):
+        if x.op == 0x20:
+            if x.imm in bad and x.imm not in xs:
+                return None
             depth += 1
+        elif x.op in (0x23, 0x41, 0x42):
+            depth += 1
+        elif x.op == 0x21:
+            if depth < 1:
+                return None
+            depth -= 1
+            xs.append(x.imm)
+        elif x.op == 0x22:
+            if depth < 1:
+                return None
+            xs.append(x.imm)
         elif is_un(x.op) or 0x28 <= x.op <= 0x35:
             if depth < 1:
-                return False
+                return None
         elif is_bin(x.op):
             if depth < 2:
-                return False
+                return None
             depth -= 1
         else:
-            return False
-    return depth == 1
+            return None
+    return xs if depth == 1 else None
 
 
 def region(ins, a, b):
@@ -238,10 +253,15 @@ class Run:
             self.glo = self.ver
 
     def arm(self, ins, a, b):
-        st = []
+        # `own`: what the arm itself assigned; it reads no other arm's local (`pure_arm`)
+        st, own = [], {}
         for x in ins[a:b]:
             if x.op == 0x20:
-                st.append(self.look(x.imm))
+                st.append(own[x.imm] if x.imm in own else self.look(x.imm))
+            elif x.op == 0x21:
+                own[x.imm] = st.pop()
+            elif x.op == 0x22:
+                own[x.imm] = st[-1]
             elif x.op == 0x23:
                 st.append(("G", self.glo, x.imm))
             elif x.op in (0x41, 0x42):
@@ -319,9 +339,16 @@ class Run:
                 return e + 1
             e, el = sh.end[i], sh.els.get(i)
             if e < j:
-                if el is not None and x.imm in VAL and pure_arm(ins, i + 1, el) and pure_arm(ins, el + 1, e):
+                xs1 = pure_arm(ins, i + 1, el) if el is not None and x.imm in VAL else None
+                xs2 = pure_arm(ins, el + 1, e, xs1) if xs1 is not None else None
+                if xs2 is not None:
                     a, b = self.arm(ins, i + 1, el), self.arm(ins, el + 1, e)
                     stk.append(("S", a, b, stk.pop()))
+                    if xs1 or xs2:
+                        # only one arm ran: the locals either assigned are forgotten
+                        for y in xs1 + xs2:
+                            self.env[y] = ("H", self.ver, y)
+                        self.ver += 1
                 else:
                     stk.pop()
                     self.havoc(ins, i + 1, e, x.imm in VAL)

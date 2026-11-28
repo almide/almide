@@ -41,8 +41,18 @@ Definition tag_eq (v : nat) (A : ptm) (C : Z) (t : ptm) : bool :=
   | _ => false
   end.
 
+(* `t` not being zero says the tag test: it is the test, or it is a pick
+   between a value and ZERO (`if (result i32) T else i32.const 0 end`, the AND
+   a pattern test builds), where the picked value or the condition says it. *)
+Fixpoint tag_says (v : nat) (A : ptm) (C : Z) (t : ptm) : bool :=
+  tag_eq v A C t
+  || match t with
+     | XS a (XK z) c => (u32 z =? 0) && (tag_says v A C a || tag_says v A C c)
+     | _ => false
+     end.
+
 Definition tag_fact (v : nat) (A : ptm) (C : Z) (f : bool * ptm) : bool :=
-  fst f && tag_eq v A C (snd f).
+  fst f && tag_says v A C (snd f).
 
 (* The expression the access is addressed by: the top of the stack for a
    load, the value under the stored one for a store. *)
@@ -97,6 +107,30 @@ Proof.
   - exfalso. apply Hn. reflexivity.
 Qed.
 
+Lemma tag_says_says : forall L0 G mem ret hav jv uo bo v A C t,
+  tag_says v A C t = true ->
+  u32 (pden L0 G mem ret hav jv uo bo t) <> 0 ->
+  u32 (mem v 40 (u32 (pden L0 G mem ret hav jv uo bo A) + 12)) = u32 C.
+Proof.
+  intros L0 G mem ret hav jv uo bo v A C t.
+  induction t as [x | v1 g1 | z | v1 op1 off1 a1 IHa | k | k x | k | o a1 IHa | o a1 IHa b1 IHb
+                 | a1 IHa b1 IHb c1 IHc];
+    intros H Hn; cbn [tag_says] in H;
+    apply orb_prop in H; destruct H as [H | H];
+    try (exact (tag_eq_says L0 G mem ret hav jv uo bo v A C _ H Hn));
+    try discriminate H.
+  destruct b1 as [x | v2 g2 | z | v2 op2 off2 a3 | k | k x | k | o a3 | o a3 b3 | a3 b3 c3];
+    try discriminate H.
+  apply andb_prop in H. destruct H as [Hz H]. apply Z.eqb_eq in Hz.
+  cbn [pden] in Hn.
+  destruct (u32 (pden L0 G mem ret hav jv uo bo c1) =? 0) eqn:Ec.
+  - exfalso. apply Hn. exact Hz.
+  - apply Z.eqb_neq in Ec.
+    apply orb_prop in H. destruct H as [H | H].
+    + exact (IHa H Hn).
+    + exact (IHc H Ec).
+Qed.
+
 (* In every run of the window that reaches the access: the stack holds the
    access's address where the access reads it, and the tag word at that
    address, in the memory the machine is now at (`mv`), is C. *)
@@ -129,7 +163,7 @@ Proof.
   unfold tag_fact in Hfact. cbn [fst snd] in Hfact.
   apply andb_prop in Hfact. destruct Hfact as [Hb Ht]. subst b.
   rewrite Forall_forall in Hf. specialize (Hf _ Hin). unfold holds in Hf. cbn [fst snd] in Hf.
-  pose proof (tag_eq_says L0 G mem ret hav jv uo bo (pmem s) A C t Ht Hf) as Hsay.
+  pose proof (tag_says_says L0 G mem ret hav jv uo bo (pmem s) A C t Ht Hf) as Hsay.
   rewrite Hm in Hsay.
   exists (pden L0 G mem ret hav jv uo bo A). split; [| exact Hsay].
   destruct f as [| | off wd | off wd | g]; cbn [addr_of] in Ea; try discriminate Ea.
@@ -187,6 +221,29 @@ Qed.
 Example reads_under_its_tag_test :
   tags_ok 5 [ 32; 4; 40; 2; 12; 65; 1; 70; 4; 126; 32; 4; 41; 3; 20; 5; 66; 0; 11; 26; 11 ]
     [ (0%nat, 12%nat, 1) ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The AND a pattern test builds, with a temporary in its first arm:
+   `local.get 4 ; i32.load 2 4 ; i32.const 4 ; i32.eq ; if (result i32) ;
+      local.get 4 ; i32.load 2 12 ; local.set 7 ; local.get 7 ; i32.load 2 12 ;
+      i32.const 1 ; i32.eq ; else ; i32.const 0 ; end ;
+    if (result i64) ; local.get 4 ; i32.load 2 12 ; local.set 7 ; local.get 7 ;
+      i64.load 3 20 ; else ; i64.const 0 ; end ; drop ; end`:
+   the element is loaded again in the second `if`, from the same memory. *)
+Example reads_under_a_tag_test_in_an_and :
+  tags_ok 5 [ 32; 4; 40; 2; 4; 65; 4; 70; 4; 127;
+                32; 4; 40; 2; 12; 33; 7; 32; 7; 40; 2; 12; 65; 1; 70; 5; 65; 0; 11;
+              4; 126; 32; 4; 40; 2; 12; 33; 7; 32; 7; 41; 3; 20; 5; 66; 0; 11; 26; 11 ]
+    [ (0%nat, 40%nat, 1) ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Refused: the same, where the other value of the pick is ONE: the
+   condition being not zero then says nothing of the tag. *)
+Example refuses_a_pick_whose_other_value_is_not_zero :
+  tags_ok 5 [ 32; 4; 40; 2; 4; 65; 4; 70; 4; 127;
+                32; 4; 40; 2; 12; 33; 7; 32; 7; 40; 2; 12; 65; 1; 70; 5; 65; 1; 11;
+              4; 126; 32; 4; 40; 2; 12; 33; 7; 32; 7; 41; 3; 20; 5; 66; 0; 11; 26; 11 ]
+    [ (0%nat, 40%nat, 1) ] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* Refused: the certificate names another case. *)

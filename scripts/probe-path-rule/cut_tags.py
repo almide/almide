@@ -111,14 +111,24 @@ def window(ins, sh, j, alloc):
     return None
 
 
+def says(t, mem, addr, c, depth=0):
+    """The term not being zero says `load32(addr + 12) == c` over memory `mem` (GuardTag's
+    `tag_says`): it is that test, or a pick between a value and zero (the AND a pattern test
+    builds) whose picked value or condition says it."""
+    if depth > 16:
+        return False
+    if t[0] == "B" and t[1] == 0x46:
+        a, b = t[2], t[3]
+        if a[0] == "M" and a[1] == mem and a[2] == 0x28 and a[3] == 12 and a[4] == addr and b == ("K", c):
+            return True
+    if t[0] == "S" and t[2] == ("K", 0):
+        return says(t[1], mem, addr, c, depth + 1) or says(t[3], mem, addr, c, depth + 1)
+    return False
+
+
 def tested(run, need, c):
     addr = run.stk[-need]
-    for positive, t in run.__dict__.get("facts", []):
-        if positive and t[0] == "B" and t[1] == 0x46:
-            a, b = t[2], t[3]
-            if a[0] == "M" and a[1] == run.mem and a[2] == 0x28 and a[3] == 12 and a[4] == addr and b == ("K", c):
-                return True
-    return False
+    return any(positive and says(t, run.mem, addr, c) for positive, t in run.__dict__.get("facts", []))
 
 
 def main():
