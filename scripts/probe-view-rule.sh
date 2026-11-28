@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Probe only, not a gate: over the structural wall's certified fixtures, does
+# the kernel's view rule (proofs/GuardView.v) accept every function? The rule
+# refuses a function that carries a value it read from a counted global, with
+# no share, into a call that may rebind that global. The cutter only proposes
+# the list of the functions that may rebind each global
+# (scripts/probe-path-rule/cut_views.py, untrusted); the kernel checks that
+# list against every function body and judges every function itself.
+#
+#   scripts/probe-view-rule.sh <dir>
+#
+# Builds every fixture of crates/almide-wasm/tests/golden/witness-fixtures.txt
+# as the wall does (ONLY_FIRST=<n>: the first n), cuts each module, compiles
+# the proofs and asks the kernel every statement, VIEW_GOAL_SECONDS (300)
+# each. Writes <dir>/modules.tsv and <dir>/functions.tsv and prints the
+# totals. Needs coqc.
+set -uo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+OUT="${1:?usage: scripts/probe-view-rule.sh <dir>}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+TOOLS="$ROOT/scripts/probe-path-rule"
+PROOFS="$ROOT/proofs"
+export OUT TOOLS PROOFS
+export LIMIT="${VIEW_GOAL_SECONDS:-300}"
+
+TD="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
+ALMIDE="$TD/almide"
+PRODUCER="$TD/examples/emit_structural_bundle"
+t0=$(date +%s)
+cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_structural_bundle \
+  || { echo "the tree does not build"; exit 1; }
+echo "== revision $(git rev-parse HEAD); the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
+mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals"
+grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
+  | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.tsv"
+[ -z "${ONLY_FIRST:-}" ] || { head -n "$ONLY_FIRST" "$OUT/listed.tsv" > "$OUT/listed.cut"; mv "$OUT/listed.cut" "$OUT/listed.tsv"; }
+echo "== $(wc -l < "$OUT/listed.tsv" | tr -d ' ') fixture(s) listed"
+# Programs that are NOT fixtures of the wall, judged the same way and counted
+# apart (labels x…): a function that rebinds the module-level var it was
+# passed. On the wasm target the second of them reads freed memory.
+ls scripts/probe-callee-rebinds/*.almd 2>/dev/null | awk '{ printf "x%04d\t%s\n", NR, $0 }' >> "$OUT/listed.tsv"
+echo "== $(grep -c '^x' "$OUT/listed.tsv") program(s) more, counted apart"
+t0=$(date +%s)
+while IFS=$'\t' read -r m f; do
+  d="$OUT/mods/$m"
+  mkdir -p "$d"
+  if ! "$ALMIDE" build "$f" --target wasm -o "$d/a.wasm" > "$d/build.err" 2>&1; then
+    echo "build-refused" > "$d/status"; continue
+  fi
+  if ! "$PRODUCER" "$f" --artifact "$d/a.wasm" --anchors "$d/a.anchors" > "$d/a.bundle" 2> "$d/producer.err"; then
+    echo "producer-refused" > "$d/status"; continue
+  fi
+  if ! python3 -I "$TOOLS/cut_views.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.cut" 2> "$d/cut.err"; then
+    echo "view-cutter-failed" > "$d/status"; continue
+  fi
+  echo "ok" > "$d/status"
+done < "$OUT/listed.tsv"
+echo "== built, anchored and cut in $(( $(date +%s) - t0 )) s"
+: > "$OUT/modules.tsv"
+CUTS=()
+while IFS=$'\t' read -r m f; do
+  d="$OUT/mods/$m"
+  st="$(cat "$d/status" 2>/dev/null || echo missing)"
+  globals=0
+  [ "$st" != ok ] || globals="$(grep -c '^GLOBAL ' "$OUT/cut/$m.cut" || true)"
+  printf '%s\t%s\t%s\t%s\n' "$m" "$f" "$st" "$globals" >> "$OUT/modules.tsv"
+  # a module with no counted global has nothing to state
+  if [ "$st" = ok ] && [ "$globals" -gt 0 ]; then CUTS+=("$m=$OUT/cut/$m.cut"); fi
+done < "$OUT/listed.tsv"
+echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
+awk -F'\t' '$3 != "ok" { print "   not cut: " $1 " " $2 " (" $3 ")" }' "$OUT/modules.tsv" | head -n 40
+echo "== modules with a counted global: ${#CUTS[@]}"
+awk -F'\t' '$4 > 0 { print "   " $1 " " $2 " (" $4 " counted global(s))" }' "$OUT/modules.tsv"
+[ "${#CUTS[@]}" -gt 0 ] || { echo "no module has a counted global"; exit 0; }
+python3 -I "$TOOLS/view_goals.py" "$OUT/goals" "${CUTS[@]}" | sed 's/^/   /' || exit 1
+
+t0=$(date +%s)
+if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
+      && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
+      && coqc -Q . AlmideTrust GuardView.v) > "$OUT/coqc.log" 2>&1; then
+  echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
+fi
+echo "== proofs/GuardView.v and what it reads compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+one() {
+  local v="$1" c t1 rc
+  c="${v%.v}"
+  t1=$(date +%s)
+  timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
+  rc=$?
+  echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+}
+export -f one
+t0=$(date +%s)
+find "$OUT/goals" -maxdepth 1 -name '[WVC]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+echo "== the kernel answered $(find "$OUT/goals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
+cat "$OUT"/goals/*.rc | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time, the slowest %d s (0 compiled, 124 out of time, other: did not compile)\n", t, mx }'
+python3 -I "$TOOLS/view_verdicts.py" "$OUT/goals" "$OUT/functions.tsv" > "$OUT/verdicts.txt" || exit 1
+totals() { # <label prefix> <what>
+  awk -F'\t' -v p="$1" -v what="$2" 'substr($1, 1, 1) == p { v[$6]++; n += $5; f++ }
+    END { printf "== view rule, %s: %d function(s) with a call that may rebind a counted global (%d call(s)):\n", what, f, n
+          for (k in v) printf "   %-18s %5d\n", k, v[k] }' "$OUT/functions.tsv"
+  awk -v p="$1" 'substr($1, 1, 1) == p && /counted global\(s\) with a closed list/ { m++; c += $2; t += $4 }
+    END { printf "   modules judged: %d; lists of the functions that may rebind a counted global: %d closed of %d\n", m, c, t }' "$OUT/verdicts.txt"
+}
+totals m "the wall's fixtures"
+totals x "the programs counted apart"
+echo "== per module (x…: counted apart), and every function not accepted:"
+cat "$OUT/verdicts.txt"
