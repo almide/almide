@@ -2,13 +2,16 @@ name: Probe — the acquire rule over every certified fixture, windows that cros
 # A one-off measurement on its own branch. Not a gate.
 on:
   push:
-    branches: [probe/acquire-wide-window]
+    branches: [probe/acquire-wide-window, probe/acquire-arm-windows]
 
 permissions:
   contents: read
 
 env:
   RULES: acquire
+  # A frame with dozens of acquires in a body of ten thousand bytes takes the
+  # kernel longer than the path rule's 45 s on a shared runner.
+  PATH_GOAL_SECONDS: 300
 
 jobs:
   cut:

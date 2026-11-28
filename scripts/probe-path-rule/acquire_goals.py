@@ -17,6 +17,7 @@ import re
 import sys
 
 CERT = re.compile(r"^([LCG])(\d+):(\d+):(\d+)$")
+PAIR = re.compile(r"^P(\d+)-(\d+)$")
 KIND = {"L": "HLocal", "C": "HCell", "G": "HGlobal"}
 HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire.\n"
         "From Stdlib Require Import ZArith List.\nImport ListNotations.\nOpen Scope Z_scope.\n\n")
@@ -52,16 +53,23 @@ def main():
                 else:
                     rows.append(("-", label, pos, func, total, placed, left))
                 continue
-            cs = []
+            cs, ps = [], []
             for c in certs.split():
+                p = PAIR.match(c)
+                if p:
+                    ps.append(f"({p.group(1)}%nat, {p.group(2)}%nat)")
+                    continue
                 m = CERT.match(c)
                 if not m:
                     sys.exit(f"{path}: not a certificate: {c}")
                 cs.append(f"({KIND[m.group(1)]} {m.group(2)}, {m.group(3)}%nat, {m.group(4)}%nat)")
             name = f"A_{na:05d}"
             na += 1
+            # with an alternative of the record sharing one call: `acquire_alt` and its pairs
+            stated = (f"acquire_alt {alloc} {inc}\n  [{bs}]\n  [{'; '.join(cs)}]\n  [{'; '.join(ps)}]" if ps
+                      else f"acquire_ok {alloc} {inc}\n  [{bs}]\n  [{'; '.join(cs)}]")
             with open(f"{work}/{name}.v", "w", encoding="utf-8") as f:
-                f.write(HEAD + f"Example c : acquire_ok {alloc} {inc}\n  [{bs}]\n  [{'; '.join(cs)}] = true.\n"
+                f.write(HEAD + f"Example c : {stated} = true.\n"
                         "Proof. vm_compute. reflexivity. Qed.\n")
             rows.append((name, label, pos, func, total, placed, left))
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:

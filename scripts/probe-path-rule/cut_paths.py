@@ -264,6 +264,13 @@ class Run:
             self.seen.add(x.imm)
         if op == 0x01:
             pass
+        elif op == 0x0B:
+            # the `end` of a block the run started inside: it falls out of it
+            pass
+        elif op == 0x05:
+            # the `else` of an `if` the run started inside: it came through the first arm
+            # and goes on after that `if`'s `end`
+            return sh.end[sh.opener[i]] + 1
         elif op == 0x20:
             stk.append(self.look(x.imm))
         elif op == 0x21:

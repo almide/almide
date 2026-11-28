@@ -19,12 +19,19 @@
        expression its acquire's holder stands for: the value the local
        holds at the call (`HLocal`), a word loaded through the address that
        local holds (`HCell`: the occupant of a cell), or a global (`HGlobal`);
-     - no two acquires share a call.
+     - no two acquires share a call, unless the frame's record holds the two
+       as one alternative (one share on this arm, one on the other: never
+       both in one run) AND their windows come out of the two arms of one
+       `if`, so that one call after the arms meet serves both
+       (`acquire_alt`, given the alternatives as pairs; `acquire_ok` is
+       `acquire_alt` with none).
 
    `node_sound`: in EVERY run of a window's decoded instructions that
    reaches the call (any locals, globals, memories, any stack beneath), the
-   operand the call is handed is that value. `acquire_sound` adds that the
-   calls are distinct instructions of the body, one per acquire.
+   operand the call is handed is that value. `acquire_alt_sound` adds what
+   `shares_ok` computed: the calls are distinct instructions of the body,
+   one per acquire, or two listed acquires stand in the two arms of one
+   `if`.
 
    What this does NOT say, and so is not claimed: that the call runs on
    exactly the paths on which the recorder logged the event (no semantics
@@ -34,9 +41,10 @@
 
    Not here, and so trusted: that `body` is the bytes of the frame's
    function, that `inc` is the rc_inc routine's index (the anchor file's
-   `rcfns`) and that the acquires listed are the frame's named `a` events
-   (the anchor file's `rc` line; the script reads both), and GuardPath.v's
-   own list for a path. *)
+   `rcfns`), that the acquires listed are the frame's named `a` events and
+   that the pairs listed as alternatives are events the record holds in two
+   arms of one alternative (the anchor file's `rc` line; the script reads
+   all of it), and GuardPath.v's own list for a path. *)
 
 From Stdlib Require Import ZArith List Lia Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath.
@@ -188,18 +196,6 @@ Fixpoint starts (fuel : nat) (bs : list Z) (a : nat) : bool :=
       end
   end.
 
-Fixpoint nat_in (x : nat) (xs : list nat) : bool :=
-  match xs with
-  | [] => false
-  | y :: r => Nat.eqb x y || nat_in x r
-  end.
-
-Fixpoint distinct (xs : list nat) : bool :=
-  match xs with
-  | [] => true
-  | x :: r => negb (nat_in x r) && distinct r
-  end.
-
 (* One acquire's certificate: its holder, and its window as a start and a
    length in the body. *)
 Definition cert : Type := (holder * nat * nat)%type.
@@ -210,12 +206,98 @@ Definition cert_ok (alloc inc : Z) (body : list Z) (c : cert) : bool :=
   && starts (S (length body)) body a
   && node_ok alloc inc (sub body a n) h.
 
-Definition acquire_ok (alloc inc : Z) (body : list Z) (cs : list cert) : bool :=
-  forallb (cert_ok alloc inc body) cs
-  && distinct (map (fun c : cert => let '(_, a, n) := c in (a + n)%nat) cs).
+(* ── two acquires, one call: the two arms of an `if` ──
 
-Theorem acquire_sound : forall alloc inc body cs,
-  acquire_ok alloc inc body cs = true ->
+   A frame may record "one share on x on this arm, one on y on the other":
+   the two events never happen in one run, and the function serves both with
+   one call placed after the arms meet. Two certificates may end in the same
+   call only in that shape, read from the bytes: one window comes out of the
+   first arm of an `if` through its `else`, the other starts in that `if`'s
+   second arm and comes out through its `end`. *)
+
+(* The first `else` or `end` in `bs` of a block `bs` does not open: which of
+   the two (`true` for `else`), and the byte it stands at, counted from
+   `pos` (GuardPath.v's `step1t` knows each instruction's length). *)
+Fixpoint leaves (fuel : nat) (depth : Z) (bs : list Z) (pos : nat) : option (bool * nat) :=
+  match fuel with
+  | O => None
+  | S f =>
+      match step1t bs with
+      | None => None
+      | Some (w, r) =>
+          let used := (length bs - length r)%nat in
+          match w with
+          | WOpen => leaves f (depth + 1) r (pos + used)
+          | WEnd => if depth =? 0 then Some (false, pos) else leaves f (depth - 1) r (pos + used)
+          | WElse => if depth =? 0 then Some (true, pos) else leaves f depth r (pos + used)
+          | _ => leaves f depth r (pos + used)
+          end
+      end
+  end.
+
+(* `c1` and `c2` end in the same call; `c1`'s window comes to an `else` it
+   did not open, at byte `e`; `c2`'s window starts after `e` and the first
+   `end` it did not open is the `end` that closes the arm after `e`. So
+   `c2` starts inside the second arm of the `if` whose first arm `c1` runs
+   through: a run of the function reaches the call through one of the two
+   arms, not both. *)
+Definition arms_of_one_if (body : list Z) (c1 c2 : cert) : bool :=
+  let '(_, a1, n1) := c1 in
+  let '(_, a2, n2) := c2 in
+  Nat.eqb (a1 + n1) (a2 + n2)
+  && match leaves (S n1) 0 (sub body a1 n1) a1 with
+     | Some (true, e) =>
+         (e <? a2)%nat
+         && match leaves (S (length body)) 0 (skipn (S e) body) (S e),
+                  leaves (S n2) 0 (sub body a2 n2) a2 with
+            | Some (false, p), Some (false, q) => Nat.eqb p q
+            | _, _ => false
+            end
+     | _ => false
+     end.
+
+(* The pairs of certificates (by their place in the list) the frame's record
+   holds as one alternative: one event on this arm, one on the other. *)
+Fixpoint pair_in (i j : nat) (ps : list (nat * nat)) : bool :=
+  match ps with
+  | [] => false
+  | (a, b) :: r =>
+      (Nat.eqb a i && Nat.eqb b j) || (Nat.eqb a j && Nat.eqb b i) || pair_in i j r
+  end.
+
+(* Certificates number `i` and `j`: different calls, or a pair the record
+   holds as an alternative whose windows are the two arms of one `if`. *)
+Definition share_ok (body : list Z) (ps : list (nat * nat))
+                    (i : nat) (c1 : cert) (j : nat) (c2 : cert) : bool :=
+  let '(_, a1, n1) := c1 in
+  let '(_, a2, n2) := c2 in
+  negb (Nat.eqb (a1 + n1) (a2 + n2))
+  || (pair_in i j ps && (arms_of_one_if body c1 c2 || arms_of_one_if body c2 c1)).
+
+Fixpoint shares_from (body : list Z) (ps : list (nat * nat))
+                     (i : nat) (c : cert) (j : nat) (r : list cert) : bool :=
+  match r with
+  | [] => true
+  | d :: r' => share_ok body ps i c j d && shares_from body ps i c (S j) r'
+  end.
+
+(* Every two certificates of the list, the first being number `i`. *)
+Fixpoint shares_ok (body : list Z) (ps : list (nat * nat)) (i : nat) (cs : list cert) : bool :=
+  match cs with
+  | [] => true
+  | c :: r => shares_from body ps i c (S i) r && shares_ok body ps (S i) r
+  end.
+
+(* `ps` lists the alternatives: with none, no two acquires share a call. *)
+Definition acquire_alt (alloc inc : Z) (body : list Z) (cs : list cert)
+                       (ps : list (nat * nat)) : bool :=
+  forallb (cert_ok alloc inc body) cs && shares_ok body ps O cs.
+
+Definition acquire_ok (alloc inc : Z) (body : list Z) (cs : list cert) : bool :=
+  acquire_alt alloc inc body cs [].
+
+Theorem acquire_alt_sound : forall alloc inc body cs ps,
+  acquire_alt alloc inc body cs ps = true ->
   (forall h a n, In (h, a, n) cs ->
      (a + n <= length body)%nat
      /\ exists ws,
@@ -223,9 +305,9 @@ Theorem acquire_sound : forall alloc inc body cs,
           /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
                qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
                exists x r, stk = x :: r /\ handed mem G h loc x)
-  /\ distinct (map (fun c : cert => let '(_, a, n) := c in (a + n)%nat) cs) = true.
+  /\ shares_ok body ps O cs = true.
 Proof.
-  intros alloc inc body cs H. unfold acquire_ok in H.
+  intros alloc inc body cs ps H. unfold acquire_alt in H.
   apply andb_prop in H. destruct H as [Hall Hd]. split; [| exact Hd].
   intros h a n Hin. rewrite forallb_forall in Hall.
   pose proof (Hall (h, a, n) Hin) as Hc. unfold cert_ok in Hc.
@@ -235,7 +317,22 @@ Proof.
   exact (node_sound alloc inc (sub body a n) h Hn).
 Qed.
 
-Print Assumptions acquire_sound.
+(* With no alternative listed: no two acquires share a call. *)
+Theorem acquire_sound : forall alloc inc body cs,
+  acquire_ok alloc inc body cs = true ->
+  (forall h a n, In (h, a, n) cs ->
+     (a + n <= length body)%nat
+     /\ exists ws,
+          pdec alloc (S (length (sub body a n) + 0)) (sub body a n) [] [] = Some (ws, FCall inc)
+          /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
+               qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
+               exists x r, stk = x :: r /\ handed mem G h loc x)
+  /\ shares_ok body [] O cs = true.
+Proof.
+  intros alloc inc body cs H. exact (acquire_alt_sound alloc inc body cs [] H).
+Qed.
+
+Print Assumptions acquire_alt_sound.
 
 (* ── the other answer: too few calls ── *)
 
@@ -298,6 +395,45 @@ Proof. vm_compute. reflexivity. Qed.
 
 Example refuses_another_callee :
   acquire_ok 7 11 [ 65; 0; 26; 32; 3; 33; 10; 32; 10; 16; 10; 32; 10; 26 ] [ (HLocal 3, 3%nat, 8%nat) ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* ── `local.get 0 ; if (result i32) ; local.get 4 ; else ; local.get 7 ; end ;
+      local.set 11 ; local.get 11 ; call 10`: a share on local 4 on the first
+      arm, on local 7 on the second, and one call for both ── *)
+Example two_arms_share_one_call :
+  acquire_alt 9 10 [ 32; 0; 4; 127; 32; 4; 5; 32; 7; 11; 33; 11; 32; 11; 16; 10 ]
+    [ (HLocal 4, 4%nat, 12%nat); (HLocal 7, 7%nat, 9%nat) ] [ (0%nat, 1%nat) ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* One arm alone: a window that starts inside the first arm and comes out
+   through its `else` is a path to the call. *)
+Example one_arm_alone :
+  acquire_ok 9 10 [ 32; 0; 4; 127; 32; 4; 5; 32; 7; 11; 33; 11; 32; 11; 16; 10 ]
+    [ (HLocal 4, 4%nat, 12%nat) ] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Controls: the same two windows share no call when the record lists no
+   alternative; the second arm does not hand the call local 4; two windows
+   out of the same arm share no call, listed or not; and a window that
+   starts after the arms met shares the call with neither arm. *)
+Example refuses_two_arms_not_listed :
+  acquire_ok 9 10 [ 32; 0; 4; 127; 32; 4; 5; 32; 7; 11; 33; 11; 32; 11; 16; 10 ]
+    [ (HLocal 4, 4%nat, 12%nat); (HLocal 7, 7%nat, 9%nat) ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example the_other_arm_holds_another_local :
+  acquire_ok 9 10 [ 32; 0; 4; 127; 32; 4; 5; 32; 7; 11; 33; 11; 32; 11; 16; 10 ]
+    [ (HLocal 4, 7%nat, 9%nat) ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_two_windows_of_one_arm :
+  acquire_alt 9 10 [ 32; 0; 4; 127; 32; 4; 5; 32; 7; 11; 33; 11; 32; 11; 16; 10 ]
+    [ (HLocal 7, 7%nat, 9%nat); (HLocal 7, 7%nat, 9%nat) ] [ (0%nat, 1%nat) ] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example refuses_a_window_after_the_arms :
+  acquire_alt 9 10 [ 32; 0; 4; 127; 32; 4; 5; 32; 7; 11; 33; 11; 32; 11; 16; 10 ]
+    [ (HLocal 4, 4%nat, 12%nat); (HLocal 11, 12%nat, 4%nat) ] [ (0%nat, 1%nat) ] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* The same body has one call of the rc_inc routine: too few for two

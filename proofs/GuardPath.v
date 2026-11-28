@@ -26,6 +26,9 @@
        instruction, for the whole loop body (so the run stands for every
        turn);
      - a `block` whose `end` lies after the access: entered;
+     - the `end` of a block the path started inside: the path falls out of
+       it; the `else` of an `if` the path started inside: the path came
+       through the first arm and goes on after that `if`'s `end`;
      - a call of the allocator: a new block, memory and globals unknown
        after it; a store, `memory.copy` or `memory.fill` before the access:
        memory unknown after it.
@@ -82,7 +85,10 @@
    only by `local.set` / `local.tee` of its own function; a block's first
    instruction is reached only from the instruction before the block, and a
    loop's also from inside the loop; the stack beneath a block is as the
-   block found it). A trap only removes runs. Not here: that the bytes are a
+   block found it), and that a run which comes to the `end` of a block, or
+   to the `else` of an `if` whose first arm it ran, goes on after that
+   block's `end` with the values it left on the stack. A trap only removes
+   runs. Not here: that the bytes are a
    run of one function's instructions and that the bytes after the access
    are the ones that follow it in that function (the cutter); that the index
    called is the allocator's (the anchor file's `alloc`; that the function
@@ -910,9 +916,12 @@ Fixpoint le_bytes (n : nat) (bs : list Z) : option (Z * list Z) :=
 (* A path's bytes `bs`: its instructions, ending in the access and nothing
    after; `rest` is what follows the access in the function, read only to
    find where a loop the path entered closes. An unconditional branch, a
-   `return`, a call of anything but the function at `alloc` before the last
-   instruction, or an `else` or `end` of a block the path did not open, is
-   not a path. A path whose last instruction is such a call ends in it. *)
+   `return`, or a call of anything but the function at `alloc` before the
+   last instruction, is not a path. A path whose last instruction is such a
+   call ends in it. A path may start inside a block and leave it: at the
+   `end` of a block it did not open it falls out, and at the `else` of an
+   `if` it did not open (it came through the first arm) it goes on after
+   that `if`'s `end`; neither is an instruction of the run. *)
 Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
   : option (list pin * fin) :=
   match fuel with
@@ -1016,6 +1025,25 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
                   end
                 else None
             | [] => None
+            end
+          else if op =? 5 then
+            (* the `else` of an `if` the path started inside: the path came
+               through the first arm, so the second is not run; the path goes
+               on after that `if`'s `end` *)
+            match scan_arm f false 0 r [] false false with
+            | SAt _ _ _ _ r2 =>
+                match r2 with
+                | [] => None
+                | _ :: _ => pdec alloc f r2 rest acc
+                end
+            | _ => None
+            end
+          else if op =? 11 then
+            (* the `end` of a block the path started inside: the path falls
+               out of it *)
+            match r with
+            | [] => None
+            | _ :: _ => pdec alloc f r rest acc
             end
           else if op =? 252 then
             match r with
