@@ -2664,7 +2664,11 @@ jobs:
             echo "the build-time gate read green with the backtrace split turned off"
             exit 1
           fi
-          grep -E 'over the .* ceiling' split-off.log
+          # The expected failure lines start with `::error::`; printed as they
+          # are, the runner turns them into error annotations on this green
+          # step, which read as the gate above failing. Print them without it.
+          grep -q -E 'over the .* ceiling' split-off.log
+          grep -E 'over the .* ceiling' split-off.log | sed 's/^::error::/expected: /'
 
       # Edit-loop cost lives here rather than in `checks`: it needs the same
       # built binary and the same "measure, don't guess" runner as the ratio
