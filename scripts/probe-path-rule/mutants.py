@@ -15,6 +15,10 @@ record's positions still mean what they meant):
   rel-other-local   the `local.get` that hands a release routine its operand reads another one
   rel-dropped       a live call of a release routine becomes `drop` (a leak: no rule here is
                     about leaks; kept apart, to show what is NOT claimed)
+  inc-same-value,   an `-other-local` change where the other local holds the very same value
+  rel-same-value    at the call (by the cutter's own run over the longest window before it):
+                    nothing was broken. These are the CONTROL: a change with no harm, which a
+                    rule must still accept. (The label is the experiment's, not the kernel's.)
 
   mutants.py make <module.wasm> <anchors> <work dir> <label> <per kind> <seed>
       writes <work>/<label>.m<n>.wasm, <work>/sites.tsv (mutant, kind, position, instruction,
@@ -52,7 +56,20 @@ import cut_releases as CR
 import diff_windows as DW
 
 I32 = 0x7F
-KINDS = ("inc-dropped", "inc-other-local", "rel-other-local", "rel-dropped")
+KINDS = ("inc-dropped", "inc-other-local", "rel-other-local", "rel-dropped", "inc-same-value", "rel-same-value")
+HARM = ("inc-dropped", "inc-other-local", "rel-other-local")
+SAME = ("inc-same-value", "rel-same-value")
+
+
+def handed_term(ins, j, alloc, arity):
+    """What the call at instruction j is handed, as the cutter's run over the longest window
+    before it leaves it (None when there is no such window)."""
+    sh = CP.Shape(ins)
+    best = CA.start_of(CP.units(ins, sh, j, alloc, 200, arity))
+    if best is None:
+        return None
+    run = CP.Run(ins, sh, best, j, alloc, arity=arity)
+    return run.stk[-1] if run.stk else None
 
 
 def frames_of(anchors):
@@ -116,6 +133,13 @@ def cut(tool, wasm, anchors, word, positions, path):
 def make(wasm, anchors, work, label, per, seed):
     rng = random.Random(seed)
     m = W.Module(wasm)
+    _, alloc, _ = CA.read_anchors(anchors)
+    alloc = CP.NONE if alloc is None else alloc
+
+    def arity(idx):
+        ps, rs = m.types[m.ftype[idx]]
+        return len(ps), len(rs)
+
     for d in ("acq", "rel", "acqgoals", "relgoals"):
         os.makedirs(f"{work}/{d}", exist_ok=True)
     by_kind = collections.defaultdict(list)
@@ -142,7 +166,16 @@ def make(wasm, anchors, work, label, per, seed):
             name = f"{label}.m{len(rows)}"
             with open(f"{work}/{name}.wasm", "wb") as f:
                 f.write(bytes(b))
-            rows.append((name, kind, str(pos), str(j), text))
+            made = kind
+            if others is not None:
+                # the other local may hold the very same value there: then nothing was broken,
+                # and the mutant is a CONTROL (a change with no harm that a rule must accept)
+                was = handed_term(ins, j, alloc, arity)
+                now = handed_term(W.instructions(W.Module(f"{work}/{name}.wasm"), pos), j, alloc, arity)
+                if was is not None and was == now:
+                    made = kind.split("-")[0] + "-same-value"
+                    text += " (which holds the same value there)"
+            rows.append((name, made, str(pos), str(j), text))
             positions.add(pos)
     with open(f"{work}/sites.tsv", "w", encoding="utf-8") as f:
         for r in rows:
@@ -273,7 +306,7 @@ def total(path):
     for kind in KINDS:
         for k in kept[kind]:
             print(f"   ACCEPTED {kind} {k}")
-    harm = [k for k in KINDS if k != "rel-dropped"]
+    harm = HARM
     reach = sum(sum(t[k].values()) - t[k]["not in a rule's reach"] for k in harm)
     ref = sum(t[k]["refused, kernel"] + t[k]["refused, not proposed"] for k in harm)
     ker = sum(t[k]["refused, kernel"] for k in harm)
@@ -281,6 +314,10 @@ def total(path):
           f"{ref} refused ({ker} by a kernel answer, {ref - ker} with no certificate proposed), "
           f"{sum(t[k]['accepted'] for k in harm)} accepted, {sum(t[k]['out of time'] for k in harm)} out of time; "
           f"rel-dropped (a leak, not claimed): {t['rel-dropped']['accepted']} of {sum(t['rel-dropped'].values())} accepted")
+    sreach = sum(sum(t[k].values()) - t[k]["not in a rule's reach"] for k in SAME)
+    sref = sum(t[k]["refused, kernel"] + t[k]["refused, not proposed"] for k in SAME)
+    print(f"VERDICT control: of {sreach} change(s) that hand the call another local holding the same value (no harm done), "
+          f"{sum(t[k]['accepted'] for k in SAME)} accepted, {sref} refused (a refusal here is a false alarm)")
 
 
 if __name__ == "__main__":
