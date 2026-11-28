@@ -3,8 +3,9 @@
 
   field_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
 
-Per `FIELDS` line: <work>/F_<n>.v (`Example c : fields_ok [body] [(byte, o, w, z); ...] = true.
-Proof. vm_compute. reflexivity. Qed.`). <work>/index.tsv has one line per frame:
+Per `FIELDS` line: <work>/F_<n>.v (`Example c : fields_walk [body] [(byte, o, w, z); ...] =
+true. Proof. vm_compute. reflexivity. Qed.`, the accesses in the order they stand in the body:
+GuardField.v's one walk over it). <work>/index.tsv has one line per frame:
 
   <goal> <label> <position> <function> <site stores> <accesses> <variant fields past the tag>
   <tag reads>
@@ -40,15 +41,17 @@ def main():
                 if not all(x.isdigit() for x in (p, o, w, z, j)) or kind not in "savt":
                     sys.exit(f"{path}: not a located access: {c}")
                 kinds[kind] += 1
-                cs.append(f"({p}%nat, {o}, {w}, {z})")
+                cs.append((int(p), f"({p}%nat, {o}, {w}, {z})"))
                 located.append((j, kind))
             if not all(b.isdigit() for b in body.split()) or len(cs) != int(count):
                 sys.exit(f"{path}: a FIELDS line is not numbers")
             name = f"F_{n:05d}"
             n += 1
             acc.extend((name, label, pos, j, kind) for j, kind in located)
+            # `fields_walk` reads the body once and meets the accesses in the order they stand
+            cs = [text for _, text in sorted(cs, key=lambda c: c[0])]
             with open(f"{work}/{name}.v", "w", encoding="utf-8") as f:
-                f.write(HEAD + f"Example c : fields_ok\n  [{'; '.join(body.split())}]\n  [{'; '.join(cs)}] = true.\n"
+                f.write(HEAD + f"Example c : fields_walk\n  [{'; '.join(body.split())}]\n  [{'; '.join(cs)}] = true.\n"
                         "Proof. vm_compute. reflexivity. Qed.\n")
             rows.append((name, label, pos, func, str(kinds["s"]), str(kinds["a"]), str(kinds["v"]), str(kinds["t"])))
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:

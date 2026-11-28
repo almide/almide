@@ -8,10 +8,10 @@ permissions:
   contents: read
 
 env:
-  # A first run over a few programs proves the plumbing before the whole
-  # corpus is asked (the path rule alone is some seventy runner-hours).
-  # Empty: every program.
-  ONLY_FIRST: "40"
+  # A number: only the first that many programs (a run that proves the
+  # plumbing; the path rule alone is some seventy runner-hours over the whole
+  # corpus). Empty: every program.
+  ONLY_FIRST: ""
 
 jobs:
   cut:

@@ -5,7 +5,7 @@
 
 <goals dir> holds index.tsv and miss.tsv from field_goals.py and per goal `<goal>.rc`
 (`<exit code> <seconds>`: 0 the statement's file compiled, so the kernel evaluated
-`fields_ok ... = true`). A frame is `accepted` (every located access of the frame is an access
+`fields_walk ... = true`). A frame is `accepted` (every located access of the frame is an access
 of its field, inside its layout's payload), `out of time`, `not asked` (code 97 or 98: its
 shard's budget ended or its answers are missing) or `refused`. Writes one line per frame to
 <frames.tsv> and prints the totals: frames by verdict, and the located instructions of the
