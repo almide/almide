@@ -184,21 +184,32 @@ def main():
             continue
         nb, nd = sum(v in kernel for _, v, _ in b), sum(v in kernel for _, v, _ in d)
         if nd < nb:
-            lost.append((key, len(b), nb, nd, [(at, v, how) for at, v, how in d if v not in kernel]))
+            # the occurrences of one signature stand in the same order in both modules: the
+            # ones lost are those whose counterpart by that order the kernel proved
+            lost.append((key, len(b), nb, nd,
+                         [(at, v, how, vb in kernel) for (_, vb, _), (at, v, how) in zip(b, d) if v not in kernel]))
         elif sum(v == "proved" for _, v, _ in d) < sum(v == "proved" for _, v, _ in b):
             carry.append(key)
-    lost_goals = []
+    lost_goals, other_goals = [], []
     for key, n, nb, nd, bad in lost:
         func, kind, sig, side = key
         print(f"  function {func}, {kind} {sig}, bytes {side}: {n} occurrence(s); proved {nb} in the unpatched "
               f"module, {nd} in the defect module")
-        for at, v, how in bad:
+        for at, v, how, was in bad:
             goals_tried = [g for g, _ in ranges[("defect", func, at, kind, sig, side)]]
-            lost_goals += [g for g in goals_tried if g not in lost_goals]
-            print(f"    defect module, instruction {at}: {v} ({how}; statement(s) {' '.join(goals_tried)})")
+            if was:
+                lost_goals += [g for g in goals_tried if g not in lost_goals]
+            else:
+                other_goals += [g for g in goals_tried if g not in other_goals]
+            print(f"    defect module, instruction {at}: {v} ({how}; statement(s) {' '.join(goals_tried)}); its "
+                  f"counterpart in the unpatched module is {'PROVED' if was else 'not proved either'}")
     # the statements of the defect module the kernel did not accept, for whoever wants to show
-    # one of them FALSE (a state that passes the path's tests and leaves the range outside)
+    # one of them FALSE (a state that passes the path's tests and leaves the range outside):
+    # first the ones whose counterpart the kernel proved
     with open(out_path + ".lost", "w", encoding="utf-8") as f:
+        for g in lost_goals + [g for g in other_goals if g not in lost_goals]:
+            f.write(g + "\n")
+    with open(out_path + ".lost-paired", "w", encoding="utf-8") as f:
         for g in lost_goals:
             f.write(g + "\n")
     for func, kind, sig, side in carry:
