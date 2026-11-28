@@ -9,13 +9,14 @@ name: Probe — the kernel's rules against the re-injection drills
 # of the kernel is asked whether it tells the two modules apart.
 on:
   push:
-    branches: [probe/drills-kernel-rules, probe/drills-kernel-rules-2]
+    branches: [probe/drills-kernel-rules, probe/drills-kernel-rules-2, probe/drills-kernel-rules-3]
 
 env:
   # The second branch asks again about the drills that are not about the
   # ownership record (their verdicts are the ones the second pairing and the
-  # tag rule read as a gate can change); the first asked about all fifty.
-  DRILL_SET: ${{ github.ref_name == 'probe/drills-kernel-rules-2' && 'anchors-witness bounds-witness fields-witness init-witness' || 'rc-witness anchors-witness bounds-witness fields-witness init-witness' }}
+  # tag rule read as a gate can change); the third asks again about the ones
+  # that are, with the release rule; the first asked about all fifty.
+  DRILL_SET: ${{ github.ref_name == 'probe/drills-kernel-rules-2' && 'anchors-witness bounds-witness fields-witness init-witness' || (github.ref_name == 'probe/drills-kernel-rules-3' && 'rc-witness' || 'rc-witness anchors-witness bounds-witness fields-witness init-witness') }}
 
 permissions:
   contents: read
