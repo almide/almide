@@ -1,0 +1,43 @@
+// Probe: a function is passed a module-level var and rebinds that var before
+// it reads its parameter. Operands are values (C-258): the parameter keeps the
+// list it was passed.
+var gl: List[String] = ["a", "b", "c"]
+
+var gs: String = "hello world, a string long enough to live on the heap"
+
+fn len_after_reset(xs: List[String]) -> Int = {
+  gl = ["z"]
+  list.len(xs)
+}
+
+fn first_after_reset(xs: List[String]) -> String = {
+  gl = ["y", "w"]
+  list.get(xs, 0) ?? "none"
+}
+
+fn str_after_reset(s: String) -> String = {
+  gs = "another string that is also long enough to live on the heap"
+  s
+}
+
+fn apply(f: (Int) -> Int, xs: List[String]) -> Int = {
+  let n = f(1)
+  n + list.len(xs)
+}
+
+fn main() -> Unit = {
+  println(int.to_string(len_after_reset(gl)))
+  gl = ["a", "b", "c"]
+  println(first_after_reset(gl))
+  println(str_after_reset(gs))
+  gl = ["a", "b", "c"]
+  println(int.to_string(apply((x) => {
+    gl = ["q"]
+    x
+  }, gl)))
+  gl = ["a", "b", "c"]
+  println(int.to_string(apply((x) => {
+    gl = ["q"]
+    x
+  }, gl) + list.len(gl)))
+}
