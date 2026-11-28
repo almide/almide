@@ -14,9 +14,10 @@ access of field I, `t<R>` a read of a variant's tag word. The anchor file's `fie
 
 Prints, per frame that has a located store, access or tag read,
 
-  FIELDS <position> <function> <count> | <byte>:<o>:<w>:<z>:<kind> ... | <body bytes>
+  FIELDS <position> <function> <count> | <byte>:<o>:<w>:<z>:<kind>:<instruction> ... | <body bytes>
 
-<byte> being where the instruction starts in the body, and <kind> one of `s` (a site's field
+<byte> being where the instruction starts in the body, <instruction> its number among the
+function's instructions, and <kind> one of `s` (a site's field
 store), `a` (an access of a record's, a tuple's or a one-case variant's field, or of a variant's
 tag word), `v` (an access of a variant's field past the tag: that it runs only under its tag
 test is NOT judged by `fields_ok`), `t` (a tag read). An event that cannot be stated is
@@ -116,7 +117,7 @@ def main():
             if j >= len(ins):
                 print(f"MISS {pos} {j} instruction out of range")
                 continue
-            certs.append(f"{ins[j].at - base}:{o}:{w}:{z}:{kind}")
+            certs.append(f"{ins[j].at - base}:{o}:{w}:{z}:{kind}:{j}")
         if not certs:
             continue
         bs = m.bytes[base:ins[-1].end]

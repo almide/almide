@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Probe only, not a gate: ONE count, over the structural wall's certified
+# fixtures as they ship, of which check judges each load and store, so that
+# the same count can be taken before and after a change.
+#
+# The checks counted: the four runtime routines the kernel decodes to the
+# proven trees (proofs/check-shipped-routines.sh), the three shipped-access
+# checks (windows, fresh blocks, loops), and the probe rules of this branch
+# (proofs/GuardPath.v, GuardField.v; GuardAcquire.v is about recorded shares,
+# not accesses, and is totalled beside them). Every verdict is the kernel's;
+# the cutters and the readers under scripts/probe-path-rule/ and
+# scripts/probe-yardstick/ only propose and count.
+#
+#   scripts/probe-yardstick.sh cut   <dir>
+#       Needs the release `almide`, `emit_structural_bundle` and
+#       `almide-anchor-check` built. Keeps every fixture as it ships
+#       (scripts/probe-keep-corpus.sh), lists its loads and stores, cuts it
+#       for the three probe rules and writes their statements, and gathers the
+#       dumps the four checks read. Writes <dir>/yard-goals.tgz.
+#   scripts/probe-yardstick.sh gates <dir>
+#       Compiles the proof spine and runs the four checks on the dumps; a
+#       check that fails its own floor still leaves its verdicts. Writes
+#       <dir>/gates.tgz (gates/{routines,windows,fresh,loops}.tsv).
+#   scripts/probe-yardstick.sh judge <dir> <shard> <of>
+#       Asks the kernel every probe statement whose number is <shard> modulo
+#       <of>: PATH_GOAL_SECONDS (45) for a path, FRAME_GOAL_SECONDS (300) for
+#       a frame's acquires or fields, JUDGE_BUDGET_SECONDS (18000) in all (a
+#       statement not reached is code 97). Writes <dir>/rc-<shard>.tgz.
+#   scripts/probe-yardstick.sh sum   <dir>
+#       With the answers in place: each rule's totals, then the two columns.
+set -uo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+CMD="${1:?usage: scripts/probe-yardstick.sh cut|gates|judge|sum <dir> ...}"
+OUT="${2:?usage: scripts/probe-yardstick.sh cut|gates|judge|sum <dir> ...}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+TOOLS="$ROOT/scripts/probe-path-rule"
+YARD="$ROOT/scripts/probe-yardstick"
+PROOFS="$ROOT/proofs"
+export OUT TOOLS YARD PROOFS
+
+case "$CMD" in
+cut)
+  KEEP="$OUT/keep"
+  bash "$ROOT/scripts/probe-keep-corpus.sh" "$KEEP" || { echo "the corpus could not be kept"; exit 1; }
+  cp "$KEEP/list.tsv" "$OUT/list.tsv"
+  git -C "$ROOT" rev-parse HEAD > "$OUT/revision.txt"
+  mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/acc" "$OUT/st" "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/dumps"
+  export KEEP
+  cutone() {
+    local n="$1" m="$KEEP/m/$1" alloc
+    alloc="$(awk '$1 == "alloc" { print $2 }' "$m.anchors")"
+    case "$alloc" in ''|*[!0-9]*) alloc=- ;; esac
+    python3 -I "$YARD/access_list.py" "$TOOLS" "$m.wasm" "$m.anchors" "$m.proved" > "$OUT/acc/$n.tsv" 2> "$OUT/st/$n.acc-err" \
+      || { echo "access-lister-failed" > "$OUT/st/$n"; return 0; }
+    python3 -I "$TOOLS/cut_paths.py" "$m.wasm" "$alloc" > "$OUT/cut/$n.cut" 2> "$OUT/st/$n.cut-err" \
+      || { echo "path-cutter-failed" > "$OUT/st/$n"; return 0; }
+    python3 -I "$TOOLS/cut_acquires.py" "$m.wasm" "$m.anchors" > "$OUT/acq/$n.cut" 2> "$OUT/st/$n.acq-err" \
+      || { echo "acquire-cutter-failed" > "$OUT/st/$n"; return 0; }
+    python3 -I "$TOOLS/cut_fields.py" "$m.wasm" "$m.bundle" "$m.anchors" > "$OUT/fld/$n.cut" 2> "$OUT/st/$n.fld-err" \
+      || { echo "field-cutter-failed" > "$OUT/st/$n"; return 0; }
+    echo "ok" > "$OUT/st/$n"
+  }
+  export -f cutone
+  t0=$(date +%s)
+  cut -f2 "$OUT/list.tsv" | xargs -P "${JOBS:-4}" -I{} bash -c 'cutone "$1"' _ {}
+  echo "== listed and cut in $(( $(date +%s) - t0 )) s"
+  : > "$OUT/modules.tsv"
+  PATHS=(); ACQS=(); FLDS=()
+  while IFS=$'\t' read -r f n; do
+    st="$(cat "$OUT/st/$n" 2>/dev/null || echo missing)"
+    printf '%s\t%s\t%s\n' "$n" "$f" "$st" >> "$OUT/modules.tsv"
+    if [ "$st" = ok ]; then
+      PATHS+=("$n=$OUT/cut/$n.cut"); ACQS+=("$n=$OUT/acq/$n.cut"); FLDS+=("$n=$OUT/fld/$n.cut")
+    fi
+  done < "$OUT/list.tsv"
+  echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
+  awk -F'\t' '$3 != "ok" { print "   not cut: " $1 " (" $3 ")" }' "$OUT/modules.tsv" | head -n 40
+  [ "${#PATHS[@]}" -gt 0 ] || { echo "no module was cut"; exit 1; }
+  echo "== loads and stores listed: $(cat "$OUT"/acc/*.tsv | grep -c -v '^UNREAD')"
+  echo "== path rule statements"
+  python3 -I "$TOOLS/path_goals.py" "$OUT/goals" "${PATHS[@]}" | sed 's/^/   /' || exit 1
+  echo "== acquire rule statements"
+  python3 -I "$TOOLS/acquire_goals.py" "$OUT/acquire" "${ACQS[@]}" | sed 's/^/   /' || exit 1
+  echo "== field rule statements"
+  python3 -I "$TOOLS/field_goals.py" "$OUT/field" "${FLDS[@]}" | sed 's/^/   /' || exit 1
+  # The dumps the four checks read: `MODULE <label>` and the cutter's output.
+  : > "$OUT/dumps/shipped"; : > "$OUT/dumps/windows"; : > "$OUT/dumps/fresh"; : > "$OUT/dumps/loops"
+  while IFS=$'\t' read -r f n; do
+    for pair in shipped:proved windows:windows fresh:fresh loops:loops; do
+      d="${pair%%:*}"; e="${pair##*:}"
+      [ -f "$KEEP/m/$n.$e" ] || continue
+      printf 'MODULE %s\n' "$n" >> "$OUT/dumps/$d"
+      cat "$KEEP/m/$n.$e" >> "$OUT/dumps/$d"
+    done
+  done < "$OUT/list.tsv"
+  echo "== dumps: $(wc -l "$OUT"/dumps/* | tr '\n' ' ')"
+  echo "   statements: $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path, $(find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' | wc -l | tr -d ' ') acquire, $(find "$OUT/field" -maxdepth 1 -name 'F_*.v' | wc -l | tr -d ' ') field"
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field acc dumps list.tsv modules.tsv revision.txt || exit 1
+  echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
+  ;;
+
+gates)
+  t0=$(date +%s)
+  SPINE="$(awk '/^SPINE_FILES=\(/ { on = 1; next } on && /^\)/ { on = 0 } on { print }' "$PROOFS/check.sh" | tr '\n' ' ')"
+  [ -n "$SPINE" ] || { echo "could not read the spine's file list from proofs/check.sh"; exit 1; }
+  for f in $SPINE; do
+    (cd "$PROOFS" && coqc -Q . AlmideTrust "$f") >> "$OUT/spine.log" 2>&1 || { echo "the spine does not compile at $f:"; tail -n 30 "$OUT/spine.log"; exit 1; }
+  done
+  echo "== the proof spine compiled in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+  mkdir -p "$OUT/gates"
+  run() { # name, dump, script, leg or nothing
+    local name="$1" dump="$2" script="$3" rc=0
+    shift 3
+    bash "$PROOFS/$script" "$OUT/dumps/$dump" "$OUT/w-$name" "$@" > "$OUT/w-$name.log" 2>&1 || rc=$?
+    echo "== $script: exit $rc"
+    tail -n 12 "$OUT/w-$name.log" | sed 's/^/   /'
+    if [ -f "$OUT/w-$name/verdicts.tsv" ]; then
+      cp "$OUT/w-$name/verdicts.tsv" "$OUT/gates/$name.tsv"
+      echo "   verdicts: $(wc -l < "$OUT/gates/$name.tsv" | tr -d ' ') line(s)"
+    else
+      echo "   no verdicts file: this check counts nothing"
+    fi
+  }
+  run routines shipped check-shipped-routines.sh
+  run windows windows check-shipped-windows.sh fixtures
+  run fresh fresh check-shipped-fresh.sh fixtures
+  run loops loops check-shipped-loops.sh fixtures
+  tar -C "$OUT" -czf "$OUT/gates.tgz" gates || exit 1
+  ;;
+
+judge)
+  SHARD="${3:?judge <dir> <shard> <of>}"
+  OF="${4:?judge <dir> <shard> <of>}"
+  export LIMIT_PATH="${PATH_GOAL_SECONDS:-45}" LIMIT_FRAME="${FRAME_GOAL_SECONDS:-300}"
+  t0=$(date +%s)
+  if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
+        && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
+        && coqc -Q . AlmideTrust GuardField.v) > "$OUT/coqc.log" 2>&1; then
+    echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
+  fi
+  echo "== the probe rules compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+  grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 18
+  DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
+  export DEADLINE
+  one() {
+    local v="$1" c t1 rc limit
+    c="${v%.v}"
+    if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; return 0; fi
+    case "$(basename "$v")" in P_*) limit="$LIMIT_PATH" ;; *) limit="$LIMIT_FRAME" ;; esac
+    t1=$(date +%s)
+    timeout "$limit" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
+    rc=$?
+    echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+  }
+  export -f one
+  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v' ) | sort \
+    | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
+  echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s)"
+  t0=$(date +%s)
+  xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {} < "$OUT/mine-$SHARD.txt"
+  echo "== the kernel answered in $(( $(date +%s) - t0 )) s"
+  sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
+    | awk '{ c[$1]++; t += $2 } END { printf "   by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 97 not reached, other: did not compile)\n", t }'
+  ( cd "$OUT" && sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt" | tar -czf "rc-$SHARD.tgz" -T - ) || exit 1
+  echo "   rc-$SHARD.tgz: $(du -k "$OUT/rc-$SHARD.tgz" | cut -f1) KB"
+  ;;
+
+sum)
+  missing=0
+  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v; do
+    [ -e "$v" ] || continue
+    [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
+  done
+  echo "== revision $(cat "$OUT/revision.txt" 2>/dev/null); statements with no answer file (their shard was lost): $missing"
+  python3 -I "$TOOLS/path_verdicts.py" "$OUT/goals" "$OUT/ranges.tsv" > "$OUT/path-by-module.txt" || { echo "path_verdicts.py failed"; tail -n 5 "$OUT/path-by-module.txt"; exit 1; }
+  python3 -I "$TOOLS/acquire_verdicts.py" "$OUT/acquire" "$OUT/frames.tsv" > "$OUT/acquire-by-module.txt" || { echo "acquire_verdicts.py failed"; tail -n 5 "$OUT/acquire-by-module.txt"; exit 1; }
+  python3 -I "$TOOLS/corpus_sum.py" "$OUT" || exit 1
+  echo "== frames whose acquires the kernel did not accept:"
+  awk -F'\t' '$6 != "accepted" { printf "   %s frame %s fn %s: %s (%s of %s placed; not placed: %s)\n", $1, $2, $3, $6, $5, $4, $7 }' "$OUT/frames.tsv" | head -n 80
+  python3 -I "$TOOLS/field_verdicts.py" "$OUT/field" "$OUT/field-frames.tsv" || exit 1
+  python3 -I "$YARD/yard_sum.py" "$OUT" || exit 1
+  ;;
+
+*)
+  echo "usage: scripts/probe-yardstick.sh cut|gates|judge|sum <dir> ..."; exit 2 ;;
+esac
