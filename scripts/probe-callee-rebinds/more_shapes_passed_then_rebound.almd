@@ -1,0 +1,36 @@
+// Probe: more shapes of "the called function rebinds the var it was passed".
+var gs: String = string.repeat("ab", 20)
+
+var gl: List[String] = [string.repeat("p", 30), string.repeat("q", 30)]
+
+fn apply_s(f: (Int) -> Int, s: String) -> String = {
+  let n = f(1)
+  let t = string.repeat("ef", 20)
+  s + "|" + t + int.to_string(n)
+}
+
+fn second_arg(n: Int, s: String) -> String = {
+  gs = string.repeat("cd", 20)
+  let t = string.repeat("gh", 20)
+  s + "|" + t + int.to_string(n)
+}
+
+fn via(s: String) -> String = second_arg(7, s)
+
+fn elem_after_reset(s: String) -> String = {
+  gl = [string.repeat("r", 30)]
+  let t = string.repeat("u", 30)
+  s + "|" + t
+}
+
+fn main() -> Unit = {
+  println(apply_s((x) => {
+    gs = string.repeat("cd", 20)
+    x
+  }, gs))
+  gs = string.repeat("ab", 20)
+  println(second_arg(1, gs))
+  gs = string.repeat("ab", 20)
+  println(via(gs))
+  println(elem_after_reset(list.get(gl, 0) ?? "none"))
+}
