@@ -26,9 +26,12 @@
        instruction, for the whole loop body (so the run stands for every
        turn);
      - a `block` whose `end` lies after the access: entered;
-     - the `end` of a block the path started inside: the path falls out of
-       it; the `else` of an `if` the path started inside: the path came
-       through the first arm and goes on after that `if`'s `end`;
+     - the `end` of a block the path started inside, or the `else` of an
+       `if` it started inside: NOT a path to an access (`pdec`), since
+       another way comes to the same access without running it. (`pdeco`
+       reads it as one way there, for the rules that ask no more: the path
+       falls out of the block, or came through the first arm and goes on
+       after that `if`'s `end`);
      - a call of the allocator: a new block, memory and globals unknown
        after it; a store, `memory.copy` or `memory.fill` before the access:
        memory unknown after it.
@@ -966,11 +969,23 @@ Fixpoint le_bytes (n : nat) (bs : list Z) : option (Z * list Z) :=
    find where a loop the path entered closes. An unconditional branch, a
    `return`, or a call of anything but the function at `alloc` before the
    last instruction, is not a path. A path whose last instruction is such a
-   call ends in it. A path may start inside a block and leave it: at the
-   `end` of a block it did not open it falls out, and at the `else` of an
-   `if` it did not open (it came through the first arm) it goes on after
-   that `if`'s `end`; neither is an instruction of the run. *)
-Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
+   call ends in it.
+
+   `out` says whether a path may start inside a block and LEAVE it: with
+   `out`, at the `end` of a block it did not open it falls out, and at the
+   `else` of an `if` it did not open (it came through the first arm) it goes
+   on after that `if`'s `end`; neither is an instruction of the run. Such a
+   path is ONE way to its last instruction: a branch to that block's `end`
+   from before the path's first instruction, or the `if`'s other arm, comes
+   to the same instruction without running the path. Without `out` either is
+   refused, and then the path's first instruction lies on every way to its
+   last one: every `end` and `else` it passes closes a block it opened, so
+   no instruction after its first is the target of a branch from outside it,
+   except the first instruction of a loop it entered, and what that loop's
+   whole body may change is forgotten there. (This last step is the reading
+   of structured control listed above as trusted; no theorem here is about
+   the bytes of a function.) *)
+Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
   : option (list pin * fin) :=
   match fuel with
   | O => None
@@ -978,39 +993,39 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
       match bs with
       | [] => None
       | op :: r =>
-          if op =? 1 then pdec alloc f r rest acc
+          if op =? 1 then pdecx out alloc f r rest acc
           else if op =? 32 then
-            match uleb 5 r with Some (x, r') => pdec alloc f r' rest (PGet x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PGet x :: acc) | None => None end
           else if op =? 33 then
-            match uleb 5 r with Some (x, r') => pdec alloc f r' rest (PSet x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PSet x :: acc) | None => None end
           else if op =? 34 then
-            match uleb 5 r with Some (x, r') => pdec alloc f r' rest (PTee x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PTee x :: acc) | None => None end
           else if op =? 35 then
-            match uleb 5 r with Some (x, r') => pdec alloc f r' rest (PGlobal x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PGlobal x :: acc) | None => None end
           else if op =? 36 then
-            match uleb 5 r with Some (_, r') => pdec alloc f r' rest (PGSet :: acc) | None => None end
+            match uleb 5 r with Some (_, r') => pdecx out alloc f r' rest (PGSet :: acc) | None => None end
           else if op =? 65 then
             match sleb 5 r with
-            | Some (z, r') => pdec alloc f r' rest (PConst (z mod M32) :: acc)
+            | Some (z, r') => pdecx out alloc f r' rest (PConst (z mod M32) :: acc)
             | None => None
             end
           else if op =? 66 then
             match sleb 10 r with
-            | Some (z, r') => pdec alloc f r' rest (PConst (z mod M64) :: acc)
+            | Some (z, r') => pdecx out alloc f r' rest (PConst (z mod M64) :: acc)
             | None => None
             end
           else if op =? 67 then
-            match le_bytes 4 r with Some (z, r') => pdec alloc f r' rest (PConst z :: acc) | None => None end
+            match le_bytes 4 r with Some (z, r') => pdecx out alloc f r' rest (PConst z :: acc) | None => None end
           else if op =? 68 then
-            match le_bytes 8 r with Some (z, r') => pdec alloc f r' rest (PConst z :: acc) | None => None end
-          else if op =? 26 then pdec alloc f r rest (PDrop :: acc)
-          else if op =? 27 then pdec alloc f r rest (PSelect :: acc)
+            match le_bytes 8 r with Some (z, r') => pdecx out alloc f r' rest (PConst z :: acc) | None => None end
+          else if op =? 26 then pdecx out alloc f r rest (PDrop :: acc)
+          else if op =? 27 then pdecx out alloc f r rest (PSelect :: acc)
           else if op =? 13 then
-            match uleb 5 r with Some (_, r') => pdec alloc f r' rest (PZero :: acc) | None => None end
+            match uleb 5 r with Some (_, r') => pdecx out alloc f r' rest (PZero :: acc) | None => None end
           else if op =? 16 then
             match uleb 5 r with
             | Some (x, r') =>
-                if x =? alloc then pdec alloc f r' rest (PAlloc :: acc)
+                if x =? alloc then pdecx out alloc f r' rest (PAlloc :: acc)
                 else match r' with
                      | [] => Some (rev acc, FCall x)
                      | _ :: _ => None
@@ -1023,8 +1038,8 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
                 if (bt =? 64) || is_val bt then
                   match scan_arm f false 0 r1 [] false false with
                   | SBad => None
-                  | SOut => pdec alloc f r1 rest acc
-                  | SAt _ xs m g r2 => pdec alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
+                  | SOut => pdecx out alloc f r1 rest acc
+                  | SAt _ xs m g r2 => pdecx out alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
                   end
                 else None
             | [] => None
@@ -1035,10 +1050,10 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
                 if (bt =? 64) || is_val bt then
                   match scan_arm f false 0 r1 [] false false with
                   | SBad => None
-                  | SAt _ xs m g r2 => pdec alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
+                  | SAt _ xs m g r2 => pdecx out alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
                   | SOut =>
                       match scan_arm f false 0 (r1 ++ rest) [] false false with
-                      | SAt _ xs m g _ => pdec alloc f r1 rest (PHavoc xs m g false :: acc)
+                      | SAt _ xs m g _ => pdecx out alloc f r1 rest (PHavoc xs m g false :: acc)
                       | _ => None
                       end
                   end
@@ -1050,18 +1065,18 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
             | bt :: r1 =>
                 if (bt =? 64) || is_val bt then
                   match (if bt =? 64 then darm f r1 else None) with
-                  | Some r2 => pdec alloc f r2 rest (PZero :: acc)
+                  | Some r2 => pdecx out alloc f r2 rest (PZero :: acc)
                   | None =>
                       match scan_arm f true 0 r1 [] false false with
                       | SBad => None
-                      | SOut => pdec alloc f r1 rest (PNonzero :: acc)
+                      | SOut => pdecx out alloc f r1 rest (PNonzero :: acc)
                       | SAt false xs m g r2 =>
-                          if bt =? 64 then pdec alloc f r2 rest (PHavoc xs m g false :: PDrop :: acc)
+                          if bt =? 64 then pdecx out alloc f r2 rest (PHavoc xs m g false :: PDrop :: acc)
                           else None
                       | SAt true xs m g r2 =>
                           match scan_arm f false 0 r2 xs m g with
                           | SBad => None
-                          | SOut => pdec alloc f r2 rest (PZero :: acc)
+                          | SOut => pdecx out alloc f r2 rest (PZero :: acc)
                           | SAt _ xs' m' g' r3 =>
                               match (if is_val bt then pure_arms f r1 acc else None) with
                               | Some (acc', txs, r3') =>
@@ -1069,12 +1084,12 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
                                      the arms assigned are forgotten: only one
                                      arm ran *)
                                   match txs with
-                                  | [] => pdec alloc f r3' rest (PPick :: acc')
+                                  | [] => pdecx out alloc f r3' rest (PPick :: acc')
                                   | _ :: _ =>
-                                      pdec alloc f r3' rest (PHavoc txs false false false :: PPick :: acc')
+                                      pdecx out alloc f r3' rest (PHavoc txs false false false :: PPick :: acc')
                                   end
                               | None =>
-                                  pdec alloc f r3 rest (PHavoc xs' m' g' (is_val bt) :: PDrop :: acc)
+                                  pdecx out alloc f r3 rest (PHavoc xs' m' g' (is_val bt) :: PDrop :: acc)
                               end
                           end
                       end
@@ -1086,43 +1101,47 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
             (* the `else` of an `if` the path started inside: the path came
                through the first arm, so the second is not run; the path goes
                on after that `if`'s `end` *)
-            match scan_arm f false 0 r [] false false with
-            | SAt _ _ _ _ r2 =>
-                match r2 with
-                | [] => None
-                | _ :: _ => pdec alloc f r2 rest acc
-                end
-            | _ => None
-            end
+            if out then
+              match scan_arm f false 0 r [] false false with
+              | SAt _ _ _ _ r2 =>
+                  match r2 with
+                  | [] => None
+                  | _ :: _ => pdecx out alloc f r2 rest acc
+                  end
+              | _ => None
+              end
+            else None
           else if op =? 11 then
             (* the `end` of a block the path started inside: the path falls
                out of it *)
-            match r with
-            | [] => None
-            | _ :: _ => pdec alloc f r rest acc
-            end
+            if out then
+              match r with
+              | [] => None
+              | _ :: _ => pdecx out alloc f r rest acc
+              end
+            else None
           else if op =? 252 then
             match r with
             | 10 :: 0 :: 0 :: r' =>
                 match r' with
                 | [] => Some (rev acc, FCopy)
-                | _ :: _ => pdec alloc f r' rest (PBulk :: acc)
+                | _ :: _ => pdecx out alloc f r' rest (PBulk :: acc)
                 end
             | 11 :: 0 :: r' =>
                 match r' with
                 | [] => Some (rev acc, FFill)
-                | _ :: _ => pdec alloc f r' rest (PBulk :: acc)
+                | _ :: _ => pdecx out alloc f r' rest (PBulk :: acc)
                 end
             | _ => None
             end
-          else if is_un op then pdec alloc f r rest (PUn (uop_of op) :: acc)
-          else if is_bin op then pdec alloc f r rest (PBin (bop_of op) :: acc)
+          else if is_un op then pdecx out alloc f r rest (PUn (uop_of op) :: acc)
+          else if is_bin op then pdecx out alloc f r rest (PBin (bop_of op) :: acc)
           else if (40 <=? op) && (op <=? 53) then
             match memarg2 r with
             | Some (off, r') =>
                 match r' with
                 | [] => match width op with Some w => Some (rev acc, FLoad off w) | None => None end
-                | _ :: _ => pdec alloc f r' rest (PLoad op off :: acc)
+                | _ :: _ => pdecx out alloc f r' rest (PLoad op off :: acc)
                 end
             | None => None
             end
@@ -1131,13 +1150,44 @@ Fixpoint pdec (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
             | Some (off, r') =>
                 match r' with
                 | [] => match width op with Some w => Some (rev acc, FStore off w) | None => None end
-                | _ :: _ => pdec alloc f r' rest (PStore :: acc)
+                | _ :: _ => pdecx out alloc f r' rest (PStore :: acc)
                 end
             | None => None
             end
           else None
       end
   end.
+
+(* A path as every rule that judges an ACCESS reads it: it does not leave a
+   block it did not open, so its statement is about every way to the access. *)
+Definition pdec : Z -> nat -> list Z -> list Z -> list pin -> option (list pin * fin) :=
+  pdecx false.
+
+(* A path that may leave the block it starts in: one way to its last
+   instruction. For a rule that shows an instruction exists (GuardAcquire.v's
+   arm windows, two of which together are the two arms of one `if`). *)
+Definition pdeco : Z -> nat -> list Z -> list Z -> list pin -> option (list pin * fin) :=
+  pdecx true.
+
+(* `block ; local.get 0 ; br_if 0 ; local.get 1 ; drop ; end ; local.get 2 ;
+   i32.load`, cut after the `br_if`: `local.get 1 ; drop ; end ; local.get 2 ;
+   i32.load` passes an `end` it did not open. The branch comes to the load
+   without running it, so it is no path to that access. *)
+Example a_path_to_an_access_may_not_leave_the_block_it_starts_in :
+  pdec 99 20 [ 32; 1; 26; 11; 32; 2; 40; 2; 0 ] [] [] = None.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The same bytes as one way there. *)
+Example the_same_bytes_are_one_way_there :
+  pdeco 99 20 [ 32; 1; 26; 11; 32; 2; 40; 2; 0 ] [] []
+  = Some ([ PGet 1; PDrop; PGet 2 ], FLoad 0 4).
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 1 ; else ; local.get 3 ; end ; i32.load`: it starts in the first
+   arm of an `if`; the second arm comes to the load without it. *)
+Example nor_pass_the_else_of_an_if_it_did_not_open :
+  pdec 99 20 [ 32; 1; 5; 32; 3; 11; 40; 2; 0 ] [] [] = None.
+Proof. vm_compute. reflexivity. Qed.
 
 (* The statement of a path's bytes for one range of its access (`dst` true:
    the bytes written; false: the bytes read) and the block named. `alloc` is
