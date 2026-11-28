@@ -13,19 +13,27 @@ consume); it names a local (`d3`), a pseudo local (`0xA0000000 | local`: the occ
 cell that local holds; `0xC0000000 | global`), or nothing (`d-`).
 
 For every live call of a release routine, the longest run of bytes before it that GuardPath's
-`pdec` reads is run as `prun` runs it, and what the call is handed is compared with what each
-local holds there. Calls are matched to events: a named event takes a call handed what its
-name stands for, an unnamed one any call; two calls in the two arms of one `if` may take the
-same event.
+`pdecs` reads is run as `prun` runs it, and what the call is handed is compared with what each
+local holds there. The run may pass a call of another function (that call takes its operands
+and assigns no local of this function), which is how a value put aside before a call is still
+seen to be the holder's at the release. Calls are matched to events: a named event takes a
+call handed what its name stands for, an unnamed one any call; two calls in the two arms of
+one `if` may take the same event.
 
-Prints, per frame with a live release call,
+Prints, once a module,
 
-  RELEASE <position> <function> <allocator> <placed>/<calls> | <release routines> | <events> | <certificates> | <body bytes>
+  SECTIONS | <type section> | <import section> | <function section>
+
+(the content of each, as GuardSigs.v's `sigs_ok` reads the signatures from them), and per
+frame with a live release call,
+
+  RELEASE <position> <function> <allocator> <placed>/<calls> | <release routines> | <events> | <certificates> | <body bytes> | <signatures>
 
 <events>: per event that may be a release, in the record's order, the number it names or
 `-`. <certificates>: per call in the order the calls stand, `N<event>:<holder>:<start byte>`
 (holder `L<local>`, `C<local>`, `G<global>`), `F<event>` (an unnamed event), or `?` (no event
-could be given: the frame is not put to the kernel).
+could be given: the frame is not put to the kernel). <signatures>: per function a certificate's
+window passes on its way, `<index>:<operands>:<results>`, or `-`.
 """
 import os
 import sys
@@ -60,6 +68,17 @@ def liveness(ins):
             else:
                 top = True
     return live
+
+
+def sections(b):
+    """The content of each section of a module, by its id (the first of each)."""
+    out, p = {}, 8
+    while p < len(b):
+        sid = b[p]
+        size, p = W.uleb(b, p + 1)
+        out.setdefault(sid, b[p:p + size])
+        p += size
+    return out
 
 
 def events_of(evs):
@@ -128,6 +147,15 @@ def main():
     alloc = CP.NONE if alloc is None else alloc
     if not rel:
         return
+
+    def arity(idx):
+        ps, rs = m.types[m.ftype[idx]]
+        return len(ps), len(rs)
+
+    # The sections GuardSigs.v's `sigs_ok` reads the signatures from, once a module.
+    secs = sections(m.bytes)
+    print(f"SECTIONS | {' '.join(str(b) for b in secs.get(1, b''))} | {' '.join(str(b) for b in secs.get(2, b''))} | "
+          f"{' '.join(str(b) for b in secs.get(3, b''))}")
     for pos in sorted(frames):
         if pos >= len(m.bodies):
             continue
@@ -148,7 +176,7 @@ def main():
             if ins[j].op != 0x10:
                 win[j] = None
                 continue
-            plain = CA.windows(ins, sh, base, j, alloc)[0]
+            plain = CA.windows(ins, sh, base, j, alloc, arity)[0]
             win[j] = plain            # ((start byte, length), holders) or None
         arm = {}
         for j in calls:
@@ -179,9 +207,16 @@ def main():
                 h = sorted(stands_for(evs[got[j]]) & win[j][1])[0]
                 certs.append(f"N{got[j]}:{h}:{win[j][0][0]}")
         body = m.bytes[base:ins[-1].end]
+        # the functions a window of a named certificate passes on its way: their signatures
+        at = {x.at - base: i for i, x in enumerate(ins)}
+        passed = set()
+        for j in calls:
+            if j in got and evs[got[j]] is not None:
+                passed |= CP.Run(ins, sh, at[win[j][0][0]], j, alloc, arity=arity).passed
+        sigs = " ".join(f"{x}:{arity(x)[0]}:{arity(x)[1]}" for x in sorted(passed)) or "-"
         print(f"RELEASE {pos} {pos + m.nimp} {alloc} {len(got)}/{len(calls)} | {' '.join(str(r) for r in rel)} | "
               f"{' '.join('-' if n is None else str(n) for n in evs) or '-'} | {' '.join(certs)} | "
-              f"{' '.join(str(b) for b in body)}")
+              f"{' '.join(str(b) for b in body)} | {sigs}")
 
 
 if __name__ == "__main__":

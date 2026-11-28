@@ -985,7 +985,29 @@ Fixpoint le_bytes (n : nat) (bs : list Z) : option (Z * list Z) :=
    whole body may change is forgotten there. (This last step is the reading
    of structured control listed above as trusted; no theorem here is about
    the bytes of a function.) *)
-Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : list pin)
+Fixpoint sig_of (sigs : list (Z * (nat * bool))) (x : Z) : option (nat * bool) :=
+  match sigs with
+  | [] => None
+  | (y, s) :: r => if y =? x then Some s else sig_of r x
+  end.
+
+Fixpoint drops (n : nat) (acc : list pin) : list pin :=
+  match n with
+  | O => acc
+  | S k => drops k (PDrop :: acc)
+  end.
+
+(* `sigs`: for a function the path may call on its way, how many operands
+   the call takes and whether it leaves a value (a function that leaves
+   more than one is not listed). A call of a listed function before the
+   path's last instruction is read as: its operands taken, memory and the
+   globals new, an unknown value left if it leaves one, and no local of
+   THIS function touched (a call cannot assign its caller's locals). A
+   function not listed is not passed, as before. The table is the module's
+   type, import and function sections as the proposer read them
+   (`sigs_ok` below has the kernel read the same sections). *)
+Fixpoint pdecc (sigs : list (Z * (nat * bool))) (out : bool) (alloc : Z) (fuel : nat)
+  (bs rest : list Z) (acc : list pin)
   : option (list pin * fin) :=
   match fuel with
   | O => None
@@ -993,42 +1015,47 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
       match bs with
       | [] => None
       | op :: r =>
-          if op =? 1 then pdecx out alloc f r rest acc
+          if op =? 1 then pdecc sigs out alloc f r rest acc
           else if op =? 32 then
-            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PGet x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecc sigs out alloc f r' rest (PGet x :: acc) | None => None end
           else if op =? 33 then
-            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PSet x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecc sigs out alloc f r' rest (PSet x :: acc) | None => None end
           else if op =? 34 then
-            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PTee x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecc sigs out alloc f r' rest (PTee x :: acc) | None => None end
           else if op =? 35 then
-            match uleb 5 r with Some (x, r') => pdecx out alloc f r' rest (PGlobal x :: acc) | None => None end
+            match uleb 5 r with Some (x, r') => pdecc sigs out alloc f r' rest (PGlobal x :: acc) | None => None end
           else if op =? 36 then
-            match uleb 5 r with Some (_, r') => pdecx out alloc f r' rest (PGSet :: acc) | None => None end
+            match uleb 5 r with Some (_, r') => pdecc sigs out alloc f r' rest (PGSet :: acc) | None => None end
           else if op =? 65 then
             match sleb 5 r with
-            | Some (z, r') => pdecx out alloc f r' rest (PConst (z mod M32) :: acc)
+            | Some (z, r') => pdecc sigs out alloc f r' rest (PConst (z mod M32) :: acc)
             | None => None
             end
           else if op =? 66 then
             match sleb 10 r with
-            | Some (z, r') => pdecx out alloc f r' rest (PConst (z mod M64) :: acc)
+            | Some (z, r') => pdecc sigs out alloc f r' rest (PConst (z mod M64) :: acc)
             | None => None
             end
           else if op =? 67 then
-            match le_bytes 4 r with Some (z, r') => pdecx out alloc f r' rest (PConst z :: acc) | None => None end
+            match le_bytes 4 r with Some (z, r') => pdecc sigs out alloc f r' rest (PConst z :: acc) | None => None end
           else if op =? 68 then
-            match le_bytes 8 r with Some (z, r') => pdecx out alloc f r' rest (PConst z :: acc) | None => None end
-          else if op =? 26 then pdecx out alloc f r rest (PDrop :: acc)
-          else if op =? 27 then pdecx out alloc f r rest (PSelect :: acc)
+            match le_bytes 8 r with Some (z, r') => pdecc sigs out alloc f r' rest (PConst z :: acc) | None => None end
+          else if op =? 26 then pdecc sigs out alloc f r rest (PDrop :: acc)
+          else if op =? 27 then pdecc sigs out alloc f r rest (PSelect :: acc)
           else if op =? 13 then
-            match uleb 5 r with Some (_, r') => pdecx out alloc f r' rest (PZero :: acc) | None => None end
+            match uleb 5 r with Some (_, r') => pdecc sigs out alloc f r' rest (PZero :: acc) | None => None end
           else if op =? 16 then
             match uleb 5 r with
             | Some (x, r') =>
-                if x =? alloc then pdecx out alloc f r' rest (PAlloc :: acc)
+                if x =? alloc then pdecc sigs out alloc f r' rest (PAlloc :: acc)
                 else match r' with
                      | [] => Some (rev acc, FCall x)
-                     | _ :: _ => None
+                     | _ :: _ =>
+                         match sig_of sigs x with
+                         | Some (np, res) =>
+                             pdecc sigs out alloc f r' rest (PHavoc [] true true res :: drops np acc)
+                         | None => None
+                         end
                      end
             | None => None
             end
@@ -1038,8 +1065,8 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
                 if (bt =? 64) || is_val bt then
                   match scan_arm f false 0 r1 [] false false with
                   | SBad => None
-                  | SOut => pdecx out alloc f r1 rest acc
-                  | SAt _ xs m g r2 => pdecx out alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
+                  | SOut => pdecc sigs out alloc f r1 rest acc
+                  | SAt _ xs m g r2 => pdecc sigs out alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
                   end
                 else None
             | [] => None
@@ -1050,10 +1077,10 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
                 if (bt =? 64) || is_val bt then
                   match scan_arm f false 0 r1 [] false false with
                   | SBad => None
-                  | SAt _ xs m g r2 => pdecx out alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
+                  | SAt _ xs m g r2 => pdecc sigs out alloc f r2 rest (PHavoc xs m g (is_val bt) :: acc)
                   | SOut =>
                       match scan_arm f false 0 (r1 ++ rest) [] false false with
-                      | SAt _ xs m g _ => pdecx out alloc f r1 rest (PHavoc xs m g false :: acc)
+                      | SAt _ xs m g _ => pdecc sigs out alloc f r1 rest (PHavoc xs m g false :: acc)
                       | _ => None
                       end
                   end
@@ -1065,18 +1092,18 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
             | bt :: r1 =>
                 if (bt =? 64) || is_val bt then
                   match (if bt =? 64 then darm f r1 else None) with
-                  | Some r2 => pdecx out alloc f r2 rest (PZero :: acc)
+                  | Some r2 => pdecc sigs out alloc f r2 rest (PZero :: acc)
                   | None =>
                       match scan_arm f true 0 r1 [] false false with
                       | SBad => None
-                      | SOut => pdecx out alloc f r1 rest (PNonzero :: acc)
+                      | SOut => pdecc sigs out alloc f r1 rest (PNonzero :: acc)
                       | SAt false xs m g r2 =>
-                          if bt =? 64 then pdecx out alloc f r2 rest (PHavoc xs m g false :: PDrop :: acc)
+                          if bt =? 64 then pdecc sigs out alloc f r2 rest (PHavoc xs m g false :: PDrop :: acc)
                           else None
                       | SAt true xs m g r2 =>
                           match scan_arm f false 0 r2 xs m g with
                           | SBad => None
-                          | SOut => pdecx out alloc f r2 rest (PZero :: acc)
+                          | SOut => pdecc sigs out alloc f r2 rest (PZero :: acc)
                           | SAt _ xs' m' g' r3 =>
                               match (if is_val bt then pure_arms f r1 acc else None) with
                               | Some (acc', txs, r3') =>
@@ -1084,12 +1111,12 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
                                      the arms assigned are forgotten: only one
                                      arm ran *)
                                   match txs with
-                                  | [] => pdecx out alloc f r3' rest (PPick :: acc')
+                                  | [] => pdecc sigs out alloc f r3' rest (PPick :: acc')
                                   | _ :: _ =>
-                                      pdecx out alloc f r3' rest (PHavoc txs false false false :: PPick :: acc')
+                                      pdecc sigs out alloc f r3' rest (PHavoc txs false false false :: PPick :: acc')
                                   end
                               | None =>
-                                  pdecx out alloc f r3 rest (PHavoc xs' m' g' (is_val bt) :: PDrop :: acc)
+                                  pdecc sigs out alloc f r3 rest (PHavoc xs' m' g' (is_val bt) :: PDrop :: acc)
                               end
                           end
                       end
@@ -1106,7 +1133,7 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
               | SAt _ _ _ _ r2 =>
                   match r2 with
                   | [] => None
-                  | _ :: _ => pdecx out alloc f r2 rest acc
+                  | _ :: _ => pdecc sigs out alloc f r2 rest acc
                   end
               | _ => None
               end
@@ -1117,7 +1144,7 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
             if out then
               match r with
               | [] => None
-              | _ :: _ => pdecx out alloc f r rest acc
+              | _ :: _ => pdecc sigs out alloc f r rest acc
               end
             else None
           else if op =? 252 then
@@ -1125,23 +1152,23 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
             | 10 :: 0 :: 0 :: r' =>
                 match r' with
                 | [] => Some (rev acc, FCopy)
-                | _ :: _ => pdecx out alloc f r' rest (PBulk :: acc)
+                | _ :: _ => pdecc sigs out alloc f r' rest (PBulk :: acc)
                 end
             | 11 :: 0 :: r' =>
                 match r' with
                 | [] => Some (rev acc, FFill)
-                | _ :: _ => pdecx out alloc f r' rest (PBulk :: acc)
+                | _ :: _ => pdecc sigs out alloc f r' rest (PBulk :: acc)
                 end
             | _ => None
             end
-          else if is_un op then pdecx out alloc f r rest (PUn (uop_of op) :: acc)
-          else if is_bin op then pdecx out alloc f r rest (PBin (bop_of op) :: acc)
+          else if is_un op then pdecc sigs out alloc f r rest (PUn (uop_of op) :: acc)
+          else if is_bin op then pdecc sigs out alloc f r rest (PBin (bop_of op) :: acc)
           else if (40 <=? op) && (op <=? 53) then
             match memarg2 r with
             | Some (off, r') =>
                 match r' with
                 | [] => match width op with Some w => Some (rev acc, FLoad off w) | None => None end
-                | _ :: _ => pdecx out alloc f r' rest (PLoad op off :: acc)
+                | _ :: _ => pdecc sigs out alloc f r' rest (PLoad op off :: acc)
                 end
             | None => None
             end
@@ -1150,7 +1177,7 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
             | Some (off, r') =>
                 match r' with
                 | [] => match width op with Some w => Some (rev acc, FStore off w) | None => None end
-                | _ :: _ => pdecx out alloc f r' rest (PStore :: acc)
+                | _ :: _ => pdecc sigs out alloc f r' rest (PStore :: acc)
                 end
             | None => None
             end
@@ -1160,8 +1187,30 @@ Fixpoint pdecx (out : bool) (alloc : Z) (fuel : nat) (bs rest : list Z) (acc : l
 
 (* A path as every rule that judges an ACCESS reads it: it does not leave a
    block it did not open, so its statement is about every way to the access. *)
+Definition pdecx : bool -> Z -> nat -> list Z -> list Z -> list pin -> option (list pin * fin) :=
+  pdecc [].
+
 Definition pdec : Z -> nat -> list Z -> list Z -> list pin -> option (list pin * fin) :=
   pdecx false.
+
+(* The same, passing the calls `sigs` lists. *)
+Definition pdecs (sigs : list (Z * (nat * bool)))
+  : Z -> nat -> list Z -> list Z -> list pin -> option (list pin * fin) :=
+  pdecc sigs false.
+
+(* `local.get 0 ; local.set 5 ; local.get 1 ; call 7 ; drop ; local.get 5 ;
+   call 9`: local 5 is given local 0's value, function 7 is called on the
+   way (one operand, one value left), and function 9 is handed local 5. Not
+   read without the table; with it, the call takes its operand, forgets
+   memory and the globals, and leaves an unknown value, which is dropped. *)
+Example a_call_on_the_way_is_not_passed_without_its_signature :
+  pdec 99 20 [ 32; 0; 33; 5; 32; 1; 16; 7; 26; 32; 5; 16; 9 ] [] [] = None.
+Proof. vm_compute. reflexivity. Qed.
+
+Example a_call_on_the_way_takes_its_operands_and_forgets_memory :
+  pdecs [(7, (1%nat, true))] 99 20 [ 32; 0; 33; 5; 32; 1; 16; 7; 26; 32; 5; 16; 9 ] [] []
+  = Some ([ PGet 0; PSet 5; PGet 1; PDrop; PHavoc [] true true true; PDrop; PGet 5 ], FCall 9).
+Proof. vm_compute. reflexivity. Qed.
 
 (* A path that may leave the block it starts in: one way to its last
    instruction. For a rule that shows an instruction exists (GuardAcquire.v's

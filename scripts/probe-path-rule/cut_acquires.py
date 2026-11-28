@@ -155,20 +155,21 @@ def start_of(us):
     return None
 
 
-def node(ins, sh, base, us, j, alloc):
+def node(ins, sh, base, us, j, alloc, arity=None):
     best = start_of(us)
     if best is None:
         return None
-    run = CP.Run(ins, sh, best, j, alloc)
+    run = CP.Run(ins, sh, best, j, alloc, arity=arity)
     if not run.stk:
         return None
     return (ins[best].at - base, ins[j].end - ins[best].at), holders(run, run.stk[-1])
 
 
-def windows(ins, sh, base, j, alloc):
+def windows(ins, sh, base, j, alloc, arity=None):
     """The call's windows: the plain one, and, when the bytes before it are the `end` of an
-    `if` with an `else` (after any instructions the path reads), one out of each arm."""
-    us = CP.units(ins, sh, j, alloc, 200)
+    `if` with an `else` (after any instructions the path reads), one out of each arm.
+    With `arity` (cut_paths.units) the windows may pass a call of another function."""
+    us = CP.units(ins, sh, j, alloc, 200, arity)
     # the window does not start outside a loop the call stands in: `acquire_alt` is given
     # no bytes after the call, so a loop entered on the way could not be closed. An
     # `if` or a `block` entered on the way needs nothing after the call.
@@ -176,7 +177,7 @@ def windows(ins, sh, base, j, alloc):
         if ins[first].op == 0x03 and sh.end.get(first, -1) >= j:
             us = us[:n]
             break
-    plain = node(ins, sh, base, us, j, alloc)
+    plain = node(ins, sh, base, us, j, alloc, arity)
     then = other = None
     for n, (first, _, _) in enumerate(us):
         e = sh.end.get(first, -1)
@@ -184,22 +185,22 @@ def windows(ins, sh, base, j, alloc):
             el = sh.els[first]
             tail = us[:n]
             arm1 = []
-            for u in CP.units(ins, sh, el, alloc, 200):
+            for u in CP.units(ins, sh, el, alloc, 200, arity):
                 if u[0] <= first:
                     break
                 arm1.append(u)
             arm2 = []
-            for u in CP.units(ins, sh, e, alloc, 200):
+            for u in CP.units(ins, sh, e, alloc, 200, arity):
                 if u[0] <= el:
                     break
                 arm2.append(u)
             # a window out of an arm starts inside it: with nothing of the arm it says nothing
             if arm1:
-                then = node(ins, sh, base, tail + [(el, 0, 0)] + arm1, j, alloc)
+                then = node(ins, sh, base, tail + [(el, 0, 0)] + arm1, j, alloc, arity)
                 if then is not None and then[0][0] >= ins[el].at - base:
                     then = None
             if arm2:
-                other = node(ins, sh, base, tail + [(e, 0, 0)] + arm2, j, alloc)
+                other = node(ins, sh, base, tail + [(e, 0, 0)] + arm2, j, alloc, arity)
                 if other is not None and other[0][0] >= ins[e].at - base:
                     other = None
             break

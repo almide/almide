@@ -2,7 +2,7 @@ name: Probe — the view rule and the tag rule over every certified fixture
 # A one-off measurement on its own branch. Not a gate.
 on:
   push:
-    branches: [probe/view-rule, probe/tag-rule, probe/arm-temps, probe/release-rule]
+    branches: [probe/view-rule, probe/tag-rule, probe/arm-temps, probe/release-rule, probe/calls-in-windows]
 
 permissions:
   contents: read
