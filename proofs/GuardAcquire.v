@@ -13,8 +13,9 @@
    and, for each, a WINDOW: a run of the function body's bytes that ends in
    a call of the rc_inc routine. `acquire_ok` holds when
 
-     - every window is a path (GuardPath.v's `pdec`) that starts at an
-       instruction of the body and ends in a call of the rc_inc routine;
+     - every window is a path (GuardPath.v's `pdeco`: ONE way to its last
+       instruction, since it may leave the block it starts in) that starts at
+       an instruction of the body and ends in a call of the rc_inc routine;
      - run over expressions, the path leaves as the call's operand the very
        expression its acquire's holder stands for: the value the local
        holds at the call (`HLocal`), a word loaded through the address that
@@ -97,7 +98,7 @@ Definition held (h : holder) (e : list (Z * ptm)) (t : ptm) : bool :=
 (* A window: a path that ends in a call of `inc`, whose operand is the
    holder's expression. *)
 Definition node_ok (alloc inc : Z) (bs : list Z) (h : holder) : bool :=
-  match pdec alloc (S (length bs + 0)) bs [] [] with
+  match pdeco alloc (S (length bs + 0)) bs [] [] with
   | Some (ws, FCall f) =>
       (f =? inc)
       && match prun ws (mkP [] [] [] O O O []) with
@@ -124,13 +125,13 @@ Definition handed (mem : nat -> Z -> Z -> Z) (G : nat -> Z -> Z)
 Theorem node_sound : forall alloc inc bs h,
   node_ok alloc inc bs h = true ->
   exists ws,
-    pdec alloc (S (length bs + 0)) bs [] [] = Some (ws, FCall inc)
+    pdeco alloc (S (length bs + 0)) bs [] [] = Some (ws, FCall inc)
     /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
          qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
          exists a r, stk = a :: r /\ handed mem G h loc a.
 Proof.
   intros alloc inc bs h H. unfold node_ok in H.
-  destruct (pdec alloc (S (length bs + 0)) bs [] []) as [[ws f]|] eqn:Ed; [| discriminate H].
+  destruct (pdeco alloc (S (length bs + 0)) bs [] []) as [[ws f]|] eqn:Ed; [| discriminate H].
   destruct f as [| | off w | off w | f]; try discriminate H.
   apply andb_prop in H. destruct H as [Hf H]. apply Z.eqb_eq in Hf. subst f.
   exists ws. split; [reflexivity |].
@@ -301,7 +302,7 @@ Theorem acquire_alt_sound : forall alloc inc body cs ps,
   (forall h a n, In (h, a, n) cs ->
      (a + n <= length body)%nat
      /\ exists ws,
-          pdec alloc (S (length (sub body a n) + 0)) (sub body a n) [] [] = Some (ws, FCall inc)
+          pdeco alloc (S (length (sub body a n) + 0)) (sub body a n) [] [] = Some (ws, FCall inc)
           /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
                qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
                exists x r, stk = x :: r /\ handed mem G h loc x)
@@ -323,7 +324,7 @@ Theorem acquire_sound : forall alloc inc body cs,
   (forall h a n, In (h, a, n) cs ->
      (a + n <= length body)%nat
      /\ exists ws,
-          pdec alloc (S (length (sub body a n) + 0)) (sub body a n) [] [] = Some (ws, FCall inc)
+          pdeco alloc (S (length (sub body a n) + 0)) (sub body a n) [] [] = Some (ws, FCall inc)
           /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
                qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
                exists x r, stk = x :: r /\ handed mem G h loc x)
@@ -400,7 +401,7 @@ Definition rcert_ok (alloc inc : Z) (body : list Z) (c : rcert) : bool :=
   && (k <? np)%nat
   && negb (f =? inc)
   && returns_param_ok fb (Z.of_nat k)
-  && match pdec alloc (S (length w1 + 0)) w1 [] [] with
+  && match pdeco alloc (S (length w1 + 0)) w1 [] [] with
      | Some (ws, FCall g) =>
          (g =? f)
          && match prun ws (mkP [] [] [] O O O []) with
@@ -413,7 +414,7 @@ Definition rcert_ok (alloc inc : Z) (body : list Z) (c : rcert) : bool :=
             end
      | _ => false
      end
-  && match pdec alloc (S (length w2 + 0)) w2 [] [] with
+  && match pdeco alloc (S (length w2 + 0)) w2 [] [] with
      | Some (ws, FCall g) =>
          (g =? inc)
          && match prun ws (mkP [] [XJ O] [] 1 O O []) with
@@ -441,8 +442,8 @@ Theorem rcert_sound : forall alloc inc body l k np a n1 n2 f fb,
   rcert_ok alloc inc body (l, k, np, a, n1, n2, f, fb) = true ->
   returns_param_ok fb (Z.of_nat k) = true
   /\ exists ws1 ws2,
-       pdec alloc (S (length (sub body a n1) + 0)) (sub body a n1) [] [] = Some (ws1, FCall f)
-       /\ pdec alloc (S (length (sub body (a + n1) n2) + 0)) (sub body (a + n1) n2) [] [] = Some (ws2, FCall inc)
+       pdeco alloc (S (length (sub body a n1) + 0)) (sub body a n1) [] [] = Some (ws1, FCall f)
+       /\ pdeco alloc (S (length (sub body (a + n1) n2) + 0)) (sub body (a + n1) n2) [] [] = Some (ws2, FCall inc)
        /\ (forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
              qrun G mem ret hav jv uo bo ws1 (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
              nth_error stk (np - 1 - k) = Some (loc l))
@@ -455,11 +456,11 @@ Proof.
   apply andb_prop in H. destruct H as [H H1].
   apply andb_prop in H. destruct H as [_ Hret].
   split; [exact Hret |].
-  destruct (pdec alloc (S (length (sub body a n1) + 0)) (sub body a n1) [] []) as [[ws1 f1]|] eqn:Ed1;
+  destruct (pdeco alloc (S (length (sub body a n1) + 0)) (sub body a n1) [] []) as [[ws1 f1]|] eqn:Ed1;
     [| discriminate H1].
   destruct f1 as [| | off1 w1 | off1 w1 | g1]; try discriminate H1.
   apply andb_prop in H1. destruct H1 as [Hg1 H1]. apply Z.eqb_eq in Hg1. subst g1.
-  destruct (pdec alloc (S (length (sub body (a + n1) n2) + 0)) (sub body (a + n1) n2) [] []) as [[ws2 f2]|] eqn:Ed2;
+  destruct (pdeco alloc (S (length (sub body (a + n1) n2) + 0)) (sub body (a + n1) n2) [] []) as [[ws2 f2]|] eqn:Ed2;
     [| discriminate H2].
   destruct f2 as [| | off2 w2 | off2 w2 | g2]; try discriminate H2.
   apply andb_prop in H2. destruct H2 as [Hg2 H2]. apply Z.eqb_eq in Hg2. subst g2.
