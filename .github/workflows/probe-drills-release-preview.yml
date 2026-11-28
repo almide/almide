@@ -1,0 +1,32 @@
+name: Probe — a preview of two ownership readings against the re-injection drills
+# A one-off measurement on its own branch. Not a gate, and not the kernel:
+# a count taken before a rule is written, to see what the rule would reach.
+on:
+  push:
+    branches: [probe/release-preview]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    name: Shard ${{ matrix.shard }} of 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.97.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          workspaces: "."
+          prefix-key: "trust-spine"
+      - name: Emit both modules of every drill and take the readings
+        run: bash scripts/probe-drills-release-preview.sh "$RUNNER_TEMP/preview" ${{ matrix.shard }} 6
