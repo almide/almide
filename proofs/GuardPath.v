@@ -921,6 +921,27 @@ Definition pure_arms (f : nat) (bs : list Z) (acc : list pin)
   | None => None
   end.
 
+(* `local.get 4 ; local.tee 7 ; else ; i32.const 0 ; end`: the first arm keeps
+   its value in local 7, which is then among the locals to forget. *)
+Example an_arm_may_keep_a_value_in_a_local :
+  pure_arms 50 [ 32; 4; 34; 7; 5; 65; 0; 11 ] []
+  = Some ([ PConst 0; PTee 7; PGet 4 ], [ 7 ], []).
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 4 ; local.set 7 ; i32.const 0 ; else ; local.get 7 ; end`: the
+   second arm reads what only the first assigned. The run would read it as
+   the first arm's value, which is not what local 7 holds when the second arm
+   runs, so these are not arms that only compute. *)
+Example the_second_arm_may_not_read_the_first_arms_local :
+  pure_arms 50 [ 32; 4; 33; 7; 65; 0; 5; 32; 7; 11 ] [] = None.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The second arm may read a local it assigned itself first. *)
+Example the_second_arm_may_read_its_own_local :
+  pure_arms 50 [ 32; 4; 33; 7; 65; 0; 5; 32; 5; 33; 7; 32; 7; 11 ] []
+  = Some ([ PGet 7; PSet 7; PGet 5; PConst 0; PSet 7; PGet 4 ], [ 7; 7 ], []).
+Proof. vm_compute. reflexivity. Qed.
+
 (* A block type this file reads: none, or one number. *)
 Definition is_val (bt : Z) : bool :=
   (bt =? 127) || (bt =? 126) || (bt =? 125) || (bt =? 124).
