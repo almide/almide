@@ -118,7 +118,8 @@ def region(ins, a, b):
             xs.add(x.imm)
         elif 0x36 <= x.op <= 0x3E or x.op == 0x40 or (x.op == 0xFC and x.sub in (8, 10, 11)):
             m = True
-        elif x.op in (0x10, 0x11):
+        elif x.op in (0x10, 0x11, 0x12, 0x13):
+            # a tail call is read as a call (GuardPath's `step1t`)
             m = g = True
         elif x.op == 0x24:
             g = True
@@ -227,7 +228,7 @@ class Run:
                     self.events.append((self.ver, "w", i))
                 elif y.op == 0x10 and y.imm == self.alloc:
                     self.events.append((self.ver, "a", i))
-                elif y.op in (0x10, 0x11, 0x40) or (y.op == 0xFC and y.sub == 8):
+                elif y.op in (0x10, 0x11, 0x12, 0x13, 0x40) or (y.op == 0xFC and y.sub == 8):
                     self.events.append((self.ver, "x", i))
                 i += 1
         if g:

@@ -32,7 +32,10 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 TOOLS="$ROOT/scripts/probe-path-rule"
 PROOFS="$ROOT/proofs"
-export OUT TOOLS PROOFS
+# RULES=acquire asks only the acquire rule (no path is cut, no path statement
+# written or summed); anything else asks both.
+RULES="${RULES:-both}"
+export OUT TOOLS PROOFS RULES
 
 case "$CMD" in
 cut)
@@ -67,8 +70,10 @@ cut)
     [ "$(cat "$d/status" 2>/dev/null)" = built ] || return 0
     alloc="$(awk '$1 == "alloc" { print $2 }' "$d/a.anchors")"
     case "$alloc" in ''|*[!0-9]*) alloc=- ;; esac
-    if ! python3 -I "$TOOLS/cut_paths.py" "$d/a.wasm" "$alloc" > "$OUT/cut/$m.cut" 2> "$d/cut.err"; then
-      echo "path-cutter-failed" > "$d/status"; return 0
+    if [ "$RULES" != acquire ]; then
+      if ! python3 -I "$TOOLS/cut_paths.py" "$d/a.wasm" "$alloc" > "$OUT/cut/$m.cut" 2> "$d/cut.err"; then
+        echo "path-cutter-failed" > "$d/status"; return 0
+      fi
     fi
     if ! python3 -I "$TOOLS/cut_acquires.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/acq/$m.cut" 2> "$d/acq.err"; then
       echo "acquire-cutter-failed" > "$d/status"; return 0
@@ -96,8 +101,10 @@ cut)
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
   awk -F'\t' '$3 != "ok" { print "   not cut: " $1 " " $2 " (" $3 ")" }' "$OUT/modules.tsv" | head -n 40
   [ "${#PATHS[@]}" -gt 0 ] || { echo "no module was cut"; exit 1; }
-  echo "== path rule statements"
-  python3 -I "$TOOLS/path_goals.py" "$OUT/goals" "${PATHS[@]}" | sed 's/^/   /' || exit 1
+  if [ "$RULES" != acquire ]; then
+    echo "== path rule statements"
+    python3 -I "$TOOLS/path_goals.py" "$OUT/goals" "${PATHS[@]}" | sed 's/^/   /' || exit 1
+  fi
   echo "== acquire rule statements"
   python3 -I "$TOOLS/acquire_goals.py" "$OUT/acquire" "${ACQS[@]}" | sed 's/^/   /' || exit 1
   echo "   $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path statement file(s), $(du -sm "$OUT/goals" | cut -f1) MB; $(find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' | wc -l | tr -d ' ') acquire statement file(s), $(du -sm "$OUT/acquire" | cut -f1) MB"
@@ -149,9 +156,20 @@ sum)
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done
   echo "== statements with no answer file (their shard was lost): $missing"
-  python3 -I "$TOOLS/path_verdicts.py" "$OUT/goals" "$OUT/ranges.tsv" > "$OUT/path-by-module.txt" || { echo "path_verdicts.py failed"; tail -n 5 "$OUT/path-by-module.txt"; exit 1; }
+  if [ "$RULES" != acquire ]; then
+    python3 -I "$TOOLS/path_verdicts.py" "$OUT/goals" "$OUT/ranges.tsv" > "$OUT/path-by-module.txt" || { echo "path_verdicts.py failed"; tail -n 5 "$OUT/path-by-module.txt"; exit 1; }
+  fi
   python3 -I "$TOOLS/acquire_verdicts.py" "$OUT/acquire" "$OUT/frames.tsv" > "$OUT/acquire-by-module.txt" || { echo "acquire_verdicts.py failed"; tail -n 5 "$OUT/acquire-by-module.txt"; exit 1; }
-  python3 -I "$TOOLS/corpus_sum.py" "$OUT" || exit 1
+  if [ "$RULES" = acquire ]; then
+    python3 -I "$TOOLS/corpus_sum.py" "$OUT" --acquire-only || exit 1
+    # Every frame the kernel did not accept, by fixture (label, position,
+    # function, acquires, placed, verdict, the acquires not placed).
+    echo "== frames not accepted:"
+    awk -F'\t' 'NR == FNR { fx[$1] = $2; next } $6 != "accepted" { printf "   %s %s frame %s fn %s: %s (%s of %s placed; not placed: %s)\n", $1, fx[$1], $2, $3, $6, $5, $4, $7 }' \
+      "$OUT/modules.tsv" "$OUT/frames.tsv" | head -n 200
+  else
+    python3 -I "$TOOLS/corpus_sum.py" "$OUT" || exit 1
+  fi
   ;;
 
 *)

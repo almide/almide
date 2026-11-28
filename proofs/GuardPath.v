@@ -63,9 +63,10 @@
 
    What the kernel also computes, without a theorem of its own: `scan_arm`
    walks EVERY instruction of a block that is passed or of a loop that is
-   entered (GuardFresh.v's `step1` knows each one's length) and collects the
-   locals it assigns and whether it may write memory or a global; these are
-   what the run forgets there.
+   entered (GuardFresh.v's `step1` knows each one's length; `step1t` adds the
+   two tail calls, read as calls) and collects the locals it assigns and
+   whether it may write memory or a global; these are what the run forgets
+   there.
 
    What is modelled, and so trusted: the meaning of the instructions `usem`
    and `bsem` give one (each reduces its operands to its width first, so no
@@ -778,8 +779,22 @@ Definition bop_of (op : Z) : bop :=
   else if op =? 126 then BMul64 else if op =? 127 then BDivS64
   else if op =? 128 then BDivU64 else BOther op.
 
+(* `step1`, and the two tail calls it does not know: `return_call` (0x12, a
+   function index) and `return_call_indirect` (0x13, a type and a table).
+   For a walk that only steps over an arm, a tail call is a call: it may
+   write memory and a global, and it assigns no local of this function. *)
+Definition step1t (bs : list Z) : option (what * list Z) :=
+  match bs with
+  | [] => None
+  | op :: r =>
+      if op =? 18 then one_uleb WCall r
+      else if op =? 19 then
+        match uleb 5 r with Some (_, r1) => one_uleb WCall r1 | None => None end
+      else step1 bs
+  end.
+
 (* What a walk over a block found: the bytes ran out before it closed (the
-   access is inside it); an instruction `step1` does not read, or an `else`
+   access is inside it); an instruction `step1t` does not read, or an `else`
    where none can be; or its `else` (`els`) or `end`, with the locals
    assigned on the way, whether memory or a global may have been written,
    and the bytes after. *)
@@ -796,7 +811,7 @@ Fixpoint scan_arm (fuel : nat) (els : bool) (depth : Z) (bs : list Z)
       match bs with
       | [] => SOut
       | op :: _ =>
-          match step1 bs with
+          match step1t bs with
           | None => SBad
           | Some (w, r) =>
               match w with

@@ -122,10 +122,11 @@ def main():
             if x.op != 0x10 or x.imm != inc or inc is None:
                 continue
             us = CP.units(ins, sh, j, alloc, 200)
-            # the window stays in the block the call stands in: `acquire_ok` is given no bytes
-            # after the call, so a loop entered on the way could not be closed
+            # the window does not start outside a loop the call stands in: `acquire_ok` is given
+            # no bytes after the call, so a loop entered on the way could not be closed. An
+            # `if` or a `block` entered on the way needs nothing after the call.
             for n, (first, _, _) in enumerate(us):
-                if ins[first].op in (0x02, 0x03, 0x04) and sh.end.get(first, -1) >= j:
+                if ins[first].op == 0x03 and sh.end.get(first, -1) >= j:
                     us = us[:n]
                     break
             best = None

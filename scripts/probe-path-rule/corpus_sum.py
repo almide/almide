@@ -48,6 +48,12 @@ def main():
     status = collections.Counter(m[2] for m in mods)
     print(f"== modules: {len(mods)} listed; " + ", ".join(f"{n} {s}" for s, n in sorted(status.items())))
 
+    if "--acquire-only" not in sys.argv:
+        path_totals(d)
+    acquire_totals(d)
+
+
+def path_totals(d):
     # ---- the path rule
     prc = codes(f"{d}/goals/P_*.rc")
     tried = collections.defaultdict(list)       # range -> its statements
@@ -123,6 +129,8 @@ def main():
     print(f"== path rule, the kernel's work: {len(prc)} distinct statement(s): " + ", ".join(f"{n} {k}" for k, n in pc.most_common())
           + f"; {sum(s for _, s in prc.values())} s in all, the slowest {max((s for _, s in prc.values()), default=0)} s")
 
+
+def acquire_totals(d):
     # ---- the acquire rule
     arc = codes(f"{d}/acquire/[AS]_*.rc")
     # acquire_verdicts.py writes one line of frames.tsv per line of index.tsv, in order.
