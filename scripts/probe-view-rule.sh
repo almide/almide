@@ -33,7 +33,7 @@ t0=$(date +%s)
 cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_structural_bundle \
   || { echo "the tree does not build"; exit 1; }
 echo "== revision $(git rev-parse HEAD); the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
-mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals" "$OUT/tagcut" "$OUT/taggoals"
+mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals" "$OUT/tagcut" "$OUT/taggoals" "$OUT/staticcut" "$OUT/staticgoals"
 grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
   | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.tsv"
 [ -z "${ONLY_FIRST:-}" ] || { head -n "$ONLY_FIRST" "$OUT/listed.tsv" > "$OUT/listed.cut"; mv "$OUT/listed.cut" "$OUT/listed.tsv"; }
@@ -58,6 +58,9 @@ while IFS=$'\t' read -r m f; do
   fi
   if ! python3 -I "$TOOLS/cut_tags.py" "$d/a.wasm" "$d/a.bundle" "$d/a.anchors" > "$OUT/tagcut/$m.cut" 2> "$d/tagcut.err"; then
     echo "tag-cutter-failed" > "$d/status"; continue
+  fi
+  if ! python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/staticcut/$m.cut" 2> "$d/staticcut.err"; then
+    echo "static-cutter-failed" > "$d/status"; continue
   fi
   echo "ok" > "$d/status"
 done < "$OUT/listed.tsv"
@@ -91,14 +94,27 @@ echo "== fixtures with an access of a variant's field past the tag: ${#TAGS[@]}"
 if [ "${#TAGS[@]}" -gt 0 ]; then
   python3 -I "$TOOLS/tag_goals.py" "$OUT/taggoals" "${TAGS[@]}" | sed 's/^/   /' || exit 1
 fi
+# The static-area rule (proofs/GuardStatic.v), over the wall's fixtures only:
+# a load or a store at a constant address touches bytes below the heap's
+# start (the initial value of the global the allocator advances).
+STATICS=()
+while IFS=$'\t' read -r m f st _; do
+  case "$m" in m*) ;; *) continue ;; esac
+  if [ "$st" = ok ] && grep -q '^STATIC ' "$OUT/staticcut/$m.cut"; then STATICS+=("$m=$OUT/staticcut/$m.cut"); fi
+done < "$OUT/modules.tsv"
+echo "== fixtures with an access at a constant address: ${#STATICS[@]}"
+if [ "${#STATICS[@]}" -gt 0 ]; then
+  python3 -I "$TOOLS/static_goals.py" "$OUT/staticgoals" "${STATICS[@]}" | sed 's/^/   /' || exit 1
+fi
 
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
-      && coqc -Q . AlmideTrust GuardView.v && coqc -Q . AlmideTrust GuardTag.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardView.v && coqc -Q . AlmideTrust GuardTag.v \
+      && coqc -Q . AlmideTrust GuardStatic.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
-echo "== proofs/GuardView.v, GuardTag.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "== proofs/GuardView.v, GuardTag.v, GuardStatic.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
 grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 16
 one() {
   local v="$1" c t1 rc
@@ -130,4 +146,10 @@ if [ "${#TAGS[@]}" -gt 0 ]; then
   find "$OUT/taggoals" -maxdepth 1 -name 'T_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   echo "== tag rule: the kernel answered $(find "$OUT/taggoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
   python3 -I "$TOOLS/tag_verdicts.py" "$OUT/taggoals" "$OUT/tag-frames.tsv" | sed 's/^/   /' || exit 1
+fi
+if [ "${#STATICS[@]}" -gt 0 ]; then
+  t0=$(date +%s)
+  find "$OUT/staticgoals" -maxdepth 1 -name 'K_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  echo "== static-area rule: the kernel answered $(find "$OUT/staticgoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
+  python3 -I "$TOOLS/static_verdicts.py" "$OUT/staticgoals" "$OUT/static-functions.tsv" | sed 's/^/   /' || exit 1
 fi

@@ -53,8 +53,10 @@ Definition addr_of (f : fin) (st : list ptm) : option ptm :=
   | _, _ => None
   end.
 
-Definition tag_ok (alloc C : Z) (w : list Z) : bool :=
-  match pdec alloc (S (length w + 0)) w [] [] with
+(* `rest`: the bytes of the function after the window, which `pdec` reads
+   only to find the end of a loop the window enters. *)
+Definition tag_ok (alloc C : Z) (w rest : list Z) : bool :=
+  match pdec alloc (S (length w + length rest)) w rest [] with
   | Some (ws, f) =>
       match prun ws (mkP [] [] [] O O O []) with
       | Some s =>
@@ -98,10 +100,10 @@ Qed.
 (* In every run of the window that reaches the access: the stack holds the
    access's address where the access reads it, and the tag word at that
    address, in the memory the machine is now at (`mv`), is C. *)
-Theorem tag_sound : forall alloc C w,
-  tag_ok alloc C w = true ->
+Theorem tag_sound : forall alloc C w rest,
+  tag_ok alloc C w rest = true ->
   exists ws f,
-    pdec alloc (S (length w + 0)) w [] [] = Some (ws, f)
+    pdec alloc (S (length w + length rest)) w rest [] = Some (ws, f)
     /\ forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
          qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
          exists a,
@@ -112,8 +114,8 @@ Theorem tag_sound : forall alloc C w,
             end)
            /\ u32 (mem mv 40 (u32 a + 12)) = u32 C.
 Proof.
-  intros alloc C w H. unfold tag_ok in H.
-  destruct (pdec alloc (S (length w + 0)) w [] []) as [[ws f]|] eqn:Ed; [| discriminate H].
+  intros alloc C w rest H. unfold tag_ok in H.
+  destruct (pdec alloc (S (length w + length rest)) w rest []) as [[ws f]|] eqn:Ed; [| discriminate H].
   exists ws, f. split; [reflexivity |].
   intros L0 G mem ret hav jv uo bo under loc stk v mv gv log Hrun.
   destruct (prun ws (mkP [] [] [] O O O [])) as [s|] eqn:Es; [| discriminate H].
@@ -158,7 +160,7 @@ Definition tcert_ok (alloc : Z) (body : list Z) (c : tcert) : bool :=
   && match step1x (skipn p body) with
      | Some r =>
          let used := (length (skipn p body) - length r)%nat in
-         (0 <? used)%nat && tag_ok alloc C (sub body a (p + used - a))
+         (0 <? used)%nat && tag_ok alloc C (sub body a (p + used - a)) (skipn (p + used) body)
      | None => false
      end.
 
@@ -168,14 +170,14 @@ Definition tags_ok (alloc : Z) (body : list Z) (cs : list tcert) : bool :=
 Theorem tags_sound : forall alloc body cs a p C,
   tags_ok alloc body cs = true ->
   In (a, p, C) cs ->
-  exists n, tag_ok alloc C (sub body a n) = true.
+  exists n rest, tag_ok alloc C (sub body a n) rest = true.
 Proof.
   intros alloc body cs a p C H Hin. unfold tags_ok in H.
   rewrite forallb_forall in H. specialize (H _ Hin). unfold tcert_ok in H.
   apply andb_prop in H. destruct H as [_ H].
   destruct (step1x (skipn p body)) as [r|]; [| discriminate H].
   apply andb_prop in H. destruct H as [_ H].
-  eexists. exact H.
+  eexists. eexists. exact H.
 Qed.
 
 (* ══ EXAMPLES ═══════════════════════════════════════════════════════════

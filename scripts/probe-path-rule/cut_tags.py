@@ -92,11 +92,9 @@ def window(ins, sh, j, alloc):
     """(first instruction of the longest window that leaves the access its operands, the run
     of it), or None."""
     need = 2 if W.is_store(ins[j].op) else 1
+    # a window may start outside a loop the access stands in: `tags_ok` gives the kernel
+    # the bytes after the access too, to find where that loop ends
     us = CP.units(ins, sh, j, alloc, 400)
-    for n, (first, _, _) in enumerate(us):
-        if ins[first].op == 0x03 and sh.end.get(first, -1) >= j:
-            us = us[:n]
-            break
     for cut in range(len(us), 0, -1):
         depth, ok = 0, True
         for first, eff, nd in reversed(us[:cut]):
