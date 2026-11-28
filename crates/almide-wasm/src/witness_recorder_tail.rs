@@ -105,18 +105,32 @@ impl WitnessRecorder {
     }
 
     pub fn certificate(&self) -> String {
+        match self.verdict_text() {
+            Some(s) => s,
+            None => render_log(&self.log, self.next_obj),
+        }
+    }
+
+    /// The certificate when it is not a path rendering: the poison or the
+    /// decline. `None`: [`render_log`] over the log decides it.
+    fn verdict_text(&self) -> Option<String> {
         if self.poisoned {
-            return "!poison\n".to_string();
+            return Some("!poison\n".to_string());
         }
         if let Some(r) = &self.declined {
-            return format!("{DECLINE_PREFIX}{r}\n");
+            return Some(format!("{DECLINE_PREFIX}{r}\n"));
         }
         if !self.branches.settled() {
-            return "!poison\n".to_string();
+            return Some("!poison\n".to_string());
         }
-        match paths::render(&self.log, self.next_obj) {
-            Ok(s) => s,
-            Err(r) => format!("{DECLINE_PREFIX}{r}\n"),
+        None
+    }
+
+    /// [`Self::certificate`], with the path walk left to the sink's reader.
+    pub(crate) fn into_cert(self) -> Cert {
+        match self.verdict_text() {
+            Some(s) => Cert::Text(s),
+            None => Cert::Log(self.log, self.next_obj),
         }
     }
 }
