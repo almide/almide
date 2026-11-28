@@ -33,7 +33,8 @@ t0=$(date +%s)
 cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_structural_bundle \
   || { echo "the tree does not build"; exit 1; }
 echo "== revision $(git rev-parse HEAD); the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
-mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals" "$OUT/tagcut" "$OUT/taggoals" "$OUT/staticcut" "$OUT/staticgoals"
+mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals" "$OUT/tagcut" "$OUT/taggoals" "$OUT/staticcut" "$OUT/staticgoals" \
+         "$OUT/relcut" "$OUT/relgoals"
 grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
   | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.tsv"
 [ -z "${ONLY_FIRST:-}" ] || { head -n "$ONLY_FIRST" "$OUT/listed.tsv" > "$OUT/listed.cut"; mv "$OUT/listed.cut" "$OUT/listed.tsv"; }
@@ -61,6 +62,9 @@ while IFS=$'\t' read -r m f; do
   fi
   if ! python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/staticcut/$m.cut" 2> "$d/staticcut.err"; then
     echo "static-cutter-failed" > "$d/status"; continue
+  fi
+  if ! python3 -I "$TOOLS/cut_releases.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/relcut/$m.cut" 2> "$d/relcut.err"; then
+    echo "release-cutter-failed" > "$d/status"; continue
   fi
   echo "ok" > "$d/status"
 done < "$OUT/listed.tsv"
@@ -106,12 +110,26 @@ echo "== fixtures with an access at a constant address: ${#STATICS[@]}"
 if [ "${#STATICS[@]}" -gt 0 ]; then
   python3 -I "$TOOLS/static_goals.py" "$OUT/staticgoals" "${STATICS[@]}" | sed 's/^/   /' || exit 1
 fi
+# The release rule (proofs/GuardRelease.v), over the wall's fixtures only:
+# every live call of a release routine in a recorded frame is one recorded
+# event of a kind that may be a release, and a call given an event that names
+# a local is handed what that name stands for. The cutter proposes the event
+# of each call; the kernel finds the calls itself.
+RELS=()
+while IFS=$'\t' read -r m f st _; do
+  case "$m" in m*) ;; *) continue ;; esac
+  if [ "$st" = ok ] && grep -q '^RELEASE ' "$OUT/relcut/$m.cut"; then RELS+=("$m=$OUT/relcut/$m.cut"); fi
+done < "$OUT/modules.tsv"
+echo "== fixtures with a live release call in a recorded frame: ${#RELS[@]}"
+if [ "${#RELS[@]}" -gt 0 ]; then
+  python3 -I "$TOOLS/release_goals.py" "$OUT/relgoals" "${RELS[@]}" | sed 's/^/   /' || exit 1
+fi
 
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
       && coqc -Q . AlmideTrust GuardView.v && coqc -Q . AlmideTrust GuardTag.v \
-      && coqc -Q . AlmideTrust GuardStatic.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardStatic.v && coqc -Q . AlmideTrust GuardRelease.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardView.v, GuardTag.v, GuardStatic.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -152,4 +170,12 @@ if [ "${#STATICS[@]}" -gt 0 ]; then
   find "$OUT/staticgoals" -maxdepth 1 -name 'K_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   echo "== static-area rule: the kernel answered $(find "$OUT/staticgoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
   python3 -I "$TOOLS/static_verdicts.py" "$OUT/staticgoals" "$OUT/static-functions.tsv" | sed 's/^/   /' || exit 1
+fi
+if [ "${#RELS[@]}" -gt 0 ]; then
+  t0=$(date +%s)
+  find "$OUT/relgoals" -maxdepth 1 -name 'D_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  echo "== release rule: the kernel answered $(find "$OUT/relgoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
+  python3 -I "$TOOLS/release_verdicts.py" "$OUT/relgoals" "$OUT/release-frames.tsv" | sed 's/^/   /' || exit 1
+  echo "== release rule, frames not accepted (the first sixty):"
+  awk -F'\t' '$6 != "accepted" { printf "   %s position %s fn %s: %s (%s of %s call(s) given an event)\n", $1, $2, $3, $6, $5, $4 }' "$OUT/release-frames.tsv" | head -n 60
 fi
