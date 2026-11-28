@@ -44,8 +44,10 @@ export OUT TOOLS YARD PROOFS
 case "$CMD" in
 cut)
   KEEP="$OUT/keep"
+  # beside the contract programs: programs nobody wrote with a check in view
+  export EXTRA_DIRS="${EXTRA_DIRS-research/benchmark/perf examples}"
   bash "$ROOT/scripts/probe-keep-corpus.sh" "$KEEP" || { echo "the corpus could not be kept"; exit 1; }
-  cp "$KEEP/list.tsv" "$OUT/list.tsv"
+  cp "$KEEP/list.tsv" "$KEEP/not-emitted.txt" "$KEEP/outside.txt" "$OUT/"
   git -C "$ROOT" rev-parse HEAD > "$OUT/revision.txt"
   mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/acc" "$OUT/st" \
            "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/dumps"
@@ -117,7 +119,7 @@ cut)
   echo "== dumps: $(wc -l "$OUT"/dumps/* | tr '\n' ' ')"
   echo "   statements: $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path, $(find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' | wc -l | tr -d ' ') acquire, $(find "$OUT/field" -maxdepth 1 -name 'F_*.v' | wc -l | tr -d ' ') field"
   echo "   more statements: $(find "$OUT/tag" -maxdepth 1 -name 'T_*.v' | wc -l | tr -d ' ') tag, $(find "$OUT/static" -maxdepth 1 -name 'K_*.v' | wc -l | tr -d ' ') static-area"
-  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static acc dumps list.tsv modules.tsv revision.txt || exit 1
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
   echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
   ;;
 
@@ -204,7 +206,21 @@ sum)
   python3 -I "$TOOLS/field_verdicts.py" "$OUT/field" "$OUT/field-frames.tsv" || exit 1
   python3 -I "$TOOLS/tag_verdicts.py" "$OUT/tag" "$OUT/tag-frames.tsv" || exit 1
   python3 -I "$TOOLS/static_verdicts.py" "$OUT/static" "$OUT/static-functions.tsv" || exit 1
-  python3 -I "$YARD/yard_sum.py" "$OUT" || exit 1
+  echo "== frames with a named acquire, by group of programs:"
+  awk -F'\t' '{ g = ($1 ~ /^spec_/) ? "the contract programs" : "the outside programs"; n[g]++; if ($6 == "accepted") a[g]++ }
+              END { for (g in n) printf "   %s: %d of %d frame(s) accepted\n", g, a[g] + 0, n[g] }' "$OUT/frames.tsv"
+  echo
+  echo "######## THE CONTRACT PROGRAMS (the structural wall's fixtures: crates/almide-wasm/tests/golden/witness-fixtures.txt)"
+  python3 -I "$YARD/yard_sum.py" "$OUT" --only spec_ || exit 1
+  echo
+  echo "######## THE OUTSIDE PROGRAMS (in no check's fixture list: ${EXTRA_DIRS-research/benchmark/perf examples})"
+  if [ -f "$OUT/outside.txt" ] && [ -f "$OUT/not-emitted.txt" ]; then
+    awk -F'\t' 'NR == FNR { out[$1] = 1; n++; next } ($2 in out) { bad++; why[$1]++ }
+                END { printf "   %d outside program(s) with a main; %d of them not emitted for wasm (", n, bad + 0;
+                      for (w in why) printf "%s: %d; ", w, why[w]; print "and so in no count below)" }' \
+      "$OUT/outside.txt" "$OUT/not-emitted.txt"
+  fi
+  python3 -I "$YARD/yard_sum.py" "$OUT" --except spec_ || exit 1
   ;;
 
 *)

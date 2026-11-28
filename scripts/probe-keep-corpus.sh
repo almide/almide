@@ -35,6 +35,19 @@ LIST="$OUT/programs.txt"
 grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt > "$LIST"
 [ -z "${ONLY_FIRST:-}" ] || { head -n "$ONLY_FIRST" "$LIST" > "$LIST.cut"; mv "$LIST.cut" "$LIST"; }
 echo "contract programs: $(wc -l < "$LIST" | tr -d ' ')"
+# Programs that are in no check's fixture list (EXTRA_DIRS, space separated): every .almd under
+# them that has a `main`, kept the same way, so that the same count can be taken on programs
+# nobody wrote with a check in view. One that does not build for wasm is listed as not emitted.
+: > "$OUT/outside.txt"
+for d in ${EXTRA_DIRS:-}; do
+  [ -d "$d" ] || { echo "no such directory: $d"; exit 1; }
+  grep -rlE --include='*.almd' '^(effect +)?fn +main *\(' "$d" | sort >> "$OUT/outside.txt"
+done
+if [ -n "${ONLY_FIRST:-}" ] && [ -s "$OUT/outside.txt" ]; then
+  head -n "$ONLY_FIRST" "$OUT/outside.txt" > "$OUT/outside.cut"; mv "$OUT/outside.cut" "$OUT/outside.txt"
+fi
+cat "$OUT/outside.txt" >> "$LIST"
+echo "outside programs: $(wc -l < "$OUT/outside.txt" | tr -d ' ')"
 
 one() {
   local f="$1" n

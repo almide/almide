@@ -6,10 +6,13 @@ lists: nothing here is a verdict).
 
 Prints one line per load or store:
 
-  <position> <function index> <instruction> <load|store> <kind of function>
+  <position> <function index> <instruction> <load|store> <kind of function> <body>
 
 <position> counts the defined functions, <function index> the imports too, <instruction> the
-function's instructions from 0. The kind of function is
+function's instructions from 0. <body> is a hash of the function's declared locals and its
+instruction bytes, a call's function index left out (the same routine is linked at another
+index in another module): the same body shipped in two modules has the same one. The kind of
+function is
 
   proven:<name>     one of the routines the `--proved-bytes` dump names (`SHIPPED <name>
                     <function index> ...`): the bodies proofs/check-shipped-routines.sh has the
@@ -20,6 +23,7 @@ function's instructions from 0. The kind of function is
   recorded-stdlib   the same, linked from the standard library (`selfhost` line)
   norecord          any other function
 """
+import hashlib
 import os
 import sys
 
@@ -68,11 +72,16 @@ def main():
         except W.Unread as e:
             print(f"UNREAD {k} {e}")
             continue
+        h = hashlib.sha256(f"{m.bodies[k][0]}:".encode())
+        for x in ins:
+            # which index a call names differs from module to module for the same routine
+            h.update(bytes([x.op]) if x.op in (0x10, 0x12) else m.bytes[x.at:x.end])
+        body = h.hexdigest()[:16]
         for j, x in enumerate(ins):
             if x.op in LOAD:
-                print(f"{k} {f} {j} load {cls}")
+                print(f"{k} {f} {j} load {cls} {body}")
             elif x.op in STORE:
-                print(f"{k} {f} {j} store {cls}")
+                print(f"{k} {f} {j} store {cls} {body}")
 
 
 if __name__ == "__main__":
