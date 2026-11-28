@@ -33,7 +33,7 @@ t0=$(date +%s)
 cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_structural_bundle \
   || { echo "the tree does not build"; exit 1; }
 echo "== revision $(git rev-parse HEAD); the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
-mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals"
+mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals" "$OUT/tagcut" "$OUT/taggoals"
 grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
   | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.tsv"
 [ -z "${ONLY_FIRST:-}" ] || { head -n "$ONLY_FIRST" "$OUT/listed.tsv" > "$OUT/listed.cut"; mv "$OUT/listed.cut" "$OUT/listed.tsv"; }
@@ -56,6 +56,9 @@ while IFS=$'\t' read -r m f; do
   if ! python3 -I "$TOOLS/cut_views.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.cut" 2> "$d/cut.err"; then
     echo "view-cutter-failed" > "$d/status"; continue
   fi
+  if ! python3 -I "$TOOLS/cut_tags.py" "$d/a.wasm" "$d/a.bundle" "$d/a.anchors" > "$OUT/tagcut/$m.cut" 2> "$d/tagcut.err"; then
+    echo "tag-cutter-failed" > "$d/status"; continue
+  fi
   echo "ok" > "$d/status"
 done < "$OUT/listed.tsv"
 echo "== built, anchored and cut in $(( $(date +%s) - t0 )) s"
@@ -76,14 +79,27 @@ echo "== modules with a counted global: ${#CUTS[@]}"
 awk -F'\t' '$4 > 0 { print "   " $1 " " $2 " (" $4 " counted global(s))" }' "$OUT/modules.tsv"
 [ "${#CUTS[@]}" -gt 0 ] || { echo "no module has a counted global"; exit 0; }
 python3 -I "$TOOLS/view_goals.py" "$OUT/goals" "${CUTS[@]}" | sed 's/^/   /' || exit 1
+# The tag rule (proofs/GuardTag.v), over the wall's fixtures only: an access
+# the FIELDS witness locates of a variant's field past the tag stands where
+# the block's tag word is the field's case.
+TAGS=()
+while IFS=$'\t' read -r m f st _; do
+  case "$m" in m*) ;; *) continue ;; esac
+  if [ "$st" = ok ] && grep -q '^TAGS ' "$OUT/tagcut/$m.cut"; then TAGS+=("$m=$OUT/tagcut/$m.cut"); fi
+done < "$OUT/modules.tsv"
+echo "== fixtures with an access of a variant's field past the tag: ${#TAGS[@]}"
+if [ "${#TAGS[@]}" -gt 0 ]; then
+  python3 -I "$TOOLS/tag_goals.py" "$OUT/taggoals" "${TAGS[@]}" | sed 's/^/   /' || exit 1
+fi
 
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
-      && coqc -Q . AlmideTrust GuardView.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardView.v && coqc -Q . AlmideTrust GuardTag.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
-echo "== proofs/GuardView.v and what it reads compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "== proofs/GuardView.v, GuardTag.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 16
 one() {
   local v="$1" c t1 rc
   c="${v%.v}"
@@ -109,3 +125,9 @@ totals m "the wall's fixtures"
 totals x "the programs counted apart"
 echo "== per module (x…: counted apart), and every function not accepted:"
 cat "$OUT/verdicts.txt"
+if [ "${#TAGS[@]}" -gt 0 ]; then
+  t0=$(date +%s)
+  find "$OUT/taggoals" -maxdepth 1 -name 'T_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  echo "== tag rule: the kernel answered $(find "$OUT/taggoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
+  python3 -I "$TOOLS/tag_verdicts.py" "$OUT/taggoals" "$OUT/tag-frames.tsv" | sed 's/^/   /' || exit 1
+fi

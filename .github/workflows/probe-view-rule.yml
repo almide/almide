@@ -1,8 +1,8 @@
-name: Probe — the view rule over every certified fixture
+name: Probe — the view rule and the tag rule over every certified fixture
 # A one-off measurement on its own branch. Not a gate.
 on:
   push:
-    branches: [probe/view-rule]
+    branches: [probe/view-rule, probe/tag-rule]
 
 permissions:
   contents: read
@@ -46,5 +46,8 @@ jobs:
             ${{ runner.temp }}/views/functions.tsv
             ${{ runner.temp }}/views/verdicts.txt
             ${{ runner.temp }}/views/goals/index.tsv
+            ${{ runner.temp }}/views/tag-frames.tsv
+            ${{ runner.temp }}/views/taggoals/index.tsv
+            ${{ runner.temp }}/views/taggoals/acc.tsv
           retention-days: 30
           if-no-files-found: warn
