@@ -335,6 +335,15 @@ own)
   # cut its release calls and its acquires (untrusted cutters), write the
   # questions (own_goals.py) and ask the kernel. One job.
   compile_proofs
+  # Beside: the execution through a call worked in proofs/GuardExecExample.v,
+  # and the same two functions run by an engine as one module
+  # (exec_example.py: the memory the engine leaves, put to the kernel).
+  if (cd proofs && coqc -Q . AlmideTrust GuardExecExample.v) > "$OUT/exec-coqc.log" 2>&1; then
+    echo "== proofs/GuardExecExample.v compiles: $(grep -c 'Closed under the global context' "$OUT/exec-coqc.log") theorem(s) printed closed; axioms: $(grep -c 'Axioms:' "$OUT/exec-coqc.log")"
+    python3 -I "$TOOLS/exec_example.py" "$OUT/exec" "$ROOT/proofs" | sed 's/^/   /'
+  else
+    echo "== proofs/GuardExecExample.v does not compile:"; tail -n 20 "$OUT/exec-coqc.log"
+  fi
   TD="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
   ALMIDE="$TD/almide"
   PRODUCER="$TD/examples/emit_structural_bundle"
