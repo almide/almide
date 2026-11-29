@@ -40,6 +40,12 @@ it is a run of the routine's own tree (proofs/GuardFreeRun.v's `free_tree`, whic
 reads off the module's bytes at that number) that does not take the large free list's path.
 The imports the members call stay premises.
 
+A fifth, SR (SR.v, SR.tsv, the line `SETR ...`), is SF's with the allocator's calls runs of its
+own tree too: proofs/GuardPartsRun.v's `set_keeps_p`. The kernel reads the allocator's tree off
+the module's bytes and proves proofs/GuardAllocRun.v's `alloc_writes` of it (that file's one
+script, run on this module's tree); a call of it is a run of that tree that makes no call,
+grows no memory and enters no loop.
+
 No S.v is written when the set is empty. <adq dir>/<label>/S.tsv lists the members proposed
 (function, T | N, writing instructions, whether it calls a member), and S.why, for the
 candidates with a writing instruction left out, what they call that kept them out (a count
@@ -109,13 +115,15 @@ def main():
         elif proved(d, f"T_{g}", f"THM {g} kept-args"):
             every[g] = ("A", int(nw))
 
-    def one_set(name, line, cand, argsform, prem=(), free_run=False):
+    def one_set(name, line, cand, argsform, prem=(), free_run=False, alloc_run=False):
         """Choose the set among `cand`, write <name>.tsv / <name>.why, and <name>.v when it is
         not empty. `argsform`: GuardComposeArgs.v's statement (members with certificates).
         `prem`: the functions a member may besides call, a premise at each such call
         (GuardParts.v's statement; <name>.prem lists the ones the members do call).
         `free_run`: GuardFreeSet.v's statement -- the free routine is no premise, its calls are
-        runs of its own tree; written only when the members call exactly one such function."""
+        runs of its own tree; written only when the members call exactly one such function.
+        `alloc_run` (with `free_run`): GuardPartsRun.v's statement -- the allocator's calls are
+        runs of its own tree too."""
         member = set(cand) - {alloc} - set(prem)
         changed = True
         while changed:
@@ -174,6 +182,7 @@ def main():
         mod = {g: ("N" if cand[g][0] == "N" else "T") + f"_{g}" for g in order}
         out = [HEAD, "From AlmideTrust Require StructuralRuntime StructuralDecode StructuralShipped.\n" if prem else "",
                "From AlmideTrust Require Import GuardFreeRun GuardFreeSet.\n" if free_run else "",
+               "From AlmideTrust Require Import GuardAllocRun GuardPartsRun.\n" if alloc_run else "",
                "From W Require " + ("M " if free_run else "") + "Wasm Ok" + "".join(f" {mod[g]}" for g in order) + ".\n",
                "Import ListNotations.\nOpen Scope Z_scope.\n\n"]
         if free_run:
@@ -194,11 +203,28 @@ def main():
                     "Ok.sections_ok);\n"
                     "    [ rewrite Ok.code_ok; vm_compute; reflexivity | vm_compute; reflexivity | vm_compute; reflexivity ].\n"
                     "Qed.\n\n",
-                    f"Lemma heap_high : 100 <= {heap}.\nProof. vm_compute. discriminate. Qed.\n\n",
-                    f"Theorem set : set_keeps_f Wasm.wasm {alloc} {fr} parts members.\nProof.\n",
-                    f"  apply (set_keeps_f_intro Wasm.wasm {alloc} {fr} ({heap}) parts members Ok.memory_ok free_ok parts_ok "
-                    "Ok.heap_ok heap_high).\n",
-                    "  - unfold set_closed_a, closed_in, members, parts. cbn [map fst app].\n"]
+                    f"Lemma heap_high : 100 <= {heap}.\nProof. vm_compute. discriminate. Qed.\n\n"]
+            if alloc_run:
+                # The allocator's tree, as the kernel reads it off the module's bytes (its
+                # body is Ok.v's hint), and GuardAllocRun.v's theorem of that tree, by that
+                # file's one script.
+                out += ["Definition atree : list node :=\n"
+                        "  Eval vm_compute in tree_or_nil M.types M.imps M.funcs Ok.alloc_bytes.\n\n",
+                        "Lemma atree_writes : alloc_writes atree.\nProof. alloc_auto atree. Qed.\n\n",
+                        f"Lemma atree_ok : alloc_shown Wasm.wasm {alloc} atree.\nProof.\n  split.\n"
+                        f"  - apply (module_tree_intro Wasm.wasm M.types M.imps M.funcs {alloc} Ok.alloc_bytes atree "
+                        "Ok.sections_ok);\n"
+                        "      [ rewrite Ok.code_ok; vm_compute; reflexivity | vm_compute; reflexivity "
+                        "| vm_compute; reflexivity ].\n"
+                        "  - exact atree_writes.\nQed.\n\n",
+                        f"Theorem set : set_keeps_p Wasm.wasm {alloc} {fr} parts members.\nProof.\n",
+                        f"  apply (set_keeps_p_intro Wasm.wasm {alloc} {fr} atree ({heap}) parts members Ok.memory_ok free_ok "
+                        "parts_ok atree_ok Ok.heap_ok heap_high).\n"]
+            else:
+                out += [f"Theorem set : set_keeps_f Wasm.wasm {alloc} {fr} parts members.\nProof.\n",
+                        f"  apply (set_keeps_f_intro Wasm.wasm {alloc} {fr} ({heap}) parts members Ok.memory_ok free_ok "
+                        "parts_ok Ok.heap_ok heap_high).\n"]
+            out.append("  - unfold set_closed_a, closed_in, members, parts. cbn [map fst app].\n")
         elif argsform and prem:
             lst = "[" + "; ".join(f"({g}, {mod[g]}.certs)" for g in order) + "]"
             out += [f"Definition parts : list Z := [{'; '.join(str(c) for c in called)}].\n",
@@ -259,6 +285,9 @@ def main():
     # SF: SP's members, the free routine's calls accounted for by runs of its own tree
     # (GuardFreeSet.v); the imports stay premises.
     one_set("SF", "SETF", every, True, parts, True)
+    # SR: the same, the allocator's calls too accounted for by runs of its own tree
+    # (GuardPartsRun.v): no premise is left about either routine's code.
+    one_set("SR", "SETR", every, True, parts, True, True)
 
 
 if __name__ == "__main__":

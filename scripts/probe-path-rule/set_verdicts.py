@@ -126,6 +126,11 @@ def main():
         "large free list's path and no premise; the imports stay premises "
         "(proofs/GuardFreeSet.v's `set_keeps_f`, one theorem a module; a module none of whose members calls the routine "
         "has no set proposed here)", rows)
+    one(work, funcs, "SR", "SETR",
+        "the same, each call of the allocator too a run of the allocator's own tree that makes no call, grows no memory "
+        "and enters no loop: no premise about either routine's code, the imports stay premises "
+        "(proofs/GuardPartsRun.v's `set_keeps_p`, one theorem a module; `alloc_writes` is proved of each module's own "
+        "allocator tree)", rows)
     if out:
         with open(out, "w", encoding="utf-8") as f:
             for r in rows:
