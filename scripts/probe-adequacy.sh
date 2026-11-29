@@ -136,10 +136,13 @@ cut)
   tar -C "$OUT" -czf "$OUT/adequacy-goals.tgz" goals adq modules.tsv || exit 1
   echo "   adequacy-goals.tgz: $(du -m "$OUT/adequacy-goals.tgz" | cut -f1) MB"
   # The modules themselves, for scripts/probe-diff-ref.sh (list.tsv: fixture,
-  # label; m/<label>.wasm).
+  # label; m/<label>.wasm), each with its anchors (m/<label>.anchors: the
+  # cutters read the allocator's index and the heap's start off them).
   mkdir -p "$OUT/keep/m"
   awk -F'\t' '$3 == "ok" { print $2 "\t" $1 }' "$OUT/modules.tsv" > "$OUT/keep/list.tsv"
-  while IFS=$'\t' read -r _f m; do cp "$OUT/mods/$m/a.wasm" "$OUT/keep/m/$m.wasm" || exit 1; done < "$OUT/keep/list.tsv"
+  while IFS=$'\t' read -r _f m; do
+    cp "$OUT/mods/$m/a.wasm" "$OUT/keep/m/$m.wasm" && cp "$OUT/mods/$m/a.anchors" "$OUT/keep/m/$m.anchors" || exit 1
+  done < "$OUT/keep/list.tsv"
   git rev-parse HEAD > "$OUT/keep/revision.txt"
   tar -C "$OUT/keep" -czf "$OUT/adequacy-modules.tgz" list.tsv m revision.txt || exit 1
   echo "   adequacy-modules.tgz: $(wc -l < "$OUT/keep/list.tsv" | tr -d ' ') module(s), $(du -m "$OUT/adequacy-modules.tgz" | cut -f1) MB"
