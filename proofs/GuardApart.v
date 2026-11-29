@@ -826,3 +826,127 @@ Qed.
 
 Print Assumptions apart_run.
 Print Assumptions apart_never.
+
+(* ── what `L` is: loops of the tree that hold both ── *)
+
+(* The tree has a loop at byte `h` with body `b`. *)
+Inductive loop_in : list node -> nat -> list node -> Prop :=
+  | LHere : forall pos res body r, loop_in (NLoop pos res body :: r) pos body
+  | LNext : forall n r h b, loop_in r h b -> loop_in (n :: r) h b
+  | LBlock : forall pos res body r h b, loop_in body h b -> loop_in (NBlock pos res body :: r) h b
+  | LLoop : forall pos res body r h b, loop_in body h b -> loop_in (NLoop pos res body :: r) h b
+  | LThen : forall pos res he thn els r h b, loop_in thn h b -> loop_in (NIf pos res he thn els :: r) h b
+  | LElse : forall pos res he thn els r h b, loop_in els h b -> loop_in (NIf pos res he thn els :: r) h b.
+
+Lemma loop_in_head : forall n r h b, loop_in [n] h b -> loop_in (n :: r) h b.
+Proof.
+  intros n r h b H. inversion H; subst.
+  - apply LHere.
+  - match goal with Hx : loop_in [] _ _ |- _ => inversion Hx end.
+  - apply LBlock. assumption.
+  - apply LLoop. assumption.
+  - apply LThen. assumption.
+  - apply LElse. assumption.
+Qed.
+
+Lemma apart_heads : forall k,
+  (forall ns p q w L, apart_l k ns p q = Some (w, L) ->
+     forall h, In h L -> exists b, loop_in ns h b /\ In p (poss b) /\ In q (poss b))
+  /\ (forall n p q w L, apart_n k n p q = Some (w, L) ->
+     forall h, In h L -> exists b, loop_in [n] h b /\ In p (poss b) /\ In q (poss b)).
+Proof.
+  induction k as [|k [IHl IHn]]; split.
+  - intros ns p q w L H. discriminate H.
+  - intros n p q w L H. discriminate H.
+  - intros ns p q w L H h Hh. destruct ns as [|n r]; [discriminate H |]. cbn [apart_l] in H.
+    destruct (inp p (poss1 n) && inp q (poss1 n)).
+    { destruct (IHn n p q w L H h Hh) as (b & Hb & Hp & Hq).
+      exists b. split; [exact (loop_in_head n r h b Hb) | split; assumption]. }
+    destruct (inp p (poss1 n)).
+    { destruct (leaves_before k n r p q); [injection H as <- <-; destruct Hh | discriminate H]. }
+    destruct (inp q (poss1 n)).
+    { destruct (leaves_before k n r q p); [injection H as <- <-; destruct Hh | discriminate H]. }
+    destruct (IHl r p q w L H h Hh) as (b & Hb & Hp & Hq).
+    exists b. split; [exact (LNext n r h b Hb) | split; assumption].
+  - intros n p q w L H h Hh. cbn [apart_n] in H.
+    destruct (Nat.eqb (npos n) p || Nat.eqb (npos n) q); [discriminate H |].
+    destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos l | pos l
+                  | pos ls d | pos | pos | pos fx np nr | pos np nr wm];
+      try discriminate H.
+    + destruct (IHl body p q w L H h Hh) as (b & Hb & Hp & Hq).
+      exists b. split; [exact (LBlock pos res body [] h b Hb) | split; assumption].
+    + destruct (apart_l k body p q) as [[w0 L0]|] eqn:Ea; [| discriminate H].
+      destruct w0; [discriminate H |]. injection H as <- <-.
+      destruct Hh as [<- | Hh].
+      * destruct (proj1 (apart_arms_in k) body p q L0 Ea) as (Hp & Hq).
+        exists body. split; [apply LHere | split; assumption].
+      * destruct (IHl body p q false L0 Ea h Hh) as (b & Hb & Hp & Hq).
+        exists b. split; [exact (LLoop pos res body [] h b Hb) | split; assumption].
+    + destruct (inp p (poss thn) && inp q (poss thn)).
+      { destruct (IHl thn p q w L H h Hh) as (b & Hb & Hp & Hq).
+        exists b. split; [exact (LThen pos res he thn els [] h b Hb) | split; assumption]. }
+      destruct (inp p (poss els) && inp q (poss els)).
+      { destruct (IHl els p q w L H h Hh) as (b & Hb & Hp & Hq).
+        exists b. split; [exact (LElse pos res he thn els [] h b Hb) | split; assumption]. }
+      destruct ((inp p (poss thn) && inp q (poss els)) || (inp q (poss thn) && inp p (poss els)));
+        [injection H as <- <-; destruct Hh | discriminate H].
+Qed.
+
+(* ══ EXAMPLES ══════════════════════════════════════════════════════════ *)
+
+(* `local.get 0 ; call 1 ; local.get 0 ; call 1 ; return`: two calls on ONE
+   way out. The second stands before the `return`: not apart. *)
+Example two_calls_on_one_way_out_are_not_apart :
+  apart_l 20 [ NPlain 0 (QGet 0); NCall 2 1 1 0; NPlain 4 (QGet 0); NCall 6 1 1 0; NReturn 8 ] 2 6 = None.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The same when the second is a tail call (read as the call, then a
+   `return` one byte on). *)
+Example nor_is_a_call_apart_from_the_tail_call_it_runs_into :
+  apart_l 20 [ NPlain 0 (QGet 0); NCall 2 1 1 0; NPlain 4 (QGet 0); NCall 6 1 1 0; NReturn 7 ] 2 6 = None.
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 1 ; if ; local.get 0 ; call 1 ; return ; end ; local.get 0 ;
+   call 1`: the first is on a way out that is left before the second. *)
+Example a_call_on_a_way_out_is_apart_from_one_after_it :
+  apart_l 20 [ NPlain 0 (QGet 1);
+               NIf 2 false false [ NPlain 4 (QGet 0); NCall 6 1 1 0; NReturn 8 ] [];
+               NPlain 10 (QGet 0); NCall 12 1 1 0 ] 6 12 = Some (true, []).
+Proof. vm_compute. reflexivity. Qed.
+
+(* A branch out of a block is no way out of the function. *)
+Example a_branch_out_of_a_block_is_no_way_out :
+  apart_l 20 [ NBlock 0 false [ NPlain 2 (QGet 0); NCall 4 1 1 0; NBr 6 0 ];
+               NPlain 9 (QGet 0); NCall 11 1 1 0 ] 4 11 = None.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The two arms of an `if`. *)
+Example the_two_arms_of_an_if_are_apart :
+  apart_l 20 [ NPlain 0 (QGet 1);
+               NIf 2 false true [ NPlain 4 (QGet 0); NCall 6 1 1 0 ] [ NPlain 9 (QGet 0); NCall 11 1 1 0 ] ]
+          6 11 = Some (false, []).
+Proof. vm_compute. reflexivity. Qed.
+
+(* The same inside a loop: apart once a turn; the loop's head is named. *)
+Example the_two_arms_inside_a_loop_name_its_head :
+  apart_l 20 [ NLoop 0 false
+                 [ NPlain 2 (QGet 1);
+                   NIf 4 false true [ NPlain 6 (QGet 0); NCall 8 1 1 0 ] [ NPlain 11 (QGet 0); NCall 13 1 1 0 ];
+                   NBr 16 0 ] ]
+          8 13 = Some (false, [0%nat]).
+Proof. vm_compute. reflexivity. Qed.
+
+(* A way out inside a loop that holds both is not taken: the later call may
+   run in an earlier turn. *)
+Example a_way_out_inside_a_loop_is_not_taken :
+  apart_l 20 [ NLoop 0 false
+                 [ NPlain 2 (QGet 1);
+                   NIf 4 false false [ NPlain 6 (QGet 0); NCall 8 1 1 0; NReturn 10 ] [];
+                   NPlain 12 (QGet 0); NCall 14 1 1 0; NBr 16 0 ] ]
+          8 14 = None.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The head of a block is not apart from a call inside it. *)
+Example a_block_is_not_apart_from_what_it_holds :
+  apart_l 20 [ NBlock 0 false [ NPlain 2 (QGet 0); NCall 4 1 1 0; NReturn 6 ] ] 0 4 = None.
+Proof. vm_compute. reflexivity. Qed.

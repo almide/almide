@@ -21,7 +21,9 @@ are matched to events: a named event takes a call handed what its name stands fo
 one any call; two calls may take the same event when no run goes through both as the rule
 reads it -- they stand in the two arms of one `if`, or the earlier one is on a way out of the
 function (`return`, `unreachable` or a tail call follows in its block, no branch and no block
-between), the later one stands after the instruction that leaves, and no loop holds both.
+between), the later one stands after the instruction that leaves, and no loop holds both; and
+then, when the event names a local, no instruction between the two calls assigns that local
+(GuardReleaseTree.v's `share_ok`, which asks the function's tree).
 
 Prints, once a module,
 
@@ -133,9 +135,9 @@ def stands(n, h):
     return h.startswith(f"W{n}.") and int(h.split(".")[1]) >= 12
 
 
-def match(calls, nev, fits, apart):
-    """Each call one event; an event several calls only when every two of them are apart.
-    Returns call -> event for the calls that got one."""
+def match(calls, nev, fits, shares):
+    """Each call one event; an event several calls only when every two of them may share it
+    (`shares(earlier, later, event)`). Returns call -> event for the calls that got one."""
     owner = {}
 
     def augment(a, seen):
@@ -144,7 +146,7 @@ def match(calls, nev, fits, apart):
                 continue
             seen.add(e)
             took = owner.setdefault(e, [])
-            blockers = [c for c in took if not apart(min(a, c), max(a, c))]
+            blockers = [c for c in took if not shares(min(a, c), max(a, c), e)]
             if not blockers:
                 took.append(a)
                 return True
@@ -299,12 +301,26 @@ def main():
             x = exit_at(p)
             return x is not None and x < q and not any(ins[o].op == 0x03 and o < p and q < e for o, e in sh.end.items())
 
+        def shares(p, q, e):
+            # May the two calls take event e together (GuardReleaseTree.v's `share_ok`)? Apart;
+            # and when that is only by a way out and the event names a local, no instruction
+            # between the two assigns that local (the later call would release another value
+            # under the same name).
+            if any(s == 0 and arm[q].get(o) == 1 for o, s in arm[p].items()):
+                return True
+            if not apart(p, q):
+                return False
+            n = evs[e]
+            if n is None or n >= CA.CELL_HOLDER:
+                return True
+            return not any(x.op in (0x21, 0x22) and x.imm == n for x in ins[p + 1:q])
+
         def fits(j, e):
             if evs[e] is None:
                 return True
             return any(stands(evs[e], h) for _, hs in win[j] for h in hs)
 
-        got = match(calls, len(evs), fits, apart)
+        got = match(calls, len(evs), fits, shares)
         certs = []
         for j in calls:
             if j not in got:

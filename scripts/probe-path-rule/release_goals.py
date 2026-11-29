@@ -3,14 +3,17 @@
 
   release_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
 
-Both statements are GuardReleaseNone.v's, about one rule: the table of signatures is the one
-the kernel makes from the module's type, import and function sections, and every window is
-within W bytes (cut_releases.WINDOW).
+Both statements are about one rule: the table of signatures is the one the kernel makes from
+the module's type, import and function sections, and every window is within W bytes
+(cut_releases.WINDOW).
 
-Per `RELEASE` line whose every call was given an event (<work>/D_<n>.v):
+Per `RELEASE` line whose every call was given an event (<work>/D_<n>.v): GuardReleaseTree.v's
+frame, which is GuardReleaseNone.v's `release_frame` and, for every two calls the certificates
+give one event, the answer of the function's TREE that they are apart (GuardApart.v's theorem
+about every run),
 
-  Example c : release_frame W [types] [imports] [funcs] <alloc> [release routines] [body]
-                            [events] [certificates] = true.
+  Example c : release_frame_t W [types] [imports] [funcs] <alloc> [release routines] [body]
+                              [events] [certificates] = true.
 
 Per `RELEASE` line with a call no event could be given and a refusal (<work>/N_<n>.v): the
 kernel finds every window and every event the listed calls may take, and is asked whether they
@@ -19,7 +22,8 @@ are fewer than the calls,
   Example c : release_refused W [types] [imports] [funcs] <alloc> [release routines] [body]
                               [events] [calls] = true.
 
-(`release_refused_sound`: then no certificates at all make `release_frame` accept the frame.)
+(`release_refused_sound`: then no certificates at all make `release_frame` accept the frame;
+GuardReleaseTree.v's `release_refused_t`: nor `release_frame_t`.)
 A statement is written once and shared by the frames that state it.
 
 <work>/index.tsv has one line per frame with a live release call:
@@ -35,7 +39,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cut_releases as CR
 
-HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire GuardRelease GuardSigs GuardReleaseNone.\n"
+HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire GuardRelease GuardSigs GuardReleaseNone\n"
+        "  GuardReleaseTree.\n"
         "From Stdlib Require Import ZArith List.\nImport ListNotations.\nOpen Scope Z_scope.\n\n")
 NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
@@ -108,7 +113,7 @@ def main():
                         given.append(f"RFree {f.group(1)}%nat")
                     else:
                         sys.exit(f"{path}: not a certificate: {c}")
-                kind, stated = "D", f"release_frame {frame}\n  [{'; '.join(given)}]"
+                kind, stated = "D", f"release_frame_t {frame}\n  [{'; '.join(given)}]"
             key = hashlib.sha256(stated.encode()).hexdigest()
             if key not in known:
                 known[key] = f"{kind}_{count[kind]:05d}"
