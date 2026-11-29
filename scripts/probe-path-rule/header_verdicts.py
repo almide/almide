@@ -40,7 +40,7 @@ def main():
         out.append((label, pos, func, count, v, answers[goal][1]))
     kinds = collections.Counter()
     for line in open(f"{goals}/acc.tsv", encoding="utf-8"):
-        goal, label, pos, j, k = line.rstrip("\n").split("\t")
+        goal, label, pos, j, k = line.rstrip("\n").split("\t")[:5]
         if verdict(goal) == "a header word":
             kinds[k] += 1
     with open(out_path, "w", encoding="utf-8") as f:

@@ -109,6 +109,7 @@ def main():
 
     missing = []
     cls, kind, fidx, body = {}, {}, {}, {}    # (label, k, j) -> class / load|store / body ; (label, f) -> k
+    assigns = {}                              # (label, k) -> the locals the function assigns
     labels = []
     for p in sorted(glob.glob(f"{d}/acc/*.tsv")):
         label = os.path.basename(p)[:-4]
@@ -117,6 +118,9 @@ def main():
         labels.append(label)
         for line in open(p, encoding="utf-8"):
             t = line.split()
+            if len(t) == 3 and t[0] == "ASSIGNS":
+                assigns[(label, int(t[1]))] = set() if t[2] == "-" else {int(x) for x in t[2].split(",")}
+                continue
             if len(t) not in (5, 6) or t[0] == "UNREAD":
                 continue
             k, f, j = int(t[0]), int(t[1]), int(t[2])
@@ -173,14 +177,17 @@ def main():
         if k_ in ("copy", "fill"):
             bulk[(k_, verdict if verdict != "proved" else f"proved, {basis}")] += 1
             continue
-        per[(label, fidx.get((label, f), -1), j)].append((verdict, basis))
+        per[(label, fidx.get((label, f), -1), j)].append((verdict, basis, r[7] if len(r) > 7 else ""))
+    own_block = set()      # paths: every statement that counted is about a block the path allocated
     for key, vs in per.items():
-        verdicts = {v for v, _ in vs}
+        verdicts = {v for v, _, _ in vs}
         if verdicts <= {"header", "no guess"}:
             continue                                   # not proposed
         if verdicts == {"proved"}:
-            if all(b == "direct" for _, b in vs):
+            if all(b == "direct" for _, b, _ in vs):
                 put("paths", key, "accepted")
+                if all(g.startswith("F") for _, _, g in vs):
+                    own_block.add(key)
             else:
                 put(CARRIED, key, "accepted")
         elif "out of time" in verdicts:
@@ -214,8 +221,23 @@ def main():
         put("tag tests", key, st)
     for key, st, _ in answers("static"):
         put("constant addresses", key, st)
-    for key, st, _ in answers("header"):
+    # A header word, by what its address is: what an allocation of the path returned (`F`),
+    # or what a local holds -- one the function never assigns (it is what the function was
+    # entered with), or one it assigns (a block it loaded or was returned, or a position it
+    # moves: the rule does not tell these apart).
+    header_base = {}
+    for key, st, more in answers("header"):
         put("header words", key, st)
+        if len(more) > 1 and more[1].isdigit():
+            if more[0] == "F":
+                b = "alloc"
+            elif (key[0], key[1]) in assigns and int(more[1]) not in assigns[(key[0], key[1])]:
+                b = "fixed"
+            else:
+                b = "assigned"
+            rank = {"alloc": 0, "fixed": 1, "assigned": 2}
+            if key not in header_base or rank[b] > rank[header_base[key]]:
+                header_base[key] = b
     # a variant field past the tag is judged in full only with BOTH statements accepted: its
     # layout by the field rule, its case by the tag rule
     tagged = judged("tag tests")
@@ -325,6 +347,53 @@ def main():
         others = set().union(*(J[o] for o in access_rules if o != r))
         only[r] = len(J[r] - others)
     print("   judged by one access-by-access check and no other: " + ", ".join(f"{r} {n}" for r, n in only.items()))
+
+    # ── five tiers, each load and store once, in the first tier it reaches ──
+    # What KIND of statement stands behind an accepted access differs from check to check:
+    #   1  the function's body is one the kernel decodes to a proven routine
+    #   2  a rule whose statement about EVERY RUN of the function is a theorem
+    #      (proofs/GuardPathAdequate.v, GuardRulesAdequate.v), with no premise about the heap:
+    #      the range lies in a block the path itself allocated (paths), below the heap's start
+    #      (constant addresses), or is a header word of what an allocation of the path returned
+    #   3  such a rule, under a premise about the heap that is not shown: the range lies inside
+    #      the length a block's header holds (paths; the local holds a live block whose length
+    #      word is its size), it is a header word of what a local the function NEVER ASSIGNS
+    #      holds (that local holds a block), or it stands under its tag test (tag tests)
+    #   4  a statement on the window's machine or about the body's bytes only, with no theorem
+    #      about a run: develop's three checks (windows, fresh blocks, loops), a located field,
+    #      a header word through a local the function assigns, a path statement a script carried
+    #   5  none
+    # Tiers 2 and 3 count what the rule ACCEPTED. The theorem about a run asks one thing more of
+    # an access (the kernel reads the same path off the function's tree: `same_reading`), which
+    # this run does not ask; the adequacy probe asks it, access by access, over the same corpus.
+    hb_alloc = {k for k in J["header words"] if header_base.get(k) == "alloc"}
+    hb_fixed = {k for k in J["header words"] if header_base.get(k) == "fixed"}
+    hb_other = J["header words"] - hb_alloc - hb_fixed
+    t2 = (own_block & J["paths"]) | J["constant addresses"] | hb_alloc
+    t3 = (J["paths"] - own_block) | hb_fixed | (judged("tag tests") & J["fields"])
+    t4 = gates | J["fields"] | hb_other | carried
+    tiers = [("1  a proven body", proven),
+             ("2  a theorem about every run, no premise about the heap", t2),
+             ("3  a theorem about every run, under a premise about the heap", t3),
+             ("4  the window's machine or the body's bytes only", t4)]
+    print("\n== five tiers (each load and store once, in the first tier it reaches)")
+    print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
+    seen_t = set()
+    for name, s in tiers:
+        s = s - seen_t
+        seen_t |= s
+        print(f"   {name:<62} {len(s):>8} {pct(len(s), total):>7} {len(s & parts):>8} {pct(len(s & parts), len(parts)):>7} "
+              f"{len(s & recorded):>8} {pct(len(s & recorded), len(recorded)):>7}")
+    rest = set(cls) - seen_t
+    print(f"   {'5  none':<62} {len(rest):>8} {pct(len(rest), total):>7} {len(rest & parts):>8} {pct(len(rest & parts), len(parts)):>7} "
+          f"{len(rest & recorded):>8} {pct(len(rest & recorded), len(recorded)):>7}")
+    print(f"   tier 2 holds: paths about a block the path allocated {len((own_block & J['paths']) - proven)}, constant addresses "
+          f"{len(J['constant addresses'] - proven)}, header words of what an allocation returned {len(hb_alloc - proven)} "
+          "(an access may be in more than one)")
+    print(f"   tier 3 holds: paths about a length word {len((J['paths'] - own_block) - proven - t2)}, header words of what a "
+          f"never-assigned local holds {len(hb_fixed - proven - t2)}, fields under their tag test "
+          f"{len((judged('tag tests') & J['fields']) - proven - t2)} (an access may be in more than one)")
+    print(f"   header words through a local the function assigns (tier 4 at most): {len(hb_other)}")
 
     # ── the same count with every body once ──
     # The corpus ships the same runtime bodies in most modules, so a count per load and store

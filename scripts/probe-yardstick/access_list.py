@@ -22,6 +22,10 @@ function is
   recorded          a function the `rc` line has an ownership record for
   recorded-stdlib   the same, linked from the standard library (`selfhost` line)
   norecord          any other function
+
+and, once a function, the locals its instructions assign:
+
+  ASSIGNS <position> <local,local,... | ->
 """
 import hashlib
 import os
@@ -77,6 +81,10 @@ def main():
             # which index a call names differs from module to module for the same routine
             h.update(bytes([x.op]) if x.op in (0x10, 0x12) else m.bytes[x.at:x.end])
         body = h.hexdigest()[:16]
+        # The locals an instruction of the function assigns (`local.set`, `local.tee`): a local
+        # not among them holds, at every instruction, what the function was entered with.
+        assigned = sorted({x.imm for x in ins if x.op in (0x21, 0x22)})
+        print(f"ASSIGNS {k} {','.join(str(a) for a in assigned) or '-'}")
         for j, x in enumerate(ins):
             if x.op in LOAD:
                 print(f"{k} {f} {j} load {cls} {body}")

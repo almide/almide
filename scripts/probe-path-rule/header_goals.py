@@ -11,7 +11,8 @@ listed access:
   <goal> <label> <position> <function> <accesses listed>
 
 and <work>/acc.tsv one line per listed access (goal, label, position, instruction, base kind:
-`L` a local, `W` a 64-bit local, `F` an allocation of the path).
+`L` a local, `W` a 64-bit local, `F` an allocation of the path; and the base's number: the
+local, or which allocation).
 """
 import hashlib
 import re
@@ -53,7 +54,7 @@ def main():
                     f.write(HEAD + f"Example c : {stated} = true.\nProof. vm_compute. reflexivity. Qed.\n")
             name = known[key]
             rows.append((name, label, pos, func, count))
-            acc.extend((name, label, pos, j, k) for k, _, _, _, j in cs)
+            acc.extend((name, label, pos, j, k, n) for k, n, _, _, j in cs)
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")

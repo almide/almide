@@ -99,7 +99,7 @@ cut)
   find "$OUT/st" -name '*.late-failed' | head -n 10 | while IFS= read -r f; do echo "   $(basename "$f" .late-failed): $(tr '\n' ' ' < "$f")"; done
   awk -F'\t' '$3 != "ok" { print "   not cut: " $1 " (" $3 ")" }' "$OUT/modules.tsv" | head -n 40
   [ "${#PATHS[@]}" -gt 0 ] || { echo "no module was cut"; exit 1; }
-  echo "== loads and stores listed: $(cat "$OUT"/acc/*.tsv | grep -c -v '^UNREAD')"
+  echo "== loads and stores listed: $(cat "$OUT"/acc/*.tsv | grep -c -v -e '^UNREAD' -e '^ASSIGNS')"
   echo "== path rule statements"
   python3 -I "$TOOLS/path_goals.py" "$OUT/goals" "${PATHS[@]}" | sed 's/^/   /' || exit 1
   echo "== acquire rule statements"
