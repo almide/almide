@@ -29,6 +29,9 @@ on:
     # 07:20 UTC — after the last of the 03:00–07:00 nightlies.
     - cron: "20 7 * * *"
   workflow_dispatch:
+  # Trial only, on this branch and never on develop: run the gate as it is on a push.
+  push:
+    branches: [probe/history-replay-gate]
   pull_request:
     paths:
       - .github/workflows/history-replay-nightly.yml
