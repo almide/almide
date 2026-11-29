@@ -1,0 +1,27 @@
+# Release evidence seal — v0.70.0. IMMUTABLE: every [derived] field is
+# re-measured from the tag's tree by `scripts/release-seal.sh check`;
+# an edit that disagrees with the tag fails CI. [recorded] fields are
+# facts the tag cannot re-derive (fill them in before committing).
+
+[release]
+version = "0.70.0"
+tag = "v0.70.0"
+tag_commit = "9e35a91ff8a3afb29fba4ce4e33dbe1b12460ec9"
+date = "2026-11-29"
+url = "https://github.com/almide/almide/releases/tag/v0.70.0"
+
+[derived]
+cargo_version = "0.70.0"
+contracts_sha256 = "faa27b43796bdcd01d284df6995c268458cbfda46eb68ce475a4c9642151fd2b"
+contracts_total = "466"
+contracts_flagged = "0"
+abstain_ledger_sha256 = "7a7f93ea3d0406a836e27d0aed571d172566060f10a50c1b91a60482985060a6"
+abstain_ledger_entries = "11"
+wasm_cross_fixtures = "1068"
+rust_toolchain = "1.97.0"
+wasmtime = "v50.0.1"
+
+[recorded]
+release_gate = "Tag on the merge of release PR #4961 (9e35a91ff8, tree of develop ceb96874bc); #4961 203 check-runs, 190 success, 13 skipped, 0 failed. Main CI on the merge green (run 46235883185); Trust spine on main and on the tag green (runs 46235883160, 46236220969); Acceptance Ring on main green (run 46235883158); Release workflow on the tag green (run 46236220977, dossier attached). Blocker gate before the tag: 0 (#1482). Interface diff v0.69.1 -> v0.70.0: breaking (added=1 removed=5), exactly the epoch-17 set: process.run returns Unit (a failing run is an err), regex.full_match, int.pop_count, int.bit_width and float.sign removed (#1488). NO release-gate fuzz ran on this compiler: fuzz-nightly failed in its build job from 2026-11-24 on two stale fuzzer self-tests (#4968), including the night on ceb96874bc (run 46255485231). After the tag, dispatch run 46259425921 on post-release-0700 691da1fad4 (the tag tree plus the fuzzer self-test fix only) built x86_64 green, but its aarch64 build failed on a real regression the in-domain probes exposed (#4967: unix.shm_create EINVAL on aarch64 Linux), so no shard ran there either. #4967 is fixed for v0.70.1."
+assets = "7: almide-linux-x86_64.tar.gz, almide-linux-aarch64.tar.gz, almide-macos-x86_64.tar.gz, almide-macos-aarch64.tar.gz, almide-windows-x86_64.zip, almide-checksums.sha256, almide-dossier-v0.70.0.md (release run 46236220977, published 2026-11-29, not a prerelease)"
+known_problems = "Open at the tag: 0 labeled bug, 0 labeled I-*/regression (blocker count 0, #1482). Found after the tag: #4967 (regression since #4850: unix.shm_create and every unix.shm_* fail with EINVAL on aarch64 Linux; v0.69.1 was correct), fixed for v0.70.1. Known limitations stated in docs/releases/v0.70.0.md: the fail-open witness.native-verified-fallback, 56 native CLI walls, 80 unstamped decision sites, http.with_body uninspected, 5 INCOMPLETE files (deferred to v0.71 by the 2026-11-27 ruling). Unlabeled open issues filed before the tag: #4930 and #4931 (almide-verify rejects the native certificates of four perf programs the default build ships), #4935 (almide lsp reports the bundled http module lines as errors), #4898 (wasm component mount name and mkdir_p), #4895 (REPL pasted multi-line program), #4875 and #4876 (rustc and cargo 1.100.0 only; the pinned toolchain is 1.97.0), #4801 to #4803 (impl-count, a 4.3 s render, a list.find by-value param); A-perf issues with no I-* class, among them #4613, #4595, #4497, #4457. The fuzz-nightly build had been red since 2026-11-24 on two stale fuzzer self-tests (a recipe for the epoch-17-removed regex.full_match, and the in-domain probe test running io.read_exact on the fixed 31-byte stdin instead of its inspect-stdin header); fixed after the tag on post-release-0700, compiler unchanged."
