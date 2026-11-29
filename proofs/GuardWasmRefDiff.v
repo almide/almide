@@ -23,7 +23,7 @@
    folded from everything the run leaves that the body can reach: the
    values the function returns, every global, the number of calls made,
    every call in order with the function called and the operands given it,
-   and the first `CK` bytes of memory.
+   and every byte of memory (`CK`: the one page).
 
    Where the engine traps (an address beyond memory, a division by zero)
    there is nothing to compare: `run` goes on where the specification
@@ -38,6 +38,7 @@
    this file gives those no meaning. *)
 
 From Stdlib Require Import ZArith List Bool FMapPositive.
+From Stdlib Require Uint63.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardWasmRef.
 Import ListNotations.
 Open Scope Z_scope.
@@ -205,14 +206,21 @@ Fixpoint sum_glo (n : nat) (g : Z -> Z) (x h : Z) : Z :=
   | S k => sum_glo k g (x + 1) (fold1 h (g x))
   end.
 
-Fixpoint sum_mem (n : nat) (m : Z -> Z) (a h : Z) : Z :=
+(* Memory is folded apart, in the machine's own 63-bit numbers: `65537 * h +
+   v` in 63 bits (what the engine's 64-bit fold is after a mask of 63 bits).
+   The whole page is 65,536 of these a state; in `Z` that was eight times
+   what the first 8,192 bytes had cost, and most of a run's time. *)
+Definition foldm (h : Uint63.int) (v : Z) : Uint63.int :=
+  Uint63.add (Uint63.mul (Uint63.of_Z 65537) h) (Uint63.of_Z v).
+
+Fixpoint sum_mem (n : nat) (m : Z -> Z) (a : Z) (h : Uint63.int) : Uint63.int :=
   match n with
   | O => h
-  | S k => sum_mem k m (a + 1) (fold1 h (mbyte m a))
+  | S k => sum_mem k m (a + 1) (foldm h (mbyte m a))
   end.
 
-(* The bytes of memory compared. *)
-Definition CK : Z := 8192.
+(* The bytes of memory compared: the whole page. *)
+Definition CK : Z := 65536.
 
 (* The calls of a tree: where each is, the function it calls and how many
    operands that takes. *)
@@ -258,7 +266,7 @@ Definition sum_of (nres ng : Z) (tree : list node) (tr : trace) (s : cst) : opti
     let h1 := fold_left fold1 (firstn (Z.to_nat nres) (cstk s)) 0 in
     let h2 := sum_glo (Z.to_nat ng) (cglo s) 0 h1 in
     let h3 := fold1 (fold1 h2 (Z.of_nat (cev s))) (call_log tree tr) in
-    Some (sum_mem (Z.to_nat CK) (cmem s) 0 h3)
+    Some (fold1 h3 (Uint63.to_Z (sum_mem (Z.to_nat CK) (cmem s) 0 (Uint63.of_Z 0))))
   else None.
 
 (* One state of one test: the body, what its callees take and leave, the
@@ -396,16 +404,16 @@ Example a_loop_runs_its_body_again : ref_top 200 ex_loop [] [(0, 4)] [] = Some 1
 Proof. vm_compute. reflexivity. Qed.
 
 (* `block ; block ; local.get 0 ; br_table 0 1 0 ; end ; i32.const 11 ; return ;
-   end ; i32.const 22`: index 0 leaves the inner block (11), index 1 the
-   outer (22), any other index the default, the inner (11). *)
+   end ; i32.const 22`: a body with a `br_table` is NOT read into a tree
+   (no body of the measured corpus holds one, so the run of one was never
+   set against an engine): there is no run of it here to compare. *)
 Definition ex_table : list Z :=
   [ 2; 64; 2; 64; 32; 0; 14; 2; 0; 1; 0; 11; 65; 11; 15; 11; 65; 22; 11 ].
 
-Example a_table_of_branches :
-  ref_top 50 ex_table [] [(0, 0)] [] = Some 11
-  /\ ref_top 50 ex_table [] [(0, 1)] [] = Some 22
-  /\ ref_top 50 ex_table [] [(0, 9)] [] = Some 11.
-Proof. vm_compute. repeat split; reflexivity. Qed.
+Example a_table_of_branches_is_not_read :
+  ref_top 50 ex_table [] [(0, 0)] [] = None
+  /\ ref_top 50 ex_table [] [(0, 1)] [] = None.
+Proof. vm_compute. split; reflexivity. Qed.
 
 (* `i32.const 8 ; i32.const 513 ; i32.store ; i32.const 9 ; i32.load8_u`: the
    store writes 1, 2, 0, 0 from address 8; the byte at 9 is 2. *)

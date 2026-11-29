@@ -13,10 +13,58 @@ env:
   CORPUS_RUN: "46247256531"
 
 jobs:
-  diff:
-    name: The reference run against node and wasmtime
+  synthetic:
+    name: Bodies made to work the control instructions, against node and wasmtime
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Install wasmtime (the pin the nightly checked-allocator job uses)
+        run: |
+          VERSION=v50.0.1
+          TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
+          bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
+          tar -xf "$TARBALL"
+          sudo mv wasmtime-*/wasmtime /usr/local/bin/
+          wasmtime --version
+          node --version
+      - name: Make the bodies and put the reference run of each to the engines
+        env:
+          # Every body, twenty-four states drawn and six kept.
+          MAX_TESTS: "0"
+          POOL: "24"
+        run: |
+          python3 -I scripts/probe-path-rule/synthetic_bodies.py "$RUNNER_TEMP/synthetic"
+          bash scripts/probe-diff-ref.sh "$RUNNER_TEMP/refdiff" "$RUNNER_TEMP/synthetic"
+      - name: Upload the tests and the answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diff-ref-synthetic
+          path: ${{ runner.temp }}/refdiff/diff-ref.tgz
+          retention-days: 30
+          if-no-files-found: warn
+
+  diff:
+    name: The corpus bodies, part ${{ matrix.part }} of 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
@@ -49,21 +97,50 @@ jobs:
           github-token: ${{ github.token }}
       - name: Put the reference run to the engines
         env:
-          # Of the distinct bodies, this many taken at random by the seed: the kernel's side of
-          # 1,500 bodies was 6,700 s on a faster machine, and the job has five hours.
-          MAX_TESTS: "3000"
+          # EVERY distinct body an engine can run in a module of stand-ins (no sample), a
+          # twentieth of them a job; the whole page of memory is compared.
+          MAX_TESTS: "0"
+          DIFF_SHARD: "${{ matrix.part }}/20"
           # Sixteen states a test are drawn and six kept, first those from which the engine
           # itself leaves another number for a body made wrong.
           POOL: "16"
         run: |
-          mkdir -p "$RUNNER_TEMP/mods/x"
+          mkdir -p "$RUNNER_TEMP/mods/x" "$RUNNER_TEMP/refdiff"
           tar -C "$RUNNER_TEMP/mods/x" -xzf "$RUNNER_TEMP/mods/adequacy-modules.tgz"
-          bash scripts/probe-diff-ref.sh "$RUNNER_TEMP/refdiff" "$RUNNER_TEMP/mods/x"
+          set -o pipefail
+          bash scripts/probe-diff-ref.sh "$RUNNER_TEMP/refdiff" "$RUNNER_TEMP/mods/x" | tee "$RUNNER_TEMP/refdiff/out-${{ matrix.part }}.txt"
+      - name: Upload what this part printed
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diff-ref-out-${{ matrix.part }}
+          path: ${{ runner.temp }}/refdiff/out-${{ matrix.part }}.txt
+          retention-days: 30
+          if-no-files-found: warn
       - name: Upload the tests and the answers
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: diff-ref
+          name: diff-ref-${{ matrix.part }}
           path: ${{ runner.temp }}/refdiff/diff-ref.tgz
           retention-days: 30
           if-no-files-found: warn
+
+  totals:
+    name: Totals over the parts
+    needs: diff
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download what the parts printed
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: diff-ref-out-*
+          path: ${{ runner.temp }}/outs
+          merge-multiple: true
+      - name: Add them up
+        run: |
+          ls "$RUNNER_TEMP/outs"
+          python3 -I scripts/probe-path-rule/diff_ref_totals.py "$RUNNER_TEMP"/outs/out-*.txt

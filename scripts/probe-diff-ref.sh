@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Probe only, not a gate: does the kernel's REFERENCE RUN of a function body
-# (proofs/GuardWasmRef.v: blocks, branches by depth, loops, `br_table`, `if`,
+# (proofs/GuardWasmRef.v: blocks, branches by depth, loops, `if`,
 # stores, calls that leave what an oracle says) agree with what real engines
 # compute?
 #
@@ -12,7 +12,7 @@
 # says, and has each engine run it from several states; the kernel computes
 # the same run by its own definition. What is compared is one number folded
 # from the values returned, every global, the number of calls made and the
-# first 8192 bytes of memory. A file of statements agrees when every number
+# whole page of memory. A file of statements agrees when every number
 # in it is the engine's.
 #
 #   scripts/probe-diff-ref.sh <out-dir> <corpus dir (list.tsv and m/)>

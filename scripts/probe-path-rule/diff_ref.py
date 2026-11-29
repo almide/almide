@@ -2,7 +2,7 @@
 """Cross-check the kernel's REFERENCE RUN of a function body against a real engine.
 
 proofs/GuardWasmRef.v states how a function body runs (blocks on a stack of their own, `br` by
-depth, a loop that starts again, `br_table`, `if` / `else`, stores that write bytes, a call that
+depth, a loop that starts again, `if` / `else`, stores that write bytes, a call that
 leaves what an oracle says), and proofs/GuardPathAdequate.v's theorem is about that run. Nothing
 ties the run to WebAssembly but reading it. This script makes it something an engine can
 contradict.
@@ -20,7 +20,7 @@ around it:
     arguments and returns ONE number folded from everything the run leaves that the body can
     reach: the values the function returns, every global, the number of calls made, every
     call in order (the function called and the arguments given it, which each stand-in folds
-    into a log), and the first 8192 bytes of memory.
+    into a log), and every byte of memory (the one page).
 
 The statement put to the kernel is that its run of the same bytes from the same state folds to
 the same number (`ref_sum`). A float is its bits on both sides.
@@ -28,7 +28,8 @@ the same number (`ref_sum`). A float is its bits on both sides.
 An integer instruction outside the kernel's table (the kernel's run takes it as SOME function
 of its operands) is given the engine's meaning in GuardWasmRefDiff.v (`uo_real`, `bo_real`).
 
-Not taken: a body with an indirect call (the stand-in would need the table), with `memory.size`
+Not taken: a body with a `br_table` (GuardWasmRef.v's reader does not read one into a tree: no
+body of the corpus holds one), with an indirect call (the stand-in would need the table), with `memory.size`
 or `memory.grow` (the oracle's answer is not the engine's), with a float instruction that
 computes (no meaning is given for those), with a block that has a type index, or with a value
 that is not a number.
@@ -94,7 +95,7 @@ CONTROL = {0x02, 0x03, 0x04, 0x0C, 0x0D, 0x0E}
 INT_OPS = set(range(69, 91)) | set(range(103, 139)) | {167, 172, 173} | set(range(188, 197))
 LONGEST = 1500          # bytes of body
 IMAGE = 4096
-CK = 8192               # GuardWasmRefDiff.v's CK
+CK = 65536              # GuardWasmRefDiff.v's CK: the whole page
 P = 65537               # GuardWasmRefDiff.v's fold1
 WRONG_PER = 40
 
@@ -102,9 +103,11 @@ WRONG_PER = 40
 def refused(x):
     """Why an instruction keeps its body out, or None."""
     op = x.op
-    if op in (0x00, 0x01, 0x05, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x12, 0x1A, 0x1B,
+    if op in (0x00, 0x01, 0x05, 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x12, 0x1A, 0x1B,
               0x20, 0x21, 0x22, 0x23, 0x24, 0x41, 0x42, 0x43, 0x44):
         return None
+    if op == 0x0E:
+        return "a br_table (the tree reader does not read one)"
     if op in (0x02, 0x03, 0x04):
         return None if x.imm == 0x40 or x.imm in NUM else "a block with a type index"
     if 0x28 <= op <= 0x3E or op in INT_OPS:
@@ -267,12 +270,16 @@ def module(sig, ltypes, body, callees, gtypes, states, image):
         tail += b"\x23" + D.uleb(g) + TO_I64[t] + fold
     tail += getk + b"\xAD" + fold
     tail += geth + fold
-    tail += b"\x03\x40" + b"\x20\x01" + b"\x31\x00\x00" + fold
+    # Memory, every byte of the page, folded apart in 63 bits (local 2; GuardWasmRefDiff.v's
+    # `foldm`: the kernel does it in machine numbers), and that number folded in last.
+    tail += b"\x03\x40" + b"\x20\x02" + b"\x42" + D.sleb(P) + b"\x7E" + b"\x20\x01" + b"\x31\x00\x00" + b"\x7C"
+    tail += b"\x42" + D.sleb((1 << 63) - 1) + b"\x83" + b"\x21\x02"
     tail += b"\x20\x01" + i32c(1) + b"\x6A" + b"\x22\x01" + i32c(CK) + b"\x49" + b"\x0D\x00" + b"\x0B"
+    tail += b"\x20\x02" + fold
     tail += b"\x20\x00" + b"\x0B"
     for st in states:
         ftypes.append(t_wrap)
-        codes.append(b"\x02\x01\x7E\x01\x7F" + b"".join(bits_const(t, v) for t, v in zip(params, st))
+        codes.append(b"\x03\x01\x7E\x01\x7F\x01\x7E" + b"".join(bits_const(t, v) for t, v in zip(params, st))
                      + b"\x10" + D.uleb(inner) + tail)
     mod = b"\x00asm\x01\x00\x00\x00"
     mod += D.section(1, D.vec([b"\x60" + D.vec([bytes([t]) for t in ps]) + D.vec([bytes([t]) for t in rs])
@@ -413,6 +420,14 @@ def gen(out, seed, cap, nstates, listing, mdir, with_wrong=False):
     if cap and len(keys) > cap:
         rng.shuffle(keys)
         keys = keys[:cap]
+    # DIFF_SHARD=<i>/<n>: this job's part of the bodies taken, every n-th from the i-th (the
+    # parts of the n jobs are apart and together are all of them).
+    part = os.environ.get("DIFF_SHARD", "")
+    if part:
+        si, sn = (int(v) for v in part.split("/"))
+        every = len(keys)
+        keys = [k for i, k in enumerate(keys) if i % sn == si]
+        print(f"part {si} of {sn}: {len(keys)} of the {every} bodies taken")
     rows, wrong, calls = [], [], []
     wrows, wof = [], []
     for nid, key in enumerate(keys):
