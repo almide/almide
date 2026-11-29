@@ -300,6 +300,25 @@ Definition function_keeps (wasm : list Z) (f alloc : Z) : Prop :=
   /\ exists H0, module_heap wasm alloc H0
   /\ exists tree, module_tree wasm f = Some tree /\ keeps_others alloc H0 tree.
 
+(* What is computed and proved of the function, before any theorem about
+   its runs is drawn from it: its tree is the module's, and every writing
+   instruction the tree has is judged. The theorems through the calls
+   (GuardCompose.v, GuardSet.v) start from this. *)
+Definition function_judged (wasm : list Z) (f alloc H0 : Z) : Prop :=
+  exists tree J, module_tree wasm f = Some tree
+              /\ covered tree J = true /\ Forall (judged alloc H0 tree) J.
+
+Theorem judged_keeps : forall wasm f alloc H0,
+  one_memory wasm = true ->
+  module_heap wasm alloc H0 ->
+  function_judged wasm f alloc H0 ->
+  function_keeps wasm f alloc.
+Proof.
+  intros wasm f alloc H0 H1 Hh (tree & J & Ht & Hc & HJ).
+  split; [exact H1 |]. exists H0. split; [exact Hh |]. exists tree. split; [exact Ht |].
+  exact (writes_kept alloc H0 tree J Hc HJ).
+Qed.
+
 Theorem function_keeps_intro : forall wasm types imps funcs f body tree alloc H0 J,
   one_memory wasm = true ->
   module_heap wasm alloc H0 ->
@@ -312,9 +331,8 @@ Theorem function_keeps_intro : forall wasm types imps funcs f body tree alloc H0
   function_keeps wasm f alloc.
 Proof.
   intros wasm types imps funcs f body tree alloc H0 J H1 Hh Hm Hb Ht Hi Hc HJ.
-  split; [exact H1 |]. exists H0. split; [exact Hh |]. exists tree. split.
-  - exact (module_tree_intro wasm types imps funcs f body tree Hm Hb Ht Hi).
-  - exact (writes_kept alloc H0 tree J Hc HJ).
+  apply (judged_keeps wasm f alloc H0 H1 Hh). exists tree, J. split; [| split; [exact Hc | exact HJ]].
+  exact (module_tree_intro wasm types imps funcs f body tree Hm Hb Ht Hi).
 Qed.
 
 Print Assumptions function_keeps_intro.

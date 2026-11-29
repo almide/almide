@@ -64,6 +64,26 @@ what it rests on (`Print Assumptions`) and
 
   THM <function> kept | kept-args
 
+A `kept` theorem's file first proves `is_judged : function_judged Wasm.wasm <function>
+<allocator> <heap start>` (what is computed and proved of the function; `function_keeps`
+follows by `judged_keeps`). N_<function>.v proves the same `is_judged` of a function with no
+writing instruction (the list of writes judged is empty and the kernel computes that the tree
+has none), and prints
+
+  NOW <function> judged
+
+It is written only for a function that could be in a set of the module's functions closed
+under its calls (proofs/GuardSet.v): <work>/calls.tsv lists every function of every module
+asked about --
+
+  <label> <function> <I | T | N | q | w> <allocator> <heap start> <callees | -> <1 when it has a
+  call through a table or memory.grow> <writing instructions>
+
+(`I` an import; `T` a `kept` theorem is asked; `N` no writing instruction, N file written; `q`
+none, no N file: it calls outside any such set; `w` a writing instruction and no `kept`
+theorem asked) -- and closed_set.py, run after the kernel answered these files, proposes the
+set and writes the one theorem about it (S.v).
+
 K_<function>.v asks the same write by write and always compiles; it is run only where the
 theorem did not compile, to say which write is not judged:
 
@@ -110,6 +130,11 @@ HEAD = ("From Stdlib Require Import ZArith List.\n"
         "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardWrites "
         "GuardFunction.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
+# In a file about one function: its tree is the one the kernel reads from the module's bytes.
+TREE_OK = ("Lemma tree_ok : module_tree Wasm.wasm {func} = Some tree.\nProof.\n"
+           "  apply (module_tree_intro Wasm.wasm types imps funcs {func} body tree Ok.sections_ok);\n"
+           "    [ rewrite Ok.code_ok; vm_compute; reflexivity | apply tree_read_some; vm_compute; reflexivity\n"
+           "    | vm_compute; reflexivity ].\nQed.\n\n")
 CHUNK = 4096        # bytes of the module in one definition
 PER = 120           # statements about a function in one file, at most
 BUDGET = 500000     # ... and statements times bytes of body, about
@@ -318,7 +343,7 @@ def theorem_file(func, alloc, heap, asks):
     proved it; `Print Assumptions` then says what it rests on, and the last line is printed."""
     with_held = any(not alts for _k, _fi, _p, alts, _held in asks)
     out = [HEAD, f"From W Require Import M B_{func}.\nFrom W Require Wasm Ok.\n", OPEN,
-           "Definition tree : list node := tree_or_nil types imps funcs body.\n\n"]
+           "Definition tree : list node := tree_or_nil types imps funcs body.\n\n", TREE_OK.format(func=func)]
     certs, terms, steps = [], [], []
     for j, (_k, fi, p, alts, held) in enumerate(asks):
         if alts:
@@ -343,17 +368,20 @@ def theorem_file(func, alloc, heap, asks):
                  "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
                  f"    | exact {term} | vm_compute; reflexivity ].\n")
         tag = "kept-args"
+        out += [f"Theorem whole : {stmt}.\nProof.\n",
+                "  assert (Hread : tree_of types imps funcs body = Some tree) by (apply tree_read_some; vm_compute; reflexivity).\n",
+                "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
+        out += steps
     else:
-        stmt = f"function_keeps Wasm.wasm {func} {alloc}"
-        close = (f"  apply (function_keeps_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
-                 "           Ok.memory_ok Ok.heap_ok Ok.sections_ok);\n"
-                 "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
-                 f"    | exact {term} ].\n")
+        # First what is computed and proved of the function (`function_judged`: the theorems
+        # through the calls start from it, GuardSet.v), then the closed theorem about its runs.
         tag = "kept"
-    out += [f"Theorem whole : {stmt}.\nProof.\n",
-            "  assert (Hread : tree_of types imps funcs body = Some tree) by (apply tree_read_some; vm_compute; reflexivity).\n",
-            "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
-    out += steps
+        out += [f"Theorem is_judged : function_judged Wasm.wasm {func} {alloc} ({heap}).\nProof.\n",
+                "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
+        out += steps
+        out += [f"  exists tree, {jl}. split; [exact tree_ok | split; [vm_compute; reflexivity | exact {term}]].\nQed.\n\n",
+                f"Theorem whole : function_keeps Wasm.wasm {func} {alloc}.\nProof.\n"]
+        close = f"  exact (judged_keeps _ _ _ _ Ok.memory_ok Ok.heap_ok is_judged).\n"
     # After the theorem: what the tree calls (`calls_only`, computed by the kernel). `none`:
     # no call and no `memory.grow`; `allocator`: nothing but the allocator; `others`.
     out += [close, "Qed.\n\nPrint Assumptions whole.\n\n",
@@ -366,10 +394,36 @@ def theorem_file(func, alloc, heap, asks):
     return "".join(out)
 
 
+def quiet_file(func, alloc, heap):
+    """N_<function>.v: a function with no writing instruction. `function_judged` of it with
+    the empty list: the kernel computes that the tree it reads for the function has no
+    writing instruction (`covered tree [] = true`). Such a function is what a set closed
+    under calls (GuardSet.v) mostly consists of."""
+    return "".join([HEAD, f"From W Require Import M B_{func}.\nFrom W Require Wasm Ok.\n", OPEN,
+                    "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
+                    TREE_OK.format(func=func),
+                    f"Theorem is_judged : function_judged Wasm.wasm {func} {alloc} ({heap}).\nProof.\n"
+                    "  exists tree, []. split; [exact tree_ok | split; [vm_compute; reflexivity | exact (Forall_nil _)]].\n"
+                    "Qed.\n\nPrint Assumptions is_judged.\n\n"
+                    f"Goal True. idtac \"NOW\" \"{func}\" \"judged\". exact I. Qed.\n"])
+
+
+def call_row(m, func):
+    """What a function calls directly, and whether it has a call through a table or
+    `memory.grow` (`bad`): for choosing a set closed under calls. None when it is not read."""
+    try:
+        ins = W.instructions(m, func - m.nimp)
+    except W.Unread:
+        return None
+    callees = sorted({i.imm for i in ins if i.op in (0x10, 0x12)})
+    bad = any(i.op in (0x11, 0x13, 0x40) for i in ins)
+    return ins, callees, bad
+
+
 def main():
     work = sys.argv[1]
     rows, rules, files, nfuncs = [], [], 0, 0
-    wholes, writes = [], []
+    wholes, writes, calls = [], [], []
     for arg in sys.argv[2:]:
         label, wasm, cut = arg.split("=", 2)
         m = W.Module(wasm)
@@ -454,6 +508,7 @@ def main():
         mod.append("  exact I.\nQed.\n")
         with open(f"{d}/Mod.v", "w", encoding="utf-8") as f:
             f.write("".join(mod))
+        pure_m = set()
         for func in asked:
             ins = W.instructions(m, func - m.nimp)
             base = ins[0].at
@@ -492,9 +547,10 @@ def main():
                     f.write(theorem_file(func, alloc_f, heap, asks))
                 # `asked-held`: some write of it is asked as a write into the header of what a
                 # local holds (`keeps_but_held`); `asked`: none is (`keeps_others`).
-                wholes.append((label, str(func), str(len(asks)),
-                               "asked-held" if any(not alts for _k, _fi, _p, alts, _h in asks) else "asked",
-                               f"K_{func}"))
+                with_held = any(not alts for _k, _fi, _p, alts, _h in asks)
+                wholes.append((label, str(func), str(len(asks)), "asked-held" if with_held else "asked", f"K_{func}"))
+                if not with_held and frontier is not None and alloc_f == frontier[0]:
+                    pure_m.add(func)
             for n, lo in enumerate(range(0, len(items), step)):
                 name = f"F_{func}_{n}"
                 out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
@@ -547,7 +603,43 @@ def main():
                     f.write("".join(out))
                 files += 1
             nfuncs += 1
-    for name, table in (("index", rows), ("rules", rules), ("whole", wholes), ("writes", writes)):
+        # What a set of the module's functions closed under its calls is chosen from
+        # (proofs/GuardSet.v; closed_set.py chooses after the kernel answered). Every function
+        # the reader reads is listed with what it calls. A member is a function whose every
+        # writing instruction is judged with no local named (`T`: its T_<function>.v is asked
+        # above) or one with no writing instruction (`N`: N_<function>.v, written here), that
+        # has no call through a table and no `memory.grow`, and calls only the allocator or a
+        # member. N files are written only for the functions of the largest such set THIS
+        # script can see: a function outside it could be in no set the kernel is asked about.
+        alloc_m = int(frontier[0]) if frontier is not None else None
+        info = {}
+        for k in range(len(m.bodies)):
+            r = call_row(m, m.nimp + k)
+            if r is not None:
+                info[m.nimp + k] = r + (len(writers(r[0])),)
+        member = {g for g, (_i, _c, bad, nw) in info.items()
+                  if alloc_m is not None and g != alloc_m and not bad and (g in pure_m or nw == 0)}
+        changed = True
+        while changed:
+            changed = False
+            for g in sorted(member):
+                if any(c != alloc_m and c not in member for c in info[g][1]):
+                    member.discard(g)
+                    changed = True
+        for g in range(m.nimp):
+            calls.append((label, str(g), "I", "-", heap, "-", "0", "0"))
+        for g, (ins_g, callees, bad, nw) in sorted(info.items()):
+            kind = "T" if g in pure_m else "w" if nw else "N" if g in member else "q"
+            if kind == "N":
+                if g not in per and g not in certs:
+                    with open(f"{d}/B_{g}.v", "w", encoding="utf-8") as f:
+                        f.write("From Stdlib Require Import ZArith List.\n" + OPEN
+                                + f"Definition body : list Z := {lit(m.bytes[ins_g[0].at:ins_g[-1].end])}.\n")
+                with open(f"{d}/N_{g}.v", "w", encoding="utf-8") as f:
+                    f.write(quiet_file(g, alloc_m, heap))
+            calls.append((label, str(g), kind, str(alloc_m) if alloc_m is not None else "-", heap,
+                          ",".join(str(c) for c in callees) or "-", "1" if bad else "0", str(nw)))
+    for name, table in (("index", rows), ("rules", rules), ("whole", wholes), ("writes", writes), ("calls", calls)):
         with open(f"{work}/{name}.tsv", "w", encoding="utf-8") as f:
             for r in table:
                 f.write("\t".join(r) + "\n")
@@ -560,6 +652,10 @@ def main():
           f"to ask), {wc['asked-held']} more with a write into the header of what a local holds, {wc['no-writes']} "
           f"with no writing instruction asked in their first file, {wc['no-statement']} not asked (a write no "
           f"statement is asked of)")
+    cc = collections.Counter(r[2] for r in calls)
+    print(f"sets closed under calls: of {len(calls) - cc['I']} function(s) read, {cc['T']} with every write asked with no local "
+          f"named, {cc['N']} with no writing instruction asked as members (N files), {cc['q']} with none not asked "
+          f"(they call outside any set), {cc['w']} with a write and no such theorem asked")
 
 
 if __name__ == "__main__":
