@@ -439,7 +439,6 @@ const SHAPE_RECIPES: &[Recipe] = &[
     Recipe { func: "regex.index_of", size: "s", args: &[("re", REGEX_TAIL), ("s", SUBJECT_TAIL)] },
     Recipe { func: "regex.captures", size: "s", args: &[("re", REGEX_TAIL), ("s", SUBJECT_TAIL)] },
     Recipe { func: "regex.is_full_match", size: "s", args: &[("re", "regex.new(\"(aé)*\")"), ("s", "string.repeat(\"aé\", {n})")] },
-    Recipe { func: "regex.full_match", size: "s", args: &[("re", "regex.new(\"(aé)*\")"), ("s", "string.repeat(\"aé\", {n})")] },
     Recipe { func: "regex.find_all", size: "s", args: &[("re", REGEX_EACH), ("s", "string.repeat(\"aé\", {n})")] },
     Recipe { func: "regex.captures_all", size: "s", args: &[("re", REGEX_EACH), ("s", "string.repeat(\"aé\", {n})")] },
     Recipe { func: "regex.split", size: "s", args: &[("re", REGEX_EACH), ("s", "string.repeat(\"aé\", {n})")] },
@@ -2217,9 +2216,11 @@ pub(crate) mod tests {
         assert!(!targets.is_empty());
         for t in &targets {
             let file = dir.join(format!("{}.almd", t.name.replace('.', "_")));
-            std::fs::write(&file, t.direct_program(64, 1, true)).unwrap();
-            // In the fixed world the harness runs it in (ADR-0027 D2).
-            let world = crate::oracle::sandbox::World::new(&dir).expect("sandbox");
+            let src = t.direct_program(64, 1, true);
+            std::fs::write(&file, &src).unwrap();
+            // In the fixed world the harness runs it in (ADR-0027 D2), with
+            // the stdin its `inspect-stdin` header asks for.
+            let world = crate::oracle::sandbox::World::for_program(&dir, &src).expect("sandbox");
             let mut cmd = std::process::Command::new(&bin);
             cmd.arg("run")
                 .arg(&file)
