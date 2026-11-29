@@ -42,6 +42,14 @@ Outcomes, per mutant:
   not in a rule's reach   the unchanged frame was not accepted by that rule to begin with, or
                           the frame has no event the rule is about
   out of time
+
+Beside the outcome, each line says what the cutter's certificates gave the CHANGED CALL before
+and after (`was ... now ...`): for a release call, the certificate of that call (an event that
+names a holder, an event that names nothing, a moved credit, none); for an rc_inc call,
+whether a named acquire of the record was given that call. `sum` totals these for the mutants
+a rule accepted, for the false alarms and for those out of time: what the rules do not see,
+said in the rules' own terms. The certificates are the cutter's proposal (the kernel accepted
+the frame they are of); the description is this script's reading of them.
 """
 import collections
 import os
@@ -132,10 +140,96 @@ def cut(tool, wasm, anchors, word, positions, path):
     return r.returncode == 0 and any(k.startswith(word) for k in keep)
 
 
+def nth_call(ins, j, inc, rel):
+    """Which call instruction j is, as the cutters number them: `inc:<n>` among the body's calls
+    of the rc_inc routine (cut_acquires.py), `rel:<n>` among its live calls of a release routine
+    (cut_releases.py), or `-`."""
+    x = ins[j]
+    if x.op == 0x10 and x.imm == inc:
+        return "inc:%d" % [k for k, y in enumerate(ins) if y.op == 0x10 and y.imm == inc].index(j)
+    if x.op in (0x10, 0x12) and x.imm in rel:
+        live = CR.liveness(ins)
+        calls = [k for k, y in enumerate(ins) if y.op in (0x10, 0x12) and y.imm in rel and live[k]]
+        if j in calls:
+            return "rel:%d" % calls.index(j)
+    return "-"
+
+
+def frame_certs(path, word, pos):
+    """The certificates the cutter printed for the frame at `pos` (None: no such line)."""
+    if not os.path.exists(path):
+        return None
+    for line in open(path, encoding="utf-8"):
+        t = line.split()
+        if t and t[0] == word and t[1] == pos:
+            return line.split("|")[3 if word == "RELEASE" else 2].split()
+    return None
+
+
+def rel_kind(c):
+    if c is None:
+        return "no frame"
+    if c == "?":
+        return "no certificate"
+    if c.startswith("F"):
+        return "an event that names nothing"
+    if c.startswith("M"):
+        return "a moved credit"
+    h = c.split(":")[1][:1] if ":" in c else "?"
+    return {"L": "named, what a local holds", "W": "named, a word of a local's block",
+            "G": "named, what a global holds"}.get(h, "named")
+
+
+def acq_call(c):
+    """The rc_inc call an acquire's certificate ends in (None for `?`)."""
+    if c == "?":
+        return None
+    t = c.split(":")
+    return t[5] if c.startswith("R") else t[-1]
+
+
+def changed(work, name, label, pos, nth, kind):
+    """What the certificates gave the changed call, before and after. A call made a `drop` is
+    gone from the mutant's calls (the ones after it are numbered anew): then only what it was."""
+    what, _, n = nth.partition(":")
+    gone = kind.endswith("-dropped")
+    if what == "rel":
+        was = frame_certs(f"{work}/rel/{label}.base.cut", "RELEASE", pos)
+        now = frame_certs(f"{work}/rel/{name}.cut", "RELEASE", pos)
+        k = int(n)
+        if gone:
+            return f"was {rel_kind(was[k] if was is not None and k < len(was) else None)} now gone"
+        a = was[k] if was is not None and k < len(was) else None
+        b = now[k] if now is not None and k < len(now) else None
+        same = ""
+        if a is not None and b is not None and a[:1] == "N" and b[:1] == "N":
+            same = ", the same event" if a.split(":")[0] == b.split(":")[0] else ", another event"
+        return f"was {rel_kind(a)} now {rel_kind(b)}{same}"
+    if what == "inc":
+        was = frame_certs(f"{work}/acq/{label}.base.cut", "FRAME", pos)
+        now = frame_certs(f"{work}/acq/{name}.cut", "FRAME", pos)
+        if was is None:
+            return "was no frame"
+        mine = [i for i, c in enumerate(was) if acq_call(c) == n]
+        if not mine:
+            return "was no named acquire's call"
+        if now is None:
+            return "was a named acquire's call now no frame"
+        after = [acq_call(now[i]) if i < len(now) else None for i in mine]
+        if any(c is None for c in after):
+            return "was a named acquire's call now that acquire has no call"
+        if gone:
+            return "was a named acquire's call now that acquire is given another call"
+        return "was a named acquire's call now that acquire is given " + (
+            "the call at the same place" if all(c == n for c in after) else "another call")
+    return "-"
+
+
 def make(wasm, anchors, work, label, per, seed):
     rng = random.Random(seed)
     m = W.Module(wasm)
-    _, alloc, _ = CA.read_anchors(anchors)
+    inc, alloc, _ = CA.read_anchors(anchors)
+    _, rel, _ = frames_of(anchors)
     alloc = CP.NONE if alloc is None else alloc
 
     def arity(idx):
@@ -177,7 +271,7 @@ def make(wasm, anchors, work, label, per, seed):
                 if was is not None and was == now:
                     made = kind.split("-")[0] + "-same-value"
                     text += " (which holds the same value there)"
-            rows.append((name, made, str(pos), str(j), text))
+            rows.append((name, made, str(pos), str(j), text, nth_call(ins, j, inc, rel)))
             positions.add(pos)
     with open(f"{work}/sites.tsv", "w", encoding="utf-8") as f:
         for r in rows:
@@ -190,7 +284,7 @@ def make(wasm, anchors, work, label, per, seed):
         acq.append(f"{label}.base={work}/acq/{label}.base.cut")
     if cut("cut_releases.py", wasm, anchors, "RELEASE", positions, f"{work}/rel/{label}.base.cut"):
         rel.append(f"{label}.base={work}/rel/{label}.base.cut")
-    for name, kind, pos, j, text in rows:
+    for name, kind, pos, j, text, _nth in rows:
         if cut("cut_acquires.py", f"{work}/{name}.wasm", anchors, "FRAME", {int(pos)}, f"{work}/acq/{name}.cut"):
             acq.append(f"{name}={work}/acq/{name}.cut")
         if cut("cut_releases.py", f"{work}/{name}.wasm", anchors, "RELEASE", {int(pos)}, f"{work}/rel/{name}.cut"):
@@ -249,8 +343,9 @@ def verdict(work, timeout_code):
     if not os.path.exists(path):
         return
     for line in open(path, encoding="utf-8"):
-        name, kind, pos, j, text = line.rstrip("\n").split("\t")
+        name, kind, pos, j, text, *more = line.rstrip("\n").split("\t")
         label = name.rsplit(".m", 1)[0]
+        detail = changed(work, name, label, pos, more[0], kind) if more else "-"
         said = []
         for rule, ans in (("acquire", acq), ("release", rel)):
             base = ans.get((f"{label}.base", pos))
@@ -269,7 +364,8 @@ def verdict(work, timeout_code):
         else:
             out = "accepted"
         totals[kind][out] += 1
-        print(f"MUTANT {name} {kind} | {out} | " + ", ".join(f"{r}: {v}" for r, v in said) + f" | position {pos}: {text}")
+        print(f"MUTANT {name} {kind} | {out} | " + ", ".join(f"{r}: {v}" for r, v in said)
+              + f" | position {pos}: {text} | {detail}")
     for kind in KINDS:
         c = totals[kind]
         n = sum(c.values())
@@ -281,14 +377,16 @@ def total(path):
     """The totals over every program's `MUTANT` lines, and the first mutants a rule accepted."""
     t = collections.defaultdict(collections.Counter)
     why = collections.defaultdict(collections.Counter)
+    how = collections.defaultdict(collections.Counter)
     kept = collections.defaultdict(list)
     for line in open(path, encoding="utf-8"):
         if not line.startswith("MUTANT "):
             continue
-        head, out, said, text = [x.strip() for x in line.split("|", 3)]
+        head, out, said, text, *more = [x.strip() for x in line.split("|", 4)]
         kind = head.split()[2]
         t[kind][out] += 1
         why[kind][said] += 1
+        how[(kind, out)][more[0] if more else "-"] += 1
         if out == "accepted" and len(kept[kind]) < 5:
             kept[kind].append(f"{head.split()[1]}: {text}")
     order = ("refused, kernel", "refused, not proposed", "accepted", "not in a rule's reach", "out of time")
@@ -310,6 +408,16 @@ def total(path):
     for kind in KINDS:
         for k in kept[kind]:
             print(f"   ACCEPTED {kind} {k}")
+    # What the certificates gave the changed call, before and after: for the harmful mutants a
+    # rule accepted or did not answer in time, and for the control's false alarms.
+    print("== what the certificates gave the changed call (the cutter's proposal, read by this script)")
+    for kind in KINDS:
+        outs = ("accepted", "out of time") if kind in HARM else (
+            "refused, kernel", "refused, not proposed") if kind in SAME else ()
+        for out in outs:
+            c = how[(kind, out)]
+            if c:
+                print(f"   {kind}, {out}: {sum(c.values())}: " + "; ".join(f"{n} {d}" for d, n in c.most_common()))
     harm = HARM
     reach = sum(sum(t[k].values()) - t[k]["not in a rule's reach"] for k in harm)
     ref = sum(t[k]["refused, kernel"] + t[k]["refused, not proposed"] for k in harm)
