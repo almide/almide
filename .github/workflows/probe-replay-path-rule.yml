@@ -2,7 +2,7 @@ name: Probe — the path rule against the twelve replayed memory bugs
 # A one-off measurement on its own branch. Not a gate.
 on:
   push:
-    branches: [probe/replay-copy-rule, probe/acquire-wide-window, probe/acquire-arm-windows, probe/view-rule, probe/arm-temps, probe/release-rule, probe/calls-in-windows]
+    branches: [probe/replay-copy-rule, probe/acquire-wide-window, probe/acquire-arm-windows, probe/view-rule, probe/arm-temps, probe/release-rule, probe/calls-in-windows, probe/release-exits]
 
 permissions:
   contents: read

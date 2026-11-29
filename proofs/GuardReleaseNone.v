@@ -480,6 +480,62 @@ Example the_frame_with_the_modules_own_table :
        [ 32; 1; 16; 1; 11 ] [ Some 0 ] [ 0%nat ] = true.
 Proof. split; vm_compute; reflexivity. Qed.
 
+(* A release on a way out and the same release after the arms meet share one
+   event: `local.get 1 ; if ; local.get 0 ; call 1 ; return ; end ;
+   local.get 0 ; call 1 ; end` (calls at bytes 6 and 12). No run goes
+   through both, and the two are no set the refusal counts. *)
+Example a_release_on_a_way_out_shares_its_event :
+  release_frame 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+    [ 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 11 ] [ Some 0 ]
+    [ RNamed 0%nat (RLocal 0) 4%nat; RNamed 0%nat (RLocal 0) 10%nat ] = true
+  /\ release_refused 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+       [ 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 11 ] [ Some 0 ] [ 0%nat; 1%nat ] = false.
+Proof. split; vm_compute; reflexivity. Qed.
+
+(* A branch out of a block is no way out of the function: after `block ;
+   local.get 0 ; call 1 ; br 0 ; end` the run goes on to the second call. Two
+   releases on one way, one event: no certificate. *)
+Example a_branch_out_of_a_block_is_no_way_out :
+  release_frame 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+    [ 2; 64; 32; 0; 16; 1; 12; 0; 11; 32; 0; 16; 1; 11 ] [ Some 0 ]
+    [ RNamed 0%nat (RLocal 0) 2%nat; RNamed 0%nat (RLocal 0) 9%nat ] = false
+  /\ release_refused 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+       [ 2; 64; 32; 0; 16; 1; 12; 0; 11; 32; 0; 16; 1; 11 ] [ Some 0 ] [ 0%nat; 1%nat ] = true.
+Proof. split; vm_compute; reflexivity. Qed.
+
+(* Inside a loop the later call may run first and the run come round to the
+   way out: `loop ; local.get 1 ; if ; local.get 0 ; call 1 ; return ; end ;
+   local.get 0 ; call 1 ; br 0 ; end ; end`. The two do not share. *)
+Example a_way_out_inside_a_loop_does_not_share :
+  release_frame 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+    [ 3; 64; 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 12; 0; 11; 11 ] [ Some 0 ]
+    [ RNamed 0%nat (RLocal 0) 6%nat; RNamed 0%nat (RLocal 0) 12%nat ] = false
+  /\ release_refused 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+       [ 3; 64; 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 12; 0; 11; 11 ] [ Some 0 ] [ 0%nat; 1%nat ] = true.
+Proof. split; vm_compute; reflexivity. Qed.
+
+(* Two releases on ONE way out are two releases of one run: `local.get 0 ;
+   call 1 ; local.get 0 ; call 1 ; return ; end` (calls at bytes 2 and 6, the
+   `return` at byte 8). The second call stands before the instruction that
+   leaves, so the two do not share the one event: a doubled release, refused. *)
+Example two_releases_on_one_way_out_do_not_share :
+  release_frame 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+    [ 32; 0; 16; 1; 32; 0; 16; 1; 15; 11 ] [ Some 0 ]
+    [ RNamed 0%nat (RLocal 0) 0%nat; RNamed 0%nat (RLocal 0) 4%nat ] = false
+  /\ release_refused 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+       [ 32; 0; 16; 1; 32; 0; 16; 1; 15; 11 ] [ Some 0 ] [ 0%nat; 1%nat ] = true.
+Proof. split; vm_compute; reflexivity. Qed.
+
+(* The same when the way out is the second release itself, as a tail call:
+   `local.get 0 ; call 1 ; local.get 0 ; return_call 1 ; end`. *)
+Example nor_does_a_release_share_with_the_tail_call_it_runs_into :
+  release_frame 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+    [ 32; 0; 16; 1; 32; 0; 18; 1; 11 ] [ Some 0 ]
+    [ RNamed 0%nat (RLocal 0) 0%nat; RNamed 0%nat (RLocal 0) 4%nat ] = false
+  /\ release_refused 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+       [ 32; 0; 16; 1; 32; 0; 18; 1; 11 ] [ Some 0 ] [ 0%nat; 1%nat ] = true.
+Proof. split; vm_compute; reflexivity. Qed.
+
 (* A window longer than the bound is not the frozen rule's. *)
 Example a_window_beyond_the_bound_is_not_accepted :
   release_frame 3 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]

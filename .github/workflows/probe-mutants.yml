@@ -2,7 +2,7 @@ name: Probe — mechanical defects in shipped modules, judged by the ownership r
 # A measurement on its own branch. Not a gate.
 on:
   push:
-    branches: [probe/mutants]
+    branches: [probe/mutants, probe/release-exits]
 
 permissions:
   contents: read
