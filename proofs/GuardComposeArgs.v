@@ -19,7 +19,12 @@
                       every state of the outermost run and at its end, what
                       they were;
      `set_keeps_a`    the closed statement about a set of a module's
-                      functions with their certificates.
+                      functions with their certificates. Its list `T` names
+                      functions that are no members and of whose calls the
+                      statement takes the premise it takes of the
+                      allocator's (they leave the bytes asked about as they
+                      found them): `[]` for none, or the parts GuardParts.v
+                      names.
 
    So: executed through all its calls, a member changes no byte at or above
    the heap's start but in a block one of the activations was handed by the
@@ -47,6 +52,12 @@ Section ExecArgs.
 Variable uo : Z -> Z -> Z.
 Variable bo : Z -> Z -> Z -> Z.
 Variable alloc : Z.
+
+(* The functions whose calls are premises, as the allocator's are: a call of
+   one leaves the bytes asked about as it found them. Empty, or the parts
+   GuardParts.v names (the host's functions, the proven free routine). *)
+Variable prem : list Z.
+
 Variable H0 : Z.
 
 (* The functions accounted for: each with its tree and the certificates of
@@ -70,7 +81,7 @@ Fixpoint exec_a (d : nat) (g : Z) (Or : orc) (fuel : nat) (s : cst) (tr : trace)
               match e with
               | None => False
               | Some x =>
-                  (x = alloc /\ forall z, P z -> omem Or (cev y) z = cmem y z)
+                  ((x = alloc \/ In x prem) /\ forall z, P z -> omem Or (cev y) z = cmem y z)
                   \/ exists O' fuel' s' tr' o' sf,
                        exec_a d' x O' fuel' s' tr' o'
                        /\ cmem s' = cmem y /\ outst o' sf /\ omem Or (cev y) = cmem sf
@@ -194,31 +205,33 @@ Definition set_parts (wasm : list Z) (S : list (Z * list wcert)) (g : Z)
 Definition set_judged_a (wasm : list Z) (alloc H0 : Z) (S : list (Z * list wcert)) : Prop :=
   Forall (fun e => function_judged_a wasm (fst e) alloc H0 (snd e)) S.
 
-Definition set_closed_a (wasm : list Z) (alloc : Z) (S : list (Z * list wcert)) : Prop :=
-  closed_in wasm alloc (map fst S) (map fst S).
+(* Every call a member's tree has is of the allocator, of a function in `T`
+   (a premise at each call), or of a member. *)
+Definition set_closed_a (wasm : list Z) (alloc : Z) (T : list Z) (S : list (Z * list wcert)) : Prop :=
+  closed_in wasm alloc (T ++ map fst S) (map fst S).
 
-Definition set_keeps_a (wasm : list Z) (alloc : Z) (S : list (Z * list wcert)) : Prop :=
+Definition set_keeps_a (wasm : list Z) (alloc : Z) (T : list Z) (S : list (Z * list wcert)) : Prop :=
   one_memory wasm = true
   /\ exists H0, module_heap wasm alloc H0
-  /\ set_closed_a wasm alloc S
+  /\ set_closed_a wasm alloc T S
   /\ forall uo bo (P : Z -> Prop),
        (forall x, P x -> H0 <= x) ->
        forall d g Or fuel s tr o,
-         exec_a uo bo alloc (set_parts wasm S) P d g Or fuel s tr o ->
+         exec_a uo bo alloc T (set_parts wasm S) P d g Or fuel s tr o ->
          (forall q y, In (q, y) tr -> forall x, P x -> cmem y x = cmem s x)
          /\ (forall s', outst o s' -> forall x, P x -> cmem s' x = cmem s x).
 
-Theorem set_keeps_a_intro : forall wasm alloc H0 S,
+Theorem set_keeps_a_intro : forall wasm alloc H0 T S,
   one_memory wasm = true ->
   module_heap wasm alloc H0 ->
-  set_closed_a wasm alloc S ->
+  set_closed_a wasm alloc T S ->
   set_judged_a wasm alloc H0 S ->
-  set_keeps_a wasm alloc S.
+  set_keeps_a wasm alloc T S.
 Proof.
-  intros wasm alloc H0 S H1 Hh Hc HJ.
+  intros wasm alloc H0 T S H1 Hh Hc HJ.
   split; [exact H1 |]. exists H0. split; [exact Hh |]. split; [exact Hc |].
   intros uo bo P Hlow d g Or fuel s tr o He.
-  apply (exec_a_keeps uo bo alloc H0 (set_parts wasm S) P) with (d := d) (g := g) (Or := Or) (fuel := fuel);
+  apply (exec_a_keeps uo bo alloc T H0 (set_parts wasm S) P) with (d := d) (g := g) (Or := Or) (fuel := fuel);
     [| exact Hlow | exact He].
   intros g' tree J Hp. unfold set_parts in Hp.
   destruct (certs_of S g') as [J'|] eqn:Ec; [| discriminate Hp].

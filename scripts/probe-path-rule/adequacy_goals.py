@@ -79,12 +79,16 @@ under its calls (proofs/GuardSet.v): <work>/calls.tsv lists every function of ev
 asked about --
 
   <label> <function> <I | T | N | q | w> <allocator> <heap start> <callees | -> <1 when it has a
-  call through a table or memory.grow> <writing instructions>
+  call through a table or memory.grow> <writing instructions> <the import's name | F | ->
 
 (`I` an import; `T` a `kept` theorem is asked; `N` no writing instruction, N file written; `q`
 none, no N file: it calls outside any such set; `w` a writing instruction and no `kept`
-theorem asked) -- and closed_set.py, run after the kernel answered these files, proposes the
-set and writes the one theorem about it (S.v).
+theorem asked; `F` in the last column: the function's body is the free routine's bytes as
+proofs/StructuralDecode.v lists them -- a PROPOSAL, the kernel decides, proofs/GuardParts.v)
+-- and closed_set.py, run after the kernel answered these files, proposes the sets and writes
+the one theorem about each (S.v, SA.v, SP.v). The N files are written for the widest of them:
+a function with no writing instruction that calls only the allocator, an import, the function
+proposed as the free routine, or a function that could itself be a member.
 
 K_<function>.v asks the same write by write and always compiles; it is run only where the
 theorem did not compile, to say which write is not judged:
@@ -554,10 +558,31 @@ def call_row(m, func):
     return ins, callees, bad
 
 
+def proven_free_bytes():
+    """The free routine's body as proofs/StructuralDecode.v lists it (`free_bytes`), to PROPOSE
+    which function of a module is the free routine: one whose body is these bytes. Whether a
+    function IS it the kernel decides (proofs/GuardParts.v's `is_free`, on the body as the module
+    ships it). None when the list is not found: then no function is proposed."""
+    path = os.environ.get("ADQ_PROOFS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "proofs")
+    try:
+        s = open(os.path.join(path, "StructuralDecode.v"), encoding="utf-8").read()
+    except OSError:
+        return None
+    at = s.find("Definition free_bytes : list Z :=")
+    if at < 0:
+        return None
+    lo, hi = s.find("[", at), s.find("]", at)
+    try:
+        return bytes(int(x) for x in s[lo + 1:hi].replace("\n", " ").split(";"))
+    except ValueError:
+        return None
+
+
 def main():
     work = sys.argv[1]
     rows, rules, files, nfuncs = [], [], 0, 0
     wholes, writes, calls = [], [], []
+    free_bytes = proven_free_bytes()
     for arg in sys.argv[2:]:
         label, wasm, cut = arg.split("=", 2)
         m = W.Module(wasm)
@@ -652,7 +677,7 @@ def main():
         mod.append("  exact I.\nQed.\n")
         with open(f"{d}/Mod.v", "w", encoding="utf-8") as f:
             f.write("".join(mod))
-        pure_m = set()
+        pure_m, held_m = set(), set()
         for func in asked:
             ins = W.instructions(m, func - m.nimp)
             base = ins[0].at
@@ -699,6 +724,8 @@ def main():
                                {"pure": "asked", "held": "asked-held", "placed": "asked-given"}[cls], f"K_{func}"))
                 if cls == "pure" and frontier is not None and alloc_f == frontier[0]:
                     pure_m.add(func)
+                if cls == "held" and frontier is not None and alloc_f == frontier[0]:
+                    held_m.add(func)
             for n, lo in enumerate(range(0, len(items), step)):
                 name = f"F_{func}_{n}"
                 out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
@@ -765,17 +792,25 @@ def main():
             r = call_row(m, m.nimp + k)
             if r is not None:
                 info[m.nimp + k] = r + (len(writers(r[0])),)
+        #
+        # The widest of the sets closed_set.py chooses among (proofs/GuardParts.v) may besides
+        # hold a function whose theorem names locals, and its members may call an import or the
+        # free routine (a premise at each such call). The free routine is PROPOSED here: a
+        # function whose body is the bytes proofs/StructuralDecode.v lists; the kernel decides.
+        free_m = {g for g, (ins_g, _c, _bad, _nw) in info.items()
+                  if free_bytes is not None and m.bytes[ins_g[0].at:ins_g[-1].end] == free_bytes}
         member = {g for g, (_i, _c, bad, nw) in info.items()
-                  if alloc_m is not None and g != alloc_m and not bad and (g in pure_m or nw == 0)}
+                  if alloc_m is not None and g != alloc_m and g not in free_m and not bad
+                  and (g in pure_m or g in held_m or nw == 0)}
         changed = True
         while changed:
             changed = False
             for g in sorted(member):
-                if any(c != alloc_m and c not in member for c in info[g][1]):
+                if any(c != alloc_m and c >= m.nimp and c not in free_m and c not in member for c in info[g][1]):
                     member.discard(g)
                     changed = True
         for g in range(m.nimp):
-            calls.append((label, str(g), "I", "-", heap, "-", "0", "0"))
+            calls.append((label, str(g), "I", "-", heap, "-", "0", "0", ".".join(m.imports[g])))
         for g, (ins_g, callees, bad, nw) in sorted(info.items()):
             kind = "T" if g in pure_m else "w" if nw else "N" if g in member else "q"
             if kind == "N":
@@ -786,7 +821,8 @@ def main():
                 with open(f"{d}/N_{g}.v", "w", encoding="utf-8") as f:
                     f.write(quiet_file(g, alloc_m, heap))
             calls.append((label, str(g), kind, str(alloc_m) if alloc_m is not None else "-", heap,
-                          ",".join(str(c) for c in callees) or "-", "1" if bad else "0", str(nw)))
+                          ",".join(str(c) for c in callees) or "-", "1" if bad else "0", str(nw),
+                          "F" if g in free_m else "-"))
     for name, table in (("index", rows), ("rules", rules), ("whole", wholes), ("writes", writes), ("calls", calls)):
         with open(f"{work}/{name}.tsv", "w", encoding="utf-8") as f:
             for r in table:

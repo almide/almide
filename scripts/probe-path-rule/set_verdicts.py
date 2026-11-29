@@ -23,6 +23,7 @@ import sys
 def one(work, funcs, name, line, title, rows):
     tot = collections.Counter()
     why = collections.Counter()
+    prem_mods, prem_callers = collections.Counter(), collections.Counter()
     sizes, seconds = [], 0
     for label in sorted(funcs):
         d = f"{work}/{label}"
@@ -59,6 +60,11 @@ def one(work, funcs, name, line, title, rows):
             sys.exit(f"{d}: the kernel counted {sets[0][1]} member(s), {name}.tsv lists {len(members)}")
         tot["modules whose set is a theorem"] += 1
         sizes.append(len(members))
+        if os.path.exists(f"{d}/{name}.prem"):
+            for raw in open(f"{d}/{name}.prem", encoding="utf-8"):
+                _c, what, ncall = raw.rstrip("\n").split("\t")
+                prem_mods[what] += 1
+                prem_callers[what] += int(ncall)
         for g, kind, nw, calling in members:
             tot["members"] += 1
             tot["members with a writing instruction"] += 1 if int(nw) > 0 else 0
@@ -86,6 +92,11 @@ def one(work, funcs, name, line, title, rows):
         sizes.sort()
         print(f"   set sizes: smallest {sizes[0]}, median {sizes[len(sizes) // 2]}, largest {sizes[-1]}; "
               f"{seconds} s of kernel time for the set theorems")
+    if prem_mods:
+        print("   the parts the theorems take a premise about at each call (the kernel computed each is an import, or")
+        print("   decodes to the proven free routine; the import's NAME is the reader's reading, not in the theorem):")
+        for k, v in prem_mods.most_common():
+            print(f"   {v:7d}  module(s), called by {prem_callers[k]} member(s): {k}")
     print("   what a function with a closed theorem and a writing instruction calls that kept it out of its module's set")
     print("   (closed_set.py's reading, a count per caller and callee):")
     for k, v in why.most_common():
@@ -107,6 +118,9 @@ def main():
     one(work, funcs, "SA", "SETA",
         "the same, a member may write the twelve bytes at an address it was handed "
         "(proofs/GuardComposeArgs.v's `set_keeps_a`, one theorem a module)", rows)
+    one(work, funcs, "SP", "SETP",
+        "the same, a member may besides call an import or the proven free routine, a premise at each such call "
+        "(proofs/GuardParts.v's `set_keeps_parts`, one theorem a module)", rows)
     if out:
         with open(out, "w", encoding="utf-8") as f:
             for r in rows:

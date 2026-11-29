@@ -23,6 +23,17 @@ A second set, SA (SA.v, SA.tsv, SA.why, the line `SETA ...`), may besides hold a
 closed theorem names locals (`THM <f> kept-args`): proofs/GuardComposeArgs.v's `set_keeps_a`,
 whose members come with the certificates of their writes (each file's `certs`, `is_judged_a`).
 
+A third, SP (SP.v, SP.tsv, SP.why, the line `SETP ...`), is SA's with members that may besides
+call a PART: an import of the module, or the function adequacy_goals.py proposed as the free
+routine (calls.tsv's last column). proofs/GuardParts.v's `set_keeps_parts`: of a call of a part
+the theorem takes a premise (it leaves the bytes asked about as it found them), as of the
+allocator's; and the kernel computes, of the module's own bytes, that each part named is an
+import or decodes to the proven free routine's tree. SP.prem lists the parts the members call:
+
+  <function> <import <module.name> | free> <members that call it>
+
+(the import's name is this script's reading of calls.tsv; the theorem names the number).
+
 No S.v is written when the set is empty. <adq dir>/<label>/S.tsv lists the members proposed
 (function, T | N, writing instructions, whether it calls a member), and S.why, for the
 candidates with a writing instruction left out, what they call that kept them out (a count
@@ -39,7 +50,7 @@ import sys
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
         "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardWrites "
-        "GuardFunction GuardCompose GuardSet GuardCalls GuardComposeArgs.\n")
+        "GuardFunction GuardCompose GuardSet GuardCalls GuardComposeArgs GuardParts.\n")
 
 
 def proved(d, name, line):
@@ -70,9 +81,16 @@ def main():
             rows[int(t[1])] = t
     alloc = heap = None
     every, calls, kinds = {}, {}, {}
+    # The parts a set may take premises about (proofs/GuardParts.v): the module's imports, by
+    # the name the reader read, and the function adequacy_goals.py proposed as the free routine.
+    parts = {}
     for g, t in rows.items():
         _label, _g, kind, a, h, callees, bad, nw = t[:8]
         kinds[g] = kind
+        if kind == "I":
+            parts[g] = "import " + (t[8] if len(t) > 8 else "?")
+        elif len(t) > 8 and t[8] == "F":
+            parts[g] = "free"
         calls[g] = [] if callees == "-" else [int(c) for c in callees.split(",")]
         if a != "-":
             alloc, heap = int(a), h
@@ -85,15 +103,17 @@ def main():
         elif proved(d, f"T_{g}", f"THM {g} kept-args"):
             every[g] = ("A", int(nw))
 
-    def one_set(name, line, cand, argsform):
+    def one_set(name, line, cand, argsform, prem=()):
         """Choose the set among `cand`, write <name>.tsv / <name>.why, and <name>.v when it is
-        not empty. `argsform`: GuardComposeArgs.v's statement (members with certificates)."""
-        member = set(cand) - {alloc}
+        not empty. `argsform`: GuardComposeArgs.v's statement (members with certificates).
+        `prem`: the functions a member may besides call, a premise at each such call
+        (GuardParts.v's statement; <name>.prem lists the ones the members do call)."""
+        member = set(cand) - {alloc} - set(prem)
         changed = True
         while changed:
             changed = False
             for g in sorted(member):
-                if any(c != alloc and c not in member for c in calls[g]):
+                if any(c != alloc and c not in member and c not in prem for c in calls[g]):
                     member.discard(g)
                     changed = True
         why = collections.Counter()
@@ -101,7 +121,7 @@ def main():
             if cand[g][1] == 0:
                 continue
             for c in calls[g]:
-                if c == alloc or c in member:
+                if c == alloc or c in member or c in prem:
                     continue
                 if c in cand:
                     why["a candidate left out"] += 1
@@ -126,18 +146,47 @@ def main():
         with open(f"{d}/{name}.tsv", "w", encoding="utf-8") as f:
             for g in order:
                 f.write(f"{g}\t{cand[g][0]}\t{cand[g][1]}\t{1 if any(c in member for c in calls[g]) else 0}\n")
+        # The parts the members call: the list the theorem names, no longer than it must be.
+        called = sorted({c for g in order for c in calls[g] if c in prem})
+        if prem:
+            with open(f"{d}/{name}.prem", "w", encoding="utf-8") as f:
+                for c in called:
+                    f.write(f"{c}\t{prem[c]}\t{sum(1 for g in order if c in calls[g])}\n")
         if not order or alloc is None:
             return
         # A function with a theorem that names locals has its file under T_ as well.
         mod = {g: ("N" if cand[g][0] == "N" else "T") + f"_{g}" for g in order}
-        out = [HEAD, "From W Require Wasm Ok" + "".join(f" {mod[g]}" for g in order) + ".\n",
+        out = [HEAD, "From AlmideTrust Require StructuralRuntime StructuralDecode StructuralShipped.\n" if prem else "",
+               "From W Require Wasm Ok" + "".join(f" {mod[g]}" for g in order) + ".\n",
                "Import ListNotations.\nOpen Scope Z_scope.\n\n"]
-        if argsform:
+        if argsform and prem:
+            lst = "[" + "; ".join(f"({g}, {mod[g]}.certs)" for g in order) + "]"
+            out += [f"Definition parts : list Z := [{'; '.join(str(c) for c in called)}].\n",
+                    f"Definition members : list (Z * list wcert) := {lst}.\n\n"]
+            # Each part is an import or the free routine: the kernel computes which, of the
+            # module's own bytes. The free routine's body is given as a hint (what the kernel
+            # reads at that number), and must decode to the proven tree.
+            for c in called:
+                if prem[c] == "free":
+                    out.append(f"Definition free_{c} : list Z :=\n  Eval vm_compute in "
+                               f"match body_at Ok.code_v {c} with Some bs => bs | None => [] end.\n")
+            out.append("\nLemma parts_ok : Forall (is_part Wasm.wasm) parts.\nProof.\n  unfold parts.\n")
+            for c in called:
+                if prem[c] == "free":
+                    out.append(f"  apply Forall_cons; [right; exists free_{c}; split; "
+                               "[rewrite Ok.code_ok; vm_compute; reflexivity | vm_compute; reflexivity] |].\n")
+                else:
+                    out.append("  apply Forall_cons; [left; unfold is_import; rewrite Ok.code_ok; vm_compute; reflexivity |].\n")
+            out += ["  exact (Forall_nil _).\nQed.\n\n",
+                    f"Theorem set : set_keeps_parts Wasm.wasm {alloc} parts members.\nProof.\n",
+                    f"  apply (set_keeps_parts_intro Wasm.wasm {alloc} ({heap}) parts members parts_ok Ok.memory_ok Ok.heap_ok).\n",
+                    "  - unfold set_closed_a, closed_in, members, parts. cbn [map fst app].\n"]
+        elif argsform:
             lst = "[" + "; ".join(f"({g}, {mod[g]}.certs)" for g in order) + "]"
             out += [f"Definition members : list (Z * list wcert) := {lst}.\n\n",
-                    f"Theorem set : set_keeps_a Wasm.wasm {alloc} members.\nProof.\n",
-                    f"  apply (set_keeps_a_intro Wasm.wasm {alloc} ({heap}) members Ok.memory_ok Ok.heap_ok).\n",
-                    "  - unfold set_closed_a, closed_in, members. cbn [map fst].\n"]
+                    f"Theorem set : set_keeps_a Wasm.wasm {alloc} [] members.\nProof.\n",
+                    f"  apply (set_keeps_a_intro Wasm.wasm {alloc} ({heap}) [] members Ok.memory_ok Ok.heap_ok).\n",
+                    "  - unfold set_closed_a, closed_in, members. cbn [map fst app].\n"]
         else:
             lst = "[" + "; ".join(str(g) for g in order) + "]"
             out += [f"Definition members : list Z := {lst}.\n\n",
@@ -162,8 +211,11 @@ def main():
 
     # S: no member's theorem names a local (GuardSet.v). SA: a member may write the twelve
     # bytes at an address it was handed (GuardComposeArgs.v).
+    # SP: besides, a member may call an import or the free routine, a premise at each such
+    # call (GuardParts.v).
     one_set("S", "SET", {g: v for g, v in every.items() if v[0] != "A"}, False)
     one_set("SA", "SETA", every, True)
+    one_set("SP", "SETP", every, True, parts)
 
 
 if __name__ == "__main__":
