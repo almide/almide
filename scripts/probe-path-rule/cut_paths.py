@@ -5,9 +5,13 @@ longest run of the function's bytes before it that proofs/GuardPath.v's `pdec` r
 each statement).
 
   cut_paths.py <module.wasm> <allocator index or -> [--max <instructions>] [--only <function>]
+               [--calls] [--writes]
 
 The allocator index is the anchor file's `alloc` line: a path may call that function and no
-other. Prints, per access,
+other -- unless `--calls`: then it may also pass a call of another function that leaves at
+most one value (no window of GuardPath.v's own rule; proofs/GuardThrough.v asks the statement
+of the function's tree, read through such calls). `--writes`: the accesses that write only.
+Prints, per access,
 
   ACCESS <function> <instruction> <kind> <allocator> <signature> <first> | <written> | <read> | <bytes> | <rest> | <events>
 
@@ -455,7 +459,14 @@ def main():
         k = args.index("--only")
         only = int(args[k + 1])
         del args[k:k + 2]
+    # --calls: a path may pass a call of a function other than the allocator that leaves at
+    # most one value (the tree's reading with `calls`, proofs/GuardThrough.v; GuardPath.v's
+    # own `pdec` reads no such window). --writes: only the accesses that write.
+    calls = "--calls" in args
+    writes = "--writes" in args
+    args = [a for a in args if a not in ("--calls", "--writes")]
     m = W.Module(args[0])
+    arity = (lambda f: (len(m.sig(f)[0]), len(m.sig(f)[1]))) if calls else None
     alloc = NONE if args[1] == "-" else int(args[1])
     for k in range(len(m.bodies)):
         if only is not None and k + m.nimp != only:
@@ -468,9 +479,9 @@ def main():
         sh = Shape(ins)
         for j, x in enumerate(ins):
             kind, operands = kind_of(x)
-            if kind is None:
+            if kind is None or (writes and kind == "load"):
                 continue
-            us = units(ins, sh, j, alloc, cap)
+            us = units(ins, sh, j, alloc, cap, arity)
             best = None
             for cut in range(len(us), 0, -1):
                 depth, ok = 0, True
@@ -485,7 +496,7 @@ def main():
             if best is None:
                 print(f"NOPATH {k + m.nimp} {j} {kind}")
                 continue
-            run = Run(ins, sh, best, j, alloc)
+            run = Run(ins, sh, best, j, alloc, arity=arity)
             stk = run.stk
             wr = rd = ["."]
             if kind == "load":

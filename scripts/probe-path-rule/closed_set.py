@@ -101,7 +101,7 @@ def main():
                 why["an import"] += 1
             elif rows[c][6] == "1":
                 why["a call through a table or memory.grow inside"] += 1
-            elif proved(d, f"T_{c}", f"THM {c} kept-args"):
+            elif proved(d, f"T_{c}", f"THM {c} kept-args") or proved(d, f"T_{c}", f"THM {c} kept-given"):
                 why["a theorem that names a local"] += 1
             elif not os.path.exists(f"{d}/T_{c}.rc"):
                 why["a write no statement is asked of"] += 1

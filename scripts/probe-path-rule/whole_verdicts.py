@@ -19,6 +19,12 @@ A function with a writing instruction is
   theorem-args    the same for `function_keeps_args`: besides, the function may write the
                   twelve bytes at an address a named local held WHEN IT WAS ENTERED (every
                   named local is one the tree never assigns)
+  theorem-given   the same for `function_keeps_given` (proofs/GuardBlocks.v): besides, the
+                  function may write inside the payload of the block at an address a named
+                  local held when it was entered, by the length that block's header holds in a
+                  memory the run had
+  kept-placed     no closed theorem; write by write the kernel proved `keeps_but_placed`: as
+                  `kept-held`, with a write into the payload of the block a local it assigns holds
   kept-held       no closed theorem; write by write (K_<function>.v) the kernel proved
                   `keeps_but_held`: some write lies in the twelve bytes at what a named local
                   holds, and the function ASSIGNS that local (a position it moves): this says
@@ -40,6 +46,7 @@ import os
 import sys
 
 BAD = ("not the module's bytes", "out of time", "out of memory", "no answer")
+THEOREMS = {"kept": "theorem", "kept-args": "theorem-args", "kept-given": "theorem-given"}
 
 
 def main():
@@ -81,7 +88,7 @@ def main():
         # The closed theorem first: its file compiled, it printed its line, and it rests on
         # no axiom.
         tbase = f"{adq}/{label}/T_{func}"
-        if status in ("asked", "asked-held") and os.path.exists(tbase + ".rc"):
+        if status in ("asked", "asked-held", "asked-given") and os.path.exists(tbase + ".rc"):
             trc, tsec = open(tbase + ".rc", encoding="utf-8").read().split()
             tsecs.append(int(tsec))
             said_t, closed, axioms = None, False, False
@@ -96,15 +103,15 @@ def main():
                         closed = True
                     elif line.startswith("Axioms:"):
                         axioms = True
-            if said_t in ("kept", "kept-args") and closed and not axioms:
-                rows.append((label, func, nw, "theorem" if said_t == "kept" else "theorem-args"))
+            if said_t in THEOREMS and closed and not axioms:
+                rows.append((label, func, nw, THEOREMS[said_t]))
                 continue
         base = f"{adq}/{label}/{name}"
         if not os.path.exists(base + ".rc"):
             rows.append((label, func, nw, "no answer"))
             continue
         rc, sec = open(base + ".rc", encoding="utf-8").read().split()
-        if status in ("asked", "asked-held"):
+        if status in ("asked", "asked-held", "asked-given"):
             secs.append(int(sec))
         if rc == timeout_code:
             rows.append((label, func, nw, "out of time"))
@@ -125,7 +132,7 @@ def main():
                     wstate[(label, func, t[2])] = t[3]
         if not (("sections",) in mod(label) and (func, "body") in mod(label)):
             v = "not the module's bytes"
-        elif said in ("kept", "kept-held"):
+        elif said in ("kept", "kept-held", "kept-placed"):
             v = said
         elif said == "covered":
             v = "a write not judged"
@@ -140,25 +147,30 @@ def main():
     status_of = {(l, fn): st for l, fn, _nw, st, _name in wholes}
     some = [r for r in rows if status_of[(r[0], r[1])] != "no-writes"]
     none = [r for r in rows if status_of[(r[0], r[1])] == "no-writes"]
-    order = ("theorem", "theorem-args", "kept-held", "kept", "a write not judged", "not covered", "not asked") + BAD
+    order = ("theorem", "theorem-args", "theorem-given", "kept-held", "kept-placed", "kept", "a write not judged",
+             "not covered", "not asked") + BAD
     sc = collections.Counter(r[3] for r in some)
     nc = collections.Counter(r[3] for r in none)
     both = sc["theorem"] + sc["theorem-args"]
+    three = both + sc["theorem-given"]
     print(f"== whole functions with a writing instruction: {len(some)}: " + "; ".join(f"{k} {sc[k]}" for k in order)
           + (f" (a closed theorem `function_keeps`: {100.0 * sc['theorem'] / len(some):.1f}%; that or "
-             f"`function_keeps_args`: {100.0 * both / len(some):.1f}%; `kept-held` is not a closed theorem and is not "
+             f"`function_keeps_args`: {100.0 * both / len(some):.1f}%; those or `function_keeps_given`: "
+             f"{100.0 * three / len(some):.1f}%; `kept-held` and `kept-placed` are not closed theorems and are not "
              "counted)" if some else "")
           + (f"; closed-theorem files: slowest {max(tsecs)} s, {sum(tsecs)} s in all" if tsecs else "")
           + (f"; write-by-write files: slowest {max(secs)} s, {sum(secs)} s in all" if secs else ""))
     # Of the functions asked, apart by which statement was asked of them.
     for st, name in (("asked", "no write of theirs named with a local (`function_keeps` asked)"),
-                     ("asked-held", "a write of theirs named with a local (`function_keeps_args` asked)")):
+                     ("asked-held", "a write of theirs named with a local (`function_keeps_args` asked)"),
+                     ("asked-given", "a write of theirs into the payload of the block a local holds "
+                                     "(`function_keeps_given` asked)")):
         c = collections.Counter(r[3] for r in some if status_of[(r[0], r[1])] == st)
         print(f"   {name}: {sum(c.values())}: " + "; ".join(f"{k} {c[k]}" for k in order if c[k]))
     # What the functions with a closed theorem call (`calls_only`, the kernel's computation):
     # the theorem's premise about what calls leave in memory is, for `none`, empty; for
     # `allocator`, about the allocator alone; for `others`, about every callee.
-    for v in ("theorem", "theorem-args"):
+    for v in ("theorem", "theorem-args", "theorem-given"):
         c = collections.Counter(calls.get((r[0], r[1]), "not said") for r in some if r[3] == v)
         if sum(c.values()):
             print(f"   {v}: {sum(c.values())}: calls nothing {c['none']}; nothing but the allocator {c['allocator']}; "
@@ -166,9 +178,8 @@ def main():
     print(f"== whole functions with no writing instruction (asked in their first file): {len(none)}: "
           + "; ".join(f"{k} {nc[k]}" for k in ("kept", "not covered") + BAD))
     # The writes of the functions asked in a file of their own, by how each got its statement.
-    asked = {(l, fn) for l, fn, _nw, st, _name in wholes if st in ("asked", "asked-held")}
-    kept = {(r[0], r[1]) for r in rows if r[3] in ("kept", "kept-held")}   # judged write by write (no theorem)
-    proved = {(r[0], r[1]) for r in rows if r[3] in ("theorem", "theorem-args")}
+    asked = {(l, fn) for l, fn, _nw, st, _name in wholes if st in ("asked", "asked-held", "asked-given")}
+    proved = {(r[0], r[1]) for r in rows if r[3] in THEOREMS.values()}
     wc, wk = collections.Counter(), collections.Counter()
     for (label, func, instr), w in ways.items():
         if (label, func) in proved:
@@ -178,7 +189,7 @@ def main():
             wk[w] += 1
         elif (label, func) in asked:
             wc[wstate.get((label, func, instr), "no answer")] += 1
-    kinds = ("in a closed theorem", "path", "header", "static", "held", "no", "no answer")
+    kinds = ("in a closed theorem", "path", "through", "header", "static", "held", "pay", "no", "no answer")
     print(f"== their writes: {sum(wc.values())} asked: " + "; ".join(f"{k} {wc[k]}" for k in kinds)
           + f"; the writes in a closed theorem, by the ways asked of each: "
           + ", ".join(f"{k} {v}" for k, v in sorted(wk.items())))

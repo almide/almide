@@ -62,9 +62,11 @@ closed theorem about a function of the module, `function_keeps` or `function_kee
 allocator's number and the heap's start. It compiles or it does not; when it does it prints
 what it rests on (`Print Assumptions`) and
 
-  THM <function> kept | kept-args
+  THM <function> kept | kept-args | kept-given
 
-A `kept` theorem's file first proves `is_judged : function_judged Wasm.wasm <function>
+(`kept-given`: `function_keeps_given`, proofs/GuardBlocks.v -- some write is into the PAYLOAD
+of the block a local the tree never assigns holds, inside the length that block's header
+holds: the path rule's `WLen` statement.) A `kept` theorem's file first proves `is_judged : function_judged Wasm.wasm <function>
 <allocator> <heap start>` (what is computed and proved of the function; `function_keeps`
 follows by `judged_keeps`). N_<function>.v proves the same `is_judged` of a function with no
 writing instruction (the list of writes judged is empty and the kernel computes that the tree
@@ -92,8 +94,17 @@ theorem did not compile, to say which write is not judged:
                                         every run (`judged`): by the path rule against a block
                                         the path allocated, by the header rule for a header
                                         word of such a block, or by the static rule
+  WRITE <function> <instruction> through
+                                        the same against a block the path allocated, the path
+                                        read off the tree through calls of other functions
+                                        (proofs/GuardThrough.v; <stem>.cutc proposes the path)
   WRITE <function> <instruction> held   the write lies in the twelve bytes at what a local holds
                                         (`judged_h`: the header rule's statement for a local)
+  WRITE <function> <instruction> pay    the write lies in the payload of the block a local holds,
+                                        inside the length its header holds (`judged_p`: the path
+                                        rule's statement against that block)
+  WHOLE <function> kept-placed          `keeps_but_placed`: the same with some writes named as
+                                        `pay` (`writes_kept_placed`)
   WRITE <function> <instruction> no     none of the ways asked showed it
   WHOLE <function> kept                 `keeps_others`: the writes named are all the writing
                                         instructions the tree has (`covered`) and each has its
@@ -128,7 +139,7 @@ import wasm_read as W
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
         "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardWrites "
-        "GuardFunction.\n")
+        "GuardFunction GuardBlocks GuardThrough.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 # In a file about one function: its tree is the one the kernel reads from the module's bytes.
 TREE_OK = ("Lemma tree_ok : module_tree Wasm.wasm {func} = Some tree.\nProof.\n"
@@ -239,17 +250,31 @@ def writers(ins):
     return out
 
 
-def whole_asks(func, ins, base, per_f, certs_f, cand, heap):
+def whole_asks(func, ins, base, per_f, certs_f, cand, heap, through_f=None):
     """What GuardWrites.v is asked of a function: every instruction of it that writes memory
     (instruction, access, byte, the ways its statement may be shown: (kind, tactic), and --
     when the header rule names a local for it -- (the local, the tactic that shows the write
-    lies in the twelve bytes at what that local holds))."""
+    lies in the twelve bytes at what that local holds)). `through_f`: instruction -> (first
+    instruction, allocator, guesses) of the paths cut with calls passed (<stem>.cutc)."""
     paths = {x[0]: x for x in per_f}
     asks = []
     for k, fi in writers(ins):
-        alts, held = [], None
+        alts, held, pay = [], None, None
+        # A block the path allocated, the path read off the tree through calls of other
+        # functions (proofs/GuardThrough.v): asked where the plain window names none.
+        if through_f and k in through_f and not any(
+                re.fullmatch(r"F\d+", g) for g in (paths[k][5] if k in paths else [])):
+            first, alloc, wr = through_f[k]
+            for g in wr:
+                mg = re.fullmatch(r"F(\d+)", g)
+                if mg:
+                    alts.append(("through",
+                                 f"apply (judged_through {alloc} ({heap}) (Z.to_nat {ins[first].at - base}) "
+                                 f"(Z.to_nat {ins[k].at - base}) tree {mg.group(1)}%nat ({fi}) Hinc); "
+                                 "[vm_compute; reflexivity | tree_auto]"))
         if k in paths:
             _at, first, alloc, raw, rest, wr = paths[k]
+            lens = {}
             for g in wr:
                 mg = re.fullmatch(r"F(\d+)", g)
                 if mg:
@@ -258,6 +283,21 @@ def whole_asks(func, ins, base, per_f, certs_f, cand, heap):
                                  f"(Z.to_nat {ins[k].at - base}) tree {lit(raw)} "
                                  f"{lit(rest) if rest else '(@nil Z)'} {mg.group(1)}%nat ({fi}) Hinc); "
                                  "[same_auto | path_auto | vm_compute; reflexivity]"))
+                ml = re.fullmatch(r"L(\d+)\.(\d+)", g)
+                if ml:
+                    lens.setdefault(ml.group(1), []).append(ml.group(2))
+            # The payload of the block a local holds (proofs/GuardBlocks.v): the first local
+            # the cutter guessed, by any of the memories it guessed the length read in. Asked
+            # only with ADQ_PAY=1: in a 40-module trial the kernel proved 24 of 795 such
+            # statements (most are stores to a record's field, which no length bounds), no
+            # function got a closed theorem by it, and the failing proofs doubled the time.
+            if lens and os.environ.get("ADQ_PAY") == "1":
+                local = next(iter(lens))
+                pay = (local, "first [ " + " | ".join(
+                    f"(apply (judged_pay {alloc} ({heap}) (Z.to_nat {ins[first].at - base}) "
+                    f"(Z.to_nat {ins[k].at - base}) tree {lit(raw)} {lit(rest) if rest else '(@nil Z)'} "
+                    f"({local}) {v}%nat ({fi}) Hinc); [same_auto | path_auto | vm_compute; reflexivity])"
+                    for v in lens[local]) + " ]")
         for c in cand.get((func, k), []):
             if not fi.startswith("FStore "):
                 continue
@@ -281,8 +321,40 @@ def whole_asks(func, ins, base, per_f, certs_f, cand, heap):
                              f"apply (judged_scert {alloc} ({heap}) body (Z.to_nat {ca}) (Z.to_nat {cp}) "
                              f"tree {off} {wd}); [vm_compute; reflexivity | exact Hinc | same_at_auto | "
                              "vm_compute; reflexivity]"))
-        asks.append((k, fi, ins[k].at - base, alts, held))
+        asks.append((k, fi, ins[k].at - base, alts, held, pay))
     return asks
+
+
+def ask_class(asks):
+    """Which statement is asked of the function: `pure` (no write needs a local named),
+    `held` (some write is into the twelve bytes at what a local holds), `placed` (some write is
+    into the payload of the block a local holds), or None (a write with nothing to ask)."""
+    if any(not alts and not held and not pay for _k, _fi, _p, alts, held, pay in asks):
+        return None
+    if all(alts for _k, _fi, _p, alts, _held, _pay in asks):
+        return "pure"
+    if all(alts or held for _k, _fi, _p, alts, held, _pay in asks):
+        return "held"
+    return "placed"
+
+
+def placed_parts(func, alloc, heap, asks):
+    """For the `placed` class: per write (the statement asked, the tactic, the line's word, the
+    certificate, the proof term of `judged_p`)."""
+    out = []
+    for j, (_k, fi, p, alts, held, pay) in enumerate(asks):
+        if alts:
+            out.append((f"judged {alloc} ({heap}) tree (Z.to_nat {p}, {fi})", alts,
+                        f"(Z.to_nat {p}, {fi}, PNone)", f"(judged_p_plain _ _ _ _ _ Hw{j})"))
+        elif held:
+            local, script = held
+            out.append((f"judged_h {alloc} ({heap}) tree (Z.to_nat {p}, {fi}, Some ({local}))", [("held", script)],
+                        f"(Z.to_nat {p}, {fi}, PHead ({local}))", f"(judged_p_of_h _ _ _ _ _ (Some ({local})) Hw{j})"))
+        else:
+            local, script = pay
+            out.append((f"judged_p {alloc} ({heap}) tree (Z.to_nat {p}, {fi}, PPay ({local}))", [("pay", script)],
+                        f"(Z.to_nat {p}, {fi}, PPay ({local}))", f"Hw{j}"))
+    return out
 
 
 def whole_file(func, alloc, heap, asks):
@@ -290,14 +362,34 @@ def whole_file(func, alloc, heap, asks):
     header of what a local holds), then the function's: `keeps_others` by `writes_kept` when no
     write needs a local named, else `keeps_but_held` by `writes_kept_held`. Either way the
     kernel computes that the writes named are all the tree has."""
-    with_held = any(not alts for _k, _fi, _p, alts, _held in asks)
+    cls = ask_class(asks)
+    with_held = cls == "held"
     out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
            "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
            "Goal True.\n",
            "  tryif (assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity))\n"
            f"  then idtac else idtac \"WHOLE\" \"{func}\" \"not-apart\".\n"]
+    if cls == "placed":
+        # Some write is into the payload of the block a local holds: `keeps_but_placed`
+        # (proofs/GuardBlocks.v), every write with its place.
+        parts = placed_parts(func, alloc, heap, asks)
+        for j, ((k, _fi, _p, _a, _h, _pay), (goal, ways, _cert, _term)) in enumerate(zip(asks, parts)):
+            chain = f"idtac \"WRITE\" \"{func}\" \"{k}\" \"no\""
+            for kind, script in reversed(ways):
+                chain = (f"tryif (assert (Hw{j} : {goal}) by ({script}))\n"
+                         f"  then idtac \"WRITE\" \"{func}\" \"{k}\" \"{kind}\"\n  else {chain}")
+            out.append("  " + chain + ".\n")
+        jl = "[" + "; ".join(c for _g, _w, c, _t in parts) + "]"
+        term = "".join(f"(Forall_cons _ {t} " for _g, _w, _c, t in parts) + "(Forall_nil _)" + ")" * len(parts)
+        out.append(f"  tryif (assert (keeps_but_placed {alloc} ({heap}) tree {jl}) by (apply (writes_kept_placed {alloc} "
+                   f"({heap}) tree {jl}); [vm_compute; reflexivity | exact {term}]))\n"
+                   f"  then idtac \"WHOLE\" \"{func}\" \"kept-placed\"\n"
+                   f"  else tryif (assert (covered tree (map fst {jl}) = true) by (vm_compute; reflexivity))\n"
+                   f"  then idtac \"WHOLE\" \"{func}\" \"covered\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
+        out.append("  exact I.\nQed.\n")
+        return "".join(out)
     certs, terms = [], []
-    for j, (k, fi, p, alts, held) in enumerate(asks):
+    for j, (k, fi, p, alts, held, _pay) in enumerate(asks):
         if alts:
             goal = f"judged {alloc} ({heap}) tree (Z.to_nat {p}, {fi})"
             chain = f"idtac \"WRITE\" \"{func}\" \"{k}\" \"no\""
@@ -341,11 +433,36 @@ def theorem_file(func, alloc, heap, asks):
     `function_keeps` when no write needs a local named, else `function_keeps_args` (every local
     named is one the tree never assigns, `args_only`). The file compiles only if the kernel
     proved it; `Print Assumptions` then says what it rests on, and the last line is printed."""
-    with_held = any(not alts for _k, _fi, _p, alts, _held in asks)
+    cls = ask_class(asks)
+    with_held = cls == "held"
     out = [HEAD, f"From W Require Import M B_{func}.\nFrom W Require Wasm Ok.\n", OPEN,
            "Definition tree : list node := tree_or_nil types imps funcs body.\n\n", TREE_OK.format(func=func)]
+    if cls == "placed":
+        # `function_keeps_given` (proofs/GuardBlocks.v): some write is into the payload of the
+        # block a local holds; every local named is one the tree never assigns (`given_only`).
+        parts = placed_parts(func, alloc, heap, asks)
+        jl = "[" + "; ".join(c for _g, _w, c, _t in parts) + "]"
+        term = "".join(f"(Forall_cons _ {t} " for _g, _w, _c, t in parts) + "(Forall_nil _)" + ")" * len(parts)
+        out += [f"Theorem whole : function_keeps_given Wasm.wasm {func} {alloc} {jl}.\nProof.\n",
+                "  assert (Hread : tree_of types imps funcs body = Some tree) by (apply tree_read_some; vm_compute; reflexivity).\n",
+                "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
+        for j, (goal, ways, _cert, _term) in enumerate(parts):
+            script = "first [ " + " | ".join(f"({s})" for _kind, s in ways) + " ]"
+            out.append(f"  assert (Hw{j} : {goal}) by ({script}).\n")
+        out += [f"  apply (function_keeps_given_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
+                "           Ok.memory_ok Ok.heap_ok Ok.sections_ok);\n"
+                "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
+                f"    | exact {term} | vm_compute; reflexivity ].\n",
+                "Qed.\n\nPrint Assumptions whole.\n\n",
+                f"Goal True.\n  idtac \"THM\" \"{func}\" \"kept-given\".\n"
+                "  tryif (assert (calls_only [] tree = true) by (vm_compute; reflexivity))\n"
+                f"  then idtac \"CALLS\" \"{func}\" \"none\"\n"
+                f"  else tryif (assert (calls_only [{alloc}] tree = true) by (vm_compute; reflexivity))\n"
+                f"  then idtac \"CALLS\" \"{func}\" \"allocator\" else idtac \"CALLS\" \"{func}\" \"others\".\n"
+                "  exact I.\nQed.\n"]
+        return "".join(out)
     certs, terms, steps = [], [], []
-    for j, (_k, fi, p, alts, held) in enumerate(asks):
+    for j, (_k, fi, p, alts, held, _pay) in enumerate(asks):
         if alts:
             script = "first [ " + " | ".join(f"({s})" for _kind, s in alts) + " ]"
             steps.append(f"  assert (Hw{j} : judged {alloc} ({heap}) tree (Z.to_nat {p}, {fi})) by ({script}).\n")
@@ -441,9 +558,19 @@ def main():
                 sys.exit(f"{cut}: not a cutter line: {line.strip()[:80]}")
             per.setdefault(int(func), []).append((int(at), int(first), int(alloc), raw.split(),
                                                   [] if rest.split() == ["-"] else rest.split(), wr.split()))
-        certs, cand, heap, frontier = rule_certs(cut[:-4] if cut.endswith(".cut") else cut)
+        stem = cut[:-4] if cut.endswith(".cut") else cut
+        certs, cand, heap, frontier = rule_certs(stem)
         heap = heap if heap is not None else "0"
-        asked = sorted(set(per) | set(certs))
+        # <stem>.cutc: the writes' paths cut with calls of other functions passed
+        # (cut_paths.py --calls --writes), for proofs/GuardThrough.v.
+        through = collections.defaultdict(dict)
+        for line in lines_of(stem + ".cutc"):
+            if not line.startswith("ACCESS ") or line.count("|") != 5:
+                continue
+            head, wr, _rd, _raw, _rest, _evs = line.split("|")
+            _, func, at, _kind, alloc, _sig, first = head.split()
+            through[int(func)][int(at)] = (int(first), int(alloc), wr.split())
+        asked = sorted(set(per) | set(certs) | set(through))
         if not asked:
             continue
         d = f"{work}/{label}"
@@ -525,19 +652,21 @@ def main():
             # The function as a whole (proofs/GuardWrites.v). A function with a write no
             # statement can be asked of is not asked about; one with no write is asked in its
             # first file; any other in a file of its own, K_<function>.v.
-            allocs = {str(x[2]) for x in per.get(func, [])} | {x[4] for x in certs.get(func, [])}
+            allocs = ({str(x[2]) for x in per.get(func, [])} | {x[4] for x in certs.get(func, [])}
+                      | {str(v[1]) for v in through.get(func, {}).values()})
             alloc_f = sorted(allocs)[0]
-            asks = whole_asks(func, ins, base, per.get(func, []), certs.get(func, []), cand, heap)
-            for k, _fi, _p, alts, held in asks:
+            asks = whole_asks(func, ins, base, per.get(func, []), certs.get(func, []), cand, heap, through.get(func))
+            for k, _fi, _p, alts, held, pay in asks:
                 writes.append((label, str(func), str(k),
-                               ",".join(sorted({a[0] for a in alts})) or ("held" if held else "none")))
+                               ",".join(sorted({a[0] for a in alts})) or ("held" if held else "pay" if pay else "none")))
+            cls = ask_class(asks)
             whole_line = None
             if not asks:
                 whole_line = (f"  tryif (assert (keeps_others {alloc_f} ({heap}) tree) by (apply (writes_kept {alloc_f} "
                               f"({heap}) tree []); [vm_compute; reflexivity | exact (Forall_nil _)]))\n"
                               f"  then idtac \"WHOLE\" \"{func}\" \"kept\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
                 wholes.append((label, str(func), "0", "no-writes", f"F_{func}_0"))
-            elif any(not alts and not held for _k, _fi, _p, alts, held in asks):
+            elif cls is None:
                 wholes.append((label, str(func), str(len(asks)), "no-statement", "-"))
             else:
                 with open(f"{d}/K_{func}.v", "w", encoding="utf-8") as f:
@@ -547,9 +676,11 @@ def main():
                     f.write(theorem_file(func, alloc_f, heap, asks))
                 # `asked-held`: some write of it is asked as a write into the header of what a
                 # local holds (`keeps_but_held`); `asked`: none is (`keeps_others`).
-                with_held = any(not alts for _k, _fi, _p, alts, _h in asks)
-                wholes.append((label, str(func), str(len(asks)), "asked-held" if with_held else "asked", f"K_{func}"))
-                if not with_held and frontier is not None and alloc_f == frontier[0]:
+                # `asked-given`: some write of it is asked as a write into the payload of the block
+                # a local holds (`keeps_but_placed`, proofs/GuardBlocks.v).
+                wholes.append((label, str(func), str(len(asks)),
+                               {"pure": "asked", "held": "asked-held", "placed": "asked-given"}[cls], f"K_{func}"))
+                if cls == "pure" and frontier is not None and alloc_f == frontier[0]:
                     pure_m.add(func)
             for n, lo in enumerate(range(0, len(items), step)):
                 name = f"F_{func}_{n}"
@@ -649,7 +780,8 @@ def main():
           f"{len({r[0] for r in rows} | {r[0] for r in rules})} module(s), asked in {files} file(s) of at most {PER} statements")
     wc = collections.Counter(r[3] for r in wholes)
     print(f"whole functions: {wc['asked']} asked about in a file of their own (every write of theirs has a statement "
-          f"to ask), {wc['asked-held']} more with a write into the header of what a local holds, {wc['no-writes']} "
+          f"to ask), {wc['asked-held']} more with a write into the header of what a local holds, {wc['asked-given']} "
+          f"more with a write into the payload of the block a local holds, {wc['no-writes']} "
           f"with no writing instruction asked in their first file, {wc['no-statement']} not asked (a write no "
           f"statement is asked of)")
     cc = collections.Counter(r[2] for r in calls)

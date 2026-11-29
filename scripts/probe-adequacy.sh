@@ -57,7 +57,8 @@ compile_proofs() {
         && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
         && coqc -Q . AlmideTrust StructuralShipped.v \
         && coqc -Q . AlmideTrust GuardFunction.v && coqc -Q . AlmideTrust GuardCompose.v \
-        && coqc -Q . AlmideTrust GuardSet.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardSet.v && coqc -Q . AlmideTrust GuardBlocks.v \
+        && coqc -Q . AlmideTrust GuardThrough.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v, GuardModule.v, the header, tag and static rules, GuardRulesAdequate.v and GuardWrites.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -112,6 +113,10 @@ cut)
     python3 -I "$TOOLS/cut_headers.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.hdr" 2> "$d/hdr.err" || : > "$OUT/cut/$m.hdr"
     python3 -I "$TOOLS/cut_tags.py" "$d/a.wasm" "$d/a.bundle" "$d/a.anchors" > "$OUT/cut/$m.tag" 2> "$d/tag.err" || : > "$OUT/cut/$m.tag"
     python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.sta" 2> "$d/sta.err" || : > "$OUT/cut/$m.sta"
+    # The writes' paths again, a call of another function passed on the way
+    # (proofs/GuardThrough.v reads them off the tree; GuardPath.v's own rule
+    # has no such window, so path_goals.py is not handed these).
+    python3 -I "$TOOLS/cut_paths.py" "$d/a.wasm" "$alloc" --calls --writes > "$OUT/cut/$m.cutc" 2> "$d/cutc.err" || : > "$OUT/cut/$m.cutc"
     echo "ok" > "$d/status"
   }
   export -f cutone
