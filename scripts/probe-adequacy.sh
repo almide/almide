@@ -67,6 +67,7 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardComposeArgs.v && coqc -Q . AlmideTrust GuardParts.v \
         && coqc -Q . AlmideTrust GuardFreeRun.v && coqc -Q . AlmideTrust GuardFreeSet.v \
         && coqc -Q . AlmideTrust GuardAllocRun.v && coqc -Q . AlmideTrust GuardPartsRun.v \
+        && coqc -Q . AlmideTrust GuardPartsExample.v \
         && coqc -Q . AlmideTrust GuardBlocks.v \
         && coqc -Q . AlmideTrust GuardThrough.v \
         && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardOwnAdequate.v) > "$OUT/coqc.log" 2>&1; then
