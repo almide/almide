@@ -1,8 +1,9 @@
-(* Almide trust spine — the release rule on the function's tree, said of a
-   module's own bytes.
+(* Almide trust spine — the release rule and the acquire rule on the
+   function's tree, said of a module's own bytes.
 
-   GuardReleaseTreeNone.v's two answers are about a frame given as a body and
-   the three sections its tree is read with. Closed: the tree is the one the
+   GuardReleaseTreeNone.v's two answers (and GuardAcquireTree.v's, at the end
+   of this file: `tree_refuses_acquires`, `tree_accepts_acquires`) are about
+   a frame given as a body and the three sections its tree is read with. Closed: the tree is the one the
    kernel reads for function `f` out of the module's bytes (GuardFunction.v's
    `module_tree`), and the body the one of its code section.
 
@@ -19,8 +20,8 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardPathAdequate GuardAcquire GuardRelease GuardReleaseNone GuardThrough GuardModule
-  GuardFunction GuardApart GuardReleaseTree GuardOwnTree GuardReleaseTreeNone.
+  GuardWasmFrame GuardPathAdequate GuardAcquire GuardRelease GuardReleaseNone GuardAcquireNone GuardThrough
+  GuardModule GuardFunction GuardApart GuardReleaseTree GuardOwnTree GuardReleaseTreeNone GuardAcquireTree.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -75,3 +76,57 @@ Qed.
 
 Print Assumptions tree_refuses_intro.
 Print Assumptions tree_accepts_intro.
+
+(* ── the acquire rule on the tree (GuardAcquireTree.v), closed the same way ── *)
+
+Definition tree_refuses_acquires (wasm : list Z) (f : Z) (W : nat) (alloc inc : Z)
+                                 (E : list Z) (ps : list (nat * nat)) : Prop :=
+  exists tree body calls,
+    module_tree wasm f = Some tree
+    /\ body_at (code_of (sections_of wasm)) f = Some body
+    /\ inc_calls (S (length body)) inc body O = Some calls
+    /\ forall cs, acquire_on_tree W alloc inc tree calls E cs ps = false.
+
+Theorem tree_refuses_acquires_intro : forall wasm types imps funcs f body W alloc inc E ps xs,
+  module_ok wasm types imps funcs = true ->
+  body_ok (code_of (sections_of wasm)) f body = true ->
+  acquire_tree_refused W types imps funcs alloc inc body E ps xs = true ->
+  tree_refuses_acquires wasm f W alloc inc E ps.
+Proof.
+  intros wasm types imps funcs f body W alloc inc E ps xs Hm Hb H.
+  destruct (acquire_tree_refused_sound W types imps funcs alloc inc body E ps xs H)
+    as (tree & calls & Ht & Hinc & Hc & Hno).
+  exists tree, body, calls.
+  split; [exact (module_tree_intro wasm types imps funcs f body tree Hm Hb Ht Hinc) |].
+  split; [exact (body_ok_sound _ _ _ Hb) |].
+  split; [exact Hc | exact Hno].
+Qed.
+
+Definition tree_accepts_acquires (wasm : list Z) (f : Z) (W : nat) (alloc inc : Z)
+                                 (E : list Z) (xs : list tcert) (ps : list (nat * nat)) : Prop :=
+  exists tree body calls,
+    module_tree wasm f = Some tree
+    /\ body_at (code_of (sections_of wasm)) f = Some body
+    /\ inc_calls (S (length body)) inc body O = Some calls
+    /\ acquire_on_tree W alloc inc tree calls E xs ps = true.
+
+Theorem tree_accepts_acquires_intro : forall wasm types imps funcs f body W alloc inc E xs ps,
+  module_ok wasm types imps funcs = true ->
+  body_ok (code_of (sections_of wasm)) f body = true ->
+  acquire_tree_frame W types imps funcs alloc inc body E xs ps = true ->
+  tree_accepts_acquires wasm f W alloc inc E xs ps.
+Proof.
+  intros wasm types imps funcs f body W alloc inc E xs ps Hm Hb H.
+  unfold acquire_tree_frame in H. cbv zeta in H.
+  apply andb_prop in H. destruct H as [H Hok].
+  apply andb_prop in H. destruct H as [Hr Hinc].
+  destruct (inc_calls (S (length body)) inc body O) as [calls|] eqn:Ec; [| discriminate Hok].
+  exists (tree_or_nil types imps funcs body), body, calls.
+  split; [exact (module_tree_intro wasm types imps funcs f body _ Hm Hb
+                   (tree_read_some types imps funcs body Hr) Hinc) |].
+  split; [exact (body_ok_sound _ _ _ Hb) |].
+  split; [exact Ec | exact Hok].
+Qed.
+
+Print Assumptions tree_refuses_acquires_intro.
+Print Assumptions tree_accepts_acquires_intro.

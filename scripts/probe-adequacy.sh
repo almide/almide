@@ -74,6 +74,7 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardOwnAdequate.v \
         && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardApart.v \
         && coqc -Q . AlmideTrust GuardReleaseTree.v && coqc -Q . AlmideTrust GuardReleaseTreeNone.v \
+        && coqc -Q . AlmideTrust GuardAcquireNone.v && coqc -Q . AlmideTrust GuardAcquireTree.v \
         && coqc -Q . AlmideTrust GuardReleaseTreeClosed.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
