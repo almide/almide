@@ -28,6 +28,12 @@
 #       Writes <dir>/rc-<shard>.tgz.
 #   scripts/probe-adequacy.sh sum <dir>
 #       With every shard's answers in place: the totals.
+#   scripts/probe-adequacy.sh own <dir>
+#       On its own, one job: build and anchor every fixture, cut the release
+#       calls and the acquires of each, and ask the kernel, per call the two
+#       ownership rules gave a holder, the statement about every run of the
+#       function (proofs/GuardOwnAdequate.v; OWN_FILE_SECONDS, 300, a file).
+#       Writes <dir>/own-answers.tgz.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -60,7 +66,8 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardSet.v && coqc -Q . AlmideTrust GuardCalls.v \
         && coqc -Q . AlmideTrust GuardComposeArgs.v && coqc -Q . AlmideTrust GuardParts.v \
         && coqc -Q . AlmideTrust GuardBlocks.v \
-        && coqc -Q . AlmideTrust GuardThrough.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardThrough.v \
+        && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardOwnAdequate.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v, GuardModule.v, the header, tag and static rules, GuardRulesAdequate.v and GuardWrites.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -320,6 +327,67 @@ judge)
                    while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq' -o -name 'K_*.rc' -o -name 'K_*.adq' -o -name 'T_*.rc' -o -name 'T_*.adq' -o -name 'N_*.rc' -o -name 'N_*.adq' -o -name 'S.rc' -o -name 'S.adq' -o -name 'S.tsv' -o -name 'S.why' -o -name 'S.gen' -o -name 'SA.rc' -o -name 'SA.adq' -o -name 'SA.tsv' -o -name 'SA.why' -o -name 'SP.rc' -o -name 'SP.adq' -o -name 'SP.tsv' -o -name 'SP.why' -o -name 'SP.prem' -o -name 'Ok.rc' -o -name 'Mod.rc' -o -name 'Mod.mod'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
       | tar -czf "rc-$SHARD.tgz" -T - ) || exit 1
   echo "   rc-$SHARD.tgz: $(du -k "$OUT/rc-$SHARD.tgz" | cut -f1) KB"
+  ;;
+
+own)
+  # The two ownership rules' calls, asked on the function's tree
+  # (proofs/GuardOwnAdequate.v): build and anchor every fixture as `cut` does,
+  # cut its release calls and its acquires (untrusted cutters), write the
+  # questions (own_goals.py) and ask the kernel. One job.
+  compile_proofs
+  TD="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
+  ALMIDE="$TD/almide"
+  PRODUCER="$TD/examples/emit_structural_bundle"
+  t0=$(date +%s)
+  cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_structural_bundle \
+    || { echo "the tree does not build"; exit 1; }
+  echo "== the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
+  mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/adq"
+  grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
+    | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.tsv"
+  echo "== $(wc -l < "$OUT/listed.tsv") fixture(s) listed"
+  t0=$(date +%s)
+  OWNS=()
+  while IFS=$'\t' read -r m f; do
+    d="$OUT/mods/$m"
+    mkdir -p "$d"
+    "$ALMIDE" build "$f" --target wasm -o "$d/a.wasm" > "$d/build.err" 2>&1 || continue
+    "$PRODUCER" "$f" --artifact "$d/a.wasm" --anchors "$d/a.anchors" > "$d/a.bundle" 2> "$d/producer.err" || continue
+    python3 -I "$TOOLS/cut_releases.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.rel" 2> "$d/rel.err" || : > "$OUT/cut/$m.rel"
+    python3 -I "$TOOLS/cut_acquires.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.acq" 2> "$d/acq.err" || : > "$OUT/cut/$m.acq"
+    OWNS+=("$m=$d/a.wasm=$OUT/cut/$m.rel=$OUT/cut/$m.acq")
+  done < "$OUT/listed.tsv"
+  echo "== built, anchored and cut in $(( $(date +%s) - t0 )) s: ${#OWNS[@]} module(s)"
+  [ "${#OWNS[@]}" -gt 0 ] || { echo "no module was built"; exit 1; }
+  python3 -I "$TOOLS/own_goals.py" "$OUT/adq" "${OWNS[@]}" | sed 's/^/   /' || exit 1
+  # A module's files one after another (they share M.vo and the bodies),
+  # the modules four at a time.
+  ownmod() {
+    local d="$1" v c f t1 rc
+    cd "$d" || return 0
+    ls O_*.v > /dev/null 2>&1 || return 0
+    if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1; then
+      for v in O_*.v; do echo "1 0" > "${v%.v}.rc"; done
+      return 0
+    fi
+    for v in O_*.v; do
+      c="${v%.v}"; f="${c#O_}"
+      if [ ! -f "B_$f.vo" ] && ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v" > "B_$f.log" 2>&1; then
+        echo "1 0" > "$c.rc"; continue
+      fi
+      t1=$(date +%s)
+      timeout "${OWN_FILE_SECONDS:-300}" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1
+      rc=$?
+      echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+      grep '^OWN ' "$c.log" > "$c.adq" || true
+    done
+  }
+  export -f ownmod
+  t0=$(date +%s)
+  find "$OUT/adq" -mindepth 1 -maxdepth 1 -type d | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'ownmod "$1"' _ {}
+  echo "== the kernel answered $(find "$OUT/adq" -name 'O_*.rc' | wc -l | tr -d ' ') file(s) in $(( $(date +%s) - t0 )) s"
+  python3 -I "$TOOLS/own_verdicts.py" "$OUT/adq" || exit 1
+  ( cd "$OUT" && { echo adq/own.tsv; find adq -name 'O_*.rc' -o -name 'O_*.adq'; } | tar -czf own-answers.tgz -T - ) || exit 1
   ;;
 
 sum)
