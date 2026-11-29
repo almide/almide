@@ -52,6 +52,9 @@ jobs:
           # Of the distinct bodies, this many taken at random by the seed: the kernel's side of
           # 1,500 bodies was 6,700 s on a faster machine, and the job has five hours.
           MAX_TESTS: "3000"
+          # Sixteen states a test are drawn and six kept, first those from which the engine
+          # itself leaves another number for a body made wrong.
+          POOL: "16"
         run: |
           mkdir -p "$RUNNER_TEMP/mods/x"
           tar -C "$RUNNER_TEMP/mods/x" -xzf "$RUNNER_TEMP/mods/adequacy-modules.tgz"

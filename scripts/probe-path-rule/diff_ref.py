@@ -39,9 +39,20 @@ that is not a number.
       results, occurrences, globals, the opcodes in the body, the body's bytes, then one state a
       column as `local>value,...`), <out>/calls.tsv (id, `index:operands:results ...`),
       <out>/wrong.tsv (the control's bodies) and <out>/image.txt.
-  diff_ref.py wasmtime <out dir> <wasmtime> <jobs> <answers.tsv>
+      With `wrong` after <modules dir>: besides <out>/w/t/w<j>.wasm, the same module around each
+      wrong body, with <out>/w/tests.tsv and <out>/w/of.tsv (j, id, byte, what was made wrong).
+  diff_ref.py select <pool dir> <out dir> <states> <pool's answers.tsv> <the wrong bodies' answers.tsv>
+                     <answers to write> [<another engine's pool answers> <where to write them> ...]
+      <pool dir> is a `gen ... wrong` with MORE states a test than wanted. Keeps <states> of
+      them a test: first those from which the ENGINE leaves one number for the body as it is and
+      another for a wrong body, then the pool's first. The kernel is not asked. Writes <out dir>
+      as `gen` would (tests.tsv with the states kept, calls.tsv, wrong.tsv, image.txt), the
+      answers for the states kept, <out>/chosen.tsv, and <out>/w: the wrong bodies as tests of
+      their own, with the engine's numbers for THEM (<out>/w/answers.tsv).
+  diff_ref.py wasmtime <out dir> <wasmtime> <jobs> <answers.tsv> [<pool dir>]
       runs every function with `wasmtime run --invoke`; one line a state: id, state, and the
-      number returned (unsigned 64-bit), `trap`, or `error:<text>`.
+      number returned (unsigned 64-bit), `trap`, or `error:<text>`. With <pool dir>: the states
+      are the ones `select` kept, run in the pool's modules.
   diff_ref.py goals <out dir> <answers.tsv> <goals dir> <per file> <fuel> [<answers already asked>]
       writes <goals dir>/X_<n>.v, <goals dir>/index.tsv (file, position, id, state, engine) and
       the control <goals dir>/C_<n>.v with <goals dir>/wrong.tsv. With a second engine's
@@ -336,9 +347,11 @@ def wrong_bodies(body, ins):
     return out
 
 
-def gen(out, seed, cap, nstates, listing, mdir):
+def gen(out, seed, cap, nstates, listing, mdir, with_wrong=False):
     rng = random.Random(seed)
     os.makedirs(f"{out}/t", exist_ok=True)
+    if with_wrong:
+        os.makedirs(f"{out}/w/t", exist_ok=True)
     # The image: 1024 words, most of them a small number (a count a loop ends on within the
     # fuel) or an address in the image.
     words = []
@@ -401,6 +414,7 @@ def gen(out, seed, cap, nstates, listing, mdir):
         rng.shuffle(keys)
         keys = keys[:cap]
     rows, wrong, calls = [], [], []
+    wrows, wof = [], []
     for nid, key in enumerate(keys):
         body, types, nparams, results, gtypes, sigs = key
         occ, kind, where, ops, wr = seen[key]
@@ -408,15 +422,30 @@ def gen(out, seed, cap, nstates, listing, mdir):
         callees = {x: (ps, rs) for x, ps, rs in sigs}
         with open(f"{out}/t/w{nid}.wasm", "wb") as f:
             f.write(module((types[:nparams], results), types[nparams:], body, callees, gtypes, states, image))
+        cols = [",".join(f"{x}>{v}" for x, v in enumerate(st)) or "-" for st in states]
         rows.append([str(nid), "ref", kind, where[0], str(where[1]), str(len(results)), str(occ), str(len(gtypes)),
-                     " ".join(str(o) for o in ops), " ".join(str(b) for b in body)]
-                    + [",".join(f"{x}>{v}" for x, v in enumerate(st)) or "-" for st in states])
+                     " ".join(str(o) for o in ops), " ".join(str(b) for b in body)] + cols)
         calls.append((str(nid), " ".join(f"{x}:{len(ps)}:{len(rs)}" for x, ps, rs in sigs)))
         wrong += [(str(nid), what, str(at), str(need), " ".join(str(b) for b in wb)) for what, at, need, wb in wr]
+        if with_wrong:
+            # The same module around each wrong body, for the engine: `select` keeps the states
+            # from which the engine itself tells a wrong body from the body as it is.
+            for what, at, _need, wb in wr:
+                j = len(wrows)
+                with open(f"{out}/w/t/w{j}.wasm", "wb") as f:
+                    f.write(module((types[:nparams], results), types[nparams:], wb, callees, gtypes, states, image))
+                wrows.append([str(j), "wrong", kind, where[0], str(where[1]), str(len(results)), str(occ), str(len(gtypes)),
+                              " ".join(str(o) for o in ops), " ".join(str(b) for b in wb)] + cols)
+                wof.append((str(j), str(nid), str(at), what))
     for name, table in (("tests", rows), ("calls", calls), ("wrong", wrong)):
         with open(f"{out}/{name}.tsv", "w", encoding="utf-8") as f:
             for r in table:
                 f.write("\t".join(r) + "\n")
+    if with_wrong:
+        for name, table in (("tests", wrows), ("of", wof)):
+            with open(f"{out}/w/{name}.tsv", "w", encoding="utf-8") as f:
+                for r in table:
+                    f.write("\t".join(r) + "\n")
     print(f"{modules} module(s), {bodies} function body(ies); {sum(v[0] for v in seen.values())} an engine can run "
           f"in a module of stand-ins, {len(seen)} distinct; {len(keys)} taken, {nstates} states each")
     kinds = collections.Counter(seen[k][1] for k in keys)
@@ -426,14 +455,138 @@ def gen(out, seed, cap, nstates, listing, mdir):
     print("  not taken: " + "; ".join(f"{k} {n}" for k, n in why.most_common()))
 
 
-def wasmtime(out, exe, jobs, answers):
+def kind_of(what):
+    return ("br_if" if "of the br_if" in what else "loop" if "the loop at" in what
+            else "br_table" if "of the br_table" in what else "br" if "of the br at" in what else "if")
+
+
+def select(pool, out, nstates, answers, wanswers, written, others):
+    """From a pool of states a test (`gen ... wrong` wrote the pool and, in <pool>/w, the same
+    module around each wrong body), keep `nstates`: first the states from which the ENGINE
+    leaves one number for the body as it is and ANOTHER number for a wrong body -- a state that
+    goes round the loop again, takes the branch, comes to the `br` -- as few as show every
+    wrong body some state shows; then the pool's first states. Nothing of the kernel is read
+    here. Writes <out>/tests.tsv with the states kept (numbered anew), the engine's answers for
+    them (`written`; and each of `others`, pairs of a pool's answers and where to write them),
+    <out>/chosen.tsv (id, state, its number in the pool, the wrong bodies it shows), and copies
+    calls.tsv, wrong.tsv and image.txt."""
+    os.makedirs(out, exist_ok=True)
+
+    def read(path):
+        got = collections.defaultdict(dict)
+        for line in open(path, encoding="utf-8"):
+            i, s, a = line.rstrip("\n").split("\t", 2)
+            got[i][int(s)] = a
+        return got
+
+    ans, wans = read(answers), read(wanswers)
+    of = collections.defaultdict(list)
+    for line in open(f"{pool}/w/of.tsv", encoding="utf-8"):
+        j, nid, _at, what = line.rstrip("\n").split("\t", 3)
+        of[nid].append((j, kind_of(what)))
+    keep, rows, chosen_rows = {}, [], []
+    tot = collections.Counter()
+    for line in open(f"{pool}/tests.tsv", encoding="utf-8"):
+        cols = line.rstrip("\n").split("\t")
+        nid, states = cols[0], cols[10:]
+        a = ans.get(nid, {})
+        shows = collections.defaultdict(set)
+        for j, kind in of[nid]:
+            tot[f"{kind}: wrong bodies"] += 1
+            w = wans.get(j, {})
+            apart = [s for s in range(len(states)) if a.get(s, "").isdigit() and w.get(s, "").isdigit() and w[s] != a[s]]
+            if apart:
+                tot[f"{kind}: with a state in the pool from which the engine leaves another number"] += 1
+            elif any(a.get(s, "").isdigit() and s in w and w[s] != a[s] for s in range(len(states))):
+                tot[f"{kind}: told apart only by a run that traps or does not end"] += 1
+            for s in apart:
+                shows[s].add(j)
+        left = set().union(*shows.values()) if shows else set()
+        picked = []
+        while left and len(picked) < nstates:
+            s = max((s for s in shows if s not in picked), key=lambda s: (len(shows[s] & left), -s))
+            picked.append(s)
+            left -= shows[s]
+        tot["wrong bodies some state shows, with no state kept for them"] += len(left)
+        tot["states kept because they show a wrong body"] += len(picked)
+        for s in range(len(states)):
+            if len(picked) >= nstates:
+                break
+            if s not in picked:
+                picked.append(s)
+        tot["states kept"] += len(picked)
+        keep[nid] = picked
+        rows.append(cols[:10] + [states[s] for s in picked])
+        for new, s in enumerate(picked):
+            chosen_rows.append((nid, str(new), str(s), " ".join(sorted(shows.get(s, ()), key=int)) or "-"))
+    for name, table in (("tests", rows), ("chosen", chosen_rows)):
+        with open(f"{out}/{name}.tsv", "w", encoding="utf-8") as f:
+            for r in table:
+                f.write("\t".join(r) + "\n")
+    for name in ("calls.tsv", "wrong.tsv", "image.txt"):
+        with open(f"{pool}/{name}", encoding="utf-8") as src, open(f"{out}/{name}", "w", encoding="utf-8") as dst:
+            dst.write(src.read())
+    for src, dst in [(answers, written)] + others:
+        got = read(src)
+        with open(dst, "w", encoding="utf-8") as f:
+            for nid, picked in keep.items():
+                for new, s in enumerate(picked):
+                    if s in got.get(nid, {}):
+                        f.write(f"{nid}\t{new}\t{got[nid][s]}\n")
+    # The wrong bodies as bodies of their own (<out>/w): each with the states kept for its test
+    # and the engine's numbers for IT. The kernel's run of a body whose loop is a block, whose
+    # branch is turned round, has to leave those too. At most WRONG_TESTS (1500) of them, evenly
+    # spaced.
+    os.makedirs(f"{out}/w", exist_ok=True)
+    calls = {}
+    for line in open(f"{pool}/calls.tsv", encoding="utf-8"):
+        i, _, text = line.rstrip("\n").partition("\t")
+        calls[i] = text
+    wrows = [line.rstrip("\n").split("\t") for line in open(f"{pool}/w/tests.tsv", encoding="utf-8") if line.strip()]
+    test_of = {j: nid for nid, js in of.items() for j, _kind in js}
+    cap = int(os.environ.get("WRONG_TESTS", "1500"))
+    if cap and len(wrows) > cap:
+        wrows = [wrows[k * len(wrows) // cap] for k in range(cap)]
+    with open(f"{out}/w/tests.tsv", "w", encoding="utf-8") as ft, open(f"{out}/w/calls.tsv", "w", encoding="utf-8") as fc, \
+            open(f"{out}/w/answers.tsv", "w", encoding="utf-8") as fa:
+        for cols in wrows:
+            j = cols[0]
+            picked = keep.get(test_of.get(j, ""), [])
+            ft.write("\t".join(cols[:10] + [cols[10 + s] for s in picked]) + "\n")
+            fc.write(f"{j}\t{calls.get(test_of.get(j, ''), '')}\n")
+            for new, s in enumerate(picked):
+                if s in wans.get(j, {}):
+                    fa.write(f"{j}\t{new}\t{wans[j][s]}\n")
+    with open(f"{pool}/image.txt", encoding="utf-8") as src, open(f"{out}/w/image.txt", "w", encoding="utf-8") as dst:
+        dst.write(src.read())
+    open(f"{out}/w/wrong.tsv", "w", encoding="utf-8").close()
+    print(f"   {len(wrows)} wrong body(ies) written as tests of their own, with the engine's numbers for them (<out>/w)")
+    print(f"{len(rows)} test(s), {tot['states kept']} state(s) kept of the pool's, "
+          f"{tot['states kept because they show a wrong body']} of them because the engine leaves another number for a "
+          f"wrong body from it; {tot['wrong bodies some state shows, with no state kept for them']} wrong body(ies) "
+          f"shown only by states not kept")
+    for kind in ("br_if", "loop", "if", "br", "br_table"):
+        n = tot[f"{kind}: wrong bodies"]
+        print(f"   a wrong {kind}: {n} body(ies); with a state in the pool from which the engine leaves another number "
+              f"{tot[f'{kind}: with a state in the pool from which the engine leaves another number']}; told apart only by "
+              f"a run that traps or does not end {tot[f'{kind}: told apart only by a run that traps or does not end']}")
+
+
+def wasmtime(out, exe, jobs, answers, pool=None):
+    """`pool`: the states of <out> were kept by `select` from that pool, whose modules hold
+    them: state s of test i is the pool's state <out>/chosen.tsv names."""
     tests = D.read_tests(out)
     work = [(i, s) for i, c in tests.items() for s in range(len(c) - 10)]
+    name = {}
+    if pool:
+        for line in open(f"{out}/chosen.tsv", encoding="utf-8"):
+            i, new, s, _ = line.rstrip("\n").split("\t", 3)
+            name[(i, int(new))] = int(s)
 
     def one(job):
         i, s = job
         try:
-            r = subprocess.run([exe, "run", "--invoke", f"s{s}", f"{out}/t/w{i}.wasm"],
+            r = subprocess.run([exe, "run", "--invoke", f"s{name.get((i, s), s)}", f"{pool or out}/t/w{i}.wasm"],
                                capture_output=True, text=True, timeout=5)
         except subprocess.TimeoutExpired:
             return (i, s, "error:out of time")
@@ -643,6 +796,21 @@ def verdict(out, gdir, engine):
     missed = []
     labels = ("a different number", "no number", "not noticed though come to", "not come to by any state",
               "nothing to compare in the control's fuel", "no answer in time")
+    # With a pool (`select`): the wrong bodies the ENGINE itself tells from the body as it is by
+    # a number, from a state that was kept. What the control can be held to is those: a wrong
+    # body no kept state shows in the engine cannot show in the kernel's run of the same states.
+    shown_by_engine = None
+    if os.path.exists(f"{out}/chosen.tsv") and os.path.exists(f"{out}/../pool/w/of.tsv"):
+        key_of = {}
+        for line in open(f"{out}/../pool/w/of.tsv", encoding="utf-8"):
+            j, nid, _at, what = line.rstrip("\n").split("\t", 3)
+            key_of[j] = f"test {nid}: {what}"
+        shown_by_engine = set()
+        for line in open(f"{out}/chosen.tsv", encoding="utf-8"):
+            js = line.rstrip("\n").split("\t")[3]
+            if js != "-":
+                shown_by_engine |= {key_of[j] for j in js.split() if j in key_of}
+    engine_kinds = collections.defaultdict(collections.Counter)
     for name, whats in files.items():
         codes = re.findall(r"\d+", printed(f"{gdir}/{name}.log").get("=", ""))
         if len(codes) != len(whats):
@@ -650,8 +818,11 @@ def verdict(out, gdir, engine):
         for what, code in zip(whats, codes):
             label = {"1": labels[0], "2": labels[1], "0": labels[2], "4": labels[3], "3": labels[4]}.get(code, labels[5])
             how[label] += 1
-            kinds["br_if" if "of the br_if" in what else "loop" if ": the loop" in what
-                  else "br_table" if "of the br_table" in what else "br" if "of the br at" in what else "if"][label] += 1
+            kind = ("br_if" if "of the br_if" in what else "loop" if ": the loop" in what
+                    else "br_table" if "of the br_table" in what else "br" if "of the br at" in what else "if")
+            kinds[kind][label] += 1
+            if shown_by_engine is not None and what in shown_by_engine:
+                engine_kinds[kind][label] += 1
             if code == "0":
                 missed.append(what)
     total = sum(how.values())
@@ -660,6 +831,15 @@ def verdict(out, gdir, engine):
           f"numbers for the body as it is: " + "; ".join(f"{k} {how[k]}" for k in labels))
     for kind in ("br_if", "loop", "if", "br", "br_table"):
         print(f"     a wrong {kind}: " + "; ".join(f"{k} {kinds[kind][k]}" for k in labels))
+    if shown_by_engine is not None:
+        ne = sum(sum(c.values()) for c in engine_kinds.values())
+        nd = sum(c[labels[0]] for c in engine_kinds.values())
+        print(f"   of the wrong bodies put to the kernel, the ENGINE tells {ne} from the body as it is by a number, from a "
+              f"state that was kept; the kernel's run leaves a different number for {nd} of those"
+              + (f" ({100.0 * nd / ne:.1f}%)" if ne else ""))
+        for kind in ("br_if", "loop", "if", "br", "br_table"):
+            c = engine_kinds[kind]
+            print(f"     a wrong {kind} the engine tells apart: {sum(c.values())}: " + "; ".join(f"{k} {c[k]}" for k in labels))
     for nm in missed[:30]:
         print(f"   NOT NOTICED {nm}")
     print(f"VERDICT {engine}: {sum(agree.values())} of {n} agree, {len(differ)} differ, {sum(novalue.values())} no number, "
@@ -674,9 +854,14 @@ if __name__ == "__main__":
     if cmd == "engines":
         D.engines(sys.argv[2], sys.argv[3])
     elif cmd == "gen":
-        gen(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6], sys.argv[7])
+        gen(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6], sys.argv[7],
+            len(sys.argv) > 8 and sys.argv[8] == "wrong")
+    elif cmd == "select":
+        rest = sys.argv[8:]
+        select(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5], sys.argv[6], sys.argv[7],
+               [(rest[k], rest[k + 1]) for k in range(0, len(rest) - 1, 2)])
     elif cmd == "wasmtime":
-        wasmtime(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5])
+        wasmtime(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5], sys.argv[6] if len(sys.argv) > 6 else None)
     elif cmd == "goals":
         goals(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), int(sys.argv[6]),
               sys.argv[7] if len(sys.argv) > 7 else None)
