@@ -47,7 +47,13 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
       && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
       && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
-      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v && coqc -Q . AlmideTrust GuardAcquireTree.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v && coqc -Q . AlmideTrust GuardAcquireTree.v \
+      && coqc -Q . AlmideTrust Subset.v && coqc -Q . AlmideTrust OwnershipChecker.v \
+      && coqc -Q . AlmideTrust RuntimeModel.v && coqc -Q . AlmideTrust LargeList.v \
+      && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
+      && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
+      && coqc -Q . AlmideTrust StructuralShipped.v && coqc -Q . AlmideTrust GuardFunction.v \
+      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeClosed.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -67,6 +73,31 @@ one() {
   echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
 }
 export -f one
+# One module's closed statements (scripts/probe-adequacy.sh's `own` does the
+# same): the sections, the module's bytes, the kernel's reading of the bytes
+# against the sections, then a file a function.
+ownmod() {
+  local d="$1" v c f t1 rc
+  cd "$d" || return 0
+  ls O_*.v > /dev/null 2>&1 || return 0
+  if ! { coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1 \
+         && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Wasm.v > Wasm.log 2>&1 \
+         && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W OwnOk.v > OwnOk.log 2>&1; }; then
+    for v in O_*.v; do echo "1 0" > "${v%.v}.rc"; done
+    return 0
+  fi
+  for v in O_*.v; do
+    c="${v%.v}"; f="${c#O_}"
+    if [ ! -f "B_$f.vo" ] && ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v" > "B_$f.log" 2>&1; then
+      echo "1 0" > "$c.rc"; continue
+    fi
+    t1=$(date +%s)
+    timeout "$LIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1
+    rc=$?
+    echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+    grep '^OWN ' "$c.log" > "$c.adq" || true
+  done
+}
 
 : > "$OUT/summary.tsv"
 build || { echo "the unpatched tree does not build"; exit 1; }
@@ -206,6 +237,30 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   else
     echo "   the release cutter failed: $(head -n 1 "$RL/base.err" "$RL/bug.err" 2>/dev/null | cut -c1-200 | tr '\n' ' ')"
     echo "   VERDICT $name: the release rule gives no verdict: the cutter failed"
+  fi
+  # The two ownership rules' answers once more, as CLOSED statements: about
+  # the tree the kernel reads for each function out of the MODULE'S OWN BYTES
+  # (proofs/GuardReleaseTreeClosed.v). Above, the body and the sections a
+  # frame is asked with are the cutter's. scripts/probe-path-rule/own_goals.py
+  # writes, per function: what each call is handed in every run; the frame
+  # whole, accepted by the rule that reads the tree alone; and, for a frame
+  # the cutter could not certify, its refusal -- no certificates at all make
+  # that rule accept (the `REFUSAL` lines: in the defect module, the defect).
+  OW="$OUT/$name.own"
+  mkdir -p "$OW"
+  [ -f "$RL/base.cut" ] || : > "$RL/base.cut"
+  [ -f "$RL/bug.cut" ] || : > "$RL/bug.cut"
+  if python3 -I "$TOOLS/own_goals.py" "$OW" \
+       "unpatched=$OUT/$name.base/a.anchors.wasm=$RL/base.cut=$A/base.cut" \
+       "defect=$OUT/$name.bug/a.anchors.wasm=$RL/bug.cut=$A/bug.cut" > "$OW/goals.log" 2>&1; then
+    sed 's/^/   /' "$OW/goals.log"
+    for d in "$OW/unpatched" "$OW/defect"; do
+      [ -d "$d" ] && ( ownmod "$d" )
+    done
+    echo "   closed statements about each module's own bytes (unpatched, defect):"
+    python3 -I "$TOOLS/own_verdicts.py" "$OW" 2>&1 | sed 's/^/   /'
+  else
+    echo "   the closed statements were not written: $(tail -n 1 "$OW/goals.log" | cut -c1-200)"
   fi
 done
 echo "== view rule summary (replay, module, sha, counted globals, with a closed list, functions with a call that may rebind one, such calls, accepted, refused, out of time)"
