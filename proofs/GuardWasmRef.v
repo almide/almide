@@ -15,7 +15,9 @@
        were entered on;
      - `br l` leaves `l` blocks and goes on after the one it names, or, when
        that is a loop, starts the loop's body again;
-     - `br_if`, `br_table`, `return`, `unreachable` as specified;
+     - `br_if`, `br_table`, `return`, `unreachable` as specified; a tail
+       call (`return_call`, `return_call_indirect`) is read as the call and
+       then a `return`;
      - a call takes its operands, leaves its results, and may change memory
        and the globals in ANY way (`orc`: what each call leaves is given
        from outside, and every statement is about every such giving); it
@@ -265,6 +267,38 @@ Fixpoint parse (sig tsig : Z -> option (nat * nat)) (fuel : nat) (bs : list Z) (
                 end
             | None => None
             end
+          else if op =? 18 then
+            (* `return_call x`: a call, then a `return` (given the byte after
+               the opcode, which starts no instruction) *)
+            match uleb 5 r with
+            | Some (x, r') =>
+                match sig x with
+                | Some (np, nr) =>
+                    match more (NReturn (S pos)) r' with
+                    | Some (ns, st, r2, p2) => Some (NCall pos x np nr :: ns, st, r2, p2)
+                    | None => None
+                    end
+                | None => None
+                end
+            | None => None
+            end
+          else if op =? 19 then
+            match uleb 5 r with
+            | Some (y, r1) =>
+                match uleb 5 r1 with
+                | Some (_, r') =>
+                    match tsig y with
+                    | Some (np, nr) =>
+                        match more (NReturn (S pos)) r' with
+                        | Some (ns, st, r2, p2) => Some (NCall pos (-1 - y) (S np) nr :: ns, st, r2, p2)
+                        | None => None
+                        end
+                    | None => None
+                    end
+                | None => None
+                end
+            | None => None
+            end
           else if op =? 63 then
             match r with
             | z :: r' => if z =? 0 then more (NOther pos 0 1 false) r' else None
@@ -486,10 +520,15 @@ Definition arity (res : bool) : nat := if res then 1%nat else 0%nat.
 
 (* Leaving a block that leaves `res` values and was entered on the stack
    `outer`: at its end, or by a branch to it. *)
+Definition leave_at (res : bool) (outer : list Z) (s' : cst) : outcome :=
+  if (arity res <=? length (cstk s'))%nat
+  then ONext (with_stk s' (firstn (arity res) (cstk s') ++ outer))
+  else OTrap.
+
 Definition leave (res : bool) (outer : list Z) (o : outcome) : outcome :=
   match o with
-  | ONext s' => ONext (with_stk s' (firstn (arity res) (cstk s') ++ outer))
-  | OBr 0%nat s' => ONext (with_stk s' (firstn (arity res) (cstk s') ++ outer))
+  | ONext s' => leave_at res outer s'
+  | OBr 0%nat s' => leave_at res outer s'
   | OBr (S l) s' => OBr l s'
   | o' => o'
   end.

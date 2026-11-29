@@ -20,20 +20,21 @@
                   the function: each time control stands at the access, the
                   range lies in the block named.
 
-   This first version reads paths made of: instructions that are not
-   control, `br_if` (passed), a call of the allocator, a call of another
-   function when the rule passes calls, a block entered, an `if` entered by
-   either arm, and an arm that ends in `unreachable` (passed). A block that
-   closes before the access, a loop, and an `if` whose arms only compute are
-   not read yet (`walk` answers `WBad`, and nothing is claimed of that
-   path).
+   `walk` reads paths made of: instructions that are not control, `br_if`
+   (passed), a call of the allocator, a call of another function when the
+   rule passes calls, a block entered, an `if` entered by either arm, an arm
+   that ends in `unreachable` (passed), and a block, a loop or an `if`
+   without a value that closes before the access (passed: what it may have
+   written is forgotten, and GuardWasmFrame.v proves it wrote nothing else).
+   A loop the path enters and an `if` that leaves a value are not read yet
+   (`walk` answers `WBad`, and nothing is claimed of that path).
 
    Not here: that the tree is the function's (`parse_body` of its bytes),
    which the statement about a path says by computing it; the heap model
    (GuardPath.v lists it); and what GuardWasmRef.v lists as not modelled. *)
 
 From Stdlib Require Import ZArith List Lia Bool PeanoNat.
-From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardPathHist GuardWasmRef.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef GuardWasmFrame.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -136,14 +137,27 @@ Fixpoint walk (fuel : nat) (ns : list node) (acc : list pin) : wres :=
               else if calls && (nr <=? 1)%nat then
                 walk f r (PHavoc [] true true (Nat.eqb nr 1) :: drops np acc)
               else WBad
-          | NBlock pos _ body =>
+          | NBlock pos res body =>
               if Nat.eqb pos p then WBad
               else if has p body then
                 match walk f body acc with
                 | WFound ws fi => WFound ws fi
                 | _ => WBad
                 end
-              else WBad
+              else
+                (* passed: what it may have written is forgotten *)
+                match wsum f body ([], false, false) with
+                | Some (xs, m, g) => walk f r (PHavoc xs m g res :: acc)
+                | None => WBad
+                end
+          | NLoop pos res body =>
+              if Nat.eqb pos p then WBad
+              else if has p body then WBad
+              else
+                match wsum f body ([], false, false) with
+                | Some (xs, m, g) => walk f r (PHavoc xs m g res :: acc)
+                | None => WBad
+                end
           | NIf pos res he thn els =>
               if Nat.eqb pos p then WBad
               else if has p thn then
@@ -158,8 +172,26 @@ Fixpoint walk (fuel : nat) (ns : list node) (acc : list pin) : wres :=
                 end
               else
                 match els with
-                | [] => if negb res && negb he && abort_arm thn then walk f r (PZero :: acc) else WBad
-                | _ :: _ => WBad
+                | [] =>
+                    if negb res && negb he && abort_arm thn then walk f r (PZero :: acc)
+                    else if negb res then
+                      (* passed, one arm: the condition is taken, then as a block *)
+                      match wsum f thn ([], false, false) with
+                      | Some (xs, m, g) => walk f r (PHavoc xs m g false :: PDrop :: acc)
+                      | None => WBad
+                      end
+                    else WBad
+                | _ :: _ =>
+                    if negb res then
+                      match wsum f thn ([], false, false) with
+                      | Some a1 =>
+                          match wsum f els a1 with
+                          | Some (xs, m, g) => walk f r (PHavoc xs m g false :: PDrop :: acc)
+                          | None => WBad
+                          end
+                      | None => WBad
+                      end
+                    else WBad
                 end
           | _ => WBad
           end
@@ -217,6 +249,66 @@ Proof.
   - split; reflexivity.
   - rewrite (neqb_lt j k ltac:(lia)). repeat split; reflexivity.
 Qed.
+
+Definition set_hav (H : hist) (k : nat) (h : Z -> Z) : hist :=
+  mkH (hG H) (hmem H) (hret H) (fun j => if Nat.eqb j k then h else hhav H j) (hjv H).
+
+Lemma agree_set_hav : forall v H k h, (v <= k)%nat -> agree v H (set_hav H k h).
+Proof.
+  intros v H k h Hk. split; intros j Hj; cbn [set_hav hG hmem hret hhav hjv].
+  - split; reflexivity.
+  - rewrite (neqb_lt j k ltac:(lia)). repeat split; reflexivity.
+Qed.
+
+(* The surroundings after a block the path passed, at event `v`: every local
+   as the run then has it, the value the block left, and, where the block
+   may have written them, the memory and the globals the run then has under
+   a new number. *)
+Definition after_block (H : hist) (v : nat) (m g : bool) (s1 : cst) (j : Z) : hist :=
+  let H1 := set_jv (set_hav H v (cloc s1)) v j in
+  let H2 := if g then set_glo H1 (S v) (cglo s1) else H1 in
+  if m then set_mem H2 (S v) (mload (cmem s1)) else H2.
+
+Ltac after_done :=
+  intros; unfold after_block;
+  repeat match goal with |- context [if ?b then _ else _] => is_var b; destruct b end;
+  cbn [set_mem set_glo set_jv set_hav hhav hjv hmem hG hret];
+  rewrite ?Nat.eqb_refl; reflexivity.
+
+Lemma agree_after : forall H v m g s1 j, agree v H (after_block H v m g s1 j).
+Proof.
+  intros H v m g s1 j. unfold after_block.
+  assert (A1 : agree v H (set_jv (set_hav H v (cloc s1)) v j)).
+  { eapply agree_trans; [apply agree_set_hav | apply agree_set_jv]; lia. }
+  assert (A2 : agree v H (set_glo (set_jv (set_hav H v (cloc s1)) v j) (S v) (cglo s1))).
+  { apply (agree_trans v H _ _ A1). apply agree_set_glo. lia. }
+  destruct g, m; cbv beta iota zeta.
+  - apply (agree_trans v H _ _ A2). apply agree_set_mem. lia.
+  - exact A2.
+  - apply (agree_trans v H _ _ A1). apply agree_set_mem. lia.
+  - exact A1.
+Qed.
+
+Lemma after_hav : forall H v m g s1 j, hhav (after_block H v m g s1 j) v = cloc s1.
+Proof. after_done. Qed.
+
+Lemma after_jv : forall H v m g s1 j, hjv (after_block H v m g s1 j) v = j.
+Proof. after_done. Qed.
+
+Lemma after_ret : forall H v m g s1 j k, hret (after_block H v m g s1 j) k = hret H k.
+Proof. after_done. Qed.
+
+Lemma after_mem_new : forall H v g s1 j, hmem (after_block H v true g s1 j) (S v) = mload (cmem s1).
+Proof. after_done. Qed.
+
+Lemma after_mem_old : forall H v g s1 j k, hmem (after_block H v false g s1 j) k = hmem H k.
+Proof. after_done. Qed.
+
+Lemma after_glo_new : forall H v m s1 j, hG (after_block H v m true s1 j) (S v) = cglo s1.
+Proof. after_done. Qed.
+
+Lemma after_glo_old : forall H v m s1 j k, hG (after_block H v m false s1 j) k = hG H k.
+Proof. after_done. Qed.
 
 (* ══ THE TWO MACHINES, SIDE BY SIDE ════════════════════════════════════ *)
 
@@ -416,6 +508,50 @@ Proof.
     + apply (allocs_keep H _ log v (S v) HA); [lia | intros; reflexivity].
 Qed.
 
+(* A block, a loop or an `if` the path passes. The run came out of it at `s1`
+   with its values `vals` on the stack `outer` it was entered on, and wrote
+   nothing but what `xs`, `m`, `g` list: the path machine's forgetting stands
+   for it, in surroundings that hold what the run then has. *)
+Lemma havoc_sim : forall xs m g (res : bool) s s1 vals outer H loc v mv gv log below,
+  T s ->
+  (forall x, loc x = cloc s x) ->
+  hmem H mv = mload (cmem s) -> hG H gv = cglo s ->
+  (mv <= v)%nat -> (gv <= v)%nat -> snaps H s -> allocs H log v ->
+  framed (xs, m, g) s s1 ->
+  length vals = arity res -> cstk s1 = vals ++ outer ->
+  exists H' c',
+    agree v H H'
+    /\ hrun uo bo H' [PHavoc xs m g res] (loc, outer ++ below, v, mv, gv, log) = Some c'
+    /\ rel H' s1 c' below.
+Proof.
+  intros xs m g res s s1 vals outer H loc v mv gv log below HT Hl Hm Hg Wm Wg HI HA
+         (Fx & Fm & Fg) Hlen Hstk.
+  set (H' := after_block H v m g s1 (hd 0 vals)).
+  exists H', (fun y => if inb y xs then hhav H' v y else loc y,
+              (if res then hjv H' v :: outer ++ below else outer ++ below),
+              S v, (if m then S v else mv), (if g then S v else gv), log).
+  split; [apply agree_after |]. split; [reflexivity |].
+  rel_split.
+  - intro x. unfold H'. rewrite after_hav. destruct (inb x xs) eqn:E; [reflexivity |].
+    rewrite (Hl x). symmetry. exact (Fx x E).
+  - unfold H'. rewrite after_jv, Hstk.
+    destruct res; cbn [arity] in Hlen.
+    + destruct vals as [|a [|b r]]; cbn [length] in Hlen; try discriminate Hlen. reflexivity.
+    + destruct vals; [reflexivity | discriminate Hlen].
+  - unfold H'. destruct m.
+    + apply after_mem_new.
+    + rewrite after_mem_old, Hm, (Fm eq_refl). reflexivity.
+  - unfold H'. destruct g.
+    + apply after_glo_new.
+    + rewrite after_glo_old, Hg, (Fg eq_refl). reflexivity.
+  - destruct m; lia.
+  - destruct g; lia.
+  - unfold H', after_block. destruct m.
+    + destruct g; cbv beta iota zeta; exact (snaps_set_mem _ s s1 (S v) _ HI HT eq_refl).
+    + destruct g; cbv beta iota zeta; exact (snaps_keep H s s1 HI (Fm eq_refl)).
+  - apply (allocs_keep H _ log v (S v) HA); [lia |]. intros k Hk. unfold H'. apply after_ret.
+Qed.
+
 (* More instructions at the end of a run, in surroundings that are the old
    ones up to where the run stood. *)
 Lemma extend : forall H H' acc new c0 c c',
@@ -552,7 +688,8 @@ Qed.
 
 (* Every event at the access of a run of the list is the end of a run of the
    path machine over `walk`'s instructions. *)
-Lemma walk_sim : forall f wf ns acc s tr o,
+Definition walk_ok (f : nat) : Prop :=
+  forall wf ns acc s tr o,
   run uo bo O f ns s = (tr, o) ->
   NoDup (poss ns) ->
   (forall q y, In (q, y) tr -> T y) ->
@@ -561,12 +698,21 @@ Lemma walk_sim : forall f wf ns acc s tr o,
     cwf c0 ->
     rel H s c below ->
     goal_for c0 below (walk calls alloc p wf ns acc) tr o.
+
+(* By the fuel of the run, every smaller fuel at hand: a loop's next turn
+   runs on less. *)
+Lemma walk_sim_le : forall f f', (f' <= f)%nat -> walk_ok f'.
 Proof.
-  induction f as [|f IH]; intros wf ns acc s tr o Hr Hnd HT H c0 c below Hc Hw0 Hrel.
-  - cbn [run] in Hr. injection Hr as <- <-.
+  induction f as [|f IHs]; intros f' Hle.
+  - assert (f' = 0%nat) by lia. subst f'.
+    intros wf ns acc s tr o Hr Hnd HT H c0 c below Hc Hw0 Hrel.
+    cbn [run] in Hr. injection Hr as <- <-.
     destruct (walk calls alloc p wf ns acc); cbn [goal_for];
       [intros x [] | intros s' E; discriminate E | exact I].
-  - destruct wf as [|wf]; [exact I |].
+  - destruct (Nat.eq_dec f' (S f)) as [-> | Hne]; [| apply IHs; lia].
+    pose proof (IHs f (le_n f)) as IH.
+    intros wf ns acc s tr o Hr Hnd HT H c0 c below Hc Hw0 Hrel.
+    destruct wf as [|wf]; [exact I |].
     destruct ns as [|n r].
     + cbn [run] in Hr. injection Hr as <- <-. cbn [walk goal_for].
       intros s' E. injection E as <-. exists H, c. split; assumption.
@@ -577,6 +723,35 @@ Proof.
       assert (HTs : T s).
       { destruct (node_trace_head uo bo O _ _ _ _ _ E1) as (t' & Et).
         apply (HT (npos n) s). apply (first_incl t1 o1 f r tr o Hr). rewrite Et. left. reflexivity. }
+      (* An instruction the path passes as a whole (a block, a loop, an
+         `if`): no event of it is at the access, and what it may have written
+         is forgotten. `pre`: what the path machine does first (the `if`
+         takes its condition). *)
+      assert (Hpass : forall xs m g res' pre,
+                ~ In p (poss1 n) ->
+                wnode (wsum wf) n ([], false, false) = Some (xs, m, g) ->
+                (forall s1, o1 = ONext s1 ->
+                   exists vals outer, length vals = arity res' /\ cstk s1 = vals ++ outer
+                     /\ forall H0 loc v mv gv log,
+                          hrun uo bo H0 (rev pre) (loc, cstk s ++ below, v, mv, gv, log)
+                          = Some (loc, outer ++ below, v, mv, gv, log)) ->
+                goal_for c0 below (walk calls alloc p wf r (PHavoc xs m g res' :: pre ++ acc)) tr o).
+      { intros xs m g res' pre Hnp W Hstk.
+        apply (seq_case c0 below _ t1 o1 f r tr o Hr).
+        - intros x Hx. exact (Hnp (node_trace_poss uo bo O f n s t1 o1 E1 p x Hx)).
+        - intros s1 t2 o2 Eo E2 Hin2.
+          destruct (Hstk s1 Eo) as (vals & outer & Hlen & Hst & Hpre).
+          assert (Hfr : framed (xs, m, g) s s1).
+          { apply (node_frame uo bo O f n s t1 o1 E1 wf _ _ W s1). rewrite Eo. reflexivity. }
+          destruct c as [[[[[loc stk] v] mv] gv] log].
+          destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA). subst stk.
+          destruct (havoc_sim xs m g res' s s1 vals outer H loc v mv gv log below
+                      HTs Hl Hm Hg Wm Wg HI HA Hfr Hlen Hst) as (H1 & c1 & Ha & Hs1 & Hr1).
+          apply (IH wf r (PHavoc xs m g res' :: pre ++ acc) s1 t2 o2 E2 Hndr
+                   (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0 c1 below); [| exact Hw0 | exact Hr1].
+          cbn [rev]. rewrite rev_app_distr, <- app_assoc.
+          apply (extend H H1 acc (rev pre ++ [PHavoc xs m g res']) c0 _ c1 Hc Hw0 Ha).
+          rewrite hrun_app. rewrite (Hpre H1 loc v mv gv log). exact Hs1. }
       destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos l | pos l
                     | pos ls d | pos | pos | pos fx np nr | pos np nr wm];
         cbn [walk]; try exact I.
@@ -595,10 +770,21 @@ Proof.
            destruct (plain_sim i s s1 H c below Ei HTs Hrel) as (H1 & c1 & Ha & Hs1 & Hr1).
            apply (IH wf r (pins i acc) s1 t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0 c1 below); [| exact Hw0 | exact Hr1].
            rewrite pins_app, rev_app_distr. exact (extend H H1 acc _ c0 c c1 Hc Hw0 Ha Hs1).
-      * (* a block: entered *)
-        cbn [node_run] in E1.
+      * (* a block *)
         destruct (Nat.eqb pos p) eqn:Ep; [exact I |].
-        destruct (has p body) eqn:Eh; [| exact I].
+        destruct (has p body) eqn:Eh.
+        2:{ (* passed *)
+            destruct (wsum wf body ([], false, false)) as [[[xs m] g]|] eqn:Ew; [| exact I].
+            apply (Hpass xs m g res []).
+            - cbn [poss1]. intros [E | Hin];
+                [rewrite E, Nat.eqb_refl in Ep; discriminate Ep | exact (has_not p body Eh Hin)].
+            - exact Ew.
+            - intros s1 Eo. subst o1.
+              destruct (block_stack uo bo O _ pos res body s t1 s1 E1) as (vals & Hlen & Hst).
+              exists vals, (cstk s). split; [exact Hlen |]. split; [exact Hst |].
+              intros. reflexivity. }
+        (* entered *)
+        clear Hpass. cbn [node_run] in E1.
         destruct (run uo bo O f body (with_stk s [])) as [t ob] eqn:Eb. injection E1 as <- <-.
         cbn [poss1] in Hnd1. inversion Hnd1 as [|q l' Hq Hnb]; subst.
         pose proof (IH wf body acc (with_stk s []) t ob Eb Hnb
@@ -614,7 +800,35 @@ Proof.
         apply Hbody; [| exact Hx1].
         destruct c as [[[[[loc stk] v] mv] gv] log]. destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
         rel_split; [exact Hl | first [exact Hs | reflexivity] | exact Hm | exact Hg | exact Wm | exact Wg | exact HI | exact HA].
+      * (* a loop: passed *)
+        destruct (Nat.eqb pos p) eqn:Ep; [exact I |].
+        destruct (has p body) eqn:Eh; [exact I |].
+        destruct (wsum wf body ([], false, false)) as [[[xs m] g]|] eqn:Ew; [| exact I].
+        apply (Hpass xs m g res []).
+        -- cbn [poss1]. intros [E | Hin];
+             [rewrite E, Nat.eqb_refl in Ep; discriminate Ep | exact (has_not p body Eh Hin)].
+        -- exact Ew.
+        -- intros s1 Eo. subst o1.
+           destruct (loop_stack uo bo O f pos res body s t1 s1 E1) as (vals & Hlen & Hst).
+           exists vals, (cstk s). split; [exact Hlen |]. split; [exact Hst |].
+           intros. reflexivity.
       * (* an `if` *)
+        assert (Hifpass : forall xs m g,
+                  has p thn = false -> has p els = false -> Nat.eqb pos p = false ->
+                  res = false ->
+                  wnode (wsum wf) (NIf pos res he thn els) ([], false, false) = Some (xs, m, g) ->
+                  goal_for c0 below (walk calls alloc p wf r (PHavoc xs m g false :: PDrop :: acc)) tr o).
+        { intros xs m g Eht Ehe Ep Eres W. subst res.
+          apply (Hpass xs m g false [PDrop]).
+          - cbn [poss1]. intros [E | Hin]; [rewrite E, Nat.eqb_refl in Ep; discriminate Ep |].
+            apply in_app_or in Hin.
+            destruct Hin as [Hin | Hin]; [exact (has_not p thn Eht Hin) | exact (has_not p els Ehe Hin)].
+          - exact W.
+          - intros s1 Eo. subst o1.
+            destruct (if_stack uo bo O _ pos false he thn els s t1 s1 E1) as (cv & st & vals & Es & Hlen & Hst).
+            exists vals, st. split; [exact Hlen |]. split; [exact Hst |].
+            intros H0 loc v mv gv log. rewrite Es. reflexivity. }
+        clear Hpass.
         cbn [node_run] in E1.
         destruct (Nat.eqb pos p) eqn:Ep; [exact I |].
         cbn [poss1] in Hnd1. inversion Hnd1 as [|q l' Hq Hnb]; subst.
@@ -678,10 +892,28 @@ Proof.
                  --- exfalso.
                      exact (nodup_app_disj _ _ _ p Hnb
                               (trace_poss uo bo O f thn _ t ob Eb p x Hx1) (has_in p els Ehe)).
-           ++ (* an arm that ends in `unreachable`, passed: the condition was zero *)
-              destruct els as [|e els']; [| exact I].
-              destruct (negb res && negb he && abort_arm thn) eqn:Eab; [| exact I].
-              apply andb_prop in Eab. destruct Eab as [_ Hab].
+           ++ (* passed *)
+              destruct els as [|e els'].
+              2:{ (* both arms *)
+                  destruct (negb res) eqn:Eres; [| exact I].
+                  destruct (wsum wf thn ([], false, false)) as [a1|] eqn:Ew1; [| exact I].
+                  destruct (wsum wf (e :: els') a1) as [[[xs m] g]|] eqn:Ew2; [| exact I].
+                  apply (Hifpass xs m g eq_refl eq_refl eq_refl).
+                  - destruct res; [discriminate Eres | reflexivity].
+                  - cbn [wnode]. rewrite Ew1. exact Ew2. }
+              destruct (negb res && negb he && abort_arm thn) eqn:Eab.
+              2:{ (* one arm, not one that ends in `unreachable` *)
+                  destruct (negb res) eqn:Eres; [| exact I].
+                  destruct (wsum wf thn ([], false, false)) as [[[xs m] g]|] eqn:Ew; [| exact I].
+                  apply (Hifpass xs m g eq_refl eq_refl eq_refl).
+                  - destruct res; [discriminate Eres | reflexivity].
+                  - cbn [wnode]. rewrite Ew.
+                    destruct wf as [|wf']; [cbn [wsum] in Ew; discriminate Ew | reflexivity]. }
+              (* an arm that ends in `unreachable`: the condition was zero *)
+              clear Hifpass.
+              apply andb_prop in Eab. destruct Eab as [Eres Hab].
+              apply andb_prop in Eres. destruct Eres as [Eres _].
+              destruct res; [discriminate Eres | clear Eres].
               destruct (cstk s) as [|cv st] eqn:Es.
               ** injection E1 as <- <-.
                  apply (seq_case c0 below _ [(pos, s)] OTrap f r tr o Hr); [intro x; apply single_no; exact Ep |].
@@ -696,7 +928,8 @@ Proof.
                  --- intros s1 t2 o2 Eo E2 Hin2.
                      destruct (u32 cv =? 0) eqn:Ez.
                      +++ destruct f as [|f0]; cbn [run] in Eb; injection Eb as <- <-;
-                           cbn [leave] in Eo; [discriminate Eo |].
+                           cbn [leave leave_at arity with_stk cstk length Nat.leb firstn app] in Eo;
+                           [discriminate Eo |].
                          injection Eo as <-.
                          destruct c as [[[[[loc stk] v] mv] gv] log].
                          destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
@@ -705,8 +938,7 @@ Proof.
                                   (loc, st ++ below, v, mv, gv, log) below); [| exact Hw0 |].
                          *** cbn [rev]. apply (extend H H acc [PZero] c0 _ _ Hc Hw0 (agree_refl _ _)).
                              unfold hrun. cbn [qrun qstep]. rewrite Ez. reflexivity.
-                         *** rewrite firstn_nil.
-                             rel_split; [exact Hl | first [exact Hs | reflexivity] | exact Hm | exact Hg | exact Wm | exact Wg | exact HI | exact HA].
+                         *** rel_split; [exact Hl | first [exact Hs | reflexivity] | exact Hm | exact Hg | exact Wm | exact Wg | exact HI | exact HA].
                      +++ destruct (abort_no_next thn Hab f _ t ob Eb) as [-> | ->];
                            cbn [leave] in Eo; discriminate Eo.
       * (* `br_if`, passed: the condition was zero *)
@@ -810,6 +1042,9 @@ Proof.
                      reflexivity.
                  --- apply (allocs_keep H _ log v (S v) HA); [lia | intros; reflexivity].
 Qed.
+
+Lemma walk_sim : forall f, walk_ok f.
+Proof. intro f. exact (walk_sim_le f f (le_n f)). Qed.
 
 End Sim.
 
@@ -1028,6 +1263,73 @@ Proof.
     cbn [incb] in H. apply andb_prop in H. exact (proj2 H).
 Qed.
 
+(* The function's tree: its body's bytes, read with what the module's own
+   sections say each call takes and leaves (GuardSigs.v reads them). *)
+Definition tree_of (types imps funcs body : list Z) : option (list node) :=
+  match type_section types, import_section imps, function_section funcs with
+  | Some ts, Some ims, Some fs =>
+      parse_body (sig_in ts (ims ++ fs))
+                 (fun y => if y <? 0 then None else nth_error ts (Z.to_nat y)) body
+  | _, _, _ => None
+  end.
+
+(* Fuel enough to walk the whole tree: `find` and `walk` spend one unit per
+   instruction they step to. *)
+Definition fuel_of (tree : list node) : nat := S (length (poss tree)).
+
+(* The path from byte `a` to the access at byte `p`, read off the tree. *)
+Definition tree_reading (alloc : Z) (a p : nat) (tree : list node) : wres :=
+  match find (fuel_of tree) a tree with
+  | Some suf => if has p suf then walk false alloc p (fuel_of tree) suf [] else WBad
+  | None => WBad
+  end.
+
+(* The two readings of one path are the same instructions and the same
+   access: the one off the tree, and the one GuardPath.v's rule makes off the
+   window's bytes. A computation. *)
+Definition same_reading (alloc : Z) (a p : nat) (tree : list node) (bs rest : list Z) : Prop :=
+  exists ws fi,
+    tree_reading alloc a p tree = WFound ws fi
+    /\ pdec alloc (S (length bs + length rest)) bs rest [] = Some (ws, fi).
+
+(* What the three computations asked (once per function: `incb`; once per
+   path: `same_reading`; once per statement: `path_vc`) say together. *)
+Theorem adequate_same : forall alloc a p tree bs rest dst w,
+  incb (poss tree) = true ->
+  same_reading alloc a p tree bs rest ->
+  path_vc alloc bs rest dst w ->
+  exists ws fi,
+    pdec alloc (S (length bs + length rest)) bs rest [] = Some (ws, fi)
+    /\ forall uo bo O fuel s tr o,
+         run uo bo O fuel tree s = (tr, o) ->
+         forall x, In (p, x) tr ->
+         (needs fi <= length (cstk x))%nat ->
+         exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says O w tr x lo n.
+Proof.
+  intros alloc a p tree bs rest dst w Hinc (ws & fi & Ht & Ed) Hvc.
+  unfold tree_reading in Ht.
+  destruct (find (fuel_of tree) a tree) as [suf|] eqn:Ef; [| discriminate Ht].
+  destruct (has p suf) eqn:Eh; [| discriminate Ht].
+  unfold path_vc in Hvc. rewrite Ed in Hvc.
+  destruct (pplan ws fi dst w) as [pl|] eqn:Ep; [| contradiction].
+  exists ws, fi. split; [exact Ed |].
+  intros uo bo O fuel s tr o Hr x Hx Hlen.
+  exact (adequate uo bo O false alloc p fuel tree s tr o (fuel_of tree) a suf (fuel_of tree)
+           ws fi dst w pl Hr (incb_nodup _ Hinc) Ef Eh Ht Ep Hvc x Hx Hlen).
+Qed.
+
+Print Assumptions adequate_same.
+
+Ltac same_auto :=
+  lazymatch goal with
+  | |- same_reading ?alloc ?a ?p ?tree ?bs ?rest =>
+      let d := eval vm_compute in (pdec alloc (S (length bs + length rest)) bs rest []) in
+      lazymatch d with
+      | Some (?ws, ?fi) => exists ws, fi; split; vm_compute; reflexivity
+      | None => fail "the bytes are not a path"
+      end
+  end.
+
 (* ── one function, one path, every run ──
 
    GuardPath.v's `copy_into_fresh_block_written` is a statement about 27
@@ -1104,3 +1406,52 @@ Definition ex_loop : list node :=
 Example an_access_in_a_loop_is_not_read :
   length ex_loop = 1%nat /\ walk false 7 4 40 ex_loop [] = WBad.
 Proof. vm_compute. split; reflexivity. Qed.
+
+(* ── the same through the module's sections ──
+
+   A module of two types (`(i32) -> i32` and `(i32, i32, i32) -> ()`), no
+   import, and eight functions of the first type; function 7 is the
+   allocator. The body above is one of them. *)
+Definition ex_types : list Z := [ 2; 96; 1; 127; 1; 127; 96; 3; 127; 127; 127; 0 ].
+Definition ex_funcs : list Z := [ 8; 0; 0; 0; 0; 0; 0; 0; 0 ].
+
+Definition ex_tree2 : list node :=
+  match tree_of ex_types [] ex_funcs (ex_window ++ [11]) with
+  | Some ns => ns
+  | None => []
+  end.
+
+Example the_sections_give_the_same_tree : ex_tree2 = ex_tree.
+Proof. vm_compute. reflexivity. Qed.
+
+Example the_two_readings_are_the_same : same_reading 7 0 23 ex_tree2 ex_window [].
+Proof. same_auto. Qed.
+
+Example a_copy_into_a_fresh_block_by_the_three_computations :
+  forall uo bo O fuel s tr o,
+    run uo bo O fuel ex_tree2 s = (tr, o) ->
+    forall x, In (23%nat, x) tr ->
+    (3 <= length (cstk x))%nat ->
+    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O (WFresh 0) tr x lo n.
+Proof.
+  intros uo bo O fuel s tr o Hr x Hx Hlen.
+  assert (Hinc : incb (poss ex_tree2) = true) by (vm_compute; reflexivity).
+  destruct (adequate_same 7 0 23 ex_tree2 ex_window [] true (WFresh 0) Hinc
+              the_two_readings_are_the_same copy_into_fresh_block_written) as (ws & fi & Ed & Hfi).
+  vm_compute in Ed. injection Ed as _ Efi. subst fi.
+  exact (Hfi uo bo O fuel s tr o Hr x Hx Hlen).
+Qed.
+
+(* Controls: started one instruction late (byte 2, the `i32.load`), the tree
+   gives a path, but not the window's; and a byte that starts no instruction
+   gives none. *)
+Example a_path_started_elsewhere_is_not_the_same :
+  ~ same_reading 7 2 23 ex_tree2 ex_window [].
+Proof.
+  intros (ws & fi & Ht & Ed). vm_compute in Ht. vm_compute in Ed.
+  injection Ed as E1 _. injection Ht as E2 _. rewrite <- E1 in E2. discriminate E2.
+Qed.
+
+Example a_byte_that_starts_no_instruction_gives_no_path :
+  tree_reading 7 1 23 ex_tree2 = WBad.
+Proof. vm_compute. reflexivity. Qed.

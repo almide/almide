@@ -16,11 +16,12 @@ OUT="$(cd "$OUT" && pwd)"
 
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
-      && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardPathHist.v \
-      && coqc -Q . AlmideTrust GuardWasmRef.v && coqc -Q . AlmideTrust GuardPathAdequate.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardSigs.v \
+      && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
+      && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
-echo "== proofs/GuardPath.v, GuardPathHist.v, GuardWasmRef.v and GuardPathAdequate.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v and GuardPathAdequate.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
 echo "== what each printed theorem assumes (in the order the files print them):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc.log"
 if grep -q 'Axioms:' "$OUT/coqc.log"; then

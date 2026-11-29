@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""For every path cut_paths.py proposed, ask the kernel whether proofs/GuardPathAdequate.v's
+theorem is about it: whether the path read off the function's TREE is the path the rule reads
+off the window's BYTES.
+
+  adequacy_goals.py <work dir> <label>=<module.wasm>=<path cut file> [...]
+
+Untrusted: it only writes what the kernel is asked. Per module, <work>/<label>/M.v holds the
+contents of the module's type, import and function sections. Per function with a path,
+<work>/<label>/F_<function>.v holds the body's instruction bytes, the tree the kernel reads
+from them (`tree_of`, with the signatures of the sections), and one proof that always
+compiles and prints what the kernel could show:
+
+  ADQ <function> read | unread          the body is a tree (`tree_of ... = Some tree`)
+  ADQ <function> apart | not-apart      no two instructions at one byte (`incb (poss tree)`)
+  ADQ <function> <instruction> same     `same_reading`: the two readings are one path
+  ADQ <function> <instruction> unread   the tree gives no path here (`tree_reading = WBad`)
+  ADQ <function> <instruction> differs  neither could be shown
+
+A line is printed only after the kernel's tactic proved the statement, and the file's `Qed`
+checks every such proof again. <work>/index.tsv lists what was asked:
+
+  <label> <function> <instruction> <byte of the path's first instruction> <byte of the access>
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wasm_read as W
+
+HEAD = ("From Stdlib Require Import ZArith List.\n"
+        "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
+        "GuardPathAdequate.\n")
+OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
+
+
+def sections(b):
+    """The content of each section of a module, by its id (the first of each)."""
+    out, p = {}, 8
+    while p < len(b):
+        sid = b[p]
+        size, p = W.uleb(b, p + 1)
+        out.setdefault(sid, b[p:p + size])
+        p += size
+    return out
+
+
+def lit(bs):
+    return "[" + "; ".join(str(x) for x in bs) + "]"
+
+
+def main():
+    work = sys.argv[1]
+    rows, files = [], 0
+    for arg in sys.argv[2:]:
+        label, wasm, cut = arg.split("=", 2)
+        m = W.Module(wasm)
+        secs = sections(m.bytes)
+        per = {}
+        for line in open(cut, encoding="utf-8"):
+            t = line.split()
+            if not t or t[0] != "ACCESS":
+                continue
+            if line.count("|") != 5:
+                sys.exit(f"{cut}: not a cutter line: {line.strip()[:80]}")
+            head, _wr, _rd, raw, rest, _evs = line.split("|")
+            _, func, at, _kind, alloc, _sig, first = head.split()
+            if not (func.isdigit() and at.isdigit() and alloc.isdigit() and first.isdigit()):
+                sys.exit(f"{cut}: not a cutter line: {line.strip()[:80]}")
+            per.setdefault(int(func), []).append((int(at), int(first), int(alloc), raw.split(),
+                                                  [] if rest.split() == ["-"] else rest.split()))
+        if not per:
+            continue
+        d = f"{work}/{label}"
+        os.makedirs(d, exist_ok=True)
+        with open(f"{d}/M.v", "w", encoding="utf-8") as f:
+            f.write("From Stdlib Require Import ZArith List.\n" + OPEN
+                    + f"Definition types : list Z := {lit(secs.get(1, b''))}.\n"
+                    + f"Definition imps : list Z := {lit(secs.get(2, b''))}.\n"
+                    + f"Definition funcs : list Z := {lit(secs.get(3, b''))}.\n")
+        for func in sorted(per):
+            ins = W.instructions(m, func - m.nimp)
+            base = ins[0].at
+            body = m.bytes[base:ins[-1].end]
+            out = [HEAD, "From W Require Import M.\n", OPEN,
+                   f"Definition body : list Z := {lit(body)}.\n",
+                   "Definition tree : list node :=\n"
+                   "  Eval vm_compute in (match tree_of types imps funcs body with Some ns => ns | None => [] end).\n\n",
+                   "Goal True.\n",
+                   "  tryif (assert (tree_of types imps funcs body = Some tree) by (vm_compute; reflexivity))\n"
+                   f"  then idtac \"ADQ\" \"{func}\" \"read\" else idtac \"ADQ\" \"{func}\" \"unread\".\n",
+                   "  tryif (assert (incb (poss tree) = true) by (vm_compute; reflexivity))\n"
+                   f"  then idtac \"ADQ\" \"{func}\" \"apart\" else idtac \"ADQ\" \"{func}\" \"not-apart\".\n"]
+            for at, first, alloc, raw, rest in sorted(per[func]):
+                if bytes(int(x) for x in raw) != m.bytes[ins[first].at:ins[at].end]:
+                    sys.exit(f"{cut}: function {func} instruction {at}: the window is not the body's bytes")
+                a, p = ins[first].at - base, ins[at].at - base
+                out.append(f"  tryif (assert (same_reading {alloc} {a}%nat {p}%nat tree\n"
+                           f"           {lit(raw)}\n           {lit(rest)}) by same_auto)\n"
+                           f"  then idtac \"ADQ\" \"{func}\" \"{at}\" \"same\"\n"
+                           f"  else tryif (assert (tree_reading {alloc} {a}%nat {p}%nat tree = WBad) by (vm_compute; reflexivity))\n"
+                           f"  then idtac \"ADQ\" \"{func}\" \"{at}\" \"unread\"\n"
+                           f"  else idtac \"ADQ\" \"{func}\" \"{at}\" \"differs\".\n")
+                rows.append((label, str(func), str(at), str(a), str(p)))
+            out.append("  exact I.\nQed.\n")
+            with open(f"{d}/F_{func}.v", "w", encoding="utf-8") as f:
+                f.write("".join(out))
+            files += 1
+    with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write("\t".join(r) + "\n")
+    print(f"{len(rows)} path(s) of {files} function(s) in {len({r[0] for r in rows})} module(s)")
+
+
+if __name__ == "__main__":
+    main()
