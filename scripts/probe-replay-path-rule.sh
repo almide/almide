@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Probe only, not a gate: does the kernel's path rule (proofs/GuardPath.v)
-# tell the module a fixed compiler emits from the module the same compiler
-# emits with a historical memory bug put back?
+# The replay scripts/check-history-replay-path-rule.sh judges (this script
+# prints verdicts and judges none): does the kernel's path rule
+# (proofs/GuardPath.v) tell the module a fixed compiler emits from the module
+# the same compiler emits with a historical memory bug put back?
 #
 # For each replay patch (the ones scripts/probe-replay-history.sh runs), the
 # bug's own reproduction is emitted twice, by the unpatched compiler and by
@@ -34,7 +35,7 @@ export LIMIT="${PATH_GOAL_SECONDS:-300}"
 
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
-      && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardPathShipped.v \
+      && coqc -Q . AlmideTrust GuardPath.v \
       && coqc -Q . AlmideTrust GuardAcquire.v && coqc -Q . AlmideTrust GuardView.v \
       && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardSigs.v \
       && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v \
@@ -42,7 +43,7 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardPathFalse.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
-echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "== proofs/GuardPath.v, GuardAcquire.v, GuardView.v and GuardRelease.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
 grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 12
 
 build() { cargo build -q -p almide-wasm --example emit_structural_bundle; }

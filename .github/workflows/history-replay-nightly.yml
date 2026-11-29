@@ -150,7 +150,9 @@ jobs:
   report:
     name: Deliver the verdict to the A-ci issue
     needs: [preflight, replay]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    # Only a scheduled or a manual run speaks for the tree: a pull request's run
+    # is its author's to read.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
