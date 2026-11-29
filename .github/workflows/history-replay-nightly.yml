@@ -1,0 +1,194 @@
+name: History replay — the kernel's rules against re-injected memory bugs (nightly)
+
+# Twelve memory bugs this compiler once shipped are kept as patches that put
+# each bug back, with the program that reproduced it. Each job re-injects one,
+# emits the reproduction with and without the bug, and asks the Rocq kernel
+# what the path, acquire, view and release rules (proofs/GuardPath.v,
+# GuardAcquire.v, GuardAcquireNone.v, GuardView.v, GuardRelease.v,
+# GuardReleaseNone.v) say of the two modules. The table in
+# scripts/check-history-replay-path-rule.sh names, per bug, the rule that
+# tells the module with the bug from the unpatched one: ten of the twelve
+# today. A rule that stops telling its bug apart, a replay that no longer runs
+# (its patch stopped applying), or an unlisted bug that is now told apart
+# (the table is stale) fails the job.
+#
+# Twelve jobs, eight to twenty-four minutes each (run 46205165593), so this is
+# a nightly and not a per-push gate, and not part of the Trust Spine. A red
+# night is delivered to ONE open `A-ci` issue (opened on the first red night,
+# commented on each following one, closed by the next green run) — a scheduled
+# red that only turns a job summary red is read by nobody (#2391). Pull
+# requests that touch the gate run it too, without the issue routing.
+#
+# The proof toolchain is the Trust Spine's: this workflow only RESTORES the
+# opam root that trust-spine.yml builds and saves, under the key that file
+# names, so the two cannot drift apart. On a cache miss a job fails saying so;
+# the next Trust Spine run on develop rebuilds the cache.
+
+on:
+  schedule:
+    # 07:20 UTC — after the last of the 03:00–07:00 nightlies.
+    - cron: "20 7 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/history-replay-nightly.yml
+      - scripts/check-history-replay-path-rule.sh
+      - scripts/probe-replay-path-rule.sh
+      - scripts/probe-path-rule/**
+      - proofs/GuardWindow.v
+      - proofs/GuardFresh.v
+      - proofs/GuardPath*.v
+      - proofs/GuardAcquire*.v
+      - proofs/GuardRelease*.v
+      - proofs/GuardSigs.v
+      - proofs/GuardView.v
+      - proofs/fixtures/history-replay/**
+      - proofs/fixtures/heap-check/reinject/**
+
+concurrency:
+  group: history-replay-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: The patches apply and the judge refuses forged logs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The judge refuses forged logs
+        run: bash scripts/check-history-replay-path-rule.sh selftest
+      - name: Every replay's patch applies and the matrix below lists the table
+        run: bash scripts/check-history-replay-path-rule.sh applies
+
+  replay:
+    name: Replay ${{ matrix.variant }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - 1786-closure-call-borrowed-arg.record-kept
+          - 2133-variant-case-payload-without-share
+          - 2397-fused-fold-borrowed-result
+          - 2398-list-update-borrowed-result
+          - 2613-cell-occupant-stored-without-share.record-kept
+          - 1909-from-bytes-additive-fit-test
+          - 2474-copy-within-additive-fit-test
+          - 2475-slice-rows-without-start-floor
+          - 2685-list-take-drop-insert-byte-product
+          - 4476-call-rebinds-global-read-earlier
+          - 2395-value-keys-without-tag-test
+          - 3538-payload-copy-without-credit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: The Trust Spine's opam cache key
+        id: opam
+        run: |
+          set -euo pipefail
+          v() { sed -n "s/^  $1: *\"\{0,1\}\([^\"# ]*\)\"\{0,1\}.*/\1/p" .github/workflows/trust-spine.yml | head -n 1; }
+          ocaml="$(v OCAML_VERSION)"; rocq="$(v ROCQ_CORE_VERSION)"; cache="$(v OPAM_CACHE_VERSION)"; repo="$(v OPAM_REPO_SHA)"
+          for x in "$ocaml" "$rocq" "$cache" "$repo"; do
+            [ -n "$x" ] || { echo "trust-spine.yml no longer names its opam cache key the way this step reads it" >&2; exit 1; }
+          done
+          echo "key=opam-${RUNNER_OS}-ocaml${ocaml}-rocq${rocq}-${cache}-${repo}" >> "$GITHUB_OUTPUT"
+          echo "ocaml=${ocaml}" >> "$GITHUB_OUTPUT"
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: ${{ steps.opam.outputs.key }}
+      - name: Rocq on PATH
+        env:
+          OCAML: ${{ steps.opam.outputs.ocaml }}
+        run: |
+          BIN="$HOME/.opam/$OCAML/bin"
+          ls "$BIN" 2>/dev/null | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root (a cache miss): the Trust Spine run on develop rebuilds it" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.97.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          workspaces: "."
+          prefix-key: "trust-spine"
+      - name: Replay and judge
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -o pipefail
+          bash scripts/check-history-replay-path-rule.sh replay "$VARIANT" "$RUNNER_TEMP/replay" | tee /tmp/replay-out.txt
+          rc=${PIPESTATUS[0]}
+          { echo "### history replay $VARIANT"; echo '```'; grep -E 'VERDICT|REFUTATIONS|module: |^(ok|FAIL) ' /tmp/replay-out.txt | cut -c1-400; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: history-replay-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/replay/replay.log
+            ${{ runner.temp }}/replay/summary.tsv
+            ${{ runner.temp }}/replay/acquire-summary.tsv
+            ${{ runner.temp }}/replay/view-summary.tsv
+            ${{ runner.temp }}/replay/coqc.log
+            ${{ runner.temp }}/replay/*.ranges.tsv
+            ${{ runner.temp }}/replay/*.frames.tsv
+            ${{ runner.temp }}/replay/*.base/a.anchors
+            ${{ runner.temp }}/replay/*.bug/a.anchors
+            ${{ runner.temp }}/replay/*.base/a.anchors.wasm
+            ${{ runner.temp }}/replay/*.bug/a.anchors.wasm
+
+  report:
+    name: Deliver the verdict to the A-ci issue
+    needs: [preflight, replay]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_TITLE: "history-replay: a kernel rule no longer tells a re-injected memory bug apart"
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      PREFLIGHT: ${{ needs.preflight.result }}
+      REPLAY: ${{ needs.replay.result }}
+    steps:
+      - name: Open, comment or close
+        run: |
+          set -euo pipefail
+          existing=$(gh issue list --label A-ci --state open --search "\"$ISSUE_TITLE\" in:title" --json number,title \
+            --jq "map(select(.title == \"$ISSUE_TITLE\")) | .[0].number // empty" || echo "")
+          if [ "$PREFLIGHT" = "success" ] && [ "$REPLAY" = "success" ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "The history replay is green again at \`${GITHUB_SHA::9}\` ($RUN_URL)."
+            fi
+            exit 0
+          fi
+          {
+            echo "history-replay-nightly.yml at \`${GITHUB_SHA::9}\` ($GITHUB_EVENT_NAME): preflight **$PREFLIGHT**, replays **$REPLAY** — $RUN_URL"
+            echo
+            echo "One of these happened; the job summaries name which replay and which:"
+            echo
+            echo "- a replay's patch no longer applies to the tree (\`preflight\`, or a replay with no verdicts): regenerate the patch from the fix's current code;"
+            echo "- the rule the table names for a bug no longer tells the module with the bug from the unpatched one;"
+            echo "- a bug the table marks \`none\` is now told apart: say so in the table of \`scripts/check-history-replay-path-rule.sh\`;"
+            echo "- the proof toolchain was not restored (\`no Rocq in the restored opam root\`): re-run after the Trust Spine run on develop has rebuilt its opam cache."
+            echo
+            echo "Reproduce one replay (needs coqc and cargo): \`bash scripts/check-history-replay-path-rule.sh replay <name> /tmp/replay\`. The patches alone, no build: \`bash scripts/check-history-replay-path-rule.sh applies\`."
+          } > /tmp/body.md
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file /tmp/body.md
+          else
+            gh label create A-ci --color C2E0C6 --description ".github/workflows, scripts/*.sh gates, ledgers and ratchets" 2>/dev/null || true
+            gh issue create --title "$ISSUE_TITLE" --body-file /tmp/body.md --label A-ci
+          fi
