@@ -121,6 +121,11 @@ def main():
     one(work, funcs, "SP", "SETP",
         "the same, a member may besides call an import or the proven free routine, a premise at each such call "
         "(proofs/GuardParts.v's `set_keeps_parts`, one theorem a module)", rows)
+    one(work, funcs, "SF", "SETF",
+        "the same sets where a member calls the free routine, each such call a run of the routine's own tree off the "
+        "large free list's path and no premise; the imports stay premises "
+        "(proofs/GuardFreeSet.v's `set_keeps_f`, one theorem a module; a module none of whose members calls the routine "
+        "has no set proposed here)", rows)
     if out:
         with open(out, "w", encoding="utf-8") as f:
             for r in rows:

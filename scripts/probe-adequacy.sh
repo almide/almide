@@ -65,6 +65,7 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardFunction.v && coqc -Q . AlmideTrust GuardCompose.v \
         && coqc -Q . AlmideTrust GuardSet.v && coqc -Q . AlmideTrust GuardCalls.v \
         && coqc -Q . AlmideTrust GuardComposeArgs.v && coqc -Q . AlmideTrust GuardParts.v \
+        && coqc -Q . AlmideTrust GuardFreeRun.v && coqc -Q . AlmideTrust GuardFreeSet.v \
         && coqc -Q . AlmideTrust GuardBlocks.v \
         && coqc -Q . AlmideTrust GuardThrough.v \
         && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardOwnAdequate.v) > "$OUT/coqc.log" 2>&1; then
@@ -273,13 +274,15 @@ judge)
       # SA: members may also write the twelve bytes at an address they were
       # handed (proofs/GuardComposeArgs.v). SP: besides, a member may call an
       # import or the proven free routine, a premise at each such call
-      # (proofs/GuardParts.v).
-      for c in S SA SP; do
+      # (proofs/GuardParts.v). SF: SP's members where they call the free
+      # routine, each such call a run of the routine's own tree and no premise
+      # (proofs/GuardFreeSet.v).
+      for c in S SA SP SF; do
         [ -f "$c.v" ] || continue
         t1=$(date +%s)
         timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$c.v" > "$c.log" 2>&1
         echo "$? $(( $(date +%s) - t1 ))" > "$c.rc"
-        grep -E '^SET[AP]? |^Closed under the global context|^Axioms:' "$c.log" > "$c.adq" || true
+        grep -E '^SET[APF]? |^Closed under the global context|^Axioms:' "$c.log" > "$c.adq" || true
       done
     fi
     t1=$(date +%s)
@@ -313,8 +316,8 @@ judge)
     | awk '{ c[$1]++; t += $2 } END { printf "   modules by Ok.v exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time\n", t }'
   while IFS= read -r d; do cat "$d"/N_*.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
     | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   no-write function files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
-  while IFS= read -r d; do cat "$d"/S.rc "$d"/SA.rc "$d"/SP.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
-    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   set theorems (three a module at most) by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
+  while IFS= read -r d; do cat "$d"/S.rc "$d"/SA.rc "$d"/SP.rc "$d"/SF.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
+    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   set theorems (four a module at most) by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
   find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') path statement(s), $LIMIT s each"
@@ -324,7 +327,7 @@ judge)
   sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
     | awk '{ c[$1]++; t += $2 } END { printf "   path statements by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 97 not reached, other: did not compile)\n", t }'
   ( cd "$OUT" && { sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt"
-                   while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq' -o -name 'K_*.rc' -o -name 'K_*.adq' -o -name 'T_*.rc' -o -name 'T_*.adq' -o -name 'N_*.rc' -o -name 'N_*.adq' -o -name 'S.rc' -o -name 'S.adq' -o -name 'S.tsv' -o -name 'S.why' -o -name 'S.gen' -o -name 'SA.rc' -o -name 'SA.adq' -o -name 'SA.tsv' -o -name 'SA.why' -o -name 'SP.rc' -o -name 'SP.adq' -o -name 'SP.tsv' -o -name 'SP.why' -o -name 'SP.prem' -o -name 'Ok.rc' -o -name 'Mod.rc' -o -name 'Mod.mod'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
+                   while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq' -o -name 'K_*.rc' -o -name 'K_*.adq' -o -name 'T_*.rc' -o -name 'T_*.adq' -o -name 'N_*.rc' -o -name 'N_*.adq' -o -name 'S.rc' -o -name 'S.adq' -o -name 'S.tsv' -o -name 'S.why' -o -name 'S.gen' -o -name 'SA.rc' -o -name 'SA.adq' -o -name 'SA.tsv' -o -name 'SA.why' -o -name 'SP.rc' -o -name 'SP.adq' -o -name 'SP.tsv' -o -name 'SP.why' -o -name 'SP.prem' -o -name 'SF.rc' -o -name 'SF.adq' -o -name 'SF.tsv' -o -name 'SF.why' -o -name 'SF.prem' -o -name 'Ok.rc' -o -name 'Mod.rc' -o -name 'Mod.mod'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
       | tar -czf "rc-$SHARD.tgz" -T - ) || exit 1
   echo "   rc-$SHARD.tgz: $(du -k "$OUT/rc-$SHARD.tgz" | cut -f1) KB"
   ;;
