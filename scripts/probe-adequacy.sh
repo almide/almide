@@ -50,7 +50,13 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardAcquire.v \
         && coqc -Q . AlmideTrust GuardTag.v && coqc -Q . AlmideTrust GuardStatic.v \
         && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
-        && coqc -Q . AlmideTrust GuardWrites.v && coqc -Q . AlmideTrust GuardFunction.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardWrites.v \
+        && coqc -Q . AlmideTrust Subset.v && coqc -Q . AlmideTrust OwnershipChecker.v \
+        && coqc -Q . AlmideTrust RuntimeModel.v && coqc -Q . AlmideTrust LargeList.v \
+        && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
+        && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
+        && coqc -Q . AlmideTrust StructuralShipped.v \
+        && coqc -Q . AlmideTrust GuardFunction.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v, GuardModule.v, the header, tag and static rules, GuardRulesAdequate.v and GuardWrites.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -236,7 +242,7 @@ judge)
       rc=$?
       [ "$stop" -ne 0 ] && rc=$stop
       echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
-      grep -E '^(ADQ|RULE|BASE|WRITE|WHOLE|THM) |^Closed under the global context|^Axioms:' "$c.log" > "$c.adq" || true
+      grep -E '^(ADQ|RULE|BASE|WRITE|WHOLE|THM|CALLS) |^Closed under the global context|^Axioms:' "$c.log" > "$c.adq" || true
     done
     t1=$(date +%s)
     timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Mod.v > Mod.log 2>&1

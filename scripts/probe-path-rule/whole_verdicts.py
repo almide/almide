@@ -73,6 +73,7 @@ def main():
         return mods[label]
 
     rows, wstate, secs, tsecs = [], {}, [], []
+    calls = {}
     for label, func, nw, status, name in wholes:
         if status == "no-statement":
             rows.append((label, func, nw, "not asked"))
@@ -89,6 +90,8 @@ def main():
                     t = line.split()
                     if len(t) == 3 and t[0] == "THM" and t[1] == func:
                         said_t = t[2]
+                    elif len(t) == 3 and t[0] == "CALLS" and t[1] == func:
+                        calls[(label, func)] = t[2]
                     elif line.startswith("Closed under the global context"):
                         closed = True
                     elif line.startswith("Axioms:"):
@@ -152,6 +155,14 @@ def main():
                      ("asked-held", "a write of theirs named with a local (`function_keeps_args` asked)")):
         c = collections.Counter(r[3] for r in some if status_of[(r[0], r[1])] == st)
         print(f"   {name}: {sum(c.values())}: " + "; ".join(f"{k} {c[k]}" for k in order if c[k]))
+    # What the functions with a closed theorem call (`calls_only`, the kernel's computation):
+    # the theorem's premise about what calls leave in memory is, for `none`, empty; for
+    # `allocator`, about the allocator alone; for `others`, about every callee.
+    for v in ("theorem", "theorem-args"):
+        c = collections.Counter(calls.get((r[0], r[1]), "not said") for r in some if r[3] == v)
+        if sum(c.values()):
+            print(f"   {v}: {sum(c.values())}: calls nothing {c['none']}; nothing but the allocator {c['allocator']}; "
+                  f"other functions {c['others']}" + (f"; not said {c['not said']}" if c["not said"] else ""))
     print(f"== whole functions with no writing instruction (asked in their first file): {len(none)}: "
           + "; ".join(f"{k} {nc[k]}" for k in ("kept", "not covered") + BAD))
     # The writes of the functions asked in a file of their own, by how each got its statement.

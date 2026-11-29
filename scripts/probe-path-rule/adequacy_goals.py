@@ -142,7 +142,9 @@ def rule_certs(stem):
     what the rule's theorem about a run asks besides -- or None). And, for GuardWrites.v, what
     may be asked of a WRITE at (function, instruction): `("head", allocation, first byte, access
     byte, allocator)` for a header word of a block the path allocated, `("stat", first byte,
-    access byte, allocator)` for a constant address below the heap; and the heap's start."""
+    access byte, allocator)` for a constant address below the heap; the heap's start; and
+    (the allocator, the global its body sets) as cut_static.py read them -- hints: the kernel
+    decodes the allocator's body itself and reads the global's initial value from the module."""
     out = collections.defaultdict(list)
     cand = collections.defaultdict(list)
     for line in lines_of(stem + ".hdr"):
@@ -182,11 +184,12 @@ def rule_certs(stem):
             a, p, kind, instr = c.split(":")
             out[int(func)].append(("tag", instr, a, p, alloc,
                                    f"tcert_ok {alloc} body (Z.to_nat {a}, Z.to_nat {p}, ({kind}))", None, None))
-    alloc = heap = None
+    alloc = heap = frontier = None
     for line in lines_of(stem + ".sta"):
         t = line.split()
         if t[:1] == ["HEAP"]:
             alloc, heap = t[1], t[3]
+            frontier = (t[1], t[2])
         elif t[:1] == ["STATIC"] and line.count("|") == 2 and alloc is not None:
             head, certs, _ = line.split("|")
             _, _pos, func, _n = head.split()
@@ -195,7 +198,7 @@ def rule_certs(stem):
                 out[int(func)].append(("static", instr, a, p, alloc,
                                        f"scert_ok {alloc} ({heap}) body (Z.to_nat {a}, Z.to_nat {p})", None, None))
                 cand[(int(func), int(instr))].append(("stat", a, p, alloc))
-    return out, cand, heap
+    return out, cand, heap, frontier
 
 
 def writers(ins):
@@ -307,7 +310,9 @@ def whole_file(func, alloc, heap, asks):
 def theorem_file(func, alloc, heap, asks):
     """T_<function>.v: ONE closed theorem about this function OF THIS MODULE
     (proofs/GuardFunction.v). Its statement names the module's bytes (`Wasm.wasm`), the
-    function's number, the allocator's number and the heap's start, and nothing else:
+    function's number and the allocator's number, and nothing else (the heap's start is
+    read by the kernel from the module, and the allocator's number is held to the proven
+    allocator's body: `Ok.heap_ok`):
     `function_keeps` when no write needs a local named, else `function_keeps_args` (every local
     named is one the tree never assigns, `args_only`). The file compiles only if the kernel
     proved it; `Print Assumptions` then says what it rests on, and the last line is printed."""
@@ -329,17 +334,19 @@ def theorem_file(func, alloc, heap, asks):
             terms.append(f"Hw{j}")
     jl = "[" + "; ".join(certs) + "]"
     term = "".join(f"(Forall_cons _ {t} " for t in terms) + "(Forall_nil _)" + ")" * len(terms)
+    # `Ok.heap_ok`: function `alloc` is the proven allocator and `heap` is what its frontier
+    # global starts as -- so neither number is taken from this script.
     if with_held:
-        stmt = f"function_keeps_args Wasm.wasm {func} {alloc} ({heap}) {jl}"
+        stmt = f"function_keeps_args Wasm.wasm {func} {alloc} {jl}"
         close = (f"  apply (function_keeps_args_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
-                 "           Ok.memory_ok Ok.sections_ok);\n"
+                 "           Ok.memory_ok Ok.heap_ok Ok.sections_ok);\n"
                  "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
                  f"    | exact {term} | vm_compute; reflexivity ].\n")
         tag = "kept-args"
     else:
-        stmt = f"function_keeps Wasm.wasm {func} {alloc} ({heap})"
+        stmt = f"function_keeps Wasm.wasm {func} {alloc}"
         close = (f"  apply (function_keeps_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
-                 "           Ok.memory_ok Ok.sections_ok);\n"
+                 "           Ok.memory_ok Ok.heap_ok Ok.sections_ok);\n"
                  "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
                  f"    | exact {term} ].\n")
         tag = "kept"
@@ -347,8 +354,15 @@ def theorem_file(func, alloc, heap, asks):
             "  assert (Hread : tree_of types imps funcs body = Some tree) by (apply tree_read_some; vm_compute; reflexivity).\n",
             "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
     out += steps
+    # After the theorem: what the tree calls (`calls_only`, computed by the kernel). `none`:
+    # no call and no `memory.grow`; `allocator`: nothing but the allocator; `others`.
     out += [close, "Qed.\n\nPrint Assumptions whole.\n\n",
-            f"Goal True. idtac \"THM\" \"{func}\" \"{tag}\". exact I. Qed.\n"]
+            f"Goal True.\n  idtac \"THM\" \"{func}\" \"{tag}\".\n"
+            "  tryif (assert (calls_only [] tree = true) by (vm_compute; reflexivity))\n"
+            f"  then idtac \"CALLS\" \"{func}\" \"none\"\n"
+            f"  else tryif (assert (calls_only [{alloc}] tree = true) by (vm_compute; reflexivity))\n"
+            f"  then idtac \"CALLS\" \"{func}\" \"allocator\" else idtac \"CALLS\" \"{func}\" \"others\".\n"
+            "  exact I.\nQed.\n"]
     return "".join(out)
 
 
@@ -373,7 +387,7 @@ def main():
                 sys.exit(f"{cut}: not a cutter line: {line.strip()[:80]}")
             per.setdefault(int(func), []).append((int(at), int(first), int(alloc), raw.split(),
                                                   [] if rest.split() == ["-"] else rest.split(), wr.split()))
-        certs, cand, heap = rule_certs(cut[:-4] if cut.endswith(".cut") else cut)
+        certs, cand, heap, frontier = rule_certs(cut[:-4] if cut.endswith(".cut") else cut)
         heap = heap if heap is not None else "0"
         asked = sorted(set(per) | set(certs))
         if not asked:
@@ -397,9 +411,26 @@ def main():
             f.write("From Stdlib Require Import ZArith List.\n" + OPEN
                     + "".join(f"Definition c{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks))
                     + "Definition wasm : list Z := " + " ++ ".join(f"c{i}" for i in range(len(chunks))) + ".\n")
+        # `heap_ok`: the function the cutters took for the allocator decodes, in the kernel,
+        # to the proven allocator's tree (StructuralShipped.v's `alloc_verdict` on its body as
+        # the module ships it), bumping one global, and that global starts as the heap's
+        # start in the module's own global section. Given as hints: the allocator's body, the
+        # global, and the import named `proc_exit` (what its exit calls must all name).
+        heap_ok = ""
+        if frontier is not None and int(frontier[0]) >= m.nimp:
+            ains = W.instructions(m, int(frontier[0]) - m.nimp)
+            abody = m.bytes[ains[0].at:ains[-1].end]
+            exits = [i for i, (_mod, nm) in enumerate(m.imports) if nm == "proc_exit"]
+            ex = exits[0] if exits else -1
+            heap_ok = (f"Definition alloc_bytes : list Z := {lit(abody)}.\n"
+                       f"Lemma heap_ok : module_heap Wasm.wasm {frontier[0]} ({heap}).\n"
+                       f"Proof.\n  exists {frontier[1]}. split.\n"
+                       f"  - exists ({ex}), alloc_bytes. split; [rewrite code_ok; vm_compute; reflexivity | reflexivity].\n"
+                       "  - vm_compute. reflexivity.\nQed.\n")
         with open(f"{d}/Ok.v", "w", encoding="utf-8") as f:
             f.write("From Stdlib Require Import ZArith List.\n"
                     "From AlmideTrust Require Import GuardWindow GuardSigs GuardModule GuardFunction.\n"
+                    "From AlmideTrust Require StructuralAlloc StructuralShipped.\n"
                     "From W Require M Wasm.\n" + OPEN
                     + "Lemma sections_ok : module_ok Wasm.wasm M.types M.imps M.funcs = true.\n"
                       "Proof. vm_compute. reflexivity. Qed.\n"
@@ -408,7 +439,7 @@ def main():
                       "Definition code_v : option (nat * list (list Z)) :=\n"
                       "  Eval vm_compute in code_of (sections_of Wasm.wasm).\n"
                       "Lemma code_ok : code_of (sections_of Wasm.wasm) = code_v.\n"
-                      "Proof. vm_compute. reflexivity. Qed.\n")
+                      "Proof. vm_compute. reflexivity. Qed.\n" + heap_ok)
         mod = ["From Stdlib Require Import ZArith List.\n",
                "From AlmideTrust Require Import GuardWindow GuardSigs GuardModule.\n",
                "From W Require M" + "".join(f" B_{func}" for func in asked) + ".\n",

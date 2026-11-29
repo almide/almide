@@ -16,12 +16,20 @@
 
      `function_keeps`  what GuardWrites.v's `keeps_others` says, of THAT
                        tree: a closed statement whose only terms are the
-                       module's bytes, the function's number, the
-                       allocator's number and the heap's start.
+                       module's bytes, the function's number and the
+                       allocator's number.
 
      `one_memory`      the module declares one linear memory, 32-bit and not
                        shared, and imports none: what every statement here
                        takes a load or a store to be an access of.
+
+     `is_allocator`    the function the allocator's number names IS the
+                       allocator: its body, as the module ships it, decodes
+                       to the tree StructuralAlloc.v proves about
+                       (StructuralShipped.v's `alloc_verdict`), bumping one
+                       global.
+     `module_heap`     the heap's start: what that global starts as, read
+                       from the module's global section.
 
    And a second thing a tree says of itself:
 
@@ -40,15 +48,21 @@
                        to in. A local the function moves (a position it
                        writes through and advances) is not such a local.
 
-   What is NOT here: that the allocator's number names the allocator, and
-   that the heap's start is the module's (both are still given); that an
-   address a function is handed is a block's; what is written into the
-   twelve bytes. *)
+   What is NOT here: what the allocator does when it is called (the
+   statements keep their premises about it: the blocks it returns lie in the
+   address space, and it hands out no byte of a block that is live -- it is
+   the proven tree, and nothing here derives those from that tree's
+   theorems); what any other callee does to memory (the reader's premise,
+   one function at a time); that an address a function is handed is a
+   block's; what is written into the twelve bytes. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
   GuardModule GuardWrites.
+(* The proven allocator and the decoder of its shipped body: named in full,
+   not imported (StructuralShipped.v has a `uleb` and a `tokens` of its own). *)
+From AlmideTrust Require StructuralAlloc StructuralShipped.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -145,29 +159,186 @@ Definition one_memory (wasm : list Z) : bool :=
   | None => false
   end.
 
+(* ══ THE ALLOCATOR AND THE HEAP'S START, FROM THE MODULE ═══════════════ *)
+
+(* The globals a module imports, counted as its memories are. *)
+Fixpoint glob_imports (n : nat) (bs : list Z) : option nat :=
+  match n with
+  | O => match bs with [] => Some O | _ :: _ => None end
+  | S k =>
+      match name bs with
+      | Some r1 =>
+          match name r1 with
+          | Some (0 :: r2) =>
+              match uleb 5 r2 with Some (_, r3) => glob_imports k r3 | None => None end
+          | Some (1 :: rt :: r2) =>
+              if (rt =? 112) || (rt =? 111) then
+                match limits r2 with Some r3 => glob_imports k r3 | None => None end
+              else None
+          | Some (2 :: r2) =>
+              match limits r2 with Some r3 => glob_imports k r3 | None => None end
+          | Some (3 :: vt :: mu :: r2) =>
+              if is_valtype vt && ((mu =? 0) || (mu =? 1)) then
+                match glob_imports k r2 with Some c => Some (S c) | None => None end
+              else None
+          | Some (4 :: 0 :: r2) =>
+              match uleb 5 r2 with Some (_, r3) => glob_imports k r3 | None => None end
+          | _ => None
+          end
+      | None => None
+      end
+  end.
+
+Definition imported_globals (imps : list Z) : option nat :=
+  match imps with
+  | [] => Some O
+  | _ =>
+      match uleb 5 imps with
+      | Some (n, r) => match sized n r with Some k => glob_imports k r | None => None end
+      | None => None
+      end
+  end.
+
+(* The global section's entries: a value type, a mutability byte and an
+   initialiser. Read as a number: `i32.const z ; end` and `i64.const z ; end`.
+   Stepped over, with no number: `f32.const`, `f64.const`, `global.get`. Any
+   other initialiser: the section is not read. *)
+Fixpoint global_entries (n : nat) (bs : list Z) : option (list (option Z)) :=
+  match n with
+  | O => match bs with [] => Some [] | _ :: _ => None end
+  | S k =>
+      match bs with
+      | vt :: mu :: op :: r =>
+          if is_valtype vt && ((mu =? 0) || (mu =? 1)) then
+            if op =? 65 then
+              match sleb 5 r with
+              | Some (z, 11 :: r') =>
+                  match global_entries k r' with Some l => Some (Some (z mod M32) :: l) | None => None end
+              | _ => None
+              end
+            else if op =? 66 then
+              match sleb 10 r with
+              | Some (z, 11 :: r') =>
+                  match global_entries k r' with Some l => Some (Some (z mod M64) :: l) | None => None end
+              | _ => None
+              end
+            else if op =? 67 then
+              match r with
+              | _ :: _ :: _ :: _ :: 11 :: r' =>
+                  match global_entries k r' with Some l => Some (None :: l) | None => None end
+              | _ => None
+              end
+            else if op =? 68 then
+              match r with
+              | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: 11 :: r' =>
+                  match global_entries k r' with Some l => Some (None :: l) | None => None end
+              | _ => None
+              end
+            else if op =? 35 then
+              match uleb 5 r with
+              | Some (_, 11 :: r') =>
+                  match global_entries k r' with Some l => Some (None :: l) | None => None end
+              | _ => None
+              end
+            else None
+          else None
+      | _ => None
+      end
+  end.
+
+Definition global_section (bs : list Z) : option (list (option Z)) :=
+  match bs with
+  | [] => Some []
+  | _ =>
+      match uleb 5 bs with
+      | Some (n, r) => match sized n r with Some k => global_entries k r | None => None end
+      | None => None
+      end
+  end.
+
+(* The number global `g` of the module starts as, when it is a global the
+   module defines with a constant integer. *)
+Definition module_global (wasm : list Z) (g : Z) : option Z :=
+  match module_sections wasm with
+  | Some ss =>
+      match imported_globals (section_of 2 ss), global_section (section_of 6 ss) with
+      | Some ni, Some gs =>
+          let k := g - Z.of_nat ni in
+          if k <? 0 then None
+          else match nth_error gs (Z.to_nat k) with
+               | Some (Some v) => Some v
+               | _ => None
+               end
+      | _, _ => None
+      end
+  | None => None
+  end.
+
+(* Function `alloc` of the module IS the allocator, bumping global `h`: its
+   body, as the module ships it, decodes to the tree StructuralAlloc.v proves
+   about (StructuralShipped.v's `alloc_verdict`: the same tree, one global in
+   the frontier's role, every exit call the one function `ex`). The free
+   lists' table is at 48, as in every shipped module. *)
+Definition is_allocator (wasm : list Z) (alloc h : Z) : Prop :=
+  exists ex bs,
+    body_at (code_of (sections_of wasm)) alloc = Some bs
+    /\ StructuralShipped.alloc_verdict ex bs
+       = Some (StructuralAlloc.alloc_body 48, [h; h; h; h], true).
+
+(* The heap's start: what the allocator's frontier global starts as. *)
+Definition module_heap (wasm : list Z) (alloc H0 : Z) : Prop :=
+  exists h, is_allocator wasm alloc h /\ module_global wasm h = Some H0.
+
 (* ══ ONE FUNCTION OF ONE MODULE ════════════════════════════════════════ *)
 
-Definition function_keeps (wasm : list Z) (f alloc H0 : Z) : Prop :=
+(* A closed statement: the module's bytes, the function's number and the
+   allocator's number are its only terms. The allocator's number is not
+   taken on trust -- the function it names decodes to the proven allocator --
+   and the heap's start is read from the module. *)
+Definition function_keeps (wasm : list Z) (f alloc : Z) : Prop :=
   one_memory wasm = true
+  /\ exists H0, module_heap wasm alloc H0
   /\ exists tree, module_tree wasm f = Some tree /\ keeps_others alloc H0 tree.
 
 Theorem function_keeps_intro : forall wasm types imps funcs f body tree alloc H0 J,
   one_memory wasm = true ->
+  module_heap wasm alloc H0 ->
   module_ok wasm types imps funcs = true ->
   body_ok (code_of (sections_of wasm)) f body = true ->
   tree_of types imps funcs body = Some tree ->
   incb (poss tree) = true ->
   covered tree J = true ->
   Forall (judged alloc H0 tree) J ->
-  function_keeps wasm f alloc H0.
+  function_keeps wasm f alloc.
 Proof.
-  intros wasm types imps funcs f body tree alloc H0 J H1 Hm Hb Ht Hi Hc HJ.
-  split; [exact H1 |]. exists tree. split.
+  intros wasm types imps funcs f body tree alloc H0 J H1 Hh Hm Hb Ht Hi Hc HJ.
+  split; [exact H1 |]. exists H0. split; [exact Hh |]. exists tree. split.
   - exact (module_tree_intro wasm types imps funcs f body tree Hm Hb Ht Hi).
   - exact (writes_kept alloc H0 tree J Hc HJ).
 Qed.
 
 Print Assumptions function_keeps_intro.
+
+(* ══ WHAT A TREE CALLS ═════════════════════════════════════════════════ *)
+
+(* Every call of the tree is a direct call of a function in `allowed`, and
+   the tree has no `memory.grow`. (An indirect call is a call of a negative
+   number in the tree, so it is in no such list.) The statements above keep
+   a premise about what calls leave in memory; of a tree that calls nothing
+   but the allocator, that premise is about the allocator alone. Computed
+   here; no theorem uses it yet. *)
+Fixpoint calls_in (allowed : list Z) (n : node) : bool :=
+  match n with
+  | NCall _ x _ _ => existsb (Z.eqb x) allowed
+  | NOther _ _ _ wm => negb wm
+  | NBlock _ _ body => forallb (calls_in allowed) body
+  | NLoop _ _ body => forallb (calls_in allowed) body
+  | NIf _ _ _ thn els => forallb (calls_in allowed) thn && forallb (calls_in allowed) els
+  | _ => true
+  end.
+
+Definition calls_only (allowed : list Z) (tree : list node) : bool :=
+  forallb (calls_in allowed) tree.
 
 (* ══ A LOCAL THE TREE NEVER ASSIGNS ════════════════════════════════════ *)
 
@@ -408,12 +579,14 @@ Qed.
 
 Print Assumptions writes_kept_args.
 
-Definition function_keeps_args (wasm : list Z) (f alloc H0 : Z) (J : list wcert) : Prop :=
+Definition function_keeps_args (wasm : list Z) (f alloc : Z) (J : list wcert) : Prop :=
   one_memory wasm = true
+  /\ exists H0, module_heap wasm alloc H0
   /\ exists tree, module_tree wasm f = Some tree /\ keeps_but_args alloc H0 tree J.
 
 Theorem function_keeps_args_intro : forall wasm types imps funcs f body tree alloc H0 J,
   one_memory wasm = true ->
+  module_heap wasm alloc H0 ->
   module_ok wasm types imps funcs = true ->
   body_ok (code_of (sections_of wasm)) f body = true ->
   tree_of types imps funcs body = Some tree ->
@@ -421,10 +594,10 @@ Theorem function_keeps_args_intro : forall wasm types imps funcs f body tree all
   covered tree (map fst J) = true ->
   Forall (judged_h alloc H0 tree) J ->
   args_only tree J = true ->
-  function_keeps_args wasm f alloc H0 J.
+  function_keeps_args wasm f alloc J.
 Proof.
-  intros wasm types imps funcs f body tree alloc H0 J H1 Hm Hb Ht Hi Hc HJ Ha.
-  split; [exact H1 |]. exists tree. split.
+  intros wasm types imps funcs f body tree alloc H0 J H1 Hh Hm Hb Ht Hi Hc HJ Ha.
+  split; [exact H1 |]. exists H0. split; [exact Hh |]. exists tree. split.
   - exact (module_tree_intro wasm types imps funcs f body tree Hm Hb Ht Hi).
   - exact (writes_kept_args alloc H0 tree J Hc HJ Ha).
 Qed.
