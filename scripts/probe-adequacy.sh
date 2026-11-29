@@ -57,7 +57,8 @@ compile_proofs() {
         && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
         && coqc -Q . AlmideTrust StructuralShipped.v \
         && coqc -Q . AlmideTrust GuardFunction.v && coqc -Q . AlmideTrust GuardCompose.v \
-        && coqc -Q . AlmideTrust GuardSet.v && coqc -Q . AlmideTrust GuardBlocks.v \
+        && coqc -Q . AlmideTrust GuardSet.v && coqc -Q . AlmideTrust GuardCalls.v \
+        && coqc -Q . AlmideTrust GuardBlocks.v \
         && coqc -Q . AlmideTrust GuardThrough.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi

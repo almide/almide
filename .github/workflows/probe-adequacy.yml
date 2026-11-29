@@ -155,5 +155,7 @@ jobs:
             ${{ runner.temp }}/corpus/adq/rules.tsv
             ${{ runner.temp }}/corpus/adq/whole.tsv
             ${{ runner.temp }}/corpus/adq/writes.tsv
+            ${{ runner.temp }}/corpus/adq/calls.tsv
             ${{ runner.temp }}/corpus/whole.tsv
+            ${{ runner.temp }}/corpus/sets.tsv
           retention-days: 30

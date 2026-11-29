@@ -57,7 +57,7 @@ prints what the kernel could show:
 <work>/<label>/Wasm.v holds the module's bytes again, alone; <work>/<label>/Ok.v three lemmas the
 closed theorems share (the sections are the module's, `one_memory`, the code section's entries),
 and it does not compile for a module they do not hold of. <work>/<label>/T_<function>.v is ONE
-closed theorem about a function of the module, `function_keeps` or `function_keeps_args`
+closed theorem about a function of the module, `function_keeps_through` or `function_keeps_args_through`
 (proofs/GuardFunction.v): its statement names `Wasm.wasm`, the function's number, the
 allocator's number and the heap's start. It compiles or it does not; when it does it prints
 what it rests on (`Print Assumptions`) and
@@ -67,8 +67,8 @@ what it rests on (`Print Assumptions`) and
 (`kept-given`: `function_keeps_given`, proofs/GuardBlocks.v -- some write is into the PAYLOAD
 of the block a local the tree never assigns holds, inside the length that block's header
 holds: the path rule's `WLen` statement.) A `kept` theorem's file first proves `is_judged : function_judged Wasm.wasm <function>
-<allocator> <heap start>` (what is computed and proved of the function; `function_keeps`
-follows by `judged_keeps`). N_<function>.v proves the same `is_judged` of a function with no
+<allocator> <heap start>` (what is computed and proved of the function;
+`function_keeps_through` follows by `judged_keeps_through`). N_<function>.v proves the same `is_judged` of a function with no
 writing instruction (the list of writes judged is empty and the kernel computes that the tree
 has none), and prints
 
@@ -139,7 +139,7 @@ import wasm_read as W
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
         "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardWrites "
-        "GuardFunction GuardBlocks GuardThrough.\n")
+        "GuardFunction GuardBlocks GuardThrough GuardCompose GuardCalls.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 # In a file about one function: its tree is the one the kernel reads from the module's bytes.
 TREE_OK = ("Lemma tree_ok : module_tree Wasm.wasm {func} = Some tree.\nProof.\n"
@@ -430,7 +430,8 @@ def theorem_file(func, alloc, heap, asks):
     function's number and the allocator's number, and nothing else (the heap's start is
     read by the kernel from the module, and the allocator's number is held to the proven
     allocator's body: `Ok.heap_ok`):
-    `function_keeps` when no write needs a local named, else `function_keeps_args` (every local
+    `function_keeps_through` when no write needs a local named, else `function_keeps_args_through`
+    (proofs/GuardCalls.v: the premise about calls is one sentence a call the run makes) (every local
     named is one the tree never assigns, `args_only`). The file compiles only if the kernel
     proved it; `Print Assumptions` then says what it rests on, and the last line is printed."""
     cls = ask_class(asks)
@@ -479,8 +480,10 @@ def theorem_file(func, alloc, heap, asks):
     # `Ok.heap_ok`: function `alloc` is the proven allocator and `heap` is what its frontier
     # global starts as -- so neither number is taken from this script.
     if with_held:
-        stmt = f"function_keeps_args Wasm.wasm {func} {alloc} {jl}"
-        close = (f"  apply (function_keeps_args_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
+        # The premise about calls is said of the calls the run makes, each leaving the bytes
+        # as it found them (proofs/GuardCalls.v).
+        stmt = f"function_keeps_args_through Wasm.wasm {func} {alloc} {jl}"
+        close = (f"  apply (function_keeps_args_through_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
                  "           Ok.memory_ok Ok.heap_ok Ok.sections_ok);\n"
                  "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
                  f"    | exact {term} | vm_compute; reflexivity ].\n")
@@ -497,8 +500,8 @@ def theorem_file(func, alloc, heap, asks):
                 "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
         out += steps
         out += [f"  exists tree, {jl}. split; [exact tree_ok | split; [vm_compute; reflexivity | exact {term}]].\nQed.\n\n",
-                f"Theorem whole : function_keeps Wasm.wasm {func} {alloc}.\nProof.\n"]
-        close = f"  exact (judged_keeps _ _ _ _ Ok.memory_ok Ok.heap_ok is_judged).\n"
+                f"Theorem whole : function_keeps_through Wasm.wasm {func} {alloc}.\nProof.\n"]
+        close = f"  exact (judged_keeps_through _ _ _ _ Ok.memory_ok Ok.heap_ok is_judged).\n"
     # After the theorem: what the tree calls (`calls_only`, computed by the kernel). `none`:
     # no call and no `memory.grow`; `allocator`: nothing but the allocator; `others`.
     out += [close, "Qed.\n\nPrint Assumptions whole.\n\n",

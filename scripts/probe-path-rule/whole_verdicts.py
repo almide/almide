@@ -10,13 +10,13 @@ function, instruction, the ways asked), and per module <label>/<file>.rc (`<exit
 
 A function with a writing instruction is
 
-  theorem         <label>/T_<function>.v compiled: ONE closed theorem, `function_keeps`
-                  (proofs/GuardFunction.v), about this function of this module -- the module
+  theorem         <label>/T_<function>.v compiled: ONE closed theorem, `function_keeps_through`
+                  (proofs/GuardCalls.v), about this function of this module -- the module
                   has one 32-bit unshared memory, the kernel reads the function's tree from the
                   module's own bytes, and that tree keeps every byte outside the blocks its own
                   calls of the allocator returned and at or above the heap's start, but through
                   the calls it makes. `Print Assumptions` said it rests on no axiom
-  theorem-args    the same for `function_keeps_args`: besides, the function may write the
+  theorem-args    the same for `function_keeps_args_through`: besides, the function may write the
                   twelve bytes at an address a named local held WHEN IT WAS ENTERED (every
                   named local is one the tree never assigns)
   theorem-given   the same for `function_keeps_given` (proofs/GuardBlocks.v): besides, the
@@ -154,15 +154,15 @@ def main():
     both = sc["theorem"] + sc["theorem-args"]
     three = both + sc["theorem-given"]
     print(f"== whole functions with a writing instruction: {len(some)}: " + "; ".join(f"{k} {sc[k]}" for k in order)
-          + (f" (a closed theorem `function_keeps`: {100.0 * sc['theorem'] / len(some):.1f}%; that or "
-             f"`function_keeps_args`: {100.0 * both / len(some):.1f}%; those or `function_keeps_given`: "
+          + (f" (a closed theorem `function_keeps_through`: {100.0 * sc['theorem'] / len(some):.1f}%; that or "
+             f"`function_keeps_args_through`: {100.0 * both / len(some):.1f}%; those or `function_keeps_given`: "
              f"{100.0 * three / len(some):.1f}%; `kept-held` and `kept-placed` are not closed theorems and are not "
              "counted)" if some else "")
           + (f"; closed-theorem files: slowest {max(tsecs)} s, {sum(tsecs)} s in all" if tsecs else "")
           + (f"; write-by-write files: slowest {max(secs)} s, {sum(secs)} s in all" if secs else ""))
     # Of the functions asked, apart by which statement was asked of them.
-    for st, name in (("asked", "no write of theirs named with a local (`function_keeps` asked)"),
-                     ("asked-held", "a write of theirs named with a local (`function_keeps_args` asked)"),
+    for st, name in (("asked", "no write of theirs named with a local (`function_keeps_through` asked)"),
+                     ("asked-held", "a write of theirs named with a local (`function_keeps_args_through` asked)"),
                      ("asked-given", "a write of theirs into the payload of the block a local holds "
                                      "(`function_keeps_given` asked)")):
         c = collections.Counter(r[3] for r in some if status_of[(r[0], r[1])] == st)
