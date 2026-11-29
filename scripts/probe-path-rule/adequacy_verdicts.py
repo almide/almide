@@ -70,6 +70,7 @@ def main():
                     said.add(tuple(t[1:]))
         mods[label] = said
     fstate, pstate, pnow, rstate, secs = {}, {}, {}, {}, []
+    bstate = {}
     for (label, name), func in files.items():
         base = f"{adq}/{label}/{name}"
         if not os.path.exists(base + ".rc"):
@@ -92,6 +93,8 @@ def main():
                 t = line.split()
                 if len(t) == 4 and t[0] == "RULE" and t[1] == func:
                     rstate[(label, func, t[2])] = t[3]
+                elif len(t) == 4 and t[0] == "BASE" and t[1] == func:
+                    bstate[(label, func, t[2])] = t[3]
                 elif len(t) == 3 and t[0] == "ADQ" and t[1] == func:
                     read = read or t[2] == "read"
                     apart = apart or t[2] == "apart"
@@ -145,10 +148,20 @@ def main():
     # the path made -- what the theorem asks; `not-made` without the last; `accepted` with only
     # the first.
     rc = collections.defaultdict(collections.Counter)
+    # The header rule's accesses with what its theorem asks, by what the address is: the
+    # value a local holds that the function NEVER ASSIGNS (`never_set`, computed by the
+    # kernel on the tree: by GuardFunction.v's `local_kept` the address is then the one the
+    # function was entered with in that local -- an argument, for a parameter); the value of
+    # a local the function assigns (a block it loaded, was returned, or allocated earlier --
+    # or a position it moves through a payload: the rule does not tell these apart, and this
+    # is NOT a statement about a block's header); or what an allocation of the path returned.
+    hb = collections.Counter()
     for label, func, rid, rule, _instr, _a, _p, name in asked_rules:
         fs = fstate[(label, name)]
         v = rstate.get((label, func, rid), "no answer") if fs == "ok" else fs
         rc[rule][v if v in ("same", "not-made", "accepted", "refused") or v in BAD else "no answer"] += 1
+        if rule == "header" and v == "same":
+            hb[bstate.get((label, func, rid), "alloc")] += 1
     for rule in ("header", "tag", "static"):
         c = rc[rule]
         total, ok = sum(c.values()), c["same"] + c["not-made"] + c["accepted"]
@@ -159,6 +172,13 @@ def main():
                   + (f"; accepted and read the same, the allocation not shown made by the path {c['not-made']}"
                      if rule == "header" else "")
                   + f"; refused {c['refused']}; " + "; ".join(f"{k} {c[k]}" for k in BAD))
+    if sum(hb.values()):
+        tot = sum(hb.values())
+        print(f"== the header rule's {tot} access(es) with what its theorem asks, by what the address is: "
+              f"a local the function never assigns {hb['fixed']} ({100.0 * hb['fixed'] / tot:.1f}%); "
+              f"what an allocation of the path returned {hb['alloc']}; "
+              f"a local the function assigns {hb['assigned']} ({100.0 * hb['assigned'] / tot:.1f}%: not a statement "
+              "about a block's header)")
     if ranges_path == "-":
         return
     by, kind, proved = collections.Counter(), collections.Counter(), 0

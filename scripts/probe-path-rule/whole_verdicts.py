@@ -8,16 +8,22 @@
 function, instruction, the ways asked), and per module <label>/<file>.rc (`<exit code>
 <seconds>`), <label>/<file>.adq (the `WHOLE ...` and `WRITE ...` lines) and <label>/Mod.mod.
 
-A function is
+A function with a writing instruction is
 
-  kept            the kernel proved `keeps_others` of it: every writing instruction its tree
-                  has is named (`covered`) and each has its statement about every run
-                  (`judged`), so `writes_kept` says the function changes no byte outside the
-                  blocks its own calls of the allocator returned and at or above the heap's
-                  start, but through the calls it makes
-  kept-held       the kernel proved `keeps_but_held` of it: the same, with some of its writes
-                  shown to lie in the twelve bytes at what a named local holds
-                  (`writes_kept_held`): it changes, besides, only such header bytes
+  theorem         <label>/T_<function>.v compiled: ONE closed theorem, `function_keeps`
+                  (proofs/GuardFunction.v), about this function of this module -- the module
+                  has one 32-bit unshared memory, the kernel reads the function's tree from the
+                  module's own bytes, and that tree keeps every byte outside the blocks its own
+                  calls of the allocator returned and at or above the heap's start, but through
+                  the calls it makes. `Print Assumptions` said it rests on no axiom
+  theorem-args    the same for `function_keeps_args`: besides, the function may write the
+                  twelve bytes at an address a named local held WHEN IT WAS ENTERED (every
+                  named local is one the tree never assigns)
+  kept-held       no closed theorem; write by write (K_<function>.v) the kernel proved
+                  `keeps_but_held`: some write lies in the twelve bytes at what a named local
+                  holds, and the function ASSIGNS that local (a position it moves): this says
+                  little, and is not counted with the two above
+  kept            (should not occur) write by write `keeps_others`, and no closed theorem
   a write not judged
                   its writes are all named, one of them did not get its statement
   not covered     the tree has a writing instruction the list does not name as what it is
@@ -66,11 +72,30 @@ def main():
             mods[label] = said
         return mods[label]
 
-    rows, wstate, secs = [], {}, []
+    rows, wstate, secs, tsecs = [], {}, [], []
     for label, func, nw, status, name in wholes:
         if status == "no-statement":
             rows.append((label, func, nw, "not asked"))
             continue
+        # The closed theorem first: its file compiled, it printed its line, and it rests on
+        # no axiom.
+        tbase = f"{adq}/{label}/T_{func}"
+        if status in ("asked", "asked-held") and os.path.exists(tbase + ".rc"):
+            trc, tsec = open(tbase + ".rc", encoding="utf-8").read().split()
+            tsecs.append(int(tsec))
+            said_t, closed, axioms = None, False, False
+            if trc == "0" and os.path.exists(tbase + ".adq"):
+                for line in open(tbase + ".adq", encoding="utf-8"):
+                    t = line.split()
+                    if len(t) == 3 and t[0] == "THM" and t[1] == func:
+                        said_t = t[2]
+                    elif line.startswith("Closed under the global context"):
+                        closed = True
+                    elif line.startswith("Axioms:"):
+                        axioms = True
+            if said_t in ("kept", "kept-args") and closed and not axioms:
+                rows.append((label, func, nw, "theorem" if said_t == "kept" else "theorem-args"))
+                continue
         base = f"{adq}/{label}/{name}"
         if not os.path.exists(base + ".rc"):
             rows.append((label, func, nw, "no answer"))
@@ -112,35 +137,40 @@ def main():
     status_of = {(l, fn): st for l, fn, _nw, st, _name in wholes}
     some = [r for r in rows if status_of[(r[0], r[1])] != "no-writes"]
     none = [r for r in rows if status_of[(r[0], r[1])] == "no-writes"]
-    order = ("kept", "kept-held", "a write not judged", "not covered", "not asked") + BAD
+    order = ("theorem", "theorem-args", "kept-held", "kept", "a write not judged", "not covered", "not asked") + BAD
     sc = collections.Counter(r[3] for r in some)
     nc = collections.Counter(r[3] for r in none)
-    both = sc["kept"] + sc["kept-held"]
+    both = sc["theorem"] + sc["theorem-args"]
     print(f"== whole functions with a writing instruction: {len(some)}: " + "; ".join(f"{k} {sc[k]}" for k in order)
-          + (f" (kept: {100.0 * sc['kept'] / len(some):.1f}%; kept or kept-held: {100.0 * both / len(some):.1f}%)"
-             if some else "")
-          + (f"; slowest file {max(secs)} s, {sum(secs)} s in all" if secs else ""))
+          + (f" (a closed theorem `function_keeps`: {100.0 * sc['theorem'] / len(some):.1f}%; that or "
+             f"`function_keeps_args`: {100.0 * both / len(some):.1f}%; `kept-held` is not a closed theorem and is not "
+             "counted)" if some else "")
+          + (f"; closed-theorem files: slowest {max(tsecs)} s, {sum(tsecs)} s in all" if tsecs else "")
+          + (f"; write-by-write files: slowest {max(secs)} s, {sum(secs)} s in all" if secs else ""))
     # Of the functions asked, apart by which statement was asked of them.
-    for st, name in (("asked", "no write of theirs named with a local (`keeps_others` asked)"),
-                     ("asked-held", "a write of theirs named with a local (`keeps_but_held` asked)")):
+    for st, name in (("asked", "no write of theirs named with a local (`function_keeps` asked)"),
+                     ("asked-held", "a write of theirs named with a local (`function_keeps_args` asked)")):
         c = collections.Counter(r[3] for r in some if status_of[(r[0], r[1])] == st)
         print(f"   {name}: {sum(c.values())}: " + "; ".join(f"{k} {c[k]}" for k in order if c[k]))
     print(f"== whole functions with no writing instruction (asked in their first file): {len(none)}: "
           + "; ".join(f"{k} {nc[k]}" for k in ("kept", "not covered") + BAD))
     # The writes of the functions asked in a file of their own, by how each got its statement.
     asked = {(l, fn) for l, fn, _nw, st, _name in wholes if st in ("asked", "asked-held")}
-    kept = {(r[0], r[1]) for r in rows if r[3] in ("kept", "kept-held")}
+    kept = {(r[0], r[1]) for r in rows if r[3] in ("kept", "kept-held")}   # judged write by write (no theorem)
+    proved = {(r[0], r[1]) for r in rows if r[3] in ("theorem", "theorem-args")}
     wc, wk = collections.Counter(), collections.Counter()
-    for (label, func, instr), _w in ways.items():
-        if (label, func) in asked:
-            how = wstate.get((label, func, instr), "no answer")
-            wc[how] += 1
-            if (label, func) in kept:
-                wk[how] += 1
-    kinds = ("path", "header", "static", "held", "no", "no answer")
+    for (label, func, instr), w in ways.items():
+        if (label, func) in proved:
+            # Its writes are in the closed theorem; the write-by-write file was not run. What
+            # was asked of each (the first way listed is the one a proof takes when it holds).
+            wc["in a closed theorem"] += 1
+            wk[w] += 1
+        elif (label, func) in asked:
+            wc[wstate.get((label, func, instr), "no answer")] += 1
+    kinds = ("in a closed theorem", "path", "header", "static", "held", "no", "no answer")
     print(f"== their writes: {sum(wc.values())} asked: " + "; ".join(f"{k} {wc[k]}" for k in kinds)
-          + f"; in the functions kept or kept-held: {sum(wk.values())} ("
-          + ", ".join(f"{k} {wk[k]}" for k in kinds[:4]) + ")")
+          + f"; the writes in a closed theorem, by the ways asked of each: "
+          + ", ".join(f"{k} {v}" for k, v in sorted(wk.items())))
     # The writes of the functions not asked, by what could be asked of them.
     na = collections.Counter()
     for (label, func, instr), w in ways.items():

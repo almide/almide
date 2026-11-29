@@ -50,7 +50,7 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardAcquire.v \
         && coqc -Q . AlmideTrust GuardTag.v && coqc -Q . AlmideTrust GuardStatic.v \
         && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
-        && coqc -Q . AlmideTrust GuardWrites.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardWrites.v && coqc -Q . AlmideTrust GuardFunction.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v, GuardModule.v, the header, tag and static rules, GuardRulesAdequate.v and GuardWrites.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -166,25 +166,44 @@ judge)
     rc=$?
     echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
   }
-  # One module's files, in order: its sections first (M.v), then per function
-  # its body (B_<f>.v) and its paths (F_<f>.v), then the module's own bytes
-  # read against all of those (Mod.v).
+  # One module's files, in order: its sections first (M.v), its own bytes
+  # (Wasm.v) and what the closed theorems about its functions share (Ok.v:
+  # the sections are the module's, one 32-bit unshared memory, the code
+  # section's entries), then per function its body (B_<f>.v), its paths
+  # (F_<f>_<n>.v), ONE closed theorem about it (T_<f>.v) and, where that did
+  # not compile, which of its writes is not judged (K_<f>.v); then the
+  # module's bytes read against every body asked about (Mod.v).
   adqone() {
-    local d="$1" v c f t1 rc pid stop fam kb pids q
+    local d="$1" v c f t1 rc pid stop fam kb pids q okrc
     cd "$d" || return 0
     if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1; then
-      for v in F_*.v K_*.v; do [ -f "$v" ] && echo "1 0" > "${v%.v}.rc"; done
+      for v in F_*.v T_*.v K_*.v; do [ -f "$v" ] && echo "1 0" > "${v%.v}.rc"; done
       return 0
     fi
-    for v in F_*.v K_*.v; do
+    t1=$(date +%s)
+    okrc=1
+    if coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Wasm.v > Wasm.log 2>&1; then
+      timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Ok.v > Ok.log 2>&1
+      okrc=$?
+    fi
+    echo "$okrc $(( $(date +%s) - t1 ))" > Ok.rc
+    for v in F_*.v T_*.v K_*.v; do
       [ -f "$v" ] || continue
       c="${v%.v}"
       if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; continue; fi
-      # F_<function>_<n> (its paths and the three rules) and K_<function> (the
-      # function as a whole): the function's body is B_<function>, compiled once.
+      # F_<function>_<n> (its paths and the three rules), T_<function> (the
+      # closed theorem) and K_<function> (the function as a whole, write by
+      # write): the function's body is B_<function>, compiled once.
       case "$c" in
         F_*) f="${c#F_}"; f="${f%_*}" ;;
+        T_*) f="${c#T_}" ;;
         *) f="${c#K_}" ;;
+      esac
+      case "$c" in
+        # No closed theorem for a module whose Ok.v did not compile.
+        T_*) if [ "$okrc" -ne 0 ]; then echo "95 0" > "$c.rc"; : > "$c.adq"; continue; fi ;;
+        # The write-by-write file only says why a theorem did not compile.
+        K_*) if [ -f "T_$f.rc" ] && [ "$(cut -d' ' -f1 "T_$f.rc")" = 0 ]; then continue; fi ;;
       esac
       if [ ! -f "B_$f.vo" ] && ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v" > "B_$f.log" 2>&1; then
         echo "1 0" > "$c.rc"; continue
@@ -217,7 +236,7 @@ judge)
       rc=$?
       [ "$stop" -ne 0 ] && rc=$stop
       echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
-      grep -E '^(ADQ|RULE|WRITE|WHOLE) ' "$c.log" > "$c.adq" || true
+      grep -E '^(ADQ|RULE|BASE|WRITE|WHOLE|THM) |^Closed under the global context|^Axioms:' "$c.log" > "$c.adq" || true
     done
     t1=$(date +%s)
     timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Mod.v > Mod.log 2>&1
@@ -233,8 +252,12 @@ judge)
   echo "== the kernel answered the function files in $(( $(date +%s) - t0 )) s"
   while IFS= read -r d; do cat "$d"/F_*.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
     | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   function files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time (0 compiled, 124 out of time, 96 out of memory, 97 not reached)\n", mx, t }'
+  while IFS= read -r d; do cat "$d"/T_*.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
+    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   closed-theorem files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time (0 the theorem compiled, 95 the module has no Ok.v, other: it did not)\n", mx, t }'
   while IFS= read -r d; do cat "$d"/K_*.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
-    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   whole-function files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
+    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   write-by-write files (functions with no closed theorem) by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
+  while IFS= read -r d; do cat "$d"/Ok.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
+    | awk '{ c[$1]++; t += $2 } END { printf "   modules by Ok.v exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time\n", t }'
   find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') path statement(s), $LIMIT s each"
@@ -244,7 +267,7 @@ judge)
   sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
     | awk '{ c[$1]++; t += $2 } END { printf "   path statements by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 97 not reached, other: did not compile)\n", t }'
   ( cd "$OUT" && { sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt"
-                   while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq' -o -name 'K_*.rc' -o -name 'K_*.adq' -o -name 'Mod.rc' -o -name 'Mod.mod'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
+                   while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq' -o -name 'K_*.rc' -o -name 'K_*.adq' -o -name 'T_*.rc' -o -name 'T_*.adq' -o -name 'Ok.rc' -o -name 'Mod.rc' -o -name 'Mod.mod'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
       | tar -czf "rc-$SHARD.tgz" -T - ) || exit 1
   echo "   rc-$SHARD.tgz: $(du -k "$OUT/rc-$SHARD.tgz" | cut -f1) KB"
   ;;
@@ -263,8 +286,8 @@ sum)
   python3 -I "$TOOLS/adequacy_verdicts.py" "$OUT/adq" "$OUT/ranges.tsv" "$OUT/paths.tsv" || exit 1
   python3 -I "$TOOLS/whole_verdicts.py" "$OUT/adq" "$OUT/whole.tsv" || exit 1
   python3 -I "$TOOLS/module_seconds.py" "$OUT" || exit 1
-  echo "== whole functions kept, with a writing instruction (label, function, writes), first 40:"
-  awk -F'\t' '$4 == "kept" && $3 > 0 { print "   " $1 " " $2 " " $3 }' "$OUT/whole.tsv" | head -n 40
+  echo "== whole functions with a closed theorem and a writing instruction (label, function, writes, which), first 40:"
+  awk -F'\t' '($4 == "theorem" || $4 == "theorem-args") && $3 > 0 { print "   " $1 " " $2 " " $3 " " $4 }' "$OUT/whole.tsv" | head -n 40
   echo "== whole functions with a write not judged or not covered (label, function, writes, verdict), first 40:"
   awk -F'\t' '$4 == "a write not judged" || $4 == "not covered" { print "   " $1 " " $2 " " $3 " " $4 }' "$OUT/whole.tsv" | head -n 40
   echo "== paths that differ (label, function, instruction), first 40:"

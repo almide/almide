@@ -47,6 +47,25 @@ prints what the kernel could show:
                                         allocation is not shown to be one the path made
   RULE <function> <id> accepted         the rule accepts it; the two readings are not shown one
   RULE <function> <id> refused          the rule does not accept it
+  BASE <function> <id> fixed | assigned (the header rule, an address that is what a local holds)
+                                        whether the tree ever assigns that local (`never_set`,
+                                        proofs/GuardFunction.v): `fixed`, and the address is the
+                                        one the function was entered with in it (`local_kept`);
+                                        `assigned`, and the rule says nothing of what the local
+                                        holds -- it may be a position the function moves
+
+<work>/<label>/Wasm.v holds the module's bytes again, alone; <work>/<label>/Ok.v three lemmas the
+closed theorems share (the sections are the module's, `one_memory`, the code section's entries),
+and it does not compile for a module they do not hold of. <work>/<label>/T_<function>.v is ONE
+closed theorem about a function of the module, `function_keeps` or `function_keeps_args`
+(proofs/GuardFunction.v): its statement names `Wasm.wasm`, the function's number, the
+allocator's number and the heap's start. It compiles or it does not; when it does it prints
+what it rests on (`Print Assumptions`) and
+
+  THM <function> kept | kept-args
+
+K_<function>.v asks the same write by write and always compiles; it is run only where the
+theorem did not compile, to say which write is not judged:
 
   WRITE <function> <instruction> path | header | static
                                         (K_<function>.v) the write has its statement about
@@ -88,7 +107,8 @@ import wasm_read as W
 
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
-        "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardWrites.\n")
+        "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardWrites "
+        "GuardFunction.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 CHUNK = 4096        # bytes of the module in one definition
 PER = 120           # statements about a function in one file, at most
@@ -137,9 +157,11 @@ def rule_certs(stem):
             kind, num, a, p, instr = m.groups()
             cert = f"({BASE[kind].format(num)}, Z.to_nat {a}, Z.to_nat {p})"
             # `hcert_adequate` asks one computation more than the rule: an allocation the
-            # certificate names is one the path made (`fresh_at`).
+            # certificate names is one the path made (`fresh_at`). The last field: the local
+            # the certificate names, when it names one (asked besides: does the function ever
+            # assign it?).
             out[int(func)].append(("header", instr, a, p, alloc, f"hcert_ok {alloc} body {cert}",
-                                   f"fresh_at {alloc} body {cert}"))
+                                   f"fresh_at {alloc} body {cert}", None if kind == "F" else num))
             if kind == "F":
                 cand[(int(func), int(instr))].append(("head", num, a, p, alloc))
             else:
@@ -159,7 +181,7 @@ def rule_certs(stem):
                 continue
             a, p, kind, instr = c.split(":")
             out[int(func)].append(("tag", instr, a, p, alloc,
-                                   f"tcert_ok {alloc} body (Z.to_nat {a}, Z.to_nat {p}, ({kind}))", None))
+                                   f"tcert_ok {alloc} body (Z.to_nat {a}, Z.to_nat {p}, ({kind}))", None, None))
     alloc = heap = None
     for line in lines_of(stem + ".sta"):
         t = line.split()
@@ -171,7 +193,7 @@ def rule_certs(stem):
             for c in certs.split():
                 a, p, instr = c.split(":")
                 out[int(func)].append(("static", instr, a, p, alloc,
-                                       f"scert_ok {alloc} ({heap}) body (Z.to_nat {a}, Z.to_nat {p})", None))
+                                       f"scert_ok {alloc} ({heap}) body (Z.to_nat {a}, Z.to_nat {p})", None, None))
                 cand[(int(func), int(instr))].append(("stat", a, p, alloc))
     return out, cand, heap
 
@@ -282,6 +304,54 @@ def whole_file(func, alloc, heap, asks):
     return "".join(out)
 
 
+def theorem_file(func, alloc, heap, asks):
+    """T_<function>.v: ONE closed theorem about this function OF THIS MODULE
+    (proofs/GuardFunction.v). Its statement names the module's bytes (`Wasm.wasm`), the
+    function's number, the allocator's number and the heap's start, and nothing else:
+    `function_keeps` when no write needs a local named, else `function_keeps_args` (every local
+    named is one the tree never assigns, `args_only`). The file compiles only if the kernel
+    proved it; `Print Assumptions` then says what it rests on, and the last line is printed."""
+    with_held = any(not alts for _k, _fi, _p, alts, _held in asks)
+    out = [HEAD, f"From W Require Import M B_{func}.\nFrom W Require Wasm Ok.\n", OPEN,
+           "Definition tree : list node := tree_or_nil types imps funcs body.\n\n"]
+    certs, terms, steps = [], [], []
+    for j, (_k, fi, p, alts, held) in enumerate(asks):
+        if alts:
+            script = "first [ " + " | ".join(f"({s})" for _kind, s in alts) + " ]"
+            steps.append(f"  assert (Hw{j} : judged {alloc} ({heap}) tree (Z.to_nat {p}, {fi})) by ({script}).\n")
+            certs.append(f"(Z.to_nat {p}, {fi}, None)" if with_held else f"(Z.to_nat {p}, {fi})")
+            terms.append(f"(judged_plain _ _ _ _ _ Hw{j})" if with_held else f"Hw{j}")
+        else:
+            local, script = held
+            steps.append(f"  assert (Hw{j} : judged_h {alloc} ({heap}) tree (Z.to_nat {p}, {fi}, Some ({local}))) "
+                         f"by ({script}).\n")
+            certs.append(f"(Z.to_nat {p}, {fi}, Some ({local}))")
+            terms.append(f"Hw{j}")
+    jl = "[" + "; ".join(certs) + "]"
+    term = "".join(f"(Forall_cons _ {t} " for t in terms) + "(Forall_nil _)" + ")" * len(terms)
+    if with_held:
+        stmt = f"function_keeps_args Wasm.wasm {func} {alloc} ({heap}) {jl}"
+        close = (f"  apply (function_keeps_args_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
+                 "           Ok.memory_ok Ok.sections_ok);\n"
+                 "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
+                 f"    | exact {term} | vm_compute; reflexivity ].\n")
+        tag = "kept-args"
+    else:
+        stmt = f"function_keeps Wasm.wasm {func} {alloc} ({heap})"
+        close = (f"  apply (function_keeps_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
+                 "           Ok.memory_ok Ok.sections_ok);\n"
+                 "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
+                 f"    | exact {term} ].\n")
+        tag = "kept"
+    out += [f"Theorem whole : {stmt}.\nProof.\n",
+            "  assert (Hread : tree_of types imps funcs body = Some tree) by (apply tree_read_some; vm_compute; reflexivity).\n",
+            "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
+    out += steps
+    out += [close, "Qed.\n\nPrint Assumptions whole.\n\n",
+            f"Goal True. idtac \"THM\" \"{func}\" \"{tag}\". exact I. Qed.\n"]
+    return "".join(out)
+
+
 def main():
     work = sys.argv[1]
     rows, rules, files, nfuncs = [], [], 0, 0
@@ -318,13 +388,31 @@ def main():
         # The module's own bytes, and the kernel's reading of them against what M.v and every
         # B_<function>.v hold (proofs/GuardModule.v). A file of its own: the function files do
         # not load the module.
+        # Wasm.v: the module's bytes and nothing else. Ok.v: what the closed theorems about
+        # its functions (T_<function>.v) all use, proved once -- the sections are what M.v
+        # says, the module has one 32-bit unshared memory, and the code section's entries as
+        # the kernel computed them. A module Ok.v does not compile for has no closed theorem.
+        chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
+        with open(f"{d}/Wasm.v", "w", encoding="utf-8") as f:
+            f.write("From Stdlib Require Import ZArith List.\n" + OPEN
+                    + "".join(f"Definition c{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks))
+                    + "Definition wasm : list Z := " + " ++ ".join(f"c{i}" for i in range(len(chunks))) + ".\n")
+        with open(f"{d}/Ok.v", "w", encoding="utf-8") as f:
+            f.write("From Stdlib Require Import ZArith List.\n"
+                    "From AlmideTrust Require Import GuardWindow GuardSigs GuardModule GuardFunction.\n"
+                    "From W Require M Wasm.\n" + OPEN
+                    + "Lemma sections_ok : module_ok Wasm.wasm M.types M.imps M.funcs = true.\n"
+                      "Proof. vm_compute. reflexivity. Qed.\n"
+                      "Lemma memory_ok : one_memory Wasm.wasm = true.\n"
+                      "Proof. vm_compute. reflexivity. Qed.\n"
+                      "Definition code_v : option (nat * list (list Z)) :=\n"
+                      "  Eval vm_compute in code_of (sections_of Wasm.wasm).\n"
+                      "Lemma code_ok : code_of (sections_of Wasm.wasm) = code_v.\n"
+                      "Proof. vm_compute. reflexivity. Qed.\n")
         mod = ["From Stdlib Require Import ZArith List.\n",
                "From AlmideTrust Require Import GuardWindow GuardSigs GuardModule.\n",
-               "From W Require M" + "".join(f" B_{func}" for func in asked) + ".\n", OPEN]
-        chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
-        for i, c in enumerate(chunks):
-            mod.append(f"Definition c{i} : list Z := {lit(c)}.\n")
-        mod.append("Definition wasm : list Z := " + " ++ ".join(f"c{i}" for i in range(len(chunks))) + ".\n")
+               "From W Require M" + "".join(f" B_{func}" for func in asked) + ".\n",
+               "From W Require Import Wasm.\n", OPEN]
         mod.append("Definition code : option (nat * list (list Z)) := code_of (sections_of wasm).\n\n")
         mod.append("Goal True.\n"
                    "  tryif (assert (module_ok wasm M.types M.imps M.funcs = true) by (vm_compute; reflexivity))\n"
@@ -368,6 +456,9 @@ def main():
             else:
                 with open(f"{d}/K_{func}.v", "w", encoding="utf-8") as f:
                     f.write(whole_file(func, alloc_f, heap, asks))
+                # The same as ONE closed theorem about this function of this module.
+                with open(f"{d}/T_{func}.v", "w", encoding="utf-8") as f:
+                    f.write(theorem_file(func, alloc_f, heap, asks))
                 # `asked-held`: some write of it is asked as a write into the header of what a
                 # local holds (`keeps_but_held`); `asked`: none is (`keeps_others`).
                 wholes.append((label, str(func), str(len(asks)),
@@ -386,8 +477,12 @@ def main():
                     out.append(whole_line)
                 for what, item in items[lo:lo + step]:
                     if what == "rule":
-                        rule, instr, a, p, alloc, check, also = item
+                        rule, instr, a, p, alloc, check, also, local = item
                         rid += 1
+                        if local is not None:
+                            out.append(f"  tryif (assert (never_set tree {local} = true) by (vm_compute; reflexivity))\n"
+                                       f"  then idtac \"BASE\" \"{func}\" \"r{rid}\" \"fixed\"\n"
+                                       f"  else idtac \"BASE\" \"{func}\" \"r{rid}\" \"assigned\".\n")
                         same = f"idtac \"RULE\" \"{func}\" \"r{rid}\" \"same\""
                         if also:
                             same = (f"(tryif (assert ({also} = true) by (vm_compute; reflexivity))\n"
