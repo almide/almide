@@ -19,6 +19,10 @@ what it rests on and
 
   SET <members> <members with a writing instruction> <members that call a member>
 
+A second set, SA (SA.v, SA.tsv, SA.why, the line `SETA ...`), may besides hold a function whose
+closed theorem names locals (`THM <f> kept-args`): proofs/GuardComposeArgs.v's `set_keeps_a`,
+whose members come with the certificates of their writes (each file's `certs`, `is_judged_a`).
+
 No S.v is written when the set is empty. <adq dir>/<label>/S.tsv lists the members proposed
 (function, T | N, writing instructions, whether it calls a member), and S.why, for the
 candidates with a writing instruction left out, what they call that kept them out (a count
@@ -35,7 +39,7 @@ import sys
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
         "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardWrites "
-        "GuardFunction GuardCompose GuardSet.\n")
+        "GuardFunction GuardCompose GuardSet GuardCalls GuardComposeArgs.\n")
 
 
 def proved(d, name, line):
@@ -65,7 +69,7 @@ def main():
         if t[0] == label:
             rows[int(t[1])] = t
     alloc = heap = None
-    cand, calls, kinds = {}, {}, {}
+    every, calls, kinds = {}, {}, {}
     for g, t in rows.items():
         _label, _g, kind, a, h, callees, bad, nw = t[:8]
         kinds[g] = kind
@@ -75,72 +79,91 @@ def main():
         if bad == "1" or kind == "I":
             continue
         if kind == "T" and proved(d, f"T_{g}", f"THM {g} kept"):
-            cand[g] = ("T", int(nw))
+            every[g] = ("T", int(nw))
         elif kind == "N" and proved(d, f"N_{g}", f"NOW {g} judged"):
-            cand[g] = ("N", int(nw))
-    member = set(cand) - {alloc}
-    changed = True
-    while changed:
-        changed = False
-        for g in sorted(member):
-            if any(c != alloc and c not in member for c in calls[g]):
-                member.discard(g)
-                changed = True
-    why = collections.Counter()
-    for g in sorted(set(cand) - member):
-        if cand[g][1] == 0:
-            continue
-        for c in calls[g]:
-            if c == alloc or c in member:
+            every[g] = ("N", int(nw))
+        elif proved(d, f"T_{g}", f"THM {g} kept-args"):
+            every[g] = ("A", int(nw))
+
+    def one_set(name, line, cand, argsform):
+        """Choose the set among `cand`, write <name>.tsv / <name>.why, and <name>.v when it is
+        not empty. `argsform`: GuardComposeArgs.v's statement (members with certificates)."""
+        member = set(cand) - {alloc}
+        changed = True
+        while changed:
+            changed = False
+            for g in sorted(member):
+                if any(c != alloc and c not in member for c in calls[g]):
+                    member.discard(g)
+                    changed = True
+        why = collections.Counter()
+        for g in sorted(set(cand) - member):
+            if cand[g][1] == 0:
                 continue
-            if c in cand:
-                why["a candidate left out"] += 1
-            elif c not in rows:
-                why["not read"] += 1
-            elif kinds[c] == "I":
-                why["an import"] += 1
-            elif rows[c][6] == "1":
-                why["a call through a table or memory.grow inside"] += 1
-            elif proved(d, f"T_{c}", f"THM {c} kept-args") or proved(d, f"T_{c}", f"THM {c} kept-given"):
-                why["a theorem that names a local"] += 1
-            elif not os.path.exists(f"{d}/T_{c}.rc"):
-                why["a write no statement is asked of"] += 1
-            elif has_line(f"{d}/K_{c}.adq", f"WHOLE {c} kept-held"):
-                why["a write at what a local it assigns holds"] += 1
-            else:
-                why["a write not judged"] += 1
-    with open(f"{d}/S.why", "w", encoding="utf-8") as f:
-        for k, v in why.most_common():
-            f.write(f"WHY {k}\t{v}\n")
-    order = sorted(member)
-    with open(f"{d}/S.tsv", "w", encoding="utf-8") as f:
+            for c in calls[g]:
+                if c == alloc or c in member:
+                    continue
+                if c in cand:
+                    why["a candidate left out"] += 1
+                elif c not in rows:
+                    why["not read"] += 1
+                elif kinds[c] == "I":
+                    why["an import"] += 1
+                elif rows[c][6] == "1":
+                    why["a call through a table or memory.grow inside"] += 1
+                elif proved(d, f"T_{c}", f"THM {c} kept-args") or proved(d, f"T_{c}", f"THM {c} kept-given"):
+                    why["a theorem that names a local"] += 1
+                elif not os.path.exists(f"{d}/T_{c}.rc"):
+                    why["a write no statement is asked of"] += 1
+                elif has_line(f"{d}/K_{c}.adq", f"WHOLE {c} kept-held"):
+                    why["a write at what a local it assigns holds"] += 1
+                else:
+                    why["a write not judged"] += 1
+        with open(f"{d}/{name}.why", "w", encoding="utf-8") as f:
+            for k, v in why.most_common():
+                f.write(f"WHY {k}\t{v}\n")
+        order = sorted(member)
+        with open(f"{d}/{name}.tsv", "w", encoding="utf-8") as f:
+            for g in order:
+                f.write(f"{g}\t{cand[g][0]}\t{cand[g][1]}\t{1 if any(c in member for c in calls[g]) else 0}\n")
+        if not order or alloc is None:
+            return
+        # A function with a theorem that names locals has its file under T_ as well.
+        mod = {g: ("N" if cand[g][0] == "N" else "T") + f"_{g}" for g in order}
+        out = [HEAD, "From W Require Wasm Ok" + "".join(f" {mod[g]}" for g in order) + ".\n",
+               "Import ListNotations.\nOpen Scope Z_scope.\n\n"]
+        if argsform:
+            lst = "[" + "; ".join(f"({g}, {mod[g]}.certs)" for g in order) + "]"
+            out += [f"Definition members : list (Z * list wcert) := {lst}.\n\n",
+                    f"Theorem set : set_keeps_a Wasm.wasm {alloc} members.\nProof.\n",
+                    f"  apply (set_keeps_a_intro Wasm.wasm {alloc} ({heap}) members Ok.memory_ok Ok.heap_ok).\n",
+                    "  - unfold set_closed_a, closed_in, members. cbn [map fst].\n"]
+        else:
+            lst = "[" + "; ".join(str(g) for g in order) + "]"
+            out += [f"Definition members : list Z := {lst}.\n\n",
+                    f"Theorem set : set_keeps Wasm.wasm {alloc} members.\nProof.\n",
+                    f"  apply (set_keeps_intro Wasm.wasm {alloc} ({heap}) members Ok.memory_ok Ok.heap_ok).\n",
+                    "  - unfold set_closed, closed_in, members.\n"]
         for g in order:
-            f.write(f"{g}\t{cand[g][0]}\t{cand[g][1]}\t{1 if any(c in member for c in calls[g]) else 0}\n")
-    if not order or alloc is None:
-        return
-    mod = {g: f"{cand[g][0]}_{g}" for g in order}
-    lst = "[" + "; ".join(str(g) for g in order) + "]"
-    out = [HEAD, "From W Require Wasm Ok" + "".join(f" {mod[g]}" for g in order) + ".\n",
-           "Import ListNotations.\nOpen Scope Z_scope.\n\n",
-           f"Definition members : list Z := {lst}.\n\n",
-           f"Theorem set : set_keeps Wasm.wasm {alloc} members.\nProof.\n",
-           f"  apply (set_keeps_intro Wasm.wasm {alloc} ({heap}) members Ok.memory_ok Ok.heap_ok).\n",
-           "  - unfold set_closed, closed_in, members.\n"]
-    for g in order:
-        out.append(f"    refine (Forall_cons _ (ex_intro _ {mod[g]}.tree (conj {mod[g]}.tree_ok _)) _); "
-                   "[vm_compute; reflexivity |].\n")
-    out.append("    exact (Forall_nil _).\n  - unfold set_judged, members.\n")
-    for g in order:
-        out.append(f"    apply Forall_cons; [exact {mod[g]}.is_judged |].\n")
-    out.append("    exact (Forall_nil _).\nQed.\n\nPrint Assumptions set.\n\n")
-    with_w = sum(1 for g in order if cand[g][1] > 0)
-    calling = sum(1 for g in order if any(c in member for c in calls[g]))
-    # The first number is the kernel's count of the list the theorem names; the other two
-    # are this script's (S.tsv).
-    out.append("Goal True. let n := eval vm_compute in (Z.of_nat (length members)) in "
-               f"idtac \"SET\" n \"{with_w}\" \"{calling}\". exact I. Qed.\n")
-    with open(f"{d}/S.v", "w", encoding="utf-8") as f:
-        f.write("".join(out))
+            out.append(f"    refine (Forall_cons _ (ex_intro _ {mod[g]}.tree (conj {mod[g]}.tree_ok _)) _); "
+                       "[vm_compute; reflexivity |].\n")
+        out.append("    exact (Forall_nil _).\n  - unfold " + ("set_judged_a" if argsform else "set_judged") + ", members.\n")
+        for g in order:
+            out.append(f"    apply Forall_cons; [exact {mod[g]}." + ("is_judged_a" if argsform else "is_judged") + " |].\n")
+        out.append("    exact (Forall_nil _).\nQed.\n\nPrint Assumptions set.\n\n")
+        with_w = sum(1 for g in order if cand[g][1] > 0)
+        calling = sum(1 for g in order if any(c in member for c in calls[g]))
+        # The first number is the kernel's count of the list the theorem names; the other
+        # two are this script's (<name>.tsv).
+        out.append("Goal True. let n := eval vm_compute in (Z.of_nat (length members)) in "
+                   f"idtac \"{line}\" n \"{with_w}\" \"{calling}\". exact I. Qed.\n")
+        with open(f"{d}/{name}.v", "w", encoding="utf-8") as f:
+            f.write("".join(out))
+
+    # S: no member's theorem names a local (GuardSet.v). SA: a member may write the twelve
+    # bytes at an address it was handed (GuardComposeArgs.v).
+    one_set("S", "SET", {g: v for g, v in every.items() if v[0] != "A"}, False)
+    one_set("SA", "SETA", every, True)
 
 
 if __name__ == "__main__":

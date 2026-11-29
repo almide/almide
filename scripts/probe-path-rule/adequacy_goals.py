@@ -139,7 +139,7 @@ import wasm_read as W
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
         "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardWrites "
-        "GuardFunction GuardBlocks GuardThrough GuardCompose GuardCalls.\n")
+        "GuardFunction GuardBlocks GuardThrough GuardCompose GuardCalls GuardSet GuardComposeArgs.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 # In a file about one function: its tree is the one the kernel reads from the module's bytes.
 TREE_OK = ("Lemma tree_ok : module_tree Wasm.wasm {func} = Some tree.\nProof.\n"
@@ -480,28 +480,38 @@ def theorem_file(func, alloc, heap, asks):
     # `Ok.heap_ok`: function `alloc` is the proven allocator and `heap` is what its frontier
     # global starts as -- so neither number is taken from this script.
     if with_held:
-        # The premise about calls is said of the calls the run makes, each leaving the bytes
-        # as it found them (proofs/GuardCalls.v).
-        stmt = f"function_keeps_args_through Wasm.wasm {func} {alloc} {jl}"
-        close = (f"  apply (function_keeps_args_through_intro Wasm.wasm types imps funcs {func} body tree {alloc} ({heap}) {jl}\n"
-                 "           Ok.memory_ok Ok.heap_ok Ok.sections_ok);\n"
-                 "    [ rewrite Ok.code_ok; vm_compute; reflexivity | exact Hread | exact Hinc | vm_compute; reflexivity\n"
-                 f"    | exact {term} | vm_compute; reflexivity ].\n")
+        # What is computed and proved of the function with its certificates
+        # (`function_judged_a`: the theorems through the calls that take such callees start
+        # from it, proofs/GuardComposeArgs.v), then the closed theorem about its runs. The
+        # premise about calls is said of the calls the run makes, each leaving the bytes as
+        # it found them (proofs/GuardCalls.v).
         tag = "kept-args"
-        out += [f"Theorem whole : {stmt}.\nProof.\n",
-                "  assert (Hread : tree_of types imps funcs body = Some tree) by (apply tree_read_some; vm_compute; reflexivity).\n",
+        out += [f"Definition certs : list wcert := {jl}.\n\n",
+                f"Theorem is_judged_a : function_judged_a Wasm.wasm {func} {alloc} ({heap}) certs.\nProof.\n",
                 "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
         out += steps
+        out += ["  exists tree. split; [exact tree_ok | split; [vm_compute; reflexivity | split; "
+                f"[exact {term} | vm_compute; reflexivity]]].\nQed.\n\n",
+                f"Theorem whole : function_keeps_args_through Wasm.wasm {func} {alloc} certs.\nProof.\n"]
+        close = "  exact (judged_a_keeps _ _ _ _ _ Ok.memory_ok Ok.heap_ok is_judged_a).\n"
     else:
         # First what is computed and proved of the function (`function_judged`: the theorems
-        # through the calls start from it, GuardSet.v), then the closed theorem about its runs.
+        # through the calls start from it, GuardSet.v; and the same with certificates that
+        # name no local, for GuardComposeArgs.v), then the closed theorem about its runs.
         tag = "kept"
-        out += [f"Theorem is_judged : function_judged Wasm.wasm {func} {alloc} ({heap}).\nProof.\n",
+        out += [f"Definition certs0 : list (nat * fin) := {jl}.\n\n",
+                "Lemma covered_ok : covered tree certs0 = true.\nProof. vm_compute. reflexivity. Qed.\n\n",
+                f"Lemma judged_all : Forall (judged {alloc} ({heap}) tree) certs0.\nProof.\n",
                 "  assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity).\n"]
         out += steps
-        out += [f"  exists tree, {jl}. split; [exact tree_ok | split; [vm_compute; reflexivity | exact {term}]].\nQed.\n\n",
+        out += [f"  exact {term}.\nQed.\n\n",
+                f"Theorem is_judged : function_judged Wasm.wasm {func} {alloc} ({heap}).\nProof.\n"
+                "  exists tree, certs0. split; [exact tree_ok | split; [exact covered_ok | exact judged_all]].\nQed.\n\n",
+                "Definition certs : list wcert := plain_certs certs0.\n\n",
+                f"Theorem is_judged_a : function_judged_a Wasm.wasm {func} {alloc} ({heap}) certs.\nProof.\n"
+                "  exact (judged_a_of_pure _ _ _ _ _ _ tree_ok covered_ok judged_all).\nQed.\n\n",
                 f"Theorem whole : function_keeps_through Wasm.wasm {func} {alloc}.\nProof.\n"]
-        close = f"  exact (judged_keeps_through _ _ _ _ Ok.memory_ok Ok.heap_ok is_judged).\n"
+        close = "  exact (judged_keeps_through _ _ _ _ Ok.memory_ok Ok.heap_ok is_judged).\n"
     # After the theorem: what the tree calls (`calls_only`, computed by the kernel). `none`:
     # no call and no `memory.grow`; `allocator`: nothing but the allocator; `others`.
     out += [close, "Qed.\n\nPrint Assumptions whole.\n\n",
@@ -524,6 +534,10 @@ def quiet_file(func, alloc, heap):
                     TREE_OK.format(func=func),
                     f"Theorem is_judged : function_judged Wasm.wasm {func} {alloc} ({heap}).\nProof.\n"
                     "  exists tree, []. split; [exact tree_ok | split; [vm_compute; reflexivity | exact (Forall_nil _)]].\n"
+                    "Qed.\n\n"
+                    "Definition certs : list wcert := plain_certs [].\n\n"
+                    f"Theorem is_judged_a : function_judged_a Wasm.wasm {func} {alloc} ({heap}) certs.\nProof.\n"
+                    "  apply (judged_a_of_pure _ _ _ _ tree []); [exact tree_ok | vm_compute; reflexivity | exact (Forall_nil _)].\n"
                     "Qed.\n\nPrint Assumptions is_judged.\n\n"
                     f"Goal True. idtac \"NOW\" \"{func}\" \"judged\". exact I. Qed.\n"])
 
