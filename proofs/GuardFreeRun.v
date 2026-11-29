@@ -20,6 +20,12 @@
                       class's list), `block` being what local 0 held on entry,
                       and the bytes 48..99 (the thirteen list heads).
 
+     `free_small_block`
+                    which runs those are, by the state they start in: when
+                    `i32.clz` means the count of leading zeros and the
+                    capacity word of the block (at `block + 8`) is at most
+                    65520, no run comes to byte 40.
+
    So of such a run the premise is a theorem, for every byte that is not the
    freed block's first payload word and not below 100.
 
@@ -365,6 +371,190 @@ Proof.
   - intros s' Hs' z Hz.
     refine (proj2 (free_writes uo bo O fuel s tr o Hr Hs z (Hfirst z Hz) _) s' Hs').
     intro Hc. specialize (Hlow z Hz). lia.
+Qed.
+
+(* ══ WHICH RUNS STAY OFF THE LARGE LIST, BY THE BLOCK'S CAPACITY ═══════ *)
+
+(* `free_writes` asks of the RUN that it not come to the large list's
+   branch. Said of the state it starts in: when `i32.clz` means the count of
+   leading zeros and the block's capacity word (at `block + 8`) is at most
+   65520, no run comes there. *)
+Definition clz_means (uo : Z -> Z -> Z) : Prop :=
+  forall v, 0 < v < M32 -> uo 103 v = 31 - Z.log2 v.
+
+Lemma small_class : forall uo bo cap,
+  clz_means uo ->
+  0 <= cap <= 65520 ->
+  (u32 (bsem bo BLtU32 (bsem bo BAnd32 (bsem bo BAdd32 cap 15) 4294967292) 16) =? 0) = true ->
+  (u32 (bsem bo BGeU32
+          (bsem bo BSub32 28
+             (usem uo (UOther 103)
+                (bsem bo BSub32 (bsem bo BAnd32 (bsem bo BAdd32 cap 15) 4294967292) 1)))
+          13) =? 0) = true.
+Proof.
+  intros uo bo cap Hclz Hcap H16. cbn [bsem usem] in *.
+  assert (Ha : u32 ((u32 cap + u32 15) mod M32) = cap + 15).
+  { unfold u32, M32. rewrite (Z.mod_small cap) by lia. change (15 mod 4294967296) with 15.
+    rewrite (Z.mod_small (cap + 15)) by lia. rewrite (Z.mod_small (cap + 15)) by lia. reflexivity. }
+  rewrite Ha in *. change (u32 4294967292) with 4294967292 in *.
+  set (T := Z.land (cap + 15) 4294967292) in *.
+  assert (HT0 : 0 <= T). { subst T. apply Z.land_nonneg. left. lia. }
+  assert (HTlog : Z.log2 T <= 15).
+  { pose proof (Z.log2_land (cap + 15) 4294967292 ltac:(lia) ltac:(lia)) as Hl. fold T in Hl.
+    assert (Hm : Z.log2 (cap + 15) <= Z.log2 65535) by (apply Z.log2_le_mono; lia).
+    replace (Z.log2 65535) with 15 in Hm by reflexivity. lia. }
+  assert (HT16 : 16 <= u32 T).
+  { destruct (u32 T <? u32 16) eqn:E; [vm_compute in H16; discriminate H16 |].
+    apply Z.ltb_ge in E. change (u32 16) with 16 in E. exact E. }
+  assert (HTpos : 0 < T).
+  { destruct (Z.eq_dec T 0) as [E0 | E0]; [| lia].
+    rewrite E0 in HT16. change (u32 0) with 0 in HT16. lia. }
+  assert (HTlt : T < 65536). { change 65536 with (2 ^ 16). apply Z.log2_lt_pow2; lia. }
+  assert (HuT : u32 T = T). { unfold u32, M32. apply Z.mod_small. lia. }
+  rewrite HuT in *. change (u32 1) with 1. change (u32 28) with 28. change (u32 13) with 13.
+  rewrite (Z.mod_small (T - 1)) by (unfold M32; lia).
+  rewrite (Hclz (T - 1)) by (unfold M32; lia).
+  assert (HL : 3 <= Z.log2 (T - 1) <= 15).
+  { split.
+    - replace 3 with (Z.log2 15) by reflexivity. apply Z.log2_le_mono. lia.
+    - pose proof (Z.log2_le_mono (T - 1) T ltac:(lia)). lia. }
+  set (L := Z.log2 (T - 1)) in *.
+  replace (u32 (31 - L)) with (31 - L) by (unfold u32, M32; rewrite Z.mod_small; lia).
+  replace ((28 - (31 - L)) mod M32) with (L - 3) by (unfold M32; rewrite Z.mod_small; lia).
+  replace (u32 (L - 3)) with (L - 3) by (unfold u32, M32; rewrite Z.mod_small; lia).
+  replace (L - 3 <? 13) with true by (symmetry; apply Z.ltb_lt; lia).
+  reflexivity.
+Qed.
+
+Section FreeNever.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable O : orc.
+
+(* Run from `x`, the list `ns` does not come to the large list's branch. *)
+Definition NV (f : nat) (ns : list node) (x : cst) : Prop :=
+  forall t o, run uo bo O f ns x = (t, o) -> forall y, ~ In (free_large, y) t.
+
+Lemma NV_zero : forall ns x, NV 0 ns x.
+Proof. intros ns x t o H y. cbn [run] in H. injection H as <- _. intros []. Qed.
+
+Lemma NV_nil : forall f x, NV f [] x.
+Proof. intros [|f] x t o H y; cbn [run] in H; injection H as <- _; intros []. Qed.
+
+Lemma NV_plain : forall f p i r x,
+  Nat.eqb p free_large = false ->
+  (forall x', pstep1 uo bo i x = Some x' -> NV f r x') ->
+  NV (S f) (NPlain p i :: r) x.
+Proof.
+  intros f p i r x Hp Hk t o H y Hin. cbn [run node_run] in H.
+  destruct (pstep1 uo bo i x) as [x'|] eqn:E.
+  - destruct (run uo bo O f r x') as [t2 o2] eqn:E2. injection H as <- _.
+    destruct Hin as [Hq | Hq].
+    + injection Hq as Hq _. rewrite Hq, Nat.eqb_refl in Hp. discriminate Hp.
+    + exact (Hk x' eq_refl t2 o2 E2 y Hq).
+  - injection H as <- _. destruct Hin as [Hq | []].
+    injection Hq as Hq _. rewrite Hq, Nat.eqb_refl in Hp. discriminate Hp.
+Qed.
+
+Lemma NV_if_not : forall f p thn r x c st,
+  cstk x = c :: st ->
+  (u32 c =? 0) = true ->
+  Nat.eqb p free_large = false ->
+  NV f r (with_stk (with_stk x []) st) ->
+  NV (S f) (NIf p false false thn [] :: r) x.
+Proof.
+  intros f p thn r x c st Es Ec Hp Hk t o H y Hin.
+  destruct f as [|f'].
+  - rewrite (run_if_one uo bo O p false false thn [] r x c st Es) in H. injection H as <- _.
+    destruct Hin as [Hq | []]. injection Hq as Hq _. rewrite Hq, Nat.eqb_refl in Hp. discriminate Hp.
+  - rewrite (run_if_skip uo bo O f' p thn r x c st Es Ec) in H.
+    destruct (run uo bo O (S f') r (with_stk (with_stk x []) st)) as [t2 o2] eqn:E2. injection H as <- _.
+    destruct Hin as [Hq | Hq].
+    + injection Hq as Hq _. rewrite Hq, Nat.eqb_refl in Hp. discriminate Hp.
+    + exact (Hk t2 o2 E2 y Hq).
+Qed.
+
+Lemma NV_if_ret : forall f p q r x c st,
+  cstk x = c :: st ->
+  Nat.eqb p free_large = false ->
+  Nat.eqb q free_large = false ->
+  ((u32 c =? 0) = true -> NV f r (with_stk (with_stk x []) st)) ->
+  NV (S f) (NIf p false false [NReturn q] [] :: r) x.
+Proof.
+  intros f p q r x c st Es Hp Hq0 Hk.
+  destruct (u32 c =? 0) eqn:Ec; [exact (NV_if_not f p _ r x c st Es Ec Hp (Hk eq_refl)) |].
+  intros t o H y Hin. destruct f as [|f'].
+  - rewrite (run_if_one uo bo O p false false [NReturn q] [] r x c st Es) in H. injection H as <- _.
+    destruct Hin as [Hq | []]. injection Hq as Hq _. rewrite Hq, Nat.eqb_refl in Hp. discriminate Hp.
+  - rewrite (run_if_ret uo bo O f' p q r x c st Es Ec) in H. injection H as <- _.
+    destruct Hin as [Hq | [Hq | []]]; injection Hq as Hq _.
+    + rewrite Hq, Nat.eqb_refl in Hp. discriminate Hp.
+    + rewrite Hq, Nat.eqb_refl in Hq0. discriminate Hq0.
+Qed.
+
+End FreeNever.
+
+Ltac nstep :=
+  match goal with
+  | |- NV _ _ _ ?f (NPlain _ _ :: _) _ =>
+      let f' := fresh "f" in
+      destruct f as [|f']; [apply NV_zero |];
+      apply NV_plain;
+      [ reflexivity
+      | let x' := fresh "x" in
+        let E := fresh "E" in
+        intros x' E; cbn -[mload mstore bsem usem u32] in E;
+        unfold with_stk in E; cbn [cloc cstk cmem cglo cev] in E;
+        apply some_eq in E; subst x' ]
+  end.
+
+Ltac nfuel :=
+  match goal with
+  | |- NV _ _ _ ?f _ _ => let f' := fresh "f" in destruct f as [|f']; [apply NV_zero |]
+  end.
+
+Theorem free_small_block : forall uo bo O fuel s tr o,
+  clz_means uo ->
+  mload (cmem s) 40 (u32 (cloc s 0) + 8) <= 65520 ->
+  run uo bo O fuel free_tree s = (tr, o) ->
+  forall y, ~ In (free_large, y) tr.
+Proof.
+  intros uo bo O fuel s tr o Hclz Hcap. revert tr o.
+  change (NV uo bo O fuel free_tree s). unfold free_tree.
+  pose proof (mload32_range (cmem s) (u32 (cloc s 0) + 8)) as Hr.
+  do 10 nstep.
+  nfuel.
+  eapply NV_if_ret;
+    [ cbn [cstk]; reflexivity | reflexivity | reflexivity
+    | intros Hc1; unfold with_stk; cbn [cloc cstk cmem cglo cev] ].
+  do 10 nstep.
+  nfuel.
+  eapply NV_if_not;
+    [ cbn [cstk]; reflexivity
+    | exact (small_class uo bo _ Hclz (conj (proj1 Hr) Hcap) Hc1)
+    | reflexivity
+    | unfold with_stk; cbn [cloc cstk cmem cglo cev] ].
+  do 13 nstep.
+  apply NV_nil.
+Qed.
+
+Print Assumptions free_small_block.
+
+(* `free_writes` with its premise about the run replaced by one about the
+   state the run starts in. *)
+Corollary free_writes_by_capacity : forall uo bo O fuel s tr o,
+  clz_means uo ->
+  mload (cmem s) 40 (u32 (cloc s 0) + 8) <= 65520 ->
+  run uo bo O fuel free_tree s = (tr, o) ->
+  forall z,
+    ~ (u32 (cloc s 0) + 12 <= z < u32 (cloc s 0) + 16) ->
+    ~ (48 <= z < 100) ->
+    (forall q y, In (q, y) tr -> cmem y z = cmem s z)
+    /\ (forall s', outst o s' -> cmem s' z = cmem s z).
+Proof.
+  intros uo bo O fuel s tr o Hclz Hcap Hr z Hz1 Hz2.
+  exact (free_writes uo bo O fuel s tr o Hr (free_small_block uo bo O fuel s tr o Hclz Hcap Hr) z Hz1 Hz2).
 Qed.
 
 (* Two runs the kernel computes, from a state whose block's capacity word
