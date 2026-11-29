@@ -16,12 +16,16 @@
 #       Build every fixture of crates/almide-wasm/tests/golden/witness-fixtures.txt
 #       as the wall does, cut each module's paths, and write the path rule's
 #       statements (<dir>/goals) and the per-function files (<dir>/adq), and
-#       <dir>/adequacy-goals.tgz holding all of it.
+#       <dir>/adequacy-goals.tgz holding all of it; the modules themselves go
+#       to <dir>/adequacy-modules.tgz.
 #   scripts/probe-adequacy.sh judge <dir> <shard> <of>
 #       Compile the proofs, then ask the kernel every path statement whose
 #       number is <shard> modulo <of> (PATH_GOAL_SECONDS, 45, each) and every
 #       module's function files whose module number is <shard> modulo <of>
-#       (ADQ_SECONDS, 300, each). Writes <dir>/rc-<shard>.tgz.
+#       (ADQ_SECONDS, 300, each; one that comes to hold more than ADQ_KB
+#       kilobytes, 3300000, is stopped and answers 96: four at a time must fit
+#       the runner, and a runner out of memory loses the whole shard).
+#       Writes <dir>/rc-<shard>.tgz.
 #   scripts/probe-adequacy.sh sum <dir>
 #       With every shard's answers in place: the totals.
 set -uo pipefail
@@ -121,6 +125,14 @@ cut)
   echo "   $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path statement file(s), $(du -sm "$OUT/goals" | cut -f1) MB; $(find "$OUT/adq" -name 'F_*.v' | wc -l | tr -d ' ') function file(s), $(du -sm "$OUT/adq" | cut -f1) MB"
   tar -C "$OUT" -czf "$OUT/adequacy-goals.tgz" goals adq modules.tsv || exit 1
   echo "   adequacy-goals.tgz: $(du -m "$OUT/adequacy-goals.tgz" | cut -f1) MB"
+  # The modules themselves, for scripts/probe-diff-ref.sh (list.tsv: fixture,
+  # label; m/<label>.wasm).
+  mkdir -p "$OUT/keep/m"
+  awk -F'\t' '$3 == "ok" { print $2 "\t" $1 }' "$OUT/modules.tsv" > "$OUT/keep/list.tsv"
+  while IFS=$'\t' read -r _f m; do cp "$OUT/mods/$m/a.wasm" "$OUT/keep/m/$m.wasm" || exit 1; done < "$OUT/keep/list.tsv"
+  git rev-parse HEAD > "$OUT/keep/revision.txt"
+  tar -C "$OUT/keep" -czf "$OUT/adequacy-modules.tgz" list.tsv m revision.txt || exit 1
+  echo "   adequacy-modules.tgz: $(wc -l < "$OUT/keep/list.tsv" | tr -d ' ') module(s), $(du -m "$OUT/adequacy-modules.tgz" | cut -f1) MB"
   ;;
 
 judge)
@@ -128,6 +140,7 @@ judge)
   OF="${4:?judge <dir> <shard> <of>}"
   export LIMIT="${PATH_GOAL_SECONDS:-45}"
   export ALIMIT="${ADQ_SECONDS:-300}"
+  export AMEM="${ADQ_KB:-3300000}"
   compile_proofs
   DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
   export DEADLINE
@@ -142,7 +155,7 @@ judge)
   }
   # One module's function files, in order: its sections first.
   adqone() {
-    local d="$1" v c t1 rc
+    local d="$1" v c t1 rc pid stop fam kb pids q
     cd "$d" || return 0
     if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1; then
       for v in F_*.v; do echo "1 0" > "${v%.v}.rc"; done
@@ -152,8 +165,32 @@ judge)
       c="${v%.v}"
       if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; continue; fi
       t1=$(date +%s)
-      timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1
+      # Watched five times a second, with everything it started (`fam`: the
+      # kilobytes they hold, then their pids): stopped at ALIMIT seconds (124)
+      # or at AMEM kilobytes resident (96).
+      coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1 &
+      pid=$!
+      stop=0
+      while kill -0 "$pid" 2>/dev/null; do
+        fam="$(ps -e -o pid=,ppid=,rss= | awk -v root="$pid" '
+          { pp[$1] = $2; r[$1] = $3 }
+          END { for (p in pp) { q = p; n = 0
+                                while (q != root && (q in pp) && n < 64) { q = pp[q]; n++ }
+                                if (q == root) { s += r[p]; l = l " " p } }
+                print s + 0 l }')"
+        read -r kb pids <<< "$fam"
+        if [ "${kb:-0}" -gt "$AMEM" ]; then stop=96
+        elif [ $(( $(date +%s) - t1 )) -ge "$ALIMIT" ]; then stop=124
+        fi
+        if [ "$stop" -ne 0 ]; then
+          for q in $pids "$pid"; do kill -9 "$q" 2>/dev/null; done
+          break
+        fi
+        sleep 0.2
+      done
+      wait "$pid"
       rc=$?
+      [ "$stop" -ne 0 ] && rc=$stop
       echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
       grep '^ADQ ' "$c.log" > "$c.adq" || true
     done
@@ -166,7 +203,7 @@ judge)
   xargs -P "${JOBS:-4}" -I{} bash -c 'adqone "$1"' _ {} < "$OUT/adq-mine-$SHARD.txt"
   echo "== the kernel answered the function files in $(( $(date +%s) - t0 )) s"
   while IFS= read -r d; do cat "$d"/F_*.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
-    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   function files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
+    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   function files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time (0 compiled, 124 out of time, 96 out of memory, 97 not reached)\n", mx, t }'
   find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') path statement(s), $LIMIT s each"
@@ -195,8 +232,8 @@ sum)
   python3 -I "$TOOLS/adequacy_verdicts.py" "$OUT/adq" "$OUT/ranges.tsv" "$OUT/paths.tsv" || exit 1
   echo "== paths that differ (label, function, instruction), first 40:"
   awk -F'\t' '$4 == "differs" { print "   " $1 " " $2 " " $3 }' "$OUT/paths.tsv" | head -n 40
-  echo "== functions not read as a tree, out of time or with no answer (label, function, verdict), first 40:"
-  awk -F'\t' '$4 == "not a tree" || $4 == "out of time" || $4 == "no answer" { k = $1 " " $2 " " $4; if (!(k in seen)) { seen[k] = 1; print "   " k } }' "$OUT/paths.tsv" | head -n 40
+  echo "== functions not read as a tree, out of time, out of memory or with no answer (label, function, verdict), first 40:"
+  awk -F'\t' '$4 == "not a tree" || $4 == "out of time" || $4 == "out of memory" || $4 == "no answer" { k = $1 " " $2 " " $4; if (!(k in seen)) { seen[k] = 1; print "   " k } }' "$OUT/paths.tsv" | head -n 40
   ;;
 
 *)

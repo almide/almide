@@ -168,7 +168,13 @@ Inductive pstop : Type := TEnd | TElse | TEof.
 
 (* `sig`: what a function takes and leaves; `tsig`: the same for a type
    index (`call_indirect`). A block type other than "nothing" or one number
-   is not read. *)
+   is not read.
+
+   The next position is written as the instruction's length ADDED ON TOP of
+   this one (`n + pos`, `S (S pos)`), never the other way round: a position
+   is a unary number, and built on the one before it the positions of a
+   whole body take as much room as the body is long, not as the sum of all
+   of them. *)
 Fixpoint parse (sig tsig : Z -> option (nat * nat)) (fuel : nat) (bs : list Z) (pos : nat)
   : option (list node * pstop * list Z * nat) :=
   match fuel with
@@ -178,7 +184,7 @@ Fixpoint parse (sig tsig : Z -> option (nat * nat)) (fuel : nat) (bs : list Z) (
       | [] => Some ([], TEof, [], pos)
       | op :: r =>
           let more (n : node) (r' : list Z) :=
-            match parse sig tsig f r' (pos + (length bs - length r')) with
+            match parse sig tsig f r' ((length bs - length r') + pos) with
             | Some (ns, st, r2, p2) => Some (n :: ns, st, r2, p2)
             | None => None
             end in
@@ -188,7 +194,7 @@ Fixpoint parse (sig tsig : Z -> option (nat * nat)) (fuel : nat) (bs : list Z) (
             match r with
             | bt :: r1 =>
                 if (bt =? 64) || is_val bt then
-                  match parse sig tsig f r1 (pos + 2) with
+                  match parse sig tsig f r1 (S (S pos)) with
                   | Some (body, TEnd, r2, p2) =>
                       match parse sig tsig f r2 p2 with
                       | Some (ns, st, r3, p3) =>
@@ -205,7 +211,7 @@ Fixpoint parse (sig tsig : Z -> option (nat * nat)) (fuel : nat) (bs : list Z) (
             match r with
             | bt :: r1 =>
                 if (bt =? 64) || is_val bt then
-                  match parse sig tsig f r1 (pos + 2) with
+                  match parse sig tsig f r1 (S (S pos)) with
                   | Some (thn, TEnd, r2, p2) =>
                       match parse sig tsig f r2 p2 with
                       | Some (ns, st, r3, p3) => Some (NIf pos (is_val bt) false thn [] :: ns, st, r3, p3)
@@ -389,10 +395,14 @@ Fixpoint mle (m : Z -> Z) (n : nat) (a : Z) : Z :=
 Definition msx (bits v w : Z) : Z :=
   if v <? 2 ^ (bits - 1) then v else (v - 2 ^ bits) mod w.
 
-(* What each load opcode reads at an effective address. *)
+(* What each load opcode reads at an effective address. A float is its bits
+   (as a float constant is, `QFConst`): a float load reads the bytes as they
+   are, so that a float loaded and stored again carries them. *)
 Definition mload (m : Z -> Z) (op a : Z) : Z :=
   if op =? 40 then mle m 4 a
   else if op =? 41 then mle m 8 a
+  else if op =? 42 then mle m 4 a
+  else if op =? 43 then mle m 8 a
   else if op =? 44 then msx 8 (mle m 1 a) M32
   else if op =? 45 then mle m 1 a
   else if op =? 46 then msx 16 (mle m 2 a) M32

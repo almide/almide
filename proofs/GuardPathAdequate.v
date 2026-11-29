@@ -1812,6 +1812,30 @@ Definition tree_of (types imps funcs body : list Z) : option (list node) :=
   | _, _, _ => None
   end.
 
+(* The tree by a name, so that a statement about a function speaks of its
+   tree without writing it out: a position is a unary number, and a tree
+   written out is as long as the sum of its positions. `tree_read` is the
+   computation asked once per function; with it the name is the tree. *)
+Definition tree_or_nil (types imps funcs body : list Z) : list node :=
+  match tree_of types imps funcs body with
+  | Some ns => ns
+  | None => []
+  end.
+
+Definition tree_read (types imps funcs body : list Z) : bool :=
+  match tree_of types imps funcs body with
+  | Some _ => true
+  | None => false
+  end.
+
+Lemma tree_read_some : forall types imps funcs body,
+  tree_read types imps funcs body = true ->
+  tree_of types imps funcs body = Some (tree_or_nil types imps funcs body).
+Proof.
+  intros types imps funcs body. unfold tree_read, tree_or_nil.
+  destruct (tree_of types imps funcs body); [reflexivity | discriminate].
+Qed.
+
 (* Fuel enough to walk the whole tree: `find` and `walk` spend one unit per
    instruction they step to. *)
 Definition fuel_of (tree : list node) : nat := S (length (poss tree)).

@@ -19,6 +19,7 @@ A path is
   differs       the kernel could show neither: the two readings both exist and are not one
   not a tree    the function's body is not read as a tree
   out of time   the function's file did not finish
+  out of memory the function's file was stopped for the memory it came to hold (exit code 96)
   no answer     the file did not compile, or printed nothing for this path
 
 Writes one line per path to <paths.tsv> (label, function, instruction, verdict) and prints the
@@ -55,6 +56,9 @@ def main():
         if rc == timeout_code:
             fstate[(label, func)] = "out of time"
             continue
+        if rc == "96":
+            fstate[(label, func)] = "out of memory"
+            continue
         if rc != "0":
             fstate[(label, func)] = "no answer"
             continue
@@ -86,11 +90,11 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")
-    order = ["same", "unread", "differs", "not a tree", "out of time", "no answer"]
+    order = ["same", "unread", "differs", "not a tree", "out of time", "out of memory", "no answer"]
     fc = collections.Counter(fstate.values())
     pc = collections.Counter(v for *_k, v in rows)
     print(f"== adequacy: {len(funcs)} function(s) with a path in {len({l for l, _ in funcs})} module(s): "
-          + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not a tree", "out of time", "no answer"))
+          + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not a tree", "out of time", "out of memory", "no answer"))
           + (f"; slowest file {max(secs)} s, {sum(secs)} s in all" if secs else ""))
     n = len(rows)
     print(f"== adequacy: {n} path(s): " + "; ".join(f"{k} {pc[k]}" for k in order)

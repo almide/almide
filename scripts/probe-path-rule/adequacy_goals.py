@@ -7,11 +7,13 @@ off the window's BYTES.
 
 Untrusted: it only writes what the kernel is asked. Per module, <work>/<label>/M.v holds the
 contents of the module's type, import and function sections. Per function with a path,
-<work>/<label>/F_<function>.v holds the body's instruction bytes, the tree the kernel reads
-from them (`tree_of`, with the signatures of the sections), and one proof that always
-compiles and prints what the kernel could show:
+<work>/<label>/F_<function>.v holds the body's instruction bytes, a name for the tree the kernel
+reads from them (`tree_or_nil`, with the signatures of the sections; not written out: a tree's
+positions are unary numbers, and a function of a few thousand instructions written out took
+gigabytes), and one proof that always compiles and prints what the kernel could show:
 
-  ADQ <function> read | unread          the body is a tree (`tree_of ... = Some tree`)
+  ADQ <function> read | unread          the body is a tree (`tree_read ... = true`, and so
+                                        `tree_of ... = Some tree` by `tree_read_some`)
   ADQ <function> apart | not-apart      no two instructions at one byte (`incb (poss tree)`)
   ADQ <function> <instruction> same     `same_reading`: the two readings are one path
   ADQ <function> <instruction> now (Some <v>)
@@ -89,10 +91,9 @@ def main():
             body = m.bytes[base:ins[-1].end]
             out = [HEAD, "From W Require Import M.\n", OPEN,
                    f"Definition body : list Z := {lit(body)}.\n",
-                   "Definition tree : list node :=\n"
-                   "  Eval vm_compute in (match tree_of types imps funcs body with Some ns => ns | None => [] end).\n\n",
+                   "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
                    "Goal True.\n",
-                   "  tryif (assert (tree_of types imps funcs body = Some tree) by (vm_compute; reflexivity))\n"
+                   "  tryif (assert (tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
                    f"  then idtac \"ADQ\" \"{func}\" \"read\" else idtac \"ADQ\" \"{func}\" \"unread\".\n",
                    "  tryif (assert (incb (poss tree) = true) by (vm_compute; reflexivity))\n"
                    f"  then idtac \"ADQ\" \"{func}\" \"apart\" else idtac \"ADQ\" \"{func}\" \"not-apart\".\n"]
@@ -100,13 +101,15 @@ def main():
                 if bytes(int(x) for x in raw) != m.bytes[ins[first].at:ins[at].end]:
                     sys.exit(f"{cut}: function {func} instruction {at}: the window is not the body's bytes")
                 a, p = ins[first].at - base, ins[at].at - base
+                # The two bytes as `Z.to_nat` of a binary number: written as unary numbers they
+                # were most of what a function's file held.
                 out.append(f"  let bs := constr:({lit(raw)}) in\n"
                            f"  let rs := constr:({lit(rest) if rest else '(@nil Z)'}) in\n"
-                           f"  tryif (assert (same_reading {alloc} {a}%nat {p}%nat tree bs rs) by same_auto)\n"
+                           f"  tryif (assert (same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
                            f"  then (idtac \"ADQ\" \"{func}\" \"{at}\" \"same\";\n"
                            f"        let d := eval vm_compute in (now_of {alloc} bs rs) in\n"
                            f"        idtac \"ADQ\" \"{func}\" \"{at}\" \"now\" d)\n"
-                           f"  else tryif (assert (tree_reading {alloc} {a}%nat {p}%nat tree = WBad) by (vm_compute; reflexivity))\n"
+                           f"  else tryif (assert (tree_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree = WBad) by (vm_compute; reflexivity))\n"
                            f"  then idtac \"ADQ\" \"{func}\" \"{at}\" \"unread\"\n"
                            f"  else idtac \"ADQ\" \"{func}\" \"{at}\" \"differs\".\n")
                 rows.append((label, str(func), str(at), str(a), str(p)))
