@@ -22,3 +22,11 @@ fn novel_shm_backing_file_has_no_name_in_a_fresh_directory() {
     drop(file);
     std::fs::remove_dir(&dir).unwrap();
 }
+
+// The flag the backing file is opened with is the target's own O_TMPFILE:
+// #4850 wrote x86's on every arch, which is __O_TMPFILE | O_DIRECT on
+// aarch64, so every unix.shm_create there failed with EINVAL. Checked when
+// this test is built, so `cargo check --tests --target <arch>` holds an arch
+// no runner of ours executes.
+#[cfg(target_os = "linux")]
+const _: () = assert!(almide_rt_core::net_unix_core::ALMIDE_O_TMPFILE == libc::O_TMPFILE);

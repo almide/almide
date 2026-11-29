@@ -3,7 +3,7 @@
 //! and the `take*` readers that split the drained sink back into frames by
 //! emission pass.
 
-use super::{push, sink};
+use super::{push, sink, Cert};
 
 /// Every frame the sweep collected, over EVERY emission pass (the pass
 /// markers are stripped).
@@ -15,25 +15,26 @@ pub fn take() -> Vec<(String, String)> {
 /// context)` — the context is empty for a frame the gate turned away.
 pub type PassFrame = (usize, String, String, String);
 
-/// The raw sink split into frames: every frame with its pass and context,
-/// and the shipped pass's marker value (`None`: nothing shipped).
-fn parse(raw: Vec<(String, String)>) -> (Vec<PassFrame>, Option<String>) {
-    let shipped = raw.iter().rev().find(|(n, _)| n == SHIPPED_MARK).map(|(_, p)| p.clone());
+/// The raw sink split into frames: every frame with its pass and context
+/// (its certificate not rendered yet), and the shipped pass's marker value
+/// (`None`: nothing shipped).
+fn parse(raw: Vec<(String, Cert)>) -> (Vec<(usize, String, Cert, String)>, Option<String>) {
+    let shipped = raw.iter().rev().find(|(n, _)| n == SHIPPED_MARK).and_then(|(_, p)| p.text()).map(str::to_string);
     let mut out = Vec::new();
     let mut pass = 0usize;
     let mut ctx = String::new();
     for (name, cert) in raw {
         match name.as_str() {
-            PASS_MARK => pass = cert.parse().unwrap_or(0),
+            PASS_MARK => pass = cert.text().and_then(|p| p.parse().ok()).unwrap_or(0),
             SHIPPED_MARK => {}
-            CONTEXT_MARK => ctx = cert,
+            CONTEXT_MARK => ctx = cert.render(),
             _ => out.push((pass, name, cert, std::mem::take(&mut ctx))),
         }
     }
     (out, shipped)
 }
 
-fn drain() -> Vec<(String, String)> {
+fn drain() -> Vec<(String, Cert)> {
     sink().lock().expect("witness sink").take().unwrap_or_default()
 }
 
@@ -80,7 +81,8 @@ pub fn take_with_shipped() -> (Frames, Frames) {
 pub fn take_shipped() -> Option<(usize, Frames)> {
     let (all, shipped) = parse(drain());
     let shipped: usize = shipped?.parse().ok()?;
-    let frames = all.into_iter().filter(|f| f.0 == shipped).map(|(_, n, c, _)| (n, c)).collect();
+    // Only the shipped pass's certificates are rendered (`Cert`).
+    let frames = all.into_iter().filter(|f| f.0 == shipped).map(|(_, n, c, _)| (n, c.render())).collect();
     Some((shipped, frames))
 }
 
@@ -104,6 +106,7 @@ pub fn take_by_pass() -> (Vec<(usize, String, String)>, Frames) {
 pub fn take_by_pass_with_context() -> (Vec<PassFrame>, Frames) {
     let (all, shipped) = parse(drain());
     let shipped: Option<usize> = shipped.and_then(|p| p.parse().ok());
+    let all: Vec<PassFrame> = all.into_iter().map(|(p, n, c, ctx)| (p, n, c.render(), ctx)).collect();
     let in_shipped =
         all.iter().filter(|f| Some(f.0) == shipped).map(|(_, n, c, _)| (n.clone(), c.clone())).collect();
     (all, in_shipped)

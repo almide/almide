@@ -625,7 +625,12 @@ pub(crate) use gate::binds_a_local;
 /// (function name, certificate) pairs collected while a sweep runs.
 /// `start_collecting` arms it; `take` disarms and returns the batch. The
 /// emitter pushes only while armed, so product builds never pay.
-type Sink = Mutex<Option<Vec<(String, String)>>>;
+type Sink = Mutex<Option<Vec<(String, Cert)>>>;
+
+#[path = "witness_cert.rs"]
+mod cert;
+use cert::render_log;
+pub(crate) use cert::Cert;
 
 fn sink() -> &'static Sink {
     use std::sync::OnceLock;
@@ -718,16 +723,25 @@ pub fn collecting() -> bool {
 }
 
 pub(crate) fn push(name: &str, cert: String) {
+    push_cert(name, Cert::Text(cert));
+}
+
+fn push_cert(name: &str, cert: Cert) {
     if let Some(v) = sink().lock().expect("witness sink").as_mut() {
         v.push((name.to_string(), cert));
     }
 }
 
 /// An armed recorder's frame: its certificate, preceded by its convention
-/// context (see `WitnessRecorder::conv`).
-pub(crate) fn push_recorded(name: &str, w: &WitnessRecorder) {
+/// context (see `WitnessRecorder::conv`). The certificate is
+/// [`WitnessRecorder::certificate`], its path walk deferred to the read
+/// ([`Cert`]).
+pub(crate) fn push_recorded(name: &str, w: WitnessRecorder) {
+    if !collecting() {
+        return;
+    }
     push(CONTEXT_MARK, w.context().to_string());
-    push(name, w.certificate());
+    push_cert(name, w.into_cert());
 }
 
 /// The certificate prefix of a DECLINED frame — the measurement channel
