@@ -417,6 +417,9 @@ sum)
   cut -f7 "$OUT/ranges.tsv" | sort | uniq -c | sed 's/^/   /'
   python3 -I "$TOOLS/adequacy_verdicts.py" "$OUT/adq" "$OUT/ranges.tsv" "$OUT/paths.tsv" || exit 1
   python3 -I "$TOOLS/whole_verdicts.py" "$OUT/adq" "$OUT/whole.tsv" || exit 1
+  # Every load and store once: with a theorem about every run that the kernel
+  # checked for that access in THIS run, or not (the listing is the cut step's).
+  python3 -I "$TOOLS/access_sum.py" "$OUT/adq" "$OUT/range-verdicts.tsv" "$OUT/rule-verdicts.tsv" "$OUT/whole.tsv" || exit 1
   python3 -I "$TOOLS/set_verdicts.py" "$OUT/adq" "$OUT/sets.tsv" || exit 1
   python3 -I "$TOOLS/module_seconds.py" "$OUT" || exit 1
   echo "== whole functions with a closed theorem and a writing instruction (label, function, writes, which), first 40:"

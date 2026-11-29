@@ -131,6 +131,13 @@ asked:
 and <work>/rules.tsv what the three rules were asked:
 
   <label> <function> <id> <header | tag | static> <instruction> <first byte> <access byte> <file>
+
+<work>/accesses.tsv lists every load and store of every module, asked about or not:
+
+  <label> <function> <instruction> <load | store> <recorded | other | untold>
+
+(`recorded`: the anchor file beside the module, <module>.anchors, has an ownership record for
+the function; `untold`: there is no such file).
 """
 import collections
 import os
@@ -578,14 +585,45 @@ def proven_free_bytes():
         return None
 
 
+def recorded_positions(anchors):
+    """The positions (among the defined functions) the anchor file's `rc` line has an ownership
+    record for; None when there is no such file."""
+    if not os.path.exists(anchors):
+        return None
+    frames = set()
+    for line in open(anchors, encoding="utf-8"):
+        s = line.rstrip("\n")
+        if s.split(" ")[0] == "rc" and " " in s:
+            for part in s.split(" ", 1)[1].split(";"):
+                if "|" in part and part.split("|", 1)[0].strip().isdigit():
+                    frames.add(int(part.split("|", 1)[0]))
+    return frames
+
+
 def main():
     work = sys.argv[1]
     rows, rules, files, nfuncs = [], [], 0, 0
-    wholes, writes, calls = [], [], []
+    wholes, writes, calls, accs = [], [], [], []
     free_bytes = proven_free_bytes()
     for arg in sys.argv[2:]:
         label, wasm, cut = arg.split("=", 2)
         m = W.Module(wasm)
+        # Every load and store of the module (the opcodes 0x28..0x35 and 0x36..0x3E), with
+        # whether the witness has an ownership record for its function (the anchor file beside
+        # the module): what access_sum.py counts the accesses with a theorem against.
+        frames = recorded_positions(os.path.splitext(wasm)[0] + ".anchors")
+        for k in range(len(m.bodies)):
+            try:
+                ins_k = W.instructions(m, k)
+            except W.Unread:
+                accs.append((label, str(m.nimp + k), "-", "unread", "-"))
+                continue
+            col = "untold" if frames is None else "recorded" if k in frames else "other"
+            for j, x in enumerate(ins_k):
+                if 0x28 <= x.op <= 0x35:
+                    accs.append((label, str(m.nimp + k), str(j), "load", col))
+                elif 0x36 <= x.op <= 0x3E:
+                    accs.append((label, str(m.nimp + k), str(j), "store", col))
         secs = sections(m.bytes)
         per = {}
         for line in open(cut, encoding="utf-8"):
@@ -823,7 +861,8 @@ def main():
             calls.append((label, str(g), kind, str(alloc_m) if alloc_m is not None else "-", heap,
                           ",".join(str(c) for c in callees) or "-", "1" if bad else "0", str(nw),
                           "F" if g in free_m else "-"))
-    for name, table in (("index", rows), ("rules", rules), ("whole", wholes), ("writes", writes), ("calls", calls)):
+    for name, table in (("index", rows), ("rules", rules), ("whole", wholes), ("writes", writes), ("calls", calls),
+                        ("accesses", accs)):
         with open(f"{work}/{name}.tsv", "w", encoding="utf-8") as f:
             for r in table:
                 f.write("\t".join(r) + "\n")

@@ -156,12 +156,22 @@ def main():
     # or a position it moves through a payload: the rule does not tell these apart, and this
     # is NOT a statement about a block's header); or what an allocation of the path returned.
     hb = collections.Counter()
-    for label, func, rid, rule, _instr, _a, _p, name in asked_rules:
+    # One line per access a rule was asked about (label, function, instruction, rule, verdict,
+    # and for the header rule what the address is), beside <paths.tsv>: access_sum.py reads it.
+    rule_rows = []
+    for label, func, rid, rule, instr, _a, _p, name in asked_rules:
         fs = fstate[(label, name)]
         v = rstate.get((label, func, rid), "no answer") if fs == "ok" else fs
-        rc[rule][v if v in ("same", "not-made", "accepted", "refused") or v in BAD else "no answer"] += 1
+        v = v if v in ("same", "not-made", "accepted", "refused") or v in BAD else "no answer"
+        rc[rule][v] += 1
+        base = "-"
         if rule == "header" and v == "same":
-            hb[bstate.get((label, func, rid), "alloc")] += 1
+            base = bstate.get((label, func, rid), "alloc")
+            hb[base] += 1
+        rule_rows.append((label, func, instr, rule, v, base))
+    with open(os.path.join(os.path.dirname(out_path) or ".", "rule-verdicts.tsv"), "w", encoding="utf-8") as f:
+        for r in rule_rows:
+            f.write("\t".join(r) + "\n")
     for rule in ("header", "tag", "static"):
         c = rc[rule]
         total, ok = sum(c.values()), c["same"] + c["not-made"] + c["accepted"]
@@ -183,6 +193,9 @@ def main():
         return
     by, kind, proved = collections.Counter(), collections.Counter(), 0
     acc_all, acc_same = set(), set()
+    # One line per proved range on a path that is same (label, function, instruction, what the
+    # statement is about), beside <paths.tsv>: access_sum.py reads it.
+    range_rows = []
     for line in open(ranges_path, encoding="utf-8"):
         t = line.rstrip("\n").split("\t")
         if len(t) < 8 or t[6] != "proved":
@@ -198,13 +211,18 @@ def main():
         # What the statement that counted is about, by the number the kernel printed.
         m = LEN.match(t[7])
         if t[7].startswith("F"):
-            kind["a block the path allocated"] += 1
+            about = "a block the path allocated"
         elif m and key in pnow and m.group(1) == pnow[key]:
-            kind["a length word in the memory the access finds"] += 1
+            about = "a length word in the memory the access finds"
         elif m and key in pnow:
-            kind["a length word in an earlier memory"] += 1
+            about = "a length word in an earlier memory"
         else:
-            kind["not told"] += 1
+            about = "not told"
+        kind[about] += 1
+        range_rows.append(key + (about,))
+    with open(os.path.join(os.path.dirname(out_path) or ".", "range-verdicts.tsv"), "w", encoding="utf-8") as f:
+        for r in range_rows:
+            f.write("\t".join(r) + "\n")
     print(f"== of the {proved} range(s) the path rule proved: " + "; ".join(f"{k} {by[k]}" for k in order)
           + (f" (same: {100.0 * by['same'] / proved:.1f}%)" if proved else ""))
     print(f"== of the {len(acc_all)} access(es) with a proved range: {len(acc_same)} on a path that is same"
