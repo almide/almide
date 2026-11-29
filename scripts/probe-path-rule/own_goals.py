@@ -76,13 +76,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wasm_read as W
 import cut_paths as CP
+import cut_acquires as CA
 import cut_releases as CR
 
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
         "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardFunction "
-        "GuardRelease GuardThrough GuardOwnAdequate.\n")
+        "GuardRelease GuardThrough GuardOwnAdequate GuardReleaseTreeNone GuardAcquireTree GuardReleaseTreeClosed.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
+PAIR = re.compile(r"^P(\d+)-(\d+)$")
 NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
 MOVED = re.compile(r"^M(\d+)$")
@@ -94,6 +96,59 @@ BODY_CTL = 6        # calls a function asked with one byte of the body changed
 
 def lit(b):
     return "[" + "; ".join(str(x) for x in b) + "]"
+
+
+def cert_term(c):
+    """A release certificate of the cutter's as GuardRelease.v spells it; None when it is none."""
+    n, f, mc = NAMED.match(c), FREE.match(c), MOVED.match(c)
+    if n:
+        h = (f"RLocal {n.group(3)}" if n.group(3) is not None
+             else f"RWord {n.group(4)} {n.group(5)}" if n.group(4) is not None else f"RGlobal {n.group(6)}")
+        return f"RNamed {n.group(1)}%nat ({h}) {n.group(7)}%nat"
+    if f:
+        return f"RFree {f.group(1)}%nat"
+    if mc:
+        return f"RMoved {mc.group(1)}%nat"
+    return None
+
+
+def frame_events(evl):
+    """The record's events as the release rule is given them, and the stretch of each that is a
+    move (release_goals.py's reading of the same tokens); None when a token is not one."""
+    events, moves = [], []
+    for e in evl:
+        mv = MOVE.match(e)
+        if e == "-":
+            events.append("None")
+            moves.append("None")
+        elif e.isdigit():
+            events.append(f"Some {e}")
+            moves.append("None")
+        elif mv:
+            events.append(f"Some {mv.group(1)}")
+            moves.append(f"Some ({mv.group(2)}%nat, {mv.group(3)}%nat)")
+        else:
+            return None
+    if all(v == "None" for v in moves):
+        moves = []
+    return events, moves
+
+
+def frame_defs(rf, af):
+    """The frames' lists as definitions of the function's file."""
+    out = []
+    if rf is not None:
+        moves, rels, events, certs = rf
+        out.append(f"Definition fr_moves : list (option (nat * nat)) := [{'; '.join(moves)}].\n"
+                   f"Definition fr_rels : list Z := [{'; '.join(rels)}].\n"
+                   f"Definition fr_events : list (option Z) := [{'; '.join(events)}].\n"
+                   f"Definition fr_certs : list GuardRelease.rcert := [{'; '.join(certs)}].\n")
+    if af is not None:
+        _inc, names, certs, pairs = af
+        out.append(f"Definition fa_names : list Z := [{'; '.join(names)}].\n"
+                   f"Definition fa_certs : list tcert := [{'; '.join(certs)}].\n"
+                   f"Definition fa_pairs : list (nat * nat) := [{'; '.join(pairs)}].\n")
+    return "".join(out)
 
 
 def cut_name(h):
@@ -115,6 +170,8 @@ def main():
         m = W.Module(wasm)
         d = f"{work}/{label}"
         os.makedirs(d, exist_ok=True)
+        rframes = {}     # function -> (moves, release routines, events, certificates), as the kernel is asked them
+        aframes = {}     # function -> (rc_inc, names, certificates, alternatives)
         asks = {}        # function -> (position, allocator, [(call byte, callee, holder, start, call instruction)])
         moves = {}       # function -> [(call byte, callee, the local moved, the stretch's first byte)]
         named = {}       # (function, key) -> its row, to note the controls written
@@ -135,6 +192,14 @@ def main():
             if len(calls) != len(cs):
                 sys.exit(f"{cut}: frame {pos}: {len(cs)} certificate(s) for {len(calls)} call(s)")
             count["release frames"] += 1
+            # The whole frame, for the rule that reads the tree alone (`tree_accepts`): every
+            # call's certificate at once, and the sharing of events.
+            fe = frame_events(evl)
+            terms = [cert_term(c) for c in cs]
+            if fe is not None and None not in terms:
+                asks.setdefault(func, (pos, alloc, []))
+                rframes[func] = (fe[1], rels.split(), fe[0], terms)
+                rows.append([label, func, "frame", "release-frame", "frame", "-", "-"])
             for j, c in zip(calls, cs):
                 p = ins[j].at - base
                 n = NAMED.match(c)
@@ -165,13 +230,25 @@ def main():
         for line in (open(acut, encoding="utf-8") if acut and os.path.exists(acut) else []):
             if not line.startswith("FRAME ") or line.count("|") != 5:
                 continue
-            head, _names, certs, _alts, _body, _refusal = line.split("|")
+            head, names_, certs, alts_, _body, _refusal = line.split("|")
             _, pos, func, alloc, inc, _placed, _ncalls = head.split()
             pos, inc = int(pos), int(inc)
             ins = W.instructions(m, pos)
             base = ins[0].at
             calls = [j for j, x in enumerate(ins) if x.op == 0x10 and x.imm == inc]
             count["acquire frames"] += 1
+            # The whole frame, for the acquire rule on the tree (`tree_accepts_acquires`): only
+            # when every acquire has a certificate of the one kind that rule has.
+            ones = [ACQ.match(c) for c in certs.split()]
+            pairs = [PAIR.match(a) for a in alts_.split() if a != "-"]
+            if ones and None not in ones and None not in pairs:
+                xs = [(f"HLocal {a.group(2)}" if a.group(2) is not None
+                       else f"HCell {a.group(3)} {a.group(4)}" if a.group(3) is not None else f"HGlobal {a.group(5)}",
+                       a.group(6), a.group(7)) for a in ones]
+                asks.setdefault(func, (pos, alloc, []))
+                aframes[func] = (inc, names_.split(), [f"({h}, {a}%nat, {c}%nat)" for h, a, c in xs],
+                                 [f"({p.group(1)}%nat, {p.group(2)}%nat)" for p in pairs])
+                rows.append([label, func, "frame", "acquire-frame", "frame", "-", "-"])
             for c in certs.split():
                 a = ACQ.match(c)
                 if not a or int(a.group(7)) >= len(calls):
@@ -243,7 +320,9 @@ def main():
                         hs = None
                 seen[(p, a)] = hs
             out = [HEAD, f"From W Require Import M B_{func}.\nFrom W Require Wasm OwnOk.\n", OPEN,
-                   "Definition tree : list node := tree_or_nil types imps funcs body.\n\nGoal True.\n",
+                   "Definition tree : list node := tree_or_nil types imps funcs body.\n",
+                   frame_defs(rframes.get(func), aframes.get(func)),
+                   "\nGoal True.\n",
                    f"  tryif (assert (Ht : module_tree Wasm.wasm {func} = Some tree)\n"
                    f"           by (apply (module_tree_intro Wasm.wasm types imps funcs {func} body tree OwnOk.sections_ok);\n"
                    "               [ rewrite OwnOk.code_ok; vm_compute; reflexivity | apply tree_read_some; vm_compute; reflexivity\n"
@@ -320,6 +399,22 @@ def main():
                     nctl[w] += 1
                 if (func, "m" + key) in named:
                     named[(func, "m" + key)][6] = ",".join(wrote) or "-"
+            # The frame as a whole, on the tree of the module's own bytes: the release rule's
+            # (`tree_accepts`: every call's certificate, and the events shared) and the acquire
+            # rule's (`tree_accepts_acquires`), GuardReleaseTreeClosed.v.
+            if func in rframes:
+                out.append(f"  tryif (assert (Hf : tree_accepts Wasm.wasm {func} fr_moves {CR.WINDOW}%nat {alloc} fr_rels fr_events fr_certs)\n"
+                           f"           by (apply (tree_accepts_intro Wasm.wasm types imps funcs {func} body fr_moves {CR.WINDOW}%nat {alloc}\n"
+                           "                        fr_rels fr_events fr_certs OwnOk.sections_ok);\n"
+                           "               [ rewrite OwnOk.code_ok; vm_compute; reflexivity | vm_compute; reflexivity ]); clear Hf)\n"
+                           f"  then idtac \"OWN\" \"{func}\" \"frame-release\" \"tree-accepts\" else idtac \"OWN\" \"{func}\" \"frame-release\" \"tree-no\".\n")
+            if func in aframes:
+                inc = aframes[func][0]
+                out.append(f"  tryif (assert (Hf : tree_accepts_acquires Wasm.wasm {func} {CA.WINDOW}%nat {alloc} {inc} fa_names fa_certs fa_pairs)\n"
+                           f"           by (apply (tree_accepts_acquires_intro Wasm.wasm types imps funcs {func} body {CA.WINDOW}%nat {alloc} {inc}\n"
+                           "                        fa_names fa_certs fa_pairs OwnOk.sections_ok);\n"
+                           "               [ rewrite OwnOk.code_ok; vm_compute; reflexivity | vm_compute; reflexivity ]); clear Hf)\n"
+                           f"  then idtac \"OWN\" \"{func}\" \"frame-acquire\" \"tree-accepts\" else idtac \"OWN\" \"{func}\" \"frame-acquire\" \"tree-no\".\n")
             out.append("  exact I.\nQed.\n")
             with open(f"{d}/O_{func}.v", "w", encoding="utf-8") as f:
                 f.write("".join(out))

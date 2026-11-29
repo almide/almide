@@ -33,7 +33,8 @@ def main():
         timeout_code = sys.argv[sys.argv.index("--timeout-code") + 1]
     rows = [l.rstrip("\n").split("\t") for l in open(f"{adq}/own.tsv", encoding="utf-8") if l.strip()]
     state, said, saidm, ctl, secs = {}, {}, {}, {}, []
-    for label, func in sorted({(r[0], r[1]) for r in rows if r[4] in ("named", "moved")}):
+    frames = {}
+    for label, func in sorted({(r[0], r[1]) for r in rows if r[4] in ("named", "moved", "frame")}):
         base = f"{adq}/{label}/O_{func}"
         if not os.path.exists(base + ".rc"):
             state[(label, func)] = "no answer"
@@ -54,6 +55,8 @@ def main():
                     continue
                 if len(t) == 3:
                     module = module or t[2] == "module"
+                elif len(t) == 4 and t[2] in ("frame-release", "frame-acquire"):
+                    frames[(label, func, t[2])] = t[3]
                 elif len(t) == 4 and t[3] in ("run", "no"):
                     said[(label, func, t[2])] = t[3]
                 elif len(t) == 4 and t[3] in ("moved-run", "moved-no"):
@@ -122,6 +125,23 @@ def main():
             n = sum(cc[k].values())
             print(f"   the control, {name}: written for {n} call(s): refused {cc[k]['refused']}; "
                   f"ACCEPTED {cc[k]['accepted']}; no answer {cc[k]['no answer']}")
+    # The frame as a whole, on the tree of the module's own bytes (GuardReleaseTreeClosed.v's
+    # `tree_accepts`, `tree_accepts_acquires`): the rule that reads the tree alone accepts every
+    # call's certificate at once, and the events (the calls) two of them share.
+    for rule, key, what in (("release-frame", "frame-release", "release frames with every call given a certificate"),
+                            ("acquire-frame", "frame-acquire",
+                             "acquire frames with every acquire given a certificate of the one-window kind")):
+        mine = [r for r in rows if r[3] == rule]
+        if not mine:
+            continue
+        c = collections.Counter()
+        for r in mine:
+            st = state.get((r[0], r[1]), "no answer")
+            v = frames.get((r[0], r[1], key), "no answer") if st == "ok" else st
+            c[{"tree-accepts": "accepted", "tree-no": "not accepted"}.get(v, v)] += 1
+        print(f"== {what}: {len(mine)}, asked whole of the rule that reads the tree of the module's function alone: "
+              + "; ".join(f"{k} {c[k]}" for k in ("accepted", "not accepted", "not the module's tree", "out of time", "no answer"))
+              + f" (accepted: {100.0 * c['accepted'] / len(mine):.1f}%)")
     fc = collections.Counter(state.values())
     print(f"   functions asked: {len(state)}: "
           + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not the module's tree", "out of time", "no answer"))
