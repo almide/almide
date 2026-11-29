@@ -559,21 +559,42 @@ def engines(first, second):
         out = {}
         for line in open(path, encoding="utf-8"):
             i, s, a = line.rstrip("\n").split("\t", 2)
-            out[(i, s)] = a if a.isdigit() else a.split(":")[0]
+            out[(i, s)] = a
         return out
+
+    def kind(a):
+        """What an engine answered: a number, a trap, no answer in ITS time (the two engines
+        are given different limits: a state one finishes and the other does not is no
+        disagreement about the instruction), or another error."""
+        if a.isdigit():
+            return "number"
+        if a == "trap":
+            return "trap"
+        if a.startswith("error:") and "out of time" in a:
+            return "out of time"
+        return "missing" if a == "missing" else "error"
+
     a, b = read(first), read(second)
     c = collections.Counter()
+    how = collections.Counter()
     shown = 0
     for k in sorted(a.keys() | b.keys(), key=lambda q: (int(q[0]), int(q[1]))):
         x, y = a.get(k, "missing"), b.get(k, "missing")
-        if x == y:
-            c["the same number" if x.isdigit() else f"both {x}"] += 1
+        kx, ky = kind(x), kind(y)
+        if kx == ky and (kx != "number" or x == y):
+            c["the same number" if kx == "number" else f"both {kx}"] += 1
         else:
             c["DIFFERENT"] += 1
+            how["two numbers" if kx == ky == "number" else f"{kx} against {ky}"] += 1
             if shown < 20:
                 shown += 1
-                print(f"   the engines differ on test {k[0]} state {k[1]}: {x} against {y}")
+                print(f"   the engines differ on test {k[0]} state {k[1]}: {x[:60]} against {y[:60]}")
     print("== the two engines against each other: " + ", ".join(f"{k} {n}" for k, n in sorted(c.items())))
+    if how:
+        print("   the states they differ on, by what the first engine answered against the second: "
+              + ", ".join(f"{k} {n}" for k, n in sorted(how.items())))
+        real = sum(n for k, n in how.items() if "out of time" not in k and "missing" not in k)
+        print(f"   of those, neither engine out of its time: {real} (two numbers, a number against a trap, an error)")
 
 
 if __name__ == "__main__":

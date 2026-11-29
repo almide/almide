@@ -122,7 +122,12 @@ if command -v wasmtime > /dev/null; then
   grep -m 3 'error:' "$OUT/answers-wasmtime.tsv" | cut -c1-300
   python3 -I "$TOOLS/diff_ref.py" engines "$OUT/answers-node.tsv" "$OUT/answers-wasmtime.tsv"
   # A state both engines answer with one number is one statement, asked above.
-  judge "$WT, where its number is not node's" "$OUT/answers-wasmtime.tsv" "$OUT/g-wasmtime" "$OUT/answers-node.tsv" || fail=1
+  # The states left are mostly ones node did not finish in its time and
+  # wasmtime did in its longer one: long runs, and the kernel's run of one is
+  # long too. A file a state and a short limit, so that one such state does
+  # not take the answer about the others with it.
+  LIMIT="${WT_FILE_SECONDS:-120}" PER_FILE=1 \
+    judge "$WT, where its number is not node's" "$OUT/answers-wasmtime.tsv" "$OUT/g-wasmtime" "$OUT/answers-node.tsv" || fail=1
 else
   echo "== no wasmtime on PATH: one engine only"
 fi
