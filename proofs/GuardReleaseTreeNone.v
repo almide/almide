@@ -47,8 +47,8 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardPathAdequate GuardAcquire GuardRelease GuardReleaseNone GuardThrough GuardModule
-  GuardFunction GuardApart GuardReleaseTree GuardOwnAdequate.
+  GuardWasmFrame GuardPathAdequate GuardAcquire GuardRelease GuardReleaseNone GuardThrough
+  GuardApart GuardReleaseTree GuardOwnTree.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -546,35 +546,122 @@ Qed.
 Print Assumptions release_tree_refused_sound.
 Print Assumptions release_tree_frame_sound.
 
-(* ── about a module's own bytes ──
+(* (Closed, about the tree the kernel reads out of a module's own bytes:
+   GuardReleaseTreeClosed.v's `tree_refuses_intro`. It needs the module's
+   sections and the proven allocator's files; this file does not.) *)
 
-   Closed: the tree is the one the kernel reads for function `f` out of the
-   module's bytes (GuardFunction.v's `module_tree`), the body the one of its
-   code section. *)
-Definition tree_refuses (wasm : list Z) (f : Z) (mvs : list (option (nat * nat))) (W : nat) (alloc : Z)
-                        (rels : list Z) (evs : list (option Z)) : Prop :=
-  exists tree body calls,
-    module_tree wasm f = Some tree
-    /\ body_at (code_of (sections_of wasm)) f = Some body
-    /\ rel_calls (S (length body)) rels body O false [] = Some calls
-    /\ forall cs, release_on_tree mvs W alloc tree evs calls cs = false.
+(* ══ WHAT THE TREE OFFERS EACH CALL ════════════════════════════════════
 
-Theorem tree_refuses_intro : forall wasm types imps funcs f body mvs W alloc rels evs xs,
-  module_ok wasm types imps funcs = true ->
-  body_ok (code_of (sections_of wasm)) f body = true ->
-  release_tree_refused mvs W types imps funcs alloc rels body evs xs = true ->
-  tree_refuses wasm f mvs W alloc rels evs.
-Proof.
-  intros wasm types imps funcs f body mvs W alloc rels evs xs Hm Hb H.
-  destruct (release_tree_refused_sound mvs W types imps funcs alloc rels body evs xs H)
-    as (tree & calls & Ht & Hinc & Hc & Hno).
-  exists tree, body, calls.
-  split; [exact (module_tree_intro wasm types imps funcs f body tree Hm Hb Ht Hinc) |].
-  split; [exact (body_ok_sound _ _ _ Hb) |].
-  split; [exact Hc | exact Hno].
-Qed.
+   Not part of any theorem: a search, for a proposer. Per call and per event
+   of the record the call may take on the tree: the event, and how --
+   `0` the event names nothing; `1` a path shows a holder the name stands for
+   (the holder, and the byte the nearest such path starts at); `2` a moved
+   credit the tree's path checks. Whatever is made of it is certificates, and
+   `release_tree_frame` checks them like any others. *)
 
-Print Assumptions tree_refuses_intro.
+Definition holder_fit (n : Z) (x : view) : option rholder :=
+  let '(e, m, g, t) := x in
+  List.find (fun h => names h n && rheld h e m g t) (hcands n t).
+
+(* A holder as three numbers: its kind (0 a local, 1 a word, 2 a global). *)
+Definition hcode (h : rholder) : Z * Z * Z :=
+  match h with
+  | RLocal l => (0, l, 0)
+  | RWord l off => (1, l, off)
+  | RGlobal g => (2, g, 0)
+  end.
+
+(* What the path from the head of `suf` to the call at `p` shows. (Not
+   `shown_t`: nothing checks here that `p` stands in `suf`. A certificate
+   made of it is checked by `rtree_ok`, which does.) *)
+Definition shown_from (alloc r : Z) (p : nat) (fuel : nat) (suf : list node) : option view :=
+  match walk true alloc p fuel suf [] with
+  | WFound ws (FCall f) =>
+      if f =? r then
+        match prun ws (mkP [] [] [] O O O []) with
+        | Some s =>
+            match pstk s with
+            | t :: _ => Some (penv s, pmem s, pglo s, t)
+            | [] => None
+            end
+        | None => None
+        end
+      else None
+  | _ => None
+  end.
+
+(* The instructions a path to byte `p` can start at, each with the list it
+   heads, the furthest first: in every list on the way down to `p`, the
+   instructions before the one `p` stands in, and that one. (An instruction
+   inside a block that closed before `p` heads no path to `p`: this leaves
+   those out, and they are most of a function.) *)
+Fixpoint ways (fuel : nat) (p : nat) (ns : list node) : list (nat * list node) :=
+  match fuel with
+  | O => []
+  | S f =>
+      match ns with
+      | [] => []
+      | n :: r =>
+          if Nat.eqb (npos n) p then [(npos n, ns)]
+          else if inp p (poss1 n) then
+            (npos n, ns)
+            :: match n with
+               | NBlock _ _ body => ways f p body
+               | NLoop _ _ body => ways f p body
+               | NIf _ _ _ thn els => if inp p (poss thn) then ways f p thn else ways f p els
+               | _ => []
+               end
+          else (npos n, ns) :: ways f p r
+      end
+  end.
+
+Definition offers (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tree : list node)
+                  (evs : list (option Z)) (i : nat) (call : nat * nat * Z)
+  : list (Z * Z * Z * Z * Z * Z * Z) :=
+  let '(p, used, r) := call in
+  (* the nearest start first *)
+  let near := filter (fun as_ => (fst as_ <=? p)%nat && (p + used - fst as_ <=? W)%nat)
+                     (rev (ways (fuel_of tree) p tree)) in
+  let vs :=
+    flat_map (fun as_ =>
+                match shown_from alloc r p (fuel_of tree) (snd as_) with
+                | Some x => [(fst as_, x)]
+                | None => []
+                end) near in
+  flat_map (fun e =>
+              match nth_error evs e with
+              | Some None => [(Z.of_nat i, Z.of_nat e, 0, 0, 0, 0, 0)]
+              | Some (Some n) =>
+                  match List.find (fun ax => match holder_fit n (snd ax) with
+                                             | Some _ => true
+                                             | None => false
+                                             end) vs with
+                  | Some (a, x) =>
+                      match holder_fit n x with
+                      | Some h =>
+                          let '(k, y, z) := hcode h in
+                          [(Z.of_nat i, Z.of_nat e, 1, k, y, z, Z.of_nat a)]
+                      | None => []
+                      end
+                  | None =>
+                      if moved_tree1 mvs alloc tree evs (p, used, r) e
+                      then [(Z.of_nat i, Z.of_nat e, 2, 0, 0, 0, 0)] else []
+                  end
+              | None => []
+              end) (seq 0 (length evs)).
+
+(* Every call of the frame (its place in the kernel's list, the event, the
+   kind, the holder's three numbers, the path's first byte). *)
+Definition frame_offers (mvs : list (option (nat * nat))) (W : nat) (types imps funcs : list Z)
+                        (alloc : Z) (rels : list Z) (body : list Z) (evs : list (option Z))
+  : list (Z * Z * Z * Z * Z * Z * Z) :=
+  let tree := tree_or_nil types imps funcs body in
+  match rel_calls (S (length body)) rels body O false [] with
+  | Some calls =>
+      flat_map (fun ic => offers mvs W alloc tree evs (fst ic) (snd ic))
+               (combine (seq 0 (length calls)) calls)
+  | None => []
+  end.
 
 (* ══ EXAMPLES ══════════════════════════════════════════════════════════
 

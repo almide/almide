@@ -46,8 +46,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardTag.v && coqc -Q . AlmideTrust GuardStatic.v \
       && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
       && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
-      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardFunction.v \
-      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeNone.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
+      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v && coqc -Q . AlmideTrust GuardAcquireTree.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -161,7 +161,9 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$A/base.cut" || { echo "   the acquire cutter failed on the unpatched module"; continue; }
   python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$A/bug.cut" || { echo "   the acquire cutter failed on the defect module"; continue; }
   python3 -I "$TOOLS/acquire_goals.py" "$A" "unpatched=$A/base.cut" "defect=$A/bug.cut" | sed 's/^/   /'
-  find "$A" -maxdepth 1 -name '[ANS]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  # `TA_`, `TN_`: the same frames put to the rule that reads the function's
+  # tree alone (proofs/GuardAcquireTree.v).
+  find "$A" -maxdepth 1 \( -name '[ANS]_*.v' -o -name 'T[AN]_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   python3 -I "$TOOLS/acquire_verdicts.py" "$A" "$OUT/$name.frames.tsv" --replay "$name" \
     "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
@@ -195,7 +197,11 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     python3 -I "$TOOLS/release_goals.py" "$RL" "unpatched=$RL/base.cut" "defect=$RL/bug.cut" | sed 's/^/   /'
     # `TD_`, `TN_`: the same frames put to the rule that reads the function's
     # tree alone (proofs/GuardReleaseTreeNone.v).
-    find "$RL" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' -o -name 'TD_*.v' -o -name 'TN_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    # `TC_`: what the tree offers each call of a frame the cutter left a call
+    # of with no event; `TP_`: certificates made of that, put to the tree's rule.
+    find "$RL" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' -o -name 'TD_*.v' -o -name 'TN_*.v' -o -name 'TC_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    python3 -I "$TOOLS/release_tree_propose.py" "$RL" | sed 's/^/   /'
+    find "$RL" -maxdepth 1 -name 'TP_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
     python3 -I "$TOOLS/release_verdicts.py" "$RL" "$OUT/$name.release-frames.tsv" --replay "$name" | sed 's/^/   /'
   else
     echo "   the release cutter failed: $(head -n 1 "$RL/base.err" "$RL/bug.err" 2>/dev/null | cut -c1-200 | tr '\n' ' ')"

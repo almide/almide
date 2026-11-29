@@ -27,6 +27,7 @@ defect module; the verdict says for how many of the defect module's other frames
 itself counted too few calls.
 """
 import collections
+import os
 import sys
 
 
@@ -37,6 +38,7 @@ def main():
     if "--timeout-code" in rest:
         timeout_code = rest[rest.index("--timeout-code") + 1]
     out, totals, acq = [], collections.defaultdict(collections.Counter), collections.Counter()
+    tree = collections.defaultdict(collections.Counter)
     for line in open(f"{goals}/index.tsv", encoding="utf-8"):
         goal, label, pos, func, total, placed, left = line.rstrip("\n").split("\t")
         secs = "0"
@@ -48,9 +50,17 @@ def main():
             # a refusal the proposer named and the kernel did not confirm is nobody's verdict
             bad = "not placed" if goal.startswith("N_") else "refused"
             v = good if rc == "0" else "out of time" if rc == timeout_code else bad
+        # The same frame put to the rule that reads the function's tree alone (GuardAcquireTree.v;
+        # acquire_goals.py's `TA_`, `TN_`): `same` when the kernel evaluated it to `true` too.
+        on_tree = "-"
+        if goal != "-" and os.path.exists(f"{goals}/T{goal}.rc"):
+            trc = open(f"{goals}/T{goal}.rc", encoding="utf-8").read().split()[0]
+            on_tree = "same" if trc == "0" else "out of time" if trc in (timeout_code, "97", "98") else "not the same"
+            if v in ("accepted", "no certificate"):
+                tree[label][(v, on_tree)] += 1
         totals[label][v] += 1
         acq[label] += int(total)
-        out.append((label, pos, func, total, placed, v, left, secs))
+        out.append((label, pos, func, total, placed, v, left, secs, on_tree))
     with open(out_path, "w", encoding="utf-8") as f:
         for r in out:
             f.write("\t".join(r) + "\n")
@@ -60,6 +70,15 @@ def main():
               f"{t['no certificate']} with no certificate by the kernel's own search, "
               f"{t['too few calls']} with too few calls by the kernel's count, {t['refused']} refused, "
               f"{t['not placed']} with an acquire not placed, {t['out of time']} out of time")
+        c = tree[label]
+        if c:
+            print(f"{label}: the same frames put to the rule that reads the function's tree alone (GuardAcquireTree.v): "
+                  f"of {sum(n for (v, _), n in c.items() if v == 'accepted')} accepted, "
+                  f"{c[('accepted', 'same')]} accepted on the tree with the same certificates, "
+                  f"{c[('accepted', 'not the same')]} not, {c[('accepted', 'out of time')]} out of time; "
+                  f"of {sum(n for (v, _), n in c.items() if v == 'no certificate')} with no certificate, "
+                  f"{c[('no certificate', 'same')]} with none on the tree either, "
+                  f"{c[('no certificate', 'not the same')]} not, {c[('no certificate', 'out of time')]} out of time")
     if "--replay" not in rest:
         return
     i = rest.index("--replay")

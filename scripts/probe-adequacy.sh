@@ -70,7 +70,11 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardPartsExample.v \
         && coqc -Q . AlmideTrust GuardBlocks.v \
         && coqc -Q . AlmideTrust GuardThrough.v \
-        && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardOwnAdequate.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardOwnTree.v \
+        && coqc -Q . AlmideTrust GuardOwnAdequate.v \
+        && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardApart.v \
+        && coqc -Q . AlmideTrust GuardReleaseTree.v && coqc -Q . AlmideTrust GuardReleaseTreeNone.v \
+        && coqc -Q . AlmideTrust GuardReleaseTreeClosed.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v, GuardModule.v, the header, tag and static rules, GuardRulesAdequate.v and GuardWrites.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"

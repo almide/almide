@@ -123,7 +123,12 @@ judge)
         && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v \
         && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
         && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v \
-        && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v \
+        && coqc -Q . AlmideTrust GuardTag.v && coqc -Q . AlmideTrust GuardStatic.v \
+        && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
+        && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
+        && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
+        && coqc -Q . AlmideTrust GuardReleaseTreeNone.v && coqc -Q . AlmideTrust GuardAcquireTree.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
   echo "== proofs/GuardPath.v, GuardAcquire.v and GuardAcquireNone.v (with what it needs) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -142,7 +147,9 @@ judge)
   export -f one
   # A statement's number is the digits of its file name; this shard takes the
   # ones that are <shard> modulo <of>.
-  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[ANS]_*.v' ) | sort \
+  # (`TA_`, `TN_`: the acquire frames put to the rule that reads the function's
+  # tree alone, proofs/GuardAcquireTree.v)
+  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 \( -name '[ANS]_*.v' -o -name 'T[AN]_*.v' \) ) | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s), $LIMIT s each"
   t0=$(date +%s)
@@ -156,7 +163,7 @@ judge)
 
 sum)
   missing=0
-  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[ANS]_*.v; do
+  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[ANS]_*.v "$OUT"/acquire/T[AN]_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done

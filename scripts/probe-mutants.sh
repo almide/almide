@@ -42,8 +42,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardTag.v && coqc -Q . AlmideTrust GuardStatic.v \
       && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
       && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
-      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardFunction.v \
-      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeNone.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
+      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v && coqc -Q . AlmideTrust GuardAcquireTree.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardAcquire.v, GuardRelease.v, GuardSigs.v, GuardReleaseNone.v and GuardAcquireNone.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -81,7 +81,9 @@ one() {
 }
 export -f one
 t0=$(date +%s)
-find "$OUT/w" -name '*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+# (not `TC_`: what the tree offers a frame the cutter left a call of with no
+# event is asked by the probes of the unchanged corpus, not of each mutant)
+find "$OUT/w" -name '*.v' ! -name 'TC_*' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 echo "== the kernel answered $(find "$OUT/w" -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
 
 : > "$OUT/mutants.txt"

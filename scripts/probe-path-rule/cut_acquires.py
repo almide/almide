@@ -42,6 +42,13 @@ ANOTHER call left (`x = f(x, ..); rc_inc(x)`), when that call was passed the loc
 and the function it calls hands that parameter back on every exit:
 `R<local>:<parameter>:<parameters>:<start>:<length to the end of the call>:<call>:<function>:
 <its body, bytes joined by commas>` (GuardAcquire.v's `rcert_ok`, as `acquire_frame`'s `ATwo`).
+
+Before the frames, once a module (as cut_releases.py does):
+
+  SECTIONS | <type section> | <import section> | <function section>
+
+the three sections the kernel reads a function's TREE with (GuardAcquireTree.v's rule is asked
+of the tree; the frozen rule above reads the body's bytes alone and does not need them).
 """
 import os
 import sys
@@ -475,6 +482,14 @@ def main():
     inc, alloc, frames = read_anchors(sys.argv[2])
     alloc = CP.NONE if alloc is None else alloc
     handed = {}
+    secs, at = {}, 8
+    while at < len(m.bytes):
+        sid = m.bytes[at]
+        size, at = W.uleb(m.bytes, at + 1)
+        secs.setdefault(sid, m.bytes[at:at + size])
+        at += size
+    print(f"SECTIONS | {' '.join(str(b) for b in secs.get(1, b''))} | {' '.join(str(b) for b in secs.get(2, b''))} | "
+          f"{' '.join(str(b) for b in secs.get(3, b''))}")
     for pos in sorted(frames):
         named = acquires_in(frames[pos])
         names = [n for n, _ in named]

@@ -29,11 +29,17 @@ it to `true` too (an accepted frame is accepted on the tree alone, with the same
 a frame with no certificate has none on the tree either), `not the same`, `out of time`, or
 `-` when it was not asked.
 
+The last column: for a frame the cutter left a call of with no event, the kernel's answer to
+the certificates release_tree_propose.py made of what the tree offers each call (`TP_<n>.rc`):
+`accepted` (on the tree, `release_tree_frame`), `refused`, `out of time`, `none proposed`, or
+`-` when that was not asked.
+
 With --replay, the labels must be `unpatched` and `defect`. The rule tells the modules apart
 when no statement ran out of time and some function (by its position) is accepted in the
 unpatched module and not in the defect module.
 """
 import collections
+import os
 import sys
 
 VERDICTS = ("accepted", "no certificate", "refused", "not placed", "out of time")
@@ -45,12 +51,14 @@ def main():
     timeout_code = "124"
     if "--timeout-code" in rest:
         timeout_code = rest[rest.index("--timeout-code") + 1]
-    answers, trees, out = {}, {}, []
+    answers, trees, proposed, out = {}, {}, {}, []
     tree_t = collections.Counter()
+    own_t = collections.Counter()
     t = collections.defaultdict(collections.Counter)
     by_pos = collections.defaultdict(dict)
     for line in open(f"{goals}/index.tsv", encoding="utf-8"):
-        goal, label, pos, func, calls, got = line.rstrip("\n").split("\t")
+        goal, label, pos, func, calls, got, *more = line.rstrip("\n").split("\t")
+        offers = more[0] if more else "-"
         secs = "0"
         if goal == "-":
             v = "not placed"
@@ -83,8 +91,23 @@ def main():
                 on_tree = "same" if trc == "0" else "out of time" if trc in (timeout_code, "97", "98") else "not the same"
                 if v in ("accepted", "no certificate"):
                     tree_t[(label, v, on_tree)] += 1
-        by_pos[label][pos] = (v, calls, got, on_tree)
-        out.append((label, pos, func, calls, got, v, secs, on_tree))
+        # A frame the cutter left a call of with no event: was it accepted on the tree, with
+        # certificates made of what the tree offers (release_tree_propose.py's `TP_<n>`)?
+        own = "-"
+        if offers != "-":
+            if offers not in proposed:
+                tp = f"{goals}/TP_{offers[3:]}"
+                if os.path.exists(tp + ".rc"):
+                    prc = open(tp + ".rc", encoding="utf-8").read().split()[0]
+                    proposed[offers] = ("accepted" if prc == "0" else "out of time" if prc in (timeout_code, "97", "98")
+                                        else "refused")
+                else:
+                    proposed[offers] = "none proposed" if os.path.exists(f"{goals}/tree-proposed.tsv") else "-"
+            own = proposed[offers]
+            if own != "-":
+                own_t[(v, own)] += 1
+        by_pos[label][pos] = (v, calls, got, on_tree, own)
+        out.append((label, pos, func, calls, got, v, secs, on_tree, own))
     with open(out_path, "w", encoding="utf-8") as f:
         for r in out:
             f.write("\t".join(r) + "\n")
@@ -108,6 +131,14 @@ def main():
                      for k in ("same", "not the same", "out of time")}
                 print(f"   {v:<14} {sum(c.values()):>7} asked: {c['same']} {what}, {c['not the same']} not, "
                       f"{c['out of time']} out of time")
+        if own_t:
+            print("   frames the cutter left a call of with no event, put to the tree's rule with certificates made of "
+                  "what the tree offers each call (release_tree_propose.py):")
+            for v in ("no certificate", "not placed", "out of time"):
+                c = {k: own_t[(v, k)] for k in ("accepted", "refused", "none proposed", "out of time")}
+                if sum(c.values()):
+                    print(f"   {v:<14} {sum(c.values()):>7}: {c['accepted']} accepted on the tree, {c['refused']} refused, "
+                          f"{c['none proposed']} with no certificates to propose, {c['out of time']} out of time")
         return
     name = rest[rest.index("--replay") + 1]
     b, d = t["unpatched"], t["defect"]
@@ -117,14 +148,16 @@ def main():
     if b["out of time"] + d["out of time"]:
         print(f"VERDICT {name}: the release rule gives no verdict: a statement ran out of time")
         return
-    lost = [(pos, base_tree, by_pos["defect"].get(pos, ("no live release call", "0", "0", "-")))
-            for pos, (v, _, _, base_tree) in sorted(by_pos["unpatched"].items(), key=lambda x: int(x[0]))
+    lost = [(pos, base_tree, by_pos["defect"].get(pos, ("no live release call", "0", "0", "-", "-")))
+            for pos, (v, _, _, base_tree, _) in sorted(by_pos["unpatched"].items(), key=lambda x: int(x[0]))
             if v == "accepted" and by_pos["defect"].get(pos, ("accepted",))[0] != "accepted"]
     if lost:
         on_tree = 0
-        for pos, base_tree, (v, calls, got, bug_tree) in lost:
+        for pos, base_tree, (v, calls, got, bug_tree, bug_own) in lost:
             print(f"  function at position {pos}: accepted in the unpatched module; in the defect module {v} "
                   f"({got} of {calls} call(s) given an event)")
+            if bug_own != "-":
+                print(f"    the defect one, put to the tree's rule with certificates made of what the tree offers: {bug_own}")
             if base_tree != "-" or bug_tree != "-":
                 # The rule that reads the tree alone: the unpatched function accepted with the
                 # same certificates, and the defect function with no certificates there either.

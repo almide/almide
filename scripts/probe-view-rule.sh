@@ -136,8 +136,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v \
       && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
       && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
-      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardFunction.v \
-      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeNone.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
+      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardView.v, GuardTag.v, GuardStatic.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -183,7 +183,11 @@ if [ "${#RELS[@]}" -gt 0 ]; then
   t0=$(date +%s)
   # `TD_`, `TN_`: the same frames put to the rule that reads the function's
   # tree alone (proofs/GuardReleaseTreeNone.v).
-  find "$OUT/relgoals" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' -o -name 'TD_*.v' -o -name 'TN_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  # `TC_`: what the tree offers each call of a frame the cutter left a call of
+  # with no event; `TP_`: certificates made of that, put to the tree's rule.
+  find "$OUT/relgoals" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' -o -name 'TD_*.v' -o -name 'TN_*.v' -o -name 'TC_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  python3 -I "$TOOLS/release_tree_propose.py" "$OUT/relgoals" | sed 's/^/   /'
+  find "$OUT/relgoals" -maxdepth 1 -name 'TP_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   echo "== release rule: the kernel answered $(find "$OUT/relgoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
   python3 -I "$TOOLS/release_verdicts.py" "$OUT/relgoals" "$OUT/release-frames.tsv" | sed 's/^/   /' || exit 1
   echo "== release rule, frames not accepted (the first sixty):"

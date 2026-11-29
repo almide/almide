@@ -42,9 +42,18 @@ no certificates make the tree's rule accept.) The caller decides whether to ask 
 <work>/index.tsv has one line per frame with a live release call:
 
   <goal: D_<n>, N_<n>, or `-` for a frame with neither> <label> <position> <function> <calls>
-  <calls given an event>
+  <calls given an event> <TC_<n>, or `-`>
+
+For a frame with a call the cutter gave no event (<work>/TC_<n>.v, and TC_<n>.json with the
+frame and the cutter's certificates): the kernel is asked what the TREE offers each call,
+
+  Eval vm_compute in (frame_offers <the same frame>).
+
+release_tree_propose.py reads the answer and, when certificates for every call can be made of
+it, writes <work>/TP_<n>.v: `release_tree_frame <the frame> [those certificates] = true`.
 """
 import hashlib
+import json
 import os
 import re
 import sys
@@ -57,6 +66,9 @@ HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardA
         "From Stdlib Require Import ZArith List.\nImport ListNotations.\nOpen Scope Z_scope.\n\n")
 TREE_HEAD = HEAD.replace("  GuardReleaseTree.\n", "  GuardReleaseTree GuardReleaseTreeNone.\n")
 ON_TREE = {"release_refused": "release_tree_refused", "release_frame_t": "release_tree_frame"}
+# How far back the kernel's search for what the tree offers a call looks (bytes; the rule's
+# own bound unless a narrower one is asked for: the cost of the search grows with it).
+OFFER_WINDOW = int(os.environ.get("OFFER_WINDOW", str(CR.WINDOW)))
 NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
 MOVED = re.compile(r"^M(\d+)$")
@@ -76,9 +88,31 @@ def numbers(text):
     return all(b.isdigit() for b in text.split())
 
 
+def cert_term(c):
+    """A cutter's certificate as GuardRelease.v spells it; None when it is not one."""
+    n, f, mc = NAMED.match(c), FREE.match(c), MOVED.match(c)
+    if n:
+        return f"RNamed {n.group(1)}%nat ({holder(n)}) {n.group(7)}%nat"
+    if f:
+        return f"RFree {f.group(1)}%nat"
+    if mc:
+        return f"RMoved {mc.group(1)}%nat"
+    return None
+
+
+def cert_event(c):
+    """The record's event a cutter's certificate takes; None for `?`."""
+    for pat in (NAMED, FREE, MOVED):
+        m = pat.match(c)
+        if m:
+            return int(m.group(1))
+    return None
+
+
 def main():
     work = sys.argv[1]
-    rows, known, count = [], {}, {"D": 0, "N": 0}
+    rows, known, count = [], {}, {"D": 0, "N": 0, "TC": 0}
+    asked_offers = {}
     for arg in sys.argv[2:]:
         label, path = arg.split("=", 1)
         secs = None
@@ -122,26 +156,35 @@ def main():
                 moves = []
             frame = (f"[{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  [{'; '.join(rels.split())}]\n"
                      f"  [{'; '.join(body.split())}]\n  [{'; '.join(events)}]")
+            offers = "-"
             if "?" in cs:
+                # The cutter proposes windows of the body's bytes. The tree's rule reads further
+                # (past an indirect call, say): ask the kernel what the TREE offers each call,
+                # for release_tree_propose.py to make certificates of.
+                okey = hashlib.sha256(("offers " + frame + " " + " ".join(cs)).encode()).hexdigest()
+                if okey not in asked_offers:
+                    asked_offers[okey] = f"TC_{count['TC']:05d}"
+                    count["TC"] += 1
+                    with open(f"{work}/{asked_offers[okey]}.v", "w", encoding="utf-8") as f:
+                        # The search looks no further than OFFER_WINDOW bytes back (the rule's
+                        # bound is CR.WINDOW; a certificate found nearer is one of the rule's).
+                        near = frame.replace(f"\n  {CR.WINDOW}%nat\n", f"\n  {min(CR.WINDOW, OFFER_WINDOW)}%nat\n", 1)
+                        f.write(TREE_HEAD + "Set Printing Depth 1000000.\nSet Printing Width 200.\n"
+                                + f"Eval vm_compute in (frame_offers {near}).\n")
+                    with open(f"{work}/{asked_offers[okey]}.json", "w", encoding="utf-8") as f:
+                        json.dump({"frame": frame, "certs": cs}, f)
+                offers = asked_offers[okey]
                 xs = refusal.split()
                 if xs == ["-"]:
-                    rows.append(("-", label, pos, func, calls, got))
+                    rows.append(("-", label, pos, func, calls, got, offers))
                     continue
                 if not numbers(refusal) or not xs:
                     sys.exit(f"{path}: not a refusal: {refusal.strip()[:80]}")
                 kind, stated = "N", f"release_refused {frame}\n  [{'; '.join(x + '%nat' for x in xs)}]"
             else:
-                given = []
-                for c in cs:
-                    n, f, mc = NAMED.match(c), FREE.match(c), MOVED.match(c)
-                    if n:
-                        given.append(f"RNamed {n.group(1)}%nat ({holder(n)}) {n.group(7)}%nat")
-                    elif f:
-                        given.append(f"RFree {f.group(1)}%nat")
-                    elif mc:
-                        given.append(f"RMoved {mc.group(1)}%nat")
-                    else:
-                        sys.exit(f"{path}: not a certificate: {c}")
+                given = [cert_term(c) for c in cs]
+                if None in given:
+                    sys.exit(f"{path}: not a certificate: {cs[given.index(None)]}")
                 kind, stated = "D", f"release_frame_t {frame}\n  [{'; '.join(given)}]"
             key = hashlib.sha256(stated.encode()).hexdigest()
             if key not in known:
@@ -152,7 +195,7 @@ def main():
                 rule, rest = stated.split(" ", 1)
                 with open(f"{work}/T{known[key]}.v", "w", encoding="utf-8") as f:
                     f.write(TREE_HEAD + f"Example c : {ON_TREE[rule]} {rest} = true.\nProof. vm_compute. reflexivity. Qed.\n")
-            rows.append((known[key], label, pos, func, calls, got))
+            rows.append((known[key], label, pos, func, calls, got, offers))
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")
