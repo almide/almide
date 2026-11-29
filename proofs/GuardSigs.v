@@ -26,7 +26,7 @@
    the module the path's bytes are from (the same kind of trust as "these
    bytes are this function's body"). *)
 
-From Stdlib Require Import ZArith List Bool.
+From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow.
 Import ListNotations.
 Open Scope Z_scope.
@@ -208,6 +208,73 @@ Qed.
 
 Print Assumptions sigs_ok_sound.
 
+(* ── the whole table, made by the kernel ──
+
+   A table a proposer gives says which calls a window may pass. For a
+   statement about EVERY window (GuardReleaseNone.v: no certificate exists),
+   the table must not be a choice: `sigs_all` is every function of the
+   module that leaves at most one value, in the order of the index space,
+   read from the sections. A function that leaves two values or more has no
+   entry, and no window passes a call of it. *)
+Fixpoint table_from (ts : list (nat * nat)) (fs : list Z) (x : Z) : list (Z * (nat * bool)) :=
+  match fs with
+  | [] => []
+  | t :: r =>
+      match (if t <? 0 then None else nth_error ts (Z.to_nat t)) with
+      | Some (np, O) => (x, (np, false)) :: table_from ts r (x + 1)
+      | Some (np, S O) => (x, (np, true)) :: table_from ts r (x + 1)
+      | _ => table_from ts r (x + 1)
+      end
+  end.
+
+Definition sigs_all (types imps funcs : list Z) : option (list (Z * (nat * bool))) :=
+  match type_section types, import_section imps, function_section funcs with
+  | Some ts, Some ims, Some fs => Some (table_from ts (ims ++ fs) 0)
+  | _, _, _ => None
+  end.
+
+Lemma table_from_ok : forall ts fs pre,
+  forallb (entry_ok ts (pre ++ fs)) (table_from ts fs (Z.of_nat (length pre))) = true.
+Proof.
+  intros ts fs. induction fs as [|t r IH]; intros pre; [reflexivity |].
+  assert (Hrest : forallb (entry_ok ts (pre ++ t :: r))
+                          (table_from ts r (Z.of_nat (length pre) + 1)) = true).
+  { specialize (IH (pre ++ [t])).
+    rewrite <- app_assoc in IH. cbn [app] in IH.
+    rewrite length_app in IH. cbn [length] in IH.
+    replace (Z.of_nat (length pre + 1)) with (Z.of_nat (length pre) + 1) in IH by lia.
+    exact IH. }
+  assert (Hat : sig_in ts (pre ++ t :: r) (Z.of_nat (length pre))
+                = (if t <? 0 then None else nth_error ts (Z.to_nat t))).
+  { unfold sig_in.
+    destruct (Z.of_nat (length pre) <? 0) eqn:E; [apply Z.ltb_lt in E; lia |].
+    rewrite Nat2Z.id.
+    rewrite nth_error_app2 by lia. rewrite Nat.sub_diag. reflexivity. }
+  cbn [table_from].
+  destruct (if t <? 0 then None else nth_error ts (Z.to_nat t)) as [[np nr]|] eqn:Et;
+    [| exact Hrest].
+  destruct nr as [|[|nr]]; [| | exact Hrest].
+  - cbn [forallb]. rewrite Hrest. unfold entry_ok. rewrite Hat.
+    rewrite Nat.eqb_refl. reflexivity.
+  - cbn [forallb]. rewrite Hrest. unfold entry_ok. rewrite Hat.
+    rewrite Nat.eqb_refl. reflexivity.
+Qed.
+
+(* The kernel's own table is one `sigs_ok` accepts: every entry is the
+   function's type as the sections give it. *)
+Theorem sigs_all_ok : forall types imps funcs sg,
+  sigs_all types imps funcs = Some sg -> sigs_ok types imps funcs sg = true.
+Proof.
+  intros types imps funcs sg H. unfold sigs_all in H. unfold sigs_ok.
+  destruct (type_section types) as [ts|]; [| discriminate H].
+  destruct (import_section imps) as [ims|]; [| discriminate H].
+  destruct (function_section funcs) as [fs|]; [| discriminate H].
+  injection H as <-.
+  exact (table_from_ok ts (ims ++ fs) []).
+Qed.
+
+Print Assumptions sigs_all_ok.
+
 (* ══ EXAMPLES ══════════════════════════════════════════════════════════ *)
 
 (* A module with three types: () -> (), (i32) -> i32, (i32 i64) -> (); one
@@ -245,4 +312,17 @@ Proof. vm_compute. reflexivity. Qed.
 (* A section with bytes left over is not read. *)
 Example a_section_with_bytes_left_over_is_not_read :
   sigs_ok (ex_types ++ [0]) ex_imports ex_funcs [] = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The kernel's own table for the same module. *)
+Example the_kernel_makes_the_whole_table :
+  sigs_all ex_types ex_imports ex_funcs
+  = Some [ (0, (1%nat, true)); (1, (2%nat, false)); (2, (0%nat, false)) ].
+Proof. vm_compute. reflexivity. Qed.
+
+(* A function that leaves two values has no entry: types () -> (i32 i32) and
+   () -> (), two defined functions. *)
+Example a_function_that_leaves_two_values_has_no_entry :
+  sigs_all [ 2; 96; 0; 2; 127; 127; 96; 0; 0 ] [ 0 ] [ 2; 0; 1 ]
+  = Some [ (1, (0%nat, false)) ].
 Proof. vm_compute. reflexivity. Qed.
