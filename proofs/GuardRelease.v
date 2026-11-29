@@ -31,8 +31,10 @@
        what that function takes and leaves (`sigs`): the call assigns no
        local of this function, so a value put aside in a local before it
        is still there at the release;
-     - no two calls take the same event, unless they stand in the two arms
-       of one `if` (`apart`): a run goes through one arm.
+     - no two calls take the same event, unless no run goes through both
+       (`apart`): they stand in the two arms of one `if`, or the earlier one
+       is followed in its block by `return`, `unreachable` or a tail call
+       with no branch and no block between, and no loop holds both.
 
    `release_sound`: the calls are the ones `rel_calls` computes, each has
    its certificate, and in EVERY run of a named call's window that reaches
@@ -45,9 +47,13 @@
    only inside the window the record gives it (the name alone is checked);
    that a slot's consume is a release of the value loaded from that slot;
    nor anything about the order of a release and the last use of what it
-   releases. Two calls that share an event are in two arms of one `if`;
-   two calls on two exits of a function that are not such arms do not share
-   one here, so a frame the byte-level check accepts may be refused.
+   releases. Two calls that share an event are in two arms of one `if`, or
+   the earlier one is on a way out of the function (`exits`) and no loop
+   holds both; two calls no run goes through both of for another reason (a
+   branch out of a block, a condition that excludes the other) do not share
+   one here, so a frame the byte-level check accepts may be refused. Which
+   of the record's events a way out's release is, is not read from where the
+   record puts the event: as for the arms, the name alone is checked.
 
    Computed without a theorem of their own: `rel_calls` (which calls are
    live) and `apart`.
@@ -279,7 +285,7 @@ Definition rel_ok1 (sigs : list (Z * (nat * bool))) (alloc : Z) (body : list Z) 
    and no run goes through both; `q` before `e` follows `p` in the same arm.
    At an `end` (byte `z`), `q` before it follows `p` in the same block.
    Either way a `q` beyond `z` is looked for from the construct around. *)
-Fixpoint apart (fuel : nat) (body : list Z) (p q : nat) : bool :=
+Fixpoint arms (fuel : nat) (body : list Z) (p q : nat) : bool :=
   match fuel with
   | O => false
   | S f =>
@@ -288,13 +294,77 @@ Fixpoint apart (fuel : nat) (body : list Z) (p q : nat) : bool :=
           if (q <=? e)%nat then false
           else
             match leaves (S (length body)) 0 (skipn (S e) body) (S e) with
-            | Some (false, z) => if (q <? z)%nat then true else apart f body (S z) q
+            | Some (false, z) => if (q <? z)%nat then true else arms f body (S z) q
             | _ => false
             end
-      | Some (false, z) => if (q <=? z)%nat then false else apart f body (S z) q
+      | Some (false, z) => if (q <=? z)%nat then false else arms f body (S z) q
       | None => false
       end
   end.
+
+(* ── two calls, one event: a call on the way out ──
+
+   A function that leaves early releases on that way out what it would have
+   released at its end: `local.get x ; call $release ; return` inside an
+   arm, and the same release again after the arms meet. The record holds the
+   release once. The two calls are not in two arms of one `if`, and no run
+   goes through both: after the first, the function is left.
+
+   `exits`: from the instruction at the head of `bs` on, the instructions
+   that follow in its block -- none opens or closes a block, none branches --
+   come to `return`, `unreachable` or a tail call. A run that reaches the
+   head runs nothing of this function after that instruction. *)
+Fixpoint exits (fuel : nat) (bs : list Z) : bool :=
+  match fuel with
+  | O => false
+  | S f =>
+      match bs with
+      | [] => false
+      | op :: _ =>
+          if (op =? 0) || (op =? 15) || (op =? 18) || (op =? 19) then true
+          else if (op =? 12) || (op =? 13) || (op =? 14) then false
+          else
+            match step1t bs with
+            | Some (WOpen, _) => false
+            | Some (WElse, _) => false
+            | Some (WEnd, _) => false
+            | Some (_, r) => exits f r
+            | None => false
+            end
+      end
+  end.
+
+(* Some `loop` open at byte `p` is still open at byte `q` (`p < q`): a run
+   that passed `q` may come round to `p`. `open`: per block open here,
+   innermost first, whether it is a `loop` that opened before `p`. Where the
+   walk cannot tell, the answer is the cautious one. *)
+Fixpoint loop_holds (fuel : nat) (bs : list Z) (pos p q : nat) (open : list bool) : bool :=
+  match fuel with
+  | O => true
+  | S f =>
+      if (q <=? pos)%nat then existsb (fun b => b) open
+      else
+        match bs with
+        | [] => true
+        | op :: _ =>
+            match step1t bs with
+            | None => true
+            | Some (w, r) =>
+                let used := (length bs - length r)%nat in
+                match w with
+                | WOpen => loop_holds f r (pos + used) p q (((op =? 3) && (pos <? p)%nat) :: open)
+                | WEnd => loop_holds f r (pos + used) p q (tl open)
+                | _ => loop_holds f r (pos + used) p q open
+                end
+            end
+        end
+  end.
+
+(* `p < q`: the two arms of one `if`; or `p` on a way out, and no loop holds
+   both (then `q` did not run before `p` either). *)
+Definition apart (fuel : nat) (body : list Z) (p q : nat) : bool :=
+  arms fuel body p q
+  || (exits fuel (skipn p body) && negb (loop_holds fuel body 0 p q [])).
 
 Fixpoint distinct_from (body : list Z) (p e : nat)
                        (rest : list ((nat * nat * Z) * rcert)) : bool :=
