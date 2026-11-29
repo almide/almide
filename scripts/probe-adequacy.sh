@@ -274,8 +274,17 @@ judge)
     grep '^MOD ' Mod.log > Mod.mod || true
   }
   export -f one adqone
-  find "$OUT/adq" -mindepth 1 -maxdepth 1 -type d | sort \
-    | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*\/m/, "", n); if ((n + 0) % of == s) print }' > "$OUT/adq-mine-$SHARD.txt"
+  # A module goes to the shard that so far holds the fewest bytes of
+  # questions, the heaviest modules first (by module number one shard held
+  # the corpus's largest functions and ran half as long again as the rest).
+  # Every shard computes the same split from the same files: the bytes of the
+  # .v files, the module's name to break a tie.
+  find "$OUT/adq" -mindepth 1 -maxdepth 1 -type d | sort | while IFS= read -r d; do
+    printf '%s\t%s\n' "$(find "$d" -maxdepth 1 -name '*.v' -printf '%s\n' | awk '{ t += $1 } END { print t + 0 }')" "$d"
+  done | sort -t$'\t' -k1,1nr -k2,2 \
+    | awk -F'\t' -v s="$SHARD" -v of="$OF" '
+        { best = 0; for (i = 1; i < of; i++) if (load[i] + 0 < load[best] + 0) best = i
+          load[best] += $1; if (best == s) print $2 }' | sort > "$OUT/adq-mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/adq-mine-$SHARD.txt" | tr -d ' ') module(s) of function files, $ALIMIT s each file"
   t0=$(date +%s)
   xargs -P "${JOBS:-4}" -I{} bash -c 'adqone "$1"' _ {} < "$OUT/adq-mine-$SHARD.txt"
