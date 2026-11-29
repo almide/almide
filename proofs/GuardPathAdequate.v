@@ -402,6 +402,81 @@ Proof. after_done. Qed.
 
 (* ══ THE TWO MACHINES, SIDE BY SIDE ════════════════════════════════════ *)
 
+(* The bytes at which a tree calls function `alloc`. *)
+Fixpoint aposs1 (alloc : Z) (n : node) : list nat :=
+  match n with
+  | NCall pos x _ _ => if x =? alloc then [pos] else []
+  | NBlock _ _ body => flat_map (aposs1 alloc) body
+  | NLoop _ _ body => flat_map (aposs1 alloc) body
+  | NIf _ _ _ thn els => flat_map (aposs1 alloc) thn ++ flat_map (aposs1 alloc) els
+  | _ => []
+  end.
+
+Definition aposs (alloc : Z) (ns : list node) : list nat := flat_map (aposs1 alloc) ns.
+
+Lemma aposs_rest : forall alloc n r q, In q (aposs alloc r) -> In q (aposs alloc (n :: r)).
+Proof. intros alloc n r q H. unfold aposs in *. cbn [flat_map]. apply in_or_app. right. exact H. Qed.
+
+Lemma aposs_block : forall alloc pos res body r q,
+  In q (aposs alloc body) -> In q (aposs alloc (NBlock pos res body :: r)).
+Proof. intros alloc pos res body r q H. unfold aposs in *. cbn [flat_map]. apply in_or_app. left. exact H. Qed.
+
+Lemma aposs_loop : forall alloc pos res body r q,
+  In q (aposs alloc body) -> In q (aposs alloc (NLoop pos res body :: r)).
+Proof. intros alloc pos res body r q H. unfold aposs in *. cbn [flat_map]. apply in_or_app. left. exact H. Qed.
+
+Lemma aposs_then : forall alloc pos res he thn els r q,
+  In q (aposs alloc thn) -> In q (aposs alloc (NIf pos res he thn els :: r)).
+Proof.
+  intros alloc pos res he thn els r q H. unfold aposs in *. cbn [flat_map]. apply in_or_app. left.
+  change (In q (flat_map (aposs1 alloc) thn ++ flat_map (aposs1 alloc) els)).
+  apply in_or_app. left. exact H.
+Qed.
+
+Lemma aposs_else : forall alloc pos res he thn els r q,
+  In q (aposs alloc els) -> In q (aposs alloc (NIf pos res he thn els :: r)).
+Proof.
+  intros alloc pos res he thn els r q H. unfold aposs in *. cbn [flat_map]. apply in_or_app. left.
+  change (In q (flat_map (aposs1 alloc) thn ++ flat_map (aposs1 alloc) els)).
+  apply in_or_app. right. exact H.
+Qed.
+
+Lemma aposs_call : forall alloc pos fx np nr r,
+  (fx =? alloc) = true -> In pos (aposs alloc (NCall pos fx np nr :: r)).
+Proof.
+  intros alloc pos fx np nr r E. unfold aposs. cbn [flat_map]. apply in_or_app. left.
+  change (In pos (if fx =? alloc then [pos] else [])). rewrite E. left. reflexivity.
+Qed.
+
+(* The list `find` gives is part of the tree it was looked for in. *)
+Lemma find_aposs : forall alloc fuel a ns suf,
+  find fuel a ns = Some suf -> incl (aposs alloc suf) (aposs alloc ns).
+Proof.
+  intro alloc. induction fuel as [|f IH]; intros a ns suf H; cbn [find] in H; [discriminate H |].
+  destruct ns as [|n r]; [discriminate H |].
+  destruct (Nat.eqb (npos n) a).
+  - injection H as <-. apply incl_refl.
+  - unfold aposs. cbn [flat_map]. intros x Hx. apply in_or_app.
+    destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos l | pos l
+                  | pos ls d | pos | pos | pos fx np nr | pos np nr wm];
+      try (right; exact (IH a r suf H x Hx)).
+    + destruct (find f a body) as [s0|] eqn:Eb.
+      * injection H as ->. left. exact (IH a body suf Eb x Hx).
+      * right. exact (IH a r suf H x Hx).
+    + destruct (find f a body) as [s0|] eqn:Eb.
+      * injection H as ->. left. exact (IH a body suf Eb x Hx).
+      * right. exact (IH a r suf H x Hx).
+    + destruct (find f a thn) as [s0|] eqn:Et.
+      * injection H as ->. left.
+        change (In x (flat_map (aposs1 alloc) thn ++ flat_map (aposs1 alloc) els)).
+        apply in_or_app. left. exact (IH a thn suf Et x Hx).
+      * destruct (find f a els) as [s1|] eqn:Ee.
+        -- injection H as ->. left.
+           change (In x (flat_map (aposs1 alloc) thn ++ flat_map (aposs1 alloc) els)).
+           apply in_or_app. right. exact (IH a els suf Ee x Hx).
+        -- right. exact (IH a r suf H x Hx).
+Qed.
+
 Section Sim.
 
 Variable uo : Z -> Z -> Z.
@@ -411,17 +486,20 @@ Variable O : orc.
 (* The states the run came to an instruction in (the events of its trace). *)
 Variable T : cst -> Prop.
 
+(* The states the run came to a call of the allocator in. *)
+Variable AC : cst -> Prop.
+
 (* Every memory the surroundings hold is one the run had: the one it has now
    (`s`), or the one an instruction was come to in. *)
 Definition snaps (H : hist) (s : cst) : Prop :=
   forall k, hmem H k = mload (cmem s) \/ exists y, T y /\ hmem H k = mload (cmem y).
 
-(* Every allocation the path machine recorded was a call the run made: it
-   was handed the size recorded, and the address recorded is what that call
-   left. *)
+(* Every allocation the path machine recorded was a call of the allocator the
+   run made: it was handed the size recorded, and the address recorded is
+   what that call left. *)
 Definition alloc1 (H : hist) (v : nat) (e : nat * Z) : Prop :=
   (fst e < v)%nat
-  /\ exists y, T y /\ hd_error (cstk y) = Some (snd e) /\ hret H (fst e) = oval O (cev y) 0%nat.
+  /\ exists y, T y /\ AC y /\ hd_error (cstk y) = Some (snd e) /\ hret H (fst e) = oval O (cev y) 0%nat.
 
 Definition allocs (H : hist) (log : list (nat * Z)) (v : nat) : Prop :=
   Forall (alloc1 H v) log.
@@ -467,9 +545,9 @@ Lemma allocs_keep : forall H H' log v v',
   allocs H' log v'.
 Proof.
   intros H H' log v v' HA Hle Hr. unfold allocs in *.
-  induction HA as [|[k sz] l (Hk & y & Ty & Hy & E) _ IH]; constructor; [| exact IH].
+  induction HA as [|[k sz] l (Hk & y & Ty & Ay & Hy & E) _ IH]; constructor; [| exact IH].
   cbn [fst snd] in *.
-  split; [cbn [fst]; lia |]. exists y. split; [exact Ty |]. split; [exact Hy |].
+  split; [cbn [fst]; lia |]. exists y. split; [exact Ty |]. split; [exact Ay |]. split; [exact Hy |].
   cbn [fst]. rewrite (Hr k Hk). exact E.
 Qed.
 
@@ -1113,6 +1191,7 @@ Definition walk_ok (f : nat) : Prop :=
   run uo bo O f ns s = (tr, o) ->
   NoDup (poss ns) ->
   (forall q y, In (q, y) tr -> T y) ->
+  (forall q y, In (q, y) tr -> In q (aposs alloc ns) -> AC y) ->
   forall H c0 c below,
     hrun uo bo H (rev acc) c0 = Some c ->
     cwf c0 ->
@@ -1125,13 +1204,13 @@ Lemma walk_sim_le : forall f f', (f' <= f)%nat -> walk_ok f'.
 Proof.
   induction f as [|f IHs]; intros f' Hle.
   - assert (f' = 0%nat) by lia. subst f'.
-    intros wf ns acc s tr o Hr Hnd HT H c0 c below Hc Hw0 Hrel.
+    intros wf ns acc s tr o Hr Hnd HT HAC H c0 c below Hc Hw0 Hrel.
     cbn [run] in Hr. injection Hr as <- <-.
     destruct (walk calls alloc p wf ns acc); cbn [goal_for];
       [intros x [] | intros s' E; discriminate E | exact I].
   - destruct (Nat.eq_dec f' (S f)) as [-> | Hne]; [| apply IHs; lia].
     pose proof (IHs f (le_n f)) as IH.
-    intros wf ns acc s tr o Hr Hnd HT H c0 c below Hc Hw0 Hrel.
+    intros wf ns acc s tr o Hr Hnd HT HAC H c0 c below Hc Hw0 Hrel.
     destruct wf as [|wf]; [exact I |].
     destruct ns as [|n r].
     + cbn [run] in Hr. injection Hr as <- <-. cbn [walk goal_for].
@@ -1140,9 +1219,10 @@ Proof.
       destruct (node_run uo bo O (run uo bo O f) n s) as [t1 o1] eqn:E1.
       pose proof (nodup_rest _ _ Hnd) as Hndr.
       pose proof (nodup_first _ _ Hnd) as Hnd1.
-      assert (HTs : T s).
+      assert (Hs_in : In (npos n, s) tr).
       { destruct (node_trace_head uo bo O _ _ _ _ _ E1) as (t' & Et).
-        apply (HT (npos n) s). apply (first_incl t1 o1 f r tr o Hr). rewrite Et. left. reflexivity. }
+        apply (first_incl t1 o1 f r tr o Hr). rewrite Et. left. reflexivity. }
+      assert (HTs : T s) by exact (HT (npos n) s Hs_in).
       (* An instruction the path passes as a whole (a block, a loop, an
          `if`): no event of it is at the access, and what it may have written
          is forgotten. `pre`: what the path machine does first (the `if`
@@ -1168,7 +1248,9 @@ Proof.
           destruct (havoc_sim xs m g res' s s1 vals outer H loc v mv gv log below
                       HTs Hl Hm Hg Wm Wg HI HA Hfr Hlen Hst) as (H1 & c1 & Ha & Hs1 & Hr1).
           apply (IH wf r (PHavoc xs m g res' :: pre ++ acc) s1 t2 o2 E2 Hndr
-                   (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0 c1 below); [| exact Hw0 | exact Hr1].
+                   (fun q y Hq => HT q y (Hin2 _ Hq))
+                   (fun q y Hq Ha => HAC q y (Hin2 _ Hq) (aposs_rest alloc n r q Ha))
+                   H1 c0 c1 below); [| exact Hw0 | exact Hr1].
           cbn [rev]. rewrite rev_app_distr, <- app_assoc.
           apply (extend H H1 acc (rev pre ++ [PHavoc xs m g res']) c0 _ c1 Hc Hw0 Ha).
           rewrite hrun_app. rewrite (Hpre H1 loc v mv gv log). exact Hs1. }
@@ -1188,7 +1270,9 @@ Proof.
            intros s1 t2 o2 Eo E2 Hin2.
            destruct (pstep1 uo bo i s) as [s1'|] eqn:Ei; [| discriminate Eo]. injection Eo as ->.
            destruct (plain_sim i s s1 H c below Ei HTs Hrel) as (H1 & c1 & Ha & Hs1 & Hr1).
-           apply (IH wf r (pins i acc) s1 t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0 c1 below); [| exact Hw0 | exact Hr1].
+           apply (IH wf r (pins i acc) s1 t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq))
+                    (fun q y Hq Ha => HAC q y (Hin2 _ Hq) (aposs_rest alloc _ r q Ha))
+                    H1 c0 c1 below); [| exact Hw0 | exact Hr1].
            rewrite pins_app, rev_app_distr. exact (extend H H1 acc _ c0 c c1 Hc Hw0 Ha Hs1).
       * (* a block *)
         destruct (Nat.eqb pos p) eqn:Ep; [exact I |].
@@ -1209,6 +1293,8 @@ Proof.
         cbn [poss1] in Hnd1. inversion Hnd1 as [|q l' Hq Hnb]; subst.
         pose proof (IH wf body acc (with_stk s []) t ob Eb Hnb
                       (fun q y Hq => HT q y (first_incl _ _ f r tr o Hr _ (or_intror Hq)))
+                      (fun q y Hq Ha => HAC q y (first_incl _ _ f r tr o Hr _ (or_intror Hq))
+                                            (aposs_block alloc pos res body r q Ha))
                       H c0 c (cstk s ++ below) Hc Hw0) as Hbody.
         destruct (walk calls alloc p wf body acc) as [ws fi | acc' |]; try exact I.
         cbn [goal_for] in *. intros x Hx.
@@ -1272,6 +1358,8 @@ Proof.
                           eq_refl eq_refl) as (H1 & c1 & Ha & Hs1 & Hr1).
               pose proof (IHs (S k) Hk wf body (PHavoc xs m g false :: acc) (with_stk s' []) tb ob Eb Hnb
                             (fun q0 y0 Hq0 => HT q0 y0 (Hsub _ (Htb _ Hq0)))
+                            (fun q0 y0 Hq0 Ha0 => HAC q0 y0 (Hsub _ (Htb _ Hq0))
+                                                    (aposs_loop alloc pos res body r q0 Ha0))
                             H1 c0 c1 (cstk s ++ below)) as Hgoal.
               rewrite Ewk in Hgoal. cbn [goal_for] in Hgoal.
               apply Hgoal; [| exact Hw0 | exact Hr1 | exact Hz].
@@ -1345,7 +1433,9 @@ Proof.
                  destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
                  rewrite Es in Hs. cbn [app] in Hs. subst stk.
                  pose proof (IH wf thn (PNonzero :: acc) (with_stk s []) t ob Eb Hnt
-                               (fun q y Hq => HT q y (first_incl _ _ f r tr o Hr _ (or_intror Hq))) H c0
+                               (fun q y Hq => HT q y (first_incl _ _ f r tr o Hr _ (or_intror Hq)))
+                               (fun q y Hq Ha => HAC q y (first_incl _ _ f r tr o Hr _ (or_intror Hq))
+                                                     (aposs_then alloc pos res he thn els r q Ha)) H c0
                                (loc, st ++ below, v, mv, gv, log) (st ++ below)) as Hb.
                  rewrite Ew in Hb. cbn [goal_for] in Hb. apply Hb; [| exact Hw0 | | exact Hx1].
                  --- cbn [rev]. apply (extend H H acc [PNonzero] c0 _ _ Hc Hw0 (agree_refl _ _)).
@@ -1371,7 +1461,9 @@ Proof.
                      destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
                      rewrite Es in Hs. cbn [app] in Hs. subst stk.
                      pose proof (IH wf els (PZero :: acc) (with_stk s []) t ob Eb Hne
-                                   (fun q y Hq => HT q y (first_incl _ _ f r tr o Hr _ (or_intror Hq))) H c0
+                                   (fun q y Hq => HT q y (first_incl _ _ f r tr o Hr _ (or_intror Hq)))
+                                   (fun q y Hq Ha => HAC q y (first_incl _ _ f r tr o Hr _ (or_intror Hq))
+                                                         (aposs_else alloc pos res he thn els r q Ha)) H c0
                                    (loc, st ++ below, v, mv, gv, log) (st ++ below)) as Hb.
                      rewrite Ew in Hb. cbn [goal_for] in Hb. apply Hb; [| exact Hw0 | | exact Hx1].
                      +++ cbn [rev]. apply (extend H H acc [PZero] c0 _ _ Hc Hw0 (agree_refl _ _)).
@@ -1405,7 +1497,9 @@ Proof.
                         destruct (pick_sim f pos he thn (e :: els') s t1 s1 acc acc2 txs H c below
                                     E1 Ept HTs Hrel) as (ws & H1 & c1 & Erev & Ha & Hs1 & Hr1).
                         apply (IH wf r (pick_tail txs acc2) s1 t2 o2 E2 Hndr
-                                 (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0 c1 below);
+                                 (fun q y Hq => HT q y (Hin2 _ Hq))
+                                 (fun q y Hq Ha => HAC q y (Hin2 _ Hq) (aposs_rest alloc _ r q Ha))
+                                 H1 c0 c1 below);
                           [| exact Hw0 | exact Hr1].
                         rewrite Erev. exact (extend H H1 acc ws c0 c c1 Hc Hw0 Ha Hs1). }
                     destruct (wsum wf thn ([], false, false)) as [a1|] eqn:Ew1; [| exact I].
@@ -1446,7 +1540,8 @@ Proof.
                          destruct c as [[[[[loc stk] v] mv] gv] log].
                          destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
                          rewrite Es in Hs. cbn [app] in Hs. subst stk.
-                         apply (IH wf r (PZero :: acc) _ t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq)) H c0
+                         apply (IH wf r (PZero :: acc) _ t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq))
+                                  (fun q y Hq Ha => HAC q y (Hin2 _ Hq) (aposs_rest alloc _ r q Ha)) H c0
                                   (loc, st ++ below, v, mv, gv, log) below); [| exact Hw0 |].
                          *** cbn [rev]. apply (extend H H acc [PZero] c0 _ _ Hc Hw0 (agree_refl _ _)).
                              unfold hrun. cbn [qrun qstep]. rewrite Ez. reflexivity.
@@ -1466,7 +1561,8 @@ Proof.
            destruct (u32 cv =? 0) eqn:Ez; [| discriminate Eo]. injection Eo as <-.
            destruct c as [[[[[loc stk] v] mv] gv] log]. destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
            rewrite Es in Hs. cbn [app] in Hs. subst stk.
-           apply (IH wf r (PZero :: acc) (with_stk s st) t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq)) H c0
+           apply (IH wf r (PZero :: acc) (with_stk s st) t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq))
+                    (fun q y Hq Ha => HAC q y (Hin2 _ Hq) (aposs_rest alloc _ r q Ha)) H c0
                     (loc, st ++ below, v, mv, gv, log) below); [| exact Hw0 |].
            ++ cbn [rev]. apply (extend H H acc [PZero] c0 _ _ Hc Hw0 (agree_refl _ _)).
               unfold hrun. cbn [qrun qstep]. rewrite Ez. reflexivity.
@@ -1493,7 +1589,8 @@ Proof.
               rewrite Es in Hs. cbn [app] in Hs. subst stk.
               set (H1 := set_mem (set_glo (set_ret H v (oval O (cev s) 0%nat)) (S v) (oglo O (cev s)))
                                  (S v) (mload (omem O (cev s)))).
-              apply (IH wf r (PAlloc :: acc) _ t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0
+              apply (IH wf r (PAlloc :: acc) _ t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq))
+                       (fun q y Hq Ha => HAC q y (Hin2 _ Hq) (aposs_rest alloc _ r q Ha)) H1 c0
                        (loc, oval O (cev s) 0%nat :: st ++ below, S v, S v, S v, (v, a) :: log) below);
                 [| exact Hw0 |].
               ** cbn [rev]. apply (extend H H1 acc [PAlloc] c0 _ _ Hc Hw0).
@@ -1513,7 +1610,9 @@ Proof.
                      reflexivity.
                  --- apply allocs_cons.
                      +++ unfold alloc1. cbn [fst snd]. split; [lia |]. exists s.
-                         split; [exact HTs |]. split; [rewrite Es; reflexivity |].
+                         split; [exact HTs |].
+                         split; [exact (HAC pos s Hs_in (aposs_call alloc pos fx 1%nat 1%nat r Ex)) |].
+                         split; [rewrite Es; reflexivity |].
                          cbn [set_mem set_glo set_ret hret]. rewrite Nat.eqb_refl. reflexivity.
                      +++ apply (allocs_keep H _ log v (S v) HA); [lia |].
                          intros k Hk. cbn [set_mem set_glo set_ret hret].
@@ -1529,7 +1628,8 @@ Proof.
               subst stk.
               set (H1 := set_mem (set_glo (set_jv H v (oval O (cev s) 0%nat)) (S v) (oglo O (cev s)))
                                  (S v) (mload (omem O (cev s)))).
-              apply (IH wf r (PHavoc [] true true (Nat.eqb nr 1) :: drops np acc) _ t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0
+              apply (IH wf r (PHavoc [] true true (Nat.eqb nr 1) :: drops np acc) _ t2 o2 E2 Hndr (fun q y Hq => HT q y (Hin2 _ Hq))
+                       (fun q y Hq Ha => HAC q y (Hin2 _ Hq) (aposs_rest alloc _ r q Ha)) H1 c0
                        (fun y => if inb y [] then hhav H1 v y else loc y,
                         (if Nat.eqb nr 1 then hjv H1 v :: skipn np (cstk s) ++ below
                          else skipn np (cstk s) ++ below),
@@ -1636,12 +1736,15 @@ Variable O : orc.
    it), that memory is the one the access finds: `y` is `x`.
 
    `WFresh _`: the range lies in a block of `sz` bytes at the address a call
-   left, where `sz` is what was on top of the stack when the run came to
-   that call (`y`; the call is the one the run made as its `cev y`-th).
+   of the allocator left: the run came to an instruction of the function's
+   tree `ns` that calls function `alloc` (at byte `q`, in state `y`), `sz`
+   was on top of the stack then, and the call is the one the run made as its
+   `cev y`-th.
 
-   Otherwise the proof takes `y` from the way to the access; the statement
-   says only that it is a state of the run. *)
-Definition says (now : option nat) (w : why) (tr : trace) (x : cst) (lo n : Z) : Prop :=
+   For `WLen` the proof takes `y` from the way to the access; unless `now`
+   says more, the statement says only that it is a state of the run. *)
+Definition says (alloc : Z) (ns : list node) (now : option nat) (w : why) (tr : trace) (x : cst) (lo n : Z)
+  : Prop :=
   match w with
   | WLen h v =>
       exists q y, In (q, y) tr
@@ -1649,6 +1752,7 @@ Definition says (now : option nat) (w : why) (tr : trace) (x : cst) (lo n : Z) :
         /\ inside (mload (cmem y) 40 (u32 (cloc x h) + 4)) (cloc x h) lo n
   | WFresh _ =>
       exists q y sz, In (q, y) tr
+        /\ In q (aposs alloc ns)
         /\ hd_error (cstk y) = Some sz
         /\ inside (u32 sz) (oval O (cev y) 0%nat) lo n
   end.
@@ -1672,14 +1776,15 @@ Theorem adequate : forall calls alloc p fuel ns s tr o ff a suf wf ws fi dst w p
      (forall v a', 0 <= mem v 40 a' < M32) -> vc_body L0 G mem ret hav jv uo' bo' pl) ->
   forall x, In (p, x) tr ->
   (needs fi <= length (cstk x))%nat ->
-  exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says (now_mem ws) w tr x lo n.
+  exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says alloc ns (now_mem ws) w tr x lo n.
 Proof.
   intros calls alloc p fuel ns s tr o ff a suf wf ws fi dst w pl Hr Hnd Hf Hh Hw Hp Hv x Hx Hlen.
   destruct (arrives uo bo O fuel ns s tr o Hr Hnd ff a suf Hf p x Hx (has_in p suf Hh))
     as (fuel' & sa & tr' & o' & Hr' & Hx' & Hhd & Hinc).
   pose (T := fun y : cst => exists q, In (q, y) tr').
+  pose (AC := fun y : cst => exists q, In (q, y) tr' /\ In q (aposs alloc suf)).
   pose (H0 := mkH (fun _ => cglo sa) (fun _ => mload (cmem sa)) (fun _ => 0) (fun _ _ => 0) (fun _ => 0)).
-  assert (Hrel0 : rel O T H0 sa (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []).
+  assert (Hrel0 : rel O T AC H0 sa (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []).
   { cbn [rel]. refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))).
     - intro y. reflexivity.
     - rewrite app_nil_r. reflexivity.
@@ -1689,9 +1794,10 @@ Proof.
     - lia.
     - intro k. left. reflexivity.
     - constructor. }
-  pose proof (walk_sim uo bo O T calls alloc p fuel' wf suf [] sa tr' o' Hr'
+  pose proof (walk_sim uo bo O T AC calls alloc p fuel' wf suf [] sa tr' o' Hr'
                 (find_nodup ff a ns suf Hf Hnd)
                 (fun q y Hq => ex_intro _ q Hq)
+                (fun q y Hq Ha => ex_intro _ q (conj Hq Ha))
                 H0 (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []
                 eq_refl (conj (le_n 0%nat) (le_n 0%nat)) Hrel0) as Hsim.
   rewrite Hw in Hsim. cbn [goal_for] in Hsim.
@@ -1729,9 +1835,10 @@ Proof.
            intro E'. rewrite Hnow in E'. injection E' as E'. exfalso. apply Hne. symmetry. exact E'.
     + destruct Hcl as (sz & Hin & Hins).
       unfold allocs in HA. rewrite Forall_forall in HA.
-      destruct (HA (k, sz) Hin) as (Hk & y & (q & Hq) & Hy & E).
+      destruct (HA (k, sz) Hin) as (Hk & y & _ & (q & Hq & Ha) & Hy & E).
       cbn [fst snd] in Hy, E. rewrite E in Hins.
-      exists q, y, sz. split; [exact (Hinc _ Hq) |]. split; [exact Hy | exact Hins].
+      exists q, y, sz. split; [exact (Hinc _ Hq) |].
+      split; [exact (find_aposs alloc ff a ns suf Hf q Ha) |]. split; [exact Hy | exact Hins].
 Qed.
 
 (* The same without the rule: what `adequate` is made of, for any rule that
@@ -1744,8 +1851,9 @@ Qed.
    (`sa`), in surroundings `H` made of what the run had. Its locals are the
    run's; its stack is the run's stack in the block the access is in, on top
    of `below`; the memory and the globals under the numbers it now reads are
-   the run's; and every allocation it recorded is a call the run made, with
-   the size that call was given and the address it left. *)
+   the run's; and every allocation it recorded is a call of the allocator
+   the run made (at an instruction of the tree that calls function `alloc`),
+   with the size that call was given and the address it left. *)
 Theorem adequate_machine : forall calls alloc p fuel ns s tr o ff a suf wf ws fi,
   run uo bo O fuel ns s = (tr, o) ->
   NoDup (poss ns) ->
@@ -1761,15 +1869,16 @@ Theorem adequate_machine : forall calls alloc p fuel ns s tr o ff a suf wf ws fi
     /\ hmem H mv = mload (cmem x)
     /\ hG H gv = cglo x
     /\ Forall (fun e : nat * Z =>
-                 exists q y, In (q, y) tr /\ hd_error (cstk y) = Some (snd e)
+                 exists q y, In (q, y) tr /\ In q (aposs alloc ns) /\ hd_error (cstk y) = Some (snd e)
                              /\ hret H (fst e) = oval O (cev y) 0%nat) log.
 Proof.
   intros calls alloc p fuel ns s tr o ff a suf wf ws fi Hr Hnd Hf Hh Hw x Hx.
   destruct (arrives uo bo O fuel ns s tr o Hr Hnd ff a suf Hf p x Hx (has_in p suf Hh))
     as (fuel' & sa & tr' & o' & Hr' & Hx' & Hhd & Hinc).
   pose (T := fun y : cst => exists q, In (q, y) tr').
+  pose (AC := fun y : cst => exists q, In (q, y) tr' /\ In q (aposs alloc suf)).
   pose (H0 := mkH (fun _ => cglo sa) (fun _ => mload (cmem sa)) (fun _ => 0) (fun _ _ => 0) (fun _ => 0)).
-  assert (Hrel0 : rel O T H0 sa (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []).
+  assert (Hrel0 : rel O T AC H0 sa (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []).
   { cbn [rel]. refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))).
     - intro y. reflexivity.
     - rewrite app_nil_r. reflexivity.
@@ -1779,9 +1888,10 @@ Proof.
     - lia.
     - intro k. left. reflexivity.
     - constructor. }
-  pose proof (walk_sim uo bo O T calls alloc p fuel' wf suf [] sa tr' o' Hr'
+  pose proof (walk_sim uo bo O T AC calls alloc p fuel' wf suf [] sa tr' o' Hr'
                 (find_nodup ff a ns suf Hf Hnd)
                 (fun q y Hq => ex_intro _ q Hq)
+                (fun q y Hq Ha => ex_intro _ q (conj Hq Ha))
                 H0 (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []
                 eq_refl (conj (le_n 0%nat) (le_n 0%nat)) Hrel0) as Hsim.
   rewrite Hw in Hsim. cbn [goal_for] in Hsim.
@@ -1791,8 +1901,9 @@ Proof.
   exists sa, H', loc, stk, v, mv, gv, log, below'.
   split; [exact Hrun |]. split; [exact Hl |]. split; [exact Hs |]. split; [exact Hm |]. split; [exact Hg |].
   unfold allocs in HA. rewrite Forall_forall in HA. apply Forall_forall. intros e He.
-  destruct (HA e He) as (_ & y & (q & Hq) & Hy & E).
-  exists q, y. split; [exact (Hinc _ Hq) |]. split; [exact Hy | exact E].
+  destruct (HA e He) as (_ & y & _ & (q & Hq & Ha) & Hy & E).
+  exists q, y. split; [exact (Hinc _ Hq) |].
+  split; [exact (find_aposs alloc ff a ns suf Hf q Ha) |]. split; [exact Hy | exact E].
 Qed.
 
 (* GuardPath.v's reading of a path's bytes, as an answer of `walk`'s kind. *)
@@ -1817,7 +1928,7 @@ Theorem adequate_path : forall alloc p fuel ns s tr o ff a suf wf bs rest dst w,
     pdec alloc (S (length bs + length rest)) bs rest [] = Some (ws, fi)
     /\ forall x, In (p, x) tr ->
        (needs fi <= length (cstk x))%nat ->
-       exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says (now_mem ws) w tr x lo n.
+       exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says alloc ns (now_mem ws) w tr x lo n.
 Proof.
   intros alloc p fuel ns s tr o ff a suf wf bs rest dst w Hr Hnd Hf Hh Hvc Hw.
   unfold path_vc in Hvc.
@@ -1929,7 +2040,7 @@ Theorem adequate_same : forall alloc a p tree bs rest dst w,
          run uo bo O fuel tree s = (tr, o) ->
          forall x, In (p, x) tr ->
          (needs fi <= length (cstk x))%nat ->
-         exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says O (now_mem ws) w tr x lo n.
+         exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says O alloc tree (now_mem ws) w tr x lo n.
 Proof.
   intros alloc a p tree bs rest dst w Hinc (ws & fi & Ht & Ed) Hvc.
   unfold tree_reading in Ht.
@@ -1965,7 +2076,8 @@ Theorem adequate_same_machine : forall alloc a p tree bs rest,
            /\ hmem H mv = mload (cmem x)
            /\ hG H gv = cglo x
            /\ Forall (fun e : nat * Z =>
-                        exists q y, In (q, y) tr /\ hd_error (cstk y) = Some (snd e)
+                        exists q y, In (q, y) tr /\ In q (aposs alloc tree)
+                                    /\ hd_error (cstk y) = Some (snd e)
                                     /\ hret H (fst e) = oval O (cev y) 0%nat) log.
 Proof.
   intros alloc a p tree bs rest Hinc (ws & fi & Ht & Ed).
@@ -2030,7 +2142,7 @@ Example a_copy_into_a_fresh_block_in_every_run :
     run uo bo O fuel ex_tree s = (tr, o) ->
     forall x, In (23%nat, x) tr ->
     (3 <= length (cstk x))%nat ->
-    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O None (WFresh 0) tr x lo n.
+    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O 7 ex_tree None (WFresh 0) tr x lo n.
 Proof.
   intros uo bo O fuel s tr o Hr x Hx Hlen.
   assert (Hnd : NoDup (poss ex_tree)) by (apply incb_nodup; vm_compute; reflexivity).
@@ -2142,7 +2254,7 @@ Example a_copy_into_a_fresh_block_by_the_three_computations :
     run uo bo O fuel ex_tree2 s = (tr, o) ->
     forall x, In (23%nat, x) tr ->
     (3 <= length (cstk x))%nat ->
-    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O None (WFresh 0) tr x lo n.
+    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O 7 ex_tree2 None (WFresh 0) tr x lo n.
 Proof.
   intros uo bo O fuel s tr o Hr x Hx Hlen.
   assert (Hinc : incb (poss ex_tree2) = true) by (vm_compute; reflexivity).

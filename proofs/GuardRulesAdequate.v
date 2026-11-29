@@ -55,13 +55,17 @@ Qed.
 
    The address is the value local `l` holds at the access (`HBLocal`), that
    value wrapped to 32 bits (`HBWrap`), or what an allocation on the path
-   returned (`HBFresh`): then some call the run made, to the function the
-   rule was told is the allocator, left it. *)
-Definition based_run (O : orc) (b : hbase) (tr : trace) (x : cst) (a : Z) : Prop :=
+   returned (`HBFresh`): then the run came to an instruction of the tree
+   that calls function `alloc` (at byte `q`, in state `y`, with `sz` on top
+   of the stack), and the address is what that call left. *)
+Definition based_run (O : orc) (alloc : Z) (tree : list node) (b : hbase) (tr : trace) (x : cst) (a : Z)
+  : Prop :=
   match b with
   | HBLocal l => a = cloc x l
   | HBWrap l => a = u64 (cloc x l) mod M32
-  | HBFresh _ => exists q y, In (q, y) tr /\ a = oval O (cev y) 0%nat
+  | HBFresh _ =>
+      exists q y sz, In (q, y) tr /\ In q (aposs alloc tree) /\ hd_error (cstk y) = Some sz
+                     /\ a = oval O (cev y) 0%nat
   end.
 
 (* The allocation a certificate names is one the path made: the run over
@@ -98,7 +102,7 @@ Theorem header_adequate : forall alloc b w rest a p tree,
          (needs f <= length (cstk x))%nat ->
          exists adr,
            addr_at f (cstk x) adr
-           /\ based_run O b tr x adr.
+           /\ based_run O alloc tree b tr x adr.
 Proof.
   intros alloc b w rest a p tree Hok Hfr Hinc Hsame.
   destruct (header_sound alloc b w rest Hok) as (ws & f & off & wd & Ed & Eacc & H0 & H1 & H2 & Hall).
@@ -132,8 +136,10 @@ Proof.
                          (fst e, pden (cloc sa) (hG H) (hmem H) (hret H) (hhav H) (hjv H) uo bo (snd e)))
                       (pallocs sp) (k, t) Hin). }
       rewrite Forall_forall in HA.
-      destruct (HA _ Hin') as (q & y & Hq' & _ & E). cbn [fst] in E.
-      exists q, y. split; [exact Hq' |]. rewrite Hb. exact E.
+      destruct (HA _ Hin') as (q & y & Hq' & Ha & Hy & E). cbn [fst snd] in Hy, E.
+      exists q, y, (pden (cloc sa) (hG H) (hmem H) (hret H) (hhav H) (hjv H) uo bo t).
+      split; [exact Hq' |]. split; [exact Ha |]. split; [exact Hy |].
+      rewrite Hb. exact E.
 Qed.
 
 (* ── the tag rule ──
@@ -239,7 +245,7 @@ Theorem hcert_adequate : forall alloc body b a p tree,
          (needs f <= length (cstk x))%nat ->
          exists adr,
            addr_at f (cstk x) adr
-           /\ based_run O b tr x adr.
+           /\ based_run O alloc tree b tr x adr.
 Proof.
   intros alloc body b a p tree Hok Hfr Hinc Hsame.
   unfold hcert_ok in Hok. unfold fresh_at, used_at in Hfr. unfold same_at, used_at in Hsame.
