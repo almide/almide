@@ -262,6 +262,7 @@ sum)
   cut -f7 "$OUT/ranges.tsv" | sort | uniq -c | sed 's/^/   /'
   python3 -I "$TOOLS/adequacy_verdicts.py" "$OUT/adq" "$OUT/ranges.tsv" "$OUT/paths.tsv" || exit 1
   python3 -I "$TOOLS/whole_verdicts.py" "$OUT/adq" "$OUT/whole.tsv" || exit 1
+  python3 -I "$TOOLS/module_seconds.py" "$OUT" || exit 1
   echo "== whole functions kept, with a writing instruction (label, function, writes), first 40:"
   awk -F'\t' '$4 == "kept" && $3 > 0 { print "   " $1 " " $2 " " $3 }' "$OUT/whole.tsv" | head -n 40
   echo "== whole functions with a write not judged or not covered (label, function, writes, verdict), first 40:"
