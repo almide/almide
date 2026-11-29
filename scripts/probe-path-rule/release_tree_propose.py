@@ -79,6 +79,33 @@ def assign(certs, offers):
     return now
 
 
+def assign_alone(certs, offers):
+    """Each call an event of its own (no event shared), every call having one; None when there
+    is no such assignment. The cutter's event is kept where the tree offers it and no earlier
+    call took it. `assign` leaves an event two calls share alone, so it finds nothing where a
+    call with no event is offered only events the cutter shared; here nothing is shared."""
+    owner, now = {}, [None] * len(certs)
+    for i, c in enumerate(certs):
+        e = RG.cert_event(c)
+        if e is not None and e in offers.get(i, {}) and e not in owner:
+            owner[e], now[i] = i, e
+
+    def place(i, seen):
+        for e in sorted(offers.get(i, {})):
+            if e in seen:
+                continue
+            seen.add(e)
+            if e not in owner or place(owner[e], seen):
+                owner[e], now[i] = i, e
+                return True
+        return False
+
+    for i in range(len(certs)):
+        if now[i] is None and not place(i, set()):
+            return None
+    return now
+
+
 def term(i, e, certs, offers):
     """Call `i`'s certificate for event `e`: the cutter's when it took that event, else the
     tree's offer."""
@@ -105,6 +132,8 @@ def main():
             rows.append((name, "no answer", "0"))
             continue
         events = assign(certs, offers)
+        if events is None:
+            events = assign_alone(certs, offers)
         if events is None:
             rows.append((name, "no assignment", "0"))
             continue
