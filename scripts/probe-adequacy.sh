@@ -1,29 +1,204 @@
 #!/usr/bin/env bash
-# Probe only, not a gate: do the proofs that tie the path rule's reading of a
-# window (proofs/GuardPath.v) to a run of the function as a tree
-# (proofs/GuardWasmRef.v, proofs/GuardPathHist.v, proofs/GuardPathAdequate.v)
-# compile under the kernel CI uses, and what do they assume?
+# Probe only, not a gate: for how many of the paths the path rule judges
+# (proofs/GuardPath.v) is the theorem that ties its reading of a window to a
+# run of the function (proofs/GuardPathAdequate.v, over proofs/GuardWasmRef.v
+# and proofs/GuardWasmFrame.v) about that path?
 #
-#   scripts/probe-adequacy.sh <out-dir>
+# The rule reads a path off the window's BYTES. The theorem is about a path
+# read off the function's TREE. Per path the kernel is asked whether the two
+# are one (`same_reading`), per function whether its body is a tree and no
+# two instructions start at one byte. The cutters only propose
+# (scripts/probe-path-rule/, untrusted).
 #
-# Writes <out-dir>/coqc.log. Needs coqc.
+#   scripts/probe-adequacy.sh proofs <dir>
+#       Compile the proofs and print what each printed theorem assumes.
+#   scripts/probe-adequacy.sh cut <dir>
+#       Build every fixture of crates/almide-wasm/tests/golden/witness-fixtures.txt
+#       as the wall does, cut each module's paths, and write the path rule's
+#       statements (<dir>/goals) and the per-function files (<dir>/adq), and
+#       <dir>/adequacy-goals.tgz holding all of it.
+#   scripts/probe-adequacy.sh judge <dir> <shard> <of>
+#       Compile the proofs, then ask the kernel every path statement whose
+#       number is <shard> modulo <of> (PATH_GOAL_SECONDS, 45, each) and every
+#       module's function files whose module number is <shard> modulo <of>
+#       (ADQ_SECONDS, 300, each). Writes <dir>/rc-<shard>.tgz.
+#   scripts/probe-adequacy.sh sum <dir>
+#       With every shard's answers in place: the totals.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
-OUT="${1:?usage: scripts/probe-adequacy.sh <out-dir>}"
+ROOT="$PWD"
+CMD="${1:?usage: scripts/probe-adequacy.sh proofs|cut|judge|sum <dir> ...}"
+OUT="${2:?usage: scripts/probe-adequacy.sh proofs|cut|judge|sum <dir> ...}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
+TOOLS="$ROOT/scripts/probe-path-rule"
+PROOFS="$ROOT/proofs"
+export OUT TOOLS PROOFS
 
-t0=$(date +%s)
-if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
-      && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardSigs.v \
-      && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
-      && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v) > "$OUT/coqc.log" 2>&1; then
-  echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
-fi
-echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v and GuardPathAdequate.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "== what each printed theorem assumes (in the order the files print them):"
-grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc.log"
-if grep -q 'Axioms:' "$OUT/coqc.log"; then
-  echo "a theorem assumes an axiom:"; grep -n -A6 'Axioms:' "$OUT/coqc.log"; exit 1
-fi
+compile_proofs() {
+  local t0
+  t0=$(date +%s)
+  if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
+        && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardSigs.v \
+        && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
+        && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v) > "$OUT/coqc.log" 2>&1; then
+    echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
+  fi
+  echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v and GuardPathAdequate.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+  echo "== what each printed theorem assumes (in the order the files print them):"
+  grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc.log"
+  if grep -q 'Axioms:' "$OUT/coqc.log"; then
+    echo "a theorem assumes an axiom:"; grep -n -A6 'Axioms:' "$OUT/coqc.log"; exit 1
+  fi
+}
+
+case "$CMD" in
+proofs)
+  compile_proofs
+  ;;
+
+cut)
+  TD="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
+  ALMIDE="$TD/almide"
+  PRODUCER="$TD/examples/emit_structural_bundle"
+  t0=$(date +%s)
+  cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_structural_bundle \
+    || { echo "the tree does not build"; exit 1; }
+  echo "== the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
+  mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals" "$OUT/adq"
+  grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
+    | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.tsv"
+  echo "== $(wc -l < "$OUT/listed.tsv") fixture(s) listed"
+  t0=$(date +%s)
+  while IFS=$'\t' read -r m f; do
+    d="$OUT/mods/$m"
+    mkdir -p "$d"
+    if ! "$ALMIDE" build "$f" --target wasm -o "$d/a.wasm" > "$d/build.err" 2>&1; then
+      echo "build-refused" > "$d/status"; continue
+    fi
+    if ! "$PRODUCER" "$f" --artifact "$d/a.wasm" --anchors "$d/a.anchors" > "$d/a.bundle" 2> "$d/producer.err"; then
+      echo "producer-refused" > "$d/status"; continue
+    fi
+    echo "built" > "$d/status"
+  done < "$OUT/listed.tsv"
+  echo "== built and anchored in $(( $(date +%s) - t0 )) s"
+  cutone() {
+    local m="$1" d="$OUT/mods/$1" alloc
+    [ "$(cat "$d/status" 2>/dev/null)" = built ] || return 0
+    alloc="$(awk '$1 == "alloc" { print $2 }' "$d/a.anchors")"
+    case "$alloc" in ''|*[!0-9]*) alloc=- ;; esac
+    if ! python3 -I "$TOOLS/cut_paths.py" "$d/a.wasm" "$alloc" > "$OUT/cut/$m.cut" 2> "$d/cut.err"; then
+      echo "path-cutter-failed" > "$d/status"; return 0
+    fi
+    echo "ok" > "$d/status"
+  }
+  export -f cutone
+  t0=$(date +%s)
+  cut -f1 "$OUT/listed.tsv" | xargs -P "${JOBS:-4}" -I{} bash -c 'cutone "$1"' _ {}
+  echo "== cut in $(( $(date +%s) - t0 )) s"
+  : > "$OUT/modules.tsv"
+  PATHS=(); ADQS=()
+  while IFS=$'\t' read -r m f; do
+    d="$OUT/mods/$m"
+    st="$(cat "$d/status" 2>/dev/null || echo missing)"
+    if [ -f "$d/a.wasm" ]; then
+      printf '%s\t%s\t%s\t%s\t%s\n' "$m" "$f" "$st" "$(sha256sum < "$d/a.wasm" | cut -c1-64)" "$(wc -c < "$d/a.wasm" | tr -d ' ')" >> "$OUT/modules.tsv"
+    else
+      printf '%s\t%s\t%s\t-\t0\n' "$m" "$f" "$st" >> "$OUT/modules.tsv"
+    fi
+    if [ "$st" = ok ]; then
+      PATHS+=("$m=$OUT/cut/$m.cut"); ADQS+=("$m=$d/a.wasm=$OUT/cut/$m.cut")
+    fi
+  done < "$OUT/listed.tsv"
+  echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
+  awk -F'\t' '$3 != "ok" { print "   not cut: " $1 " " $2 " (" $3 ")" }' "$OUT/modules.tsv" | head -n 40
+  [ "${#PATHS[@]}" -gt 0 ] || { echo "no module was cut"; exit 1; }
+  echo "== path rule statements"
+  python3 -I "$TOOLS/path_goals.py" "$OUT/goals" "${PATHS[@]}" | sed 's/^/   /' || exit 1
+  echo "== per-function files"
+  python3 -I "$TOOLS/adequacy_goals.py" "$OUT/adq" "${ADQS[@]}" | sed 's/^/   /' || exit 1
+  echo "   $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path statement file(s), $(du -sm "$OUT/goals" | cut -f1) MB; $(find "$OUT/adq" -name 'F_*.v' | wc -l | tr -d ' ') function file(s), $(du -sm "$OUT/adq" | cut -f1) MB"
+  tar -C "$OUT" -czf "$OUT/adequacy-goals.tgz" goals adq modules.tsv || exit 1
+  echo "   adequacy-goals.tgz: $(du -m "$OUT/adequacy-goals.tgz" | cut -f1) MB"
+  ;;
+
+judge)
+  SHARD="${3:?judge <dir> <shard> <of>}"
+  OF="${4:?judge <dir> <shard> <of>}"
+  export LIMIT="${PATH_GOAL_SECONDS:-45}"
+  export ALIMIT="${ADQ_SECONDS:-300}"
+  compile_proofs
+  DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
+  export DEADLINE
+  one() {
+    local v="$1" c t1 rc
+    c="${v%.v}"
+    if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; return 0; fi
+    t1=$(date +%s)
+    timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
+    rc=$?
+    echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+  }
+  # One module's function files, in order: its sections first.
+  adqone() {
+    local d="$1" v c t1 rc
+    cd "$d" || return 0
+    if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1; then
+      for v in F_*.v; do echo "1 0" > "${v%.v}.rc"; done
+      return 0
+    fi
+    for v in F_*.v; do
+      c="${v%.v}"
+      if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; continue; fi
+      t1=$(date +%s)
+      timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1
+      rc=$?
+      echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+      grep '^ADQ ' "$c.log" > "$c.adq" || true
+    done
+  }
+  export -f one adqone
+  find "$OUT/adq" -mindepth 1 -maxdepth 1 -type d | sort \
+    | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*\/m/, "", n); if ((n + 0) % of == s) print }' > "$OUT/adq-mine-$SHARD.txt"
+  echo "== shard $SHARD of $OF: $(wc -l < "$OUT/adq-mine-$SHARD.txt" | tr -d ' ') module(s) of function files, $ALIMIT s each file"
+  t0=$(date +%s)
+  xargs -P "${JOBS:-4}" -I{} bash -c 'adqone "$1"' _ {} < "$OUT/adq-mine-$SHARD.txt"
+  echo "== the kernel answered the function files in $(( $(date +%s) - t0 )) s"
+  while IFS= read -r d; do cat "$d"/F_*.rc 2>/dev/null; done < "$OUT/adq-mine-$SHARD.txt" \
+    | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   function files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
+  find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | sort \
+    | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
+  echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') path statement(s), $LIMIT s each"
+  t0=$(date +%s)
+  xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {} < "$OUT/mine-$SHARD.txt"
+  echo "== the kernel answered the path statements in $(( $(date +%s) - t0 )) s"
+  sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
+    | awk '{ c[$1]++; t += $2 } END { printf "   path statements by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 97 not reached, other: did not compile)\n", t }'
+  ( cd "$OUT" && { sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt"
+                   while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
+      | tar -czf "rc-$SHARD.tgz" -T - ) || exit 1
+  echo "   rc-$SHARD.tgz: $(du -k "$OUT/rc-$SHARD.tgz" | cut -f1) KB"
+  ;;
+
+sum)
+  missing=0
+  for v in "$OUT"/goals/P_*.v; do
+    [ -e "$v" ] || continue
+    [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
+  done
+  echo "== path statements with no answer file (their shard was lost): $missing"
+  python3 -I "$TOOLS/path_verdicts.py" "$OUT/goals" "$OUT/ranges.tsv" > "$OUT/path-by-module.txt" \
+    || { echo "path_verdicts.py failed"; tail -n 5 "$OUT/path-by-module.txt"; exit 1; }
+  echo "== the path rule's ranges, by verdict:"
+  cut -f7 "$OUT/ranges.tsv" | sort | uniq -c | sed 's/^/   /'
+  python3 -I "$TOOLS/adequacy_verdicts.py" "$OUT/adq" "$OUT/ranges.tsv" "$OUT/paths.tsv" || exit 1
+  echo "== paths that differ (label, function, instruction), first 40:"
+  awk -F'\t' '$4 == "differs" { print "   " $1 " " $2 " " $3 }' "$OUT/paths.tsv" | head -n 40
+  echo "== functions not read as a tree, out of time or with no answer (label, function, verdict), first 40:"
+  awk -F'\t' '$4 == "not a tree" || $4 == "out of time" || $4 == "no answer" { k = $1 " " $2 " " $4; if (!(k in seen)) { seen[k] = 1; print "   " k } }' "$OUT/paths.tsv" | head -n 40
+  ;;
+
+*)
+  echo "usage: scripts/probe-adequacy.sh proofs|cut|judge|sum <dir> ..."; exit 2 ;;
+esac
