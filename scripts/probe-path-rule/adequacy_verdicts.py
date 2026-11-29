@@ -4,10 +4,10 @@ rule's own verdicts.
 
   adequacy_verdicts.py <adq dir> <ranges.tsv or -> <paths.tsv> [--timeout-code N]
 
-<adq dir> holds index.tsv (label, function, instruction, first byte, access byte) and, per
-module, <label>/F_<function>.adq (the `ADQ ...` lines the kernel's proof printed) and
-<label>/F_<function>.rc (`<exit code> <seconds>`: 0 the file compiled, so every line it
-printed stands on a proof its `Qed` checked again).
+<adq dir> holds index.tsv (label, function, instruction, first byte, access byte, the file the
+path is asked in) and, per module, <label>/<file>.adq (the `ADQ ...` lines the kernel's proof
+printed), <label>/<file>.rc (`<exit code> <seconds>`: 0 the file compiled, so every line it
+printed stands on a proof its `Qed` checked again) and <label>/Mod.mod (the `MOD ...` lines).
 
 A path is
 
@@ -21,8 +21,8 @@ A path is
   not the module's bytes
                 the kernel did not find the sections or this body in the module's own bytes
                 (<label>/Mod.mod lacks `MOD sections` or `MOD <function> body`: GuardModule.v)
-  out of time   the function's file did not finish
-  out of memory the function's file was stopped for the memory it came to hold (exit code 96)
+  out of time   the path's file did not finish
+  out of memory the path's file was stopped for the memory it came to hold (exit code 96)
   no answer     the file did not compile, or printed nothing for this path
 
 Writes one line per path to <paths.tsv> (label, function, instruction, verdict) and prints the
@@ -36,6 +36,7 @@ import sys
 
 NOW = re.compile(r"now \(Some (\d+)")
 LEN = re.compile(r"^L\d+\.(\d+)$")
+BAD = ("not a tree", "not the module's bytes", "out of time", "out of memory", "no answer")
 
 
 def main():
@@ -44,26 +45,39 @@ def main():
     timeout_code = "124"
     if "--timeout-code" in rest:
         timeout_code = rest[rest.index("--timeout-code") + 1]
-    asked = [tuple(l.rstrip("\n").split("\t")[:3]) for l in open(f"{adq}/index.tsv", encoding="utf-8") if l.strip()]
-    funcs = collections.OrderedDict()
-    for label, func, _at in asked:
-        funcs.setdefault((label, func), None)
+    asked = [tuple(l.rstrip("\n").split("\t")) for l in open(f"{adq}/index.tsv", encoding="utf-8") if l.strip()]
+    files = collections.OrderedDict()
+    for label, func, _at, _a, _p, name in asked:
+        files.setdefault((label, name), func)
+    # The kernel's reading of the module's own bytes (<label>/Mod.mod): its sections are what
+    # M.v holds, and a function's body is what B_<function>.v holds. Without both, what was
+    # judged is not shown to be the module's.
+    mods = {}
+    for label in {l for l, _ in files}:
+        said = set()
+        path = f"{adq}/{label}/Mod.mod"
+        if os.path.exists(path):
+            for line in open(path, encoding="utf-8"):
+                t = line.split()
+                if t[:1] == ["MOD"]:
+                    said.add(tuple(t[1:]))
+        mods[label] = said
     fstate, pstate, pnow, secs = {}, {}, {}, []
-    for label, func in funcs:
-        base = f"{adq}/{label}/F_{func}"
+    for (label, name), func in files.items():
+        base = f"{adq}/{label}/{name}"
         if not os.path.exists(base + ".rc"):
-            fstate[(label, func)] = "no answer"
+            fstate[(label, name)] = "no answer"
             continue
         rc, sec = open(base + ".rc", encoding="utf-8").read().split()
         secs.append(int(sec))
         if rc == timeout_code:
-            fstate[(label, func)] = "out of time"
+            fstate[(label, name)] = "out of time"
             continue
         if rc == "96":
-            fstate[(label, func)] = "out of memory"
+            fstate[(label, name)] = "out of memory"
             continue
         if rc != "0":
-            fstate[(label, func)] = "no answer"
+            fstate[(label, name)] = "no answer"
             continue
         read = apart = False
         if os.path.exists(base + ".adq"):
@@ -78,26 +92,15 @@ def main():
                     m = NOW.search(line)
                     if m:
                         pnow[(label, func, t[2])] = m.group(1)
-        fstate[(label, func)] = "ok" if read and apart else "not a tree"
-    # The kernel's reading of the module's own bytes (<label>/Mod.mod): its sections are what
-    # M.v holds, and this function's body is what B_<function>.v holds. Without both, what was
-    # judged is not shown to be the module's.
-    mods = {}
-    for label in {l for l, _ in funcs}:
-        said = set()
-        path = f"{adq}/{label}/Mod.mod"
-        if os.path.exists(path):
-            for line in open(path, encoding="utf-8"):
-                t = line.split()
-                if t[:1] == ["MOD"]:
-                    said.add(tuple(t[1:]))
-        mods[label] = said
-    for (label, func), st in list(fstate.items()):
-        if st == "ok" and not (("sections",) in mods[label] and (func, "body") in mods[label]):
-            fstate[(label, func)] = "not the module's bytes"
+        if not (read and apart):
+            fstate[(label, name)] = "not a tree"
+        elif not (("sections",) in mods[label] and (func, "body") in mods[label]):
+            fstate[(label, name)] = "not the module's bytes"
+        else:
+            fstate[(label, name)] = "ok"
     verdict, rows = {}, []
-    for label, func, at in asked:
-        fs = fstate[(label, func)]
+    for label, func, at, _a, _p, name in asked:
+        fs = fstate[(label, name)]
         if fs == "ok":
             v = pstate.get((label, func, at), "no answer")
             if v not in ("same", "unread", "differs"):
@@ -109,15 +112,20 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")
-    order = ["same", "unread", "differs", "not a tree", "not the module's bytes", "out of time", "out of memory", "no answer"]
-    fc = collections.Counter(fstate.values())
+    # A function is ok when every file of its paths is; else by the first of its files that is not.
+    funcs = collections.OrderedDict()
+    for (label, name), func in files.items():
+        st = fstate[(label, name)]
+        if funcs.setdefault((label, func), st) == "ok":
+            funcs[(label, func)] = st
+    order = ["same", "unread", "differs"] + list(BAD)
+    fc = collections.Counter(funcs.values())
     pc = collections.Counter(v for *_k, v in rows)
     print(f"== adequacy: {len(mods)} module(s): the kernel reads its sections out of the module's own bytes in "
           f"{sum(1 for s in mods.values() if ('sections',) in s)}, and a function's body in "
           f"{sum(1 for s in mods.values() for t in s if t[1:] == ('body',))} function(s)")
-    print(f"== adequacy: {len(funcs)} function(s) with a path in {len({l for l, _ in funcs})} module(s): "
-          + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not a tree", "not the module's bytes", "out of time",
-                                               "out of memory", "no answer"))
+    print(f"== adequacy: {len(funcs)} function(s) with a path in {len(mods)} module(s), asked in {len(files)} file(s): "
+          + "; ".join(f"{k} {fc[k]}" for k in ("ok",) + BAD)
           + (f"; slowest file {max(secs)} s, {sum(secs)} s in all" if secs else ""))
     n = len(rows)
     print(f"== adequacy: {n} path(s): " + "; ".join(f"{k} {pc[k]}" for k in order)

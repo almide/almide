@@ -158,7 +158,7 @@ judge)
   # its body (B_<f>.v) and its paths (F_<f>.v), then the module's own bytes
   # read against all of those (Mod.v).
   adqone() {
-    local d="$1" v c t1 rc pid stop fam kb pids q
+    local d="$1" v c f t1 rc pid stop fam kb pids q
     cd "$d" || return 0
     if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1; then
       for v in F_*.v; do echo "1 0" > "${v%.v}.rc"; done
@@ -167,7 +167,9 @@ judge)
     for v in F_*.v; do
       c="${v%.v}"
       if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; continue; fi
-      if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_${v#F_}" > "B_${c#F_}.log" 2>&1; then
+      # F_<function>_<n>: the function's body is B_<function>, compiled once.
+      f="${c#F_}"; f="${f%_*}"
+      if [ ! -f "B_$f.vo" ] && ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v" > "B_$f.log" 2>&1; then
         echo "1 0" > "$c.rc"; continue
       fi
       t1=$(date +%s)

@@ -16,10 +16,11 @@ module's bytes, every one, and a proof that always compiles and prints
   MOD <function> body | body-differs    `body_ok`: the instruction bytes of that function's entry
                                         in the code section are what B_<function>.v says
 
-<work>/<label>/F_<function>.v holds a name for the tree the kernel reads from the body
-(`tree_or_nil`, with the signatures of the sections; not written out: a tree's positions are
-unary numbers, and a function of a few thousand instructions written out took gigabytes), and
-one proof that always compiles and prints what the kernel could show:
+<work>/<label>/F_<function>_<n>.v (a function's paths, at most 120 a file) holds a name for the
+tree the kernel reads from the body (`tree_or_nil`, with the signatures of the sections; not
+written out: a tree's positions are unary numbers, and a function of a few thousand
+instructions written out took gigabytes), and one proof that always compiles and prints what
+the kernel could show:
 
   ADQ <function> read | unread          the body is a tree (`tree_read ... = true`, and so
                                         `tree_of ... = Some tree` by `tree_read_some`)
@@ -37,6 +38,7 @@ A line is printed only after the kernel's tactic proved the statement, and the f
 checks every such proof again. <work>/index.tsv lists what was asked:
 
   <label> <function> <instruction> <byte of the path's first instruction> <byte of the access>
+  <the file the path is asked in>
 """
 import os
 import sys
@@ -49,6 +51,8 @@ HEAD = ("From Stdlib Require Import ZArith List.\n"
         "GuardPathAdequate.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 CHUNK = 4096        # bytes of the module in one definition
+PER = 120           # paths of a function in one file, at most
+BUDGET = 500000     # ... and paths times bytes of body, about
 
 
 def sections(b):
@@ -68,7 +72,7 @@ def lit(bs):
 
 def main():
     work = sys.argv[1]
-    rows, files = [], 0
+    rows, files, nfuncs = [], 0, 0
     for arg in sys.argv[2:]:
         label, wasm, cut = arg.split("=", 2)
         m = W.Module(wasm)
@@ -121,37 +125,46 @@ def main():
             body = m.bytes[base:ins[-1].end]
             with open(f"{d}/B_{func}.v", "w", encoding="utf-8") as f:
                 f.write("From Stdlib Require Import ZArith List.\n" + OPEN + f"Definition body : list Z := {lit(body)}.\n")
-            out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
-                   "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
-                   "Goal True.\n",
-                   "  tryif (assert (tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
-                   f"  then idtac \"ADQ\" \"{func}\" \"read\" else idtac \"ADQ\" \"{func}\" \"unread\".\n",
-                   "  tryif (assert (incb (poss tree) = true) by (vm_compute; reflexivity))\n"
-                   f"  then idtac \"ADQ\" \"{func}\" \"apart\" else idtac \"ADQ\" \"{func}\" \"not-apart\".\n"]
-            for at, first, alloc, raw, rest in sorted(per[func]):
-                if bytes(int(x) for x in raw) != m.bytes[ins[first].at:ins[at].end]:
-                    sys.exit(f"{cut}: function {func} instruction {at}: the window is not the body's bytes")
-                a, p = ins[first].at - base, ins[at].at - base
-                # The two bytes as `Z.to_nat` of a binary number: written as unary numbers they
-                # were most of what a function's file held.
-                out.append(f"  let bs := constr:({lit(raw)}) in\n"
-                           f"  let rs := constr:({lit(rest) if rest else '(@nil Z)'}) in\n"
-                           f"  tryif (assert (same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
-                           f"  then (idtac \"ADQ\" \"{func}\" \"{at}\" \"same\";\n"
-                           f"        let d := eval vm_compute in (now_of {alloc} bs rs) in\n"
-                           f"        idtac \"ADQ\" \"{func}\" \"{at}\" \"now\" d)\n"
-                           f"  else tryif (assert (tree_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree = WBad) by (vm_compute; reflexivity))\n"
-                           f"  then idtac \"ADQ\" \"{func}\" \"{at}\" \"unread\"\n"
-                           f"  else idtac \"ADQ\" \"{func}\" \"{at}\" \"differs\".\n")
-                rows.append((label, str(func), str(at), str(a), str(p)))
-            out.append("  exact I.\nQed.\n")
-            with open(f"{d}/F_{func}.v", "w", encoding="utf-8") as f:
-                f.write("".join(out))
-            files += 1
+            # A function's paths, some a file: one function of the corpus has more than a
+            # thousand, and a file holds every proof it made until its `Qed`. Fewer a file the
+            # longer the body is (a path's proof walks the tree): at most PER, at least 20.
+            paths = sorted(per[func])
+            step = max(20, min(PER, BUDGET // max(1, len(body))))
+            for n, lo in enumerate(range(0, len(paths), step)):
+                name = f"F_{func}_{n}"
+                out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
+                       "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
+                       "Goal True.\n",
+                       "  tryif (assert (tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
+                       f"  then idtac \"ADQ\" \"{func}\" \"read\" else idtac \"ADQ\" \"{func}\" \"unread\".\n",
+                       "  tryif (assert (incb (poss tree) = true) by (vm_compute; reflexivity))\n"
+                       f"  then idtac \"ADQ\" \"{func}\" \"apart\" else idtac \"ADQ\" \"{func}\" \"not-apart\".\n"]
+                for at, first, alloc, raw, rest in paths[lo:lo + step]:
+                    if bytes(int(x) for x in raw) != m.bytes[ins[first].at:ins[at].end]:
+                        sys.exit(f"{cut}: function {func} instruction {at}: the window is not the body's bytes")
+                    a, p = ins[first].at - base, ins[at].at - base
+                    # The two bytes as `Z.to_nat` of a binary number: written as unary numbers
+                    # they were most of what a function's file held.
+                    out.append(f"  let bs := constr:({lit(raw)}) in\n"
+                               f"  let rs := constr:({lit(rest) if rest else '(@nil Z)'}) in\n"
+                               f"  tryif (assert (same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
+                               f"  then (idtac \"ADQ\" \"{func}\" \"{at}\" \"same\";\n"
+                               f"        let d := eval vm_compute in (now_of {alloc} bs rs) in\n"
+                               f"        idtac \"ADQ\" \"{func}\" \"{at}\" \"now\" d)\n"
+                               f"  else tryif (assert (tree_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree = WBad) by (vm_compute; reflexivity))\n"
+                               f"  then idtac \"ADQ\" \"{func}\" \"{at}\" \"unread\"\n"
+                               f"  else idtac \"ADQ\" \"{func}\" \"{at}\" \"differs\".\n")
+                    rows.append((label, str(func), str(at), str(a), str(p), name))
+                out.append("  exact I.\nQed.\n")
+                with open(f"{d}/{name}.v", "w", encoding="utf-8") as f:
+                    f.write("".join(out))
+                files += 1
+            nfuncs += 1
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")
-    print(f"{len(rows)} path(s) of {files} function(s) in {len({r[0] for r in rows})} module(s)")
+    print(f"{len(rows)} path(s) of {nfuncs} function(s) in {len({r[0] for r in rows})} module(s), "
+          f"asked in {files} file(s) of at most {PER} paths")
 
 
 if __name__ == "__main__":
