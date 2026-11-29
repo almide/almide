@@ -1,0 +1,618 @@
+(* Almide trust spine — the release rule asked of the function's TREE alone:
+   what it accepts, and what it refuses.
+
+   GuardRelease.v's rule reads windows of the body's BYTES; GuardReleaseNone.v
+   says when no certificates at all make it accept a frame (`release_refused`).
+   GuardOwnAdequate.v made one call's check on the path the function's tree
+   gives (`rtree_ok`, `mtree_ok`), and GuardReleaseTree.v made the sharing of
+   one event a question to the tree (`shares`). The refusal stayed a statement
+   about the bytes' windows: "no window of the bytes shows the call a holder".
+   It did not say the TREE gives no such path, and the theorems about runs
+   (`release_adequate`, `moved_adequate`, `apart_run`) are about the tree.
+
+   Here both answers are about one rule, and that rule reads nothing but the
+   tree:
+
+     `release_on_tree`       every release call has a certificate the tree's
+                             own path checks (`rtree_ok` within `W` bytes,
+                             `mtree_ok` for a moved credit, an event that
+                             names nothing), and every two calls given one
+                             event are ones the tree says share it (`shares`);
+
+     `release_on_tree_sound` then, in every run of the tree: each call is
+                             handed what its certificate says, and between a
+                             time the run is at one of two calls with one event
+                             and a later time it is at the other, it is at the
+                             head of a loop that holds both;
+
+     `release_tree_none`     the kernel takes every path the tree gives to each
+                             listed call within `W` bytes, collects the events
+                             the call may take, and finds the listed calls --
+                             no two of which the tree lets share an event,
+                             whatever their certificates -- may take fewer
+                             events than they are;
+
+     `release_tree_none_sound`  then NO certificates make `release_on_tree`
+                             accept.
+
+   What it does NOT say. A refusal is about this rule's certificates: it is
+   not a run in which a block is released twice. Which calls of the body need
+   an event is still the reading of the bytes (`rel_calls`: the calls of the
+   release routines that are not dead code), and the events are the record's,
+   as a tool read them. A window's length is counted in bytes of the body
+   (`W`), the starts are the bytes the tree's instructions stand at. Two calls
+   that the tree says are apart by a way out, both handed a local that is
+   assigned between them, are not counted as calls that must differ: the
+   refusal is the weaker for it, never wrong. *)
+
+From Stdlib Require Import ZArith List Bool Lia PeanoNat.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
+  GuardWasmFrame GuardPathAdequate GuardAcquire GuardRelease GuardReleaseNone GuardThrough GuardModule
+  GuardFunction GuardApart GuardReleaseTree GuardOwnAdequate.
+Import ListNotations.
+Open Scope Z_scope.
+
+(* ══ THE RULE ON THE TREE ══════════════════════════════════════════════ *)
+
+(* A moved credit: event `e` names a local and is a move over bytes `a` to
+   `b`, the call stands there, and the tree's path from `a` hands the call
+   what the local held at `a`. *)
+Definition moved_tree1 (mvs : list (option (nat * nat))) (alloc : Z) (tree : list node)
+                       (evs : list (option Z)) (call : nat * nat * Z) (e : nat) : bool :=
+  let '(p, used, r) := call in
+  match nth_error evs e, nth_error mvs e with
+  | Some (Some n), Some (Some (a, b)) =>
+      (0 <=? n) && (n <? 2684354560)
+      && (a <=? p)%nat && (p <=? b)%nat
+      && mtree_ok alloc r a p tree n
+  | _, _ => false
+  end.
+
+(* One call's certificate. *)
+Definition rel_tree1 (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tree : list node)
+                     (evs : list (option Z)) (call : nat * nat * Z) (c : rcert) : bool :=
+  let '(p, used, r) := call in
+  match c with
+  | RFree e =>
+      match nth_error evs e with
+      | Some None => true
+      | _ => false
+      end
+  | RNamed e h a =>
+      match nth_error evs e with
+      | Some (Some n) =>
+          names h n
+          && (a <=? p)%nat && (p + used - a <=? W)%nat
+          && rtree_ok alloc r a p tree h
+      | _ => false
+      end
+  | RMoved e => moved_tree1 mvs alloc tree evs (p, used, r) e
+  end.
+
+Definition release_on_tree (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tree : list node)
+                           (evs : list (option Z)) (calls : list (nat * nat * Z)) (cs : list rcert) : bool :=
+  Nat.eqb (length calls) (length cs)
+  && forallb (fun x => rel_tree1 mvs W alloc tree evs (fst x) (snd x)) (combine calls cs)
+  && shares tree (combine calls cs).
+
+(* What a certificate says of its call, in every run of the tree. *)
+Definition says_tree (mvs : list (option (nat * nat))) (tree : list node) (evs : list (option Z))
+                     (call : nat * nat * Z) (c : rcert) : Prop :=
+  let '(p, used, r) := call in
+  match c with
+  | RFree e => nth_error evs e = Some None
+  | RNamed e h a =>
+      exists n,
+        nth_error evs e = Some (Some n)
+        /\ names h n = true
+        /\ forall uo bo Or fuel s tr o,
+             run uo bo Or fuel tree s = (tr, o) ->
+             forall x, In (p, x) tr ->
+             (1 <= length (cstk x))%nat ->
+             exists v rest, cstk x = v :: rest /\ handed_in h x v
+  | RMoved e =>
+      exists n a b,
+        nth_error evs e = Some (Some n)
+        /\ nth_error mvs e = Some (Some (a, b))
+        /\ 0 <= n < 2684354560
+        /\ (a <= p <= b)%nat
+        /\ forall uo bo Or fuel s tr o,
+             run uo bo Or fuel tree s = (tr, o) ->
+             forall x, In (p, x) tr ->
+             (1 <= length (cstk x))%nat ->
+             exists v rest sa,
+               cstk x = v :: rest /\ In (a, sa) tr /\ (cev sa <= cev x)%nat /\ v = cloc sa n
+  end.
+
+Lemma rel_tree1_sound : forall mvs W alloc tree evs call c,
+  incb (poss tree) = true ->
+  rel_tree1 mvs W alloc tree evs call c = true ->
+  says_tree mvs tree evs call c.
+Proof.
+  intros mvs W alloc tree evs [[p used] r] c Hinc H.
+  destruct c as [e h a | e | e]; cbn [rel_tree1 says_tree] in *.
+  - destruct (nth_error evs e) as [[n|]|]; try discriminate H.
+    apply andb_prop in H. destruct H as [H Hok].
+    apply andb_prop in H. destruct H as [H _].
+    apply andb_prop in H. destruct H as [Hn _].
+    exists n. split; [reflexivity |]. split; [exact Hn |].
+    exact (release_adequate alloc r a p tree h Hinc Hok).
+  - destruct (nth_error evs e) as [[n|]|]; try discriminate H. reflexivity.
+  - unfold moved_tree1 in H.
+    destruct (nth_error evs e) as [[n|]|]; try discriminate H.
+    destruct (nth_error mvs e) as [[[a b]|]|]; try discriminate H.
+    apply andb_prop in H. destruct H as [H Hok].
+    apply andb_prop in H. destruct H as [H Hb].
+    apply andb_prop in H. destruct H as [H Ha].
+    apply andb_prop in H. destruct H as [H0 H1].
+    apply Z.leb_le in H0. apply Z.ltb_lt in H1. apply Nat.leb_le in Ha. apply Nat.leb_le in Hb.
+    exists n, a, b. repeat (split; [first [reflexivity | lia] |]).
+    exact (moved_adequate alloc r a p tree n Hinc Hok).
+Qed.
+
+Theorem release_on_tree_sound : forall mvs W alloc tree evs calls cs,
+  incb (poss tree) = true ->
+  release_on_tree mvs W alloc tree evs calls cs = true ->
+  length calls = length cs
+  /\ (forall i call c,
+        nth_error calls i = Some call -> nth_error cs i = Some c -> says_tree mvs tree evs call c)
+  /\ forall i j p u r c q u' r' d,
+       (i < j)%nat ->
+       nth_error (combine calls cs) i = Some ((p, u, r), c) ->
+       nth_error (combine calls cs) j = Some ((q, u', r'), d) ->
+       ev_of d = ev_of c ->
+       exists w L,
+         apart_l (tfuel tree) tree p q = Some (w, L)
+         /\ forall uo bo Or fuel s tr o,
+              run uo bo Or fuel tree s = (tr, o) ->
+              forall t1 e1 x t2 e2 y t3,
+                tr = t1 ++ (e1, x) :: t2 ++ (e2, y) :: t3 ->
+                (e1 = p /\ e2 = q) \/ (e1 = q /\ e2 = p) ->
+                exists h z, In h L /\ In (h, z) t2.
+Proof.
+  intros mvs W alloc tree evs calls cs Hinc H. unfold release_on_tree in H.
+  apply andb_prop in H. destruct H as [H Hsh].
+  apply andb_prop in H. destruct H as [Hl Hf].
+  apply Nat.eqb_eq in Hl. rewrite forallb_forall in Hf.
+  split; [exact Hl |]. split.
+  - intros i call c Hi Hc.
+    pose proof (nth_error_combine _ _ calls cs i call c Hi Hc) as Hin.
+    apply nth_error_In in Hin.
+    exact (rel_tree1_sound mvs W alloc tree evs call c Hinc (Hf _ Hin)).
+  - intros i j p u r c q u' r' d Hij Hi Hj He.
+    pose proof (shares_nth _ _ i j p u r c q u' r' d Hsh Hij Hi Hj He) as Hs.
+    destruct (share_ok_apart _ p q c d Hs) as (Hne & w & L & Ha).
+    exists w, L. split; [exact Ha |].
+    intros uo bo Or fuel s tr o Hr.
+    exact (apart_run uo bo Or _ _ p q w L Ha (incb_nodup _ Hinc) Hne fuel s tr o Hr).
+Qed.
+
+Print Assumptions release_on_tree_sound.
+
+(* ══ WHAT THE TREE SHOWS A CALL ════════════════════════════════════════ *)
+
+(* The path the tree gives from byte `a` to the call at byte `p`, run by
+   GuardPath.v's machine: the machine's state and the call's operand. *)
+Definition shown_t (alloc r : Z) (a p : nat) (tree : list node) : option view :=
+  match tree_reading_c alloc a p tree with
+  | WFound ws (FCall f) =>
+      if f =? r then
+        match prun ws (mkP [] [] [] O O O []) with
+        | Some s =>
+            match pstk s with
+            | t :: _ => Some (penv s, pmem s, pglo s, t)
+            | [] => None
+            end
+        | None => None
+        end
+      else None
+  | _ => None
+  end.
+
+Lemma rtree_shown : forall alloc r a p tree h,
+  rtree_ok alloc r a p tree h = true ->
+  exists e m g t, shown_t alloc r a p tree = Some (e, m, g, t) /\ rheld h e m g t = true.
+Proof.
+  intros alloc r a p tree h H. unfold rtree_ok in H. unfold shown_t.
+  destruct (tree_reading_c alloc a p tree) as [ws fi | |]; try discriminate H.
+  destruct fi as [| | off w | off w | f]; try discriminate H.
+  apply andb_prop in H. destruct H as [Hf H]. rewrite Hf.
+  destruct (prun ws (mkP [] [] [] O O O [])) as [s|]; [| discriminate H].
+  destruct (pstk s) as [|t rr]; [discriminate H |].
+  exists (penv s), (pmem s), (pglo s), t. split; [reflexivity | exact H].
+Qed.
+
+(* The list `find` gives starts with the instruction at the byte asked. *)
+Lemma find_head : forall fuel a ns suf,
+  find fuel a ns = Some suf -> exists n r, suf = n :: r /\ npos n = a.
+Proof.
+  induction fuel as [|f IH]; intros a ns suf H; cbn [find] in H; [discriminate H |].
+  destruct ns as [|n r]; [discriminate H |].
+  destruct (Nat.eqb (npos n) a) eqn:E.
+  - injection H as <-. exists n, r. split; [reflexivity |]. apply Nat.eqb_eq. exact E.
+  - destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos l | pos l
+                  | pos ls d | pos | pos | pos fx np nr | pos np nr wm];
+      try exact (IH a r suf H).
+    + destruct (find f a body) as [s0|] eqn:Eb.
+      * injection H as ->. exact (IH a body suf Eb).
+      * exact (IH a r suf H).
+    + destruct (find f a body) as [s0|] eqn:Eb.
+      * injection H as ->. exact (IH a body suf Eb).
+      * exact (IH a r suf H).
+    + destruct (find f a thn) as [s0|] eqn:Et.
+      * injection H as ->. exact (IH a thn suf Et).
+      * destruct (find f a els) as [s1|] eqn:Ee.
+        -- injection H as ->. exact (IH a els suf Ee).
+        -- exact (IH a r suf H).
+Qed.
+
+Lemma npos_poss1 : forall n, In (npos n) (poss1 n).
+Proof.
+  intros n. destruct n; cbn [poss1 npos]; left; reflexivity.
+Qed.
+
+Lemma find_in : forall fuel a ns suf, find fuel a ns = Some suf -> In a (poss ns).
+Proof.
+  intros fuel a ns suf H.
+  destruct (find_head fuel a ns suf H) as (n & r & -> & <-).
+  apply (find_poss fuel (npos n) ns (n :: r) H).
+  unfold poss. cbn [flat_map]. apply in_or_app. left. apply npos_poss1.
+Qed.
+
+(* A path the tree gives starts at a byte one of its instructions stands at. *)
+Lemma shown_t_start : forall alloc r a p tree x,
+  shown_t alloc r a p tree = Some x -> In a (poss tree).
+Proof.
+  intros alloc r a p tree x H. unfold shown_t, tree_reading_c in H.
+  destruct (find (fuel_of tree) a tree) as [suf|] eqn:Ef; [| discriminate H].
+  exact (find_in _ _ _ _ Ef).
+Qed.
+
+(* Every path of the tree that ends in the call and starts within `W` bytes
+   of its end, and what each shows. *)
+Definition views_t (W : nat) (alloc : Z) (tree : list node) (call : nat * nat * Z) : list view :=
+  let '(p, used, r) := call in
+  flat_map (fun a =>
+              if (a <=? p)%nat && (p + used - a <=? W)%nat then
+                match shown_t alloc r a p tree with
+                | Some x => [x]
+                | None => []
+                end
+              else []) (poss tree).
+
+(* The events the call may take: one that names nothing; one whose name
+   stands for a holder some path shows; one that is a move the tree's path
+   checks (`moved_tree1`). *)
+Definition allowed_t (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tree : list node)
+                     (evs : list (option Z)) (call : nat * nat * Z) : list nat :=
+  let vs := views_t W alloc tree call in
+  filter (fun e =>
+            match nth_error evs e with
+            | Some None => true
+            | Some (Some n) =>
+                if existsb (rfits n) vs then true else moved_tree1 mvs alloc tree evs call e
+            | None => false
+            end) (seq 0 (length evs)).
+
+Lemma allowed_t_complete : forall mvs W alloc tree evs call c,
+  rel_tree1 mvs W alloc tree evs call c = true ->
+  In (ev_of c) (allowed_t mvs W alloc tree evs call).
+Proof.
+  intros mvs W alloc tree evs [[p used] r] c H. unfold allowed_t.
+  apply filter_In. unfold rel_tree1 in H.
+  destruct c as [e h a | e | e]; cbn [ev_of].
+  3: { pose proof H as Hm. unfold moved_tree1 in H.
+       destruct (nth_error evs e) as [[n|]|] eqn:En; try discriminate H.
+       split.
+       - apply in_seq. split; [lia |]. cbn [Nat.add].
+         apply nth_error_Some. rewrite En. discriminate.
+       - cbv beta. try rewrite En. cbv iota.
+         destruct (existsb (rfits n) (views_t W alloc tree (p, used, r))); [reflexivity | exact Hm]. }
+  - destruct (nth_error evs e) as [[n|]|] eqn:En; try discriminate H.
+    split.
+    + apply in_seq. split; [lia |]. cbn [Nat.add].
+      apply nth_error_Some. rewrite En. discriminate.
+    + cbv beta. try rewrite En. cbv iota.
+      apply andb_prop in H. destruct H as [H Hn].
+      apply andb_prop in H. destruct H as [H Hw].
+      apply andb_prop in H. destruct H as [Hnm Hap].
+      destruct (rtree_shown alloc r a p tree h Hn) as (e' & m & g & t & Hsh & Hh).
+      assert (Hex : existsb (rfits n) (views_t W alloc tree (p, used, r)) = true).
+      { apply existsb_exists. exists (e', m, g, t).
+        split; [| exact (rfits_complete h n e' m g t Hnm Hh)].
+        unfold views_t. apply in_flat_map. exists a. split.
+        * exact (shown_t_start alloc r a p tree _ Hsh).
+        * rewrite Hap, Hw. cbn [andb]. rewrite Hsh. left. reflexivity. }
+      rewrite Hex. reflexivity.
+  - destruct (nth_error evs e) as [[n|]|] eqn:En; try discriminate H.
+    split.
+    + apply in_seq. split; [lia |]. cbn [Nat.add].
+      apply nth_error_Some. rewrite En. discriminate.
+    + cbv beta. try rewrite En. reflexivity.
+Qed.
+
+(* ══ CALLS THE TREE GIVES DIFFERENT EVENTS ═════════════════════════════ *)
+
+(* The tree lets no certificates share an event between the calls at `p` and
+   `q`: they are one call, or the tree does not say they are apart. *)
+Definition never_share (tree : list node) (p q : nat) : bool :=
+  Nat.eqb p q
+  || match apart_l (tfuel tree) tree p q with
+     | Some _ => false
+     | None => true
+     end.
+
+Lemma never_share_sound : forall tree p q cp cq,
+  never_share tree p q = true -> share_ok tree p q cp cq = false.
+Proof.
+  intros tree p q cp cq H. unfold never_share in H. unfold share_ok.
+  destruct (Nat.eqb p q); [reflexivity |]. cbn [orb negb andb] in *.
+  destruct (apart_l (tfuel tree) tree p q); [discriminate H | reflexivity].
+Qed.
+
+(* `xs` number calls (their places in the list), each before the next ones,
+   and no two of them may share an event. *)
+Fixpoint together_t (tree : list node) (calls : list (nat * nat * Z)) (xs : list nat) : bool :=
+  match xs with
+  | [] => true
+  | i :: r =>
+      match nth_error calls i with
+      | Some (p, _, _) =>
+          forallb (fun j =>
+                     (i <? j)%nat
+                     && match nth_error calls j with
+                        | Some (q, _, _) => never_share tree p q
+                        | None => false
+                        end) r
+          && together_t tree calls r
+      | None => false
+      end
+  end.
+
+Definition allowed_all_t (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tree : list node)
+                         (evs : list (option Z)) (calls : list (nat * nat * Z)) (xs : list nat)
+  : list nat :=
+  nodup Nat.eq_dec
+    (flat_map (fun i =>
+                 match nth_error calls i with
+                 | Some call => allowed_t mvs W alloc tree evs call
+                 | None => []
+                 end) xs).
+
+(* The refusal: the calls `xs` need different events, and may take fewer
+   events than they are. *)
+Definition release_tree_none (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tree : list node)
+                             (evs : list (option Z)) (calls : list (nat * nat * Z)) (xs : list nat) : bool :=
+  together_t tree calls xs
+  && (length (allowed_all_t mvs W alloc tree evs calls xs) <? length xs)%nat.
+
+Theorem release_tree_none_sound : forall mvs W alloc tree evs calls xs,
+  release_tree_none mvs W alloc tree evs calls xs = true ->
+  forall cs, release_on_tree mvs W alloc tree evs calls cs = false.
+Proof.
+  intros mvs W alloc tree evs calls xs Hnone cs.
+  destruct (release_on_tree mvs W alloc tree evs calls cs) eqn:Hw; [exfalso | reflexivity].
+  unfold release_on_tree in Hw. unfold release_tree_none in Hnone.
+  apply andb_prop in Hw. destruct Hw as [Hok Hd].
+  apply andb_prop in Hok. destruct Hok as [Hl Hf].
+  apply Nat.eqb_eq in Hl.
+  apply andb_prop in Hnone. destruct Hnone as [Ht Hn].
+  apply Nat.ltb_lt in Hn.
+  rewrite forallb_forall in Hf.
+  set (evf := fun i => match nth_error cs i with Some c => ev_of c | None => O end).
+  (* every call of `xs` has its certificate, and that takes an event the call may take *)
+  assert (HA : forall ys, together_t tree calls ys = true ->
+               forall i, In i ys ->
+                 exists p u r c, nth_error calls i = Some (p, u, r) /\ nth_error cs i = Some c
+                   /\ In (ev_of c) (allowed_t mvs W alloc tree evs (p, u, r))).
+  { induction ys as [|i0 ys IH]; intros Hy i Hi; [destruct Hi |].
+    cbn [together_t] in Hy.
+    destruct (nth_error calls i0) as [[[p u] r]|] eqn:Ei0; [| discriminate Hy].
+    apply andb_prop in Hy. destruct Hy as [_ Hy].
+    destruct Hi as [Hi | Hi]; [subst i0 | exact (IH Hy i Hi)].
+    assert (Hlt : (i < length cs)%nat).
+    { rewrite <- Hl. apply nth_error_Some. rewrite Ei0. discriminate. }
+    destruct (nth_error cs i) as [c|] eqn:Ec; [| apply nth_error_None in Ec; lia].
+    exists p, u, r, c. split; [exact Ei0 |]. split; [reflexivity |].
+    pose proof (nth_error_combine _ _ calls cs i (p, u, r) c Ei0 Ec) as Hc.
+    apply nth_error_In in Hc.
+    apply allowed_t_complete. exact (Hf _ Hc). }
+  (* no two calls of `xs` take one event *)
+  assert (HB : forall ys, together_t tree calls ys = true -> NoDup (map evf ys)).
+  { induction ys as [|i ys IH]; intros Hy; [constructor |].
+    pose proof (HA (i :: ys) Hy i (or_introl eq_refl)) as (p & u & r & c & Ei & Ec & _).
+    cbn [together_t] in Hy. rewrite Ei in Hy.
+    apply andb_prop in Hy. destruct Hy as [Hfar Hy].
+    cbn [map]. constructor; [| exact (IH Hy)].
+    intro Hin. apply in_map_iff in Hin. destruct Hin as (j & Hej & Hj).
+    rewrite forallb_forall in Hfar. specialize (Hfar j Hj).
+    apply andb_prop in Hfar. destruct Hfar as [Hij Hfar]. apply Nat.ltb_lt in Hij.
+    pose proof (HA ys Hy j Hj) as (q & u' & r' & d & Ej & Ed & _).
+    rewrite Ej in Hfar.
+    unfold evf in Hej. rewrite Ec, Ed in Hej.
+    pose proof (shares_nth tree (combine calls cs) i j p u r c q u' r' d Hd Hij
+                  (nth_error_combine _ _ calls cs i (p, u, r) c Ei Ec)
+                  (nth_error_combine _ _ calls cs j (q, u', r') d Ej Ed) Hej) as Hsh.
+    rewrite (never_share_sound tree p q c d Hfar) in Hsh. discriminate Hsh. }
+  assert (Hincl : incl (map evf xs) (allowed_all_t mvs W alloc tree evs calls xs)).
+  { intros e He. apply in_map_iff in He. destruct He as (i & Hei & Hi).
+    pose proof (HA xs Ht i Hi) as (p & u & r & c & Ei & Ec & Hal).
+    unfold allowed_all_t. apply nodup_In. apply in_flat_map. exists i.
+    split; [exact Hi |]. rewrite Ei. unfold evf in Hei. rewrite Ec in Hei. subst e. exact Hal. }
+  pose proof (NoDup_incl_length (HB xs Ht) Hincl) as Hlen.
+  rewrite length_map in Hlen. lia.
+Qed.
+
+Print Assumptions release_tree_none_sound.
+
+(* ══ THE FRAME, WITH THE MODULE'S OWN SECTIONS ═════════════════════════
+
+   The tree is the one the kernel reads for the body with the module's type,
+   import and function sections; an answer is given only when it reads one,
+   every instruction at a byte of its own. Which calls need an event is
+   `rel_calls` of the same body. *)
+
+Definition release_tree_frame (mvs : list (option (nat * nat))) (W : nat) (types imps funcs : list Z)
+                              (alloc : Z) (rels : list Z) (body : list Z)
+                              (evs : list (option Z)) (cs : list rcert) : bool :=
+  let tree := tree_or_nil types imps funcs body in
+  tree_read types imps funcs body
+  && incb (poss tree)
+  && match rel_calls (S (length body)) rels body O false [] with
+     | Some calls => release_on_tree mvs W alloc tree evs calls cs
+     | None => false
+     end.
+
+Definition release_tree_refused (mvs : list (option (nat * nat))) (W : nat) (types imps funcs : list Z)
+                                (alloc : Z) (rels : list Z) (body : list Z)
+                                (evs : list (option Z)) (xs : list nat) : bool :=
+  let tree := tree_or_nil types imps funcs body in
+  tree_read types imps funcs body
+  && incb (poss tree)
+  && match rel_calls (S (length body)) rels body O false [] with
+     | Some calls => release_tree_none mvs W alloc tree evs calls xs
+     | None => false
+     end.
+
+(* A frame refused on the tree: the kernel read a tree for the body, and no
+   certificates make the tree's rule accept it. *)
+Theorem release_tree_refused_sound : forall mvs W types imps funcs alloc rels body evs xs,
+  release_tree_refused mvs W types imps funcs alloc rels body evs xs = true ->
+  exists tree calls,
+    tree_of types imps funcs body = Some tree
+    /\ incb (poss tree) = true
+    /\ rel_calls (S (length body)) rels body O false [] = Some calls
+    /\ forall cs, release_on_tree mvs W alloc tree evs calls cs = false.
+Proof.
+  intros mvs W types imps funcs alloc rels body evs xs H.
+  unfold release_tree_refused in H. cbv zeta in H.
+  apply andb_prop in H. destruct H as [H Hn].
+  apply andb_prop in H. destruct H as [Hr Hinc].
+  destruct (rel_calls (S (length body)) rels body O false []) as [calls|]; [| discriminate Hn].
+  exists (tree_or_nil types imps funcs body), calls.
+  split; [exact (tree_read_some types imps funcs body Hr) |].
+  split; [exact Hinc |]. split; [reflexivity |].
+  exact (release_tree_none_sound mvs W alloc _ evs calls xs Hn).
+Qed.
+
+Corollary release_tree_refused_frame : forall mvs W types imps funcs alloc rels body evs xs,
+  release_tree_refused mvs W types imps funcs alloc rels body evs xs = true ->
+  forall cs, release_tree_frame mvs W types imps funcs alloc rels body evs cs = false.
+Proof.
+  intros mvs W types imps funcs alloc rels body evs xs H cs.
+  unfold release_tree_refused in H. unfold release_tree_frame. cbv zeta in *.
+  apply andb_prop in H. destruct H as [H Hn].
+  rewrite H. cbn [andb].
+  destruct (rel_calls (S (length body)) rels body O false []) as [calls|]; [| reflexivity].
+  exact (release_tree_none_sound mvs W alloc _ evs calls xs Hn cs).
+Qed.
+
+(* An accepted frame: in every run of the tree the kernel read, each call is
+   handed what its certificate says, and two calls given one event are apart
+   as GuardApart.v's theorem says. *)
+Theorem release_tree_frame_sound : forall mvs W types imps funcs alloc rels body evs cs,
+  release_tree_frame mvs W types imps funcs alloc rels body evs cs = true ->
+  exists tree calls,
+    tree_of types imps funcs body = Some tree
+    /\ rel_calls (S (length body)) rels body O false [] = Some calls
+    /\ length calls = length cs
+    /\ (forall i call c,
+          nth_error calls i = Some call -> nth_error cs i = Some c -> says_tree mvs tree evs call c)
+    /\ forall i j p u r c q u' r' d,
+         (i < j)%nat ->
+         nth_error (combine calls cs) i = Some ((p, u, r), c) ->
+         nth_error (combine calls cs) j = Some ((q, u', r'), d) ->
+         ev_of d = ev_of c ->
+         exists w L,
+           apart_l (tfuel tree) tree p q = Some (w, L)
+           /\ forall uo bo Or fuel s tr o,
+                run uo bo Or fuel tree s = (tr, o) ->
+                forall t1 e1 x t2 e2 y t3,
+                  tr = t1 ++ (e1, x) :: t2 ++ (e2, y) :: t3 ->
+                  (e1 = p /\ e2 = q) \/ (e1 = q /\ e2 = p) ->
+                  exists h z, In h L /\ In (h, z) t2.
+Proof.
+  intros mvs W types imps funcs alloc rels body evs cs H.
+  unfold release_tree_frame in H. cbv zeta in H.
+  apply andb_prop in H. destruct H as [H Hok].
+  apply andb_prop in H. destruct H as [Hr Hinc].
+  destruct (rel_calls (S (length body)) rels body O false []) as [calls|]; [| discriminate Hok].
+  exists (tree_or_nil types imps funcs body), calls.
+  split; [exact (tree_read_some types imps funcs body Hr) |].
+  split; [reflexivity |].
+  exact (release_on_tree_sound mvs W alloc _ evs calls cs Hinc Hok).
+Qed.
+
+Print Assumptions release_tree_refused_sound.
+Print Assumptions release_tree_frame_sound.
+
+(* ── about a module's own bytes ──
+
+   Closed: the tree is the one the kernel reads for function `f` out of the
+   module's bytes (GuardFunction.v's `module_tree`), the body the one of its
+   code section. *)
+Definition tree_refuses (wasm : list Z) (f : Z) (mvs : list (option (nat * nat))) (W : nat) (alloc : Z)
+                        (rels : list Z) (evs : list (option Z)) : Prop :=
+  exists tree body calls,
+    module_tree wasm f = Some tree
+    /\ body_at (code_of (sections_of wasm)) f = Some body
+    /\ rel_calls (S (length body)) rels body O false [] = Some calls
+    /\ forall cs, release_on_tree mvs W alloc tree evs calls cs = false.
+
+Theorem tree_refuses_intro : forall wasm types imps funcs f body mvs W alloc rels evs xs,
+  module_ok wasm types imps funcs = true ->
+  body_ok (code_of (sections_of wasm)) f body = true ->
+  release_tree_refused mvs W types imps funcs alloc rels body evs xs = true ->
+  tree_refuses wasm f mvs W alloc rels evs.
+Proof.
+  intros wasm types imps funcs f body mvs W alloc rels evs xs Hm Hb H.
+  destruct (release_tree_refused_sound mvs W types imps funcs alloc rels body evs xs H)
+    as (tree & calls & Ht & Hinc & Hc & Hno).
+  exists tree, body, calls.
+  split; [exact (module_tree_intro wasm types imps funcs f body tree Hm Hb Ht Hinc) |].
+  split; [exact (body_ok_sound _ _ _ Hb) |].
+  split; [exact Hc | exact Hno].
+Qed.
+
+Print Assumptions tree_refuses_intro.
+
+(* ══ EXAMPLES ══════════════════════════════════════════════════════════
+
+   Types () -> () and (i32) -> (), no import, the frame's function of type 0
+   and the release routine (function 1) of type 1 (GuardReleaseTree.v's). *)
+
+(* `local.get 1 ; call 1 ; end`, the record holding one release of local 0:
+   no path of the tree hands the call local 0. *)
+Example the_tree_shows_no_release_of_another_local :
+  release_tree_refused [] 64 [2; 96; 0; 0; 96; 1; 127; 0] [0] [2; 0; 1] 7 [1]
+    [32; 1; 16; 1; 11] [Some 0] [0%nat] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* `local.get 0 ; call 1 ; end`, one recorded release of local 0: accepted,
+   and not refused. *)
+Example the_tree_accepts_a_recorded_release :
+  release_tree_frame [] 64 [2; 96; 0; 0; 96; 1; 127; 0] [0] [2; 0; 1] 7 [1]
+    [32; 0; 16; 1; 11] [Some 0] [RNamed 0 (RLocal 0) 0] = true
+  /\ release_tree_refused [] 64 [2; 96; 0; 0; 96; 1; 127; 0] [0] [2; 0; 1] 7 [1]
+       [32; 0; 16; 1; 11] [Some 0] [0%nat] = false.
+Proof. split; vm_compute; reflexivity. Qed.
+
+(* `local.get 0 ; call 1 ; local.get 0 ; call 1 ; end`, one recorded release:
+   the two calls are not apart on the tree, and there is one event. *)
+Example the_tree_refuses_a_doubled_release :
+  release_tree_refused [] 64 [2; 96; 0; 0; 96; 1; 127; 0] [0] [2; 0; 1] 7 [1]
+    [32; 0; 16; 1; 32; 0; 16; 1; 11] [Some 0] [0%nat; 1%nat] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The doubled release on a way out (`... ; return ; end`): refused too. *)
+Example the_tree_refuses_a_doubled_release_on_a_way_out :
+  release_tree_refused [] 64 [2; 96; 0; 0; 96; 1; 127; 0] [0] [2; 0; 1] 7 [1]
+    [32; 0; 16; 1; 32; 0; 16; 1; 15; 11] [Some 0] [0%nat; 1%nat] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* A body the kernel reads no tree for is not refused on the tree: there is
+   no answer (the body ends without its `end`). *)
+Example no_tree_no_refusal :
+  release_tree_refused [] 64 [2; 96; 0; 0; 96; 1; 127; 0] [0] [2; 0; 1] 7 [1]
+    [32; 1; 16; 1] [Some 0] [0%nat] = false.
+Proof. vm_compute. reflexivity. Qed.

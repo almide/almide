@@ -29,6 +29,16 @@ are fewer than the calls,
 GuardReleaseTree.v's `release_refused_t`: nor `release_frame_t`.)
 A statement is written once and shared by the frames that state it.
 
+Beside each, the same question put to the rule that reads the function's TREE alone
+(GuardReleaseTreeNone.v), in <work>/TD_<n>.v and <work>/TN_<n>.v:
+
+  Example c : release_tree_frame   <the same frame> [certificates] = true.
+  Example c : release_tree_refused <the same frame> [calls] = true.
+
+(`release_tree_frame_sound`: in every run of the tree the kernel reads for the body, each call
+is handed what its certificate says; `release_tree_refused_sound`: the kernel read a tree, and
+no certificates make the tree's rule accept.) The caller decides whether to ask them.
+
 <work>/index.tsv has one line per frame with a live release call:
 
   <goal: D_<n>, N_<n>, or `-` for a frame with neither> <label> <position> <function> <calls>
@@ -45,6 +55,8 @@ import cut_releases as CR
 HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire GuardRelease GuardSigs GuardReleaseNone\n"
         "  GuardReleaseTree.\n"
         "From Stdlib Require Import ZArith List.\nImport ListNotations.\nOpen Scope Z_scope.\n\n")
+TREE_HEAD = HEAD.replace("  GuardReleaseTree.\n", "  GuardReleaseTree GuardReleaseTreeNone.\n")
+ON_TREE = {"release_refused": "release_tree_refused", "release_frame_t": "release_tree_frame"}
 NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
 MOVED = re.compile(r"^M(\d+)$")
@@ -137,6 +149,9 @@ def main():
                 count[kind] += 1
                 with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
                     f.write(HEAD + f"Example c : {stated} = true.\nProof. vm_compute. reflexivity. Qed.\n")
+                rule, rest = stated.split(" ", 1)
+                with open(f"{work}/T{known[key]}.v", "w", encoding="utf-8") as f:
+                    f.write(TREE_HEAD + f"Example c : {ON_TREE[rule]} {rest} = true.\nProof. vm_compute. reflexivity. Qed.\n")
             rows.append((known[key], label, pos, func, calls, got))
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
         for r in rows:

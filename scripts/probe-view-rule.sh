@@ -133,7 +133,11 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardSigs.v && coqc -Q . AlmideTrust GuardReleaseNone.v \
       && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
       && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v \
-      && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v \
+      && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
+      && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
+      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardFunction.v \
+      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeNone.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardView.v, GuardTag.v, GuardStatic.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -177,7 +181,9 @@ if [ "${#STATICS[@]}" -gt 0 ]; then
 fi
 if [ "${#RELS[@]}" -gt 0 ]; then
   t0=$(date +%s)
-  find "$OUT/relgoals" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  # `TD_`, `TN_`: the same frames put to the rule that reads the function's
+  # tree alone (proofs/GuardReleaseTreeNone.v).
+  find "$OUT/relgoals" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' -o -name 'TD_*.v' -o -name 'TN_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   echo "== release rule: the kernel answered $(find "$OUT/relgoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
   python3 -I "$TOOLS/release_verdicts.py" "$OUT/relgoals" "$OUT/release-frames.tsv" | sed 's/^/   /' || exit 1
   echo "== release rule, frames not accepted (the first sixty):"

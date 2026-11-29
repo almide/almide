@@ -50,6 +50,11 @@ whether a named acquire of the record was given that call. `sum` totals these fo
 a rule accepted, for the false alarms and for those out of time: what the rules do not see,
 said in the rules' own terms. The certificates are the cutter's proposal (the kernel accepted
 the frame they are of); the description is this script's reading of them.
+
+The last field of a line: where the release rule accepted the unchanged frame and the kernel
+found no certificate for the changed one, whether the rule that reads the function's tree alone
+(GuardReleaseTreeNone.v; release_goals.py's `TD_`, `TN_` statements) gave the same two answers
+(`unchanged same, changed same`), else `-`.
 """
 import collections
 import os
@@ -335,9 +340,30 @@ def answers(work, gdir, timeout_code):
     return out
 
 
+def tree_answers(work, gdir, timeout_code):
+    """(label, position) -> whether the rule that reads the function's tree alone
+    (GuardReleaseTreeNone.v) gave the same answer for that frame: `same`, `not the same`,
+    `out of time`, or `-` when the question was not put (no `T<goal>.rc`)."""
+    out = {}
+    path = f"{work}/{gdir}/index.tsv"
+    if not os.path.exists(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        c = line.rstrip("\n").split("\t")
+        goal, label, pos = c[0], c[1], c[2]
+        p = f"{work}/{gdir}/T{goal}.rc"
+        if goal == "-" or not os.path.exists(p):
+            out[(label, pos)] = "-"
+            continue
+        k = open(p, encoding="utf-8").read().split()[0]
+        out[(label, pos)] = "same" if k == "0" else "out of time" if k in (timeout_code, "97", "98") else "not the same"
+    return out
+
+
 def verdict(work, timeout_code):
     acq = answers(work, "acqgoals", timeout_code)
     rel = answers(work, "relgoals", timeout_code)
+    tree = tree_answers(work, "relgoals", timeout_code)
     totals = collections.defaultdict(collections.Counter)
     path = f"{work}/sites.tsv"
     if not os.path.exists(path):
@@ -364,8 +390,13 @@ def verdict(work, timeout_code):
         else:
             out = "accepted"
         totals[kind][out] += 1
+        # The release rule's two answers about this mutant (the unchanged frame accepted, the
+        # changed one with no certificate), put to the rule that reads the tree alone.
+        on_tree = "-"
+        if rel.get((f"{label}.base", pos)) == "accepted" and rel.get((name, pos)) == "no certificate":
+            on_tree = f"unchanged {tree.get((f'{label}.base', pos), '-')}, changed {tree.get((name, pos), '-')}"
         print(f"MUTANT {name} {kind} | {out} | " + ", ".join(f"{r}: {v}" for r, v in said)
-              + f" | position {pos}: {text} | {detail}")
+              + f" | position {pos}: {text} | {detail} | {on_tree}")
     for kind in KINDS:
         c = totals[kind]
         n = sum(c.values())
@@ -379,14 +410,17 @@ def total(path):
     why = collections.defaultdict(collections.Counter)
     how = collections.defaultdict(collections.Counter)
     kept = collections.defaultdict(list)
+    on_tree = collections.defaultdict(collections.Counter)
     for line in open(path, encoding="utf-8"):
         if not line.startswith("MUTANT "):
             continue
-        head, out, said, text, *more = [x.strip() for x in line.split("|", 4)]
+        head, out, said, text, *more = [x.strip() for x in line.split("|", 5)]
         kind = head.split()[2]
         t[kind][out] += 1
         why[kind][said] += 1
         how[(kind, out)][more[0] if more else "-"] += 1
+        if len(more) > 1 and more[1] != "-":
+            on_tree[kind][more[1]] += 1
         if out == "accepted" and len(kept[kind]) < 5:
             kept[kind].append(f"{head.split()[1]}: {text}")
     order = ("refused, kernel", "refused, not proposed", "accepted", "not in a rule's reach", "out of time")
@@ -418,6 +452,18 @@ def total(path):
             c = how[(kind, out)]
             if c:
                 print(f"   {kind}, {out}: {sum(c.values())}: " + "; ".join(f"{n} {d}" for d, n in c.most_common()))
+    # The release rule's kernel refusals, put to the rule that reads the function's tree alone
+    # (GuardReleaseTreeNone.v): the unchanged frame accepted there with the same certificates,
+    # and the changed frame with no certificates there either.
+    if any(on_tree.values()):
+        print("== the release rule's kernel refusals, asked of the function's tree alone "
+              "(unchanged frame accepted / changed frame with no certificate)")
+        for kind in KINDS:
+            c = on_tree[kind]
+            if c:
+                both = c["unchanged same, changed same"]
+                print(f"   {kind}: {sum(c.values())} asked: {both} with both answers the same on the tree; "
+                      + "; ".join(f"{n} {d}" for d, n in c.most_common() if d != "unchanged same, changed same"))
     harm = HARM
     reach = sum(sum(t[k].values()) - t[k]["not in a rule's reach"] for k in harm)
     ref = sum(t[k]["refused, kernel"] + t[k]["refused, not proposed"] for k in harm)
