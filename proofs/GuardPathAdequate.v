@@ -1734,6 +1734,67 @@ Proof.
       exists q, y, sz. split; [exact (Hinc _ Hq) |]. split; [exact Hy | exact Hins].
 Qed.
 
+(* The same without the rule: what `adequate` is made of, for any rule that
+   reads a path as GuardPath.v does and states something of the state its
+   machine ends in (the header, the tag and the static-address rules do).
+
+   Whenever a run of the function comes to the access at `p`, GuardPath.v's
+   machine has a run of the path's instructions that ends in that very
+   state: from the state the run was in at the path's first instruction
+   (`sa`), in surroundings `H` made of what the run had. Its locals are the
+   run's; its stack is the run's stack in the block the access is in, on top
+   of `below`; the memory and the globals under the numbers it now reads are
+   the run's; and every allocation it recorded is a call the run made, with
+   the size that call was given and the address it left. *)
+Theorem adequate_machine : forall calls alloc p fuel ns s tr o ff a suf wf ws fi,
+  run uo bo O fuel ns s = (tr, o) ->
+  NoDup (poss ns) ->
+  find ff a ns = Some suf ->
+  has p suf = true ->
+  walk calls alloc p wf suf [] = WFound ws fi ->
+  forall x, In (p, x) tr ->
+  exists sa H loc stk v mv gv log below,
+    qrun (hG H) (hmem H) (hret H) (hhav H) (hjv H) uo bo ws
+         (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) = Some (loc, stk, v, mv, gv, log)
+    /\ (forall i, loc i = cloc x i)
+    /\ stk = cstk x ++ below
+    /\ hmem H mv = mload (cmem x)
+    /\ hG H gv = cglo x
+    /\ Forall (fun e : nat * Z =>
+                 exists q y, In (q, y) tr /\ hd_error (cstk y) = Some (snd e)
+                             /\ hret H (fst e) = oval O (cev y) 0%nat) log.
+Proof.
+  intros calls alloc p fuel ns s tr o ff a suf wf ws fi Hr Hnd Hf Hh Hw x Hx.
+  destruct (arrives uo bo O fuel ns s tr o Hr Hnd ff a suf Hf p x Hx (has_in p suf Hh))
+    as (fuel' & sa & tr' & o' & Hr' & Hx' & Hhd & Hinc).
+  pose (T := fun y : cst => exists q, In (q, y) tr').
+  pose (H0 := mkH (fun _ => cglo sa) (fun _ => mload (cmem sa)) (fun _ => 0) (fun _ _ => 0) (fun _ => 0)).
+  assert (Hrel0 : rel O T H0 sa (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []).
+  { cbn [rel]. refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))).
+    - intro y. reflexivity.
+    - rewrite app_nil_r. reflexivity.
+    - reflexivity.
+    - reflexivity.
+    - lia.
+    - lia.
+    - intro k. left. reflexivity.
+    - constructor. }
+  pose proof (walk_sim uo bo O T calls alloc p fuel' wf suf [] sa tr' o' Hr'
+                (find_nodup ff a ns suf Hf Hnd)
+                (fun q y Hq => ex_intro _ q Hq)
+                H0 (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []
+                eq_refl (conj (le_n 0%nat) (le_n 0%nat)) Hrel0) as Hsim.
+  rewrite Hw in Hsim. cbn [goal_for] in Hsim.
+  destruct (Hsim x Hx') as (H' & c' & below' & Hrun & Hrel).
+  destruct c' as [[[[[loc stk] v] mv] gv] log].
+  destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
+  exists sa, H', loc, stk, v, mv, gv, log, below'.
+  split; [exact Hrun |]. split; [exact Hl |]. split; [exact Hs |]. split; [exact Hm |]. split; [exact Hg |].
+  unfold allocs in HA. rewrite Forall_forall in HA. apply Forall_forall. intros e He.
+  destruct (HA e He) as (_ & y & (q & Hq) & Hy & E).
+  exists q, y. split; [exact (Hinc _ Hq) |]. split; [exact Hy | exact E].
+Qed.
+
 (* GuardPath.v's reading of a path's bytes, as an answer of `walk`'s kind. *)
 Definition wres_of (d : option (list pin * fin)) : wres :=
   match d with
@@ -1770,6 +1831,7 @@ Qed.
 End Adequate.
 
 Print Assumptions adequate.
+Print Assumptions adequate_machine.
 Print Assumptions adequate_path.
 
 (* ══ ASKED PER FUNCTION, PER PATH ═══════════════════════════════════════ *)
@@ -1882,6 +1944,41 @@ Proof.
 Qed.
 
 Print Assumptions adequate_same.
+
+(* `adequate_machine` from the two computations alone (`incb`, once per
+   function; `same_reading`, once per path): for a rule other than the path
+   rule, whose own theorem is about every run of GuardPath.v's machine over
+   the instructions `pdec` reads off the window. *)
+Theorem adequate_same_machine : forall alloc a p tree bs rest,
+  incb (poss tree) = true ->
+  same_reading alloc a p tree bs rest ->
+  exists ws fi,
+    pdec alloc (S (length bs + length rest)) bs rest [] = Some (ws, fi)
+    /\ forall uo bo O fuel s tr o,
+         run uo bo O fuel tree s = (tr, o) ->
+         forall x, In (p, x) tr ->
+         exists sa H loc stk v mv gv log below,
+           qrun (hG H) (hmem H) (hret H) (hhav H) (hjv H) uo bo ws
+                (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) = Some (loc, stk, v, mv, gv, log)
+           /\ (forall i, loc i = cloc x i)
+           /\ stk = cstk x ++ below
+           /\ hmem H mv = mload (cmem x)
+           /\ hG H gv = cglo x
+           /\ Forall (fun e : nat * Z =>
+                        exists q y, In (q, y) tr /\ hd_error (cstk y) = Some (snd e)
+                                    /\ hret H (fst e) = oval O (cev y) 0%nat) log.
+Proof.
+  intros alloc a p tree bs rest Hinc (ws & fi & Ht & Ed).
+  unfold tree_reading in Ht.
+  destruct (find (fuel_of tree) a tree) as [suf|] eqn:Ef; [| discriminate Ht].
+  destruct (has p suf) eqn:Eh; [| discriminate Ht].
+  exists ws, fi. split; [exact Ed |].
+  intros uo bo O fuel s tr o Hr x Hx.
+  exact (adequate_machine uo bo O false alloc p fuel tree s tr o (fuel_of tree) a suf (fuel_of tree)
+           ws fi Hr (incb_nodup _ Hinc) Ef Eh Ht x Hx).
+Qed.
+
+Print Assumptions adequate_same_machine.
 
 (* The same number for a path's bytes: a statement `WLen h v` with this `v`
    is about the memory the access itself finds. *)
