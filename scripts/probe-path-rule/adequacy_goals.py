@@ -53,17 +53,21 @@ prints what the kernel could show:
                                         every run (`judged`): by the path rule against a block
                                         the path allocated, by the header rule for a header
                                         word of such a block, or by the static rule
+  WRITE <function> <instruction> held   the write lies in the twelve bytes at what a local holds
+                                        (`judged_h`: the header rule's statement for a local)
   WRITE <function> <instruction> no     none of the ways asked showed it
   WHOLE <function> kept                 `keeps_others`: the writes named are all the writing
                                         instructions the tree has (`covered`) and each has its
                                         statement, so GuardWrites.v's `writes_kept` is about
                                         this function
+  WHOLE <function> kept-held            `keeps_but_held`: the same with some writes named as
+                                        `held` (`writes_kept_held`)
   WHOLE <function> covered | not-covered
                                         (not kept) whether the writes named are all it has
 
 A line is printed only after the kernel's tactic proved the statement, and the file's `Qed`
 checks every such proof again. <work>/whole.tsv lists the functions (label, function, how many
-writing instructions, `asked` | `no-writes` | `no-statement`, the file) and <work>/writes.tsv
+writing instructions, `asked` | `asked-held` | `no-writes` | `no-statement`, the file) and <work>/writes.tsv
 their writes (label, function, instruction, the ways asked). <work>/index.tsv lists the paths
 asked:
 
@@ -138,6 +142,8 @@ def rule_certs(stem):
                                    f"fresh_at {alloc} body {cert}"))
             if kind == "F":
                 cand[(int(func), int(instr))].append(("head", num, a, p, alloc))
+            else:
+                cand[(int(func), int(instr))].append(("held", BASE[kind].format(num), a, p, alloc))
     alloc, frames = None, []
     for line in lines_of(stem + ".tag"):
         t = line.split()
@@ -185,11 +191,13 @@ def writers(ins):
 
 def whole_asks(func, ins, base, per_f, certs_f, cand, heap):
     """What GuardWrites.v is asked of a function: every instruction of it that writes memory
-    (instruction, access, byte, the ways its statement may be shown: (kind, tactic))."""
+    (instruction, access, byte, the ways its statement may be shown: (kind, tactic), and --
+    when the header rule names a local for it -- (the local, the tactic that shows the write
+    lies in the twelve bytes at what that local holds))."""
     paths = {x[0]: x for x in per_f}
     asks = []
     for k, fi in writers(ins):
-        alts = []
+        alts, held = [], None
         if k in paths:
             _at, first, alloc, raw, rest, wr = paths[k]
             for g in wr:
@@ -210,38 +218,66 @@ def whole_asks(func, ins, base, per_f, certs_f, cand, heap):
                              f"apply (judged_hcert {alloc} ({heap}) body {num}%nat (Z.to_nat {ca}) "
                              f"(Z.to_nat {cp}) tree {off} {wd}); [vm_compute; reflexivity | "
                              "vm_compute; reflexivity | exact Hinc | same_at_auto | vm_compute; reflexivity]"))
+            elif c[0] == "held":
+                _h, local, ca, cp, alloc = c
+                if held is None:
+                    held = (local,
+                            f"apply (judged_held {alloc} ({heap}) body ({local}) (Z.to_nat {ca}) (Z.to_nat {cp}) "
+                            f"tree {off} {wd}); [exact I | vm_compute; reflexivity | vm_compute; reflexivity | "
+                            "exact Hinc | same_at_auto | vm_compute; reflexivity]")
             else:
                 _s, ca, cp, alloc = c
                 alts.append(("static",
                              f"apply (judged_scert {alloc} ({heap}) body (Z.to_nat {ca}) (Z.to_nat {cp}) "
                              f"tree {off} {wd}); [vm_compute; reflexivity | exact Hinc | same_at_auto | "
                              "vm_compute; reflexivity]"))
-        asks.append((k, fi, ins[k].at - base, alts))
+        asks.append((k, fi, ins[k].at - base, alts, held))
     return asks
 
 
 def whole_file(func, alloc, heap, asks):
-    """K_<function>.v: each write's statement (`judged`), then the function's (`keeps_others`,
-    by `writes_kept`: the kernel computes that the writes named are all the tree has)."""
-    jl = "[" + "; ".join(f"(Z.to_nat {p}, {fi})" for _k, fi, p, _alts in asks) + "]"
-    term = "".join(f"(Forall_cons _ Hw{j} " for j in range(len(asks))) + "(Forall_nil _)" + ")" * len(asks)
+    """K_<function>.v: each write's statement (`judged`, or `judged_h` for a write into the
+    header of what a local holds), then the function's: `keeps_others` by `writes_kept` when no
+    write needs a local named, else `keeps_but_held` by `writes_kept_held`. Either way the
+    kernel computes that the writes named are all the tree has."""
+    with_held = any(not alts for _k, _fi, _p, alts, _held in asks)
     out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
            "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
            "Goal True.\n",
            "  tryif (assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity))\n"
            f"  then idtac else idtac \"WHOLE\" \"{func}\" \"not-apart\".\n"]
-    for j, (k, fi, p, alts) in enumerate(asks):
-        goal = f"judged {alloc} ({heap}) tree (Z.to_nat {p}, {fi})"
-        chain = f"idtac \"WRITE\" \"{func}\" \"{k}\" \"no\""
-        for kind, script in reversed(alts):
-            chain = (f"tryif (assert (Hw{j} : {goal}) by ({script}))\n"
-                     f"  then idtac \"WRITE\" \"{func}\" \"{k}\" \"{kind}\"\n  else {chain}")
-        out.append("  " + chain + ".\n")
-    out.append(f"  tryif (assert (keeps_others {alloc} ({heap}) tree) by (apply (writes_kept {alloc} ({heap}) tree "
-               f"{jl}); [vm_compute; reflexivity | exact {term}]))\n"
-               f"  then idtac \"WHOLE\" \"{func}\" \"kept\"\n"
-               f"  else tryif (assert (covered tree {jl} = true) by (vm_compute; reflexivity))\n"
-               f"  then idtac \"WHOLE\" \"{func}\" \"covered\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
+    certs, terms = [], []
+    for j, (k, fi, p, alts, held) in enumerate(asks):
+        if alts:
+            goal = f"judged {alloc} ({heap}) tree (Z.to_nat {p}, {fi})"
+            chain = f"idtac \"WRITE\" \"{func}\" \"{k}\" \"no\""
+            for kind, script in reversed(alts):
+                chain = (f"tryif (assert (Hw{j} : {goal}) by ({script}))\n"
+                         f"  then idtac \"WRITE\" \"{func}\" \"{k}\" \"{kind}\"\n  else {chain}")
+            out.append("  " + chain + ".\n")
+            certs.append(f"(Z.to_nat {p}, {fi}, None)" if with_held else f"(Z.to_nat {p}, {fi})")
+            terms.append(f"(judged_plain _ _ _ _ _ Hw{j})" if with_held else f"Hw{j}")
+        else:
+            local, script = held
+            out.append(f"  tryif (assert (Hw{j} : judged_h {alloc} ({heap}) tree (Z.to_nat {p}, {fi}, Some ({local}))) "
+                       f"by ({script}))\n"
+                       f"  then idtac \"WRITE\" \"{func}\" \"{k}\" \"held\" else idtac \"WRITE\" \"{func}\" \"{k}\" \"no\".\n")
+            certs.append(f"(Z.to_nat {p}, {fi}, Some ({local}))")
+            terms.append(f"Hw{j}")
+    jl = "[" + "; ".join(certs) + "]"
+    term = "".join(f"(Forall_cons _ {t} " for t in terms) + "(Forall_nil _)" + ")" * len(terms)
+    if with_held:
+        out.append(f"  tryif (assert (keeps_but_held {alloc} ({heap}) tree {jl}) by (apply (writes_kept_held {alloc} "
+                   f"({heap}) tree {jl}); [vm_compute; reflexivity | exact {term}]))\n"
+                   f"  then idtac \"WHOLE\" \"{func}\" \"kept-held\"\n"
+                   f"  else tryif (assert (covered tree (map fst {jl}) = true) by (vm_compute; reflexivity))\n"
+                   f"  then idtac \"WHOLE\" \"{func}\" \"covered\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
+    else:
+        out.append(f"  tryif (assert (keeps_others {alloc} ({heap}) tree) by (apply (writes_kept {alloc} ({heap}) tree "
+                   f"{jl}); [vm_compute; reflexivity | exact {term}]))\n"
+                   f"  then idtac \"WHOLE\" \"{func}\" \"kept\"\n"
+                   f"  else tryif (assert (covered tree {jl} = true) by (vm_compute; reflexivity))\n"
+                   f"  then idtac \"WHOLE\" \"{func}\" \"covered\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
     out.append("  exact I.\nQed.\n")
     return "".join(out)
 
@@ -318,20 +354,25 @@ def main():
             allocs = {str(x[2]) for x in per.get(func, [])} | {x[4] for x in certs.get(func, [])}
             alloc_f = sorted(allocs)[0]
             asks = whole_asks(func, ins, base, per.get(func, []), certs.get(func, []), cand, heap)
-            for k, _fi, _p, alts in asks:
-                writes.append((label, str(func), str(k), ",".join(sorted({a[0] for a in alts})) or "none"))
+            for k, _fi, _p, alts, held in asks:
+                writes.append((label, str(func), str(k),
+                               ",".join(sorted({a[0] for a in alts})) or ("held" if held else "none")))
             whole_line = None
             if not asks:
                 whole_line = (f"  tryif (assert (keeps_others {alloc_f} ({heap}) tree) by (apply (writes_kept {alloc_f} "
                               f"({heap}) tree []); [vm_compute; reflexivity | exact (Forall_nil _)]))\n"
                               f"  then idtac \"WHOLE\" \"{func}\" \"kept\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
                 wholes.append((label, str(func), "0", "no-writes", f"F_{func}_0"))
-            elif any(not alts for _k, _fi, _p, alts in asks):
+            elif any(not alts and not held for _k, _fi, _p, alts, held in asks):
                 wholes.append((label, str(func), str(len(asks)), "no-statement", "-"))
             else:
                 with open(f"{d}/K_{func}.v", "w", encoding="utf-8") as f:
                     f.write(whole_file(func, alloc_f, heap, asks))
-                wholes.append((label, str(func), str(len(asks)), "asked", f"K_{func}"))
+                # `asked-held`: some write of it is asked as a write into the header of what a
+                # local holds (`keeps_but_held`); `asked`: none is (`keeps_others`).
+                wholes.append((label, str(func), str(len(asks)),
+                               "asked-held" if any(not alts for _k, _fi, _p, alts, _h in asks) else "asked",
+                               f"K_{func}"))
             for n, lo in enumerate(range(0, len(items), step)):
                 name = f"F_{func}_{n}"
                 out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
@@ -390,8 +431,9 @@ def main():
           f"{len({r[0] for r in rows} | {r[0] for r in rules})} module(s), asked in {files} file(s) of at most {PER} statements")
     wc = collections.Counter(r[3] for r in wholes)
     print(f"whole functions: {wc['asked']} asked about in a file of their own (every write of theirs has a statement "
-          f"to ask), {wc['no-writes']} with no writing instruction asked in their first file, {wc['no-statement']} "
-          f"not asked (a write no statement is asked of)")
+          f"to ask), {wc['asked-held']} more with a write into the header of what a local holds, {wc['no-writes']} "
+          f"with no writing instruction asked in their first file, {wc['no-statement']} not asked (a write no "
+          f"statement is asked of)")
 
 
 if __name__ == "__main__":

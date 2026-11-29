@@ -36,12 +36,19 @@
      `judged_scert`  GuardRulesAdequate.v's `static_adequate`, for a store
                      at a constant address below the heap.
 
-   What is NOT here: a function that writes through a pointer it was handed
-   (a statement against a length word, or a header word of a block a local
-   holds) is not in this class; nothing is said of what the function writes
-   INTO the blocks it allocated (that a new block's own length word is its
-   size); and what the calls do is the reader's to say (`omem O k`), one
-   function at a time. *)
+     `writes_kept_held`
+                    the same for a function that, besides, writes the twelve
+                    bytes at an address a local holds (a count, a length, a
+                    capacity: the header rule's statement for a local,
+                    `judged_held`): it changes no byte outside those three
+                    places. That the local holds a block is not said here.
+
+   What is NOT here: a function that writes the PAYLOAD of a block it was
+   handed (a statement against a length word) is not in either class;
+   nothing is said of what the function writes INTO the blocks it allocated
+   or the headers it may write (that a length word is its block's size); and
+   what the calls do is the reader's to say (`omem O k`), one function at a
+   time. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -562,6 +569,130 @@ Proof.
 Qed.
 
 Print Assumptions length_words_kept.
+
+(* ══ WRITES TO THE HEADER OF A BLOCK A LOCAL HOLDS ═════════════════════ *)
+
+(* Most functions that write memory write, among the rest, the twelve bytes
+   at an address a local holds: a count, a length, a capacity. That is the
+   header rule's statement for a local (`HBLocal`, `HBWrap`). Named with the
+   local, such a write joins the class: the function then leaves alone every
+   byte that is in none of the THREE places -- a block the run's own calls
+   of the allocator returned, below the heap, the twelve bytes at an address
+   a named local held when the write was come to.
+
+   Nothing here says the local holds a block: the statement is where the
+   function may write, in the function's own terms. With the reader's word
+   that the named locals hold blocks, it says the function changes no byte
+   of any payload it did not allocate. *)
+Definition held (b : hbase) (x : cst) (z : Z) : Prop :=
+  match b with
+  | HBLocal l => u32 (cloc x l) <= z < u32 (cloc x l) + 12
+  | HBWrap l => u32 (u64 (cloc x l) mod M32) <= z < u32 (u64 (cloc x l) mod M32) + 12
+  | HBFresh _ => False
+  end.
+
+Definition wsafe_h (O : orc) (alloc H0 : Z) (tree : list node) (tr : trace) (ob : option hbase)
+    (x : cst) (lo n : Z) : Prop :=
+  in_space O alloc tree tr ->
+  forall z, lo <= z < lo + n ->
+    in_fresh O alloc tree tr z \/ z < H0 \/ match ob with Some b => held b x z | None => False end.
+
+(* A write, the access it is, and the local whose block's header it may be. *)
+Definition wcert : Type := (nat * fin * option hbase)%type.
+
+Definition judged_h (alloc H0 : Z) (tree : list node) (c : wcert) : Prop :=
+  forall uo bo O fuel s tr o,
+    run uo bo O fuel tree s = (tr, o) ->
+    forall x, In (fst (fst c), x) tr ->
+    (needs (snd (fst c)) <= length (cstk x))%nat ->
+    exists lo n, crange (snd (fst c)) true (cstk x) = Some (lo, n)
+                 /\ wsafe_h O alloc H0 tree tr (snd c) x lo n.
+
+Lemma judged_plain : forall alloc H0 tree p fi,
+  judged alloc H0 tree (p, fi) -> judged_h alloc H0 tree (p, fi, None).
+Proof.
+  intros alloc H0 tree p fi Hj uo bo O fuel s tr o Hr x Hx Hn.
+  destruct (Hj uo bo O fuel s tr o Hr x Hx Hn) as (lo & n & Hc & Hs).
+  exists lo, n. split; [exact Hc |]. intros Hsp z Hz.
+  destruct (Hs Hsp z Hz) as [Hf | Hl]; [left; exact Hf | right; left; exact Hl].
+Qed.
+
+(* The header rule, a store into the twelve bytes at what a local holds. *)
+Lemma judged_held : forall alloc H0 body b a p tree off wd,
+  (match b with HBFresh _ => False | _ => True end) ->
+  hcert_ok alloc body (b, a, p) = true ->
+  fresh_at alloc body (b, a, p) = true ->
+  incb (poss tree) = true ->
+  same_at alloc a p tree body ->
+  fin_is alloc (win body a p) (after body p) (FStore off wd) = true ->
+  judged_h alloc H0 tree (p, FStore off wd, Some b).
+Proof.
+  intros alloc H0 body b a p tree off wd Hb0 Hok Hfr Hinc Hsame Ef.
+  unfold hcert_ok in Hok. unfold fresh_at, used_at in Hfr. unfold same_at, used_at in Hsame.
+  unfold win, after, used_at in Ef.
+  apply andb_prop in Hok. destruct Hok as [_ Hok].
+  destruct (step1x (skipn p body)) as [r|]; [| discriminate Hok].
+  apply andb_prop in Hok. destruct Hok as [_ Hok].
+  destruct (header_adequate alloc b _ _ a p tree Hok Hfr Hinc Hsame)
+    as (ws' & f & off' & wd' & Ed' & Eacc & Hlo & Hwd & Hhi & Hall).
+  match type of Ed' with
+  | pdec _ _ ?W ?R _ = _ =>
+      assert (E2 : fin_is alloc W R (FStore off wd) = true) by exact Ef;
+      unfold fin_is in E2; rewrite Ed' in E2
+  end.
+  apply fin_eqb_eq in E2. subst f.
+  cbn [acc_of] in Eacc. injection Eacc as <- <-.
+  intros uo bo O fuel s tr o Hr x Hx Hn.
+  destruct (Hall uo bo O fuel s tr o Hr x Hx Hn) as (adr & Hadr & Hb).
+  cbn [addr_at] in Hadr. destruct Hadr as (v & rr & Es).
+  exists (u32 adr + off), wd. split.
+  - cbn [fst snd]. rewrite Es. reflexivity.
+  - intros _ z Hz. right. right. cbn [snd].
+    destruct b as [l | l | k]; [| | contradiction]; cbn [based_run] in Hb; cbn [held]; subst adr; lia.
+Qed.
+
+(* What is said of a function some of whose writes are named with a local
+   (`J`). `P`: bytes as in `keeps_others` that are, besides, never among the
+   twelve at an address a named local holds when its write is come to. *)
+Definition keeps_but_held (alloc H0 : Z) (tree : list node) (J : list wcert) : Prop :=
+  forall uo bo O fuel s tr o (P : Z -> Prop),
+    run uo bo O fuel tree s = (tr, o) ->
+    (forall k x, P x -> omem O k x = cmem s x) ->
+    in_space O alloc tree tr ->
+    (forall x, P x -> ~ in_fresh O alloc tree tr x) ->
+    (forall x, P x -> H0 <= x) ->
+    (forall c b, In c J -> snd c = Some b ->
+       forall y, In (fst (fst c), y) tr -> forall z, P z -> ~ held b y z) ->
+    (forall q y, In (q, y) tr -> forall x, P x -> cmem y x = cmem s x)
+    /\ (forall s', outst o s' -> forall x, P x -> cmem s' x = cmem s x).
+
+Theorem writes_kept_held : forall alloc H0 tree J,
+  covered tree (map fst J) = true ->
+  Forall (judged_h alloc H0 tree) J ->
+  keeps_but_held alloc H0 tree J.
+Proof.
+  intros alloc H0 tree J Hcov HJ uo bo O fuel s tr o P Hr Hcalls Hsp Hfresh Hlow Hheld.
+  apply (kept uo bo O P (cmem s) Hcalls fuel tree s tr o Hr (fun x _ => eq_refl)).
+  intros q i y Hi Hy lo n Ew x Hx Hin.
+  unfold covered in Hcov. rewrite forallb_forall in Hcov. specialize (Hcov (q, i) Hi). cbn [fst snd] in Hcov.
+  rewrite (wrange_writer i (cstk y) (lo, n) Ew) in Hcov.
+  unfold named in Hcov. destruct (last_of i) as [fi|] eqn:El; [| discriminate Hcov].
+  apply existsb_exists in Hcov. destruct Hcov as ([q' fi'] & Hc & Eq). cbn [fst snd] in Eq.
+  apply andb_prop in Eq. destruct Eq as [Eq Ef]. apply Nat.eqb_eq in Eq. apply fin_eqb_eq in Ef. subst q' fi'.
+  apply in_map_iff in Hc. destruct Hc as ([[q' fi'] ob] & E & Hc). cbn [fst] in E.
+  injection E as E1 E2. subst q' fi'.
+  rewrite Forall_forall in HJ. pose proof (HJ (q, fi, ob) Hc) as Hj. unfold judged_h in Hj. cbn [fst snd] in Hj.
+  destruct (wrange_crange i fi (cstk y) lo n El Ew) as [Hn Hc'].
+  destruct (Hj uo bo O fuel s tr o Hr y Hy Hn) as (lo' & n' & Hc'' & Hsafe).
+  rewrite Hc' in Hc''. injection Hc'' as <- <-.
+  destruct (Hsafe Hsp x Hin) as [Hf | [Hl | Hh]].
+  - exact (Hfresh x Hx Hf).
+  - specialize (Hlow x Hx). lia.
+  - destruct ob as [b|]; [| contradiction].
+    exact (Hheld (q, fi, Some b) b Hc eq_refl y Hy x Hx Hh).
+Qed.
+
+Print Assumptions writes_kept_held.
 
 (* ══ AN EXAMPLE ════════════════════════════════════════════════════════ *)
 
