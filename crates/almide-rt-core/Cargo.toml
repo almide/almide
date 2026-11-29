@@ -29,6 +29,11 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem
 # runtime's own list, as the generated crate does (#4920).
 almide-str = { path = "../almide-str" }
 
+# Test-only: tests/net_shm_backing.rs holds ALMIDE_O_TMPFILE to the target's
+# own O_TMPFILE (#4850's constant was x86's on every arch).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
+
 # Its own lints, not `[lints] workspace = true` (#3620): the workspace FORBIDS
 # unsafe code, which no module can relax, and net's Unix-socket core needs
 # four syscalls std has no safe form of (sendmsg / recvmsg with SCM_RIGHTS,

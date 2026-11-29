@@ -365,12 +365,22 @@ pub fn almide_shm_dir() -> std::path::PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+/// O_TMPFILE = __O_TMPFILE | O_DIRECTORY. O_DIRECTORY is per arch (uapi
+/// asm/fcntl.h): 0o40000 on arm, aarch64 and powerpc, where 0o200000 is
+/// O_DIRECT, and 0o200000 elsewhere. tests/net_shm_backing.rs holds it to
+/// `libc::O_TMPFILE` for the target it is built for.
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")))]
+#[doc(hidden)]
+pub const ALMIDE_O_TMPFILE: i32 = 0o20_040_000;
+#[cfg(all(target_os = "linux", not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))))]
+#[doc(hidden)]
+pub const ALMIDE_O_TMPFILE: i32 = 0o20_200_000;
+
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub fn almide_shm_open_in(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    // O_TMPFILE = __O_TMPFILE | O_DIRECTORY (uapi fcntl.h, every Linux arch std targets).
-    std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o20_200_000).mode(0o600).open(dir)
+    std::fs::OpenOptions::new().read(true).write(true).custom_flags(ALMIDE_O_TMPFILE).mode(0o600).open(dir)
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
