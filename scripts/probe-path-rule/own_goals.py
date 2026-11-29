@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Ask the kernel, per call the two ownership rules gave a holder, the statement about EVERY RUN
-of the function (proofs/GuardOwnAdequate.v's `rtree_ok`, whose theorem is `release_adequate`).
+of the module's function (proofs/GuardOwnAdequate.v's `call_handed`, by `call_handed_intro`).
 
   own_goals.py <adq dir> <label>=<module.wasm>=<release cut file>[=<acquire cut file>] [...]
 
@@ -8,8 +8,9 @@ of the function (proofs/GuardOwnAdequate.v's `rtree_ok`, whose theorem is `relea
 cut file> cut_acquires.py's (`FRAME ...` lines). The rules' own answers are about the bytes of
 a window and GuardPath.v's machine (`rnode_sound`, `node_sound`); here the same holder is asked
 on the path the function's TREE gives from the window's first byte to the call, through calls
-of other functions. Untrusted: this script only writes the questions, from the certificates the
-cutters proposed.
+of other functions, and the tree is the one the kernel reads for that function out of the
+MODULE'S OWN BYTES (GuardFunction.v's `module_tree`). Untrusted: this script only writes the
+questions, from the certificates the cutters proposed.
 
 A release frame is taken when every one of its live release calls has a certificate. A
 certificate `N<event>:<holder>:<start byte>` names a holder (`L<local>`,
@@ -20,26 +21,40 @@ window's first byte and which call of the rc_inc routine it ends in; the two-cal
 and `?` are not asked. An acquire's window may start inside an arm of an `if` the call stands
 after (one way to the call): the tree gives no path for such a window, and the answer is `no`.
 
-Writes <adq dir>/<label>/O_<function>.v -- beside adequacy_goals.py's M.v, and B_<function>.v
-(written here when it is not there) -- which prints, once,
+Writes <adq dir>/<label>/O_<function>.v -- beside M.v (the sections), B_<function>.v (the
+body), Wasm.v (the module's bytes) and OwnOk.v (the kernel's reading of them against M.v), all
+written here when they are not there -- which prints, once,
 
-  OWN <function> read | unread          the body is read as a tree
-  OWN <function> apart | not-apart      no two of its instructions start at one byte (`incb`)
+  OWN <function> module | not-module    `module_tree Wasm.wasm <function> = Some tree`: the tree
+                                        asked about is the kernel's reading of the module's own
+                                        bytes, its instructions each at a byte of its own
 
 and per call asked (`<call byte>@<window's first byte>`)
 
-  OWN <function> <call>@<start> run     `rtree_ok` holds: by `release_adequate`, in every run of
-                                        the function that comes to the call with an operand on
-                                        its stack, the operand is the holder's value there
-  OWN <function> <call>@<start> no      the kernel did not compute it (the tree gives no such
-                                        path, or the path does not leave the holder's expression)
-  OWN <function> <call>@<start> ctl-refused | ctl-accepted
-                                        the CONTROL: the same question with a holder the call is
-                                        not handed (a local no function has); the kernel computes
-                                        that `rtree_ok` is false of it, or it does not
+  OWN <function> <call>@<start> run     the kernel checked a proof of
+                                        `call_handed Wasm.wasm <function> <call> <holder>`: in
+                                        every run of the function that comes to the call with an
+                                        operand on its stack, the operand is the holder's value
+                                        there
+  OWN <function> <call>@<start> no      it did not (the tree gives no such path, or the path does
+                                        not leave the holder's expression)
+
+and the CONTROLS, each a question whose answer should be that the check does NOT pass
+(`rtree_ok ... = false`: the check fails; that is not a proof the statement is false):
+
+  ... ctl-local-refused | ctl-local-accepted   the same call and window, asked for ANOTHER LOCAL
+                                        of the function: one this script's own run of the window
+                                        does not see holding the operand
+  ... ctl-call-refused | ctl-call-accepted     the same holder asked at ANOTHER CALL of the
+                                        function, one not handed it by this script's reading
+  ... ctl-body-refused | ctl-body-accepted     the same question of the body with ONE BYTE
+                                        changed: the `local.get` before the call reads the other
+                                        local (asked of the first BODY_CTL calls a function, a
+                                        tree is read again for each)
 
 and <adq dir>/own.tsv: label, function, `<call>@<start>` (or the call byte alone), `release` |
-`acquire`, `named` | `unnamed`, holder.
+`acquire`, `named` | `unnamed`, holder, the controls written for it (`local`, `call`, `body`, or
+`-`).
 """
 import os
 import re
@@ -47,18 +62,29 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wasm_read as W
+import cut_paths as CP
 import cut_releases as CR
 
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
-        "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardRelease "
-        "GuardThrough GuardOwnAdequate.\n")
+        "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardModule GuardFunction "
+        "GuardRelease GuardThrough GuardOwnAdequate.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
 ACQ = re.compile(r"^(L(\d+)|C(\d+)\.(\d+)|G(\d+)):(\d+):(\d+)$")
-# A local no function of the corpus has: the control's holder.
-NO_LOCAL = 1000000
+CHUNK = 4096        # bytes of the module in one definition
+BODY_CTL = 6        # calls a function asked with one byte of the body changed
+
+
+def lit(b):
+    return "[" + "; ".join(str(x) for x in b) + "]"
+
+
+def cut_name(h):
+    """A holder as cut_releases.py's `handed` names it."""
+    t = h.split()
+    return f"L{t[1]}" if t[0] == "RLocal" else f"W{t[1]}.{t[2]}" if t[0] == "RWord" else f"G{t[1]}"
 
 
 def main():
@@ -66,6 +92,7 @@ def main():
     rows, files = [], 0
     count = {"release frames": 0, "release frames with a call given no certificate": 0, "acquire frames": 0,
              "acquires not asked (two-call form or none placed)": 0}
+    nctl = {"local": 0, "call": 0, "body": 0}
     for arg in sys.argv[2:]:
         parts = arg.split("=")
         label, wasm, cut = parts[:3]
@@ -73,7 +100,8 @@ def main():
         m = W.Module(wasm)
         d = f"{work}/{label}"
         os.makedirs(d, exist_ok=True)
-        asks = {}        # function -> (position, allocator, [(call byte, callee, holder, start)])
+        asks = {}        # function -> (position, allocator, [(call byte, callee, holder, start, call instruction)])
+        named = {}       # (function, key) -> its row, to note the controls written
         for line in open(cut, encoding="utf-8"):
             if not line.startswith("RELEASE ") or line.count("|") != 5:
                 continue
@@ -97,10 +125,12 @@ def main():
                 if n:
                     h = (f"RLocal {n.group(3)}" if n.group(3) is not None
                          else f"RWord {n.group(4)} {n.group(5)}" if n.group(4) is not None else f"RGlobal {n.group(6)}")
-                    asks.setdefault(func, (pos, alloc, []))[2].append((p, ins[j].imm, h, int(n.group(7))))
-                    rows.append((label, func, f"{p}@{n.group(7)}", "release", "named", h))
+                    asks.setdefault(func, (pos, alloc, []))[2].append((p, ins[j].imm, h, int(n.group(7)), j))
+                    row = [label, func, f"{p}@{n.group(7)}", "release", "named", h, "-"]
+                    named[(func, row[2])] = row
+                    rows.append(row)
                 elif FREE.match(c):
-                    rows.append((label, func, str(p), "release", "unnamed", "-"))
+                    rows.append([label, func, str(p), "release", "unnamed", "-", "-"])
                 else:
                     sys.exit(f"{cut}: not a certificate: {c}")
         for line in (open(acut, encoding="utf-8") if acut and os.path.exists(acut) else []):
@@ -120,36 +150,115 @@ def main():
                     continue
                 h = (f"RLocal {a.group(2)}" if a.group(2) is not None
                      else f"RWord {a.group(3)} {a.group(4)}" if a.group(3) is not None else f"RGlobal {a.group(5)}")
-                p = ins[calls[int(a.group(7))]].at - base
-                asks.setdefault(func, (pos, alloc, []))[2].append((p, inc, h, int(a.group(6))))
-                rows.append((label, func, f"{p}@{a.group(6)}", "acquire", "named", h))
+                j = calls[int(a.group(7))]
+                p = ins[j].at - base
+                asks.setdefault(func, (pos, alloc, []))[2].append((p, inc, h, int(a.group(6)), j))
+                row = [label, func, f"{p}@{a.group(6)}", "acquire", "named", h, "-"]
+                named.setdefault((func, row[2]), row)
+                rows.append(row)
         if asks and not os.path.exists(f"{d}/M.v"):
             # The sections the kernel makes the function's tree with, as adequacy_goals.py
             # writes them (it is not run first when this script is run on its own).
             secs = CR.sections(m.bytes)
             with open(f"{d}/M.v", "w", encoding="utf-8") as f:
                 f.write("From Stdlib Require Import ZArith List.\n" + OPEN
-                        + "".join(f"Definition {name} : list Z := [{'; '.join(str(b) for b in secs.get(sid, b''))}].\n"
+                        + "".join(f"Definition {name} : list Z := {lit(secs.get(sid, b''))}.\n"
                                   for name, sid in (("types", 1), ("imps", 2), ("funcs", 3))))
+        if asks and not os.path.exists(f"{d}/Wasm.v"):
+            chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
+            with open(f"{d}/Wasm.v", "w", encoding="utf-8") as f:
+                f.write("From Stdlib Require Import ZArith List.\n" + OPEN
+                        + "".join(f"Definition c{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks))
+                        + "Definition wasm : list Z := " + " ++ ".join(f"c{i}" for i in range(len(chunks))) + ".\n")
+        if asks:
+            # The kernel's reading of the module's bytes against M.v, and the code section's
+            # entries as it computed them (GuardModule.v), once a module.
+            with open(f"{d}/OwnOk.v", "w", encoding="utf-8") as f:
+                f.write("From Stdlib Require Import ZArith List.\n"
+                        "From AlmideTrust Require Import GuardWindow GuardSigs GuardModule GuardFunction.\n"
+                        "From W Require M Wasm.\n" + OPEN
+                        + "Lemma sections_ok : module_ok Wasm.wasm M.types M.imps M.funcs = true.\n"
+                          "Proof. vm_compute. reflexivity. Qed.\n"
+                          "Definition code_v : option (nat * list (list Z)) :=\n"
+                          "  Eval vm_compute in code_of (sections_of Wasm.wasm).\n"
+                          "Lemma code_ok : code_of (sections_of Wasm.wasm) = code_v.\n"
+                          "Proof. vm_compute. reflexivity. Qed.\n")
+
+        def arity(idx):
+            ps, rs = m.types[m.ftype[idx]]
+            return len(ps), len(rs)
+
         for func, (pos, alloc, qs) in asks.items():
+            ins = W.instructions(m, pos)
+            base = ins[0].at
             if not os.path.exists(f"{d}/B_{func}.v"):
-                ins = W.instructions(m, pos)
                 body = m.bytes[ins[0].at:ins[-1].end]
                 with open(f"{d}/B_{func}.v", "w", encoding="utf-8") as f:
                     f.write("From Stdlib Require Import ZArith List.\n" + OPEN
-                            + f"Definition body : list Z := [{'; '.join(str(b) for b in body)}].\n")
-            out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
+                            + f"Definition body : list Z := {lit(body)}.\n")
+            # What this script's own run of each window sees the call handed: the controls
+            # ask for holders outside it.
+            sh = CP.Shape(ins)
+            at = {x.at - base: i for i, x in enumerate(ins)}
+            used = sorted({x.imm for x in ins if x.op in (0x20, 0x21, 0x22)})
+            qs = sorted(set(qs))
+            seen = {}
+            for p, _r, _h, a, j in qs:
+                hs = None
+                if a in at:
+                    try:
+                        run = CP.Run(ins, sh, at[a], j, int(alloc), arity=arity)
+                        if run.stk:
+                            hs = CR.handed(run, run.stk[-1])
+                    except Exception:
+                        hs = None
+                seen[(p, a)] = hs
+            out = [HEAD, f"From W Require Import M B_{func}.\nFrom W Require Wasm OwnOk.\n", OPEN,
                    "Definition tree : list node := tree_or_nil types imps funcs body.\n\nGoal True.\n",
-                   "  tryif (assert (tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
-                   f"  then idtac \"OWN\" \"{func}\" \"read\" else idtac \"OWN\" \"{func}\" \"unread\".\n",
-                   "  tryif (assert (incb (poss tree) = true) by (vm_compute; reflexivity))\n"
-                   f"  then idtac \"OWN\" \"{func}\" \"apart\" else idtac \"OWN\" \"{func}\" \"not-apart\".\n"]
-            for p, r, h, a in sorted(set(qs)):
+                   f"  tryif (assert (Ht : module_tree Wasm.wasm {func} = Some tree)\n"
+                   f"           by (apply (module_tree_intro Wasm.wasm types imps funcs {func} body tree OwnOk.sections_ok);\n"
+                   "               [ rewrite OwnOk.code_ok; vm_compute; reflexivity | apply tree_read_some; vm_compute; reflexivity\n"
+                   "               | vm_compute; reflexivity ]))\n"
+                   f"  then idtac \"OWN\" \"{func}\" \"module\" else idtac \"OWN\" \"{func}\" \"not-module\".\n"]
+            bodies = 0
+            for p, r, h, a, j in qs:
                 key = f"{p}@{a}"
-                out.append(f"  tryif (assert (rtree_ok {alloc} {r} {a}%nat {p}%nat tree ({h}) = true) by (vm_compute; reflexivity))\n"
+                out.append(f"  tryif (assert (Hc : call_handed Wasm.wasm {func} {p}%nat ({h}))\n"
+                           f"           by (apply (call_handed_intro Wasm.wasm {func} {alloc} {r} {a}%nat {p}%nat ({h}) tree Ht);\n"
+                           "               vm_compute; reflexivity); clear Hc)\n"
                            f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"run\" else idtac \"OWN\" \"{func}\" \"{key}\" \"no\".\n")
-                out.append(f"  tryif (assert (rtree_ok {alloc} {r} {a}%nat {p}%nat tree (RLocal {NO_LOCAL}) = false) by (vm_compute; reflexivity))\n"
-                           f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-refused\" else idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-accepted\".\n")
+                hs = seen[(p, a)]
+                wrote = []
+                other = None
+                if hs is not None:
+                    other = next((l for l in used if f"L{l}" not in hs), None)
+                if other is not None:
+                    out.append(f"  tryif (assert (rtree_ok {alloc} {r} {a}%nat {p}%nat tree (RLocal {other}) = false) by (vm_compute; reflexivity))\n"
+                               f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-local-refused\" else idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-local-accepted\".\n")
+                    wrote.append("local")
+                # the same holder at the nearest other call that this script does not see handed it
+                far = sorted((abs(p2 - p), p2, r2, a2) for p2, r2, _h2, a2, _j2 in qs
+                             if p2 != p and seen[(p2, a2)] is not None and cut_name(h) not in seen[(p2, a2)])
+                if far:
+                    _, p2, r2, a2 = far[0]
+                    out.append(f"  tryif (assert (rtree_ok {alloc} {r2} {a2}%nat {p2}%nat tree ({h}) = false) by (vm_compute; reflexivity))\n"
+                               f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-call-refused\" else idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-call-accepted\".\n")
+                    wrote.append("call")
+                # one byte of the body changed: the `local.get` before the call reads the other local
+                prev = ins[j - 1] if j >= 1 else None
+                if (bodies < BODY_CTL and other is not None and other < 128 and prev is not None and prev.op == 0x20
+                        and prev.imm < 128 and h == f"RLocal {prev.imm}" and a <= prev.at - base):
+                    k = prev.at - base + 1
+                    out.append(f"  tryif (assert (rtree_ok {alloc} {r} {a}%nat {p}%nat\n"
+                               f"                   (tree_or_nil types imps funcs (firstn {k} body ++ {other} :: skipn {k + 1} body)) ({h}) = false)\n"
+                               "           by (vm_compute; reflexivity))\n"
+                               f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-body-refused\" else idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-body-accepted\".\n")
+                    wrote.append("body")
+                    bodies += 1
+                for w in wrote:
+                    nctl[w] += 1
+                if (func, key) in named:
+                    named[(func, key)][6] = ",".join(wrote) or "-"
             out.append("  exact I.\nQed.\n")
             with open(f"{d}/O_{func}.v", "w", encoding="utf-8") as f:
                 f.write("".join(out))
@@ -165,7 +274,8 @@ def main():
           f"{sum(1 for r in rel if r[4] == 'unnamed')} of an event that names nothing")
     print(f"acquires of {count['acquire frames']} frame(s): {len(acq)} with a holder and a call "
           f"({count['acquires not asked (two-call form or none placed)']} in the two-call form or not placed are not asked)")
-    print(f"asked on the function's tree in {files} file(s), each with a control")
+    print(f"asked on the function's tree in {files} file(s); controls written: another local {nctl['local']}, "
+          f"the same holder at another call {nctl['call']}, one byte of the body changed {nctl['body']}")
 
 
 if __name__ == "__main__":

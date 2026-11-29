@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
-"""Totals of own_goals.py's questions: the calls of the two ownership rules whose holder the
-kernel showed on the function's tree (proofs/GuardOwnAdequate.v's `rtree_ok`; by
-`release_adequate` the call is then handed the holder's value in every run of the function).
+"""Totals of own_goals.py's questions: the calls of the two ownership rules for which the kernel
+checked `call_handed Wasm.wasm <function> <call> <holder>` (proofs/GuardOwnAdequate.v: in every
+run of that function of the module, the call is handed the holder's value).
 
   own_verdicts.py <adq dir> [--timeout-code N]
 
 Reads <adq dir>/own.tsv (label, function, `<call>@<start>` or the call byte, release | acquire,
-named | unnamed, holder) and per function <adq dir>/<label>/O_<function>.rc (`<exit code>
-<seconds>`) and O_<function>.adq (the `OWN ...` lines the kernel's proof printed). A call
-counts as `run` only when its file compiled (every line it printed stands on a proof its `Qed`
-checked again), the body is read as a tree, no two instructions start at one byte, and the
-call's own line says `run`. The control (the same question with a holder the call is not
-handed) is counted beside it: `refused` is the kernel computing that `rtree_ok` is false.
+named | unnamed, holder, the controls written) and per function <adq dir>/<label>/O_<function>.rc
+(`<exit code> <seconds>`) and O_<function>.adq (the `OWN ...` lines the kernel's proof printed).
+A call counts as `run` only when its file compiled (every line it printed stands on a proof its
+`Qed` checked again), the function's line says `module` (the tree asked about is the kernel's
+reading of the module's own bytes), and the call's own line says `run`.
+
+The controls are counted beside: each is a question the check should NOT pass (another local of
+the function, the same holder at another call, the body with one byte changed). `refused`: the
+kernel computed that the check fails. `ACCEPTED`: it passes, and the script's reading of what
+the call is handed and the kernel's differ; such a line is listed.
 """
 import collections
 import os
 import sys
+
+KINDS = (("local", "another local of the function"), ("call", "the same holder at another call"),
+         ("body", "one byte of the body changed"))
 
 
 def main():
@@ -38,29 +45,33 @@ def main():
         if rc != "0":
             state[(label, func)] = "no answer"
             continue
-        read = apart = False
+        module = False
         if os.path.exists(base + ".adq"):
             for line in open(base + ".adq", encoding="utf-8"):
                 t = line.split()
                 if t[:2] != ["OWN", func]:
                     continue
                 if len(t) == 3:
-                    read = read or t[2] == "read"
-                    apart = apart or t[2] == "apart"
+                    module = module or t[2] == "module"
                 elif len(t) == 4 and t[3] in ("run", "no"):
                     said[(label, func, t[2])] = t[3]
-                elif len(t) == 4 and t[3] in ("ctl-refused", "ctl-accepted"):
-                    ctl[(label, func, t[2])] = t[3]
-        state[(label, func)] = "ok" if read and apart else "not a tree"
-    order = ("run", "not shown on the tree", "not a tree", "out of time", "no answer")
+                elif len(t) == 4 and t[3].startswith("ctl-"):
+                    _, kind, how = t[3].split("-")
+                    ctl[(label, func, t[2], kind)] = how
+        state[(label, func)] = "ok" if module else "not the module's tree"
+    order = ("run", "not shown on the tree", "not the module's tree", "out of time", "no answer")
+    accepted = []
     for rule in ("release", "acquire"):
         mine = [r for r in rows if r[3] == rule]
         if not mine:
             continue
-        c, cc = collections.Counter(), collections.Counter()
+        c = collections.Counter()
+        cc = {k: collections.Counter() for k, _ in KINDS}
         by_holder = collections.defaultdict(collections.Counter)
         unnamed = 0
-        for label, func, key, _rule, kind, holder in mine:
+        for r in mine:
+            label, func, key, _rule, kind, holder = r[:6]
+            wrote = r[6].split(",") if len(r) > 6 and r[6] != "-" else []
             if kind != "named":
                 unnamed += 1
                 continue
@@ -69,25 +80,36 @@ def main():
             v = {"run": "run", "no": "not shown on the tree"}.get(v, v)
             c[v] += 1
             by_holder[holder.split()[0]][v] += 1
-            if st == "ok":
-                cc[{"ctl-refused": "refused", "ctl-accepted": "ACCEPTED"}.get(ctl.get((label, func, key)), "no answer")] += 1
+            for k in wrote:
+                how = ctl.get((label, func, key, k), "no answer") if st == "ok" else "no answer"
+                cc[k][how] += 1
+                if how == "accepted":
+                    accepted.append((rule, label, func, key, holder, k))
         named = sum(c.values())
         what = ("release calls with a certificate (frames with every call certified)" if rule == "release"
                 else "acquires with a holder and a call")
         print(f"== {what}: {len(mine)}"
               + (f"; {unnamed} of an event that names nothing (no holder to ask)" if rule == "release" else "")
-              + f"; {named} with a holder, asked on the function's tree: " + "; ".join(f"{k} {c[k]}" for k in order)
+              + f"; {named} with a holder, asked on the tree of the module's function: "
+              + "; ".join(f"{k} {c[k]}" for k in order)
               + (f" (run: {100.0 * c['run'] / named:.1f}%)" if named else ""))
         for h, name in (("RLocal", "what a local holds"), ("RWord", "a payload word of the block a local holds"),
                         ("RGlobal", "what a global holds")):
             hc = by_holder[h]
             if sum(hc.values()):
                 print(f"   the holder is {name}: " + "; ".join(f"{k} {hc[k]}" for k in order))
-        print(f"   the control (a holder the call is not handed): refused {cc['refused']}; ACCEPTED {cc['ACCEPTED']}; "
-              f"no answer {cc['no answer']}")
+        for k, name in KINDS:
+            n = sum(cc[k].values())
+            print(f"   the control, {name}: written for {n} call(s): refused {cc[k]['refused']}; "
+                  f"ACCEPTED {cc[k]['accepted']}; no answer {cc[k]['no answer']}")
     fc = collections.Counter(state.values())
-    print(f"   functions asked: {len(state)}: " + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not a tree", "out of time", "no answer"))
+    print(f"   functions asked: {len(state)}: "
+          + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not the module's tree", "out of time", "no answer"))
           + (f"; slowest file {max(secs)} s, {sum(secs)} s in all" if secs else ""))
+    if accepted:
+        print(f"== controls the kernel's check PASSED ({len(accepted)}), first 40 (rule, label, function, call@start, holder, control):")
+        for a in accepted[:40]:
+            print("   " + " ".join(a))
 
 
 if __name__ == "__main__":

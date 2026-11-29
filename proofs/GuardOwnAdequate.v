@@ -41,7 +41,7 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardPathAdequate GuardAcquire GuardRelease GuardThrough.
+  GuardWasmFrame GuardPathAdequate GuardAcquire GuardRelease GuardThrough GuardModule GuardFunction.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -143,3 +143,46 @@ Proof.
 Qed.
 
 Print Assumptions release_adequate.
+
+(* ══ ABOUT A MODULE'S OWN BYTES ════════════════════════════════════════
+
+   `release_adequate` is about a tree, whatever it is a tree of. Closed: the
+   tree is the one the kernel reads for function `f` out of the module's
+   bytes (GuardFunction.v's `module_tree`: the sections, the function's
+   entry of the code section, its instructions, each starting at a byte of
+   its own). *)
+
+Lemma module_tree_apart : forall wasm f tree,
+  module_tree wasm f = Some tree -> incb (poss tree) = true.
+Proof.
+  intros wasm f tree H. unfold module_tree in H. cbv zeta in H.
+  destruct (module_sections wasm); [| discriminate H].
+  destruct (body_at (code_of (sections_of wasm)) f); [| discriminate H].
+  destruct (tree_of _ _ _ _) as [t|]; [| discriminate H].
+  destruct (incb (poss t)) eqn:E; [| discriminate H].
+  injection H as <-. exact E.
+Qed.
+
+(* In every run of function `f` of the module, each time the run comes to
+   the call at byte `p` with an operand on its stack, the operand is the
+   holder's value in the state the run is in. *)
+Definition call_handed (wasm : list Z) (f : Z) (p : nat) (h : rholder) : Prop :=
+  exists tree,
+    module_tree wasm f = Some tree
+    /\ forall uo bo Or fuel s tr o,
+         run uo bo Or fuel tree s = (tr, o) ->
+         forall x, In (p, x) tr ->
+         (1 <= length (cstk x))%nat ->
+         exists v rest, cstk x = v :: rest /\ handed_in h x v.
+
+Theorem call_handed_intro : forall wasm f alloc r a p h tree,
+  module_tree wasm f = Some tree ->
+  rtree_ok alloc r a p tree h = true ->
+  call_handed wasm f p h.
+Proof.
+  intros wasm f alloc r a p h tree Ht H. exists tree. split; [exact Ht |].
+  intros uo bo Or fuel s tr o Hr x Hx Hlen.
+  exact (release_adequate alloc r a p tree h (module_tree_apart wasm f tree Ht) H uo bo Or fuel s tr o Hr x Hx Hlen).
+Qed.
+
+Print Assumptions call_handed_intro.

@@ -366,7 +366,12 @@ own)
     local d="$1" v c f t1 rc
     cd "$d" || return 0
     ls O_*.v > /dev/null 2>&1 || return 0
-    if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1; then
+    # The sections, the module's own bytes, and the kernel's reading of the
+    # bytes against the sections (once a module): what every question about
+    # one of its functions stands on.
+    if ! { coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1 \
+           && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Wasm.v > Wasm.log 2>&1 \
+           && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W OwnOk.v > OwnOk.log 2>&1; }; then
       for v in O_*.v; do echo "1 0" > "${v%.v}.rc"; done
       return 0
     fi
