@@ -55,7 +55,7 @@ def main():
                     continue
                 if len(t) == 3:
                     module = module or t[2] == "module"
-                elif len(t) == 4 and t[2] in ("frame-release", "frame-acquire"):
+                elif len(t) == 4 and t[2] in ("frame-release", "frame-acquire", "refusal-release", "refusal-acquire"):
                     frames[(label, func, t[2])] = t[3]
                 elif len(t) == 4 and t[3] in ("run", "no"):
                     said[(label, func, t[2])] = t[3]
@@ -142,6 +142,24 @@ def main():
         print(f"== {what}: {len(mine)}, asked whole of the rule that reads the tree of the module's function alone: "
               + "; ".join(f"{k} {c[k]}" for k in ("accepted", "not accepted", "not the module's tree", "out of time", "no answer"))
               + f" (accepted: {100.0 * c['accepted'] / len(mine):.1f}%)")
+    # A frame the cutter could not certify, with the refusal it proposed: no certificates at all
+    # make the tree's rule accept it (`tree_refuses`, `tree_refuses_acquires`), on the tree of the
+    # module's own bytes. In a healthy module such a refusal is the rule's own shortfall; in a
+    # module with a defect put back it is the rule telling the defect.
+    for rule, key, what in (("release-refusal", "refusal-release", "release frames with a call given no event and a refusal proposed"),
+                            ("acquire-refusal", "refusal-acquire", "acquire frames with an acquire not placed and a refusal proposed")):
+        mine = [r for r in rows if r[3] == rule]
+        if not mine:
+            continue
+        c = collections.Counter()
+        for r in mine:
+            st = state.get((r[0], r[1]), "no answer")
+            v = frames.get((r[0], r[1], key), "no answer") if st == "ok" else st
+            c[{"tree-refuses": "refused", "tree-no": "not refused"}.get(v, v)] += 1
+            print(f"   REFUSAL {rule} {r[0]} function {r[1]}: "
+                  + {"tree-refuses": "no certificates make the tree's rule accept it", "tree-no": "not refused on the tree"}.get(v, v))
+        print(f"== {what}: {len(mine)}, asked of the rule that reads the tree of the module's function alone: "
+              + "; ".join(f"{k} {c[k]}" for k in ("refused", "not refused", "not the module's tree", "out of time", "no answer")))
     fc = collections.Counter(state.values())
     print(f"   functions asked: {len(state)}: "
           + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not the module's tree", "out of time", "no answer"))

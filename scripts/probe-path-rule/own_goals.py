@@ -151,6 +151,23 @@ def frame_defs(rf, af):
     return "".join(out)
 
 
+def refusal_defs(rr, ra):
+    """The lists of a frame the cutter could not certify, with its refusal."""
+    out = []
+    if rr is not None:
+        moves, rels, events, xs = rr
+        out.append(f"Definition rr_moves : list (option (nat * nat)) := [{'; '.join(moves)}].\n"
+                   f"Definition rr_rels : list Z := [{'; '.join(rels)}].\n"
+                   f"Definition rr_events : list (option Z) := [{'; '.join(events)}].\n"
+                   f"Definition rr_calls : list nat := [{'; '.join(x + '%nat' for x in xs)}].\n")
+    if ra is not None:
+        _inc, names, pairs, xs = ra
+        out.append(f"Definition ra_names : list Z := [{'; '.join(names)}].\n"
+                   f"Definition ra_pairs : list (nat * nat) := [{'; '.join(pairs)}].\n"
+                   f"Definition ra_acquires : list nat := [{'; '.join(x + '%nat' for x in xs)}].\n")
+    return "".join(out)
+
+
 def cut_name(h):
     """A holder as cut_releases.py's `handed` names it."""
     t = h.split()
@@ -172,6 +189,8 @@ def main():
         os.makedirs(d, exist_ok=True)
         rframes = {}     # function -> (moves, release routines, events, certificates), as the kernel is asked them
         aframes = {}     # function -> (rc_inc, names, certificates, alternatives)
+        rrefused = {}    # function -> (moves, release routines, events, the calls of the cutter's refusal)
+        arefused = {}    # function -> (rc_inc, names, alternatives, the acquires of the cutter's refusal)
         asks = {}        # function -> (position, allocator, [(call byte, callee, holder, start, call instruction)])
         moves = {}       # function -> [(call byte, callee, the local moved, the stretch's first byte)]
         named = {}       # (function, key) -> its row, to note the controls written
@@ -183,6 +202,14 @@ def main():
             cs, evl = certs.split(), evs.split()
             if "?" in cs:
                 count["release frames with a call given no certificate"] += 1
+                # The cutter's refusal (calls that need more events than they may take), put to
+                # the tree of the module's own bytes: `tree_refuses`.
+                fe = frame_events(evl)
+                xs = _refusal.split()
+                if fe is not None and xs and all(x.isdigit() for x in xs):
+                    asks.setdefault(func, (int(pos), alloc, []))
+                    rrefused[func] = (fe[1], rels.split(), fe[0], xs)
+                    rows.append([label, func, "frame", "release-refusal", "frame", "-", "-"])
                 continue
             pos, rel = int(pos), [int(x) for x in rels.split()]
             ins = W.instructions(m, pos)
@@ -249,6 +276,14 @@ def main():
                 aframes[func] = (inc, names_.split(), [f"({h}, {a}%nat, {c}%nat)" for h, a, c in xs],
                                  [f"({p.group(1)}%nat, {p.group(2)}%nat)" for p in pairs])
                 rows.append([label, func, "frame", "acquire-frame", "frame", "-", "-"])
+            # The cutter's refusal for a frame with an acquire not placed (acquires that may take
+            # fewer calls than they are), put to the tree of the module's own bytes:
+            # `tree_refuses_acquires`.
+            axs = _refusal.split()
+            if "?" in certs.split() and None not in pairs and axs and all(x.isdigit() for x in axs):
+                asks.setdefault(func, (pos, alloc, []))
+                arefused[func] = (inc, names_.split(), [f"({p.group(1)}%nat, {p.group(2)}%nat)" for p in pairs], axs)
+                rows.append([label, func, "frame", "acquire-refusal", "frame", "-", "-"])
             for c in certs.split():
                 a = ACQ.match(c)
                 if not a or int(a.group(7)) >= len(calls):
@@ -322,6 +357,7 @@ def main():
             out = [HEAD, f"From W Require Import M B_{func}.\nFrom W Require Wasm OwnOk.\n", OPEN,
                    "Definition tree : list node := tree_or_nil types imps funcs body.\n",
                    frame_defs(rframes.get(func), aframes.get(func)),
+                   refusal_defs(rrefused.get(func), arefused.get(func)),
                    "\nGoal True.\n",
                    f"  tryif (assert (Ht : module_tree Wasm.wasm {func} = Some tree)\n"
                    f"           by (apply (module_tree_intro Wasm.wasm types imps funcs {func} body tree OwnOk.sections_ok);\n"
@@ -415,6 +451,21 @@ def main():
                            "                        fa_names fa_certs fa_pairs OwnOk.sections_ok);\n"
                            "               [ rewrite OwnOk.code_ok; vm_compute; reflexivity | vm_compute; reflexivity ]); clear Hf)\n"
                            f"  then idtac \"OWN\" \"{func}\" \"frame-acquire\" \"tree-accepts\" else idtac \"OWN\" \"{func}\" \"frame-acquire\" \"tree-no\".\n")
+            # A frame the cutter could not certify, with its refusal: no certificates at all make
+            # the tree's rule accept it (`tree_refuses`, `tree_refuses_acquires`).
+            if func in rrefused:
+                out.append(f"  tryif (assert (Hf : tree_refuses Wasm.wasm {func} rr_moves {CR.WINDOW}%nat {alloc} rr_rels rr_events)\n"
+                           f"           by (apply (tree_refuses_intro Wasm.wasm types imps funcs {func} body rr_moves {CR.WINDOW}%nat {alloc}\n"
+                           "                        rr_rels rr_events rr_calls OwnOk.sections_ok);\n"
+                           "               [ rewrite OwnOk.code_ok; vm_compute; reflexivity | vm_compute; reflexivity ]); clear Hf)\n"
+                           f"  then idtac \"OWN\" \"{func}\" \"refusal-release\" \"tree-refuses\" else idtac \"OWN\" \"{func}\" \"refusal-release\" \"tree-no\".\n")
+            if func in arefused:
+                inc = arefused[func][0]
+                out.append(f"  tryif (assert (Hf : tree_refuses_acquires Wasm.wasm {func} {CA.WINDOW}%nat {alloc} {inc} ra_names ra_pairs)\n"
+                           f"           by (apply (tree_refuses_acquires_intro Wasm.wasm types imps funcs {func} body {CA.WINDOW}%nat {alloc} {inc}\n"
+                           "                        ra_names ra_pairs ra_acquires OwnOk.sections_ok);\n"
+                           "               [ rewrite OwnOk.code_ok; vm_compute; reflexivity | vm_compute; reflexivity ]); clear Hf)\n"
+                           f"  then idtac \"OWN\" \"{func}\" \"refusal-acquire\" \"tree-refuses\" else idtac \"OWN\" \"{func}\" \"refusal-acquire\" \"tree-no\".\n")
             out.append("  exact I.\nQed.\n")
             with open(f"{d}/O_{func}.v", "w", encoding="utf-8") as f:
                 f.write("".join(out))
