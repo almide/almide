@@ -6,9 +6,12 @@
 # function of a kept module (a share not taken; a share or a release handed
 # another local; a release not made) and keeps every byte's place. The
 # acquire rule (proofs/GuardAcquire.v, with the record's names) and the
-# release rule (proofs/GuardRelease.v) are asked about the changed frame, and
-# about the same frame unchanged. A mutant is refused when a rule that
-# accepts the unchanged frame does not accept the changed one.
+# release rule (proofs/GuardRelease.v, as proofs/GuardReleaseNone.v freezes
+# it: the kernel's own table of signatures, windows within a bound) are asked
+# about the changed frame, and about the same frame unchanged. A mutant is
+# refused when a rule that accepts the unchanged frame does not accept the
+# changed one; for the release rule the kernel is also asked to show that NO
+# certificates exist for the changed frame.
 #
 #   scripts/probe-mutants.sh <out-dir> <corpus dir (list.tsv and m/)>
 #
@@ -31,10 +34,11 @@ export PER="${PER_KIND:-4}" SEED="${SEED:-1}"
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
-      && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardSigs.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardSigs.v \
+      && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
-echo "== proofs/GuardAcquire.v, GuardRelease.v and GuardSigs.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "== proofs/GuardAcquire.v, GuardRelease.v, GuardSigs.v, GuardReleaseNone.v and GuardAcquireNone.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
 [ -f "$CORPUS/revision.txt" ] && echo "== the corpus: $(tr '\n' ' ' < "$CORPUS/revision.txt")"
 
 # one line a program: its number in the corpus's list, and its name; SHARD of

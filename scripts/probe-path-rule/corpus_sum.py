@@ -134,7 +134,7 @@ def path_totals(d):
 
 def acquire_totals(d):
     # ---- the acquire rule
-    arc = codes(f"{d}/acquire/[AS]_*.rc")
+    arc = codes(f"{d}/acquire/[ANS]_*.rc")
     # acquire_verdicts.py writes one line of frames.tsv per line of index.tsv, in order.
     goals = [line.split("\t", 1)[0] for line in open(f"{d}/acquire/index.tsv", encoding="utf-8")]
     rows = [line.rstrip("\n").split("\t") for line in open(f"{d}/frames.tsv", encoding="utf-8")]
@@ -142,13 +142,13 @@ def acquire_totals(d):
         sys.exit(f"acquire: index.tsv has {len(goals)} line(s), frames.tsv {len(rows)}")
     frames, acquires = collections.Counter(), 0
     for g, (label, pos, func, total_a, placed, v, left, _) in zip(goals, rows):
-        if v in ("refused", "out of time") and arc.get(g, ("98", 0))[0] in NOT_ASKED:
+        if g != "-" and v in ("refused", "out of time", "not placed") and arc.get(g, ("98", 0))[0] in NOT_ASKED:
             v = "not asked"
         frames[v] += 1
         acquires += int(total_a)
     nf = sum(frames.values())
     print(f"== acquire rule: {nf} frame(s) with a named acquire ({acquires} acquire(s)):")
-    for v in ("accepted", "too few calls", "refused", "not placed", "out of time", "not asked"):
+    for v in ("accepted", "no certificate", "too few calls", "refused", "not placed", "out of time", "not asked"):
         print(f"   {v:<14} {frames[v]:>8}  {pct(frames[v], nf)}")
     ac = by_code(arc)
     print(f"   the kernel's work: {len(arc)} statement(s): " + ", ".join(f"{n} {k}" for k, n in ac.most_common())

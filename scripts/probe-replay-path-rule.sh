@@ -37,6 +37,7 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardPathShipped.v \
       && coqc -Q . AlmideTrust GuardAcquire.v && coqc -Q . AlmideTrust GuardView.v \
       && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardSigs.v \
+      && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v \
       && coqc -Q . AlmideTrust GuardPathRefute.v && coqc -Q . AlmideTrust GuardPathDiff.v \
       && coqc -Q . AlmideTrust GuardPathFalse.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
@@ -140,18 +141,19 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc
   # routine (`rcfns`, first index) that is handed the value that local holds.
-  # The cutter proposes the calls; the kernel evaluates `acquire_named` (the
-  # record's names with them: each call's holder is one its acquire's name
-  # stands for). Where
-  # an acquire has no call and the body holds fewer rc_inc calls than the
-  # frame has named acquires, the kernel is asked to count them itself
-  # (`acquire_short`).
+  # The cutter proposes the calls; the kernel evaluates `acquire_frame`
+  # (proofs/GuardAcquireNone.v: every named acquire of the record has its
+  # certificate, each call's holder is one its acquire's name stands for,
+  # windows within the bound). Where an acquire has no call, the kernel is
+  # asked to try every window itself and say that no certificates exist
+  # (`acquire_none`), or, failing a proposal for that, to count the rc_inc
+  # calls itself (`acquire_short`).
   A="$OUT/$name.acquire"
   mkdir -p "$A"
   python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$A/base.cut" || { echo "   the acquire cutter failed on the unpatched module"; continue; }
   python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$A/bug.cut" || { echo "   the acquire cutter failed on the defect module"; continue; }
   python3 -I "$TOOLS/acquire_goals.py" "$A" "unpatched=$A/base.cut" "defect=$A/bug.cut" | sed 's/^/   /'
-  find "$A" -maxdepth 1 -name '[AS]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  find "$A" -maxdepth 1 -name '[ANS]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   python3 -I "$TOOLS/acquire_verdicts.py" "$A" "$OUT/$name.frames.tsv" --replay "$name" \
     "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
@@ -183,7 +185,7 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   if python3 -I "$TOOLS/cut_releases.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$RL/base.cut" 2> "$RL/base.err" \
      && python3 -I "$TOOLS/cut_releases.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$RL/bug.cut" 2> "$RL/bug.err"; then
     python3 -I "$TOOLS/release_goals.py" "$RL" "unpatched=$RL/base.cut" "defect=$RL/bug.cut" | sed 's/^/   /'
-    find "$RL" -maxdepth 1 \( -name 'D_*.v' -o -name 'S_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    find "$RL" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
     python3 -I "$TOOLS/release_verdicts.py" "$RL" "$OUT/$name.release-frames.tsv" --replay "$name" | sed 's/^/   /'
   else
     echo "   the release cutter failed: $(head -n 1 "$RL/base.err" "$RL/bug.err" 2>/dev/null | cut -c1-200 | tr '\n' ' ')"

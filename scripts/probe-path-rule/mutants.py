@@ -31,11 +31,13 @@ record's positions still mean what they meant):
 
 Outcomes, per mutant:
   refused, kernel         a rule's statement about the changed frame was put to the kernel and
-                          not accepted, or the kernel's own count of rc_inc calls is below the
-                          record's named acquires
-  refused, not proposed   the proposer could give no certificate for the changed frame (a gate
-                          that wants every recorded frame accepted refuses it; the kernel was
-                          not asked)
+                          not accepted; or the kernel's own count of rc_inc calls is below the
+                          record's named acquires; or the kernel tried every window of the
+                          release rule itself and found that no certificates exist
+                          (GuardReleaseNone.v's `release_refused`)
+  refused, not proposed   the proposer could give no certificate for the changed frame, and the
+                          kernel gave no answer of its own (a gate that wants every recorded
+                          frame accepted refuses it; nobody showed that no certificate exists)
   accepted                every rule still accepts the changed frame: the defect is not seen
   not in a rule's reach   the unchanged frame was not accepted by that rule to begin with, or
                           the frame has no event the rule is about
@@ -227,12 +229,14 @@ def answers(work, gdir, timeout_code):
                 v = "out of time"
             elif goal.startswith("S_"):
                 v = "too few calls" if k == "0" else "not proposed"
+            elif goal.startswith("N_"):
+                # the release rule's refusal: the kernel tried every window itself and found
+                # that no certificates exist (GuardReleaseNone.v); not confirmed, nobody's verdict
+                v = "no certificate" if k == "0" else "not proposed"
             elif k != "0":
                 v = "refused"
             else:
                 v = "accepted"
-                if gdir == "relgoals" and c[6] != "-" and code(c[6]) != "0":
-                    v = "out of time" if code(c[6]) in (timeout_code, "97", "98", "?") else "refused"
         out[(label, pos)] = v
     return out
 
@@ -258,7 +262,7 @@ def verdict(work, timeout_code):
             out = "not in a rule's reach"
         elif any(v == "out of time" for _, v in said):
             out = "out of time"
-        elif any(v in ("refused", "too few calls") for _, v in said):
+        elif any(v in ("refused", "too few calls", "no certificate") for _, v in said):
             out = "refused, kernel"
         elif any(v in ("not proposed", "no frame") for _, v in said):
             out = "refused, not proposed"

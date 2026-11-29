@@ -12,29 +12,32 @@ block), `m` / `h` (a credit moved into an arm or a routine, released there) or `
 consume); it names a local (`d3`), a pseudo local (`0xA0000000 | local`: the occupant of the
 cell that local holds; `0xC0000000 | global`), or nothing (`d-`).
 
-For every live call of a release routine, the longest run of bytes before it that GuardPath's
-`pdecs` reads is run as `prun` runs it, and what the call is handed is compared with what each
-local holds there. The run may pass a call of another function (that call takes its operands
-and assigns no local of this function), which is how a value put aside before a call is still
-seen to be the holder's at the release. Calls are matched to events: a named event takes a
-call handed what its name stands for, an unnamed one any call; two calls in the two arms of
-one `if` may take the same event.
+For every live call of a release routine, every run of at most WINDOW bytes before it that
+GuardPath's `pdecs` reads (as far as this script can tell) is run as `prun` runs it, and what
+the call is handed is compared with what each local holds there. A run may pass a call of
+another function (that call takes its operands and assigns no local of this function), which
+is how a value put aside before a call is still seen to be the holder's at the release. Calls
+are matched to events: a named event takes a call handed what its name stands for, an unnamed
+one any call; two calls in the two arms of one `if` may take the same event.
 
 Prints, once a module,
 
   SECTIONS | <type section> | <import section> | <function section>
 
-(the content of each, as GuardSigs.v's `sigs_ok` reads the signatures from them), and per
-frame with a live release call,
+(the content of each: the kernel makes the table of signatures from them itself, GuardSigs.v's
+`sigs_all`), and per frame with a live release call,
 
-  RELEASE <position> <function> <allocator> <placed>/<calls> | <release routines> | <events> | <certificates> | <body bytes> | <signatures>
+  RELEASE <position> <function> <allocator> <placed>/<calls> | <release routines> | <events> | <certificates> | <body bytes> | <refusal>
 
 <events>: per event that may be a release, in the record's order, the number it names or
 `-`. <certificates>: per call in the order the calls stand, `N<event>:<holder>:<start byte>`
 (holder `L<local>`: what the local holds; `W<local>.<offset>`: the word at that offset of the
-block the local holds, in the memory at the call; `G<global>`), `F<event>` (an unnamed event),
-or `?` (no event could be given: the frame is not put to the kernel). <signatures>: per function a certificate's
-window passes on its way, `<index>:<operands>:<results>`, or `-`.
+block the local holds, in the memory at the call; `G<global>`; the window is the shortest that
+shows the holder), `F<event>` (an unnamed event), or `?` (no event could be given). <refusal>:
+for a frame with a `?`, calls (their numbers in the order the calls stand) no two of which
+stand in the two arms of one `if` and that, by this script's count, may take fewer events than
+they are: what GuardReleaseNone.v's `release_refused` is asked about (the kernel finds the
+windows and the events itself); or `-`.
 """
 import os
 import sys
@@ -45,6 +48,10 @@ import cut_paths as CP
 import cut_acquires as CA
 
 STOPS = (0x00, 0x0C, 0x0E, 0x0F, 0x12, 0x13)
+# The longest window, in bytes, the frozen rule takes (GuardReleaseNone.v's `release_frame`
+# and `release_refused` are given the same number by release_goals.py): one number for the
+# acquire rule and this one.
+WINDOW = CA.WINDOW
 
 
 def liveness(ins):
@@ -153,6 +160,69 @@ def match(calls, nev, fits, apart):
     return {c: e for e, cs in owner.items() for c in cs}
 
 
+def views(ins, sh, j, alloc, arity):
+    """Every window of at most WINDOW bytes the units before call j make, nearest first:
+    (first instruction, holders the call is handed by that window)."""
+    us = CP.units(ins, sh, j, alloc, 200, arity)
+    # the window does not start outside a loop the call stands in
+    for n, (first, _, _) in enumerate(us):
+        if ins[first].op == 0x03 and sh.end.get(first, -1) >= j:
+            us = us[:n]
+            break
+    out = []
+    for cut in range(1, len(us) + 1):
+        s = us[cut - 1][0]
+        if ins[j].end - ins[s].at > WINDOW:
+            break
+        depth, ok = 0, True
+        for _, eff, need in reversed(us[:cut]):
+            if depth < need:
+                ok = False
+                break
+            depth += eff
+        if not ok or depth < 1:
+            continue
+        run = CP.Run(ins, sh, s, j, alloc, arity=arity)
+        if run.stk:
+            out.append((s, handed(run, run.stk[-1])))
+    return out
+
+
+def violator(calls, nev, fits, apart, got):
+    """Calls no two of which are apart (the rule gives them different events) that may take
+    fewer events than they are, or None. Grown from a call that got no event: the calls that
+    hold the events it may take, and theirs."""
+    # the plainest refusal: more calls that need events of their own than the record has
+    # events (whatever the kernel's windows show, they can take no more than all of them)
+    alone = []
+    for c in calls:
+        if all(not apart(d, c) for d in alone):
+            alone.append(c)
+    if nev < len(alone):
+        return alone
+    owner = {}
+    for c, e in got.items():
+        owner.setdefault(e, []).append(c)
+    for u in calls:
+        if u in got:
+            continue
+        group, events, grew = [u], set(), True
+        while grew:
+            grew = False
+            for a in list(group):
+                for e in range(nev):
+                    if e in events or not fits(a, e):
+                        continue
+                    events.add(e)
+                    grew = True
+                    for c in owner.get(e, []):
+                        if c not in group and all(not apart(min(c, d), max(c, d)) for d in group):
+                            group.append(c)
+        if len(events) < len(group):
+            return sorted(group)
+    return None
+
+
 def main():
     m = W.Module(sys.argv[1])
     rel, alloc, frames = [], None, {}
@@ -175,7 +245,7 @@ def main():
         ps, rs = m.types[m.ftype[idx]]
         return len(ps), len(rs)
 
-    # The sections GuardSigs.v's `sigs_ok` reads the signatures from, once a module.
+    # The sections GuardSigs.v's `sigs_all` makes the table of signatures from, once a module.
     secs = sections(m.bytes)
     print(f"SECTIONS | {' '.join(str(b) for b in secs.get(1, b''))} | {' '.join(str(b) for b in secs.get(2, b''))} | "
           f"{' '.join(str(b) for b in secs.get(3, b''))}")
@@ -195,16 +265,7 @@ def main():
         base = ins[0].at
         evs = events_of(frames[pos])
         at = {x.at - base: i for i, x in enumerate(ins)}
-        win = {}
-        for j in calls:
-            win[j] = None
-            if ins[j].op != 0x10:
-                continue
-            plain = CA.windows(ins, sh, base, j, alloc, arity)[0]
-            if plain is None:
-                continue
-            run = CP.Run(ins, sh, at[plain[0][0]], j, alloc, arity=arity)
-            win[j] = (plain[0], handed(run, run.stk[-1]), run.passed)   # (start byte, length), holders, calls passed
+        win = {j: views(ins, sh, j, alloc, arity) if ins[j].op == 0x10 else [] for j in calls}
         arm = {}
         for j in calls:
             a = {}
@@ -221,7 +282,7 @@ def main():
         def fits(j, e):
             if evs[e] is None:
                 return True
-            return win[j] is not None and any(stands(evs[e], h) for h in win[j][1])
+            return any(stands(evs[e], h) for _, hs in win[j] for h in hs)
 
         got = match(calls, len(evs), fits, apart)
         certs = []
@@ -231,18 +292,19 @@ def main():
             elif evs[got[j]] is None:
                 certs.append(f"F{got[j]}")
             else:
-                h = sorted(h for h in win[j][1] if stands(evs[got[j]], h))[0]
-                certs.append(f"N{got[j]}:{h}:{win[j][0][0]}")
+                # the shortest window that shows a holder the event's name stands for
+                s, hs = next((s, hs) for s, hs in win[j] if any(stands(evs[got[j]], h) for h in hs))
+                h = sorted(h for h in hs if stands(evs[got[j]], h))[0]
+                certs.append(f"N{got[j]}:{h}:{ins[s].at - base}")
+        refusal = "-"
+        if len(got) < len(calls):
+            xs = violator(calls, len(evs), fits, apart, got)
+            if xs:
+                refusal = " ".join(str(calls.index(j)) for j in xs)
         body = m.bytes[base:ins[-1].end]
-        # the functions a window of a named certificate passes on its way: their signatures
-        passed = set()
-        for j in calls:
-            if j in got and evs[got[j]] is not None:
-                passed |= win[j][2]
-        sigs = " ".join(f"{x}:{arity(x)[0]}:{arity(x)[1]}" for x in sorted(passed)) or "-"
         print(f"RELEASE {pos} {pos + m.nimp} {alloc} {len(got)}/{len(calls)} | {' '.join(str(r) for r in rel)} | "
               f"{' '.join('-' if n is None else str(n) for n in evs) or '-'} | {' '.join(certs)} | "
-              f"{' '.join(str(b) for b in body)} | {sigs}")
+              f"{' '.join(str(b) for b in body)} | {refusal}")
 
 
 if __name__ == "__main__":

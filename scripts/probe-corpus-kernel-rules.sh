@@ -107,7 +107,7 @@ cut)
   fi
   echo "== acquire rule statements"
   python3 -I "$TOOLS/acquire_goals.py" "$OUT/acquire" "${ACQS[@]}" | sed 's/^/   /' || exit 1
-  echo "   $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path statement file(s), $(du -sm "$OUT/goals" | cut -f1) MB; $(find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' | wc -l | tr -d ' ') acquire statement file(s), $(du -sm "$OUT/acquire" | cut -f1) MB"
+  echo "   $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path statement file(s), $(du -sm "$OUT/goals" | cut -f1) MB; $(find "$OUT/acquire" -maxdepth 1 -name '[ANS]_*.v' | wc -l | tr -d ' ') acquire statement file(s), $(du -sm "$OUT/acquire" | cut -f1) MB"
   tar -C "$OUT" -czf "$OUT/corpus-goals.tgz" goals acquire modules.tsv || exit 1
   echo "   corpus-goals.tgz: $(du -m "$OUT/corpus-goals.tgz" | cut -f1) MB"
   ;;
@@ -118,10 +118,12 @@ judge)
   export LIMIT="${PATH_GOAL_SECONDS:-45}"
   t0=$(date +%s)
   if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
-        && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
+        && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardSigs.v \
+        && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
-  echo "== proofs/GuardPath.v and GuardAcquire.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+  echo "== proofs/GuardPath.v, GuardAcquire.v and GuardAcquireNone.v (with what it needs) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
   grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 12
   DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
   export DEADLINE
@@ -137,7 +139,7 @@ judge)
   export -f one
   # A statement's number is the digits of its file name; this shard takes the
   # ones that are <shard> modulo <of>.
-  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' ) | sort \
+  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[ANS]_*.v' ) | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s), $LIMIT s each"
   t0=$(date +%s)
@@ -151,7 +153,7 @@ judge)
 
 sum)
   missing=0
-  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v; do
+  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[ANS]_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Propose, per recorded frame, the instruction that performs each named acquire (untrusted:
-it only proposes; proofs/GuardAcquire.v's `acquire_alt` is evaluated by the kernel on what
-this prints).
+it only proposes; proofs/GuardAcquireNone.v's `acquire_frame` is evaluated by the kernel on
+what this prints, and its `acquire_none` on the refusal this proposes).
 
   cut_acquires.py <module.wasm> <anchors>
 
@@ -12,33 +12,36 @@ global` a global. Events between `(` and `)` are alternatives separated by `|`: 
 events happen in a run, never two arms'.
 
 For every call of the rc_inc routine in the frame's function, the longest run of bytes before
-it that GuardPath's `pdec` reads is run as `prun` runs it, and what the call is handed is
-compared with what each local holds there. A call that stands after an `if` / `else` / `end`
-also has a window out of each arm (one that starts inside the first arm and passes its `else`,
-one that starts inside the second arm and falls out of its `end`). Acquires are matched to
-calls, one call each (a maximum matching); then two acquires that the record holds in two arms
-of one alternative may take the two arm windows of one call, and an acquire still left may
-take one arm window of a call nothing else took.
+it, within WINDOW bytes of the call's end, that GuardPath's `pdec` reads is run as `prun` runs
+it, and what the call is handed is compared with what each local holds there. A call that
+stands after an `if` / `else` / `end` also has a window out of each arm (one that starts
+inside the first arm and passes its `else`, one that starts inside the second arm and falls
+out of its `end`). Acquires are matched to calls, one call each (a maximum matching); then two
+acquires that the record holds in two arms of one alternative may take the two arm windows of
+one call, and an acquire still left may take one arm window of a call nothing else took.
 
 Prints, per frame that has a named acquire,
 
-  FRAME <position> <function> <allocator> <rc_inc> <placed>/<acquires> <calls> | <certificates> | <not placed> | <body bytes> | <names>
+  FRAME <position> <function> <allocator> <rc_inc> <placed>/<acquires> <calls> | <names> | <certificates> | <alternatives> | <body bytes> | <refusal>
 
 <calls> being how many calls of the rc_inc routine the body holds (4294967295 stands for a
-module with no rc_inc routine: no call is one of it), a certificate being
-`L<local>:<start>:<length>`, `C<local>.<offset>:<start>:<length>` (the word at that offset of
-the block the local holds, in the memory at the call) or `G<global>:<start>:<length>`: the
-window's first byte and length in the body; and `P<i>-<j>` saying certificates number i and j
-(from 0, in the order printed) are an alternative of the record that shares one call.
-<names>: per certificate of these kinds, in order, the number the record names its acquire
-by (the kernel checks that the holder is one that name stands for).
+module with no rc_inc routine: no call is one of it). <names>: EVERY named acquire of the
+frame, in the record's order, by the number the record names it. <certificates>: one per
+acquire, in the same order: `L<local>:<start>:<call>`, `C<local>.<offset>:<start>:<call>` (the
+word at that offset of the block the local holds, in the memory at the call) or
+`G<global>:<start>:<call>`: the window's first byte in the body, and the number of the rc_inc
+call it ends in (its place among the body's rc_inc calls, from 0: the kernel finds them
+itself); or `?` (no call could be given). <alternatives>: `P<i>-<j>` for every two acquires
+(their numbers) the record holds in two arms of one alternative, or `-`. <refusal>: for a
+frame with a `?`, acquires no two of which are such a pair and that, by this script's count,
+may take fewer calls than they are (what `acquire_none` is asked about: the kernel tries every
+window itself), or `-`.
 
 An acquire named after a local and still not placed may take a call that is handed what
 ANOTHER call left (`x = f(x, ..); rc_inc(x)`), when that call was passed the local's value
 and the function it calls hands that parameter back on every exit:
-`R<local>:<parameter>:<parameters>:<start>:<length to the end of the call>:<length from there
-to the end of the rc_inc call>:<function>:<its body, bytes joined by commas>`
-(GuardAcquire.v's `rcert_ok`). These stand after every other certificate.
+`R<local>:<parameter>:<parameters>:<start>:<length to the end of the call>:<call>:<function>:
+<its body, bytes joined by commas>` (GuardAcquire.v's `rcert_ok`, as `acquire_frame`'s `ATwo`).
 """
 import os
 import sys
@@ -48,6 +51,10 @@ import wasm_read as W
 import cut_paths as CP
 
 GLOBAL_HOLDER, CELL_HOLDER = 0xC0000000, 0xA0000000
+# The longest window, in bytes to the end of its call, the frozen rules take
+# (GuardAcquireNone.v's `acquire_frame` / `acquire_none` and GuardReleaseNone.v's
+# `release_frame` / `release_refused` are given this number by the statement writers).
+WINDOW = 1024
 
 
 def read_anchors(path):
@@ -162,10 +169,13 @@ def match(want, nodes):
     return {e: i for i, e in owner.items()}
 
 
-def start_of(us):
+def start_of(us, within=None):
     """The first instruction of the longest window these units (nearest first) make that
-    leaves the call its operand, or None."""
+    leaves the call its operand, or None. `within`: only a window whose first instruction
+    it accepts (the bound on a window's length)."""
     for cut in range(len(us), 0, -1):
+        if within is not None and not within(us[cut - 1][0]):
+            continue
         depth, ok = 0, True
         for first, eff, need in reversed(us[:cut]):
             if depth < need:
@@ -178,7 +188,7 @@ def start_of(us):
 
 
 def node(ins, sh, base, us, j, alloc, arity=None):
-    best = start_of(us)
+    best = start_of(us, lambda first: ins[j].end - ins[first].at <= WINDOW)
     if best is None:
         return None
     run = CP.Run(ins, sh, best, j, alloc, arity=arity)
@@ -309,6 +319,8 @@ def returned(m, ins, sh, base, j, alloc, inc, n, cache):
             break
     best = None
     for cut in range(len(us), 0, -1):
+        if ins[j].end - ins[us[cut - 1][0]].at > WINDOW:
+            continue                    # the two windows together lie within the bound
         depth, ok = 0, True
         for first, eff, need in reversed(us[:cut]):
             if depth < need:
@@ -332,11 +344,11 @@ def returned(m, ins, sh, base, j, alloc, inc, n, cache):
 def place(where, names, named, want, calls, call_at, pairs_first):
     """Give the frame's acquires their calls. Returns (acquire -> ((start, length), holders),
     the pairs that share one call, acquire -> a certificate of the handed-back kind, the
-    acquires left). `pairs_first`: look for what two arms of an alternative share before
-    giving each acquire a call of its own (neither order is the better one for every frame;
-    the kernel judges whichever is proposed)."""
+    acquires left, acquire -> the number of the call it took). `pairs_first`: look for what
+    two arms of an alternative share before giving each acquire a call of its own (neither
+    order is the better one for every frame; the kernel judges whichever is proposed)."""
     m, ins, sh, base, alloc, inc, handed = where
-    placed, taken, pairs, rets = {}, set(), [], {}
+    placed, taken, pairs, rets, callno = {}, set(), [], {}, {}
     left = list(range(len(names)))
 
     def one_each():
@@ -344,6 +356,7 @@ def place(where, names, named, want, calls, call_at, pairs_first):
         got = match([want[e] for e in left], [n for _, n in free])
         for q, k in got.items():
             placed[left[q]] = free[k][1]
+            callno[left[q]] = free[k][0]
             taken.add(free[k][0])
         left[:] = [e for e in left if e not in placed]
 
@@ -368,6 +381,7 @@ def place(where, names, named, want, calls, call_at, pairs_first):
                 if hit:
                     i, na, nb = hit
                     placed[a], placed[b] = na, nb
+                    callno[a] = callno[b] = i
                     taken.add(i)
                     pairs.append((a, b))
                     left.remove(a)
@@ -388,6 +402,7 @@ def place(where, names, named, want, calls, call_at, pairs_first):
             pick = t if t is not None and want[a] & t[1] else o if o is not None and want[a] & o[1] else None
             if pick is not None:
                 placed[a] = pick
+                callno[a] = i
                 taken.add(i)
                 left.remove(a)
                 break
@@ -404,10 +419,55 @@ def place(where, names, named, want, calls, call_at, pairs_first):
             r = returned(m, ins, sh, base, j, alloc, inc, n, handed)
             if r is not None:
                 rets[a] = r
+                callno[a] = i
                 taken.add(i)
                 left.remove(a)
                 break
-    return placed, pairs, rets, left
+    return placed, pairs, rets, left, callno
+
+
+def violator(where, names, named, want, calls, call_at, callno, left):
+    """Acquires no two of which the record holds as an alternative (the rule gives them
+    different calls) that, by this script's count, may take fewer calls than they are; or
+    None. Grown from an acquire that got no call: the acquires that hold the calls it may
+    take, and theirs."""
+    m, ins, sh, base, alloc, inc, handed = where
+
+    def can(e, i):
+        if any(node is not None and want[e] & node[1] for node in calls[i]):
+            return True
+        n = names[e]
+        if n & CELL_HOLDER == CELL_HOLDER or n & GLOBAL_HOLDER == GLOBAL_HOLDER:
+            return False
+        return returned(m, ins, sh, base, call_at[i], alloc, inc, n, handed) is not None
+
+    # the plainest refusal: more acquires that need calls of their own than the body has
+    # calls (the kernel's windows can only show it fewer calls than all of them)
+    apart = []
+    for e in range(len(names)):
+        if all(not exclusive(named[e][1], named[g][1]) for g in apart):
+            apart.append(e)
+    if len(calls) < len(apart):
+        return apart
+    owner = {}
+    for e, i in callno.items():
+        owner.setdefault(i, []).append(e)
+    for u in left:
+        group, seen, grew = [u], set(), True
+        while grew:
+            grew = False
+            for a in list(group):
+                for i in range(len(calls)):
+                    if i in seen or not can(a, i):
+                        continue
+                    seen.add(i)
+                    grew = True
+                    for o in owner.get(i, []):
+                        if o not in group and all(not exclusive(named[o][1], named[g][1]) for g in group):
+                            group.append(o)
+        if len(seen) < len(group):
+            return sorted(group)
+    return None
 
 
 def main():
@@ -435,30 +495,32 @@ def main():
             call_at.append(j)
         want = [wanted(n) for n in names]
         where = (m, ins, sh, base, alloc, inc, handed)
-        placed, pairs, rets, left = place(where, names, named, want, calls, call_at, False)
+        placed, pairs, rets, left, callno = place(where, names, named, want, calls, call_at, False)
         if left:
             # the other order: what two arms of an alternative share first, then one call each
             again = place(where, names, named, want, calls, call_at, True)
             if len(again[3]) < len(left):
-                placed, pairs, rets, left = again
-        certs, order, given = [], {}, []
+                placed, pairs, rets, left, callno = again
+        certs = []
         for e, n in enumerate(names):
             if e in placed:
                 (start, length), hs = placed[e]
                 h = sorted(want[e] & hs)[0]
-                order[e] = len(certs)
-                certs.append(f"{h}:{start}:{length}")
-                given.append(str(n))
-        certs += [f"P{order[a]}-{order[b]}" for a, b in pairs]
-        for e in sorted(rets):
-            n, k, npar, start, n1, n2, f, fbody = rets[e]
-            certs.append(f"R{n}:{k}:{npar}:{start}:{n1}:{n2}:{f}:{','.join(str(b) for b in fbody)}")
-        missing = [str(names[e]) for e in range(len(names)) if e not in placed and e not in rets]
+                certs.append(f"{h}:{start}:{callno[e]}")
+            elif e in rets:
+                _, k, npar, start, n1, n2, f, fbody = rets[e]
+                certs.append(f"R{n}:{k}:{npar}:{start}:{n1}:{callno[e]}:{f}:{','.join(str(b) for b in fbody)}")
+            else:
+                certs.append("?")
+        # every two named acquires the record holds in two arms of one alternative: the
+        # record's own, not a choice (the rule lets only such a pair share a call)
+        alts = [f"P{a}-{b}" for a in range(len(names)) for b in range(a + 1, len(names))
+                if exclusive(named[a][1], named[b][1])]
+        refusal = violator(where, names, named, want, calls, call_at, callno, left) if left else None
         body = m.bytes[base:ins[-1].end]
-        ncalls = len(calls)
-        print(f"FRAME {pos} {pos + m.nimp} {alloc} {CP.NONE if inc is None else inc} {len(placed) + len(rets)}/{len(names)} {ncalls} | "
-              f"{' '.join(certs) or '-'} | {' '.join(missing) or '-'} | {' '.join(str(b) for b in body)} | "
-              f"{' '.join(given) or '-'}")
+        print(f"FRAME {pos} {pos + m.nimp} {alloc} {CP.NONE if inc is None else inc} {len(names) - len(left)}/{len(names)} {len(calls)} | "
+              f"{' '.join(str(n) for n in names)} | {' '.join(certs)} | {' '.join(alts) or '-'} | "
+              f"{' '.join(str(b) for b in body)} | {' '.join(str(e) for e in refusal) if refusal else '-'}")
 
 
 if __name__ == "__main__":

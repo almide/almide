@@ -130,7 +130,7 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
       && coqc -Q . AlmideTrust GuardView.v && coqc -Q . AlmideTrust GuardTag.v \
       && coqc -Q . AlmideTrust GuardStatic.v && coqc -Q . AlmideTrust GuardRelease.v \
-      && coqc -Q . AlmideTrust GuardSigs.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardSigs.v && coqc -Q . AlmideTrust GuardReleaseNone.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardView.v, GuardTag.v, GuardStatic.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -174,7 +174,7 @@ if [ "${#STATICS[@]}" -gt 0 ]; then
 fi
 if [ "${#RELS[@]}" -gt 0 ]; then
   t0=$(date +%s)
-  find "$OUT/relgoals" -maxdepth 1 \( -name 'D_*.v' -o -name 'S_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  find "$OUT/relgoals" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   echo "== release rule: the kernel answered $(find "$OUT/relgoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
   python3 -I "$TOOLS/release_verdicts.py" "$OUT/relgoals" "$OUT/release-frames.tsv" | sed 's/^/   /' || exit 1
   echo "== release rule, frames not accepted (the first sixty):"
