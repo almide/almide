@@ -268,17 +268,164 @@ Proof.
   exact (find_in _ _ _ _ Ef).
 Qed.
 
+(* ── every path to a call, without looking each start up from the root ──
+
+   `shown_t` looks its start up in the whole tree (`find`) and then checks
+   that the call stands in the list found (`has`): both walk the tree, once
+   per start, and the bytes are unary numbers. The kernel's own search below
+   asks for every start within `W` bytes of every call. So it takes the
+   starts off the tree in one walk: `ways` gives, furthest first, every
+   instruction a path to byte `p` can start at with the list it heads -- in
+   every list on the way down to `p`, the instructions before the one `p`
+   stands in, and that one. `ways_complete`: that is every start `find` and
+   `has` would let through. *)
+
+(* What the path from the head of `suf` to the call at `p` shows. *)
+Definition shown_from (alloc r : Z) (p : nat) (fuel : nat) (suf : list node) : option view :=
+  match walk true alloc p fuel suf [] with
+  | WFound ws (FCall f) =>
+      if f =? r then
+        match prun ws (mkP [] [] [] O O O []) with
+        | Some s =>
+            match pstk s with
+            | t :: _ => Some (penv s, pmem s, pglo s, t)
+            | [] => None
+            end
+        | None => None
+        end
+      else None
+  | _ => None
+  end.
+
+Fixpoint ways (fuel : nat) (p : nat) (ns : list node) : list (nat * list node) :=
+  match fuel with
+  | O => []
+  | S f =>
+      match ns with
+      | [] => []
+      | n :: r =>
+          if Nat.eqb (npos n) p then [(npos n, ns)]
+          else if inp p (poss1 n) then
+            (npos n, ns)
+            :: match n with
+               | NBlock _ _ body => ways f p body
+               | NLoop _ _ body => ways f p body
+               | NIf _ _ _ thn els => if inp p (poss thn) then ways f p thn else ways f p els
+               | _ => []
+               end
+          else (npos n, ns) :: ways f p r
+      end
+  end.
+
+Lemma not_in_inp : forall p l, ~ In p l -> inp p l = false.
+Proof.
+  intros p l H. destruct (inp p l) eqn:E; [exfalso; exact (H (inp_in p l E)) | reflexivity].
+Qed.
+
+(* A list `find` gives for byte `a`, with byte `p` in it, is one of `ways`. *)
+Lemma ways_complete : forall p fuel a ns suf,
+  find fuel a ns = Some suf ->
+  In p (poss suf) ->
+  NoDup (poss ns) ->
+  In (a, suf) (ways fuel p ns).
+Proof.
+  intros p. induction fuel as [|f IH]; intros a ns suf H Hp Hnd; cbn [find] in H; [discriminate H |].
+  destruct ns as [|n r]; [discriminate H |].
+  cbn [ways].
+  destruct (Nat.eqb (npos n) a) eqn:Ea.
+  { injection H as <-. apply Nat.eqb_eq in Ea. subst a.
+    destruct (Nat.eqb (npos n) p); [left; reflexivity |].
+    destruct (inp p (poss1 n)); left; reflexivity. }
+  rewrite poss_cons in Hnd.
+  pose proof (NoDup_app_remove_l _ _ Hnd) as Hr.
+  pose proof (NoDup_app_remove_r _ _ Hnd) as Hn1.
+  (* the list was found in what follows `n`: `p` is not in `n` *)
+  assert (After : find f a r = Some suf -> In (a, suf) (ways (S f) p (n :: r))).
+  { intro Hf. cbn [ways].
+    pose proof (find_poss f a r suf Hf p Hp) as Hpr.
+    assert (Hnot : ~ In p (poss1 n)).
+    { intro Hin. exact (nodup_app_disj _ _ _ p Hnd Hin Hpr). }
+    assert (E1 : Nat.eqb (npos n) p = false).
+    { apply Nat.eqb_neq. intro E. apply Hnot. rewrite <- E. apply npos_poss1. }
+    rewrite E1, (not_in_inp p _ Hnot). right. exact (IH a r suf Hf Hp Hr). }
+  cbn [ways] in After.
+  destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos l | pos l
+                | pos ls d | pos | pos | pos fx np nr | pos np nr wm];
+    try exact (After H).
+  - (* a block *)
+    destruct (find f a body) as [s0|] eqn:Eb; [| exact (After H)].
+    injection H as ->. cbn [npos poss1] in *.
+    pose proof (find_poss f a body suf Eb p Hp) as Hpb.
+    inversion Hn1 as [|x l Hx Hb]; subst.
+    assert (E1 : Nat.eqb pos p = false).
+    { apply Nat.eqb_neq. intro E. subst pos. exact (Hx Hpb). }
+    rewrite E1. rewrite (in_inp p (pos :: flat_map poss1 body) (or_intror Hpb)).
+    right. exact (IH a body suf Eb Hp Hb).
+  - (* a loop *)
+    destruct (find f a body) as [s0|] eqn:Eb; [| exact (After H)].
+    injection H as ->. cbn [npos poss1] in *.
+    pose proof (find_poss f a body suf Eb p Hp) as Hpb.
+    inversion Hn1 as [|x l Hx Hb]; subst.
+    assert (E1 : Nat.eqb pos p = false).
+    { apply Nat.eqb_neq. intro E. subst pos. exact (Hx Hpb). }
+    rewrite E1. rewrite (in_inp p (pos :: flat_map poss1 body) (or_intror Hpb)).
+    right. exact (IH a body suf Eb Hp Hb).
+  - (* an `if` *)
+    cbn [npos poss1] in *.
+    inversion Hn1 as [|x l Hx Hte]; subst.
+    pose proof (NoDup_app_remove_r _ _ Hte) as Ht.
+    pose proof (NoDup_app_remove_l _ _ Hte) as He.
+    destruct (find f a thn) as [s0|] eqn:Et.
+    + injection H as ->.
+      pose proof (find_poss f a thn suf Et p Hp) as Hpt.
+      assert (E1 : Nat.eqb pos p = false).
+      { apply Nat.eqb_neq. intro E. subst pos. apply Hx. apply in_or_app. left. exact Hpt. }
+      rewrite E1.
+      rewrite (in_inp p (pos :: flat_map poss1 thn ++ flat_map poss1 els)
+                 (or_intror (in_or_app _ _ _ (or_introl Hpt)))).
+      rewrite (in_inp p (poss thn) Hpt).
+      right. exact (IH a thn suf Et Hp Ht).
+    + destruct (find f a els) as [s1|] eqn:Ee; [| exact (After H)].
+      injection H as ->.
+      pose proof (find_poss f a els suf Ee p Hp) as Hpe.
+      assert (E1 : Nat.eqb pos p = false).
+      { apply Nat.eqb_neq. intro E. subst pos. apply Hx. apply in_or_app. right. exact Hpe. }
+      rewrite E1.
+      rewrite (in_inp p (pos :: flat_map poss1 thn ++ flat_map poss1 els)
+                 (or_intror (in_or_app _ _ _ (or_intror Hpe)))).
+      assert (E2 : inp p (poss thn) = false).
+      { apply not_in_inp. intro Hin. exact (nodup_app_disj _ _ _ p Hte Hin Hpe). }
+      rewrite E2.
+      right. exact (IH a els suf Ee Hp He).
+Qed.
+
+(* What `shown_t` shows from byte `a`, `shown_from` shows from one of `ways`. *)
+Lemma shown_t_way : forall alloc r a p tree x,
+  NoDup (poss tree) ->
+  shown_t alloc r a p tree = Some x ->
+  exists suf,
+    In (a, suf) (ways (fuel_of tree) p tree)
+    /\ shown_from alloc r p (fuel_of tree) suf = Some x.
+Proof.
+  intros alloc r a p tree x Hnd H. unfold shown_t, tree_reading_c in H.
+  destruct (find (fuel_of tree) a tree) as [suf|] eqn:Ef; [| discriminate H].
+  destruct (has p suf) eqn:Eh; [| discriminate H].
+  exists suf. split.
+  - exact (ways_complete p _ a tree suf Ef (has_in p suf Eh) Hnd).
+  - unfold shown_from. exact H.
+Qed.
+
 (* Every path of the tree that ends in the call and starts within `W` bytes
    of its end, and what each shows. *)
 Definition views_t (W : nat) (alloc : Z) (tree : list node) (call : nat * nat * Z) : list view :=
   let '(p, used, r) := call in
-  flat_map (fun a =>
-              if (a <=? p)%nat && (p + used - a <=? W)%nat then
-                match shown_t alloc r a p tree with
+  flat_map (fun as_ =>
+              if (fst as_ <=? p)%nat && (p + used - fst as_ <=? W)%nat then
+                match shown_from alloc r p (fuel_of tree) (snd as_) with
                 | Some x => [x]
                 | None => []
                 end
-              else []) (poss tree).
+              else []) (ways (fuel_of tree) p tree).
 
 (* The events the call may take: one that names nothing; one whose name
    stands for a holder some path shows; one that is a move the tree's path
@@ -295,10 +442,11 @@ Definition allowed_t (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tr
             end) (seq 0 (length evs)).
 
 Lemma allowed_t_complete : forall mvs W alloc tree evs call c,
+  incb (poss tree) = true ->
   rel_tree1 mvs W alloc tree evs call c = true ->
   In (ev_of c) (allowed_t mvs W alloc tree evs call).
 Proof.
-  intros mvs W alloc tree evs [[p used] r] c H. unfold allowed_t.
+  intros mvs W alloc tree evs [[p used] r] c Hinc H. unfold allowed_t.
   apply filter_In. unfold rel_tree1 in H.
   destruct c as [e h a | e | e]; cbn [ev_of].
   3: { pose proof H as Hm. unfold moved_tree1 in H.
@@ -320,9 +468,9 @@ Proof.
       assert (Hex : existsb (rfits n) (views_t W alloc tree (p, used, r)) = true).
       { apply existsb_exists. exists (e', m, g, t).
         split; [| exact (rfits_complete h n e' m g t Hnm Hh)].
-        unfold views_t. apply in_flat_map. exists a. split.
-        * exact (shown_t_start alloc r a p tree _ Hsh).
-        * rewrite Hap, Hw. cbn [andb]. rewrite Hsh. left. reflexivity. }
+        destruct (shown_t_way alloc r a p tree _ (incb_nodup _ Hinc) Hsh) as (suf & Hway & Hfrom).
+        unfold views_t. apply in_flat_map. exists (a, suf). split; [exact Hway |].
+        cbn [fst snd]. rewrite Hap, Hw. cbn [andb]. rewrite Hfrom. left. reflexivity. }
       rewrite Hex. reflexivity.
   - destruct (nth_error evs e) as [[n|]|] eqn:En; try discriminate H.
     split.
@@ -387,10 +535,11 @@ Definition release_tree_none (mvs : list (option (nat * nat))) (W : nat) (alloc 
   && (length (allowed_all_t mvs W alloc tree evs calls xs) <? length xs)%nat.
 
 Theorem release_tree_none_sound : forall mvs W alloc tree evs calls xs,
+  incb (poss tree) = true ->
   release_tree_none mvs W alloc tree evs calls xs = true ->
   forall cs, release_on_tree mvs W alloc tree evs calls cs = false.
 Proof.
-  intros mvs W alloc tree evs calls xs Hnone cs.
+  intros mvs W alloc tree evs calls xs Hinc Hnone cs.
   destruct (release_on_tree mvs W alloc tree evs calls cs) eqn:Hw; [exfalso | reflexivity].
   unfold release_on_tree in Hw. unfold release_tree_none in Hnone.
   apply andb_prop in Hw. destruct Hw as [Hok Hd].
@@ -416,7 +565,7 @@ Proof.
     exists p, u, r, c. split; [exact Ei0 |]. split; [reflexivity |].
     pose proof (nth_error_combine _ _ calls cs i (p, u, r) c Ei0 Ec) as Hc.
     apply nth_error_In in Hc.
-    apply allowed_t_complete. exact (Hf _ Hc). }
+    apply allowed_t_complete; [exact Hinc | exact (Hf _ Hc)]. }
   (* no two calls of `xs` take one event *)
   assert (HB : forall ys, together_t tree calls ys = true -> NoDup (map evf ys)).
   { induction ys as [|i ys IH]; intros Hy; [constructor |].
@@ -492,7 +641,7 @@ Proof.
   exists (tree_or_nil types imps funcs body), calls.
   split; [exact (tree_read_some types imps funcs body Hr) |].
   split; [exact Hinc |]. split; [reflexivity |].
-  exact (release_tree_none_sound mvs W alloc _ evs calls xs Hn).
+  exact (release_tree_none_sound mvs W alloc _ evs calls xs Hinc Hn).
 Qed.
 
 Corollary release_tree_refused_frame : forall mvs W types imps funcs alloc rels body evs xs,
@@ -503,8 +652,9 @@ Proof.
   unfold release_tree_refused in H. unfold release_tree_frame. cbv zeta in *.
   apply andb_prop in H. destruct H as [H Hn].
   rewrite H. cbn [andb].
+  apply andb_prop in H. destruct H as [_ Hinc].
   destruct (rel_calls (S (length body)) rels body O false []) as [calls|]; [| reflexivity].
-  exact (release_tree_none_sound mvs W alloc _ evs calls xs Hn cs).
+  exact (release_tree_none_sound mvs W alloc _ evs calls xs Hinc Hn cs).
 Qed.
 
 (* An accepted frame: in every run of the tree the kernel read, each call is
@@ -569,50 +719,6 @@ Definition hcode (h : rholder) : Z * Z * Z :=
   | RLocal l => (0, l, 0)
   | RWord l off => (1, l, off)
   | RGlobal g => (2, g, 0)
-  end.
-
-(* What the path from the head of `suf` to the call at `p` shows. (Not
-   `shown_t`: nothing checks here that `p` stands in `suf`. A certificate
-   made of it is checked by `rtree_ok`, which does.) *)
-Definition shown_from (alloc r : Z) (p : nat) (fuel : nat) (suf : list node) : option view :=
-  match walk true alloc p fuel suf [] with
-  | WFound ws (FCall f) =>
-      if f =? r then
-        match prun ws (mkP [] [] [] O O O []) with
-        | Some s =>
-            match pstk s with
-            | t :: _ => Some (penv s, pmem s, pglo s, t)
-            | [] => None
-            end
-        | None => None
-        end
-      else None
-  | _ => None
-  end.
-
-(* The instructions a path to byte `p` can start at, each with the list it
-   heads, the furthest first: in every list on the way down to `p`, the
-   instructions before the one `p` stands in, and that one. (An instruction
-   inside a block that closed before `p` heads no path to `p`: this leaves
-   those out, and they are most of a function.) *)
-Fixpoint ways (fuel : nat) (p : nat) (ns : list node) : list (nat * list node) :=
-  match fuel with
-  | O => []
-  | S f =>
-      match ns with
-      | [] => []
-      | n :: r =>
-          if Nat.eqb (npos n) p then [(npos n, ns)]
-          else if inp p (poss1 n) then
-            (npos n, ns)
-            :: match n with
-               | NBlock _ _ body => ways f p body
-               | NLoop _ _ body => ways f p body
-               | NIf _ _ _ thn els => if inp p (poss thn) then ways f p thn else ways f p els
-               | _ => []
-               end
-          else (npos n, ns) :: ways f p r
-      end
   end.
 
 Definition offers (mvs : list (option (nat * nat))) (W : nat) (alloc : Z) (tree : list node)

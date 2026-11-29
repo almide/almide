@@ -251,13 +251,13 @@ Print Assumptions acquire_on_tree_sound.
 (* A path of the tree within `W` bytes of the call's end shows the call is
    handed a holder the name stands for. *)
 Definition fits_t (W : nat) (alloc inc : Z) (tree : list node) (n : Z) (p u : nat) : bool :=
-  existsb (fun a =>
-             if (a <=? p)%nat && (p + u - a <=? W)%nat then
-               match shown_t alloc inc a p tree with
+  existsb (fun as_ =>
+             if (fst as_ <=? p)%nat && (p + u - fst as_ <=? W)%nat then
+               match shown_from alloc inc p (fuel_of tree) (snd as_) with
                | Some x => afits n x
                | None => false
                end
-             else false) (poss tree).
+             else false) (ways (fuel_of tree) p tree).
 
 Definition aallowed_t (W : nat) (alloc inc : Z) (tree : list node) (calls : list (nat * nat))
                       (n : Z) : list nat :=
@@ -268,10 +268,11 @@ Definition aallowed_t (W : nat) (alloc inc : Z) (tree : list node) (calls : list
             end) (seq 0 (length calls)).
 
 Lemma aallowed_t_complete : forall W alloc inc tree calls n h a c,
+  incb (poss tree) = true ->
   acert_tree W alloc inc tree calls n (h, a, c) = true ->
   In c (aallowed_t W alloc inc tree calls n).
 Proof.
-  intros W alloc inc tree calls n h a c H. unfold aallowed_t. apply filter_In.
+  intros W alloc inc tree calls n h a c Hinc H. unfold aallowed_t. apply filter_In.
   unfold acert_tree in H.
   destruct (nth_error calls c) as [[p u]|] eqn:Ec; [| discriminate H].
   split.
@@ -282,9 +283,9 @@ Proof.
     apply andb_prop in H. destruct H as [H Hn].
     destruct (rtree_shown alloc inc a p tree (rh h) Hok) as (e & m & g & t & Hsh & Hh).
     rewrite held_rh in Hh.
-    unfold fits_t. apply existsb_exists. exists a. split.
-    + exact (shown_t_start alloc inc a p tree _ Hsh).
-    + rewrite H. rewrite Hsh. exact (afits_complete h n e m g t Hn Hh).
+    destruct (shown_t_way alloc inc a p tree _ (incb_nodup _ Hinc) Hsh) as (suf & Hway & Hfrom).
+    unfold fits_t. apply existsb_exists. exists (a, suf). split; [exact Hway |].
+    cbn [fst snd]. rewrite H. rewrite Hfrom. exact (afits_complete h n e m g t Hn Hh).
 Qed.
 
 Definition aallowed_all_t (W : nat) (alloc inc : Z) (tree : list node) (calls : list (nat * nat))
@@ -305,10 +306,11 @@ Definition acquire_tree_none (W : nat) (alloc inc : Z) (tree : list node) (calls
   && (length (aallowed_all_t W alloc inc tree calls E xs) <? length xs)%nat.
 
 Theorem acquire_tree_none_sound : forall W alloc inc tree calls E ps xs,
+  incb (poss tree) = true ->
   acquire_tree_none W alloc inc tree calls E ps xs = true ->
   forall cs, acquire_on_tree W alloc inc tree calls E cs ps = false.
 Proof.
-  intros W alloc inc tree calls E ps xs Hnone cs.
+  intros W alloc inc tree calls E ps xs Hinc Hnone cs.
   destruct (acquire_on_tree W alloc inc tree calls E cs ps) eqn:Hw; [exfalso | reflexivity].
   unfold acquire_on_tree in Hw. unfold acquire_tree_none in Hnone.
   apply andb_prop in Hw. destruct Hw as [Hok Hsh].
@@ -347,7 +349,7 @@ Proof.
     unfold aallowed_all_t. apply nodup_In. apply in_flat_map. exists i.
     split; [exact Hi |]. rewrite En. unfold cf in Hci. rewrite Ex in Hci. subst c.
     destruct x as [[h a] c]. cbn [snd].
-    exact (aallowed_t_complete W alloc inc tree calls n h a c Hx). }
+    exact (aallowed_t_complete W alloc inc tree calls n h a c Hinc Hx). }
   pose proof (NoDup_incl_length (HB xs (incl_refl xs) Hal) Hincl) as Hlen.
   rewrite length_map in Hlen. lia.
 Qed.
@@ -397,7 +399,7 @@ Proof.
   exists (tree_or_nil types imps funcs body), calls.
   split; [exact (tree_read_some types imps funcs body Hr) |].
   split; [exact Hinc |]. split; [reflexivity |].
-  exact (acquire_tree_none_sound W alloc inc _ calls E ps xs Hn).
+  exact (acquire_tree_none_sound W alloc inc _ calls E ps xs Hinc Hn).
 Qed.
 
 Corollary acquire_tree_refused_frame : forall W types imps funcs alloc inc body E ps xs,
@@ -408,8 +410,9 @@ Proof.
   unfold acquire_tree_refused in H. unfold acquire_tree_frame. cbv zeta in *.
   apply andb_prop in H. destruct H as [H Hn].
   rewrite H. cbn [andb].
+  apply andb_prop in H. destruct H as [_ Hinc].
   destruct (inc_calls (S (length body)) inc body O) as [calls|]; [| reflexivity].
-  exact (acquire_tree_none_sound W alloc inc _ calls E ps xs Hn cs).
+  exact (acquire_tree_none_sound W alloc inc _ calls E ps xs Hinc Hn cs).
 Qed.
 
 Theorem acquire_tree_frame_sound : forall W types imps funcs alloc inc body E xs ps,
