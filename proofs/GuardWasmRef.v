@@ -137,7 +137,12 @@ Definition plain1 (bs : list Z) : option (plain * list Z) :=
         match r with
         | 10 :: 0 :: 0 :: r' => Some (QCopy, r')
         | 11 :: 0 :: r' => Some (QFill, r')
-        | _ => None
+        | s :: r' =>
+            (* a saturating truncation of a float (0xfc 0 to 0xfc 7): one
+               operand, one value, some function of it. Numbered past the
+               one-byte instructions. *)
+            if (0 <=? s) && (s <=? 7) then Some (QUn (64512 + s), r') else None
+        | [] => None
         end
       else if is_un op then Some (QUn op, r)
       else if is_bin op then Some (QBin op, r)
