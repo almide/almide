@@ -375,19 +375,58 @@ Definition in_space (O : orc) (alloc : Z) (tree : list node) (tr : trace) : Prop
   forall q y sz, In (q, y) tr -> In q (aposs alloc tree) -> hd_error (cstk y) = Some sz ->
   u32 (oval O (cev y) 0%nat) + PAYLOAD + u32 sz <= M32.
 
-(* `n` bytes from `lo` are bytes of such blocks, or below `H0`. *)
-Definition wsafe (O : orc) (alloc H0 : Z) (tree : list node) (tr : trace) (lo n : Z) : Prop :=
-  in_space O alloc tree tr ->
-  forall z, lo <= z < lo + n -> in_fresh O alloc tree tr z \/ z < H0.
+(* The same of the calls of the allocator the run made BEFORE it had made
+   `c` calls: a block one of those returned, and those blocks lying in the
+   address space. With `c` the number of calls made at a state the run comes
+   to, these are the allocations before that state (the number never goes
+   down along a run: GuardWasmFrame.v's `run_calls_rise`). *)
+Definition in_fresh_b (O : orc) (alloc : Z) (tree : list node) (tr : trace) (c : nat) (x : Z) : Prop :=
+  exists q y sz, In (q, y) tr /\ In q (aposs alloc tree) /\ hd_error (cstk y) = Some sz
+    /\ (cev y < c)%nat
+    /\ u32 (oval O (cev y) 0%nat) <= x < u32 (oval O (cev y) 0%nat) + PAYLOAD + u32 sz.
+
+Definition in_space_b (O : orc) (alloc : Z) (tree : list node) (tr : trace) (c : nat) : Prop :=
+  forall q y sz, In (q, y) tr -> In q (aposs alloc tree) -> hd_error (cstk y) = Some sz ->
+  (cev y < c)%nat ->
+  u32 (oval O (cev y) 0%nat) + PAYLOAD + u32 sz <= M32.
+
+Lemma in_space_before : forall O alloc tree tr c,
+  in_space O alloc tree tr -> in_space_b O alloc tree tr c.
+Proof. intros O alloc tree tr c H q y sz Hq Ha Hy _. exact (H q y sz Hq Ha Hy). Qed.
+
+Lemma in_fresh_before : forall O alloc tree tr c x,
+  in_fresh_b O alloc tree tr c x -> in_fresh O alloc tree tr x.
+Proof.
+  intros O alloc tree tr c x (q & y & sz & Hq & Ha & Hy & _ & Hr).
+  exists q, y, sz. split; [exact Hq |]. split; [exact Ha |]. split; [exact Hy | exact Hr].
+Qed.
+
+Lemma in_space_b_le : forall O alloc tree tr c c',
+  (c <= c')%nat -> in_space_b O alloc tree tr c' -> in_space_b O alloc tree tr c.
+Proof. intros O alloc tree tr c c' Hle H q y sz Hq Ha Hy Hb. apply (H q y sz Hq Ha Hy). lia. Qed.
+
+Lemma in_fresh_b_le : forall O alloc tree tr c c' x,
+  (c <= c')%nat -> in_fresh_b O alloc tree tr c x -> in_fresh_b O alloc tree tr c' x.
+Proof.
+  intros O alloc tree tr c c' x Hle (q & y & sz & Hq & Ha & Hy & Hb & Hr).
+  exists q, y, sz. split; [exact Hq |]. split; [exact Ha |]. split; [exact Hy |]. split; [lia | exact Hr].
+Qed.
+
+(* `n` bytes from `lo` are bytes of blocks allocated before the run had made
+   `c` calls, or below `H0`. *)
+Definition wsafe (O : orc) (alloc H0 : Z) (tree : list node) (tr : trace) (c : nat) (lo n : Z) : Prop :=
+  in_space_b O alloc tree tr c ->
+  forall z, lo <= z < lo + n -> in_fresh_b O alloc tree tr c z \/ z < H0.
 
 (* The write at byte `fst c`, the access `snd c`: in every run of the tree,
-   whenever it is come to with its operands on the stack. *)
+   whenever it is come to with its operands on the stack. The blocks it may
+   write are those allocated before it is come to. *)
 Definition judged (alloc H0 : Z) (tree : list node) (c : nat * fin) : Prop :=
   forall uo bo O fuel s tr o,
     run uo bo O fuel tree s = (tr, o) ->
     forall x, In (fst c, x) tr ->
     (needs (snd c) <= length (cstk x))%nat ->
-    exists lo n, crange (snd c) true (cstk x) = Some (lo, n) /\ wsafe O alloc H0 tree tr lo n.
+    exists lo n, crange (snd c) true (cstk x) = Some (lo, n) /\ wsafe O alloc H0 tree tr (cev x) lo n.
 
 (* The path rule, a statement against a block the path allocated. *)
 Lemma judged_path : forall alloc H0 a p tree bs rest k fi,
@@ -403,10 +442,10 @@ Proof.
   intros uo bo O fuel s tr o Hr x Hx Hn.
   destruct (Hrun uo bo O fuel s tr o Hr x Hx Hn) as (lo & n & Hc & Hsays).
   exists lo, n. split; [exact Hc |].
-  cbn [says] in Hsays. destruct Hsays as (q & y & sz & Hq & Ha & Hy & Hins).
+  cbn [says] in Hsays. destruct Hsays as (q & y & sz & Hq & Ha & Hy & Hins & Hb).
   intros Hsp z Hz. left.
-  destruct (Hins (Hsp q y sz Hq Ha Hy)) as [En | [H1 H2]]; [lia |].
-  exists q, y, sz. split; [exact Hq |]. split; [exact Ha |]. split; [exact Hy |].
+  destruct (Hins (Hsp q y sz Hq Ha Hy Hb)) as [En | [H1 H2]]; [lia |].
+  exists q, y, sz. split; [exact Hq |]. split; [exact Ha |]. split; [exact Hy |]. split; [exact Hb |].
   unfold PAYLOAD in *. lia.
 Qed.
 
@@ -441,10 +480,11 @@ Proof.
   intros uo bo O fuel s tr o Hr x Hx Hn.
   destruct (Hall uo bo O fuel s tr o Hr x Hx Hn) as (adr & Hadr & Hb).
   cbn [addr_at] in Hadr. destruct Hadr as (v & rr & Es).
-  cbn [based_run] in Hb. destruct Hb as (q & y & sz & Hq & Ha & Hy & Eadr).
+  cbn [based_run] in Hb. destruct Hb as (q & y & sz & Hq & Ha & Hy & Eadr & Hbf).
   exists (u32 adr + off), wd. split.
   - cbn [snd]. rewrite Es. reflexivity.
   - intros _ z Hz. left. exists q, y, sz. split; [exact Hq |]. split; [exact Ha |]. split; [exact Hy |].
+    split; [exact Hbf |].
     rewrite <- Eadr.
     assert (0 <= u32 sz) by (unfold u32; apply Z.mod_pos_bound; unfold M32; lia).
     unfold PAYLOAD. lia.
@@ -516,8 +556,8 @@ Proof.
   destruct (wrange_crange i fi (cstk y) lo n El Ew) as [Hn Hc'].
   destruct (Hj uo bo O fuel s tr o Hr y Hy Hn) as (lo' & n' & Hc'' & Hsafe).
   rewrite Hc' in Hc''. injection Hc'' as <- <-.
-  destruct (Hsafe Hsp x Hin) as [Hf | Hl].
-  - exact (Hfresh x Hx Hf).
+  destruct (Hsafe (in_space_before O alloc tree tr _ Hsp) x Hin) as [Hf | Hl].
+  - exact (Hfresh x Hx (in_fresh_before O alloc tree tr _ x Hf)).
   - specialize (Hlow x Hx). lia.
 Qed.
 
@@ -593,9 +633,9 @@ Definition held (b : hbase) (x : cst) (z : Z) : Prop :=
 
 Definition wsafe_h (O : orc) (alloc H0 : Z) (tree : list node) (tr : trace) (ob : option hbase)
     (x : cst) (lo n : Z) : Prop :=
-  in_space O alloc tree tr ->
+  in_space_b O alloc tree tr (cev x) ->
   forall z, lo <= z < lo + n ->
-    in_fresh O alloc tree tr z \/ z < H0 \/ match ob with Some b => held b x z | None => False end.
+    in_fresh_b O alloc tree tr (cev x) z \/ z < H0 \/ match ob with Some b => held b x z | None => False end.
 
 (* A write, the access it is, and the local whose block's header it may be. *)
 Definition wcert : Type := (nat * fin * option hbase)%type.
@@ -685,8 +725,8 @@ Proof.
   destruct (wrange_crange i fi (cstk y) lo n El Ew) as [Hn Hc'].
   destruct (Hj uo bo O fuel s tr o Hr y Hy Hn) as (lo' & n' & Hc'' & Hsafe).
   rewrite Hc' in Hc''. injection Hc'' as <- <-.
-  destruct (Hsafe Hsp x Hin) as [Hf | [Hl | Hh]].
-  - exact (Hfresh x Hx Hf).
+  destruct (Hsafe (in_space_before O alloc tree tr _ Hsp) x Hin) as [Hf | [Hl | Hh]].
+  - exact (Hfresh x Hx (in_fresh_before O alloc tree tr _ x Hf)).
   - specialize (Hlow x Hx). lia.
   - destruct ob as [b|]; [| contradiction].
     exact (Hheld (q, fi, Some b) b Hc eq_refl y Hy x Hx Hh).

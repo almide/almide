@@ -66,6 +66,7 @@ Definition based_run (O : orc) (alloc : Z) (tree : list node) (b : hbase) (tr : 
   | HBFresh _ =>
       exists q y sz, In (q, y) tr /\ In q (aposs alloc tree) /\ hd_error (cstk y) = Some sz
                      /\ a = oval O (cev y) 0%nat
+                     /\ (cev y < cev x)%nat
   end.
 
 (* The allocation a certificate names is one the path made: the run over
@@ -136,10 +137,10 @@ Proof.
                          (fst e, pden (cloc sa) (hG H) (hmem H) (hret H) (hhav H) (hjv H) uo bo (snd e)))
                       (pallocs sp) (k, t) Hin). }
       rewrite Forall_forall in HA.
-      destruct (HA _ Hin') as (q & y & Hq' & Ha & Hy & E). cbn [fst snd] in Hy, E.
+      destruct (HA _ Hin') as (q & y & Hq' & Ha & Hy & E & Hbf). cbn [fst snd] in Hy, E.
       exists q, y, (pden (cloc sa) (hG H) (hmem H) (hret H) (hhav H) (hjv H) uo bo t).
       split; [exact Hq' |]. split; [exact Ha |]. split; [exact Hy |].
-      rewrite Hb. exact E.
+      split; [rewrite Hb; exact E | exact Hbf].
 Qed.
 
 (* ── the tag rule ──

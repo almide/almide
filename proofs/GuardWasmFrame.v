@@ -393,3 +393,224 @@ Qed.
 End Frame.
 
 Print Assumptions frame.
+
+(* ══ THE NUMBER OF CALLS MADE NEVER GOES DOWN ══════════════════════════ *)
+
+(* A state carries the number of calls the run has made (`cev`): it is the
+   number under which the next call's answer is looked up. Along a run it
+   never goes down. So an event that has made fewer calls than another came
+   before it: what `GuardPathAdequate.v` uses to say that the allocation a
+   write is about was made BEFORE the write. *)
+
+Section Order.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable O : orc.
+
+(* The events of a trace, in the order the run came to them: each has made
+   at least as many calls as the one before it, the first at least `c`. *)
+Fixpoint rising (c : nat) (t : trace) : Prop :=
+  match t with
+  | [] => True
+  | e :: r => (c <= cev (snd e))%nat /\ rising (cev (snd e)) r
+  end.
+
+(* The number of calls made at the last event; `c` when there is none. *)
+Fixpoint last_ev (c : nat) (t : trace) : nat :=
+  match t with
+  | [] => c
+  | e :: r => last_ev (cev (snd e)) r
+  end.
+
+Lemma rising_last : forall t c, rising c t -> (c <= last_ev c t)%nat.
+Proof.
+  induction t as [|e r IH]; intros c H; cbn [rising last_ev] in *; [lia |].
+  destruct H as [H1 H2]. specialize (IH _ H2). lia.
+Qed.
+
+Lemma rising_weaken : forall t c c', (c' <= c)%nat -> rising c t -> rising c' t.
+Proof.
+  destruct t as [|e r]; intros c c' Hle H; cbn [rising] in *; [exact I |].
+  destruct H as [H1 H2]. split; [lia | exact H2].
+Qed.
+
+Lemma last_ev_mono : forall t c c', (c' <= c)%nat -> (last_ev c' t <= last_ev c t)%nat.
+Proof. destruct t as [|e r]; intros c c' Hle; cbn [last_ev]; lia. Qed.
+
+Lemma last_ev_app : forall t1 t2 c, last_ev c (t1 ++ t2) = last_ev (last_ev c t1) t2.
+Proof.
+  induction t1 as [|e r IH]; intros t2 c; cbn [app last_ev]; [reflexivity | apply IH].
+Qed.
+
+Lemma rising_app : forall t1 t2 c,
+  rising c t1 -> rising (last_ev c t1) t2 -> rising c (t1 ++ t2).
+Proof.
+  induction t1 as [|e r IH]; intros t2 c H1 H2; cbn [app rising last_ev] in *; [exact H2 |].
+  destruct H1 as [Ha Hb]. split; [exact Ha | exact (IH t2 _ Hb H2)].
+Qed.
+
+Lemma rising_in : forall t c q y, rising c t -> In (q, y) t -> (c <= cev y)%nat.
+Proof.
+  induction t as [|e r IH]; intros c q y H Hin; [destruct Hin |].
+  cbn [rising] in H. destruct H as [H1 H2]. destruct Hin as [E | Hin].
+  - subst e. exact H1.
+  - specialize (IH _ q y H2 Hin). lia.
+Qed.
+
+Lemma rising_after : forall ta c q y tb, rising c (ta ++ (q, y) :: tb) -> rising (cev y) tb.
+Proof.
+  induction ta as [|e r IH]; intros c q y tb H; cbn [app rising] in H.
+  - destruct H as [_ H]. exact H.
+  - destruct H as [_ H]. exact (IH _ q y tb H).
+Qed.
+
+Lemma pstep1_cev : forall i s s', pstep1 uo bo i s = Some s' -> cev s' = cev s.
+Proof.
+  intros i s s' H.
+  destruct i; cbn [pstep1 with_stk] in H;
+    repeat match type of H with
+           | context [match cstk s with _ => _ end] => destruct (cstk s) as [|? ?]
+           | context [match ?l with [] => _ | _ :: _ => _ end] => destruct l as [|? ?]
+           end;
+    try discriminate H; injection H as <-; reflexivity.
+Qed.
+
+Lemma leave_cev : forall res outer ob s1,
+  outst (leave res outer ob) s1 -> exists sb, outst ob sb /\ cev s1 = cev sb.
+Proof.
+  intros res outer ob s1 H.
+  destruct ob as [sb | [|l] sb | sb | |]; cbn [leave] in H; unfold leave_at in H;
+    try (destruct (arity res <=? length (cstk sb))%nat);
+    cbn [outst] in H; try contradiction; subst s1;
+    exists sb; cbn [outst with_stk cev]; split; reflexivity.
+Qed.
+
+(* The state a list ends in has made at least `c` calls. *)
+Definition ends_up (c : nat) (o : outcome) : Prop := forall s', outst o s' -> (c <= cev s')%nat.
+
+Definition list_rises (f : nat) : Prop :=
+  forall ns s t o, run uo bo O f ns s = (t, o) ->
+  rising (cev s) t /\ ends_up (last_ev (cev s) t) o.
+
+Definition node_rises (f : nat) : Prop :=
+  forall n s t o, node_run uo bo O (run uo bo O f) n s = (t, o) ->
+  rising (cev s) t /\ ends_up (last_ev (cev s) t) o.
+
+Lemma one_rises : forall pos (s : cst) o,
+  ends_up (cev s) o -> rising (cev s) [(pos, s)] /\ ends_up (last_ev (cev s) [(pos, s)]) o.
+Proof.
+  intros pos s o H. cbn [rising last_ev snd]. split; [split; [lia | exact I] | exact H].
+Qed.
+
+Lemma block_rises : forall pos (s : cst) tb ob res outer,
+  rising (cev s) tb -> ends_up (last_ev (cev s) tb) ob ->
+  rising (cev s) ((pos, s) :: tb) /\ ends_up (last_ev (cev s) ((pos, s) :: tb)) (leave res outer ob).
+Proof.
+  intros pos s tb ob res outer Hr He. cbn [rising last_ev snd].
+  split; [split; [lia | exact Hr] |].
+  intros s' Hs'. destruct (leave_cev res outer ob s' Hs') as (sb & Hsb & Ec). rewrite Ec. exact (He sb Hsb).
+Qed.
+
+Lemma node_rises_step : forall f, list_rises f -> node_rises f.
+Proof.
+  intros f IH n s t o E.
+  destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos l | pos l
+                | pos ls d | pos | pos | pos fx np nr | pos np nr wm];
+    cbn [node_run] in E.
+  - injection E as <- <-. apply one_rises. intros s' Hs'.
+    destruct (pstep1 uo bo i s) as [s1|] eqn:Ei; cbn [outst] in Hs'; [| contradiction].
+    subst s1. rewrite (pstep1_cev i s s' Ei). lia.
+  - destruct (run uo bo O f body (with_stk s [])) as [tb ob] eqn:Eb. injection E as <- <-.
+    destruct (IH body (with_stk s []) tb ob Eb) as [Hr He].
+    exact (block_rises pos s tb ob res (cstk s) Hr He).
+  - destruct (run uo bo O f body (with_stk s [])) as [tb ob] eqn:Eb.
+    destruct (IH body (with_stk s []) tb ob Eb) as [Hr He]. cbn [with_stk cev] in Hr, He.
+    destruct ob as [sb | [|l] sb | sb | |];
+      try (injection E as <- <-; exact (block_rises pos s tb _ res (cstk s) Hr He)).
+    destruct (run uo bo O f [NLoop pos res body] (with_stk sb (cstk s))) as [t' o'] eqn:Er.
+    injection E as <- <-.
+    destruct (IH _ _ t' o' Er) as [Hr' He']. cbn [with_stk cev] in Hr', He'.
+    assert (Hsb : (last_ev (cev s) tb <= cev sb)%nat) by (apply He; reflexivity).
+    cbn [rising last_ev snd]. rewrite last_ev_app. split.
+    + split; [lia |]. apply rising_app; [exact Hr |]. exact (rising_weaken t' _ _ Hsb Hr').
+    + intros s' Hs'. specialize (He' s' Hs').
+      pose proof (last_ev_mono t' _ _ Hsb). lia.
+  - destruct (cstk s) as [|c st].
+    + injection E as <- <-. apply one_rises. intros s' [].
+    + destruct (run uo bo O f (if u32 c =? 0 then els else thn) (with_stk s [])) as [tb ob] eqn:Eb.
+      injection E as <- <-.
+      destruct (IH _ (with_stk s []) tb ob Eb) as [Hr He].
+      exact (block_rises pos s tb ob res st Hr He).
+  - injection E as <- <-. apply one_rises. intros s' Hs'. cbn [outst] in Hs'. subst s'. lia.
+  - destruct (cstk s) as [|c st]; injection E as <- <-; apply one_rises; intros s' Hs'.
+    + destruct Hs'.
+    + destruct (u32 c =? 0); cbn [outst] in Hs'; subst s'; cbn [with_stk cev]; lia.
+  - destruct (cstk s) as [|c st]; injection E as <- <-; apply one_rises; intros s' Hs'.
+    + destruct Hs'.
+    + cbn [outst] in Hs'. subst s'. cbn [with_stk cev]. lia.
+  - injection E as <- <-. apply one_rises. intros s' Hs'. cbn [outst] in Hs'. subst s'. lia.
+  - injection E as <- <-. apply one_rises. intros s' [].
+  - injection E as <- <-. apply one_rises. intros s' Hs'.
+    destruct (np <=? length (cstk s))%nat; cbn [outst] in Hs'; [| contradiction]. subst s'. cbn [cev]. lia.
+  - injection E as <- <-. apply one_rises. intros s' Hs'.
+    destruct (np <=? length (cstk s))%nat; cbn [outst] in Hs'; [| contradiction]. subst s'. cbn [cev]. lia.
+Qed.
+
+Theorem rises : forall f, list_rises f.
+Proof.
+  induction f as [|f IH]; intros ns s t o E; cbn [run] in E.
+  - injection E as <- <-. split; [exact I | intros s' []].
+  - destruct ns as [|n r].
+    + injection E as <- <-. cbn [rising last_ev]. split; [exact I |].
+      intros s' Hs'. cbn [outst] in Hs'. subst s'. lia.
+    + destruct (node_run uo bo O (run uo bo O f) n s) as [t1 o1] eqn:E1.
+      destruct (node_rises_step f IH n s t1 o1 E1) as [Hr1 He1].
+      destruct o1 as [s1 | l s1 | s1 | |]; try (injection E as <- <-; split; assumption).
+      destruct (run uo bo O f r s1) as [t2 o2] eqn:E2. injection E as <- <-.
+      destruct (IH r s1 t2 o2 E2) as [Hr2 He2].
+      assert (Hs1 : (last_ev (cev s) t1 <= cev s1)%nat) by (apply He1; reflexivity).
+      rewrite last_ev_app. split.
+      * apply rising_app; [exact Hr1 |]. exact (rising_weaken t2 _ _ Hs1 Hr2).
+      * intros s' Hs'. specialize (He2 s' Hs'). pose proof (last_ev_mono t2 _ _ Hs1). lia.
+Qed.
+
+(* In a run, an event has made at least as many calls as every event before
+   it and as the state the run started in; and the state the run ends in, at
+   least as many as every event. *)
+Theorem run_calls_rise : forall fuel ns s tr o,
+  run uo bo O fuel ns s = (tr, o) ->
+  (forall q y, In (q, y) tr -> (cev s <= cev y)%nat)
+  /\ (forall ta q y tb, tr = ta ++ (q, y) :: tb ->
+        forall q' y', In (q', y') tb -> (cev y <= cev y')%nat)
+  /\ (forall s', outst o s' -> (cev s <= cev s')%nat)
+  /\ (forall q y s', In (q, y) tr -> outst o s' -> (cev y <= cev s')%nat).
+Proof.
+  intros fuel ns s tr o E. destruct (rises fuel ns s tr o E) as [Hr He].
+  split; [| split; [| split]].
+  - intros q y Hin. exact (rising_in tr _ q y Hr Hin).
+  - intros ta q y tb -> q' y' Hin.
+    exact (rising_in tb _ q' y' (rising_after ta _ q y tb Hr) Hin).
+  - intros s' Hs'. specialize (He s' Hs'). pose proof (rising_last tr _ Hr). lia.
+  - intros q y s' Hin Hs'. specialize (He s' Hs').
+    destruct (in_split _ _ Hin) as (ta & tb & ->).
+    rewrite last_ev_app in He. cbn [last_ev snd] in He.
+    pose proof (rising_last tb _ (rising_after ta _ q y tb Hr)). lia.
+Qed.
+
+(* The same of one instruction: its events and the state it ends in have
+   made at least as many calls as the state it was come to in. *)
+Corollary node_calls_rise : forall f n s t o,
+  node_run uo bo O (run uo bo O f) n s = (t, o) ->
+  (forall q y, In (q, y) t -> (cev s <= cev y)%nat)
+  /\ (forall s', outst o s' -> (cev s <= cev s')%nat).
+Proof.
+  intros f n s t o E. destruct (node_rises_step f (rises f) n s t o E) as [Hr He].
+  split.
+  - intros q y Hin. exact (rising_in t _ q y Hr Hin).
+  - intros s' Hs'. specialize (He s' Hs'). pose proof (rising_last t _ Hr). lia.
+Qed.
+
+End Order.
+
+Print Assumptions run_calls_rise.

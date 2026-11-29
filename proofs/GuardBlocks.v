@@ -93,7 +93,10 @@ Proof.
   intros alloc H0 tree p fi ob Hj uo bo O fuel s tr o Hr x Hx Hn.
   destruct (Hj uo bo O fuel s tr o Hr x Hx Hn) as (lo & n & Hc & Hs).
   exists lo, n. split; [exact Hc |]. intros Hsp z Hz.
-  destruct (Hs Hsp z Hz) as [Hf | [Hl | Hh]]; [left; exact Hf | right; left; exact Hl |].
+  (* GuardWrites.v's statement is of the blocks allocated before the write;
+     here that is only read as "a block the run allocated". *)
+  destruct (Hs (in_space_before O alloc tree tr _ Hsp) z Hz) as [Hf | [Hl | Hh]];
+    [left; exact (in_fresh_before O alloc tree tr _ z Hf) | right; left; exact Hl |].
   right. right. cbn [snd]. destruct ob as [b|]; [exact Hh | contradiction].
 Qed.
 

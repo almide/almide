@@ -137,7 +137,8 @@ Theorem judged_a_keeps : forall wasm f alloc H0 J,
 Proof.
   intros wasm f alloc H0 J H1 Hh (tree & Ht & Hc & HJ & Ha).
   split; [exact H1 |]. exists H0. split; [exact Hh |]. exists tree. split; [exact Ht |].
-  exact (writes_kept_args_calls alloc H0 tree J Hc HJ Ha).
+  split; [exact (writes_kept_args_calls alloc H0 tree J Hc HJ Ha)
+         | exact (writes_kept_args_upto alloc H0 tree J Hc HJ Ha)].
 Qed.
 
 (* A function no write of which needs a local named is one of these, its

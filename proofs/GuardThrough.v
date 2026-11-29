@@ -111,10 +111,10 @@ Proof.
   intros uo bo O fuel s tr o Hr x Hx Hn.
   destruct (Hrun uo bo O fuel s tr o Hr x Hx Hn) as (lo & n & Hc & Hsays).
   exists lo, n. split; [exact Hc |].
-  cbn [says] in Hsays. destruct Hsays as (q & y & sz & Hq & Ha & Hy & Hins).
+  cbn [says] in Hsays. destruct Hsays as (q & y & sz & Hq & Ha & Hy & Hins & Hb).
   intros Hsp z Hz. left.
-  destruct (Hins (Hsp q y sz Hq Ha Hy)) as [En | [H1 H2]]; [lia |].
-  exists q, y, sz. split; [exact Hq |]. split; [exact Ha |]. split; [exact Hy |].
+  destruct (Hins (Hsp q y sz Hq Ha Hy Hb)) as [En | [H1 H2]]; [lia |].
+  exists q, y, sz. split; [exact Hq |]. split; [exact Ha |]. split; [exact Hy |]. split; [exact Hb |].
   unfold PAYLOAD in *. lia.
 Qed.
 
