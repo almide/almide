@@ -46,3 +46,13 @@ AnchorCore.v
 GuardWindow.v
 GuardFresh.v
 GuardLoop.v
+GuardPath.v
+GuardAcquire.v
+GuardView.v
+GuardRelease.v
+GuardSigs.v
+GuardReleaseNone.v
+GuardAcquireNone.v
+GuardPathRefute.v
+GuardPathDiff.v
+GuardPathFalse.v

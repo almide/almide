@@ -28,6 +28,8 @@ SPINE_FILES=(
   WasmIsa.v WasmDecode.v CowSafety.v UniqueTake.v LargeList.v LargeTree.v StructuralRuntime.v StructuralAlloc.v StructuralDecode.v StructuralShipped.v StructuralRun.v
   MemorySafe.v SpatialCert.v BoundsCert.v CoreSafe.v Certified.v InitCert.v FieldCert.v RoutineBounds.v RoutineBoundsCert.v RoutineProcs.v RoutineProcsCert.v RoutineLin.v RoutineLinCert.v
   AnchorCore.v GuardWindow.v GuardFresh.v GuardLoop.v
+  GuardPath.v GuardAcquire.v GuardView.v GuardRelease.v GuardSigs.v GuardReleaseNone.v GuardAcquireNone.v
+  GuardPathRefute.v GuardPathDiff.v GuardPathFalse.v
 )
 
 echo "== kernel check (coqc) + axiom audit (Print Assumptions) =="
