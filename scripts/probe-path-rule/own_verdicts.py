@@ -22,7 +22,8 @@ import os
 import sys
 
 KINDS = (("local", "another local of the function"), ("call", "the same holder at another call"),
-         ("body", "one byte of the body changed"))
+         ("body", "one byte of the body changed"),
+         ("start", "a moved credit's path taken from the next instruction"))
 
 
 def main():
@@ -31,8 +32,8 @@ def main():
     if "--timeout-code" in sys.argv:
         timeout_code = sys.argv[sys.argv.index("--timeout-code") + 1]
     rows = [l.rstrip("\n").split("\t") for l in open(f"{adq}/own.tsv", encoding="utf-8") if l.strip()]
-    state, said, ctl, secs = {}, {}, {}, []
-    for label, func in sorted({(r[0], r[1]) for r in rows if r[4] == "named"}):
+    state, said, saidm, ctl, secs = {}, {}, {}, {}, []
+    for label, func in sorted({(r[0], r[1]) for r in rows if r[4] in ("named", "moved")}):
         base = f"{adq}/{label}/O_{func}"
         if not os.path.exists(base + ".rc"):
             state[(label, func)] = "no answer"
@@ -55,6 +56,8 @@ def main():
                     module = module or t[2] == "module"
                 elif len(t) == 4 and t[3] in ("run", "no"):
                     said[(label, func, t[2])] = t[3]
+                elif len(t) == 4 and t[3] in ("moved-run", "moved-no"):
+                    saidm[(label, func, t[2])] = t[3][6:]
                 elif len(t) == 4 and t[3].startswith("ctl-"):
                     _, kind, how = t[3].split("-")
                     ctl[(label, func, t[2], kind)] = how
@@ -69,12 +72,25 @@ def main():
         cc = {k: collections.Counter() for k, _ in KINDS}
         by_holder = collections.defaultdict(collections.Counter)
         unnamed = moved = 0
+        mc = collections.Counter()
         for r in mine:
             label, func, key, _rule, kind, holder = r[:6]
             wrote = r[6].split(",") if len(r) > 6 and r[6] != "-" else []
+            if kind == "moved":
+                # a moved credit: `call_moved` (what the local held where the record's stretch
+                # starts), counted apart from the holders
+                moved += 1
+                st = state.get((label, func), "no answer")
+                v = saidm.get((label, func, key), "no answer") if st == "ok" else st
+                mc[{"run": "run", "no": "not shown on the tree"}.get(v, v)] += 1
+                for k in wrote:
+                    how = ctl.get((label, func, key, k), "no answer") if st == "ok" else "no answer"
+                    cc[k][how] += 1
+                    if how == "accepted":
+                        accepted.append((rule, label, func, key, holder, k))
+                continue
             if kind != "named":
                 unnamed += kind == "unnamed"
-                moved += kind == "moved"
                 continue
             st = state[(label, func)]
             v = said.get((label, func, key), "no answer") if st == "ok" else st
@@ -90,7 +106,9 @@ def main():
         what = ("release calls with a certificate (frames with every call certified)" if rule == "release"
                 else "acquires with a holder and a call")
         print(f"== {what}: {len(mine)}"
-              + (f"; {unnamed} of an event that names nothing (no holder to ask); {moved} of a moved credit (not asked here)"
+              + (f"; {unnamed} of an event that names nothing (no holder to ask); {moved} of a moved credit "
+                 f"(asked what the local held where the record's stretch starts: "
+                 + "; ".join(f"{k} {mc[k]}" for k in order) + ")"
                  if rule == "release" else "")
               + f"; {named} with a holder, asked on the tree of the module's function: "
               + "; ".join(f"{k} {c[k]}" for k in order)

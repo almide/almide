@@ -52,9 +52,22 @@ and the CONTROLS, each a question whose answer should be that the check does NOT
                                         local (asked of the first BODY_CTL calls a function, a
                                         tree is read again for each)
 
+A release call given a MOVED CREDIT (`M<event>`, the event being `<local>@<first byte>-<last
+byte>`: the record says that local's credit was moved over that stretch of the body) is asked
+`call_moved Wasm.wasm <function> <first byte> <call> <local>`: in every run that comes to the
+call with an operand on its stack, the run was at the stretch's first byte in a state in which
+the local held that operand:
+
+  OWN <function> <call>@<first byte> moved-run | moved-no
+  ... ctl-start-refused | ctl-start-accepted   when the stretch starts with the `local.get` of
+                                        that local: the path taken from the NEXT instruction
+                                        (the value is not on the stack there)
+  ... ctl-body-refused | ctl-body-accepted     the body with that `local.get` reading another
+                                        local
+
 and <adq dir>/own.tsv: label, function, `<call>@<start>` (or the call byte alone), `release` |
-`acquire`, `named` | `unnamed`, holder, the controls written for it (`local`, `call`, `body`, or
-`-`).
+`acquire`, `named` | `unnamed` | `moved`, holder, the controls written for it (`local`, `call`,
+`body`, `start`, or `-`).
 """
 import os
 import re
@@ -73,6 +86,7 @@ OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
 MOVED = re.compile(r"^M(\d+)$")
+MOVE = re.compile(r"^(\d+)@(\d+)-(\d+)$")
 ACQ =re.compile(r"^(L(\d+)|C(\d+)\.(\d+)|G(\d+)):(\d+):(\d+)$")
 CHUNK = 4096        # bytes of the module in one definition
 BODY_CTL = 6        # calls a function asked with one byte of the body changed
@@ -93,7 +107,7 @@ def main():
     rows, files = [], 0
     count = {"release frames": 0, "release frames with a call given no certificate": 0, "acquire frames": 0,
              "acquires not asked (two-call form or none placed)": 0}
-    nctl = {"local": 0, "call": 0, "body": 0}
+    nctl = {"local": 0, "call": 0, "body": 0, "start": 0}
     for arg in sys.argv[2:]:
         parts = arg.split("=")
         label, wasm, cut = parts[:3]
@@ -102,13 +116,14 @@ def main():
         d = f"{work}/{label}"
         os.makedirs(d, exist_ok=True)
         asks = {}        # function -> (position, allocator, [(call byte, callee, holder, start, call instruction)])
+        moves = {}       # function -> [(call byte, callee, the local moved, the stretch's first byte)]
         named = {}       # (function, key) -> its row, to note the controls written
         for line in open(cut, encoding="utf-8"):
             if not line.startswith("RELEASE ") or line.count("|") != 5:
                 continue
-            head, rels, _evs, certs, _body, _refusal = line.split("|")
+            head, rels, evs, certs, _body, _refusal = line.split("|")
             _, pos, func, alloc, _placed = head.split()
-            cs = certs.split()
+            cs, evl = certs.split(), evs.split()
             if "?" in cs:
                 count["release frames with a call given no certificate"] += 1
                 continue
@@ -134,8 +149,17 @@ def main():
                     rows.append([label, func, str(p), "release", "unnamed", "-", "-"])
                 elif MOVED.match(c):
                     # a moved credit: the call is handed what the local held where the record's
-                    # stretch starts, not a holder's value at the call; not asked here
-                    rows.append([label, func, str(p), "release", "moved", "-", "-"])
+                    # stretch starts (`<local>@<first byte>-<last byte>`), not a holder's value
+                    # at the call: asked as `call_moved`
+                    e = int(MOVED.match(c).group(1))
+                    mv = MOVE.match(evl[e]) if e < len(evl) else None
+                    if not mv:
+                        sys.exit(f"{cut}: frame {pos}: certificate {c} of an event that is not a move")
+                    asks.setdefault(func, (pos, alloc, []))
+                    moves.setdefault(func, []).append((p, ins[j].imm, int(mv.group(1)), int(mv.group(2))))
+                    row = [label, func, f"{p}@{mv.group(2)}", "release", "moved", f"moved {mv.group(1)}", "-"]
+                    named[(func, "m" + row[2])] = row
+                    rows.append(row)
                 else:
                     sys.exit(f"{cut}: not a certificate: {c}")
         for line in (open(acut, encoding="utf-8") if acut and os.path.exists(acut) else []):
@@ -264,6 +288,38 @@ def main():
                     nctl[w] += 1
                 if (func, key) in named:
                     named[(func, key)][6] = ",".join(wrote) or "-"
+            # The moved credits: in every run, the call is handed what the local held in a
+            # state the run was in at the stretch's first byte (`call_moved`). Controls, when
+            # the stretch starts with the `local.get` of that local: the path from the NEXT
+            # instruction (the value is not there yet), and the body with that `local.get`
+            # reading another local.
+            for p, r, n, a in sorted(set(moves.get(func, []))):
+                key = f"{p}@{a}"
+                out.append(f"  tryif (assert (Hc : call_moved Wasm.wasm {func} {a}%nat {p}%nat {n})\n"
+                           f"           by (apply (call_moved_intro Wasm.wasm {func} {alloc} {r} {a}%nat {p}%nat {n} tree Ht);\n"
+                           "               vm_compute; reflexivity); clear Hc)\n"
+                           f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"moved-run\" else idtac \"OWN\" \"{func}\" \"{key}\" \"moved-no\".\n")
+                wrote = []
+                first = ins[at[a]] if a in at else None
+                if first is not None and first.op == 0x20 and first.imm == n and at[a] + 1 < len(ins):
+                    a2 = ins[at[a] + 1].at - base
+                    if a2 < p:
+                        out.append(f"  tryif (assert (mtree_ok {alloc} {r} {a2}%nat {p}%nat tree {n} = false) by (vm_compute; reflexivity))\n"
+                                   f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-start-refused\" else idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-start-accepted\".\n")
+                        wrote.append("start")
+                    other = next((l for l in used if l != n and l < 128), None)
+                    if bodies < BODY_CTL and other is not None and n < 128 and first.end - first.at == 2:
+                        k = a + 1
+                        out.append(f"  tryif (assert (mtree_ok {alloc} {r} {a}%nat {p}%nat\n"
+                                   f"                   (tree_or_nil types imps funcs (firstn {k} body ++ {other} :: skipn {k + 1} body)) {n} = false)\n"
+                                   "           by (vm_compute; reflexivity))\n"
+                                   f"  then idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-body-refused\" else idtac \"OWN\" \"{func}\" \"{key}\" \"ctl-body-accepted\".\n")
+                        wrote.append("body")
+                        bodies += 1
+                for w in wrote:
+                    nctl[w] += 1
+                if (func, "m" + key) in named:
+                    named[(func, "m" + key)][6] = ",".join(wrote) or "-"
             out.append("  exact I.\nQed.\n")
             with open(f"{d}/O_{func}.v", "w", encoding="utf-8") as f:
                 f.write("".join(out))
@@ -277,11 +333,12 @@ def main():
           f"({count['release frames with a call given no certificate']} frame(s) with a call given none are not asked): "
           f"{len(rel)} call(s), {sum(1 for r in rel if r[4] == 'named')} with a holder, "
           f"{sum(1 for r in rel if r[4] == 'unnamed')} of an event that names nothing, "
-          f"{sum(1 for r in rel if r[4] == 'moved')} of a moved credit (not asked here)")
+          f"{sum(1 for r in rel if r[4] == 'moved')} of a moved credit (asked as `call_moved`)")
     print(f"acquires of {count['acquire frames']} frame(s): {len(acq)} with a holder and a call "
           f"({count['acquires not asked (two-call form or none placed)']} in the two-call form or not placed are not asked)")
     print(f"asked on the function's tree in {files} file(s); controls written: another local {nctl['local']}, "
-          f"the same holder at another call {nctl['call']}, one byte of the body changed {nctl['body']}")
+          f"the same holder at another call {nctl['call']}, one byte of the body changed {nctl['body']}, "
+          f"a moved credit's path from the next instruction {nctl['start']}")
 
 
 if __name__ == "__main__":

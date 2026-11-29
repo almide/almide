@@ -186,3 +186,109 @@ Proof.
 Qed.
 
 Print Assumptions call_handed_intro.
+
+(* ══ A MOVED CREDIT ════════════════════════════════════════════════════
+
+   GuardRelease.v's moved credit (`RMoved`): the record says the credit of a
+   local was moved over a stretch of the body, and the call that releases it
+   is handed what the local held where the stretch starts (byte `a`). That
+   rule's own statement is about the window's machine. Here, on the tree:
+   the path the function's tree gives from `a` to the call leaves, on the
+   machine's stack, the value local `n` had when the machine started; and
+   the machine started in a state the run was in at byte `a`. *)
+
+Definition mtree_ok (alloc r : Z) (a p : nat) (tree : list node) (n : Z) : bool :=
+  match tree_reading_c alloc a p tree with
+  | WFound ws (FCall f) =>
+      (f =? r)
+      && match prun ws (mkP [] [] [] O O O []) with
+         | Some s =>
+             match pstk s with
+             | t :: _ => ptm_eqb t (XL n)
+             | [] => false
+             end
+         | None => false
+         end
+  | _ => false
+  end.
+
+Lemma moved_run : forall ws st t rr n,
+  prun ws (mkP [] [] [] O O O []) = Some st ->
+  pstk st = t :: rr ->
+  ptm_eqb t (XL n) = true ->
+  forall L0 G mem ret hav jv uo bo under loc stk v mv gv log,
+    qrun G mem ret hav jv uo bo ws (L0, under, O, O, O, []) = Some (loc, stk, v, mv, gv, log) ->
+    exists rr', stk = L0 n :: rr'.
+Proof.
+  intros ws st t rr n Es Et H L0 G mem ret hav jv uo bo under loc stk v mv gv log Hrun.
+  assert (H0 : sim L0 G mem ret hav jv uo bo under (mkP [] [] [] O O O []) (L0, under, O, O, O, [])).
+  { cbn [sim penv pstk pfacts pver pmem pglo pallocs map app den_log plook pden].
+    repeat split; auto. }
+  pose proof (prun_sound L0 G mem ret hav jv uo bo ws under _ _ st _ H0 Es Hrun) as Hs.
+  cbn [sim] in Hs. destruct Hs as (Hstk & _).
+  rewrite Et in Hstk. apply ptm_eqb_eq in H. subst t.
+  exists (map (pden L0 G mem ret hav jv uo bo) rr ++ under). subst stk. reflexivity.
+Qed.
+
+(* In every run of the tree, each time the run comes to the call at byte `p`
+   with an operand on its stack: the run was at byte `a` in some state `sa`,
+   having made no more calls than it has now, and the operand is what local
+   `n` held in `sa`.
+
+   NOT said: that `sa` is the LAST state the run was at `a` in before this
+   call (a loop that holds both may have come to `a` more than once); nor
+   that local `n` held a live block there. *)
+Theorem moved_adequate : forall alloc r a p tree n,
+  incb (poss tree) = true ->
+  mtree_ok alloc r a p tree n = true ->
+  forall uo bo Or fuel s tr o,
+    run uo bo Or fuel tree s = (tr, o) ->
+    forall x, In (p, x) tr ->
+    (1 <= length (cstk x))%nat ->
+    exists v rest sa,
+      cstk x = v :: rest /\ In (a, sa) tr /\ (cev sa <= cev x)%nat /\ v = cloc sa n.
+Proof.
+  intros alloc r a p tree n Hinc H uo bo Or fuel s tr o Hr x Hx Hlen.
+  unfold mtree_ok in H.
+  destruct (tree_reading_c alloc a p tree) as [ws fi | |] eqn:Et; try discriminate H.
+  destruct fi as [| | off w | off w | f]; try discriminate H.
+  apply andb_prop in H. destruct H as [_ H].
+  destruct (prun ws (mkP [] [] [] O O O [])) as [st|] eqn:Es; [| discriminate H].
+  destruct (pstk st) as [|t rr] eqn:Ek; [discriminate H |].
+  unfold tree_reading_c in Et.
+  destruct (find (fuel_of tree) a tree) as [suf|] eqn:Ef; [| discriminate Et].
+  destruct (has p suf) eqn:Eh; [| discriminate Et].
+  destruct (adequate_machine_at uo bo Or true alloc p fuel tree s tr o (fuel_of tree) a suf (fuel_of tree)
+              ws (FCall f) Hr (incb_nodup _ Hinc) Ef Eh Et x Hx)
+    as (sa & Hh & loc & stk & v & mv & gv & log & below & Hin & Hq & Hl & Hs & Hc).
+  destruct (moved_run ws st t rr n Es Ek H (cloc sa) (hG Hh) (hmem Hh) (hret Hh) (hhav Hh) (hjv Hh) uo bo
+              (cstk sa) loc stk v mv gv log Hq) as (rr' & Estk).
+  destruct (cstk x) as [|v0 rest] eqn:Ex; [cbn [length] in Hlen; lia |].
+  exists v0, rest, sa. split; [reflexivity |]. split; [exact Hin |]. split; [exact Hc |].
+  rewrite Hs in Estk. cbn [app] in Estk. injection Estk as E0 _. exact E0.
+Qed.
+
+Print Assumptions moved_adequate.
+
+(* Closed: about function `f` of the module's own bytes. *)
+Definition call_moved (wasm : list Z) (f : Z) (a p : nat) (n : Z) : Prop :=
+  exists tree,
+    module_tree wasm f = Some tree
+    /\ forall uo bo Or fuel s tr o,
+         run uo bo Or fuel tree s = (tr, o) ->
+         forall x, In (p, x) tr ->
+         (1 <= length (cstk x))%nat ->
+         exists v rest sa,
+           cstk x = v :: rest /\ In (a, sa) tr /\ (cev sa <= cev x)%nat /\ v = cloc sa n.
+
+Theorem call_moved_intro : forall wasm f alloc r a p n tree,
+  module_tree wasm f = Some tree ->
+  mtree_ok alloc r a p tree n = true ->
+  call_moved wasm f a p n.
+Proof.
+  intros wasm f alloc r a p n tree Ht H. exists tree. split; [exact Ht |].
+  intros uo bo Or fuel s tr o Hr x Hx Hlen.
+  exact (moved_adequate alloc r a p tree n (module_tree_apart wasm f tree Ht) H uo bo Or fuel s tr o Hr x Hx Hlen).
+Qed.
+
+Print Assumptions call_moved_intro.

@@ -1951,6 +1951,60 @@ Definition wres_of (d : option (list pin * fin)) : wres :=
   | None => WBad
   end.
 
+(* `adequate_machine`, saying besides WHERE the machine started: the state
+   `sa` its run starts from is a state the run of the function was in at the
+   path's first instruction (byte `a`). For a rule whose statement is about
+   what a local held THERE (GuardRelease.v's moved credit). *)
+Theorem adequate_machine_at : forall calls alloc p fuel ns s tr o ff a suf wf ws fi,
+  run uo bo O fuel ns s = (tr, o) ->
+  NoDup (poss ns) ->
+  find ff a ns = Some suf ->
+  has p suf = true ->
+  walk calls alloc p wf suf [] = WFound ws fi ->
+  forall x, In (p, x) tr ->
+  exists sa H loc stk v mv gv log below,
+    In (a, sa) tr
+    /\ qrun (hG H) (hmem H) (hret H) (hhav H) (hjv H) uo bo ws
+            (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) = Some (loc, stk, v, mv, gv, log)
+    /\ (forall i, loc i = cloc x i)
+    /\ stk = cstk x ++ below
+    /\ (cev sa <= cev x)%nat.
+Proof.
+  intros calls alloc p fuel ns s tr o ff a suf wf ws fi Hr Hnd Hf Hh Hw x Hx.
+  destruct (arrives uo bo O fuel ns s tr o Hr Hnd ff a suf Hf p x Hx (has_in p suf Hh))
+    as (fuel' & sa & tr' & o' & Hr' & Hx' & Hhd & Hinc).
+  pose (T := fun y : cst => exists q, In (q, y) tr').
+  pose (AC := fun y : cst => exists q, In (q, y) tr' /\ In q (aposs alloc suf)).
+  pose (H0 := mkH (fun _ => cglo sa) (fun _ => mload (cmem sa)) (fun _ => 0) (fun _ _ => 0) (fun _ => 0)).
+  assert (Hrel0 : rel O T AC H0 sa (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []).
+  { cbn [rel]. refine (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ (conj _ _))))))).
+    - intro y. reflexivity.
+    - rewrite app_nil_r. reflexivity.
+    - reflexivity.
+    - reflexivity.
+    - lia.
+    - lia.
+    - intro k. left. reflexivity.
+    - constructor. }
+  pose proof (walk_sim uo bo O T AC calls alloc p fuel' wf suf [] sa tr' o' Hr'
+                (find_nodup ff a ns suf Hf Hnd)
+                (fun q y Hq => ex_intro _ q Hq)
+                (fun q y Hq Ha => ex_intro _ q (conj Hq Ha))
+                H0 (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, []) []
+                eq_refl (conj (le_n 0%nat) (le_n 0%nat)) Hrel0) as Hsim.
+  rewrite Hw in Hsim. cbn [goal_for] in Hsim.
+  destruct (Hsim x Hx') as (H' & c' & below' & Hrun & Hrel).
+  destruct c' as [[[[[loc stk] v] mv] gv] log].
+  destruct Hrel as (Hl & Hs & _).
+  exists sa, H', loc, stk, v, mv, gv, log, below'.
+  split.
+  { apply Hinc. destruct tr' as [|e r]; [discriminate Hhd |]. injection Hhd as ->. left. reflexivity. }
+  split; [exact Hrun |]. split; [exact Hl |]. split; [exact Hs |].
+  (* `x` is an event of the run that started in `sa` *)
+  destruct (run_calls_rise uo bo O fuel' suf sa tr' o' Hr') as (Hfrom & _).
+  exact (Hfrom p x Hx').
+Qed.
+
 (* The same for a statement GuardPath.v's rule proved of a path's BYTES
    (`path_vc`), once the two readings of that path are the same: the one off
    the bytes of the window (`pdec`), and the one off the function's tree
