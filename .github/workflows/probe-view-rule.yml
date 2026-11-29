@@ -35,6 +35,10 @@ jobs:
           if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
           echo "$BIN" >> "$GITHUB_PATH"
       - name: Build, cut and ask the kernel
+        env:
+          # Four frames hold 252 to 1,020 release calls: the one statement about such a frame
+          # takes the kernel longer than the 300 s every other statement fits in.
+          VIEW_GOAL_SECONDS: "1800"
         run: bash scripts/probe-view-rule.sh "$RUNNER_TEMP/views"
       - name: Upload the verdicts
         if: always()
