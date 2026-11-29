@@ -52,8 +52,9 @@ that is not a number.
       the two engines against each other, state by state.
 
 The control (cut by `gen`, written by `goals`, read by `verdict`): bodies made WRONG on purpose
-(the condition of a `br_if` or of an `if` turned round, a loop read as a block), each put to
-the kernel with the engine's numbers for the body as it is. The test is worth what it notices:
+(the condition of a `br_if` or of an `if` turned round, a loop read as a block, a `br` that
+leaves one block more, a `br_table` with its first target and its default exchanged), each put
+to the kernel with the engine's numbers for the body as it is. The test is worth what it notices:
 a wrong instruction the states do not come to, or come to with the same end either way, leaves
 the same number.
 
@@ -298,8 +299,13 @@ def wrong_bodies(body, ins):
     the module reader cut them."""
     base = ins[0].at
     out, done = [], set()
+    open_blocks = 0
     for x in ins:
         at = x.at - base
+        if x.op in (0x02, 0x03, 0x04):
+            open_blocks += 1
+        elif x.op == 0x0B:
+            open_blocks -= 1
         if x.op == 0x0D and "branch" not in done:
             out.append((f"the condition of the br_if at byte {at} turned round", at, 1, body[:at] + b"\x45" + body[at:]))
             done.add("branch")
@@ -310,6 +316,23 @@ def wrong_bodies(body, ins):
         if x.op == 0x04 and "if" not in done:
             out.append((f"the condition of the if at byte {at} turned round", at, 1, body[:at] + b"\x45" + body[at:]))
             done.add("if")
+        # A branch by depth that leaves one block MORE (a block of the body, not the
+        # function): shows whenever a run comes to it, unless both labels lead to the same
+        # end. (One block fewer was tried first: a `br` out of a loop then restarts it, the
+        # run does not end, and the kernel gives no number -- noticed, but not by a number.)
+        if x.op == 0x0C and "br" not in done and x.imm + 1 < open_blocks and x.imm + 1 < 128 and x.end - x.at == 2:
+            out.append((f"the depth of the br at byte {at} one more", at, 1,
+                        body[:at + 1] + bytes([x.imm + 1]) + body[at + 2:]))
+            done.add("br")
+        # A `br_table` whose first target and default are exchanged: shows when the index is 0
+        # or past the table.
+        if x.op == 0x0E and "br_table" not in done and len(x.imm) >= 2 and len(x.imm) - 1 < 128 \
+                and all(d < 128 for d in x.imm) and x.imm[0] != x.imm[-1] and x.end - x.at == 2 + len(x.imm):
+            first, last = at + 2, at + 1 + len(x.imm)
+            wb = bytearray(body)
+            wb[first], wb[last] = wb[last], wb[first]
+            out.append((f"the first target and the default of the br_table at byte {at} exchanged", at, 1, bytes(wb)))
+            done.add("br_table")
     return out
 
 
@@ -398,7 +421,8 @@ def gen(out, seed, cap, nstates, listing, mdir):
           f"in a module of stand-ins, {len(seen)} distinct; {len(keys)} taken, {nstates} states each")
     kinds = collections.Counter(seen[k][1] for k in keys)
     print("  taken: " + "; ".join(f"{k} {n}" for k, n in sorted(kinds.items()))
-          + f"; with a loop {sum(1 for k in keys if 3 in seen[k][3])}; bodies made wrong for the control {len(wrong)}")
+          + f"; with a loop {sum(1 for k in keys if 3 in seen[k][3])}; with a br {sum(1 for k in keys if 0x0C in seen[k][3])}"
+          + f"; with a br_table {sum(1 for k in keys if 0x0E in seen[k][3])}; bodies made wrong for the control {len(wrong)}")
     print("  not taken: " + "; ".join(f"{k} {n}" for k, n in why.most_common()))
 
 
@@ -626,14 +650,15 @@ def verdict(out, gdir, engine):
         for what, code in zip(whats, codes):
             label = {"1": labels[0], "2": labels[1], "0": labels[2], "4": labels[3], "3": labels[4]}.get(code, labels[5])
             how[label] += 1
-            kinds["br_if" if "of the br_if" in what else "loop" if ": the loop" in what else "if"][label] += 1
+            kinds["br_if" if "of the br_if" in what else "loop" if ": the loop" in what
+                  else "br_table" if "of the br_table" in what else "br" if "of the br at" in what else "if"][label] += 1
             if code == "0":
                 missed.append(what)
     total = sum(how.values())
     tried = how[labels[0]] + how[labels[1]] + how[labels[2]]
     print(f"   the control: {total} body(ies) made wrong on purpose, each put to the kernel with the engine's "
           f"numbers for the body as it is: " + "; ".join(f"{k} {how[k]}" for k in labels))
-    for kind in ("br_if", "loop", "if"):
+    for kind in ("br_if", "loop", "if", "br", "br_table"):
         print(f"     a wrong {kind}: " + "; ".join(f"{k} {kinds[kind][k]}" for k in labels))
     for nm in missed[:30]:
         print(f"   NOT NOTICED {nm}")
