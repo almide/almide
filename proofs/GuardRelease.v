@@ -310,26 +310,29 @@ Fixpoint arms (fuel : nat) (body : list Z) (p q : nat) : bool :=
    release once. The two calls are not in two arms of one `if`, and no run
    goes through both: after the first, the function is left.
 
-   `exits`: from the instruction at the head of `bs` on, the instructions
-   that follow in its block -- none opens or closes a block, none branches --
-   come to `return`, `unreachable` or a tail call. A run that reaches the
-   head runs nothing of this function after that instruction. *)
-Fixpoint exits (fuel : nat) (bs : list Z) : bool :=
+   `exit_at`: from the instruction at the head of `bs` (byte `pos`) on, the
+   instructions that follow in its block -- none opens or closes a block,
+   none branches -- come to `return`, `unreachable` or a tail call, at the
+   byte the answer gives. A run that reaches the head runs every instruction
+   up to that one, and nothing of this function after it: a call BEFORE that
+   byte is on the same way (two releases there are two releases of one run),
+   a call AFTER it is not. *)
+Fixpoint exit_at (fuel : nat) (bs : list Z) (pos : nat) : option nat :=
   match fuel with
-  | O => false
+  | O => None
   | S f =>
       match bs with
-      | [] => false
+      | [] => None
       | op :: _ =>
-          if (op =? 0) || (op =? 15) || (op =? 18) || (op =? 19) then true
-          else if (op =? 12) || (op =? 13) || (op =? 14) then false
+          if (op =? 0) || (op =? 15) || (op =? 18) || (op =? 19) then Some pos
+          else if (op =? 12) || (op =? 13) || (op =? 14) then None
           else
             match step1t bs with
-            | Some (WOpen, _) => false
-            | Some (WElse, _) => false
-            | Some (WEnd, _) => false
-            | Some (_, r) => exits f r
-            | None => false
+            | Some (WOpen, _) => None
+            | Some (WElse, _) => None
+            | Some (WEnd, _) => None
+            | Some (_, r) => exit_at f r (pos + (length bs - length r))
+            | None => None
             end
       end
   end.
@@ -360,13 +363,18 @@ Fixpoint loop_holds (fuel : nat) (bs : list Z) (pos p q : nat) (open : list bool
         end
   end.
 
-(* `p < q`: the two arms of one `if`; or `p` on a way out, and no loop holds
-   both (then `q` did not run before `p` either). *)
+(* `p < q`: the two arms of one `if`; or `p` on a way out that is left BEFORE
+   `q` (the instruction that leaves stands at a byte below `q`), and no loop
+   holds both (then `q` did not run before `p` either). *)
 Definition apart (fuel : nat) (body : list Z) (p q : nat) : bool :=
   (* `if`, not `||` and `&&`: a walk is made only when the one before it did
      not settle the answer *)
   if arms fuel body p q then true
-  else if exits fuel (skipn p body) then negb (loop_holds fuel body 0 p q []) else false.
+  else
+    match exit_at fuel (skipn p body) p with
+    | Some x => if (x <? q)%nat then negb (loop_holds fuel body 0 p q []) else false
+    | None => false
+    end.
 
 Fixpoint distinct_from (body : list Z) (p e : nat)
                        (rest : list ((nat * nat * Z) * rcert)) : bool :=

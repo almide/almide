@@ -21,7 +21,7 @@ are matched to events: a named event takes a call handed what its name stands fo
 one any call; two calls may take the same event when no run goes through both as the rule
 reads it -- they stand in the two arms of one `if`, or the earlier one is on a way out of the
 function (`return`, `unreachable` or a tail call follows in its block, no branch and no block
-between) and no loop holds both.
+between), the later one stands after the instruction that leaves, and no loop holds both.
 
 Prints, once a module,
 
@@ -278,22 +278,26 @@ def main():
                     a[o] = 0 if el is None or j < el else 1
             arm[j] = a
 
-        def exits(p):
-            # As GuardRelease.v's `exits`: from p on, the instructions of its block come to
-            # `return`, `unreachable` or a tail call with no branch and no block between.
+        def exit_at(p):
+            # As GuardRelease.v's `exit_at`: from p on, the instructions of its block come to
+            # `return`, `unreachable` or a tail call with no branch and no block between;
+            # the instruction that leaves, or None.
             for k in range(p, len(ins)):
                 if ins[k].op in (0x00, 0x0F, 0x12, 0x13):
-                    return True
+                    return k
                 if ins[k].op in (0x02, 0x03, 0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x0E):
-                    return False
-            return False
+                    return None
+            return None
 
         def apart(p, q):
             # p before q: some `if` holds p in its first arm and q in its second; or p is on a
-            # way out of the function and no loop holds both (GuardRelease.v's `apart`)
+            # way out of the function that is left BEFORE q (a q up to the instruction that
+            # leaves is on the same way: two releases of one run) and no loop holds both
+            # (GuardRelease.v's `apart`)
             if any(s == 0 and arm[q].get(o) == 1 for o, s in arm[p].items()):
                 return True
-            return exits(p) and not any(ins[o].op == 0x03 and o < p and q < e for o, e in sh.end.items())
+            x = exit_at(p)
+            return x is not None and x < q and not any(ins[o].op == 0x03 and o < p and q < e for o, e in sh.end.items())
 
         def fits(j, e):
             if evs[e] is None:
