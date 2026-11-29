@@ -1612,6 +1612,14 @@ Proof.
   - reflexivity.
 Qed.
 
+(* The number a path gives the memory its access finds: how many times the
+   path's instructions may have written memory. *)
+Definition now_mem (ws : list pin) : option nat :=
+  match prun ws (mkP [] [] [] 0%nat 0%nat 0%nat []) with
+  | Some s => Some (pmem s)
+  | None => None
+  end.
+
 Section Adequate.
 
 Variable uo : Z -> Z -> Z.
@@ -1621,20 +1629,23 @@ Variable O : orc.
 (* What a statement says of the run, in the run's own terms. `x`: the state
    the access is come to in. `lo`, `n`: the range it reads or writes.
 
-   `WLen h _`: the range lies in the payload of the block local `h` points
+   `WLen h v`: the range lies in the payload of the block local `h` points
    at, by the length that block's header holds in a memory the run had at
-   an instruction (`y`).
+   an instruction (`y`). When `v` is the number the path gives the memory
+   the access itself finds (`now`: nothing on the path writes memory after
+   it), that memory is the one the access finds: `y` is `x`.
 
    `WFresh _`: the range lies in a block of `sz` bytes at the address a call
    left, where `sz` is what was on top of the stack when the run came to
    that call (`y`; the call is the one the run made as its `cev y`-th).
 
-   The proof takes `y` from the way to the access; the statement says only
-   that it is a state of the run. *)
-Definition says (w : why) (tr : trace) (x : cst) (lo n : Z) : Prop :=
+   Otherwise the proof takes `y` from the way to the access; the statement
+   says only that it is a state of the run. *)
+Definition says (now : option nat) (w : why) (tr : trace) (x : cst) (lo n : Z) : Prop :=
   match w with
-  | WLen h _ =>
+  | WLen h v =>
       exists q y, In (q, y) tr
+        /\ (now = Some v -> y = x)
         /\ inside (mload (cmem y) 40 (u32 (cloc x h) + 4)) (cloc x h) lo n
   | WFresh _ =>
       exists q y sz, In (q, y) tr
@@ -1661,7 +1672,7 @@ Theorem adequate : forall calls alloc p fuel ns s tr o ff a suf wf ws fi dst w p
      (forall v a', 0 <= mem v 40 a' < M32) -> vc_body L0 G mem ret hav jv uo' bo' pl) ->
   forall x, In (p, x) tr ->
   (needs fi <= length (cstk x))%nat ->
-  exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says w tr x lo n.
+  exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says (now_mem ws) w tr x lo n.
 Proof.
   intros calls alloc p fuel ns s tr o ff a suf wf ws fi dst w pl Hr Hnd Hf Hh Hw Hp Hv x Hx Hlen.
   destruct (arrives uo bo O fuel ns s tr o Hr Hnd ff a suf Hf p x Hx (has_in p suf Hh))
@@ -1693,13 +1704,29 @@ Proof.
               ws fi dst w pl (cstk sa) loc stk v mv gv log Hp
               (Hv (cloc sa) (hG H') (hmem H') (hret H') (hhav H') (hjv H') uo bo Hrange)
               Hrun) as (lo & n & Hc & Hcl).
+  (* the number the path gives the memory the access finds *)
+  assert (Hnow : now_mem ws = Some mv).
+  { unfold now_mem. pose proof Hp as Hp'. unfold pplan in Hp'.
+    destruct (prun ws (mkP [] [] [] 0%nat 0%nat 0%nat [])) as [sp|] eqn:Es; [| discriminate Hp'].
+    assert (S0 : sim (cloc sa) (hG H') (hmem H') (hret H') (hhav H') (hjv H') uo bo (cstk sa)
+                     (mkP [] [] [] 0%nat 0%nat 0%nat []) (cloc sa, cstk sa, 0%nat, 0%nat, 0%nat, [])).
+    { cbn [sim penv pstk pfacts pver pmem pglo pallocs map app den_log plook pden].
+      repeat split; auto. }
+    pose proof (prun_sound (cloc sa) (hG H') (hmem H') (hret H') (hhav H') (hjv H') uo bo
+                  ws (cstk sa) _ _ sp _ S0 Es Hrun) as Hsim'.
+    cbn [sim] in Hsim'. destruct Hsim' as (_ & _ & _ & _ & Epm & _ & _).
+    rewrite Epm. reflexivity. }
   exists lo, n. split.
   - rewrite Hs in Hc. rewrite (crange_app fi dst (cstk x) below' Hlen) in Hc. exact Hc.
   - destruct w as [h vh | k]; cbn [claim] in Hcl; cbn [says].
     + rewrite (Hl h) in Hcl.
-      destruct (HI vh) as [E | (y & (q & Hq) & E)]; rewrite E in Hcl.
-      * exists p, x. split; [exact Hx | exact Hcl].
-      * exists q, y. split; [exact (Hinc _ Hq) | exact Hcl].
+      destruct (Nat.eq_dec vh mv) as [-> | Hne].
+      * rewrite Hm in Hcl. exists p, x.
+        split; [exact Hx |]. split; [intros _; reflexivity | exact Hcl].
+      * destruct (HI vh) as [E | (y & (q & Hq) & E)]; rewrite E in Hcl.
+        -- exists p, x. split; [exact Hx |]. split; [intros _; reflexivity | exact Hcl].
+        -- exists q, y. split; [exact (Hinc _ Hq) |]. split; [| exact Hcl].
+           intro E'. rewrite Hnow in E'. injection E' as E'. exfalso. apply Hne. symmetry. exact E'.
     + destruct Hcl as (sz & Hin & Hins).
       unfold allocs in HA. rewrite Forall_forall in HA.
       destruct (HA (k, sz) Hin) as (Hk & y & (q & Hq) & Hy & E).
@@ -1729,7 +1756,7 @@ Theorem adequate_path : forall alloc p fuel ns s tr o ff a suf wf bs rest dst w,
     pdec alloc (S (length bs + length rest)) bs rest [] = Some (ws, fi)
     /\ forall x, In (p, x) tr ->
        (needs fi <= length (cstk x))%nat ->
-       exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says w tr x lo n.
+       exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says (now_mem ws) w tr x lo n.
 Proof.
   intros alloc p fuel ns s tr o ff a suf wf bs rest dst w Hr Hnd Hf Hh Hvc Hw.
   unfold path_vc in Hvc.
@@ -1816,7 +1843,7 @@ Theorem adequate_same : forall alloc a p tree bs rest dst w,
          run uo bo O fuel tree s = (tr, o) ->
          forall x, In (p, x) tr ->
          (needs fi <= length (cstk x))%nat ->
-         exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says O w tr x lo n.
+         exists lo n, crange fi dst (cstk x) = Some (lo, n) /\ says O (now_mem ws) w tr x lo n.
 Proof.
   intros alloc a p tree bs rest dst w Hinc (ws & fi & Ht & Ed) Hvc.
   unfold tree_reading in Ht.
@@ -1831,6 +1858,14 @@ Proof.
 Qed.
 
 Print Assumptions adequate_same.
+
+(* The same number for a path's bytes: a statement `WLen h v` with this `v`
+   is about the memory the access itself finds. *)
+Definition now_of (alloc : Z) (bs rest : list Z) : option nat :=
+  match pdec alloc (S (length bs + length rest)) bs rest [] with
+  | Some (ws, _) => now_mem ws
+  | None => None
+  end.
 
 Ltac same_auto :=
   lazymatch goal with
@@ -1874,7 +1909,7 @@ Example a_copy_into_a_fresh_block_in_every_run :
     run uo bo O fuel ex_tree s = (tr, o) ->
     forall x, In (23%nat, x) tr ->
     (3 <= length (cstk x))%nat ->
-    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O (WFresh 0) tr x lo n.
+    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O None (WFresh 0) tr x lo n.
 Proof.
   intros uo bo O fuel s tr o Hr x Hx Hlen.
   assert (Hnd : NoDup (poss ex_tree)) by (apply incb_nodup; vm_compute; reflexivity).
@@ -1986,7 +2021,7 @@ Example a_copy_into_a_fresh_block_by_the_three_computations :
     run uo bo O fuel ex_tree2 s = (tr, o) ->
     forall x, In (23%nat, x) tr ->
     (3 <= length (cstk x))%nat ->
-    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O (WFresh 0) tr x lo n.
+    exists lo n, crange FCopy true (cstk x) = Some (lo, n) /\ says O None (WFresh 0) tr x lo n.
 Proof.
   intros uo bo O fuel s tr o Hr x Hx Hlen.
   assert (Hinc : incb (poss ex_tree2) = true) by (vm_compute; reflexivity).

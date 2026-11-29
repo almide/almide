@@ -14,6 +14,11 @@ compiles and prints what the kernel could show:
   ADQ <function> read | unread          the body is a tree (`tree_of ... = Some tree`)
   ADQ <function> apart | not-apart      no two instructions at one byte (`incb (poss tree)`)
   ADQ <function> <instruction> same     `same_reading`: the two readings are one path
+  ADQ <function> <instruction> now (Some <v>)
+                                        (after `same`) the number the path gives the memory the
+                                        access finds, as the kernel computes it (`now_of`): a
+                                        statement about a length word in memory <v> is about the
+                                        memory the access itself finds
   ADQ <function> <instruction> unread   the tree gives no path here (`tree_reading = WBad`)
   ADQ <function> <instruction> differs  neither could be shown
 
@@ -95,9 +100,12 @@ def main():
                 if bytes(int(x) for x in raw) != m.bytes[ins[first].at:ins[at].end]:
                     sys.exit(f"{cut}: function {func} instruction {at}: the window is not the body's bytes")
                 a, p = ins[first].at - base, ins[at].at - base
-                out.append(f"  tryif (assert (same_reading {alloc} {a}%nat {p}%nat tree\n"
-                           f"           {lit(raw)}\n           {lit(rest)}) by same_auto)\n"
-                           f"  then idtac \"ADQ\" \"{func}\" \"{at}\" \"same\"\n"
+                out.append(f"  let bs := constr:({lit(raw)}) in\n"
+                           f"  let rs := constr:({lit(rest) if rest else '(@nil Z)'}) in\n"
+                           f"  tryif (assert (same_reading {alloc} {a}%nat {p}%nat tree bs rs) by same_auto)\n"
+                           f"  then (idtac \"ADQ\" \"{func}\" \"{at}\" \"same\";\n"
+                           f"        let d := eval vm_compute in (now_of {alloc} bs rs) in\n"
+                           f"        idtac \"ADQ\" \"{func}\" \"{at}\" \"now\" d)\n"
                            f"  else tryif (assert (tree_reading {alloc} {a}%nat {p}%nat tree = WBad) by (vm_compute; reflexivity))\n"
                            f"  then idtac \"ADQ\" \"{func}\" \"{at}\" \"unread\"\n"
                            f"  else idtac \"ADQ\" \"{func}\" \"{at}\" \"differs\".\n")

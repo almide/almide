@@ -26,9 +26,12 @@ totals. With <ranges.tsv> (path_verdicts.py's), also: of the ranges the path rul
 many lie on a path that is `same`.
 """
 import collections
-import glob
 import os
+import re
 import sys
+
+NOW = re.compile(r"now \(Some (\d+)")
+LEN = re.compile(r"^L\d+\.(\d+)$")
 
 
 def main():
@@ -41,7 +44,7 @@ def main():
     funcs = collections.OrderedDict()
     for label, func, _at in asked:
         funcs.setdefault((label, func), None)
-    fstate, pstate, secs = {}, {}, []
+    fstate, pstate, pnow, secs = {}, {}, {}, []
     for label, func in funcs:
         base = f"{adq}/{label}/F_{func}"
         if not os.path.exists(base + ".rc"):
@@ -64,6 +67,10 @@ def main():
                     apart = apart or t[2] == "apart"
                 elif len(t) == 4 and t[0] == "ADQ" and t[1] == func:
                     pstate[(label, func, t[2])] = t[3]
+                elif len(t) >= 5 and t[0] == "ADQ" and t[1] == func and t[3] == "now":
+                    m = NOW.search(line)
+                    if m:
+                        pnow[(label, func, t[2])] = m.group(1)
         fstate[(label, func)] = "ok" if read and apart else "not a tree"
     verdict, rows = {}, []
     for label, func, at in asked:
@@ -90,22 +97,39 @@ def main():
           + (f" (same: {100.0 * pc['same'] / n:.1f}%)" if n else ""))
     if ranges_path == "-":
         return
-    by, proved = collections.Counter(), 0
+    by, kind, proved = collections.Counter(), collections.Counter(), 0
     acc_all, acc_same = set(), set()
     for line in open(ranges_path, encoding="utf-8"):
         t = line.rstrip("\n").split("\t")
-        if len(t) < 7 or t[6] != "proved":
+        if len(t) < 8 or t[6] != "proved":
             continue
         proved += 1
-        v = verdict.get((t[0], t[1], t[2]), "no answer")
+        key = (t[0], t[1], t[2])
+        v = verdict.get(key, "no answer")
         by[v] += 1
-        acc_all.add((t[0], t[1], t[2]))
-        if v == "same":
-            acc_same.add((t[0], t[1], t[2]))
+        acc_all.add(key)
+        if v != "same":
+            continue
+        acc_same.add(key)
+        # What the statement that counted is about, by the number the kernel printed.
+        m = LEN.match(t[7])
+        if t[7].startswith("F"):
+            kind["a block the path allocated"] += 1
+        elif m and key in pnow and m.group(1) == pnow[key]:
+            kind["a length word in the memory the access finds"] += 1
+        elif m and key in pnow:
+            kind["a length word in an earlier memory"] += 1
+        else:
+            kind["not told"] += 1
     print(f"== of the {proved} range(s) the path rule proved: " + "; ".join(f"{k} {by[k]}" for k in order)
           + (f" (same: {100.0 * by['same'] / proved:.1f}%)" if proved else ""))
     print(f"== of the {len(acc_all)} access(es) with a proved range: {len(acc_same)} on a path that is same"
           + (f" ({100.0 * len(acc_same) / len(acc_all):.1f}%)" if acc_all else ""))
+    print(f"== the {by['same']} proved range(s) on a path that is same, by what the statement is about: "
+          + "; ".join(f"{k} {kind[k]}" for k in ("a block the path allocated", "a length word in the memory the access finds",
+                                                 "a length word in an earlier memory", "not told")))
+    print("   (the theorem says of the first two what the access itself finds; a length word in an earlier memory is"
+          " carried to the access by path_verdicts.py and the heap model, not by a theorem)")
 
 
 if __name__ == "__main__":
