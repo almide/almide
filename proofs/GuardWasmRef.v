@@ -68,6 +68,7 @@ Inductive plain : Type :=
   | QGGet (g : Z)
   | QGSet (g : Z)
   | QConst (z : Z)
+  | QFConst (z : Z)   (* the bits of a float constant: the same push, told apart for readers that are *)
   | QUn (op : Z)
   | QBin (op : Z)
   | QLoad (op off : Z)
@@ -128,8 +129,8 @@ Definition plain1 (bs : list Z) : option (plain * list Z) :=
         match sleb 5 r with Some (z, r') => Some (QConst (z mod M32), r') | None => None end
       else if op =? 66 then
         match sleb 10 r with Some (z, r') => Some (QConst (z mod M64), r') | None => None end
-      else if op =? 67 then match le_bytes 4 r with Some (z, r') => Some (QConst z, r') | None => None end
-      else if op =? 68 then match le_bytes 8 r with Some (z, r') => Some (QConst z, r') | None => None end
+      else if op =? 67 then match le_bytes 4 r with Some (z, r') => Some (QFConst z, r') | None => None end
+      else if op =? 68 then match le_bytes 8 r with Some (z, r') => Some (QFConst z, r') | None => None end
       else if op =? 26 then Some (QDrop, r)
       else if op =? 27 then Some (QSelect, r)
       else if op =? 252 then
@@ -459,6 +460,7 @@ Definition pstep1 (i : plain) (s : cst) : option cst :=
       | [] => None
       end
   | QConst z => put (z :: cstk s)
+  | QFConst z => put (z :: cstk s)
   | QUn op =>
       match cstk s with
       | a :: r => put (usem uo (uop_of op) a :: r)

@@ -28,8 +28,10 @@
    written is forgotten, and GuardWasmFrame.v proves it wrote nothing else),
    and a loop entered (what its whole body may write is forgotten at its
    head: every turn starts in the state the loop was entered in but for
-   that). An `if` that leaves a value is not read yet when the path passes
-   it (`walk` answers `WBad`, and nothing is claimed of that path).
+   that), and an `if` that leaves a value, passed (the value is the one the
+   condition picks when both arms only compute, an unknown one otherwise).
+   For any other shape `walk` answers `WBad`, and nothing is claimed of that
+   path.
 
    Not here: that the tree is the function's (`parse_body` of its bytes),
    which the statement about a path says by computing it; the heap model
@@ -52,6 +54,7 @@ Definition pins (i : plain) (acc : list pin) : list pin :=
   | QGGet g => PGlobal g :: acc
   | QGSet _ => PGSet :: acc
   | QConst z => PConst z :: acc
+  | QFConst z => PConst z :: acc
   | QUn op => PUn (uop_of op) :: acc
   | QBin op => PBin (bop_of op) :: acc
   | QLoad op off => PLoad op off :: acc
@@ -105,7 +108,8 @@ Qed.
 (* An arm that only computes, as GuardPath.v's `parm` reads one off the
    bytes: its instructions (onto `acc`), how many values it leaves, and the
    locals it assigned. `bad`: locals it may not read unless it assigned them
-   itself first. *)
+   itself first. A float constant is not among the instructions `parm`
+   reads, so it is not among these either. *)
 Fixpoint parm_tree (ns : list node) (acc : list pin) (depth : Z) (xs bad : list Z)
   : option (list pin * Z * list Z) :=
   match ns with
@@ -139,6 +143,28 @@ Definition pure_tree (thn els : list node) (acc : list pin) : option (list pin *
       else None
   | None => None
   end.
+
+(* What the path machine runs after both arms: the pick, then the locals
+   either arm assigned are forgotten (when there are any). *)
+Definition pick_tail (txs : list Z) (acc2 : list pin) : list pin :=
+  match txs with
+  | [] => PPick :: acc2
+  | _ :: _ => PHavoc txs false false false :: PPick :: acc2
+  end.
+
+Definition pick_forget (txs : list Z) : list pin :=
+  match txs with
+  | [] => []
+  | _ :: _ => [PHavoc txs false false false]
+  end.
+
+Lemma pick_tail_rev : forall txs acc2,
+  rev (pick_tail txs acc2) = rev acc2 ++ [PPick] ++ pick_forget txs.
+Proof.
+  intros txs acc2. destruct txs; cbn [pick_tail pick_forget rev app].
+  - reflexivity.
+  - rewrite <- app_assoc. reflexivity.
+Qed.
 
 Inductive wres : Type :=
   | WFound (ws : list pin) (f : fin)   (* the access is here: the path's instructions, and it *)
@@ -242,11 +268,10 @@ Fixpoint walk (fuel : nat) (ns : list node) (acc : list pin) : wres :=
                       | None => WBad
                       end
                     else
-                      (* it leaves a value: an unknown one, unless both arms
-                         only compute (GuardPath.v then picks between their
-                         values; not read here yet) *)
+                      (* it leaves a value: the one the condition picks when
+                         both arms only compute, an unknown one otherwise *)
                       match pure_tree thn els acc with
-                      | Some _ => WBad
+                      | Some (acc2, txs) => walk f r (pick_tail txs acc2)
                       | None =>
                           match wsum f thn ([], false, false) with
                           | Some a1 =>
@@ -518,6 +543,10 @@ Proof.
     injection Hp as <-. exists H, (loc, z :: cstk s ++ below, v, mv, gv, log).
     split; [apply agree_refl |]. split; [reflexivity |].
     cbn [rel cloc cstk cmem cglo app]. repeat split; assumption.
+  - (* a float constant *)
+    injection Hp as <-. exists H, (loc, z :: cstk s ++ below, v, mv, gv, log).
+    split; [apply agree_refl |]. split; [reflexivity |].
+    cbn [rel cloc cstk cmem cglo app]. repeat split; assumption.
   - (* unary *)
     destruct (cstk s) as [|a r] eqn:Es; [discriminate Hp |]. injection Hp as <-.
     exists H, (loc, usem uo (uop_of op) a :: r ++ below, v, mv, gv, log).
@@ -577,6 +606,46 @@ Qed.
    with its values `vals` on the stack `outer` it was entered on, and wrote
    nothing but what `xs`, `m`, `g` list: the path machine's forgetting stands
    for it, in surroundings that hold what the run then has. *)
+Lemma havoc_sim0 : forall xs m g (res : bool) s s1 vals outer H loc v mv gv log below,
+  T s -> snaps H s ->
+  (forall x, inb x xs = false -> loc x = cloc s1 x) ->
+  (m = false -> hmem H mv = mload (cmem s1)) ->
+  (g = false -> hG H gv = cglo s1) ->
+  (m = false -> cmem s1 = cmem s) ->
+  (mv <= v)%nat -> (gv <= v)%nat -> allocs H log v ->
+  length vals = arity res -> cstk s1 = vals ++ outer ->
+  exists H' c',
+    agree v H H'
+    /\ hrun uo bo H' [PHavoc xs m g res] (loc, outer ++ below, v, mv, gv, log) = Some c'
+    /\ rel H' s1 c' below.
+Proof.
+  intros xs m g res s s1 vals outer H loc v mv gv log below HT HI Hl Hm Hg Fm Wm Wg HA Hlen Hstk.
+  set (H' := after_block H v m g s1 (hd 0 vals)).
+  exists H', (fun y => if inb y xs then hhav H' v y else loc y,
+              (if res then hjv H' v :: outer ++ below else outer ++ below),
+              S v, (if m then S v else mv), (if g then S v else gv), log).
+  split; [apply agree_after |]. split; [reflexivity |].
+  rel_split.
+  - intro x. unfold H'. rewrite after_hav. destruct (inb x xs) eqn:E; [reflexivity |].
+    exact (Hl x E).
+  - unfold H'. rewrite after_jv, Hstk.
+    destruct res; cbn [arity] in Hlen.
+    + destruct vals as [|a [|b r]]; cbn [length] in Hlen; try discriminate Hlen. reflexivity.
+    + destruct vals; [reflexivity | discriminate Hlen].
+  - unfold H'. destruct m.
+    + apply after_mem_new.
+    + rewrite after_mem_old. exact (Hm eq_refl).
+  - unfold H'. destruct g.
+    + apply after_glo_new.
+    + rewrite after_glo_old. exact (Hg eq_refl).
+  - destruct m; lia.
+  - destruct g; lia.
+  - unfold H', after_block. destruct m.
+    + destruct g; cbv beta iota zeta; exact (snaps_set_mem _ s s1 (S v) _ HI HT eq_refl).
+    + destruct g; cbv beta iota zeta; exact (snaps_keep H s s1 HI (Fm eq_refl)).
+  - apply (allocs_keep H _ log v (S v) HA); [lia |]. intros k Hk. unfold H'. apply after_ret.
+Qed.
+
 Lemma havoc_sim : forall xs m g (res : bool) s s1 vals outer H loc v mv gv log below,
   T s ->
   (forall x, loc x = cloc s x) ->
@@ -591,30 +660,316 @@ Lemma havoc_sim : forall xs m g (res : bool) s s1 vals outer H loc v mv gv log b
 Proof.
   intros xs m g res s s1 vals outer H loc v mv gv log below HT Hl Hm Hg Wm Wg HI HA
          (Fx & Fm & Fg) Hlen Hstk.
-  set (H' := after_block H v m g s1 (hd 0 vals)).
-  exists H', (fun y => if inb y xs then hhav H' v y else loc y,
-              (if res then hjv H' v :: outer ++ below else outer ++ below),
-              S v, (if m then S v else mv), (if g then S v else gv), log).
-  split; [apply agree_after |]. split; [reflexivity |].
-  rel_split.
-  - intro x. unfold H'. rewrite after_hav. destruct (inb x xs) eqn:E; [reflexivity |].
-    rewrite (Hl x). symmetry. exact (Fx x E).
-  - unfold H'. rewrite after_jv, Hstk.
-    destruct res; cbn [arity] in Hlen.
-    + destruct vals as [|a [|b r]]; cbn [length] in Hlen; try discriminate Hlen. reflexivity.
-    + destruct vals; [reflexivity | discriminate Hlen].
-  - unfold H'. destruct m.
-    + apply after_mem_new.
-    + rewrite after_mem_old, Hm, (Fm eq_refl). reflexivity.
-  - unfold H'. destruct g.
-    + apply after_glo_new.
-    + rewrite after_glo_old, Hg, (Fg eq_refl). reflexivity.
-  - destruct m; lia.
-  - destruct g; lia.
-  - unfold H', after_block. destruct m.
-    + destruct g; cbv beta iota zeta; exact (snaps_set_mem _ s s1 (S v) _ HI HT eq_refl).
-    + destruct g; cbv beta iota zeta; exact (snaps_keep H s s1 HI (Fm eq_refl)).
-  - apply (allocs_keep H _ log v (S v) HA); [lia |]. intros k Hk. unfold H'. apply after_ret.
+  apply (havoc_sim0 xs m g res s s1 vals outer H loc v mv gv log below HT HI); try assumption.
+  - intros x E. rewrite (Hl x). symmetry. exact (Fx x E).
+  - intro E. rewrite Hm, (Fm E). reflexivity.
+  - intro E. rewrite Hg, (Fg E). reflexivity.
+Qed.
+
+(* ── an `if` whose arms only compute ──
+
+   GuardPath.v reads such an `if` as: the first arm's instructions, then the
+   second's, both on the path machine, and the value picked by the
+   condition. The run took one arm. The arm it took, the machine mirrors
+   (`arm_mirror`): the same values, the same locals. The other arm the
+   machine runs alone, and it changes nothing but the locals it assigns
+   (`arm_mirror` again, from the machine's own state); the second arm is
+   not let read a local the first assigned, and after both every local
+   either assigned is forgotten. *)
+Fixpoint arm_exec (ns : list node) (s : cst) : option cst :=
+  match ns with
+  | [] => Some s
+  | NPlain _ i :: r =>
+      match pstep1 uo bo i s with
+      | Some s' => arm_exec r s'
+      | None => None
+      end
+  | _ => None
+  end.
+
+Lemma parm_xs_mono : forall ns acc d xs bad acc' d' xs',
+  parm_tree ns acc d xs bad = Some (acc', d', xs') ->
+  forall y, inb y xs = true -> inb y xs' = true.
+Proof.
+  induction ns as [|n r IH]; intros acc d xs bad acc' d' xs' P y Hy; cbn [parm_tree] in P.
+  - injection P as _ _ <-. exact Hy.
+  - destruct n as [pos i| | | | | | | | | |]; try discriminate P.
+    destruct i; try discriminate P;
+      repeat match type of P with
+             | (if ?b then _ else _) = _ => destruct b; try discriminate P
+             end;
+      apply (IH _ _ _ _ _ _ _ P y); try exact Hy; cbn [inb]; rewrite Hy; apply orb_true_r.
+Qed.
+
+(* A run of such an arm is `arm_exec`, when it has the fuel. *)
+Lemma run_arm : forall ns acc d xs bad R,
+  parm_tree ns acc d xs bad = Some R ->
+  forall fuel s t o, run uo bo O fuel ns s = (t, o) ->
+  o = OFuel \/ match arm_exec ns s with Some s' => o = ONext s' | None => o = OTrap end.
+Proof.
+  induction ns as [|n r IH]; intros acc d xs bad R P fuel s t o Hr.
+  - destruct fuel; cbn [run] in Hr; injection Hr as _ <-; [left | right]; reflexivity.
+  - destruct fuel as [|f]; cbn [run] in Hr; [injection Hr as _ <-; left; reflexivity |].
+    cbn [parm_tree] in P. destruct n as [pos i| | | | | | | | | |]; try discriminate P.
+    cbn [node_run] in Hr. cbn [arm_exec].
+    destruct (pstep1 uo bo i s) as [s'|] eqn:Ei; cbv beta iota in Hr.
+    + destruct (run uo bo O f r s') as [t2 o2] eqn:E2. injection Hr as _ <-.
+      destruct i; try discriminate P;
+        repeat match type of P with
+               | (if ?b then _ else _) = _ => destruct b; try discriminate P
+               end;
+        exact (IH _ _ _ _ _ P f s' t2 o2 E2).
+    + injection Hr as _ <-. right. reflexivity.
+Qed.
+
+Lemma arm_mirror : forall ns acc depth xs bad acc' d' xs',
+  parm_tree ns acc depth xs bad = Some (acc', d', xs') ->
+  forall H s loc base v mv gv log,
+    Z.of_nat (length (cstk s)) = depth ->
+    (forall x, inb x bad && negb (inb x xs) = false -> loc x = cloc s x) ->
+    hmem H mv = mload (cmem s) -> hG H gv = cglo s ->
+    exists s' ws loc',
+      arm_exec ns s = Some s'
+      /\ rev acc' = rev acc ++ ws
+      /\ hrun uo bo H ws (loc, cstk s ++ base, v, mv, gv, log) = Some (loc', cstk s' ++ base, v, mv, gv, log)
+      /\ Z.of_nat (length (cstk s')) = d'
+      /\ cmem s' = cmem s /\ cglo s' = cglo s
+      /\ (forall x, inb x bad && negb (inb x xs') = false -> loc' x = cloc s' x)
+      /\ (forall x, inb x xs' = false -> loc' x = loc x).
+Proof.
+  induction ns as [|n r IH]; intros acc depth xs bad acc' d' xs' P H s loc base v mv gv log Hd Hgood Hm Hg;
+    cbn [parm_tree] in P.
+  - injection P as <- <- <-. exists s, [], loc.
+    split; [reflexivity |]. split; [rewrite app_nil_r; reflexivity |]. split; [reflexivity |].
+    split; [exact Hd |]. split; [reflexivity |]. split; [reflexivity |]. split; [exact Hgood |].
+    intros; reflexivity.
+  - destruct n as [pos i| | | | | | | | | |]; try discriminate P.
+    (* one instruction, then the rest by induction *)
+    assert (Hstep : forall pin s1 loc1 d1 xs1,
+              parm_tree r (pin :: acc) d1 xs1 bad = Some (acc', d', xs') ->
+              pstep1 uo bo i s = Some s1 ->
+              hrun uo bo H [pin] (loc, cstk s ++ base, v, mv, gv, log)
+              = Some (loc1, cstk s1 ++ base, v, mv, gv, log) ->
+              Z.of_nat (length (cstk s1)) = d1 ->
+              (forall x, inb x bad && negb (inb x xs1) = false -> loc1 x = cloc s1 x) ->
+              cmem s1 = cmem s -> cglo s1 = cglo s ->
+              (forall x, inb x xs1 = false -> loc1 x = loc x) ->
+              exists s' ws loc',
+                arm_exec (NPlain pos i :: r) s = Some s'
+                /\ rev acc' = rev acc ++ ws
+                /\ hrun uo bo H ws (loc, cstk s ++ base, v, mv, gv, log)
+                   = Some (loc', cstk s' ++ base, v, mv, gv, log)
+                /\ Z.of_nat (length (cstk s')) = d'
+                /\ cmem s' = cmem s /\ cglo s' = cglo s
+                /\ (forall x, inb x bad && negb (inb x xs') = false -> loc' x = cloc s' x)
+                /\ (forall x, inb x xs' = false -> loc' x = loc x)).
+    { intros pin s1 loc1 d1 xs1 P1 Ei Hrun1 Hd1 Hgood1 Em Eg Hfr1.
+      assert (Hm1 : hmem H mv = mload (cmem s1)) by (rewrite Em; exact Hm).
+      assert (Hg1 : hG H gv = cglo s1) by (rewrite Eg; exact Hg).
+      destruct (IH (pin :: acc) d1 xs1 bad acc' d' xs' P1 H s1 loc1 base v mv gv log Hd1 Hgood1 Hm1 Hg1)
+        as (s' & ws & loc' & A & B & C & D & E & F & G & K).
+      exists s', (pin :: ws), loc'.
+      split; [cbn [arm_exec]; rewrite Ei; exact A |].
+      split; [rewrite B; cbn [rev]; rewrite <- app_assoc; reflexivity |].
+      split; [change (pin :: ws) with ([pin] ++ ws); rewrite hrun_app, Hrun1; exact C |].
+      split; [exact D |]. split; [rewrite E; exact Em |]. split; [rewrite F; exact Eg |].
+      split; [exact G |].
+      intros x Hx. rewrite (K x Hx). apply Hfr1.
+      destruct (inb x xs1) eqn:Ex; [| reflexivity].
+      rewrite (parm_xs_mono _ _ _ _ _ _ _ _ P1 x Ex) in Hx. discriminate Hx. }
+    destruct i; try discriminate P.
+    + (* local.get *)
+      destruct (inb x bad && negb (inb x xs)) eqn:Eb; [discriminate P |].
+      apply (Hstep (PGet x) (with_stk s (cloc s x :: cstk s)) loc (depth + 1) xs P); try reflexivity.
+      * unfold hrun. cbn [qrun qstep with_stk cstk app]. rewrite (Hgood x Eb). reflexivity.
+      * cbn [with_stk cstk length]. lia.
+      * exact Hgood.
+    + (* local.set *)
+      destruct (1 <=? depth) eqn:E1; [| discriminate P]. apply Z.leb_le in E1.
+      destruct (cstk s) as [|a rs] eqn:Es; [cbn [length] in Hd; lia |].
+      apply (Hstep (PSet x) (mkC (upd_loc (cloc s) x a) rs (cmem s) (cglo s) (cev s))
+                   (upd_loc loc x a) (depth - 1) (x :: xs) P); try reflexivity.
+      * cbn [pstep1]. rewrite Es. reflexivity.
+      * cbn [cstk length] in *. lia.
+      * intros y Hy. cbn [cloc]. unfold upd_loc. destruct (x =? y) eqn:Exy; [reflexivity |].
+        apply Hgood. cbn [inb] in Hy. rewrite Exy in Hy. exact Hy.
+      * intros y Hy. cbn [inb] in Hy. apply orb_false_iff in Hy. destruct Hy as [Hy _].
+        unfold upd_loc. rewrite Hy. reflexivity.
+    + (* local.tee *)
+      destruct (1 <=? depth) eqn:E1; [| discriminate P]. apply Z.leb_le in E1.
+      destruct (cstk s) as [|a rs] eqn:Es; [cbn [length] in Hd; lia |].
+      apply (Hstep (PTee x) (mkC (upd_loc (cloc s) x a) (a :: rs) (cmem s) (cglo s) (cev s))
+                   (upd_loc loc x a) depth (x :: xs) P); try reflexivity.
+      * cbn [pstep1]. rewrite Es. reflexivity.
+      * cbn [cstk]. exact Hd.
+      * intros y Hy. cbn [cloc]. unfold upd_loc. destruct (x =? y) eqn:Exy; [reflexivity |].
+        apply Hgood. cbn [inb] in Hy. rewrite Exy in Hy. exact Hy.
+      * intros y Hy. cbn [inb] in Hy. apply orb_false_iff in Hy. destruct Hy as [Hy _].
+        unfold upd_loc. rewrite Hy. reflexivity.
+    + (* global.get *)
+      apply (Hstep (PGlobal g) (with_stk s (cglo s g :: cstk s)) loc (depth + 1) xs P); try reflexivity.
+      * unfold hrun. cbn [qrun qstep with_stk cstk app]. rewrite Hg. reflexivity.
+      * cbn [with_stk cstk length]. lia.
+      * exact Hgood.
+    + (* a constant *)
+      apply (Hstep (PConst z) (with_stk s (z :: cstk s)) loc (depth + 1) xs P); try reflexivity.
+      * cbn [with_stk cstk length]. lia.
+      * exact Hgood.
+    + (* unary *)
+      destruct (1 <=? depth) eqn:E1; [| discriminate P]. apply Z.leb_le in E1.
+      destruct (cstk s) as [|a rs] eqn:Es; [cbn [length] in Hd; lia |].
+      apply (Hstep (PUn (uop_of op)) (with_stk s (usem uo (uop_of op) a :: rs)) loc depth xs P);
+        try reflexivity.
+      * cbn [pstep1]. rewrite Es. reflexivity.
+      * cbn [with_stk cstk length] in *. exact Hd.
+      * exact Hgood.
+    + (* binary *)
+      destruct (2 <=? depth) eqn:E1; [| discriminate P]. apply Z.leb_le in E1.
+      destruct (cstk s) as [|b [|a rs]] eqn:Es; [cbn [length] in Hd; lia | cbn [length] in Hd; lia |].
+      apply (Hstep (PBin (bop_of op)) (with_stk s (bsem bo (bop_of op) a b :: rs)) loc (depth - 1) xs P);
+        try reflexivity.
+      * cbn [pstep1]. rewrite Es. reflexivity.
+      * cbn [with_stk cstk length] in *. lia.
+      * exact Hgood.
+    + (* load *)
+      destruct (1 <=? depth) eqn:E1; [| discriminate P]. apply Z.leb_le in E1.
+      destruct (cstk s) as [|a rs] eqn:Es; [cbn [length] in Hd; lia |].
+      apply (Hstep (PLoad op off) (with_stk s (mload (cmem s) op (u32 a + off) :: rs)) loc depth xs P);
+        try reflexivity.
+      * cbn [pstep1]. rewrite Es. reflexivity.
+      * unfold hrun. cbn [qrun qstep with_stk cstk app]. rewrite Hm. reflexivity.
+      * cbn [with_stk cstk length] in *. exact Hd.
+      * exact Hgood.
+Qed.
+
+Lemma inb_app : forall x a b, inb x (a ++ b) = inb x a || inb x b.
+Proof.
+  intros x a b. induction a as [|y r IH]; cbn [app inb]; [reflexivity |].
+  rewrite IH. apply orb_assoc.
+Qed.
+
+Lemma hrun_cat : forall H ws1 ws2 c c1 c2,
+  hrun uo bo H ws1 c = Some c1 -> hrun uo bo H ws2 c1 = Some c2 ->
+  hrun uo bo H (ws1 ++ ws2) c = Some c2.
+Proof. intros H ws1 ws2 c c1 c2 E1 E2. rewrite hrun_app, E1. exact E2. Qed.
+
+Lemma pick_sim : forall f pos he thn els s t1 s1 acc acc2 txs H c below,
+  node_run uo bo O (run uo bo O f) (NIf pos true he thn els) s = (t1, ONext s1) ->
+  pure_tree thn els acc = Some (acc2, txs) ->
+  T s -> rel H s c below ->
+  exists ws H' c',
+    rev (pick_tail txs acc2) = rev acc ++ ws
+    /\ agree (cver c) H H'
+    /\ hrun uo bo H' ws c = Some c'
+    /\ rel H' s1 c' below.
+Proof.
+  intros f pos he thn els s t1 s1 acc acc2 txs H c below E Hp HT Hrel.
+  unfold pure_tree in Hp.
+  destruct (parm_tree thn acc 0 [] []) as [[[acc1 d1] xs1]|] eqn:P1; [| discriminate Hp].
+  destruct (d1 =? 1) eqn:D1; [| discriminate Hp]. apply Z.eqb_eq in D1. subst d1.
+  destruct (parm_tree els acc1 0 [] xs1) as [[[acc2' d2] xs2]|] eqn:P2; [| discriminate Hp].
+  destruct (d2 =? 1) eqn:D2; [| discriminate Hp]. apply Z.eqb_eq in D2. subst d2.
+  injection Hp as -> <-.
+  cbn [node_run] in E.
+  destruct (cstk s) as [|cv st] eqn:Es; [injection E as _ E; discriminate E |].
+  destruct (run uo bo O f (if u32 cv =? 0 then els else thn) (with_stk s [])) as [t ob] eqn:Eb.
+  injection E as _ E.
+  destruct c as [[[[[loc stk] v] mv] gv] log].
+  destruct Hrel as (Hl & Hs & Hm & Hg & Wm & Wg & HI & HA).
+  rewrite Es in Hs. cbn [app] in Hs. subst stk.
+  (* the end: the value picked on the stack, the locals the run's but for
+     those an arm assigned *)
+  assert (Hfin : forall val loc2 sA ws12,
+            cstk sA = [val] -> cmem sA = cmem s -> cglo sA = cglo s ->
+            with_stk sA ([val] ++ st) = s1 ->
+            (forall x, inb x (xs1 ++ xs2) = false -> loc2 x = cloc sA x) ->
+            rev acc2 = rev acc ++ ws12 ->
+            hrun uo bo H (ws12 ++ [PPick]) (loc, cv :: st ++ below, v, mv, gv, log)
+            = Some (loc2, val :: st ++ below, v, mv, gv, log) ->
+            exists ws H' c',
+              rev (pick_tail (xs1 ++ xs2) acc2) = rev acc ++ ws
+              /\ agree v H H'
+              /\ hrun uo bo H' ws (loc, cv :: st ++ below, v, mv, gv, log) = Some c'
+              /\ rel H' s1 c' below).
+  { intros val loc2 sA ws12 Ek Em Eg <- Hloc Erev Hpre.
+    assert (Hend : exists H' c',
+              agree v H H'
+              /\ hrun uo bo H' (pick_forget (xs1 ++ xs2)) (loc2, val :: st ++ below, v, mv, gv, log) = Some c'
+              /\ rel H' (with_stk sA ([val] ++ st)) c' below).
+    { destruct (xs1 ++ xs2) as [|x0 xr] eqn:Etx; cbn [pick_forget].
+      - exists H, (loc2, val :: st ++ below, v, mv, gv, log).
+        split; [apply agree_refl |]. split; [reflexivity |].
+        rel_split.
+        + intro x. exact (Hloc x eq_refl).
+        + reflexivity.
+        + cbn [with_stk cmem]. rewrite Em. exact Hm.
+        + cbn [with_stk cglo]. rewrite Eg. exact Hg.
+        + exact Wm.
+        + exact Wg.
+        + exact (snaps_keep H s _ HI Em).
+        + exact HA.
+      - apply (havoc_sim0 (x0 :: xr) false false false s (with_stk sA ([val] ++ st)) [] (val :: st)
+                 H loc2 v mv gv log below HT HI).
+        + exact Hloc.
+        + intros _. cbn [with_stk cmem]. rewrite Em. exact Hm.
+        + intros _. cbn [with_stk cglo]. rewrite Eg. exact Hg.
+        + intros _. exact Em.
+        + exact Wm.
+        + exact Wg.
+        + exact HA.
+        + reflexivity.
+        + reflexivity. }
+    destruct Hend as (H' & c' & Ha & Hh & Hr').
+    exists ((ws12 ++ [PPick]) ++ pick_forget (xs1 ++ xs2)), H', c'.
+    split; [rewrite pick_tail_rev, Erev, <- !app_assoc; reflexivity |].
+    split; [exact Ha |]. split; [| exact Hr'].
+    apply (hrun_cat H' _ _ _ _ _ (hrun_agree uo bo H H' _ _ _ Hpre (conj Wm Wg) Ha) Hh). }
+  destruct (u32 cv =? 0) eqn:Ez.
+  - (* the second arm ran: the first on the machine alone, the second with the run *)
+    destruct (arm_mirror thn acc 0 [] [] acc1 1 xs1 P1 H (mkC loc [] (cmem s) (cglo s) (cev s)) loc
+                (cv :: st ++ below) v mv gv log eq_refl (fun x _ => eq_refl) Hm Hg)
+      as (sG & ws1 & loc1 & _ & R1 & G1 & L1 & _ & _ & _ & K1).
+    destruct (cstk sG) as [|a [|a' rG]] eqn:EsG; cbn [length] in L1; try lia.
+    assert (Hgood2 : forall x, inb x xs1 && negb (inb x []) = false -> loc1 x = cloc (with_stk s []) x).
+    { intros x Hx. cbn [inb negb] in Hx. rewrite andb_true_r in Hx.
+      rewrite (K1 x Hx). exact (Hl x). }
+    destruct (arm_mirror els acc1 0 [] xs1 acc2 1 xs2 P2 H (with_stk s []) loc1
+                (a :: cv :: st ++ below) v mv gv log eq_refl Hgood2 Hm Hg)
+      as (sA & ws2 & loc2 & X2 & R2 & G2 & L2 & Em2 & Eg2 & A2 & K2).
+    destruct (cstk sA) as [|b [|b' rA]] eqn:EsA; cbn [length] in L2; try lia.
+    destruct (run_arm els acc1 0 [] xs1 _ P2 f (with_stk s []) t ob Eb) as [-> | Ho];
+      [cbn [leave] in E; discriminate E |].
+    rewrite X2 in Ho. subst ob.
+    cbn [leave] in E. unfold leave_at in E. rewrite EsA in E. cbn [arity length Nat.leb firstn] in E.
+    injection E as E.
+    apply (Hfin b loc2 sA (ws1 ++ ws2) EsA Em2 Eg2 E).
+    + intros x Hx. rewrite inb_app in Hx. apply orb_false_iff in Hx. destruct Hx as [Hx1 Hx2].
+      apply A2. rewrite Hx1. reflexivity.
+    + rewrite R2, R1, <- app_assoc. reflexivity.
+    + rewrite <- app_assoc.
+      apply (hrun_cat H _ _ _ _ _ G1). apply (hrun_cat H _ _ _ _ _ G2).
+      unfold hrun. cbn [qrun qstep app]. rewrite Ez. reflexivity.
+  - (* the first arm ran: the machine mirrors it, then runs the second alone *)
+    destruct (arm_mirror thn acc 0 [] [] acc1 1 xs1 P1 H (with_stk s []) loc
+                (cv :: st ++ below) v mv gv log eq_refl (fun x _ => Hl x) Hm Hg)
+      as (sA & ws1 & loc1 & X1 & R1 & G1 & L1 & Em1 & Eg1 & A1 & K1).
+    destruct (cstk sA) as [|a [|a' rA]] eqn:EsA; cbn [length] in L1; try lia.
+    destruct (arm_mirror els acc1 0 [] xs1 acc2 1 xs2 P2 H (mkC loc1 [] (cmem s) (cglo s) (cev s)) loc1
+                (a :: cv :: st ++ below) v mv gv log eq_refl (fun x _ => eq_refl) Hm Hg)
+      as (sG & ws2 & loc2 & _ & R2 & G2 & L2 & _ & _ & _ & K2).
+    destruct (cstk sG) as [|b [|b' rG]] eqn:EsG; cbn [length] in L2; try lia.
+    destruct (run_arm thn acc 0 [] [] _ P1 f (with_stk s []) t ob Eb) as [-> | Ho];
+      [cbn [leave] in E; discriminate E |].
+    rewrite X1 in Ho. subst ob.
+    cbn [leave] in E. unfold leave_at in E. rewrite EsA in E. cbn [arity length Nat.leb firstn] in E.
+    injection E as E.
+    apply (Hfin a loc2 sA (ws1 ++ ws2) EsA Em1 Eg1 E).
+    + intros x Hx. rewrite inb_app in Hx. apply orb_false_iff in Hx. destruct Hx as [Hx1 Hx2].
+      rewrite (K2 x Hx2). exact (A1 x eq_refl).
+    + rewrite R2, R1, <- app_assoc. reflexivity.
+    + rewrite <- app_assoc.
+      apply (hrun_cat H _ _ _ _ _ G1). apply (hrun_cat H _ _ _ _ _ G2).
+      unfold hrun. cbn [qrun qstep app]. rewrite Ez. reflexivity.
 Qed.
 
 (* More instructions at the end of a run, in surroundings that are the old
@@ -1034,7 +1389,25 @@ Proof.
                     destruct res; [discriminate Eres |].
                     apply (Hifpass xs m g eq_refl eq_refl eq_refl).
                     cbn [wnode]. rewrite Ew1. exact Ew2.
-                  - destruct (pure_tree thn (e :: els') acc) as [pt|]; [exact I |].
+                  - destruct (pure_tree thn (e :: els') acc) as [[acc2 txs]|] eqn:Ept.
+                    { (* both arms only compute: the value is picked *)
+                      destruct res; [| discriminate Eres].
+                      apply (seq_case c0 below _ t1 o1 f r tr o Hr).
+                      - intros x Hx.
+                        pose proof (node_trace_poss uo bo O f (NIf pos true he thn (e :: els')) s t1 o1 E1 p x Hx)
+                          as Hin.
+                        cbn [poss1] in Hin.
+                        destruct Hin as [E | Hin]; [rewrite E, Nat.eqb_refl in Ep; discriminate Ep |].
+                        apply in_app_or in Hin.
+                        destruct Hin as [Hin | Hin];
+                          [exact (has_not p thn Eht Hin) | exact (has_not p (e :: els') Ehe Hin)].
+                      - intros s1 t2 o2 Eo E2 Hin2. subst o1.
+                        destruct (pick_sim f pos he thn (e :: els') s t1 s1 acc acc2 txs H c below
+                                    E1 Ept HTs Hrel) as (ws & H1 & c1 & Erev & Ha & Hs1 & Hr1).
+                        apply (IH wf r (pick_tail txs acc2) s1 t2 o2 E2 Hndr
+                                 (fun q y Hq => HT q y (Hin2 _ Hq)) H1 c0 c1 below);
+                          [| exact Hw0 | exact Hr1].
+                        rewrite Erev. exact (extend H H1 acc ws c0 c c1 Hc Hw0 Ha Hs1). }
                     destruct (wsum wf thn ([], false, false)) as [a1|] eqn:Ew1; [| exact I].
                     destruct (wsum wf (e :: els') a1) as [[[xs m] g]|] eqn:Ew2; [| exact I].
                     destruct res; [| discriminate Eres].
@@ -1549,19 +1922,44 @@ Example an_access_in_a_loop_is_read_with_the_loop_forgotten :
   /\ walk false 7 4 40 ex_loop [] = WFound [PHavoc [] false false false; PGet 0] (FLoad 4 4).
 Proof. vm_compute. split; reflexivity. Qed.
 
-(* And a path that passes an `if` that leaves a value (`local.get 0 ; if
+(* A path that passes an `if` that leaves a value (`local.get 0 ; if
    (result i32) ; local.get 1 ; else ; local.get 2 ; end ; drop ;
-   local.get 0 ; i32.load 4`) is not read yet. *)
+   local.get 0 ; i32.load 4`): both arms only compute, so both are run on
+   the path machine and the condition picks; the same instructions
+   GuardPath.v reads off the bytes. *)
+Definition ex_pick_bytes : list Z :=
+  [ 32; 0; 4; 127; 32; 1; 5; 32; 2; 11; 26; 32; 0; 40; 2; 4 ].
+
 Definition ex_pick : list node :=
-  match parse_body ex_sig (fun _ => None)
-          [ 32; 0; 4; 127; 32; 1; 5; 32; 2; 11; 26; 32; 0; 40; 2; 4; 26; 11 ] with
+  match parse_body ex_sig (fun _ => None) (ex_pick_bytes ++ [ 26; 11 ]) with
   | Some ns => ns
   | None => []
   end.
 
-Example a_path_past_an_if_with_a_value_is_not_read :
-  length ex_pick = 6%nat /\ walk false 7 13 40 ex_pick [] = WBad.
-Proof. vm_compute. split; reflexivity. Qed.
+Example a_path_past_an_if_with_a_value_picks :
+  length ex_pick = 6%nat
+  /\ walk false 7 13 40 ex_pick []
+     = WFound [PGet 0; PGet 1; PGet 2; PPick; PDrop; PGet 0] (FLoad 4 4)
+  /\ pdec 7 (S (length ex_pick_bytes + 0)) ex_pick_bytes [] []
+     = Some ([PGet 0; PGet 1; PGet 2; PPick; PDrop; PGet 0], FLoad 4 4).
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+(* And a path with a branch that is always taken on its way (`local.get 0 ;
+   drop ; br 0 ; local.get 0 ; i32.load 4`) is no path: `walk` does not read
+   it, and neither does GuardPath.v. *)
+Definition ex_br_bytes : list Z := [ 32; 0; 26; 12; 0; 32; 0; 40; 2; 4 ].
+
+Definition ex_br : list node :=
+  match parse_body ex_sig (fun _ => None) (ex_br_bytes ++ [ 26; 11 ]) with
+  | Some ns => ns
+  | None => []
+  end.
+
+Example a_path_past_a_branch_always_taken_is_not_read :
+  length ex_br = 6%nat
+  /\ walk false 7 7 40 ex_br [] = WBad
+  /\ pdec 7 (S (length ex_br_bytes + 0)) ex_br_bytes [] [] = None.
+Proof. vm_compute. repeat split; reflexivity. Qed.
 
 (* ── the same through the module's sections ──
 
