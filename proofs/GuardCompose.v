@@ -647,3 +647,80 @@ Proof.
 Qed.
 
 Print Assumptions writes_kept_upto.
+
+(* ══ THROUGH THE CALLS, UP TO A STATE ══════════════════════════════════ *)
+
+(* `exec` is of a function's whole run, and of calls that all returned. A
+   machine may stop anywhere: inside a callee, several calls deep. Here the
+   same account is given of a run that has COME TO a state `x`, and asks
+   only about what came before it: the calls it met before `x` are accounted
+   for (each returned: an `exec`), and the blocks allocated before `x` lie
+   in the address space and hold none of the bytes asked about. Nothing is
+   asked of the call the run may be in at `x`, nor of anything after. *)
+
+Section ExecUpto.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable alloc : Z.
+Variable H0 : Z.
+Variable trees : Z -> option (list node).
+Variable P : Z -> Prop.
+
+Definition exec_upto (d : nat) (g : Z) (Or : orc) (fuel : nat) (s x : cst) : Prop :=
+  exists tree tr o t1 p t2,
+    trees g = Some tree
+    /\ run uo bo Or fuel tree s = (tr, o)
+    /\ tr = t1 ++ (p, x) :: t2
+    /\ in_space Or alloc tree t1
+    /\ (forall z, P z -> ~ in_fresh Or alloc tree t1 z)
+    /\ (forall q e y, In (q, e) (events tree) -> In (q, y) t1 ->
+          match e with
+          | None => False
+          | Some c =>
+              (c = alloc /\ forall z, P z -> omem Or (cev y) z = cmem y z)
+              \/ exists O' fuel' s' tr' o' sf,
+                   exec uo bo alloc trees P d c O' fuel' s' tr' o'
+                   /\ cmem s' = cmem y /\ outst o' sf /\ omem Or (cev y) = cmem sf
+          end).
+
+Hypothesis Hjudged : forall g tree, trees g = Some tree ->
+  exists J, covered tree J = true /\ Forall (judged alloc H0 tree) J.
+
+Hypothesis Hlow : forall x, P x -> H0 <= x.
+
+(* The state the run has come to has the bytes asked about as the function
+   was entered with them. *)
+Theorem exec_upto_keeps : forall d g Or fuel s x,
+  exec_upto d g Or fuel s x -> forall z, P z -> cmem x z = cmem s z.
+Proof.
+  intros d g Or fuel s x (tree & tr & o & t1 & p & t2 & Ht & Hr & Etr & Hsp & Hfr & Hc).
+  destruct (Hjudged g tree Ht) as (J & Hcov & HJ).
+  apply (writes_kept_upto alloc H0 tree J Hcov HJ uo bo Or fuel s tr o P Hr t1 p x t2 Etr);
+    [| exact Hsp | exact Hfr | exact Hlow].
+  intros q e y Hev Hy z Hz. specialize (Hc q e y Hev Hy).
+  destruct e as [c|]; [| contradiction].
+  destruct Hc as [[_ Ha] | (O' & fuel' & s' & tr' & o' & sf & Hex & Em & Hout & Eo)].
+  - exact (Ha z Hz).
+  - destruct (exec_keeps uo bo alloc H0 trees P Hjudged Hlow d c O' fuel' s' tr' o' Hex) as [_ Hend].
+    rewrite Eo, (Hend sf Hout z Hz), Em. reflexivity.
+Qed.
+
+(* Several calls deep: the caller has come to a call (in state `y`), and the
+   callee, entered with the caller's memory there, has come to `x'`. Then
+   `x'` has the bytes asked about as the CALLER was entered with them. By
+   this, as deep as the run is when it stops. *)
+Corollary exec_upto_into_a_call : forall d g Or fuel s y d' c O' fuel' s' x',
+  exec_upto d g Or fuel s y ->
+  exec_upto d' c O' fuel' s' x' ->
+  cmem s' = cmem y ->
+  forall z, P z -> cmem x' z = cmem s z.
+Proof.
+  intros d g Or fuel s y d' c O' fuel' s' x' H1 H2 Em z Hz.
+  rewrite (exec_upto_keeps d' c O' fuel' s' x' H2 z Hz), Em.
+  exact (exec_upto_keeps d g Or fuel s y H1 z Hz).
+Qed.
+
+End ExecUpto.
+
+Print Assumptions exec_upto_keeps.

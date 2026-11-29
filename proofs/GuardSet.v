@@ -57,10 +57,17 @@ Definition set_keeps (wasm : list Z) (alloc : Z) (S : list Z) : Prop :=
   /\ set_closed wasm alloc S
   /\ forall uo bo (P : Z -> Prop),
        (forall x, P x -> H0 <= x) ->
-       forall d g Or fuel s tr o,
-         exec uo bo alloc (set_trees wasm S) P d g Or fuel s tr o ->
-         (forall q y, In (q, y) tr -> forall x, P x -> cmem y x = cmem s x)
-         /\ (forall s', outst o s' -> forall x, P x -> cmem s' x = cmem s x).
+       (forall d g Or fuel s tr o,
+          exec uo bo alloc (set_trees wasm S) P d g Or fuel s tr o ->
+          (forall q y, In (q, y) tr -> forall x, P x -> cmem y x = cmem s x)
+          /\ (forall s', outst o s' -> forall x, P x -> cmem s' x = cmem s x))
+       (* and of a run that has come to a state, from what came before it
+          only (GuardCompose.v's `exec_upto`): the calls it met before that
+          state returned and are accounted for; nothing is asked of the
+          rest *)
+       /\ (forall d g Or fuel s x,
+             exec_upto uo bo alloc (set_trees wasm S) P d g Or fuel s x ->
+             forall z, P z -> cmem x z = cmem s z).
 
 Theorem set_keeps_intro : forall wasm alloc H0 S,
   one_memory wasm = true ->
@@ -71,16 +78,21 @@ Theorem set_keeps_intro : forall wasm alloc H0 S,
 Proof.
   intros wasm alloc H0 S H1 Hh Hc HJ.
   split; [exact H1 |]. exists H0. split; [exact Hh |]. split; [exact Hc |].
-  intros uo bo P Hlow d g Or fuel s tr o He.
-  apply (exec_keeps uo bo alloc H0 (set_trees wasm S) P) with (d := d) (g := g) (Or := Or) (fuel := fuel);
-    [| exact Hlow | exact He].
-  intros g' tree Ht. unfold set_trees in Ht.
-  destruct (member S g') eqn:Em; [| discriminate Ht].
-  unfold member in Em. apply existsb_exists in Em. destruct Em as (x & Hx & Ex).
-  apply Z.eqb_eq in Ex. subst x.
-  unfold set_judged in HJ. rewrite Forall_forall in HJ.
-  destruct (HJ g' Hx) as (tree' & J & Ht' & Hcov & Hj).
-  rewrite Ht in Ht'. injection Ht' as <-. exists J. split; [exact Hcov | exact Hj].
+  intros uo bo P Hlow.
+  assert (Hall : forall g' tree, set_trees wasm S g' = Some tree ->
+            exists J, covered tree J = true /\ Forall (judged alloc H0 tree) J).
+  { intros g' tree Ht. unfold set_trees in Ht.
+    destruct (member S g') eqn:Em; [| discriminate Ht].
+    unfold member in Em. apply existsb_exists in Em. destruct Em as (x & Hx & Ex).
+    apply Z.eqb_eq in Ex. subst x.
+    unfold set_judged in HJ. rewrite Forall_forall in HJ.
+    destruct (HJ g' Hx) as (tree' & J & Ht' & Hcov & Hj).
+    rewrite Ht in Ht'. injection Ht' as <-. exists J. split; [exact Hcov | exact Hj]. }
+  split.
+  - intros d g Or fuel s tr o He.
+    exact (exec_keeps uo bo alloc H0 (set_trees wasm S) P Hall Hlow d g Or fuel s tr o He).
+  - intros d g Or fuel s x He.
+    exact (exec_upto_keeps uo bo alloc H0 (set_trees wasm S) P Hall Hlow d g Or fuel s x He).
 Qed.
 
 Print Assumptions set_keeps_intro.
