@@ -152,29 +152,30 @@ Definition release_tree (types imps funcs : list Z) (rels : list Z) (body : list
 
 (* The frozen rule: GuardReleaseNone.v's frame, and the tree's answer for
    every shared event. *)
-Definition release_frame_t (W : nat) (types imps funcs : list Z) (alloc : Z) (rels : list Z)
+Definition release_frame_t (mvs : list (option (nat * nat))) (W : nat) (types imps funcs : list Z) (alloc : Z)
+                           (rels : list Z)
                            (body : list Z) (evs : list (option Z)) (cs : list rcert) : bool :=
-  if release_frame W types imps funcs alloc rels body evs cs
+  if release_frame mvs W types imps funcs alloc rels body evs cs
   then release_tree types imps funcs rels body cs
   else false.
 
-Theorem release_frame_t_frame : forall W types imps funcs alloc rels body evs cs,
-  release_frame_t W types imps funcs alloc rels body evs cs = true ->
-  release_frame W types imps funcs alloc rels body evs cs = true
+Theorem release_frame_t_frame : forall mvs W types imps funcs alloc rels body evs cs,
+  release_frame_t mvs W types imps funcs alloc rels body evs cs = true ->
+  release_frame mvs W types imps funcs alloc rels body evs cs = true
   /\ release_tree types imps funcs rels body cs = true.
 Proof.
-  intros W types imps funcs alloc rels body evs cs H. unfold release_frame_t in H.
-  destruct (release_frame W types imps funcs alloc rels body evs cs); [| discriminate H].
+  intros mvs W types imps funcs alloc rels body evs cs H. unfold release_frame_t in H.
+  destruct (release_frame mvs W types imps funcs alloc rels body evs cs); [| discriminate H].
   split; [reflexivity | exact H].
 Qed.
 
 (* A refused frame is refused by this rule too. *)
-Theorem release_refused_t : forall W types imps funcs alloc rels body evs xs,
-  release_refused W types imps funcs alloc rels body evs xs = true ->
-  forall cs, release_frame_t W types imps funcs alloc rels body evs cs = false.
+Theorem release_refused_t : forall mvs W types imps funcs alloc rels body evs xs,
+  release_refused mvs W types imps funcs alloc rels body evs xs = true ->
+  forall cs, release_frame_t mvs W types imps funcs alloc rels body evs cs = false.
 Proof.
-  intros W types imps funcs alloc rels body evs xs H cs. unfold release_frame_t.
-  rewrite (release_refused_sound W types imps funcs alloc rels body evs xs H cs). reflexivity.
+  intros mvs W types imps funcs alloc rels body evs xs H cs. unfold release_frame_t.
+  rewrite (release_refused_sound mvs W types imps funcs alloc rels body evs xs H cs). reflexivity.
 Qed.
 
 (* Two calls the certificates give one event: in every run of the function's
@@ -255,7 +256,7 @@ Example two_releases_on_one_way_out :
   release_tree [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] [1]
     [ 32; 0; 16; 1; 32; 0; 16; 1; 15; 11 ]
     [ RNamed 0%nat (RLocal 0) 0%nat; RNamed 0%nat (RLocal 0) 4%nat ] = false
-  /\ release_frame_t 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+  /\ release_frame_t [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
        [ 32; 0; 16; 1; 32; 0; 16; 1; 15; 11 ] [ Some 0 ]
        [ RNamed 0%nat (RLocal 0) 0%nat; RNamed 0%nat (RLocal 0) 4%nat ] = false.
 Proof. split; vm_compute; reflexivity. Qed.
@@ -263,7 +264,7 @@ Proof. split; vm_compute; reflexivity. Qed.
 (* `local.get 1 ; if ; local.get 0 ; call 1 ; return ; end ; local.get 0 ;
    call 1 ; end`: the release on the way out and the one after share. *)
 Example a_release_on_a_way_out_and_the_one_after :
-  release_frame_t 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+  release_frame_t [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
     [ 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 11 ] [ Some 0 ]
     [ RNamed 0%nat (RLocal 0) 4%nat; RNamed 0%nat (RLocal 0) 10%nat ] = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -271,10 +272,10 @@ Proof. vm_compute. reflexivity. Qed.
 (* The same with `i32.const 0 ; local.set 0` between the two: the later call
    releases another value under the same name. Not shared. *)
 Example not_when_the_local_is_assigned_between :
-  release_frame 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+  release_frame [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
     [ 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 65; 0; 33; 0; 32; 0; 16; 1; 11 ] [ Some 0 ]
     [ RNamed 0%nat (RLocal 0) 4%nat; RNamed 0%nat (RLocal 0) 14%nat ] = true
-  /\ release_frame_t 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+  /\ release_frame_t [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
        [ 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 65; 0; 33; 0; 32; 0; 16; 1; 11 ] [ Some 0 ]
        [ RNamed 0%nat (RLocal 0) 4%nat; RNamed 0%nat (RLocal 0) 14%nat ] = false.
 Proof. split; vm_compute; reflexivity. Qed.
@@ -283,7 +284,7 @@ Proof. split; vm_compute; reflexivity. Qed.
    local.get 0 ; call 1 ; else ; local.get 0 ; call 1 ; end ; br 0 ; end ;
    end`. Shared, once a turn of the loop. *)
 Example the_two_arms_inside_a_loop :
-  release_frame_t 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+  release_frame_t [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
     [ 3; 64; 32; 1; 4; 64; 32; 0; 16; 1; 5; 32; 0; 16; 1; 11; 12; 0; 11; 11 ] [ Some 0 ]
     [ RNamed 0%nat (RLocal 0) 6%nat; RNamed 0%nat (RLocal 0) 11%nat ] = true.
 Proof. vm_compute. reflexivity. Qed.

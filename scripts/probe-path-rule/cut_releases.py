@@ -35,10 +35,15 @@ Prints, once a module,
   RELEASE <position> <function> <allocator> <placed>/<calls> | <release routines> | <events> | <certificates> | <body bytes> | <refusal>
 
 <events>: per event that may be a release, in the record's order, the number it names or
-`-`. <certificates>: per call in the order the calls stand, `N<event>:<holder>:<start byte>`
+`-`; a MOVE of a local (`m<n>@a-b` / `h<n>@a-b`: the record gives it a stretch of instructions)
+is `<n>@<first byte>-<last byte>`, the bytes its first and last instruction start at.
+<certificates>: per call in the order the calls stand, `N<event>:<holder>:<start byte>`
 (holder `L<local>`: what the local holds; `W<local>.<offset>`: the word at that offset of the
 block the local holds, in the memory at the call; `G<global>`; the window is the shortest that
-shows the holder), `F<event>` (an unnamed event), or `?` (no event could be given). <refusal>:
+shows the holder), `F<event>` (an unnamed event), `M<event>` (a moved credit: the event is a
+move, the call stands in its stretch, and the run from the stretch's first instruction to the
+call hands it what the local held THERE; given only when no window shows a holder at the
+call), or `?` (no event could be given). <refusal>:
 for a frame with a `?`, calls (their numbers in the order the calls stand) no two of which
 may share an event and that, by this script's count, may take fewer events than
 they are: what GuardReleaseNone.v's `release_refused` is asked about (the kernel finds the
@@ -101,6 +106,19 @@ def events_of(evs):
         if t[0] in "domhr":
             name = t[1:].split("@")[0]
             out.append(int(name) if name.isdigit() else None)
+    return out
+
+
+def moves_of(evs):
+    """Beside `events_of`: per event, the stretch of instructions (first, last) the record gives
+    it when it is a MOVE of a local (`m<n>@a-b`, `h<n>@a-b`), or None."""
+    out = []
+    for t in evs.split():
+        if t[0] in "domhr":
+            name, _, rng = t[1:].partition("@")
+            a, _, b = rng.partition("-")
+            ok = t[0] in "mh" and name.isdigit() and int(name) < CA.CELL_HOLDER and a.isdigit() and b.isdigit()
+            out.append((int(a), int(b)) if ok else None)
     return out
 
 
@@ -269,6 +287,7 @@ def main():
         sh = CP.Shape(ins)
         base = ins[0].at
         evs = events_of(frames[pos])
+        mvs = moves_of(frames[pos])
         at = {x.at - base: i for i, x in enumerate(ins)}
         win = {j: views(ins, sh, j, alloc, arity) if ins[j].op == 0x10 else [] for j in calls}
         arm = {}
@@ -315,10 +334,38 @@ def main():
                 return True
             return not any(x.op in (0x21, 0x22) and x.imm == n for x in ins[p + 1:q])
 
+        memo = {}
+
+        def moved(j, e):
+            # GuardRelease.v's `moved_ok1`: event e is a move of a local over instructions
+            # a..b, call j stands there, and the run of the instructions from a to the call
+            # leaves on top what the local held at a.
+            if (j, e) not in memo:
+                ok = False
+                mv = mvs[e]
+                if mv is not None and mv[0] <= j <= mv[1] and mv[1] < len(ins) and ins[j].op == 0x10:
+                    us = CP.units(ins, sh, j, alloc, 4000, arity)
+                    firsts = [u[0] for u in us]
+                    if mv[0] in firsts:
+                        depth, fine = 0, True
+                        for _, eff, need in reversed(us[:firsts.index(mv[0]) + 1]):
+                            if depth < need:
+                                fine = False
+                                break
+                            depth += eff
+                        if fine and depth >= 1:
+                            run = CP.Run(ins, sh, mv[0], j, alloc, arity=arity)
+                            ok = bool(run.stk) and run.stk[-1] == ("L", evs[e])
+                memo[(j, e)] = ok
+            return memo[(j, e)]
+
+        def shown(j, e):
+            return any(stands(evs[e], h) for _, hs in win[j] for h in hs)
+
         def fits(j, e):
             if evs[e] is None:
                 return True
-            return any(stands(evs[e], h) for _, hs in win[j] for h in hs)
+            return shown(j, e) or moved(j, e)
 
         got = match(calls, len(evs), fits, shares)
         certs = []
@@ -327,19 +374,31 @@ def main():
                 certs.append("?")
             elif evs[got[j]] is None:
                 certs.append(f"F{got[j]}")
-            else:
+            elif shown(j, got[j]):
                 # the shortest window that shows a holder the event's name stands for
                 s, hs = next((s, hs) for s, hs in win[j] if any(stands(evs[got[j]], h) for h in hs))
                 h = sorted(h for h in hs if stands(evs[got[j]], h))[0]
                 certs.append(f"N{got[j]}:{h}:{ins[s].at - base}")
+            else:
+                certs.append(f"M{got[j]}")
         refusal = "-"
         if len(got) < len(calls):
             xs = violator(calls, len(evs), fits, apart, got)
             if xs:
                 refusal = " ".join(str(calls.index(j)) for j in xs)
         body = m.bytes[base:ins[-1].end]
+
+        def event(e):
+            # a move is printed with its stretch in bytes (those its first and last instruction start at)
+            if evs[e] is None:
+                return "-"
+            mv = mvs[e]
+            if mv is None or mv[1] >= len(ins) or mv[0] > mv[1]:
+                return str(evs[e])
+            return f"{evs[e]}@{ins[mv[0]].at - base}-{ins[mv[1]].at - base}"
+
         print(f"RELEASE {pos} {pos + m.nimp} {alloc} {len(got)}/{len(calls)} | {' '.join(str(r) for r in rel)} | "
-              f"{' '.join('-' if n is None else str(n) for n in evs) or '-'} | {' '.join(certs)} | "
+              f"{' '.join(event(e) for e in range(len(evs))) or '-'} | {' '.join(certs)} | "
               f"{' '.join(str(b) for b in body)} | {refusal}")
 
 

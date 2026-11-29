@@ -72,7 +72,8 @@ HEAD = ("From Stdlib Require Import ZArith List.\n"
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
 FREE = re.compile(r"^F(\d+)$")
-ACQ = re.compile(r"^(L(\d+)|C(\d+)\.(\d+)|G(\d+)):(\d+):(\d+)$")
+MOVED = re.compile(r"^M(\d+)$")
+ACQ =re.compile(r"^(L(\d+)|C(\d+)\.(\d+)|G(\d+)):(\d+):(\d+)$")
 CHUNK = 4096        # bytes of the module in one definition
 BODY_CTL = 6        # calls a function asked with one byte of the body changed
 
@@ -131,6 +132,10 @@ def main():
                     rows.append(row)
                 elif FREE.match(c):
                     rows.append([label, func, str(p), "release", "unnamed", "-", "-"])
+                elif MOVED.match(c):
+                    # a moved credit: the call is handed what the local held where the record's
+                    # stretch starts, not a holder's value at the call; not asked here
+                    rows.append([label, func, str(p), "release", "moved", "-", "-"])
                 else:
                     sys.exit(f"{cut}: not a certificate: {c}")
         for line in (open(acut, encoding="utf-8") if acut and os.path.exists(acut) else []):
@@ -271,7 +276,8 @@ def main():
     print(f"release calls of {count['release frames']} frame(s) with every call given a certificate "
           f"({count['release frames with a call given no certificate']} frame(s) with a call given none are not asked): "
           f"{len(rel)} call(s), {sum(1 for r in rel if r[4] == 'named')} with a holder, "
-          f"{sum(1 for r in rel if r[4] == 'unnamed')} of an event that names nothing")
+          f"{sum(1 for r in rel if r[4] == 'unnamed')} of an event that names nothing, "
+          f"{sum(1 for r in rel if r[4] == 'moved')} of a moved credit (not asked here)")
     print(f"acquires of {count['acquire frames']} frame(s): {len(acq)} with a holder and a call "
           f"({count['acquires not asked (two-call form or none placed)']} in the two-call form or not placed are not asked)")
     print(f"asked on the function's tree in {files} file(s); controls written: another local {nctl['local']}, "

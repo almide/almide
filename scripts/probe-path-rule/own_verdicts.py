@@ -68,12 +68,13 @@ def main():
         c = collections.Counter()
         cc = {k: collections.Counter() for k, _ in KINDS}
         by_holder = collections.defaultdict(collections.Counter)
-        unnamed = 0
+        unnamed = moved = 0
         for r in mine:
             label, func, key, _rule, kind, holder = r[:6]
             wrote = r[6].split(",") if len(r) > 6 and r[6] != "-" else []
             if kind != "named":
-                unnamed += 1
+                unnamed += kind == "unnamed"
+                moved += kind == "moved"
                 continue
             st = state[(label, func)]
             v = said.get((label, func, key), "no answer") if st == "ok" else st
@@ -89,7 +90,8 @@ def main():
         what = ("release calls with a certificate (frames with every call certified)" if rule == "release"
                 else "acquires with a holder and a call")
         print(f"== {what}: {len(mine)}"
-              + (f"; {unnamed} of an event that names nothing (no holder to ask)" if rule == "release" else "")
+              + (f"; {unnamed} of an event that names nothing (no holder to ask); {moved} of a moved credit (not asked here)"
+                 if rule == "release" else "")
               + f"; {named} with a holder, asked on the tree of the module's function: "
               + "; ".join(f"{k} {c[k]}" for k in order)
               + (f" (run: {100.0 * c['run'] / named:.1f}%)" if named else ""))
