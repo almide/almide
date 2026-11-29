@@ -39,9 +39,11 @@
 //! loaded); a `w` is a store; a slot's located events lie in one function,
 //! in byte order (a `c` before the access it guards).
 //!
-//! A located event that fails any of these REJECTS. An event anchored `-`
-//! (a kill, which no instruction carries; or one in a body that did not ship)
-//! is counted, not checked.
+//! A located event that fails any of these REJECTS. A kill carries no
+//! instruction and is anchored `-`. Any other event anchored `-` REJECTS too:
+//! an event the anchor file does not place in the shipped bytes is one this
+//! check cannot hold to an instruction, and counting it would let a producer
+//! that stops locating its events be judged on fewer of them.
 //!
 //! BOUNDS, the operands (operands.rs): each located `a` / `w` is held to its
 //! slot's latest located `c` — the compare tests this access's index against
@@ -50,10 +52,35 @@
 //! in between (a recorded copy-on-write judge keeps the count). The anchor
 //! file's optional `judges` line locates those judge calls.
 //!
-//! TRUSTED: that `alloc <index>` names `$alloc`, that a recorded judge site
-//! calls a copy-on-write judge, that a recorded loop hold calls rc_inc
-//! (#4280), and the representation R (init); the rest of
-//! operands.rs's TRUSTED list.
+//! NAMED ROUTINES (routines.rs): the function a `judges` site calls is held
+//! to the copy-on-write judge's body and the one a `holds` site calls to
+//! `$inc`'s, before any check reads a site as one.
+//!
+//! PROVED (proved.rs): the function `alloc <index>` names, the `rcfns`
+//! line's rc_inc and the two routines the `proved` line names (the flat
+//! release and the free routine) are held, instruction for instruction, to
+//! the lists the proof script transcribes.
+//!
+//! WINDOWS (window.rs): apart from the verdict above, every load and store
+//! of the module is swept for a straight-line window (a compare, its
+//! aborting arm, the access) and the windows found are printed as bytes for
+//! the Rocq kernel to judge with `proofs/GuardWindow.v`. No witness is read.
+//!
+//! FRESH BLOCKS (fresh.rs): likewise apart from the verdict, every access
+//! whose address is a local plus a constant, the local last assigned the
+//! allocator's result for a constant size, is printed as three byte strings
+//! for the kernel to judge with `proofs/GuardFresh.v`. No bound is tested
+//! here: a store past its block is a proposal the kernel refuses.
+//!
+//! LOOPS (loops.rs): likewise, every access that follows a loop's exit test
+//! in one straight-line run, addressed by the block whose count was captured
+//! before the loop and by the tested counter, is printed as byte strings for
+//! the kernel to judge with `proofs/GuardLoop.v`. No bound, stride, offset
+//! or width is tested here.
+//!
+//! TRUSTED: the representation R (init); the rest of operands.rs's,
+//! routines.rs's, proved.rs's, window.rs's, fresh.rs's and loops.rs's TRUSTED
+//! lists.
 
 
 use wasmparser::Operator as Op;
@@ -66,14 +93,21 @@ mod fields;
 mod init;
 pub mod lin;
 mod operands;
+mod proved;
 pub mod rc;
+mod routines;
+pub mod window;
+pub mod fresh;
+pub mod loops;
 pub use anchors::{fields_anchors, parse_anchors, parse_anchors_held, prims_anchors, Anchors, AnchorsHeld, RcLines};
 pub use bounds::{check_bounds, check_bounds_alloc, check_bounds_held, Sites};
 pub use census::{census, census_with, Census, Tally};
 pub use rc::{check_rc, RcFns, RcReport};
-use anchors::helper_sigs;
-use decode::branch_target;
-pub use decode::{decode, function_imports, store_width, Body};
+pub use proved::{shipped_routines, Differences, Shipped};
+pub use routines::check_named_routines;
+use anchors::{helper_sigs, proved_anchors, rc_names};
+use proved::check_proved_routines;
+pub use decode::{branch_target, decode, function_imports, store_width, Body};
 pub use fields::check_fields;
 pub use init::check_init;
 
@@ -98,7 +132,9 @@ pub(crate) fn parse_at(t: &str) -> Result<Option<At>, String> {
     }
 }
 
-/// What a check saw.
+/// What a check saw. The three `*_unlocated` counts stay 0: an event the
+/// anchor file leaves unlocated is refused, not counted (they keep their
+/// place in the printed verdict, which the structural wall reads).
 #[derive(Default, Debug)]
 pub struct Report {
     pub init_sites: usize,
@@ -122,6 +158,12 @@ pub struct Report {
     pub field_unlocated: usize,
     /// #4277, when the anchor file carries `rc` lines.
     pub rc: Option<RcReport>,
+    /// The runtime routines held to the proof script's lists, each with
+    /// where it is not its list byte for byte (proved.rs).
+    pub proved: Vec<(&'static str, Differences)>,
+    /// Certified functions whose body did not ship (`rcnames` `-`): no
+    /// bytes, so no RC frame to hold.
+    pub rc_unshipped: usize,
 }
 
 struct Ctx<'b, 'a> {
@@ -246,21 +288,84 @@ pub fn bundle_records(bundle: &[u8], property: &str) -> Result<Vec<(String, Stri
     Ok(out)
 }
 
+/// The `(program)` witness of `property`, which the bundle MUST carry: the
+/// producer writes the init, bounds and fields records for every program
+/// (empty when nothing was recorded), so an absent one is a bundle whose
+/// events were not handed over — refused, never judged as none
+/// (decision row anchor.check).
+fn required_witness(bundle: &[u8], property: &str) -> Result<String, String> {
+    if bundle_records(bundle, property)?.iter().any(|(f, _)| f == "(program)") {
+        bundle_witness(bundle, property)
+    } else {
+        Err(format!("bundle: no `{property}` record — an absent witness is not an empty one"))
+    }
+}
+
+/// The RC frames cover the certified functions (decision row anchor.check):
+/// every function the bundle carries an `ownership` record for is named once
+/// on the anchor file's `rcnames` line, and one named at a position has an
+/// `rc` frame there; a frame the producer leaves out is refused, never judged
+/// as fewer functions. A name the bundle does not certify is refused too.
+/// Returns how many certified functions did not ship (`-`: no bytes).
+fn rc_frames_cover(bundle: &[u8], anchors: &str, frames: Option<&[(usize, String)]>) -> Result<usize, String> {
+    let certified: Vec<String> = bundle_records(bundle, "ownership")?.into_iter().map(|(f, _)| f).collect();
+    if certified.is_empty() {
+        return Ok(0);
+    }
+    let frames = frames.ok_or("anchors: the bundle certifies functions and the anchor file has no `rc` lines")?;
+    let names = rc_names(anchors)?.ok_or("anchors: the bundle certifies functions and the anchor file has no `rcnames` line")?;
+    let mut seen = std::collections::HashSet::new();
+    for (pos, name) in &names {
+        if !certified.contains(name) {
+            return Err(format!("anchors: `rcnames` names `{name}`, which the bundle does not certify"));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!("anchors: `rcnames` names `{name}` twice"));
+        }
+        if let Some(p) = pos.filter(|p| !frames.iter().any(|(q, _)| q == p)) {
+            return Err(format!("anchors: `{name}` ships at position {p} and has no `rc` frame there"));
+        }
+    }
+    if let Some(missing) = certified.iter().find(|f| !seen.contains(f.as_str())) {
+        return Err(format!("anchors: the certified function `{missing}` has no `rcnames` entry (its RC frame is missing)"));
+    }
+    Ok(names.iter().filter(|(p, _)| p.is_none()).count())
+}
+
 /// The whole check: the shipped bytes, the bundle's two witnesses and the
 /// anchor file (whose `alloc` is a function index, as a `call` names it).
 pub fn check(wasm: &[u8], bundle: &[u8], anchors: &str) -> Result<Report, String> {
     let bodies = decode(wasm)?;
     let (alloc, ia, ba, judges, holds, rc_lines) = parse_anchors_held(anchors)?;
-    let mut rep = Report::default();
+    let mut rep = Report { rc_unshipped: rc_frames_cover(bundle, anchors, rc_lines.as_ref().map(|l| l.2.as_slice()))?, ..Report::default() };
     check_init(
         &bodies,
         alloc,
-        &bundle_witness(bundle, "init")?,
+        &required_witness(bundle, "init")?,
         &ia,
         &mut rep,
     )?;
-    check_bounds_alloc(&bodies, &bundle_witness(bundle, "bounds")?, &ba, Sites { judges: &judges, holds: &holds }, alloc, &mut rep)?;
-    check_fields(&bodies, function_imports(wasm), alloc, &bundle_witness(bundle, "fields")?, &fields_anchors(anchors), &mut rep)?;
+    // The routines the `judges` and `holds` lines name, before any check
+    // reads a site as one (routines.rs).
+    check_named_routines(&bodies, function_imports(wasm), alloc, &judges, &holds)?;
+    // The routines the proof script transcribes, held to its lists
+    // (proved.rs). A file that names the reference-count routines names
+    // the flat release and the free routine too: an absent line is refused,
+    // not read as nothing to hold.
+    let proved_line = proved_anchors(anchors)?;
+    if rc_lines.is_some() && proved_line.is_none() {
+        return Err("anchors: an `rcfns` line and no `proved` line (the flat release and the free routine are not named)".into());
+    }
+    rep.proved = check_proved_routines(
+        wasm,
+        &bodies,
+        function_imports(wasm),
+        (alloc != u32::MAX).then_some(alloc),
+        rc_lines.as_ref().and_then(|l| l.0),
+        proved_line.unwrap_or((None, None)),
+    )?;
+    check_bounds_alloc(&bodies, &required_witness(bundle, "bounds")?, &ba, Sites { judges: &judges, holds: &holds, imports: function_imports(wasm) }, alloc, &mut rep)?;
+    check_fields(&bodies, function_imports(wasm), alloc, &required_witness(bundle, "fields")?, &fields_anchors(anchors), &mut rep)?;
     if let Some((inc, decs, frames, arms, routines, helpers)) = rc_lines {
         let mut r = RcReport::default();
         let sigs = helper_sigs(bundle, function_imports(wasm), &frames, &helpers)?;

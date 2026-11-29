@@ -50,6 +50,9 @@ impl Checker {
                 }
             }
         }
+        // #4871: each user fn's allocation summary, computed by reach and
+        // shared by every fn's walk (`None` while it is being computed).
+        let alloc_memo: std::cell::RefCell<HashMap<String, Option<bool>>> = Default::default();
         for decl in &program.decls {
             let ast::Decl::Fn { name, attrs, body: Some(body), span, .. } = decl else {
                 continue;
@@ -59,7 +62,7 @@ impl Checker {
             }
             // ALS-B6 / E073: the reachable call graph must be a DAG — a DFS
             // from this fn over user-fn edges that revisits it is recursion
-            if user_call_cycle(name.as_str(), &fns) {
+            if user_call_cycle(name.as_str(), &fns, self) {
                 diags.push(bounded_err(
                     "recursion is not admissible in a @bounded function",
                     "the reachable call graph must be a DAG — replace the recursion with a counted loop",
@@ -76,6 +79,7 @@ impl Checker {
                 fn_span: *span,
                 consts: Vec::new(),
                 loop_depth: 0,
+                alloc_memo: &alloc_memo,
             };
             cx.walk_expr(body);
         }
@@ -232,20 +236,108 @@ mod bounded_tables_tests {
             .collect();
         assert!(both.is_empty(), "modules both pure and denied: {both:?}");
     }
+
+    /// Decision row bounded.member-module-gate (#4827): a member the profile
+    /// admits as pure is one the effect classification charges nothing, and
+    /// a fn charged nothing reaches no host op (almide-ir effect.rs
+    /// `a_fn_charged_no_category_reaches_no_declared_host_op`). So a
+    /// pure-listed module is one the classification calls `Pure`: a plain fn
+    /// of it reaching a prim host op cannot be admitted, whatever its name.
+    #[test]
+    fn every_bounded_pure_module_is_classified_pure() {
+        let not_pure: Vec<&&str> = BOUNDED_PURE_MODULES
+            .iter()
+            .filter(|m| almide_ir::effect::module_effects(m) != Some(almide_ir::effect::ModuleEffects::Pure))
+            .collect();
+        assert!(not_pure.is_empty(), "the @bounded pure list names modules the effect classification does not call Pure: {not_pure:?}");
+    }
 }
 
-/// Run-time-length heap constructors (ALS-B8): fn -> the size-argument slots
-/// that must be compile-time constants.
-const BOUNDED_SIZED_CTORS: &[(&str, &[usize])] = &[
-    ("string.repeat", &[1]),
-    ("list.with_capacity", &[0]),
-    ("list.range", &[0, 1]),
-    ("list.repeat", &[1]),
-    ("bytes.zeros", &[0]),
-    ("bytes.repeat", &[1]),
-    ("string.pad_start", &[1]),
-    ("string.pad_end", &[1]),
-];
+/// #4855: does a value of this type hold a block of its own? An `Option` /
+/// `Result` of scalars is a tag and a scalar (`list.get(xs, i) ?? 0`); every
+/// other non-scalar shape, and any type not yet known, is read as allocating.
+fn ty_allocates(t: &Ty) -> bool {
+    match t {
+        Ty::Applied(TypeConstructorId::Option | TypeConstructorId::Result, args) => args.iter().any(ty_allocates),
+        other => almide_lang::types::is_heap_ty(other),
+    }
+}
+
+/// ADR-0038: does a value of this type have a DIRECT SINK WRITER — can an
+/// output line write it to the stream as it is, without first building a
+/// String, on every target? A closed predicate over the type constructors,
+/// admitting only what both lowerings write with no allocation per line
+/// (measured: the native ALMIDE_ALLOC_COUNT and wasm ALMIDE_WASM_ALLOC_COUNT
+/// counters): the signed ints, the unsigned ints up to 32 bits, and `Bool`.
+/// Every other type answers false (fail closed): a record, a variant, a
+/// container, an `Option`, a type variable, an unknown type, and — until
+/// their sink writers exist — `String` (the gathered write), `UInt64` (its
+/// native text is still built as a String) and the Floats (the wasm float
+/// printer still returns a String block).
+pub(crate) fn ty_has_sink_writer(t: &Ty) -> bool {
+    matches!(
+        t,
+        Ty::Int
+            | Ty::Int8
+            | Ty::Int16
+            | Ty::Int32
+            | Ty::Int64
+            | Ty::UInt8
+            | Ty::UInt16
+            | Ty::UInt32
+            | Ty::Bool
+    )
+}
+
+/// ALS-B8 / E075: what each bundled stdlib fn's `@sized_by(p, …)` declares —
+/// module -> fn -> the indices of the parameters its result's size is bounded
+/// by. A named Int parameter is an amplifier (`string.repeat(s, n)`: the
+/// result grows with `n`), refused under @bounded when its argument is not a
+/// compile-time constant; named heap parameters bound the result by an input
+/// the caller already holds (`string.slice(s, a, b)`). Only the stdlib's own
+/// declarations are read (owner ruling 2026-11-22). The second map holds every
+/// name a declaration gives that is not one of its fn's parameters — kept so a
+/// test can refuse a misspelt declaration instead of reading it as "none".
+type SizedByTable = (HashMap<&'static str, HashMap<String, Vec<usize>>>, Vec<String>);
+
+fn stdlib_sized_by() -> &'static SizedByTable {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<SizedByTable> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut out = HashMap::new();
+        let mut unknown = Vec::new();
+        for &module in almide_lang::stdlib_info::BUNDLED_MODULES {
+            let Some(src) = crate::stdlib::get_bundled_source(module) else { continue };
+            if !src.contains("@sized_by") {
+                continue;
+            }
+            let Some(prog) = almide_lang::parse_cached(src) else { continue };
+            let mut t = HashMap::new();
+            for d in &prog.decls {
+                let ast::Decl::Fn { name, attrs, params, .. } = d else { continue };
+                for a in attrs.iter().filter(|a| a.name.as_str() == "sized_by") {
+                    let slots: &mut Vec<usize> = t.entry(name.to_string()).or_default();
+                    for arg in &a.args {
+                        let p = match &arg.value {
+                            ast::AttrValue::Ident { name } => name.to_string(),
+                            ast::AttrValue::String { value } => value.clone(),
+                            _ => String::new(),
+                        };
+                        match params.iter().position(|q| q.name.as_str() == p) {
+                            Some(i) if !slots.contains(&i) => slots.push(i),
+                            Some(_) => {}
+                            None => unknown.push(format!("{module}.{name}: `{p}`")),
+                        }
+                    }
+                }
+            }
+            if !t.is_empty() {
+                out.insert(module, t);
+            }
+        }
+        (out, unknown)
+    })
+}
 
 /// In-loop allocating calls (ALS-B4).
 const BOUNDED_ALLOC_CALLS: &[&str] = &[
@@ -294,19 +386,44 @@ fn bounded_err(
 fn user_call_cycle<'a>(
     start: &str,
     fns: &std::collections::HashMap<&'a str, (bool, Option<&'a ast::Expr>)>,
+    ck: &Checker,
 ) -> bool {
+    // The edges are the calls BoundedCx::check_call judges as direct calls of
+    // a user fn, in every form it judges them: a call, a pipe stage (`x |> f`
+    // is `f(x)`; `x |> f(a)` is itself a Call node) and UFCS through a value
+    // receiver (`p.f()` is `f(p)`, check_call_member).
     fn edges<'a>(
         body: &'a ast::Expr,
         fns: &std::collections::HashMap<&'a str, (bool, Option<&'a ast::Expr>)>,
+        ck: &Checker,
         out: &mut Vec<&'a str>,
     ) {
         ast::visit_expr(body, &mut |e| {
-            if let ast::ExprKind::Call { callee, .. } = &e.kind {
-                if let ast::ExprKind::Ident { name } = &callee.kind {
-                    if let Some((k, _)) = fns.get_key_value(name.as_str()) {
-                        out.push(k);
-                    }
+            let mut callee = match &e.kind {
+                ast::ExprKind::Call { callee, .. } => &**callee,
+                ast::ExprKind::Pipe { right, .. } => &**right,
+                _ => return,
+            };
+            while let ast::ExprKind::Unwrap { expr } | ast::ExprKind::Try { expr } = &callee.kind {
+                callee = &**expr;
+            }
+            // #4878: an edge is a callee the checker bound to a top-level
+            // fn; one bound to a local value is an indirect call (E074).
+            if ck.value_callees.contains(&callee.id) {
+                return;
+            }
+            let name = match &callee.kind {
+                ast::ExprKind::Ident { name } => name.as_str(),
+                ast::ExprKind::Member { object, field }
+                    if matches!(object.kind, ast::ExprKind::Ident { .. })
+                        && ck.type_map.contains_key(&object.id) =>
+                {
+                    field.as_str()
                 }
+                _ => return,
+            };
+            if let Some((k, _)) = fns.get_key_value(name) {
+                out.push(k);
             }
         });
     }
@@ -324,7 +441,7 @@ fn user_call_cycle<'a>(
         seen.push(f);
         if let Some((_, Some(body))) = fns.get(f) {
             let mut es = Vec::new();
-            edges(body, fns, &mut es);
+            edges(body, fns, ck, &mut es);
             for e in es {
                 if e == start {
                     return true;
@@ -346,6 +463,8 @@ struct BoundedCx<'a, 'c> {
     /// "constant-foldable from a literal"); shadowing/mutation removes them
     consts: Vec<String>,
     loop_depth: u32,
+    /// #4871: user fn -> does a call to it allocate (by reach)?
+    alloc_memo: &'a std::cell::RefCell<std::collections::HashMap<String, Option<bool>>>,
 }
 
 impl BoundedCx<'_, '_> {
@@ -634,8 +753,21 @@ impl BoundedCx<'_, '_> {
             }
             ast::ExprKind::Call { callee, args, .. } => {
                 self.check_call(e, callee, args);
-                for a in args {
-                    self.walk_expr(a);
+                match self.output_line_holes(callee, args) {
+                    // ADR-0038: an output line writes its parts to the sink
+                    // and builds no String, so the interpolation's own E071
+                    // is not raised; every hole is still walked under every
+                    // rule (a hole that computes or allocates is refused).
+                    Some(holes) => {
+                        for h in holes {
+                            self.walk_expr(h);
+                        }
+                    }
+                    None => {
+                        for a in args {
+                            self.walk_expr(a);
+                        }
+                    }
                 }
                 // walk the callee only when it is not a plain name (a lambda
                 // callee must be flagged by its own arm)
@@ -836,7 +968,22 @@ impl BoundedCx<'_, '_> {
 
     fn check_call(&mut self, call: &ast::Expr, callee: &ast::Expr, args: &[ast::Expr]) {
         match &callee.kind {
-            ast::ExprKind::Ident { name } => self.check_call_ident(call, name.as_str()),
+            // #4878: decided by what the checker bound the callee to, never
+            // by its spelling — a parameter, `let` or lambda parameter that
+            // shares a profile fn's name is a function value, so the call is
+            // an indirect call even though a top-level fn is spelled the same.
+            // The text is the one a value callee with no same-named fn always
+            // got (the unknown-bare-callee arm below), so only the shadowing
+            // case changes verdict.
+            ast::ExprKind::Ident { .. } if self.checker.value_callees.contains(&callee.id) => {
+                self.err(
+                    "calling a function outside the profile is not admissible in a @bounded function",
+                    "mark the callee @bounded, or use a first-order pure stdlib member (@bounded callee)",
+                    "E074",
+                    call.span,
+                );
+            }
+            ast::ExprKind::Ident { name } => self.check_call_ident(call, name.as_str(), args),
             ast::ExprKind::Member { object, field } => self.check_call_member(call, object, field.as_str(), args),
             // ALS-B7 (#2297): a variant constructor application builds a
             // value, as a record literal or a tuple does. It is not a call,
@@ -854,10 +1001,55 @@ impl BoundedCx<'_, '_> {
         }
     }
 
+    /// ADR-0038 §2: is this call an OUTPUT LINE? Decided from position and
+    /// types only: the bare callee resolves to an output builtin (one the
+    /// builtin table describes as writing to stdout or stderr, and no user fn
+    /// of that name), its single argument is written directly as an
+    /// interpolated string, and every hole's checked type has a direct sink
+    /// writer ([`ty_has_sink_writer`]). Returns the hole expressions, which
+    /// the caller still walks under every rule; `None` = not an output line.
+    fn output_line_holes<'e>(&self, callee: &ast::Expr, args: &'e [ast::Expr]) -> Option<Vec<&'e ast::Expr>> {
+        let ast::ExprKind::Ident { name } = &callee.kind else { return None };
+        let n = name.as_str();
+        if self.fns.contains_key(n) {
+            return None;
+        }
+        let writes = crate::check::OUTPUT_ABORT_BUILTINS
+            .iter()
+            .any(|(b, does)| *b == n && matches!(*does, "writes to stdout" | "writes to stderr"));
+        if !writes {
+            return None;
+        }
+        let [arg] = args else { return None };
+        let ast::ExprKind::InterpolatedString { parts, .. } = &arg.kind else { return None };
+        let holes: Vec<&ast::Expr> = parts
+            .iter()
+            .filter_map(|p| match p {
+                ast::StringPart::Expr { expr } => Some(expr.as_ref()),
+                _ => None,
+            })
+            .collect();
+        holes
+            .iter()
+            .all(|h| self.checker.type_map.get(&h.id).is_some_and(ty_has_sink_writer))
+            .then_some(holes)
+    }
+
     /// A bare callee: a @bounded fn, the print family, the assert macros, or
     /// nothing the profile admits.
-    fn check_call_ident(&mut self, call: &ast::Expr, n: &str) {
+    fn check_call_ident(&mut self, call: &ast::Expr, n: &str, args: &[ast::Expr]) {
         if let Some((is_bounded, _)) = self.fns.get(n) {
+            // ALS-B4 / E071 (#4871): a call allocates when the callee's body
+            // does, by reach — decided from what the callee's body contains,
+            // under the same rules as a loop body, never from its name.
+            if *is_bounded && self.loop_depth > 0 && self.callee_allocates(n) {
+                self.err(
+                    "calling a function that allocates inside a counted loop is not admissible in a @bounded function",
+                    "allocate outside the loop and keep the loop body allocation-free",
+                    "E071",
+                    call.span,
+                );
+            }
             if !is_bounded {
                 // ALS-B7 / E074
                 self.err(
@@ -869,13 +1061,23 @@ impl BoundedCx<'_, '_> {
             }
             return;
         }
-        // bare builtins: the print family is B9's one capability (a pure fn
-        // cannot reach it anyway; E006 owns that)
-        if n.starts_with("print") || n.starts_with("eprint") {
+        // #4823: a bare callee is decided by what it resolves to, never by its
+        // spelling. A builtin answers a bare call before any declaration
+        // (builtin_calls.rs), so it is the builtin itself: the output builtins
+        // (B9's one capability) and the assertions (test-position machinery)
+        // are admitted, read off the builtin table's own description; an
+        // unconditional abort is not.
+        if let Some((_, does)) = crate::check::OUTPUT_ABORT_BUILTINS.iter().find(|(b, _)| *b == n) {
+            if *does != "aborts the program" {
+                return;
+            }
+        } else if let Some((m, f)) = self.checker.env.import_table.resolve_direct(n).as_deref().and_then(|q| q.rsplit_once('.')) {
+            // A selectively imported fn is judged exactly as its
+            // `module.member` spelling.
+            if !self.member_module_decided(call, m, f) {
+                self.check_member_call_shape(call, m, f, args);
+            }
             return;
-        }
-        if n == "assert" || n == "assert_eq" {
-            return; // test-position machinery, not a profile callee
         }
         // unknown bare callee: not a @bounded fn, not admissible
         self.err(
@@ -899,6 +1101,27 @@ impl BoundedCx<'_, '_> {
             );
             return;
         };
+        // #4840: a receiver the checker typed as a VALUE (a parameter or local,
+        // whatever its spelling — `math`, `io`) makes `x.f(...)` a call
+        // through that value: indirect, never a stdlib member.
+        if self.checker.type_map.contains_key(&object.id) {
+            // `p.norm()` on a value is UFCS for the user fn `norm(p)`: judged
+            // as that direct call; anything else through a value is indirect.
+            if self.fns.contains_key(f) {
+                let mut all = Vec::with_capacity(args.len() + 1);
+                all.push((*object).clone());
+                all.extend(args.iter().cloned());
+                self.check_call_ident(call, f, &all);
+                return;
+            }
+            self.err(
+                "an indirect call is not admissible in a @bounded function",
+                "call @bounded functions or first-order pure stdlib members directly (@bounded callee)",
+                "E074",
+                call.span,
+            );
+            return;
+        }
         let m0 = module.as_str();
         let resolved = self
             .checker
@@ -933,7 +1156,11 @@ impl BoundedCx<'_, '_> {
             if self.module_granted("io") {
                 return true;
             }
-            if !(f.starts_with("print") || f.starts_with("eprint")) {
+            // #4823: admitted by its declared category (standard output or
+            // error), not by a `print` prefix.
+            let streams = almide_ir::effect::stdlib_call_effect("io", f);
+            let declared_output = !streams.is_empty() && streams.iter().all(|e| matches!(e, almide_ir::effect::Effect::IoStdout | almide_ir::effect::Effect::IoStderr));
+            if !declared_output {
                 self.err(
                     "an effect outside the declared capability is not admissible in a @bounded function",
                     "the profile's declared capability is standard output only",
@@ -994,7 +1221,7 @@ impl BoundedCx<'_, '_> {
             return;
         }
         // ALS-B8 / E075: run-time-length heap construction
-        if self.has_runtime_sized_slot(&full, args) {
+        if self.sizes_at_run_time(call, m, f, args) {
             self.err(
                 "run-time-length heap construction is not admissible in a @bounded function",
                 "give every constructed length a compile-time size",
@@ -1004,7 +1231,7 @@ impl BoundedCx<'_, '_> {
             return;
         }
         // ALS-B4 / E071: allocating calls inside a counted loop
-        if self.loop_depth > 0 && BOUNDED_ALLOC_CALLS.contains(&full.as_str()) {
+        if self.loop_depth > 0 && (BOUNDED_ALLOC_CALLS.contains(&full.as_str()) || self.call_allocates(call, m, f)) {
             self.err(
                 "an allocating call inside a counted loop is not admissible in a @bounded function",
                 "allocate outside the loop and keep the loop body allocation-free",
@@ -1016,7 +1243,7 @@ impl BoundedCx<'_, '_> {
         // ALS-B10 / E077: a stdlib call computing on Float arguments.
         // float.to_string / float.sign etc. OBSERVE a Float — computing
         // calls (math.*, BOUNDED_FLOAT_COMPUTE_CALLS) reject it
-        let computes = m == "math" || BOUNDED_FLOAT_COMPUTE_CALLS.contains(&full.as_str());
+        let computes = m == "math" || BOUNDED_FLOAT_COMPUTE_CALLS.contains(&full.as_str()) || self.call_yields_float(call);
         if computes && args.iter().any(|a| self.expr_is_float(a)) {
             self.err(
                 "a Float operation is not admissible in a @bounded function",
@@ -1027,12 +1254,138 @@ impl BoundedCx<'_, '_> {
         }
     }
 
-    /// A sized constructor (`list.repeat`-like) given a size slot that is not
-    /// a compile-time Int.
-    fn has_runtime_sized_slot(&self, full: &str, args: &[ast::Expr]) -> bool {
-        BOUNDED_SIZED_CTORS
+    /// #4871: does calling user fn `n` allocate? The callee's body is walked
+    /// as a loop body under every profile rule into a scratch list: any
+    /// allocation it makes (E071 / E075), and any callee the profile cannot
+    /// follow (E074 indirect or outside the profile, E100 foreign code), makes
+    /// the call allocating. A callee without a body (`@extern`) is foreign, so
+    /// allocating. A callee already being summarised (recursion, itself E073)
+    /// is read as allocating: fail closed.
+    fn callee_allocates(&mut self, n: &str) -> bool {
+        if let Some(known) = self.alloc_memo.borrow().get(n) {
+            return known.unwrap_or(true);
+        }
+        let Some((_, body)) = self.fns.get(n) else { return true };
+        let Some(body) = *body else {
+            self.alloc_memo.borrow_mut().insert(n.to_string(), Some(true));
+            return true;
+        };
+        self.alloc_memo.borrow_mut().insert(n.to_string(), None);
+        let mut scratch: Vec<Diagnostic> = Vec::new();
+        let mut probe = BoundedCx {
+            checker: self.checker,
+            diags: &mut scratch,
+            fns: self.fns,
+            fn_name: n,
+            fn_span: self.fn_span,
+            consts: Vec::new(),
+            loop_depth: 1,
+            alloc_memo: self.alloc_memo,
+        };
+        probe.walk_expr(body);
+        let allocates = scratch
             .iter()
-            .find(|(n, _)| *n == full)
-            .is_some_and(|(_, slots)| slots.iter().filter_map(|slot| args.get(*slot)).any(|a| !self.is_const_int(a)))
+            .any(|d| matches!(d.code, Some("E071" | "E074" | "E075" | "E100")));
+        self.alloc_memo.borrow_mut().insert(n.to_string(), Some(allocates));
+        allocates
+    }
+
+    /// #4855: the call's own result type, as the checker instantiated it
+    /// (`list.get` on a `List[Int]` is an `Option[Int]`); `None` when unknown.
+    fn call_ty(&self, call: &ast::Expr) -> Option<&Ty> {
+        self.checker.type_map.get(&call.id).filter(|t| !matches!(t, Ty::Unknown))
+    }
+
+    /// #4855 (E071, from the declaration): a member call allocates when the
+    /// value it returns is a heap block, or when its declared signature takes a
+    /// heap value `mut` (grows it in place). An unknown result type or an
+    /// unknown signature is read as allocating.
+    fn call_allocates(&self, call: &ast::Expr, m: &str, f: &str) -> bool {
+        let returns_heap = self.call_ty(call).is_none_or(ty_allocates);
+        let grows_heap = crate::stdlib::lookup_sig(m, f).is_none_or(|sig| {
+            sig.mut_params.iter().any(|&i| sig.params.get(i).is_none_or(|(_, t)| almide_lang::types::is_heap_ty(t)))
+        });
+        returns_heap || grows_heap
+    }
+
+    /// #4855 (E075, from the types): a call that returns a collection (a
+    /// List, Map, Set, Bytes or Matrix), takes no heap value its length could
+    /// be bounded by, and is handed an Int that is not a compile-time constant
+    /// builds a run-time-length block (`list.range(0, n)`, a fresh
+    /// `fn f(n: Int) -> List[Int]`). Text is left to the table: an Int's
+    /// digits are a bounded String.
+    fn call_sizes_from_an_int(&self, call: &ast::Expr, args: &[ast::Expr]) -> bool {
+        let returns_heap = self.call_ty(call).is_none_or(|t| {
+            matches!(
+                t,
+                Ty::Bytes
+                    | Ty::Matrix
+                    | Ty::Applied(TypeConstructorId::List | TypeConstructorId::Map | TypeConstructorId::Set, _)
+                    | Ty::TypeVar(_)
+            )
+        });
+        let arg_ty = |a: &ast::Expr| self.checker.type_map.get(&a.id);
+        let bounded_by_input = args.iter().any(|a| arg_ty(a).is_some_and(almide_lang::types::is_heap_ty));
+        let runtime_int = args.iter().any(|a| matches!(arg_ty(a), Some(Ty::Int)) && !self.is_const_int(a));
+        returns_heap && !bounded_by_input && runtime_int
+    }
+
+    /// #4855 (E077, from the types): a call whose result carries a Float
+    /// computes one (`float.abs`, a fresh `fn f(x: Float) -> Float`); one that
+    /// turns a Float into text or an Int observes it. Unknown is computing.
+    fn call_yields_float(&self, call: &ast::Expr) -> bool {
+        fn has_float(t: &Ty) -> bool {
+            match t {
+                Ty::Float | Ty::Float32 | Ty::Float64 => true,
+                Ty::Applied(_, args) | Ty::Tuple(args) | Ty::Union(args) | Ty::Named(_, args) => args.iter().any(has_float),
+                Ty::Record { fields } | Ty::OpenRecord { fields } => fields.iter().any(|(_, t)| has_float(t)),
+                _ => false,
+            }
+        }
+        self.call_ty(call).is_none_or(has_float)
+    }
+
+    /// ALS-B8 / E075: a call whose result's length is set at run time.
+    ///
+    /// A stdlib fn declaring `@sized_by` is judged by its declaration: it is
+    /// refused when a named Int parameter gets an Int that is not a
+    /// compile-time constant. An UNDECLARED stdlib fn returning a heap value,
+    /// handed a heap input AND a run-time Int, is refused (fail closed): only
+    /// its body could say whether the Int only indexes the input or multiplies
+    /// it, and the checker does not read bodies. Every other call keeps the
+    /// type rule (#4855): a collection built from a run-time Int with no heap
+    /// input.
+    fn sizes_at_run_time(&self, call: &ast::Expr, m: &str, f: &str, args: &[ast::Expr]) -> bool {
+        let arg_ty = |a: &ast::Expr| self.checker.type_map.get(&a.id);
+        // An Int the fn DECLARES as Int: an element of a generic (`set.insert(s, i)`
+        // at `A = Int`) is a value, not a size.
+        let sig = crate::stdlib::lookup_sig(m, f);
+        let declared_int = |i: usize| sig.as_ref().is_some_and(|s| s.params.get(i).is_some_and(|(_, t)| matches!(t, Ty::Int)));
+        let runtime_int = |i: usize| {
+            declared_int(i) && args.get(i).is_some_and(|a| matches!(arg_ty(a), Some(Ty::Int)) && !self.is_const_int(a))
+        };
+        if let Some(named) = stdlib_sized_by().0.get(m).and_then(|t| t.get(f)) {
+            return named.iter().any(|&i| runtime_int(i));
+        }
+        if sig.is_some()
+            && self.call_ty(call).is_none_or(almide_lang::types::is_heap_ty)
+            && args.iter().any(|a| arg_ty(a).is_some_and(almide_lang::types::is_heap_ty))
+            && (0..args.len()).any(runtime_int)
+        {
+            return true;
+        }
+        self.call_sizes_from_an_int(call, args)
+    }
+}
+
+#[cfg(test)]
+mod sized_by_tests {
+    /// A `@sized_by` name that is not a parameter of its fn would read as
+    /// "bounded by nothing named" — refuse the misspelling here instead.
+    #[test]
+    fn every_sized_by_declaration_names_parameters_of_its_fn() {
+        let (table, unknown) = super::stdlib_sized_by();
+        assert!(unknown.is_empty(), "@sized_by names that are not parameters: {unknown:?}");
+        assert!(!table.is_empty(), "the stdlib declares @sized_by; the table must not be empty");
     }
 }

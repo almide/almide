@@ -367,6 +367,15 @@ jobs:
           path: target/release/almide
           retention-days: 1
 
+      # Its own artifact, so only the job that asks for it puts the verifier
+      # beside almide (the native-walls gate). Absent on the prose lane.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prose-cache.outputs.reused != 'true'
+        with:
+          name: almide-verify-linux
+          path: target/release/almide-verify
+          retention-days: 1
+
   # The release binary, the test archive and the warning ratchets used to be
   # one job, run one after another: ~8 min release build, ~6 min test build,
   # ~3.5 min ratchets, ~19 min before any test could start. They share no
@@ -884,6 +893,9 @@ jobs:
           ALMIDE_EXPECT_TOOLS: "1"
           ALMIDE_CERTIFY_OWNERSHIP: fail
           SHAPE_MATRIX_SLICE: "0/4"
+          # #4006: every verified native render wall of a program these tests
+          # build lands here, for the step after this one.
+          ALMIDE_NATIVE_WALL_LOG: ${{ runner.temp }}/native-walls.log
         # The script enumerates every workspace test target from cargo's own
         # JSON (root package AND member crates — a bare `cargo test` at the root
         # tests only the root, and the members' suites silently never ran in CI
@@ -892,6 +904,14 @@ jobs:
         # shards' union is the whole set, so a partition bug reads as a RED
         # build rather than a fast green one.
         run: SHARD_LABEL="shard ${{ matrix.shard }}/6" bash scripts/ci-test-shard.sh --run-rows "$(dirname "$TEST_ARCHIVE_FILE")/rows.tsv" "$TEST_ARCHIVE_FILE"
+
+      # #4006: the native walls gate over the programs the CLI test files
+      # build, which the corpus gate (checks job) never sees: the walled
+      # programs this shard's tests met (ALMIDE_NATIVE_WALL_LOG above) may not
+      # exceed the shrink-only `cli-walls` ceiling of proofs/native-walls.txt.
+      - name: Native walls of the CLI test programs
+        if: env.DOCS_ONLY != 'true' && !cancelled()
+        run: bash scripts/check-native-walls.sh --cli-log "$RUNNER_TEMP/native-walls.log"
 
   test-rust-solo:
     # The corpus giants, one runner each (#2381). Five test targets are each
@@ -1159,6 +1179,15 @@ jobs:
         run: |
           ALMIDE=/tmp/almide-bin/almide
           $ALMIDE run tools/almide-gates/src/main.almd -- impl-count .
+
+      # The decision-site ledger's judge (proofs/decision-sites.toml): what STAMPED
+      # means (c1-c4 from each row's evidence), every skipped route cell naming an
+      # issue, every c4 patch still applying, and the four shrink-only ceilings.
+      # Its enumerator half, tests/decision_sites_test.rs, runs in the cargo shards.
+      - name: Decision sites — stamped rows hold their evidence, ceilings only fall
+        run: |
+          ALMIDE=/tmp/almide-bin/almide
+          $ALMIDE run tools/almide-gates/src/main.almd -- decision-sites .
 
       # What codopsy's per-file grades cannot see: a crate's exports nobody imports,
       # files cut by size (`desugar_b.rs`), files no `mod` reaches, functions nothing
@@ -1471,7 +1500,13 @@ jobs:
       - name: Almide spec tests (WASM target)
         run: |
           ALMIDE=/tmp/almide-bin/almide
-          $ALMIDE test spec/ --target wasm
+          # C-462: a program whose wasm certificate is INCOMPLETE is refused
+          # by default; the corpus programs still INCOMPLETE are listed in
+          # proofs/incomplete-verification.toml and pass under the flag, and
+          # the log check refuses an INCOMPLETE program the ledger does not list.
+          set -o pipefail
+          $ALMIDE test spec/ --target wasm --allow-incomplete-verification 2>&1 | tee /tmp/wasm-spec.log
+          bash scripts/check-incomplete-verification.sh test /tmp/wasm-spec.log --full
 
   # ═══════════════════════════════════════════════
   # WASM on a WINDOWS host (#1066)
@@ -2173,6 +2208,22 @@ jobs:
         if: env.PROSE_LANE != 'true'
         run: ALMIDE_BIN=/tmp/almide-bin/almide bash scripts/check-js-host.sh
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.PROSE_LANE != 'true'
+        with:
+          name: almide-verify-linux
+          path: /tmp/almide-verify-bin
+      # #4006: every corpus program through the v1 native render, its
+      # certificates judged by almide-verify. proofs/native-walls.txt is the
+      # shrink-only set of walls and rejected certificates (never a new row).
+      - name: Native walls (#4006 — the corpus's native v1 walls and rejected certificates are exactly the shrink-only rows of proofs/native-walls.txt)
+        if: env.PROSE_LANE != 'true'
+        run: |
+          mkdir -p /tmp/almide-native-walls
+          cp /tmp/almide-bin/almide /tmp/almide-verify-bin/almide-verify /tmp/almide-native-walls/
+          chmod +x /tmp/almide-native-walls/almide /tmp/almide-native-walls/almide-verify
+          ALMIDE_BIN=/tmp/almide-native-walls/almide bash scripts/check-native-walls.sh
+
       # #2205: the ALMIDE_* switches are one registry. The grep half refuses an
       # unregistered name anywhere in the tree and a direct std::env read in
       # the compiler proper; the Almide half refuses drift between the registry
@@ -2613,7 +2664,11 @@ jobs:
             echo "the build-time gate read green with the backtrace split turned off"
             exit 1
           fi
-          grep -E 'over the .* ceiling' split-off.log
+          # The expected failure lines start with `::error::`; printed as they
+          # are, the runner turns them into error annotations on this green
+          # step, which read as the gate above failing. Print them without it.
+          grep -q -E 'over the .* ceiling' split-off.log
+          grep -E 'over the .* ceiling' split-off.log | sed 's/^::error::/expected: /'
 
       # Edit-loop cost lives here rather than in `checks`: it needs the same
       # built binary and the same "measure, don't guess" runner as the ratio

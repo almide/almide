@@ -48,6 +48,22 @@ struct ResolveCtx<'a> {
     /// loading the root from inside the submodule would see the root's own
     /// `import self.<that submodule>` as a cycle.
     root_requested_by: Option<String>,
+    /// Whether the imports being resolved are written in a DEPENDENCY's
+    /// module (#4865): E121's local-versus-dependency ambiguity is judged only
+    /// for the root package's own imports, whose local modules sit in
+    /// `base_dir`. A dependency's `import llm` names its own `[dependencies]`
+    /// entry; the root's `src/llm.almd` is not that dependency's module (#4270).
+    importer_is_dependency: bool,
+}
+
+/// Run `f` with [`ResolveCtx::importer_is_dependency`] set for a module whose
+/// package is `pkg_id` (a dependency's, or the root's when `None`), restoring
+/// the outer importer's value after.
+fn as_importer<T>(ctx: &mut ResolveCtx, pkg_id: &Option<project::PkgId>, f: impl FnOnce(&mut ResolveCtx) -> T) -> T {
+    let outer = std::mem::replace(&mut ctx.importer_is_dependency, pkg_id.is_some());
+    let out = f(ctx);
+    ctx.importer_is_dependency = outer;
+    out
 }
 
 /// Record a disk-loaded module's path + source so its own diagnostics can be
@@ -276,7 +292,7 @@ pub fn resolve_imports_with_deps(
     let mut loaded_names: HashSet<String> = HashSet::new();
     let mut loading: HashSet<String> = HashSet::new();
     let mut sources: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
-    let mut ctx = ResolveCtx { base_dir, dep_paths, loaded: &mut loaded, loaded_names: &mut loaded_names, loading: &mut loading, sources: &mut sources, root_requested_by: None };
+    let mut ctx = ResolveCtx { base_dir, dep_paths, loaded: &mut loaded, loaded_names: &mut loaded_names, loading: &mut loading, sources: &mut sources, root_requested_by: None, importer_is_dependency: false };
 
     for import in &program.imports {
         if let ast::Decl::Import { path, alias, .. } = import {
@@ -551,11 +567,28 @@ fn load_module(name: &str, ctx: &mut ResolveCtx) -> Result<(), String> {
     }
     ctx.loading.insert(name.to_string());
 
+    if !ctx.importer_is_dependency {
+        refuse_ambiguous_import(name, ctx.base_dir, ctx.dep_paths)?;
+    }
     let (file_path, pkg_id) = find_module_file(name, ctx.base_dir, ctx.dep_paths)?;
     let (program, mod_source) = parse_module_source("module", name, &file_path)?;
     record_module_source(ctx, name, &file_path, mod_source);
 
     // Recursively resolve this module's imports (depth-first -> leaves first)
+    as_importer(ctx, &pkg_id, |ctx| load_module_imports(name, &program, ctx))?;
+    ctx.loading.remove(name);
+    ctx.loaded_names.insert(name.to_string());
+    ctx.loaded.push((name.to_string(), program, pkg_id.clone(), false));
+
+    // Module System v2: load sub-namespace files for packages
+    // If this module was loaded from mod.almd (or lib.almd), also load sibling .almd files as sub-namespaces
+    load_module_sub_namespaces(name, &file_path, &pkg_id, ctx)?;
+
+    Ok(())
+}
+
+/// `load_module`'s import loop: each import of the module `name`, in order.
+fn load_module_imports(name: &str, program: &ast::Program, ctx: &mut ResolveCtx) -> Result<(), String> {
     for import in &program.imports {
         if let ast::Decl::Import { path, .. } = import {
             let dep_name = &path[0];
@@ -581,15 +614,6 @@ fn load_module(name: &str, ctx: &mut ResolveCtx) -> Result<(), String> {
             resolve_named_import(path, ctx)?;
         }
     }
-
-    ctx.loading.remove(name);
-    ctx.loaded_names.insert(name.to_string());
-    ctx.loaded.push((name.to_string(), program, pkg_id.clone(), false));
-
-    // Module System v2: load sub-namespace files for packages
-    // If this module was loaded from mod.almd (or lib.almd), also load sibling .almd files as sub-namespaces
-    load_module_sub_namespaces(name, &file_path, &pkg_id, ctx)?;
-
     Ok(())
 }
 
@@ -644,7 +668,7 @@ fn load_sub_namespace_file(root: &str, pkg_name: &str, file_path: &Path, pkg_id:
     }
     let (program, mod_source) = parse_almd_file(file_path, &sub_name)?;
     record_module_source(ctx, &sub_name, file_path, mod_source);
-    resolve_submodule_imports(&program, root, ctx)?;
+    as_importer(ctx, pkg_id, |ctx| resolve_submodule_imports(&program, root, ctx))?;
     ctx.loaded_names.insert(sub_name.clone());
     ctx.loaded.push((sub_name, program, pkg_id.clone(), false));
     Ok(())
@@ -658,16 +682,49 @@ fn load_sub_namespace_dir(root: &str, pkg_name: &str, subdir: &Path, pkg_id: &Op
     if !ctx.loaded_names.contains(&sub_name) {
         // Check for mod.almd in subdirectory
         let sub_mod = subdir.join("mod.almd");
-        if sub_mod.exists() {
+        if in_tree_file(&sub_mod) {
             let (program, mod_source) = parse_almd_file(&sub_mod, &sub_name)?;
             record_module_source(ctx, &sub_name, &sub_mod, mod_source);
-            resolve_submodule_imports(&program, root, ctx)?;
+            as_importer(ctx, pkg_id, |ctx| resolve_submodule_imports(&program, root, ctx))?;
             ctx.loaded_names.insert(sub_name.clone());
             ctx.loaded.push((sub_name.clone(), program, pkg_id.clone(), false));
         }
     }
     // Recurse into subdirectory for deeper sub-namespaces
     load_sub_namespaces(root, &sub_name, subdir, pkg_id, ctx)
+}
+
+/// One source directory's `.almd` files and subdirectories, each in name
+/// order: the enumeration the resolver loads a package's sub-namespaces from
+/// and the native / media grant scans walk (#4809). No directory is skipped
+/// by name — whatever this lists is loadable, so it is scanned. A symlink is
+/// never followed (#4813): one could reach outside the package (a module
+/// loaded from anywhere on the disk) or back into it (`/` hung the walk), and
+/// the root project's own walk skips them too.
+///
+/// ADR-0035 D3: this is a view of [`crate::package_tree::dir_entries`], the
+/// one primitive every package reader walks with (the tree hash included).
+/// A dependency's cache entry has been re-hashed with links refused before
+/// the resolver gets here, so skipping a link is the second line, not the
+/// first.
+pub(crate) fn source_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (files, dirs) = crate::package_tree::dir_entries(dir, crate::package_tree::Links::Skip).unwrap_or_default();
+    let files = files.into_iter().filter(|p| p.extension().is_some_and(|ext| ext == "almd")).collect();
+    (files, dirs)
+}
+
+/// A regular file, not a symlink to one (#4813).
+fn in_tree_file(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
+}
+
+/// No component of `rel` below `base` is a symlink (#4813).
+fn no_symlink_below(base: &Path, rel: &Path) -> bool {
+    let mut at = base.to_path_buf();
+    rel.components().all(|c| {
+        at.push(c);
+        std::fs::symlink_metadata(&at).is_ok_and(|m| !m.file_type().is_symlink())
+    })
 }
 
 /// Load all sibling .almd files as sub-namespaces, recursively scanning subdirectories.
@@ -679,42 +736,35 @@ fn load_sub_namespace_dir(root: &str, pkg_name: &str, subdir: &Path, pkg_id: &Op
 /// package called `snaidhm.native` and failed the consumer's build.
 fn load_sub_namespaces(root: &str, pkg_name: &str, src_dir: &Path, pkg_id: &Option<project::PkgId>, ctx: &mut ResolveCtx) -> Result<(), String> {
     // Load .almd files in this directory (excluding mod.almd, lib.almd, main.almd)
-    let mut files: Vec<PathBuf> = match std::fs::read_dir(src_dir) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                // `*_test.almd` is a TEST module: its `test` blocks lower to
-                // synthesized `__test_almd_*` fns that call the package's own
-                // modules. Linking it into a CONSUMER's build pulls in code the
-                // consumer never imports and cannot resolve (#884 — 25 IR-verify
-                // errors, all inside `<dep>.<x>_test.__test_almd_*`). A package's
-                // own `almide test` finds them by walking the tree, not through
-                // this sub-namespace loader, so excluding them here costs no
-                // coverage.
-                let name = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                p.extension().map_or(false, |ext| ext == "almd")
-                    && name != "mod.almd"
-                    && name != "lib.almd"
-                    && name != "main.almd"
-                    && !name.ends_with("_test.almd")
-            })
-            .collect(),
-        Err(_) => return Ok(()),
-    };
-    files.sort();
+    if !src_dir.is_dir() {
+        return Ok(());
+    }
+    let (files, subdirs) = source_entries(src_dir);
+    let files: Vec<PathBuf> = files
+        .into_iter()
+        .filter(|p| {
+            // `*_test.almd` is a TEST module: its `test` blocks lower to
+            // synthesized `__test_almd_*` fns that call the package's own
+            // modules. Linking it into a CONSUMER's build pulls in code the
+            // consumer never imports and cannot resolve (#884 — 25 IR-verify
+            // errors, all inside `<dep>.<x>_test.__test_almd_*`). A package's
+            // own `almide test` finds them by walking the tree, not through
+            // this sub-namespace loader, so excluding them here costs no
+            // coverage.
+            let name = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+            p.extension().map_or(false, |ext| ext == "almd")
+                && name != "mod.almd"
+                && name != "lib.almd"
+                && name != "main.almd"
+                && !name.ends_with("_test.almd")
+        })
+        .collect();
 
     for file_path in &files {
         load_sub_namespace_file(root, pkg_name, file_path, pkg_id, ctx)?;
     }
 
     // Scan subdirectories recursively
-    let mut subdirs: Vec<PathBuf> = match std::fs::read_dir(src_dir) {
-        Ok(e) => e.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect(),
-        Err(_) => vec![],
-    };
-    subdirs.sort();
-
     for subdir in &subdirs {
         load_sub_namespace_dir(root, pkg_name, subdir, pkg_id, ctx)?;
     }
@@ -729,6 +779,9 @@ fn load_submodule(pkg_name: &str, sub_path: &[crate::intern::Sym], mod_name: &st
     }
 
     // Find the package's source directory
+    if !ctx.importer_is_dependency {
+        refuse_ambiguous_import(pkg_name, ctx.base_dir, ctx.dep_paths)?;
+    }
     let (src_dir, pkg_id) = find_package_src_dir(pkg_name, ctx.base_dir, ctx.dep_paths)?;
 
     // Build file path from sub_path segments
@@ -742,7 +795,9 @@ fn load_submodule(pkg_name: &str, sub_path: &[crate::intern::Sym], mod_name: &st
         dir.join(last.as_str()).join("mod.almd"),
     ];
 
-    let file_path = candidates.iter().find(|p| p.exists())
+    // #4813: every step from the source dir down is a real directory and the
+    // module a real file — a symlink on the way could lead out of the package.
+    let file_path = candidates.iter().find(|p| in_tree_file(p) && p.strip_prefix(&src_dir).is_ok_and(|rel| no_symlink_below(&src_dir, rel)))
         .ok_or_else(|| format!(
             "sub-module '{}.{}' not found\n  searched: {}\n  hint: Create {} in the package's src/ directory",
             pkg_name, sub_path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("."),
@@ -760,40 +815,43 @@ fn load_submodule(pkg_name: &str, sub_path: &[crate::intern::Sym], mod_name: &st
     // fs.FileStat) fail to emit in codegen, producing invalid Rust that
     // references the missing struct. Mirrors the recursion in load_module /
     // load_self_module / load_bundled_module.
-    for import in &program.imports {
-        if let ast::Decl::Import { path, .. } = import {
-            let dep_name = &path[0];
-            if dep_name.as_str() == "self" {
-                // `import self.<X>` INSIDE a dependency names a SIBLING module
-                // of that dependency, not of the consumer (#885). Skipping it
-                // left the sibling unresolved, so the alias reported
-                // `undefined variable '<alias>'` in the dependency's own
-                // source — and WHICH modules happened to be loaded (by the
-                // consumer's unrelated imports) decided how many errors
-                // appeared. Resolve it against the DEPENDENCY's package, under
-                // its canonical bare name, exactly as the package's own build
-                // would.
-                if path.len() >= 2 {
-                    let sub = &path[1..];
-                    // Registered under the DOTTED package-qualified name, the
-                    // convention every other dependency submodule uses
-                    // (`ceangal.cell`) — the bare name is what the package's
-                    // OWN build uses, and mixing the two left the dependency's
-                    // internal calls pointing at a name nothing registered.
-                    let dotted = std::iter::once(pkg_name)
-                        .chain(sub.iter().map(|s| s.as_str()))
-                        .collect::<Vec<_>>()
-                        .join(".");
-                    if !ctx.loaded_names.contains(&dotted) {
-                        load_submodule(pkg_name, sub, &dotted, ctx)?;
+    as_importer(ctx, &pkg_id, |ctx| -> Result<(), String> {
+        for import in &program.imports {
+            if let ast::Decl::Import { path, .. } = import {
+                let dep_name = &path[0];
+                if dep_name.as_str() == "self" {
+                    // `import self.<X>` INSIDE a dependency names a SIBLING module
+                    // of that dependency, not of the consumer (#885). Skipping it
+                    // left the sibling unresolved, so the alias reported
+                    // `undefined variable '<alias>'` in the dependency's own
+                    // source — and WHICH modules happened to be loaded (by the
+                    // consumer's unrelated imports) decided how many errors
+                    // appeared. Resolve it against the DEPENDENCY's package, under
+                    // its canonical bare name, exactly as the package's own build
+                    // would.
+                    if path.len() >= 2 {
+                        let sub = &path[1..];
+                        // Registered under the DOTTED package-qualified name, the
+                        // convention every other dependency submodule uses
+                        // (`ceangal.cell`) — the bare name is what the package's
+                        // OWN build uses, and mixing the two left the dependency's
+                        // internal calls pointing at a name nothing registered.
+                        let dotted = std::iter::once(pkg_name)
+                            .chain(sub.iter().map(|s| s.as_str()))
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        if !ctx.loaded_names.contains(&dotted) {
+                            load_submodule(pkg_name, sub, &dotted, ctx)?;
+                        }
                     }
+                    continue;
                 }
-                continue;
+                let _ = dep_name;
+                resolve_named_import(path, ctx)?;
             }
-            let _ = dep_name;
-            resolve_named_import(path, ctx)?;
         }
-    }
+        Ok(())
+    })?;
 
     ctx.loaded_names.insert(mod_name.to_string());
     ctx.loaded.push((mod_name.to_string(), program, pkg_id, false));
@@ -824,6 +882,31 @@ fn find_package_src_dir(
     }
 
     Err(format!("package '{}' not found in dependencies", pkg_name))
+}
+
+/// E121 (#4865, C-458): an import's first segment that names both a module
+/// of the project (`<base>/<name>.almd` or a `<base>/<name>/` directory) and
+/// a `[dependencies]` entry is refused, so `import pkg` and `import pkg.sub`
+/// cannot load the name from two places. One decision for both lookups.
+fn refuse_ambiguous_import(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, PathBuf)]) -> Result<(), String> {
+    let dep_dirs: Vec<&PathBuf> = dep_paths.iter().filter(|(p, _)| p.name == name).map(|(_, d)| d).collect();
+    if dep_dirs.is_empty() {
+        return Ok(());
+    }
+    let local = [base_dir.join(format!("{name}.almd")), base_dir.join(name)];
+    let Some(found) = local.iter().find(|p| std::fs::symlink_metadata(p).is_ok()) else { return Ok(()) };
+    // A path dependency that IS that directory (its root or its `src/`) is
+    // one package, not two.
+    let canon = |p: &Path| p.canonicalize().ok();
+    let here = canon(found);
+    if here.is_some() && dep_dirs.iter().any(|d| canon(d) == here || d.parent().and_then(canon) == here) {
+        return Ok(());
+    }
+    Err(format!(
+        "error[E121]: `import {name}` names both the local module {} and the dependency `{name}` in almide.toml\n  \
+         hint: rename one of them — the local module, or the `[dependencies]` key — so the name means one package",
+        found.display()
+    ))
 }
 
 fn find_module_file(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, PathBuf)]) -> Result<(PathBuf, Option<project::PkgId>), String> {

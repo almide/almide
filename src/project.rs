@@ -51,12 +51,99 @@ pub struct MediaGrant {
     pub line: usize,
 }
 
+/// One `[permissions].native` grant (#4834; owner ruling 2026-11-24): the
+/// dependency it covers is named by its typed origin, the way `[trust].media`
+/// names one, never by the name a package declares for itself.
+///
+/// - a bare package name (`"nat"`) covers the ROOT manifest's own dependency
+///   entry of that name — the origin that entry names — and nothing else: a
+///   transitive dependency is never granted by its name;
+/// - a git source written as `[dependencies]` writes one
+///   (`"https://github.com/alice/fastmath"`) covers the packages of that
+///   repository, compared as typed sources (`GitSource` identity);
+/// - a directory (`"../vendor/nat"`, `"/abs/nat"`), anchored to the root,
+///   covers the path dependency there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeGrant {
+    Direct(String),
+    Git(crate::git_source::GitSource),
+    Path(PathBuf),
+}
+
+impl NativeGrant {
+    /// Read one written entry. An entry that starts with `.` or `/` is a
+    /// directory; one holding `/`, `:` or `@` is a git source and must read as
+    /// one; anything else is a package name.
+    pub fn parse(root: &Path, entry: &str) -> Result<NativeGrant, String> {
+        if entry.starts_with('.') || entry.starts_with('/') {
+            let p = root.join(entry);
+            return Ok(NativeGrant::Path(std::fs::canonicalize(&p).unwrap_or(p)));
+        }
+        if entry.contains(['/', ':', '@']) {
+            return crate::git_source::GitSource::parse(entry).map(NativeGrant::Git).map_err(|e| {
+                format!("[permissions].native entry \"{entry}\" is neither a package name, a directory (`./…`, `../…`, `/…`) nor a git source: {e}")
+            });
+        }
+        if entry.is_empty() {
+            return Err("a [permissions].native entry is empty".to_string());
+        }
+        Ok(NativeGrant::Direct(entry.to_string()))
+    }
+
+    /// Does this grant cover a package of origin `origin`, for a root whose
+    /// own dependency entries are `deps`?
+    pub fn covers(&self, deps: &[Dependency], origin: &PackageOrigin) -> bool {
+        match self {
+            NativeGrant::Direct(name) => deps.iter().any(|d| d.name == *name && PackageOrigin::of(d) == *origin),
+            NativeGrant::Git(src) => matches!(origin, PackageOrigin::Git { source, .. } if source == src),
+            NativeGrant::Path(dir) => *origin == PackageOrigin::Path(dir.clone()),
+        }
+    }
+}
+
+/// Where a package comes from (#4834): the typed git source and the
+/// directory in it, or the canonical local directory of a `path`
+/// dependency. Two packages with one declared name but different origins
+/// are two packages, never one selected over the other.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PackageOrigin {
+    Git { source: crate::git_source::GitSource, subdir: Option<String> },
+    Path(PathBuf),
+}
+
+impl PackageOrigin {
+    /// The origin a dependency entry names.
+    pub fn of(dep: &Dependency) -> PackageOrigin {
+        match (&dep.path, &dep.git) {
+            (Some(p), _) => PackageOrigin::Path(std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p))),
+            (None, Some(g)) => PackageOrigin::Git { source: g.clone(), subdir: dep.subdir.clone() },
+            (None, None) => PackageOrigin::Path(PathBuf::new()),
+        }
+    }
+}
+
+impl std::fmt::Display for PackageOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PackageOrigin::Git { source, subdir: None } => write!(f, "{source}"),
+            PackageOrigin::Git { source, subdir: Some(s) } => write!(f, "{source} subdir {s}"),
+            PackageOrigin::Path(p) => write!(f, "path {}", p.display()),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FetchedDep {
     pub pkg_id: PkgId,
-    /// The git URL it was fetched from; empty for a path dependency. Read by
-    /// the media grant, which names a package by its source (ADR-0032 Q17).
-    pub source: String,
+    /// Where the selected package comes from (#4834).
+    pub origin: PackageOrigin,
+    /// The chain of dependency names from the root that first required it,
+    /// for the refusal two origins of one name get.
+    pub required_by: String,
+    /// The git source it was fetched from; `None` for a path dependency.
+    /// Read by the media grant, which names a package by its source
+    /// (ADR-0032 Q17).
+    pub source: Option<crate::git_source::GitSource>,
     /// The requested version this entry currently holds — MVS keeps the
     /// maximum requested version per `PkgId` (#1458).
     pub version: String,
@@ -80,9 +167,12 @@ pub struct Package {
 #[derive(Debug, Clone)]
 pub struct Dependency {
     pub name: String,
-    pub git: String,
-    pub tag: Option<String>,
-    pub branch: Option<String>,
+    /// The git source, read once (ADR-0035 D1); `None` for a `path`
+    /// dependency.
+    pub git: Option<crate::git_source::GitSource>,
+    /// The `tag` / `branch`, read as ref names (#4838): never a path.
+    pub tag: Option<crate::git_source::GitRef>,
+    pub branch: Option<crate::git_source::GitRef>,
     pub version: Option<String>,
     pub path: Option<String>,
     /// `subdir = "…"` (#3381): the package directory inside the git
@@ -126,8 +216,9 @@ pub struct Project {
     /// native code (`native/`, `[native-deps]`, `@extern(rust|c)` fns) the
     /// build may compile. A dependency that brings native code and is not
     /// named here is refused; the root package's own native code needs no
-    /// grant. See `crate::native_grant`.
-    pub native_grants: Vec<String>,
+    /// grant. Each entry names a dependency by its origin ([`NativeGrant`]).
+    /// See `crate::native_grant`.
+    pub native_grants: Vec<(String, NativeGrant)>,
     /// `[trust] owners = [...]` (#4093): the `host/owner`s this project
     /// fetches git dependencies from beyond `github.com/almide`, which is
     /// trusted by default. Only the root manifest's list is read. See
@@ -453,7 +544,7 @@ impl Manifest<'_> {
         let Some(trust) = spanned_entry(&self.spans, "trust") else { return Ok(Vec::new()) };
         let Some(trust) = trust.get_ref().as_table() else { return Ok(Vec::new()) };
         let Some(media) = spanned_entry(trust, "media") else { return Ok(Vec::new()) };
-        let shape = "[trust].media must be a table from a package source to its media types, like `media = { \"almide/svg\" = [\"image/svg+xml\"] }`";
+        let shape = "[trust].media must be a table from a package source to its media types, like `media = { \"github.com/almide/svg\" = [\"image/svg+xml\"] }`";
         let table = media.get_ref().as_table().ok_or_else(|| located(path, content, media.span().start, shape))?;
         table
             .iter()
@@ -464,7 +555,9 @@ impl Manifest<'_> {
                     .iter()
                     .map(|i| i.get_ref().as_str().map(str::to_ascii_lowercase).ok_or_else(|| located(path, content, i.span().start, shape)))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(MediaGrant { key: k.get_ref().as_ref().to_ascii_lowercase(), media, line: line_of(content, at) })
+                let key = crate::media_grant::manifest_grant_key(k.get_ref().as_ref());
+                crate::media_grant::check_grant_key(&key).map_err(|e| located(path, content, k.span().start, &e))?;
+                Ok(MediaGrant { key, media, line: line_of(content, at) })
             })
             .collect()
     }
@@ -504,9 +597,9 @@ fn dependency_from(
         debug_assert!(DEPENDENCY_KEYS.contains(&k), "dependency key `{k}` is read but not in DEPENDENCY_KEYS");
         table.get(k).map(value_text)
     };
-    let git = field("git").unwrap_or_default();
+    let git_text = field("git").unwrap_or_default();
     let dep_path = field("path");
-    if git.is_empty() && dep_path.is_none() {
+    if git_text.is_empty() && dep_path.is_none() {
         return Ok(None);
     }
     // The byte offset of `key` in this entry (its value), else of the entry.
@@ -519,6 +612,14 @@ fn dependency_from(
             .map_or(entry.span().start, |v| v.span().start)
     };
     let declared_at = Some(format!("{}:{}", path.display(), lines.line(offset_of("git"))));
+    // ADR-0035 D1: the source is read here, once; everything after uses the
+    // typed value. A refused form is an error on its manifest line.
+    let git = match git_text.is_empty() {
+        true => None,
+        false => Some(crate::git_source::GitSource::parse(&git_text).map_err(|e| {
+            located(path, content, offset_of("git"), &format!("dependency `{name}`: {e}"))
+        })?),
+    };
     let subdir = match table.get("subdir") {
         None => None,
         Some(raw) => {
@@ -542,11 +643,27 @@ fn dependency_from(
             })?)
         }
     };
+    // #4838: a `tag` / `branch` is a ref name, refused on its own line
+    // otherwise (an absolute or `..` value was joined into the cache path).
+    let git_ref = |key: &str| -> Result<Option<crate::git_source::GitRef>, String> {
+        match field(key) {
+            None => Ok(None),
+            Some(text) => crate::git_source::GitRef::parse(&text).map(Some).map_err(|why| {
+                located(
+                    path,
+                    content,
+                    offset_of(key),
+                    &format!("dependency `{name}`: `{key} = \"{}\"` is not a ref name: {why}\n  hint: a {key} is a name like `v1.2.0` or `feat/x`", text.escape_debug()),
+                )
+            }),
+        }
+    };
+    let (tag, branch) = (git_ref("tag")?, git_ref("branch")?);
     Ok(Some(Dependency {
         name,
         git,
-        tag: field("tag"),
-        branch: field("branch"),
+        tag,
+        branch,
         version: field("version"),
         path: dep_path,
         subdir,
@@ -616,7 +733,16 @@ fn validate_package_name(name: &str) -> Result<(), String> {
             name.replace('-', "_"),
         ));
     }
-    Ok(())
+    // The name is an import name and, for build / compile / install, a file
+    // name: one grammar for every route that reads the manifest, so a name
+    // `check` accepts is a name `build` accepts. A manifest without a name
+    // declares none.
+    if name.is_empty() {
+        return Ok(());
+    }
+    check_plain_name(name).map_err(|e| {
+        format!("package name {e}\n  hint: the package name is the import name; rename it in [package] name")
+    })
 }
 
 /// The project root is the directory containing `almide.toml` — `.` when
@@ -835,30 +961,110 @@ pub fn allowed_effects(allow: &[String]) -> Result<std::collections::HashSet<alm
     Ok(out)
 }
 
-/// The manifest whose `[permissions]` govern `entry`: the nearest
-/// `almide.toml` in the entry file's directory or above it, else the one in
-/// the working directory. Before, only the working directory was read, so
-/// `almide run sub/app.almd` from outside the project ran with no
-/// `[permissions]` at all.
+/// The ONE manifest lookup (#4829, #4830, #4835, #4846): the `almide.toml`
+/// that governs `entry`, a source file or a directory of them. It is the
+/// nearest one in the entry's own directory (the directory itself for a
+/// directory) or above it, and nothing else: never the working directory and
+/// never a temp directory's parents. Every route reads its project here: the
+/// up-front manifest gate and version pin, the dependency and grant gates,
+/// the compile driver, the native build's `CrateInputs` backstop, `verify`,
+/// both test lanes and the editor server. A file the compiler writes itself
+/// is looked up in [`register_generated_entry`]'s table instead, never by its
+/// location.
 pub fn manifest_for_entry(entry: &str) -> Option<std::path::PathBuf> {
-    let start = std::path::Path::new(entry).parent().map(|p| if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p });
-    let mut dir = start.and_then(|d| d.canonicalize().ok());
+    let path = std::path::Path::new(entry);
+    let canon = path.canonicalize().ok();
+    if let Some(c) = &canon {
+        if let Some(gov) = generated_entries().lock().unwrap_or_else(|p| p.into_inner()).get(c) {
+            return gov.clone();
+        }
+    }
+    let start = match &canon {
+        Some(c) if c.is_dir() => Some(c.clone()),
+        Some(c) => c.parent().map(std::path::Path::to_path_buf),
+        // An entry that does not exist yet: its directory decides.
+        None => path
+            .parent()
+            .map(|p| if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p })
+            .and_then(|d| d.canonicalize().ok()),
+    };
+    let mut dir = start;
     while let Some(d) = dir {
         let candidate = d.join("almide.toml");
-        if candidate.is_file() {
+        // Whatever stands there governs — a link to a device, a dangling
+        // link, a directory — and the reader refuses what is not a regular
+        // file; skipping it would build under the manifest above, or none.
+        if std::fs::symlink_metadata(&candidate).is_ok() {
             return Some(candidate);
         }
         dir = d.parent().map(std::path::Path::to_path_buf);
     }
-    let cwd = std::path::Path::new("almide.toml");
-    cwd.is_file().then(|| cwd.to_path_buf())
+    None
 }
 
-/// The project [`manifest_for_entry`] names, parsed (`None` when there is
-/// none or it does not parse — the manifest gate in `main` has already
-/// refused a broken one in the working directory).
+/// `files` split by the manifest that governs each ([`manifest_for_entry`]),
+/// in first-seen order: a run that compiles several files as one program
+/// takes one project, so files of different projects are different runs.
+pub fn group_by_manifest(files: &[String]) -> Vec<(Option<PathBuf>, Vec<String>)> {
+    let mut groups: Vec<(Option<PathBuf>, Vec<String>)> = Vec::new();
+    for f in files {
+        let m = manifest_for_entry(f);
+        match groups.iter_mut().find(|(k, _)| *k == m) {
+            Some((_, members)) => members.push(f.clone()),
+            None => groups.push((m, vec![f.clone()])),
+        }
+    }
+    groups
+}
+
+fn generated_entries() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Option<PathBuf>>> {
+    static TABLE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Option<PathBuf>>>> =
+        std::sync::OnceLock::new();
+    TABLE.get_or_init(Default::default)
+}
+
+/// Declare `entry`, a file the compiler wrote itself (`almide deps`'s import
+/// list, `almide compile <stdlib module>`'s staged source), as governed by
+/// `manifest` — the project the command is about, or `None` for no project.
+/// Its location (a temp directory, whose parents anyone may write to) then
+/// decides nothing (#4835).
+pub fn register_generated_entry(entry: &Path, manifest: Option<PathBuf>) -> Result<(), String> {
+    let canon = entry.canonicalize().map_err(|e| format!("cannot resolve {}: {e}", entry.display()))?;
+    generated_entries().lock().unwrap_or_else(|p| p.into_inner()).insert(canon, manifest);
+    Ok(())
+}
+
+/// The project [`manifest_for_entry`] names, parsed; `None` only when there
+/// is no manifest. A manifest that exists but does not parse governs the
+/// command all the same (#4829: read as "no manifest", its `[permissions]`
+/// were dropped), so the command is refused with its error.
 pub fn permissions_project_for(entry: &str) -> Option<Project> {
-    manifest_for_entry(entry).and_then(|p| parse_toml(&p).ok())
+    manifest_for_entry(entry).map(|p| governing_manifest(&p))
+}
+
+/// `path`, an `almide.toml` that exists and governs the command, read by the
+/// one reader every route uses: the gate's checks (`check_manifest`) and
+/// `parse_toml`; any error ends the command (#4829).
+///
+/// Every caller compiles or checks under the project, so its `almide =
+/// "X.Y.Z"` minimum holds here too (#4846): the pin is read off the same
+/// manifest on every route, not off `./almide.toml` alone.
+pub fn governing_manifest(path: &Path) -> Project {
+    let proj = read_governing_manifest(path).unwrap_or_else(|e| {
+        crate::err(&format!("error: {}", naming(path, e)));
+        std::process::exit(1)
+    });
+    if let Err(e) = check_compiler_version(&proj) {
+        crate::err(&format!("error: {e}"));
+        std::process::exit(1)
+    }
+    proj
+}
+
+/// [`governing_manifest`]'s reader, for a caller that must not exit (the
+/// editor server reports the error as a diagnostic instead).
+pub fn read_governing_manifest(path: &Path) -> Result<Project, String> {
+    read_project_file(path).and_then(|content| check_manifest(path, &content)).and_then(|()| parse_toml(path))
 }
 
 /// Refuse an `almide.toml` before any command runs (#2583, #3247, #3253): a
@@ -869,6 +1075,7 @@ pub fn permissions_project_for(entry: &str) -> Option<Project> {
 pub fn check_manifest(path: &Path, content: &str) -> Result<(), String> {
     check_manifest_duplicates(path, content)?;
     let manifest = read_manifest(path, content)?;
+    refuse_unknown_keys(path, content, &manifest)?;
     manifest.permission_list(path, content, "proc")?;
     manifest.permission_list(path, content, "fs")?;
     manifest.trust_owners(path, content)?;
@@ -877,25 +1084,34 @@ pub fn check_manifest(path: &Path, content: &str) -> Result<(), String> {
     for (name, at) in manifest.permission_list(path, content, "allow")?.unwrap_or_default() {
         allowed_effects(std::slice::from_ref(&name)).map_err(|e| located(path, content, at, &e))?;
     }
-    Ok(())
+    // #4829: everything `parse_toml` refuses is refused here too, so the gate
+    // and the readers cannot accept different manifests. The error names the
+    // manifest, which the command may not have read from the cwd.
+    parse_toml(path).map(|_| ()).map_err(|e| naming(path, e))
 }
 
-// ── Unknown keys (#3382) ────────────────────────────────────────────
+/// `e`, prefixed with `path` unless it already names it.
+fn naming(path: &Path, e: String) -> String {
+    let shown = path.display().to_string();
+    if e.contains(&shown) { e } else { format!("{shown}: {e}") }
+}
+
+// ── Unknown keys (#3382, refused since dialect epoch 17) ──────────────
 //
-// Each list below is the set of keys its table's reader reads, and the one
-// place the unknown-key warning takes its vocabulary from. The readers
-// `debug_assert!` that every key they read is listed, and
-// `tests/manifest_unknown_key_test.rs` asserts the other direction: each
-// listed key changes what `parse_toml` returns, so a listed key the reader
-// stopped reading (or a new reader key nobody listed) fails a test instead of
-// drifting.
+// Each list below is the set of keys its table's reader reads, and
+// [`MANIFEST_SCHEMA`] binds each list to its section: the one place the
+// unknown-key refusal takes its vocabulary from. The readers `debug_assert!`
+// that every key they read is listed, and `tests/manifest_unknown_key_test.rs`
+// asserts the other direction: each listed key changes what `parse_toml`
+// returns, so a listed key the reader stopped reading (or a new reader key
+// nobody listed) fails a test instead of drifting.
 
 /// The top-level tables `parse_toml` reads.
 pub const TOP_LEVEL_KEYS: &[&str] = &["package", "dependencies", "native-deps", "permissions", "target", "trust"];
 /// The keys `[package]` has.
 pub const PACKAGE_KEYS: &[&str] = &["name", "version", "almide"];
 /// `[package]` keys that describe the package and that no reader reads, so
-/// they draw no warning: `edition` is what `almide init` writes, and the
+/// they are accepted and change nothing: `edition` is what `almide init` writes, and the
 /// others are the metadata manifests in use already carry (`description` is
 /// in most of them). A key here must change nothing — the test asserts it —
 /// so a reader that starts reading one moves it to [`PACKAGE_KEYS`].
@@ -906,9 +1122,47 @@ pub const DEPENDENCY_KEYS: &[&str] = &["git", "tag", "branch", "version", "path"
 pub const PERMISSION_KEYS: &[&str] = &["allow", "proc", "fs", "native"];
 /// The keys `[trust]` has (#4093).
 pub const TRUST_KEYS: &[&str] = &["owners", "media"];
-/// The tables a `[target.<platform>]` table may hold (anything else is an
-/// error, not a warning — it was refused before #3382).
+/// The tables a `[target.<platform>]` table may hold.
 pub const TARGET_PLATFORM_KEYS: &[&str] = &["native-deps"];
+
+/// Where a section of `almide.toml` sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionAt {
+    /// The file's top level, whose keys are its tables.
+    Root,
+    /// A top-level table, `[name]`.
+    Table(&'static str),
+    /// Each `[dependencies]` entry written as a table (inline, dotted keys or
+    /// `[dependencies.<name>]`).
+    DependencyEntry,
+    /// Each `[target.<platform>]` table.
+    TargetPlatform,
+}
+
+/// One section of the manifest and the keys it declares.
+#[derive(Debug)]
+pub struct Section {
+    pub at: SectionAt,
+    /// The keys a reader reads.
+    pub keys: &'static [&'static str],
+    /// Keys the section declares that no reader reads (they change nothing).
+    pub inert: &'static [&'static str],
+}
+
+/// The manifest schema: every section `almide.toml` may write and the keys it
+/// declares. A key outside its section's declaration is refused on every
+/// command that reads the manifest (#3382 made it a warning; dialect epoch 17
+/// makes it an error), with the declared keys and the one a single edit away.
+/// `[native-deps]` (keys are crate names) and `[trust].media` (keys are
+/// package sources) are maps, so they declare no key list and are not here.
+pub const MANIFEST_SCHEMA: &[Section] = &[
+    Section { at: SectionAt::Root, keys: TOP_LEVEL_KEYS, inert: &[] },
+    Section { at: SectionAt::Table("package"), keys: PACKAGE_KEYS, inert: PACKAGE_METADATA_KEYS },
+    Section { at: SectionAt::Table("permissions"), keys: PERMISSION_KEYS, inert: &[] },
+    Section { at: SectionAt::Table("trust"), keys: TRUST_KEYS, inert: &[] },
+    Section { at: SectionAt::DependencyEntry, keys: DEPENDENCY_KEYS, inert: &[] },
+    Section { at: SectionAt::TargetPlatform, keys: TARGET_PLATFORM_KEYS, inert: &[] },
+];
 
 /// `a` and `b` differ by at most one insertion, deletion, substitution or
 /// swap of two adjacent characters (Damerau-Levenshtein ≤ 1) — `brnach` is
@@ -936,66 +1190,78 @@ fn manifest_warning(path: &Path, lines: &LineStarts, offset: usize, message: Str
     d
 }
 
-/// One warning per key of `table` that is not in `accepted`, in file order.
-/// `site` names the table as a reader would; `what` is `key` or `table`.
-fn unknown_key_warnings(
-    path: &Path,
-    lines: &LineStarts,
-    table: &toml::de::DeTable<'_>,
-    site: &str,
-    what: &str,
-    accepted: &[&str],
-) -> Vec<Diagnostic> {
-    let mut unknown: Vec<(usize, String)> = table
-        .iter()
-        .filter(|(k, _)| !accepted.contains(&k.get_ref().as_ref()))
-        .map(|(k, _)| (k.span().start, k.get_ref().to_string()))
-        .collect();
-    unknown.sort();
-    if unknown.is_empty() {
-        return Vec::new();
-    }
-    let list = accepted.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ");
-    unknown
-        .into_iter()
-        .map(|(at, key)| {
-            let hint = match accepted.iter().find(|k| within_one_edit(&key, k)) {
-                Some(k) => format!("did you mean `{k}`? The {what}s {site} accepts are {list}"),
-                None => format!("delete it, or write one of the {what}s {site} accepts: {list}"),
-            };
-            let message = format!("unknown {what} `{}` in {site} is ignored — it changes nothing", shown(&key));
-            manifest_warning(path, lines, at, message, hint)
-        })
-        .collect()
+/// The tables under the top-level table `name` of `spans`, each with the name
+/// `site` gives it, in file order; entries that are not tables are skipped.
+fn entry_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, name: &str, site: fn(&str) -> String) -> Vec<(String, &'a toml::de::DeTable<'i>)> {
+    let Some(t) = spanned_entry(spans, name).and_then(|t| t.get_ref().as_table()) else { return Vec::new() };
+    let mut keyed: Vec<_> = t.iter().filter_map(|(k, v)| v.get_ref().as_table().map(|v| (k, v))).collect();
+    keyed.sort_by_key(|(k, _)| k.span().start);
+    keyed.into_iter().map(|(k, v)| (site(&shown(k.get_ref().as_ref())), v)).collect()
 }
 
-/// The warnings for keys `almide.toml` writes that no reader reads (#3382):
-/// an unknown top-level table, an unknown key in `[package]`,
-/// `[permissions]` or a `[dependencies]` entry (inline table, dotted keys or
-/// `[dependencies.<name>]`), and a dependency entry that names neither `git`
-/// nor `path`, which declares nothing. Each names its line, the key, the
-/// keys that table reads, and the key one edit away when there is one.
-/// `[native-deps]` entries are crate names, so any key is one; their specs
-/// are Cargo's to judge. `[target.<platform>]` refuses an unknown table
-/// already (an error). An unreadable manifest has no warnings — its error
-/// comes from [`check_manifest`]. A warning never fails a command.
+/// Each table of `spans` that `at` names, with the name a reader calls it by,
+/// in file order.
+fn section_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, at: SectionAt) -> Vec<(String, &'a toml::de::DeTable<'i>)> {
+    match at {
+        SectionAt::Root => vec![("almide.toml".to_string(), spans)],
+        SectionAt::Table(name) => spanned_entry(spans, name)
+            .and_then(|t| t.get_ref().as_table())
+            .map(|t| vec![(format!("[{name}]"), t)])
+            .unwrap_or_default(),
+        SectionAt::DependencyEntry => entry_tables(spans, "dependencies", |n| format!("dependency `{n}`")),
+        SectionAt::TargetPlatform => entry_tables(spans, "target", |n| format!("[target.'{n}']")),
+    }
+}
+
+/// Refuse every key `almide.toml` writes outside its section's declaration in
+/// [`MANIFEST_SCHEMA`] (#3382, #4851; an error since dialect epoch 17): a
+/// misspelled key or table used to be dropped with a warning, so `brnach`
+/// built from the default ref and `[permission]` left every capability
+/// granted. Each unknown key is named on its line, in file order, with the
+/// keys its section declares and the one a single edit away.
+fn refuse_unknown_keys(path: &Path, content: &str, manifest: &Manifest<'_>) -> Result<(), String> {
+    let mut found: Vec<(usize, String)> = Vec::new();
+    // One scan for every refusal's line (#4194: a rescan per key is O(N²)).
+    let lines = LineStarts::new(content);
+    for section in MANIFEST_SCHEMA {
+        let what = if section.at == SectionAt::Root { "table" } else { "key" };
+        let declared: Vec<&str> = section.keys.iter().chain(section.inert).copied().collect();
+        let list = declared.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ");
+        for (site, table) in section_tables(&manifest.spans, section.at) {
+            for (k, _) in table.iter() {
+                let key = k.get_ref().as_ref();
+                if declared.contains(&key) {
+                    continue;
+                }
+                let near = declared.iter().find(|d| within_one_edit(&key.to_ascii_lowercase(), d));
+                let hint = match near {
+                    Some(d) => format!("did you mean `{d}`? The {what}s {site} declares are {list}"),
+                    None => format!("delete it, or write one of the {what}s {site} declares: {list}"),
+                };
+                let message = format!("unknown {what} `{}` in {site} is refused — almide.toml accepts only the {what}s its sections declare\n  hint: {hint}", shown(key));
+                let at = k.span().start;
+                found.push((at, format!("{}:{}: {message}", path.display(), lines.line(at))));
+            }
+        }
+    }
+    found.sort();
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(found.into_iter().map(|(_, m)| m).collect::<Vec<_>>().join("\nerror: "))
+}
+
+/// The warnings for `[dependencies]` entries that declare nothing (#3382): an
+/// entry that is not a table, or one that names neither `git` nor `path`. An
+/// unknown key is not a warning — [`check_manifest`] refuses it. An
+/// unreadable manifest has no warnings — its error comes from
+/// [`check_manifest`]. A warning never fails a command.
 pub fn manifest_warnings(path: &Path, content: &str) -> Vec<Diagnostic> {
     let Ok(manifest) = read_manifest(path, content) else { return Vec::new() };
     let lines = LineStarts::new(content);
     let lines = &lines;
-    let mut out = unknown_key_warnings(path, lines, &manifest.spans, "almide.toml", "table", TOP_LEVEL_KEYS);
-    let sub = |name: &str| spanned_entry(&manifest.spans, name).and_then(|t| t.get_ref().as_table());
-    if let Some(t) = sub("package") {
-        let known: Vec<&str> = PACKAGE_KEYS.iter().chain(PACKAGE_METADATA_KEYS).copied().collect();
-        out.extend(unknown_key_warnings(path, lines, t, "[package]", "key", &known));
-    }
-    if let Some(t) = sub("permissions") {
-        out.extend(unknown_key_warnings(path, lines, t, "[permissions]", "key", PERMISSION_KEYS));
-    }
-    if let Some(t) = sub("trust") {
-        out.extend(unknown_key_warnings(path, lines, t, "[trust]", "key", TRUST_KEYS));
-    }
-    let Some(deps) = sub("dependencies") else { return out };
+    let mut out = Vec::new();
+    let Some(deps) = spanned_entry(&manifest.spans, "dependencies").and_then(|t| t.get_ref().as_table()) else { return out };
     let mut entries: Vec<_> = deps.iter().collect();
     entries.sort_by_key(|(k, _)| k.span().start);
     for (name, entry) in entries {
@@ -1015,7 +1281,6 @@ pub fn manifest_warnings(path: &Path, content: &str) -> Vec<Diagnostic> {
             out.push(ignored("an entry is a table naming `git` or `path`"));
             continue;
         };
-        out.extend(unknown_key_warnings(path, lines, t, &format!("dependency `{name}`"), "key", DEPENDENCY_KEYS));
         if spanned_entry(t, "git").is_none() && spanned_entry(t, "path").is_none() {
             out.push(ignored("it names neither `git` nor `path`"));
         }
@@ -1047,11 +1312,16 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
     };
     let permissions = names("allow")?;
     let proc_allow = names("proc")?;
-    let native_grants = names("native")?.unwrap_or_default();
     let trust_owners = manifest.trust_owners(path, &content)?;
     let media_grants = manifest.media_grants(path, &content)?;
 
     let root = project_root_from_toml_path(path);
+    let native_grants = manifest
+        .permission_list(path, &content, "native")?
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(entry, at)| NativeGrant::parse(&root, &entry).map(|g| (entry, g)).map_err(|e| located(path, &content, at, &e)))
+        .collect::<Result<Vec<_>, String>>()?;
     // Relative roots are the project's own directories: anchored to the
     // manifest, as relative dependency paths are.
     let fs_allow = names("fs")?.map(|l| l.iter().map(|d| anchor_fs_root(&root, d)).collect());
@@ -1118,13 +1388,18 @@ pub fn cache_dir() -> PathBuf {
     PathBuf::from(home).join(".almide").join("cache")
 }
 
-/// A locked dependency entry for almide.lock
+/// A locked dependency entry for almide.lock. Every field is typed on read
+/// (ADR-0035 D4): `git` through the manifest's own source grammar, `commit`
+/// as 40 or 64 lowercase hex, `sum` as an `h1:` tree hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockedDep {
     pub name: String,
-    pub git: String,
+    pub git: crate::git_source::GitSource,
     pub ref_name: String,
-    pub commit: String,
+    pub commit: crate::git_source::CommitId,
+    /// The tree hash of the package content (`None` only in a lock written
+    /// before ADR-0035: read old, write new; `--locked` refuses it).
+    pub sum: Option<crate::package_tree::TreeSum>,
     /// The package directory inside the repository (#3381), as the
     /// manifest's normalized `subdir`; `None` = the repository root. Several
     /// entries may share one `(git, commit)` — one clone, distinct packages.
@@ -1184,8 +1459,23 @@ pub fn parse_lock_file(path: &Path) -> Result<Vec<LockedDep>, String> {
                 )
             })
         };
-        let git = required("git")?;
-        let commit = required("commit")?;
+        let regenerate = "hint: almide.lock is generated; delete the entry and the next `almide check` rewrites it";
+        let git = crate::git_source::GitSource::parse(&required("git")?)
+            .map_err(|e| format!("{}: lock entry '{}': {e}\n  {regenerate}", path.display(), name))?;
+        // #4812: the commit is typed — 40 or 64 lowercase hex — so it can
+        // never be a path or an option.
+        let commit = crate::git_source::CommitId::parse(&required("commit")?).map_err(|e| {
+            format!("{}: lock entry '{}' has a `commit` that is not a hex commit hash: {e}\n  {regenerate}", path.display(), name)
+        })?;
+        let sum = match entry.get("sum") {
+            None => None,
+            Some(v) => Some(
+                v.as_str()
+                    .ok_or_else(|| "not a string".to_string())
+                    .and_then(crate::package_tree::TreeSum::parse)
+                    .map_err(|e| format!("{}: lock entry '{}' has a `sum` that is not a tree sum: {e}\n  {regenerate}", path.display(), name))?,
+            ),
+        };
         let ref_name =
             entry.get("ref").and_then(|v| v.as_str()).unwrap_or_default().to_string();
         let subdir = entry
@@ -1196,7 +1486,7 @@ pub fn parse_lock_file(path: &Path) -> Result<Vec<LockedDep>, String> {
                 })
             })
             .transpose()?;
-        locked.push(LockedDep { name, git, ref_name, commit, subdir });
+        locked.push(LockedDep { name, git, ref_name, commit, sum, subdir });
     }
     Ok(locked)
 }
@@ -1218,12 +1508,14 @@ pub fn write_lock_file(path: &Path, locked: &[LockedDep]) -> Result<(), String> 
         // `subdir` only when there is one, so a lock without subdir
         // dependencies stays byte-identical to what earlier compilers wrote.
         let subdir = dep.subdir.as_deref().map(|s| format!(", subdir = {}", toml_quoted(s))).unwrap_or_default();
+        let sum = dep.sum.map(|s| format!(", sum = {}", toml_quoted(&s.to_string()))).unwrap_or_default();
         content.push_str(&format!(
-            "{} = {{ git = {}, ref = {}, commit = {}{} }}\n",
+            "{} = {{ git = {}, ref = {}, commit = {}{}{} }}\n",
             dep.name,
-            toml_quoted(&dep.git),
+            toml_quoted(&dep.git.to_string()),
             toml_quoted(&dep.ref_name),
-            toml_quoted(&dep.commit),
+            toml_quoted(dep.commit.as_str()),
+            sum,
             subdir
         ));
     }

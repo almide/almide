@@ -101,17 +101,40 @@ impl Emitter<'_> {
             Some(g) if irrefutable => {
                 self.emit_pattern_binds(&arm.pattern, subj_ty, scr)?;
                 self.witness_pattern_views(&arm.pattern);
+                self.hold_arm_rests(&arm.pattern);
                 self.lower(g, Some(BOOL))?;
+                self.settle_guard_rests(&arm.pattern);
             }
             Some(g) => {
+                let verdict = self.rest_verdict_local(&arm.pattern)?;
                 self.emit_pattern_test(&arm.pattern, subj_ty, scr)?;
-                self.f.instructions().if_(BlockType::Result(ValType::I32));
+                let vt = if verdict.is_some() { BlockType::Empty } else { BlockType::Result(ValType::I32) };
+                self.f.instructions().if_(vt);
+                let verdict_at = self.arm_anchor_here();
                 self.witness_verdict_open(split);
+                if split {
+                    self.witness_branch_anchor(verdict_at);
+                }
                 self.emit_pattern_binds(&arm.pattern, subj_ty, scr)?;
                 self.witness_pattern_views(&arm.pattern);
+                self.hold_arm_rests(&arm.pattern);
                 self.lower(g, Some(BOOL))?;
-                self.witness_verdict_close(split);
-                self.f.instructions().else_().i32_const(0).end();
+                self.settle_guard_rests(&arm.pattern);
+                if let Some(v) = verdict {
+                    self.f.instructions().local_set(v);
+                }
+                let failed_at = self.arm_anchor();
+                self.witness_verdict_close(split, failed_at);
+                self.f.instructions().else_();
+                self.arm_anchor_bind(failed_at);
+                if verdict.is_none() {
+                    self.f.instructions().i32_const(0);
+                }
+                self.f.instructions().end();
+                if let Some(v) = verdict {
+                    self.f.instructions().local_get(v);
+                    self.release_i32();
+                }
             }
         }
         let bt = match result {
@@ -119,7 +142,14 @@ impl Emitter<'_> {
             None => BlockType::Empty,
         };
         self.f.instructions().if_(bt);
+        let body_at = self.arm_anchor_here();
         self.witness_select_open(split);
+        // #4631: the body's arm is this `if`'s then-arm — the whole recorder
+        // arm when no guard ran before the `if` (a split guard ran in the
+        // verdict site, so the select site's arm is the body alone).
+        if arm.guard.is_none() || split {
+            self.witness_branch_anchor(body_at);
+        }
         // A statement-position chain keeps the loop context (#2745): the
         // arm's if_ is one more label between a `break` / `continue` in
         // the body and its target. (Value position suspends it in
@@ -132,16 +162,16 @@ impl Emitter<'_> {
                 self.hold_arm_rests(&arm.pattern);
             }
             self.lower_arm_body(&arm.body, result, tail)?;
-            if arm.guard.is_none() {
-                self.release_arm_rests(&arm.pattern);
-            }
+            self.release_arm_rests(&arm.pattern);
             self.f.instructions().else_();
+            let else_at = self.arm_anchor_here();
             if arms.len() == 2 && arm.guard.is_none() && arms[1].guard.is_none() && result_halves(&arm.pattern, &arms[1].pattern) {
                 // `ok(..) => a, err(..) => b` with irrefutable payloads: a
                 // Result tag is 0 or 1, so the second arm is the else — no
                 // second tag test, no trap after it.
                 let last = &arms[1];
                 self.witness_branch_arm();
+                self.witness_branch_anchor(else_at);
                 self.emit_pattern_binds(&last.pattern, subj_ty, scr)?;
                 self.witness_pattern_views(&last.pattern);
                 self.lower_arm_body(&last.body, result, tail)
@@ -239,7 +269,7 @@ impl Emitter<'_> {
                 let et = self.types.el(h);
                 self.f.instructions().local_get(scr).if_(BlockType::Result(ValType::I32));
                 self.f.instructions().local_get(scr);
-                self.load_ty_slot(et, almide_layout::OPTION_FIELD);
+                self.load_opt_slot(et);
                 self.test_nested(inner, et)?;
                 self.f.instructions().else_().i32_const(0).end();
                 Ok(())
@@ -322,6 +352,7 @@ impl Emitter<'_> {
                     .i32_load(slot_memarg(almide_layout::SUM_TAG))
                     .i32_const(want_tag)
                     .i32_eq();
+                self.fw_res_tag_back(3);
                 if pattern_irrefutable(inner) {
                     return Ok(());
                 }
@@ -329,7 +360,7 @@ impl Emitter<'_> {
                 // tag matches AND the payload matches (recursive).
                 self.f.instructions().if_(BlockType::Result(ValType::I32));
                 self.f.instructions().local_get(scr);
-                self.load_ty_slot(et, almide_layout::SUM_FIELD);
+                self.load_res_slot(et);
                 self.test_nested(inner, et)?;
                 self.f.instructions().else_().i32_const(0).end();
                 Ok(())
@@ -444,19 +475,19 @@ impl Emitter<'_> {
                 let SliceTy::Option(s) = subj_ty else {
                     return unsup("pattern:some-on-non-option");
                 };
-                self.bind_inner(inner, s, almide_layout::OPTION_FIELD, scr)
+                self.bind_inner(inner, s, almide_layout::OPTION_FIELD, scr, Some(crate::field_witness::Sum::Opt))
             }
             IrPattern::Ok { inner } => {
                 let SliceTy::Result(o, _) = subj_ty else {
                     return unsup("pattern:ok-on-non-result");
                 };
-                self.bind_inner(inner, o, almide_layout::SUM_FIELD, scr)
+                self.bind_inner(inner, o, almide_layout::SUM_FIELD, scr, Some(crate::field_witness::Sum::Res))
             }
             IrPattern::Err { inner } => {
                 let SliceTy::Result(_, e) = subj_ty else {
                     return unsup("pattern:err-on-non-result");
                 };
-                self.bind_inner(inner, e, almide_layout::SUM_FIELD, scr)
+                self.bind_inner(inner, e, almide_layout::SUM_FIELD, scr, Some(crate::field_witness::Sum::Res))
             }
             IrPattern::List { elements, rest } => {
                 let SliceTy::List(h) = subj_ty else {
@@ -464,7 +495,7 @@ impl Emitter<'_> {
                 };
                 let stride = self.types.el(h).slot_size();
                 for (i, ep) in elements.iter().enumerate() {
-                    self.bind_inner(ep, h, i as u32 * stride, scr)?;
+                    self.bind_inner(ep, h, i as u32 * stride, scr, None)?;
                 }
                 // #1461 list-rest: a NAMED tail materializes as a fresh
                 // list block — alloc(len - prefix) + payload copy, the
@@ -552,6 +583,7 @@ impl Emitter<'_> {
         h: ETy,
         field: u32,
         scr: u32,
+        sum: Option<crate::field_witness::Sum>,
     ) -> Result<(), EmitError> {
         match inner {
             IrPattern::Wildcard | IrPattern::Literal { .. } => Ok(()),
@@ -561,14 +593,14 @@ impl Emitter<'_> {
                 };
                 let et = self.types.el(h);
                 self.f.instructions().local_get(scr);
-                self.load_ty_slot(et, field);
+                self.load_slot_of(sum, et, field);
                 self.f.instructions().local_set(idx);
                 Ok(())
             }
             nested => {
                 let et = self.types.el(h);
                 self.f.instructions().local_get(scr);
-                self.load_ty_slot(et, field);
+                self.load_slot_of(sum, et, field);
                 self.bind_nested(nested, et)
             }
         }

@@ -333,6 +333,8 @@ pub(crate) fn lower_fn(
             room_proven: None,
             display_src: None,
             borrowed_temps: Vec::new(),
+            region_site: None,
+            region_parked: None,
             exit_ledger: Vec::new(), arm_rests: Default::default(),
             borrow_base,
             table: ctx.table,
@@ -350,6 +352,7 @@ pub(crate) fn lower_fn(
             hold_f64_base,
             hold_f64_depth: 0,
             scr_f64_local,
+            key_eq: false,
             loop_ctl: None,
             hoisted_counts: HashMap::new(),
             cow_flags: HashMap::new(),
@@ -561,7 +564,7 @@ pub(crate) fn lower_fn(
         // The armed recorder's certificate goes to the sink — poisoned
         // or not (the floor test fails loudly on the sentinel).
         if let (Some(w), Some(name)) = (em.witness.take(), &witness_name) {
-            crate::witness::push_recorded(name, &w);
+            crate::witness::push_recorded(name, w);
             crate::witness::rc::frame(anchor_serial, name);
         }
         record_meter_reads(&em, witness_name.as_deref());
@@ -607,6 +610,9 @@ pub(crate) fn lower_fn(
         local_names.get(&idx).map_or_else(|| format!("local #{idx}"), |n| format!("local `{n}`"))
     })?;
     crate::witness::anchor::seal(anchor_serial, &f);
+    if let Some(name) = &witness_name {
+        crate::witness::anchor::name(anchor_serial, name);
+    }
     record_heap_params(anchor_serial, prims_before, params, ctx.types, env_shift, &fn_name);
     crate::prim_shape::log_fn(&fn_name, cur_module, &params.iter().map(|(v, _)| *v).collect::<Vec<_>>(), body, None);
     Ok((f, calls))

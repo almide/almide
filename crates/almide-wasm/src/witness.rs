@@ -269,6 +269,26 @@ impl WitnessRecorder {
         self.ops(o, "id");
     }
 
+    /// #1961: a fresh temporary lent to a region window's consumer: born
+    /// here; its credit is discharged by the window's restore
+    /// ([`Self::region_reclaimed`]), not by a release after the call.
+    pub(crate) fn temp_region_parked(&mut self) -> u32 {
+        let o = self.new_obj();
+        self.ops(o, "i");
+        o
+    }
+
+    /// #1961: the region restore whose instructions are `window` reclaimed
+    /// object `o` (`w`, folded like `d`), held by the RC byte check to that
+    /// restore — there is no release call to hold it to.
+    pub fn region_reclaimed(&mut self, o: u32, window: u64) {
+        if self.branches.dead() {
+            return;
+        }
+        self.log(Ev::Op(o, 'w'));
+        crate::witness::rc::event_at('w', None, window);
+    }
+
     /// #4648: an early exit releases a loop-carried local before this path
     /// reached its bind: the dec-old its next rebind would have done.
     pub(crate) fn release_unbound(&mut self, local: u32) {
@@ -457,6 +477,24 @@ impl WitnessRecorder {
         self.held_ops(local, "d")
     }
 
+    /// The loop-back of a loop-converted self tail call (tco.rs) ends this
+    /// activation's credit of the carried owner `local` (witness_hooks.rs
+    /// `witness_loop_back`): the ownership line records its release (`d`).
+    /// The bytes release that block later — at the local's next rebind or an
+    /// early exit, the site's dec-old — so the RC event is `D`, which the
+    /// byte check holds to such a release (anchor-check matching.rs
+    /// `loop_backs`), never to a release of its own.
+    pub(crate) fn loop_back_release(&mut self, local: u32) -> bool {
+        if !self.bound.contains_key(&local) {
+            return false;
+        }
+        if !self.branches.dead() {
+            crate::witness::rc::event('D', Some(local));
+            self.log.push(Ev::LOp(local, 'd'));
+        }
+        true
+    }
+
     /// A frame-ending edge (a `return_call`) finished its releases: nothing
     /// emitted after it on this path executes (#2756: inside an arm, only
     /// that arm is over).
@@ -488,6 +526,12 @@ impl WitnessRecorder {
 
     pub fn branch_arm_at(&mut self, anchor: u64) {
         self.branches.arm_at(&mut self.log, Some(anchor));
+    }
+
+    /// #4631: the current arm of the innermost open site is the shipped
+    /// arm the instruction `anchor` names (`Emitter::arm_anchor_here`).
+    pub(crate) fn branch_anchor(&mut self, anchor: u64) {
+        self.branches.anchor(anchor);
     }
 
     /// The innermost open site joins.
@@ -581,7 +625,12 @@ pub(crate) use gate::binds_a_local;
 /// (function name, certificate) pairs collected while a sweep runs.
 /// `start_collecting` arms it; `take` disarms and returns the batch. The
 /// emitter pushes only while armed, so product builds never pay.
-type Sink = Mutex<Option<Vec<(String, String)>>>;
+type Sink = Mutex<Option<Vec<(String, Cert)>>>;
+
+#[path = "witness_cert.rs"]
+mod cert;
+use cert::render_log;
+pub(crate) use cert::Cert;
 
 fn sink() -> &'static Sink {
     use std::sync::OnceLock;
@@ -667,21 +716,32 @@ pub fn path_walk_steps() -> u64 {
     paths::steps()
 }
 
-pub(crate) fn collecting() -> bool {
+/// Are the sinks armed? A module reused from a cache recorded nothing to
+/// judge, so the run cache treats an armed build apart (#4836).
+pub fn collecting() -> bool {
     sink().lock().expect("witness sink").is_some()
 }
 
 pub(crate) fn push(name: &str, cert: String) {
+    push_cert(name, Cert::Text(cert));
+}
+
+fn push_cert(name: &str, cert: Cert) {
     if let Some(v) = sink().lock().expect("witness sink").as_mut() {
         v.push((name.to_string(), cert));
     }
 }
 
 /// An armed recorder's frame: its certificate, preceded by its convention
-/// context (see `WitnessRecorder::conv`).
-pub(crate) fn push_recorded(name: &str, w: &WitnessRecorder) {
+/// context (see `WitnessRecorder::conv`). The certificate is
+/// [`WitnessRecorder::certificate`], its path walk deferred to the read
+/// ([`Cert`]).
+pub(crate) fn push_recorded(name: &str, w: WitnessRecorder) {
+    if !collecting() {
+        return;
+    }
     push(CONTEXT_MARK, w.context().to_string());
-    push(name, w.certificate());
+    push_cert(name, w.into_cert());
 }
 
 /// The certificate prefix of a DECLINED frame — the measurement channel

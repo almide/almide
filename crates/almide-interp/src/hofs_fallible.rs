@@ -259,14 +259,17 @@ impl<'a> Interpreter<'a> {
         }
         ok_val(match hof {
             "sort_by" => {
-                let order = crate::value::TotalOrder::new(&self.variant_tags);
-                keyed.sort_by(|(ka, _), (kb, _)| order.cmp(ka, kb).unwrap_or(std::cmp::Ordering::Equal));
+                if let Err(flow) = self.with_total_order(|order| {
+                    keyed.sort_by(|(ka, _), (kb, _)| order.cmp(ka, kb).unwrap_or(std::cmp::Ordering::Equal))
+                }) {
+                    return flow;
+                }
                 Value::list(keyed.into_iter().map(|(_, x)| x).collect())
             }
             "group_by" => {
                 let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
                 for (k, x) in keyed {
-                    match groups.iter_mut().find(|(gk, _)| *gk == k) {
+                    match groups.iter_mut().find(|(gk, _)| crate::value::key_eq(gk, &k)) {
                         Some((_, g)) => g.push(x),
                         None => groups.push((k, vec![x])),
                     }

@@ -73,7 +73,7 @@ fn dispatch_test(args: TestArgs) {
     let update = update_snapshots || almide_base::env::flag("ALMIDE_UPDATE_SNAPSHOTS");
     let ci = ci || env_flag("CI");
     if update && ci {
-        eprintln!("CI mode (--ci / CI=true): --update-snapshots writes nothing — accept snapshots locally with `almide test --update-snapshots <file>` and commit the change");
+        crate::err("CI mode (--ci / CI=true): --update-snapshots writes nothing — accept snapshots locally with `almide test --update-snapshots <file>` and commit the change");
     } else if update {
         cli::cmd_test_update_snapshots(file_str, no_check, run.as_deref(), target.as_deref() == Some("wasm"));
         return;
@@ -117,7 +117,14 @@ fn dispatch_check(args: CheckCmd) {
     if critical.is_some() {
         refuse_build_switches_under_critical();
     }
-    let wasm_target = check_wasm_target(target.as_deref());
+    let check_target = check_target_route(target.as_deref());
+    // C-463 (#4006, owner ruling 2026-11-24 W3): the critical profile admits
+    // only routes a certificate covers. The rustc `--target wasi` route ships
+    // the standard codegen's Rust, a declared unverified route.
+    if critical.is_some() && check_target == cli::CheckTarget::Wasi {
+        crate::err("error: --profile critical refuses --target wasi: the rustc wasm32-wasip1 route is an unverified route, it ships the standard codegen's Rust, which no certificate covers (#4006)\n  hint: judge the verified routes instead, `--target wasm` or `--target native`");
+        std::process::exit(1);
+    }
     // #2165: the bare form inside a package judges EVERY entry under `src/`,
     // not the first one `resolve_file` happens to find. `--json` walks the
     // same entries in the same order (#2253): every row already names its
@@ -128,25 +135,25 @@ fn dispatch_check(args: CheckCmd) {
         Some(entries) => entries[0].clone(),
         None => resolve_file(file),
     };
-    if wasm_target && (effects || json) {
-        eprintln!("error: --target wasm is not supported with --effects or --json");
+    if check_target != cli::CheckTarget::Native && effects {
+        crate::err(&format!("error: --target {} is not supported with --effects", target.as_deref().unwrap_or_default()));
         std::process::exit(1);
     }
     if effects {
         if critical.is_some() {
-            eprintln!("error: --profile is not supported with --effects");
+            crate::err("error: --profile is not supported with --effects");
             std::process::exit(1);
         }
         cli::cmd_check_effects(&file);
     } else if json {
         match &package_entries {
-            Some(entries) => cli::cmd_check_json_package(entries, critical.as_deref()),
-            None => cli::cmd_check_json(&file, critical.as_deref()),
+            Some(entries) => cli::cmd_check_json_package(entries, critical.as_deref(), check_target),
+            None => cli::cmd_check_json(&file, critical.as_deref(), check_target),
         }
     } else if let Some(entries) = package_entries {
-        cli::cmd_check_package(&entries, deny_warnings, timings, stamp, critical.as_deref(), wasm_target);
+        cli::cmd_check_package(&entries, deny_warnings, timings, stamp, critical.as_deref(), check_target);
     } else {
-        cli::cmd_check(&file, deny_warnings, timings, stamp, critical.as_deref(), wasm_target);
+        cli::cmd_check(&file, deny_warnings, timings, stamp, critical.as_deref(), check_target);
     }
 }
 
@@ -157,17 +164,31 @@ fn critical_profile_grants(profile: Option<&str>, allow: &[String]) -> Option<Ve
     match profile {
         None => {
             if !allow.is_empty() {
-                eprintln!("error: --allow requires --profile critical");
+                crate::err("error: --allow requires --profile critical");
                 std::process::exit(1);
             }
             None
         }
         Some("critical") => Some(expand_capability_grants(allow)),
         Some(other) => {
-            eprintln!("error: unknown profile `{other}` — the only profile is `critical`");
+            crate::err(&format!("error: unknown profile `{other}` — the only profile is `critical`"));
             std::process::exit(1);
         }
     }
+}
+
+/// #4885: `--profile` / `--allow` are `almide check` flags. `run` does not
+/// apply the profile, so it refuses them instead of running the program
+/// unprofiled (they used to reach the program as its arguments, exit 0).
+fn refuse_check_profile_on_run(profile: Option<&str>, allow: &[String]) {
+    let flag = match (profile, allow.first()) {
+        (Some(p), _) => format!("--profile {p}"),
+        (None, Some(a)) => format!("--allow {a}"),
+        (None, None) => return,
+    };
+    crate::err(&format!("error: `almide run` does not apply `{flag}`: it is an `almide check` flag. \
+         Check the program first (`almide check <file> {flag}`); to pass it to the program as an argument, put it after `--`"));
+    std::process::exit(1);
 }
 
 /// #4129: `--profile critical` judges the program as written, so an inherited
@@ -176,22 +197,23 @@ fn critical_profile_grants(profile: Option<&str>, allow: &[String]) -> Option<Ve
 fn refuse_build_switches_under_critical() {
     let on = almide_base::env::inherited_build_switches();
     if !on.is_empty() {
-        eprintln!(
-            "error: --profile critical refuses a build-changing environment switch: {} (unset it; `almide switches` says what each does)",
-            on.join(", ")
-        );
+        crate::err(&format!("error: --profile critical refuses a build-changing environment switch: {} (unset it; `almide switches` says what each does)",
+            on.join(", ")));
         std::process::exit(1);
     }
 }
 
-/// `almide check --target`: `wasm` adds the wasm build route's verdicts;
-/// nothing else is accepted.
-fn check_wasm_target(target: Option<&str>) -> bool {
+/// `almide check --target`: `wasm` adds the wasm build route's verdicts,
+/// `wasi` the rustc wasm32-wasip1 route's (#4913), `native` the native build
+/// route's (C-461); nothing else is accepted.
+fn check_target_route(target: Option<&str>) -> cli::CheckTarget {
     match target {
-        None => false,
-        Some("wasm") => true,
+        None => cli::CheckTarget::Native,
+        Some("wasm") => cli::CheckTarget::Wasm,
+        Some("wasi") => cli::CheckTarget::Wasi,
+        Some("native") => cli::CheckTarget::NativeRoute,
         Some(other) => {
-            eprintln!("error: `almide check --target` accepts only `wasm` (got `{other}`) — the native target is what `almide check` already judges");
+            crate::err(&format!("error: `almide check --target` accepts only `wasm`, `wasi` or `native` (got `{other}`)"));
             std::process::exit(1);
         }
     }
@@ -243,7 +265,7 @@ fn expand_capability_grants(allow: &[String]) -> Vec<String> {
     for cap in allow {
         let Some((_, granted)) = almide::check::CAPABILITY_GRANTS.iter().find(|(c, _)| c == cap) else {
             let names: Vec<&str> = almide::check::CAPABILITY_GRANTS.iter().map(|(c, _)| *c).collect();
-            eprintln!("error: {}", project::unknown_capability_message(cap, "--allow", &names));
+            crate::err(&format!("error: {}", project::unknown_capability_message(cap, "--allow", &names)));
             std::process::exit(1);
         };
         for m in *granted {
@@ -353,32 +375,49 @@ fn dispatch_add(cmd: AddCmd) {
         project::normalize_subdir(s).unwrap_or_else(|why| fail(&format!("invalid --subdir `{s}`: {why}")))
     });
     let retry = add_command_line(&cmd);
-    let (name, git_url, tag) = project_fetch::resolve_add_target(cmd.pkg, cmd.git, cmd.tag, subdir.as_deref());
-    let owner = crate::trust::source_owner(&git_url).unwrap_or_else(|e| fail(&format!("error: {e}")));
-    let granted = match (&cmd.trust, &owner) {
-        (Some(t), Some(o)) if crate::trust::owner_arg(t) == *o => true,
-        (Some(t), Some(o)) => fail(&format!(
-            "error: --trust {t} does not match the owner of {git_url} ({o})\n  \
-             hint: --trust must name the owner the source belongs to; check that this is the repository the user asked for"
-        )),
-        (Some(t), None) => fail(&format!("error: --trust {t}: {git_url} is on the local filesystem, which needs no trust")),
-        (None, _) => false,
+    let (name, git_text, tag) = project_fetch::resolve_add_target(cmd.pkg, cmd.git, cmd.tag, subdir.as_deref());
+    // #4867: the name is an identifier before anything is probed or written.
+    if let Err(e) = project_fetch::validate_package_name(&name) {
+        fail(&format!("error: {e}"));
+    }
+    // ADR-0035 D1: the source is read once, here; everything below uses the
+    // typed value, and the manifest gets its canonical form.
+    let git_url = crate::git_source::GitSource::parse(&git_text).unwrap_or_else(|e| fail(&format!("error: {e}")));
+    let owner = git_url.owner();
+    let granted = match &cmd.trust {
+        Some(t) => match crate::trust::owner_arg(t) {
+            Ok(p) if p.covers(&git_url) => Some(p),
+            Ok(_) => fail(&format!(
+                "error: --trust {t} does not match the owner of {git_url} ({owner})\n  \
+                 hint: --trust must name the owner the source belongs to; check that this is the repository the user asked for"
+            )),
+            Err(e) => fail(&format!("error: --trust {t}: {e}")),
+        },
+        None => None,
     };
-    let verdict = match &owner {
-        None => "a local source (no trust needed)".to_string(),
-        Some(o) if o == crate::trust::DEFAULT_TRUSTED_OWNER => format!("owner {o}, trusted by default"),
-        Some(o) if crate::trust::is_trusted(&proj.trust_owners, o) => format!("owner {o}, trusted by [trust] owners"),
-        Some(o) if granted => format!("owner {o}, trusted by --trust"),
-        Some(o) => format!("owner {o}, NOT trusted"),
+    let by_default = crate::trust::is_trusted(&[], &git_url);
+    let by_manifest = crate::trust::is_trusted(&proj.trust_owners, &git_url);
+    let verdict = if by_default {
+        format!("owner {owner}, trusted by default")
+    } else if by_manifest {
+        format!("owner {owner}, trusted by [trust] owners")
+    } else if granted.is_some() {
+        format!("owner {owner}, trusted by --trust")
+    } else {
+        format!("owner {owner}, NOT trusted")
     };
     err(&format!("Resolved {name} → {git_url} ({verdict})"));
-    if let Some(o) = owner.as_deref().filter(|o| !granted && !crate::trust::is_trusted(&proj.trust_owners, o)) {
-        fail(&crate::trust::add_refusal(&name, &git_url, o, &retry));
+    if granted.is_none() && !by_manifest {
+        fail(&crate::trust::add_refusal(&name, &git_url, &retry));
     }
+    // #4838: the tag is a ref name, read before anything is fetched.
+    let tag_ref = tag.as_deref().map(crate::git_source::GitRef::parse).transpose().unwrap_or_else(|why| {
+        fail(&format!("error: --tag `{}` is not a ref name: {why}", tag.as_deref().unwrap_or("").escape_debug()))
+    });
     let dep = project::Dependency {
         name: name.clone(),
-        git: git_url.clone(),
-        tag: tag.clone(),
+        git: Some(git_url.clone()),
+        tag: tag_ref,
         branch: None,
         version: None,
         path: None,
@@ -430,8 +469,8 @@ fn dispatch_add(cmd: AddCmd) {
         }
     };
     let written = (|| -> Result<bool, String> {
-        let trusted_now = match (granted, owner.as_deref()) {
-            (true, Some(o)) => project::add_trust_owner(manifest, o)?,
+        let trusted_now = match (&granted, by_manifest || by_default) {
+            (Some(p), false) => project::add_trust_owner(manifest, &p.to_string())?,
             _ => false,
         };
         project_fetch::add_dep_to_toml(&name, &git_url, tag.as_deref(), subdir.as_deref())?;
@@ -442,7 +481,7 @@ fn dispatch_add(cmd: AddCmd) {
     match written {
         Ok(trusted_now) => {
             if trusted_now {
-                err(&format!("Trusted {} in almide.toml [trust] owners", owner.as_deref().unwrap_or("")));
+                err(&format!("Trusted {} in almide.toml [trust] owners", granted.as_ref().map(|p| p.to_string()).unwrap_or_default()));
             }
             err(&format!("Added {name} to almide.toml"));
         }
@@ -473,8 +512,14 @@ fn dispatch_trust(owner: String) {
         err("almide.toml not found. Run 'almide init' first.");
         std::process::exit(1);
     }
-    let owner = crate::trust::owner_arg(&owner);
-    if owner == crate::trust::DEFAULT_TRUSTED_OWNER {
+    let owner = match crate::trust::owner_arg(&owner) {
+        Ok(p) => p.to_string(),
+        Err(e) => {
+            err(&format!("error: {e}"));
+            std::process::exit(1);
+        }
+    };
+    if owner.eq_ignore_ascii_case(crate::trust::DEFAULT_TRUSTED_OWNER) {
         err(&format!("{owner} is trusted by default; nothing to add"));
         return;
     }
@@ -554,20 +599,26 @@ fn dependency_source_line(dep: &project::Dependency) -> String {
         return format!("{} = path {}", dep.name, path);
     }
     let ref_name = dep.tag.as_deref().or(dep.branch.as_deref()).unwrap_or("main");
+    let git = dep.git.as_ref().map(|g| g.to_string()).unwrap_or_default();
     match &dep.subdir {
-        Some(sub) => format!("{} = {} ({}) subdir {}", dep.name, dep.git, ref_name, sub),
-        None => format!("{} = {} ({})", dep.name, dep.git, ref_name),
+        Some(sub) => format!("{} = {} ({}) subdir {}", dep.name, git, ref_name, sub),
+        None => format!("{} = {} ({})", dep.name, git, ref_name),
     }
 }
 
 /// The capability sets of every dependency package, measured over a program
 /// that imports the direct ones; `None` when they do not compile.
 fn dependency_capabilities_report(proj: &project::Project) -> Option<std::collections::HashMap<String, std::collections::BTreeSet<String>>> {
-    let dir = std::env::temp_dir().join(format!("almide-deps-{}", std::process::id()));
+    // Written in the private cache base and governed by the reported
+    // project itself (#4835): found by walking up from a temp dir, an
+    // `almide.toml` above it decided the dependencies and their trust.
+    let dir = cli::private_path(&format!("deps-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
     let entry = dir.join("deps_entry.almd");
     let imports: String = proj.dependencies.iter().map(|d| format!("import {}\n", d.name)).collect();
     std::fs::write(&entry, imports).ok()?;
+    let manifest = proj.root.join("almide.toml").canonicalize().ok()?;
+    project::register_generated_entry(&entry, Some(manifest)).ok()?;
     crate::SUPPRESS_WARNINGS.store(true, std::sync::atomic::Ordering::Relaxed);
     let caps = crate::compile_driver::dependency_capabilities(&entry.to_string_lossy()).ok();
     crate::SUPPRESS_WARNINGS.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -653,7 +704,7 @@ fn dispatch_tooling(command: Commands) {
         }
         Commands::SurviveTestLeg { file } => cli::cmd_survive_test_leg(&file),
         Commands::TestRunCompile { out, cache, files } => cli::cmd_test_run_compile(&out, cache.as_deref(), &files),
-        Commands::Emit { file, target, emit_ast, emit_ir, emit_dialect, no_check, repr_c, trace_map } => {
+        Commands::Emit { file, target, emit_ast, emit_ir, emit_dialect, no_check, repr_c, trace_map, locked: _ } => {
             cli::cmd_emit(cli::EmitArgs { file: &file, target: &target, emit_ast, emit_ir, emit_dialect, no_check, repr_c, trace_map });
         }
         other => dispatch_packages(other),
@@ -695,7 +746,8 @@ fn dispatch_packages(command: Commands) {
     }
 }
 
-/// Refuse a `./almide.toml` that declares a key twice (#2583), is not TOML
+/// Refuse each manifest governing the command ([`governing_manifests`]:
+/// the one lookup from each entry it names, #4846) that declares a key twice (#2583), is not TOML
 /// (#3253), or whose `[permissions].allow` names something that is not a
 /// capability (#3247), before any command runs. Most readers of the manifest treat a parse error as "no
 /// project" (`parse_toml(..).ok()`), which is right for a missing file but
@@ -720,25 +772,103 @@ fn refuse_invalid_manifest(command: &Commands) {
     ) {
         return;
     }
-    let path = std::path::Path::new("almide.toml");
-    if !path.exists() {
-        return;
-    }
-    // Bounded and regular-file only (#4194): a manifest linked to /dev/zero
-    // is refused here, on every command, instead of read until memory runs out.
-    let content = match project::read_project_file(path) {
-        Ok(c) => c,
-        Err(e) => {
+    for path in governing_manifests(command) {
+        let path = path.as_path();
+        // Bounded and regular-file only (#4194): a manifest linked to /dev/zero
+        // is refused here, on every command, instead of read until memory runs out.
+        let content = match project::read_project_file(path) {
+            Ok(c) => c,
+            Err(e) => {
+                err(&format!("error: {}", e));
+                std::process::exit(1);
+            }
+        };
+        if let Err(e) = project::check_manifest(path, &content) {
             err(&format!("error: {}", e));
             std::process::exit(1);
         }
-    };
-    if let Err(e) = project::check_manifest(path, &content) {
-        err(&format!("error: {}", e));
-        std::process::exit(1);
+        refuse_older_compiler(command, path);
+        report_manifest_warnings(command, path, &content);
     }
-    refuse_older_compiler(command, path);
-    report_manifest_warnings(command, path, &content);
+}
+
+/// [`command_entries`], or the working directory when the command names
+/// none: what the dependency gates resolve the project from (#4830).
+fn entries_or_cwd(command: &Commands) -> Vec<String> {
+    let entries = command_entries(command);
+    if entries.is_empty() { vec![".".to_string()] } else { entries }
+}
+
+/// The manifests that govern `command` (#4846, #4829): for each source file
+/// or directory it names, the one lookup's (`project::manifest_for_entry`,
+/// walking up from that entry, never the cwd); a command that names none
+/// works on the working directory's package, `./almide.toml`.
+fn governing_manifests(command: &Commands) -> Vec<std::path::PathBuf> {
+    let entries = command_entries(command);
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    if entries.is_empty() {
+        let cwd = std::path::Path::new("almide.toml");
+        if cwd.exists() {
+            out.push(cwd.to_path_buf());
+        }
+        return out;
+    }
+    for e in &entries {
+        if let Some(m) = project::manifest_for_entry(e) {
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
+
+/// The source files or directories `command` names as what it compiles,
+/// checks or runs: empty when it names none (it then works on the cwd's
+/// package). Each variant is listed: a new command must say what it reads.
+fn command_entries(command: &Commands) -> Vec<String> {
+    match command {
+        Commands::Run { file, .. }
+        | Commands::Bench { file, .. }
+        | Commands::Build { file, .. }
+        | Commands::Test { file, .. }
+        | Commands::Check { file, .. }
+        | Commands::Fix { file, .. } => file.iter().cloned().collect(),
+        Commands::Emit { file, .. } | Commands::Apply { file, .. } | Commands::SurviveTestLeg { file, .. } => vec![file.clone()],
+        Commands::TestRunCompile { files, .. } => files.iter().filter_map(|f| f.split_once('=').map(|(_, f)| f.to_string())).collect(),
+        // A module is named by file (`x.almd`) or by name (the cwd package's).
+        Commands::Compile { module, .. } | Commands::Query { cmd: QueryCommand::Interface { module, .. } } => {
+            module.iter().filter(|m| m.ends_with(".almd")).cloned().collect()
+        }
+        Commands::Verify { args } => args.iter().filter(|a| a.ends_with(".almd")).cloned().collect(),
+        // These name no source they compile: they work on the cwd's package
+        // (or on none).
+        Commands::Init { .. }
+        | Commands::Lsp
+        | Commands::Mcp
+        | Commands::Explain { .. }
+        | Commands::Fmt { .. }
+        | Commands::Update { .. }
+        | Commands::Clean { .. }
+        | Commands::Add { .. }
+        | Commands::Remove { .. }
+        | Commands::Trust { .. }
+        | Commands::Deps { .. }
+        | Commands::Tool { .. }
+        | Commands::Upgrade { .. }
+        | Commands::Repl
+        | Commands::Survive { .. }
+        | Commands::Ide { .. }
+        | Commands::SelfUpdate { .. }
+        | Commands::Install { .. }
+        | Commands::DepPath { .. }
+        | Commands::Query {
+            cmd: QueryCommand::Outline { .. } | QueryCommand::Doc { .. } | QueryCommand::Stdlib { .. },
+        }
+        | Commands::DocsGen { .. }
+        | Commands::Budgets { .. }
+        | Commands::Switches { .. } => Vec::new(),
+    }
 }
 
 /// #4172: the package's `almide = "X.Y.Z"` minimum holds on every command
@@ -775,11 +905,12 @@ fn refuse_older_compiler(command: &Commands, path: &std::path::Path) {
     }
 }
 
-/// A key the manifest writes and no reader reads (#3382) is a warning, once
-/// per command, printed here with the manifest refusals above. `check
-/// --json` carries it as a diagnostic row on stdout; every other command
-/// prints it on stderr, so no other machine-readable stdout changes. The
-/// exit code never changes: the build runs exactly as if the key were absent.
+/// A `[dependencies]` entry that declares nothing (#3382) is a warning, once
+/// per command, printed here with the manifest refusals above (an unknown key
+/// is one of those refusals since dialect epoch 17). `check --json` carries
+/// it as a diagnostic row on stdout; every other command prints it on
+/// stderr, so no other machine-readable stdout changes. The exit code never
+/// changes: the build runs exactly as if the entry were absent.
 /// `survive-test-leg` is a child of `apply`, and `test-run-compile` of
 /// `test`, which already warned.
 fn report_manifest_warnings(command: &Commands, path: &std::path::Path, content: &str) {
@@ -803,7 +934,7 @@ fn report_manifest_warnings(command: &Commands, path: &std::path::Path, content:
 fn arm_switch_lock(cli: &crate::cli_args::Cli) {
     for name in &cli.allow_switch {
         if let Err(e) = almide_base::env::check_allowed(name) {
-            eprintln!("error: --allow-switch: {e}");
+            crate::err(&format!("error: --allow-switch: {e}"));
             std::process::exit(1);
         }
     }
@@ -823,19 +954,19 @@ fn arm_budgets(cli: &crate::cli_args::Cli) {
         && let Some(crate::cli_args::Commands::Check { profile: Some(p), .. }) = &cli.command
         && p == "critical"
     {
-        eprintln!("error: --profile critical refuses --budget: the critical profile judges a program under the default compile-cost budgets");
+        crate::err("error: --profile critical refuses --budget: the critical profile judges a program under the default compile-cost budgets");
         std::process::exit(1);
     }
     for b in &cli.budget {
         if let Err(e) = almide_base::budget::set_override(b) {
-            eprintln!("error: {e}");
+            crate::err(&format!("error: {e}"));
             std::process::exit(1);
         }
     }
     #[cfg(unix)]
     if cli.budget_report {
         extern "C" fn print_budget_report() {
-            eprint!("{}", almide_base::budget::report());
+            crate::err_no_nl(&almide_base::budget::report());
         }
         // SAFETY: registers a plain `extern "C" fn` with no captured state;
         // it runs once at process exit, `std::process::exit` included.
@@ -844,6 +975,9 @@ fn arm_budgets(cli: &crate::cli_args::Cli) {
 }
 
 pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
+    // E117 reads the application's own `[trust] media` grant ("self") off
+    // the manifest of the program being checked, on every route.
+    crate::media_owners::set_self_grants_reader(crate::media_grant::self_grants_for);
     // #4590: a retired spelling is an error naming the new one, whatever
     // else the command line says; a bare `almide` prints the grouped help.
     match &cli.command {
@@ -880,7 +1014,16 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
     let Some(command) = cli.command else { return };
     refuse_invalid_manifest(&command);
     // #4093: `--locked` holds for every fetch this process makes.
-    if matches!(command, Commands::Run { locked: true, .. } | Commands::Build { locked: true, .. } | Commands::Test { locked: true, .. }) {
+    // #4852: every command that resolves dependencies takes it.
+    if matches!(
+        command,
+        Commands::Run { locked: true, .. }
+            | Commands::Build { locked: true, .. }
+            | Commands::Test { locked: true, .. }
+            | Commands::Check { locked: true, .. }
+            | Commands::Bench { locked: true, .. }
+            | Commands::Emit { locked: true, .. }
+    ) {
         project_fetch::set_locked_mode(true);
     }
     // #4093: a command that builds resolves the dependencies first, before
@@ -892,21 +1035,33 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
         command,
         Commands::Run { .. } | Commands::Test { .. } | Commands::Bench { .. }
             | Commands::Build { print_release_rustflags: false, .. }
+            // #4848: emitted source is a build the user compiles; the
+            // inspection views (AST / IR / dialect) stay available.
+            | Commands::Emit { emit_ast: false, emit_ir: false, emit_dialect: false, .. }
     ) {
-        cli::resolve_cwd_deps_or_exit();
+        for entry in entries_or_cwd(&command) {
+            cli::resolve_deps_or_exit(&entry);
+        }
     }
     if matches!(command, Commands::Check { .. }) {
-        cli::check_cwd_media_grants_or_exit();
+        for entry in entries_or_cwd(&command) {
+            cli::check_media_grants_or_exit(&entry);
+        }
     }
     match command {
         Commands::Init { json: _ } => cli::cmd_init(),
-        Commands::Run { file, no_check, locked: _, release, target, verified: _, no_verified, time_report, program_args } =>
-            dispatch_run(RunCmd { file, no_check, release, target, no_verified, time_report, program_args }),
-        Commands::Bench { file, runs, target, program_args, json: _ } => {
+        Commands::Run { file, no_check, locked: _, release, target, verified: _, no_verified, time_report, allow_incomplete_verification, profile, allow, program_args } => {
+            refuse_check_profile_on_run(profile.as_deref(), &allow);
+            cli::set_allow_incomplete(allow_incomplete_verification);
+            dispatch_run(RunCmd { file, no_check, release, target, no_verified, time_report, program_args })
+        }
+        Commands::Bench { file, runs, target, program_args, json: _, locked: _, allow_incomplete_verification } => {
+            cli::set_allow_incomplete(allow_incomplete_verification);
             let file = resolve_file(file);
             cli::cmd_bench(&file, runs, target.as_deref(), &program_args);
         }
-        Commands::Build { file, o, target, release, fast, target_cpu, print_release_rustflags, unchecked_index, no_check, locked: _, repr_c, cdylib, emit_unverified, verified: _, no_verified, wasm_opt, component, heap_cap, host, debug, json: _ } => {
+        Commands::Build { file, o, target, release, fast, target_cpu, print_release_rustflags, unchecked_index, no_check, locked: _, repr_c, cdylib, emit_unverified, allow_incomplete_verification, verified: _, no_verified, wasm_opt, component, heap_cap, host, debug, json: _ } => {
+            cli::set_allow_incomplete(allow_incomplete_verification);
             // `--print-release-rustflags` builds nothing, so it needs no source file.
             let file = if print_release_rustflags { file.unwrap_or_default() } else { resolve_file(file) };
             warn_no_verified_deprecated(no_verified);
@@ -932,10 +1087,11 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
                 debug,
                 });
         }
-        Commands::Test { file, run, no_check, locked: _, json, target, update_snapshots, ci, allow_no_tests, show_output } => {
+        Commands::Test { file, run, no_check, locked: _, json, target, update_snapshots, ci, allow_no_tests, show_output, allow_incomplete_verification } => {
+            cli::set_allow_incomplete(allow_incomplete_verification);
             dispatch_test(TestArgs { file, run, no_check, json, target, update_snapshots, ci, allow_no_tests, show_output })
         }
-        Commands::Check { file, deny_warnings, json, explain: _, effects, timings, stamp, profile, allow, target } => {
+        Commands::Check { file, deny_warnings, json, explain: _, effects, timings, stamp, profile, allow, target, locked: _ } => {
             dispatch_check(CheckCmd { file, deny_warnings, json, effects, timings, stamp, profile, allow, target })
         }
         Commands::Fix { file, dry_run, json } => {
@@ -946,10 +1102,10 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
             cli::cmd_docs_gen(check);
         }
         Commands::Budgets { md } => {
-            print!("{}", if md { almide_base::budget::markdown_table() } else { almide_base::budget::plain_table() });
+            crate::out_no_nl(&(if md { almide_base::budget::markdown_table() } else { almide_base::budget::plain_table() }));
         }
         Commands::Switches { md } => {
-            print!("{}", if md { almide_base::env::markdown_table() } else { almide_base::env::plain_table() });
+            crate::out_no_nl(&(if md { almide_base::env::markdown_table() } else { almide_base::env::plain_table() }));
         }
         other => dispatch_tooling(other),
     }

@@ -83,7 +83,8 @@ pub(crate) struct Emitter<'a> {
     /// #4277: each value-position `if` `lower_if_arms` emitted, by its node,
     /// and the `rc::site_window` id anchoring it to its shipped `if` / `else`
     /// — a select site recorded over that `if` later reuses the anchor.
-    pub(crate) if_sites: std::collections::HashMap<*const almide_ir::IrExpr, u64>,
+    /// and (#4631) its then- and else-arm anchors (`arm_anchor`).
+    pub(crate) if_sites: std::collections::HashMap<*const almide_ir::IrExpr, (u64, [Option<u64>; 2])>,
     /// The window an enclosing unit `if` just tested (bytes_rw.rs
     /// `proven_room`): (buffer var, position var, width), taken by the set.
     pub(crate) room_proven: Option<(VarId, VarId, i64)>,
@@ -99,6 +100,12 @@ pub(crate) struct Emitter<'a> {
     /// there would land on the temporary's slot: fs_write_errno's
     /// `rename` decremented its own Result block, 2026-09-07).
     pub(crate) borrowed_temps: Vec<(u32, SliceTy)>,
+    /// #1961: the borrow-pool depth of the region window site whose own
+    /// arguments are being lowered (`None` inside any nested call): the
+    /// one temporary parked there is reclaimed by the restore, not released.
+    pub(crate) region_site: Option<usize>,
+    /// The witness object of that parked temporary, for its `w` (region.rs).
+    pub(crate) region_parked: Option<u32>,
     /// First local of the borrow pool (`BORROW_POOL` i32 slots).
     pub(crate) borrow_base: u32,
     /// Every exit `emit_exit` wrote, with the byte offset it started at —
@@ -233,6 +240,10 @@ pub(crate) struct Emitter<'a> {
     pub(crate) hold_f64_base: u32,
     pub(crate) hold_f64_depth: u32,
     pub(crate) scr_f64_local: u32,
+    /// ALS-C11 (ADR-0039): the comparison being emitted is the collection
+    /// key equality (Set membership, Map key lookup), not `==` — its Float
+    /// leaf equates every NaN. Set only inside a key-equality helper body.
+    pub(crate) key_eq: bool,
     pub(crate) f: &'a mut Function,
 }
 
@@ -351,16 +362,21 @@ impl Emitter<'_> {
             }
             i.i64_ge_u();
             i.if_(BlockType::Empty);
-            i.i32_const(msg as i32);
         }
+        let then_at = self.arm_anchor_here();
+        self.f.instructions().i32_const(msg as i32);
         crate::witness::bounds::check(site, self.f);
         // #2755: out of bounds ABORTS — a recorded abort terminal on its own arm.
         self.witness_branch_open();
         self.witness_branch_arm();
+        self.witness_branch_anchor(then_at);
         self.abort_frame();
+        let through_at = self.arm_anchor();
         self.witness_branch_arm();
+        self.witness_branch_anchor(through_at);
         self.witness_branch_close();
         self.f.instructions().end();
+        self.arm_anchor_bind(through_at);
     }
 
     /// The main-level / pure-fn abort frame for a failed `!`: the exact

@@ -14,7 +14,19 @@ pub(crate) fn parse_file(file: &str) -> (ast::Program, String, Vec<diagnostic::D
         .unwrap_or_else(|e| { err(&format!("Error reading {}: {}", file, e)); std::process::exit(1); });
 
     if file.ends_with(".json") {
-        let prog = serde_json::from_str(&input)
+        let value: serde_json::Value = serde_json::from_str(&input)
+            .unwrap_or_else(|e| { err(&format!("JSON parse error: {}", e)); std::process::exit(1); });
+        // #4820: an AST entry is source like a `.almd` file (row 13): a
+        // hidden character in any of its names or strings — raw or written as
+        // a JSON escape — is refused as E101 refuses it in source text.
+        if let Some(s) = first_hidden_string(&value) {
+            err(&format!(
+                "error[E101]: {file}: the AST entry holds a hidden character in `{}`\n  hint: hidden characters are refused in source; write the text without it, or as an escape in a string literal",
+                almide_base::err_text::escape_hidden(s)
+            ));
+            std::process::exit(1);
+        }
+        let prog = serde_json::from_value(value)
             .unwrap_or_else(|e| { err(&format!("JSON parse error: {}", e)); std::process::exit(1); });
         (prog, input, Vec::new())
     } else {
@@ -24,6 +36,17 @@ pub(crate) fn parse_file(file: &str) -> (ast::Program, String, Vec<diagnostic::D
             .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
         let parse_errors = std::mem::take(&mut parser.errors);
         (prog, input, parse_errors)
+    }
+}
+
+/// The first key or string of `v` holding a C-418 hidden character.
+fn first_hidden_string(v: &serde_json::Value) -> Option<&str> {
+    let hidden = |s: &str| matches!(almide_base::err_text::escape_hidden(s), std::borrow::Cow::Owned(_));
+    match v {
+        serde_json::Value::String(s) => hidden(s).then_some(s.as_str()),
+        serde_json::Value::Array(xs) => xs.iter().find_map(first_hidden_string),
+        serde_json::Value::Object(m) => m.iter().find_map(|(k, x)| if hidden(k) { Some(k.as_str()) } else { first_hidden_string(x) }),
+        _ => None,
     }
 }
 
@@ -190,7 +213,28 @@ fn lower_one_user_module(
         checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
     }
     infer_module_capturing(checker, name, mod_prog, sources, module_diags);
-    let versioned = pkg_id.as_ref().map(|pid| {
+    let mod_ir_program = lower_user_module_ir(checker, name, mod_prog, pkg_id.as_ref(), ir_program, is_test_file, true);
+    checker.env.self_module_name = saved_self;
+    if let Some(p) = mod_ir_program {
+        module_irs.insert(name.clone(), p);
+    }
+}
+
+/// Lower one user module the checker has just inferred: its IR module is
+/// pushed onto `ir_program`, and with `want_program` its own whole-program
+/// IR (the build's `module_irs`) is returned too. The build and `almide
+/// check` (#4187: one front-end pass, not a second one from disk) both lower
+/// a module here, right after inferring it.
+pub(crate) fn lower_user_module_ir(
+    checker: &mut check::Checker,
+    name: &str,
+    mod_prog: &ast::Program,
+    pkg_id: Option<&project::PkgId>,
+    ir_program: &mut Option<almide::ir::IrProgram>,
+    is_test_file: bool,
+    want_program: bool,
+) -> Option<almide::ir::IrProgram> {
+    let versioned = pkg_id.map(|pid| {
         let base = pid.mod_name();
         if let Some(suffix) = name.strip_prefix(&pid.name) {
             format!("{}{}", base, suffix)
@@ -222,13 +266,12 @@ fn lower_one_user_module(
     // are consumed by `StdlibLoweringPass` to rewrite call sites
     // into `IrExprKind::InlineRust`. Fns without those attrs
     // (e.g. helpers like `split_at`) emit normally. No prune.
-    let mod_ir_program = almide::lower::lower_program(mod_prog, &checker.env, &checker.type_map);
+    let mod_ir_program = want_program.then(|| almide::lower::lower_program(mod_prog, &checker.env, &checker.type_map));
     checker.env.import_table = saved_table;
-    checker.env.self_module_name = saved_self;
-    module_irs.insert(name.clone(), mod_ir_program);
     if let Some(ir) = ir_program {
         ir.modules.push(mod_ir_module);
     }
+    mod_ir_program
 }
 
 fn verify_ir_or_err(ir: &almide::ir::IrProgram) -> Result<(), String> {
@@ -242,12 +285,6 @@ fn verify_ir_or_err(ir: &almide::ir::IrProgram) -> Result<(), String> {
     Ok(())
 }
 
-/// The project manifest in the working directory, if there is one that
-/// parses — the same lookup every command makes.
-pub(crate) fn cwd_project() -> Option<project::Project> {
-    let path = std::path::Path::new("almide.toml");
-    if path.exists() { project::parse_toml(path).ok() } else { None }
-}
 
 /// The post-lowering pipeline every build route runs: the driver's optimize
 /// half, the route's integrity check (`verify`), the `[permissions]` gate,
@@ -281,33 +318,6 @@ pub(crate) fn optimize_gate_and_link(
     Ok(())
 }
 
-/// The whole lowered program — the entry and every user module — for the
-/// gates `almide check` runs after its own type check (E109 and
-/// `[permissions]`): check lowers only the entry, so a module's function was
-/// never judged there. Re-runs the build's front end with warnings silenced
-/// (check has printed them); `None` when it fails, which check has reported.
-pub(crate) fn whole_program_ir(file: &str) -> Option<almide::ir::IrProgram> {
-    let was = crate::SUPPRESS_WARNINGS.swap(true, std::sync::atomic::Ordering::Relaxed);
-    // A debug-build assertion in module lowering (`increment_use` on a
-    // `self.` module lowered from outside its package directory) must not
-    // turn a clean `check` into a crash: the gates then judge the entry's own
-    // IR, as before this change, and the build route reports the defect.
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let ir = std::panic::catch_unwind(|| {
-        let (mut program, source_text, parse_errors, has_parse_errors, mut resolved, _, self_versioned) =
-            parse_and_resolve_for_compile(file).ok()?;
-        let parsed = ParsedSource { file, source_text: &source_text, parse_errors: &parse_errors, has_parse_errors };
-        let mut module_irs = std::collections::HashMap::new();
-        typecheck_and_lower_for_compile(parsed, &mut program, &mut resolved, &self_versioned, &mut module_irs).ok()?.0
-    })
-    .ok()
-    .flatten();
-    std::panic::set_hook(hook);
-    crate::SUPPRESS_WARNINGS.store(was, std::sync::atomic::Ordering::Relaxed);
-    ir
-}
-
 /// E109 (#4151): refuse a pure fn that runs an `effect fn` reached through a
 /// function value. `entry` is the entry file and its source, for rendering.
 pub(crate) fn enforce_effect_values(ir: &almide::ir::IrProgram, entry: (&str, &str)) -> Result<(), String> {
@@ -332,9 +342,8 @@ fn parse_and_resolve_for_compile(file: &str) -> Result<(ast::Program, String, Ve
 
     // An absolute entry path can belong to a different project from the
     // caller's cwd. Resolve dependencies and permissions from the same owner.
-    let parsed_project = project::permissions_project_for(file).or_else(|| {
-        project::parse_toml(std::path::Path::new("almide.toml")).ok()
-    });
+    // The entry's own project, by the one lookup (#4830): never the cwd's.
+    let parsed_project = project::permissions_project_for(file);
 
     if let Some(ref proj) = parsed_project {
         project::check_compiler_version(proj)
@@ -457,12 +466,21 @@ pub(crate) fn check_through_link(file: &str) -> Result<(), String> {
 }
 
 fn compile_to_linked_ir(file: &str, no_check: bool, t: &cli::PhaseTimer) -> Result<(Option<almide::ir::IrProgram>, Vec<String>), String> {
-    compile_to_linked_ir_with_source(file, no_check, t).map(|(ir, outside, _, _)| (ir, outside))
+    compile_to_linked_ir_with_source(file, no_check, t).map(|(ir, outside, _, _, _)| (ir, outside))
 }
 
-fn compile_to_linked_ir_with_source(file: &str, no_check: bool, t: &cli::PhaseTimer) -> Result<(Option<almide::ir::IrProgram>, Vec<String>, Option<NativeInput>, String), String> {
+#[allow(clippy::type_complexity)]
+fn compile_to_linked_ir_with_source(file: &str, no_check: bool, t: &cli::PhaseTimer) -> Result<(Option<almide::ir::IrProgram>, Vec<String>, Option<NativeInput>, String, std::collections::HashSet<String>), String> {
     let (mut program, source_text, parse_errors, has_parse_errors, mut resolved, parsed_project, self_versioned) = parse_and_resolve_for_compile(file)?;
     t.lap("parse+resolve");
+    // The modules the program's own sources declare (#2865), read before
+    // checking takes the sources: the wasm route's `package` rule.
+    let package: std::collections::HashSet<String> = resolved
+        .modules
+        .iter()
+        .map(|(name, ..)| name.clone())
+        .filter(|name| resolved.sources.contains_key(name))
+        .collect();
     let mut native_input = None;
 
     let mut ir_program: Option<almide::ir::IrProgram> = None;
@@ -478,10 +496,10 @@ fn compile_to_linked_ir_with_source(file: &str, no_check: bool, t: &cli::PhaseTi
 
     // `[permissions]` come from the entry file's own project (#4159 audit),
     // whatever directory the command runs in.
-    let permissions_project = project::permissions_project_for(file).or(parsed_project);
+    let permissions_project = parsed_project;
     optimize_verify_and_link(&mut ir_program, &permissions_project, (file, &source_text))?;
     t.lap("optimize+link");
-    Ok((ir_program, outside_guarantee, native_input, source_text))
+    Ok((ir_program, outside_guarantee, native_input, source_text, package))
 }
 
 /// Each dependency package's capability set (#4093, `almide deps`): the
@@ -573,8 +591,12 @@ impl TestRunContext {
     }
 }
 
-pub(crate) fn test_run_context() -> Result<TestRunContext, String> {
-    let project = cwd_project();
+/// The context of a test run whose files are all governed by `manifest`
+/// (the one lookup, `project::manifest_for_entry`; `None` for no project).
+/// A run of files from several projects is several runs: see
+/// [`project::group_by_manifest`].
+pub(crate) fn test_run_context(manifest: Option<&std::path::Path>) -> Result<TestRunContext, String> {
+    let project = manifest.map(project::governing_manifest);
     let dep_paths = match project {
         Some(ref proj) => {
             project::check_compiler_version(proj)?;
@@ -647,7 +669,17 @@ pub(crate) fn plan_test_run(ctx: &TestRunContext, files: &[String], module_less_
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(files.len().max(1));
     let chunk = files.len().div_ceil(threads).max(1);
     let all: Vec<Option<Owners>> = std::thread::scope(|s| {
-        let handles: Vec<_> = files.chunks(chunk).map(|c| (c.len(), s.spawn(move || c.iter().map(facts).collect::<Vec<_>>()))).collect();
+        // #4880: each chunk parses user source, so it runs on the compiler's stack.
+        let handles: Vec<_> = files
+            .chunks(chunk)
+            .map(|c| {
+                let h = std::thread::Builder::new()
+                    .stack_size(crate::compiler_stack_size())
+                    .spawn_scoped(s, move || c.iter().map(facts).collect::<Vec<_>>())
+                    .expect("failed to spawn a test planning thread");
+                (c.len(), h)
+            })
+            .collect();
         // A chunk whose thread panicked builds its files alone.
         handles.into_iter().flat_map(|(n, h)| h.join().unwrap_or_else(|_| vec![None; n])).collect()
     });
@@ -829,7 +861,8 @@ fn compile_test_batch_inner(plan: &TestRunContext, batch: &[PlannedTestFile], re
         let culprits = batch.iter().filter(|p| failing.iter().any(|f| **f == p.file)).map(|p| p.file.clone()).collect();
         return Err(BatchFailure { message: format!("errors in {} module(s)", failing.len()), culprits });
     }
-    let permissions_project = project::permissions_project_for(&first).or_else(|| plan.project.clone());
+    // The run's own project: every file of the batch is governed by it.
+    let permissions_project = plan.project.clone();
     let native_input = (ir_program.clone().ok_or_else(|| unattributed("the test run did not lower".into()))?, checker);
     optimize_verify_and_link(&mut ir_program, &permissions_project, (&first, "")).map_err(unattributed)?;
     let native_text = cli::native_rust_text(&first);
@@ -837,6 +870,23 @@ fn compile_test_batch_inner(plan: &TestRunContext, batch: &[PlannedTestFile], re
         Some(ir) => host_source(ir, &codegen::CodegenOptions::default(), &native_text),
         None => Box::new(String::new),
     };
-    let rs_code = render_native_tests("", native_text, host, native_input).map_err(unattributed)?;
+    let fs_scope = plan.project.as_ref().and_then(|p| p.fs_allow.clone());
+    let rs_code = match render_native_tests("", native_text, host, native_input, fs_scope).map_err(unattributed)? {
+        TestRender::Rendered(rust) => rust,
+        // #4956: the standard codegen builds a walled batch, as v0.69.1 did.
+        TestRender::Walled(why) => {
+            let ir = ir_program.as_mut().ok_or_else(|| unattributed("the test run did not lower".into()))?;
+            // A metered program (`fan.bounded` & co.) links v1-rendered regions
+            // against its entry file's source: that stays a per-file build.
+            if almide::ir::runtime_use::uses_metered_prims(ir) {
+                return Err(unattributed("a test file uses the deterministic meter".into()));
+            }
+            note_test_wall("", &why);
+            match codegen::codegen_with(ir, codegen::pass::Target::Rust, &codegen::CodegenOptions::default()) {
+                codegen::CodegenOutput::Source(s) => s,
+                codegen::CodegenOutput::Binary(_) => unreachable!(),
+            }
+        }
+    };
     Ok(TestRunProgram { rs_code, test_prefixes })
 }

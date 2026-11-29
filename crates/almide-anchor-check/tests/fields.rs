@@ -63,6 +63,33 @@ fn an_unrecorded_store_into_the_site_is_refused() {
     assert!(fields(&body, REC_W, "-;1:2 1:5 1:11;1:13").unwrap_err().contains("unrecorded"));
 }
 
+/// A field value computed by a branch whose other arm traps (a match with a
+/// trapping arm as a tuple field, #4599): the trapping arm's `end` conjures
+/// its result, so the block's address below the branch is still the store's.
+const REC_TRAP_ARM: &str = "i32.const 16 call $alloc local.set 0
+  local.get 0 i64.const 3 i64.store offset=12
+  local.get 0
+  local.get 1 if (result i32) i32.const 4 else unreachable end
+  i32.store offset=20
+  local.get 0 i32.load offset=20 drop";
+
+#[test]
+fn a_field_computed_by_a_branch_with_a_trapping_arm_is_accepted() -> Result<(), String> {
+    let r = fields(REC_TRAP_ARM, REC_W, "-;1:2 1:5 1:13;1:15")?;
+    assert_eq!((r.field_sites, r.field_stores, r.field_accesses), (1, 2, 1));
+    Ok(())
+}
+
+#[test]
+fn a_store_through_a_value_the_trapping_arm_conjures_is_refused() {
+    // The address itself now comes from the branch: no block local below it.
+    let body = REC_TRAP_ARM.replace(
+        "local.get 0\n  local.get 1 if (result i32) i32.const 4 else unreachable end",
+        "local.get 1 if (result i32) local.get 0 else unreachable end\n  i32.const 4",
+    );
+    assert!(fields(&body, REC_W, "-;1:2 1:5 1:13;1:15").is_err());
+}
+
 #[test]
 fn a_layout_carrying_an_anchor_is_refused() {
     assert!(fields(REC, REC_W, "1:0;1:2 1:5 1:8;1:10").is_err());
@@ -198,4 +225,49 @@ fn a_callee_whose_only_write_is_a_call_that_never_returns_is_read_only() -> Resu
     check_fields(&bodies, 0, 0, "L4 c0 n2 z8 o0 w4;L4 c1 n2 z16 o0 w4 o8 w8;a4 c1 f1", "-;-;1:21", &mut r)?;
     assert_eq!(r.field_guarded, 1);
     Ok(())
+}
+
+// ── a variant held in a global, read across a call ─────────────────────────
+
+/// The block lives in global `$g`. Function 2 (`$swap`) rebinds `$g` and
+/// writes no memory; function 3 (`$quiet`) does nothing.
+fn global_held(between: &str) -> Result<Report, String> {
+    let bytes = wat::parse_str(format!(
+        r#"(module (memory 1)
+             (global $g (mut i32) (i32.const 64))
+             (func $alloc (param i32) (result i32) i32.const 64)
+             (func $main
+               global.get $g i32.load offset=12 i32.const 1 i32.eq
+               if
+                 {between}
+                 global.get $g i64.load offset=20 drop
+               end)
+             (func $swap i32.const 128 global.set $g)
+             (func $quiet nop))"#
+    ))
+    .expect("wat");
+    let bodies = decode(&bytes)?;
+    let mut r = Report::default();
+    let read = if between.is_empty() { "1:6" } else { "1:7" };
+    check_fields(&bodies, 0, 0, VAR_W, &format!("-;-;1:1;{read}"), &mut r).map(|()| r)
+}
+
+#[test]
+fn a_case_field_of_a_global_with_nothing_between_is_accepted() -> Result<(), String> {
+    assert_eq!(global_held("")?.field_guarded, 1);
+    Ok(())
+}
+
+#[test]
+fn a_case_field_of_a_global_across_a_call_that_sets_no_global_is_accepted() -> Result<(), String> {
+    assert_eq!(global_held("call $quiet")?.field_guarded, 1);
+    Ok(())
+}
+
+/// The call between the tag test and the read rebinds the global: the read
+/// is of another block, whose tag nothing tested.
+#[test]
+fn a_case_field_of_a_global_across_a_call_that_rebinds_it_is_refused() {
+    let r = global_held("call $swap");
+    assert!(r.is_err(), "accepted a case field read of a global a call between may rebind: {:?}", r.map(|r| r.field_guarded));
 }

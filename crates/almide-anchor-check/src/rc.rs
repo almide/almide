@@ -90,6 +90,18 @@
 //! that arm's own window read through the argument — a named event, never a
 //! counted class.
 //!
+//! A region reclaim (`w-@<from>-<to>`, #1961: a region window's parked
+//! temporary, discharged by the window's restore rather than a release
+//! call) takes NO RC call. It is held to the shipped `RegionRestore` in its
+//! own window: the save block read back into the bump pointer (`local.get
+//! L; i32.load; global.set`), the class heads copied back (`memory.copy`),
+//! then that same local handed to a call that is no RC call (`local.get L;
+//! call $free`). A reclaim whose window holds no such restore, or names no
+//! window (`w-@?`: the restore did not ship), is refused like any event left
+//! over. What the restore reclaims rests on the window's region purity
+//! (crates/almide-wasm/src/region.rs, TRUSTED) and on
+//! proofs/RuntimeModel.v `region_restore_reclaims`.
+//!
 //! No counted window class is left (#4278 B1): `consumed` was retired by the
 //! helper signatures, `element` by the slot consume, `routine-internal` and
 //! `arm-internal` by the routines' and arms' own logged events. A new
@@ -111,7 +123,7 @@ use std::collections::{HashMap, HashSet};
 use wasmparser::Operator as Op;
 
 use crate::decode::{store_width, Body};
-use crate::operands::{chain, Flow, Src, T, FUEL};
+use crate::operands::{chain, global_sets, Flow, GlobalSets, Src, T, FUEL};
 
 mod after;
 mod events;
@@ -364,8 +376,11 @@ pub fn check_rc(
     windows: &[Vec<(usize, usize, usize)>; 2],
     rep: &mut RcReport,
 ) -> Result<(), String> {
+    // The globals each function's call may set: a container held in a global
+    // is another block after a call that rebinds it (operands/globals.rs).
+    let sets = global_sets(bodies, imports);
     for (pos, events) in frames {
-        let fr = Frame::new(bodies, imports, rc_fns, *pos, events, windows)?;
+        let fr = Frame::new(bodies, imports, rc_fns, *pos, events, windows, &sets)?;
         rep.calls += fr.calls[..fr.live].iter().filter(|c| c.1 != 'j').count();
         rep.events += fr.ev.evs.len();
         fr.verdict(rep)?;
@@ -416,6 +431,12 @@ struct Frame<'x, 'a> {
     /// (The direct read only: a pooled hold also shows up among the
     /// locals an unrelated value may have passed through.)
     hold_claimed: Vec<bool>,
+    /// #4631: per event, along its path through the recorder's sites, the
+    /// shipped arm each anchored recorder arm is (`Flow::arm_region`: the
+    /// open interval of the arm and its `if`'s join): the instruction it
+    /// takes must lie inside each, so the recorder's arm k is the bytes of
+    /// arm k.
+    regions: Vec<Vec<Option<(usize, usize, usize)>>>,
 }
 
 impl<'x, 'a> Frame<'x, 'a> {
@@ -426,6 +447,7 @@ impl<'x, 'a> Frame<'x, 'a> {
         pos: usize,
         events: &str,
         windows: &'x [Vec<(usize, usize, usize)>; 2],
+        sets: &GlobalSets,
     ) -> Result<Self, String> {
         let judged: HashSet<usize> = rc_fns.judges.iter().filter(|j| j.func == pos).map(|j| j.op).collect();
         let b = bodies.get(pos).ok_or_else(|| format!("rc: no defined function at position {pos}"))?;
@@ -435,7 +457,7 @@ impl<'x, 'a> Frame<'x, 'a> {
             b,
             pos,
             judged,
-            fl: Flow::new(b, HashSet::new()),
+            fl: Flow::new(b, HashSet::new()).with_global_sets(sets.clone()),
             windows,
             sigs: rc_fns.sigs,
             calls: Vec::new(),
@@ -448,7 +470,9 @@ impl<'x, 'a> Frame<'x, 'a> {
             holding: RefCell::default(),
             temp_arg: Vec::new(),
             hold_claimed: Vec::new(),
+            regions: Vec::new(),
         };
+        fr.regions = fr.arm_regions()?;
         let dead = dead(b);
         fr.collect_calls(&dead, rc_fns);
         fr.collect_takers(&dead);
@@ -574,9 +598,54 @@ impl<'x, 'a> Frame<'x, 'a> {
         })[t]
     }
 
+    /// #1961: event `e`'s own window holds a shipped `RegionRestore`: a
+    /// `memory.copy`, and `local.get L; i32.load; global.set` followed by
+    /// `local.get L; call F` where that call is no RC call of this frame.
+    fn reclaim_holds(&self, e: usize) -> bool {
+        let Some((a, z)) = self.ev.evwin[e] else { return false };
+        let ops = &self.b.ops;
+        // The window's last instruction, clamped to the body (never one
+        // short of it: the restore's last op is the save block's free).
+        let Some(z) = ops.len().checked_sub(1).map(|last| z.min(last)).filter(|&z| a <= z) else { return false };
+        let rc_call = |k: usize| self.calls.iter().any(|c| c.0 == k);
+        let copies = (a..=z).any(|k| matches!(ops[k], Op::MemoryCopy { .. }));
+        let rewinds: Vec<(usize, u32)> = (a + 2..=z)
+            .filter_map(|k| match (&ops[k - 2], &ops[k - 1], &ops[k]) {
+                (Op::LocalGet { local_index }, Op::I32Load { .. }, Op::GlobalSet { .. }) => Some((k, *local_index)),
+                _ => None,
+            })
+            .collect();
+        copies
+            && rewinds.iter().any(|&(k, l)| {
+                (k + 2..=z).any(|j| {
+                    matches!((&ops[j - 1], &ops[j]), (Op::LocalGet { local_index }, Op::Call { .. }) if *local_index == l)
+                        && !rc_call(j)
+                })
+            })
+    }
+
     /// Instruction `k` lies in event `e`'s own window.
     fn in_own_window(&self, e: usize, k: usize) -> bool {
         self.ev.evwin[e].is_some_and(|(a, z)| a <= k && k <= z)
+    }
+
+    /// #4631: each event's anchored arms, as shipped instruction intervals;
+    /// an anchor naming no `if` arm is refused.
+    fn arm_regions(&self) -> Result<Vec<Vec<Option<(usize, usize, usize)>>>, String> {
+        let mut region: HashMap<(usize, usize), (usize, usize, usize)> = HashMap::new();
+        for (&arm, &x) in &self.ev.arm_op {
+            let r = self.fl.arm_region(x).ok_or_else(|| format!("rc: function {}: an arm anchored to instruction {x}, which opens no arm of an `if`", self.pos))?;
+            region.insert(arm, r);
+        }
+        Ok(self.ev.evpath.iter().map(|path| path.iter().map(|a| region.get(a).copied()).collect()).collect())
+    }
+
+    /// Instruction `k` lies, for every shipped arm event `e`'s recorder
+    /// arms are anchored to, inside that arm or past its `if`'s join (the
+    /// `+1` on the value the arms chose, `share` / `pair_arms`) — never in
+    /// another arm of that `if`, nor before it.
+    fn in_arms(&self, e: usize, k: usize) -> bool {
+        self.regions[e].iter().flatten().all(|&(lo, hi, join)| (lo < k && k < hi) || join < k)
     }
 
     /// A call inside an arm or routine window.
@@ -588,12 +657,11 @@ impl<'x, 'a> Frame<'x, 'a> {
     /// argument (`nc + t`).
     fn fits(&self, e: usize, i: usize) -> bool {
         if i >= self.nc {
-            self.fits_taker(e, i - self.nc)
+            self.in_arms(e, self.takers[i - self.nc].0) && self.fits_taker(e, i - self.nc)
         } else {
-            self.fits_call(e, i)
+            self.in_arms(e, self.calls[i].0) && self.fits_call(e, i)
         }
     }
-
     fn fits_taker(&self, e: usize, t: usize) -> bool {
         let (k, j, g) = self.takers[t];
         match self.ev.evs[e] {
@@ -610,6 +678,9 @@ impl<'x, 'a> Frame<'x, 'a> {
         let (at, k, names_of) = (self.calls[i].0, self.calls[i].1, &self.calls[i].2);
         match self.ev.evs[e] {
             ('o', Some(l)) => matches!(k, 'd' | 'j') && names_of.contains(&l),
+            // A loop-back release takes its call only by the loop-back rule
+            // (matching.rs `loop_backs`), never by the ordinary matching.
+            ('D', _) => false,
             // The arm or routine the credit moved into, or one enclosing
             // it (a callback's move released by the fold that called it).
             // A hold's move (`h`) takes only a release read straight out of
@@ -652,6 +723,6 @@ impl<'x, 'a> Frame<'x, 'a> {
 
 /// A call's argument names `l`: read through it, or (a C-319 cell's local)
 /// loaded out of the block the cell holds.
-fn through(names_of: &[u32], l: u32) -> bool {
+pub(super) fn through(names_of: &[u32], l: u32) -> bool {
     names_of.contains(&l) || (l < GLOBAL_HOLDER.min(CELL_HOLDER) && names_of.contains(&(CELL_HOLDER | l)))
 }

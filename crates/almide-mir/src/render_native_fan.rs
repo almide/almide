@@ -128,7 +128,7 @@ pub(crate) fn fan_glue() -> String {
          fn almide_stdout_is_terminal() -> bool { std::io::IsTerminal::is_terminal(&std::io::stdout()) }\n\
          fn almide_stack_guard_register() {\n    #[cfg(all(any(target_os = \"linux\", target_os = \"macos\"), not(miri)))]\n    almide_stack_guard::register();\n}\n\
          fn almide_v1_out(err: bool, args: std::fmt::Arguments<'_>, newline: bool) {\n\
-         \x20   if almide_fan_active() { let mut v: Vec<u8> = Vec::new(); let _ = std::io::Write::write_fmt(&mut v, args); if newline { v.push(b'\\n'); } return almide_out_write(err, &v); }\n\
+         \x20   if almide_fan_active() { let mut v: std::vec::Vec<u8> = std::vec::Vec::new(); let _ = std::io::Write::write_fmt(&mut v, args); if newline { v.push(b'\\n'); } return almide_out_write(err, &v); }\n\
          \x20   if err { let mut e = std::io::stderr().lock(); let _ = std::io::Write::write_fmt(&mut e, args); if newline { let _ = std::io::Write::write_all(&mut e, b\"\\n\"); } }\n\
          \x20   else { let mut o = std::io::stdout().lock(); let _ = std::io::Write::write_fmt(&mut o, args); if newline { let _ = std::io::Write::write_all(&mut o, b\"\\n\"); } }\n\
          }\n\
@@ -146,9 +146,28 @@ pub(crate) fn fan_glue() -> String {
 /// Every abort path of the rendered program exits through `almide_v1_exit`,
 /// which first waits for the arms below the trapping one (ADR-0024 D5).
 pub(crate) fn route_exits(program: &str) -> String {
-    // A printed line joins the arm timelines through the routed `print!`.
-    crate::native_floor::route_process_exits(program, "almide_v1_exit").replace(
-        "if std::io::Write::write_all(&mut std::io::stdout().lock(), line).is_err() { print!(\"{}\", String::from_utf8_lossy(line)) }",
-        "print!(\"{}\", String::from_utf8_lossy(line))",
-    )
+    // A printed line joins the arm timelines through the routed `print!` /
+    // `println!` / `eprintln!` (the fan glue's macros), never the stream's
+    // lock directly: a threaded arm's line must land in its own timeline so
+    // the block's output is the sequential observation (C-004 / C-386).
+    // ADR-0038's line writer (`rt_println_fmt`, `rt_eprintln_fmt`) locks the
+    // stream itself, so it is routed here too.
+    let routed = crate::native_floor::route_process_exits(program, "almide_v1_exit")
+        .replace(
+            "if std::io::Write::write_all(&mut std::io::stdout().lock(), line).is_err() { print!(\"{}\", String::from_utf8_lossy(line)) }",
+            "print!(\"{}\", String::from_utf8_lossy(line))",
+        )
+        .replace(STDOUT_LINE_DIRECT, "println!(\"{}\", args)")
+        .replace(STDERR_LINE_DIRECT, "eprintln!(\"{}\", args)");
+    // Every print shim is routed or the render stops: a shim that still
+    // writes under the lock would print in completion order.
+    for direct in [STDOUT_LINE_DIRECT, STDERR_LINE_DIRECT] {
+        assert!(!routed.contains(direct), "fan render: a print shim still writes to the stream directly: {direct}");
+    }
+    routed
 }
+
+/// The ADR-0038 line writer's direct writes (render_native_shims.rs
+/// `PRINT_SHIMS`), as rendered.
+const STDOUT_LINE_DIRECT: &str = "almide_v1_fmt_line(&mut std::io::stdout().lock(), args, |a| print!(\"{}\\n\", a))";
+const STDERR_LINE_DIRECT: &str = "almide_v1_fmt_line(&mut std::io::stderr().lock(), args, |a| eprint!(\"{}\\n\", a))";

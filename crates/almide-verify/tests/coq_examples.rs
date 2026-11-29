@@ -113,6 +113,17 @@ fn ownership_checker_examples() {
             ("i{dx|t}", false),
             ("i{t|}", false),
             ("i{tx|}d", false),
+            // format v10: nested branches (OwnershipChecker.v cert_xc_nested_*).
+            ("i{a{d|m}|}d", true),
+            ("i{{a{d|m}|}|b}d", true),
+            ("i{{dd|}|}d", false),
+            ("i{{a|}|}d", false),
+            ("i{{d|m}a|}d", false),
+            ("i{{d|m}|a}d", false),
+            ("i{{dx|}|}d", false),
+            ("i{{d|d}x|}d", false),
+            ("i{{(d)|}|}d", false),
+            ("i{{d|}|d", false),
             // check_xc (#3229, owned-line resurrection)
             ("idam", false),
             ("iiddam", false),
@@ -339,7 +350,8 @@ fn native_calls_examples() {
             ("||| 30 31\nid", true),
             ("||| 32 33 34 35 36 37\nid", true),
             ("||| 38 43 49\nid", true),
-            ("||| 50\nid", false),
+            ("||| 50 76 112\nid", true),
+            ("||| 113\nid", false),
         ],
     );
 }

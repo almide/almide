@@ -45,6 +45,8 @@ import self.classifier as cls                   // alias
 ```
 **Do NOT** write `import x from "./x.almd"` — file paths aren't supported. Always use `import self.<sibling>`.
 
+A dependency that brings native code (`native/`, `[native-deps]`, `@extern`) builds only when the root `almide.toml` grants it in `[permissions] native`: a bare name (`"nat"`) grants your own `[dependencies]` entry of that name; a package pulled in by another dependency is granted by its git source or directory (`"https://github.com/alice/fastmath"`, `"../vendor/nat"`) — copy the entry the refusal's hint prints.
+
 ## Types
 ```
 type Name = { field: Type, ... }                     // record
@@ -387,7 +389,7 @@ way, with plain method names (never a `__` prefix):
 | `Write` | `effect fn T.write(self, data: Bytes) -> Result[Unit, String]` |
 | `Close` | `effect fn T.close(self) -> Result[Unit, String]` |
 | `HttpMessage` | `header`, `header_values`, `headers`, `body`, `body_bytes`, `set_header`, `set_body`, `set_body_bytes` |
-| `Body` | `fn T.media_type(self) -> String` (a string literal), `fn T.to_text(self) -> String` |
+| `Body` | `fn T.media_type(self) -> String` (a string literal), `fn T.to_bytes(self) -> Bytes` (the body on the wire, kept exactly) |
 
 `io.read` / `io.write` / `io.close`, `http.header` / `http.body` and
 `http.response` then take your type. A `Body` whose media type runs script
@@ -599,6 +601,9 @@ User { name: "alice" }     // named record construction — canonical form
 User(name: "alice")        // alias: named-argument call syntax, normalized to the brace form
 User("alice")              // WRONG: records take named fields, not positional (E021)
 ```
+A spread's base is a record. In a generic fn, bound the type parameter with a
+record shape: `fn copy[A: { .. }](x: A) -> A = { ...x }`. A spread of a bare
+`A` (or one with only a protocol bound) is E122.
 The paren alias also works for matching a plain record type (`User(name) => ...`).
 It does **not** work for a variant's record-payload case — `Circle { radius }` (a
 case of `type Shape = Circle { radius: Float } | ...`) only matches as
@@ -621,6 +626,12 @@ let m: Map[String, Int] = [:]
 m["key"]                   // index read (returns Option[V])
 m["key"] = value           // index write (var only)
 ```
+
+Set members and Map keys compare with the collection key equality: every NaN
+is one key and `-0.0` is the key `0.0`, also inside List / tuple / record /
+variant / Option components (`set.from_list([nan, nan, 0.0, -0.0])` has 2
+members; the first-stored member stays). `==` stays IEEE (`nan == nan` is
+false), and so do `list.contains` / `index_of` / `unique` / `dedup`.
 
 ### String interpolation
 ```
@@ -858,7 +869,9 @@ let t = fan.timeout(duration.ms(5000)) { work(input) } ?? -1 // Err if the wall 
 
 `fan { name: expr, … }` runs its fields as parallel siblings and yields the
 anonymous record `{ name: value, … }`. Removing `fan` gives the same output and
-value (fields print in source order). A fallible field must say `!`: the
+value (fields print in source order) for what fields compute and print and for
+`@ordered` operations; wall-clock time, non-ordered shared state and fields
+that wait on each other are outside that promise. A fallible field must say `!`: the
 field's Err is the whole block's Err — every field still runs, and the first
 Err in source order wins. A Result field without `!` is E041. Sibling fields
 are not in scope inside the block.
@@ -1277,10 +1290,16 @@ takes a `Body`: a String is `text/plain; charset=utf-8`, Bytes
 `text/html`. Build HTML with `html.escape` (text),
 `html.attr` / `html.url_attr` (attributes) and `html.script_json` (data in
 `<script>`), and `html.raw(s)` only for trusted markup. Any other media type is
-`http.typed("text/csv", bytes)` with the type written as a literal (E117 for a
-computed one, or for HTML / XML / SVG: SVG comes from a package such as
+`http.typed("text/csv", bytes)` with the type written as a literal from its
+closed table of standard non-script types (text/plain, text/csv, text/css,
+application/json, application/octet-stream, image/png, image/jpeg, image/gif,
+image/webp, and similar); any other type is E117 unless the application grants
+it to itself in `almide.toml`, `[trust] media = { "self" = ["application/vnd.acme"] }`.
+E117 also refuses a computed type, and HTML / XHTML whatever the grant. A script-capable type (JavaScript, SVG, XML) is
+served by `http.typed` only when the `"self"` grant names that exact type (`"self" = ["text/javascript"]`; a pattern such as
+`"*/*+xml"` is E118), and every `http.serve` response carries `X-Content-Type-Options: nosniff`, which a handler cannot replace. SVG also comes from a package such as
 almide/svg, which the application grants in `almide.toml` with `[trust]
-media = { "almide/svg" = ["image/svg+xml"] }`, E118 otherwise). Content-Type is never written by name:
+media = { "github.com/almide/svg" = ["image/svg+xml"] }`, E118 otherwise). Content-Type is never written by name:
 `set_header` / `with_headers` refuse it (E116), and `set_body` /
 `http.with_body(resp, body)` replace the body and its type together. A
 fetched response keeps the type it arrived with:
@@ -1431,7 +1450,7 @@ epoch 15; use `hash.sha256`.
 - `net.tcp_read(s, n)` / `net.tcp_read_exact` / `net.tcp_write` / `net.tcp_close` / `net.tcp_close_listener` → **WRONG** (removed). A `net.TcpStream` is an io handle: `io.read(s, n)!`, `io.read_exact(s, n)!`, `io.write(s, data)!`, `io.close(s)!` — `import io` beside `import net`
 - `net.unix_connect` / `net.unix_send` / `net.shm_create` / … → **WRONG** (moved). `import unix`: `unix.connect`, `unix.write_fds`, `unix.select` (was `unix_wait`), `unix.shm_create`; bytes via `io.read` / `io.write` / `io.close` on the `unix.Fd`
 - `process.exec_status` / `exec_status_timeout` / `exec_in` / `exec_with_stdin` → **WRONG** (removed). One record: `process.output(process.ProcessCommand { cmd: "git", args: ["status"], dir: "repo", stdin: "", timeout_ms: 5000 })!` → `{code, stdout, stderr}`; write the type name so `dir` / `stdin` / `timeout_ms` can be left out
-- `process.run(cmd, args)` / `process.run_in(dir, cmd, args)` / `process.exec_attached` → **WRONG**. `process.run(process.ProcessCommand { cmd: "cargo", args: ["build"] })!` returns the exit code
+- `process.run(cmd, args)` / `process.run_in(dir, cmd, args)` / `process.exec_attached` → **WRONG**. `process.run(process.ProcessCommand { cmd: "cargo", args: ["build"] })!` runs it on this terminal and stops on a failed command (any non-zero exit is an err); read an exit code with `process.output(c)!.code`
 - a background child: `let c = process.start(process.ProcessCommand { cmd, args })!`, then `process.poll(c)!` (`none` while running), `process.wait(c)!`, `process.stop(c, 500)!`, `process.child_pid(c)!`
 - `process.exec("sh", ["-c", "git status | head"])` to get a shell → avoid. Programs take argv lists: `process.exec("git", ["status"])!`, and do the piping in Almide
 

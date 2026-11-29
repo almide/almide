@@ -34,6 +34,8 @@ use super::pass_licm::LICMPass;
 use super::pass_peephole::PeepholePass;
 use super::pass_range_counting::RangeCountingVarsPass;
 use super::pass_str_view_rebind::StrViewRebindPass;
+use super::pass_host_faces::HostFacePass;
+use super::pass_loop_appenders::LoopAppendersPass;
 use super::pass_metered_region_delegate::MeteredRegionDelegatePass;
 use super::pass_meter_charge::MeterChargePass;
 use super::pass_egg_saturation::EggSaturationPass;
@@ -72,6 +74,13 @@ pub fn configure(target: Target) -> TargetConfig {
         pipeline,
         templates,
     }
+}
+
+/// Every pass name a target's pipeline declares, over every target — what
+/// `ALMIDE_SKIP_PASS` names are read against (a name valid for one target is
+/// not refused when another target's pipeline runs).
+pub fn every_pass_name() -> Vec<String> {
+    [Target::Rust, Target::Wgsl].into_iter().flat_map(|t| build_pipeline(t).pass_names()).collect()
 }
 
 fn build_pipeline(target: Target) -> Pipeline {
@@ -244,6 +253,12 @@ fn build_pipeline(target: Target) -> Pipeline {
                 // #4296: which binding arms of a str-view match own their
                 // binder — read off the final arm bodies, so last of all.
                 .add(StrViewRebindPass)
+                // A package fn's host face: how each param crosses it, from
+                // the final param modes — the walker spells the copy.
+                .add(HostFacePass)
+                // #4906: which lists each loop only appends to, keyed by the
+                // loop head's address in the final IR — so last of all.
+                .add(LoopAppendersPass)
         }
 
         Target::Wgsl => Pipeline::new()

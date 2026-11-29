@@ -29,6 +29,7 @@ LargeTree.v
 StructuralRuntime.v
 StructuralAlloc.v
 StructuralDecode.v
+StructuralShipped.v
 StructuralRun.v
 MemorySafe.v
 SpatialCert.v
@@ -41,3 +42,7 @@ RoutineBounds.v
 RoutineBoundsCert.v
 RoutineProcs.v
 RoutineProcsCert.v
+AnchorCore.v
+GuardWindow.v
+GuardFresh.v
+GuardLoop.v

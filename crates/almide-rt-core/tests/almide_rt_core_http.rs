@@ -151,7 +151,7 @@ fn a_content_length_response_is_answered_whole() {
     let sh = start(&url, 0, 0);
     let (status, headers, body) = client::http_call_wait(&sh).expect("answered");
     assert_eq!(status, 201);
-    assert_eq!(body, "hello world");
+    assert_eq!(body, b"hello world");
     let a: Vec<&str> = headers.iter().filter(|(k, _)| k == "x-a").map(|(_, v)| v.as_str()).collect();
     assert_eq!(a, ["1", "2"], "wire order, repeats kept, names lowercased (C-455)");
     // An ended call polls as its result, and read_new hands the body out once.
@@ -174,7 +174,7 @@ fn a_chunked_response_decodes_across_split_reads() {
     ]);
     let sh = start(&url, 0, 0);
     let (status, _, body) = client::http_call_wait(&sh).expect("answered");
-    assert_eq!((status, body.as_str()), (200, "hello world"));
+    assert_eq!((status, body.as_slice()), (200, &b"hello world"[..]));
     join(h);
 }
 
@@ -186,7 +186,7 @@ fn a_chunk_size_line_split_mid_line_waits_for_the_rest() {
         b"\r\nabc\r\n0\r\n\r\n".to_vec(),
     ]);
     let sh = start(&url, 0, 0);
-    assert_eq!(client::http_call_wait(&sh).expect("answered").2, "abc");
+    assert_eq!(client::http_call_wait(&sh).expect("answered").2, b"abc");
     join(h);
 }
 
@@ -261,14 +261,22 @@ fn a_malformed_request_line_or_host_is_400() {
     }
 }
 
-/// C-407 (#4134): every response carries `X-Content-Type-Options: nosniff`
-/// after the handler's fields, unless the handler set that field.
+/// C-407 (#4134, amended by the owner ruling 2026-11-25): every response
+/// carries `X-Content-Type-Options: nosniff` after the handler's fields; the
+/// field is the server's, so a handler's own (any case, any value) is dropped.
 #[test]
-fn the_response_carries_nosniff_unless_the_handler_set_it() {
+fn the_response_always_carries_nosniff() {
     let plain = String::from_utf8(server::http_server_response_bytes(200, &[("X-A".into(), "1".into())], "x")).expect("utf8");
     assert_eq!(plain, "HTTP/1.1 200 OK\r\nX-A: 1\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 1\r\n\r\nx");
-    let own = String::from_utf8(server::http_server_response_bytes(200, &[("x-content-type-options".into(), "other".into())], "")).expect("utf8");
-    assert_eq!(own, "HTTP/1.1 200 OK\r\nx-content-type-options: other\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    for own in ["other", "", "nosniff"] {
+        let out = String::from_utf8(server::http_server_response_bytes(
+            200,
+            &[("Content-Type".into(), "text/javascript".into()), ("x-content-type-options".into(), own.into())],
+            "",
+        ))
+        .expect("utf8");
+        assert_eq!(out, "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", "{own:?}");
+    }
 }
 
 /// C-402 (#4116): the client's URL splitter applies url.parse's rules where
@@ -312,7 +320,7 @@ fn the_buffered_client_caps_the_response_head() {
 fn a_body_framed_by_the_close_ends_with_the_close() {
     let (url, h) = pieces_peer(vec![b"HTTP/1.1 200 OK\r\n\r\nuntil".to_vec(), b" close".to_vec()]);
     let sh = start(&url, 0, 0);
-    assert_eq!(client::http_call_wait(&sh).expect("answered").2, "until close");
+    assert_eq!(client::http_call_wait(&sh).expect("answered").2, b"until close");
     join(h);
 }
 
@@ -424,7 +432,7 @@ fn signalled_call_child() {
         let _ = std::process::Command::new("/no/such/command").current_dir(".").output();
     }
     let (status, _, body) = client::http_call_wait(&sh).expect("answered");
-    println!("answered {status} {body}");
+    println!("answered {status} {}", String::from_utf8_lossy(&body));
 }
 
 // ── streaming ──
@@ -712,7 +720,7 @@ fn a_chunked_body_is_decoded_and_bounded() {
         b"POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2;ext=1\r\nhe\r\n3\r\nllo\r\n0\r\nX-Trailer: t\r\n\r\n",
         false,
         server::HTTP_SERVER_DEFAULT_LIMITS,
-        |conn, (method, _, body, _)| server::http_server_write(conn, 200, &[], &format!("{method} {body}")).expect("written"),
+        |conn, (method, _, body, _)| server::http_server_write(conn, 200, &[], format!("{method} {body}")).expect("written"),
     );
     assert!(resp.ends_with("\r\n\r\nPOST hello"), "{resp:?}");
     let limits = server::HttpServerLimits { max_body_bytes: 4, request_timeout_ms: 30_000, ..server::HTTP_SERVER_DEFAULT_LIMITS };
@@ -760,7 +768,7 @@ fn malformed_header_field_lines_are_400() {
         b"GET /x HTTP/1.1\r\nHost: a\r\nX-A:\t 1 \t\r\nX-B:2\r\n\r\n",
         false,
         server::HTTP_SERVER_DEFAULT_LIMITS,
-        |conn, (_, _, _, headers)| server::http_server_write(conn, 200, &[], &format!("{headers:?}")).expect("written"),
+        |conn, (_, _, _, headers)| server::http_server_write(conn, 200, &[], format!("{headers:?}")).expect("written"),
     );
     assert!(ok.ends_with(r#"[("Host", "a"), ("X-A", "1"), ("X-B", "2")]"#), "{ok:?}");
 }

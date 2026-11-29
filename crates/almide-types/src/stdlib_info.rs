@@ -728,19 +728,47 @@ fn marked_stdlib_fns(mark: &str) -> Vec<(&'static str, String, Option<String>)> 
     out
 }
 
+/// The effect-bearing declarations of a stdlib surface (#4855): an
+/// `effect fn`, or a fn marked `@ordered`, `@memory_unsafe` or
+/// `@signals_process`. A module whose source declares one of these does
+/// something besides compute its result.
+pub fn source_declares_effect(src: &str) -> bool {
+    src.lines().any(|line| {
+        let t = line.trim_start();
+        let decl = t.strip_prefix("local ").or_else(|| t.strip_prefix("mod ")).or_else(|| t.strip_prefix("pub ")).unwrap_or(t);
+        let marked = ["@ordered", "@memory_unsafe", "@signals_process"].iter().any(|m| {
+            t.strip_prefix(m).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+        });
+        decl.starts_with("effect fn ") || marked
+    })
+}
+
+/// Does bundled `module`'s source declare an effect ([`source_declares_effect`])?
+/// `None` when there is no bundled source to read (#4855): the caller that
+/// needs "pure" treats that as not known, never as pure.
+pub fn bundled_module_declares_effect(module: &str) -> Option<bool> {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<Vec<(&'static str, bool)>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        BUNDLED_MODULES
+            .iter()
+            .filter_map(|&m| bundled_source(m).map(|src| (m, source_declares_effect(src))))
+            .collect()
+    });
+    table.iter().find(|(m, _)| *m == module).map(|(_, e)| *e)
+}
+
 /// True if `module.func` is an `@ordered` stdlib fn (ADR-0024 D3).
 pub fn is_ordered_stdlib_fn(module: &str, func: &str) -> bool {
     ordered_stdlib_fns().iter().any(|(m, f, _)| *m == module && f == func)
 }
 
-/// True if the runtime symbol (`almide_rt_env___set`) is the intrinsic of an
-/// `@ordered` stdlib fn — the shape a lowered stdlib call has in codegen.
+/// True if the runtime symbol (`almide_rt_env___set`) is the declared
+/// `@intrinsic` of an `@ordered` stdlib fn — the shape a lowered intrinsic call
+/// has in codegen. A bodied fn's call symbol is not read here: codegen records
+/// the fn it names where the symbol is minted (`minted_call_symbols`).
 pub fn is_ordered_runtime_symbol(symbol: &str) -> bool {
-    // An intrinsic answers by its symbol; a bodied stdlib fn (`env.set` over
-    // `__set`, #4200) by the `almide_rt_<module>_<fn>` name codegen gives it.
-    ordered_stdlib_fns()
-        .iter()
-        .any(|(m, f, i)| i.as_deref() == Some(symbol) || (i.is_none() && symbol == format!("almide_rt_{m}_{f}")))
+    ordered_stdlib_fns().iter().any(|(_, _, i)| i.as_deref() == Some(symbol))
 }
 
 #[cfg(test)]
@@ -755,15 +783,21 @@ mod ordered_tests {
         assert!(super::is_ordered_stdlib_fn("process", "start"));
         assert!(super::is_ordered_stdlib_fn("io", "read"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_env___set"));
-        assert!(super::is_ordered_runtime_symbol("almide_rt_env_set"), "env.set's bodied wrapper");
+        assert!(!super::is_ordered_runtime_symbol("almide_rt_env_set"), "a bodied fn's minted symbol is not a declared intrinsic");
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_start"));
-        // reads, output and the clock are not ordered (D3)
+        // A shared-memory file is state a sibling arm reads (#4618).
+        assert!(super::is_ordered_stdlib_fn("unix", "shm_write"));
+        assert!(super::is_ordered_stdlib_fn("unix", "shm_resize"));
+        // reads, output and the clock are not ordered (D3), nor are sockets
+        // between arms (#4618: ω, no ordering promise)
         assert!(!super::is_ordered_stdlib_fn("env", "get"));
         assert!(!super::is_ordered_stdlib_fn("env", "vars"));
         assert!(!super::is_ordered_stdlib_fn("fs", "read_text"));
         assert!(!super::is_ordered_stdlib_fn("io", "print"));
+        assert!(!super::is_ordered_stdlib_fn("unix", "shm_read"));
+        assert!(!super::is_ordered_stdlib_fn("unix", "connect"));
         assert!(!super::is_ordered_runtime_symbol("almide_rt_env_get"));
-        assert_eq!(t.len(), 30, "{t:?}");
+        assert_eq!(t.len(), 32, "{t:?}");
     }
 
     #[test]

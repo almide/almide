@@ -138,13 +138,13 @@ fn almide_map_key_hash_compound(a: &dyn std::any::Any) -> Option<u64> {
     if let Some((x, y)) = a.downcast_ref::<(i64, AlmideString)>() {
         return Some(almide_rt_map_hash_pair(*x as u64, almide_rt_map_hash_bytes(y.as_bytes())));
     }
-    if let Some(xs) = a.downcast_ref::<Vec<i64>>() {
+    if let Some(xs) = a.downcast_ref::<AlmideList<i64>>() {
         return xs.as_slice().almide_key_hash();
     }
-    if let Some(xs) = a.downcast_ref::<Vec<AlmideString>>() {
+    if let Some(xs) = a.downcast_ref::<AlmideList<AlmideString>>() {
         return xs.as_slice().almide_key_hash();
     }
-    almide_map_key_hash_sized_int(a)
+    almide_map_key_hash_sized_int(a).or_else(|| almide_map_key_registered(a).map(|b| almide_rt_map_hash_bytes(&b)))
 }
 
 fn almide_map_key_hash_sized_int(a: &dyn std::any::Any) -> Option<u64> {
@@ -169,7 +169,7 @@ fn almide_map_key_hash_sized_int(a: &dyn std::any::Any) -> Option<u64> {
 pub trait AlmideMapKey {
     fn almide_key_hash(&self) -> Option<u64>;
     /// The key's canonical bytes for the ordered fallback index (#4104).
-    fn almide_key_bytes(&self) -> Option<Vec<u8>>;
+    fn almide_key_bytes(&self) -> Option<std::vec::Vec<u8>>;
 }
 impl<T: 'static> AlmideMapKey for T {
     #[inline]
@@ -177,7 +177,7 @@ impl<T: 'static> AlmideMapKey for T {
         almide_rt_map_key_hash(self)
     }
     #[inline]
-    fn almide_key_bytes(&self) -> Option<Vec<u8>> {
+    fn almide_key_bytes(&self) -> Option<std::vec::Vec<u8>> {
         almide_rt_map_key_bytes(self)
     }
 }
@@ -187,9 +187,84 @@ impl AlmideMapKey for str {
         Some(almide_rt_map_hash_bytes(self.as_bytes()))
     }
     #[inline]
-    fn almide_key_bytes(&self) -> Option<Vec<u8>> {
+    fn almide_key_bytes(&self) -> Option<std::vec::Vec<u8>> {
         Some(self.as_bytes().to_vec())
     }
+}
+
+/// The collection key equality (ALS-C11, ADR-0039): Set membership and Map
+/// key lookup compare with it, `==` stays IEEE. It is `==` except that two
+/// NaN Floats are one key; IEEE `==` already makes -0.0 the key 0.0. A key
+/// type holding a Float below its top level is registered with
+/// [`almide_map_register_float_key`], and its keys agree when their canonical
+/// bytes do (every NaN one value, -0.0 as 0.0).
+pub trait AlmideKeySame: PartialEq {
+    fn almide_key_same(&self, other: &Self) -> bool;
+}
+impl<T: PartialEq + 'static> AlmideKeySame for T {
+    #[inline]
+    fn almide_key_same(&self, other: &Self) -> bool {
+        self == other || almide_map_key_nan_pair(self, other)
+    }
+}
+impl AlmideKeySame for str {
+    #[inline]
+    fn almide_key_same(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+impl<T: PartialEq + 'static> AlmideKeySame for [T] {
+    #[inline]
+    fn almide_key_same(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a.almide_key_same(b))
+    }
+}
+
+/// Whether two keys that are not `==` are still one key: both NaN, or a
+/// registered Float-holding type with equal canonical bytes. The type tests
+/// fold per monomorphization; the registry is read only once a Float-holding
+/// type has been registered.
+#[inline]
+fn almide_map_key_nan_pair<T: 'static>(a: &T, b: &T) -> bool {
+    use std::any::{Any, TypeId};
+    let (a, b) = (a as &dyn Any, b as &dyn Any);
+    if TypeId::of::<T>() == TypeId::of::<f64>() {
+        return a.downcast_ref::<f64>().is_some_and(|x| x.is_nan()) && b.downcast_ref::<f64>().is_some_and(|x| x.is_nan());
+    }
+    if TypeId::of::<T>() == TypeId::of::<f32>() {
+        return a.downcast_ref::<f32>().is_some_and(|x| x.is_nan()) && b.downcast_ref::<f32>().is_some_and(|x| x.is_nan());
+    }
+    // The runtime's own Float containers (the standard codegen's `List[Float]`
+    // and `Option[Float]` keys): element by element.
+    if TypeId::of::<T>() == TypeId::of::<AlmideList<f64>>() {
+        return matches!((a.downcast_ref::<AlmideList<f64>>(), b.downcast_ref::<AlmideList<f64>>()), (Some(x), Some(y)) if x.as_slice().almide_key_same(y.as_slice()));
+    }
+    if TypeId::of::<T>() == TypeId::of::<AlmideList<f32>>() {
+        return matches!((a.downcast_ref::<AlmideList<f32>>(), b.downcast_ref::<AlmideList<f32>>()), (Some(x), Some(y)) if x.as_slice().almide_key_same(y.as_slice()));
+    }
+    if TypeId::of::<T>() == TypeId::of::<Option<f64>>() {
+        return matches!((a.downcast_ref::<Option<f64>>(), b.downcast_ref::<Option<f64>>()), (Some(Some(x)), Some(Some(y))) if x.is_nan() && y.is_nan());
+    }
+    if TypeId::of::<T>() == TypeId::of::<Option<f32>>() {
+        return matches!((a.downcast_ref::<Option<f32>>(), b.downcast_ref::<Option<f32>>()), (Some(Some(x)), Some(Some(y))) if x.is_nan() && y.is_nan());
+    }
+    if !ALMIDE_FLOAT_KEYS.load(std::sync::atomic::Ordering::Relaxed) || !almide_map_key_floaty(TypeId::of::<T>()) {
+        return false;
+    }
+    matches!((almide_map_key_registered(a), almide_map_key_registered(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// The canonical bits of a Float key component (ALS-C11): every NaN is the
+/// quiet NaN, -0.0 is 0.0.
+#[inline]
+pub fn almide_key_f64_bits(x: f64) -> u64 {
+    if x.is_nan() { 0x7FF8_0000_0000_0000 } else if x == 0.0 { 0 } else { x.to_bits() }
+}
+
+/// [`almide_key_f64_bits`] at 32 bits.
+#[inline]
+pub fn almide_key_f32_bits(x: f32) -> u32 {
+    if x.is_nan() { 0x7FC0_0000 } else if x == 0.0 { 0 } else { x.to_bits() }
 }
 
 // Borrow-inferred List parameters are slices (#4597). Their hash and ordered
@@ -206,13 +281,13 @@ impl<T: 'static> AlmideMapKey for [T] {
         }
         None
     }
-    fn almide_key_bytes(&self) -> Option<Vec<u8>> {
+    fn almide_key_bytes(&self) -> Option<std::vec::Vec<u8>> {
         use std::any::{Any, TypeId};
         if TypeId::of::<T>() == TypeId::of::<i64>() {
             return Some(self.iter().flat_map(|x| (x as &dyn Any).downcast_ref::<i64>().unwrap().to_le_bytes()).collect());
         }
         if TypeId::of::<T>() == TypeId::of::<AlmideString>() {
-            let mut bytes = Vec::new();
+            let mut bytes = std::vec::Vec::new();
             for x in self {
                 let s = (x as &dyn Any).downcast_ref::<AlmideString>().unwrap();
                 bytes.extend_from_slice(&(s.len() as u64).to_le_bytes());
@@ -229,7 +304,7 @@ impl<T: 'static> AlmideMapKey for [T] {
 /// bytes are. Covers the same types as [`almide_rt_map_key_hash`]; a String
 /// and its `str` borrow encode the same way. Used only by the ordered
 /// fallback, never on the fast path.
-pub fn almide_rt_map_key_bytes<K: 'static>(k: &K) -> Option<Vec<u8>> {
+pub fn almide_rt_map_key_bytes<K: 'static>(k: &K) -> Option<std::vec::Vec<u8>> {
     let a = k as &dyn std::any::Any;
     let le = |x: i64| x.to_le_bytes().to_vec();
     let lp = |b: &[u8]| {
@@ -239,22 +314,150 @@ pub fn almide_rt_map_key_bytes<K: 'static>(k: &K) -> Option<Vec<u8>> {
     };
     if let Some(x) = a.downcast_ref::<i64>() { return Some(le(*x)); }
     if let Some(s) = a.downcast_ref::<AlmideString>() { return Some(s.as_bytes().to_vec()); }
-    if let Some(b) = a.downcast_ref::<bool>() { return Some(vec![*b as u8]); }
+    if let Some(b) = a.downcast_ref::<bool>() { return Some(::std::vec![*b as u8]); }
     if let Some((x, y)) = a.downcast_ref::<(i64, i64)>() { return Some([le(*x), le(*y)].concat()); }
     if let Some((x, y)) = a.downcast_ref::<(AlmideString, AlmideString)>() { return Some([lp(x.as_bytes()), y.as_bytes().to_vec()].concat()); }
     if let Some((x, y)) = a.downcast_ref::<(AlmideString, i64)>() { return Some([lp(x.as_bytes()), le(*y)].concat()); }
     if let Some((x, y)) = a.downcast_ref::<(i64, AlmideString)>() { return Some([le(*x), y.as_bytes().to_vec()].concat()); }
-    if let Some(xs) = a.downcast_ref::<Vec<i64>>() { return xs.as_slice().almide_key_bytes(); }
-    if let Some(xs) = a.downcast_ref::<Vec<AlmideString>>() { return xs.as_slice().almide_key_bytes(); }
+    if let Some(xs) = a.downcast_ref::<AlmideList<i64>>() { return xs.as_slice().almide_key_bytes(); }
+    if let Some(xs) = a.downcast_ref::<AlmideList<AlmideString>>() { return xs.as_slice().almide_key_bytes(); }
     if let Some(x) = a.downcast_ref::<i32>() { return Some(x.to_le_bytes().to_vec()); }
     if let Some(x) = a.downcast_ref::<i16>() { return Some(x.to_le_bytes().to_vec()); }
     if let Some(x) = a.downcast_ref::<i8>() { return Some(x.to_le_bytes().to_vec()); }
     if let Some(x) = a.downcast_ref::<u64>() { return Some(x.to_le_bytes().to_vec()); }
     if let Some(x) = a.downcast_ref::<u32>() { return Some(x.to_le_bytes().to_vec()); }
     if let Some(x) = a.downcast_ref::<u16>() { return Some(x.to_le_bytes().to_vec()); }
-    if let Some(x) = a.downcast_ref::<u8>() { return Some(vec![*x]); }
+    if let Some(x) = a.downcast_ref::<u8>() { return Some(::std::vec![*x]); }
     if let Some(s) = a.downcast_ref::<String>() { return Some(s.as_bytes().to_vec()); }
-    None
+    almide_map_key_registered(a)
+}
+
+// ── Registered key types (#4787) ─────────────────────────────────────────────
+// A generated record, tuple or variant type whose equality is its fields'
+// exact equality has canonical bytes: the program registers it at start-up
+// (`almide_map_register_key`), and a Set or Map of it takes the hash lane
+// and the ordered fallback like an Int or String key. Before, every such key
+// stayed on the linear scan, so building a set of n distinct records was
+// O(n^2). A type nobody registers keeps the linear lane — decided per TYPE,
+// never per value, as above. The bytes are one-to-one under the type's own
+// `==`: each field in declaration order, a String or list length-prefixed, a
+// variant's case index first.
+
+/// Writes the canonical key bytes of a value (#4787). Implemented for the
+/// scalar and runtime types a registered key's fields can hold; the generated
+/// program implements it for its own types, field by field.
+pub trait AlmideKeyEncode {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>);
+}
+impl AlmideKeyEncode for i64 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
+impl AlmideKeyEncode for i32 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
+impl AlmideKeyEncode for i16 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
+impl AlmideKeyEncode for i8 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
+impl AlmideKeyEncode for u64 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
+impl AlmideKeyEncode for u32 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
+impl AlmideKeyEncode for u16 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
+impl AlmideKeyEncode for u8 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.push(*self); } }
+impl AlmideKeyEncode for bool { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.push(*self as u8); } }
+// A Float component encodes canonically (ALS-C11), so the bytes are one-to-one
+// under the key equality: every NaN one value, -0.0 as 0.0.
+impl AlmideKeyEncode for f64 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&almide_key_f64_bits(*self).to_le_bytes()); } }
+impl AlmideKeyEncode for f32 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&almide_key_f32_bits(*self).to_le_bytes()); } }
+impl AlmideKeyEncode for AlmideString {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) {
+        out.extend_from_slice(&(self.len() as u64).to_le_bytes());
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+impl<T: AlmideKeyEncode> AlmideKeyEncode for AlmideList<T> {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) {
+        out.extend_from_slice(&(self.len() as u64).to_le_bytes());
+        for x in self { x.almide_key_encode(out); }
+    }
+}
+impl<T: AlmideKeyEncode> AlmideKeyEncode for Option<T> {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) {
+        match self {
+            None => out.push(0),
+            Some(x) => { out.push(1); x.almide_key_encode(out); }
+        }
+    }
+}
+impl<T: AlmideKeyEncode, E: AlmideKeyEncode> AlmideKeyEncode for Result<T, E> {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) {
+        match self {
+            Ok(x) => { out.push(0); x.almide_key_encode(out); }
+            Err(e) => { out.push(1); e.almide_key_encode(out); }
+        }
+    }
+}
+impl<A: AlmideKeyEncode, B: AlmideKeyEncode> AlmideKeyEncode for (A, B) {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { self.0.almide_key_encode(out); self.1.almide_key_encode(out); }
+}
+impl<A: AlmideKeyEncode, B: AlmideKeyEncode, C: AlmideKeyEncode> AlmideKeyEncode for (A, B, C) {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { self.0.almide_key_encode(out); self.1.almide_key_encode(out); self.2.almide_key_encode(out); }
+}
+impl<A: AlmideKeyEncode, B: AlmideKeyEncode, C: AlmideKeyEncode, D: AlmideKeyEncode> AlmideKeyEncode for (A, B, C, D) {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) {
+        self.0.almide_key_encode(out); self.1.almide_key_encode(out); self.2.almide_key_encode(out); self.3.almide_key_encode(out);
+    }
+}
+impl<T: AlmideKeyEncode + ?Sized> AlmideKeyEncode for Box<T> {
+    fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { (**self).almide_key_encode(out); }
+}
+
+/// The registered key encoders, by type: written at start-up, read on every
+/// hash of a key no fixed lane above answers.
+static ALMIDE_KEY_ENCODERS: std::sync::RwLock<std::vec::Vec<(std::any::TypeId, fn(&dyn std::any::Any, &mut std::vec::Vec<u8>) -> bool)>> =
+    std::sync::RwLock::new(std::vec::Vec::new());
+
+fn almide_map_key_encode_as<T: AlmideKeyEncode + 'static>(a: &dyn std::any::Any, out: &mut std::vec::Vec<u8>) -> bool {
+    match a.downcast_ref::<T>() {
+        Some(x) => { x.almide_key_encode(out); true }
+        None => false,
+    }
+}
+
+/// Registers `T` as a hashable key type (#4787). Idempotent. Not an Almide
+/// operation: only the render's own `almide_register_key_types` calls it,
+/// always with its type spelled, so it sits outside the `almide_rt_*` ops.
+pub fn almide_map_register_key<T: AlmideKeyEncode + 'static>() {
+    let id = std::any::TypeId::of::<T>();
+    let mut reg = ALMIDE_KEY_ENCODERS.write().unwrap_or_else(|e| e.into_inner());
+    if !reg.iter().any(|(t, _)| *t == id) {
+        reg.push((id, almide_map_key_encode_as::<T>));
+    }
+}
+
+/// The registered key types that hold a Float below their top level (ALS-C11):
+/// their keys agree by canonical bytes, not by `==`.
+static ALMIDE_FLOAT_KEY_TYPES: std::sync::RwLock<std::vec::Vec<std::any::TypeId>> = std::sync::RwLock::new(std::vec::Vec::new());
+
+/// Set once any Float-holding key type is registered, so a program without
+/// one never reads [`ALMIDE_FLOAT_KEY_TYPES`].
+static ALMIDE_FLOAT_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Registers `T`, a key type holding a Float below its top level, as a
+/// hashable key type compared by its canonical bytes (ALS-C11). Idempotent.
+pub fn almide_map_register_float_key<T: AlmideKeyEncode + 'static>() {
+    almide_map_register_key::<T>();
+    let id = std::any::TypeId::of::<T>();
+    let mut reg = ALMIDE_FLOAT_KEY_TYPES.write().unwrap_or_else(|e| e.into_inner());
+    if !reg.contains(&id) {
+        reg.push(id);
+    }
+    ALMIDE_FLOAT_KEYS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn almide_map_key_floaty(id: std::any::TypeId) -> bool {
+    ALMIDE_FLOAT_KEY_TYPES.read().unwrap_or_else(|e| e.into_inner()).contains(&id)
+}
+
+/// The canonical bytes of a key of a registered type, else `None`.
+fn almide_map_key_registered(a: &dyn std::any::Any) -> Option<std::vec::Vec<u8>> {
+    let id = a.type_id();
+    let f = ALMIDE_KEY_ENCODERS.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| *t == id)?.1;
+    let mut out = std::vec::Vec::new();
+    f(a, &mut out).then_some(out)
 }
 
 /// The least probe distance at which an insert marks its index flooded
@@ -303,8 +506,8 @@ fn almide_map_flood_bound(slot_len: usize) -> usize {
 /// replaced was O(n) per call.
 #[derive(Clone, Debug, Default)]
 pub struct AlmideKeyIndex {
-    hashes: Vec<u64>,
-    slots: Vec<u64>,
+    hashes: std::vec::Vec<u64>,
+    slots: std::vec::Vec<u64>,
     /// An insert probed past [`almide_map_flood_bound`] (#4104).
     flooded: bool,
 }
@@ -312,7 +515,7 @@ pub struct AlmideKeyIndex {
 impl AlmideKeyIndex {
     pub fn with_capacity(n: usize) -> Self {
         let slot_len = (n * 2).next_power_of_two().max(32);
-        AlmideKeyIndex { hashes: Vec::with_capacity(n), slots: vec![ALMIDE_MAP_SLOT_EMPTY; slot_len], flooded: false }
+        AlmideKeyIndex { hashes: std::vec::Vec::with_capacity(n), slots: ::std::vec![ALMIDE_MAP_SLOT_EMPTY; slot_len], flooded: false }
     }
 
     /// Position of the entry whose hash is `h` and whose key `eq` confirms.
@@ -379,7 +582,7 @@ impl AlmideKeyIndex {
 
     /// Double the table: the live slots are re-placed, the dead ones dropped.
     fn grow(&mut self, slot_len: usize) {
-        let old = std::mem::replace(&mut self.slots, vec![ALMIDE_MAP_SLOT_EMPTY; slot_len]);
+        let old = std::mem::replace(&mut self.slots, ::std::vec![ALMIDE_MAP_SLOT_EMPTY; slot_len]);
         for s in old {
             if s != ALMIDE_MAP_SLOT_EMPTY && s != ALMIDE_MAP_SLOT_DEAD {
                 let p = (s & !ALMIDE_MAP_SLOT_TAG) as u32;
@@ -422,7 +625,7 @@ pub enum AlmideKeyLookup {
     /// hash moved this collection to an index ordered by each key's canonical
     /// bytes. Deterministic, no hidden entropy, O(log n) per operation
     /// whatever the keys. A collection stays here once it arrives.
-    Ordered(std::collections::BTreeMap<Vec<u8>, usize>),
+    Ordered(std::collections::BTreeMap<std::vec::Vec<u8>, usize>),
 }
 
 impl AlmideKeyLookup {
@@ -486,7 +689,7 @@ impl AlmideKeyLookup {
 /// the live entries.
 #[derive(Clone, Debug)]
 pub struct AlmideMap<K, V> {
-    entries: Vec<Option<(K, V)>>,
+    entries: std::vec::Vec<Option<(K, V)>>,
     dead: usize,
     lookup: AlmideKeyLookup,
 }
@@ -500,7 +703,7 @@ impl<K, V> Default for AlmideMap<K, V> {
 
 impl<K, V> AlmideMap<K, V> {
     pub fn new() -> Self {
-        AlmideMap { entries: Vec::new(), dead: 0, lookup: AlmideKeyLookup::Linear }
+        AlmideMap { entries: std::vec::Vec::new(), dead: 0, lookup: AlmideKeyLookup::Linear }
     }
     pub fn len(&self) -> usize {
         self.entries.len() - self.dead
@@ -537,9 +740,9 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
     /// `Q` is the borrowed form of the key (`str` for a `String` key), so a
     /// read never has to own a key it only compares.
     #[inline]
-    fn position_with<Q: ?Sized + PartialEq>(&self, k: &Q, h: Option<u64>) -> Option<usize>
+    fn position_with<Q: ?Sized + AlmideKeySame>(&self, k: &Q, h: Option<u64>) -> Option<usize>
     where K: std::borrow::Borrow<Q> {
-        let is_k = |e: &Option<(K, V)>| matches!(e, Some((ek, _)) if ek.borrow() == k);
+        let is_k = |e: &Option<(K, V)>| matches!(e, Some((ek, _)) if ek.borrow().almide_key_same(k));
         match (&self.lookup, h) {
             (AlmideKeyLookup::Built(ix), Some(h)) => ix.find(h, |p| is_k(&self.entries[p])),
             _ => self.entries.iter().position(is_k),
@@ -547,7 +750,7 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
     }
 
     #[inline]
-    fn position<Q: ?Sized + PartialEq + AlmideMapKey>(&self, k: &Q) -> Option<usize>
+    fn position<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&self, k: &Q) -> Option<usize>
     where K: std::borrow::Borrow<Q> {
         if let Some(found) = self.lookup.ordered_position(k) {
             return found;
@@ -591,28 +794,28 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
         }
     }
 
-    pub fn get<Q: ?Sized + PartialEq + AlmideMapKey>(&self, k: &Q) -> Option<&V>
+    pub fn get<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&self, k: &Q) -> Option<&V>
     where K: std::borrow::Borrow<Q> {
         let i = self.position(k)?;
         self.entries[i].as_ref().map(|(_, v)| v)
     }
-    pub fn get_mut<Q: ?Sized + PartialEq + AlmideMapKey>(&mut self, k: &Q) -> Option<&mut V>
+    pub fn get_mut<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&mut self, k: &Q) -> Option<&mut V>
     where K: std::borrow::Borrow<Q> {
         let i = self.position(k)?;
         self.entries[i].as_mut().map(|(_, v)| v)
     }
-    pub fn contains_key<Q: ?Sized + PartialEq + AlmideMapKey>(&self, k: &Q) -> bool
+    pub fn contains_key<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&self, k: &Q) -> bool
     where K: std::borrow::Borrow<Q> {
         self.position(k).is_some()
     }
     /// `insert` with a borrowed key, copied only when appended: the probe
     /// `get_mut` makes, then a new key appends without a second one.
     #[inline]
-    pub fn insert_borrowed<Q: ?Sized + PartialEq + AlmideMapKey>(&mut self, k: &Q, v: V, own: impl FnOnce(&Q) -> K)
+    pub fn insert_borrowed<Q: ?Sized + AlmideKeySame + AlmideMapKey>(&mut self, k: &Q, v: V, own: impl FnOnce(&Q) -> K)
     where K: std::borrow::Borrow<Q> {
         let linear = matches!(self.lookup, AlmideKeyLookup::Linear);
         let found = if linear {
-            self.entries.iter().position(|e| matches!(e, Some((ek, _)) if ek.borrow() == k))
+            self.entries.iter().position(|e| matches!(e, Some((ek, _)) if ek.borrow().almide_key_same(k)))
         } else {
             self.position(k)
         };
@@ -789,7 +992,7 @@ pub fn almide_rt_map_is_empty<K, V>(m: &AlmideMap<K, V>) -> bool { m.is_empty() 
 // `map.get(counts, w)` no longer clones `w` at the call site — the
 // clone was one third of the word-count loop's map cost (#2157). `Q` is the
 // borrowed key form: `&String`/`&str` for a String key, `&i64` for Int.
-pub fn almide_rt_map_get<K: PartialEq + 'static, V: Clone, Q: ?Sized + PartialEq + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> Option<V>
+pub fn almide_rt_map_get<K: PartialEq + 'static, V: Clone, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> Option<V>
 where K: std::borrow::Borrow<Q> { m.get(k).cloned() }
 // Consuming (@consume(m) in stdlib/map.almd): a caller whose map is dead at
 // the call moves it in and this is one hash insert; a caller that still uses
@@ -888,11 +1091,11 @@ pub fn almide_rt_map_remove<K: PartialEq + Clone + 'static, V: Clone>(m: &Almide
 // The owned twin (`@reuse(m)`, #3640): a source at its last use is edited in
 // place instead of cloned.
 pub fn almide_rt_map_remove_owned<K: PartialEq + Clone + 'static, V: Clone>(mut m: AlmideMap<K, V>, k: K) -> AlmideMap<K, V> { m.remove(&k); m }
-pub fn almide_rt_map_contains<K: PartialEq + 'static, V, Q: ?Sized + PartialEq + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> bool
+pub fn almide_rt_map_contains<K: PartialEq + 'static, V, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> bool
 where K: std::borrow::Borrow<Q> { m.contains_key(k) }
-pub fn almide_rt_map_keys<K: Clone, V>(m: &AlmideMap<K, V>) -> Vec<K> { m.keys().cloned().collect() }
-pub fn almide_rt_map_values<K, V: Clone>(m: &AlmideMap<K, V>) -> Vec<V> { m.values().cloned().collect() }
-pub fn almide_rt_map_entries<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> Vec<(K, V)> { m.iter().map(|(k, v)| (k.clone(), v.clone())).collect() }
+pub fn almide_rt_map_keys<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<K> { m.keys().cloned().collect() }
+pub fn almide_rt_map_values<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<V> { m.values().cloned().collect() }
+pub fn almide_rt_map_entries<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<(K, V)> { m.iter().map(|(k, v)| (k.clone(), v.clone())).collect() }
 // The OWNED twins of the whole-map reads (`owned_source.rs`, the #3398
 // mechanism the list range ops use). Where the source map is not read again
 // — its last use, or a temporary such as `list.group_by(..)`'s result —
@@ -900,9 +1103,9 @@ pub fn almide_rt_map_entries<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> Vec<(K,
 // value out instead of cloning it. `map_values_owned` also keeps the source's
 // key index: the keys and their order are unchanged, so the hashes and the
 // slot table stay valid as they are and nothing is rehashed.
-pub fn almide_rt_map_keys_owned<K, V>(m: AlmideMap<K, V>) -> Vec<K> { m.into_iter().map(|(k, _)| k).collect() }
-pub fn almide_rt_map_values_owned<K, V>(m: AlmideMap<K, V>) -> Vec<V> { m.into_iter().map(|(_, v)| v).collect() }
-pub fn almide_rt_map_entries_owned<K, V>(m: AlmideMap<K, V>) -> Vec<(K, V)> { m.entries.into_iter().flatten().collect() }
+pub fn almide_rt_map_keys_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<K> { m.into_iter().map(|(k, _)| k).collect() }
+pub fn almide_rt_map_values_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<V> { m.into_iter().map(|(_, v)| v).collect() }
+pub fn almide_rt_map_entries_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<(K, V)> { m.entries.into_iter().flatten().collect() }
 // The holes stay where they are, so the index and `dead` carry over as is.
 pub fn almide_rt_map_map_values_owned<K, V, W>(m: AlmideMap<K, V>, f: std::rc::Rc<dyn Fn(V) -> W>) -> AlmideMap<K, W> {
     let AlmideMap { entries, dead, lookup } = m;

@@ -80,32 +80,32 @@ pub(super) fn cmd_build_wasm_direct(req: &WasmBuild) {
     // command writes — the cross-target equivalence guarantee depends on both
     // entry points sharing one code path. Any compile diagnostic was already
     // printed there; we just propagate the exit.
-    // #4011 (row 3 of the security table): with an independent verifier
-    // installed, the build records its certificate as it emits and the
-    // verifier judges it before anything is written (verify.rs `gate_build`).
-    let certify = super::verify::verifier_present();
-    if certify {
-        almide_wasm::witness::start_collecting();
-    }
+    // #4011 (row 3 of the security table): the build records its certificate
+    // as it emits and the linked verifier judges it before anything is
+    // written (verify.rs `gate_build`; #4836: on every build, not only when a
+    // verifier binary happens to be installed).
+    almide_wasm::witness::start_collecting();
     let (emitted, host_ops, surface, outside_guarantee) = match compile_to_wasm_bytes_surfaced(file, req.allow_unverified, req.verified, true, false) {
         Ok(b) => b,
         Err(()) => std::process::exit(1),
     };
     let proc_op = refuse_unpackageable(file, &host_ops, req.component, js_host);
     let shape = WasmPackage::decide(&host_ops, req.component);
-    let bytes = shape.package(file, &emitted, &host_ops);
+    let (bytes, fmap) = shape.package(file, &emitted, &host_ops);
     super::phase_lap("package");
-    if certify {
-        // A component is not the core module the certificate describes
-        // (`almide verify` refuses it the same way): its sinks are dropped.
-        if shape.component {
-            let _ = almide_wasm::witness::take();
-        } else if let Err(e) = super::verify::gate_build(file, &emitted, &bytes) {
-            err(&format!(
-                "error[certificate-rejected]: {file}: {e}\n  {output} was not written: the build's own certificate does not hold, which is a compiler bug — please report it"
-            ));
+    // A component is not the core module the certificate describes
+    // (`almide verify` refuses it the same way): the core module it
+    // packages is judged before it is packaged (#4836).
+    let (shipped, fmap): (&[u8], Option<&[Option<u32>]>) = if shape.component { (&emitted, None) } else { (&bytes, fmap.as_deref()) };
+    let incomplete = match super::verify::gate_build(file, &emitted, shipped, fmap, &[]) {
+        Ok(note) => note,
+        Err(e) => {
+            err(&format!("{}\n  {output} was not written", super::verify::refusal(file, &e)));
             std::process::exit(1);
         }
+    };
+    if let Some(warning) = &incomplete {
+        err(warning);
     }
 
     super::phase_lap("certify");
@@ -131,14 +131,25 @@ pub(super) fn cmd_build_wasm_direct(req: &WasmBuild) {
     // The JS host is derived from the bytes that SHIP (#2276): after the
     // optional `wasm-opt` rewrite below, never from the pre-opt module.
     let host_from_shipped = |shipped: &[u8]| if js_host { write_js_host(output, file, shipped, &surface) } else { String::new() };
-    report_built(output, &bytes, shape.leg(), req.wasm_opt, host_from_shipped, &super::build::guarantee_note(&outside_guarantee));
+    // C-462: a pass under --allow-incomplete-verification is recorded on
+    // the Built line, not only in the warning above it.
+    let mut note = super::build::guarantee_note(&outside_guarantee);
+    if incomplete.is_some() {
+        note.push_str(&format!(" — certificate INCOMPLETE, passed under {}", almide::certificate_gate::ALLOW_INCOMPLETE_FLAG));
+    }
+    report_built(output, &bytes, shape.leg(), req.wasm_opt, host_from_shipped, &note);
 }
+
+/// The artifact that ships and, for a core module, where each defined body of
+/// the rendered module ships in it (`to_wasi_mapped`'s map; `None` for a
+/// component).
+pub(super) type ShippedCore = (Vec<u8>, Option<Vec<Option<u32>>>);
 
 /// The core module a plain `almide build --target wasm` writes for this
 /// render (no `--component`), or — when the program ships as a component
 /// (an `http.serve` export) — the leg it ships on, as the refusal. `almide
 /// verify` pins the certificate to exactly these bytes.
-pub(super) fn shipped_core_module(file: &str, bytes: &[u8], host_ops: &[i32]) -> Result<Vec<u8>, &'static str> {
+pub(super) fn shipped_core_module(file: &str, bytes: &[u8], host_ops: &[i32]) -> Result<ShippedCore, &'static str> {
     let shape = WasmPackage::decide(host_ops, false);
     if shape.component {
         return Err(shape.leg());
@@ -229,26 +240,29 @@ impl WasmPackage {
         WasmPackage { component, serve_export, p3_default, direct_p2, direct_p3 }
     }
 
-    /// Turn the renderer's `almide.*` module into the artifact that ships.
-    fn package(&self, file: &str, bytes: &[u8], host_ops: &[i32]) -> Vec<u8> {
+    /// Turn the renderer's `almide.*` module into the artifact that ships,
+    /// with, for a core module, where each defined body of `bytes` ships in
+    /// it (`to_wasi_mapped`'s map; `None` for a component).
+    fn package(&self, file: &str, bytes: &[u8], host_ops: &[i32]) -> ShippedCore {
         use almide_wasm_run::{wasi, wasi_p2, wasi_p3};
         if self.serve_export {
-            return or_almide_bug(wasi_p3::to_p3_service(bytes, host_ops), "p3 serve export transform");
+            return (or_almide_bug(wasi_p3::to_p3_service(bytes, host_ops), "p3 serve export transform"), None);
         }
         if self.direct_p3 {
-            return or_almide_bug(wasi_p3::to_p3(bytes, host_ops), "p3 component transform");
+            return (or_almide_bug(wasi_p3::to_p3(bytes, host_ops), "p3 component transform"), None);
         }
         if self.direct_p2 {
-            return or_almide_bug(wasi_p2::to_p2(bytes), "p2 component transform");
+            return (or_almide_bug(wasi_p2::to_p2(bytes), "p2 component transform"), None);
         }
         let wasi = or_almide_bug(wasi::to_wasi_mapped(bytes, host_ops), "WASI transform");
+        let fmap = wasi.1.clone();
         let bytes = with_debug_lines(file, bytes, wasi);
         // Stage-0 adapter wrap: the WASI core module + the Cargo-pinned
         // preview1 adapter. Packaging, not a rewrite.
         if self.component {
-            return or_almide_bug(wrap_component(&bytes), "component encoding");
+            return (or_almide_bug(wrap_component(&bytes), "component encoding"), None);
         }
-        bytes
+        (bytes, Some(fmap))
     }
 
     /// Name the LEG in the one line every build prints: "which renderer

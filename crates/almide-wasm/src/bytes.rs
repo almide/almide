@@ -11,6 +11,10 @@ use crate::*;
 
 pub(crate) const BYTES: SliceTy = SliceTy::Scalar(Scalar::Bytes);
 
+/// The suffix of a position read's fused `?? d` form (`__read_u32_le#or`,
+/// inline_calls/readers.rs, #4944).
+pub(crate) const READ_OR_SUFFIX: &str = "#or";
+
 pub(crate) fn byte_at() -> MemArg {
     MemArg { offset: u64::from(almide_layout::PAYLOAD), align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }
 }
@@ -24,30 +28,10 @@ pub(crate) fn byte_k(k: u8) -> MemArg {
     }
 }
 
-/// What a bytes producer's VALUE is over the byte block it reads (#4612).
-/// An intrinsic has no body for a pass to read, so its value semantics live
-/// in its lowering arm; this is that arm's declaration, and
-/// [`Emitter::lower_bytes_call`] dispatches the two arms THROUGH it, so the
-/// form a consumer reads and the code a materialized call runs cannot drift
-/// apart. A consumer asks for a form, never for a function.
-#[derive(Clone, Copy)]
-pub(crate) enum ByteForm<'e> {
-    /// A fresh block holding the same bytes as its argument, a layout twin
-    /// (String and Bytes share the packed layout): lowered as `$block_copy`.
-    Copy(&'e IrExpr),
-    /// A `List[Int]` whose element `k` is byte `k` zero-extended (0..=255),
-    /// one element per byte, in order.
-    Widen(&'e IrExpr),
-}
-
-impl ByteForm<'_> {
-    /// Both forms read their argument and write only their own fresh
-    /// result: a pipeline stage that is pure and cannot abort, in the shared
-    /// vocabulary the fusion judgment reads (`almide_ir::fusion`).
-    pub(crate) fn stage(self) -> almide_ir::fusion::Stage {
-        almide_ir::fusion::Stage { pure: true, total: true, short_circuits: false }
-    }
-}
+/// The bytes producer forms (split for the file budget).
+#[path = "bytes_form.rs"]
+mod form;
+pub(crate) use form::*;
 
 fn byte_form_of<'e>(func: &str, args: &'e [IrExpr]) -> Option<ByteForm<'e>> {
     match (func, args) {
@@ -55,38 +39,6 @@ fn byte_form_of<'e>(func: &str, args: &'e [IrExpr]) -> Option<ByteForm<'e>> {
         ("to_list", [b]) => Some(ByteForm::Widen(b)),
         _ => None,
     }
-}
-
-/// The form of `e`, when it is a call of a bytes producer that has one.
-pub(crate) fn byte_form(e: &IrExpr) -> Option<ByteForm<'_>> {
-    let almide_ir::IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, args, .. } = &e.kind
-    else {
-        return None;
-    };
-    (module.as_str() == "bytes").then(|| byte_form_of(func.as_str(), args)).flatten()
-}
-
-/// The list `e` as a WALK over a byte block read in place: a widen, through
-/// any number of copies of its block (a copy holds the same bytes, and a
-/// walk only reads). Returns the block expression and the producer nodes the
-/// walk consumes without lowering them, outermost first, for the witness
-/// audit. A walk elides allocations only; whether the consumer may run it
-/// element by element is the consumer's stage judgment, with [`ByteForm::stage`]
-/// as the producer's verdict.
-pub(crate) fn widened_byte_walk(e: &IrExpr) -> Option<(&IrExpr, Vec<&IrExpr>)> {
-    let ByteForm::Widen(mut block) = byte_form(e)? else { return None };
-    let mut consumed = vec![e];
-    while let Some(ByteForm::Copy(src)) = byte_form(block) {
-        consumed.push(block);
-        block = src;
-    }
-    Some((block, consumed))
-}
-
-/// Push byte `idx` of the block in `base`, zero-extended to i64: the element
-/// a [`ByteForm::Widen`] holds, whether it is materialized or walked.
-pub(crate) fn emit_widened_byte(i: &mut wasm_encoder::InstructionSink<'_>, base: u32, idx: u32) {
-    i.local_get(base).local_get(idx).i32_add().i64_load8_u(byte_k(0));
 }
 
 impl Emitter<'_> {
@@ -183,6 +135,25 @@ impl Emitter<'_> {
         self.release_i64();
         self.release_i32();
         Ok(Some(Lowered::scalar(INT)))
+    }
+
+    /// The room test of a byte window as a Bool (`front_desugar::BYTES_ROOM`,
+    /// #4944): the same `bytes_room` every read and set asks, no branch.
+    pub(crate) fn lower_bytes_room_test(&mut self, b: &IrExpr, i: &IrExpr, w: &IrExpr) -> ArmResult {
+        let almide_ir::IrExprKind::LitInt { value: width } = w.kind else {
+            return unsup("bytes-room-width");
+        };
+        let Ok(width) = u8::try_from(width) else { return unsup("bytes-room-width") };
+        self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
+        let bh = self.hold_i32()?;
+        self.f.instructions().local_set(bh);
+        self.lower_arg(i, Some(INT), ArgMode::Borrow)?;
+        let ih = self.hold_i64()?;
+        self.f.instructions().local_set(ih);
+        self.bytes_room(bh, ih, width);
+        self.release_i64();
+        self.release_i32();
+        Ok(Some(Lowered::scalar(BOOL)))
     }
 
     fn lower_bytes_set_arm(&mut self, b: &IrExpr, idx: &IrExpr, v: &IrExpr) -> ArmResult {
@@ -525,6 +496,11 @@ impl Emitter<'_> {
         // IO matrix's position `__read_*` / `__set_*`): the same native arm as
         // before. The linked primitives (`__read_*_at`, `__read_*_array`) keep
         // their `__` name — it is their registry key.
+        // A checked reader's `?? d` read in place (#4944, inline_calls/readers.rs):
+        // `__read_*#or(b, pos, w, d)`.
+        if let Some(read) = func.strip_prefix("__").and_then(|f| f.strip_suffix(READ_OR_SUFFIX)) {
+            return self.lower_bytes_read_or(read, args);
+        }
         let func = match func.strip_prefix("__") {
             Some(f)
                 if f == "chunks"
@@ -554,6 +530,7 @@ impl Emitter<'_> {
             }
             ("set" | "slice", [a, b, c]) => self.lower_bytes_triple(func, a, b, c),
             (crate::emit::front_desugar::BYTES_GET_OR, [b, i, d]) => self.lower_bytes_get_or(b, i, d),
+            (crate::emit::front_desugar::BYTES_ROOM, [b, i, w]) => self.lower_bytes_room_test(b, i, w),
             ("fill", [b, v]) => self.lower_bytes_fill(b, v),
             ("drop_end", [b, n]) => self.lower_bytes_drop_end(b, n),
             ("clear", [b]) => self.lower_bytes_clear(b),

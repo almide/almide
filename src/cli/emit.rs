@@ -117,10 +117,17 @@ fn emit_codegen_output(ir_program: &mut Option<almide::ir::IrProgram>, target: &
     // emitted with the codegen's own meter and its runtime, so the Rust stands
     // alone — the region delegates point at a module only the CLI links.
     let metered = t == codegen::pass::Target::Rust && almide::ir::runtime_use::uses_metered_prims(ir);
+    if t == codegen::pass::Target::Rust {
+        super::warn_unverified_route("`--target rust` source");
+    }
     let opts = codegen::CodegenOptions { repr_c, allow_unverified: false, trace: trace_map, meter_in_codegen: metered };
     match codegen::codegen_with(ir, t, &opts) {
         codegen::CodegenOutput::Source(code) => {
             let code = if metered { code + &almide_mir::pipeline::native_meter_runtime() } else { code };
+            // `[permissions] fs` of the entry's project, baked in as the build
+            // bakes it (#4843): the printed source is the source the build
+            // compiles, and a crate built from it is bounded the same way.
+            let code = if t == codegen::pass::Target::Rust { super::build::inject_fs_scope(code, super::fs_scope_for(src_file)) } else { code };
             if trace_map {
                 write_trace_map(src_file, &code);
             }
@@ -163,7 +170,7 @@ pub fn cmd_emit(args: EmitArgs) {
     let (mut program, source_text, parse_errors) = parse_file(file);
     exit_on_parse_errors(&parse_errors, &source_text);
 
-    let dep_paths = super::dep_paths_from_cwd_toml();
+    let dep_paths = super::dep_paths_for(file);
 
     let mut resolved = resolve::resolve_imports_with_deps(file, &program, &dep_paths)
         .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
@@ -215,7 +222,7 @@ pub fn cmd_emit(args: EmitArgs) {
         almide_driver::link_ir(ir);
         // E112 (ADR-0030): linking stopped at the `generic_instances` budget.
         if let Some(d) = almide_driver::budget_refusal() {
-            eprintln!("{}", crate::diagnostic_render::display(&d));
+            crate::err(&crate::diagnostic_render::display(&d));
             std::process::exit(1);
         }
     }

@@ -36,6 +36,21 @@ impl WitnessRecorder {
         }
     }
 
+    /// `ok(x)` in an effect fn's raw position over a borrowed `x` (data.rs
+    /// `lower_err_raise`): the node's `rc_inc` is the consumer's credit, so
+    /// `x`'s line records the share-out `s`, as an arm's (#4278). `None`: no
+    /// frame variable — a view's own line takes it.
+    pub fn carrier_share_out(&mut self, local: Option<u32>) -> bool {
+        match local {
+            Some(l) => self.held_ops(l, "s"),
+            None => {
+                let o = self.view_obj();
+                self.ops(o, "s");
+                true
+            }
+        }
+    }
+
     /// The share a borrowed `!` carrier takes before it propagates.
     pub fn share_local(&mut self, local: u32) -> bool {
         self.held_ops(local, "a")
@@ -90,18 +105,32 @@ impl WitnessRecorder {
     }
 
     pub fn certificate(&self) -> String {
+        match self.verdict_text() {
+            Some(s) => s,
+            None => render_log(&self.log, self.next_obj),
+        }
+    }
+
+    /// The certificate when it is not a path rendering: the poison or the
+    /// decline. `None`: [`render_log`] over the log decides it.
+    fn verdict_text(&self) -> Option<String> {
         if self.poisoned {
-            return "!poison\n".to_string();
+            return Some("!poison\n".to_string());
         }
         if let Some(r) = &self.declined {
-            return format!("{DECLINE_PREFIX}{r}\n");
+            return Some(format!("{DECLINE_PREFIX}{r}\n"));
         }
         if !self.branches.settled() {
-            return "!poison\n".to_string();
+            return Some("!poison\n".to_string());
         }
-        match paths::render(&self.log, self.next_obj) {
-            Ok(s) => s,
-            Err(r) => format!("{DECLINE_PREFIX}{r}\n"),
+        None
+    }
+
+    /// [`Self::certificate`], with the path walk left to the sink's reader.
+    pub(crate) fn into_cert(self) -> Cert {
+        match self.verdict_text() {
+            Some(s) => Cert::Text(s),
+            None => Cert::Log(self.log, self.next_obj),
         }
     }
 }
@@ -117,7 +146,8 @@ pub fn balanced(cert: &str) -> bool {
         for c in line.chars() {
             match c {
                 'i' | 'a' => bal += 1,
-                'd' | 'm' => bal -= 1,
+                // #1961: a region reclaim folds like a release.
+                'd' | 'm' | 'w' => bal -= 1,
                 'b' if bal > 0 => {}
                 // #4278: an arm's share-out moves no count on its line.
                 's' => {}

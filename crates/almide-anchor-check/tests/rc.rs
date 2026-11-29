@@ -467,6 +467,25 @@ fn an_anchored_if_pairs_each_arm_event_with_its_arm_value() -> Result<(), String
     Ok(())
 }
 
+/// A temporary's unnamed event fits the call past the join too: the matching
+/// may hand it that call first. It moves to the call left over that it also
+/// fits, and the arm pair takes the call on the value the arms chose (#4788,
+/// a select over two heap values ahead of a loaded element's `+1`).
+#[test]
+fn an_arm_pair_takes_the_join_call_from_a_temporary_that_fits_elsewhere() -> Result<(), String> {
+    let body = "local.get 2 (if (result i32) (then local.get 0) (else local.get 1)) local.set 3 local.get 3 call $alloc drop local.get 4 call $alloc drop";
+    let bytes = module("(local i32 i32 i32 i32 i32)", body);
+    let bodies = decode(&bytes)?;
+    let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    run("(@1-3 d0 |@1-3 d1 ) d-")?;
+    run("d- (@1-3 d0 |@1-3 d1 )")?;
+    assert!(run("(@1-3 d0 |@1-3 d1 )").is_err(), "the temporary's call has no event");
+    assert!(run("(@1-3 d1 |@1-3 d0 ) d-").is_err(), "arms swapped");
+    assert!(run("( d0 | d1 ) d-").is_err(), "no anchor");
+    Ok(())
+}
+
 /// Two recorder sites anchored to one `if` (its arms' own, then a select
 /// site over it): the pairing reads the one whose arms carry the events.
 #[test]
@@ -477,6 +496,111 @@ fn a_select_site_over_an_anchored_if_pairs_too() -> Result<(), String> {
     let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
     run("(@1-3 |@1-3 ) (@1-3 d0 |@1-3 d1 )")?;
     assert!(run("(@1-3 |@1-3 ) (@1-3 d1 |@1-3 d0 )").is_err());
+    Ok(())
+}
+
+/// A NESTED select (`if c then (if d then x else y) else z`, the derived
+/// select of a borrowed `if` whose arm is itself one): the one call past the
+/// outer join takes one event per LEAF path, each in the recorder arm of the
+/// inner site opened directly inside the outer arm that shipped that inner
+/// `if`, each naming its own leaf's shipped value. Mispaired — leaves
+/// swapped, the inner site outside its outer arm or under the other one, a
+/// leaf missing, or an unanchored inner site — it is refused.
+#[test]
+fn a_nested_select_pairs_one_event_per_leaf_path() -> Result<(), String> {
+    // 0 lg2, 1 if, 2 lg3, 3 if, 4 lg0, 5 else, 6 lg1, 7 end, 8 else, 9 lg4,
+    // 10 end, 11 call.
+    let body = "local.get 2 (if (result i32) (then local.get 3 (if (result i32) (then local.get 0) (else local.get 1))) (else local.get 4)) call $alloc drop";
+    let bytes = module("(local i32 i32 i32 i32 i32)", body);
+    let bodies = decode(&bytes)?;
+    let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    run("(@1-8 (@3-5 d0 |@3-5 d1 ) |@1-8 d4 )")?;
+    assert!(run("(@1-8 (@3-5 d1 |@3-5 d0 ) |@1-8 d4 )").is_err(), "inner leaves swapped");
+    assert!(run("(@1-8 d4 |@1-8 (@3-5 d0 |@3-5 d1 ) )").is_err(), "inner site under the other outer arm");
+    assert!(run("(@3-5 d0 |@3-5 d1 ) (@1-8 |@1-8 d4 )").is_err(), "inner site outside the outer arm");
+    assert!(run("(@1-8 (@3-5 d0 |@3-5 ) |@1-8 d4 )").is_err(), "a leaf without its event");
+    assert!(run("(@1-8 ( d0 | d1 ) |@1-8 d4 )").is_err(), "inner site unanchored");
+    assert!(run("(@1-8 (@3-5 d0 |@3-5 d1 ) |@1-8 d1 )").is_err(), "outer leaf names another value");
+    assert!(run("(@1-8 (@3-5 d0 d0 |@3-5 d1 ) |@1-8 d4 )").is_err(), "two events on one leaf path");
+    // Both outer arms nested.
+    let body = "local.get 2 (if (result i32) (then local.get 3 (if (result i32) (then local.get 0) (else local.get 1))) (else local.get 3 (if (result i32) (then local.get 4) (else local.get 0)))) call $alloc drop";
+    let bytes = module("(local i32 i32 i32 i32 i32)", body);
+    let bodies = decode(&bytes)?;
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    // 1 if, 3 if, 5 else, 7 end, 8 else, 10 if, 12 else, 14 end, 15 end.
+    run("(@1-8 (@3-5 d0 |@3-5 d1 ) |@1-8 (@10-12 d4 |@10-12 d0 ) )")?;
+    assert!(run("(@1-8 (@10-12 d4 |@10-12 d0 ) |@1-8 (@3-5 d0 |@3-5 d1 ) )").is_err(), "inner sites crossed");
+    assert!(run("(@1-8 (@3-5 d0 |@3-5 d1 ) |@1-8 (@10-12 d0 |@10-12 d4 ) )").is_err(), "second inner leaves swapped");
+    Ok(())
+}
+
+/// A select's leaf events may first be matched to calls a later anchored
+/// site's events also fit (the same locals, released in its arms): the
+/// pairing hands those calls to the later events and takes its leaves back,
+/// so every event and call is still one-to-one. With the later site's arms
+/// swapped its events fit no call in their shipped arms, and it is refused.
+#[test]
+fn a_select_takes_back_leaves_a_later_site_can_replace() -> Result<(), String> {
+    // 1 if, 3 else, 5 end, 6 call; 9 if, 11 call, 13 else, 15 call, 17 end.
+    let body = "local.get 2 (if (result i32) (then local.get 0) (else local.get 1)) call $alloc drop local.get 2 (if (then local.get 1 call $alloc drop) (else local.get 0 call $alloc drop))";
+    let bytes = module("(local i32 i32 i32)", body);
+    let bodies = decode(&bytes)?;
+    let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
+    let run = |ev: &str| check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default());
+    run("(@1-3 |@1-3 ) (@1-3 d0 |@1-3 d1 ) ( ^@9-9 d1 | ^@13-13 d0 )")?;
+    assert!(run("(@1-3 |@1-3 ) (@1-3 d0 |@1-3 d1 ) ( ^@9-9 d0 | ^@13-13 d1 )").is_err(), "later arms swapped");
+    assert!(run("(@1-3 |@1-3 ) (@1-3 d1 |@1-3 d0 ) ( ^@9-9 d1 | ^@13-13 d0 )").is_err(), "select leaves swapped");
+    Ok(())
+}
+
+/// Exclusive rebinds share one release while the variable's own release
+/// takes the other: the share is found even when an earlier exclusive event
+/// already shares the call the displaced rebind moves to (three arms, or the
+/// leaves of a nested select). A second release on the variable is still
+/// one release too many, and events on one path never share a call.
+#[test]
+fn exclusive_rebinds_share_a_call_a_displaced_one_can_still_join() -> Result<(), String> {
+    // Both values are read before either release (each release is the
+    // local's last read).
+    let body = "local.get 0 local.get 0 call $alloc drop call $alloc drop";
+    rc(body, "( o0 | o0 ) d0")?;
+    rc(body, "( o0 | o0 | o0 ) d0")?;
+    rc(body, "( ( o0 | o0 ) | ( o0 | o0 ) ) d0")?;
+    assert!(rc(body, "( o0 | o0 | o0 ) d0 d0").is_err(), "one release too many");
+    assert!(rc(body, "d0 d0 ( d0 | d0 )").is_err(), "events on one path never share");
+    Ok(())
+}
+
+/// #4631: an arm the recorder anchors (`^@<x>-<x>`: the `if`, `else` or
+/// fall-through `end` whose arm it is) holds its events to that shipped
+/// arm: a dropped or moved arm separator, or arms swapped, put an event in
+/// a recorder arm whose bytes do not hold its call, and it is refused. An
+/// event may still take a call past the join (the value the arms chose).
+#[test]
+fn an_anchored_arm_takes_only_calls_in_its_shipped_arm() -> Result<(), String> {
+    let releases: std::collections::HashSet<u32> = [0u32].into_iter().collect();
+    let check = |body: &str, ev: &str| {
+        let bytes = module("(local i32 i32 i32)", body);
+        let bodies = decode(&bytes)?;
+        check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, ev.into())], &[vec![], vec![]], &mut RcReport::default())
+    };
+    // 1 if, 3 call, 5 else, 7 call, 9 end
+    let both = "local.get 2 (if (then local.get 0 call $alloc drop) (else local.get 1 call $alloc drop))";
+    check(both, "( ^@1-1 d0 | ^@5-5 d1 )")?;
+    // Unanchored, the dropped separator is not seen: the gap the anchors close.
+    check(both, "( d0 d1 )")?;
+    assert!(check(both, "( ^@1-1 d0 d1 )").is_err(), "separator dropped");
+    assert!(check(both, "( ^@1-1 | ^@5-5 d0 d1 )").is_err(), "separator moved by one event");
+    assert!(check(both, "( ^@5-5 d0 | ^@1-1 d1 )").is_err(), "arms swapped");
+    assert!(check(both, "( ^@2-2 d0 | ^@5-5 d1 )").unwrap_err().contains("opens no arm"), "an anchor on no arm");
+    // 1 if, 3 call, 5 end (no else: the fall-through arm is empty), 7 call
+    let one = "local.get 2 (if (then local.get 0 call $alloc drop)) local.get 1 call $alloc drop";
+    check(one, "( ^@1-1 d0 | ^@5-5 ) d1")?;
+    assert!(check(one, "( ^@1-1 | ^@5-5 d0 ) d1").is_err(), "an event in the empty arm");
+    // Past the join: the call on the value the arms chose.
+    check("local.get 2 (if (then nop) (else nop)) local.get 0 call $alloc drop", "( ^@1-1 d0 | ^@3-3 )")?;
+    assert!(check("local.get 0 call $alloc drop local.get 2 (if (then nop) (else nop))", "( ^@4-4 d0 | ^@6-6 )").is_err(), "a call before the if");
     Ok(())
 }
 
@@ -528,4 +652,43 @@ fn an_if_on_a_local_the_path_set_takes_only_the_arm_its_value_selects() -> Resul
     // A value the path does not know: both arms.
     assert!(rc("local.get 0 call $alloc drop local.get 1 if else local.get 0 drop end", "d0").is_err());
     Ok(())
+}
+
+// ── a slot's replaced occupant, the container held in a global ─────────────
+
+/// The container lives in global `$g`: its slot's occupant is released, and
+/// a later store writes "that slot" again. Function 2 (`$swap`) rebinds
+/// `$g`; function 3 (`$quiet`) does nothing.
+fn replaced_through_a_global(between: &str) -> Result<RcReport, String> {
+    let bytes = wat::parse_str(format!(
+        r#"(module (memory 1)
+             (global $g (mut i32) (i32.const 64))
+             (func $alloc (param i32) (result i32) i32.const 64)
+             (func $main (local i32 i32)
+               global.get $g i32.load offset=12 call $alloc drop
+               {between}
+               global.get $g local.get 1 i32.store offset=12)
+             (func $swap i32.const 128 global.set $g)
+             (func $quiet nop))"#
+    ))
+    .expect("wat");
+    let bodies = decode(&bytes)?;
+    let releases = [0u32].into_iter().collect();
+    let mut r = RcReport::default();
+    check_rc(&bodies, 0, RcFns { inc: None, releases: &releases, sigs: &Default::default(), judges: &[], alloc: None }, &[(1, "r-@0-2".into())], &[vec![], vec![]], &mut r).map(|()| r)
+}
+
+#[test]
+fn a_replaced_occupant_of_a_global_container_is_matched() -> Result<(), String> {
+    replaced_through_a_global("")?;
+    replaced_through_a_global("call $quiet")?;
+    Ok(())
+}
+
+/// The call between the release and the store rebinds the global: the store
+/// writes another block's slot, and the released occupant stays in the first.
+#[test]
+fn a_replaced_occupant_across_a_call_that_rebinds_the_global_is_refused() {
+    let r = replaced_through_a_global("call $swap");
+    assert!(r.is_err(), "accepted a slot replacement across a call that may rebind the container's global");
 }

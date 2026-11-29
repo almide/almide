@@ -1,4 +1,4 @@
-use std::io::{self, Write, BufRead};
+use std::io::{self, BufRead};
 use std::path::PathBuf;
 use crate::{out, out_no_nl, err};
 
@@ -11,6 +11,7 @@ pub fn run_repl() {
     if interactive {
         out(&format!("Almide REPL v{} — type expressions to evaluate, :q to quit",
                  env!("CARGO_PKG_VERSION")));
+        super::warn_unverified_route("the REPL");
         out("");
     }
 
@@ -20,7 +21,7 @@ pub fn run_repl() {
     loop {
         if interactive {
             out_no_nl(&format!(">>> "));
-            io::stdout().flush().ok();
+            crate::flush_out();
         }
 
         let mut line = String::new();

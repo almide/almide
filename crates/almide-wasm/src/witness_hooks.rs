@@ -113,6 +113,11 @@ impl Emitter<'_> {
     /// arguments reach it) took a real `rc_inc` on an object this frame
     /// does not track by local — withdraw with `reason`, never under-record.
     pub(crate) fn witness_share_or_move(&mut self, e: &almide_ir::IrExpr, reason: &str) {
+        // A value that diverged (a `panic` in it) is never handed over: the
+        // settling instructions after it are unreachable (`witness_arm_value`).
+        if self.witness.as_ref().is_some_and(|w| w.dead()) {
+            return;
+        }
         let src_local = self.witness_src_local(e);
         let fresh = self.rc_owned_result(e);
         // A top-let GLOBAL holds its own credit for the program's life: a
@@ -201,10 +206,19 @@ impl Emitter<'_> {
     /// an owned value the join does not take: that block has no owner here,
     /// so the frame declines.
     pub(crate) fn witness_unwrap_or_arm(&mut self, e: &almide_ir::IrExpr, fallback: Option<&almide_ir::IrExpr>, et: SliceTy) {
+        let almide_ir::IrExprKind::UnwrapOr { expr: carrier, fallback: fb } = &e.kind else { return };
+        // The gate admits an unbound carrier (a fold step's call, #4315) only
+        // for the owned-carrier route, which records it; this route releases
+        // no carrier, so one that is not a bound block's view declines.
+        if fallback.is_none()
+            && !crate::witness_unwrap::slot_read_of_var(carrier)
+            && !matches!(carrier.kind, almide_ir::IrExprKind::OptionNone)
+        {
+            self.witness_decline("unwrap-or:unowned-carrier");
+        }
         if self.witness.is_none() || !self.rc_droppable(et) {
             return;
         }
-        let almide_ir::IrExprKind::UnwrapOr { fallback: fb, .. } = &e.kind else { return };
         let owned_join = self.unwrap_or_owns_join(e, fb, et);
         match (fallback, owned_join) {
             (Some(f), true) => self.witness_share_or_move(f, "unwrap-or:fallback"),
@@ -263,7 +277,13 @@ impl Emitter<'_> {
         let Some(w) = self.witness.as_mut() else { return };
         w.convention('b');
         if fresh {
-            w.temp_borrowed();
+            // #1961: the region window site's own parked temporary is born
+            // here and reclaimed by the restore (region.rs), never released.
+            if self.region_site.is_some_and(|d| d + 1 == self.borrowed_temps.len()) {
+                self.region_parked = Some(w.temp_region_parked());
+            } else {
+                w.temp_borrowed();
+            }
         }
     }
 
@@ -470,7 +490,9 @@ impl Emitter<'_> {
             return;
         }
         let src = self.witness_tail_src(tail);
-        let view = crate::witness_unwrap::is_extraction_view(tail);
+        // A top-let GLOBAL holds its own credit for the program's life: the
+        // ret-inc on it is a view's share, moved out (as `witness_share_or_move`).
+        let view = crate::witness_unwrap::is_extraction_view(tail) || self.witness_top_let_ty(crate::rc_ownership::rc_tail(tail)).is_some();
         if src.is_none() && !view && self.witness_share_select(tail) {
             return;
         }
@@ -494,7 +516,7 @@ impl Emitter<'_> {
     pub(crate) fn witness_loop_back(&mut self, carried: &[u32]) {
         let Some(w) = self.witness.as_mut() else { return };
         for &idx in carried {
-            if !w.dec_local(idx) {
+            if !w.loop_back_release(idx) {
                 w.poison();
             }
         }
@@ -593,6 +615,39 @@ impl Emitter<'_> {
     pub(crate) fn witness_branch_arm_at(&mut self, anchor: u64) {
         if let Some(w) = self.witness.as_mut() {
             w.branch_arm_at(anchor);
+        }
+    }
+
+    /// #4631: an anchor window naming the instruction just emitted (the
+    /// `if`, `else` or `end` that delimits an arm), for
+    /// [`Self::witness_branch_anchor`]. `None` when nothing is recorded.
+    pub(crate) fn arm_anchor_here(&self) -> Option<u64> {
+        let id = self.arm_anchor();
+        self.arm_anchor_bind(id);
+        id
+    }
+
+    /// An arm anchor whose instruction is not emitted yet (an arm that
+    /// begins before its `else` or `end`): [`Self::arm_anchor_bind`] names
+    /// it once emitted, before the frame ends.
+    pub(crate) fn arm_anchor(&self) -> Option<u64> {
+        self.witness.as_ref()?;
+        Some(crate::witness::rc::site_id())
+    }
+
+    /// The anchor `id` names the instruction just emitted.
+    pub(crate) fn arm_anchor_bind(&self, id: Option<u64>) {
+        if let Some(id) = id {
+            let at = self.f.byte_len();
+            crate::witness::rc::site_window(id, at - 1, at);
+        }
+    }
+
+    /// #4631: the current arm of the innermost open site is the shipped arm
+    /// `anchor` (from [`Self::arm_anchor_here`]) names.
+    pub(crate) fn witness_branch_anchor(&mut self, anchor: Option<u64>) {
+        if let (Some(w), Some(a)) = (self.witness.as_mut(), anchor) {
+            w.branch_anchor(a);
         }
     }
 

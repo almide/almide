@@ -70,25 +70,23 @@ fn finish_native_fn(
     }
     if borrowed_loop { out.push_str("    }\n"); }
     out.push_str("}\n");
-    let mut out = crate::render_native_loops::iterator_loops(drop_unread_static_strs(out));
+    let mut out = crate::render_native_appends::hoisted_appenders(crate::render_native_elem_slices::hoisted_slices(crate::render_native_loops::iterator_loops(drop_unread_static_strs(out))));
     let ret_nty = if is_main { None } else { ret_override.or_else(|| func.ret.map(|v| tys[&v])) };
     // T1-1: patch every strict-cut marker with the now-known typed default
     // (never observed — the region verdict is Err by the time a cut fires).
+    // Every owned return type a native fn spells (`owned_ty`) has a Default,
+    // and a Result carrier's Ok payload does, so one spelling serves each
+    // kind; only a record without a Default and a Never return cannot have one.
     if out.contains(CUT_RET_MARKER) {
         let cut_ret = match ret_nty {
             Some(NTy::Never) => return Err(wall("native: a strict budget cut cannot fabricate a Never return")),
             None => "return;",
-            Some(NTy::I64) => "return 0;",
-            Some(NTy::F64 | NTy::F32) => "return 0.0;",
-            Some(NTy::Bool) => "return false;",
-            Some(NTy::Str | NTy::StrRef) => "return AlmideString::new();",
-            Some(NTy::Vec | NTy::VecRef) => "return Vec::new();",
-            Some(NTy::Res) => "return Ok(0);",
-            Some(NTy::VecStr | NTy::VecStrRef) => "return Vec::new();",
             Some(t @ (NTy::Rec(_) | NTy::RecRef(_))) if !crate::render_native_rec::has_default(t) => "unreachable!(\"strict cut\");",
-            Some(NTy::Rec(_) | NTy::RecRef(_)) => "return Default::default();",
-            Some(NTy::Opt) => "return None;",
-            Some(NTy::ResStr) => "return Ok(AlmideString::new());",
+            Some(NTy::Res | NTy::ResStr) => "return Ok(Default::default());",
+            Some(
+                NTy::I64 | NTy::F64 | NTy::F32 | NTy::Bool | NTy::Str | NTy::StrRef | NTy::Vec | NTy::VecRef
+                | NTy::VecStr | NTy::VecStrRef | NTy::Rec(_) | NTy::RecRef(_) | NTy::Opt,
+            ) => "return Default::default();",
         };
         out = out.replace(CUT_RET_MARKER, cut_ret);
     }
@@ -144,7 +142,7 @@ fn native_ret_expr(v: ValueId, t: NTy) -> String {
         NTy::I64 | NTy::F32 | NTy::Bool | NTy::F64 | NTy::Str | NTy::Vec | NTy::Res | NTy::VecStr | NTy::Rec(_) | NTy::Opt | NTy::ResStr => var(v),
         NTy::RecRef(_) => format!("{}.clone()", var(v)),
         NTy::StrRef => format!("AlmideString::from({})", var(v)),
-        NTy::VecRef | NTy::VecStrRef => format!("{}.to_vec()", var(v)),
+        NTy::VecRef | NTy::VecStrRef => format!("{}.to_list()", var(v)),
     }
 }
 
@@ -782,11 +780,11 @@ pub(crate) fn render_dup(
         NTy::VecRef => {
             // Dup of a borrowed list param mints a fresh owned Vec.
             tys.insert(*dst, NTy::Vec);
-            line!("let mut {} = {}.to_vec();", var(*dst), var(*src));
+            line!("let mut {} = {}.to_list();", var(*dst), var(*src));
         }
         NTy::VecStrRef => {
             tys.insert(*dst, NTy::VecStr);
-            line!("let mut {} = {}.to_vec();", var(*dst), var(*src));
+            line!("let mut {} = {}.to_list();", var(*dst), var(*src));
         }
         NTy::Rec(i) | NTy::RecRef(i) => {
             tys.insert(*dst, NTy::Rec(i));

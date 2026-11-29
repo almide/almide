@@ -14,7 +14,10 @@
 //!
 //! All of it runs before, and outside, every `[permissions]` check. So a
 //! dependency that brings any of it is refused unless the ROOT manifest names
-//! it in `[permissions] native = [...]`. The root package's own native code
+//! it in `[permissions] native = [...]` — by its typed origin
+//! (`project::NativeGrant`, #4834): a bare name covers only the root's own
+//! dependency entry of that name, a git source or a directory covers the
+//! package from there. The root package's own native code
 //! needs no grant: the developer wrote it. The rule is a property of the
 //! dependency graph, not of the target, so every `--target` refuses the same
 //! graph (as `[permissions]` itself is, #3275).
@@ -41,11 +44,17 @@ pub struct NativeCode {
     /// (E085 refuses those outside the stdlib), as
     /// `` @inline_rust fn `name` (file:line) `` (#4100).
     pub templates: Vec<String>,
+    /// What the scan could not read: a `native/` directory it cannot list,
+    /// an `almide.toml` that does not parse, an `.almd` file it cannot read
+    /// or parse. Nothing proves such a package brings no native code, so it
+    /// is refused like one that does.
+    pub unscanned: Vec<String>,
 }
 
 impl NativeCode {
     pub fn is_empty(&self) -> bool {
         self.modules.is_empty() && self.assets == 0 && self.crates.is_empty() && self.externs.is_empty() && self.templates.is_empty()
+            && self.unscanned.is_empty()
     }
 
     /// One line naming every piece, e.g.
@@ -65,6 +74,9 @@ impl NativeCode {
             parts.push(format!("@extern fn {}", self.externs.join(", ")));
         }
         parts.extend(self.templates.iter().cloned());
+        if !self.unscanned.is_empty() {
+            parts.push(format!("not scannable (read as native code): {}", self.unscanned.join(", ")));
+        }
         parts.join("; ")
     }
 }
@@ -80,6 +92,10 @@ pub struct DepNative {
     pub direct: bool,
     pub code: NativeCode,
     pub granted: bool,
+    /// The `[permissions].native` entry that would grant it: its name when
+    /// the root depends on it directly, else its origin (a git source, or its
+    /// directory relative to the root).
+    pub grant_entry: String,
 }
 
 /// The native code of the package checked out at `package_dir`, whose
@@ -88,6 +104,9 @@ pub fn native_code_of(package_dir: &Path, source_dir: &Path) -> NativeCode {
     let mut code = NativeCode::default();
     let native_dir = package_dir.join("native");
     if native_dir.is_dir() {
+        if std::fs::read_dir(&native_dir).is_err() {
+            code.unscanned.push("native/ (cannot be listed)".to_string());
+        }
         for (rel, is_module) in native_files(&native_dir, Path::new("")) {
             if is_module {
                 code.modules.push(format!("native/{}", rel.display()));
@@ -97,11 +116,16 @@ pub fn native_code_of(package_dir: &Path, source_dir: &Path) -> NativeCode {
         }
     }
     let toml = package_dir.join("almide.toml");
-    if let Some(proj) = toml.exists().then(|| crate::project::parse_toml(&toml).ok()).flatten() {
-        for nd in proj.native_deps {
-            if !code.crates.contains(&nd.name) {
-                code.crates.push(nd.name);
+    if std::fs::symlink_metadata(&toml).is_ok() {
+        match crate::project::parse_toml(&toml) {
+            Ok(proj) => {
+                for nd in proj.native_deps {
+                    if !code.crates.contains(&nd.name) {
+                        code.crates.push(nd.name);
+                    }
+                }
             }
+            Err(_) => code.unscanned.push("almide.toml (does not parse)".to_string()),
         }
     }
     let mut files = Vec::new();
@@ -109,7 +133,10 @@ pub fn native_code_of(package_dir: &Path, source_dir: &Path) -> NativeCode {
     files.sort();
     for file in files {
         let rel = file.strip_prefix(package_dir).unwrap_or(&file).display().to_string();
-        let (externs, templates) = native_fns(&file);
+        let Some((externs, templates)) = native_fns(&file) else {
+            code.unscanned.push(format!("{rel} (cannot be read or parsed)"));
+            continue;
+        };
         code.externs.extend(externs.into_iter().map(|(name, line)| format!("`{name}` ({rel}:{line})")));
         code.templates.extend(templates.into_iter().map(|(attr, name, line)| format!("@{attr} fn `{name}` ({rel}:{line})")));
     }
@@ -139,18 +166,16 @@ fn native_files(dir: &Path, rel: &Path) -> Vec<(PathBuf, bool)> {
     out
 }
 
+/// Every `.almd` file under `dir`, walked through the module resolver's own
+/// enumeration ([`crate::resolve::source_entries`]): the grant scans read
+/// exactly the tree a package's modules are loaded from (#4809 — a scan that
+/// skipped `target/`, `native/` and dot-directories let a dependency's
+/// `@extern` there build without the root's grant).
 pub(crate) fn almd_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if path.is_dir() {
-            if !name.starts_with('.') && name != "target" && name != "native" {
-                almd_files(&path, out);
-            }
-        } else if name.ends_with(".almd") {
-            out.push(path);
-        }
+    let (files, dirs) = crate::resolve::source_entries(dir);
+    out.extend(files);
+    for d in dirs {
+        almd_files(&d, out);
     }
 }
 
@@ -164,14 +189,21 @@ const TEMPLATE_ATTRS: &[&str] = &["inline_rust", "intrinsic", "wasm_intrinsic"];
 /// The top-level fns in `file` that bring native code: `(name, line)` of
 /// each `@extern` whose target the native build binds (`rust`/`rs`, `c`; the
 /// predicate the checker and codegen use), and `(attribute, name, line)` of
-/// each fn carrying one of [`TEMPLATE_ATTRS`]. A file that does not parse
-/// contributes nothing here; the build reports it.
+/// each fn carrying one of [`TEMPLATE_ATTRS`]. `None` when the file cannot
+/// be read or does not parse: the caller counts it as unscanned, never as
+/// bringing nothing.
 #[allow(clippy::type_complexity)]
-fn native_fns(file: &Path) -> (Vec<(String, usize)>, Vec<(String, String, usize)>) {
+fn native_fns(file: &Path) -> Option<(Vec<(String, usize)>, Vec<(String, String, usize)>)> {
     let (mut externs, mut templates) = (Vec::new(), Vec::new());
-    let Ok(source) = std::fs::read_to_string(file) else { return (externs, templates) };
+    let source = std::fs::read_to_string(file).ok()?;
     let tokens = crate::lexer::Lexer::tokenize(&source);
-    let Ok(program) = crate::parser::Parser::new(tokens).parse() else { return (externs, templates) };
+    let mut parser = crate::parser::Parser::new(tokens);
+    let program = parser.parse().ok()?;
+    // A recovered parse drops the declarations it could not read, and with
+    // them any `@extern` they carried.
+    if parser.errors.iter().any(|d| d.level == crate::diagnostic::Level::Error) {
+        return None;
+    }
     for d in &program.decls {
         let crate::ast::Decl::Fn { name, extern_attrs, attrs, span, .. } = d else { continue };
         let line = span.map_or(0, |s| s.line);
@@ -182,10 +214,51 @@ fn native_fns(file: &Path) -> (Vec<(String, usize)>, Vec<(String, String, usize)
             templates.push((a.name.to_string(), name.to_string(), line));
         }
     }
-    (externs, templates)
+    Some((externs, templates))
+}
+
+/// Does the root's `[permissions] native` grant `fd`? Each grant names a
+/// dependency by its typed origin (`project::NativeGrant`; #4834, owner
+/// ruling 2026-11-24): a bare name covers only the root's own dependency
+/// entry of that name, so a same-named package from another source, or a
+/// transitive package that declares that name, is not covered.
+fn is_granted(proj: &Project, fd: &FetchedDep) -> bool {
+    proj.native_grants.iter().any(|(_, g)| g.covers(&proj.dependencies, &fd.origin))
+}
+
+/// `to` written relative to `from` (both absolute), `..` per step up.
+fn relative_to(from: &Path, to: &Path) -> PathBuf {
+    let (f, t): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
+    let common = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in common..f.len() {
+        out.push("..");
+    }
+    for c in &t[common..] {
+        out.push(c);
+    }
+    out
+}
+
+/// The entry that grants `fd`: see [`DepNative::grant_entry`].
+fn grant_entry(proj: &Project, fd: &FetchedDep, direct: bool) -> String {
+    match &fd.origin {
+        _ if direct => fd.pkg_id.name.clone(),
+        crate::project::PackageOrigin::Git { source, .. } => source.to_string(),
+        crate::project::PackageOrigin::Path(dir) => {
+            let root = std::fs::canonicalize(&proj.root).unwrap_or_else(|_| proj.root.clone());
+            let rel = relative_to(&root, dir);
+            let text = rel.display().to_string();
+            if text.starts_with("..") { text } else { format!("./{text}") }
+        }
+    }
 }
 
 /// Every fetched dependency of `proj` with the native code it brings.
+fn is_direct(proj: &Project, fd: &FetchedDep) -> bool {
+    proj.dependencies.iter().any(|d| d.name == fd.pkg_id.name && crate::project::PackageOrigin::of(d) == fd.origin)
+}
+
 pub fn survey(proj: &Project, fetched: &[FetchedDep]) -> Vec<DepNative> {
     fetched
         .iter()
@@ -197,9 +270,10 @@ pub fn survey(proj: &Project, fetched: &[FetchedDep]) -> Vec<DepNative> {
                 .map(|p| p.package.version)
                 .unwrap_or_else(|_| fd.version.clone()),
             package_dir: fd.package_dir.clone(),
-            direct: proj.dependencies.iter().any(|d| d.name == fd.pkg_id.name),
+            direct: is_direct(proj, fd),
             code: native_code_of(&fd.package_dir, &fd.source_dir),
-            granted: proj.native_grants.iter().any(|g| *g == fd.pkg_id.name),
+            granted: is_granted(proj, fd),
+            grant_entry: grant_entry(proj, fd, is_direct(proj, fd)),
         })
         .collect()
 }
@@ -219,9 +293,16 @@ pub fn refusal(proj: &Project, deps: &[DepNative]) -> Option<String> {
             "error: dependency `{}`{} brings native code that {} does not grant\n  {} {} at {}\n  native code: {}\n",
             d.name, how, manifest.display(), d.name, d.version, d.package_dir.display(), d.code.describe()
         ));
+        let by_name = proj.native_grants.iter().any(|(_, g)| matches!(g, crate::project::NativeGrant::Direct(n) if *n == d.name));
+        if !d.direct && by_name {
+            msg.push_str(&format!(
+                "  note: the grant \"{}\" names only this manifest's own dependency of that name; a package reached through another dependency is granted by its origin, \"{}\"\n",
+                d.name, d.grant_entry
+            ));
+        }
     }
-    let mut names = proj.native_grants.clone();
-    names.extend(refused.iter().map(|d| d.name.clone()));
+    let mut names: Vec<String> = proj.native_grants.iter().map(|(entry, _)| entry.clone()).collect();
+    names.extend(refused.iter().map(|d| d.grant_entry.clone()));
     let line = format!("native = [{}]", names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "));
     msg.push_str("  note: native code is compiled and run by cargo during the build, before and outside every [permissions] check\n");
     msg.push_str(&format!("  hint: if you trust {}, grant it in {}:\n    [permissions]\n    {}",
@@ -236,4 +317,58 @@ pub fn granted_lines(deps: &[DepNative]) -> Vec<String> {
         .filter(|d| d.granted && !d.code.is_empty())
         .map(|d| format!("note: building native code from `{}` (granted by [permissions].native): {}", d.name, d.code.describe()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    /// ADR-0035 D3, extending #4809: the grant scan and the module resolver
+    /// walk a package with the same primitive as the tree hash
+    /// (`package_tree::dir_entries`), so on one fixture tree — dot
+    /// directories, nesting, a non-module file and links to a file and to a
+    /// directory outside the package — they list the same `.almd` files as
+    /// `package_files`, and none behind a link.
+    #[test]
+    fn the_grant_scan_and_the_resolver_list_what_package_files_lists() {
+        let root = std::env::temp_dir().join(format!("almide-one-enumeration-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let pkg = root.join("pkg");
+        let outside = root.join("outside");
+        for (path, body) in [
+            ("pkg/almide.toml", "[package]\nname = \"pkg\"\n"),
+            ("pkg/src/mod.almd", "fn a() -> Int = 1\n"),
+            ("pkg/src/native/n.almd", "fn n() -> Int = 1\n"),
+            ("pkg/src/.hidden/h.almd", "fn h() -> Int = 1\n"),
+            ("pkg/src/target/deep/t.almd", "fn t() -> Int = 1\n"),
+            ("pkg/src/notes.txt", "x"),
+            ("outside/evil.almd", "fn evil() -> Int = 1\n"),
+        ] {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, pkg.join("src/linkdir")).unwrap();
+            std::os::unix::fs::symlink(outside.join("evil.almd"), pkg.join("src/linked.almd")).unwrap();
+        }
+        let src = pkg.join("src");
+        let mut scanned = Vec::new();
+        super::almd_files(&src, &mut scanned);
+        scanned.sort();
+        let listed: Vec<std::path::PathBuf> = crate::package_tree::package_files(&pkg, crate::package_tree::Links::Skip)
+            .unwrap()
+            .into_iter()
+            .filter(|(rel, _)| rel.starts_with("src/") && rel.ends_with(".almd"))
+            .map(|(_, p)| p)
+            .collect();
+        let mut listed = listed;
+        listed.sort();
+        assert_eq!(scanned, listed);
+        assert_eq!(scanned.len(), 4, "{scanned:?}");
+        assert!(!scanned.iter().any(|p| p.to_string_lossy().contains("link")), "a link was followed: {scanned:?}");
+        // In a dependency's cache entry the same link is refused outright.
+        #[cfg(unix)]
+        assert!(crate::package_tree::package_files(&pkg, crate::package_tree::Links::Refuse).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

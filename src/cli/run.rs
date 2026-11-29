@@ -46,6 +46,12 @@ pub(crate) fn native_test_source(file: &str, no_check: bool) -> Result<NativeSou
     generate_native_source(file, no_check, true, false, &PhaseTimer::start())
 }
 
+/// The program `almide run` builds for `file` (the v1-rendered, verified
+/// route), for `almide bench`, which must time that same program.
+pub(crate) fn native_program_source(file: &str) -> Result<NativeSource, String> {
+    generate_native_source(file, false, false, true, &PhaseTimer::start())
+}
+
 fn generate_native_source(file: &str, no_check: bool, test_mode: bool, native_verified: bool, t: &PhaseTimer) -> Result<NativeSource, String> {
     let opts = crate::codegen::CodegenOptions::default();
     // `metered`: from the IR, not the text — a user literal spelled like a
@@ -53,8 +59,13 @@ fn generate_native_source(file: &str, no_check: bool, test_mode: bool, native_ve
     let (pending, metered, _) = crate::try_compile_pending(file, no_check, &opts)
         .map_err(|_| "compile failed".to_string())?;
     t.lap("frontend");
+    // C-461: the program route refuses a reachable `@extern` fn with no
+    // native binding and no Almide body (the test harness keeps its holes).
+    if !test_mode && super::native_extern_gate::check(pending.ir(), file).is_err() {
+        return Err("compile failed".to_string());
+    }
     let rs_code = if test_mode {
-        pending.generate_tests()?
+        pending.generate_tests(metered)?
     } else if native_verified {
         super::render_v1_native_or_fallback(pending, metered, &opts)
     } else {
@@ -63,7 +74,7 @@ fn generate_native_source(file: &str, no_check: bool, test_mode: bool, native_ve
     t.lap("v1-native-render");
     // ALMIDE_ALLOC_COUNT (#2228): the counting allocator, when armed.
     let rs_code = super::build::arm_alloc_count(rs_code);
-    let rs_code = super::build::inject_fs_scope(rs_code);
+    let rs_code = super::build::inject_fs_scope(rs_code, super::fs_scope_for(file));
 
     // Load native deps from almide.toml (search in input file's directory, then CWD).
     // source_root is the directory containing almide.toml (where native/ lives).
@@ -106,12 +117,10 @@ impl PhaseTimer {
         let now = std::time::Instant::now();
         let mut clock = PHASE_CLOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (origin, last) = clock.get_or_insert((now, now));
-        eprintln!(
-            "[phase] {:<18} {:>7.0}ms   (cumulative {:>7.0}ms)",
+        crate::err(&format!("[phase] {:<18} {:>7.0}ms   (cumulative {:>7.0}ms)",
             label,
             now.duration_since(*last).as_secs_f64() * 1000.0,
-            now.duration_since(*origin).as_secs_f64() * 1000.0,
-        );
+            now.duration_since(*origin).as_secs_f64() * 1000.0));
         *last = now;
     }
 }
@@ -433,11 +442,9 @@ pub fn run_binary(bin: &std::path::Path, program_args: &[String]) -> i32 {
 /// other failure is reported and exits 1 as before.
 #[cfg(unix)]
 fn exec_binary(bin: &std::path::Path, program_args: &[String]) -> i32 {
-    use std::io::Write as _;
     use std::os::unix::process::CommandExt as _;
     // exec discards the launcher's unflushed buffers.
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
+    crate::flush_out();
     let _: Option<()> = with_exec_retry(|| Err(binary_command(bin, program_args).exec()));
     1
 }
@@ -549,10 +556,10 @@ fn run_with_time_report(mut cmd: Command) -> i32 {
             let det_ms =
                 units as f64 * almide_mir::charge_probe::CM1_NS_PER_CHARGE as f64 / 1e6;
             let wall_ms = wall_ns as f64 / 1e6;
-            eprintln!("time: {det_ms:.3}ms deterministic (≈{wall_ms:.3}ms wall here)");
+            crate::err(&format!("time: {det_ms:.3}ms deterministic (≈{wall_ms:.3}ms wall here)"));
         }
         None => {
-            eprintln!("time: no deterministic meter in this run (probe line missing)");
+            crate::err("time: no deterministic meter in this run (probe line missing)");
         }
     }
     status.code().unwrap_or(1)
@@ -646,7 +653,16 @@ fn run_mainless(file: &str, wasm_leg: bool, no_check: bool) {
 /// `$TMPDIR ?? "/tmp"`, C-189 — the explicit `--env` wins over inherit-env,
 /// which on Windows would carry no TMPDIR at all). Shared by `cmd_run_wasm`
 /// and the wasm test harness so both legs see one filesystem contract.
-pub(crate) fn wasmtime_fs_args(cmd: &mut Command) {
+///
+/// Under `[permissions] fs` (`scope`), the preopens are exactly the granted
+/// roots instead (#4842: `--dir=/` turned the scope off on this route).
+pub(crate) fn wasmtime_fs_args(cmd: &mut Command, scope: Option<&[String]>) {
+    if let Some(roots) = scope {
+        for root in roots {
+            cmd.arg(format!("--dir={root}"));
+        }
+        return;
+    }
     if cfg!(windows) {
         cmd.arg("--dir=.");
         // GetTempPath answers with a trailing separator; wasmtime's
@@ -735,7 +751,7 @@ fn cmd_run_wasm(file: &str, program_args: &[String], verified: bool, time_report
     // failed the Perceus RC gate would silently execute leaky/double-freeing code,
     // so a verification failure is always a hard error here. The waiver is
     // build-only (you opt into shipping a known-bad artifact, not into running it).
-    let (bytes, host_ops) = match super::wasm_compile::compile_to_wasm_bytes(file, false, verified, false, true) {
+    let (bytes, host_ops) = match super::verify::certified(file, || super::wasm_compile::compile_to_wasm_bytes(file, false, verified, false, true)) {
         Ok(b) => b,
         Err(()) => return 1,
     };
@@ -767,19 +783,15 @@ fn cmd_run_wasm(file: &str, program_args: &[String], verified: bool, time_report
     almide_wasm_run::export_launcher_env(launcher_env());
     match almide_wasm_run::run_wasm_real_stdin_args(&bytes, program_args) {
         Ok(r) => {
-            print!("{}", r.stdout);
-            eprint!("{}", r.stderr);
-            use std::io::Write as _;
-            let _ = std::io::stdout().flush();
+            // The program's own output, byte for byte (not a compiler echo).
+            crate::relay_program_output(&r.stdout, &r.stderr);
             // ALMIDE_WASM_ALLOC_COUNT (#2407): the counters the armed
             // module carried, in native's `__ALMD_ALLOC` line form.
             if almide_base::env::flag("ALMIDE_WASM_ALLOC_COUNT") {
                 match r.alloc_count {
-                    Some(c) => eprintln!(
-                        "__ALMD_WASM_ALLOC {c} heap_end={}",
-                        r.heap_end.map_or_else(|| "?".to_string(), |h| h.to_string())
-                    ),
-                    None => eprintln!("__ALMD_WASM_ALLOC absent (the module carries no counters)"),
+                    Some(c) => crate::err(&format!("__ALMD_WASM_ALLOC {c} heap_end={}",
+                        r.heap_end.map_or_else(|| "?".to_string(), |h| h.to_string()))),
+                    None => crate::err("__ALMD_WASM_ALLOC absent (the module carries no counters)"),
                 }
             }
             r.exit.clamp(0, 255)

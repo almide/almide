@@ -157,7 +157,39 @@ fn stmts_pure(ss: &[IrStmt], cx: &PureCx) -> bool {
     })
 }
 
-fn call_pure(target: &CallTarget, args: &[IrExpr], cx: &PureCx) -> bool {
+/// C-364 (amended 2026-11-20): the checker admits a stdlib call into a
+/// scoped region by its declared SIGNATURE — not an effect, no `@ordered` /
+/// memory-unsafe / signals mark, every argument and the result a scalar — so
+/// the emitter's vocabulary admits the same calls, whatever their module
+/// (`datetime.hour` was admitted by the checker and refused here, E083).
+fn stdlib_call_by_signature(module: &str, func: &str, args: &[IrExpr], ret: &almide_types::types::Ty) -> bool {
+    use almide_types::types::Ty;
+    let scalar = |t: &Ty| {
+        matches!(
+            t,
+            Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
+                | Ty::Float | Ty::Float32 | Ty::Float64 | Ty::Bool | Ty::Unit
+        )
+    };
+    almide_lang::stdlib_info::is_any_stdlib(module)
+        && !almide_ir::effect::stdlib_fn_is_effect(module, func)
+        && !almide_lang::stdlib_info::is_ordered_stdlib_fn(module, func)
+        && !almide_lang::stdlib_info::is_memory_unsafe_stdlib_fn(module, func)
+        && !almide_lang::stdlib_info::is_signals_process_stdlib_fn(module, func)
+        && scalar(ret)
+        && args.iter().all(|a| scalar(&a.ty))
+}
+
+fn module_call_pure(target: &CallTarget, args: &[IrExpr], ret: &almide_types::types::Ty) -> bool {
+    match target {
+        CallTarget::Module { module, func, .. } => {
+            SCALAR_MODULES.contains(&module.as_str()) || stdlib_call_by_signature(module.as_str(), func.as_str(), args, ret)
+        }
+        _ => false,
+    }
+}
+
+fn call_pure(target: &CallTarget, args: &[IrExpr], ret: &almide_types::types::Ty, cx: &PureCx) -> bool {
     if !all_pure(args, cx) {
         return false;
     }
@@ -167,7 +199,7 @@ fn call_pure(target: &CallTarget, args: &[IrExpr], cx: &PureCx) -> bool {
             cx.ctors.contains(name)
                 || resolve_named(cx.table, cx.cur_module, name).is_some_and(|i| cx.pure.contains(&i))
         }
-        CallTarget::Module { module, .. } => SCALAR_MODULES.contains(&module.as_str()),
+        CallTarget::Module { .. } => module_call_pure(target, args, ret),
         _ => false,
     }
 }
@@ -198,7 +230,7 @@ fn expr_pure(e: &IrExpr, cx: &PureCx) -> bool {
             matches!(iterable.kind, K::Range { .. }) && expr_pure(iterable, cx) && stmts_pure(body, cx)
         }
         K::Range { start, end, .. } => expr_pure(start, cx) && expr_pure(end, cx),
-        K::Call { target, args, .. } => call_pure(target, args, cx),
+        K::Call { target, args, .. } => call_pure(target, args, &e.ty, cx),
         K::Tuple { elements } => all_pure(elements, cx),
         K::Record { fields, .. } => fields.iter().all(|(_, fe)| expr_pure(fe, cx)),
         K::Member { object, .. } | K::TupleIndex { object, .. } => expr_pure(object, cx),
@@ -228,7 +260,7 @@ fn scalar_arg(e: &IrExpr, cx: &PureCx) -> bool {
                 && match target {
                     CallTarget::Named { name } => resolve_named(cx.table, cx.cur_module, name.as_str())
                         .is_some_and(|i| cx.pure.contains(&i)),
-                    CallTarget::Module { module, .. } => SCALAR_MODULES.contains(&module.as_str()),
+                    CallTarget::Module { .. } => module_call_pure(target, args, &e.ty),
                     _ => false,
                 }
         }
@@ -372,15 +404,24 @@ impl<'a> Emitter<'a> {
     /// node into a class list the restore then overwrites: pure cost, the
     /// whole tree once #2317 let the nodes reach rc 0. Only the heap
     /// argument can be parked here — every other argument is a scalar.
-    pub(crate) fn forget_window_temps(&mut self, depth: usize) {
+    ///
+    /// #1961: the witness recorded that temporary as born only (`i`,
+    /// `witness_arg_borrowed`); its credit is the restore's — the returned
+    /// object gets the region reclaim `w` there. A parked temporary the
+    /// witness did not see as this site's withdraws the certificate.
+    pub(crate) fn forget_window_temps(&mut self, depth: usize) -> Option<u32> {
         debug_assert!(self.borrowed_temps.len() <= depth + 1, "a window parks at most its heap argument");
-        if self.borrowed_temps.len() > depth {
-            // The witness records a parked temporary as released by the
-            // site (`id`); this site releases nothing, so the frame's
-            // certificate is withdrawn rather than over-claimed.
-            self.witness_decline("region-window-elided-release");
-        }
+        let parked = std::mem::take(&mut self.region_parked);
+        let reclaimed = if self.borrowed_temps.len() > depth {
+            if parked.is_none() {
+                self.witness_decline("region-window-elided-release");
+            }
+            parked
+        } else {
+            None
+        };
         self.borrowed_temps.truncate(depth);
+        reclaimed
     }
 
     /// `RegionRestore`: heads back, bump pointer back, the save block
@@ -391,7 +432,12 @@ impl<'a> Emitter<'a> {
     /// `allocs − frees − snapshot`, which puts the live count `allocs −
     /// frees − reclaimed` back at the snapshot (nested and sequential
     /// windows compose: each restores the live count it found).
-    pub(crate) fn emit_region_restore(&mut self, (blk, snap): RegionSlot) {
+    ///
+    /// `reclaimed`: the parked temporary's witness object (#1961). Its `w`
+    /// is held to these instructions (`w-@<window>`, almide-anchor-check).
+    pub(crate) fn emit_region_restore(&mut self, (blk, snap): RegionSlot, reclaimed: Option<u32>) {
+        let window = crate::witness::rc::site_id();
+        let from = self.f.byte_len();
         {
             let mut i = self.f.instructions();
             // The window's peak is the bump pointer right now (frees
@@ -415,6 +461,10 @@ impl<'a> Emitter<'a> {
                     .i64_sub()
                     .global_set(c + crate::alloc_count::RECLAIMED);
             }
+        }
+        crate::witness::rc::site_window(window, from, self.f.byte_len());
+        if let (Some(o), Some(w)) = (reclaimed, self.witness.as_mut()) {
+            w.region_reclaimed(o, window);
         }
         if snap.is_some() {
             self.release_i64();

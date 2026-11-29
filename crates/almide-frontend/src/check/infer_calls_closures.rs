@@ -351,10 +351,17 @@ impl Checker {
                     format!("{surface} budget")));
             }
             other => {
+                // The example builds the clock this surface declares, so a
+                // wall-clock surface is never sent to the compute constructor
+                // it refuses (#4742).
+                let ctor = almide_lang::time_units::TIME_MODULES
+                    .iter()
+                    .find(|(_, t)| *t == clock)
+                    .map_or("compute", |(m, _)| *m);
                 self.emit(super::err(
                     format!("expected {clock}, found {}", other.display()),
                     format!(
-                        "Budgets carry a unit and a clock: {surface}(compute.ms(100)) {{ ... }}"
+                        "Budgets carry a unit and a clock: {surface}({ctor}.ms(100)) {{ ... }}"
                     ),
                     format!("{surface} budget")));
             }
@@ -585,6 +592,7 @@ impl Checker {
         self.reject_arg_placeholders(&**callee, args.as_slice(), span);
         self.arm_call_expect(expr.id);
         let ty = self.infer_call(callee, args, named_args, type_args);
+        self.record_purity_args(callee, None, args, named_args);
         self.pending_call_ret = None;
         self.call_span_hint = prev_call;
         // A generic collection constructor whose element type NO argument
@@ -875,7 +883,10 @@ impl Checker {
             self.expect_lambda(body, r);
             self.expect_expr(body, r);
         }
+        // #4928: the lambda's calls are its own too, for a `@pure` callee it is passed to.
+        let purity_lambda = self.enter_purity_lambda(lambda_id);
         let ret_ty = self.infer_expr(body);
+        self.exit_purity_lambda(purity_lambda);
         self.env.can_call_effect = saved_can_call_effect;
         self.env.in_effect_slot_lambda = saved_in_slot;
         // Single-condition decisions (MC/DC ledger): || as if/else.
@@ -1574,6 +1585,32 @@ impl Checker {
         }
     }
 
+    /// A pipe stage spelled like a Fn-typed local (a parameter, a `let`) is a
+    /// call THROUGH that local, as the direct call form is
+    /// (`check_call_with_type_args`, SHADOWING FIRST) and as lowering emits
+    /// it: typed against the same-named top-level fn, `n |> f` was checked
+    /// as one function and run as another.
+    fn pipe_through_fn_typed_local(&mut self, callee: &mut ast::Expr, name: &str, arg_tys: &[Ty]) -> Option<Ty> {
+        let local = self.env.lookup_var(name).map(|t| resolve_ty(t, &self.uf))?;
+        if !matches!(local, Ty::Fn { .. }) {
+            return None;
+        }
+        let _ = self.infer_expr(callee);
+        self.call_fn_typed_local(name, &local, arg_tys)
+    }
+
+    /// A pipe stage naming a callee by a bare identifier: through a Fn-typed
+    /// local when one is in scope ([`Self::pipe_through_fn_typed_local`]),
+    /// otherwise the named fn.
+    fn pipe_named_call(&mut self, callee: &mut ast::Expr, callee_id: ast::ExprId, name: &str, arg_tys: &[Ty]) -> Ty {
+        self.note_value_callee(callee_id, name);
+        self.check_effect_alias_call(name);
+        match self.pipe_through_fn_typed_local(callee, name, arg_tys) {
+            Some(ret) => ret,
+            None => self.check_named_call(name, arg_tys),
+        }
+    }
+
     fn infer_pipe_direct(&mut self, left: &mut Box<ast::Expr>, right: &mut Box<ast::Expr>) -> Ty {
         // ADR-0006 D1 (#1108 Phase 2a): the pipe path bypasses `infer_call`,
         // so the fallible-callback normalization runs here too
@@ -1645,8 +1682,9 @@ impl Checker {
             ExprKind::Ident { .. } | ExprKind::Member { .. } => self.reject_unopted_memory_unsafe_callee(right),
             _ => {}
         }
+        let right_id = right.id;
         match &mut right.kind {
-            ExprKind::Call { callee, args, .. } => {
+            ExprKind::Call { callee, args, named_args, .. } => {
                 // #1521: the pipe path inferred its args BARE, without #653's
                 // expected-type-directed lambda pinning, so a lambda param in
                 // pipe position stayed an unresolved var through its whole
@@ -1687,14 +1725,16 @@ impl Checker {
                 let mut all_arg_tys: Vec<Ty> = vec![left_ty];
                 self.pending_call_ret = right_expect;
                 all_arg_tys.extend(self.infer_call_arg_tys(callee, args, &call_sig));
+                self.record_purity_args(callee, Some(&**left), args, named_args);
                 self.pending_call_ret = None;
                 self.arg_spans = std::iter::once(left_span).chain(args.iter().map(|a| a.span)).collect();
                 // Resolve module calls for pipe (e.g. xs |> list.filter(f))
                 let callee_span = callee.span;
+                let callee_id = callee.id;
                 match &mut callee.kind {
                     ExprKind::Ident { name, .. } => {
-                        self.check_effect_alias_call(name);
-                        self.check_named_call(name, &all_arg_tys)
+                        let name = *name;
+                        self.pipe_named_call(callee, callee_id, &name, &all_arg_tys)
                     }
                     ExprKind::Member { object, field, .. } if self.local_shadows_module(object) => {
                         let written: Vec<ast::Expr> = std::iter::once((**left).clone()).chain(args.iter().cloned()).collect();
@@ -1720,10 +1760,9 @@ impl Checker {
             }
             // Pipe RHS is a bare function name (e.g. `5 |> double`)
             ExprKind::Ident { name, .. } => {
-                self.check_effect_alias_call(name);
-                let all_arg_tys = vec![left_ty];
+                let name = *name;
                 self.arg_spans = vec![left_span];
-                self.check_named_call(name, &all_arg_tys)
+                self.pipe_named_call(right, right_id, &name, &[left_ty])
             }
             // `xs |> list.len` with a local `list` (#4254): the written call
             // `list.len(xs)`, which goes THROUGH the local (#2345 / #2348).

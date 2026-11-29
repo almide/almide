@@ -49,11 +49,19 @@ read here is what the current compiler accepts.
   `heap_restore` are gone: they did nothing under reference counting.
 - Dependencies come from `github.com/almide` unless the project's
   `almide.toml` trusts another owner (`[trust] owners = ["github.com/alice"]`).
+  A `path =` dependency needs no trust. A `git` source is an `https://` or
+  `ssh://` URL (or `git@host:owner/repo`) on any host; `file://`, `git://`,
+  `http://`, a query, a fragment and a password in the URL are refused.
+  `almide.lock` records each dependency's `commit` and a `sum` of its files,
+  checked on every build. `almide install` builds a package under that
+  package's own `[trust]`.
   `almide add alice/lib` is refused; add `--trust github.com/alice` only when
   the user asked for that exact repository. Never invent a repository name:
   an invented name may be registered by an attacker. A dependency that brings
   native code (`native/`, `[native-deps]`, `@extern`) also needs
-  `[permissions] native = ["lib"]` (#4093).
+  `[permissions] native = ["lib"]` (#4093) — a bare name grants only your own
+  dependency entry; a package pulled in by another is granted by its git
+  source or directory, as the refusal's hint writes it (#4834).
 - Null is spelled `T?` (shorthand for `Option[T]`, valid in every type
   position — the canonical spelling, `almide fmt` normalizes to it; ADR-0010).
   `?` binds to the preceding type atom, never across `->`: `(A) -> B?` is a fn
@@ -98,6 +106,9 @@ read here is what the current compiler accepts.
   takes the `!` before a default:
   `args.option("in")! ?? "in.txt"` — `!` propagates the error, `??`
   defaults the none (without the `!`, `??` wants an `Option[T]`: E001).
+  A failed child process is an err: `process.exec(cmd, args)!` and
+  `process.run(c)!` stop on a non-zero exit (dialect epoch 17); read an exit
+  code with `process.output(c)!.code`.
 - Generics use `[T]` (not `<T>`). Variants use leading `|`.
 - `match` is exhaustive; missing arms are a compile error (E010).
 - Multiple lets chain by newline (no `in`). No `let rec`, no `head :: tail`
@@ -378,6 +389,13 @@ Almide uses operators for comparison and equality. There is no
 `int.gt`, `int.lt`, `int.eq`, etc. Use `>`, `<`, `==`, `!=`, `>=`, `<=`.
 Equality (`==` / `!=`) works on equality-capable types, recursively for supported containers and data types. Function values are not comparable (E016); only direct `Secret[String]` / `Secret[Bytes]` equality uses the constant-time comparison; other Secret equality and generic structural comparisons of Secret-containing types are rejected (E103).
 
+Set membership and Map key lookup use the collection key equality
+(ALS-C11): every NaN is one key and `-0.0` is the key `0.0`, through every
+List / tuple / record / variant / Option component of the element or key —
+`set.len(set.from_list([nan, nan, 0.0, -0.0]))` is 2. A member or key already
+present keeps its first-stored value. `==` stays IEEE (`nan == nan` is
+false), and so do `list.contains` / `index_of` / `unique` / `dedup`.
+
 ### sqrt, abs, etc.
 
 `int.sqrt` does not exist. Convert, sqrt, optionally convert back:
@@ -413,9 +431,14 @@ depth. Field attributes are only `@skip` /
 `application/json`, `html.*` builds `text/html`
 (`html.escape` / `html.attr` / `html.url_attr` / `html.script_json`, or
 `html.raw(s)` for trusted markup). Any other media type is
-`http.typed("text/csv", bytes)` with a literal type (E117 for a computed one,
-or for HTML / XML / SVG). SVG comes from a package such as almide/svg, which
-the application grants in `almide.toml`: `[trust]` `media = { "almide/svg" =
+`http.typed("text/csv", bytes)` with a literal type from its closed table of
+standard non-script types (text/plain, text/csv, application/json,
+application/octet-stream, image/png, ...); any other type is E117 unless
+`almide.toml` grants it to the application, `[trust]` `media = { "self" =
+["application/vnd.acme"] }` (E117 always for a computed one, or for HTML / XHTML; a script-capable type such as
+text/javascript or image/svg+xml only when the "self" grant names that exact type, never by a pattern; every
+`http.serve` response carries `X-Content-Type-Options: nosniff`, which a handler cannot replace). SVG also comes from a package such as almide/svg, which
+the application grants in `almide.toml`: `[trust]` `media = { "github.com/almide/svg" =
 ["image/svg+xml"] }` (E118 without it). Content-Type is never written by name: `set_header` /
 `with_headers` refuse it (E116); `set_body` / `http.with_body(resp, body)`
 replace the body and its type together. `http.html` is gone (`almide fix`
@@ -426,7 +449,7 @@ prefix: `Read` / `Write` / `Close` (`effect fn T.read(self, max: Int)`,
 `T.write(self, data: Bytes)`, `T.close(self)`), `HttpMessage` (`T.header`,
 `header_values`, `headers`, `body`, `body_bytes`, `set_header`, `set_body`,
 `set_body_bytes`) and `Body` (`fn T.media_type(self) -> String` as a literal,
-`fn T.to_text(self) -> String`).
+`fn T.to_bytes(self) -> Bytes`, the body on the wire).
 
 ```almide check
 import html
@@ -581,6 +604,8 @@ context-specific rules in [E022](docs/diagnostics/E022.md) and
 | [E118](docs/diagnostics/E118.md) | a media type's owner is not granted, not unique, or not a literal |
 | [E119](docs/diagnostics/E119.md) | a Region lent to an `@export(c)` fn escapes its call |
 | [E120](docs/diagnostics/E120.md) | a `??` whose grouping changed at dialect 16 |
+| [E121](docs/diagnostics/E121.md) | an import name that is both a local module and a dependency |
+| [E122](docs/diagnostics/E122.md) | a spread of a type parameter without a record shape |
 | [E420](docs/diagnostics/E420.md) | Function visibility violation |
 
 Retired codes: **E039** (`result.collect` / `collect_map`) and **E040**

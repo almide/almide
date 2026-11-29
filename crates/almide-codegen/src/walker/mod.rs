@@ -7,8 +7,10 @@
 //! Nanopass passes (Layer 2) which annotate the IR before the walker runs.
 
 mod declarations;
+pub(crate) mod key_encode;
 mod expressions;
 pub mod helpers;
+mod loop_appender;
 pub(crate) mod runtime_owned;
 mod statements;
 mod types;
@@ -341,7 +343,7 @@ fn extern_rust_param_type(ctx: &RenderContext, p: &IrParam) -> String {
         (ParamBorrow::Ref | ParamBorrow::RefSlice, ty) => format!("&{}", render_type(ctx, ty)),
         // `&mut AlmideRcCow<T>` deref-coerces through `make_mut`: the host
         // writes the caller's binding copy-on-write, as a `mut` param means.
-        (ParamBorrow::RefMut, Ty::Bytes) => "&mut Vec<u8>".to_string(),
+        (ParamBorrow::RefMut, Ty::Bytes) => "&mut AlmideList<u8>".to_string(),
         (ParamBorrow::RefMut, ty) if extern_rust_is_rc_cow(ty) => "&mut AlmideMatrix".to_string(),
         (ParamBorrow::RefMut, ty) => format!("&mut {}", render_type(ctx, ty)),
     }
@@ -374,7 +376,16 @@ fn extern_rust_arg(p: &IrParam, before: &mut String, after: &mut String) -> Stri
     if almide_lang::types::extern_abi::is_region(&p.ty) {
         return format!("{name}.base.wrapping_add({name}.off.max(0) as usize), {name}.len.max(0) as usize");
     }
-    if !extern_rust_has_str(&p.ty) || matches!(p.borrow, ParamBorrow::RefStr) {
+    // A borrowed value is copied into its host shape only when it holds a
+    // String; a borrowed List / Bytes is a slice on both sides. An owned or
+    // `mut` one is copied whenever its shapes differ (ADR-0037 ruling (A)).
+    let differs = extern_rust_host_differs(&p.ty);
+    let converts = match p.borrow {
+        ParamBorrow::RefStr => false,
+        ParamBorrow::Own | ParamBorrow::RefMut => differs,
+        _ => extern_rust_has_str(&p.ty),
+    };
+    if !converts {
         return name;
     }
     match p.borrow {
@@ -382,7 +393,9 @@ fn extern_rust_arg(p: &IrParam, before: &mut String, after: &mut String) -> Stri
         ParamBorrow::RefMut => {
             let h = format!("__host_{name}");
             before.push_str(&format!("    let mut {h} = {};\n", extern_rust_str_conv(&format!("&*{name}"), &p.ty, true, 0)));
-            after.push_str(&format!("    *{name} = {};\n", extern_rust_str_conv(&format!("&{h}"), &p.ty, false, 0)));
+            // A `mut` Bytes param is the list block itself (`&mut AlmideList<u8>`), not its handle.
+            let back = if matches!(p.ty, Ty::Bytes) { format!("AlmideList::<u8>::from({h})") } else { extern_rust_str_conv(&format!("&{h}"), &p.ty, false, 0) };
+            after.push_str(&format!("    *{name} = {back};\n"));
             format!("&mut {h}")
         }
         _ => format!("&{}", extern_rust_str_conv(&name, &p.ty, true, 0)),
@@ -408,29 +421,34 @@ fn render_fn_params_str(fn_ctx: &RenderContext, func: &IrFunction) -> String {
             if !mut_prefix.is_empty() {
                 param_name = format!("{}{}", mut_prefix, param_name);
             }
-            let type_s = match p.borrow {
-                ParamBorrow::Own => render_type_fn(fn_ctx, &p.ty),
-                // A fn-typed param the body only calls is a borrowed callable
-                // (#2288): `&dyn Fn(A) -> B`, no handle, no refcount.
-                ParamBorrow::Ref if matches!(p.ty, almide_lang::types::Ty::Fn { .. }) => {
-                    format!("&{}", helpers::render_type_dyn_fn(fn_ctx, &p.ty))
-                }
-                ParamBorrow::Ref => format!("&{}", render_type_fn(fn_ctx, &p.ty)),
-                ParamBorrow::RefMut => format!("&mut {}", render_type_fn(fn_ctx, &p.ty)),
-                ParamBorrow::RefStr => "&str".to_string(),
-                ParamBorrow::RefSlice => {
-                    if let almide_lang::types::Ty::Applied(_, args) = &p.ty {
-                        if let Some(inner) = args.first() {
-                            format!("&[{}]", render_type_fn(fn_ctx, inner))
-                        } else { format!("&{}", render_type_fn(fn_ctx, &p.ty)) }
-                    } else { format!("&{}", render_type_fn(fn_ctx, &p.ty)) }
-                }
-            };
+            let type_s = fn_param_type_str(fn_ctx, p);
             fn_ctx.templates.render_with("fn_param", None, &[], &[("name", param_name.as_str()), ("type", type_s.as_str())])
                 .unwrap_or_else(|| format!("{}: {}", param_name, type_s))
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The Rust type a fn definition spells for the param `p`, from its borrow mode.
+fn fn_param_type_str(fn_ctx: &RenderContext, p: &IrParam) -> String {
+    match p.borrow {
+        ParamBorrow::Own => render_type_fn(fn_ctx, &p.ty),
+        // A fn-typed param the body only calls is a borrowed callable
+        // (#2288): `&dyn Fn(A) -> B`, no handle, no refcount.
+        ParamBorrow::Ref if matches!(p.ty, almide_lang::types::Ty::Fn { .. }) => {
+            format!("&{}", helpers::render_type_dyn_fn(fn_ctx, &p.ty))
+        }
+        ParamBorrow::Ref => format!("&{}", render_type_fn(fn_ctx, &p.ty)),
+        ParamBorrow::RefMut => format!("&mut {}", render_type_fn(fn_ctx, &p.ty)),
+        ParamBorrow::RefStr => "&str".to_string(),
+        ParamBorrow::RefSlice => {
+            if let almide_lang::types::Ty::Applied(_, args) = &p.ty {
+                if let Some(inner) = args.first() {
+                    format!("&[{}]", render_type_fn(fn_ctx, inner))
+                } else { format!("&{}", render_type_fn(fn_ctx, &p.ty)) }
+            } else { format!("&{}", render_type_fn(fn_ctx, &p.ty)) }
+        }
+    }
 }
 
 /// Function body: render Block contents directly (no IIFE wrapper).
@@ -633,6 +651,20 @@ fn render_fn_safe_name(
 // SIGPIPE and SIG_DFL (0): no handler address of ours is handed over.
 pub(crate) const MAIN_SIGPIPE_PRELUDE: &str = "    #[cfg(all(unix, not(miri)))]\n    {\n        extern \"C\" {\n            fn signal(sig: i32, handler: usize) -> usize;\n        }\n        // SIGPIPE = 13, SIG_DFL = 0\n        unsafe {\n            signal(13, 0);\n        }\n    }\n";
 
+/// The allocator policy every native `main` sets first (#4620, owner ruling
+/// 2026-11-20): glibc's malloc adapts its trim and mmap thresholds at run
+/// time, so a program that frees and reallocates large blocks in a loop gave
+/// the top of its heap back to the kernel and faulted it in again every
+/// round (p13: 26 s native, 3.5 s with both thresholds fixed, at the same
+/// peak RSS), and the instructions it ran varied by up to a fifth between
+/// runs of the same program. M_TRIM_THRESHOLD (-1) is set to the largest
+/// `int` and M_MMAP_THRESHOLD (-3) to 1 GiB, the values measured. Only glibc
+/// has these knobs; elsewhere, and under Miri, it is a no-op.
+// SAFETY: (of the emitted call) mallopt(3) is declared with its C prototype
+// (two ints, returning an int) and called with two of its documented
+// parameters, before the program allocates anything of its own.
+pub(crate) const MAIN_ALLOC_PRELUDE: &str = "    #[cfg(all(target_os = \"linux\", target_env = \"gnu\", not(miri)))]\n    {\n        extern \"C\" {\n            fn mallopt(param: i32, value: i32) -> i32;\n        }\n        // M_TRIM_THRESHOLD = -1, M_MMAP_THRESHOLD = -3 (#4620)\n        unsafe {\n            mallopt(-1, i32::MAX);\n            mallopt(-3, 1 << 30);\n        }\n    }\n";
+
 /// Call-stack exhaustion as the defined abort (C-196): replace std's
 /// guard-page handler with the one that prints `Error: stack overflow` and
 /// exits 1 (prelude_stack.rs), before anything else in `main` runs.
@@ -716,9 +748,9 @@ fn wrap_main_fn_code(fn_code: String, ctx: &RenderContext, ret_ty: &Ty, is_rust_
         })
         .collect();
     if is_rust_effect_main {
-        format!("{}\n\nfn main() {{\n{}{}{}{}    if let Err(__almide_err) = __almide_main() {{\n        almide_stdout_finish();\n        eprintln!(\"Error: {{}}\", {});\n        std::process::exit(1);\n    }}\n    almide_stdout_finish();\n}}", fn_code, MAIN_SIGPIPE_PRELUDE, MAIN_STACK_PRELUDE, MAIN_STDOUT_PRELUDE, force_lines, main_err_message(ctx, ret_ty))
+        format!("{}\n\nfn main() {{\n{}{}{}{}{}{}    if let Err(__almide_err) = __almide_main() {{\n        almide_stdout_finish();\n        eprintln!(\"Error: {{}}\", {});\n        std::process::exit(1);\n    }}\n    almide_stdout_finish();\n}}", fn_code, MAIN_SIGPIPE_PRELUDE, MAIN_ALLOC_PRELUDE, key_encode::KEY_TYPES_MARKER, MAIN_STACK_PRELUDE, MAIN_STDOUT_PRELUDE, force_lines, main_err_message(ctx, ret_ty))
     } else if is_rust_plain_main_with_forces {
-        format!("{}\n\nfn main() {{\n{}{}{}{}    __almide_main();\n    almide_stdout_finish();\n}}", fn_code, MAIN_SIGPIPE_PRELUDE, MAIN_STACK_PRELUDE, MAIN_STDOUT_PRELUDE, force_lines)
+        format!("{}\n\nfn main() {{\n{}{}{}{}{}{}    __almide_main();\n    almide_stdout_finish();\n}}", fn_code, MAIN_SIGPIPE_PRELUDE, MAIN_ALLOC_PRELUDE, key_encode::KEY_TYPES_MARKER, MAIN_STACK_PRELUDE, MAIN_STDOUT_PRELUDE, force_lines)
     } else {
         fn_code
     }

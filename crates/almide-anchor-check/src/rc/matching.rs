@@ -37,6 +37,9 @@
 use super::{is_move, Frame, RcReport, EXPLAIN};
 use crate::operands::{pl, T, FUEL};
 
+/// How deep a select tree [`Frame::select_leaves`] follows nested `if`s.
+const SELECT_DEPTH: u32 = 8;
+
 /// The matching's order and state: the events in matching order, the
 /// nodes (the RC calls, then the consuming arguments) in preference order,
 /// which calls a move could take, and per node the event holding it.
@@ -54,11 +57,15 @@ impl Frame<'_, '_> {
         let mut m = self.preference();
         self.match_events(&mut m);
         self.absorb(&mut m);
+        let shared = self.loop_backs(&mut m.owner);
         // Who holds a node can change along an augmenting path; read the
         // final matching.
         let mut got = vec![false; self.ev.evs.len()];
         for o in m.owner.iter().flatten() {
             got[*o] = true;
+        }
+        for e in shared {
+            got[e] = true;
         }
         let mut co: Vec<Vec<usize>> = vec![Vec::new(); self.nc];
         self.share(&mut m.owner, &m.by_pref, &mut got, &mut co);
@@ -79,7 +86,7 @@ impl Frame<'_, '_> {
         let (evs, nc) = (&self.ev.evs, self.nc);
         let order: Vec<usize> = (0..evs.len())
             .filter(|&e| evs[e].0 == 'o')
-            .chain((0..evs.len()).filter(|&e| evs[e].0 != 'o' && !is_move(evs[e].0)))
+            .chain((0..evs.len()).filter(|&e| evs[e].0 != 'o' && evs[e].0 != 'D' && !is_move(evs[e].0)))
             .chain((0..evs.len()).filter(|&e| is_move(evs[e].0)))
             .collect();
         // A call inside an arm or routine window is tried after those
@@ -161,6 +168,56 @@ impl Frame<'_, '_> {
         }
     }
 
+    /// The LOOP-BACK rule (decision row anchor.check). A self tail call the
+    /// loop conversion rewrote (almide-wasm tco.rs) ends the activation at
+    /// its `br`, carrying an owner local into the next iteration with the
+    /// block it holds: the recorder ends the credit there (`D<local>`), and
+    /// the bytes release that block where the local is next released as a
+    /// rebind's old occupant or by an early exit — a release the recorder
+    /// logs as that site's `o<local>` (the dec-old), in the activation that
+    /// holds nothing yet. So a `D` takes a live release on its local that
+    /// an `o` on that local holds; the displaced `o` is then a rebind with no
+    /// instruction of its own (counted). It never takes a call no event
+    /// holds, nor one a release (`d`), a share or a move holds: the calls the
+    /// frame accounts are the same with or without it, so it cannot hide a
+    /// release the bytes dropped or one they added; a `D` left with no such
+    /// call is refused. A loop-back ends its activation's path, so the `D`s
+    /// of one local at different loop-backs lie on paths no run passes two
+    /// of — a `D` on a path EXCLUSIVE of every `D` already holding a call
+    /// (two arms of one recorder site) shares that call, as the moves of
+    /// one credit do (`absorb_moves`); one that is not takes a call of its
+    /// own. Returns the `D`s that share.
+    fn loop_backs(&self, owner: &mut [Option<usize>]) -> Vec<usize> {
+        let evs = &self.ev.evs;
+        let exclusive = |a: usize, b: usize| {
+            self.ev.evpath[a].iter().any(|(s, x)| self.ev.evpath[b].iter().any(|(t, y)| s == t && x != y))
+        };
+        // Per call a D holds, the D events that share it.
+        let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut shared = Vec::new();
+        for (e, &(kind, local)) in evs.iter().enumerate() {
+            let ('D', Some(l)) = (kind, local) else { continue };
+            if let Some(g) = groups
+                .iter_mut()
+                .find(|(i, members)| evs[members[0]].1 == Some(l) && owner[*i] == Some(members[0]) && members.iter().all(|&m| exclusive(m, e)))
+            {
+                g.1.push(e);
+                shared.push(e);
+                continue;
+            }
+            let rebind_held = |i: usize| {
+                matches!(self.calls[i].1, 'd' | 'j')
+                    && super::through(&self.calls[i].2, l)
+                    && owner[i].is_some_and(|o| evs[o] == ('o', Some(l)))
+            };
+            if let Some(i) = (0..self.live).find(|&i| rebind_held(i)) {
+                owner[i] = Some(e);
+                groups.push((i, vec![e]));
+            }
+        }
+        shared
+    }
+
     /// A move's credit is released by the arm on some of its paths: one
     /// release per path. Releases of it that no run passes through two of
     /// (the two arms of one `if`) are all that one move's.
@@ -237,41 +294,114 @@ impl Frame<'_, '_> {
     /// arms chose: one event in each arm, each naming its own arm's value
     /// (arm i of the recorder's site is the shipped arm i — the anchor
     /// holds it, never trusted), logged at the site's own level (on every
-    /// path through that arm).
+    /// path through that arm). An arm whose value is itself an anchored `if`
+    /// (a NESTED select, `if a then (if b then x else y) else z`) takes, in
+    /// place of its one event, one per arm of a recorder site anchored to
+    /// that inner `if` and opened directly inside it — recursively, so the
+    /// call is one event's on every leaf path of the select tree, each event
+    /// naming its own leaf's shipped value.
+    ///
+    /// A call such a pair could take may already be held by a temporary's
+    /// unnamed event (`a-` / `d-`), which fits any call of its kind in its
+    /// window: when that event also fits a call still left over, it moves
+    /// there and the arm pair takes this call — each call is still one
+    /// event's (or the pair's) and each event one call's (#4788: the temporary
+    /// took the `+1` past a select's join, leaving its own call over).
     fn pair_arms(&self, owner: &mut [Option<usize>], got: &mut [bool], co: &mut [Vec<usize>]) {
         for c in 0..self.live {
-            if owner[c].is_some() || !co[c].is_empty() || !matches!(self.calls[c].1, 'a' | 'd') {
+            if !co[c].is_empty() || !matches!(self.calls[c].1, 'a' | 'd') {
                 continue;
             }
-            let Some((e0, e1)) = self.arm_pair(c, got) else { continue };
+            if let Some(e) = owner[c] {
+                if self.ev.evs[e].1.is_some() || self.arm_pair(c, got).is_none() {
+                    continue;
+                }
+                let Some(free) = (0..self.live).find(|&x| x != c && owner[x].is_none() && co[x].is_empty() && self.fits(e, x)) else { continue };
+                owner[free] = Some(e);
+                owner[c] = None;
+            }
+            let Some(leaves) = self.arm_pair(c, got).or_else(|| self.free_leaves(c, owner, got, co)) else { continue };
+            let Some((&e0, rest)) = leaves.split_first() else { continue };
             owner[c] = Some(e0);
-            co[c].push(e1);
-            got[e0] = true;
-            got[e1] = true;
+            co[c].extend_from_slice(rest);
+            for &e in &leaves {
+                got[e] = true;
+            }
         }
     }
 
-    /// The two unmatched events, one per arm, that call `c` past an
-    /// anchored `if` is.
-    fn arm_pair(&self, c: usize, got: &[bool]) -> Option<(usize, usize)> {
-        let evs = &self.ev.evs;
+    /// The leaves of call `c`'s select tree when some already hold another
+    /// call each: every such call is handed to an event still unmatched that
+    /// fits it (one each, none of the leaves), and the leaves are freed for
+    /// `c` — an augmenting step, so no event or call ends up matched twice
+    /// and none that was matched is left over. `None` (nothing changed) when
+    /// a held call has no such event, or a leaf holds a shared or second call.
+    fn free_leaves(&self, c: usize, owner: &mut [Option<usize>], got: &mut [bool], co: &[Vec<usize>]) -> Option<Vec<usize>> {
+        let leaves = self.arm_pair(c, &vec![false; got.len()])?;
+        let mut plan: Vec<(usize, usize, usize)> = Vec::new();
+        for &x in leaves.iter().filter(|&&x| got[x]) {
+            let held: Vec<usize> = (0..owner.len()).filter(|&k| owner[k] == Some(x)).collect();
+            let [k] = held.as_slice() else { return None };
+            if *k >= self.nc || !co[*k].is_empty() || co.iter().any(|v| v.contains(&x)) {
+                return None;
+            }
+            let e = (0..got.len()).find(|&e| !got[e] && !leaves.contains(&e) && !plan.iter().any(|p| p.2 == e) && self.fits(e, *k))?;
+            plan.push((x, *k, e));
+        }
+        for (x, k, e) in plan {
+            owner[k] = Some(e);
+            got[e] = true;
+            got[x] = false;
+        }
+        self.arm_pair(c, got)
+    }
+
+    /// The unmatched events, one per leaf path of the anchored select tree,
+    /// that call `c` past its outer `if` is.
+    fn arm_pair(&self, c: usize, got: &[bool]) -> Option<Vec<usize>> {
         let arg = self.fl.arg(self.calls[c].0, 0, FUEL);
         let T::Opaque(p) = pl(&arg) else { return None };
-        let (s, e, vals) = self.fl.if_arms(*p, FUEL)?;
-        let arm_names: Vec<Vec<u32>> = vals.iter().map(|v| self.names_of(v)).collect();
-        // Every recorder site anchored to this `if` (the arms' own site
-        // and a select site recorded over it later) is a candidate.
-        let pick = |site: usize, arm: usize| {
-            (0..evs.len()).find(|&x| {
-                !got[x]
-                    && evs[x].0 == self.calls[c].1
-                    && self.ev.evpath[x].last() == Some(&(site, arm))
-                    && evs[x].1.is_some_and(|l| arm_names[arm].contains(&l))
-            })
-        };
+        self.select_leaves(*p, &[], self.calls[c].1, got, SELECT_DEPTH)
+    }
+
+    /// The events of the select whose `if` closes at `end`, reached through
+    /// the recorder arms `outer` (outermost first; empty at the top): for
+    /// each arm, the event naming its shipped value in the recorder arm
+    /// `outer ++ [(site, arm)]` (the event's own innermost arms), or that
+    /// arm's own nested select's events. Every recorder site anchored to
+    /// this `if` (the arms' own site and a select site recorded over it
+    /// later) is a candidate; the first that pairs every leaf is taken.
+    fn select_leaves(&self, end: usize, outer: &[(usize, usize)], kind: char, got: &[bool], depth: u32) -> Option<Vec<usize>> {
+        let depth = depth.checked_sub(1)?;
+        let evs = &self.ev.evs;
+        let (s, e, vals) = self.fl.if_arms(end, FUEL)?;
         let mut sites: Vec<usize> = self.ev.site_at.iter().filter(|(_, &at)| at == (s, e)).map(|(&k, _)| k).collect();
         sites.sort_unstable();
-        sites.iter().find_map(|&site| Some((pick(site, 0)?, pick(site, 1)?)))
+        sites.iter().find_map(|&site| {
+            let mut leaves: Vec<usize> = Vec::new();
+            for (arm, val) in vals.iter().enumerate() {
+                let path: Vec<(usize, usize)> = outer.iter().copied().chain([(site, arm)]).collect();
+                let names = self.names_of(val);
+                if !names.is_empty() {
+                    let x = (0..evs.len()).find(|&x| {
+                        !got[x]
+                            && !leaves.contains(&x)
+                            && evs[x].0 == kind
+                            && self.ev.evpath[x].ends_with(&path)
+                            && evs[x].1.is_some_and(|l| names.contains(&l))
+                    })?;
+                    leaves.push(x);
+                } else {
+                    let T::Opaque(q) = pl(val) else { return None };
+                    let inner = self.select_leaves(*q, &path, kind, got, depth)?;
+                    if inner.iter().any(|x| leaves.contains(x)) {
+                        return None;
+                    }
+                    leaves.extend(inner);
+                }
+            }
+            Some(leaves)
+        })
     }
 
     /// The counts, and the refusal of an event or a call left over.
@@ -286,6 +416,9 @@ impl Frame<'_, '_> {
             match (kind, local) {
                 ('o', _) => rep.rebind_unmatched += 1,
                 (c, _) if is_move(c) => {}
+                // #1961: a region reclaim takes no call; it is held to its
+                // restore (rc.rs `reclaim_holds`), refused otherwise.
+                ('w', None) if self.reclaim_holds(e) => {}
                 // A window's callee that holds the variable but declares no
                 // consuming signature for that parameter (#4278 B1).
                 (k @ ('a' | 'd'), Some(l)) if (0..self.takers.len()).any(|t| self.holds(l, t)) => {
@@ -399,7 +532,6 @@ fn share_path(
         if seen[c] || !fits(e, c) {
             continue;
         }
-        seen[c] = true;
         if owner[c].is_some_and(|o| twin(e, o)) && co[c].iter().all(|&o| twin(e, o)) {
             co[c].push(e);
             return true;
@@ -408,6 +540,10 @@ fn share_path(
         if !co[c].is_empty() || !movable(o) || owner.iter().enumerate().any(|(x, h)| x != c && *h == Some(o)) {
             continue;
         }
+        // Only a call whose holder is displaced is closed to the rest of
+        // this path: one merely tried as a share stays open to a later
+        // event of the path (a displaced holder may still share it).
+        seen[c] = true;
         if share_path(o, prefs, (fits, twin, movable), seen, owner, co) {
             owner[c] = Some(e);
             return true;

@@ -15,7 +15,7 @@
 //! - POSITIVE: the consumed value dies at the call — a rebind loop
 //!   `x = f(x, ..)` where `f` returns its own kind, else a per-iteration
 //!   `let r = f(x, ..)` with `x` built fresh and not read again. `main`
-//!   must not copy it (no `.clone()` / `.to_vec()` / `clone_from`).
+//!   must not copy it (no `.clone()` / `.to_vec()` / `.to_list()` / `clone_from`).
 //! - NEGATIVE CONTROL: the same call with the consumed value read again
 //!   afterwards (shared). `main` MUST still copy it — so a cell whose
 //!   positive passes for a reason other than a move (a scalar lowering that
@@ -88,6 +88,9 @@ fn cells() -> Vec<Cell> {
         rebind("http.set_status", "http", RESP, "http.set_status(x, 200 + n % 2)"),
         rebind("http.__http_response_put_header", "http", RESP, "http.set_header(x, \"k\", \"v${n}\")"),
         rebind("http.__http_response_put_body", "http", RESP, "http.set_body(x, \"b${n}\")"),
+        rebind("http.__http_response_put_body_bytes", "http", RESP, "http.with_body(x, bytes.from_string(\"b${n}\"))"),
+        // #4767: a request is built around its body by move, not by a copy.
+        last("http.__new_request", "http", "string.repeat(\"b\", 100 + n)", "http.new_request(\"GET\", \"/a\", x, [])", "string.len(http.body(r))"),
         rebind("http.__http_request_set_header", "http", REQ, "http.set_header(x, \"k\", \"v${n}\")"),
         rebind("http.__http_request_set_body", "http", REQ, "http.set_body(x, \"b${n}\")"),
         rebind("http.__http_request_set_body_bytes", "http", REQ, "http.set_body_bytes(x, bytes.from_string(\"b${n}\"))"),
@@ -227,7 +230,11 @@ fn shipped_rust(name: &str, src: &str) -> (String, &'static str) {
     if let Ok(rust) = almide_mir::pipeline::try_render_rust_source(src) {
         return (rust, "v1");
     }
-    let dir = std::env::temp_dir().join(format!("almd_consume_moves_{}_{}", name.replace('.', "_"), std::process::id()));
+    // One directory per call: the tests run in parallel and render the same
+    // cell's programs, so a directory keyed by the cell alone is shared.
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("almd_consume_moves_{}_{}_{seq}", name.replace('.', "_"), std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("prog.almd");
     std::fs::write(&file, src).unwrap();
@@ -267,7 +274,7 @@ fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
 fn copies(body: &str) -> Vec<&str> {
     body.lines()
         .filter(|l| !l.trim_start().starts_with("//"))
-        .filter(|l| l.contains(".clone()") || l.contains(".to_vec()") || l.contains("clone_from"))
+        .filter(|l| l.contains(".clone()") || l.contains(".to_vec()") || l.contains(".to_list()") || l.contains("clone_from"))
         .collect()
 }
 

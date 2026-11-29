@@ -126,22 +126,21 @@ fn print_wasm_test_profile(test_file: &str, marks: &[(&'static str, std::time::I
 /// `compile_and_run_wasm_test`'s dependency-fetch + import-resolution
 /// phase. Extracted verbatim.
 fn resolve_wasm_test_deps(test_file: &str, program: &almide_lang::ast::Program) -> Result<resolve::ResolvedModules, String> {
-    resolve::resolve_imports_with_deps(test_file, program, &wasm_test_dep_paths())
+    resolve::resolve_imports_with_deps(test_file, program, &wasm_test_dep_paths(test_file))
 }
 
-/// The dependency table the test runner resolves against — the cwd
-/// package's fetched deps, or nothing outside a package.
-fn wasm_test_dep_paths() -> Vec<(project::PkgId, std::path::PathBuf)> {
-    if std::path::Path::new("almide.toml").exists() {
-        if let Ok(proj) = project::parse_toml(std::path::Path::new("almide.toml")) {
-            return project_fetch::fetch_all_deps(&proj)
-                .unwrap_or_else(|_| vec![])
-                .into_iter()
-                .map(|fd| (fd.pkg_id, fd.source_dir))
-                .collect();
-        }
+/// The dependency table the test runner resolves `test_file` against — its
+/// own project's fetched deps (the one lookup, #4830), or nothing outside a
+/// package.
+fn wasm_test_dep_paths(test_file: &str) -> Vec<(project::PkgId, std::path::PathBuf)> {
+    match project::permissions_project_for(test_file) {
+        Some(proj) => project_fetch::fetch_all_deps(&proj)
+            .unwrap_or_else(|_| vec![])
+            .into_iter()
+            .map(|fd| (fd.pkg_id, fd.source_dir))
+            .collect(),
+        None => vec![],
     }
-    vec![]
 }
 
 /// The test lane's rendering of a test file (#2179): the product's wasm
@@ -157,10 +156,13 @@ fn wasm_test_dep_paths() -> Vec<(project::PkgId, std::path::PathBuf)> {
 /// is `WasmTestRunner`'s choice.
 struct TestModule {
     almide: Vec<u8>,
-    /// None when the module runs `testing.assert_aborts` sites: the abort-site
-    /// ops (ADR-0029) start a fresh instance, which only the embedded host
-    /// can, so there is no stock artifact to run.
+    /// None when there is no stock artifact to run, and `no_stock` says why:
+    /// the module runs `testing.assert_aborts` sites (the abort-site ops,
+    /// ADR-0029, start a fresh instance, which only the embedded host can), or
+    /// it emits an op the p1 shim does not serve (#4857: the embedded host
+    /// serves it, as it does for `almide run --target wasm`).
     wasi: Option<Vec<u8>>,
+    no_stock: Option<String>,
 }
 
 impl TestModule {
@@ -189,23 +191,45 @@ fn structural_test_render(test_file: &str, source_text: &str, ir_program: &almid
     };
     // The ONE rendering of a test module — proofs/structural-wall.sh's
     // stdlib-test leg judges exactly these bytes.
-    let routed = almide::wasm_route::route_wasm_tests(test_file, source_text, &wasm_test_dep_paths(), run_filter, declared_tests > 0, &gate);
+    // #4836: judged by the linked verifier like the module `build` writes.
+    let mut walled: Option<(&'static str, String)> = None;
+    let routed = super::verify::certified_test(test_file, || {
+        match almide::wasm_route::route_wasm_tests(test_file, source_text, &wasm_test_dep_paths(test_file), run_filter, declared_tests > 0, &gate) {
+            Ok(r) => Ok((r.bytes, r.host_ops)),
+            Err(w) => {
+                walled = Some(w);
+                Err(())
+            }
+        }
+    });
     let (bytes, host_ops) = match routed {
-        Ok(r) => (r.bytes, r.host_ops),
-        Err((stage, detail)) => { wall(stage, detail); return None; }
+        Ok(r) => r,
+        Err(()) => {
+            if let Some((stage, detail)) = walled { wall(stage, detail); }
+            // #4959: the default lane sends an INCOMPLETE module to native.
+            if let Some(verdict) = super::verify::take_routed_incomplete() {
+                err(&super::verify::routed_incomplete_note(test_file, &verdict));
+            }
+            return None;
+        }
     };
     // The abort-site ops are test-only and embedded-only (ADR-0029): they are
     // not a wall of the leg, and there is no stock artifact to rewrite.
     let abort_sites = host_ops.iter().any(|op| almide_wasm::ABORT_SITE_OPS.contains(op));
+    // #4857: the p1-shim audit decides whether a STOCK artifact exists, not
+    // whether the module runs: the embedded host (this lane's default runner,
+    // and `almide run --target wasm`'s) serves every op the module emits, so
+    // an op the shim lacks leaves the embedded module runnable — the same
+    // decision the run route makes — and only the opt-in stock runner refuses.
     if let Some(op) = host_ops
         .iter()
         .find(|op| !almide_wasm_run::wasi::P1_SERVED_OPS.contains(op) && !almide_wasm::ABORT_SITE_OPS.contains(op))
     {
-        wall("host audit", format!("op {op} is not served by the p1 shim"));
-        return None;
+        wall("host audit (stock artifact)", format!("op {op} is not served by the p1 shim"));
+        return Some(TestModule { almide: bytes, wasi: None, no_stock: Some(format!("op {op} is not served by the p1 shim, so there is no stock artifact; the embedded host serves it")) });
     }
     if abort_sites {
-        return Some(TestModule { almide: bytes, wasi: None });
+        return Some(TestModule { almide: bytes, wasi: None, no_stock: Some("testing.assert_aborts needs the embedded host to start a fresh instance (almide:test/abort-site); a stock runtime cannot".to_string()) });
     }
     // The structural module imports `almide.*` (the embedded host's surface,
     // which runs it by default); the same `to_wasi` rewrite the build ships
@@ -218,7 +242,7 @@ fn structural_test_render(test_file: &str, source_text: &str, ir_program: &almid
     if explain {
         err(&format!("[route] {}: structural leg rendered the test module ({} bytes)", test_file, wasi.len()));
     }
-    Some(TestModule { almide: bytes, wasi: Some(wasi) })
+    Some(TestModule { almide: bytes, wasi: Some(wasi), no_stock: None })
 }
 
 /// ALMIDE_WASM_ALLOC_COUNT (#2407): the armed test module's counters, in
@@ -229,8 +253,8 @@ fn report_alloc_count(r: &almide_wasm_run::RunResult) {
         return;
     }
     match r.alloc_count {
-        Some(c) => eprintln!("__ALMD_WASM_ALLOC {c} heap_end={}", r.heap_end.map_or_else(|| "?".to_string(), |h| h.to_string())),
-        None => eprintln!("__ALMD_WASM_ALLOC absent (the module carries no counters)"),
+        Some(c) => crate::err(&format!("__ALMD_WASM_ALLOC {c} heap_end={}", r.heap_end.map_or_else(|| "?".to_string(), |h| h.to_string()))),
+        None => crate::err("__ALMD_WASM_ALLOC absent (the module carries no counters)"),
     }
 }
 
@@ -476,9 +500,10 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
 
     // `[permissions] fs` (#4084): the embedded host bounds a test run to the
     // granted directories exactly as it bounds `almide run --target wasm`.
-    // The manifest is the working directory's, as every build route reads it
-    // (`compile_driver`), so every file of one run sets the same scope.
-    almide_wasm_run::set_fs_scope(cwd_fs_scope());
+    // The manifest is the test file's own project's (#4816: the working
+    // directory's let a run from outside the project read anything);
+    // `run_wasm_test_phase` runs files one at a time when their scopes differ.
+    almide_wasm_run::set_fs_scope(file_fs_scope(test_file));
     let (mut program, source_text, parse_errors) = parse_file(test_file);
     // Counted before any filtering so the summary can say what `--run` excluded.
     let declared_tests = program
@@ -543,6 +568,19 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
     if let Some(op) = almide::codegen::program_uses_native_only_matrix_on_wasm(&ir_program) {
         return skip(format!("matrix.{op} is native-only — no WASM lowering"));
     }
+    // #4857: the availability verdict `almide run --target wasm` gives this
+    // program on the same (embedded) host. A refusal is a compile error of
+    // this lane: `--target wasm` reports it FAILED, and the default lane
+    // routes it to its reported native fallback.
+    let package: std::collections::HashSet<String> = resolved
+        .modules
+        .iter()
+        .map(|(name, ..)| name.clone())
+        .filter(|name| resolved.sources.contains_key(name))
+        .collect();
+    if let Err(text) = super::wasm_compile::embedded_leg_availability(&ir_program, &package) {
+        return compile_error(format!("{text}\n"));
+    }
     // `ALMIDE_WALL_REASON=1` prints WHICH stage declined (lower, emit,
     // validate, host audit, to_wasi).
     let explain = almide_base::env::flag("ALMIDE_WALL_REASON");
@@ -582,9 +620,10 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
         // in (ADR-0029 D3): a declared limit of the host, named, and the file
         // runs on native.
         let Some(wasi) = &module.wasi else {
-            return skip_env(
-                "ALMIDE_TEST_WASM_RUNNER=wasmtime, and testing.assert_aborts needs the embedded host to start a fresh instance (almide:test/abort-site); a stock runtime cannot".to_string(),
-            );
+            return skip_env(format!(
+                "ALMIDE_TEST_WASM_RUNNER=wasmtime, and {}",
+                module.no_stock.as_deref().unwrap_or("there is no stock artifact")
+            ));
         };
         // `ALMIDE_TEST_WASM_RUNNER=wasmtime`: write the stock artifact and run
         // it under the wasmtime CLI. `-S inherit-env=y` mirrors the embedded
@@ -594,7 +633,7 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
             return skip_env(format!("write: {}", e));
         }
         let mut cmd = std::process::Command::new("wasmtime");
-        super::run::wasmtime_fs_args(&mut cmd);
+        super::run::wasmtime_fs_args(&mut cmd, file_fs_scope(test_file).as_deref());
         cmd.arg("-S").arg("inherit-env=y");
         // Same ALMIDE_CWD pin as `cmd_run_wasm` (#874): relative fs paths in a
         // test resolve against the real launcher cwd, not a stale PWD. On
@@ -761,20 +800,31 @@ pub fn cmd_test_wasm(file: &str, run_filter: Option<&str>, allow_no_tests: bool,
 
 /// `cmd_test_fast`'s Phase 1: run every file on the fast rustc-free WASM
 /// path, in parallel (bounded by `cpus`). Extracted verbatim.
-/// The working directory's `[permissions] fs` roots (anchored to the
-/// manifest), or `None` without a manifest or without the key.
-fn cwd_fs_scope() -> Option<Vec<String>> {
-    let manifest = std::path::Path::new("almide.toml");
-    if !manifest.exists() {
-        return None;
+/// The `[permissions] fs` roots (anchored to the manifest) of `file`'s own
+/// project — the nearest almide.toml at or above it, as `check` and `run`
+/// read it (#4816) — or `None` without a manifest or without the key.
+fn file_fs_scope(file: &str) -> Option<Vec<String>> {
+    crate::project::permissions_project_for(file).and_then(|p| p.fs_allow)
+}
+
+/// The one fs scope every file of `files` runs under, or `Err` when their
+/// projects grant different ones (the host's scope is one per process).
+fn one_fs_scope(files: &[String]) -> Result<Option<Vec<String>>, String> {
+    let mut scopes = files.iter().map(|f| file_fs_scope(f));
+    let first = scopes.next().flatten();
+    match scopes.all(|s| s == first) {
+        true => Ok(first),
+        false => Err("the files' projects grant different [permissions] fs scopes".to_string()),
     }
-    crate::project::parse_toml(manifest).ok().and_then(|p| p.fs_allow)
 }
 
 pub(super) fn run_wasm_test_phase(test_files: &[String], scratch: &std::sync::Arc<TestScratch>, cpus: usize, run_filter: Option<&str>) -> Vec<WasmTestOutcome> {
     // #4441: the run's files as ONE program first — one emit, one compile,
     // a fresh instance per file; what it does not cover runs file by file.
     let (mut outcomes, rest) = run_one_program_phase(test_files, cpus, run_filter);
+    // #4816: each file runs under its own project's fs scope, which the host
+    // holds per process — files whose scopes differ run one at a time.
+    let cpus = if one_fs_scope(&rest).is_ok() { cpus } else { 1 };
     outcomes.extend(run_wasm_test_files(&rest, scratch, cpus, run_filter));
     outcomes
 }
@@ -793,8 +843,22 @@ fn run_one_program_phase(test_files: &[String], cpus: usize, run_filter: Option<
     if WasmTestRunner::from_env() != WasmTestRunner::Embedded || almide::source_overlay::is_armed() || test_files.len() < 2 {
         return (Vec::new(), test_files.to_vec());
     }
+    // One program takes one project (#4830): files governed by different
+    // manifests are different programs.
+    let groups = crate::project::group_by_manifest(test_files);
+    if groups.len() > 1 {
+        let mut outcomes = Vec::new();
+        let mut rest = Vec::new();
+        for (_, files) in groups {
+            let (o, r) = run_one_program_phase(&files, cpus, run_filter);
+            outcomes.extend(o);
+            rest.extend(r);
+        }
+        return (outcomes, rest);
+    }
+    let manifest = groups.into_iter().next().and_then(|(m, _)| m);
     let t = super::run::PhaseTimer::start();
-    let Ok(ctx) = crate::compile_driver::test_run_context() else { return (Vec::new(), test_files.to_vec()) };
+    let Ok(ctx) = crate::compile_driver::test_run_context(manifest.as_deref()) else { return (Vec::new(), test_files.to_vec()) };
     // A file the per-file route decides before it lowers anything (a
     // declared skip, nothing to test) stays there.
     let (candidates, mut rest): (Vec<String>, Vec<String>) = test_files.iter().cloned().partition(|f| {
@@ -835,7 +899,7 @@ fn run_one_program_phase(test_files: &[String], cpus: usize, run_filter: Option<
 /// Lower, emit and compile `batch` as one program, then run each file's
 /// tests on a fresh instance of it.
 fn run_one_program(batch: &[String], dep_paths: &[(project::PkgId, std::path::PathBuf)], cpus: usize, run_filter: Option<&str>, t: &super::run::PhaseTimer) -> Result<Vec<WasmTestOutcome>, String> {
-    almide_wasm_run::set_fs_scope(cwd_fs_scope());
+    almide_wasm_run::set_fs_scope(one_fs_scope(batch)?);
     let sources: Vec<(String, String)> = batch
         .iter()
         .map(|f| almide::source_overlay::read_to_string(f).map(|s| (f.clone(), s)).map_err(|e| e.to_string()))
@@ -848,7 +912,17 @@ fn run_one_program(batch: &[String], dep_paths: &[(project::PkgId, std::path::Pa
     if let Some(op) = almide::codegen::program_uses_native_only_matrix_on_wasm(&ir) {
         return Err(format!("matrix.{op} is native-only"));
     }
-    let (bytes, host_ops) = almide_wasm::emit_program_with_ops(&ir).map_err(|e| format!("emit: {e:?}"))?;
+    // #4857: a batch holding a file the embedded leg refuses splits, so that
+    // file reaches the per-file route and its E081 (the empty package set is
+    // the stricter reading: a false hit only costs the split).
+    super::wasm_compile::embedded_leg_availability(&ir, &std::collections::HashSet::new()).map_err(|_| "an embedded-leg availability refusal".to_string())?;
+    // #4836: judged by the linked verifier like the module `build` writes.
+    let mut emit_err = String::new();
+    let (bytes, host_ops) = super::verify::certified_test(&batch[0], || {
+        almide_wasm::emit_program_with_ops(&ir).map(|(b, ops)| (b, ops.into_iter().collect())).map_err(|e| emit_err = format!("emit: {e:?}"))
+    })
+    // An INCOMPLETE batch splits; each file's own route says so (#4959).
+    .map_err(|()| super::verify::take_routed_incomplete().map_or_else(|| emit_err.clone(), |_| "an INCOMPLETE certificate".to_string()))?;
     wasmparser::validate(&bytes).map_err(|e| format!("validate: {e}"))?;
     t.lap("wasm emit");
     if let Some(op) = host_ops

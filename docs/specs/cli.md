@@ -238,7 +238,7 @@ almide build --release --target-cpu portable -o app  # AVX2 の無い CPU にも
 | `-o <path>` | 出力ファイルのパス。どのネイティブ経路（バイナリ / `--cdylib` / `--repr-c` / その組み合わせ）でも同じ意味で、書いたパスそのものに出力し、親ディレクトリが無ければ作る（#3349）。拡張子や `lib` 接頭辞は付け足さない |
 | `--target wasm` | WASM バイナリを生成（直接 emit） |
 | `--target <triple>` | ネイティブバイナリのターゲット（#2772）。`rust` / `native`（既定、このホスト）、`linux-musl`（ホストのアーキテクチャの `<arch>-unknown-linux-musl`。x86_64 と aarch64）、または rustc のターゲット三つ組。cargo に `--target` を渡し、`target/<triple>/<profile>/` から成果物を拾う。ターゲットの標準ライブラリは `rustup target add <triple>` で入れる。musl ターゲットは Rust の既定（`crt-static`）で**静的リンク**になり、almide は追加のリンクフラグを付けない（glibc ターゲットは従来どおり動的）。依存の無いプログラムは rustc 同梱の musl crt で x86_64 ホスト上なら追加ツール無しにリンクできる。別アーキテクチャ向けや C を含む `[native-deps]` には、そのターゲットのリンカ / C コンパイラ（`musl-tools` 等）が要る。未知の値（三つ組の形をしていないもの）と `wasm32-*` は、ホスト向けに黙ってビルドせず終了コード 2 で拒否する |
-| `--host js` | `--target wasm` 専用: モジュールの隣に JS ホスト `<mod>.js`（依存なしの ES module）と `<mod>.d.ts` を書く（#2265）。`init(source?, hooks?)` がインスタンス化、`run()` が `main`、`pub fn` ごとに 1 つのラッパ。`@extern(wasm, "js", "name")` は `init({ js: { name } })` で結線（`effect fn` か `Result[T, String]` で宣言した extern は hook の throw / reject を err として受け取り、Almide 側で `!` 伝搬できる。それ以外の extern で hook が throw するとインスタンスは放棄され、`init()` し直すまで呼べない — #3356）。Promise を返す hook は extern 側に `@extern(wasm, "js", "name", returns: promise)` と書く（#3353 / #3371）: glue がそれを `WebAssembly.Suspending` で包み、そこへ到達しうる export（と `run()`）だけを呼び出しグラフから推論して `WebAssembly.promising` 経由の async 関数（`.d.ts` は `Promise<T>`）にする。インスタンスへの呼び出しは 1 つずつ呼んだ順に直列化され、async 呼び出しが中断中の同期 export は入らずに例外。JSPI の無い実行系では `init()` が理由を挙げて拒否。言語の型・効果・呼び出し側は変わらず、native は無視する。印の無い hook が thenable を返すと `almide: hooks.js.<name> returned a Promise; mark its @extern with returns: promise` を throw してインスタンスを放棄する（fallible extern でも err にはならない）。develop にあった暫定フラグ `--async-import` は v0.67.0-rc1 より前に削除され、どのリリースにも入っていない。設計: docs/wasm/JS-HOST-ASYNC-IMPORTS.md。マーシャルは Int（`number`、±2^53 の範囲検査）/ Float / Bool / String / Unit、export ではさらに Bytes（`Uint8Array`）/ List[T]（配列、入れ子可）/ Option[T]（`T | undefined`）/ レコード（宣言順のフィールドを持つ plain object）を引数・戻り値の両方で（#3354、レイアウトとビルド側の所有権はエミッタが export ごとに記録したものに従う）— それ以外の型（バリアント / Map / Set / タプル / 関数）を境界に持つ `pub fn` はビルド時に型名を挙げて拒否。`effect fn`（と `Result[T, String]` を返す fn）の戻り値はモジュール上では Result ブロックで、ラッパはエミッタが記録した戻り ABI から作る: ok は `T` の値、err は message を持つ `AlmideError`（`Error` の派生）を throw する。ただし `@export(wasm, ..)` で宣言した `effect fn` のうち戻り値が Int / Float / Bool / Unit のものは、モジュール上でも値そのもの（Unit は戻り値なし）を返し、err は stderr に message を書いて trap する（#4376、C-451）: ラッパは plain fn と同じく値を読み、err では trap がそのまま投げられる。記録とソースの型が合わない export もビルド時に関数名を挙げて拒否（#3352）。出荷物はプログラムが使う分だけ（#2276）: `__alloc`/`__release` の export と glue の String ヘルパは境界に `String` がある時だけ、WASI shim は出荷モジュール（`--wasm-opt` 後）が import する名前だけ。`init()` の `args`（argv[0] 込み）/ `env` は WASI の引数・環境変数になり、fs の import を持つモジュールには `preopens`（`{ files?, writable? }` を名前ごと。既定は読み取りのみ）のメモリ上のフォルダと、実行後に書いた中身を返す `files(name)` が付く（#4438。errno は wasmtime の `--dir` と同じ、外への `..` は EPERM、読み取りのみへの書き込みは EACCES）。ゲート: `scripts/check-js-host.sh`（`spec/wasm_host_js/` を node で実行し、期待出力と native 出力に一致させ、モジュールのバイト同一性・shim 集合・`glue-ceiling.txt` の上限を検査）。仕様: docs/wasm/WASM-OUTPUT.md「JS host」節 |
+| `--host js` | `--target wasm` 専用: モジュールの隣に JS ホスト `<mod>.js`（依存なしの ES module）と `<mod>.d.ts` を書く（#2265）。`init(source?, hooks?)` がインスタンス化、`run()` が `main`、`pub fn` ごとに 1 つのラッパ（glue 内の `$<name>` として定義して元の名前で export するので、`process` / `fetch` / `view` / `memory` や JS の予約語の名前でも glue と衝突しない。glue 自身の export（`init` など、そのビルドで glue が出すもの）と同名の `pub fn`、およびモジュール自身が使う export 名（`memory`・`_start`・`__` で始まる名前、#3490）の `pub fn` はビルド時に名前を挙げて拒否 — #4943）。`@extern(wasm, "js", "name")` は `init({ js: { name } })` で結線（`effect fn` か `Result[T, String]` で宣言した extern は hook の throw / reject を err として受け取り、Almide 側で `!` 伝搬できる。それ以外の extern で hook が throw するとインスタンスは放棄され、`init()` し直すまで呼べない — #3356）。Promise を返す hook は extern 側に `@extern(wasm, "js", "name", returns: promise)` と書く（#3353 / #3371）: glue がそれを `WebAssembly.Suspending` で包み、そこへ到達しうる export（と `run()`）だけを呼び出しグラフから推論して `WebAssembly.promising` 経由の async 関数（`.d.ts` は `Promise<T>`）にする。インスタンスへの呼び出しは 1 つずつ呼んだ順に直列化され、async 呼び出しが中断中の同期 export は入らずに例外。JSPI の無い実行系では `init()` が理由を挙げて拒否。言語の型・効果・呼び出し側は変わらず、native は無視する。印の無い hook が thenable を返すと `almide: hooks.js.<name> returned a Promise; mark its @extern with returns: promise` を throw してインスタンスを放棄する（fallible extern でも err にはならない）。develop にあった暫定フラグ `--async-import` は v0.67.0-rc1 より前に削除され、どのリリースにも入っていない。設計: docs/wasm/JS-HOST-ASYNC-IMPORTS.md。マーシャルは Int（`number`、±2^53 の範囲検査）/ Float / Bool / String / Unit、export ではさらに Bytes（`Uint8Array`）/ List[T]（配列、入れ子可）/ Option[T]（`T | undefined`）/ レコード（宣言順のフィールドを持つ plain object）を引数・戻り値の両方で（#3354、レイアウトとビルド側の所有権はエミッタが export ごとに記録したものに従う）— それ以外の型（バリアント / Map / Set / タプル / 関数）を境界に持つ `pub fn` はビルド時に型名を挙げて拒否。`effect fn`（と `Result[T, String]` を返す fn）の戻り値はモジュール上では Result ブロックで、ラッパはエミッタが記録した戻り ABI から作る: ok は `T` の値、err は message を持つ `AlmideError`（`Error` の派生）を throw する。ただし `@export(wasm, ..)` で宣言した `effect fn` のうち戻り値が Int / Float / Bool / Unit のものは、モジュール上でも値そのもの（Unit は戻り値なし）を返し、err は stderr に message を書いて trap する（#4376、C-451）: ラッパは plain fn と同じく値を読み、err では trap がそのまま投げられる。記録とソースの型が合わない export もビルド時に関数名を挙げて拒否（#3352）。出荷物はプログラムが使う分だけ（#2276）: `__alloc`/`__release` の export と glue の String ヘルパは境界に `String` がある時だけ、WASI shim は出荷モジュール（`--wasm-opt` 後）が import する名前だけ。`init()` の `args`（argv[0] 込み）/ `env` は WASI の引数・環境変数になり、fs の import を持つモジュールには `preopens`（`{ files?, writable? }` を名前ごと。既定は読み取りのみ）のメモリ上のフォルダと、実行後に書いた中身を返す `files(name)` が付く（#4438。errno は wasmtime の `--dir` と同じ、外への `..` は EPERM、読み取りのみへの書き込みは EACCES）。ゲート: `scripts/check-js-host.sh`（`spec/wasm_host_js/` を node で実行し、期待出力と native 出力に一致させ、モジュールのバイト同一性・shim 集合・`glue-ceiling.txt` の上限を検査）。仕様: docs/wasm/WASM-OUTPUT.md「JS host」節 |
 | `--debug` | `--target wasm` 専用: 出荷するモジュール（`to_wasi` 後）の末尾に DWARF 4 の `.debug_info` / `.debug_abbrev` / `.debug_line` / `.debug_str` / `.debug_ranges` をカスタムセクションとして足し、コードオフセット（Code セクション内容先頭からのバイト位置、LLVM/Emscripten と同じ "DWARF for WebAssembly" 規約）から `.almd` の file:line:col を引けるようにする（#1315）。ソースファイルごとに compile unit 1 つ、関数ごとに `DW_TAG_subprogram`（名前・`low_pc`/`high_pc`）1 つ。Chrome DevTools と wasmtime + lldb がフラグ無しで読む。行はエミッタが命令ごとに IR の span から記録し（span を持たない合成ノードは最も近い祖先の span を継ぐ、祖先にも無い命令 — 関数の出口の解放など — は line 0）、コード自体は変えない: 既定（`--debug` 無し）の出力はバイト同一で、`size-baseline*.txt` の対象外。`--component` / `--wasm-opt` とは併用不可（どちらも出荷バイトを書き換え、表が指すアドレスが変わるため、終了コード 2 で拒否）。ネイティブターゲットでも拒否 |
 | `--release` | 最適化ビルド。opt-level=3、fat LTO、codegen-units=1。ターゲットが x86_64 なら **`x86-64-v3`（AVX2・FMA。Intel は 2013 年の Haswell 以降、AMD は 2017 年の Zen 以降）に合わせて調整する**（#3604）。実測（spectralnorm、実行時の `n`）では汎用 → v3 が AMD Zen3 で 87.8 → 67.2 ms、Intel Xeon 8581C で 57.1 → 45.4 ms。`native` は Zen3 で 109.8 ms と逆に遅く、一度既定にして取り消した（#3727 → #3734）。AVX2 を持たない CPU では `SIGILL` で落ちるので、そこに配るなら `--target-cpu portable`。aarch64 などほかのターゲットは汎用のまま。x86_64 Linux で rustup の `llvm-tools` が入っていれば、std のバックトレース表示部（gimli・addr2line・デマングラ。パニック時の `RUST_BACKTRACE` 表示にだけ使われる）をツールチェーンごとに一度だけ前もってコンパイルし、fat LTO の対象から外す（#4459）。fib のビルドが 2.2 秒から 0.8 秒になる。パニック時の表示は同じで、同じことを確かめたうえで使う。`ALMIDE_RELEASE_STD_UNSPLIT=1` で外さない従来の形に戻る |
 | `--target-cpu <cpu>` | `--release` のネイティブビルドを調整する CPU（#3604）。既定はターゲットの系統で決まり、x86_64 なら `x86-64-v3`、それ以外は rustc の汎用 CPU（クロスビルドでもターゲットの三つ組で決まる）。`portable` は汎用 CPU、それ以外の値は rustc の CPU 名としてそのまま渡す（`native`、`x86-64-v4`、`neoverse-n1` など）。クロスビルドに `native` を指定するとエラー、`--target wasm` に指定してもエラー（wasm は CPU に依存しない）。ランタイムの rlib も同じ CPU でビルドし、ビルドキャッシュの鍵に CPU が入る |
@@ -528,12 +528,14 @@ almide check app.almd --profile critical --allow IO  # critical profile (#567)
 | `--effects` | 各関数のエフェクト/ケイパビリティ分析。受け取ったクロージャを呼ぶ関数は `{} + whatever f (arg 1) does` と表示され pure に数えない(#3268)。クロージャのカテゴリ集合は値と一緒に流れ、呼ぶ側の呼び出し地点に課される(ADR-0026 D1、`docs/specs/effect-system.md`)。`[permissions]` 違反は `path:` 行で経路を示す(D4) |
 | `--timings` | lex / parse / check の phase 別 wall time（#1311） |
 
-`./almide.toml` にどのリーダーも読まないキー(`brnach = "main"` など)があると、
-`check` / `build` / `run` / `test` を含む全コマンドが一度だけ警告する(#3382):
-行(`almide.toml:LINE`)・キー・その表が受け付けるキー・1 編集距離の候補を出す。
-ビルドはキーが無い場合と同じに走り、終了コードは変わらない(`--deny-warnings`
-も数えない)。`--json` では envelope の `diagnostics` に `"level":"warning"` の行として、それ以外は
-stderr に出る。表ごとの受理キーは [package-system.md §6](package-system.md#6-dependency-declaration)。
+`./almide.toml` にその節が宣言していないキー(`brnach = "main"` など)があると、
+`check` / `check --json` / `build` / `run` / `test` / `bench` / `emit` を含む全コマンドが
+何もする前にエラーで止まる(#3382 では警告、dialect epoch 17 からエラー):
+行(`almide.toml:LINE`)・キー・その節が宣言するキー・1 編集距離の候補を出す。
+エディタ(LSP)では文書のエラー診断になる。節ごとの宣言キーは
+[package-system.md §6](package-system.md#6-dependency-declaration)、その一覧は
+`src/project.rs` の `MANIFEST_SCHEMA` 1 つ。`git` も `path` も書かない依存の行だけは
+警告のままで、終了コードは変わらない。
 
 `almide check --explain CODE` was removed in #4590: it exits 2 with an error naming
 [`almide explain CODE`](#almide-explain).
@@ -1083,8 +1085,8 @@ almide update            # tag 固定でない全依存
   既存依存への `almide add` も同じ pin を書き戻す)。前進の唯一の正規手段が本コマンド。
 - **tag 固定の依存は動かさない**(マニフェストの要求そのものが変わるため。skip を報告)。
 - 変更した entry だけを書き換え、他の pin はバイト単位で不変。
-- 前進時は当該 ref のキャッシュディレクトリを破棄し、次のフェッチで再取得させる。
-- `git ls-remote` 1 回で解決(clone しない)。
+- 前進先のコミットを取得し、その tree の `sum` も lock に書く(ADR-0035。[package-system.md §6.5](./package-system.md))。
+- ref の解決はプロセス内 git クライアントの ref 一覧 1 回(`git` プロセスは起動しない)。
 - ネットワークに触れる前に所有者を `[trust] owners` と照合する(#4093)。
 - `almide.toml` の `git` がロックと違う依存(ソース変更)は、tag 固定でも古い pin を捨てて新しいソースから
   ロックし直す。ビルドはソース変更を拒否し、本コマンドを案内する([package-system.md §6.3](./package-system.md))。
@@ -1093,7 +1095,7 @@ almide update            # tag 固定でない全依存
 
 ### `almide add`
 
-依存パッケージを追加する。順序は「解決 → 所有者の信頼確認 → 存在確認(`git ls-remote`)→ フェッチ →
+依存パッケージを追加する。順序は「解決 → ソースの型付き読み取り(ADR-0035 D1)→ 所有者の信頼確認 → 存在確認(ref 一覧)→ フェッチ →
 `almide.toml` と `almide.lock` の書き込み」(#4093)。拒否・失敗はすべて終了コード 1 で、両ファイルを一切変えない。
 
 ```bash
@@ -1238,9 +1240,9 @@ looked up; an unknown NAME is `Dependency 'NAME' not found in almide.toml`.
 
 ```bash
 almide deps --path bindgen
-# ~/.almide/cache/.sources/<encoded-source>/@/<commit>/src
-almide deps --path ceangal     # subdir 依存: 共有クローン内のパッケージディレクトリ
-# ~/.almide/cache/.sources/<encoded-source>/@/<commit>/ceangal/src
+# ~/.almide/cache/trees/<sum>/src
+almide deps --path ceangal     # subdir 依存: 共有 tree 内のパッケージディレクトリ
+# ~/.almide/cache/trees/<sum>/ceangal/src
 almide deps --path bindgen --json
 # {"schema_version":1,"ok":true,"diagnostics":[],"result":{"name":"bindgen","path":"/abs/dir"}}
 ```
@@ -1286,7 +1288,7 @@ almide clean
 
 ### `almide verify`
 
-`almide build --target wasm` が出荷する wasm モジュールの証明書（ownership / call-modes / bounds / names / caps / caps-transitive の witness）を、**独立版数の別バイナリ `almide-verify`** に再検査させる (#2152, #4011)。`almide verify` 自身は検査器を持たない subprocess shim で、`almide-verify` を **almide 実行ファイルの隣 → PATH** の順に探して起動し、標準入出力と終了コードをそのまま返す。見つからなければ **linked fallback は無く**、名前付きエラー `error[verifier-missing]` で終了コード 127。
+`almide build --target wasm` が出荷する wasm モジュールの証明書（ownership / call-modes / bounds / init / fields / names / caps / caps-transitive の witness）を、**独立版数の別バイナリ `almide-verify`** に再検査させる (#2152, #4011)。`almide verify` 自身は検査器を持たない subprocess shim で、`almide-verify` を **almide 実行ファイルの隣 → PATH** の順に探して起動し、標準入出力と終了コードをそのまま返す。見つからなければ **linked fallback は無く**、名前付きエラー `error[verifier-missing]` で終了コード 127。
 
 ```bash
 almide build app.almd --target wasm               # app.wasm を書く
@@ -1335,6 +1337,8 @@ almide app.almd --target rust --repr-c  # #[repr(C)] 付き Rust 出力
 almide app.almd --emit-ast              # AST を JSON で出力
 almide app.almd --emit-ir               # 型付き IR を JSON で出力
 ```
+
+`--target rust` の出力は、使う標準ライブラリのランタイムを含む 1 本の Rust ソースで、`rustc` 単体でコンパイルできる。ただし外部クレートに頼るモジュール（`zlib` は `flate2`）を使うプログラムはそのクレートが要るため、`almide build` / `almide run`（cargo 経由）でビルドする（#4750）。
 
 ---
 
@@ -1436,6 +1440,7 @@ almide app.almd --emit-ir               # 型付き IR を JSON で出力
 | `ALMIDE_DBG_DESUGAR_RAW` | debug | with `ALMIDE_DBG_DESUGAR_FN`, print the raw pre-desugar body too (was `DBG_DESUGAR_RAW`) |
 | `ALMIDE_DBG_ELEM` | debug | print why a list-literal Block element declined (v1 lowering) |
 | `ALMIDE_DBG_FAN` | debug | print the fan lowering's prefetch, pattern and instance-parallel decisions (structural leg and embedded host) |
+| `ALMIDE_DBG_FAN_ESTIMATE_NS=value` | ablation | plan every `fan` offer of the embedded wasm host that has a measurement from the value (ns per element) instead of what the previous offer measured: the test hook that pins the cost model's verdict on a known cost whatever the machine's speed (tests/wasm_fan_par_test.rs, #4910); never set otherwise |
 | `ALMIDE_DBG_GINIT` | debug | print the eager top-let init runner's admission set and why an extended runner declined (v1 lowering, C-007) |
 | `ALMIDE_DBG_INOUT` | debug | print why a `mut` param keeps the move-mode convention instead of the in-out lend (native v1) |
 | `ALMIDE_DBG_LINK` | debug | dump the wasm link demand set and what each key resolves to |
@@ -1450,6 +1455,7 @@ almide app.almd --emit-ir               # 型付き IR を JSON で出力
 | `ALMIDE_DEBUG_EFFECTS` | debug | print the effect inference pass's per-function results (native codegen) |
 | `ALMIDE_DEBUG_MIR_OPS` | harness | print every MIR op with its index (the classify_corpus example — the certificate-bisection instrument) |
 | `ALMIDE_DEBUG_STD_SPLIT` | debug | say why a `--release` native build links with the plain fat-LTO profile instead of the backtrace split (#4459): the missing tool, the moved std symbol, the probe whose panic output differed |
+| `ALMIDE_DECISION_SITES_TSV=value` | harness | a file the decision-site detector (tests/decision_sites_test.rs) writes its found keys to, `key<TAB>item<TAB>owner`, for the Almide judge `tools/almide-gates decision-sites`; unset = nothing written |
 | `ALMIDE_DEFAULTS_DEBUG` | debug | print the record-default resolution when no default keys were found (native codegen) |
 | `ALMIDE_DEPS_CACHE_ONLY` | tool | resolve dependencies only from what is already on disk: a dependency not in the cache is an error, nothing is cloned and `almide.lock` is never written. Set by `almide mcp` on every tool child (#4179) |
 | `ALMIDE_DISABLE_OPT` | ablation | run the optimiser pipeline with every optional pass off (ablation; the always-on enabler passes still run) |
@@ -1504,6 +1510,7 @@ almide app.almd --emit-ir               # 型付き IR を JSON で出力
 | `ALMIDE_NATIVE_DRILL_COND_I64` | ablation | make the certified native render keep every comparison an i64 0/1 tested with `!= 0`, never a branch-only `bool` — the negative control of the branch-only comparison render in scripts/check-native-v1-perf-small.sh (recursion_depth_within_limits) |
 | `ALMIDE_NATIVE_DRILL_FORCE_MOVES` | ablation | make the certified native render move every copy whose source it does not already know is dead, ignoring the MIR liveness verdict — the negative control of the copy-to-move liveness rule (#4006) |
 | `ALMIDE_NATIVE_DRILL_NO_MOVES` | ablation | make the certified native render keep every copy it would elide (no in-place `list.push`, a clone for each last-use Dup/SetLocal) — the negative control of scripts/check-native-v1-perf.sh (#4006) |
+| `ALMIDE_NATIVE_WALL_LOG=value` | tool | a file each verified native render wall appends one `wall<TAB>route<TAB>source-hash<TAB>reason<TAB>caller` line to (#4006): how scripts/check-native-walls.sh --cli-log counts the walls of the programs the CLI test files build |
 | `ALMIDE_NO_AVAIL_CHECK` | gate | bypass the E081 stdlib availability check (the measurement escape the availability probe builds through) |
 | `ALMIDE_NO_RTLIB` | route | build the native runtime inline instead of linking the prebuilt runtime crate (the self-contained cargo path; `almide test` sets it for the harness build) |
 | `ALMIDE_NO_VERIFIED_OK` | gate | re-enable the retired `--no-verified` legs (the v0 fallback) instead of refusing the flag |
@@ -1554,6 +1561,7 @@ almide app.almd --emit-ir               # 型付き IR を JSON で出力
 | `ALMIDE_TOPLET_DEBUG` | debug | print the cross-module top-let type writes and reads of the checker |
 | `ALMIDE_TRACE_PASSES` | debug | name each optimiser pass BEFORE it runs, so a pass that never returns is identifiable |
 | `ALMIDE_UPDATE_ALLOC` | harness | regenerate the structural leg's allocation baseline |
+| `ALMIDE_UPDATE_DECISION_SITES` | harness | rewrite each decision-site row's `keys` to what the detector finds, append every unowned site as an UNCLASSIFIED row and every unmapped CLI route as `unknown` (tests/decision_sites_test.rs); the test still fails until those are classified |
 | `ALMIDE_UPDATE_DUMPS` | harness | regenerate the structural leg's section-dump goldens |
 | `ALMIDE_UPDATE_GAUNTLET` | harness | regenerate the gauntlet manifest |
 | `ALMIDE_UPDATE_INSPECTION` | harness | add the missing rows to the stdlib inspection ledger and reset the stale ones |

@@ -171,7 +171,7 @@ const STACK_GUARD_GLUE_SHIM: &str = "#[inline(never)]\nfn almide_stack_guard_ins
 /// decode loop called per symbol paid a call frame per symbol).
 pub(crate) const OOB_SHIM: &str = "#[cold]\n#[inline(never)]\nfn almide_oob() -> ! {\n    almide_abort(\"index out of bounds\")\n}";
 const IDX_GET_SHIM: &str = "fn almide_idx_get(v: &[i64], i: i64) -> i64 {\n        if i < 0 || i as usize >= v.len() { almide_oob() }\n        v[i as usize]\n}";
-const IDX_SET_SHIM: &str = "fn almide_idx_set(v: &mut Vec<i64>, i: i64, x: i64) {\n        if i < 0 || i as usize >= v.len() { almide_oob() }\n        v[i as usize] = x;\n}";
+const IDX_SET_SHIM: &str = "fn almide_idx_set(v: &mut [i64], i: i64, x: i64) {\n        if i < 0 || i as usize >= v.len() { almide_oob() }\n        v[i as usize] = x;\n}";
 
 /// Borrow a stringy value as `&str` for a call argument.
 pub(crate) fn as_str_arg(code: &str, t: NTy) -> String {
@@ -411,9 +411,16 @@ fn render_items(prog: &MirProgram, sigs: &NativeSigs, runtime_module: bool) -> R
     // definitions, whether or not a body operates on them (#4514).
     let aliased = crate::native_floor::runtime_items_named_by(&crate::render_native_rec::alias_targets()).map_err(wall)?;
     used_shims.extend(aliased);
+    // #4787: the key bytes of the generated Set element / Map key types, and
+    // the runtime items they name (the trait, the registration fn).
+    let key_defs = crate::render_native_rec::key_encode_defs();
+    if !key_defs.is_empty() {
+        used_shims.extend(crate::native_floor::runtime_items_named_by(&key_defs).map_err(wall)?);
+    }
+    let bodies = crate::render_native_rec::place_key_registration(&bodies, &key_defs);
     used_shims.extend(crate::native_foreign::runtime_items()?);
     used_shims.extend(crate::native_callbacks::runtime_items()?);
-    let fs_scope = crate::native_fs_scope::plan(&used_shims, &bodies);
+    let fs_scope = crate::native_fs_scope::plan(&used_shims, &bodies).map_err(wall)?;
     if let Some(scope) = &fs_scope {
         let support = crate::native_floor::scoped_fs_runtime_items(&scope.prelude, &used_shims, fan_rendered()).map_err(wall)?;
         used_shims.extend(support);
@@ -456,9 +463,13 @@ fn render_items(prog: &MirProgram, sigs: &NativeSigs, runtime_module: bool) -> R
         }
         out.push_str(&crate::render_native_rec::runtime_default_impls());
         out.push_str(&format!("}}\n{RT_MOD_END}pub use {RT_MOD}::*;\n\n"));
+        // ADR-0037: `almide_list!` builds the list block in the program
+        // as in the runtime; a macro does not travel through the glob.
+        out.push_str(crate::render_native_str::almide_list_macro());
     }
     let user_start = out.len();
     out.push_str(&crate::render_native_rec::struct_defs());
+    out.push_str(&key_defs);
     out.push_str(&crate::render_native_rec::closure_env_defs());
     for s in glue {
         out.push_str(s);
@@ -480,7 +491,7 @@ fn render_items(prog: &MirProgram, sigs: &NativeSigs, runtime_module: bool) -> R
         out.push_str(&user);
     }
     if let Some(scope) = fs_scope {
-        let user = scope.wrap_calls(&out[user_start..]);
+        let user = scope.wrap_calls(&out[user_start..]).map_err(wall)?;
         out.truncate(user_start);
         out.push_str(&scope.prelude);
         out.push_str(&user);

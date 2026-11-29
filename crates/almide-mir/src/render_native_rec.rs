@@ -63,11 +63,14 @@ pub(crate) struct RecDecl {
 
 /// A type the MIR carries in one i64 lane, read off its `Repr` (the layout
 /// decision `lower::repr_of` makes once): Int, Bool, the sized integers, and
-/// the floats as their bits. A `RawPtr` is an address, not a value, so it has
-/// no native spelling and stays out.
+/// the floats as their bits, and a `Handle` (`RawPtr`) as its exposed address
+/// (ADR-0031: an opaque foreign token, never read through by Almide code).
+/// The address leaves and re-enters a pointer only at a foreign boundary
+/// (`native_foreign_values.rs`), through Rust's exposed-provenance API; no
+/// comparison or thread crossing reads it as an Int (`render_native_eq`,
+/// `fan_native::thread_crossable` refuse it).
 pub(crate) fn is_lane_scalar(t: &almide_lang::types::Ty) -> bool {
-    !matches!(t, almide_lang::types::Ty::RawPtr)
-        && matches!(crate::lower::repr_of(t), Ok(crate::Repr::Scalar { .. }))
+    matches!(crate::lower::repr_of(t), Ok(crate::Repr::Scalar { .. }))
 }
 
 /// A lane scalar the native render holds as a real `f64` (the 64-bit floats;
@@ -121,7 +124,7 @@ pub(crate) fn set_elem(i: u16) -> Option<NTy> {
 pub(crate) fn is_native_set(t: &almide_lang::types::Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     use almide_lang::types::Ty;
-    matches!(t, Ty::Applied(TypeConstructorId::Set, a) if a.len() == 1 && (matches!(a[0], Ty::Float32 | Ty::Float | Ty::Bool) || native_set_element_type(&a[0])))
+    matches!(t, Ty::Applied(TypeConstructorId::Set, a) if a.len() == 1 && (matches!(a[0], Ty::Float32 | Ty::Float | Ty::Bool) || native_set_element_type(&a[0]).is_ok()))
 }
 
 /// The generated type `decl` declares: the first one `same` matches, or
@@ -171,7 +174,7 @@ pub(crate) fn is_scalar_instance(t: &almide_lang::types::Ty) -> bool {
 /// it joins, so no earlier index moves; the header is assembled after the
 /// bodies render, so a body may be the first user.
 pub(crate) fn bytes_index() -> u16 {
-    intern(&|d| d.name == BYTES_KEY, RecDecl { name: BYTES_KEY.into(), alias: Some("Vec<u8>"), ..RecDecl::default() })
+    intern(&|d| d.name == BYTES_KEY, RecDecl { name: BYTES_KEY.into(), alias: Some("AlmideList<u8>"), ..RecDecl::default() })
 }
 
 pub(crate) fn runtime_type_index(t: crate::native_runtime_types::RuntimeType) -> u16 {
@@ -638,8 +641,8 @@ pub(crate) fn owned_ty(t: NTy) -> String {
         NTy::F32 => "f32".into(),
         NTy::Bool => "bool".into(),
         NTy::Str | NTy::StrRef => "AlmideString".into(),
-        NTy::Vec | NTy::VecRef => "Vec<i64>".into(),
-        NTy::VecStr | NTy::VecStrRef => "Vec<AlmideString>".into(),
+        NTy::Vec | NTy::VecRef => "AlmideList<i64>".into(),
+        NTy::VecStr | NTy::VecStrRef => "AlmideList<AlmideString>".into(),
         NTy::Res => "Result<i64, AlmideString>".into(),
         NTy::Opt => "Option<i64>".into(),
         NTy::ResStr => "Result<AlmideString, AlmideString>".into(),
@@ -656,7 +659,7 @@ pub(crate) fn owned_ty(t: NTy) -> String {
 pub(crate) fn runtime_default_impls() -> String {
     const IMPLS: [(&str, &str); 2] = [
         (VALUE_KEY, "impl Default for AlmideValue {\n    fn default() -> Self {\n        AlmideValue::Null\n    }\n}\n"),
-        (MATRIX_KEY, "impl Default for AlmideMatrix {\n    fn default() -> Self {\n        AlmideMatrix { rows: 0, cols: 0, data: Vec::new() }\n    }\n}\n"),
+        (MATRIX_KEY, "impl Default for AlmideMatrix {\n    fn default() -> Self {\n        AlmideMatrix { rows: 0, cols: 0, data: ::std::vec::Vec::new() }\n    }\n}\n"),
     ];
     RECS.with(|r| {
         let r = r.borrow();
@@ -665,6 +668,7 @@ pub(crate) fn runtime_default_impls() -> String {
 }
 
 include!("render_native_defs.rs");
+include!("render_native_key_encode.rs");
 include!("render_native_deep_drop.rs");
 
 /// The table key of a tuple type (its spelled form).

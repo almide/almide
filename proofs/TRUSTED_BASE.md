@@ -172,6 +172,8 @@ the row lists where it does not hold yet.
 
 ## Axiom ledger (the "Print Assumptions ⊆ standard" gate)
 
+The spine has 167 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
+
 Every theorem rests on **nothing but the kernel** — `Print Assumptions` reports
 *Closed under the global context* for all of them (no `Admitted`, no extra
 axioms). Verified by `proofs/check.sh`. The table itself is **claim-drift-gated**
@@ -275,7 +277,7 @@ arm and reassigned i64 index, is `Spatial` — with the emitter's one unsigned
 compare excluding negative indices (`unsigned_ge_excludes`). `BoundsCert.v`
 puts the certificate's byte parser inside the proof and extracts
 `check_bounds_cert` (driver mode `bounds`, `check_bounds_cert_sound`), and
-the structural wasm leg emits it per build as the `bounds` witness (crates/almide-wasm/src/witness_bounds.rs) for every index-operator access — each `xs[i]` read and store of a list and each `b[i]` read and store of Bytes, the fact candidates of #3345 in their stretch and every other access under a fresh slot of its own — with the check recorded where the compare is emitted and the access where the load or store is emitted; almide-verify and proofs/structural-wall.sh judge it with the extracted checker and the kernel, and scripts/witness-reinject.sh bounds re-injects three lost-check bugs into the emitter and requires each witness rejected. Coverage on the certified corpus (trust-spine run 40085282713, 2026-10-24): 954/954 bounds witnesses accepted, recording 365 reads and 82 writes against 434 emitted checks in 93 non-empty witnesses — before this every-access recording, 5 witnesses were non-empty. Since #4011 (d) each bounds and init event also carries an ANCHOR into the shipped module, and `almide-anchor-check` (crates/almide-anchor-check — wasmparser's decoder and validator, no compiler code; itself trusted, with 18 accept/refuse unit modules and three byte-level drills, `scripts/witness-reinject.sh anchors`) requires every located event to be the instruction it names on every structural-wall artifact: a check an unsigned compare opening an `if` that aborts, an access a load or store, a site's allocation size and its stores' width, offset and address local with no branch out and no unrecorded store, a fill's exact countdown. Since sec-rows-2-3-4 (2026-10-27) the compare's OPERANDS are checked too (crates/almide-anchor-check/src/operands.rs): each located access is held to its slot's check over the shipped instructions — same index, `len / S` of the block it addresses in its own slot size, within one slot, the check dominating, and no change of the index or the list between (a write only by the list's own copy-on-write judge, whose calls the anchor file's `judges` line locates; no other call handed the list; no store of its count word) — the hoisted count and the payload pointer included, which also checks what the kills stood for; 578 of 578 located accesses on the 995-fixture corpus, and three operand drills in `scripts/witness-reinject.sh anchors`. TRUSTED: that a located judge call is a copy-on-write judge (returns a block of its argument's count), that only a call handed a block shrinks it in place, the representation, that the anchor file's `alloc` index is `$alloc`, and every heap access outside the index operator and the string reads below (#4281), which no witness records. And
+the structural wasm leg emits it per build as the `bounds` witness (crates/almide-wasm/src/witness_bounds.rs) for every index-operator access — each `xs[i]` read and store of a list and each `b[i]` read and store of Bytes, the fact candidates of #3345 in their stretch and every other access under a fresh slot of its own — with the check recorded where the compare is emitted and the access where the load or store is emitted; almide-verify and proofs/structural-wall.sh judge it with the extracted checker and the kernel, and scripts/witness-reinject.sh bounds re-injects five lost-instruction bugs into the emitter and requires each witness rejected. Coverage on the certified corpus (trust-spine run 44227745821, 2026-11-18): 1390/1390 bounds witnesses of 1054 fixtures accepted, recording 2841 reads and 189 writes against 1095 emitted checks and 1470 loop exit tests in 501 non-empty witnesses; on the first measurement (trust-spine run 40085282713, 2026-10-24) 954/954, with 365 reads and 82 writes against 434 emitted checks in 93 non-empty witnesses — before this every-access recording, 5 witnesses were non-empty. Since #4011 (d) each bounds and init event also carries an ANCHOR into the shipped module, and `almide-anchor-check` (crates/almide-anchor-check — wasmparser's decoder and validator, no compiler code; itself trusted, with its accept/refuse unit modules and 15 byte-level drills, `scripts/witness-reinject.sh anchors`) requires every located event to be the instruction it names on every structural-wall artifact: a check an unsigned compare opening an `if` that aborts, an access a load or store, a site's allocation size and its stores' width, offset and address local with no branch out and no unrecorded store, a fill's exact countdown. Since sec-rows-2-3-4 (2026-10-27) the compare's OPERANDS are checked too (crates/almide-anchor-check/src/operands.rs): each located access is held to its slot's check over the shipped instructions — same index, `len / S` of the block it addresses in its own slot size, within one slot, the check dominating, and no change of the index or the list between (a write only by the list's own copy-on-write judge, whose calls the anchor file's `judges` line locates; no other call handed the list; no store of its count word) — the hoisted count and the payload pointer included, which also checks what the kills stood for; 2519 of 2519 located accesses on the 1054-fixture corpus (trust-spine run 44227745821), and the operand drills in `scripts/witness-reinject.sh anchors`. TRUSTED: that a located judge call is a copy-on-write judge (returns a block of its argument's count), that only a call handed a block shrinks it in place, the representation, that the anchor file's `alloc` index is `$alloc`, and every heap access outside the index operator and the string reads below (#4281), which no witness records. And
 at the SOURCE level, `CoreSafe.v` (#4014) gives a typed core of Almide (ints,
 bools, int lists with value semantics, `let`, assignment, element store,
 `if`, `while`, indexing with its bounds check, `if` expressions and
@@ -319,15 +321,38 @@ slot, and then MemorySafe and initializing at every count. The structural leg
 emits the `init` witness per build for every list literal and every range
 list (a loop fill) (crates/almide-wasm/src/witness_init.rs) and proofs/structural-wall.sh
 judges it with the extracted checker, the kernel and almide-verify (on the
-certified corpus, trust-spine run 40094443633: 2973 sites in 554 non-empty
-witnesses, all accepted); every
-other allocation site (records, variants, strings, the runtime's routines)
+certified corpus, trust-spine run 44227745821: 3655 sites in 640 non-empty
+witnesses, all accepted). Record, tuple and variant construction is recorded
+by the fields witness below, not by this one; every other allocation site
+(strings, Option and Result blocks, maps, the runtime's routines)
 records nothing yet, so `sited` — every allocation a recorded site — holds of
 a run only when all its allocations are list literals or ranges. TRUSTED: the recording
 discipline, and that a site's block stays private until its last store. And
 no certificate carries a trace yet, so the theorem the definition is for — `K(c, a) accepts ⟹ MemorySafe a`
 for a shipped artifact `a` — is still open (#4005, #4006, #1696). Until it is
 proven, "memory safe" is a claim about the trace model, not about the bytes.
+
+**Region purity (#1961).** A region window (`consume(produce(scalars))` on
+the structural leg) parks its temporary and rewinds the allocator at its
+`RegionRestore` instead of releasing each block; the ownership witness
+records that temporary as `iw` (the reclaim `w`, certificate format v9).
+What is proven: a `w` folds like a release (`OwnershipChecker.v` `Reclaim`;
+`RuntimeModel.v` `reclaim_steps_like_dec`), and a restore over a window that
+frees only blocks allocated after its save returns every block the window
+handed out (`RuntimeModel.v` `region_restore_reclaims`, given the premise
+`frees_above`). What is checked: each `w` names a shipped restore in its own
+window, the heads copied back, the bump pointer reloaded from the save block
+and the save block freed by a call that is no RC call of the frame
+(`crates/almide-anchor-check/src/rc.rs` `reclaim_holds`). What is trusted:
+the premise itself, that the window IS pure. It rests on the emitter's
+classification, `crates/almide-wasm/src/region.rs` `region_pure_fns` (the
+pure set, a greatest fixpoint over the pure vocabulary) and
+`region_window_opens` (the consumer in the pure set with a scalar result,
+exactly one heap argument, a call to a pure producer over scalar arguments,
+and every other argument scalar; a declared `scoped` entry is held to the
+same set by `scoped_entry_window`). No checker re-derives it: a wrong
+classification would let the restore reclaim a block the outer program still
+holds, a use after free.
 
 **Record, tuple and variant fields (#4013 TYPE clause, #4279).** A field is
 read and written at a CONSTANT offset with no check, so it is in bounds and
@@ -356,10 +381,10 @@ each variant CASE field's read to a tag test of its own address that
 guards it (an enclosing `if` whose condition implies `tag == C`, the address
 the same variable or the same field re-loaded with nothing that may write
 memory between; a call only when the callee's body writes none, a fixpoint
-over the module). On the 1000-fixture certified corpus (GCE, ba31c7646): 1000/1000
+over the module). On the 1054-fixture certified corpus (trust-spine run 44227745821): 1054/1054
 `fields` witnesses accepted by all three verdicts and FIELDS OK on every
-artifact — 3998 sites / 8636 stores, 5390 field accesses (552 variant case
-fields held to their tag test), 614 tag reads. TRUSTED: that a block's static type is its layout (the
+artifact — 4338 sites / 9355 stores, 5882 field accesses (576 variant case
+fields held to their tag test), 642 tag reads. TRUSTED: that a block's static type is its layout (the
 representation, trusted already for the bounds and init witnesses; the IR is
 cast-free and FieldAssign is refused),
 and the one row #4279 adds (owner ruling, 2026-10-30):
@@ -414,7 +439,9 @@ existing count rule), and a loop-guarded read must lie inside its loop.
 On the 1001-fixture certified corpus (GCE, e23e4ea28): 1001/1001 bounds
 witnesses accepted by all three verdicts, recording 1083 loop exit tests
 (429 before) and 850 emitted checks, and ANCHORS OK on every artifact with
-1899 located accesses held to their guards (1018 before).
+1899 located accesses held to their guards (1018 before); on the
+1054-fixture corpus of trust-spine run 44227745821, 1470 loop exit tests, 1095
+emitted checks and 2519 located accesses.
 The drills `string-test-one-byte-loose`, `string-loop-exit-loosened` and
 `string-prefix-length-test-loosened` (`scripts/witness-reinject.sh
 anchors`) each read ANCHORS REJECT, and 33 accept/refuse modules sit in
@@ -433,6 +460,219 @@ value_helpers.rs, json_helpers.rs, map_index.rs 1 each; the empty
 separator's split reads its lead byte after handing the string to
 `$str_len_chars`, which the count rule refuses) and 120 `prim.load8` in the 24
 self-hosted `stdlib/string_*.almd` bodies.
+
+GUARDED ACCESSES FROM THE BYTES ALONE (`proofs/GuardWindow.v`). Everything
+above rests on almide-anchor-check, which is unverified Rust. For one shape
+that trust is not needed. A WINDOW is a straight-line run of a function's
+shipped instructions that ends in a load or a store: the compare, its
+aborting arm (`if ... unreachable end`), the address arithmetic and the
+access, with nothing in between that writes memory, calls, or branches.
+`GuardWindow.v` decodes a window from the module's own bytes, runs it
+symbolically from an empty stack and accepts when the address is `base + 12
++ idx * S + o` (`o + width <= S`) under a compare the window aborted on that
+leaves `idx <u len / S`, `len` being the word the window itself read at
+`base + 4`. `window_sound`: in every run of an accepted window that reaches
+the access (any locals, globals, memory and stack beneath, with the
+machine's 32- and 64-bit wrap-around), the access touches only
+`[B + 12, B + 12 + len)`, for `B` the value of the base expression and `len`
+the word at `B + 4`, as long as that range lies in the 32-bit address space.
+No witness and no anchor file is read. `proofs/structural-wall.sh` has the
+cutter (`almide-anchor-check --windows`, window.rs) sweep EVERY load and
+store of every artifact it judges, and the Rocq kernel compute `window_ok`
+on each proposed window's bytes (`proofs/check-shipped-windows.sh`); a
+proposal the kernel refuses fails the gate, and so does a count below the
+leg's floor (`proofs/shipped-windows-floor.txt`), so a change that moves a
+count out of its window (a hoisted length, a call between the compare and
+the access) shows as lost evidence. The floor counts the whole list, so it
+is judged on a full run (a push to develop or main, a tag, a manual run, a
+PR into main); a PR into develop runs a 1-in-k slice of the list
+(`ALMIDE_CI_SLICE`), where every proposal is still judged and the count is
+printed with no verdict against the floor, so evidence lost outside the
+slice shows on the push to develop, not on the PR. The same holds for the
+two floors below. Trusted for it: the meaning the proof
+gives nine instructions (`usem` / `bsem`: i32 add, mul, shl, div_u, shr_u,
+ge_u, i64 ge_u, wrap, extend_u), that any other one-byte numeric
+instruction is a function of its operands, that a load reads memory and
+changes nothing, and that an arm with no branch that ends in `unreachable`
+does not fall through; that a window's bytes are bytes `[lo, hi)` of the
+module with `lo` and `hi` instruction boundaries of one function body at one
+control depth, which is no longer the cutter's word alone
+(`proofs/check-shipped-slices.sh`, below); and, as everywhere here, that the base
+is a live block whose word at `+ 4` is its payload length. An access whose
+count was read before a loop, or with a copy-on-write judge's call in front
+of it, is not a window and stays with the rules above.
+
+ACCESSES INTO A BLOCK JUST ALLOCATED, FROM THE BYTES ALONE
+(`proofs/GuardFresh.v`). The init and fields rules above are almide-anchor-check's,
+and they hold an event to an instruction by shape. For the commonest of those
+accesses the kernel judges the shipped bytes itself. Where a function
+allocates a constant size into a local (`i32.const n ; call $alloc ;
+local.set x`, or `local.tee`), leaves that local alone, and then reads or
+writes at `x` plus a constant, `GuardFresh.v` takes three consecutive byte
+strings: it decodes the first (`fresh_pre`), scans the second with the
+length of every instruction (`scan_keep`: none assigns `x`, the nesting never
+drops below its starting depth and ends at it; calls, stores and whole
+blocks may lie there), and runs the third symbolically in the window
+language. `fresh_sound`: if `fresh_ok` accepts, the first string decodes to
+the allocation of `n` bytes into `x`, the scan holds, and every run of the
+third string that reaches its access (any locals, globals, memory and stack
+beneath, with 32-bit wrap-around) touches only `[p, p + 12 + n)`, for `p`
+the value of `x` when the third string starts, as long as that range lies in
+the 32-bit address space. No witness is read, and the anchor file gives one
+number, the allocator's function index. `proofs/structural-wall.sh` has the
+cutter (`almide-anchor-check --fresh`, fresh.rs) propose EVERY access of the
+shape, testing no bound, and the Rocq kernel compute `fresh_ok` on each
+distinct triple (`proofs/check-shipped-fresh.sh`): a store past its block is
+a proposal the kernel refuses and fails the gate, and so does a count below
+the leg's floor (`proofs/shipped-fresh-floor.txt`; on a full run, as for the
+windows floor above). Trusted for it: what the
+window language trusts above; that an instruction the scan lets through
+leaves the local alone (only `local.set` and `local.tee` assign one) and
+that the third string is reached only through the first, an argument from
+the instruction set and structured control and not a theorem; that the
+three strings are consecutive bytes of one function body cut at instruction
+boundaries (`proofs/check-shipped-slices.sh`, below, re-derives them); that
+the function at the allocator's index
+returns a block of `12 + n` bytes, which `proofs/check-shipped-routines.sh`
+ties to the proven allocator tree, itself proved over unbounded integers;
+and it says nothing about whether the block is still live at the access. An
+access through a copy of the pointer, into a block of computed size, or
+with the allocation at another control depth is not proposed and stays with
+the rules above.
+
+THE READS A LOOP'S EXIT TEST GUARDS, FROM THE BYTES ALONE
+(`proofs/GuardLoop.v`). A `for` over a list or a string reads the count once,
+before the loop, into a local, and every turn tests its counter against that
+local and leaves the loop when it is not below; no window holds both the
+length read and the access. `GuardLoop.v` takes four consecutive byte
+strings: the capture (`local.get b ; i32.load 4 ; [i32.const s ; i32.div_u ;]
+local.set n`), everything up to the exit test, the test and the access (a run
+in the window language, in which a `br_if` is read as an exit: past it its
+condition was zero), and everything from there to the `end` of the outermost
+block opened since the capture. `loop_core` decodes the capture (`loop_pre`),
+runs GuardWindow's check on the capture's instructions followed by those of
+the test and the access, and scans every other instruction with its length
+(`scan_keep`: none assigns `b` or `n`, the nesting closes what it opened and
+never leaves the block the capture stands in). `loop_sound`: if `loop_core`
+accepts, the capture decodes, the scans hold, and from ANY locals in which
+`n` holds what the capture would store there (any globals, any memory, any
+stack beneath, with 32-bit wrap-around), every run of the test and the
+access that reaches the access touches only the payload that memory's
+length word gives the block at `b`, as long as it lies in the 32-bit address
+space. `loop_class` then computes, with no theorem of its own, which of
+three things stands behind the length word at the access being the one the
+capture read: no instruction in between writes memory or calls (pure), the
+capture is preceded by `local.get b ; call $inc` (held), or local `b` is read
+nowhere in between but for the access, whose run assigns no local and leaves
+nothing computed from `b` on the stack (kept). No witness is read, and the
+anchor file gives one number, the increment routine's function index.
+`proofs/structural-wall.sh` has the cutter (`almide-anchor-check --loops`,
+loops.rs) propose every access addressed by the captured block's local and
+the tested counter, testing no bound, stride, offset or width, and the Rocq
+kernel prove each distinct proposal's class (`proofs/check-shipped-loops.sh`):
+a count of accepted reads below the leg's floor fails the gate (on a full
+run, as for the windows floor above), and so do more reads with nothing
+behind the length word than the leg's first ceiling and more reads whose
+core the kernel refuses than its second (`proofs/shipped-loops-floor.txt`;
+the ceilings are judged on a slice too, a slice being part of the list). The
+refusals the corpus holds are loops
+that count bytes and read 4- or 8-byte elements: in bounds because length
+and counter are multiples of the element size, which the rule does not know
+and so does not accept.
+Trusted for it: what the window language trusts above; that the scans' table
+reads each instruction's length as the binary format has it; the step from
+"no instruction in between assigns `b` or `n`" to "at the test `n` holds the
+captured count", an argument from the instruction set and structured control
+and not a theorem; that the strings are consecutive bytes of one function
+body cut at instruction boundaries (`proofs/check-shipped-slices.sh`, below,
+re-derives them); for a held loop, that no
+routine writes the length word of a block with a second holder and that the
+share is not given up inside the loop (the ownership witness's subject), and
+that the function at the increment's index is the proven routine
+(`proofs/check-shipped-routines.sh`); for a kept loop, that code which was
+not handed what `b` holds reaches the block only through another reference
+(another local may hold the same address), that such a reference makes the
+block shared, and that no other store lands on its length word — what the
+anchor check's own Count rule assumes;
+and, as for a window, that `b` is a live block whose length word does not
+exceed its payload. A read guarded by another shape (a cursor walked to an
+end pointer, a countdown, a bound that comes from an enclosing test) is not
+proposed and stays with the rules above.
+
+WHERE THE JUDGED BYTES ARE (`proofs/check-shipped-slices.sh`). The three
+gates above hand the kernel byte strings that almide-anchor-check cut out of
+an artifact by the decoder library's offsets, and each theorem is about those
+bytes run as instructions of one function. That they are such a run was the
+cutter's word. `proofs/structural-wall.sh` now has a second decoder, written
+in the gate's own script with no library (the module's sections, the code
+section's bodies, every instruction's length), re-derive every proposal from
+the artifact: the function and the access exist and the access is a load or
+a store; the strings, end to end, are the module's bytes inside that one
+body; each starts where an instruction starts; a window stays at its
+access's control depth. On every run the wall then alters one proposal at a
+time (a start or a cut moved inside an instruction, a byte changed, another
+function named, a module's block removed) and requires each forged dump to
+be refused for its own reason. Not a proof: two decoders agreeing. Trusted
+for it: that no instruction's length is wrong in both tables the same way.
+The same script holds each module that has a proposal to ONE memory, unshared
+and with 32-bit offsets, read from its import and memory sections: the three
+rules take a load or a store to be an access of the one linear memory no
+other thread writes, and the kernel is shown neither section. Two forged
+modules (a second memory added; the memory made shared) are refused on every
+run. This is this script's reading of two sections, not a proof.
+
+**The passes after the emitter.** A module ships after the stock-WASI
+transform (`crates/almide-wasi/src/lib.rs`: the `almide.*` imports become WASI
+imports and shims, calls are renumbered, and `i32.const 1; call proc_exit` is
+put in front of every `unreachable`) and the prune
+(`crates/almide-wasi/src/prune.rs`: dead functions and globals are dropped
+and the rest renumbered; it is the transform's last step). Both run after
+the emitter has recorded the witness's events, and after
+`proofs/check-structural-bytes.sh` compares the emitter's four runtime
+routines with the lists `StructuralDecode.v` transcribes. So the realization
+theorems are about bodies that do not all ship byte for byte: on the
+1059-fixture certified corpus `$free` ships as its list in every module that
+has it (1011), `$inc` in 498 of 827 (another global index in the other 329),
+and `$dec_flat` (1008) and `$alloc` (1002) in none, each with an exit call
+in front of every trap. What is checked on the shipped bytes:
+`almide-anchor-check` (proved.rs) reads the four lists out of the proof
+script and holds to them the function the anchor file names as `alloc`, the
+`rcfns` line's rc_inc, and the two routines its `proved` line names. It
+tolerates three differences: a function or a global index renumbered the
+same way at every place in the four bodies; any constant where the list has
+the out-of-memory report's address; and the exit call in front of a trap
+when it names the imported `proc_exit`. Any other difference refuses the
+module, and so does an anchor file with an `rcfns` line and no `proved`
+line. That check is fast, unverified Rust, and it compares. What is PROVED
+of the shipped bytes: `proofs/StructuralShipped.v` defines decoders for the
+shipped forms (an index is bound and reported in its role instead of
+compared with a constant; `i32.const 1; call x; unreachable` is read as the
+trap; a function or global index is read as the LEB128 number it is) and
+proves that, for every index, the shipped forms decode to the same trees as
+the emitted lists. `proofs/structural-wall.sh` then has the Rocq kernel
+check, for every artifact it judges, that the artifact's own bytes decode to
+those trees with one global in the `$line_end` role in `$inc` and
+`$dec_flat`, `$dec_flat` freeing through the function whose bytes decode as
+`$free`, and every inserted exit call naming the `proc_exit` import
+(`proofs/check-shipped-routines.sh`). The realization theorems therefore
+reach the bytes that ship, for the artifacts the wall judges. Writing those
+decoders exposed a fault in `StructuralDecode.v`'s own: its allocation
+decoder spelled the constant tested after `memory.grow` with the
+out-of-memory address parameter. The emitter writes 0 there, and the two
+agree only at the probe address 0, so that decoder read the emitter's dump
+and no real program's `$alloc`. It is corrected, and the body at address
+1024 is a theorem. TRUSTED: what the imported `proc_exit` does before the
+trap that still follows it (control cannot continue past the `unreachable`,
+but a host function runs with the exported memory in reach, and the trees do
+not model it); that the globals bound in the `$line_end` and bump-frontier
+roles hold what the model says they hold (a naming, as indices 3 and 1
+were); `tokens`, the instruction tokenizer the shipped-form decoders read
+through; and the two passes' effect on every function no located event
+names (a located event is carried through the transform's map and held to
+the instruction it then names, so a wrong relocation fails the anchor check;
+code no event names is not looked at).
+The direct component routes (`to_p2`, `to_p3`, `to_p3_service`) run their
+own transforms; what those do to the four routines has not been measured.
 
 **The native leg (#4006).** For the programs the verified native renderer
 renders (the grow-only `proofs/native-verified-floor.txt` subset of
@@ -485,8 +725,9 @@ strings and Bytes/Matrix handles. Neither proves properties of host code.
 Fallible mutable and nominal adapters, and every other foreign address,
 still refuse the v1 route.
 
-**A Region lent to an `@extern(rust)` call on native.** When a program
-passes an `ffi` Region to an `@extern(rust)` fn, the native v1 render keeps
+**A Region lent to an `@extern(rust)` or `@extern(c)` call, or by the C
+caller of an `@export(c)` fn, on native.** When a program
+passes an `ffi` Region to an `@extern(rust)` or `@extern(c)` fn, the native v1 render keeps
 the Region's memory in the runtime's `AlmideFfiBlock`: one fixed-size `Rc`
 allocation of `Cell<u8>` that every copy of the Region shares
 (`native_region.rs`; `runtime/rs/src/ffi.rs`). The call passes
@@ -497,10 +738,24 @@ foreign code may read and write `[ptr, ptr + len)`; the block is fixed-size,
 kept alive by the Region argument, and neither moved nor freed during the
 call; the host stays inside that range and keeps no pointer after it
 returns. Almide's own reads and writes of the block are bounds-checked safe
-code. The ownership witness sees the block as an ordinary counted value. A C
-binding, an export, a Region inside another value, a returned, written-back
-or callback Region, and a host call that takes the address itself are
-refused, so this is the one place a block's address leaves Almide. Target-priority tests use deliberately different fallback bodies so
+code. The ownership witness sees the block as an ordinary counted value. An
+`@export(c)` fn's Region parameter (ADR-0031 amendment A2, C-452) is the same
+block in the other direction: its crate-root adapter copies the C caller's
+`len` bytes at `ptr` into a fresh block (`almide_rt_ffi_block_lend`), lends
+the fn a Region over it, and after the call stops the process if a copy of
+the Region is still held, else copies a `@region(out = p)` parameter's bytes
+back to `ptr` (`almide_rt_ffi_block_lent_end`). Two things are TRUSTED there,
+and nothing checks either (owner ruling 2026-11-27):
+(1) the pointer and length the C caller passes describe memory that really
+exists and stays alive until the call returns — readable, and writable too
+for a `@region(out = p)` parameter; (2) the C caller does not read or change
+that memory while the Almide fn runs — the fn works on a copy taken when the
+call starts, and its writes reach the caller's memory only when it returns,
+so a caller that looked at the buffer mid-call (from a callback, another
+thread) would see the old bytes. A C Region return (`@region(len, release)`), a Region inside
+another value, a returned, written-back or callback Region, and a host call
+that takes the address itself are refused, so these are the places a block's
+address or bytes cross the boundary. Target-priority tests use deliberately different fallback bodies so
 an inliner cannot silently substitute them for the selected foreign call.
 
 **Native test harness.** Checked test bodies and their reachable helpers enter
@@ -804,431 +1059,41 @@ TRUSTED: the runtime unix code itself (descriptor bookkeeping, `sendmsg` /
 `spec/embedded_cross/net_unix_*.almd` and `net_huge_read_lengths.almd`
 fixtures, not proven.
 
+**Native row host calls.** (Decision row verify.native-calls-hosts, 2026-11-26.)
+Every other capability module's host ops (`process`, `http`, `net`, `env`,
+`io`, `datetime`, `random`, `testing`, `uuid`) are called by a program on the
+certified native render as the runtime functions their host-op rows name —
+the code the standard native build compiles, carried as ordinary floor
+bodies. NEWLY TRUSTED is nothing the project did not already trust: these
+are the same runtime bodies, and their capabilities are counted at the call
+as before. What changes is that each such call is now RECORDED: the set is
+DERIVED from the host-op table (`host_ops::native_row_host_calls`: per module
+of `CAP_MODULES` with no class above, in that order, each row's runtime
+symbol once), a call is recorded by its row's id after the fs and unix sets'
+ids, and `NativeCalls.hosts_ok` accepts an id below the length of
+`native_host_calls` (fs, unix, then this set). A host call no set names gets
+the out-of-range id and is refused. `tests/native_fs_host_calls_test.rs`
+holds `NativeCalls.native_row_host_calls` and almide-verify's copy to the
+derivation. TRUSTED: the runtime code of those modules (tested on both legs
+by the cross-target corpus, not proven).
 
-## Historical implementation progression (retained evidence)
+**Bundle coverage.** (Decision row verify.bundle-coverage, 2026-11-26.) A
+version-8 certificate bundle over a wasm module names, per defined body of
+the artifact, the source functions whose sealed body it is, or `*`; and the
+certified functions whose body was pruned. `almide-verify` (`coverage.rs`)
+counts the artifact's code-section entries itself and refuses a record of
+another length, a name no witness or `uncertified` record covers, and a
+certified function the record places nowhere, so a source function the
+producer dropped from the bundle while its body shipped under its name is
+refused, not left out of the verdict. NEWLY TRUSTED: that a `*` body is a
+runtime routine the emitter writes (an allocator, a release, a helper), not a
+source function, and that a function placed as unshipped was pruned. The
+producer reads both off the bodies it sealed (`witness_anchor.rs` names a
+body at its seal; the bundle finds it in the shipped module by the digest the
+seal took and the function map of `to_wasi_mapped`); the verifier, which links
+no wasm decoder, cannot check either.
 
-The following brick-by-brick narrative records the earlier MIR/incumbent
-renderer work. Its corpus counts, pending work and references to the removed
-`check-wasm-bytes.sh` are historical, not current shipping guarantees. The
-incumbent was retired in #2761; its `Wasm*` theorems remain model theorems.
-Current structural-runtime byte grounding is `check-structural-bytes.sh`,
-artifact/witness checking is `structural-wall.sh`, and the native subset is
-checked by `native-wall.sh`. The current trace-model limits are stated above;
-use the receipt for the exact certified set and trusted boundaries.
-
-The earlier progression described its scope as follows:
-
-- **The flight-grade property SET is complete on the value-semantics subset**:
-  RC balance (the TEMPORAL clause of `MemorySafe`, see below), name totality, capability bound (incl. transitive),
-  type-concretization, memory-model leak-freedom, reuse soundness (a `Reuse` acts
-  only on a UNIQUELY-owned object — no aliased in-place reuse), free-list
-  reuse-safety (a valid allocation never returns a currently-LIVE block — no
-  reuse-after-free, `FreeList.alloc_not_live`), region-reset safety (a
-  `RegionSave`/`RegionRestore` window preserves the allocator invariant across an
-  ARBITRARY body, so the frontier reset leaves NO free-list entry pointing into the
-  reclaimed region and reuse-safety survives the reset —
-  `FreeList.region_window_reuse_safe` /
-  `FreeList.region_reset_leaves_no_free_into_the_region`), PINNED_RC immortality (a
-  block allocated by `$alloc8` / `__alloc_pinned` — every host-written WASI buffer
-  and the preopen tables — is, over an ARBITRARY run, never freed, never on the
-  free-list and never returned by `$alloc`, and survives a region reset:
-  `FreeList.pinned_stays_immortal_forever` / `FreeList.p_region_reset_preserves_PINV`;
-  this is the invariant C-042 violated), the COUNT side of reuse (a block handed back
-  off the free-list carries NO stale reference count — it arrives at exactly 0,
-  `FreeListRc.reuse_hands_back_a_zero_count_block` — and the constructor's store
-  leaves it at exactly `RC_INITIAL` = 1, `FreeListRc.reuse_restores_rc_1`; the
-  free-list holds only zero-count blocks and the live set only positive-count ones
-  over an ARBITRARY run and across a region reset, so a double release provably
-  TRAPS on the `$rc_dec` sentinel — `FreeListRc.double_release_traps` /
-  `r_region_reset_preserves_RINV`), copy-on-write alias-safety
-  (`MakeUnique` yields a uniquely-owned block — no aliased in-place mutation,
-  `CowSafety.make_unique_yields_unique`), byte-binding table + the `$rc_dec` /
-  `$rc_inc` instruction-trees realizing `rt_dec` / `rt_inc` (`WasmRcDec`) + the
-  rc_inc instruction tree encoding to the REAL wasm bytes (`WasmEncode`, grounded
-  against wat2wasm) + those real bytes EXECUTING to `rt_inc` on a wasm stack
-  machine + the FULL `$rc_dec` bytes' SAFETY — no double-free AND leak-freedom —
-  executed on the renderer's real bytes by a general interpreter (`WasmExec`),
-  operand-stack balance, and termination of the loop-free fragment — all
-  kernel-checked and axiom-clean (161 audited theorems). What remains is DEPTH (the byte-binding ISA layer; and
-  the RENDERER realizing the free-list/`rc_inc` — its safety MODEL is now proven,
-  so that slice REFINES a proof rather than adding trusted runtime) and BREADTH
-  (lowering beyond the subset: control flow, closures, stdlib) — not new properties
-  on the subset.
-- **The MIR-lowering WALL is empirically verified over the WHOLE v0 corpus**
-  (`proofs/corpus-wall.sh`, in `make verify-trust` → CI). The entire v0 spec
-  corpus (465 `.almd` files, 4195 functions reaching MIR) is driven through the
-  REAL frontend → `lower_function`, and two soundness invariants are asserted on
-  real source, not just hand-built MIR: (1) **the wall** — `lower_function` is
-  TOTAL over the corpus: every function is `Ok` (in-profile) or an explicit
-  `Unsupported` (walled); **zero panics, zero undetected refusals** (a program
-  outside the value-semantics subset is rejected with a reason, never quietly
-  mislowered); (2) **accept ⟹ safe on ALL THREE proven properties** — the
-  kernel-proven checker re-verifies EVERY in-profile function's witness and
-  ACCEPTs for ownership (no double-free/leak, `check_sound`), name totality (no
-  dangling MIR reference, `check_names_cert_sound`), and capability bound (no
-  undeclared host effect, `check_caps_cert_sound`). Witness granularity differs
-  by property and the gate respects it: the ownership checker FOLDS over heap
-  objects (one fold over the whole stream), while the name/capability checkers
-  parse a SINGLE `<superset>|<subset>` witness, so those are re-verified one
-  function at a time (a batched file would wrongly fold every function's ids into
-  one superset — surfaced and encoded while building this gate). This is the
-  step-4 "continuous corpus
-  verification = the definition of parity" in its honest first form: it does NOT
-  yet claim the *completion definition* (the proven profile accepting the full
-  corpus), it establishes the *mechanism* that measures progress toward it and
-  proves the boundary is a wall, not a hole. **Today's honest coverage: 4083/4195
-  functions in-profile (97%) for ownership+names (caps-VERIFIED is the lower, parity-binding 3528 — see caps note)** (the value-semantics subset,
-  plus **`Range` values, CLOSURE values, and unresolvable `Method`/`Computed`-target calls** (`f(0..n)`,
-  `var g = (x) => …`, `obj.method()`, `(g)()` — a `Range` and a CLOSURE value (a fresh heap env) are fresh values; an unresolvable callee
-  (dispatch / closure value not known here) is modeled as a DEFERRED fresh value (a
-  heap `Alloc{Opaque}` / scalar `Const`), its receiver's/args' calls captured but the
-  method/computed call itself ELIDED, so the `ir_calls > mir_calls` gate taints the
-  function caps-unverified — honest, the callee's capabilities are unknown), plus
-  **error operators** (`e!`/`e?`/`e ?? d`/`e?.field` yield a FRESH value — the
-  unwrapped/defaulted/mapped result, deferred like every Opaque; the operand's
-  calls are captured. Almide has NO `try`/`catch`: `e ?? d` (unwrap-or-default),
-  `e?` AS `ToOption` (`Result → Option`) and `e?.f` (optional chaining) are TOTAL
-  value maps with NO control flow — always safe to defer. **`e!` (`Unwrap`) and the
-  effect-fn auto-`?` (`Try`) EARLY-RETURN `Err`**, and that early return was a v0 WASM
-  codegen LEAK: the Err path is a bare `return_` that jumps PAST the function's
-  scope-end heap frees (the Perceus rc_decs sat only at the terminal `Ret`), so a heap
-  local live at the early return leaked (Rust was always leak-free: `e!`→`?`→scope-exit
-  `Drop`). A deferred-continue cert is balanced (the checker proves it no_leak), so
-  certifying that shape would have been **accept-but-unsafe**. **FIXED** (the underlying
-  v0 bug, not merely walled): the wasm emitter now frees the heap locals LIVE at each
-  `Try`/`Unwrap`/`Fan` Err-path `return_` before it propagates — `emit_early_return_decs`
-  reads Perceus's own rc_dec liveness (a running owned-heap set, push on heap Bind / pop
-  on RcDec, excluding env-borrows + donate-only `__*` temps; the returned Err ptr is a
-  scratch temp, never freed). Empirically verified leak-free (a 100k-iteration ×100KB
-  err-loop completes instead of OOM-ing) AND double-free-free (the whole 260-file wasm
-  corpus + the cross-target byte gate stay green). So the early-return shape now LOWERS
-  on both targets, faithful — the move/consume model never moves a user heap local
-  without a Dec (alias-by-RcInc, verified), so the running set is the exact live set.
-  See docs/roadmap/active/v0-unwrap-early-return-leak.md), plus
-  **destructuring patterns** (a `match` arm's `Some(x)`/`Ok(v)`/`Foo(a,b)` and a
-  `let Foo{..}=`/`let (a,b)=` bind their payloads CONTAINER-GRAIN — a heap binding
-  aliases the whole subject (`Op::Dup`, reusing the proven `a` event; element/payload-
-  PRECISE identity needs the layout brick, deferred like every Opaque), a scalar
-  binding is a `Const`; a record shorthand field is walled),
-  plus **higher-order pure combinators** (`list.map`/`filter`/`fold`/… with a
-  closure, in VALUE or EFFECT/statement position — a pure combinator INVOKES the
-  closure during the call and discards it, so it never escapes; the closure
-  ARGUMENT is handled by its CAPABILITY (a `Lambda` body's calls, a
-  `ClosureCreate`/`FnRef` callee → effect markers, so the closure's caps reach the
-  witness and the `mir<=ir` gate taints a nested-higher-order/unanalyzable body)
-  with its value DEFERRED and captures BORROWED; an OPAQUE function value
-  (unanalyzable caps) is WALLED; a value result is fresh-owned, a Unit/scalar effect
-  result carries no ownership, a discarded heap result is allocated and dropped),
-  plus **`for`/`while` loops** (a PER-ITERATION scope frame makes one modeled
-  iteration internally balanced ⟹ N runtime iterations are leak-free for any N, NO
-  loop op; a heap iterable is borrowed or materialized via `lower_call_args`, the
-  loop variable aliases the container per iteration (`Op::Dup`, container-grain) or
-  is a scalar `Const`; a `break`/`continue` (nullary, value-less, label-less — Almide
-  has no `break x`/`return`) over a SCALAR-only frame is admitted as a no-op (the frame
-  holds no heap handle, so a real early exit skips no Drop = no leak on either target),
-  but over a HEAP frame (a heap loop variable's `Op::Dup`, a heap body local) it is
-  WALLED — the v0 wasm backend frees AFTER the break branch target, so a real early exit
-  would LEAK the per-iteration heap handle (an accept-but-unsafe case caught by
-  adversarial verification, not shipped); a heap reassignment — the loop
-  ACCUMULATOR `acc = acc + [x]` — is DEFERRED, not rebound: `acc` keeps its still-live
-  pre-loop handle across iterations, so no iteration drops a handle a later iteration
-  reads (memory-safe; the accumulation itself is deferred like every Opaque) and is NOT
-  a frame handle, so a scalar loop + heap accumulator + break is admitted; a scalar
-  reassignment `i = i+1` is admitted), plus **`if`/`match`
-  control flow** (statement / scalar- / Unit- / HEAP-tail and
-  heap-bind position — arms LINEARIZED into the flat op stream with a per-arm scope
-  frame, NO branch op: since brick 5a the per-arm discipline is CHECKED, not trusted —
-  arms must AGREE on each object's leaving count (the branch-grouped cert `{…|…}` +
-  `verify_ownership`'s branch join; release parity inserts the compensating
-  sibling-arm Drop when one arm moves an outer handle out); the
-  result is one merged slot the caller emits — discarded (Unit/statement), a `Const`
-  (scalar), or a fresh `Alloc{Opaque}` (heap, memory-safe by construction, its value
-  CONTENT deferred like every Opaque); a heap `match` subject is MATERIALIZED (a
-  fresh value into an owned temp dropped at scope end, a tracked var borrowed); a
-  payload-binding pattern binds container-grain (see below); an arm guard is WALLED; an
-  arm that reassigns a HEAP variable is DEFERRED — the var keeps its pre-branch handle,
-  so a post-branch read never dereferences a handle the arm dropped (no path-dependent
-  UAF)), plus
-  **tuple destructuring** (`let (a,b) = (x,y)` component-wise, or `(a,b) = t`
-  aliasing the container per component), **field/element assignment** (xs[i]=v / r.field=v → MakeUnique copy-on-write), **println of any heap arg** (`println("x")`/`f()`/`a++b` materialized + borrowed — reaches Stdout so caps-unverified, honest), and **reassignment** — `x = v` rebinds `x`; the old binding rides to scope-end
-  and is dropped exactly once (a conservative lifetime extension, never a
-  double-free); a read of the old `x` inside `v` borrows the still-live old
-  handle (lowered before the rebind), never a UAF. Also incl.
-  plus **field/element extraction** — `xs[i]` / `r.field` / `t.0` / `m[k]`: a
-  scalar result is an unambiguous copy → `Const`; a HEAP result ALIASES the
-  CONTAINER via the existing `Op::Dup` (the v1 container-grain field access) — the
-  extracted value is a second handle on the whole container, which keeps it alive
-  for the value's lifetime (a conservative lifetime widening, never a UAF), reuses
-  the proven `a`/alias event so the Coq checker + backing gate are UNCHANGED, and
-  honestly defers field-PRECISE aliasing (the value's own object) to the layout
-  brick (LayoutId is a placeholder today); a nested-container extraction (`a.b.c`,
-  no single tracked `src`) stays walled. Also incl.
-  expression-bodied functions, direct heap-literal returns, direct
-  named-call-result returns, functions taking **borrowed heap parameters**,
-  **first-order pure stdlib `Module` calls**, **nested CALL arguments** —
-  `f(g(x))` / `assert_eq(g(x), …)` materialized into an owned temp, borrowed into
-  the outer call, dropped at scope end — **literal CALL arguments** — `f("x")` /
-  `f([1,2,3])` / `f(3.14)`, a heap literal via `Alloc` or a scalar literal as a
-  `Const` — **Option·Result constructors** — `Some(x)` / `Ok(e)` / `None` /
-  `Err(e)`, heap variants materialized like a container literal — and **BinOp /
-  UnOp** — `a+b` / `s1++s2` / `-n`, a FRESH computed value (heap concat via
-  `Alloc`, scalar arithmetic/logic as a `Const`; operands carry their own
-  ownership, value-semantics so the result is never an alias)); the rest are
-  walled with a per-feature
-  `Unsupported` histogram that names the next surface to admit (largest buckets
-  now name exact stdlib functions: `list.map`/`filter`/`fold` with a closure
-  argument — the higher-order brick — and call-as-argument materialization).
-  **Stdlib `Module` calls use a PURE-ONLY admission**: a `<module>.<func>` call
-  lowers to an `Op::CallFn` only when first-order (no closure argument) AND the
-  callee is provably PURE (reaches no host capability). This is forced by
-  capability soundness: the proven checker derives `used` capabilities only from
-  `Op::Call`'s typed `RtFn`, so a `CallFn` to an effectful stdlib name would
-  silently omit its capability from `used` = accept-but-unsafe. Pure callees reach
-  the empty capability set, which the empty `used` witness faithfully represents;
-  effectful (`fs`/`http`/`net`/`io`/`env`/`process`/`random`/`zlib` via the
-  `effect fn` keyword) and impure-plain (`datetime`/`args`/`mem`/`testing` — host
-  reach WITHOUT the keyword) and higher-order calls are WALLED, never lowered. The
-  purity registry (`crates/almide-mir/src/purity.rs::PURE_MODULES`) lives entirely
-  in the untrusted emitter; a **drift gate** (`proofs/check-stdlib-purity-registry.sh`,
-  in `corpus-wall.sh`) re-derives the effectful set from `stdlib/*.almd` and fails
-  if any admitted module ever gains an `effect fn`, or if a stdlib module is left
-  unclassified — so a pure→effectful drift cannot silently ship. **The capability
-  property is checked TRANSITIVELY and honestly SCOPED to Stdout.** A function's
-  empty capability witness is only emitted (claimed caps-safe) when a conservative
-  fold (`certificate::reaches_capability_or_unknown`) proves it reaches no Stdout
-  across every `Op::CallFn` edge: an in-profile callee is folded; a pure stdlib
-  `Module` call, a variant constructor, or a known Stdout-free builtin
-  (`assert*`/`eprintln`/`panic`/`to_string` — these reach stderr/abort, NOT
-  Stdout) is free; ANY other unknown callee (a walled or cross-file user function)
-  TAINTS, so the function is reported `caps-unverified` (3528/4083 verified, 555
-  unverified) rather than falsely accepted. **The gate verifies the REAL
-  capability-bound property `reachable ⊆ declared`** (exactly what
-  `proofs/CapabilityBound.v` proves), not a degenerate "reaches no capability at
-  all". `lower_function` lowers each function's effect signature into a
-  `declared_caps` bound — an `effect fn` declares `{Stdout}` (the one modeled
-  cap), a pure `fn` declares ∅ — and the classifier folds the transitive
-  *reachable* cap set (`certificate::reachable_caps_or_tainted`, returning `None`
-  on any taint and `Some(set)` only when every edge is analyzable), then emits
-  `<declared>|<reachable>` for the proven `check_caps_cert` to re-verify
-  `reachable ⊆ declared`. So an effectful function is VERIFIED AGAINST ITS OWN
-  declared bound (a printing `effect fn` is accepted because it declared the
-  Stdout it uses), not merely excluded for touching a capability. A function that
-  reaches a capability it did NOT declare — e.g. a non-`effect fn` that prints,
-  since the frontend `is_effect` flag does not cover every Stdout reach — fails
-  `reachable ⊆ declared` and is conservatively caps-unverified, never falsely
-  accepted. **A call ELIDED by Opaque lowering** (a list element, ctor payload,
-  BinOp operand, or scalar value — its sub-expressions are not lowered) is a
-  second caps blind spot the fold cannot see. `lower::record_elided_calls` SURFACES
-  each such call as a bare EFFECT MARKER `Op::CallFn{dst:None, args:[], result:None}`:
-  the existing handlers treat a result-less, dst-less call as a PURE EFFECT — it
-  emits NO ownership event and references NO value (so ownership/name witnesses and
-  the `+1`-backing gate are unchanged), yet the caps fold matches it by NAME and
-  folds the callee transitively. Only a SOUNDLY-modelled call is surfaced — a
-  first-order `Named` call (the fold opens or honestly taints it) and a first-order
-  PURE `Module` call; a higher-order / effectful-`Module` / `Method` / `Computed`
-  call is left elided so the gate keeps the function tainted (no FALSE de-taint).
-  SOUNDNESS BACKSTOP: a marker is recorded only at a wholesale-elided position, so
-  the MIR call count can only rise TOWARD the IR's — the corpus gate asserts
-  `mir_calls <= ir_calls`, making a double-count (the one way a marker could mask a
-  real elision and falsely de-taint) a WALL BREACH, structurally impossible to
-  ship. A function whose source STILL has more call nodes than its MIR (an
-  un-materializable elided call), or any transitive caller of one, stays
-  conservatively TAINTED — so the caps-verified count is HONEST, never over-claimed.
-  This closes the direct-witness hole
-  (`reachable_caps`'s honest-scope: an unknown callee contributed ∅). HONEST
-  SCOPE: only `Capability::Stdout` is modeled, so the property is "no undeclared
-  **Stdout** effect"; stderr, abort, fs, net are real host effects not yet named
-  (a wider `Capability` set + frontend-lowered `declared_caps` is a later brick).
-  **Heap parameters use
-  a BORROW-BY-DEFAULT calling convention** (the caller owns the reference; a param
-  contributes no owned `+1` to the certificate). This is the only convention sound
-  under the current runtime: an owned-param `+1` would be SYNTHETIC — unbacked by
-  any runtime `Alloc`/`rc_inc` — the gate-blind use-after-free class. Returning or
-  releasing a borrowed param without first acquiring its own reference (a `Dup`)
-  is explicitly walled (`returning a borrowed param directly`), and its
-  certificate would be a release at rc 0 which the proven checker faults. A
-  **non-recurring backing gate** (in `corpus-wall.sh`, mirrored by a unit test)
-  asserts every certificate `+1` is backed by a real `Alloc`/`Dup`/heap-result —
-  so re-introducing a synthetic param ownership is structurally impossible to
-  ship. Note: the proven Coq checker is UNCHANGED by this brick (only the cert
-  *emission* dropped the unbacked param `i`), so the checker-size invariant holds.
-  Coverage is REPORTED, never gated on a brittle exact count — only the soundness
-  invariants are hard, plus an anti-collapse floor (≥1 in-profile witness must
-  reach the checker, so a silent coverage collapse to zero fails the gate).
-- **Index-bounds memory safety — a found-and-walled hole.** The ownership checker
-  proves the RC properties but does NOT check list-index bounds; the renderer's
-  `$list_set`/`$list_get`/`$elem_addr` did no bounds check either, so an
-  out-of-range index would compute an address OUTSIDE the block and a store there
-  would CORRUPT memory — an accept-but-UNSAFE hole (a different memory-safety axis
-  than RC). CLOSED with a WALL (not silent): `$elem_addr` now traps (`unreachable`)
-  on `idx < 0 ∨ idx ≥ cap`, so every element access is bounds-checked and OOB is a
-  controlled halt, never corruption (verified on wasmtime: OOB traps, in-bounds does
-  not; the value-semantics output is byte-unchanged — all real accesses are
-  in-bounds). The SAME audit closed a second unbounded-write gap: `$print_list`
-  built the output line in a fixed buffer `[SCRATCH_ADDR, HEAP_BASE)` with no bound,
-  so a very long list would overflow the line into the heap — it now traps before
-  appending an element that would cross `HEAP_BASE` (the print-buffer wall). The
-  deeper fix — the checker REJECTING OOB statically (a wall at check time, not run
-  time) — is a later brick; today the runtime trap is the wall.
-- **The wasm renderer is in the RC regime (A1.1b): it emits a release per drop.**
-  A `Drop` now renders as `call $rc_dec`, decrementing the refcount cell (laid at
-  heap offset 0 by the A1.1a relayout = `RuntimeModel.RC_OFFSET`) to 0 — so the
-  binary actually FREES at the cell level. The safety basis moved accordingly:
-  no longer `eager_copy_refines_safety` (the artifact is no longer Dec-free) but
-  `RuntimeModel.balanced_cert_no_memory_fault` — an accepted (balanced)
-  certificate has no double-free in the memory machine — together with
-  `balanced_cert_frees_in_memory` — its cell ends FREED (rc 0). Both are already
-  kernel-proven and axiom-clean (this slice is pure proof-REUSE: no `.v` changed).
-  The per-build `validate_translation_perceus` V binds each witness drop to a
-  `call $rc_dec` byte (one release per drop, no fewer), so the proof transfers to
-  the REAL bytes; and the `$rc_dec` runtime SENTINEL traps a double-free at run
-  (`unreachable` on an already-0 cell — verified firing on wasmtime). So `C-SAFE`'s
-  no-double-free AND cell-level leak-freedom are now claimable for the EMITTED
-  artifact, not just the model. PHYSICAL reclamation is now REALIZED (A1.2-render):
-  `$rc_dec` at rc→0 returns the block to a free-list and `$alloc` reuses an
-  exact-size head, REFINING the proven `FreeList.v` model (`alloc_not_live`: a valid
-  allocation never returns a currently-LIVE block — no reuse-after-free). The
-  double-free sentinel is PRESERVED — the free-list link lives in the dead LEN field,
-  NOT the rc cell, so a re-release of a freed block still traps (verified: the
-  double-free trap test and a reuse test, `p1==p2` on alloc/free/realloc, both pass
-  on wasmtime; the value-semantics output is byte-unchanged). Since #909's third
-  sentinel that sentence is PROVEN, not merely verified: `FreeListRc.v` carries the
-  reference COUNT (as `RuntimeModel.read_rc`, the same cell the byte theorems write)
-  alongside the allocator, and proves `double_release_traps` — a free-list block
-  reads 0, so the sentinel fires — plus `reuse_restores_rc_1`, the alloc/store PAIR.
-  What stays TRUSTED is narrower than before and now EXECUTABLY gated rather than
-  asserted: that the emitter writes that `RC_INITIAL` store at every rc-managed
-  `call $alloc` site is checked by `almide-mir`'s
-  `every_rc_managed_alloc_site_initializes_the_rc_cell`, which enumerates all 16
-  `$alloc` sites in the renderer, requires each to initialize the rc cell or be a
-  named raw-scratch site (the proven `alloc_raw` category), and reads `RC_INITIAL`
-  out of the `.v` file so the constant cannot drift. HONEST scope of what is
-  SHARING is now REALIZED too (A1.3-render): `Dup` shares via `rc_inc` (no copy) and
-  `MakeUnique` is a copy-on-write (clone-on-shared — `rc_dec`-FIRST so the alias keeps
-  the original alive and no temp is needed, then `list_copy`), refining
-  `CowSafety.make_unique_yields_unique`. The rc cell now ACTUALLY tracks the abstract
-  refcount (1→2→1→0), exercising the proven rc machine (`WasmRcDec`/`RuntimeModel`),
-  with byte-unchanged value-semantics output. So A1's renderer is now FULLY real-RC —
-  share / cow / free-list / double-free sentinel — every piece REFINING a proof, zero
-  trusted runtime added. NOT yet done (perf/encoding, not safety): the free-list is
-  exact-size HEAD-match only (a mismatched-size freed block is not yet reused — missed
-  reuse, NEVER unsafe; size-classes / walking is a later slice); and the raw-BYTE
-  encoding of the instruction trees (A2's deferred heavy half).
-- **Byte-binding is partial.** The op→wasm-instruction TABLE is a formal Coq
-  object (`Translation.v`) and the runtime heap is modeled as a memory state
-  machine whose rc cell provably tracks the abstract refcount
-  (`RuntimeModel.mrun_tracks_exec`); `validate_translation` re-checks per build
-  that each op's pattern is emitted (a drop's is `call $rc_dec`) and
-  `validate_translation_perceus` that one release is emitted per drop. The model's
-  `RC_OFFSET = 0` now COINCIDES with the renderer's physical rc-cell offset (the
-  A1.1a relayout) and `call $rc_dec` writes that cell. **A2 first slice DONE
-  (instruction-tree level), `WasmRcDec.rc_dec_prog_realizes_rt_dec`**: the EXACT
-  `$rc_dec` instruction tree the renderer emits (modeled as data, with a small
-  operational semantics for the load/add/sub/store/trap fragment) provably computes
-  `RuntimeModel.rt_dec` — same trap (cell 0), same decrement. So the abstract
-  release the leak/no-double-free proofs use is what the emitted INSTRUCTIONS
-  compute, not a token. The byte ENCODING is now bound too (A2 byte slice,
-  `WasmEncode.rc_inc_bytes_encode_the_instruction_tree`): a Coq wasm-binary encoder
-  produces EXACTLY the bytes `wat2wasm` emits for the renderer's `$rc_inc`, GROUNDED
-  per build by `proofs/check-wasm-bytes.sh` — and since #932 the gate is a closed
-  TRIANGLE with no hand-copied constant: the WAT it assembles is extracted from
-  the RENDERER'S own rendered output, and the byte lists it compares against are
-  parsed from the `.v` sources, so a renderer edit that drifts from the proof
-  fails the gate instead of orphaning the theorem (non-circular AND
-  renderer-anchored). Composed with
-  `rc_inc_prog_realizes_rt_inc`, the emitted BYTES encode an instruction tree that
-  computes `rt_inc`. And the EXECUTION is now bound too
-  (`WasmExec.rc_inc_bytes_execute_to_rt_inc`): a minimal wasm STACK MACHINE runs
-  the real rc_inc bytes and the memory effect is EXACTLY `rt_inc` — so the bytes,
-  EXECUTED, compute the abstract acquire (not merely encode an instruction that
-  would). So `rc_inc` is bound END TO END: instruction tree ↔ real bytes ↔
-  execution ↔ rt_inc, the trust chain reaching the ACTUAL wasm bytes. The
-  interpreter also EXECUTES the double-free TRAP control flow
-  (`WasmExec.trap_bytes_trap_on_zero` / `_pass_on_nonzero`: the bytes for
-  `(if (i32.eqz cell) (then unreachable))` trap IFF the cell is 0 — the sentinel,
-  on real grounded bytes), so it handles both straight-line code AND the
-  safety-critical trap. The FOUNDATION for GENERAL structured control flow is also
-  built (`WasmExec.skip_block` + `imm_len`): an immediate-aware structure finder
-  that locates a block's matching `end` WITHOUT being fooled by immediates that
-  collide with opcodes (`i32.const 4` = `41 04` where 0x04 is `if`; `i32.const 11`
-  = `41 0b` where 0x0b is `end`) — proven on those exact collision cases. This
-  shows general control flow needs only a small per-opcode immediate-length table,
-  NOT a full WasmCert-Coq parser. And it is now WIRED into a general `if` EXECUTOR
-  (`WasmExec.run_g` + `split_block`): a fuel-bounded interpreter that runs a general
-  structured `if … end` — the then-body EXECUTES when the condition is nonzero and
-  is SKIPPED otherwise (proven on `if (cond) (then store 0:=42)` — body runs / is
-  skipped), beyond the fixed trap pattern; PLUS `global.get`/`set` (the `$freelist`
-  global as a reserved cell, round-trip proven) and INDEXED locals + `local.set`
-  (a locals env, for the `$rc` temp). With that, the FULL `$rc_dec` bytes — free-list
-  included, with `global.get`/`set` — are GROUNDED against wat2wasm
-  (check-wasm-bytes.sh) and BOTH rc_dec SAFETY properties are EXECUTED-PROVEN on
-  those real bytes by the general interpreter: `rc_dec_bytes_trap_on_zero` (NO
-  double-free — releasing an already-0 cell TRAPS) AND `rc_dec_bytes_frees_when_one`
-  (LEAK-FREEDOM — a valid release leaves the rc cell at 0, the block freed), run on
-  the renderer's ACTUAL `$rc_dec` byte sequence. Per the trust model ("we protect
-  SAFETY, not functional correctness"), these two are the rc_dec byte-binding that
-  matters; the free-list push's ORGANIZATION (which list the freed block joins) is
-  functional, not a safety property. The interpreter's EXECUTION is GROUNDED both
-  ways now: the bytes against wat2wasm, AND the execution against the production
-  engine — a wasmtime differential test (`rc_cell_values_match_the_interpreter_on_-
-  wasmtime`) confirms the REAL engine computes the same rc cell values run_g predicts
-  (rc_inc 1→2, rc_dec 1→0). So the residual shrinks from "trust run_g = the wasm
-  spec" to "wat2wasm/wasmtime = the spec" — production tools at the same trust level
-  as the rest of the toolchain. NOT yet done: the functional list-op runtime (the
-  bootstrap-runtime debt, to be SELF-HOSTED in Almide through the proven path, #30,
-  not hand-bound); and a full in-Coq WasmCert-Coq ISA that would close the
-  interpreter↔spec residual entirely (vs. grounding it against wat2wasm/wasmtime).
-- **One real `.almd` now flows end-to-end** (`proofs/fixtures/return_list.almd`
-  → the actual frontend → MIR → proven checker, for ownership + names — weekly
-  indicator ① 0→1). The lowering covers only the value-semantics subset (heap
-  literals, alias, index-assign copy-on-write, scalar/heap-move-out return — NO
-  calls or control flow yet, #29), so the broader reject cases and the
-  capability witness are still REPRESENTATIVE MIR shapes (emit_cert.rs).
-- **Extraction is a cross-checked fast path, not a verdict root** (item 2
-  above, brick 6b): the kernel oracle re-certifies every gate and corpus
-  verdict; verified extraction / CertiRocq adoption is the recorded future
-  ratchet for the fast path itself.
-- **Single independent checker.** Diversity (≥2 independent checkers) is brick 6.
-
-## Proven-vs-trusted boundary map (flight-evidence-gaps F3-1)
-
-The one-page answer to the auditor's first question: **what exactly is proven,
-and what is trusted engineering?** (2026-07-03 — written after a hands-on pass
-found five output-breaking bugs, ALL in the trusted zone.)
-
-```
-                         ┌──────────────────────────────────────────────┐
-  .almd source ──parse──▶│ FRONTEND (trusted Rust)                      │
-                         │  check / lower / optimize / mono / ir_link   │
-                         └──────────────┬───────────────────────────────┘
-                                        │ IR
-                         ┌──────────────▼───────────────────────────────┐
-                         │ MIR LOWERING (trusted Rust, WALLED)          │  ← the five 2026-07-03
-                         │  lower_function + pre-desugars               │    bugs lived HERE
-                         │  emits per-function WITNESSES                │
-                         └──────────────┬───────────────────────────────┘
-                                        │ MIR + certificates
-                         ┌──────────────▼───────────────────────────────┐
-                         │ CHECKER (Coq-PROVEN kernel)                  │  ← accept ⟹ ownership ∧
-                         │  check_all_sound / names / caps-transitive   │    names ∧ caps (37 thms)
-                         └──────────────┬───────────────────────────────┘
-                                        │ accepted MIR
-                         ┌──────────────▼───────────────────────────────┐
-                         │ RENDERER render_wasm (trusted Rust;          │
-                         │  rc_dec/rc_inc byte trees PROVEN — WasmExec) │
-                         └──────────────┬───────────────────────────────┘
-                                        │ wat
-                              wasmtime (UNQUALIFIED tool)
-```
-
-What the proof gives: an ACCEPTED function cannot double-free, leak, dangle a
-name, or reach an undeclared capability. What the proof does NOT give: that the
-lowering picked the RIGHT semantics — a certified-sound function can still print
-the wrong string. That gap is covered only by differential evidence
-(output-parity baseline + org suites), whose reach is measured by
-`proofs/coverage.sh`.
-
-### FFI: an `@extern`'s declared purity is the author's claim
+## FFI: an `@extern`'s declared purity is the author's claim
 
 An `@extern(wasm, ..)` import is code outside the program, and the
 capability certificate cannot see into it. Every call of one records
@@ -1242,31 +1107,7 @@ the same trust every FFI boundary takes. Pinned by
 `witness_decls::tests::a_plain_caller_of_an_effect_extern_is_refused` and
 `tests/verify_shim_test.rs::a_plain_fn_calling_a_pure_extern_builds_under_the_verifier_and_reports_foreign`.
 
-### The five 2026-07-03 trusted-zone bug classes and their regression pins
-
-| class | what broke | pin (gate or fixture) |
-|---|---|---|
-| match linearization ran BOTH effectful arms | wrong output under a green wall | call-bearing-arm WALL guard (`lower_branch`) + `mutual_recursive_types` / grammar dispatch fixtures in the parity baseline |
-| never-err strip vs REAL Result blocks | record fields read off a Result handle | `effect_assign_unwrap` (all five legs) in the parity baseline + lifted/self strip gate |
-| scalar module-globals lowered to Const-0 | every use of a top-level `let` read 0 | const-init materialization + WALL for call-bearing inits; `top_let_test` in the baseline |
-| lifted lambdas lost variant/global registries | `filter` dropped every element | sub-ctx inheritance (binds.rs); `closures_and_variants` in the baseline |
-| `$_start` left an explicit-Result main on the stack | invalid wasm for every Result-main CLI | `$_start` tag-read/drop; grammar CLI matrix byte-verified |
-
-| `prim.handle(<literal>)` resolved to deferred-Const **0** | the generated case tables read address 0 — every lookup silently missed (found while landing them, 2026-07-03) | literal materialization in the prim arg loop (calls_p4) + `string_case_unicode` in the parity baseline |
-
-Pattern across all six: a REGISTRY or CONVENTION (tracking sets, layout tables,
-calling convention, the scalar deferred-Const fallback) drifted between producer
-and consumer inside the trusted zone. The deferred-Const fallback (a scalar tail
-outside the subset lowers to `Op::Const` zero, calls elided) is the remaining
-SYSTEMIC instance of this pattern — it trades output correctness for caps
-coverage by design, which was sound when scalar fns were never output-observed
-and is NOT sound now. Retiring it (wall instead of Const on the value-observed
-paths) is recorded in flight-evidence-gaps F2. The structural fix direction is certificate-format-v1 / value-rc-cert
-(shrink the trusted zone); the tactical direction is the wall discipline (every
-consumer of an untracked/unknown shape must wall, never guess) — which is now
-enforced at the match-linearization and Map-repr routing sites.
-
-### Native argument and iteration snapshots
+## Native argument and iteration snapshots
 
 Native tail-loop conversion stages changed arguments in source order as owned
 MIR bindings before replacing carried slots. This includes cyclic heap carries;
@@ -1439,3 +1280,12 @@ covers zero, NaN, retained values, updates, removals, iteration and equality.
 Its native/v0/WASI observations agree. The extra regression's interpreter
 route explicitly refuses a Float collection scalar core, so that route is an
 abstention rather than an equality result; the fixed corpus is unchanged.
+
+## Retained history
+
+The brick-by-brick progression of the MIR certificate pipeline and the retired
+incumbent wasm renderer, the 2026-07-03 proven-vs-trusted boundary map of that
+pipeline, and the five trusted-zone bug classes of that day are in
+[TRUSTED_BASE-HISTORY.md](./TRUSTED_BASE-HISTORY.md). They are dated evidence,
+not current guarantees. The current boundary map is
+[docs/contracts/proven-vs-trusted.md](../docs/contracts/proven-vs-trusted.md).

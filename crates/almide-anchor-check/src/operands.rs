@@ -34,7 +34,9 @@
 //! copy-on-write JUDGE made of the local's own block counts as no change (a
 //! judge returns a block of its argument's count), and from the first read
 //! to the access no call other than a judge is handed the block and no store
-//! writes its count word.
+//! writes its count word. For those two, a read of the list's own variable
+//! that a loop has rewritten (no single reaching definition) is the block
+//! (`covers::may_be_its_variable`).
 //!
 //! An `if` with no `else` that ends in `return` and holds no branch never
 //! falls through either: what it calls or writes is not "between" a count's
@@ -59,8 +61,11 @@
 //! shared block is never written or resized in place. A write of the list's
 //! variable and a store of its count word still reject.
 //!
-//! TRUSTED: that a recorded judge site calls a copy-on-write judge; that a
-//! recorded hold calls rc_inc and the routines honour the copy-on-write
+//! A recorded judge site and a recorded hold are held to the routines'
+//! bodies by `check` (routines.rs); the checks in this file take them as
+//! given.
+//!
+//! TRUSTED: that the routines honour the copy-on-write
 //! contract (a block with a second holder is never resized in place); that a
 //! call changes a block's count only when it is handed the block (a block
 //! another local aliases is shared, so no routine shrinks it in place); the
@@ -70,13 +75,15 @@ use std::collections::HashSet;
 
 use wasmparser::Operator as Op;
 
-use crate::decode::{branch_target, is_load, store_width, Body};
+use crate::decode::{arm_branches_out, branch_target, is_load, store_width, Body};
 
 mod arms;
 mod covers;
+mod globals;
 mod tags;
 
 pub(crate) use covers::{covers, loop_exit};
+pub(crate) use globals::{global_sets, GlobalSets};
 pub(crate) use tags::{case_guarded, readonly_calls};
 
 /// almide-layout `LEN.offset` and `PAYLOAD` — the block ABI the shipped
@@ -256,7 +263,8 @@ pub(crate) struct Flow<'b, 'a> {
     close: Vec<usize>,
     /// The innermost construct holding each instruction (its opener).
     parent: Vec<Option<usize>>,
-    /// Inside an aborting `if` (no `else`, ends in `unreachable`).
+    /// Inside an aborting `if` (no `else`, ends in `unreachable`, and no
+    /// branch inside it leaves it before that).
     abort_arm: Vec<bool>,
     /// Inside a returning `if` (no `else`, ends in `return`, no branch
     /// inside it): a path through it leaves the function (#4280).
@@ -268,6 +276,10 @@ pub(crate) struct Flow<'b, 'a> {
     holds: HashSet<usize>,
     /// Functions (by index) whose call writes no memory (`readonly_calls`).
     ro_calls: HashSet<u32>,
+    /// The globals each function's call may set (`global_sets`); `None`
+    /// when the caller did not give them, and then no call is taken to set
+    /// a global.
+    global_sets: Option<GlobalSets>,
 }
 
 impl<'b, 'a> Flow<'b, 'a> {
@@ -300,6 +312,7 @@ impl<'b, 'a> Flow<'b, 'a> {
                 && close[s] != usize::MAX
                 && close[s] > s + 1
                 && matches!(b.ops[close[s] - 1], Op::Unreachable)
+                && arm_branches_out(&b.ops, &b.depth, s, close[s]).is_none()
             {
                 abort_arm[s + 1..=close[s]].iter_mut().for_each(|x| *x = true);
             }
@@ -313,7 +326,14 @@ impl<'b, 'a> Flow<'b, 'a> {
                 ret_arm[s + 1..=close[s]].iter_mut().for_each(|x| *x = true);
             }
         }
-        Flow { b, close, parent, abort_arm, ret_arm, judges, holds: HashSet::new(), ro_calls: HashSet::new() }
+        Flow { b, close, parent, abort_arm, ret_arm, judges, holds: HashSet::new(), ro_calls: HashSet::new(), global_sets: None }
+    }
+
+    /// The globals each function's call may set: a call between two reads
+    /// of a global then counts as a write of it.
+    pub(crate) fn with_global_sets(mut self, sets: GlobalSets) -> Self {
+        self.global_sets = Some(sets);
+        self
     }
 
     /// This function's recorded loop holds.
@@ -437,6 +457,7 @@ impl<'b, 'a> Flow<'b, 'a> {
         match (src, &self.b.ops[k]) {
             (Src::Local(l), Op::LocalSet { local_index } | Op::LocalTee { local_index }) => *local_index == l,
             (Src::Global(g), Op::GlobalSet { global_index }) => *global_index == g,
+            (Src::Global(g), op) => self.global_sets.as_ref().is_some_and(|s| s.call_may_set(op, g)),
             _ => false,
         }
     }
@@ -553,6 +574,28 @@ impl<'b, 'a> Flow<'b, 'a> {
         Some((s, e, [at(e)?, at(end)?]))
     }
 
+    /// #4631: the instructions a recorder arm anchored to instruction `x`
+    /// covers, as the open interval `(lo, hi)`: an `if` names its then-arm
+    /// (up to its `else`, or its `end` when it has none), an `else` its
+    /// else-arm (up to the `end` of its `if`), and the `end` of an `if`
+    /// with no `else` the empty arm that falls through it; and the `end`
+    /// of that `if` (its join). `None` when `x` is none of these.
+    pub(crate) fn arm_region(&self, x: usize) -> Option<(usize, usize, usize)> {
+        let else_of = |s: usize| (s + 1..self.close[s]).find(|&k| self.parent[k] == Some(s) && matches!(self.b.ops[k], Op::Else));
+        match self.b.ops.get(x)? {
+            Op::If { .. } if self.close[x] != usize::MAX => Some((x, else_of(x).unwrap_or(self.close[x]), self.close[x])),
+            Op::Else => {
+                let s = self.parent[x]?;
+                (matches!(self.b.ops[s], Op::If { .. }) && self.close[s] != usize::MAX).then_some((x, self.close[s], self.close[s]))
+            }
+            Op::End => {
+                let s = self.parent[x]?;
+                (matches!(self.b.ops[s], Op::If { .. }) && self.close[s] == x && else_of(s).is_none()).then_some((x, x, x))
+            }
+            _ => None,
+        }
+    }
+
     /// The local both arms of the `if` closed at `end` yield (module header
     /// of `term`), if they do.
     fn joined(&self, end: usize) -> Option<u32> {
@@ -613,7 +656,8 @@ impl<'b, 'a> Flow<'b, 'a> {
         // through, which may since hold something else.
         let root = |v: &T| chain(v).last().map(|&(s1, _)| s1);
         let hit = matches!((root(t), root(blk)), (Some(a), Some(b)) if a == b)
-            || matches!((site_id(t), site_id(blk)), (Some(a), Some(b)) if a == b);
+            || matches!((site_id(t), site_id(blk)), (Some(a), Some(b)) if a == b)
+            || covers::may_be_its_variable(t, blk);
         hit || match pl(t) {
             T::Op(_, xs) => xs.iter().any(|x| self.mentions(x, blk)),
             T::Call { args, .. } => args.iter().any(|x| self.mentions(x, blk)),
@@ -645,6 +689,9 @@ impl<'b, 'a> Flow<'b, 'a> {
                 cands.push((None, a));
             }
         }
+        if let Some(a) = self.same_loaded_block(x, y) {
+            cands.push((None, a));
+        }
         let mut last = format!("the check counts {x:?}, the access addresses {y:?}");
         for (src, from) in cands {
             match self.count_kept(x, src, from, count_at, acc) {
@@ -653,6 +700,38 @@ impl<'b, 'a> Flow<'b, 'a> {
             }
         }
         Err(last)
+    }
+
+    /// #4949 (a TRUSTED rule of this byte check, proofs/gate-verification.toml):
+    /// two loads are one value — the same block read twice out of one word,
+    /// e.g. a list held in a closure's cell — when they load the same width
+    /// at the same static offset from the same address (`same`: one local
+    /// unchanged between its reads, or an identical computed base), the first
+    /// dominates the second, and nothing that may run between them (`window`:
+    /// aborting arms never reach the second) stores to memory, fills, copies
+    /// or initialises it, or calls. Returns the first load's site, from which
+    /// `count_kept` then holds the block's count to the access.
+    fn same_loaded_block(&self, x: &T, y: &T) -> Option<usize> {
+        let (T::Load { name: n1, off: o1, addr: a1, site: s1 }, T::Load { name: n2, off: o2, addr: a2, site: s2 }) =
+            (pl(x), pl(y))
+        else {
+            return None;
+        };
+        if n1 != n2 || o1 != o2 || s1 == s2 || !self.same(a1, a2) {
+            return None;
+        }
+        let (a, b) = (*s1.min(s2), *s1.max(s2));
+        if !self.dominates(a, b) {
+            return None;
+        }
+        let clobbered = self.window(a, b).into_iter().any(|k| {
+            store_width(&self.b.ops[k]).is_some()
+                || matches!(
+                    self.b.ops[k],
+                    Op::Call { .. } | Op::CallIndirect { .. } | Op::MemoryFill { .. } | Op::MemoryCopy { .. } | Op::MemoryInit { .. }
+                )
+        });
+        (!clobbered).then_some(a)
     }
 
     /// The block `x` (read through `src`, first at `from`) keeps its count
@@ -712,17 +791,26 @@ impl<'b, 'a> Flow<'b, 'a> {
         (0..n).any(|j| self.mentions(&self.arg(k, j, FUEL), x))
     }
 
-    /// Instruction `k` stores the count word of the block `x`.
+    /// Instruction `k` writes memory from an address that reads as the block
+    /// `x` plus a constant, over bytes that include its count word. A store's
+    /// bytes are its width from its static offset; a bulk fill, copy or
+    /// segment init has no static extent, so it is taken to run on from
+    /// where it starts. (An atomic access is not judged at all: decode.rs.)
     fn writes_count_word(&self, k: usize, x: &T) -> bool {
-        let Some((4, off)) = store_width(&self.b.ops[k]) else { return false };
-        // The effective address `base + constant`: the count word is
-        // the block's own address plus LEN, whatever the split.
-        let addr = self.arg(k, 0, FUEL);
-        let (base, eff) = match op(&addr, "i32.add") {
-            Some([b, c]) if cst(c).is_some() => (b, off as i64 + cst(c).unwrap_or(0)),
-            _ => (&addr, off as i64),
+        let (off, width) = match (store_width(&self.b.ops[k]), &self.b.ops[k]) {
+            (Some((w, off)), _) => (off as i64, Some(i64::from(w))),
+            (None, Op::MemoryFill { .. } | Op::MemoryCopy { .. } | Op::MemoryInit { .. }) => (0, None),
+            _ => return false,
         };
-        eff == LEN_OFF as i64 && !matches!(pl(base), T::Op(..)) && self.mentions(base, x)
+        // The effective address `base + constant`, whatever the split.
+        let addr = self.arg(k, 0, FUEL);
+        let (base, start) = match op(&addr, "i32.add") {
+            Some([b, c]) if cst(c).is_some() => (b, off + cst(c).unwrap_or(0)),
+            _ => (&addr, off),
+        };
+        let word = LEN_OFF as i64;
+        let reaches = start < word + 4 && width.is_none_or(|w| start + w > word);
+        reaches && !matches!(pl(base), T::Op(..)) && self.mentions(base, x)
     }
 }
 

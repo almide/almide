@@ -1,6 +1,6 @@
 # Module System Specification
 
-> Last updated: 2026-09-30. Verified by `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
+> Last updated: 2026-11-20. Verified by `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
 
 ---
 
@@ -128,7 +128,7 @@ error[E003]: undefined variable 'yaml'
 - Tier 1 は対象外（既にスコープにあるため追加しない）
 
 **サブモジュール発見:**
-依存パッケージのキャッシュディレクトリ (`~/.almide/cache/.sources/<scheme>/<host>/<owner>/<repo>/@/<ref-or-commit>/` 配下の package source（`subdir` があればその内側）) を再帰スキャンし、`.almd` ファイルの末尾セグメントと使用中の識別子を照合する。ローカルディレクトリ（`{name}/`）も検索対象。
+依存パッケージのキャッシュ (cache-only の依存解決が返す `~/.almide/cache/trees/<sum>/` 配下の package source（`subdir` があればその内側）。使う前に tree hash を再計算する — ADR-0035) を再帰スキャンし、`.almd` ファイルの末尾セグメントと使用中の識別子を照合する。ローカルディレクトリ（`{name}/`）も検索対象。
 
 ```bash
 $ almide fmt app.almd
@@ -525,11 +525,11 @@ lock は「第三者が同じバイト列を再構築できる」ために存在
 
 ### キャッシュ
 
-現在の clone root は
-`~/.almide/cache/.sources/<scheme>/<host>/<owner>/<repo>/@/`。
-取得元 URL の成分を可逆にエンコードし、その下に ref / commit ごとの checkout を置く。
-同じ取得元・ref の `subdir` 依存も通常の依存も checkout を共有し、各 package の
-ディレクトリを読む。実装は `src/project_fetch.rs::dep_cache_root`。
+パッケージの tree は `~/.almide/cache/trees/<sum>/` に置く（ADR-0035 D4）。
+`<sum>` は tree hash で、使うたびに再計算して照合する。取得元のコミットから
+sum への索引は正規化した取得元の sha256 をキーにする。同じ取得元・コミットの
+`subdir` 依存も通常の依存も tree を共有し、各 package のディレクトリを読む。
+実装は `src/project_fetch.rs::use_tree`（[package-system.md §6.5](./package-system.md)）。
 
 以前の name-keyed / `.src-<64bit hash>` / `.repos` 配置は履歴であり、現在は再利用しない。
 古いエントリは `almide clean` まで容量だけ占める。
@@ -610,6 +610,8 @@ fn my_max(a: Int, b: Int) -> Int = if a > b then a else b // 他ターゲット�
 | `mut v: T` | `&mut T`（`mut v: Bytes` は `&mut Vec<u8>`、`mut v: Matrix` は `&mut AlmideMatrix`。書き込みは呼び出し側の `var` に copy-on-write で反映） |
 
 戻り値はその型の生成コード表現（`Int` → `i64`、`String` → `String` …）で返す。生成コードの文字列は共有バッファ `AlmideString`（ADR-0013）だが、ホストは `String` のままでよい: ラッパが境界で変換する（`String` を含む `List` / `Set` / `Map` / `Option` / `Result` / タプルの引数はホスト側の `String` 形に複製して渡し、`mut` 引数は呼び出し後に書き戻し、戻り値は `AlmideString` 形に複製する。`AlmideString` をそのまま返すホストも受け付ける）。`Bytes` / `Matrix` の戻り値は生の `Vec<u8>` / `AlmideMatrix` でよい（ラッパが `.into()` する）。
+
+レコード・バリアントはプログラム自身の型なので、その `List` フィールドは生成コードの共有リスト `AlmideList<T>`（ADR-0037）のままホストに見える。`@extern(rust)` 本体でも、ホストが Almide パッケージの関数を呼ぶコールバック側でも同じで、ホストがそのレコードを作るときはフィールドを `vec![..].into()` で作る。関数の引数・戻り値そのものに現れる `List`（最上位や `Option` / `Result` / タプル / リスト要素の位置）は上の表どおり `&[T]` / `Vec<T>` のままで、境界で複製される。
 
 ```rust
 // native/host.rs
@@ -722,14 +724,16 @@ export に `returns: address` を書くと（`@export(wasm, "in_alloc", returns:
 
 ## 12. ファイル解決順序
 
-`import pkg` の解決:
+`import pkg` と `import pkg.sub` の先頭 `pkg` は同じ一つの判断で解決する。`pkg` がプロジェクト内のモジュール（`{base_dir}/pkg.almd` か `{base_dir}/pkg/` ディレクトリ）と `almide.toml` の `[dependencies]` の両方を指すとき、どちらかを選ばず E121 で拒否する（#4865, C-458。ヒントはどちらかの改名）。`[dependencies]` の path 依存がそのディレクトリそのものなら一つのパッケージとして扱う。テスト: `tests/import_dependency_ambiguity_test.rs`。
+
+どちらか一方だけを指す `import pkg` の解決:
 
 1. `{base_dir}/pkg.almd`
 2. `{base_dir}/pkg/mod.almd`
 3. `{base_dir}/pkg/src/mod.almd`
 4. `{base_dir}/pkg/src/lib.almd` (非推奨)
-5. `almide.toml` の `[dependencies]` → `~/.almide/cache/.sources/<encoded-source>/@/<ref-or-commit>/...`
-   （`subdir` 依存はその checkout 内の指定ディレクトリ）
+5. `almide.toml` の `[dependencies]` → `~/.almide/cache/trees/<sum>/...`
+   （`subdir` 依存はその tree 内の指定ディレクトリ）
 
 依存パッケージの `src/mod.almd` が見つかった場合、同ディレクトリのサブモジュールとサブディレクトリを再帰スキャン。
 

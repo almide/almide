@@ -122,6 +122,8 @@ impl Shell {
     /// of the five i32 locals (4 = p, 5 = end) are the scan's own walk, so
     /// the Emitter's cursor takes the spare slot 8.
     pub(crate) const SCAN: Shell = Shell { params: 4, i32s: 5, cursor: 8, tmp_i32: 6, scr_i32: 7 };
+    /// `(key) -> i32`: one raw param (the deep key hash, #4887).
+    pub(crate) const ONE: Shell = Shell { params: 1, i32s: 3, cursor: 1, tmp_i32: 2, scr_i32: 3 };
 }
 
 /// Build one helper body on `shell`'s local layout: `body` emits into a
@@ -182,6 +184,8 @@ pub(crate) fn build_helper_body(
             room_proven: None,
             display_src: None,
             borrowed_temps: Vec::new(),
+            region_site: None,
+            region_parked: None,
             exit_ledger: Vec::new(),
             arm_rests: Default::default(),
             borrow_base: 0, // helper bodies lower no arm argument
@@ -226,6 +230,7 @@ pub(crate) fn build_helper_body(
             hold_f64_base: holds + HOLD_I32_POOL + HOLD_I64_POOL,
             hold_f64_depth: 0,
             scr_f64_local: scr_f64,
+            key_eq: false,
             f: &mut f,
         };
         body(&mut em)?;
@@ -233,7 +238,7 @@ pub(crate) fn build_helper_body(
         recorded = em.witness.take();
     }
     f.instructions().end();
-    crate::witness::helper::finish(hw, recorded, footprint, &f);
+    crate::witness::helper::finish(hw, recorded, footprint, &f, anchor_serial);
     crate::witness::anchor::seal(anchor_serial, &f);
     Ok((f, calls))
 }
@@ -270,6 +275,9 @@ pub(crate) fn build_one_scan_helper(
                 .i32_load(wasm_encoder::MemArg { offset: 0, align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None });
             i.local_get(needle);
         }
+        // The scan family answers membership, so it compares with the
+        // collection key equality (ALS-C11).
+        em.key_eq = true;
         em.emit_val_eq(kt)?;
         {
             let mut i = em.f.instructions();
@@ -301,23 +309,33 @@ pub(crate) fn build_one_named_helper(
     ti: u32,
 ) -> Result<(wasm_encoder::Function, std::collections::HashSet<usize>), EmitError> {
     // #2758: both operand blocks are lent (params 0 and 1).
-    let hw = crate::witness::helper::HelperWitness::new(format!("<named-op:{op:?}:{ti}>"), "named-op", &[0, 1]);
-    build_helper_body(table, types, work, pool, (Shell::PAIR, hw), |em| {
+    let hash = matches!(op, crate::work::NamedOp::HashTy);
+    let lent: &[u32] = if hash { &[0] } else { &[0, 1] };
+    let hw = crate::witness::helper::HelperWitness::new(format!("<named-op:{op:?}:{ti}>"), "named-op", lent);
+    let shell = if hash { Shell::ONE } else { Shell::PAIR };
+    build_helper_body(table, types, work, pool, (shell, hw), |em| {
+        // ALS-C11: the key-equality twins compare with the key equality.
+        em.key_eq = matches!(op, crate::work::NamedOp::KeyEq | crate::work::NamedOp::KeyEqTy);
         // #4250: a type on a cycle compares a deep pair on a bounded stack.
-        if matches!(op, crate::work::NamedOp::Eq) && em.types.named_on_cycle(ti) {
+        if matches!(op, crate::work::NamedOp::Eq | crate::work::NamedOp::KeyEq) && em.types.named_on_cycle(ti) {
             return em.emit_named_eq_deep(ti);
+        }
+        // The deep key hash reads its one param itself (#4887).
+        if hash {
+            return em.emit_deep_hash_body(em.types.el(crate::ETy::from_index(ti as usize)));
         }
         em.f.instructions().local_get(0).local_get(1);
         match op {
             // `path` starts with `ti`, so a self-referencing field sees the
             // cycle and calls THIS helper's promised index.
-            crate::work::NamedOp::Eq => em.emit_named_eq(ti, &mut vec![ti]),
+            crate::work::NamedOp::Eq | crate::work::NamedOp::KeyEq => em.emit_named_eq(ti, &mut vec![ti]),
             // The cmp walk needs no path: every `Named` is a call already.
             crate::work::NamedOp::Cmp => em.emit_named_cmp(ti),
-            crate::work::NamedOp::EqTy => {
+            crate::work::NamedOp::EqTy | crate::work::NamedOp::KeyEqTy => {
                 em.emit_val_eq_level(em.types.el(crate::ETy::from_index(ti as usize)), &mut Vec::new())
             }
             crate::work::NamedOp::CmpTy => em.emit_val_cmp_level(em.types.el(crate::ETy::from_index(ti as usize))),
+            crate::work::NamedOp::HashTy => unreachable!("answered above"),
         }
     })
 }

@@ -29,6 +29,7 @@ import url
 /// Serves 0.0.0.0:port forever; handler err is a 500.
 @intrinsic("almide_rt_http_serve")
 @concurrent(handler)
+@instance_closed(handler)
 @category("Net.listen")
 effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 
@@ -39,41 +40,45 @@ effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 // type; no header string can relabel it. Content-Type is the header the body
 // owns: `set_header` and `with_headers` refuse it (E116 when the name is a
 // literal, an abort otherwise), read off `@header_write`, which names the
-// owned-header list below. A script-capable media type (HTML, SVG, XML) has
-// no way in but its safe module's type; `typed` takes any other one, as a
-// literal (E117), and refuses a type a safe module owns (`@media_owns`).
+// owned-header list below. A script-capable media type (HTML, SVG, XML,
+// JavaScript) comes in through its safe module's type, or through `typed`
+// only when the application grants itself that exact type; `typed` takes its
+// type as a literal (E117) and refuses a type a safe module owns (`@media_owns`).
 /// Reply with body; its type gives the Content-Type (String: text/plain; charset=utf-8).
+@sized_by(body)
 fn response[B: Body](status: Int, body: B) -> HttpResponse = http.__http_response_flat(
   status,
-  body.__self_to_text(),
+  body.__self_to_bytes(),
   ["Content-Type", body.__self_media_type()],
 )
 
 /// Reply with Content-Type application/json; body is JSON text.
 @intrinsic("almide_rt_http_json")
+@sized_by(body)
 fn json(status: Int, body: String) -> HttpResponse = _
 
 /// Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.
 @header_write(headers, owned="__http_response_body_headers")
+@sized_by(body, headers)
 fn with_headers[B: Body](status: Int, body: B, headers: List[(String, String)]) -> HttpResponse = {
   for h in headers {
     __http_response_owned_refusal("http.with_headers", h.0)
   }
   http.__with_headers(
     status,
-    body.__self_to_text(),
+    body.__self_to_bytes(),
     ["Content-Type", body.__self_media_type()] + __flat(headers),
   )
 }
 
 /// resp with its body replaced by body and its Content-Type by body's type.
 fn with_body[B: Body](resp: HttpResponse, body: B) -> HttpResponse = http.__http_response_put_header(
-  http.__http_response_put_body(resp, body.__self_to_text()),
+  http.__http_response_put_body_bytes(resp, body.__self_to_bytes()),
   "Content-Type",
   body.__self_media_type(),
 )
 
-/// A body of media type media_type; a literal, never a script-capable or stdlib-owned one.
+/// A body of media type media_type; a literal, never a stdlib-owned one, and a script-capable one only when almide.toml grants the application that exact type.
 @literal_media(media_type)
 fn typed(media_type: String, body: Bytes) -> TypedBody = TypedBody {
   media_type: media_type,
@@ -83,25 +88,30 @@ fn typed(media_type: String, body: Bytes) -> TypedBody = TypedBody {
 /// A body of a declared media type, built only by `http.typed`.
 mod type TypedBody: Body = { media_type: String, bytes: Bytes }
 
+// The closed table of media types a TypedBody may state without a grant
+// (E117, read at each `@literal_media` call whose result is a TypedBody):
+// standard types no browser runs script in. Any other type is refused unless
+// the application grants it to itself in almide.toml `[trust] media`.
+@media_table("text/plain", "text/csv", "text/css", "text/markdown", "text/tab-separated-values", "application/json", "application/octet-stream", "application/zip", "application/gzip", "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "audio/mpeg", "audio/ogg", "audio/wav", "video/mp4", "video/webm", "font/woff", "font/woff2")
 fn __typed_body_media_type(b: TypedBody) -> String = b.media_type
 
-fn __typed_body_to_text(b: TypedBody) -> String = bytes.to_string_lossy(b.bytes)
+fn __typed_body_to_bytes(b: TypedBody) -> Bytes = b.bytes
 
 @intrinsic("almide_rt_http___with_headers")
 @borrow_ref(flat)
-local fn __with_headers(status: Int, body: String, flat: List[String]) -> HttpResponse = _
+local fn __with_headers(status: Int, body: Bytes, flat: List[String]) -> HttpResponse = _
 
 // A response holding exactly these header pairs, in order, each name written
 // once by the caller: what `response` and `redirect` build, so a program that
 // answers with one body never links with_headers' case-insensitive merge.
 @intrinsic("almide_rt_http___http_response_flat")
 @borrow_ref(flat)
-local fn __http_response_flat(status: Int, body: String, flat: List[String]) -> HttpResponse = _
+local fn __http_response_flat(status: Int, body: Bytes, flat: List[String]) -> HttpResponse = _
 
 /// 302 with Location url, an empty body and Content-Type text/plain; charset=utf-8.
 fn redirect(url: String) -> HttpResponse = http.__http_response_flat(
   302,
-  "",
+  bytes.from_string(""),
   ["Location", url, "Content-Type", string.__string_media_type("")],
 )
 
@@ -109,6 +119,7 @@ fn redirect(url: String) -> HttpResponse = http.__http_response_flat(
 /// resp with code set; not range-checked.
 @intrinsic("almide_http_set_status")
 @consume(resp)
+@sized_by(resp)
 fn set_status(resp: HttpResponse, code: Int) -> HttpResponse = _
 
 /// HTTP status code; 0 if the status line was bad.
@@ -130,7 +141,7 @@ fn headers[M: HttpMessage](m: M) -> List[(String, String)] = m.__self_headers()
 /// Body text; a fetched body is decoded as lossy UTF-8.
 fn body[M: HttpMessage](m: M) -> String = m.__self_body()
 
-/// Body as bytes: a fetched body exactly as sent, a request's set_body_bytes exactly as given, otherwise the UTF-8 bytes of body(m).
+/// Body as bytes: a fetched body exactly as sent, a bytes body exactly as given, otherwise the UTF-8 bytes of body(m).
 fn body_bytes[M: HttpMessage](m: M) -> Bytes = m.__self_body_bytes()
 
 /// m with header name set, any case: the first match replaced in place, else appended; a response refuses Content-Type.
@@ -142,7 +153,7 @@ fn set_header[M: HttpMessage](m: M, name: String, value: String) -> M = m.__self
 /// m with its body replaced; a response's Content-Type becomes text/plain; charset=utf-8.
 fn set_body[M: HttpMessage](m: M, body: String) -> M = m.__self_set_body(body)
 
-/// m with its body replaced by body: a request keeps the bytes exactly; a response decodes them as lossy UTF-8 and its Content-Type becomes application/octet-stream.
+/// m with its body replaced by body, kept exactly; a response's Content-Type becomes application/octet-stream.
 fn set_body_bytes[M: HttpMessage](m: M, body: Bytes) -> M = m.__self_set_body_bytes(body)
 
 // The response's HttpMessage requirements.
@@ -186,6 +197,11 @@ local fn __http_response_put_header(m: HttpResponse, name: String, value: String
 @intrinsic("almide_http_set_body")
 @consume(m)
 local fn __http_response_put_body(m: HttpResponse, body: String) -> HttpResponse = _
+
+// A Body's bytes (#4311): kept exactly, `body` answering their lossy text.
+@intrinsic("almide_http_set_body_bytes")
+@consume(m)
+local fn __http_response_put_body_bytes(m: HttpResponse, body: Bytes) -> HttpResponse = _
 
 // The headers a response's body owns: written from its type, never by name.
 local fn __http_response_body_headers() -> List[String] = ["Content-Type"]
@@ -395,6 +411,7 @@ fn new_request(method: String, target: String, body: String, headers: List[(Stri
 
 @intrinsic("almide_rt_http___new_request")
 @borrow_ref(flat)
+@consume(method, target, body)
 fn __new_request(method: String, target: String, body: String, flat: List[String]) -> HttpRequest = _
 
 /// Router-bound path parameter, decoded; none if unbound.
@@ -433,14 +450,17 @@ fn __http_response_repr(resp: HttpResponse) -> String = _
 // means on the certified native render — the runtime struct's own equality.
 // Named after the runtime-backed row (`stdlib_info::runtime_backed_eq_surface`).
 // The wasm legs compare the self-hosted rep and never call these.
+@category
 @intrinsic("almide_http_req_eq")
 @borrow_ref(a, b)
 fn __http_request_eq(a: HttpRequest, b: HttpRequest) -> Bool = _
 
+@category
 @intrinsic("almide_http_call_eq")
 @borrow_ref(a, b)
 fn __http_call_eq(a: HttpCall, b: HttpCall) -> Bool = _
 
+@category
 @intrinsic("almide_http_resp_eq")
 @borrow_ref(a, b)
 fn __http_response_eq(a: HttpResponse, b: HttpResponse) -> Bool = _

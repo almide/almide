@@ -198,6 +198,53 @@ while IFS= read -r f; do
     sed 's/^/  /' "$OUT/$N.anchor" >&2
     exit 1
   fi
+  # The runtime routines the anchor file names, as this artifact ships them:
+  # the bytes the kernel reads with the proof script's shipped-form decoders
+  # after the loop (check-shipped-routines.sh).
+  if [ -f "$OUT/$N.anchor" ]; then
+    printf 'MODULE %s\n' "$f" >> "$OUT/shipped-dump"
+    if ! "$ANCHORCHECK" --proved-bytes "$OUT/$N.wasm" "$OUT/$N.anchors" >> "$OUT/shipped-dump" 2> "$OUT/$N.shipped-err"; then
+      echo "STRUCTURAL WALL FAIL: $f: the named runtime routines could not be read out of the shipped bytes:" >&2
+      tail -1 "$OUT/shipped-dump" | sed 's/^/  /' >&2
+      sed 's/^/  /' "$OUT/$N.shipped-err" >&2
+      exit 1
+    fi
+    # Which file the three sweeps below read for this label: a second decoder
+    # re-derives every byte string they print from it (check-shipped-slices.sh).
+    printf '%s\t%s\n' "$f" "$OUT/$N.wasm" >> "$OUT/slice-manifest"
+    # The guarded-access windows of this artifact: every load and store is
+    # swept, no witness read; the kernel judges the windows after the loop
+    # (check-shipped-windows.sh).
+    printf 'MODULE %s\n' "$f" >> "$OUT/window-dump"
+    if ! "$ANCHORCHECK" --windows "$OUT/$N.wasm" >> "$OUT/window-dump" 2> "$OUT/$N.windows-err"; then
+      echo "STRUCTURAL WALL FAIL: $f: the shipped bytes could not be swept for guarded-access windows:" >&2
+      tail -1 "$OUT/window-dump" | sed 's/^/  /' >&2
+      sed 's/^/  /' "$OUT/$N.windows-err" >&2
+      exit 1
+    fi
+    # The accesses into a block this artifact has just allocated with a
+    # constant size: the anchor file is read for the allocator's index only,
+    # no bound is tested here, and the kernel judges each one after the loop
+    # (check-shipped-fresh.sh).
+    printf 'MODULE %s\n' "$f" >> "$OUT/fresh-dump"
+    if ! "$ANCHORCHECK" --fresh "$OUT/$N.wasm" "$OUT/$N.anchors" >> "$OUT/fresh-dump" 2> "$OUT/$N.fresh-err"; then
+      echo "STRUCTURAL WALL FAIL: $f: the shipped bytes could not be swept for fresh-block accesses:" >&2
+      tail -1 "$OUT/fresh-dump" | sed 's/^/  /' >&2
+      sed 's/^/  /' "$OUT/$N.fresh-err" >&2
+      exit 1
+    fi
+    # The reads a loop's exit test guards against a count captured before
+    # the loop: the anchor file is read for the increment routine's index
+    # only, no bound is tested here, and the kernel judges each one after
+    # the loop (check-shipped-loops.sh).
+    printf 'MODULE %s\n' "$f" >> "$OUT/loops-dump"
+    if ! "$ANCHORCHECK" --loops "$OUT/$N.wasm" "$OUT/$N.anchors" >> "$OUT/loops-dump" 2> "$OUT/$N.loops-err"; then
+      echo "STRUCTURAL WALL FAIL: $f: the shipped bytes could not be swept for loop reads:" >&2
+      tail -1 "$OUT/loops-dump" | sed 's/^/  /' >&2
+      sed 's/^/  /' "$OUT/$N.loops-err" >&2
+      exit 1
+    fi
+  fi
   # #4005 A4: the module's self-host prim accesses. The prover is untrusted;
   # what it certifies must be the translation of the shipped functions
   # (--lin-verify) and is judged as a bounds witness below. What it leaves
@@ -242,6 +289,104 @@ fi
 [ "$N" -gt 0 ] || { echo "STRUCTURAL WALL FAIL: no certified fixture listed in $FIXTURES" >&2; exit 1; }
 [ "$SEEN" -eq "$(wc -l < "$OUT/selected" | tr -d ' ')" ] || { echo "STRUCTURAL WALL FAIL: read $SEEN of the selected fixtures — the scan went blind" >&2; exit 1; }
 mv "$HASHES.tmp" "$HASHES"
+# SHIPPED ROUTINES: the proofs about `$inc` / `$dec_flat` / `$free` / `$alloc`
+# are about instruction trees; check-structural-bytes.sh ties those trees to
+# the bytes the EMITTER writes. Two passes run after the emitter (the stock-
+# WASI transform puts an exit call in front of every trap; the prune and the
+# transform renumber globals and functions), so here the Rocq kernel reads
+# each judged artifact's routines AS SHIPPED with StructuralShipped.v's
+# decoders and must answer the proven tree for every one, with one global in
+# the `$line_end` role, `$dec_flat` freeing through the routine that decodes
+# as `$free`, and every inserted exit call naming the `proc_exit` import.
+echo "== the runtime routines as shipped, read by the proof script's decoders (Rocq kernel) =="
+[ -s "$OUT/shipped-dump" ] || { echo "STRUCTURAL WALL FAIL: no artifact's runtime routines were dumped — the shipped-form check went blind" >&2; exit 1; }
+bash "$ROOT/proofs/check-shipped-routines.sh" "$OUT/shipped-dump" "$OUT/shipped" | sed 's/^/  /'
+# GUARDED ACCESSES FROM THE BYTES ALONE: the bounds witness is judged over a
+# trace model and almide-anchor-check (unverified) holds its events to the
+# instructions. Where a compare, its aborting arm and the access lie in one
+# straight-line run of shipped instructions, no witness is needed: the Rocq
+# kernel decodes that window's bytes with GuardWindow.v and `window_sound`
+# puts the access inside the block's payload in every run. The cutter
+# proposes the windows over EVERY load and store; a proposal the kernel
+# refuses fails, and so does a count below the leg's floor. The floor counts
+# the whole list: this gate and the two after it judge it on a full run, and
+# under a CI slice print the slice's count with no verdict against it.
+echo "== guarded accesses proven in bounds from the shipped bytes alone (Rocq kernel) =="
+[ -s "$OUT/window-dump" ] || { echo "STRUCTURAL WALL FAIL: no artifact was swept for guarded-access windows — the check went blind" >&2; exit 1; }
+bash "$ROOT/proofs/check-shipped-windows.sh" "$OUT/window-dump" "$OUT/windows" "$MODE" | sed 's/^/  /'
+# ACCESSES INTO A BLOCK JUST ALLOCATED, FROM THE BYTES ALONE: the init and
+# fields witnesses are judged over a trace model and almide-anchor-check
+# (unverified) holds their events to the instructions by shape. Where a
+# function allocates a constant size into a local, leaves the local alone and
+# then reads or writes at that local plus a constant, the Rocq kernel reads
+# the three byte strings with GuardFresh.v and `fresh_sound` puts the access
+# inside the block's header and requested payload in every run. The cutter
+# proposes every such access and tests no bound; a proposal the kernel refuses
+# fails, and so does a count below the leg's floor (on a full run).
+echo "== accesses into a block just allocated, proven inside it from the shipped bytes alone (Rocq kernel) =="
+[ -s "$OUT/fresh-dump" ] || { echo "STRUCTURAL WALL FAIL: no artifact was swept for fresh-block accesses — the check went blind" >&2; exit 1; }
+bash "$ROOT/proofs/check-shipped-fresh.sh" "$OUT/fresh-dump" "$OUT/fresh" "$MODE" | sed 's/^/  /'
+
+# THE READS A LOOP'S EXIT TEST GUARDS, FROM THE BYTES ALONE: a `for` reads its
+# count once, before the loop, so no straight-line window holds the length
+# read and the access, and the bounds witness's loop-exit events are held to
+# the instructions by almide-anchor-check's shapes. The Rocq kernel reads the
+# capture, the test and the access, and every instruction in between with
+# GuardLoop.v: `loop_sound` puts the access inside the payload in every run of
+# the test and the access from locals in which the count's local holds the
+# captured count, and `loop_class` says what stands behind the length word.
+# The cutter proposes every access addressed by the captured block's local
+# and the tested counter; a count of accepted reads below the leg's floor
+# fails (on a full run), and so do more reads with nothing behind the length
+# word, or more reads the kernel refuses, than the leg's ceilings (on every
+# run: a slice over a ceiling puts the whole list over it).
+echo "== the reads a loop's exit test guards, proven inside the looped block from the shipped bytes alone (Rocq kernel) =="
+[ -s "$OUT/loops-dump" ] || { echo "STRUCTURAL WALL FAIL: no artifact was swept for loop reads — the check went blind" >&2; exit 1; }
+bash "$ROOT/proofs/check-shipped-loops.sh" "$OUT/loops-dump" "$OUT/loops" "$MODE" | sed 's/^/  /'
+# WHERE THOSE BYTES ARE: the three gates above judge byte strings that
+# almide-anchor-check cut out of each artifact by the decoder library's
+# offsets, and their theorems are about those bytes run as instructions of one
+# function. A second decoder (check-shipped-slices.sh: the module's sections
+# and every instruction's length, no library) re-derives every proposal from
+# the artifact: the strings are the module's bytes, end to end, inside the one
+# function body named, cut where instructions start. It also holds each module
+# that has a proposal to ONE unshared 32-bit memory, which the three rules
+# take for granted and the kernel is never shown. Then the drill: dumps
+# with ONE proposal altered each (a start or a cut moved inside an
+# instruction, a byte changed, another function named, a module's block
+# removed), and the untouched dumps beside ONE module altered (a second memory
+# added, its memory made shared; that forgery brings its own manifest), must
+# every one be refused, for its own reason.
+echo "== the byte strings the kernel judged are instruction runs of the functions they name (a second decoder) =="
+bash "$ROOT/proofs/check-shipped-slices.sh" "$OUT/slice-manifest" "$OUT/window-dump" "$OUT/fresh-dump" "$OUT/loops-dump" | sed 's/^/  /'
+# A slice may hold no proposal of one kind to forge from; a full run must.
+partial=0
+if ci_slice_active; then partial=1; fi
+if ! SLICES_FORGE_PARTIAL="$partial" bash "$ROOT/proofs/check-shipped-slices.sh" --forge "$OUT/slices-forged" "$OUT/slice-manifest" "$OUT/window-dump" "$OUT/fresh-dump" "$OUT/loops-dump" > "$OUT/slices-forge.out" 2>&1; then
+  echo "STRUCTURAL WALL FAIL: the drill on the byte strings could not be set up:" >&2
+  sed 's/^/  /' "$OUT/slices-forge.out" >&2
+  exit 1
+fi
+forged=0
+for d in "$OUT"/slices-forged/*/; do
+  [ -f "$d/expect" ] || continue
+  rc=0
+  # A forged MODULE comes with the manifest that names it.
+  forged_manifest="$OUT/slice-manifest"
+  if [ -f "$d/manifest" ]; then forged_manifest="$d/manifest"; fi
+  bash "$ROOT/proofs/check-shipped-slices.sh" "$forged_manifest" "$d/window-dump" "$d/fresh-dump" "$d/loops-dump" > "$d/out" 2>&1 || rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -qF -- "$(cat "$d/expect")" "$d/out"; then
+    echo "STRUCTURAL WALL FAIL: the forged input \`$(basename "$d")\` was not refused for its reason (exit $rc; want 1 and \`$(cat "$d/expect")\`):" >&2
+    head -3 "$d/out" | sed 's/^/  /' >&2
+    exit 1
+  fi
+  forged=$((forged + 1))
+done
+if [ "$forged" -eq 0 ]; then
+  echo "STRUCTURAL WALL FAIL: no forged input was made — the drill on the byte strings would pass vacuously" >&2
+  exit 1
+fi
+echo "  ok: $forged forged input(s), one proposal or one module altered in each, every one refused for its reason ($(ls "$OUT/slices-forged" | tr '\n' ' ' | sed 's/ $//'))"
 if [ "$MODE" = tests ]; then
   echo "  $N of $SEEN stdlib test file(s) judged; $(wc -l < "$OUT/declined" | tr -d ' ') declined by the structural leg (they run on native), $(wc -l < "$OUT/embedded-only" | tr -d ' ') need the embedded host (no stock artifact)"
   sed 's/^/    declined: /' "$OUT/declined"
@@ -377,12 +522,22 @@ elif ! ci_slice_active; then
   exit 1
 fi
 
-echo "== the extracted checker judges every witness; the kernel file is generated =="
-KGEN="$(mktemp /tmp/KernelStructural_XXXXXX).v"
+echo "== the extracted checker judges every witness; the kernel files are generated =="
+# SEVERAL FILES, one coqc each. A closed goal stays in the environment of the
+# process that closed it, so one coqc over every goal grows with the corpus:
+# measured on the 16 GB CI machine (2026-11-24), this leg's single process left
+# 2.6 GB available a minute before its end, and the corpus wall's went past the
+# machine's memory. The same goals, each with the same `Qed`, are written across
+# files of at most KERNEL_PART_BYTES of goal text, and each file is compiled by
+# its own process, KERNEL_JOBS at a time. Any file that fails fails the wall.
+KERNEL_PART_BYTES="${KERNEL_PART_BYTES:-200000}"
+KERNEL_JOBS="${KERNEL_JOBS:-2}"
+KDIR="$(mktemp -d /tmp/KernelStructural_XXXXXX)"
 set +e
-python3 - "$OUT" "$ROOT/proofs/checker" "$EXCEPTIONS" "$KGEN" "$MODE" <<'PYEOF'
+python3 - "$OUT" "$ROOT/proofs/checker" "$EXCEPTIONS" "$KDIR" "$MODE" "$KERNEL_PART_BYTES" <<'PYEOF'
 import os, subprocess, sys
-out, checker, exceptions_path, kgen, mode = sys.argv[1:6]
+out, checker, exceptions_path, kdir, mode = sys.argv[1:6]
+budget = int(sys.argv[6])
 FN = {"ownership": "check_xc", "names": "check_names_cert", "caps": "check_caps_cert",
       "caps-transitive": "check_prog_cert", "call-modes": "check_modes_cert",
       "bounds": "check_lbounds_cert", "init": "check_init_cert", "fields": "check_fields_cert", "rc-sig": "check_sig_cert"}
@@ -526,22 +681,46 @@ for key in sorted(k for k in exceptions - rejected_seen if k[0] in ran):
 
 def lit(s):
     return '"' + s.replace('"', '""') + '"'
-with open(kgen, "w") as g:
-    g.write("From AlmideTrust Require Import OwnershipChecker NameTotality CapabilityBound CapabilityReach CallModes HelperSig BoundsCert InitCert FieldCert RoutineBoundsCert RoutineProcsCert RoutineLinCert.\n")
-    g.write("From Stdlib Require Import String List.\nImport ListNotations.\nOpen Scope string_scope.\n")
-    LIMIT = 60000  # literal bytes per goal: bounds the kernel's peak term
-    for prop, ws in accepts.items():
-        chunk, size = [], 0
-        for w in ws + [None]:
-            if w is None or (chunk and size + len(w) > LIMIT):
-                if chunk:
-                    g.write("Goal forallb %s [%s] = true.\nProof. vm_compute. reflexivity. Qed.\n" % (FN[prop], ";".join(lit(x) for x in chunk)))
-                chunk, size = [], 0
-            if w is not None:
-                chunk.append(w)
-                size += len(w)
-    for prop, w in rejects:
-        g.write("Goal %s %s = false.\nProof. vm_compute. reflexivity. Qed.\n" % (FN[prop], lit(w)))
+HEADER = ("From AlmideTrust Require Import OwnershipChecker NameTotality CapabilityBound CapabilityReach CallModes HelperSig BoundsCert InitCert FieldCert RoutineBoundsCert RoutineProcsCert RoutineLinCert.\n"
+          "From Stdlib Require Import String List.\nImport ListNotations.\nOpen Scope string_scope.\n")
+class Parts:
+    """The goals, in order, across files of at most `budget` bytes of goal text
+    (a goal larger than that has a file to itself). Never zero files: with no
+    goal at all there is still the header to compile, as before."""
+    def __init__(self):
+        self.files, self.goals, self.bytes, self.f, self.size = 0, 0, 0, None, 0
+    def start(self):
+        self.f = open(os.path.join(kdir, "Part%04d.v" % self.files), "w")
+        self.f.write(HEADER)
+        self.files, self.size = self.files + 1, 0
+    def goal(self, text):
+        if self.f is None:
+            self.start()
+        elif self.size and self.size + len(text) > budget:
+            self.f.close()
+            self.start()
+        self.f.write(text)
+        self.size, self.goals, self.bytes = self.size + len(text), self.goals + 1, self.bytes + len(text)
+    def close(self):
+        if self.f is None:
+            self.start()
+        self.f.close()
+parts = Parts()
+LIMIT = 60000  # literal bytes per goal: bounds the kernel's peak term
+for prop, ws in accepts.items():
+    chunk, size = [], 0
+    for w in ws + [None]:
+        if w is None or (chunk and size + len(w) > LIMIT):
+            if chunk:
+                parts.goal("Goal forallb %s [%s] = true.\nProof. vm_compute. reflexivity. Qed.\n" % (FN[prop], ";".join(lit(x) for x in chunk)))
+            chunk, size = [], 0
+        if w is not None:
+            chunk.append(w)
+            size += len(w)
+for prop, w in rejects:
+    parts.goal("Goal %s %s = false.\nProof. vm_compute. reflexivity. Qed.\n" % (FN[prop], lit(w)))
+parts.close()
+print("  kernel file: %d goal(s), %d byte(s) of goal text, in %d part(s) of at most %d byte(s)" % (parts.goals, parts.bytes, parts.files, budget))
 
 for p, (a, t) in stats.items():
     print(f"  [{p}] {a}/{t} witness(es) accepted by the extracted checker and almide-verify")
@@ -580,19 +759,27 @@ PYEOF
 PRC=$?
 set -e
 if [ "$PRC" -ne 0 ]; then
-  rm -f "$KGEN"
+  rm -rf "$KDIR"
   echo "STRUCTURAL WALL FAIL: a certified fixture's witness is rejected, or the verdicts disagree (above)." >&2
   exit 1
 fi
 
 echo "== KERNEL ORACLE: the Rocq kernel re-derives every verdict above =="
 KSTART=$(date +%s)
-if (cd "$ROOT/proofs" && "$COQC" -Q . AlmideTrust "$KGEN" >/dev/null 2>&1); then
-  echo "  KERNEL OK: every structural witness verdict certified by the Rocq kernel in $(( $(date +%s) - KSTART ))s (vm_compute)"
-  rm -f "$KGEN" "${KGEN%.v}.vo" "${KGEN%.v}.vos" "${KGEN%.v}.vok" "${KGEN%.v}.glob"
+# One coqc per part. A part that fails ends xargs at once (exit 255), so the
+# wall stops at the first failure with a non-zero status; and the verdict is
+# OK only when every part written has its compiled file beside it.
+KRC=0
+(cd "$ROOT/proofs" && find "$KDIR" -name 'Part*.v' | sort \
+  | xargs -P "$KERNEL_JOBS" -I{} sh -c '"$0" -Q . AlmideTrust "$1" >/dev/null 2>&1 || exit 255' "$COQC" {}) || KRC=$?
+KPARTS="$(find "$KDIR" -name 'Part*.v' | wc -l | tr -d ' ')"
+KDONE="$(find "$KDIR" -name 'Part*.vo' | wc -l | tr -d ' ')"
+if [ "$KRC" -eq 0 ] && [ "$KPARTS" -ge 1 ] && [ "$KDONE" -eq "$KPARTS" ]; then
+  echo "  KERNEL OK: every structural witness verdict certified by the Rocq kernel in $(( $(date +%s) - KSTART ))s (vm_compute, $KPARTS part(s), $KERNEL_JOBS at a time)"
+  rm -rf "$KDIR"
 else
   echo "STRUCTURAL WALL FAIL: the KERNEL disagrees with the extracted checker on a structural witness (extraction divergence)." >&2
-  rm -f "$KGEN"
+  rm -rf "$KDIR"
   exit 1
 fi
 

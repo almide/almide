@@ -30,12 +30,20 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "inline_rust",
     // The bounded profile (ALS §B, E070–E078)
     "bounded",
+    // The parameters a stdlib fn's result size is bounded by: a named Int is
+    // an amplifier, refused under @bounded when it is not a compile-time
+    // constant (E075, check/bounded.rs `stdlib_sized_by`); stdlib-only (E085)
+    "sized_by",
     // Ownership / calling convention
     "mutating",
     "consume",
     "borrow_ref",
     // May take over a dying source's storage (crates/almide-types: `reuse`)
     "reuse",
+    // A `@reuse` fn whose result is its reused list with its `Int` param
+    // appended as one element, so a loop that only appends to a list it holds
+    // keeps the length local (crates/almide-mir `render_native_appends`)
+    "appends",
     // A self-hosted body names the stdlib fn it implements (crates/almide-types: `implements`)
     "implements",
     // A representation-specialized self-hosted body (`map.set_skv`) names the
@@ -59,6 +67,12 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "prim_op",
     // A parameter that runs concurrently (ADR-0020 §3.1, E008)
     "concurrent",
+    // A concurrent parameter whose argument is INSTANCE-CLOSED: it runs in
+    // several instances (one per worker, one per request on a wasi:http
+    // host), so it may read no local of the fn passing it (E095, the app of
+    // `http.serve`; crates/almide-frontend concurrent_reach.rs
+    // `stdlib_closed_slots`). Read from the bundled stdlib only
+    "instance_closed",
     // A stdlib fn whose effect on process-local state a sibling fan arm could
     // read (ADR-0024 D3): a fan reaching one runs its arms sequentially
     "ordered",
@@ -77,6 +91,21 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // Signals or probes a pid (#4125): `[permissions] proc` bounds it as the
     // `kill` command; crates/almide-types `signals_process_stdlib_fns`
     "signals_process",
+    // Starts a child process; names the parameter carrying the command
+    // (#4817): `[permissions] proc` charges every fn reaching one (src/cli/proc_spawn.rs)
+    "spawns_process",
+    // A runtime intrinsic's path operand under `[permissions] fs` (C-393,
+    // #4825 #4832): `@fs_path(p)` / `@fs_path(src, dst)` a path the call
+    // touches, `@fs_glob(p)` a pattern judged by its literal base,
+    // `@fs_temp(p)` a call that creates in the temp dir, `@fs_root(p)` a
+    // rooted call's root, `@fs_shm_dir` a call judged by the directory a
+    // shared-memory region's file is made in. The native guards are read off
+    // these (crates/almide-codegen fs_scope.rs)
+    "fs_path",
+    "fs_glob",
+    "fs_temp",
+    "fs_root",
+    "fs_shm_dir",
     // Decodes untrusted input into its `Decode`-bounded type parameters
     // (row 22, C-436): each must bind an input type — a `: Decode` record
     // that is not also `Encode` — or the call is E110 (crates/almide-frontend
@@ -90,6 +119,10 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // stdlib needs the application's `[trust] media` grant, D7)
     "header_write",
     "literal_media",
+    // The closed media-type table of a body type's media fn: the only types
+    // a `@literal_media` builder of that type takes without the
+    // application's own `[trust] media` grant (E117)
+    "media_table",
     "media_owns",
     "script_capable",
     // Scheduling and placement

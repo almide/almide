@@ -31,8 +31,12 @@ pub(crate) fn min_rustc_string() -> String {
 }
 
 /// The rustc the direct-rustc routes run: `rustc` on PATH, else the one
-/// rustup installs under the cargo home (`crate::find_rustc`).
+/// rustup installs under the cargo home (`crate::find_rustc`) — each named
+/// by its toolchain's own binary ([`toolchain_binary`]) when it has one.
 pub(crate) fn locate_rustc() -> String {
+    if let Some(own) = toolchain_binary("rustc") {
+        return own;
+    }
     if version_output("rustc").is_some() {
         return "rustc".to_string();
     }
@@ -43,9 +47,38 @@ pub(crate) fn locate_rustc() -> String {
         std::env::var_os("USERPROFILE"),
     );
     match fallback {
-        Some(p) if p.exists() => p.to_string_lossy().to_string(),
+        Some(p) if p.exists() => {
+            let p = p.to_string_lossy().to_string();
+            toolchain_binary(&p).unwrap_or(p)
+        }
         _ => "rustc".to_string(),
     }
+}
+
+/// The toolchain's own rustc behind `rustc`: `<sysroot>/bin/rustc`, where
+/// `rustc --print sysroot` names the sysroot. A rustup proxy picks its
+/// toolchain per directory (a `rust-toolchain.toml` in the build directory or
+/// any parent, a directory override), so the version the floor read in this
+/// process's directory need not be the rustc cargo runs in the generated
+/// crate's. The toolchain's own binary picks nothing: the floor judges it and
+/// every route runs it (decision row toolchain.rustc-floor). `None` when the
+/// sysroot cannot be read or holds no rustc.
+pub(crate) fn toolchain_binary(rustc: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static OWN: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    let mut own = OWN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    own.entry(rustc.to_owned())
+        .or_insert_with(|| {
+            let o = std::process::Command::new(rustc).args(["--print", "sysroot"]).output().ok()?;
+            let sysroot = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !o.status.success() || sysroot.is_empty() {
+                return None;
+            }
+            let p = std::path::Path::new(&sysroot).join("bin").join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+            p.is_file().then(|| p.to_string_lossy().into_owned())
+        })
+        .clone()
 }
 
 /// Share one verbose probe between discovery, the version floor and the
@@ -118,20 +151,43 @@ pub(crate) fn judge(rustc: &str, out: &str) -> Result<(), String> {
     }
 }
 
-/// Checks the build's rustc once per process: the one `find_rustc` runs and,
-/// when set, `$RUSTC` (the one cargo runs). A rustc that cannot be run at all
-/// is not judged here: the spawn that follows reports it as before.
+/// The rustc cargo runs for a native build (#4839): `$RUSTC`, else
+/// `$CARGO_BUILD_RUSTC`, else the one `find_rustc` runs. [`cargo_command`]
+/// hands it to cargo explicitly, so a cargo config's `build.rustc` cannot
+/// pick another.
+fn cargo_rustc() -> String {
+    ["RUSTC", "CARGO_BUILD_RUSTC"]
+        .iter()
+        .find_map(|k| std::env::var_os(k).filter(|r| !r.is_empty()))
+        .map(|r| r.to_string_lossy().into_owned())
+        .map(|r| toolchain_binary(&r).unwrap_or(r))
+        .unwrap_or_else(locate_rustc)
+}
+
+/// The wrapper settings that would put another program in front of the
+/// judged rustc (#4839). [`cargo_command`] sets each to empty, which turns
+/// the wrapper off whether it came from the environment or a cargo config.
+const RUSTC_WRAPPERS: &[&str] = &["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"];
+
+/// Checks the build's rustc once per process: the one `find_rustc` runs and
+/// the one cargo runs ([`cargo_rustc`]). A rustc whose version cannot be
+/// read is refused, never skipped (#4839).
 pub(crate) fn require() -> Result<(), String> {
     static VERDICT: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     VERDICT
         .get_or_init(|| {
-            let mut candidates = vec![locate_rustc()];
-            if let Some(r) = std::env::var_os("RUSTC").filter(|r| !r.is_empty()) {
-                candidates.push(r.to_string_lossy().into_owned());
-            }
+            let mut candidates = vec![locate_rustc(), cargo_rustc()];
+            candidates.dedup();
             for rustc in candidates {
-                if let Some(version) = version_output(&rustc) {
-                    judge(&rustc, &version)?;
+                judge(&rustc, &version_output(&rustc).unwrap_or_default())?;
+                // A rustc that is not its toolchain's own binary would pick
+                // its toolchain again wherever it runs: not judged, refused.
+                if toolchain_binary(&rustc).as_deref() != Some(rustc.as_str()) {
+                    return Err(format!(
+                        "error: could not locate the toolchain behind `{rustc}` (`{rustc} --print sysroot` names no sysroot holding a rustc), so the rustc a native build runs cannot be judged against the floor rustc {}\n  \
+                         hint: run `rustup update`, or set RUSTC to the toolchain's own rustc",
+                        min_rustc_string()
+                    ));
                 }
             }
             Ok(())
@@ -139,10 +195,16 @@ pub(crate) fn require() -> Result<(), String> {
         .clone()
 }
 
-/// `cargo`, after the rustc floor holds.
+/// `cargo`, after the rustc floor holds, running exactly the judged rustc:
+/// `RUSTC` names it and every wrapper is off (#4839).
 pub(crate) fn cargo_command() -> Result<std::process::Command, String> {
     require()?;
-    Ok(std::process::Command::new("cargo"))
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.env("RUSTC", cargo_rustc()).env_remove("CARGO_BUILD_RUSTC");
+    for w in RUSTC_WRAPPERS {
+        cmd.env(w, "");
+    }
+    Ok(cmd)
 }
 
 #[cfg(test)]

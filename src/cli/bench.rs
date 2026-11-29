@@ -45,23 +45,23 @@ pub fn cmd_bench(file: &str, runs: u32, target: Option<&str>, args: &[String]) {
 }
 
 fn bench_native(file: &str, runs: u32, args: &[String]) {
-    let rs_code = match crate::try_compile(file, false).map(|c| inject_main_timer(&c)) {
-        Ok(Some(c)) => c,
-        Ok(None) => {
-            err("error: the generated program has no `fn main` to time");
-            std::process::exit(1);
-        }
+    // The program `almide run` builds (#4006: the v1-rendered, verified
+    // route, never the standard codegen alone), with its `[permissions] fs`
+    // scope (#4831) and the package's `[native-deps]` and `native/` modules
+    // (#3095), plus the in-process `main` timer.
+    let source = match super::run::native_program_source(file) {
+        Ok(s) => s,
         Err(e) => {
             err(&format!("Compile error:\n{e}"));
             std::process::exit(1);
         }
     };
+    let Some(rs_code) = inject_main_timer(&source.rs_code) else {
+        err("error: the generated program has no `fn main` to time");
+        std::process::exit(1);
+    };
     err("bench: building native release binary…");
-    // The package's `[native-deps]` and `native/` modules (its own and its
-    // dependencies'), resolved exactly as `almide run` / `almide build`
-    // resolve them. Passing none made any package with a native module fail
-    // to build under `bench` alone (#3095).
-    let (native_deps, source_root) = super::load_native_build_config(file);
+    let (native_deps, source_root) = (source.native_deps, source.source_root);
     let bin = match super::run::build_native_cached(&rs_code, false, true, None, &native_deps, source_root.as_deref()) {
         Ok(b) => b,
         Err(e) => {
@@ -69,7 +69,9 @@ fn bench_native(file: &str, runs: u32, args: &[String]) {
             std::process::exit(1);
         }
     };
-    let ns_file = std::env::temp_dir().join(format!("almide-bench-main-{}.ns", std::process::id()));
+    // In the private cache base (#4835): the timed binary writes this file
+    // through `std::fs::write`, which follows a link planted in a shared temp dir.
+    let ns_file = super::private_path(&format!("bench-main-{}.ns", std::process::id()));
     let run_once = || -> Result<(Vec<u8>, Timing), String> {
         let _ = std::fs::remove_file(&ns_file);
         let started = Instant::now();
@@ -117,7 +119,7 @@ struct Timing {
 }
 
 fn bench_wasm(file: &str, runs: u32, args: &[String]) {
-    let (bytes, _host_ops) = match super::wasm_compile::compile_to_wasm_bytes(file, false, true, false, true) {
+    let (bytes, _host_ops) = match super::verify::certified(file, || super::wasm_compile::compile_to_wasm_bytes(file, false, true, false, true)) {
         Ok(b) => b,
         Err(()) => std::process::exit(1),
     };

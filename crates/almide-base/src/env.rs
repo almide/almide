@@ -125,6 +125,7 @@ pub const SWITCHES: &[Switch] = &[
     sw("ALMIDE_DBG_DESUGAR_RAW", Flag, Dbg, "with `ALMIDE_DBG_DESUGAR_FN`, print the raw pre-desugar body too (was `DBG_DESUGAR_RAW`)"),
     sw("ALMIDE_DBG_ELEM", Flag, Dbg, "print why a list-literal Block element declined (v1 lowering)"),
     sw("ALMIDE_DBG_FAN", Flag, Dbg, "print the fan lowering's prefetch, pattern and instance-parallel decisions (structural leg and embedded host)"),
+    sw("ALMIDE_DBG_FAN_ESTIMATE_NS", Value, Ablation, "plan every `fan` offer of the embedded wasm host that has a measurement from the value (ns per element) instead of what the previous offer measured: the test hook that pins the cost model's verdict on a known cost whatever the machine's speed (tests/wasm_fan_par_test.rs, #4910); never set otherwise"),
     sw("ALMIDE_DBG_GINIT", Flag, Dbg, "print the eager top-let init runner's admission set and why an extended runner declined (v1 lowering, C-007)"),
     sw("ALMIDE_DBG_INOUT", Flag, Dbg, "print why a `mut` param keeps the move-mode convention instead of the in-out lend (native v1)"),
     sw("ALMIDE_DBG_LINK", Flag, Dbg, "dump the wasm link demand set and what each key resolves to"),
@@ -139,6 +140,7 @@ pub const SWITCHES: &[Switch] = &[
     sw("ALMIDE_DEBUG_EFFECTS", Flag, Dbg, "print the effect inference pass's per-function results (native codegen)"),
     sw("ALMIDE_DEBUG_MIR_OPS", Flag, Harness, "print every MIR op with its index (the classify_corpus example — the certificate-bisection instrument)"),
     sw("ALMIDE_DEBUG_STD_SPLIT", Flag, Dbg, "say why a `--release` native build links with the plain fat-LTO profile instead of the backtrace split (#4459): the missing tool, the moved std symbol, the probe whose panic output differed"),
+    sw("ALMIDE_DECISION_SITES_TSV", Value, Harness, "a file the decision-site detector (tests/decision_sites_test.rs) writes its found keys to, `key<TAB>item<TAB>owner`, for the Almide judge `tools/almide-gates decision-sites`; unset = nothing written"),
     sw("ALMIDE_DEFAULTS_DEBUG", Flag, Dbg, "print the record-default resolution when no default keys were found (native codegen)"),
     sw("ALMIDE_DEPS_CACHE_ONLY", Flag, Tool, "resolve dependencies only from what is already on disk: a dependency not in the cache is an error, nothing is cloned and `almide.lock` is never written. Set by `almide mcp` on every tool child (#4179)"),
     sw("ALMIDE_DISABLE_OPT", Flag, Ablation, "run the optimiser pipeline with every optional pass off (ablation; the always-on enabler passes still run)"),
@@ -193,6 +195,7 @@ pub const SWITCHES: &[Switch] = &[
     sw("ALMIDE_NATIVE_DRILL_COND_I64", Flag, Ablation, "make the certified native render keep every comparison an i64 0/1 tested with `!= 0`, never a branch-only `bool` — the negative control of the branch-only comparison render in scripts/check-native-v1-perf-small.sh (recursion_depth_within_limits)"),
     sw("ALMIDE_NATIVE_DRILL_FORCE_MOVES", Flag, Ablation, "make the certified native render move every copy whose source it does not already know is dead, ignoring the MIR liveness verdict — the negative control of the copy-to-move liveness rule (#4006)"),
     sw("ALMIDE_NATIVE_DRILL_NO_MOVES", Flag, Ablation, "make the certified native render keep every copy it would elide (no in-place `list.push`, a clone for each last-use Dup/SetLocal) — the negative control of scripts/check-native-v1-perf.sh (#4006)"),
+    sw("ALMIDE_NATIVE_WALL_LOG", Value, Tool, "a file each verified native render wall appends one `wall<TAB>route<TAB>source-hash<TAB>reason<TAB>caller` line to (#4006): how scripts/check-native-walls.sh --cli-log counts the walls of the programs the CLI test files build"),
     sw("ALMIDE_NO_AVAIL_CHECK", Flag, Gate, "bypass the E081 stdlib availability check (the measurement escape the availability probe builds through)"),
     sw("ALMIDE_NO_RTLIB", Flag, Route, "build the native runtime inline instead of linking the prebuilt runtime crate (the self-contained cargo path; `almide test` sets it for the harness build)"),
     sw("ALMIDE_NO_VERIFIED_OK", Flag, Gate, "re-enable the retired `--no-verified` legs (the v0 fallback) instead of refusing the flag"),
@@ -243,6 +246,7 @@ pub const SWITCHES: &[Switch] = &[
     sw("ALMIDE_TOPLET_DEBUG", Flag, Dbg, "print the cross-module top-let type writes and reads of the checker"),
     sw("ALMIDE_TRACE_PASSES", Flag, Dbg, "name each optimiser pass BEFORE it runs, so a pass that never returns is identifiable"),
     sw("ALMIDE_UPDATE_ALLOC", Flag, Harness, "regenerate the structural leg's allocation baseline"),
+    sw("ALMIDE_UPDATE_DECISION_SITES", Flag, Harness, "rewrite each decision-site row's `keys` to what the detector finds, append every unowned site as an UNCLASSIFIED row and every unmapped CLI route as `unknown` (tests/decision_sites_test.rs); the test still fails until those are classified"),
     sw("ALMIDE_UPDATE_DUMPS", Flag, Harness, "regenerate the structural leg's section-dump goldens"),
     sw("ALMIDE_UPDATE_GAUNTLET", Flag, Harness, "regenerate the gauntlet manifest"),
     sw("ALMIDE_UPDATE_INSPECTION", Flag, Harness, "add the missing rows to the stdlib inspection ledger and reset the stale ones"),
@@ -347,6 +351,13 @@ pub fn lock(allowed: Vec<String>) {
 /// Is the switch lock on?
 pub fn locked() -> bool {
     LOCK.get().is_some()
+}
+
+/// The names `--allow-switch` let through the lock, when the lock is on: what
+/// a child `almide` the tool spawns for itself must be started with, so the
+/// child decides as its parent does (`almide mcp`'s tool children).
+pub fn lock_allowances() -> Option<Vec<String>> {
+    LOCK.get().cloned()
 }
 
 /// Does a binary whose `--version` line is `version_line` lock the switches

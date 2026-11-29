@@ -94,14 +94,39 @@ impl Emitter<'_> {
     fn emit_eq_outlined(&mut self, ty: SliceTy) -> Result<(), EmitError> {
         use crate::work::NamedOp;
         let ti = self.types.intern(ty).index() as u32;
+        let op = if self.key_eq { NamedOp::KeyEqTy } else { NamedOp::EqTy };
         if matches!(
-            self.work.named_bodies.borrow().get(&(NamedOp::EqTy, ti)),
+            self.work.named_bodies.borrow().get(&(op, ti)),
             Some(crate::work::DisplayBuild::Failed)
         ) {
             return unsup("eq-helper-failed");
         }
-        let idx = self.work.helper(Helper::NamedOp { op: NamedOp::EqTy, ti });
+        let idx = self.work.helper(Helper::NamedOp { op, ti });
         self.f.instructions().call(idx);
+        Ok(())
+    }
+
+    /// `[a, b]` f64 on the stack -> the collection key equality's verdict
+    /// (ALS-C11): `a == b`, or both NaN.
+    fn emit_f64_key_eq(&mut self) -> Result<(), EmitError> {
+        let hb = self.hold_f64()?;
+        let ha = self.hold_f64()?;
+        self.f
+            .instructions()
+            .local_set(hb)
+            .local_tee(ha)
+            .local_get(hb)
+            .f64_eq()
+            .local_get(ha)
+            .local_get(ha)
+            .f64_ne()
+            .local_get(hb)
+            .local_get(hb)
+            .f64_ne()
+            .i32_and()
+            .i32_or();
+        self.release_f64();
+        self.release_f64();
         Ok(())
     }
 
@@ -159,6 +184,7 @@ impl Emitter<'_> {
             INT => {
                 self.f.instructions().i64_eq();
             }
+            FLOAT if self.key_eq => self.emit_f64_key_eq()?,
             FLOAT => {
                 self.f.instructions().f64_eq();
             }
@@ -204,22 +230,25 @@ impl Emitter<'_> {
                 self.f.instructions().local_set(hb).local_set(ha);
                 let tag = slot_memarg(almide_layout::SUM_TAG);
                 self.f.instructions().local_get(ha).i32_load(tag);
+                self.fw_res_tag();
                 self.f.instructions().local_get(hb).i32_load(tag);
+                self.fw_res_tag();
                 self.f.instructions().i32_ne().if_(BlockType::Result(ValType::I32));
                 self.f.instructions().i32_const(0);
                 self.f.instructions().else_();
                 self.f.instructions().local_get(ha).i32_load(tag).i32_eqz();
+                self.fw_res_tag_back(1);
                 self.f.instructions().if_(BlockType::Result(ValType::I32));
                 self.f.instructions().local_get(ha);
-                self.load_ty_slot(ot, almide_layout::SUM_FIELD);
+                self.load_res_slot(ot);
                 self.f.instructions().local_get(hb);
-                self.load_ty_slot(ot, almide_layout::SUM_FIELD);
+                self.load_res_slot(ot);
                 self.emit_val_eq_at(ot, path)?;
                 self.f.instructions().else_();
                 self.f.instructions().local_get(ha);
-                self.load_ty_slot(et, almide_layout::SUM_FIELD);
+                self.load_res_slot(et);
                 self.f.instructions().local_get(hb);
-                self.load_ty_slot(et, almide_layout::SUM_FIELD);
+                self.load_res_slot(et);
                 self.emit_val_eq_at(et, path)?;
                 self.f.instructions().end().end();
                 self.release_i32();
@@ -227,14 +256,14 @@ impl Emitter<'_> {
             }
             SliceTy::Named(ti) => {
                 if path.contains(&ti) {
+                    let op = if self.key_eq { crate::work::NamedOp::KeyEq } else { crate::work::NamedOp::Eq };
                     if matches!(
-                        self.work.named_bodies.borrow().get(&(crate::work::NamedOp::Eq, ti)),
+                        self.work.named_bodies.borrow().get(&(op, ti)),
                         Some(crate::work::DisplayBuild::Failed)
                     ) {
                         return unsup("eq-helper-failed");
                     }
-                    let idx =
-                        self.work.helper(Helper::NamedOp { op: crate::work::NamedOp::Eq, ti });
+                    let idx = self.work.helper(Helper::NamedOp { op, ti });
                     self.f.instructions().call(idx);
                 } else {
                     path.push(ti);
@@ -249,12 +278,14 @@ impl Emitter<'_> {
                 let ha = self.hold_i32()?;
                 self.f.instructions().local_set(hb).local_set(ha);
                 self.f.instructions().i32_const(1);
-                for (fty, off) in fields {
+                for (pos, (fty, off)) in fields.into_iter().enumerate() {
                     self.f.instructions().if_(BlockType::Result(ValType::I32));
                     self.f.instructions().local_get(ha);
                     self.load_ty_slot(fty, off);
+                    self.fw_field(SliceTy::Tuple(id), None, pos);
                     self.f.instructions().local_get(hb);
                     self.load_ty_slot(fty, off);
+                    self.fw_field(SliceTy::Tuple(id), None, pos);
                     self.emit_val_eq_at(fty, path)?;
                     self.f.instructions().else_().i32_const(0).end();
                 }
@@ -462,7 +493,10 @@ impl Emitter<'_> {
                         let hb = self.hold_i32()?;
                         self.f.instructions().local_set(hb);
                         self.f.instructions().i32_load(m);
-                        self.f.instructions().local_get(hb).i32_load(m).i32_eq();
+                        self.fw_tag(SliceTy::Named(ti));
+                        self.f.instructions().local_get(hb).i32_load(m);
+                        self.fw_tag(SliceTy::Named(ti));
+                        self.f.instructions().i32_eq();
                         self.release_i32();
                     }
                     Shape::Variant(cases) => {
@@ -472,23 +506,31 @@ impl Emitter<'_> {
                         let m = slot_memarg(almide_layout::SUM_TAG);
                         self.f.instructions().local_set(hb).local_set(ha);
                         self.f.instructions().local_get(ha).i32_load(m);
-                        self.f.instructions().local_get(hb).i32_load(m).i32_ne();
+                        self.fw_tag(SliceTy::Named(ti));
+                        self.f.instructions().local_get(hb).i32_load(m);
+                        self.fw_tag(SliceTy::Named(ti));
+                        self.f.instructions().i32_ne();
                         self.f.instructions().if_(BlockType::Result(ValType::I32));
                         self.f.instructions().i32_const(0);
                         self.f.instructions().else_();
                         let payload: Vec<_> =
-                            cases.iter().filter(|(_, fs)| !fs.is_empty()).collect();
+                            cases.iter().enumerate().filter(|(_, (_, fs))| !fs.is_empty()).collect();
                         // if tag==A { fields-A } else if tag==B { fields-B }
                         // … else { 1 } (a unit case: tag equality settled it).
-                        for (tag, fields) in &payload {
+                        for (case, (tag, fields)) in &payload {
                             self.f.instructions().local_get(ha).i32_load(m);
+                            self.fw_tag(SliceTy::Named(ti));
                             self.f.instructions().i32_const(*tag as i32).i32_eq();
                             self.f.instructions().if_(BlockType::Result(ValType::I32));
                             self.f.instructions().i32_const(1);
-                            for (fty, off) in fields.iter() {
+                            for (pos, (fty, off)) in fields.iter().enumerate() {
                                 self.f.instructions().if_(BlockType::Result(ValType::I32));
                                 self.f.instructions().local_get(ha);
                                 self.load_ty_slot(*fty, *off);
+                                // The left block's read sits under its own tag test; the
+                                // right block's is covered by the tags-equal test only, which
+                                // the byte check does not follow, so it stays unrecorded.
+                                self.fw_field(SliceTy::Named(ti), Some(*case), pos);
                                 self.f.instructions().local_get(hb);
                                 self.load_ty_slot(*fty, *off);
                                 self.emit_val_eq_at(*fty, path)?;
@@ -509,12 +551,14 @@ impl Emitter<'_> {
                         let ha = self.hold_i32()?;
                         self.f.instructions().local_set(hb).local_set(ha);
                         self.f.instructions().i32_const(1);
-                        for (fty, off) in fields {
+                        for (pos, (fty, off)) in fields.into_iter().enumerate() {
                             self.f.instructions().if_(BlockType::Result(ValType::I32));
                             self.f.instructions().local_get(ha);
                             self.load_ty_slot(fty, off);
+                            self.fw_field(SliceTy::Named(ti), None, pos);
                             self.f.instructions().local_get(hb);
                             self.load_ty_slot(fty, off);
+                            self.fw_field(SliceTy::Named(ti), None, pos);
                             self.emit_val_eq_at(fty, path)?;
                             self.f.instructions().else_().i32_const(0).end();
                         }
@@ -547,9 +591,9 @@ impl Emitter<'_> {
                 self.f.instructions().i32_const(1);
                 self.f.instructions().else_();
                 self.f.instructions().local_get(ha);
-                self.load_ty_slot(et, almide_layout::OPTION_FIELD);
+                self.load_opt_slot(et);
                 self.f.instructions().local_get(hb);
-                self.load_ty_slot(et, almide_layout::OPTION_FIELD);
+                self.load_opt_slot(et);
                 self.emit_val_eq_at(et, path)?;
                 self.f.instructions().end().end();
                 self.release_i32();

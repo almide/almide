@@ -79,17 +79,13 @@ pub(crate) fn parse_and_resolve_wasm(file: &str) -> Result<(almide::ast::Program
     }
 
     // Resolve dependencies
-    let dep_paths: Vec<(project::PkgId, std::path::PathBuf)> = if std::path::Path::new("almide.toml").exists() {
-        if let Ok(proj) = project::parse_toml(std::path::Path::new("almide.toml")) {
-            match project_fetch::fetch_all_deps(&proj) {
-                Ok(deps) => deps.into_iter().map(|fd| (fd.pkg_id, fd.source_dir)).collect(),
-                Err(e) => { err(&format!("{}", e)); return Err(()); }
-            }
-        } else {
-            vec![]
-        }
-    } else {
-        vec![]
+    // The entry's own project (the one lookup, #4830), never the cwd's.
+    let dep_paths: Vec<(project::PkgId, std::path::PathBuf)> = match project::permissions_project_for(file) {
+        Some(proj) => match project_fetch::fetch_all_deps(&proj) {
+            Ok(deps) => deps.into_iter().map(|fd| (fd.pkg_id, fd.source_dir)).collect(),
+            Err(e) => { err(&format!("{}", e)); return Err(()); }
+        },
+        None => vec![],
     };
 
     let resolved = match resolve::resolve_imports_with_deps(file, &program, &dep_paths) {
@@ -161,7 +157,7 @@ fn lower_and_link_wasm_ir(program: &almide::ast::Program, checker: &mut check::C
     // gate judges this route exactly as it does the native build, on the same
     // post-optimize, pre-mono IR. This route's integrity check is
     // `verify_wasm_ir`, after the link.
-    let proj = project::permissions_project_for(entry.0).or_else(crate::compile_driver::cwd_project);
+    let proj = project::permissions_project_for(entry.0);
     crate::compile_driver::optimize_gate_and_link(&mut ir_program, proj.as_ref(), entry, |_| Ok(())).map_err(|_| ())?;
 
     Ok(ir_program)
@@ -184,73 +180,157 @@ fn verify_wasm_ir(ir_program: &almide::ir::IrProgram) -> Result<(), ()> {
     Ok(())
 }
 
+// #4857: the wasm route's refusals (E081 / E082 / E083) as rows, for
+// `check --json --target wasm` (and so the MCP check tool). Outside a capture
+// each refusal is printed as before; inside one it is collected instead, so
+// the JSON report carries it as a diagnostic with its code.
+thread_local! {
+    static ROUTE_REFUSALS: std::cell::RefCell<Option<Vec<(&'static str, String)>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn route_refusal(code: &'static str, text: String) {
+    let captured = ROUTE_REFUSALS.with(|r| match r.borrow_mut().as_mut() {
+        Some(rows) => {
+            rows.push((code, text.clone()));
+            true
+        }
+        None => false,
+    });
+    if !captured {
+        err(&text);
+    }
+}
+
+/// Run `f` with the wasm route's refusals collected rather than printed.
+pub(crate) fn capturing_route_refusals<T>(f: impl FnOnce() -> T) -> (T, Vec<(&'static str, String)>) {
+    ROUTE_REFUSALS.with(|r| *r.borrow_mut() = Some(Vec::new()));
+    let out = f();
+    let rows = ROUTE_REFUSALS.with(|r| r.borrow_mut().take()).unwrap_or_default();
+    (out, rows)
+}
+
 /// `compile_to_wasm_bytes`'s native-only-matrix-op guard: native-only matrix
 /// ops (none today; the list is NATIVE_ONLY_MATRIX_OPS) have no WASM lowering. Reject at build time with a clear
 /// message rather than letting the emitter ICE deep in codegen. Extracted
 /// verbatim.
-/// #1423 stage 3 — the check-time availability diagnostic. The declared
-/// BOTH-LEGS wall set (proofs/target-availability.toml, measured with
-/// default routing and gated four-directionally by
-/// scripts/check-target-availability.sh) turns the late render wall into
-/// an E081 at check time, naming the reason and — where one exists — the
-/// portable alternative. The render wall stays as the backstop.
-fn check_wasm_availability(
-    ir_program: &almide::ir::IrProgram,
-    package: &std::collections::HashSet<String>,
-    embedded_leg: bool,
-    serve_shape: &Result<(), String>,
-) -> Result<bool, ()> {
-    // The measurement escape: the availability PROBE builds through this
-    // binary to measure the ground truth the table declares — with the
-    // check armed it would measure its own declaration (circular).
-    if almide_base::env::flag("ALMIDE_NO_AVAIL_CHECK") {
-        return Ok(!embedded_leg && serve_shape.is_ok() && reaches_http_serve(ir_program));
+/// One `[[unavailable]]` row of proofs/target-availability.toml: its `legs`
+/// list as written and the row's own lines, read per key.
+struct AvailRow {
+    legs: String,
+    block: String,
+}
+
+impl AvailRow {
+    fn field(&self, k: &str) -> Option<String> {
+        let prefix = format!("{k} = \"");
+        self.block
+            .lines()
+            .find_map(|l| l.strip_prefix(prefix.as_str()).and_then(|r| r.strip_suffix('"')).map(str::to_string))
     }
+
+    /// The row's closure class on `leg`: its `class-<leg>` when the row
+    /// declares one (#4913: a row's legs need not end the same way), else
+    /// its `class`.
+    fn class_on(&self, leg: &str) -> Option<String> {
+        self.field(&format!("class-{leg}")).or_else(|| self.field("class"))
+    }
+
+    /// Whether the row refuses a build on `leg`. A host-capability leg
+    /// (#2589, ADR-0025) is not a build wall: the artifact ships with the
+    /// capability's import and a host without it refuses at load.
+    fn walls(&self, leg: &str) -> bool {
+        self.legs.contains(&format!("\"{leg}\"")) && self.class_on(leg).as_deref() != Some("host-capability")
+    }
+
+    /// The reason the row gives for `leg`, else its shared one.
+    fn reason_on(&self, leg: &str) -> String {
+        self.field(&format!("reason-{leg}"))
+            .or_else(|| self.field("reason"))
+            .unwrap_or_else(|| "declared unavailable on this leg".to_string())
+    }
+
+    /// The portable alternative the row names for `leg`, else its shared one.
+    fn alt_on(&self, leg: &str) -> Option<String> {
+        self.field(&format!("alt-{leg}")).or_else(|| self.field("alt"))
+    }
+}
+
+/// Every row of proofs/target-availability.toml, by fn. Schema 2 (#1710
+/// increment 2): one `[[unavailable]]` row per fn with a per-leg
+/// `legs = [..]` list. E081 is a PER-LEG verdict (#1710 increment 3): the
+/// build path walls on the stock-p1 leg, the run/bench path (the embedded
+/// host) on the embedded leg, `--target wasi` on the rustc-wasip1 leg
+/// (#4913). Line-anchored block split (a substring split once ate the first
+/// row through the header comment).
+fn availability_rows() -> &'static std::collections::BTreeMap<String, AvailRow> {
     use std::collections::BTreeMap;
     use std::sync::OnceLock;
-    type Row = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
-    static UNAVAILABLE: OnceLock<BTreeMap<String, Row>> = OnceLock::new();
-    let table = UNAVAILABLE.get_or_init(|| {
-        let toml = include_str!("../../proofs/target-availability.toml");
-        let mut out = BTreeMap::new();
-        // Schema 2 (#1710 increment 2): one `[[unavailable]]` row per fn
-        // with a per-leg `legs = [..]` list. E081 is a PER-LEG verdict
-        // (#1710 increment 3): the build path walls on the stock-p1 leg,
-        // the run/bench path (the embedded host) walls on the embedded
-        // leg — a stock wall alone no longer refuses the run route the
-        // row's own reason says is served. Rows keep their raw legs list
-        // and both per-leg reasons; the caller filters. Line-anchored
-        // block split, as before (a substring split once ate the first
-        // row through the header comment).
-        for block in toml.split("\n[[unavailable]]\n").skip(1) {
-            let field = |k: &str| {
-                block.lines().find_map(|l| {
-                    l.strip_prefix(&format!("{k} = \"")).and_then(|r| r.strip_suffix('"')).map(str::to_string)
-                })
-            };
-            let legs = block
-                .lines()
-                .find_map(|l| l.strip_prefix("legs = ["))
-                .unwrap_or("")
-                .to_string();
-            // A host-capability row (#2589, ADR-0025) is not a build wall:
-            // the artifact ships with the capability's import and a host
-            // without it refuses at load.
-            if field("class").as_deref() == Some("host-capability") {
-                continue;
-            }
-            if let Some(fn_name) = field("fn") {
-                out.insert(
-                    fn_name,
-                    (legs, field("reason-stock-p1"), field("reason-embedded"), field("reason"), field("alt"), field("class")),
-                );
+    static ROWS: OnceLock<BTreeMap<String, AvailRow>> = OnceLock::new();
+    ROWS.get_or_init(|| parse_availability_rows(include_str!("../../proofs/target-availability.toml")))
+}
+
+/// The rows of an availability table's text. Split on the `[[unavailable]]`
+/// header LINE, whatever the line ending: a checkout with CRLF endings (git's
+/// default on Windows) has no `\n[[unavailable]]\n`, and a split on it read
+/// the whole table as no rows there, so no row walled any leg.
+fn parse_availability_rows(toml: &str) -> std::collections::BTreeMap<String, AvailRow> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut blocks: Vec<String> = Vec::new();
+    for line in toml.lines() {
+        if line == "[[unavailable]]" {
+            blocks.push(String::new());
+        } else if let Some(b) = blocks.last_mut() {
+            b.push_str(line);
+            b.push('\n');
+        }
+    }
+    for block in blocks {
+        let legs = block.lines().find_map(|l| l.strip_prefix("legs = [")).unwrap_or("").to_string();
+        let row = AvailRow { legs, block };
+        if let Some(fn_name) = row.field("fn") {
+            out.insert(fn_name, row);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod availability_rows_tests {
+    use super::parse_availability_rows;
+
+    /// The shipped table read with LF and with CRLF endings gives the same
+    /// rows, each walling the same legs (the CRLF read gave none before).
+    #[test]
+    fn the_table_reads_the_same_rows_with_crlf_line_endings() {
+        let lf = include_str!("../../proofs/target-availability.toml").replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let (a, b) = (parse_availability_rows(&lf), parse_availability_rows(&crlf));
+        assert!(a.len() > 10, "the LF read found {} rows", a.len());
+        assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+        for (k, row) in &a {
+            for leg in ["stock-p1", "embedded", "rustc-wasip1"] {
+                assert_eq!(row.walls(leg), b[k].walls(leg), "{k} on {leg}");
+                assert_eq!(row.alt_on(leg), b[k].alt_on(leg), "{k} alt on {leg}");
             }
         }
-        out
-    });
-    let leg_lit = if embedded_leg { "\"embedded\"" } else { "\"stock-p1\"" };
-    let mut hits: BTreeMap<String, &Row> = BTreeMap::new();
-    use almide::ir::visit::IrVisitor;
+        assert!(b["process.pid"].walls("rustc-wasip1"));
+    }
+}
+
+/// The reachable calls into a stdlib fn whose row walls `leg`, by key,
+/// whether a reachable body calls `http.serve` (#2659), row or no row, and
+/// the reachable calls into a fn `derived` names (key -> its runtime symbol;
+/// #4918) that no row walls.
+type UnavailableScan = (std::collections::BTreeMap<String, &'static AvailRow>, bool, std::collections::BTreeMap<String, String>);
+
+fn scan_unavailable(
+    ir_program: &almide::ir::IrProgram,
+    package: &std::collections::HashSet<String>,
+    leg: &str,
+    derived: &std::collections::BTreeMap<String, String>,
+) -> UnavailableScan {
+    use std::collections::BTreeMap;
+    let table = availability_rows();
     // #2865: a call into a module the package's own source declares is the
     // package's fn, whatever its key spells — `src/process.almd`'s `exec` is
     // not the stdlib's `process.exec`, so the stdlib's row does not bar it.
@@ -260,15 +340,17 @@ fn check_wasm_availability(
         .filter(|m| package.contains(m.name.as_str()))
         .flat_map(|m| m.functions.iter().map(move |f| format!("{}.{}", m.name.as_str(), f.name.as_str())))
         .collect();
+    use almide::ir::visit::IrVisitor;
     struct Scan<'a> {
-        table: &'a BTreeMap<String, Row>,
+        table: &'static BTreeMap<String, AvailRow>,
         own: &'a std::collections::HashSet<String>,
-        leg_lit: &'static str,
-        hits: BTreeMap<String, &'a Row>,
-        /// A reachable `http.serve` call (#2659), row or no row.
+        leg: &'a str,
+        hits: BTreeMap<String, &'static AvailRow>,
         serves: bool,
+        derived: &'a BTreeMap<String, String>,
+        derived_hits: BTreeMap<String, String>,
     }
-    impl<'a> IrVisitor for Scan<'a> {
+    impl IrVisitor for Scan<'_> {
         fn visit_expr(&mut self, e: &almide::ir::IrExpr) {
             if let almide::ir::IrExprKind::Call {
                 target: almide::ir::CallTarget::Module { module, func, .. }, ..
@@ -277,16 +359,21 @@ fn check_wasm_availability(
                 let key = format!("{}.{}", module.as_str(), func.as_str());
                 self.serves |= key == "http.serve" && !self.own.contains(&key);
                 if let Some(row) = self.table.get(&key)
-                    && row.0.contains(self.leg_lit)
+                    && row.walls(self.leg)
                     && !self.own.contains(&key)
                 {
                     self.hits.entry(key).or_insert(row);
+                } else if let Some(symbol) = self.derived.get(&key)
+                    && !self.own.contains(&key)
+                    && !self.table.get(&key).is_some_and(|row| row.walls(self.leg))
+                {
+                    self.derived_hits.entry(key).or_insert_with(|| symbol.clone());
                 }
             }
             almide::ir::visit::walk_expr(self, e);
         }
     }
-    let mut scan = Scan { table, own: &own, leg_lit, hits: BTreeMap::new(), serves: false };
+    let mut scan = Scan { table, own: &own, leg, hits: BTreeMap::new(), serves: false, derived, derived_hits: BTreeMap::new() };
     // Only REACHABLE bodies are scanned — the same reachability the wasm
     // emitter prunes by (`reachability::reachable_fn_names`), so the
     // check-time diagnostic and the emit agree: a call the emitter never
@@ -306,8 +393,29 @@ fn check_wasm_availability(
             scan.visit_expr(&f.body);
         }
     }
-    hits.extend(scan.hits);
-    let serves = scan.serves;
+    (scan.hits, scan.serves, scan.derived_hits)
+}
+
+/// #1423 stage 3 — the check-time availability diagnostic. The declared
+/// BOTH-LEGS wall set (proofs/target-availability.toml, measured with
+/// default routing and gated four-directionally by
+/// scripts/check-target-availability.sh) turns the late render wall into
+/// an E081 at check time, naming the reason and — where one exists — the
+/// portable alternative. The render wall stays as the backstop.
+fn check_wasm_availability(
+    ir_program: &almide::ir::IrProgram,
+    package: &std::collections::HashSet<String>,
+    embedded_leg: bool,
+    serve_shape: &Result<(), String>,
+) -> Result<bool, ()> {
+    // The measurement escape: the availability PROBE builds through this
+    // binary to measure the ground truth the table declares — with the
+    // check armed it would measure its own declaration (circular).
+    if almide_base::env::flag("ALMIDE_NO_AVAIL_CHECK") {
+        return Ok(!embedded_leg && serve_shape.is_ok() && reaches_http_serve(ir_program));
+    }
+    let leg = if embedded_leg { "embedded" } else { "stock-p1" };
+    let (mut hits, serves, _) = scan_unavailable(ir_program, package, leg, &std::collections::BTreeMap::new());
     // The p3 component (ALMIDE_COMPONENT_P3) is its own service leg, and
     // until ADR-0023 step 9 gives it rows, what it serves is exactly the
     // emitted-op audit (`component_availability::check`, p3). A stock-p1 row
@@ -316,7 +424,7 @@ fn check_wasm_availability(
     // really emits — the shim's http families pass, any other op is refused
     // there with its own text. Rows of the other classes still refuse here.
     if almide_base::env::flag("ALMIDE_COMPONENT_P3") {
-        hits.retain(|_, row| row.5.as_deref() != Some("pending-port"));
+        hits.retain(|_, row| row.class_on(leg).as_deref() != Some("pending-port"));
     }
     // The stock serve export (#2659, C-375): a program whose `main` is
     // serve-shaped builds as a `wasi:http/handler@0.3.0` component; any other
@@ -328,7 +436,7 @@ fn check_wasm_availability(
         _ => None,
     };
     if let Some(why) = shape_refusal {
-        err(&format!(
+        route_refusal("E081", format!(
             "error[E081]: `http.serve` is not available on --target wasm from this `main`\n  \
              reason: {why}\n  \
              note: `almide run --target wasm` and the native target serve it as written"
@@ -337,13 +445,10 @@ fn check_wasm_availability(
     if hits.is_empty() {
         return if shape_refusal.is_some() { Err(()) } else { Ok(serve_export) };
     }
-    for (key, (_, r_stock, r_emb, r_shared, alt, _)) in &hits {
-        let reason = if embedded_leg { r_emb.as_ref() } else { r_stock.as_ref() }
-            .or(r_shared.as_ref())
-            .cloned()
-            .unwrap_or_else(|| "declared unavailable on this leg".to_string());
-        let alt_line = alt.as_ref().map(|a| format!("\n  try: {a}")).unwrap_or_default();
-        err(&format!(
+    for (key, row) in &hits {
+        let reason = row.reason_on(leg);
+        let alt_line = row.alt_on(leg).map(|a| format!("\n  try: {a}")).unwrap_or_default();
+        route_refusal("E081", format!(
             "error[E081]: `{key}` is not available on --target wasm\n  \
              reason: {reason}{alt_line}\n  \
              note: the availability matrix is proofs/target-availability.toml (#1423); \
@@ -351,6 +456,74 @@ fn check_wasm_availability(
         ));
     }
     Err(())
+}
+
+/// #4913: the availability verdict of `--target wasi` (and `wasm32`), the
+/// route that renders the program to Rust and compiles it with rustc for
+/// wasm32-wasip1, carrying the native runtime whole. A runtime fn the
+/// platform has no implementation for aborts there at run time (std's
+/// `unsupported` platform panics), so a reachable call into a fn whose row
+/// declares the `rustc-wasip1` leg is refused at check and build time
+/// instead, from that declaration — never from the fn's name.
+pub(crate) fn check_wasi_rustc_availability(
+    ir_program: &almide::ir::IrProgram,
+    package: &std::collections::HashSet<String>,
+) -> Result<(), ()> {
+    const LEG: &str = "rustc-wasip1";
+    // The measurement escape, as on the wasm legs: what a declared row
+    // claims is measured by building through it (tests/wasi_rustc_availability_test.rs).
+    if almide_base::env::flag("ALMIDE_NO_AVAIL_CHECK") {
+        return Ok(());
+    }
+    // #4918: a fn whose runtime reaches a call wasip1's std aborts on is
+    // refused whether or not a row declares it (the row words the reason).
+    let (hits, _, derived) = scan_unavailable(ir_program, package, LEG, almide::codegen::runtime_reach::wasip1_aborting_fns());
+    if hits.is_empty() && derived.is_empty() {
+        return Ok(());
+    }
+    for (key, symbol) in &derived {
+        route_refusal("E081", format!(
+            "error[E081]: `{key}` is not available on --target wasi\n  \
+             reason: its runtime `{symbol}` reaches a call the wasm32-wasip1 standard library aborts on (no process id, no threads)\n  \
+             note: derived from the runtime source (#4918); the same program builds with --target rust"
+        ));
+    }
+    for (key, row) in &hits {
+        let reason = row.reason_on(LEG);
+        let alt_line = row.alt_on(LEG).map(|a| format!("\n  try: {a}")).unwrap_or_default();
+        route_refusal("E081", format!(
+            "error[E081]: `{key}` is not available on --target wasi\n  \
+             reason: {reason}{alt_line}\n  \
+             note: the availability matrix is proofs/target-availability.toml (leg rustc-wasip1, #4913); \
+             the same program builds with --target rust"
+        ));
+    }
+    Err(())
+}
+
+/// [`check_wasi_rustc_availability`] with its refusals as text rows, for
+/// `check --json --target wasi`.
+pub(crate) fn wasi_rustc_refusals(
+    ir_program: &almide::ir::IrProgram,
+    package: &std::collections::HashSet<String>,
+) -> Vec<(&'static str, String)> {
+    capturing_route_refusals(|| check_wasi_rustc_availability(ir_program, package)).1
+}
+
+/// #4857: the embedded leg's availability verdict — the one `almide run
+/// --target wasm` gives the same program — as the refusal text, for the
+/// `almide test` wasm lane (the embedded host is that lane's host: C-374,
+/// "the wasm leg of `almide test`"). `package` names the program's own
+/// modules (#2865); an empty set is the stricter reading.
+pub(crate) fn embedded_leg_availability(
+    ir_program: &almide::ir::IrProgram,
+    package: &std::collections::HashSet<String>,
+) -> Result<(), String> {
+    let (verdict, rows) = capturing_route_refusals(|| check_wasm_availability(ir_program, package, true, &Ok(())));
+    match verdict {
+        Ok(_) => Ok(()),
+        Err(()) => Err(rows.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n")),
+    }
 }
 
 /// Whether any reachable body calls `http.serve` — the measurement escape's
@@ -437,7 +610,7 @@ fn report_route_error(e: almide::wasm_route::RouteError, file: &str, library_ok:
         // E082 (#1922, one leg since #2752): the structural leg declined the
         // program and there is no second renderer to hand it to.
         RouteError::Wall { why } => {
-            err(&format!("error[E082]: the wasm target cannot lower this program: {why}"));
+            route_refusal("E082", format!("error[E082]: the wasm target cannot lower this program: {why}"));
             report_structural_wall_site();
             if library_ok {
                 err("  note: this is the stock-WASI BUILD route; `almide run --target wasm` (the embedded host serves every op) may still run it");
@@ -453,7 +626,7 @@ fn report_route_error(e: almide::wasm_route::RouteError, file: &str, library_ok:
         }
         // E083 (#1996): a compiler ownership defect — the message must never
         // tell the writer to change valid code.
-        RouteError::OwnershipLowering(d) => err(&d.to_string()),
+        RouteError::OwnershipLowering(d) => route_refusal("E083", d.to_string()),
     }
 }
 
@@ -560,18 +733,30 @@ pub(crate) fn compile_to_wasm_bytes_surfaced(file: &str, allow_unverified: bool,
     let _ = (&mut ir_program, allow_unverified, verified);
     // The embedded-leg run form (`run` / `bench`) reuses a module rendered
     // from the same inputs (`wasm_run_cache`); every gate above has run.
+    // On a certified route (`verify::certified`: the witness sinks armed) a
+    // reused module recorded no certificate, so an entry there is written
+    // only after the linked verifier accepted it, keyed by that verifier
+    // too (#4836): a hit is a module this verifier already judged.
+    let certifying = almide_wasm::witness::collecting();
     let cache = (embedded_leg && !library_ok && inputs.has_main)
-        .then(|| super::wasm_run_cache::entry_path(file, &source_text, &resolved, &dep_paths, verified))
+        .then(|| super::wasm_run_cache::entry_path(file, &source_text, &resolved, &dep_paths, verified, certifying))
         .flatten();
     let (bytes, host_ops) = match cache.as_deref().and_then(super::wasm_run_cache::lookup) {
         Some(hit) => {
             t.lap("render (cache hit)");
+            if certifying {
+                super::wasm_run_cache::note_judged_hit();
+            }
             hit
         }
         None => {
             let rendered = render_wasm_module_routed(file, &source_text, library_ok, serve_export, inputs, &dep_paths, &fresh_resolved)?;
             if let Some(entry) = &cache {
-                super::wasm_run_cache::store(entry, &rendered.0, &rendered.1);
+                if certifying {
+                    super::wasm_run_cache::store_once_judged(entry, &rendered.0, &rendered.1);
+                } else {
+                    super::wasm_run_cache::store(entry, &rendered.0, &rendered.1);
+                }
             }
             t.lap("render");
             rendered

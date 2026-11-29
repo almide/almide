@@ -55,6 +55,16 @@ pub const REWRITE_INSERTED: &[(&str, &str, &str)] = &[
     ("json", "__leaf_bool", "parse"),
     ("json", "__leaf_string", "parse"),
     ("json", "__array_text", "stringify"),
+    // Mono's protocol-order rewrite (#4788): a natural-order call over a type
+    // that orders through its protocol's `compare` takes the comparator form.
+    // Generic, so a program the rewrite never fires in prunes them after mono.
+    ("list", "sort_with", "sort"),
+    ("list", "min_with", "min"),
+    ("list", "max_with", "max"),
+    ("list", "sort_with", "sort_by"),
+    ("list", "zip", "sort_by"),
+    ("list", "map", "sort_by"),
+    ("list", "unzip", "sort_by"),
 ];
 
 /// Is `d` of `module` a [`REWRITE_INSERTED`] function whose trigger is in
@@ -242,6 +252,7 @@ impl<'p> Reach<'p> {
     fn is_reached(&self, i: usize, d: &Decl) -> bool {
         let m = self.cands[i].name;
         fn_is_named(&self.spelled, m, d)
+            || super::requirement_called(&self.spelled, m, d)
             || rewrite_triggered(m, d, self.live.get(m))
             || decl_name(d).and_then(|n| n.strip_prefix("__fallible_")).is_some_and(|h| {
                 almide_lang::fallible_hofs::is_fallible_hof(m, h)
@@ -395,15 +406,23 @@ pub(super) fn surface_of(prog: &Program) -> Surface {
 /// type (`mod fn Secret.repr`), which every renderer and requirement
 /// dispatch reaches through the TYPE, never by a spelled call.
 fn requirement_fns(module: &str, prog: &Program) -> HashSet<String> {
-    use crate::canonicalize::protocols::{builtin_protocol, BUILTIN_PROTOCOLS};
+    use crate::canonicalize::protocols::{builtin_protocol, is_operator_requirement, BUILTIN_PROTOCOLS};
     use almide_lang::stdlib_info::{requirement_fn_name, stdlib_owned_type_owner};
     let mut out = HashSet::new();
     for p in BUILTIN_PROTOCOLS {
         let owned = p.conformers.iter().filter(|t| t.stdlib_module() == Some(module)).map(|t| t.display()).chain(
             p.named_conformers.iter().filter(|n| stdlib_owned_type_owner(n) == Some(module)).map(|n| n.to_string()),
         );
+        // #4311: a requirement only requirement dispatch calls (a cell of
+        // `builtin_conformance_requirements`: neither derivable nor an
+        // operator's) is not called by the compiler on its own. It wakes when
+        // its requirement is called ([`super::requirement_called`]), as the
+        // module rules defer it: String's `Body` body names `bytes`, and
+        // spelled at entry it loaded `bytes` into every program that used a
+        // string function.
+        let dispatch_only = |m: &str| !p.derivable && !is_operator_requirement(m);
         for t in owned {
-            out.extend(p.method_names().iter().map(|m| requirement_fn_name(&t, m)));
+            out.extend(p.method_names().iter().filter(|m| !dispatch_only(m)).map(|m| requirement_fn_name(&t, m)));
         }
     }
     for d in &prog.decls {

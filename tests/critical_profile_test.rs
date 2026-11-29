@@ -215,3 +215,69 @@ fn memory_safety_refusal_is_critical_only() {
     assert!(!ok, "a @bounded fn accepted an ffi call");
     assert!(err.contains("E076") && !err.contains("E100"), "expected E076 under @bounded, got:\n{err}");
 }
+
+/// #4823: a bare callee is decided by what it resolves to. A selectively
+/// imported fn whose name starts with `print` was admitted by the name alone,
+/// whatever it reached; it is now judged as its `module.member` spelling.
+#[test]
+fn a_selectively_imported_print_named_fn_is_judged_by_its_target() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"crit\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(
+        dir.path().join("src/helper.almd"),
+        "import process\neffect fn print_report(cmd: String) -> String = process.exec(cmd, [])!\neffect fn run_report(cmd: String) -> String = process.exec(cmd, [])!\n",
+    )
+    .unwrap();
+    for f in ["print_report", "run_report"] {
+        std::fs::write(
+            dir.path().join("src/main.almd"),
+            format!("import helper.{{{f}}}\neffect fn main() -> Unit = println({f}(\"id\"))\n"),
+        )
+        .unwrap();
+        let out = Command::new(almide())
+            .args(["check", "src/main.almd", "--profile", "critical"])
+            .current_dir(dir.path())
+            .output()
+            .expect("spawn almide check");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "`{f}` passed --profile critical with no --allow:\n{err}");
+        assert!(err.contains("E074") || err.contains("E076"), "`{f}`: {err}");
+    }
+}
+
+/// #4840: a receiver named like a pure stdlib module (`math`) but bound to a
+/// value made `math.run(n)` read as a stdlib member; it is an indirect call
+/// through the value's field, E074 under the profile.
+#[test]
+fn a_value_named_like_a_module_is_an_indirect_callee() {
+    let src = "type Box = { run: (Int) -> Int }\n\nfn go(math: Box, n: Int) -> Int = math.run(n)\n\nfn main() -> Unit = {\n  let b = Box { run: (x) => x + 1 }\n  println(int.to_string(go(b, 1)))\n}\n";
+    let (crit, err) = check(src, "shadow_math.almd", &["--profile", "critical"]);
+    assert!(!crit, "`math.run(n)` through a value passed --profile critical:\n{err}");
+    assert!(err.contains("indirect call") && err.contains("shadow_math.almd:3:"), "no E074 at `math.run(n)` (line 3):\n{err}");
+    let (normal, err) = check(src, "shadow_math.almd", &[]);
+    assert!(normal, "the normal check rejected the program:\n{err}");
+}
+
+/// #4885: `--profile` / `--allow` belong to `almide check`. `run` used to hand
+/// them to the program and run it unprofiled (exit 0); it now refuses them
+/// on both targets before compiling anything, and a program argument spelled
+/// the same still reaches the program after `--`.
+#[test]
+fn run_refuses_the_check_profile_flags_instead_of_running_unprofiled() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let src = dir.path().join("argv.almd");
+    std::fs::write(&src, "import env\n\neffect fn main() -> Unit = {\n  var i = 0\n  while i < 2 { i = i + 1 }\n  println(\"args=${env.args()}\")\n}\n").unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(almide()).arg("run").arg(&src).args(args).current_dir(dir.path()).output().expect("spawn almide run");
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    for flags in [&["--profile", "critical"][..], &["--target", "wasm", "--profile", "critical"], &["--allow", "IO"], &["--profile", "critical", "--allow", "IO"]] {
+        let (ok, out) = run(flags);
+        assert!(!ok, "`almide run argv.almd {}` ran the program:\n{out}", flags.join(" "));
+        assert!(out.contains("almide check") && !out.contains("args="), "`{}`: not refused as a check flag:\n{out}", flags.join(" "));
+    }
+    // control: after `--` the same words are the program's own arguments
+    let (ok, out) = run(&["--target", "wasm", "--", "--profile", "critical"]);
+    assert!(ok && out.contains("args=") && out.contains("--profile"), "`-- --profile critical` did not reach the program:\n{out}");
+}

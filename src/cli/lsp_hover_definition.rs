@@ -28,7 +28,11 @@ fn compute_hover(doc: &AnalyzedDoc, pos: Position) -> Option<Hover> {
             format!("```almide\n{}: {} (parameter)\n```", name, ty),
     };
     Some(Hover {
-        contents: HoverContents::Markup(MarkupContent { kind: MarkupKind::Markdown, value: md }),
+        // #4879: hover text is rendered, so a hidden character is escaped.
+        contents: HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: almide_base::err_text::escape_hidden(&md).into_owned(),
+        }),
         range: None,
     })
 }
@@ -252,7 +256,7 @@ fn compute_formatting(doc: &AnalyzedDoc) -> Vec<TextEdit> {
     // reason lands in the LSP server log as E054 (#1464) instead of being
     // discarded, so "format did nothing" is at least explainable.
     if let Err(why) = crate::fmt::verify_format(&doc.source, &doc.program, &formatted) {
-        eprintln!("{}", crate::fmt::verify_format_diagnostic("<buffer>", &why).display());
+        crate::err(&crate::fmt::verify_format_diagnostic("<buffer>", &why).display());
         return vec![];
     }
     let line_count = doc.source.lines().count().max(1);

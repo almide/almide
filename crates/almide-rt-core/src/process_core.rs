@@ -29,7 +29,7 @@ pub fn almide_proc_q(s: &str) -> String {
 
 /// Stdout on exit 0; else the stderr text, or a status line when it is empty.
 pub fn almide_proc_exec(cmd: &str, args: &[impl AsRef<str>]) -> Result<String, String> {
-    match std::process::Command::new(cmd).args(args.iter().map(|a| a.as_ref())).output() {
+    match almide_rt_launch_command(cmd).args(args.iter().map(|a| a.as_ref())).output() {
         Ok(out) => {
             if out.status.success() {
                 Ok(String::from_utf8_lossy(&out.stdout).to_string())
@@ -49,7 +49,7 @@ pub fn almide_proc_exec(cmd: &str, args: &[impl AsRef<str>]) -> Result<String, S
 
 /// `exec` in `dir`; a bad `dir` fails at spawn too, so both operands are named.
 pub fn almide_proc_exec_in(dir: &str, cmd: &str, args: &[impl AsRef<str>]) -> Result<String, String> {
-    match std::process::Command::new(cmd).args(args.iter().map(|a| a.as_ref())).current_dir(dir).output() {
+    match almide_rt_launch_command(cmd).args(args.iter().map(|a| a.as_ref())).current_dir(dir).output() {
         Ok(out) => {
             if out.status.success() {
                 Ok(String::from_utf8_lossy(&out.stdout).to_string())
@@ -69,7 +69,7 @@ pub fn almide_proc_exec_in(dir: &str, cmd: &str, args: &[impl AsRef<str>]) -> Re
 /// wait are inner steps of this one call, so they report the call.
 pub fn almide_proc_exec_with_stdin(cmd: &str, args: &[impl AsRef<str>], input: &str) -> Result<String, String> {
     let fail = |e: std::io::Error| almide_proc_call_err("process.exec_with_stdin", &almide_proc_q(cmd), e);
-    let mut child = std::process::Command::new(cmd)
+    let mut child = almide_rt_launch_command(cmd)
         .args(args.iter().map(|a| a.as_ref()))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -89,7 +89,7 @@ pub fn almide_proc_exec_with_stdin(cmd: &str, args: &[impl AsRef<str>], input: &
 
 /// `(code, stdout, stderr)`; code -1 when the child was killed by a signal.
 pub fn almide_proc_exec_status(cmd: &str, args: &[impl AsRef<str>]) -> Result<(i64, String, String), String> {
-    match std::process::Command::new(cmd).args(args.iter().map(|a| a.as_ref())).output() {
+    match almide_rt_launch_command(cmd).args(args.iter().map(|a| a.as_ref())).output() {
         Ok(out) => Ok((
             out.status.code().unwrap_or(-1) as i64,
             String::from_utf8_lossy(&out.stdout).to_string(),
@@ -132,7 +132,7 @@ pub fn almide_proc_exec_status_timeout(
     timeout_ms: i64,
     poll: fn(&mut std::process::Child) -> std::io::Result<AlmideChildPoll>,
 ) -> Result<(i64, String, String), String> {
-    let mut command = std::process::Command::new(cmd);
+    let mut command = almide_rt_launch_command(cmd);
     command.args(args.iter().map(|a| a.as_ref())).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     #[cfg(unix)]
     {
@@ -142,17 +142,26 @@ pub fn almide_proc_exec_status_timeout(
     let mut child = command
         .spawn()
         .map_err(|e| almide_proc_call_err("process.exec_status_timeout", &operand, e))?;
-    fn drain<R: std::io::Read + Send + 'static>(r: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
+    // #4918: `Builder::spawn` answers a refused thread as an err (it never
+    // is natively; wasm32-wasip1 refuses the Command spawn above first), so
+    // no path here aborts the way `thread::spawn`'s unwrap would.
+    fn drain<R: std::io::Read + Send + 'static>(r: Option<R>) -> std::io::Result<std::thread::JoinHandle<std::vec::Vec<u8>>> {
+        std::thread::Builder::new().spawn(move || {
+            let mut buf = std::vec::Vec::new();
             if let Some(mut r) = r {
                 let _ = r.read_to_end(&mut buf);
             }
             buf
         })
     }
-    let out_h = drain(child.stdout.take());
-    let err_h = drain(child.stderr.take());
+    let drains = drain(child.stdout.take()).and_then(|o| drain(child.stderr.take()).map(|e| (o, e)));
+    let (out_h, err_h) = match drains {
+        Ok(hs) => hs,
+        Err(e) => {
+            almide_proc_stop_tree(&mut child);
+            return Err(almide_proc_call_err("process.exec_status_timeout", &operand, e));
+        }
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms.max(0) as u64);
     let mut exit_status = None;
     let status = loop {
@@ -223,7 +232,7 @@ pub fn almide_proc_stop_tree(child: &mut std::process::Child) {
 /// inherits stdin, stdout and stderr; nothing is captured; the answer is the
 /// exit code (-1 if signalled).
 pub fn almide_proc_run(cmd: &str, args: &[impl AsRef<str>]) -> Result<i64, String> {
-    match std::process::Command::new(cmd).args(args.iter().map(|a| a.as_ref())).status() {
+    match almide_rt_launch_command(cmd).args(args.iter().map(|a| a.as_ref())).status() {
         Ok(status) => Ok(status.code().unwrap_or(-1) as i64),
         Err(e) => Err(almide_proc_call_err("process.run", &almide_proc_q(cmd), e)),
     }
@@ -232,7 +241,7 @@ pub fn almide_proc_run(cmd: &str, args: &[impl AsRef<str>]) -> Result<i64, Strin
 /// `run` in `dir`; a bad `dir` fails at spawn too, so both operands are named
 /// (exec_in's form).
 pub fn almide_proc_run_in(dir: &str, cmd: &str, args: &[impl AsRef<str>]) -> Result<i64, String> {
-    match std::process::Command::new(cmd).args(args.iter().map(|a| a.as_ref())).current_dir(dir).status() {
+    match almide_rt_launch_command(cmd).args(args.iter().map(|a| a.as_ref())).current_dir(dir).status() {
         Ok(status) => Ok(status.code().unwrap_or(-1) as i64),
         Err(e) => Err(almide_proc_call_err(
             "process.run_in",
@@ -318,7 +327,7 @@ pub fn almide_proc_signal_windows(pid: i32, sig: i32) -> Result<(), i32> {
 /// tree. A pid leaves the set when its child is reported, or when a new
 /// child is started with it (a reused pid).
 #[cfg(windows)]
-static ALMIDE_PROC_KILLED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+static ALMIDE_PROC_KILLED: std::sync::Mutex<std::vec::Vec<u32>> = std::sync::Mutex::new(std::vec::Vec::new());
 
 #[cfg(windows)]
 pub fn almide_proc_mark_killed(pid: u32) {
@@ -368,9 +377,9 @@ fn almide_proc_child_code(pid: u32, status: Option<std::process::ExitStatus>) ->
 /// A captured child and what it has written so far.
 pub struct AlmideProcChild {
     child: std::process::Child,
-    out: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-    err: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-    pumps: Vec<std::thread::JoinHandle<()>>,
+    out: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
+    err: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
+    pumps: std::vec::Vec<std::thread::JoinHandle<()>>,
     deadline: Option<std::time::Instant>,
     timeout_ms: i64,
     exited: Option<std::process::ExitStatus>,
@@ -382,12 +391,13 @@ pub struct AlmideProcChild {
 }
 
 /// Copy `r` into `buf` until it ends, on a thread of its own, so a chatty
-/// child never blocks on a full pipe while the parent waits.
+/// child never blocks on a full pipe while the parent waits. A refused thread
+/// is an err (#4918: `Builder::spawn`, never `thread::spawn`'s unwrap).
 fn almide_proc_pump<R: std::io::Read + Send + 'static>(
     r: Option<R>,
-    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
+    buf: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new().spawn(move || {
         let Some(mut r) = r else { return };
         let mut chunk = [0u8; 8192];
         loop {
@@ -413,7 +423,7 @@ impl AlmideProcChild {
         stdin: &str,
         timeout_ms: i64,
     ) -> Result<AlmideProcChild, String> {
-        let mut command = std::process::Command::new(cmd);
+        let mut command = almide_rt_launch_command(cmd);
         command
             .args(args.iter().map(|a| a.as_ref()))
             .stdout(std::process::Stdio::piped())
@@ -430,9 +440,17 @@ impl AlmideProcChild {
         let mut child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
         // A pid an earlier child ended with is this new child's now.
         almide_proc_take_killed(child.id());
-        let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let err = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let pumps = vec![almide_proc_pump(child.stdout.take(), out.clone()), almide_proc_pump(child.stderr.take(), err.clone())];
+        let out = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
+        let err = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
+        let pumps = almide_proc_pump(child.stdout.take(), out.clone())
+            .and_then(|o| almide_proc_pump(child.stderr.take(), err.clone()).map(|e| ::std::vec![o, e]));
+        let pumps = match pumps {
+            Ok(p) => p,
+            Err(e) => {
+                almide_proc_stop_tree(&mut child);
+                return Err(almide_proc_call_err(call, &operand, e));
+            }
+        };
         if let Some(mut w) = child.stdin.take() {
             let _ = std::io::Write::write_all(&mut w, stdin.as_bytes());
         }
@@ -447,7 +465,7 @@ impl AlmideProcChild {
         self.child.id() as i64
     }
 
-    fn text(buf: &std::sync::Mutex<Vec<u8>>) -> String {
+    fn text(buf: &std::sync::Mutex<std::vec::Vec<u8>>) -> String {
         String::from_utf8_lossy(&buf.lock().unwrap_or_else(|p| p.into_inner())).to_string()
     }
 
@@ -583,7 +601,7 @@ pub fn almide_proc_output(
 /// and stays in this process group, so a pager or an editor works. A
 /// deadline ends the child itself and answers C-214's err.
 pub fn almide_proc_run_cmd(cmd: &str, args: &[impl AsRef<str>], dir: &str, stdin: &str, timeout_ms: i64) -> Result<i64, String> {
-    let mut command = std::process::Command::new(cmd);
+    let mut command = almide_rt_launch_command(cmd);
     command.args(args.iter().map(|a| a.as_ref()));
     if !dir.is_empty() {
         command.current_dir(dir);
@@ -613,9 +631,9 @@ pub fn almide_proc_run_cmd(cmd: &str, args: &[impl AsRef<str>], dir: &str, stdin
 }
 
 /// The children `process.start` made, by handle (their slot). Process-wide.
-pub fn almide_proc_handles() -> &'static std::sync::Mutex<Vec<Option<AlmideProcChild>>> {
-    static HANDLES: std::sync::OnceLock<std::sync::Mutex<Vec<Option<AlmideProcChild>>>> = std::sync::OnceLock::new();
-    HANDLES.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+pub fn almide_proc_handles() -> &'static std::sync::Mutex<std::vec::Vec<Option<AlmideProcChild>>> {
+    static HANDLES: std::sync::OnceLock<std::sync::Mutex<std::vec::Vec<Option<AlmideProcChild>>>> = std::sync::OnceLock::new();
+    HANDLES.get_or_init(|| std::sync::Mutex::new(std::vec::Vec::new()))
 }
 
 /// Run `f` on the child behind handle `h`.

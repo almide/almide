@@ -199,6 +199,7 @@ impl Emitter<'_> {
         };
         let b = self.types.el(oi);
         self.f.instructions().local_tee(hr).if_(BlockType::Empty);
+        let some_at = self.arm_anchor_here();
         self.f.instructions().local_get(hacc).local_get(hr);
         self.load_ty_slot(b, almide_layout::OPTION_FIELD);
         if b.val_type() == ValType::F64 {
@@ -214,10 +215,14 @@ impl Emitter<'_> {
         // #2755: on the `some` arm the payload's share moves into the result.
         self.witness_branch_open();
         self.witness_branch_arm();
+        self.witness_branch_anchor(some_at);
         self.witness_payload_share(b);
+        let none_at = self.arm_anchor();
         self.witness_branch_arm();
+        self.witness_branch_anchor(none_at);
         self.witness_branch_close();
         self.f.instructions().call(push).local_set(hacc).end();
+        self.arm_anchor_bind(none_at);
         // ...released here when the body handed it over OWNED (a fresh
         // `some(..)`, a call result): every element's Option block leaked
         // (#2977). A `none` is NULL_ADDR, which the drop no-ops; a borrowed
@@ -262,7 +267,10 @@ impl Emitter<'_> {
             i.block(BlockType::Empty).loop_(BlockType::Empty);
         }
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
-        self.lower(body, Some(BOOL))?;
+        // A predicate activation as `list.filter`'s: both sides store COPIES
+        // of the element's handle and take their credits after the loop
+        // (`emit_inc_elems`, as filter's spine does).
+        self.lower_inlined_predicate(cb, body)?;
         self.f.instructions().if_(BlockType::Empty);
         for (side, w) in [(hy, hwy), (hn, hwn)] {
             self.f

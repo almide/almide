@@ -55,8 +55,13 @@ impl AnalyzedDoc {
         // Cross-file import resolution against the caller-provided dep list —
         // analyze itself never fetches.
         let resolved = file_path.map(|fp| resolve_imports_cached(fp, &program, deps));
-        let imports_unresolved = matches!(resolved, Some(None));
-        let resolved_modules = resolved.flatten().unwrap_or_default();
+        let imports_unresolved = matches!(resolved, Some(Err(_)));
+        // #4869: a refused import is published, as `check` reports it.
+        let refusals = match (&resolved, file_path) {
+            (Some(Err(e)), Some(fp)) => import_refusal_diagnostics(fp, &program, deps, e),
+            _ => Vec::new(),
+        };
+        let resolved_modules = resolved.and_then(Result::ok).unwrap_or_default();
 
         let canon = crate::canonicalize::canonicalize_program(
             &program,
@@ -75,6 +80,7 @@ impl AnalyzedDoc {
         let check_diags = checker.infer_program(&mut program);
         let is_stdlib = file_path.map_or(false, |fp| fp.contains("/stdlib/"));
         let mut diags = parse_errors;
+        diags.extend(refusals.iter().map(|d| diag_from_almide(d, &src_lines)));
         for d in &check_diags {
             // Suppress E015 (reimpl-lint) for stdlib source files
             if is_stdlib && d.code.as_deref() == Some("E015") { continue; }
@@ -511,7 +517,8 @@ fn handle_notification(notif: Notification, connection: &Connection, documents: 
                 let source = params.text_document.text;
                 let file_path = uri_to_path(&uri);
                 let deps = project_deps_for(file_path.as_deref(), dep_cache, true);
-                let doc = AnalyzedDoc::analyze(&source, file_path.as_deref(), &deps);
+                let mut doc = AnalyzedDoc::analyze(&source, file_path.as_deref(), &deps);
+                doc.lsp_diagnostics = with_project_refusal(std::mem::take(&mut doc.lsp_diagnostics), file_path.as_deref());
                 publish_diagnostics(connection, &uri, &doc.lsp_diagnostics);
                 documents.insert(uri.clone(), source);
                 analyzed.insert(uri, doc);
@@ -532,7 +539,7 @@ fn handle_notification(notif: Notification, connection: &Connection, documents: 
                         apply_content_change(text, change);
                     }
                     if trace {
-                        eprintln!("[lsp-trace] didChange applied, {} bytes now — analysis deferred to idle", text.len());
+                        crate::err(&format!("[lsp-trace] didChange applied, {} bytes now — analysis deferred to idle", text.len()));
                     }
                     dirty.insert(uri);
                 }
@@ -541,7 +548,7 @@ fn handle_notification(notif: Notification, connection: &Connection, documents: 
                 // SILENTLY: an undeserializable didChange means the analyzed
                 // map silently stops updating (#1008's hang started life as
                 // an invisible drop like this).
-                Err(e) => eprintln!("[lsp] didChange params failed to parse — dropped: {e}"),
+                Err(e) => crate::err(&format!("[lsp] didChange params failed to parse — dropped: {e}")),
             }
         }
         "textDocument/didClose" => {
@@ -555,8 +562,46 @@ fn handle_notification(notif: Notification, connection: &Connection, documents: 
     }
 }
 
+/// The server's stdio transport. `lsp_server::Connection::stdio` writes each
+/// message to stdout itself, past the output sink; this one serializes each
+/// message and writes it through `crate::out_lsp_frame`, which escapes every
+/// hidden character the body holds (decision row front.diagnostic-echo), so a
+/// handler that forgot to escape a text still cannot put a raw one on the wire.
+fn stdio_transport() -> (Connection, std::thread::JoinHandle<()>) {
+    let (writer_tx, writer_rx) = crossbeam_channel::bounded::<Message>(0);
+    let writer = std::thread::spawn(move || {
+        for msg in writer_rx {
+            let mut frame = Vec::new();
+            if msg.write(&mut frame).is_err() {
+                return;
+            }
+            // `Message::write` frames the body itself: write the body again
+            // through the sink, which takes its own length.
+            let text = String::from_utf8_lossy(&frame);
+            let body = text.split_once("\r\n\r\n").map_or(&*text, |(_, b)| b);
+            if crate::out_lsp_frame(body).is_err() {
+                return;
+            }
+        }
+    });
+    let (reader_tx, reader_rx) = crossbeam_channel::bounded::<Message>(0);
+    // The reader is never joined: it ends with stdin (or the `exit`
+    // notification), and the process may end first.
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut stdin = stdin.lock();
+        while let Ok(Some(msg)) = Message::read(&mut stdin) {
+            let is_exit = matches!(&msg, Message::Notification(n) if n.method == "exit");
+            if reader_tx.send(msg).is_err() || is_exit {
+                break;
+            }
+        }
+    });
+    (Connection { sender: writer_tx, receiver: reader_rx }, writer)
+}
+
 pub fn run_lsp() {
-    let (connection, io_threads) = Connection::stdio();
+    let (connection, writer) = stdio_transport();
 
     let server_capabilities = match serde_json::to_value(lsp_server_capabilities()) {
         Ok(v) => v,
@@ -599,9 +644,9 @@ pub fn run_lsp() {
         };
         match msg {
             Message::Request(req) => {
-                if connection.handle_shutdown(&req).unwrap_or(false) { return; }
+                if connection.handle_shutdown(&req).unwrap_or(false) { break; }
                 if almide_base::env::flag("ALMIDE_LSP_TRACE") {
-                    eprintln!("[lsp-trace] request  {} id={:?}", req.method, req.id);
+                    crate::err(&format!("[lsp-trace] request  {} id={:?}", req.method, req.id));
                 }
                 flush_dirty(&connection, &documents, &mut analyzed, &mut dep_cache, &mut dirty);
                 let resp = handle_request(&req, &documents, &analyzed, &workspace_root);
@@ -613,24 +658,24 @@ pub fn run_lsp() {
                 // doc) is an honest empty result, and the drop is LOGGED so
                 // it can never be invisible again.
                 let r = resp.unwrap_or_else(|| {
-                    eprintln!(
-                        "[lsp] request {} id={:?} unanswerable (bad params or no analyzed doc) — replying null (#1008)",
-                        req.method, req.id
-                    );
+                    crate::err(&format!("[lsp] request {} id={:?} unanswerable (bad params or no analyzed doc) — replying null (#1008)",
+                        req.method, req.id));
                     Response::new_ok(req.id.clone(), serde_json::Value::Null)
                 });
                 connection.sender.send(Message::Response(r)).ok();
             }
             Message::Notification(notif) => {
                 if almide_base::env::flag("ALMIDE_LSP_TRACE") {
-                    eprintln!("[lsp-trace] notification {}", notif.method);
+                    crate::err(&format!("[lsp-trace] notification {}", notif.method));
                 }
                 handle_notification(notif, &connection, &mut documents, &mut analyzed, &mut dep_cache, &mut dirty)
             }
             Message::Response(_) => {}
         }
     }
-    io_threads.join().ok();
+    // Every reply handed to the writer is on the wire before the server ends.
+    drop(connection);
+    writer.join().ok();
 }
 
 /// Re-analyze every dirty document and publish its diagnostics — the single
@@ -641,7 +686,8 @@ fn flush_dirty(connection: &Connection, documents: &HashMap<Uri, String>, analyz
         let Some(source) = documents.get(&uri) else { continue };
         let file_path = uri_to_path(&uri);
         let deps = project_deps_for(file_path.as_deref(), dep_cache, false);
-        let doc = AnalyzedDoc::analyze(source, file_path.as_deref(), &deps);
+        let mut doc = AnalyzedDoc::analyze(source, file_path.as_deref(), &deps);
+        doc.lsp_diagnostics = with_project_refusal(std::mem::take(&mut doc.lsp_diagnostics), file_path.as_deref());
         publish_diagnostics(connection, &uri, &doc.lsp_diagnostics);
         analyzed.insert(uri, doc);
     }
@@ -662,7 +708,7 @@ fn apply_content_change(text: &mut String, change: TextDocumentContentChangeEven
     } else {
         // A malformed range must never corrupt the buffer. Loudly keep the
         // old text; the next full analysis will surface any drift.
-        eprintln!("[lsp] didChange range {:?} out of bounds ({} bytes) — edit dropped", range, text.len());
+        crate::err(&format!("[lsp] didChange range {:?} out of bounds ({} bytes) — edit dropped", range, text.len()));
     }
 }
 

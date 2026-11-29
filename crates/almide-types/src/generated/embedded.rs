@@ -10,8 +10,44 @@ pub const SRC_ARGS: &str = r#"
 
 import env
 
-/// True on --name before `--`; a one-letter name also matches -name. No short form is derived.
-effect fn has_flag(name: String) -> Bool = __has(__options(env.args()), name)
+/// True on --name before `--`; a one-letter name also matches -name. No short form is derived. Err on a dash-written or empty name.
+effect fn has_flag(name: String) -> Bool = {
+  __name_ok("args.has_flag", name)!
+  __has(__options(env.args()), name)
+}
+
+
+
+
+
+
+@category
+fn __name_ok(reader: String, name: String) -> Result[Unit, String] =
+  if name != "" and not string.starts_with(name, "-") then ok(())
+  else {
+    let bare = __undash(name)
+    err(if bare == "" then reader + ": the name is empty: write it without dashes, as in \"out\""
+    else reader + ": write the name without its dashes: \"" + bare + "\"")
+  }
+
+@category
+fn __undash(s: String) -> String = if string.starts_with(s, "-") then __undash(string.drop(s, 1)) else s
+
+
+
+@category
+fn __names_ok(reader: String, names: List[String], i: Int) -> Result[Unit, String] =
+  if i >= list.len(names) then ok(())
+  else {
+    __name_ok(reader, list.get(names, i) ?? "")!
+    __names_ok(reader, names, i + 1)
+  }
+
+
+
+
+@category
+fn __short(name: String, long: String) -> String = if string.len(name) == 1 then "-" + name else long
 
 
 
@@ -22,8 +58,8 @@ fn __has(args: List[String], name: String) -> Bool = {
 
 
 
-  let short = if string.len(name) == 1 then "-" + name else "--" + name
-  __flag_at(args, "--" + name, short, 0)
+  let long = "--" + name
+  __flag_at(args, long, __short(name, long), 0)
 }
 
 
@@ -53,24 +89,42 @@ fn __flag_at(args: List[String], long: String, short: String, i: Int) -> Bool =
     else __flag_at(args, long, short, i + 1)
   }
 
-/// Value of --name=v or --name v before `--`; none if absent.
+/// Value of --name=v or --name v before `--` (a one-letter name also -n=v, -n v); none if absent. Err on a dash-written or empty name.
 effect fn option(name: String) -> String? = {
-  let args = __options(env.args())
-  let long = "--" + name
-  let eq_prefix = long + "="
+  __name_ok("args.option", name)!
+  __option(__options(env.args()), name)
+}
 
-  let eq_match = __find_prefixed(args, eq_prefix, 0)
-  match eq_match {
-    some(a) => string.strip_prefix(a, eq_prefix),
-    none => {
-      let idx = list.index_of(args, long)
-      match idx {
-        some(i) => list.get(args, i + 1),
-        none => none,
-      }
+
+
+@category
+fn __option(args: List[String], name: String) -> String? = {
+  let long = "--" + name
+  let short = __short(name, long)
+  let long_eq = long + "="
+  let short_eq = if string.len(name) == 1 then short + "=" else long_eq
+
+  match __find_either_prefixed(args, long_eq, short_eq, 0) {
+    some(v) => some(v),
+    none => match __index_either(args, long, short, 0) {
+      some(i) => list.get(args, i + 1),
+      none => none,
     },
   }
 }
+
+
+@category
+fn __find_either_prefixed(args: List[String], long: String, short: String, i: Int) -> String? =
+  if i >= list.len(args) then none
+  else {
+    let a = list.get(args, i) ?? ""
+    if string.starts_with(a, long) then string.strip_prefix(a, long)
+    else if string.starts_with(a, short) then string.strip_prefix(a, short)
+    else __find_either_prefixed(args, long, short, i + 1)
+  }
+
+
 
 @category
 fn __find_prefixed(args: List[String], prefix: String, i: Int) -> String? =
@@ -78,8 +132,21 @@ fn __find_prefixed(args: List[String], prefix: String, i: Int) -> String? =
   else if string.starts_with(list.get(args, i) ?? "", prefix) then list.get(args, i)
   else __find_prefixed(args, prefix, i + 1)
 
-/// Args before `--` that are not flags or values of the named options, then all after `--`.
-effect fn positional(options: List[String]) -> List[String] = __positional(env.args(), options)
+
+@category
+fn __index_either(args: List[String], long: String, short: String, i: Int) -> Int? =
+  if i >= list.len(args) then none
+  else {
+    let a = list.get(args, i) ?? ""
+    if a == long or a == short then some(i)
+    else __index_either(args, long, short, i + 1)
+  }
+
+/// Args before `--` that are not flags or values of the named options, then all after `--`. Err on a dash-written or empty name.
+effect fn positional(options: List[String]) -> List[String] = {
+  __names_ok("args.positional", options, 0)!
+  __positional(env.args(), options)
+}
 
 
 
@@ -106,7 +173,7 @@ fn __positional_at(args: List[String], options: List[String], i: Int, acc: List[
   else {
     let a = list.get(args, i) ?? ""
     if not string.starts_with(a, "-") then __positional_at(args, options, i + 1, acc + [a])
-    else if string.starts_with(a, "--") and list.contains(options, string.drop(a, 2)) then __positional_at(
+    else if __names_value(options, a) then __positional_at(
       args,
       options,
       i + 2,
@@ -114,6 +181,13 @@ fn __positional_at(args: List[String], options: List[String], i: Int, acc: List[
     )
     else __positional_at(args, options, i + 1, acc)
   }
+
+
+
+@category
+fn __names_value(options: List[String], a: String) -> Bool =
+  if string.starts_with(a, "--") then list.contains(options, string.drop(a, 2))
+  else string.len(a) == 2 and list.contains(options, string.drop(a, 1))
 "#;
 pub const SRC_BASE64: &str = r#"
 
@@ -331,6 +405,7 @@ fn parse(s: String) -> Result[BigInt, String] = parse_radix(s, 10)
 /// BigInt from trimmed s in radix: a + or - sign, any case, and 0x, 0o, 0b allowed for 16, 8, 2;
 /// err on junk, and on more than 4300 digits in a radix that is not a power of two;
 /// radix outside 2..36 aborts.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[BigInt, String] = {
   check_radix(radix)
   let codes = bytes.to_list(bytes.from_string(string.trim(s)))
@@ -347,6 +422,7 @@ fn to_string(x: BigInt) -> String = to_string_radix(x, 10)
 
 /// Digits of x in radix, lowercase, - when negative; radix outside 2..36 aborts, and so does
 /// a radix that is not a power of two when the text would pass 4300 digits.
+@sized_by(x)
 fn to_string_radix(x: BigInt, radix: Int) -> String = {
   check_radix(radix)
   let k = chunk_width(radix, 1, radix)
@@ -430,6 +506,7 @@ fn modulo(a: BigInt, b: BigInt) -> BigInt = {
 }
 
 /// base raised to exp; exp < 0 aborts, and so does a result sure to pass 30 * 2^28 bits.
+@sized_by(base, exp)
 fn pow(base: BigInt, exp: Int) -> BigInt = if exp < 0 then panic("negative exponent")
 else if pow_too_large(bit_length(base) - 1, exp) then panic("pow result too large")
 else power(base, exp, small(1))
@@ -458,10 +535,12 @@ fn bxor(a: BigInt, b: BigInt) -> BigInt = bitwise(a, b, a.neg != b.neg, (x, y) =
 fn bnot(x: BigInt) -> BigInt = add(negate(x), small(-1))
 
 /// a shifted left by n bits (a * 2^n); n < 0 aborts.
+@sized_by(a, n)
 fn bshl(a: BigInt, n: Int) -> BigInt = if n < 0 then panic("shift count must not be negative")
 else make(a.neg, list.repeat(0, n / 30) + shift_left_bits(a.limbs, n % 30, 0, 0, []))
 
 /// a shifted right by n bits, rounding toward -inf (sign-filling); n < 0 aborts.
+@sized_by(a)
 fn bshr(a: BigInt, n: Int) -> BigInt = if n < 0 then panic("shift count must not be negative")
 else if a.neg then bnot(shr_magnitude(bnot(a), n))
 else shr_magnitude(a, n)
@@ -995,8 +1074,11 @@ fn __concat(a: Bytes, b: Bytes) -> Bytes = _
 
 
 
+
+
 @intrinsic("almide_rt_bytes_append_fresh")
 @reuse(b)
+@appends
 fn __append(b: Bytes, val: Int) -> Bytes = _
 
 
@@ -1043,6 +1125,7 @@ fn index_of(b: Bytes, needle: Bytes) -> Int? = _
 
 /// Copy with x's low byte at i, clamped to 0..len.
 @intrinsic("almide_rt_bytes_insert")
+@sized_by(b)
 fn insert(b: Bytes, i: Int, x: Int) -> Bytes = _
 
 /// True when b holds no bytes.
@@ -1067,10 +1150,12 @@ fn zeros(n: Int) -> Bytes = _
 
 /// Left-padded with fill to length n; as-is if longer.
 @intrinsic("almide_rt_bytes_pad_left")
+@sized_by(b, n)
 fn pad_start(b: Bytes, n: Int, fill: Int) -> Bytes = _
 
 /// Right-padded with fill to length n; as-is if longer.
 @intrinsic("almide_rt_bytes_pad_right")
+@sized_by(b, n)
 fn pad_end(b: Bytes, n: Int, fill: Int) -> Bytes = _
 
 /// Appends x's low 8 bits in place.
@@ -1275,10 +1360,12 @@ fn __read_u8_at(b: Bytes, pos: Int) -> (Int, Int?) = _
 
 /// Copy without the byte at pos; as-is if out of range.
 @intrinsic("almide_rt_bytes_remove_at")
+@sized_by(b)
 fn remove_at(b: Bytes, i: Int) -> Bytes = _
 
 /// b concatenated n times; empty if n <= 0.
 @intrinsic("almide_rt_bytes_repeat")
+@sized_by(b, n)
 fn repeat(b: Bytes, n: Int) -> Bytes = _
 
 /// Copy with the byte order reversed.
@@ -1288,6 +1375,7 @@ fn reverse(b: Bytes) -> Bytes = _
 /// Copy with byte i set to x; as-is if out of range.
 @intrinsic("almide_rt_bytes_set")
 @reuse(b)
+@sized_by(b)
 fn set(b: Bytes, i: Int, x: Int) -> Bytes = _
 
 /// Writes f32 BE at pos; no-op out of range.
@@ -1356,6 +1444,7 @@ fn skip(b: Bytes, pos: Int, n: Int) -> Int = _
 
 /// Copy of start..end, each clamped to 0..len; empty if start >= end.
 @intrinsic("almide_rt_bytes_slice")
+@sized_by(b)
 fn slice(b: Bytes, start: Int, end: Int) -> Bytes = _
 
 /// Pieces between sep matches; [b] for an empty sep.
@@ -1492,6 +1581,7 @@ fn next_u16_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_u16_le(b, pos) {
 }
 
 /// count u16 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_u16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_u16_le_array(b, pos, count))
   else none
@@ -1513,6 +1603,7 @@ fn next_u16_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_u16_be(b, pos) {
 }
 
 /// count u16 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_u16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_u16_be_array(b, pos, count))
   else none
@@ -1534,6 +1625,7 @@ fn next_i16_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_i16_le(b, pos) {
 }
 
 /// count i16 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_i16_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_i16_le_array(b, pos, count))
   else none
@@ -1555,6 +1647,7 @@ fn next_i16_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_i16_be(b, pos) {
 }
 
 /// count i16 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_i16_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_i16_be_array(b, pos, count))
   else none
@@ -1576,6 +1669,7 @@ fn next_u32_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_u32_le(b, pos) {
 }
 
 /// count u32 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_u32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_u32_le_array(b, pos, count))
   else none
@@ -1597,6 +1691,7 @@ fn next_u32_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_u32_be(b, pos) {
 }
 
 /// count u32 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_u32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_u32_be_array(b, pos, count))
   else none
@@ -1618,6 +1713,7 @@ fn next_i32_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_i32_le(b, pos) {
 }
 
 /// count i32 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_i32_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_i32_le_array(b, pos, count))
   else none
@@ -1639,6 +1735,7 @@ fn next_i32_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_i32_be(b, pos) {
 }
 
 /// count i32 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_i32_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_i32_be_array(b, pos, count))
   else none
@@ -1660,6 +1757,7 @@ fn next_i64_le(b: Bytes, pos: Int) -> (Int?, Int) = match get_i64_le(b, pos) {
 }
 
 /// count i64 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_i64_le_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_i64_le_array(b, pos, count))
   else none
@@ -1681,6 +1779,7 @@ fn next_i64_be(b: Bytes, pos: Int) -> (Int?, Int) = match get_i64_be(b, pos) {
 }
 
 /// count i64 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_i64_be_array(b: Bytes, pos: Int, count: Int) -> List[Int]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_i64_be_array(b, pos, count))
   else none
@@ -1702,6 +1801,7 @@ fn next_f32_le(b: Bytes, pos: Int) -> (Float?, Int) = match get_f32_le(b, pos) {
 }
 
 /// count f32 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_f32_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_f32_le_array(b, pos, count))
   else none
@@ -1723,6 +1823,7 @@ fn next_f32_be(b: Bytes, pos: Int) -> (Float?, Int) = match get_f32_be(b, pos) {
 }
 
 /// count f32 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_f32_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 4) then some(bytes.__read_f32_be_array(b, pos, count))
   else none
@@ -1744,6 +1845,7 @@ fn next_f64_le(b: Bytes, pos: Int) -> (Float?, Int) = match get_f64_le(b, pos) {
 }
 
 /// count f64 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_f64_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_f64_le_array(b, pos, count))
   else none
@@ -1765,6 +1867,7 @@ fn next_f64_be(b: Bytes, pos: Int) -> (Float?, Int) = match get_f64_be(b, pos) {
 }
 
 /// count f64 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_f64_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 8) then some(bytes.__read_f64_be_array(b, pos, count))
   else none
@@ -1822,6 +1925,7 @@ fn next_f16_le(b: Bytes, pos: Int) -> (Float?, Int) = match get_f16_le(b, pos) {
 }
 
 /// count f16 LE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_f16_le_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 2) then some(bytes.__read_f16_le_array(b, pos, count))
   else none
@@ -1837,6 +1941,7 @@ fn next_f16_be(b: Bytes, pos: Int) -> (Float?, Int) = match get_f16_be(b, pos) {
 }
 
 /// count f16 BE from pos; none unless all fit or if count < 0.
+@sized_by(b)
 fn get_f16_be_array(b: Bytes, pos: Int, count: Int) -> List[Float]? =
   if array_fits(b, pos, count, 2) then some(list.range(0, count) |> list.map((i) => f16_be_at(b, pos + 2 * i)))
   else none
@@ -1859,6 +1964,7 @@ fn append_f16_be(mut b: Bytes, x: Float) -> Unit = bytes.append_u16_be(b, __f16_
 
 
 /// (the n bytes at pos, pos + n); (none, pos) unless they fit or if n < 0.
+@sized_by(b)
 fn next_bytes(b: Bytes, pos: Int, n: Int) -> (Bytes?, Int) = {
   let (next, v) = bytes.__take_at(b, pos, n)
   (v, next)
@@ -1873,6 +1979,7 @@ fn append_bytes(mut b: Bytes, src: Bytes) -> Unit = {
 fn new() -> Bytes = bytes.zeros(0)
 
 /// n-byte pieces in order, the last may be short; n <= 0 aborts.
+@sized_by(b)
 fn chunk(b: Bytes, n: Int) -> List[Bytes] = if n <= 0 then panic("chunk size must be positive")
 else bytes.__chunks(b, n)
 
@@ -1889,12 +1996,15 @@ fn pop(mut b: Bytes) -> Int? = {
 
 
 /// The first n bytes; all of b past its length; empty if n < 0.
+@sized_by(b)
 fn take(b: Bytes, n: Int) -> Bytes = bytes.slice(b, 0, int.max(n, 0))
 
 /// b without its first n bytes; empty past its length; all of b if n < 0.
+@sized_by(b)
 fn drop(b: Bytes, n: Int) -> Bytes = bytes.slice(b, int.max(n, 0), bytes.len(b))
 
 /// The last n bytes; all of b past its length; empty if n < 0.
+@sized_by(b)
 fn take_end(b: Bytes, n: Int) -> Bytes = {
   let k = int.min(int.max(n, 0), bytes.len(b))
   bytes.slice(b, bytes.len(b) - k, bytes.len(b))
@@ -1903,9 +2013,11 @@ fn take_end(b: Bytes, n: Int) -> Bytes = {
 /// b without its last n bytes; empty past its length; all of b if n < 0.
 @intrinsic("almide_rt_bytes_drop_end")
 @reuse(b)
+@sized_by(b)
 fn drop_end(b: Bytes, n: Int) -> Bytes = _
 
 /// (first n bytes, the rest); n past the end gives (b, empty), n < 0 gives (empty, b).
+@sized_by(b)
 fn split_at(b: Bytes, n: Int) -> (Bytes, Bytes) = {
   let k = int.max(n, 0)
   (bytes.slice(b, 0, k), bytes.slice(b, k, bytes.len(b)))
@@ -2082,6 +2194,7 @@ fn take_while(b: Bytes, f: (Int) -> Bool) -> Bytes = bytes.from_list(list.take_w
 fn drop_while(b: Bytes, f: (Int) -> Bool) -> Bytes = bytes.from_list(list.drop_while(bytes.to_list(b), f))
 
 /// Every run of n consecutive bytes; [] if n > len; n <= 0 aborts.
+@sized_by(b, n)
 fn window(b: Bytes, n: Int) -> List[Bytes] =
   if n <= 0 then panic("bytes.window: size must be positive, got ${n}")
   else list.window(bytes.to_list(b), n) |> list.map((xs) => bytes.from_list(xs))
@@ -2090,6 +2203,7 @@ fn window(b: Bytes, n: Int) -> List[Bytes] =
 fn dedup(b: Bytes) -> Bytes = bytes.from_list(list.dedup(bytes.to_list(b)))
 
 /// The bytes of b with sep between each pair.
+@sized_by(b)
 fn intersperse(b: Bytes, sep: Int) -> Bytes = bytes.from_list(list.intersperse(bytes.to_list(b), sep))
 
 /// The first occurrence of each byte value, in order.
@@ -2168,7 +2282,8 @@ else list.len(bytes.split(b, needle)) - 1
 
 fn __bytes_media_type(b: Bytes) -> String = "application/octet-stream"
 
-fn __bytes_to_text(b: Bytes) -> String = to_string_lossy(b)
+
+fn __bytes_to_bytes(b: Bytes) -> Bytes = b
 "#;
 pub const SRC_BYTES_APPEND_MULTI: &str = r#"
 
@@ -4489,6 +4604,7 @@ fn day(ts: Int) -> Int = _
 
 /// Replaces %Y %m %d %H %M %S (UTC); no %% escape.
 @intrinsic("almide_rt_datetime_format")
+@sized_by(pattern)
 fn format(ts: Int, pattern: String) -> String = _
 
 /// UTC epoch secs; a field out of range is err, as in parse_iso.
@@ -5011,6 +5127,7 @@ fn last[A](d: Deque[A]) -> A? = match list.last(d.back) {
 }
 
 /// Element at index i from the front, or none when out of range.
+@sized_by(d)
 fn get[A](d: Deque[A], i: Int) -> A? = {
   let nf = list.len(d.front)
   if i < 0 then none
@@ -5056,9 +5173,11 @@ fn find[A](d: Deque[A], f: (A) -> Bool) -> A? = list.find(to_list(d), f)
 fn reverse[A](d: Deque[A]) -> Deque[A] = { front: d.back, back: d.front }
 
 /// First n elements, as list.take.
+@sized_by(d)
 fn take[A](d: Deque[A], n: Int) -> Deque[A] = from_list(list.take(to_list(d), n))
 
 /// All but the first n, as list.drop.
+@sized_by(d)
 fn drop[A](d: Deque[A], n: Int) -> Deque[A] = {
 
 
@@ -5074,9 +5193,11 @@ fn drop[A](d: Deque[A], n: Int) -> Deque[A] = {
 }
 
 /// Last n elements, as list.take_end.
+@sized_by(d)
 fn take_end[A](d: Deque[A], n: Int) -> Deque[A] = from_list(list.take_end(to_list(d), n))
 
 /// All but the last n, as list.drop_end.
+@sized_by(d)
 fn drop_end[A](d: Deque[A], n: Int) -> Deque[A] = {
   let k = int.max(n, 0)
   let b = list.len(d.back)
@@ -5089,9 +5210,11 @@ fn drop_end[A](d: Deque[A], n: Int) -> Deque[A] = {
 }
 
 /// Indices start..<end, as list.slice.
+@sized_by(d)
 fn slice[A](d: Deque[A], start: Int, end: Int) -> Deque[A] = from_list(list.slice(to_list(d), start, end))
 
 /// Copy with slot i = x, as list.set.
+@sized_by(d, x)
 fn set[A](d: Deque[A], i: Int, x: A) -> Deque[A] = {
 
 
@@ -5106,9 +5229,11 @@ fn __set_front[A](d: Deque[A], j: Int, x: A) -> Deque[A] = { ...d, front: list.s
 fn __set_back[A](d: Deque[A], j: Int, x: A) -> Deque[A] = { ...d, back: list.set(d.back, j, x) }
 
 /// Copy with x at i, as list.insert.
+@sized_by(d, x)
 fn insert[A](d: Deque[A], i: Int, x: A) -> Deque[A] = from_list(list.insert(to_list(d), i, x))
 
 /// Copy without slot i, as list.remove_at.
+@sized_by(d)
 fn remove_at[A](d: Deque[A], i: Int) -> Deque[A] = from_list(list.remove_at(to_list(d), i))
 
 
@@ -5187,12 +5312,15 @@ fn take_while[A](d: Deque[A], f: (A) -> Bool) -> Deque[A] = from_list(list.take_
 fn drop_while[A](d: Deque[A], f: (A) -> Bool) -> Deque[A] = from_list(list.drop_while(to_list(d), f))
 
 /// Runs of n from the front, as list.chunk.
+@sized_by(d)
 fn chunk[A](d: Deque[A], n: Int) -> List[Deque[A]] = list.chunk(to_list(d), n) |> list.map((xs) => from_list(xs))
 
 /// All n-long runs, as list.window.
+@sized_by(d, n)
 fn window[A](d: Deque[A], n: Int) -> List[Deque[A]] = list.window(to_list(d), n) |> list.map((xs) => from_list(xs))
 
 /// (first n, the rest), as list.split_at.
+@sized_by(d)
 fn split_at[A](d: Deque[A], n: Int) -> (Deque[A], Deque[A]) = {
   let xs = to_list(d)
   (from_list(list.take(xs, n)), from_list(list.drop(xs, n)))
@@ -5769,6 +5897,7 @@ fn is_writable(r: Region) -> Bool = r.writable
 
 /// Copy of n bytes at off; err unless 0 <= off and off + n <= len(r).
 @memory_unsafe
+@sized_by(r)
 effect fn read(r: Region, off: Int, n: Int) -> Result[Bytes, String] =
   if n < 0 then err("ffi.read: negative count ${n}")
   else if off < 0 or off > r.len - n then err("ffi.read: ${n} bytes at offset ${off} are outside a region of ${r.len} bytes")
@@ -5776,6 +5905,7 @@ effect fn read(r: Region, off: Int, n: Int) -> Result[Bytes, String] =
 
 /// Writes b at off; err if the region is read-only or b does not fit.
 @memory_unsafe
+@sized_by(r, b)
 effect fn write(r: Region, off: Int, b: Bytes) -> Result[Unit, String] =
   if not r.writable then err("ffi.write: the region is read-only (ffi.region views a Bytes value)")
   else if off < 0 or off > r.len - bytes.len(b) then err("ffi.write: ${bytes.len(b)} bytes at offset ${off} are outside a region of ${r.len} bytes")
@@ -5790,6 +5920,7 @@ effect fn to_bytes(r: Region) -> Result[Bytes, String] = ok(__load(r.base, r.off
 
 /// A read-only view of n bytes at off inside r; err unless 0 <= off and off + n <= len(r).
 @memory_unsafe
+@sized_by(r)
 fn slice(r: Region, off: Int, n: Int) -> Result[Region, String] =
   if n < 0 then err("ffi.slice: negative count ${n}")
   else if off < 0 or off > r.len - n then err("ffi.slice: ${n} bytes at offset ${off} are outside a region of ${r.len} bytes")
@@ -5987,11 +6118,6 @@ fn max(a: Float, b: Float) -> Float = _
 /// x limited to lo..hi; lo > hi or a NaN bound aborts.
 @intrinsic("almide_rt_float_clamp")
 fn clamp(x: Float, lo: Float, hi: Float) -> Float = _
-
-/// 1.0 or -1.0 by sign bit (0.0 gives 1.0); NaN for NaN.
-@deprecated(since=15, use="float.signum", note="signum keeps sign's answers, 1.0 for 0.0 included")
-@intrinsic("almide_rt_float_sign")
-fn sign(n: Float) -> Float = _
 
 /// 1.0 or -1.0 by sign bit (0.0 gives 1.0, -0.0 gives -1.0); NaN for NaN.
 fn signum(x: Float) -> Float = if float.is_nan(x) then x
@@ -6616,14 +6742,6 @@ fn float_clamp(n: Float, lo: Float, hi: Float) -> Float = {
 }
 
 fn float_is_nan(n: Float) -> Bool = prim.fne(n, n)
-
-
-
-
-fn float_sign(n: Float) -> Float = {
-  let nan = prim.fne(n, n)
-  if nan then n else prim.fcopysign(1.0, n)
-}
 
 
 
@@ -7612,6 +7730,7 @@ type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
 
 /// Whole regular file (<= 1 GiB) as UTF-8; err if missing or not UTF-8.
 @intrinsic("almide_rt_fs_read_text")
+@fs_path(path)
 effect fn read_text(path: String) -> Result[String, String] = _
 
 
@@ -7619,23 +7738,27 @@ effect fn read_text(path: String) -> Result[String, String] = _
 
 /// Whole regular file (<= 1 GiB) as Bytes; err if missing.
 @intrinsic("almide_rt_fs_read_bytes")
+@fs_path(path)
 effect fn read_bytes(path: String) -> Result[Bytes, String] = _
 
 /// Overwrites or creates; err if no parent dir.
 @ordered
 @intrinsic("almide_rt_fs_write")
+@fs_path(path)
 @category("FS.write")
 effect fn write_text(path: String, content: String) -> Result[Unit, String] = _
 
 /// Writes data verbatim, replacing the file.
 @ordered
 @intrinsic("almide_rt_fs_write_bytes")
+@fs_path(path)
 @category("FS.write")
 effect fn write_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
 
 /// Appends content; creates the file if missing.
 @ordered
 @intrinsic("almide_rt_fs_append")
+@fs_path(path)
 @category("FS.write")
 effect fn append_text(path: String, content: String) -> Result[Unit, String] = _
 
@@ -7647,21 +7770,25 @@ effect fn append_text(path: String, content: String) -> Result[Unit, String] = _
 /// Appends data verbatim; creates the file if missing.
 @ordered
 @intrinsic("almide_rt_fs_append_bytes")
+@fs_path(path)
 @category("FS.write")
 effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
 
 /// Creates dir and parents; ok if it exists.
 @ordered
 @intrinsic("almide_rt_fs_mkdir_p")
+@fs_path(path)
 @category("FS.write")
 effect fn mkdir_p(path: String) -> Result[Unit, String] = _
 
 /// False if missing or a dangling symlink.
 @intrinsic("almide_rt_fs_exists")
+@fs_path(path)
 effect fn exists(path: String) -> Bool = _
 
 /// CRLF-aware lines of a regular file <= 1 GiB; a final newline adds no line.
 @intrinsic("almide_rt_fs_read_lines")
+@fs_path(path)
 effect fn read_lines(path: String) -> Result[List[String], String] = _
 
 
@@ -7683,10 +7810,12 @@ effect fn read_lines(path: String) -> Result[List[String], String] = _
 
 /// Streamed fold over lines; err if missing.
 @intrinsic("almide_rt_fs_fold_lines")
+@fs_path(path)
 effect fn fold_lines[A](path: String, init: A, f: (A, String) -> A) -> Result[A, String] = _
 
 /// Calls f per line, streamed; may err mid-file.
 @intrinsic("almide_rt_fs_for_each_line")
+@fs_path(path)
 effect fn for_each_line(path: String, f: (String) -> Unit) -> Result[Unit, String] = _
 
 
@@ -7698,9 +7827,11 @@ effect fn for_each_line(path: String, f: (String) -> Unit) -> Result[Unit, Strin
 
 
 @intrinsic("almide_rt_fs_fold_lines_effect")
+@fs_path(path)
 effect fn __fallible_fold_lines[A](path: String, init: A, f: (A, String) -> Result[A, String]) -> Result[A, String] = _
 
 @intrinsic("almide_rt_fs_for_each_line_effect")
+@fs_path(path)
 effect fn __fallible_for_each_line(path: String, f: (String) -> Result[Unit, String]) -> Result[Unit, String] = _
 
 
@@ -7709,6 +7840,8 @@ effect fn __fallible_for_each_line(path: String, f: (String) -> Result[Unit, Str
 
 /// Folds lines starting in bytes [start, end).
 @intrinsic("almide_rt_fs_fold_lines_range")
+@fs_path(path)
+@sized_by(path, init)
 effect fn fold_lines_range[A](path: String, start: Int, end: Int, init: A, f: (A, String) -> A) -> Result[A, String] = _
 
 
@@ -7720,6 +7853,8 @@ effect fn fold_lines_range[A](path: String, start: Int, end: Int, init: A, f: (A
 /// Parallel chunk partials, in order; [] if empty.
 @concurrent(f)
 @intrinsic("almide_rt_fs_fold_lines_chunked")
+@fs_path(path)
+@sized_by(path, workers, init)
 effect fn fold_lines_chunked[A](path: String, workers: Int, init: A, f: (A, String) -> A) -> Result[List[A], String] = _
 
 
@@ -7732,53 +7867,64 @@ effect fn fold_lines_chunked[A](path: String, workers: Int, init: A, f: (A, Stri
 
 /// Text, or none if missing; err if not UTF-8.
 @intrinsic("almide_rt_fs_read_text_if_exists")
+@fs_path(path)
 effect fn read_text_if_exists(path: String) -> Result[String?, String] = _
 
 /// File Bytes, or none if missing.
 @intrinsic("almide_rt_fs_read_bytes_if_exists")
+@fs_path(path)
 effect fn read_bytes_if_exists(path: String) -> Result[Bytes?, String] = _
 
 /// read_lines result, or none if missing.
 @intrinsic("almide_rt_fs_read_lines_if_exists")
+@fs_path(path)
 effect fn read_lines_if_exists(path: String) -> Result[List[String]?, String] = _
 
 /// Deletes a file or empty dir; err if missing.
 @ordered
 @intrinsic("almide_rt_fs_remove")
+@fs_path(path)
 @category("FS.write")
 effect fn remove(path: String) -> Result[Unit, String] = _
 
 /// Sorted names (not paths); err if not a dir.
 @intrinsic("almide_rt_fs_list_dir")
+@fs_path(path)
 effect fn list_dir(path: String) -> Result[List[String], String] = _
 
 /// True for a dir; follows symlinks.
 @intrinsic("almide_rt_fs_is_dir")
+@fs_path(path)
 effect fn is_dir(path: String) -> Bool = _
 
 /// True for a regular file; follows symlinks.
 @intrinsic("almide_rt_fs_is_file")
+@fs_path(path)
 effect fn is_file(path: String) -> Bool = _
 
 /// Copies src to dst; overwrites dst.
 @ordered
 @intrinsic("almide_rt_fs_copy")
+@fs_path(src, dst)
 @category("FS.read", "FS.write")
 effect fn copy(src: String, dst: String) -> Result[Unit, String] = _
 
 /// Moves src to dst; replaces an existing dst.
 @ordered
 @intrinsic("almide_rt_fs_rename")
+@fs_path(src, dst)
 @category("FS.write")
 effect fn rename(src: String, dst: String) -> Result[Unit, String] = _
 
 /// Sorted paths below dir; links listed, not followed.
 @intrinsic("almide_rt_fs_walk")
+@fs_path(dir)
 effect fn walk(dir: String) -> Result[List[String], String] = _
 
 /// Deletes a tree or file; err if missing.
 @ordered
 @intrinsic("almide_rt_fs_remove_all")
+@fs_path(path)
 @category("FS.write")
 effect fn remove_all(path: String) -> Result[Unit, String] = _
 
@@ -7786,30 +7932,36 @@ effect fn remove_all(path: String) -> Result[Unit, String] = _
 
 /// Host temp dir; a location, not a safe name.
 @intrinsic("almide_rt_fs_temp_dir")
+@category("Env.read")
 effect fn temp_dir() -> String = _
 
 /// Size, kind and mtime; err if missing.
 @intrinsic("almide_rt_fs_stat")
+@fs_path(path)
 effect fn stat(path: String) -> Result[FileStat, String] = _
 
 /// Sorted * and ** matches; links not followed.
 @intrinsic("almide_rt_fs_glob")
+@fs_glob(pattern)
 effect fn glob(pattern: String) -> Result[List[String], String] = _
 
 /// New private file, random name; its path.
 @ordered
 @intrinsic("almide_rt_fs_create_temp_file")
+@fs_temp(prefix)
 @category("FS.write")
 effect fn create_temp_file(prefix: String) -> Result[String, String] = _
 
 /// New private dir, random name; its path.
 @ordered
 @intrinsic("almide_rt_fs_create_temp_dir")
+@fs_temp(prefix)
 @category("FS.write")
 effect fn create_temp_dir(prefix: String) -> Result[String, String] = _
 
 /// True for a symlink, even a dangling one.
 @intrinsic("almide_rt_fs_is_symlink")
+@fs_path(path)
 effect fn is_symlink(path: String) -> Bool = _
 
 
@@ -7876,23 +8028,29 @@ local fn __root_answer[A](r: Result[A, String], path: String) -> Result[A, Strin
 
 
 @intrinsic("almide_rt_fs___root_read_text")
+@fs_root(at)
 effect fn __root_read_text(at: String) -> Result[String, String] = _
 
 @intrinsic("almide_rt_fs___root_read_bytes")
+@fs_root(at)
 effect fn __root_read_bytes(at: String) -> Result[Bytes, String] = _
 
 @intrinsic("almide_rt_fs___root_list_dir")
+@fs_root(at)
 effect fn __root_list_dir(at: String) -> Result[List[String], String] = _
 
 
 @intrinsic("almide_rt_fs___root_exists")
+@fs_root(at)
 effect fn __root_exists(at: String) -> Result[Bytes, String] = _
 
 @intrinsic("almide_rt_fs___root_write_text")
+@fs_root(at)
 @category("FS.write")
 effect fn __root_write_text(at: String, content: String) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_fs___root_remove")
+@fs_root(at)
 @category("FS.write")
 effect fn __root_remove(at: String) -> Result[Unit, String] = _
 
@@ -10189,11 +10347,13 @@ fn script_json(v: Value) -> SafeHtml = {
 
 
 
+
+
 @media_owns("text/html", "application/xhtml+xml")
-@script_capable("text/html", "application/xhtml+xml", "image/svg+xml", "*/xml", "*/*+xml")
+@script_capable("text/html", "application/xhtml+xml", "image/svg+xml", "*/xml", "*/*+xml", "text/javascript", "application/javascript", "application/ecmascript", "application/x-javascript", "application/x-ecmascript", "text/ecmascript", "text/x-javascript", "text/x-ecmascript", "text/jscript", "text/livescript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4", "text/javascript1.5")
 fn __safe_html_media_type(h: SafeHtml) -> String = "text/html; charset=utf-8"
 
-fn __safe_html_to_text(h: SafeHtml) -> String = to_string(h)
+fn __safe_html_to_bytes(h: SafeHtml) -> Bytes = bytes.from_string(to_string(h))
 "##;
 pub const SRC_HTTP: &str = r#"
 
@@ -10226,6 +10386,7 @@ import url
 /// Serves 0.0.0.0:port forever; handler err is a 500.
 @intrinsic("almide_rt_http_serve")
 @concurrent(handler)
+@instance_closed(handler)
 @category("Net.listen")
 effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 
@@ -10239,38 +10400,42 @@ effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 
 
 
+
 /// Reply with body; its type gives the Content-Type (String: text/plain; charset=utf-8).
+@sized_by(body)
 fn response[B: Body](status: Int, body: B) -> HttpResponse = http.__http_response_flat(
   status,
-  body.__self_to_text(),
+  body.__self_to_bytes(),
   ["Content-Type", body.__self_media_type()],
 )
 
 /// Reply with Content-Type application/json; body is JSON text.
 @intrinsic("almide_rt_http_json")
+@sized_by(body)
 fn json(status: Int, body: String) -> HttpResponse = _
 
 /// Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.
 @header_write(headers, owned="__http_response_body_headers")
+@sized_by(body, headers)
 fn with_headers[B: Body](status: Int, body: B, headers: List[(String, String)]) -> HttpResponse = {
   for h in headers {
     __http_response_owned_refusal("http.with_headers", h.0)
   }
   http.__with_headers(
     status,
-    body.__self_to_text(),
+    body.__self_to_bytes(),
     ["Content-Type", body.__self_media_type()] + __flat(headers),
   )
 }
 
 /// resp with its body replaced by body and its Content-Type by body's type.
 fn with_body[B: Body](resp: HttpResponse, body: B) -> HttpResponse = http.__http_response_put_header(
-  http.__http_response_put_body(resp, body.__self_to_text()),
+  http.__http_response_put_body_bytes(resp, body.__self_to_bytes()),
   "Content-Type",
   body.__self_media_type(),
 )
 
-/// A body of media type media_type; a literal, never a script-capable or stdlib-owned one.
+/// A body of media type media_type; a literal, never a stdlib-owned one, and a script-capable one only when almide.toml grants the application that exact type.
 @literal_media(media_type)
 fn typed(media_type: String, body: Bytes) -> TypedBody = TypedBody {
   media_type: media_type,
@@ -10280,25 +10445,30 @@ fn typed(media_type: String, body: Bytes) -> TypedBody = TypedBody {
 /// A body of a declared media type, built only by `http.typed`.
 mod type TypedBody: Body = { media_type: String, bytes: Bytes }
 
+
+
+
+
+@media_table("text/plain", "text/csv", "text/css", "text/markdown", "text/tab-separated-values", "application/json", "application/octet-stream", "application/zip", "application/gzip", "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "audio/mpeg", "audio/ogg", "audio/wav", "video/mp4", "video/webm", "font/woff", "font/woff2")
 fn __typed_body_media_type(b: TypedBody) -> String = b.media_type
 
-fn __typed_body_to_text(b: TypedBody) -> String = bytes.to_string_lossy(b.bytes)
+fn __typed_body_to_bytes(b: TypedBody) -> Bytes = b.bytes
 
 @intrinsic("almide_rt_http___with_headers")
 @borrow_ref(flat)
-local fn __with_headers(status: Int, body: String, flat: List[String]) -> HttpResponse = _
+local fn __with_headers(status: Int, body: Bytes, flat: List[String]) -> HttpResponse = _
 
 
 
 
 @intrinsic("almide_rt_http___http_response_flat")
 @borrow_ref(flat)
-local fn __http_response_flat(status: Int, body: String, flat: List[String]) -> HttpResponse = _
+local fn __http_response_flat(status: Int, body: Bytes, flat: List[String]) -> HttpResponse = _
 
 /// 302 with Location url, an empty body and Content-Type text/plain; charset=utf-8.
 fn redirect(url: String) -> HttpResponse = http.__http_response_flat(
   302,
-  "",
+  bytes.from_string(""),
   ["Location", url, "Content-Type", string.__string_media_type("")],
 )
 
@@ -10306,6 +10476,7 @@ fn redirect(url: String) -> HttpResponse = http.__http_response_flat(
 /// resp with code set; not range-checked.
 @intrinsic("almide_http_set_status")
 @consume(resp)
+@sized_by(resp)
 fn set_status(resp: HttpResponse, code: Int) -> HttpResponse = _
 
 /// HTTP status code; 0 if the status line was bad.
@@ -10327,7 +10498,7 @@ fn headers[M: HttpMessage](m: M) -> List[(String, String)] = m.__self_headers()
 /// Body text; a fetched body is decoded as lossy UTF-8.
 fn body[M: HttpMessage](m: M) -> String = m.__self_body()
 
-/// Body as bytes: a fetched body exactly as sent, a request's set_body_bytes exactly as given, otherwise the UTF-8 bytes of body(m).
+/// Body as bytes: a fetched body exactly as sent, a bytes body exactly as given, otherwise the UTF-8 bytes of body(m).
 fn body_bytes[M: HttpMessage](m: M) -> Bytes = m.__self_body_bytes()
 
 /// m with header name set, any case: the first match replaced in place, else appended; a response refuses Content-Type.
@@ -10339,7 +10510,7 @@ fn set_header[M: HttpMessage](m: M, name: String, value: String) -> M = m.__self
 /// m with its body replaced; a response's Content-Type becomes text/plain; charset=utf-8.
 fn set_body[M: HttpMessage](m: M, body: String) -> M = m.__self_set_body(body)
 
-/// m with its body replaced by body: a request keeps the bytes exactly; a response decodes them as lossy UTF-8 and its Content-Type becomes application/octet-stream.
+/// m with its body replaced by body, kept exactly; a response's Content-Type becomes application/octet-stream.
 fn set_body_bytes[M: HttpMessage](m: M, body: Bytes) -> M = m.__self_set_body_bytes(body)
 
 
@@ -10383,6 +10554,11 @@ local fn __http_response_put_header(m: HttpResponse, name: String, value: String
 @intrinsic("almide_http_set_body")
 @consume(m)
 local fn __http_response_put_body(m: HttpResponse, body: String) -> HttpResponse = _
+
+
+@intrinsic("almide_http_set_body_bytes")
+@consume(m)
+local fn __http_response_put_body_bytes(m: HttpResponse, body: Bytes) -> HttpResponse = _
 
 
 local fn __http_response_body_headers() -> List[String] = ["Content-Type"]
@@ -10592,6 +10768,7 @@ fn new_request(method: String, target: String, body: String, headers: List[(Stri
 
 @intrinsic("almide_rt_http___new_request")
 @borrow_ref(flat)
+@consume(method, target, body)
 fn __new_request(method: String, target: String, body: String, flat: List[String]) -> HttpRequest = _
 
 /// Router-bound path parameter, decoded; none if unbound.
@@ -10630,14 +10807,17 @@ fn __http_response_repr(resp: HttpResponse) -> String = _
 
 
 
+@category
 @intrinsic("almide_http_req_eq")
 @borrow_ref(a, b)
 fn __http_request_eq(a: HttpRequest, b: HttpRequest) -> Bool = _
 
+@category
 @intrinsic("almide_http_call_eq")
 @borrow_ref(a, b)
 fn __http_call_eq(a: HttpCall, b: HttpCall) -> Bool = _
 
+@category
 @intrinsic("almide_http_resp_eq")
 @borrow_ref(a, b)
 fn __http_response_eq(a: HttpResponse, b: HttpResponse) -> Bool = _
@@ -11326,7 +11506,12 @@ fn http_req_repr(req: List[String]) -> String = {
 
 @implements("http.__http_response_repr")
 fn http_resp_repr(resp: List[String]) -> String = {
-  let status = list.get(resp, 0) ?? "0"
+
+  let cell = list.get(resp, 0) ?? "0"
+  let status = match string.index_of(cell, "/") {
+    some(i) => string.slice(cell, 0, i),
+    none => cell,
+  }
   let body = __hq_quote(list.get(resp, 1) ?? "")
   "HttpResponse { status: ${status}, body: ${body}, headers: ${(list.len(resp) - 2) / 2} }"
 }
@@ -11349,8 +11534,43 @@ pub const SRC_HTTP_RESPONSE: &str = r#"
 
 
 
+import hex
+
 @implements("http.__http_response_flat")
-fn http_response_flat(status: Int, body: String, flat: List[String]) -> List[String] = [int.to_string(status), body] + flat
+fn http_response_flat(status: Int, body: Bytes, flat: List[String]) -> List[String] = __hr_body_cells(
+  int.to_string(status),
+  body,
+) + flat
+
+
+
+
+
+
+
+
+fn __hr_body_cells(status: String, body: Bytes) -> List[String] = match bytes.to_string(body) {
+  ok(text) => [status, text],
+  err(_) => [status + "/" + hex.encode(body), bytes.to_string_lossy(body)],
+}
+
+
+
+
+fn __hr_status(resp: List[String]) -> String = __hr_cell_status(list.get(resp, 0) ?? "0")
+
+fn __hr_cell_status(cell: String) -> String = match string.index_of(cell, "/") {
+  some(i) => string.slice(cell, 0, i),
+  none => cell,
+}
+
+fn __hr_raw_hex(resp: List[String]) -> String? = {
+  let cell = list.get(resp, 0) ?? "0"
+  match string.index_of(cell, "/") {
+    some(i) => some(string.drop(cell, i + 1)),
+    none => none,
+  }
+}
 
 fn http_json(status: Int, body: String) -> List[String] = {
   let st = int.to_string(status)
@@ -11387,7 +11607,7 @@ fn __hr_ci_eq(x: String, y: String) -> Bool = {
 
 
 
-fn http_with_headers(status: Int, body: String, flat: List[String]) -> List[String] = {
+fn http_with_headers(status: Int, body: Bytes, flat: List[String]) -> List[String] = {
   let st = int.to_string(status)
   let named = list.range(0, list.len(flat) / 2) |> list.map((i) => (i, __hr_lower(list.get(flat, 2 * i) ?? ""), list.get(flat, 2 * i) ?? ""))
   let last = named |> list.fold(
@@ -11399,7 +11619,7 @@ fn http_with_headers(status: Int, body: String, flat: List[String]) -> List[Stri
     (m, (i, low, _)) => if map.contains(m, low) then m
     else map.set(m, low, i),
   )
-  [st, body] + (named |> list.flat_map(((i, low, k)) => if map.get(first, low) == some(i) then [
+  __hr_body_cells(st, body) + (named |> list.flat_map(((i, low, k)) => if map.get(first, low) == some(i) then [
     k,
     map.get(last, low) ?? ""
   ]
@@ -11408,17 +11628,29 @@ fn http_with_headers(status: Int, body: String, flat: List[String]) -> List[Stri
 
 
 
-fn http_status(resp: List[String], code: Int) -> List[String] = list.set(
-  resp,
-  0,
-  int.to_string(code),
-)
+
+
+
+fn http_status(resp: List[String], code: Int) -> List[String] = {
+  let cell = list.get(resp, 0) ?? "0"
+  let next = match string.index_of(cell, "/") {
+    some(i) => int.to_string(code) + "/" + string.drop(cell, i + 1),
+    none => int.to_string(code),
+  }
+  list.set(resp, 0, next)
+}
 
 
 
 fn http_body(resp: List[String]) -> String = bytes.to_string_lossy(http_body_bytes(resp))
 
-fn http_body_bytes(resp: List[String]) -> Bytes = bytes.from_string(list.get(resp, 1) ?? "")
+fn http_body_bytes(resp: List[String]) -> Bytes = {
+  let text = bytes.from_string(list.get(resp, 1) ?? "")
+  match __hr_raw_hex(resp) {
+    some(h) => hex.decode(h) ?? text,
+    none => text,
+  }
+}
 
 fn http_get_header(resp: List[String], key: String) -> String? = __hr_find(resp, 2, key)
 
@@ -11439,7 +11671,7 @@ fn __hr_set(resp: List[String], i: Int, key: String, value: String) -> List[Stri
   else __hr_set(resp, i + 2, key, value)
 
 
-fn http_status_code(resp: List[String]) -> Int = int.parse(list.get(resp, 0) ?? "0") ?? 0
+fn http_status_code(resp: List[String]) -> Int = int.parse(__hr_status(resp)) ?? 0
 
 
 fn http_header_values(resp: List[String], key: String) -> List[String] = __hr_all(resp, 2, key, [])
@@ -11465,7 +11697,19 @@ fn __hr_lower(s: String) -> String = string.to_list(s) |> list.map((c) => __hr_f
 fn http_headers_flat(resp: List[String]) -> List[String] = list.drop(resp, 2)
 
 
-fn http_set_body(resp: List[String], body: String) -> List[String] = list.set(resp, 1, body)
+
+
+fn http_set_body(resp: List[String], body: String) -> List[String] = {
+  let status = __hr_cell_status(list.get(resp, 0) ?? "0")
+  list.set(list.set(resp, 0, status), 1, body)
+}
+
+
+@implements("http.__http_response_put_body_bytes")
+fn http_set_body_bytes(resp: List[String], body: Bytes) -> List[String] = {
+  let cells = __hr_body_cells(__hr_cell_status(list.get(resp, 0) ?? "0"), body)
+  list.set(list.set(resp, 0, list.get(cells, 0) ?? ""), 1, list.get(cells, 1) ?? "")
+}
 "#;
 pub const SRC_HTTP_SERVE: &str = r#"
 
@@ -11487,13 +11731,17 @@ pub const SRC_HTTP_SERVE: &str = r#"
 
 
 
+
 import hash
+import hex
 
 effect fn __http_serve_bind(port: String) -> Result[Unit, String] = _
 
 effect fn __http_serve_next() -> Result[List[String], String] = _
 
-effect fn __http_serve_reply(frame: String) -> Result[Unit, String] = _
+
+
+effect fn __http_serve_reply(frame: String, body: Bytes) -> Result[Unit, String] = _
 
 
 
@@ -11551,8 +11799,28 @@ fn __hs_pairs(resp: List[String]) -> List[(String, String)] = list.range(
   (list.len(resp) - 2) / 2,
 ) |> list.map((i) => (list.get(resp, 2 + 2 * i) ?? "", list.get(resp, 3 + 2 * i) ?? ""))
 
+
+
+fn __hs_status(resp: List[String]) -> String = {
+  let cell = list.get(resp, 0) ?? ""
+  match string.index_of(cell, "/") {
+    some(i) => string.slice(cell, 0, i),
+    none => cell,
+  }
+}
+
+
+fn __hs_body(resp: List[String]) -> Bytes = {
+  let cell = list.get(resp, 0) ?? ""
+  let text = bytes.from_string(list.get(resp, 1) ?? "")
+  match string.index_of(cell, "/") {
+    some(i) => hex.decode(string.drop(cell, i + 1)) ?? text,
+    none => text,
+  }
+}
+
 fn __hs_refusal(resp: List[String]) -> String? = {
-  let status = list.get(resp, 0) ?? ""
+  let status = __hs_status(resp)
   let code = int.parse(status) ?? 0
   match __hs_pairs(resp) |> list.filter_map(((k, v)) => __hs_bad_header(k, v)) |> list.first {
     some(why) => some(why),
@@ -11562,15 +11830,14 @@ fn __hs_refusal(resp: List[String]) -> String? = {
 }
 
 fn __hs_owned(k: String) -> Bool = list.contains(
-  ["connection", "content-length", "transfer-encoding", "keep-alive"],
+  ["connection", "content-length", "transfer-encoding", "keep-alive", "x-content-type-options"],
   string.to_lower(k),
 )
 
 
 
-fn __hs_nosniff(pairs: List[(String, String)]) -> List[(String, String)] =
-  if pairs |> list.any(((k, _)) => string.to_lower(k) == "x-content-type-options") then pairs
-  else pairs + [("X-Content-Type-Options", "nosniff")]
+
+fn __hs_nosniff(pairs: List[(String, String)]) -> List[(String, String)] = pairs + [("X-Content-Type-Options", "nosniff")]
 
 fn __hs_shaped(resp: List[String]) -> List[String] = list.take(resp, 2) + (__hs_nosniff(__hs_pairs(resp) |> list.filter(((k, _)) => not __hs_owned(k))) |> list.flat_map(((k, v)) => [k, v]))
 
@@ -11631,7 +11898,11 @@ effect fn __hs_loop(f: effect (List[String]) -> List[String]) -> Unit = {
         },
         none => resp,
       }
-      __http_serve_reply(__hs_frame(__hs_shaped(answer)))!
+      let shaped = __hs_shaped(answer)
+      __http_serve_reply(
+        __hs_frame([__hs_status(shaped), ""] + list.drop(shaped, 2)),
+        __hs_body(shaped),
+      )!
     }
   }
 }
@@ -11753,11 +12024,6 @@ fn count_leading_zeros(x: Int) -> Int = _
 fn count_trailing_zeros(x: Int) -> Int = _
 
 /// Number of set bits; 64 for -1.
-@deprecated(since=15, use="int.count_ones")
-@intrinsic("almide_rt_int_pop_count")
-fn pop_count(n: Int) -> Int = _
-
-/// Number of set bits; 64 for -1.
 @intrinsic("almide_rt_int_pop_count")
 fn count_ones(x: Int) -> Int = _
 
@@ -11768,11 +12034,6 @@ fn bit_reverse(x: Int) -> Int = _
 /// The 8 bytes in reverse order (endian flip).
 @intrinsic("almide_rt_int_byte_swap")
 fn byte_swap(x: Int) -> Int = _
-
-/// Bits needed to hold n; 0 for 0, 64 if negative.
-@deprecated(since=15, use="int.bit_length")
-@intrinsic("almide_rt_int_bit_width")
-fn bit_width(n: Int) -> Int = _
 
 /// Bits needed to hold x; 0 for 0, 64 if negative.
 @intrinsic("almide_rt_int_bit_width")
@@ -12033,6 +12294,7 @@ fn to_string_radix(x: Int, radix: Int) -> String = {
 
 /// Int from trimmed s in radix: a + or - sign, any case, and 0x, 0o, 0b allowed for 16, 8, 2;
 /// err on junk or overflow; radix outside 2..36 aborts.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[Int, String] = {
   check_radix(radix)
   let t = string.trim(s)
@@ -12306,6 +12568,7 @@ fn parse(s: String) -> Result[Int16, String] = match int.parse(s) {
 fn to_string_radix(x: Int16, radix: Int) -> String = int.to_string_radix(int.__from_int16(x), radix)
 
 /// Int16 from trimmed s in radix, the grammar of int.parse_radix; err on junk or outside -32768..32767.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[Int16, String] = match int.parse_radix(s, radix) {
   ok(n) => if n < -32768 then err("number too small to fit in target type")
   else if n > 32767 then err("number too large to fit in target type")
@@ -12522,6 +12785,7 @@ fn parse(s: String) -> Result[Int32, String] = match int.parse(s) {
 fn to_string_radix(x: Int32, radix: Int) -> String = int.to_string_radix(int.__from_int32(x), radix)
 
 /// Int32 from trimmed s in radix, the grammar of int.parse_radix; err on junk or outside -2147483648..2147483647.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[Int32, String] = match int.parse_radix(s, radix) {
   ok(n) => if n < -2147483648 then err("number too small to fit in target type")
   else if n > 2147483647 then err("number too large to fit in target type")
@@ -12735,6 +12999,7 @@ fn parse(s: String) -> Result[Int64, String] = match int.parse(s) {
 fn to_string_radix(x: Int64, radix: Int) -> String = int.to_string_radix(int.__from_int64(x), radix)
 
 /// Int64 from trimmed s in radix, the grammar of int.parse_radix; err on junk or overflow.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[Int64, String] = match int.parse_radix(s, radix) {
   ok(n) => ok(int.__to_int64(n)),
   err(e) => err(e),
@@ -12937,6 +13202,7 @@ fn parse(s: String) -> Result[Int8, String] = match int.parse(s) {
 fn to_string_radix(x: Int8, radix: Int) -> String = int.to_string_radix(int.__from_int8(x), radix)
 
 /// Int8 from trimmed s in radix, the grammar of int.parse_radix; err on junk or outside -128..127.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[Int8, String] = match int.parse_radix(s, radix) {
   ok(n) => if n < -128 then err("number too small to fit in target type")
   else if n > 127 then err("number too large to fit in target type")
@@ -13574,12 +13840,14 @@ effect fn stderr() -> Stderr = Stderr(2)
 /// Up to max bytes from h; empty once h has ended; err if max < 0.
 @ordered
 @category
+@sized_by(h, max)
 effect fn read[H: Read](h: H, max: Int) -> Result[Bytes, String] =
   if max < 0 then err("io.read: negative length ${max}") else h.__self_read(max)
 
 /// Exactly n bytes from h; err if h ends first, naming how many arrived.
 @ordered
 @category
+@sized_by(h, n)
 effect fn read_exact[H: Read](h: H, n: Int) -> Result[Bytes, String] =
   if n < 0 then err("io.read_exact: negative length ${n}")
   else __read_exact_from(h, n, 0, [])
@@ -15185,16 +15453,19 @@ fn length[A](xs: List[A]) -> Int = _
 
 /// Element at index i, or none when out of range.
 @intrinsic("almide_rt_list_get")
+@sized_by(xs)
 fn get[A](xs: List[A], i: Int) -> A? = _
 
 /// Copy with slot i = x; no-op if i out of range.
 @intrinsic("almide_rt_list_set")
 @reuse(xs)
+@sized_by(xs, x)
 fn set[A](xs: List[A], i: Int, x: A) -> List[A] = _
 
 /// Copy with i and j swapped; no-op if either OOB.
 @intrinsic("almide_rt_list_swap")
 @reuse(xs)
+@sized_by(xs)
 fn swap[A](xs: List[A], i: Int, j: Int) -> List[A] = _
 
 /// Ascending copy; Floats in IEEE totalOrder.
@@ -15236,11 +15507,13 @@ fn flatten[A](xs: List[List[A]]) -> List[A] = _
 /// First n elements; all if n >= len, [] if n < 0.
 @intrinsic("almide_rt_list_take")
 @reuse(xs)
+@sized_by(xs)
 fn take[A](xs: List[A], n: Int) -> List[A] = _
 
 /// All but the first n; [] if n >= len, all if n < 0.
 @intrinsic("almide_rt_list_drop")
 @reuse(xs)
+@sized_by(xs)
 fn drop[A](xs: List[A], n: Int) -> List[A] = _
 
 /// Duplicates removed; first occurrences kept.
@@ -15257,6 +15530,7 @@ fn last[A](xs: List[A]) -> A? = _
 
 /// Runs of n, last may be short; n <= 0 aborts.
 @intrinsic("almide_rt_list_chunk")
+@sized_by(xs)
 fn chunk[A](xs: List[A], n: Int) -> List[List[A]] = _
 
 /// Sum of any numbers (R-L0-42); 0 when empty; integers wrap on overflow.
@@ -15455,6 +15729,7 @@ fn find_index[A](xs: List[A], f: (A) -> Bool) -> Int? = _
 @intrinsic("almide_rt_list_update")
 @reuse(xs)
 @consume(xs)
+@sized_by(xs)
 fn update[A](xs: List[A], i: Int, f: (A) -> A) -> List[A] = _
 
 /// Running fold values, init excluded.
@@ -15480,20 +15755,24 @@ fn range(start: Int, end: Int) -> List[Int] = _
 /// Indices start..<end, each clamped to 0..len; [] if start >= end.
 @intrinsic("almide_rt_list_slice")
 @reuse(xs)
+@sized_by(xs)
 fn slice[A](xs: List[A], start: Int, end: Int) -> List[A] = _
 
 /// Copy with x at i; i >= len or i < 0 appends.
 @intrinsic("almide_rt_list_insert")
 @consume(xs)
+@sized_by(xs, x)
 fn insert[A](xs: List[A], i: Int, x: A) -> List[A] = _
 
 /// Copy without slot i; no-op if i out of range.
 @intrinsic("almide_rt_list_remove_at")
 @consume(xs)
+@sized_by(xs)
 fn remove_at[A](xs: List[A], i: Int) -> List[A] = _
 
 /// n copies of x; [] for n <= 0.
 @intrinsic("almide_rt_list_repeat")
+@sized_by(x, n)
 fn repeat[A](x: A, n: Int) -> List[A] = _
 
 /// sep between adjacent elements.
@@ -15508,15 +15787,18 @@ fn dedup[A](xs: List[A]) -> List[A] = _
 /// Last n elements; all if n >= len, [] if n < 0.
 @intrinsic("almide_rt_list_take_end")
 @reuse(xs)
+@sized_by(xs)
 fn take_end[A](xs: List[A], n: Int) -> List[A] = _
 
 /// All but the last n; [] if n >= len, all if n < 0.
 @intrinsic("almide_rt_list_drop_end")
 @reuse(xs)
+@sized_by(xs)
 fn drop_end[A](xs: List[A], n: Int) -> List[A] = _
 
 /// All n-long runs; [] if n > len; n <= 0 aborts.
 @intrinsic("almide_rt_list_window")
+@sized_by(xs, n)
 fn window[A](xs: List[A], n: Int) -> List[List[A]] = _
 
 /// Index of target in xs sorted ascending (list.sort's order), or none.
@@ -15546,6 +15828,7 @@ fn clear[A](mut xs: List[A]) -> Unit = _
 
 
 /// (take n, drop n); n past the end gives (xs, []), n < 0 gives ([], xs).
+@sized_by(xs)
 fn split_at[A](xs: List[A], n: Int) -> (List[A], List[A]) = (list.take(xs, n), list.drop(xs, n))
 
 
@@ -15563,6 +15846,7 @@ fn split_at[A](xs: List[A], n: Int) -> (List[A], List[A]) = (list.take(xs, n), l
 
 
 /// [seed, f(seed), ...] of length n; [] if n <= 0.
+@sized_by(seed, n)
 fn iterate[A](seed: A, f: (A) -> A, n: Int) -> List[A] = {
   var out: List[A] = []
   var x = seed
@@ -27594,6 +27878,7 @@ fn map(m: Matrix, f: (Float) -> Float) -> Matrix = _
 
 /// f32 LE rows x cols of b at offset; none if b is short.
 @intrinsic("almide_rt_matrix_from_bytes_f32_le")
+@sized_by(b, rows)
 fn from_bytes_f32_le(b: Bytes, offset: Int, rows: Int, cols: Int) -> Matrix? = _
 
 /// Row-major f64 LE, 8 bytes per element.
@@ -27610,10 +27895,12 @@ fn to_bytes_f16_le(m: Matrix) -> Bytes = _
 
 /// f16 LE rows x cols of b at offset; none if b is short.
 @intrinsic("almide_rt_matrix_from_bytes_f16_le")
+@sized_by(b, rows)
 fn from_bytes_f16_le(b: Bytes, offset: Int, rows: Int, cols: Int) -> Matrix? = _
 
 /// f64 LE rows x cols of b at offset; none if b is short.
 @intrinsic("almide_rt_matrix_from_bytes_f64_le")
+@sized_by(b, rows)
 fn from_bytes_f64_le(b: Bytes, offset: Int, rows: Int, cols: Int) -> Matrix? = _
 
 
@@ -27623,6 +27910,7 @@ fn broadcast_add_row(m: Matrix, bias: List[Float]) -> Matrix = _
 
 /// n slices cols/n wide, remainder dropped; [] if n = 0.
 @intrinsic("almide_rt_matrix_split_cols_even")
+@sized_by(m, n)
 fn split_cols_even(m: Matrix, n: Int) -> List[Matrix] = _
 
 /// Side-by-side join; [] gives 0 x 0.
@@ -27636,6 +27924,7 @@ fn concat_cols_many(matrices: List[Matrix]) -> Matrix = _
 
 /// Rows [start, end), each bound clamped to 0..row count.
 @intrinsic("almide_rt_matrix_slice_rows")
+@sized_by(m)
 fn slice_rows(m: Matrix, start: Int, end: Int) -> Matrix = _
 
 /// Rows at indices; out of range is a zero row.
@@ -28397,6 +28686,9 @@ fn matrix_split_cols_even(m: List[List[Float]], n: Int) -> List[List[List[Float]
   let hm = prim.handle(m)
   let r = prim.load32(hm + 4)
   let parts = if r == 0 or n <= 0 then 0 else n
+
+
+  if parts > 0 and parts > __mx_max_elems() / r then prim.die(prim.handle("Error: matrix dimensions too large\n")) else ()
   let cols = if r == 0 then 0 else prim.load32(prim.load64(hm + 12) + 4)
   let chunk = if parts == 0 then 0 else cols / parts
   let out: List[List[List[Float]]] = prim.alloc_list_str(parts)
@@ -28905,6 +29197,7 @@ type IpAddr = | V4(Int, Int, Int, Int) | V6(List[Int])
 
 /// A stream connected to host:port; err if refused.
 @category("Net.fetch")
+@sized_by(host)
 effect fn tcp_connect(host: String, port: Int) -> Result[TcpStream, String] = ok(TcpStream(net.__os_tcp_connect(host, port)!))
 
 /// False after io.close; a peer close is not seen.
@@ -28928,6 +29221,7 @@ effect fn tcp_available(stream: TcpStream) -> Result[Int, String] = net.__os_tcp
 
 /// A listener bound to host:port; err if in use. Port 0 lets the OS choose.
 @category("Net.listen")
+@sized_by(host)
 effect fn tcp_listen(host: String, port: Int) -> Result[TcpListener, String] = ok(TcpListener(net.__os_tcp_listen(host, port)!))
 
 /// The port a listener is bound to: the one the OS chose when it listened on port 0.
@@ -28940,12 +29234,14 @@ effect fn tcp_accept(listener: TcpListener) -> Result[TcpStream, String] = ok(Tc
 
 
 /// A UDP socket bound to host:port; port 0 lets the OS choose.
+@sized_by(host)
 effect fn udp_bind(host: String, port: Int) -> Result[UdpSocket, String] = ok(UdpSocket(net.__os_udp_bind(host, port)!))
 
 /// The port sock is bound to.
 effect fn udp_local_port(sock: UdpSocket) -> Result[Int, String] = net.__os_udp_local_port(__udp(sock))
 
 /// Sends data as one datagram to host:port.
+@sized_by(data, host)
 effect fn udp_send_to(sock: UdpSocket, data: Bytes, host: String, port: Int) -> Result[Unit, String] = net.__os_udp_send_to(
   __udp(sock),
   data,
@@ -31583,6 +31879,7 @@ mod type ProcessChild = Int
 /// Stdout on exit 0; else err with stderr text.
 @ordered
 @intrinsic("almide_rt_process_exec")
+@spawns_process(cmd)
 effect fn exec(cmd: String, args: List[String]) -> Result[String, String] = _
 
 /// Runs c to its end: any exit code is ok; err if it cannot start or passes its deadline.
@@ -31595,15 +31892,31 @@ effect fn output(c: ProcessCommand) -> Result[ProcessStatus, String] = __os_outp
   c.timeout_ms,
 )
 
-/// Runs c on this terminal (its stdin too, unless c.stdin is set); the exit code, -1 if signalled.
+/// Runs c on this terminal (its stdin too, unless c.stdin is set); ok on exit 0, err on any other exit, a signal, a failed start or the deadline.
 @ordered
-effect fn run(c: ProcessCommand) -> Result[Int, String] = __os_run(
+effect fn run(c: ProcessCommand) -> Result[Unit, String] = match __os_run(
   c.cmd,
   c.args,
   c.dir,
   c.stdin,
   c.timeout_ms,
-)
+) {
+  ok(0) => ok(()),
+  ok(code) => err("process.run(${__run_operand(c)}): ${__run_ended(code)}"),
+  err(e) => err(e),
+}
+
+
+
+
+
+
+local fn __run_ended(code: Int) -> String = if code == -1 then "ended by a signal" else "exited with status ${code}"
+
+local fn __run_operand(c: ProcessCommand) -> String = if c.dir == "" then __quoted(c.cmd)
+else "${__quoted(c.dir)}, ${__quoted(c.cmd)}"
+
+local fn __quoted(s: String) -> String = "\"${string.__err_text(s)}\""
 
 /// Starts c in its own process group and returns at once; its output is captured.
 @ordered
@@ -31661,15 +31974,18 @@ local fn __child(c: ProcessChild) -> Int = match c {
 
 @ordered
 @intrinsic("almide_rt_process___os_output")
-effect fn __os_output(cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[ProcessStatus, String] = _
+@spawns_process(cmd)
+local effect fn __os_output(cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[ProcessStatus, String] = _
 
 @ordered
 @intrinsic("almide_rt_process___os_run")
-effect fn __os_run(cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _
+@spawns_process(cmd)
+local effect fn __os_run(cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _
 
 @ordered
 @intrinsic("almide_rt_process___os_start")
-effect fn __os_start(cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _
+@spawns_process(cmd)
+local effect fn __os_start(cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_process___os_poll")
 effect fn __os_poll(h: Int) -> Result[Bool, String] = _
@@ -32181,10 +32497,6 @@ fn is_match(re: Regex, s: String) -> Bool = regex.__is_match(re.pattern, s)
 
 /// re matches the whole of s.
 fn is_full_match(re: Regex, s: String) -> Bool = regex.__full_match(re.pattern, s)
-
-/// re matches the whole of s (renamed regex.is_full_match).
-@deprecated(since=15, use="regex.is_full_match")
-fn full_match(re: Regex, s: String) -> Bool = regex.__full_match(re.pattern, s)
 
 /// Leftmost match of re in s, or none.
 fn find(re: Regex, s: String) -> String? = regex.__find(re.pattern, s)
@@ -37586,15 +37898,18 @@ fn ends_with(s: String, suffix: String) -> Bool = _
 
 /// Codepoints [start, end), clamped to s.
 @intrinsic("almide_rt_string_slice")
+@sized_by(s)
 fn slice(s: String, start: Int, end: Int = 9223372036854775807) -> String = _
 
 
 /// Byte range [start, end); none if bad or mid-char.
 @intrinsic("almide_rt_string_byte_slice")
+@sized_by(s)
 fn byte_slice(s: String, start: Int, end: Int) -> String? = _
 
 /// Left-padded to n chars with fill; never truncates.
 @intrinsic("almide_rt_string_pad_left")
+@sized_by(s, n, fill)
 fn pad_start(s: String, n: Int, fill: String) -> String = _
 
 /// First char uppercased as to_upper does, rest untouched.
@@ -37617,6 +37932,7 @@ fn replace(s: String, from: String, to: String) -> String = _
 
 /// Codepoint at i, or none if out of range.
 @intrinsic("almide_rt_string_char_at")
+@sized_by(s)
 fn get(s: String, i: Int) -> String? = _
 
 /// Split on \n or \r\n; endings dropped.
@@ -37633,6 +37949,7 @@ fn index_of(s: String, needle: String) -> Int? = _
 
 /// s repeated n times; empty for n <= 0.
 @intrinsic("almide_rt_string_repeat")
+@sized_by(s, n)
 fn repeat(s: String, n: Int) -> String = _
 
 /// All ASCII 0-9; false for empty s.
@@ -37674,6 +37991,7 @@ fn __from_codepoint(n: Int) -> String = _
 
 /// Right-padded to n chars with fill; never truncates.
 @intrinsic("almide_rt_string_pad_right")
+@sized_by(s, n, fill)
 fn pad_end(s: String, n: Int, fill: String) -> String = _
 
 /// s without leading whitespace.
@@ -37727,19 +38045,23 @@ fn last(s: String) -> String? = _
 
 /// First n codepoints; "" if n < 0.
 @intrinsic("almide_rt_string_take")
+@sized_by(s)
 fn take(s: String, n: Int) -> String = _
 
 /// Last n codepoints; "" if n < 0.
 @intrinsic("almide_rt_string_take_end")
+@sized_by(s)
 fn take_end(s: String, n: Int) -> String = _
 
 /// s minus first n codepoints; s if n < 0.
 @intrinsic("almide_rt_string_drop")
+@sized_by(s)
 fn drop(s: String, n: Int) -> String = _
 
 /// s minus last n codepoints; s if n < 0.
 @intrinsic("almide_rt_string_drop_end")
 @reuse(s)
+@sized_by(s)
 fn drop_end(s: String, n: Int) -> String = _
 
 
@@ -37827,6 +38149,7 @@ fn filter(s: String, f: (String) -> Bool) -> String = list.join(
 fn fold[B](s: String, init: B, f: (B, String) -> B) -> B = list.fold(string.to_list(s), init, f)
 
 /// s with x inserted before character i; i outside 0..=len aborts.
+@sized_by(s, x)
 fn insert(s: String, i: Int, x: String) -> String = {
   let n = string.len(s)
   if i < 0 or i > n then panic("string.insert: index ${i} out of range 0..=${n}")
@@ -37834,6 +38157,7 @@ fn insert(s: String, i: Int, x: String) -> String = {
 }
 
 /// s without character i; i outside 0..len aborts.
+@sized_by(s)
 fn remove_at(s: String, i: Int) -> String = {
   let n = string.len(s)
   if i < 0 or i >= n then panic("string.remove_at: index ${i} out of range 0..${n}")
@@ -38000,16 +38324,19 @@ fn drop_while(s: String, f: (String) -> Bool) -> String = list.join(
 )
 
 /// Runs of n characters, the last may be shorter; n <= 0 aborts.
+@sized_by(s)
 fn chunk(s: String, n: Int) -> List[String] =
   if n <= 0 then panic("string.chunk: size must be positive, got ${n}")
   else list.chunk(string.to_list(s), n) |> list.map((cs) => list.join(cs, ""))
 
 /// Every run of n consecutive characters; [] if n > len; n <= 0 aborts.
+@sized_by(s, n)
 fn window(s: String, n: Int) -> List[String] =
   if n <= 0 then panic("string.window: size must be positive, got ${n}")
   else list.window(string.to_list(s), n) |> list.map((cs) => list.join(cs, ""))
 
 /// (first n characters, the rest); n past the end gives (s, ""), n < 0 gives ("", s).
+@sized_by(s)
 fn split_at(s: String, n: Int) -> (String, String) = (string.take(s, n), string.drop(s, n))
 
 /// s with each run of equal adjacent characters collapsed to one.
@@ -38045,7 +38372,8 @@ fn __err_text(s: String) -> String = _
 
 fn __string_media_type(s: String) -> String = "text/plain; charset=utf-8"
 
-fn __string_to_text(s: String) -> String = s
+
+fn __string_to_bytes(s: String) -> Bytes = bytes.from_string(s)
 
 
 /// Quote a String and escape backslash, quote, newline, carriage return and tab.
@@ -40449,6 +40777,7 @@ pub const SRC_TESTING: &str = r#"
 
 
 /// Fails unless f, run alone in a child, aborts with text containing expected.
+@category("Abort", "IO.stderr")
 fn assert_aborts[A](expected: String, f: () -> A) -> Unit = panic("testing.assert_aborts runs only as a direct call in a test block (E099)")
 
 
@@ -40457,13 +40786,15 @@ fn assert_aborts[A](expected: String, f: () -> A) -> Unit = panic("testing.asser
 
 
 
+@category("Proc")
 @intrinsic("almide_rt_test_abort_site_run")
-fn __abort_site_run(site: Int) -> List[String] = _
+effect fn __abort_site_run(site: Int) -> List[String] = _
 
 
 
+@category("Env.read")
 @intrinsic("almide_rt_test_abort_site_selected")
-fn __abort_site_selected() -> Int = _
+effect fn __abort_site_selected() -> Int = _
 
 local fn abort_header(line: String) -> Bool = ["Error: ", "PANIC: "] |> list.any((h) => string.starts_with(line, h))
 
@@ -40498,6 +40829,7 @@ local fn child_section(name: String, text: String) -> String = {
 }
 
 
+@category("Abort", "IO.stderr")
 fn __assert_aborts_check(expected: String, child: List[String], line: Int) -> Unit = {
   let status = int.parse(list.get(child, 0) ?? "-1") ?? -1
   let stdout = list.get(child, 1) ?? ""
@@ -40513,10 +40845,12 @@ fn __assert_aborts_check(expected: String, child: List[String], line: Int) -> Un
 }
 
 /// Fails unless needle is in haystack; "" passes.
+@category("Abort", "IO.stderr")
 @intrinsic("almide_rt_test_assert_contains")
 fn assert_contains(haystack: String, needle: String) -> Unit = _
 
 /// Fails unless abs(a - b) < tolerance (strict).
+@category("Abort", "IO.stderr")
 @intrinsic("almide_rt_test_assert_approx")
 fn assert_approx(a: Float, b: Float, tolerance: Float) -> Unit = _
 
@@ -40525,27 +40859,33 @@ fn assert_approx(a: Float, b: Float, tolerance: Float) -> Unit = _
 
 
 /// Fails unless a > b; equal fails.
+@category("Abort", "IO.stderr")
 fn assert_gt[A](a: A, b: A) -> Unit = if a > b then () else panic("assert_gt failed")
 
 /// Fails unless a < b; equal fails.
+@category("Abort", "IO.stderr")
 fn assert_lt[A](a: A, b: A) -> Unit = if a < b then () else panic("assert_lt failed")
 
 /// Fails when o is none.
+@category("Abort", "IO.stderr")
 @intrinsic("almide_rt_test_assert_some")
 @borrow_ref(o)
 fn assert_some[A](o: A?) -> Unit = _
 
 /// Fails when r is an err.
+@category("Abort", "IO.stderr")
 @intrinsic("almide_rt_test_assert_ok")
 @borrow_ref(r)
 fn assert_ok[A, B](r: Result[A, B]) -> Unit = _
 
 /// Fails when o is some.
+@category("Abort", "IO.stderr")
 @intrinsic("almide_rt_test_assert_none")
 @borrow_ref(o)
 fn assert_none[A](o: A?) -> Unit = _
 
 /// Fails when r is ok.
+@category("Abort", "IO.stderr")
 @intrinsic("almide_rt_test_assert_err")
 @borrow_ref(r)
 fn assert_err[A, B](r: Result[A, B]) -> Unit = _
@@ -40558,6 +40898,7 @@ fn assert_err[A, B](r: Result[A, B]) -> Unit = _
 
 
 /// Fails unless actual == expected; --update-snapshots rewrites.
+@category("Abort", "IO.stderr")
 fn assert_snapshot(actual: String, expected: String) -> Unit = if actual == expected then ()
 else panic("snapshot mismatch\n  expected: ${expected}\n  found: ${actual}")
 "#;
@@ -40747,6 +41088,7 @@ fn to_string_radix(x: UInt16, radix: Int) -> String = int.to_string_radix(
 )
 
 /// UInt16 from trimmed s in radix, the grammar of int.parse_radix; err on junk, a sign of -, or above 65535.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[UInt16, String] = {
   let parsed = int.parse_radix(s, radix)
   if string.starts_with(string.trim(s), "-") then err("invalid digit found in string")
@@ -40942,6 +41284,7 @@ fn to_string_radix(x: UInt32, radix: Int) -> String = int.to_string_radix(
 )
 
 /// UInt32 from trimmed s in radix, the grammar of int.parse_radix; err on junk, a sign of -, or above 4294967295.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[UInt32, String] = {
   let parsed = int.parse_radix(s, radix)
   if string.starts_with(string.trim(s), "-") then err("invalid digit found in string")
@@ -41188,6 +41531,7 @@ fn to_string_radix(x: UInt64, radix: Int) -> String =
   }
 
 /// UInt64 from trimmed s in radix, the grammar of int.parse_radix; err on junk, a sign of -, or above 2^64-1.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[UInt64, String] = {
   let parsed = int.parse_radix(s, radix)
   let t = string.trim(s)
@@ -41461,6 +41805,7 @@ fn parse(s: String) -> Result[UInt8, String] =
 fn to_string_radix(x: UInt8, radix: Int) -> String = int.to_string_radix(int.__from_uint8(x), radix)
 
 /// UInt8 from trimmed s in radix, the grammar of int.parse_radix; err on junk, a sign of -, or above 255.
+@sized_by(s)
 fn parse_radix(s: String, radix: Int) -> Result[UInt8, String] = {
   let parsed = int.parse_radix(s, radix)
   if string.starts_with(string.trim(s), "-") then err("invalid digit found in string")
@@ -41551,11 +41896,11 @@ mod type Fd: Read, Write, Close = Int
 
 
 /// Stream socket connected to the listener at path.
-@category("Net.fetch")
+@category("Net.fetch", "FS.read")
 effect fn connect(path: String) -> Result[Fd, String] = ok(Fd(unix.__os_connect(path)!))
 
 /// Listener bound at path, which must not exist yet.
-@category("Net.listen")
+@category("Net.listen", "FS.write")
 effect fn listen(path: String) -> Result[Fd, String] = ok(Fd(unix.__os_listen(path)!))
 
 /// Blocks for the next connection on listener.
@@ -41572,6 +41917,7 @@ effect fn write_fds(sock: Fd, data: Bytes, fds: List[Fd]) -> Result[Unit, String
 effect fn take_fds(sock: Fd) -> List[Fd] = unix.__os_take_fds(__raw(sock)) |> list.map((f) => Fd(f))
 
 /// The descriptors of xs readable within timeout_ms, in order; < 0 waits for one, 0 only checks.
+@sized_by(xs)
 effect fn select(xs: List[Fd], timeout_ms: Int) -> Result[List[Fd], String] = {
   let raw = xs |> list.map((f) => __raw(f))
   let ready = unix.__os_wait(raw, timeout_ms)!
@@ -41580,15 +41926,19 @@ effect fn select(xs: List[Fd], timeout_ms: Int) -> Result[List[Fd], String] = {
 
 
 /// New zero-filled unnamed file of size bytes.
+@category("FS.write")
 effect fn shm_create(size: Int) -> Result[Fd, String] = ok(Fd(unix.__os_shm_create(size)!))
 
 /// Grows or shrinks the file fd to size bytes.
+@ordered
 effect fn shm_resize(fd: Fd, size: Int) -> Result[Unit, String] = unix.__os_shm_resize(
   __raw(fd),
   size,
 )
 
 /// Writes data into fd at offset; a negative offset or a write past the end aborts (shm_resize first).
+@ordered
+@sized_by(data)
 effect fn shm_write(fd: Fd, offset: Int, data: Bytes) -> Result[Unit, String] = match unix.__os_shm_write(
   __raw(fd),
   offset,
@@ -41622,11 +41972,13 @@ local fn __raw(f: Fd) -> Int = match f {
 
 
 @intrinsic("almide_rt_unix___os_connect")
-@category("Net.fetch")
+@fs_path(path)
+@category("Net.fetch", "FS.read")
 effect fn __os_connect(path: String) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_unix___os_listen")
-@category("Net.listen")
+@fs_path(path)
+@category("Net.listen", "FS.write")
 effect fn __os_listen(path: String) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_unix___os_accept")
@@ -41649,6 +42001,8 @@ effect fn __os_wait(fds: List[Int], timeout_ms: Int) -> Result[List[Int], String
 effect fn __os_close(fd: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_unix___os_shm_create")
+@fs_shm_dir
+@category("FS.write")
 effect fn __os_shm_create(size: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_unix___os_shm_resize")
@@ -42602,6 +42956,7 @@ fn key(p: Path, name: String) -> Path = match p {
 }
 
 /// p extended by the array index i; a negative i is out of range.
+@sized_by(p)
 fn index(p: Path, i: Int) -> Path = match p {
   Path(steps) => Path(steps + [(false, "", i)])
 }
@@ -42734,7 +43089,7 @@ local fn __remove_steps(v: Value, steps: List[(Bool, String, Int)], k: Int) -> V
 
 fn __value_media_type(v: Value) -> String = "application/json"
 
-fn __value_to_text(v: Value) -> String = __stringify(v)
+fn __value_to_bytes(v: Value) -> Bytes = bytes.from_string(__stringify(v))
 "#;
 pub const SRC_VALUE_CORE: &str = r#"
 
@@ -44565,6 +44920,7 @@ effect fn compress(b: Bytes) -> Result[Bytes, String] = _
 
 /// Like compress; level clamped to 0..9, unused on wasm.
 @intrinsic("almide_rt_zlib_compress_level")
+@sized_by(b)
 effect fn compress_level(b: Bytes, level: Int) -> Result[Bytes, String] = _
 
 /// Inflated zlib stream; err on corrupt input, bytes after it, or output over 268435456 bytes.
@@ -44573,6 +44929,7 @@ fn decompress(b: Bytes) -> Result[Bytes, String] = _
 
 /// Like decompress, output bound max_len bytes; max_len <= 0 aborts.
 @intrinsic("almide_rt_zlib_decompress_max")
+@sized_by(b)
 fn decompress_max(b: Bytes, max_len: Int) -> Result[Bytes, String] = _
 
 
@@ -44582,6 +44939,7 @@ effect fn deflate(b: Bytes) -> Result[Bytes, String] = _
 
 /// Like deflate; level clamped to 0..9, unused on wasm.
 @intrinsic("almide_rt_zlib_deflate_level")
+@sized_by(b)
 effect fn deflate_level(b: Bytes, level: Int) -> Result[Bytes, String] = _
 
 /// Raw DEFLATE decoded; err on a corrupt stream, bytes after it, or output over 268435456 bytes.
@@ -44590,6 +44948,7 @@ fn inflate(b: Bytes) -> Result[Bytes, String] = _
 
 /// Like inflate, output bound max_len bytes; max_len <= 0 aborts.
 @intrinsic("almide_rt_zlib_inflate_max")
+@sized_by(b)
 fn inflate_max(b: Bytes, max_len: Int) -> Result[Bytes, String] = _
 
 
@@ -44610,6 +44969,7 @@ fn gunzip(b: Bytes) -> Result[Bytes, String] = _
 
 /// Like gunzip, output bound max_len bytes (all members); max_len <= 0 aborts.
 @intrinsic("almide_rt_zlib_gunzip_max")
+@sized_by(b)
 fn gunzip_max(b: Bytes, max_len: Int) -> Result[Bytes, String] = _
 "#;
 pub const SRC_ZLIB_DEFLATE: &str = r#"

@@ -9,12 +9,16 @@
 //!
 //! ```toml
 //! [trust]
-//! media = { "almide/svg" = ["image/svg+xml"] }
+//! media = { "github.com/almide/svg" = ["image/svg+xml"] }
 //! ```
 //!
-//! The package is named by its source (`owner/repo` on github.com,
-//! `host/owner/repo` elsewhere, the `[dependencies]` name for a path
-//! dependency), so a re-pointed dependency is not covered by an old grant.
+//! The package is named by its typed origin (ADR-0035; ADR-0032 amended by
+//! #4868): `host[:port]/full/path` of its git source, every path segment,
+//! the host always written (`github.com/almide/svg`); a path dependency by
+//! its package name. A re-pointed dependency is not covered by an old grant,
+//! and a grant names one repository, never a group of them. The key form
+//! before #4868 (`owner/repo`, github.com implied) is refused with the new
+//! form as its hint, so no grant silently widens or narrows.
 //! A grant naming a type the package does not declare is refused too, and so
 //! are two owners — the stdlib's, a dependency's, the application's own —
 //! whose patterns can match one media type. The application's own types need
@@ -38,20 +42,57 @@ pub struct DepMedia {
     pub granted: Vec<String>,
 }
 
-/// The key `[trust] media` names a package by (ADR-0032 Q17).
-pub fn grant_key(source: &str, name: &str) -> String {
-    let rest = match source.split_once("://") {
-        Some((scheme, rest)) if !scheme.eq_ignore_ascii_case("file") => rest,
-        _ => return name.to_ascii_lowercase(),
-    };
-    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
-    let segments: Vec<&str> = path.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
-    let [owner, repo, ..] = segments.as_slice() else { return name.to_ascii_lowercase() };
-    let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    let tail = format!("{}/{}", owner.to_ascii_lowercase(), repo.to_ascii_lowercase());
-    if host == "github.com" { tail } else { format!("{host}/{tail}") }
+/// The key `[trust] media` names a package by: the typed origin of its git
+/// source — host, port and the full path (ADR-0035 identity; ADR-0032's Q17
+/// amended by #4868) — or, without one, its package name. The path keeps its
+/// case, as the origin does (#4892): on a host whose paths are case-sensitive,
+/// `Alice/svg` and `alice/svg` are two repositories and get two keys.
+pub fn grant_key(source: Option<&crate::git_source::GitSource>, name: &str) -> String {
+    let Some(src) = source else { return name.to_ascii_lowercase() };
+    let port = src.port.map(|p| format!(":{p}")).unwrap_or_default();
+    let path: Vec<&str> = src.path.iter().map(|s| s.as_str()).collect();
+    format!("{}{port}/{}", src.host.as_str().to_ascii_lowercase(), path.join("/"))
+}
+
+/// A `[trust] media` key as the manifest writes it, in [`grant_key`]'s form:
+/// the host (before the first `/`) lowercased, the path as written; a key
+/// with no `/` is a package name, lowercased.
+pub fn manifest_grant_key(key: &str) -> String {
+    match key.split_once('/') {
+        Some((host, path)) => format!("{}/{path}", host.to_ascii_lowercase()),
+        None => key.to_ascii_lowercase(),
+    }
+}
+
+/// A `[trust] media` key in the form before #4868 — `owner/repo` with
+/// github.com implied: two segments, the first no host (no `.` or `:`) — is
+/// refused with the key it now is, since the same text no longer names the
+/// same packages.
+pub fn check_grant_key(key: &str) -> Result<(), String> {
+    let segs: Vec<&str> = key.split('/').collect();
+    if let [owner, repo] = segs.as_slice()
+        && !owner.contains(['.', ':'])
+        && !owner.is_empty()
+        && !repo.is_empty()
+    {
+        return Err(format!(
+            "[trust].media key \"{key}\" is the old `owner/repo` form; a grant now names the source's host and full path\n  hint: write \"github.com/{key}\" if the package comes from github.com"
+        ));
+    }
+    Ok(())
+}
+
+/// The `[trust] media` key the application names itself by: its grant is the
+/// media types `http.typed` may label bytes with beyond its table (E117). It
+/// names no dependency, and no dependency may be named by it.
+pub const SELF_KEY: &str = "self";
+
+/// The media types the root manifest of `entry`'s project grants the
+/// application itself (`"self"`); none without a project.
+pub fn self_grants_for(entry: &str) -> Vec<String> {
+    crate::project::permissions_project_for(entry)
+        .map(|p| p.media_grants.into_iter().filter(|g| g.key == SELF_KEY).flat_map(|g| g.media).collect())
+        .unwrap_or_default()
 }
 
 /// Every `@media_owns` pattern declared under `dir`, with its file.
@@ -74,12 +115,12 @@ pub fn survey(proj: &Project, fetched: &[FetchedDep]) -> Vec<DepMedia> {
     fetched
         .iter()
         .map(|fd| {
-            let key = grant_key(&fd.source, &fd.pkg_id.name);
+            let key = grant_key(fd.source.as_ref(), &fd.pkg_id.name);
             DepMedia {
                 name: fd.pkg_id.name.clone(),
-                granted: proj.media_grants.iter().filter(|g| g.key == key).flat_map(|g| g.media.clone()).collect(),
+                granted: proj.media_grants.iter().filter(|g| g.key == key && g.key != SELF_KEY).flat_map(|g| g.media.clone()).collect(),
                 key,
-                direct: proj.dependencies.iter().any(|d| d.name == fd.pkg_id.name),
+                direct: proj.dependencies.iter().any(|d| d.name == fd.pkg_id.name && crate::project::PackageOrigin::of(d) == fd.origin),
                 owns: owns_under(&fd.source_dir),
             }
         })
@@ -135,9 +176,36 @@ pub fn refusal(proj: &Project, deps: &[DepMedia]) -> Option<String> {
             ));
         }
     }
-    for g in proj.media_grants.iter().filter(|g| !deps.iter().any(|d| d.key == g.key)) {
+    for d in deps.iter().filter(|d| d.key == SELF_KEY) {
         msg.push_str(&format!(
-            "error[E118]: {}:{} grants media types to `{}`, which is not a dependency of this project\n  hint: a grant names a dependency's source (`owner/repo`); remove the entry or fix its source\n",
+            "error[E118]: dependency `{}` is named `{SELF_KEY}`, the key {} reserves for the application's own grant\n  hint: rename the dependency\n",
+            d.name, manifest.display()
+        ));
+    }
+    // The application's own grant: each type well formed, none a stdlib
+    // owner's (which `http.typed` refuses whatever the grant says), and a
+    // script-capable type only by its exact name (owner ruling 2026-11-25):
+    // a pattern reaching one would admit types the application never named.
+    for g in proj.media_grants.iter().filter(|g| g.key == SELF_KEY) {
+        for t in &g.media {
+            let why = if !mo::well_formed_pattern(t) {
+                Some("is not a media type (`type/subtype`)".to_string())
+            } else if t.contains('*') && mo::is_script_capable(t) {
+                Some("is a pattern reaching types a browser runs script in, which the application grants itself only one exact type at a time (as `\"text/javascript\"`)".to_string())
+            } else {
+                mo::stdlib_owners().iter().find(|(p, _)| mo::overlap(t, p)).map(|(_, f)| format!("is owned by `{f}`"))
+            };
+            if let Some(why) = why {
+                msg.push_str(&format!(
+                    "error[E118]: {}:{} grants the application `{t}`, which {why}\n  hint: remove `\"{t}\"` from the `\"{SELF_KEY}\"` entry\n",
+                    manifest.display(), g.line
+                ));
+            }
+        }
+    }
+    for g in proj.media_grants.iter().filter(|g| g.key != SELF_KEY && !deps.iter().any(|d| d.key == g.key)) {
+        msg.push_str(&format!(
+            "error[E118]: {}:{} grants media types to `{}`, which is not a dependency of this project\n  hint: a grant names a dependency's source by host and full path (`github.com/owner/repo`); remove the entry or fix its source\n",
             manifest.display(), g.line, g.key
         ));
     }
@@ -214,10 +282,49 @@ mod tests {
 
     #[test]
     fn a_grant_names_the_source() {
-        assert_eq!(grant_key("https://github.com/almide/svg", "svg"), "almide/svg");
-        assert_eq!(grant_key("https://github.com/Almide/SVG.git", "svg"), "almide/svg");
-        assert_eq!(grant_key("https://gitlab.com/alice/svg", "svg"), "gitlab.com/alice/svg");
-        assert_eq!(grant_key("", "local_svg"), "local_svg");
-        assert_eq!(grant_key("file:///tmp/svg", "svg"), "svg");
+        let src = |s: &str| crate::git_source::GitSource::parse(s).unwrap();
+        assert_eq!(grant_key(Some(&src("https://github.com/almide/svg")), "svg"), "github.com/almide/svg");
+        assert_eq!(grant_key(Some(&src("https://GitHub.com/almide/svg.git")), "svg"), "github.com/almide/svg");
+        assert_eq!(grant_key(Some(&src("https://gitlab.com/alice/svg")), "svg"), "gitlab.com/alice/svg");
+        assert_eq!(grant_key(None, "local_svg"), "local_svg");
+    }
+
+    /// #4892: the path keeps its case on both sides — a grant written for
+    /// `alice/svg` is not the key of a source at `ALICE/svg`, and the manifest
+    /// side lowercases the host only.
+    #[test]
+    fn a_grant_key_keeps_the_paths_case() {
+        let src = |s: &str| crate::git_source::GitSource::parse(s).unwrap();
+        let lower = grant_key(Some(&src("https://gitlab.example/alice/svg")), "svg");
+        let upper = grant_key(Some(&src("https://gitlab.example/ALICE/svg")), "svg");
+        assert_ne!(lower, upper);
+        assert_eq!(upper, "gitlab.example/ALICE/svg");
+        assert_eq!(super::manifest_grant_key("GitLab.Example/alice/svg"), lower);
+        assert_ne!(super::manifest_grant_key("gitlab.example/alice/svg"), upper);
+        assert_eq!(super::manifest_grant_key("Local_SVG"), grant_key(None, "local_svg"));
+    }
+
+    /// #4868: two repositories under one group get two keys, the port is
+    /// part of the key, and the group's key is no repository's.
+    #[test]
+    fn a_grant_names_one_repository_by_host_port_and_full_path() {
+        let src = |s: &str| crate::git_source::GitSource::parse(s).unwrap();
+        let a = grant_key(Some(&src("https://gitlab.example/g/s/a")), "a");
+        let b = grant_key(Some(&src("https://gitlab.example/g/s/b")), "b");
+        assert_eq!(a, "gitlab.example/g/s/a");
+        assert_ne!(a, b);
+        assert_ne!(a, "gitlab.example/g/s");
+        assert_eq!(grant_key(Some(&src("https://gitlab.example:8443/g/s/a")), "a"), "gitlab.example:8443/g/s/a");
+    }
+
+    /// The old `owner/repo` key is refused with its new form; host-led and
+    /// package-name keys stand.
+    #[test]
+    fn the_old_owner_repo_key_is_refused_with_its_new_form() {
+        let e = super::check_grant_key("almide/svg").unwrap_err();
+        assert!(e.contains("github.com/almide/svg"), "{e}");
+        assert!(super::check_grant_key("github.com/almide/svg").is_ok());
+        assert!(super::check_grant_key("gitlab.example/g/s/a").is_ok());
+        assert!(super::check_grant_key("local_svg").is_ok());
     }
 }
