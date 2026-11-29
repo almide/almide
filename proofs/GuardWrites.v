@@ -475,15 +475,12 @@ Qed.
 
 (* ══ THE WHOLE FUNCTION ════════════════════════════════════════════════ *)
 
-(* `tree`: a function's tree. `J`: its writing instructions, each with the
-   access it is. `P`: any bytes at or above `H0` that are in no block the
-   run's calls of the allocator returned, and that the calls the run makes
-   leave as the run found them. In every run of the function, in every state
-   the run comes to an instruction in and in the state it ends in, those
-   bytes are what they were when it started. *)
-Theorem writes_kept : forall alloc H0 tree J,
-  covered tree J = true ->
-  Forall (judged alloc H0 tree) J ->
+(* What is said of a function. `P`: any bytes at or above `H0` that are in
+   no block the run's calls of the allocator returned, and that the calls
+   the run makes leave as the run found them. In every run of the function,
+   in every state the run comes to an instruction in and in the state it
+   ends in, those bytes are what they were when it started. *)
+Definition keeps_others (alloc H0 : Z) (tree : list node) : Prop :=
   forall uo bo O fuel s tr o (P : Z -> Prop),
     run uo bo O fuel tree s = (tr, o) ->
     (forall k x, P x -> omem O k x = cmem s x) ->
@@ -492,6 +489,13 @@ Theorem writes_kept : forall alloc H0 tree J,
     (forall x, P x -> H0 <= x) ->
     (forall q y, In (q, y) tr -> forall x, P x -> cmem y x = cmem s x)
     /\ (forall s', outst o s' -> forall x, P x -> cmem s' x = cmem s x).
+
+(* `tree`: a function's tree. `J`: its writing instructions, each with the
+   access it is. *)
+Theorem writes_kept : forall alloc H0 tree J,
+  covered tree J = true ->
+  Forall (judged alloc H0 tree) J ->
+  keeps_others alloc H0 tree.
 Proof.
   intros alloc H0 tree J Hcov HJ uo bo O fuel s tr o P Hr Hcalls Hsp Hfresh Hlow.
   apply (kept uo bo O P (cmem s) Hcalls fuel tree s tr o Hr (fun x _ => eq_refl)).

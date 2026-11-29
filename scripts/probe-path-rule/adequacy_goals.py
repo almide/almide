@@ -48,8 +48,24 @@ prints what the kernel could show:
   RULE <function> <id> accepted         the rule accepts it; the two readings are not shown one
   RULE <function> <id> refused          the rule does not accept it
 
+  WRITE <function> <instruction> path | header | static
+                                        (K_<function>.v) the write has its statement about
+                                        every run (`judged`): by the path rule against a block
+                                        the path allocated, by the header rule for a header
+                                        word of such a block, or by the static rule
+  WRITE <function> <instruction> no     none of the ways asked showed it
+  WHOLE <function> kept                 `keeps_others`: the writes named are all the writing
+                                        instructions the tree has (`covered`) and each has its
+                                        statement, so GuardWrites.v's `writes_kept` is about
+                                        this function
+  WHOLE <function> covered | not-covered
+                                        (not kept) whether the writes named are all it has
+
 A line is printed only after the kernel's tactic proved the statement, and the file's `Qed`
-checks every such proof again. <work>/index.tsv lists the paths asked:
+checks every such proof again. <work>/whole.tsv lists the functions (label, function, how many
+writing instructions, `asked` | `no-writes` | `no-statement`, the file) and <work>/writes.tsv
+their writes (label, function, instruction, the ways asked). <work>/index.tsv lists the paths
+asked:
 
   <label> <function> <instruction> <byte of the path's first instruction> <byte of the access>
   <the file the path is asked in>
@@ -68,7 +84,7 @@ import wasm_read as W
 
 HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
-        "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate.\n")
+        "GuardPathAdequate GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardWrites.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
 CHUNK = 4096        # bytes of the module in one definition
 PER = 120           # statements about a function in one file, at most
@@ -99,8 +115,12 @@ def lines_of(path):
 def rule_certs(stem):
     """What the header, tag and static cutters listed for a module, per function:
     (rule, instruction, first byte, access byte, allocator, the kernel's own check of it,
-    what the rule's theorem about a run asks besides -- or None)."""
+    what the rule's theorem about a run asks besides -- or None). And, for GuardWrites.v, what
+    may be asked of a WRITE at (function, instruction): `("head", allocation, first byte, access
+    byte, allocator)` for a header word of a block the path allocated, `("stat", first byte,
+    access byte, allocator)` for a constant address below the heap; and the heap's start."""
     out = collections.defaultdict(list)
+    cand = collections.defaultdict(list)
     for line in lines_of(stem + ".hdr"):
         if not line.startswith("HEADER ") or line.count("|") != 2:
             continue
@@ -116,6 +136,8 @@ def rule_certs(stem):
             # certificate names is one the path made (`fresh_at`).
             out[int(func)].append(("header", instr, a, p, alloc, f"hcert_ok {alloc} body {cert}",
                                    f"fresh_at {alloc} body {cert}"))
+            if kind == "F":
+                cand[(int(func), int(instr))].append(("head", num, a, p, alloc))
     alloc, frames = None, []
     for line in lines_of(stem + ".tag"):
         t = line.split()
@@ -144,12 +166,90 @@ def rule_certs(stem):
                 a, p, instr = c.split(":")
                 out[int(func)].append(("static", instr, a, p, alloc,
                                        f"scert_ok {alloc} ({heap}) body (Z.to_nat {a}, Z.to_nat {p})", None))
+                cand[(int(func), int(instr))].append(("stat", a, p, alloc))
+    return out, cand, heap
+
+
+def writers(ins):
+    """The instructions that write memory, each with the access GuardPath.v reads it as."""
+    out = []
+    for k, i in enumerate(ins):
+        if W.is_store(i.op):
+            out.append((k, f"FStore {i.imm} {W.WIDTH[i.op]}"))
+        elif i.op == 0xFC and i.sub == 10:
+            out.append((k, "FCopy"))
+        elif i.op == 0xFC and i.sub == 11:
+            out.append((k, "FFill"))
     return out
+
+
+def whole_asks(func, ins, base, per_f, certs_f, cand, heap):
+    """What GuardWrites.v is asked of a function: every instruction of it that writes memory
+    (instruction, access, byte, the ways its statement may be shown: (kind, tactic))."""
+    paths = {x[0]: x for x in per_f}
+    asks = []
+    for k, fi in writers(ins):
+        alts = []
+        if k in paths:
+            _at, first, alloc, raw, rest, wr = paths[k]
+            for g in wr:
+                mg = re.fullmatch(r"F(\d+)", g)
+                if mg:
+                    alts.append(("path",
+                                 f"apply (judged_path {alloc} ({heap}) (Z.to_nat {ins[first].at - base}) "
+                                 f"(Z.to_nat {ins[k].at - base}) tree {lit(raw)} "
+                                 f"{lit(rest) if rest else '(@nil Z)'} {mg.group(1)}%nat ({fi}) Hinc); "
+                                 "[same_auto | path_auto | vm_compute; reflexivity]"))
+        for c in cand.get((func, k), []):
+            if not fi.startswith("FStore "):
+                continue
+            off, wd = fi.split()[1:]
+            if c[0] == "head":
+                _h, num, ca, cp, alloc = c
+                alts.append(("header",
+                             f"apply (judged_hcert {alloc} ({heap}) body {num}%nat (Z.to_nat {ca}) "
+                             f"(Z.to_nat {cp}) tree {off} {wd}); [vm_compute; reflexivity | "
+                             "vm_compute; reflexivity | exact Hinc | same_at_auto | vm_compute; reflexivity]"))
+            else:
+                _s, ca, cp, alloc = c
+                alts.append(("static",
+                             f"apply (judged_scert {alloc} ({heap}) body (Z.to_nat {ca}) (Z.to_nat {cp}) "
+                             f"tree {off} {wd}); [vm_compute; reflexivity | exact Hinc | same_at_auto | "
+                             "vm_compute; reflexivity]"))
+        asks.append((k, fi, ins[k].at - base, alts))
+    return asks
+
+
+def whole_file(func, alloc, heap, asks):
+    """K_<function>.v: each write's statement (`judged`), then the function's (`keeps_others`,
+    by `writes_kept`: the kernel computes that the writes named are all the tree has)."""
+    jl = "[" + "; ".join(f"(Z.to_nat {p}, {fi})" for _k, fi, p, _alts in asks) + "]"
+    term = "".join(f"(Forall_cons _ Hw{j} " for j in range(len(asks))) + "(Forall_nil _)" + ")" * len(asks)
+    out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
+           "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
+           "Goal True.\n",
+           "  tryif (assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity))\n"
+           f"  then idtac else idtac \"WHOLE\" \"{func}\" \"not-apart\".\n"]
+    for j, (k, fi, p, alts) in enumerate(asks):
+        goal = f"judged {alloc} ({heap}) tree (Z.to_nat {p}, {fi})"
+        chain = f"idtac \"WRITE\" \"{func}\" \"{k}\" \"no\""
+        for kind, script in reversed(alts):
+            chain = (f"tryif (assert (Hw{j} : {goal}) by ({script}))\n"
+                     f"  then idtac \"WRITE\" \"{func}\" \"{k}\" \"{kind}\"\n  else {chain}")
+        out.append("  " + chain + ".\n")
+    out.append(f"  tryif (assert (keeps_others {alloc} ({heap}) tree) by (apply (writes_kept {alloc} ({heap}) tree "
+               f"{jl}); [vm_compute; reflexivity | exact {term}]))\n"
+               f"  then idtac \"WHOLE\" \"{func}\" \"kept\"\n"
+               f"  else tryif (assert (covered tree {jl} = true) by (vm_compute; reflexivity))\n"
+               f"  then idtac \"WHOLE\" \"{func}\" \"covered\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
+    out.append("  exact I.\nQed.\n")
+    return "".join(out)
 
 
 def main():
     work = sys.argv[1]
     rows, rules, files, nfuncs = [], [], 0, 0
+    wholes, writes = [], []
     for arg in sys.argv[2:]:
         label, wasm, cut = arg.split("=", 2)
         m = W.Module(wasm)
@@ -161,13 +261,14 @@ def main():
                 continue
             if line.count("|") != 5:
                 sys.exit(f"{cut}: not a cutter line: {line.strip()[:80]}")
-            head, _wr, _rd, raw, rest, _evs = line.split("|")
+            head, wr, _rd, raw, rest, _evs = line.split("|")
             _, func, at, _kind, alloc, _sig, first = head.split()
             if not (func.isdigit() and at.isdigit() and alloc.isdigit() and first.isdigit()):
                 sys.exit(f"{cut}: not a cutter line: {line.strip()[:80]}")
             per.setdefault(int(func), []).append((int(at), int(first), int(alloc), raw.split(),
-                                                  [] if rest.split() == ["-"] else rest.split()))
-        certs = rule_certs(cut[:-4] if cut.endswith(".cut") else cut)
+                                                  [] if rest.split() == ["-"] else rest.split(), wr.split()))
+        certs, cand, heap = rule_certs(cut[:-4] if cut.endswith(".cut") else cut)
+        heap = heap if heap is not None else "0"
         asked = sorted(set(per) | set(certs))
         if not asked:
             continue
@@ -211,6 +312,26 @@ def main():
             items = [("path", x) for x in sorted(per.get(func, []))] + [("rule", x) for x in certs.get(func, [])]
             step = max(20, min(PER, BUDGET // max(1, len(body))))
             rid = 0
+            # The function as a whole (proofs/GuardWrites.v). A function with a write no
+            # statement can be asked of is not asked about; one with no write is asked in its
+            # first file; any other in a file of its own, K_<function>.v.
+            allocs = {str(x[2]) for x in per.get(func, [])} | {x[4] for x in certs.get(func, [])}
+            alloc_f = sorted(allocs)[0]
+            asks = whole_asks(func, ins, base, per.get(func, []), certs.get(func, []), cand, heap)
+            for k, _fi, _p, alts in asks:
+                writes.append((label, str(func), str(k), ",".join(sorted({a[0] for a in alts})) or "none"))
+            whole_line = None
+            if not asks:
+                whole_line = (f"  tryif (assert (keeps_others {alloc_f} ({heap}) tree) by (apply (writes_kept {alloc_f} "
+                              f"({heap}) tree []); [vm_compute; reflexivity | exact (Forall_nil _)]))\n"
+                              f"  then idtac \"WHOLE\" \"{func}\" \"kept\" else idtac \"WHOLE\" \"{func}\" \"not-covered\".\n")
+                wholes.append((label, str(func), "0", "no-writes", f"F_{func}_0"))
+            elif any(not alts for _k, _fi, _p, alts in asks):
+                wholes.append((label, str(func), str(len(asks)), "no-statement", "-"))
+            else:
+                with open(f"{d}/K_{func}.v", "w", encoding="utf-8") as f:
+                    f.write(whole_file(func, alloc_f, heap, asks))
+                wholes.append((label, str(func), str(len(asks)), "asked", f"K_{func}"))
             for n, lo in enumerate(range(0, len(items), step)):
                 name = f"F_{func}_{n}"
                 out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
@@ -220,6 +341,8 @@ def main():
                        f"  then idtac \"ADQ\" \"{func}\" \"read\" else idtac \"ADQ\" \"{func}\" \"unread\".\n",
                        "  tryif (assert (incb (poss tree) = true) by (vm_compute; reflexivity))\n"
                        f"  then idtac \"ADQ\" \"{func}\" \"apart\" else idtac \"ADQ\" \"{func}\" \"not-apart\".\n"]
+                if n == 0 and whole_line:
+                    out.append(whole_line)
                 for what, item in items[lo:lo + step]:
                     if what == "rule":
                         rule, instr, a, p, alloc, check, also = item
@@ -236,7 +359,7 @@ def main():
                                    f"  else idtac \"RULE\" \"{func}\" \"r{rid}\" \"refused\".\n")
                         rules.append((label, str(func), f"r{rid}", rule, instr, a, p, name))
                         continue
-                    at, first, alloc, raw, rest = item
+                    at, first, alloc, raw, rest, _wr = item
                     if bytes(int(x) for x in raw) != m.bytes[ins[first].at:ins[at].end]:
                         sys.exit(f"{cut}: function {func} instruction {at}: the window is not the body's bytes")
                     a, p = ins[first].at - base, ins[at].at - base
@@ -257,7 +380,7 @@ def main():
                     f.write("".join(out))
                 files += 1
             nfuncs += 1
-    for name, table in (("index", rows), ("rules", rules)):
+    for name, table in (("index", rows), ("rules", rules), ("whole", wholes), ("writes", writes)):
         with open(f"{work}/{name}.tsv", "w", encoding="utf-8") as f:
             for r in table:
                 f.write("\t".join(r) + "\n")
@@ -265,6 +388,10 @@ def main():
     print(f"{len(rows)} path(s) and {len(rules)} access(es) of the three rules "
           f"(header {by['header']}, tag {by['tag']}, static {by['static']}) of {nfuncs} function(s) in "
           f"{len({r[0] for r in rows} | {r[0] for r in rules})} module(s), asked in {files} file(s) of at most {PER} statements")
+    wc = collections.Counter(r[3] for r in wholes)
+    print(f"whole functions: {wc['asked']} asked about in a file of their own (every write of theirs has a statement "
+          f"to ask), {wc['no-writes']} with no writing instruction asked in their first file, {wc['no-statement']} "
+          f"not asked (a write no statement is asked of)")
 
 
 if __name__ == "__main__":
