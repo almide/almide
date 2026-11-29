@@ -241,20 +241,12 @@ Fixpoint parse (sig tsig : Z -> option (nat * nat)) (fuel : nat) (bs : list Z) (
           else if op =? 13 then
             match uleb 5 r with Some (l, r') => more (NBrIf pos (Z.to_nat l)) r' | None => None end
           else if op =? 14 then
-            match uleb 5 r with
-            | Some (n, r1) =>
-                if (0 <=? n) && (n <=? Z.of_nat (length r1)) then
-                  match labels (Z.to_nat n) r1 with
-                  | Some (ls, r2) =>
-                      match uleb 5 r2 with
-                      | Some (d, r3) => more (NBrTable pos ls (Z.to_nat d)) r3
-                      | None => None
-                      end
-                  | None => None
-                  end
-                else None
-            | None => None
-            end
+            (* `br_table`: NOT read. No body of the measured corpus holds one
+               (48,423 bodies, 21,485 distinct), so this run of one was never
+               set against an engine; a body with one has no tree, and no
+               theorem about its runs is offered. `NBrTable` and its run stay
+               defined (`node_run`), unused by any tree `parse` makes. *)
+            None
           else if op =? 15 then more (NReturn pos) r
           else if op =? 0 then more (NUnreachable pos) r
           else if op =? 16 then
