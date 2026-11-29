@@ -6,11 +6,20 @@ off the window's BYTES.
   adequacy_goals.py <work dir> <label>=<module.wasm>=<path cut file> [...]
 
 Untrusted: it only writes what the kernel is asked. Per module, <work>/<label>/M.v holds the
-contents of the module's type, import and function sections. Per function with a path,
-<work>/<label>/F_<function>.v holds the body's instruction bytes, a name for the tree the kernel
-reads from them (`tree_or_nil`, with the signatures of the sections; not written out: a tree's
-positions are unary numbers, and a function of a few thousand instructions written out took
-gigabytes), and one proof that always compiles and prints what the kernel could show:
+contents of the module's type, import and function sections, and per function with a path
+<work>/<label>/B_<function>.v holds the body's instruction bytes. That those four are the
+module's is the kernel's own reading, not this script's: <work>/<label>/Mod.v holds the
+module's bytes, every one, and a proof that always compiles and prints
+
+  MOD sections | sections-differ        `module_ok`: the module is framed as a module is, and
+                                        its type, import and function sections hold what M.v says
+  MOD <function> body | body-differs    `body_ok`: the instruction bytes of that function's entry
+                                        in the code section are what B_<function>.v says
+
+<work>/<label>/F_<function>.v holds a name for the tree the kernel reads from the body
+(`tree_or_nil`, with the signatures of the sections; not written out: a tree's positions are
+unary numbers, and a function of a few thousand instructions written out took gigabytes), and
+one proof that always compiles and prints what the kernel could show:
 
   ADQ <function> read | unread          the body is a tree (`tree_read ... = true`, and so
                                         `tree_of ... = Some tree` by `tree_read_some`)
@@ -39,6 +48,7 @@ HEAD = ("From Stdlib Require Import ZArith List.\n"
         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef "
         "GuardPathAdequate.\n")
 OPEN = "Import ListNotations.\nOpen Scope Z_scope.\n\n"
+CHUNK = 4096        # bytes of the module in one definition
 
 
 def sections(b):
@@ -85,12 +95,33 @@ def main():
                     + f"Definition types : list Z := {lit(secs.get(1, b''))}.\n"
                     + f"Definition imps : list Z := {lit(secs.get(2, b''))}.\n"
                     + f"Definition funcs : list Z := {lit(secs.get(3, b''))}.\n")
+        # The module's own bytes, and the kernel's reading of them against what M.v and every
+        # B_<function>.v hold (proofs/GuardModule.v). A file of its own: the function files do
+        # not load the module.
+        mod = ["From Stdlib Require Import ZArith List.\n",
+               "From AlmideTrust Require Import GuardWindow GuardSigs GuardModule.\n",
+               "From W Require M" + "".join(f" B_{func}" for func in sorted(per)) + ".\n", OPEN]
+        chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
+        for i, c in enumerate(chunks):
+            mod.append(f"Definition c{i} : list Z := {lit(c)}.\n")
+        mod.append("Definition wasm : list Z := " + " ++ ".join(f"c{i}" for i in range(len(chunks))) + ".\n")
+        mod.append("Definition code : option (nat * list (list Z)) := code_of (sections_of wasm).\n\n")
+        mod.append("Goal True.\n"
+                   "  tryif (assert (module_ok wasm M.types M.imps M.funcs = true) by (vm_compute; reflexivity))\n"
+                   "  then idtac \"MOD\" \"sections\" else idtac \"MOD\" \"sections-differ\".\n")
+        for func in sorted(per):
+            mod.append(f"  tryif (assert (body_ok code {func} B_{func}.body = true) by (vm_compute; reflexivity))\n"
+                       f"  then idtac \"MOD\" \"{func}\" \"body\" else idtac \"MOD\" \"{func}\" \"body-differs\".\n")
+        mod.append("  exact I.\nQed.\n")
+        with open(f"{d}/Mod.v", "w", encoding="utf-8") as f:
+            f.write("".join(mod))
         for func in sorted(per):
             ins = W.instructions(m, func - m.nimp)
             base = ins[0].at
             body = m.bytes[base:ins[-1].end]
-            out = [HEAD, "From W Require Import M.\n", OPEN,
-                   f"Definition body : list Z := {lit(body)}.\n",
+            with open(f"{d}/B_{func}.v", "w", encoding="utf-8") as f:
+                f.write("From Stdlib Require Import ZArith List.\n" + OPEN + f"Definition body : list Z := {lit(body)}.\n")
+            out = [HEAD, f"From W Require Import M B_{func}.\n", OPEN,
                    "Definition tree : list node := tree_or_nil types imps funcs body.\n\n",
                    "Goal True.\n",
                    "  tryif (assert (tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"

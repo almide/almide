@@ -18,6 +18,9 @@ A path is
   unread        the tree gives no path here (a shape `walk` does not read)
   differs       the kernel could show neither: the two readings both exist and are not one
   not a tree    the function's body is not read as a tree
+  not the module's bytes
+                the kernel did not find the sections or this body in the module's own bytes
+                (<label>/Mod.mod lacks `MOD sections` or `MOD <function> body`: GuardModule.v)
   out of time   the function's file did not finish
   out of memory the function's file was stopped for the memory it came to hold (exit code 96)
   no answer     the file did not compile, or printed nothing for this path
@@ -76,6 +79,22 @@ def main():
                     if m:
                         pnow[(label, func, t[2])] = m.group(1)
         fstate[(label, func)] = "ok" if read and apart else "not a tree"
+    # The kernel's reading of the module's own bytes (<label>/Mod.mod): its sections are what
+    # M.v holds, and this function's body is what B_<function>.v holds. Without both, what was
+    # judged is not shown to be the module's.
+    mods = {}
+    for label in {l for l, _ in funcs}:
+        said = set()
+        path = f"{adq}/{label}/Mod.mod"
+        if os.path.exists(path):
+            for line in open(path, encoding="utf-8"):
+                t = line.split()
+                if t[:1] == ["MOD"]:
+                    said.add(tuple(t[1:]))
+        mods[label] = said
+    for (label, func), st in list(fstate.items()):
+        if st == "ok" and not (("sections",) in mods[label] and (func, "body") in mods[label]):
+            fstate[(label, func)] = "not the module's bytes"
     verdict, rows = {}, []
     for label, func, at in asked:
         fs = fstate[(label, func)]
@@ -90,11 +109,15 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")
-    order = ["same", "unread", "differs", "not a tree", "out of time", "out of memory", "no answer"]
+    order = ["same", "unread", "differs", "not a tree", "not the module's bytes", "out of time", "out of memory", "no answer"]
     fc = collections.Counter(fstate.values())
     pc = collections.Counter(v for *_k, v in rows)
+    print(f"== adequacy: {len(mods)} module(s): the kernel reads its sections out of the module's own bytes in "
+          f"{sum(1 for s in mods.values() if ('sections',) in s)}, and a function's body in "
+          f"{sum(1 for s in mods.values() for t in s if t[1:] == ('body',))} function(s)")
     print(f"== adequacy: {len(funcs)} function(s) with a path in {len({l for l, _ in funcs})} module(s): "
-          + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not a tree", "out of time", "out of memory", "no answer"))
+          + "; ".join(f"{k} {fc[k]}" for k in ("ok", "not a tree", "not the module's bytes", "out of time",
+                                               "out of memory", "no answer"))
           + (f"; slowest file {max(secs)} s, {sum(secs)} s in all" if secs else ""))
     n = len(rows)
     print(f"== adequacy: {n} path(s): " + "; ".join(f"{k} {pc[k]}" for k in order)

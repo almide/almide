@@ -46,10 +46,11 @@ compile_proofs() {
   if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
         && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardSigs.v \
         && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
-        && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v \
+        && coqc -Q . AlmideTrust GuardModule.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
-  echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v and GuardPathAdequate.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+  echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v and GuardModule.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
   echo "== what each printed theorem assumes (in the order the files print them):"
   grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc.log"
   if grep -q 'Axioms:' "$OUT/coqc.log"; then
@@ -153,7 +154,9 @@ judge)
     rc=$?
     echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
   }
-  # One module's function files, in order: its sections first.
+  # One module's files, in order: its sections first (M.v), then per function
+  # its body (B_<f>.v) and its paths (F_<f>.v), then the module's own bytes
+  # read against all of those (Mod.v).
   adqone() {
     local d="$1" v c t1 rc pid stop fam kb pids q
     cd "$d" || return 0
@@ -164,6 +167,9 @@ judge)
     for v in F_*.v; do
       c="${v%.v}"
       if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; continue; fi
+      if ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_${v#F_}" > "B_${c#F_}.log" 2>&1; then
+        echo "1 0" > "$c.rc"; continue
+      fi
       t1=$(date +%s)
       # Watched five times a second, with everything it started (`fam`: the
       # kilobytes they hold, then their pids): stopped at ALIMIT seconds (124)
@@ -194,6 +200,10 @@ judge)
       echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
       grep '^ADQ ' "$c.log" > "$c.adq" || true
     done
+    t1=$(date +%s)
+    timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Mod.v > Mod.log 2>&1
+    echo "$? $(( $(date +%s) - t1 ))" > Mod.rc
+    grep '^MOD ' Mod.log > Mod.mod || true
   }
   export -f one adqone
   find "$OUT/adq" -mindepth 1 -maxdepth 1 -type d | sort \
@@ -213,7 +223,7 @@ judge)
   sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
     | awk '{ c[$1]++; t += $2 } END { printf "   path statements by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 97 not reached, other: did not compile)\n", t }'
   ( cd "$OUT" && { sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt"
-                   while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
+                   while IFS= read -r d; do find "$d" -name 'F_*.rc' -o -name 'F_*.adq' -o -name 'Mod.rc' -o -name 'Mod.mod'; done < "adq-mine-$SHARD.txt" | sed "s|^$OUT/||"; } \
       | tar -czf "rc-$SHARD.tgz" -T - ) || exit 1
   echo "   rc-$SHARD.tgz: $(du -k "$OUT/rc-$SHARD.tgz" | cut -f1) KB"
   ;;
@@ -232,8 +242,10 @@ sum)
   python3 -I "$TOOLS/adequacy_verdicts.py" "$OUT/adq" "$OUT/ranges.tsv" "$OUT/paths.tsv" || exit 1
   echo "== paths that differ (label, function, instruction), first 40:"
   awk -F'\t' '$4 == "differs" { print "   " $1 " " $2 " " $3 }' "$OUT/paths.tsv" | head -n 40
-  echo "== functions not read as a tree, out of time, out of memory or with no answer (label, function, verdict), first 40:"
-  awk -F'\t' '$4 == "not a tree" || $4 == "out of time" || $4 == "out of memory" || $4 == "no answer" { k = $1 " " $2 " " $4; if (!(k in seen)) { seen[k] = 1; print "   " k } }' "$OUT/paths.tsv" | head -n 40
+  for why in "not a tree" "not the module's bytes" "out of time" "out of memory" "no answer"; do
+    echo "== functions $why (label, function, its paths), first 30:"
+    awk -F'\t' -v why="$why" '$4 == why { n[$1 " " $2]++ } END { for (k in n) print "   " k " " n[k] }' "$OUT/paths.tsv" | sort | head -n 30
+  done
   ;;
 
 *)
