@@ -363,8 +363,10 @@ Fixpoint loop_holds (fuel : nat) (bs : list Z) (pos p q : nat) (open : list bool
 (* `p < q`: the two arms of one `if`; or `p` on a way out, and no loop holds
    both (then `q` did not run before `p` either). *)
 Definition apart (fuel : nat) (body : list Z) (p q : nat) : bool :=
-  arms fuel body p q
-  || (exits fuel (skipn p body) && negb (loop_holds fuel body 0 p q [])).
+  (* `if`, not `||` and `&&`: a walk is made only when the one before it did
+     not settle the answer *)
+  if arms fuel body p q then true
+  else if exits fuel (skipn p body) then negb (loop_holds fuel body 0 p q []) else false.
 
 Fixpoint distinct_from (body : list Z) (p e : nat)
                        (rest : list ((nat * nat * Z) * rcert)) : bool :=
