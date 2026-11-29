@@ -91,6 +91,25 @@ Definition stub_mem (k : nat) (a : Z) : Z :=
 
 Definition stub : orc := mkO stub_mem stub_glo stub_val.
 
+(* ── where a state starts ── *)
+
+(* A state gives, beside its locals, two numbers under the names -1 and -2
+   (no local has such a name; a name not given reads 0):
+
+     -1  the number of the first call. From `z` the calls are numbers
+         `z`, `z + 1`, ..., so what the stand-ins leave differs with it;
+     -2  the memory. 0: the image. `m + 1`: every word the small number the
+         stand-in of call `m` writes (`stub_mem m`).
+
+   So two states of one body differ in what its calls return and in what it
+   reads from memory before any call, not only in its arguments. diff_ref.py
+   writes the same into the function that runs the state. *)
+Definition first_mem (im : image) (m : Z) : Z -> Z :=
+  if m =? 0 then rbyte im else stub_mem (Z.to_nat (m - 1)).
+
+Definition first_state (locs : list (Z * Z)) (im : image) : cst :=
+  mkC (rlook locs) [] (first_mem im (rlook locs (-2))) (fun _ => 0) (Z.to_nat (rlook locs (-1))).
+
 (* What each function a body calls takes and leaves: (index, operands,
    results). *)
 Fixpoint sig_of (sigs : list (Z * Z * Z)) (x : Z) : option (nat * nat) :=
@@ -174,8 +193,7 @@ Definition ref_end (fuel : nat) (body : list Z) (sigs : list (Z * Z * Z)) (locs 
                    (im : image) : rend :=
   match parse_body (sig_of sigs) (fun _ => None) body with
   | Some tree =>
-      match run uo_real bo_real stub fuel tree
-                (mkC (rlook locs) [] (rbyte im) (fun _ => 0) 0%nat) with
+      match run uo_real bo_real stub fuel tree (first_state locs im) with
       | (tr, ONext s) => REnd tree tr s
       | (tr, ORet s) => REnd tree tr s
       | (tr, OBr _ s) => REnd tree tr s
@@ -358,8 +376,7 @@ Definition ref_comes (fuel : nat) (im : image) (p need : nat) (c : tcase) : bool
   let '(body, sigs, _, locs, _) := c in
   match parse_body (sig_of sigs) (fun _ => None) body with
   | Some tree =>
-      let tr := fst (run uo_real bo_real stub fuel tree
-                         (mkC (rlook locs) [] (rbyte im) (fun _ => 0) 0%nat)) in
+      let tr := fst (run uo_real bo_real stub fuel tree (first_state locs im)) in
       Nat.leb need (count_pos p tr)
   | None => false
   end.
@@ -436,6 +453,18 @@ Example a_call_leaves_what_the_oracle_says :
   ref_top 50 [ 65; 0; 16; 3; 40; 2; 0; 11 ] [(3, 1, 1)] [] [ 9; 9; 9; 9; 9; 9; 9; 9 ]
   = Some (stub_mem 0 3 + 256 * stub_mem 0 4 + 65536 * stub_mem 0 5 + 16777216 * stub_mem 0 6)
   /\ stub_mem 0 4 = 13 /\ stub_mem 0 8 = 26 /\ stub_mem 0 5 = 0.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+(* The same body from a state whose first call is number 5: the call leaves
+   `stub_val 5 0 = 58`, and the load reads the memory call 5 left. And
+   `local.get 0 ; i32.load` from a state whose memory is the words of call 2
+   (`-2` given 3): the word at 8 is `stub_word 2 2 = 40`, not the image's. *)
+Example a_state_names_its_first_call_and_its_memory :
+  ref_top 50 [ 65; 0; 16; 3; 40; 2; 0; 11 ] [(3, 1, 1)] [(-1, 5)] [ 9; 9; 9; 9; 9; 9; 9; 9 ]
+  = Some (stub_mem 5 58 + 256 * stub_mem 5 59 + 65536 * stub_mem 5 60 + 16777216 * stub_mem 5 61)
+  /\ stub_val 5 0 = 58
+  /\ ref_top 50 [ 32; 0; 40; 2; 0; 11 ] [] [(0, 8); (-2, 3)] [ 9; 9; 9; 9; 9; 9; 9; 9; 9; 9; 9; 9 ] = Some 40
+  /\ ref_top 50 [ 32; 0; 40; 2; 0; 11 ] [] [(0, 8)] [ 9; 9; 9; 9; 9; 9; 9; 9; 9; 9; 9; 9 ] = Some 151587081.
 Proof. vm_compute. repeat split; reflexivity. Qed.
 
 (* The instructions given a meaning here, each on one pair of operands:

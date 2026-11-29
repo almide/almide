@@ -16,8 +16,12 @@ around it:
     memory with a fixed pattern of small 32-bit words;
   - the globals the body names are there with their own types, zero at first, and memory is one
     page whose first 4096 bytes are the image (image.txt) and whose every other byte is zero;
-  - one exported function per state (`s0`, `s1`, ...) calls the body with that state's
-    arguments and returns ONE number folded from everything the run leaves that the body can
+  - a state is the body's arguments and two numbers more (GuardWasmRefDiff.v's `first_state`;
+    in tests.tsv under the names -1 and -2): the number of the first call, so that what the
+    stand-ins leave differs from state to state, and the memory the body starts in, the image
+    or the words the stand-in of some call writes. The first state of a test has both 0;
+  - one exported function per state (`s0`, `s1`, ...) sets those two, calls the body with that
+    state's arguments and returns ONE number folded from everything the run leaves that the body can
     reach: the values the function returns, every global, the number of calls made, every
     call in order (the function called and the arguments given it, which each stand-in folds
     into a log), and every byte of memory (the one page).
@@ -209,10 +213,12 @@ def decl(types):
     return D.vec([D.uleb(c) + bytes([t]) for c, t in run])
 
 
-def module(sig, ltypes, body, callees, gtypes, states, image):
+def module(sig, ltypes, body, callees, gtypes, states, image, starts=None):
     """The module around one body. sig: (parameter types, result types) of the function;
     ltypes: the locals it declares; callees: {function index: (parameters, results)};
-    gtypes: the types of globals 0..; states: a list of lists of values, one a parameter."""
+    gtypes: the types of globals 0..; states: a list of lists of values, one a parameter;
+    starts: per state, (the number of the first call, the memory: 0 the image, m + 1 the words
+    the stand-in of call m writes)."""
     params, results = sig
     types = []
 
@@ -277,9 +283,21 @@ def module(sig, ltypes, body, callees, gtypes, states, image):
     tail += b"\x20\x01" + i32c(1) + b"\x6A" + b"\x22\x01" + i32c(CK) + b"\x49" + b"\x0D\x00" + b"\x0B"
     tail += b"\x20\x02" + fold
     tail += b"\x20\x00" + b"\x0B"
-    for st in states:
+    for n, st in enumerate(states):
+        z, m = starts[n] if starts else (0, 0)
+        # Where the state starts (GuardWasmRefDiff.v's `first_state`): the calls are numbered
+        # from z, and with m > 0 every word w of memory is (w * 13 + (m - 1) * 7) mod 64, what
+        # the stand-in of call m - 1 writes (local 1 counts the words and is 0 again after).
+        first = i32c(z) + b"\x24" + D.uleb(kg) if z else b""
+        if m:
+            first += b"\x03\x40"
+            first += b"\x20\x01" + i32c(2) + b"\x74"
+            first += b"\x20\x01" + i32c(13) + b"\x6C" + i32c(7 * (m - 1)) + b"\x6A" + i32c(63) + b"\x71"
+            first += b"\x36\x02\x00"
+            first += b"\x20\x01" + i32c(1) + b"\x6A" + b"\x22\x01" + i32c(16384) + b"\x49" + b"\x0D\x00" + b"\x0B"
+            first += i32c(0) + b"\x21\x01"
         ftypes.append(t_wrap)
-        codes.append(b"\x03\x01\x7E\x01\x7F\x01\x7E" + b"".join(bits_const(t, v) for t, v in zip(params, st))
+        codes.append(b"\x03\x01\x7E\x01\x7F\x01\x7E" + first + b"".join(bits_const(t, v) for t, v in zip(params, st))
                      + b"\x10" + D.uleb(inner) + tail)
     mod = b"\x00asm\x01\x00\x00\x00"
     mod += D.section(1, D.vec([b"\x60" + D.vec([bytes([t]) for t in ps]) + D.vec([bytes([t]) for t in rs])
@@ -434,10 +452,16 @@ def gen(out, seed, cap, nstates, listing, mdir, with_wrong=False):
         body, types, nparams, results, gtypes, sigs = key
         occ, kind, where, ops, wr = seen[key]
         states = [[value(rng, t) for t in types[:nparams]] for _ in range(nstates)]
+        # Where each state starts: the first as before (calls from 0, the image); the others
+        # with the calls numbered from some z < 64, and one in two in the words some call writes.
+        starts = [(0, 0)] + [(rng.randrange(64), rng.randrange(1, 65) if rng.random() < 0.5 else 0)
+                             for _ in range(nstates - 1)]
         callees = {x: (ps, rs) for x, ps, rs in sigs}
         with open(f"{out}/t/w{nid}.wasm", "wb") as f:
-            f.write(module((types[:nparams], results), types[nparams:], body, callees, gtypes, states, image))
-        cols = [",".join(f"{x}>{v}" for x, v in enumerate(st)) or "-" for st in states]
+            f.write(module((types[:nparams], results), types[nparams:], body, callees, gtypes, states, image, starts))
+        cols = [",".join([f"{x}>{v}" for x, v in enumerate(st)]
+                         + ([f"-1>{z}"] if z else []) + ([f"-2>{m}"] if m else [])) or "-"
+                for st, (z, m) in zip(states, starts)]
         rows.append([str(nid), "ref", kind, where[0], str(where[1]), str(len(results)), str(occ), str(len(gtypes)),
                      " ".join(str(o) for o in ops), " ".join(str(b) for b in body)] + cols)
         calls.append((str(nid), " ".join(f"{x}:{len(ps)}:{len(rs)}" for x, ps, rs in sigs)))
@@ -448,7 +472,7 @@ def gen(out, seed, cap, nstates, listing, mdir, with_wrong=False):
             for what, at, _need, wb in wr:
                 j = len(wrows)
                 with open(f"{out}/w/t/w{j}.wasm", "wb") as f:
-                    f.write(module((types[:nparams], results), types[nparams:], wb, callees, gtypes, states, image))
+                    f.write(module((types[:nparams], results), types[nparams:], wb, callees, gtypes, states, image, starts))
                 wrows.append([str(j), "wrong", kind, where[0], str(where[1]), str(len(results)), str(occ), str(len(gtypes)),
                               " ".join(str(o) for o in ops), " ".join(str(b) for b in wb)] + cols)
                 wof.append((str(j), str(nid), str(at), what))
