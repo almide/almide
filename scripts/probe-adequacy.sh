@@ -47,10 +47,12 @@ compile_proofs() {
         && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardSigs.v \
         && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
         && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v \
-        && coqc -Q . AlmideTrust GuardModule.v) > "$OUT/coqc.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardAcquire.v \
+        && coqc -Q . AlmideTrust GuardTag.v && coqc -Q . AlmideTrust GuardStatic.v \
+        && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v) > "$OUT/coqc.log" 2>&1; then
     echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
   fi
-  echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v and GuardModule.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+  echo "== proofs/GuardPath.v, GuardSigs.v, GuardPathHist.v, GuardWasmRef.v, GuardWasmFrame.v, GuardPathAdequate.v, GuardModule.v, the header, tag and static rules and GuardRulesAdequate.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
   echo "== what each printed theorem assumes (in the order the files print them):"
   grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc.log"
   if grep -q 'Axioms:' "$OUT/coqc.log"; then
@@ -96,6 +98,12 @@ cut)
     if ! python3 -I "$TOOLS/cut_paths.py" "$d/a.wasm" "$alloc" > "$OUT/cut/$m.cut" 2> "$d/cut.err"; then
       echo "path-cutter-failed" > "$d/status"; return 0
     fi
+    # What the header, the tag and the static-address rules are asked of the
+    # same module (adequacy_goals.py reads them beside the path cut). A
+    # cutter that fails leaves the rule nothing to be asked here.
+    python3 -I "$TOOLS/cut_headers.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.hdr" 2> "$d/hdr.err" || : > "$OUT/cut/$m.hdr"
+    python3 -I "$TOOLS/cut_tags.py" "$d/a.wasm" "$d/a.bundle" "$d/a.anchors" > "$OUT/cut/$m.tag" 2> "$d/tag.err" || : > "$OUT/cut/$m.tag"
+    python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.sta" 2> "$d/sta.err" || : > "$OUT/cut/$m.sta"
     echo "ok" > "$d/status"
   }
   export -f cutone
@@ -200,7 +208,7 @@ judge)
       rc=$?
       [ "$stop" -ne 0 ] && rc=$stop
       echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
-      grep '^ADQ ' "$c.log" > "$c.adq" || true
+      grep -E '^(ADQ|RULE) ' "$c.log" > "$c.adq" || true
     done
     t1=$(date +%s)
     timeout "$ALIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Mod.v > Mod.log 2>&1

@@ -46,8 +46,15 @@ def main():
     if "--timeout-code" in rest:
         timeout_code = rest[rest.index("--timeout-code") + 1]
     asked = [tuple(l.rstrip("\n").split("\t")) for l in open(f"{adq}/index.tsv", encoding="utf-8") if l.strip()]
+    # What the header, tag and static rules were asked (label, function, id, rule, instruction,
+    # first byte, access byte, file), when adequacy_goals.py was given their cut files.
+    asked_rules = []
+    if os.path.exists(f"{adq}/rules.tsv"):
+        asked_rules = [tuple(l.rstrip("\n").split("\t")) for l in open(f"{adq}/rules.tsv", encoding="utf-8") if l.strip()]
     files = collections.OrderedDict()
     for label, func, _at, _a, _p, name in asked:
+        files.setdefault((label, name), func)
+    for label, func, _rid, _rule, _instr, _a, _p, name in asked_rules:
         files.setdefault((label, name), func)
     # The kernel's reading of the module's own bytes (<label>/Mod.mod): its sections are what
     # M.v holds, and a function's body is what B_<function>.v holds. Without both, what was
@@ -62,7 +69,7 @@ def main():
                 if t[:1] == ["MOD"]:
                     said.add(tuple(t[1:]))
         mods[label] = said
-    fstate, pstate, pnow, secs = {}, {}, {}, []
+    fstate, pstate, pnow, rstate, secs = {}, {}, {}, {}, []
     for (label, name), func in files.items():
         base = f"{adq}/{label}/{name}"
         if not os.path.exists(base + ".rc"):
@@ -83,7 +90,9 @@ def main():
         if os.path.exists(base + ".adq"):
             for line in open(base + ".adq", encoding="utf-8"):
                 t = line.split()
-                if len(t) == 3 and t[0] == "ADQ" and t[1] == func:
+                if len(t) == 4 and t[0] == "RULE" and t[1] == func:
+                    rstate[(label, func, t[2])] = t[3]
+                elif len(t) == 3 and t[0] == "ADQ" and t[1] == func:
                     read = read or t[2] == "read"
                     apart = apart or t[2] == "apart"
                 elif len(t) == 4 and t[0] == "ADQ" and t[1] == func:
@@ -124,12 +133,32 @@ def main():
     print(f"== adequacy: {len(mods)} module(s): the kernel reads its sections out of the module's own bytes in "
           f"{sum(1 for s in mods.values() if ('sections',) in s)}, and a function's body in "
           f"{sum(1 for s in mods.values() for t in s if t[1:] == ('body',))} function(s)")
-    print(f"== adequacy: {len(funcs)} function(s) with a path in {len(mods)} module(s), asked in {len(files)} file(s): "
+    print(f"== adequacy: {len(funcs)} function(s) asked about in {len(mods)} module(s), in {len(files)} file(s): "
           + "; ".join(f"{k} {fc[k]}" for k in ("ok",) + BAD)
           + (f"; slowest file {max(secs)} s, {sum(secs)} s in all" if secs else ""))
     n = len(rows)
     print(f"== adequacy: {n} path(s): " + "; ".join(f"{k} {pc[k]}" for k in order)
           + (f" (same: {100.0 * pc['same'] / n:.1f}%)" if n else ""))
+    # The three rules whose theorem GuardRulesAdequate.v ties to a run of the function: an
+    # access is `same` when the kernel accepts it by the rule AND reads its window the same off
+    # the tree AND (the header rule) computes that an allocation the certificate names is one
+    # the path made -- what the theorem asks; `not-made` without the last; `accepted` with only
+    # the first.
+    rc = collections.defaultdict(collections.Counter)
+    for label, func, rid, rule, _instr, _a, _p, name in asked_rules:
+        fs = fstate[(label, name)]
+        v = rstate.get((label, func, rid), "no answer") if fs == "ok" else fs
+        rc[rule][v if v in ("same", "not-made", "accepted", "refused") or v in BAD else "no answer"] += 1
+    for rule in ("header", "tag", "static"):
+        c = rc[rule]
+        total, ok = sum(c.values()), c["same"] + c["not-made"] + c["accepted"]
+        if total:
+            print(f"== the {rule} rule: {total} access(es) asked; the kernel accepts {ok}; of those, with what the "
+                  f"rule's theorem about a run asks {c['same']}" + (f" ({100.0 * c['same'] / ok:.1f}%)" if ok else "")
+                  + f"; accepted, the two readings not shown one {c['accepted']}"
+                  + (f"; accepted and read the same, the allocation not shown made by the path {c['not-made']}"
+                     if rule == "header" else "")
+                  + f"; refused {c['refused']}; " + "; ".join(f"{k} {c[k]}" for k in BAD))
     if ranges_path == "-":
         return
     by, kind, proved = collections.Counter(), collections.Counter(), 0
