@@ -39,6 +39,8 @@ jobs:
           run-id: ${{ env.FROM_RUN }}
           github-token: ${{ github.token }}
       - name: Ask the kernel
+        env:
+          DROP_MUTANTS: "1"
         run: |
           mkdir -p "$RUNNER_TEMP/corpus"
           tar -C "$RUNNER_TEMP/corpus" -xzf "$RUNNER_TEMP/keep/corpus.tar.gz"

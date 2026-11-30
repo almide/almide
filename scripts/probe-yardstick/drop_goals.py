@@ -3,7 +3,7 @@
 release family (the five statements of `$dec_flat`, with the children handed on in front of the
 free).
 
-  drop_goals.py <path tools dir> <out dir> <label>=<module.wasm>,<proved dump> ...
+  drop_goals.py <path tools dir> <out dir> [--mutants] <label>=<module.wasm>,<proved dump> ...
 
 The proved dump is `almide-anchor-check --proved-bytes` (the bytes of the four proven routines
 as they ship, `SHIPPED <name> <index> <bytes...>`, and `EXIT <index>`). A module with no `dec`
@@ -26,7 +26,24 @@ Per module one file DR_<number>.v:
 
 and the last line prints V. Writes <out dir>/index.tsv: DR_<number>, label, function index,
 loads and stores in the function, the function's position among the defined ones (the number
-the yardstick's access list names it by).
+the yardstick's access list names it by), and `-`.
+
+With --mutants every candidate is asked about EIGHT more times, each with ONE byte of its body
+changed (its place kept): a control of what `release_ok` refuses and of what it does not look
+at. The changed bodies are asked under the number `function index + 1000000 * kind`, and the
+index's last column names the kind:
+
+  count-test   the test of the count (`i32.eqz`) becomes `i32.clz`: the children handed on and
+               the block freed while it is shared
+  free-callee  the callee of the last call with the block becomes another function
+  count-store  the count is written 4 bytes further (into the length word)
+  trap-test    the test in front of the trap (`i32.eq`) becomes `i32.ne`
+  floor-test   the test against the floor (`i32.lt_u`) becomes `i32.ge_u`
+  decrement    the count is lowered by 2
+  field        the first payload word handed on is read 4 bytes further   } what the family does
+  child        the routine the first word is handed to becomes another    } NOT look at: a body
+                                                                           } with another layout
+                                                                           } is a body of it too
 """
 import os
 import sys
@@ -45,14 +62,74 @@ Open Scope Z_scope.
 OPEN = [(0x20, 0), (0x23, None), (0x49, None), (0x04, None), (0x0F, None), (0x0B, None), (0x20, 0), (0x28, 0)]
 
 
+KINDS = ["count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement", "field", "child"]
+
+
+def mutants(W, ins, code, free_ix, exit_ix):
+    """(kind, changed body) for each kind whose one byte this body has."""
+    base = ins[0].at
+    out = []
+
+    def changed(at, value):
+        b = list(code)
+        if b[at - base] == value:
+            return None
+        b[at - base] = value
+        return b
+
+    def one_byte(x, width):
+        return x.end == x.at + width
+
+    def add(kind, b):
+        if b is not None:
+            out.append((kind, b))
+
+    x = next((x for x in ins if x.op == 0x45), None)
+    if x is not None:
+        add("count-test", changed(x.at, 0x67))
+    frees = [i for i in range(1, len(ins)) if ins[i].op == 0x10 and ins[i - 1].op == 0x20 and ins[i - 1].imm == 0
+             and one_byte(ins[i], 2)]
+    if frees:
+        x = ins[frees[-1]]
+        other = exit_ix if 0 <= exit_ix < 128 and exit_ix != x.imm else x.imm ^ 1
+        add("free-callee", changed(x.at + 1, other))
+    x = next((x for x in ins if x.op == 0x36 and x.imm == 0 and one_byte(x, 3)), None)
+    if x is not None:
+        add("count-store", changed(x.at + 2, 4))
+    x = next((x for x in ins if x.op == 0x46), None)
+    if x is not None:
+        add("trap-test", changed(x.at, 0x47))
+    x = next((x for x in ins if x.op == 0x49), None)
+    if x is not None:
+        add("floor-test", changed(x.at, 0x4F))
+    x = next((x for x in ins if x.op == 0x41 and x.imm == 1 and one_byte(x, 2)), None)
+    if x is not None:
+        add("decrement", changed(x.at + 1, 2))
+    x = next((x for x in ins if x.op == 0x28 and isinstance(x.imm, int) and 12 <= x.imm < 120 and one_byte(x, 3)), None)
+    if x is not None:
+        add("field", changed(x.at + 2, x.imm + 4))
+    kids = [i for i in range(1, len(ins)) if ins[i].op == 0x10 and ins[i - 1].op == 0x28 and one_byte(ins[i], 2)]
+    if kids:
+        x = ins[kids[0]]
+        other = x.imm ^ 1
+        if other == free_ix:
+            other = x.imm ^ 2
+        if 0 <= other < 128:
+            add("child", changed(x.at + 1, other))
+    return out
+
+
 def main():
     tools, out = sys.argv[1], sys.argv[2]
+    specs = sys.argv[3:]
+    with_mutants = "--mutants" in specs
+    specs = [a for a in specs if a != "--mutants"]
     sys.path.insert(0, tools)
     import wasm_read as W
     os.makedirs(out, exist_ok=True)
     written = 0
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
-        for number, spec in enumerate(sys.argv[3:]):
+        for number, spec in enumerate(specs):
             label, rest = spec.split("=", 1)
             wasm, proved = rest.split(",")
             shipped, exit_ix = {}, -1
@@ -84,7 +161,10 @@ def main():
                     continue
                 code = list(m.bytes[ins[0].at:ins[-1].end])
                 accesses = sum(1 for x in ins if W.is_load(x.op) or W.is_store(x.op))
-                cands.append((m.nimp + k, code, accesses, k))
+                cands.append((m.nimp + k, code, accesses, k, "-"))
+                if with_mutants:
+                    for kind, b in mutants(W, ins, code, shipped["free"][0], exit_ix):
+                        cands.append((m.nimp + k + 1000000 * (KINDS.index(kind) + 1), b, accesses, k, kind))
             if not cands:
                 continue
             goal = f"DR_{number:05d}"
@@ -99,14 +179,14 @@ def main():
                 f.write("Example dec_ok : dec_verdict FR EX DEC = Some (dec_body, [G], true).\nProof. vm_compute. reflexivity. Qed.\n")
                 f.write("Example free_ok : sdecode_bytes free_naming FREE = Some (free_body 48, no_roles).\nProof. vm_compute. reflexivity. Qed.\n")
                 f.write("Definition CANDS : list (Z * list Z) :=\n  [ "
-                        + ";\n    ".join(f"({i}, {zl(code)})" for i, code, _, _ in cands) + " ].\n")
+                        + ";\n    ".join(f"({i}, {zl(code)})" for i, code, _, _, _ in cands) + " ].\n")
                 f.write("Definition V : list (Z * bool) := Eval vm_compute in\n"
                         "  (map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CANDS).\n")
                 f.write("Example v_ok : map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CANDS = V.\n"
                         "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) V). Qed.\n")
                 f.write("Eval vm_compute in V.\n")
-            for i, _, n, k in cands:
-                idx.write(f"{goal}\t{label}\t{i}\t{n}\t{k}\n")
+            for i, _, n, k, kind in cands:
+                idx.write(f"{goal}\t{label}\t{i}\t{n}\t{k}\t{kind}\n")
             written += 1
     print(f"{written} module statement(s) written")
 

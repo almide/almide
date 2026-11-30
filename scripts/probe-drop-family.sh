@@ -13,7 +13,8 @@
 #
 #   scripts/probe-drop-family.sh <dir> <kept corpus dir (m/<name>.wasm, m/<name>.proved)>
 #
-# DROP_GOAL_SECONDS (a module's statement, default 300), JOBS. Needs coqc.
+# DROP_GOAL_SECONDS (a module's statement, default 300), JOBS, DROP_MUTANTS (set: the control
+# of bodies with one byte changed). Needs coqc.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -50,7 +51,9 @@ done < <(find "$CORPUS/m" -name '*.wasm' | sort)
 echo "== kept modules with a dump of their proven routines: ${#SPECS[@]} of $(find "$CORPUS/m" -name '*.wasm' | wc -l | tr -d ' ')"
 [ "${#SPECS[@]}" -gt 0 ] || { echo "nothing to ask"; exit 1; }
 mkdir -p "$OUT/drop"
-python3 -I "$YARD/drop_goals.py" "$TOOLS" "$OUT/drop" "${SPECS[@]}" | sed 's/^/   /' || exit 1
+# DROP_MUTANTS: every candidate is also asked about with one byte of its body changed, eight ways
+# (drop_goals.py --mutants): a control of what `release_ok` refuses and of what it does not look at
+python3 -I "$YARD/drop_goals.py" "$TOOLS" "$OUT/drop" ${DROP_MUTANTS:+--mutants} "${SPECS[@]}" | sed 's/^/   /' || exit 1
 
 one() {
   local v="$1" c t1 rc
