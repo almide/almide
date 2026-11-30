@@ -43,6 +43,10 @@ WIDTH = {0x28: 4, 0x29: 8, 0x2A: 4, 0x2B: 8, 0x2C: 1, 0x2D: 1, 0x2E: 2, 0x2F: 2,
          0x33: 2, 0x34: 4, 0x35: 4, 0x36: 4, 0x37: 8, 0x38: 4, 0x39: 8, 0x3A: 1, 0x3B: 2, 0x3C: 1, 0x3D: 2, 0x3E: 4}
 
 
+class Spent(Exception):
+    pass
+
+
 def join(a, b):
     if a is None:
         return b
@@ -160,8 +164,15 @@ def main():
             continue
         at = reach(ins, {j for _, j in todo} | set(site_term) | set(addr))
 
+        # The following goes by reaching definition and by way, and nothing bounds the number
+        # of ways: past this many steps in one function, what is left of it is `unknown`.
+        budget = [400000]
+
         def src_local(l, i, depth, busy):
             """sources of what local l holds just before instruction i"""
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise Spent()
             st = at.get(i)
             if st is None:
                 return {"unknown"}
@@ -201,7 +212,10 @@ def main():
             return {"unknown"}
 
         for l, j in todo:
-            s = src_local(l, j, 0, frozenset()) or {"unknown"}
+            try:
+                s = src_local(l, j, 0, frozenset()) or {"unknown"}
+            except Spent:
+                s = {"unknown"}
             print(f"REACH {k} {j} {l} {'+'.join(sorted(s))}")
         # Every load and store, by the term its address is: a constant added is peeled off, and
         # what is left is followed back as above. A local is read where the ACCESS stands (the
@@ -223,7 +237,10 @@ def main():
             wd = WIDTH.get(x.op)
             where = ("indexed" if indexed else
                      "header" if off is not None and wd is not None and 0 <= off and off + wd <= 12 else "payload")
-            s = src_term(root, j, 0, frozenset()) or {"unknown"}
+            try:
+                s = src_term(root, j, 0, frozenset()) or {"unknown"}
+            except Spent:
+                s = {"unknown"}
             print(f"REACHALL {k} {j} {where} {'+'.join(sorted(s))}")
 
 

@@ -82,11 +82,16 @@ cut)
       || { : > "$OUT/stcc/$n.cut"; echo "static-tree" >> "$OUT/st/$n.late-failed"; }
     python3 -I "$TOOLS/cut_header_start.py" "$m.wasm" "$m.anchors" > "$OUT/hsc/$n.cut" 2> "$OUT/st/$n.headerstart-err" \
       || { : > "$OUT/hsc/$n.cut"; echo "header-start" >> "$OUT/st/$n.late-failed"; }
-    # a drafting list (judged by nothing): where the assignments that reach a header word lead
-    python3 -I "$YARD/reach_list.py" "$TOOLS" "$m.wasm" "$m.anchors" "$OUT/hdc/$n.cut" > "$OUT/reach/$n.tsv" 2> "$OUT/st/$n.reach-err" \
-      || : > "$OUT/reach/$n.tsv"
+    # a drafting list (judged by nothing): where the assignments that reach a header word lead.
+    # Both lists are cut off per module (DRAFT_SECONDS): a module one of them does not finish
+    # has no lines of that list, is named in `st/<module>.draft-cut`, and no count of judged
+    # accesses reads either list.
+    timeout "${DRAFT_SECONDS:-300}" python3 -I "$YARD/reach_list.py" "$TOOLS" "$m.wasm" "$m.anchors" "$OUT/hdc/$n.cut" > "$OUT/reach/$n.tsv" 2> "$OUT/st/$n.reach-err" \
+      || { : > "$OUT/reach/$n.tsv"; echo "reach" > "$OUT/st/$n.draft-cut"; }
     # the same list with a call's result followed into the callee (a script's reading again)
-    python3 -I "$YARD/prov_list.py" "$TOOLS" "$m.wasm" "$m.anchors" >> "$OUT/reach/$n.tsv" 2>> "$OUT/st/$n.reach-err" || true
+    timeout "${DRAFT_SECONDS:-300}" python3 -I "$YARD/prov_list.py" "$TOOLS" "$m.wasm" "$m.anchors" > "$OUT/reach/$n.prov" 2>> "$OUT/st/$n.reach-err" \
+      && cat "$OUT/reach/$n.prov" >> "$OUT/reach/$n.tsv" || echo "prov" >> "$OUT/st/$n.draft-cut"
+    rm -f "$OUT/reach/$n.prov"
     # the path rule's paths cut again with calls of other functions passed (GuardThrough.v)
     python3 -I "$TOOLS/cut_paths.py" "$m.wasm" "$alloc" --calls > "$OUT/cutc/$n.cut" 2> "$OUT/st/$n.cutc-err" \
       || { : > "$OUT/cutc/$n.cut"; echo "paths-through-calls" >> "$OUT/st/$n.late-failed"; }
@@ -118,6 +123,9 @@ cut)
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
   echo "== modules on which the header or the release proposer failed (no proposal of that rule there): $(find "$OUT/st" -name '*.late-failed' | wc -l | tr -d ' ')"
   find "$OUT/st" -name '*.late-failed' | head -n 10 | while IFS= read -r f; do echo "   $(basename "$f" .late-failed): $(tr '\n' ' ' < "$f")"; done
+  echo "== modules on which a drafting list was cut off or failed (no line of that list there; no count of judged accesses reads the lists): $(find "$OUT/st" -name '*.draft-cut' | wc -l | tr -d ' ')"
+  find "$OUT/st" -name '*.draft-cut' | head -n 10 | while IFS= read -r f; do echo "   $(basename "$f" .draft-cut): $(tr '\n' ' ' < "$f")"; done
+  echo "== functions the through-calls drafting list left out as too long to follow: $(cat "$OUT"/reach/*.tsv | grep -c '^PROVSPENT')"
   awk -F'\t' '$3 != "ok" { print "   not cut: " $1 " (" $3 ")" }' "$OUT/modules.tsv" | head -n 40
   [ "${#PATHS[@]}" -gt 0 ] || { echo "no module was cut"; exit 1; }
   echo "== loads and stores listed: $(cat "$OUT"/acc/*.tsv | grep -c -v -e '^UNREAD' -e '^ASSIGNS')"

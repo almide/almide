@@ -43,6 +43,16 @@ import wasm_read as W
 from reach_list import ENTRY, WIDTH, reach
 
 
+# A function whose values take more steps than this to follow is left out (it then has no
+# summary and none of its accesses is listed): the following goes by reaching definition and
+# by way, and nothing bounds the number of ways.
+STEPS = 400000
+
+
+class Spent(Exception):
+    pass
+
+
 def read_function(m, k, alloc):
     """-> (atoms a result is, or None; {call instruction: [atoms of each argument]};
            [(instruction, where, atoms of the address)])"""
@@ -58,7 +68,12 @@ def read_function(m, k, alloc):
     at = reach(ins, {i for i, x in enumerate(ins) if x.op == 0x20})
     memo = {}
 
+    budget = [STEPS]
+
     def src_local(l, i, depth, busy):
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise Spent(k)
         st = at.get(i)
         if st is None:
             return {"unknown"}
@@ -131,30 +146,53 @@ def read_function(m, k, alloc):
     return ret, args, acc
 
 
-def opened(m, atoms, args, summary, busy=frozenset()):
-    """the atoms with every call's result replaced by the callee's summary"""
+def summarised(m, g, summary):
+    return summary.get(g - m.nimp) if g is not None and g >= m.nimp else None
+
+
+def opened(m, atoms, results, summary):
+    """the atoms with every call's result replaced by what `results` has for that call"""
     out = set()
     for a in atoms:
         if not (isinstance(a, tuple) and a[0] == "call"):
             out.add(a)
-            continue
-        _, g, i = a
-        s = summary.get(g - m.nimp) if g is not None and g >= m.nimp else None
-        if s is None:
+        elif summarised(m, a[1], summary) is None:
             out.add("call")
-            continue
-        if i in busy:
-            continue
-        for u in s:
-            if isinstance(u, tuple) and u[0] == "param":
-                given = args.get(i, [])
-                if u[1] < len(given):
-                    out |= opened(m, given[u[1]], args, summary, busy | {i})
-                else:
-                    out.add("unknown")
-            else:
-                out.add(u)
+        else:
+            out |= results.get(a[2], set())
     return out
+
+
+def call_results(m, fn, summary):
+    """Per call of a summarised callee in one function: what its result is, calls opened. The
+    least sets closed under the summaries (a call whose result is only what the same call left
+    earlier adds nothing). Found by going round until nothing grows: one pass over the calls
+    per round, never a walk per path."""
+    ret, args, acc = fn
+    sites = {}
+    for atoms in ([ret or set()] + [a for ar in args.values() for a in ar] + [a for _j, _w, a in acc]):
+        for a in atoms:
+            if isinstance(a, tuple) and a[0] == "call" and summarised(m, a[1], summary) is not None:
+                sites[a[2]] = a[1]
+    results = {i: set() for i in sites}
+    while True:
+        changed = False
+        for i, g in sites.items():
+            new = set()
+            for u in summarised(m, g, summary):
+                if isinstance(u, tuple) and u[0] == "param":
+                    given = args.get(i, [])
+                    if u[1] < len(given):
+                        new |= opened(m, given[u[1]], results, summary)
+                    else:
+                        new.add("unknown")
+                else:
+                    new.add(u)
+            if new != results[i]:
+                results[i] = new
+                changed = True
+        if not changed:
+            return results
 
 
 def kinds(atoms):
@@ -175,14 +213,16 @@ def main():
             fns[k] = read_function(m, k, alloc)
         except (W.Unread, IndexError, RecursionError):
             continue
+        except Spent:
+            print(f"PROVSPENT {k}")
+            continue
     summary = {k: set() for k, (ret, _a, _c) in fns.items() if ret is not None}
     if alloc is not None:
         summary.pop(alloc - m.nimp, None)       # the allocator itself: a call of it is `alloc`
     while True:
         changed = False
         for k in summary:
-            ret, args, _ = fns[k]
-            new = opened(m, ret, args, summary)
+            new = opened(m, fns[k][0], call_results(m, fns[k], summary), summary)
             if new != summary[k]:
                 summary[k] = new
                 changed = True
@@ -206,9 +246,9 @@ def main():
                       and a[1] - m.nimp in fresh else a for a in atoms})
 
     for k in sorted(fns):
-        _ret, args, acc = fns[k]
-        for j, where, atoms in acc:
-            print(f"PROV {k} {j} {where} {kinds(atoms)} {kinds(opened(m, atoms, args, summary))} {fresh_kinds(atoms)}")
+        results = call_results(m, fns[k], summary)
+        for j, where, atoms in fns[k][2]:
+            print(f"PROV {k} {j} {where} {kinds(atoms)} {kinds(opened(m, atoms, results, summary))} {fresh_kinds(atoms)}")
     only_alloc = sum(1 for s in summary.values() if s and s <= {"alloc"})
     alloc_param = sum(1 for s in summary.values()
                       if s and all(a == "alloc" or (isinstance(a, tuple) and a[0] == "param") for a in s))
