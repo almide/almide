@@ -524,6 +524,15 @@ def main():
         rest_b = set(cls) - seen_b
         print(f"   {'5  none':<62} {len(rest_b):>8} {pct(len(rest_b), total):>7} {len(rest_b & parts):>8} "
               f"{pct(len(rest_b & parts), len(parts)):>7} {len(rest_b & recorded):>8} {pct(len(rest_b & recorded), len(recorded)):>7}")
+        # Tier 2's name is the fixed yardstick's. Two of the rules added to it here pass calls with
+        # a block in hand: they say where the address came from and that it was allocated on the
+        # way, NOT that a call on the way left the block allocated. Named, so that the row is not
+        # read as "a block that is still the function's own".
+        kept = (tf | tp) - proven - t2 - ts
+        print(f"   OF TIER 2 IN THIS TABLE, {len(kept)} (parts {len(kept & parts)}, recorded {len(kept & recorded)}) are held only by "
+              f"the two rules that pass a call with a block in hand (paths through calls; a block kept across calls): "
+              f"what the calls on the way did to the block is not followed, so \"no premise about the heap\" is too "
+              f"much of a name for them")
         whole_functions(proven | t2b | t3b)
 
         # ── a fifth rule, in NO table above this one ──
@@ -545,8 +554,12 @@ def main():
                   "the module's type section by the checked statement (`params_ok`); the allocator's index and the "
                   "heap's start are shown by a lemma of the same file where the count above says so (`module_heap`)")
             print("   NOT SAID by it: that the block the allocator returned is still allocated when the access runs "
-                  "(what the calls did to it is not followed), nor anything past the first twelve bytes of what a "
-                  "parameter held")
+                  "(neither what the calls did to it nor the function's own releases are followed); that the "
+                  "allocator's call came before the access; anything of an execution that reaches a call which "
+                  "does not return (`exec_r` asks every call for its end state), the accesses before that call "
+                  "included; anything past the first twelve bytes of what a parameter held")
+            print("   SO: rows E and E' are rows of their own and are added to no tier; a size is a constant below "
+                  "2^31, and a constant address is never a word of the free lists' table (48 to 99)")
             print(f"   loads and stores named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
                   f"not accepted {c['not accepted']}; out of time {c['out of time']}")
             print(f"   by source: the first twelve bytes past a local as it was at entry {by['P']}; past what a call of "

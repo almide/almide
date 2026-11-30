@@ -287,9 +287,24 @@ judge)
   else
     echo "== THE RULE ABOUT WHERE A VALUE CAME FROM DOES NOT COMPILE (its statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-prov.log"
   fi
+  # The acquire and the release statements (totalled beside the columns, in no tier) require
+  # four files more. They were in no chain here, and every such statement of the runs before this
+  # was answered "did not compile" (accepted: 0), which the totals printed as the rules' verdicts.
+  t0=$(date +%s)
+  if (cd proofs && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v \
+        && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v) > "$OUT/coqc-own.log" 2>&1; then
+    echo "== the files the acquire and the release statements require compile in $(( $(date +%s) - t0 )) s"
+  else
+    echo "== THE FILES THE ACQUIRE AND THE RELEASE STATEMENTS REQUIRE DO NOT COMPILE (those statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-own.log"
+  fi
   # `judge <dir> compile 1`: the rules are compiled and nothing is asked (the `control` mode
   # below compiles them this way).
   if [ "$SHARD" = compile ]; then exit 0; fi
+  # Does any kind of statement require a file no chain above compiled? Said before the kernel is
+  # asked, so that a rule whose every statement cannot compile is named and not just counted.
+  echo "== what the statements require:"
+  python3 -I "$YARD/statement_needs.py" "$PROOFS" "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" \
+    "$OUT/header" "$OUT/release" "$OUT/statictree" "$OUT/headerstart" "$OUT/headerfresh" "$OUT/through" "$OUT/prov" || true
   # The module statements (PV_) are WATCHED for the memory they hold: a shard of an earlier run
   # was shut down with its runner while it asked them (no message: memory, by the look of it),
   # and a runner shut down loses every answer of its shard. `watched <seconds> <kilobytes> <log>

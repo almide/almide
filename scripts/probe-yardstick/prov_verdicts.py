@@ -91,6 +91,12 @@ def main():
             # of the heap's start (an earlier form stated the allocator alone: `alloc_ok`)
             if "heap_ok:module_heapwasm" in text or "alloc_ok:is_allocatorwasm" in text:
                 tot["allocator shown"] += 1
+            else:
+                # The statement's lists read the allocator's index and the heap's start as given;
+                # with no lemma tying them to the module, nothing of the lists is counted.
+                tot["no lemma"] += 1
+                tot["rows asked"] += len({k for k, _byte in where[goal]})
+                continue
             asked_k = {k for k, _byte in where[goal]}
             read_k = set()
             for mt in (list(ROW.finditer(text)) or list(ROW5.finditer(text))):
@@ -114,8 +120,9 @@ def main():
           f"out of memory {tot['out of memory']}; no answer {tot['no answer']}")
     print(f"   in the accepted modules: {tot['functions with one result']} function(s) with one result, "
           f"{tot['summaries kept']} summary(ies) the kernel proposed and then checked")
-    print(f"   the allocator's index shown to name the proven allocator's body (`is_allocator`, a lemma of the same "
-          f"file): {tot['allocator shown']} of the {tot['accepted']} accepted module(s)")
+    print(f"   the allocator's index shown to name the proven allocator's body and the heap's start to be its "
+          f"frontier's (`module_heap`, a lemma of the same file): {tot['allocator shown']} of the {tot['accepted']} "
+          f"accepted module(s); accepted with no such lemma, and so with NOTHING of their lists counted: {tot['no lemma']}")
     named = tot["N"] + tot["P"] + tot["F"] + tot["M"] + tot["S"] + tot["C"] + tot["X"]
     print(f"   loads and stores with a constant offset, as the script lists them: {listed}; "
           f"of those the accepted statements name {named}:")
