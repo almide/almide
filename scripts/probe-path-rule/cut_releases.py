@@ -475,6 +475,21 @@ def main():
 
     rels = " ".join(str(r) for r in rel)
     asked = set()
+    fns_out = []
+
+    def print_fns():
+        # Every function body this reader reads, once a module: what the kernel checks the
+        # callees' facts on (proofs/GuardFrameExec.v's `firsts_ok`, `closed_trees`).
+        if fns_out:
+            return
+        fns_out.append(True)
+        for k in range(len(m.bodies)):
+            try:
+                fins = W.instructions(m, k)
+            except W.Unread:
+                continue
+            print(f"FNG {k + m.nimp} | {' '.join(str(b) for b in m.bytes[fins[0].at:fins[-1].end])}")
+
     for pos in sorted(frames):
         if pos >= len(m.bodies):
             continue
@@ -503,6 +518,7 @@ def main():
                         asked.add(f)
                         cins = W.instructions(m, f - m.nimp)
                         print(f"CALLEE {f} {first[f]} | {' '.join(str(b) for b in m.bytes[cins[0].at:cins[-1].end])}")
+                print_fns()
                 print(f"RELEASEF {pos} {pos + m.nimp} {alloc} {placed2}/{ncalls} | {rels} | {events2} | {certs2} | {body2} | "
                       f"{' '.join(str(f) for f in callees)}")
                 continue
@@ -535,20 +551,17 @@ def main():
             if got3 is None or got3[0] < ncalls:
                 continue
             # Who may assign the global, as cut_views.py reads it: the kernel checks the list
-            # against every body (GuardView.v's `rebinders_closed`) and counts the calls of this
-            # body that may (`rebind_points`: the statement asks for none).
+            # against the tree of every body (proofs/GuardFrameExec.v's `closed_trees`) and that
+            # no call of this body is of a listed function (`no_rebind_call`).
             if rebs is None:
                 try:
                     rebs = CV.rebinders(m)
-                except SystemExit:
+                except (SystemExit, W.Unread):
                     rebs = False
             if rebs is False:
                 continue
             w, table, bodies = rebs
-            if not gasked:
-                for f in sorted(bodies):
-                    _, fins = bodies[f]
-                    print(f"FNG {f} | {' '.join(str(b) for b in m.bytes[fins[0].at:fins[-1].end])}")
+            print_fns()
             if gl not in gasked:
                 gasked.add(gl)
                 reb = sorted(f for f in w if gl in w[f])

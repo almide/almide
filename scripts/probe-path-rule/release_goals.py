@@ -146,17 +146,32 @@ def first_goal(path, line, secs, first, callee):
     def lst(text):
         return f"[{'; '.join(text.split())}]"
 
-    stated = (f"release_frame_first [{'; '.join(first[2])}]\n  [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n"
+    # `D`: the functions of that kind THIS body calls (the signatures were changed for every one
+    # the module has; the others are in no call of this tree, so the rewriting is the same).
+    stated = (f"release_frame_first [{'; '.join(used.split())}]\n  [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n"
               f"  {lst(first[0])}\n  {lst(first[1])}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n  [{'; '.join(events)}]\n"
               f"  [{'; '.join(cs)}]\n  [{'; '.join(f'({f}, {lst(callee[f])})' for f in used.split())}]")
     # The control: the same certificates under the module's own signatures.
     plain = (f"release_frame_t [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n"
              f"  [{'; '.join(events)}]\n  [{'; '.join(cs)}]")
-    return pos, func, calls, used.split(), stated, plain
+    # On the bodies of the module's functions (proofs/GuardFrameExec.v): every function the
+    # signatures were changed for hands back its first parameter, and the body is the one
+    # listed under the frame's function.
+    firsts = f"firsts_ok {secs}\n  [{'; '.join(used.split())}] fns = true"
+    mine = f"tree_at {secs}\n  fns {func} = Some (tree_or_nil {secs}\n  {lst(body)})"
+    return pos, func, calls, used.split(), stated, plain, firsts, mine
 
 
 GLOBAL_HEAD = HEAD.replace("  GuardReleaseTree.\n",
                            "  GuardReleaseTree GuardReleaseTreeNone GuardPathAdequate GuardGlobalLocal GuardReleaseGlobal.\n")
+# The callees' facts on the bodies of the module's functions (`firsts_ok`, `closed_trees`,
+# `tree_at`: proofs/GuardFrameExec.v; `no_rebind_call`: proofs/GuardCalleeExec.v).
+EXEC_HEAD = "From AlmideTrust Require Import GuardCalleeExec GuardFrameExec.\n\n"
+
+
+def fns_term(gfns):
+    """Every function body the cutter printed, as a list of (index, body)."""
+    return "[" + ";\n   ".join(f"({f}, [{'; '.join(b.split())}])" for f, b in gfns.items()) + "]"
 
 
 def global_goal(path, line, secs, globs, gfns):
@@ -197,16 +212,17 @@ def global_goal(path, line, secs, globs, gfns):
     back = [c.replace(f"(RLocal {loc})", f"(RGlobal {g})") for c in cs]
     plain = (f"release_frame_t [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n"
              f"  [{'; '.join(events)}]\n  [{'; '.join(back)}]")
-    # Who may assign the global (GuardView.v): the list is closed against every body of the
-    # module, and no call of this body is a call that may.
+    # Who may assign the global (proofs/GuardFrameExec.v, on the TREE of every body): the list is
+    # closed against every function, no call of this body is of a listed function, and the body
+    # is the one listed under the frame's function.
     if g not in globs or not gfns:
         sys.exit(f"{path}: a RELEASEG line before its GLOBALG / FNG lines")
     ind, reb, tbl = globs[g]
     given = f"[{'; '.join(reb)}] {'true' if ind else 'false'}"
-    quiet = f"rebind_points {len(body.split()) + 1} {given}\n  {lst(body)} = 0%nat"
-    every = "; ".join(f"({f}, {lst(b)})" for f, b in gfns.items())
-    closed = f"rebinders_closed {g} {given} [{'; '.join(tbl)}]\n  [{every}] = true"
-    return pos, func, calls, f"global {g} as local {loc}", stated, plain, quiet, closed
+    quiet = f"no_rebind_call {given} (tree_or_nil {secs}\n  {lst(body)}) = true"
+    closed = f"closed_trees {secs}\n  {g} {given} [{'; '.join(tbl)}] fns = true"
+    mine = f"tree_at {secs}\n  fns {func} = Some (tree_or_nil {secs}\n  {lst(body)})"
+    return pos, func, calls, f"global {g} as local {loc}", stated, plain, quiet, closed, mine
 
 
 def main():
@@ -243,17 +259,26 @@ def main():
             if t[0] == "RELEASEF" and line.count("|") == 5:
                 if secs is None:
                     sys.exit(f"{path}: a RELEASEF line before the SECTIONS line")
-                pos, func, calls, used, stated, plain = first_goal(path, line, secs, first, callee)
-                key = hashlib.sha256(stated.encode()).hexdigest()
+                pos, func, calls, used, stated, plain, firsts, mine = first_goal(path, line, secs, first, callee)
+                if not gfns:
+                    sys.exit(f"{path}: a RELEASEF line before its FNG lines")
+                every = fns_term(gfns)
+                key = hashlib.sha256((stated + every).encode()).hexdigest()
                 if key not in known:
                     known[key] = f"FD_{count['FD']:05d}"
                     count["FD"] += 1
                     with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
-                        # `plain`: the file compiles only when the kernel also computes that the
-                        # rule REFUSES the same certificates under the module's own signatures:
-                        # an accepted file is a frame the reading of the callees decides.
-                        f.write(FIRST_HEAD + f"Example c : {stated}.\nProof.\n  unfold release_frame_first.\n"
+                        # The file compiles only when the kernel also computes that every
+                        # function the signatures were changed for hands back its first
+                        # parameter (`firsts`), that the body is the one listed under the
+                        # frame's function (`mine`), and that the rule REFUSES the same
+                        # certificates under the module's own signatures (`plain`): an accepted
+                        # file is a frame the reading of the callees decides.
+                        f.write(FIRST_HEAD + EXEC_HEAD + f"Definition fns : list (Z * list Z) :=\n  {every}.\n\n"
+                                + f"Example c : {stated}.\nProof.\n  unfold release_frame_first.\n"
                                 + "  split; [vm_compute; reflexivity |].\n" * 4 + "  vm_compute; reflexivity.\nQed.\n\n"
+                                + f"Example firsts : {firsts}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example mine : {mine}.\nProof. vm_compute. reflexivity. Qed.\n\n"
                                 + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n")
                 frows.append((known[key], label, pos, func, calls, "callee(s) " + ",".join(used)))
                 continue
@@ -272,22 +297,25 @@ def main():
             if t[0] == "RELEASEG" and line.count("|") == 7:
                 if secs is None:
                     sys.exit(f"{path}: a RELEASEG line before the SECTIONS line")
-                pos, func, calls, what, stated, plain, quiet, closed = global_goal(path, line, secs, globs, gfns)
-                key = hashlib.sha256((stated + quiet + closed).encode()).hexdigest()
+                pos, func, calls, what, stated, plain, quiet, closed, mine = global_goal(path, line, secs, globs, gfns)
+                every = fns_term(gfns)
+                key = hashlib.sha256((stated + quiet + closed + every).encode()).hexdigest()
                 if key not in known:
                     known[key] = f"GD_{count['GD']:05d}"
                     count["GD"] += 1
                     with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
                         # The file compiles only when the kernel also computes that the list of
-                        # the functions that may assign the global is closed against every body
-                        # (`closed`), that no call of this body is one that may (`quiet`), and
-                        # that the rule REFUSES the same certificates under the frame as it is
-                        # (`plain`).
-                        f.write(GLOBAL_HEAD + "From AlmideTrust Require Import GuardView.\n\n"
+                        # the functions that may assign the global is closed against the tree of
+                        # every body (`closed`), that no call of this body is of a listed
+                        # function (`quiet`), that the body is the one listed under the frame's
+                        # function (`mine`), and that the rule REFUSES the same certificates
+                        # under the frame as it is (`plain`).
+                        f.write(GLOBAL_HEAD + EXEC_HEAD + f"Definition fns : list (Z * list Z) :=\n  {every}.\n\n"
                                 + f"Example c : {stated}.\nProof.\n  unfold release_frame_global.\n"
                                 + "  split; [vm_compute; reflexivity |].\n" * 6 + "  vm_compute; reflexivity.\nQed.\n\n"
                                 + f"Example quiet : {quiet}.\nProof. vm_compute. reflexivity. Qed.\n\n"
                                 + f"Example closed : {closed}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example mine : {mine}.\nProof. vm_compute. reflexivity. Qed.\n\n"
                                 + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n")
                 frows.append((known[key], label, pos, func, calls, what))
                 continue
