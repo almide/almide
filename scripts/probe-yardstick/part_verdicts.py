@@ -39,7 +39,7 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)",
         "concat": "the routine that joins two strings (proofs/GuardPartConcat.v, `concat_ends`)",
         "streq": "the routine that says whether two strings are equal (proofs/GuardPartStrEq.v, `streq_ends`)",
-        "itoa": "the routine that writes a number in decimal (proofs/GuardPartItoa.v, `itoa_ends`)"}
+        "itoa": "the routine that writes a number in decimal (proofs/GuardPartItoa.v, `itoa_ends`, `itoa_digits`)"}
 
 
 def answers(d, goal):

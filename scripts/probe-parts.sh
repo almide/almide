@@ -47,9 +47,9 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTru
   echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
 fi
 echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v and GuardPartItoa.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "   what their fifteen closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...):"
+echo "   what their seventeen closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...; and the decimal routine's digits under the one hypothesis that the remainder instruction is the remainder, itoa_digits and module_itoa_digits):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's/^/   /'
-if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 15 ]; then
+if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 17 ]; then
   echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
 fi
 

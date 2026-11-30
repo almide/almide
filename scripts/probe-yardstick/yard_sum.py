@@ -719,8 +719,9 @@ def main():
                       "equal: a run that ends ends in a return, with memory as it was and the one value 1 when the "
                       "two lengths and every byte are the same, 0 when not (the two strings in the address space). "
                       "decimal: a run that ends leaves one value len, 1 to 20, and every byte outside the len bytes "
-                      "that end at address 48 as it was (which digits is not said: the remainder is an instruction "
-                      "the reference run gives no meaning to). NOT "
+                      "that end at address 48 as it was; and, under the one hypothesis that the remainder "
+                      "instruction -- which the reference run gives no meaning to -- is the signed remainder, those "
+                      "bytes are the number's text: its digits, no 0 in front, a `-` in front below 0. NOT "
                       "SAID: that a run ends; what the host does; what the function the join calls is or returns")
                 print("   1r      proofs/StructuralDropLayout.v, a release routine of the family below WITH ITS LAYOUT: the kernel "
                       "reads from the body the list of what the last reference hands on (a field's word to a routine; "
