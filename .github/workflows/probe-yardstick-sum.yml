@@ -1,0 +1,57 @@
+name: Probe — the yardstick's totals from the answers of an earlier run
+# A one-off measurement on its own branch. Not a gate. The totals job of the run named below
+# stopped on a missing answer file before it printed anything; the statements and every
+# shard's answers are that run's artifacts, summed here as they are.
+on:
+  push:
+    branches: [probe/yardstick-sum]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  FROM_RUN: "46350789273"
+
+jobs:
+  sum:
+    name: The two columns, from the answers of an earlier run
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the statements
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: yard-goals
+          path: ${{ runner.temp }}/yard
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download the four checks' verdicts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gates
+          path: ${{ runner.temp }}/yard
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+        continue-on-error: true
+      - name: Download every shard's answers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-*
+          path: ${{ runner.temp }}/rc
+          merge-multiple: true
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Sum
+        run: |
+          tar -C "$RUNNER_TEMP/yard" -xzf "$RUNNER_TEMP/yard/yard-goals.tgz"
+          [ ! -f "$RUNNER_TEMP/yard/gates.tgz" ] || tar -C "$RUNNER_TEMP/yard" -xzf "$RUNNER_TEMP/yard/gates.tgz"
+          n=0
+          for t in "$RUNNER_TEMP"/rc/rc-*.tgz; do
+            [ -e "$t" ] || continue
+            tar -C "$RUNNER_TEMP/yard" -xzf "$t"
+            n=$((n + 1))
+          done
+          echo "== answers from $n of 20 shard(s) of run $FROM_RUN"
+          bash scripts/probe-yardstick.sh sum "$RUNNER_TEMP/yard"
