@@ -15,7 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        # Shard 7 alone: the other seven answered in an earlier run of this workflow, and
+        # this one was shut down with its runner three times. Every compile is now watched
+        # for the memory it holds (scripts/probe-adequacy.sh, `watched`).
+        shard: [7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir

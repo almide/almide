@@ -464,28 +464,93 @@ tree)
   python3 -I "$TOOLS/tree_goals.py" "$OUT/adq" "${TREES[@]}" | sed 's/^/   /' || exit 1
   # A module's files one after another (they share M.vo, the module's bytes
   # and the bodies), the modules four at a time.
+  #
+  # Every compile is WATCHED: a shard of this run was shut down with its runner
+  # three times (no message: memory, by the look of it), and a runner that is
+  # shut down loses every answer of the shard. `watched <seconds> <kilobytes>
+  # <log> <command...>` looks at the command and everything it started five
+  # times a second and stops them at <seconds> (exit 124) or when they hold
+  # more than <kilobytes> resident (exit 96).
+  watched() {
+    local lim="$1" mem="$2" log="$3" pid stop=0 t1 fam kb pids q rc
+    shift 3
+    t1=$(date +%s)
+    "$@" > "$log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+      fam="$(ps -e -o pid=,ppid=,rss= | awk -v root="$pid" '
+        { pp[$1] = $2; r[$1] = $3 }
+        END { for (p in pp) { q = p; n = 0
+                              while (q != root && (q in pp) && n < 64) { q = pp[q]; n++ }
+                              if (q == root) { s += r[p]; l = l " " p } }
+              print s + 0 l }')"
+      read -r kb pids <<< "$fam"
+      if [ "${kb:-0}" -gt "$mem" ]; then stop=96
+      elif [ $(( $(date +%s) - t1 )) -ge "$lim" ]; then stop=124
+      fi
+      if [ "$stop" -ne 0 ]; then
+        for q in $pids "$pid"; do kill -9 "$q" 2>/dev/null; done
+        break
+      fi
+      sleep 0.2
+    done
+    wait "$pid" 2>/dev/null
+    rc=$?
+    [ "$stop" -ne 0 ] && rc=$stop
+    return "$rc"
+  }
+  export -f watched
+  export TLIM="${TREE_FILE_SECONDS:-600}"
+  export TMEM="${TREE_KB:-5500000}"
+  # The limit itself, checked before it is relied on: a compile that runs for
+  # seconds and holds more than a hundred megabytes, under a limit of 20 MB,
+  # must be stopped with 96; under the limit of this run it must end by itself.
+  mkdir -p "$OUT/watch"
+  cat > "$OUT/watch/Held.v" <<'HELD'
+From Stdlib Require Import List ZArith.
+Fixpoint spin (n : nat) (a : Z) : Z :=
+  match n with
+  | O => a
+  | S m => spin m (a + Z.of_nat (length (repeat a 1000000)))%Z
+  end.
+Eval vm_compute in (spin 60 0%Z).
+HELD
+  ( cd "$OUT/watch" && watched 120 20000 Held-small.log coqc -noglob Held.v ); small=$?
+  ( cd "$OUT/watch" && watched 120 "$TMEM" Held-run.log coqc -noglob Held.v ); own=$?
+  ( cd "$OUT/watch" && watched 1 "$TMEM" Held-time.log coqc -noglob Held.v ); timed=$?
+  echo "== the watch: a compile under a 20 MB limit ended with $small (96: stopped for memory); under this run's limit of $TMEM kB with $own (0: ended by itself); under a limit of one second with $timed (124: stopped for time)"
+  [ "$small" -eq 96 ] && [ "$own" -eq 0 ] && [ "$timed" -eq 124 ] || { echo "the watch does not do what the answers below rely on"; exit 1; }
   treemod() {
-    local d="$1" v c f t1 rc
+    local d="$1" v c f t1 rc s
     cd "$d" || return 0
     ls C_*.v > /dev/null 2>&1 || return 0
-    if ! { coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1 \
-           && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Wasm.v > Wasm.log 2>&1 \
-           && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W TreeOk.v > TreeOk.log 2>&1; }; then
-      for v in C_*.v; do echo "1 0" > "${v%.v}.rc"; done
+    rc=0
+    for s in M Wasm TreeOk; do
+      watched "$TLIM" "$TMEM" "$s.log" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$s.v"; rc=$?
+      [ "$rc" -eq 0 ] || break
+    done
+    if [ "$rc" -ne 0 ]; then
+      # stopped (96, 124) is kept apart from "did not compile" (1)
+      case "$rc" in 96|124) echo "$rc $s" > shared.stopped ;; *) rc=1 ;; esac
+      for v in C_*.v; do echo "$rc 0" > "${v%.v}.rc"; done
       return 0
     fi
     # the allocator and the heap's start: a module this does not compile for has
     # no statement that needs them (those files then do not compile either)
     if [ -f TreeHeap.v ]; then
-      coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W TreeHeap.v > TreeHeap.log 2>&1 || echo "1" > TreeHeap.failed
+      watched "$TLIM" "$TMEM" TreeHeap.log coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W TreeHeap.v || echo "1" > TreeHeap.failed
     fi
     for v in C_*.v; do
       c="${v%.v}"; f="${c#C_}"; f="${f%%_*}"
-      if [ ! -f "B_$f.vo" ] && ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v" > "B_$f.log" 2>&1; then
-        echo "1 0" > "$c.rc"; continue
+      if [ ! -f "B_$f.vo" ]; then
+        watched "$TLIM" "$TMEM" "B_$f.log" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v"; rc=$?
+        if [ "$rc" -ne 0 ]; then
+          case "$rc" in 96|124) : ;; *) rc=1 ;; esac
+          echo "$rc 0" > "$c.rc"; continue
+        fi
       fi
       t1=$(date +%s)
-      timeout "${TREE_FILE_SECONDS:-600}" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1
+      watched "$TLIM" "$TMEM" "$c.log" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v"
       rc=$?
       echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
       grep '^TREE ' "$c.log" > "$c.adq" || true
@@ -495,6 +560,9 @@ tree)
   t0=$(date +%s)
   find "$OUT/adq" -mindepth 1 -maxdepth 1 -type d | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'treemod "$1"' _ {}
   echo "== the kernel answered $(find "$OUT/adq" -name 'C_*.rc' | wc -l | tr -d ' ') file(s) in $(( $(date +%s) - t0 )) s; modules whose allocator was not shown to be the proven one: $(find "$OUT/adq" -name 'TreeHeap.failed' | wc -l | tr -d ' ')"
+  echo "== stopped for the memory they came to hold (limit $TMEM kB): $(find "$OUT/adq" -name 'C_*.rc' -exec grep -l '^96 ' {} + 2>/dev/null | wc -l | tr -d ' ') file(s); modules whose shared files were stopped: $(find "$OUT/adq" -name 'shared.stopped' | wc -l | tr -d ' ')"
+  find "$OUT/adq" -name 'C_*.rc' -exec grep -l '^96 ' {} + 2>/dev/null | head -n 12 | sed "s|^$OUT/adq/|   |"
+  find "$OUT/adq" -name 'shared.stopped' | head -n 12 | while IFS= read -r p; do echo "   $(basename "$(dirname "$p")"): $(cat "$p")"; done
   find "$OUT/adq" -name 'C_*.rc' -exec cat {} + | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
   python3 -I "$TOOLS/tree_verdicts.py" "$OUT/adq" "$OUT/mods" || exit 1
   ( cd "$OUT" && { echo adq/asks.tsv; echo adq/tree.tsv; find adq -name 'C_*.rc' -o -name 'C_*.adq' -o -name 'TreeHeap.failed'; } | tar -czf "tree-answers-${SHARD:-0}.tgz" -T - ) || exit 1

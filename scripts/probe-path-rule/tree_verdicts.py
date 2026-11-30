@@ -55,14 +55,15 @@ def main():
                         lines.add(tuple(x.strip('"') for x in t[1:]))
             said[key] = lines
             files["accepted to the end" if rc == "0" else "out of time" if rc in ("124", "137") else
-                  "no answer" if rc == "98" else "did not compile"] += 1
+                  "out of memory" if rc == "96" else "no answer" if rc == "98" else "did not compile"] += 1
         if label not in frames:
             frames[label] = frames_of(f"{mods}/{label}/a.anchors")
         col = "recorded" if int(pos) in frames[label] else "parts"
         func_lines = said[key]
         rc = rcs[key]
         if rc != "0":
-            ans = "out of time" if rc in ("124", "137") else "no answer"
+            # 96: the file (or a file it needs) was stopped for the memory it came to hold
+            ans = "out of time" if rc in ("124", "137") else "out of memory" if rc == "96" else "no answer"
         elif kind == "through":
             ans = "proved" if any(t[1] == "through" and t[2] == j for t in func_lines if len(t) >= 3) else "not proved"
         else:
@@ -82,13 +83,13 @@ def table(tot, n_all):
              "start": "header words at a parameter's start value (function_header_starts)",
              "fresh": "header words of a block the run allocated (function_header_fresh)",
              "through": "ranges inside a block the path allocated (function_through)"}
-    print(f"   {'rule':<66} {'column':<9} {'asked':>7} {'proved':>7} {'not proved':>11} {'out of time':>12} {'no answer':>10}")
+    print(f"   {'rule':<66} {'column':<9} {'asked':>7} {'proved':>7} {'not proved':>11} {'out of time':>12} {'out of memory':>14} {'no answer':>10}")
     for kind in ("static", "start", "fresh", "through"):
         for col in ("parts", "recorded"):
             c = tot[(kind, col)]
             n = sum(c.values())
             if n:
-                print(f"   {names[kind]:<66} {col:<9} {n:>7} {c['proved']:>7} {c['not proved']:>11} {c['out of time']:>12} {c['no answer']:>10}")
+                print(f"   {names[kind]:<66} {col:<9} {n:>7} {c['proved']:>7} {c['not proved']:>11} {c['out of time']:>12} {c['out of memory']:>14} {c['no answer']:>10}")
     allp = sum(c["proved"] for c in tot.values())
     print(f"   proved in all: {allp} of {n_all} access(es) (recorded {sum(c['proved'] for (k, col), c in tot.items() if col == 'recorded')}, "
           f"parts {sum(c['proved'] for (k, col), c in tot.items() if col == 'parts')})")
