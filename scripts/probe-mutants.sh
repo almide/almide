@@ -71,9 +71,16 @@ xargs -P "${JOBS:-4}" -L1 bash -c 'makeone "$0" "$1"' < "$OUT/names.txt"
 echo "== mutants made and their frames cut in $(( $(date +%s) - t0 )) s: $(cat "$OUT"/w/p*/sites.tsv 2> /dev/null | wc -l | tr -d ' ') mutant(s) of $(ls -d "$OUT"/w/p*/ 2> /dev/null | wc -l | tr -d ' ') program(s)"
 [ -s "$OUT/make-failed.txt" ] && { echo "   the maker failed on $(wc -l < "$OUT/make-failed.txt" | tr -d ' ') program(s):"; head -3 "$OUT/make-failed.txt"; head -5 "$OUT/w/$(head -1 "$OUT/make-failed.txt" | cut -d' ' -f1).log"; }
 
+# MUTANT_BUDGET_SECONDS (default: none): the time the kernel is asked in all. A statement not
+# reached by then is answered 97, which the reader counts as out of time (never as a refusal),
+# and the count of such statements is printed: a shard that ran into its job's time limit
+# before this existed left no line at all.
+if [ "${MUTANT_BUDGET_SECONDS:-0}" -gt 0 ]; then DEADLINE=$(( $(date +%s) + MUTANT_BUDGET_SECONDS )); else DEADLINE=0; fi
+export DEADLINE
 one() {
   local v="$1" c t1 rc
   c="${v%.v}"
+  if [ "$DEADLINE" -gt 0 ] && [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; return 0; fi
   t1=$(date +%s)
   timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
   rc=$?
@@ -85,6 +92,7 @@ t0=$(date +%s)
 # event is asked by the probes of the unchanged corpus, not of each mutant)
 find "$OUT/w" -name '*.v' ! -name 'TC_*' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 echo "== the kernel answered $(find "$OUT/w" -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
+echo "   not reached within the budget (answered 97, counted as out of time): $(find "$OUT/w" -name '*.rc' -exec cat {} + | awk '$1 == 97' | wc -l | tr -d ' ')"
 
 : > "$OUT/mutants.txt"
 for d in "$OUT"/w/p*/; do
