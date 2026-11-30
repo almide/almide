@@ -12,9 +12,8 @@
                        apart as GuardApart.v's `apart_l` reads the tree the
                        kernel makes from the module's own sections; and when
                        they are apart by a way out and both are handed what
-                       one local holds, no instruction from where the two
-                       ways part (`fork_l`) to the later call assigns that
-                       local;
+                       one local holds, no instruction between the two
+                       assigns that local;
 
      `release_frame_t` GuardReleaseNone.v's `release_frame`, and that;
 
@@ -28,13 +27,22 @@
    A frame GuardReleaseNone.v's `release_refused` refuses is refused here
    too (`release_refused_t`): the rule here accepts no more.
 
-   What it does NOT say. The condition on the local is computed and has NO
-   THEOREM: it is meant to keep a way out's release and the later one from
-   being releases of two different values under one name, and no statement
-   about a run says it does. It says nothing when a holder is a word of a
-   block, a global, or the event names nothing. And the rule reads NAMES,
-   not values, with or without sharing: `local.set 0` of another value and
-   then a release of local 0 is a release "of local 0" to it. That the record's one event stands for one release a turn of a
+   What it does NOT say. THE RULE READS NAMES, NOT VALUES, with or without
+   sharing: `local.set 0` of another value and then a release of local 0 is
+   a release "of local 0" to it. Two calls that share an event are NOT shown
+   to be handed one value, and they need not be: a variable assigned on a
+   way out (`x = f(x)` and then the scope's releases, as the compiler writes
+   every exit) holds another value there than at the function's end, and
+   one recorded release of the variable stands for whichever exit the run
+   takes. The condition on the local between the two calls is computed, has
+   no theorem, and is narrower than its earlier description here claimed
+   (it does not keep the two from being releases of two values). A check
+   from where the two ways part was tried and withdrawn: it refuses a
+   healthy frame of the corpus that assigns the variable inside the exit's
+   arm (spec/wasm_cross/block_line_collect, the function at position 14).
+   Whether the value a local was assigned is one the frame owns is not this
+   rule's to say. It says nothing either when a holder is a word of a block,
+   a global, or the event names nothing. That the record's one event stands for one release a turn of a
    loop is how the record is read, not a theorem. The reference run is this
    development's own definition. *)
 
@@ -66,38 +74,12 @@ Definition sets_between (tree : list node) (l : Z) (p q : nat) : bool :=
 (* Fuel for `apart_l`: it spends one unit a list element and one a block. *)
 Definition tfuel (tree : list node) : nat := S (S (2 * length (poss tree))).
 
-(* Where two calls PART: the byte of the outermost node that holds one of
-   `p`, `q` and not the other (the `if` or block whose way out one of them
-   stands on; the call itself when both stand in one list). Both ways run
-   through that node, and what a local holds there is what both would be
-   handed if nothing after it assigned the local. *)
-Fixpoint fork_l (k : nat) (ns : list node) (p q : nat) : option nat :=
-  match k with
-  | O => None
-  | S k' =>
-      match ns with
-      | [] => None
-      | n :: r =>
-          if inp p (poss1 n) && inp q (poss1 n) then
-            match n with
-            | NBlock _ _ body => fork_l k' body p q
-            | NLoop _ _ body => fork_l k' body p q
-            | NIf _ _ _ thn els =>
-                if inp p (poss thn) && inp q (poss thn) then fork_l k' thn p q
-                else if inp p (poss els) && inp q (poss els) then fork_l k' els p q
-                else None
-            | _ => None
-            end
-          else if inp p (poss1 n) || inp q (poss1 n) then Some (npos n)
-          else fork_l k' r p q
-      end
-  end.
-
 (* Two calls (at bytes `p` and `q`) with one event. Apart by a way out and
-   both handed what one local holds: no instruction from where they part to
-   the later of the two assigns that local. (Looking only BETWEEN the two
-   calls would miss an assignment inside the way out's own arm, before its
-   call: `a_local_assigned_on_the_way_out` below.) *)
+   both handed what one local holds: no instruction BETWEEN the two assigns
+   that local. This is a narrow check and not a guarantee that the two are
+   handed one value: an assignment inside the way out's own arm, before its
+   call, is not between them (`a_local_assigned_on_the_way_out` below), and
+   it should not be refused -- see there. *)
 Definition share_ok (tree : list node) (p q : nat) (cp cq : rcert) : bool :=
   negb (Nat.eqb p q)
   && match apart_l (tfuel tree) tree p q with
@@ -105,12 +87,7 @@ Definition share_ok (tree : list node) (p q : nat) (cp cq : rcert) : bool :=
      | Some (true, _) =>
          match cp, cq with
          | RNamed _ (RLocal l) _, RNamed _ (RLocal l') _ =>
-             match fork_l (tfuel tree) tree p q with
-             | Some c =>
-                 negb (sets_between tree l c (Nat.max p q))
-                 && negb (sets_between tree l' c (Nat.max p q))
-             | None => false
-             end
+             negb (sets_between tree l p q) && negb (sets_between tree l' p q)
          | _, _ => true
          end
      | None => false
@@ -319,19 +296,21 @@ Example not_when_the_local_is_assigned_between :
        [ RNamed 0%nat (RLocal 0) 4%nat; RNamed 0%nat (RLocal 0) 14%nat ] = false.
 Proof. split; vm_compute; reflexivity. Qed.
 
-(* The assignment INSIDE the way out, before its call: `local.get 1 ; if ;
-   local.get 2 ; local.set 0 ; local.get 0 ; call 1 ; return ; end ;
-   local.get 0 ; call 1 ; end`. On the way out the release "of local 0" is
-   of what local 2 held. No instruction BETWEEN the two calls assigns local
-   0; one between where they part (the `if`, byte 2) and the later call
-   does. The walk over the bytes shares; the tree does not. *)
+(* THE LIMIT, AS AN EXAMPLE. The assignment INSIDE the way out, before its
+   call: `local.get 1 ; if ; local.get 2 ; local.set 0 ; local.get 0 ;
+   call 1 ; return ; end ; local.get 0 ; call 1 ; end`. On the way out the
+   release "of local 0" is of what local 2 held; at the end it is of what
+   local 0 held on entry. One recorded release of local 0, and BOTH RULES
+   ACCEPT. Nothing here tells a move of local 2's value into local 0 (the
+   healthy reading: the variable was assigned on that way) from a second
+   release of a value local 2 still owns. *)
 Example a_local_assigned_on_the_way_out :
   release_frame [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
     [ 32; 1; 4; 64; 32; 2; 33; 0; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 11 ] [ Some 0 ]
     [ RNamed 0%nat (RLocal 0) 8%nat; RNamed 0%nat (RLocal 0) 14%nat ] = true
   /\ release_frame_t [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
        [ 32; 1; 4; 64; 32; 2; 33; 0; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 11 ] [ Some 0 ]
-       [ RNamed 0%nat (RLocal 0) 8%nat; RNamed 0%nat (RLocal 0) 14%nat ] = false.
+       [ RNamed 0%nat (RLocal 0) 8%nat; RNamed 0%nat (RLocal 0) 14%nat ] = true.
 Proof. split; vm_compute; reflexivity. Qed.
 
 (* The two arms of an `if`, inside a loop: `loop ; local.get 1 ; if ;
