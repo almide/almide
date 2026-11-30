@@ -80,9 +80,11 @@ jobs:
           echo "== the kept corpus of run $FROM_RUN: $(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | wc -l | tr -d ' ') module(s)"
       - name: Write the module statements again and ask the kernel
         run: bash scripts/probe-yardstick.sh reprov "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
+      - name: Ask which functions are bodies of the release family
+        run: bash scripts/probe-drop-family.sh "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
       - name: Sum
         run: |
-          echo "== every answer below is run $FROM_RUN's, but the module statements': those were written and asked again here at $(cat "$RUNNER_TEMP/yard/revision-reprov.txt")"
+          echo "== every answer below is run $FROM_RUN's, but the module statements' and the release family's: those were written and asked here at $(cat "$RUNNER_TEMP/yard/revision-reprov.txt")"
           bash scripts/probe-yardstick.sh sum "$RUNNER_TEMP/yard"
       - name: Upload the module statements' answers
         if: always()

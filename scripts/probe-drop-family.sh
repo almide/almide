@@ -33,13 +33,13 @@ if ! (cd proofs && coqc -Q . AlmideTrust Subset.v && coqc -Q . AlmideTrust Owner
       && coqc -Q . AlmideTrust RuntimeModel.v && coqc -Q . AlmideTrust LargeList.v \
       && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
       && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
-      && coqc -Q . AlmideTrust StructuralShipped.v && coqc -Q . AlmideTrust StructuralDrop.v) > "$OUT/coqc.log" 2>&1; then
-  echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
+      && coqc -Q . AlmideTrust StructuralShipped.v && coqc -Q . AlmideTrust StructuralDrop.v) > "$OUT/coqc-drop.log" 2>&1; then
+  echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc-drop.log"; exit 1
 fi
 echo "== the spine's routine files and proofs/StructuralDrop.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
 echo "   what StructuralDrop.v's three closing theorems stand on (\`Print Assumptions\`):"
-grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 3 | sed 's/^/   /'
-[ "$(grep -c 'Closed under the global context' "$OUT/coqc.log")" -ge 3 ] || { echo "an assumption is printed"; tail -n 20 "$OUT/coqc.log"; exit 1; }
+grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-drop.log" | tail -n 3 | sed 's/^/   /'
+[ "$(grep -c 'Closed under the global context' "$OUT/coqc-drop.log")" -ge 3 ] || { echo "an assumption is printed"; tail -n 20 "$OUT/coqc-drop.log"; exit 1; }
 
 SPECS=()
 while IFS= read -r w; do
@@ -67,14 +67,14 @@ export -f one
 # another function than the one named, and `dec_ok` is refused).
 first="$(find "$OUT/drop" -maxdepth 1 -name 'DR_*.v' | sort | head -n 1)"
 [ -n "$first" ] || { echo "no statement was written"; exit 1; }
-mkdir -p "$OUT/ctl"
-awk '/^Definition FR : Z := / { n = $6; sub(/\.$/, "", n); print "Definition FR : Z := " (n + 1) "."; next } { print }' "$first" > "$OUT/ctl/Forged.v"
-grep -q '^Definition FR : Z := ' "$OUT/ctl/Forged.v" && ! cmp -s "$first" "$OUT/ctl/Forged.v" || { echo "the control's statement was not made"; exit 1; }
-timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$OUT/ctl/Forged.v" > "$OUT/ctl/Forged.log" 2>&1; forged=$?
-cp "$first" "$OUT/ctl/Honest.v"
-timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$OUT/ctl/Honest.v" > "$OUT/ctl/Honest.log" 2>&1; honest=$?
+mkdir -p "$OUT/ctl-drop"
+awk '/^Definition FR : Z := / { n = $6; sub(/\.$/, "", n); print "Definition FR : Z := " (n + 1) "."; next } { print }' "$first" > "$OUT/ctl-drop/Forged.v"
+grep -q '^Definition FR : Z := ' "$OUT/ctl-drop/Forged.v" && ! cmp -s "$first" "$OUT/ctl-drop/Forged.v" || { echo "the control's statement was not made"; exit 1; }
+timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$OUT/ctl-drop/Forged.v" > "$OUT/ctl-drop/Forged.log" 2>&1; forged=$?
+cp "$first" "$OUT/ctl-drop/Honest.v"
+timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$OUT/ctl-drop/Honest.v" > "$OUT/ctl-drop/Honest.log" 2>&1; honest=$?
 echo "== the control: $(basename "$first") as written ended with $honest (0: accepted); with the free's index changed by one, with $forged (not 0: refused)"
-if [ "$honest" -ne 0 ] || [ "$forged" -eq 0 ]; then echo "THE CONTROL FAILED"; tail -n 12 "$OUT/ctl/Forged.log"; exit 1; fi
+if [ "$honest" -ne 0 ] || [ "$forged" -eq 0 ]; then echo "THE CONTROL FAILED"; tail -n 12 "$OUT/ctl-drop/Forged.log"; exit 1; fi
 
 t0=$(date +%s)
 find "$OUT/drop" -maxdepth 1 -name 'DR_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
