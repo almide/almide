@@ -22,11 +22,15 @@
                                execution, or what a call of it with `n` on
                                top of its stack left in the execution.
 
-   What it does NOT say: that function `alloc` is the allocator (it is the
-   index the statement is given; GuardFunction.v's `is_allocator` is the
-   statement that would say so, and it is not asked here); and what
-   GuardProv.v's header lists (among it: that a block asked `n` bytes for
-   has twelve and `n`). A function `module_tree` reads no tree for is, to
+   What it does NOT say: that function `alloc` is the allocator and `hp` the
+   heap's start. They are the numbers the statement is given, and they are in
+   no hypothesis of the theorems here: GuardFunction.v's `module_heap` says it
+   of a module, and the file a module's statement is written in
+   (scripts/probe-yardstick/prov_goals.py) proves that lemma BESIDE the
+   statement; the totals count a module's lists only when it is there. And
+   what GuardProv.v's header lists (among it: that a block asked `n` bytes for
+   has twelve and `n`, and everything about an execution that reaches a call
+   which does not return). A function `module_tree` reads no tree for is, to
    `exec_r`, a function not accounted for. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.

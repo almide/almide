@@ -54,10 +54,13 @@
                     EACH of them allows (`reach_of`): twelve bytes past what
                     a local held at entry or a call of the allocator left;
                     twelve and `n` bytes past what a call of the allocator
-                    with `n` on top of its stack left; and, past a constant
-                    from 0 to `hp`, as far as `hp` (the number the statement
-                    is given as the heap's start: the bytes touched then end
-                    at or below it; `reach_const`).
+                    with `n` on top of its stack left, for `n` below 2^31
+                    (`reach_sized`); and, past a constant, as far as `hp`
+                    when the constant is 100 or more (the number the
+                    statement is given as the heap's start: the bytes
+                    touched then end at or below it), or as far as 48 when
+                    it is 48 or less: never a byte of the free lists' table,
+                    which is the thirteen words from 48 (`reach_const`).
 
    `propose`, `collect` and `note_col` compute what to state (summaries, the
    accesses to list). Nothing is proved of them and nothing rests on them:
@@ -67,7 +70,15 @@
    block, that a block it was asked `n` bytes for has twelve and `n` bytes
    (the numbers 12 and `12 + n` are `reach_of`'s, a definition of this file:
    the allocator's own body is not read here), and that the block is still
-   live at the access (a release by a call in between is not looked for). A
+   live at the access (a release is not looked for: not by a call in between,
+   and not by the function itself, so an access just after the function's own
+   release of the block, or through an address a growing routine has moved
+   away from, is listed all the same). That the allocator's call came BEFORE
+   the access is not in the statement either (`alloc_in` finds it somewhere in
+   the execution). And of an execution that reaches a call which does not
+   return, NOTHING is said, the accesses before that call included: `exec_r`
+   asks every call for its end state (a trap has none), and there is no form
+   of the theorem "up to that state". A
    parameter's entry value is whatever the caller passed. An access listed
    under two sizes is within the smaller. That `hp` is the heap's start is
    not said here (GuardFunction.v's `module_heap` says it of a module, and a
@@ -1206,8 +1217,11 @@ Definition reach_of (hp : Z) (r : src) : option Z :=
   match r with
   | SFresh => Some 12
   | SParam _ => Some 12
-  | SSized n => if 0 <=? n then Some (12 + n) else None
-  | SConst c => if (0 <=? c) && (c <=? hp) then Some (hp - c) else None
+  | SSized n => if (0 <=? n) && (n <? 2147483648) then Some (12 + n) else None
+  | SConst c =>
+      if (100 <=? c) && (c <=? hp) then Some (hp - c)
+      else if (0 <=? c) && (c <=? 48) then Some (48 - c)
+      else None
   end.
 
 Definition fits (hp off wd : Z) (r : src) : bool :=
@@ -1258,14 +1272,47 @@ Proof.
   intros hp tree want H w Hw. unfold within_all in H. cbv zeta in H. rewrite forallb_forall in H. exact (H w Hw).
 Qed.
 
-(* What `reach_of` gives a constant: the bytes touched end at or below `hp`. *)
+(* What `reach_of` gives a constant: the bytes touched lie from 100 up and end at
+   or below `hp`, or end at or below 48. The free lists' table (thirteen words
+   from 48, as in every shipped module: StructuralRuntime.v's `free_body 48`) is
+   in neither, so an access a statement lists at a constant is not an access of
+   that table. *)
 Lemma reach_const : forall hp c b off wd,
-  reach_of hp (SConst c) = Some b -> off + wd <= b -> 0 <= c /\ c + off + wd <= hp.
+  reach_of hp (SConst c) = Some b -> off + wd <= b -> 0 <= off ->
+  0 <= c /\ ((100 <= c + off /\ c + off + wd <= hp) \/ c + off + wd <= 48).
 Proof.
-  intros hp c b off wd H Hle. cbn [reach_of] in H.
-  destruct ((0 <=? c) && (c <=? hp)) eqn:E; [| discriminate H]. injection H as <-.
-  apply andb_prop in E. destruct E as [E0 _]. apply Z.leb_le in E0. split; lia.
+  intros hp c b off wd H Hle Hoff. cbn [reach_of] in H.
+  destruct ((100 <=? c) && (c <=? hp)) eqn:E.
+  - assert (Hb : b = hp - c) by (inversion H; reflexivity). subst b.
+    apply andb_prop in E. destruct E as [E0 _]. apply Z.leb_le in E0.
+    split; [lia | left; lia].
+  - destruct ((0 <=? c) && (c <=? 48)) eqn:E2; [| discriminate H].
+    assert (Hb : b = 48 - c) by (inversion H; reflexivity). subst b.
+    apply andb_prop in E2. destruct E2 as [E0 _]. apply Z.leb_le in E0.
+    split; [lia | right; lia].
 Qed.
+
+(* What it gives an allocation of the constant size `n`: `n` is below 2^31, so
+   the allocator's own arithmetic on it (`(n + 15) and -4`, 32 bits) does not
+   wrap. A constant that reads as 2^31 or more is taken as no size. *)
+Lemma reach_sized : forall hp n b,
+  reach_of hp (SSized n) = Some b -> 0 <= n < 2147483648 /\ b = 12 + n.
+Proof.
+  intros hp n b H. cbn [reach_of] in H.
+  destruct ((0 <=? n) && (n <? 2147483648)) eqn:E; [| discriminate H].
+  assert (Hb : b = 12 + n) by (inversion H; reflexivity).
+  apply andb_prop in E. destruct E as [E0 E1]. apply Z.leb_le in E0. apply Z.ltb_lt in E1. split; [lia | exact Hb].
+Qed.
+
+Example a_size_that_reads_as_minus_one_is_no_size :
+  reach_of 1000 (SSized 4294967295) = None /\ reach_of 1000 (SSized 16) = Some 28.
+Proof. split; reflexivity. Qed.
+
+(* 60 is a word of the free lists' table; 44 + 8 reaches into it; 44 and 100 do not. *)
+Example the_free_lists_table_is_never_within_reach :
+  fits 70000 0 4 (SConst 60) = false /\ fits 70000 8 4 (SConst 44) = false
+  /\ fits 70000 0 4 (SConst 44) = true /\ fits 70000 0 4 (SConst 100) = true.
+Proof. repeat split; reflexivity. Qed.
 
 (* ══ THROUGH THE CALLS ═════════════════════════════════════════════════ *)
 
