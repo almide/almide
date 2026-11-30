@@ -131,7 +131,7 @@ Lemma x_sm_ok : forall x l, sm_of ex_sm x = Some l -> x <> 1 ->
   0 <= x
   /\ exists tree n R,
        x_trees x = Some tree
-       /\ seqa (an1 (sma 1 (sm_of ex_sm)) 3 note_none) tree (init n) = Some R
+       /\ seqa (an1 1 (sm_of ex_sm) 3 note_none) tree (init n) = Some R
        /\ exit_ok l R = true.
 Proof.
   intros x l H _. cbn [sm_of ex_sm fst snd] in H. destruct (7 =? x) eqn:E; [| discriminate H].
@@ -140,25 +140,41 @@ Proof.
   split; [vm_compute; reflexivity | vm_compute; reflexivity].
 Qed.
 
+(* What the checker accepts of the address at byte 16: what an allocation
+   left (the callee's own), or what the allocation called with 16 left (the
+   caller's, handed back by the callee). *)
 Theorem x_claim : forall x v,
   In (16%nat, x) x_tr -> nth_error (cstk x) 0 = Some v ->
-  from (cloc x_s) (alloc_in xuo xbo x_trees [] 1 2 5 x_O 20 x_s x_tr x_o) [SFresh] v.
+  from (cloc x_s) (alloc_in xuo xbo x_trees [] 1 2 5 x_O 20 x_s x_tr x_o)
+       (alloc_in_sz xuo xbo x_trees [] 1 2 5 x_O 20 x_s x_tr x_o) [SFresh; SSized 16] v.
 Proof.
   intros x v Hx Hn.
-  assert (Ha : exists R, seqa (an1 (sma 1 (sm_of ex_sm)) 3 (note_chk [(16%nat, 0%nat, [SFresh])]))
+  assert (Ha : exists R, seqa (an1 1 (sm_of ex_sm) 3 (note_chk [(16, 0%nat, [SFresh; SSized 16])]))
                               x_caller (init 1) = Some R) by (eexists; vm_compute; reflexivity).
   destruct Ha as [R Ha].
   destruct (prov_exec xuo xbo x_trees [] 1 (sm_of ex_sm) 3 x_sm_ok 2 5 x_O 20 x_s x_tr x_o x_exec
-              (note_chk [(16%nat, 0%nat, [SFresh])]) (note_chk_stk _) x_caller 1%nat R eq_refl Ha)
+              (note_chk [(16, 0%nat, [SFresh; SSized 16])]) (note_chk_stk _) x_caller 1%nat R eq_refl Ha)
     as [Hnoted _].
-  exact (noted_chk _ _ _ x_tr Hnoted 16%nat 0%nat [SFresh] x v (or_introl eq_refl) Hx Hn).
+  exact (noted_chk _ _ _ _ x_tr Hnoted 16%nat 0%nat [SFresh; SSized 16] x v (or_introl eq_refl) Hx Hn).
 Qed.
 
 Theorem x_whole : alloc_in xuo xbo x_trees [] 1 2 5 x_O 20 x_s x_tr x_o 1000.
 Proof.
   destruct x_reached as (x & Hx & Hn). destruct (x_claim x 1000 Hx Hn) as (r & Hr & Hv).
-  destruct Hr as [<- | []]. exact Hv.
+  destruct Hr as [<- | [<- | []]]; cbn [is_src] in Hv; [exact Hv |].
+  exact (alloc_in_sz_in xuo xbo x_trees [] 1 2 5 x_O 20 x_s x_tr x_o 16 1000 Hv).
+Qed.
+
+(* And the sized source is not empty either: in this execution the
+   allocator was called with 16 on top of the stack (byte 2) and left 1000. *)
+Theorem x_sized : alloc_in_sz xuo xbo x_trees [] 1 2 5 x_O 20 x_s x_tr x_o 16 1000.
+Proof.
+  cbn [alloc_in_sz]. exists x_caller. split; [reflexivity |]. left.
+  eexists 2%nat, 1%nat, _, _. split; [vm_compute; left; reflexivity |].
+  split; [unfold x_tr; vm_compute; right; left; reflexivity |].
+  split; reflexivity.
 Qed.
 
 Print Assumptions x_exec.
 Print Assumptions x_whole.
+Print Assumptions x_sized.

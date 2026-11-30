@@ -13,6 +13,13 @@
      `SFresh`     what a call of the allocator left, in this function's run
                   or in the run of a function it called, as deep as the
                   execution goes
+     `SSized n`   the same, of a call of the allocator that had `n` on top
+                  of the stack it was called on (the allocator takes one
+                  operand: the size asked for). A call of the allocator
+                  leaves this when the description has the constant `n` on
+                  top of the stack, and `SFresh` otherwise.
+     `SConst c`   the constant `c` (an `i32.const` or an `i64.const`): there
+                  for the size above; no access is listed at a constant.
 
    `an1` / `seqa an1` run a tree on a description of the state: per local
    and per stack slot, a list of sources the value is one of, or nothing
@@ -42,21 +49,26 @@
      `prov_frame_exec`   the same on the bodies of a module: `sums_ok` is a
                     computation the kernel runs on the listed bodies, and
                     `prov_ok` one it runs on the function's; then at every
-                    listed load or store of the first twelve bytes past its
-                    address, the address is what one of the named locals
-                    held at entry or what a call of the allocator left in
-                    this execution.
+                    listed load or store, the address is one of the named
+                    sources, and the access reaches no further past it than
+                    EACH of them allows (`reach_of`): twelve bytes past what
+                    a local held at entry or a call of the allocator left;
+                    twelve and `n` bytes past what a call of the allocator
+                    with `n` on top of its stack left.
 
    `propose`, `collect` and `note_col` compute what to state (summaries, the
    accesses to list). Nothing is proved of them and nothing rests on them:
    what they return is checked by `sums_ok` and `prov_ok`.
 
    What it does NOT say. Position only: that the allocator hands out a
-   block, how long that block is, and that it is still live at the access
-   are not said (a release by a call in between is not looked for). A
-   parameter's entry value is whatever the caller passed. `exec_r` is
-   GuardCalleeExec.v's own account of a call; the reference run is this
-   development's own definition. *)
+   block, that a block it was asked `n` bytes for has twelve and `n` bytes
+   (the numbers 12 and `12 + n` are `reach_of`'s, a definition of this file:
+   the allocator's own body is not read here), and that the block is still
+   live at the access (a release by a call in between is not looked for). A
+   parameter's entry value is whatever the caller passed. An access listed
+   under two sizes is within the smaller. `exec_r` is GuardCalleeExec.v's
+   own account of a call; the reference run is this development's own
+   definition. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -69,23 +81,30 @@ Open Scope Z_scope.
 
 Inductive src : Type :=
   | SFresh
-  | SParam (i : nat).
+  | SParam (i : nat)
+  | SConst (c : Z)
+  | SSized (n : Z).
 
 Definition src_eqb (a b : src) : bool :=
   match a, b with
   | SFresh, SFresh => true
   | SParam i, SParam j => Nat.eqb i j
+  | SConst c, SConst d => c =? d
+  | SSized n, SSized m => n =? m
   | _, _ => false
   end.
 
 Lemma src_eqb_eq : forall a b, src_eqb a b = true -> a = b.
 Proof.
-  intros [|i] [|j] H; cbn in H; try discriminate H; [reflexivity |].
-  apply Nat.eqb_eq in H. subst j. reflexivity.
+  intros [|i|c|n] [|j|d|m] H; cbn in H; try discriminate H.
+  - reflexivity.
+  - apply Nat.eqb_eq in H. subst j. reflexivity.
+  - apply Z.eqb_eq in H. subst d. reflexivity.
+  - apply Z.eqb_eq in H. subst m. reflexivity.
 Qed.
 
 Lemma src_eqb_refl : forall a, src_eqb a a = true.
-Proof. intros [|i]; cbn; [reflexivity | apply Nat.eqb_refl]. Qed.
+Proof. intros [|i|c|n]; cbn; [reflexivity | apply Nat.eqb_refl | apply Z.eqb_refl | apply Z.eqb_refl]. Qed.
 
 (* `None`: nothing known. `Some l`: one of `l`. *)
 Definition aval : Type := option (list src).
@@ -198,7 +217,7 @@ Definition aplain (i : plain) (a : ast) : option ast :=
   | QSet x => match st with v :: r => Some (mkA (aset ls x v) r) | [] => None end
   | QTee x => match st with v :: r => Some (mkA (aset ls x v) (v :: r)) | [] => None end
   | QGGet _ => Some (mkA ls (None :: st))
-  | QConst _ => Some (mkA ls (None :: st))
+  | QConst c => Some (mkA ls (Some [SConst c] :: st))
   | QFConst _ => Some (mkA ls (None :: st))
   | QGSet _ => match st with _ :: r => Some (mkA ls r) | [] => None end
   | QDrop => match st with _ :: r => Some (mkA ls r) | [] => None end
@@ -319,10 +338,18 @@ Section Prov.
    stands for. *)
 Variable loc0 : Z -> Z.
 Variable FR : Z -> Prop.
+(* What `SSized n` stands for: what a call of the allocator left when the
+   top of the stack it was called on was `n`. *)
+Variable FRS : Z -> Z -> Prop.
 
 Variable uo : Z -> Z -> Z.
 Variable bo : Z -> Z -> Z -> Z.
 Variable O : orc.
+
+(* The allocator. A call of it is not read through a summary: what it leaves
+   is `SSized n` when the description has the constant `n` on top of the
+   stack, and `SFresh` otherwise. *)
+Variable alloc : Z.
 
 (* The summaries: per function, the sources each result is one of. *)
 Variable sm : Z -> option (list src).
@@ -341,6 +368,8 @@ Definition is_src (r : src) (v : Z) : Prop :=
   match r with
   | SFresh => FR v
   | SParam i => v = loc0 (Z.of_nat i)
+  | SConst c => v = c
+  | SSized n => FRS n v
   end.
 
 Definition from (l : list src) (v : Z) : Prop := exists r, In r l /\ is_src r v.
@@ -543,7 +572,8 @@ Proof.
   - (* global.set *)
     destruct st as [|v r]; [discriminate Ha |]. injection Ha as <-.
     destruct stk as [|c w]; [discriminate Hp |]. injection Hp as <-. split; [exact Hl | exact (proj2 Hs)].
-  - (* const *) injection Ha as <-. injection Hp as <-. split; [exact Hl | split; [exact I | exact Hs]].
+  - (* const *) injection Ha as <-. injection Hp as <-. split; [exact Hl |]. split; [| exact Hs].
+    eexists. split; [left; reflexivity | reflexivity].
   - (* float const *) injection Ha as <-. injection Hp as <-. split; [exact Hl | split; [exact I | exact Hs]].
   - (* unary *)
     destruct st as [|v r]; [discriminate Ha |]. injection Ha as <-.
@@ -585,54 +615,84 @@ Definition asrc (np : nat) (st : list aval) (r : src) : aval :=
   match r with
   | SFresh => Some [SFresh]
   | SParam j => if (j <? np)%nat then nth (np - 1 - j) st None else None
+  | SConst c => Some [SConst c]
+  | SSized n => Some [SSized n]
+  end.
+
+(* What a call of the allocator leaves: sized by the constant the
+   description has on top of the stack, if it has one. *)
+Definition asized (st : list aval) : aval :=
+  match st with
+  | Some [SConst n] :: _ => Some [SSized n]
+  | _ => Some [SFresh]
   end.
 
 Definition acall (x : Z) (np : nat) (st : list aval) : aval :=
-  match sm x with
-  | Some l => fold_right (fun r acc => ajoin (asrc np st r) acc) (Some []) l
-  | None => None
-  end.
+  if x =? alloc then asized st
+  else
+    match sm x with
+    | Some l => fold_right (fun r acc => ajoin (asrc np st r) acc) (Some []) l
+    | None => None
+    end.
 
 Definition pushed (x : Z) (np nr : nat) (st : list aval) : list aval :=
   (if Nat.eqb nr 1 then [acall x np st] else repeat (@None (list src)) nr) ++ skipn np st.
 
 (* What a call of `x` on the stack `stk` left is within `x`'s summary. *)
-Definition call_ok (x : Z) (np : nat) (stk : list Z) (v : Z) : Prop :=
-  match sm x with
-  | Some l =>
-      exists r, In r l /\ match r with
-                          | SFresh => FR v
-                          | SParam j => (j < np)%nat -> v = nth (np - 1 - j) stk 0
-                          end
-  | None => True
+Definition src_ok (np : nat) (stk : list Z) (v : Z) (r : src) : Prop :=
+  match r with
+  | SFresh => FR v
+  | SParam j => (j < np)%nat -> v = nth (np - 1 - j) stk 0
+  | SConst c => v = c
+  | SSized n => FRS n v
   end.
+
+Definition call_ok (x : Z) (np : nat) (stk : list Z) (v : Z) : Prop :=
+  if x =? alloc then FR v /\ forall n rest, stk = n :: rest -> FRS n v
+  else
+    match sm x with
+    | Some l => exists r, In r l /\ src_ok np stk v r
+    | None => True
+    end.
 
 Definition calls_ok (cs : list (nat * Z * nat * nat)) (t : trace) : Prop :=
   forall q x np y, In (q, x, np, 1%nat) cs -> In (q, y) t ->
   call_ok x np (cstk y) (oval O (cev y) 0%nat).
 
 Lemma asrc_sound : forall np st stk r v,
-  stk_sim st stk ->
-  match r with
-  | SFresh => FR v
-  | SParam j => (j < np)%nat -> v = nth (np - 1 - j) stk 0
-  end ->
-  gam (asrc np st r) v.
+  stk_sim st stk -> src_ok np stk v r -> gam (asrc np st r) v.
 Proof.
-  intros np st stk [|j] v Hs H; cbn [asrc].
+  intros np st stk [|j|c|n] v Hs H; cbn [asrc]; cbn [src_ok] in H.
   - exists SFresh. split; [left; reflexivity | exact H].
   - destruct (j <? np)%nat eqn:E; [| exact I]. apply Nat.ltb_lt in E. rewrite (H E).
     exact (stk_sim_nth st stk (np - 1 - j) Hs).
+  - exists (SConst c). split; [left; reflexivity | exact H].
+  - exists (SSized n). split; [left; reflexivity | exact H].
+Qed.
+
+Lemma asized_sound : forall st stk v,
+  FR v -> (forall n rest, stk = n :: rest -> FRS n v) -> stk_sim st stk -> gam (asized st) v.
+Proof.
+  intros st stk v Hf Hz Hs.
+  assert (Hfresh : gam (Some [SFresh]) v) by (exists SFresh; split; [left; reflexivity | exact Hf]).
+  unfold asized. destruct st as [|[l|] st']; try exact Hfresh.
+  destruct l as [|r l]; [exact Hfresh |].
+  destruct r as [|j|n|m]; destruct l as [|r2 l]; try exact Hfresh.
+  destruct stk as [|c w]; [destruct Hs |]. destruct Hs as [G _].
+  destruct G as (r & [<- | []] & Hv). cbn [is_src] in Hv. subst c.
+  exists (SSized n). split; [left; reflexivity | exact (Hz n w eq_refl)].
 Qed.
 
 Lemma acall_sound : forall x np st stk v,
   call_ok x np stk v -> stk_sim st stk -> gam (acall x np st) v.
 Proof.
-  intros x np st stk v H Hs. unfold call_ok in H. unfold acall. destruct (sm x) as [l|]; [| exact I].
-  destruct H as (r & Hr & Hv). induction l as [|r0 l IH]; [destruct Hr |].
-  cbn [fold_right]. destruct Hr as [-> | Hr].
-  - apply ajoin_l. exact (asrc_sound np st stk r v Hs Hv).
-  - apply ajoin_r. exact (IH Hr).
+  intros x np st stk v H Hs. unfold call_ok in H. unfold acall. destruct (x =? alloc).
+  - destruct H as [Hf Hz]. exact (asized_sound st stk v Hf Hz Hs).
+  - destruct (sm x) as [l|]; [| exact I].
+    destruct H as (r & Hr & Hv). induction l as [|r0 l IH]; [destruct Hr |].
+    cbn [fold_right]. destruct Hr as [-> | Hr].
+    + apply ajoin_l. exact (asrc_sound np st stk r v Hs Hv).
+    + apply ajoin_r. exact (IH Hr).
 Qed.
 
 (* ── the tree ── *)
@@ -1075,43 +1135,43 @@ Print Assumptions frame_prov.
 (* Asking nothing. *)
 Definition note_none (n : node) (a : ast) : option (list fact) := Some [].
 
-(* Asking, at byte `p`, that operand `k` from the top is one of `l`. *)
-Definition chk (want : list (nat * nat * list src)) (p : nat) (a : ast) : bool :=
-  forallb (fun w : nat * nat * list src =>
+(* Asking, at byte `p`, that operand `k` from the top is one of `l`. The
+   byte of an entry is a binary integer: a list of some hundred accesses is
+   looked through at every instruction, and comparing unary naturals there
+   took the minutes and the gigabytes. *)
+Definition chk (want : list (Z * nat * list src)) (p : nat) (a : ast) : bool :=
+  let pz := Z.of_nat p in
+  forallb (fun w : Z * nat * list src =>
              let '(q, k, l) := w in
-             negb (Nat.eqb q p)
+             negb (q =? pz)
              || ((k <? length (astk a))%nat && ale (nth k (astk a) None) (Some l))) want.
 
-Definition note_chk (want : list (nat * nat * list src)) (n : node) (a : ast) : option (list fact) :=
+Definition note_chk (want : list (Z * nat * list src)) (n : node) (a : ast) : option (list fact) :=
   if chk want (npos n) a then Some [] else None.
 
 Lemma note_chk_stk : forall want n ls a, note_chk want n (mkA ls (astk a)) = note_chk want n a.
 Proof. reflexivity. Qed.
 
-Lemma noted_chk : forall loc0 FR want t,
-  noted loc0 FR (note_chk want) t ->
-  forall p k l x v, In (p, k, l) want -> In (p, x) t -> nth_error (cstk x) k = Some v -> from loc0 FR l v.
+Lemma noted_chk : forall loc0 FR FRS want t,
+  noted loc0 FR FRS (note_chk want) t ->
+  forall p k l x v, In (Z.of_nat p, k, l) want -> In (p, x) t -> nth_error (cstk x) k = Some v ->
+  from loc0 FR FRS l v.
 Proof.
-  intros loc0 FR want t H p k l x v Hw Hx Hn. destruct (H p x Hx) as (n & a & Hp & Hnn & [_ Hs]).
+  intros loc0 FR FRS want t H p k l x v Hw Hx Hn. destruct (H p x Hx) as (n & a & Hp & Hnn & [_ Hs]).
   unfold note_chk in Hnn. destruct (chk want (npos n) a) eqn:Hc; [| exfalso; apply Hnn; reflexivity].
-  unfold chk in Hc. rewrite forallb_forall in Hc. specialize (Hc (p, k, l) Hw). cbv beta iota in Hc.
-  rewrite Hp, Nat.eqb_refl in Hc. cbn [negb orb] in Hc. apply andb_prop in Hc. destruct Hc as [Hk Hle].
+  unfold chk in Hc. cbv zeta in Hc. rewrite forallb_forall in Hc. specialize (Hc (Z.of_nat p, k, l) Hw).
+  cbv beta iota in Hc.
+  rewrite Hp, Z.eqb_refl in Hc. cbn [negb orb] in Hc. apply andb_prop in Hc. destruct Hc as [Hk Hle].
   apply Nat.ltb_lt in Hk.
-  exact (ale_sound loc0 FR _ (Some l) v Hle (stk_sim_nth_error loc0 FR _ _ k v Hs Hk Hn)).
+  exact (ale_sound loc0 FR FRS _ (Some l) v Hle (stk_sim_nth_error loc0 FR FRS _ _ k v Hs Hk Hn)).
 Qed.
 
-(* Writing down, at a load or a store of the first twelve bytes past its
-   address, what is known of the address. Proposes; nothing rests on it. *)
-Definition hdr (op off : Z) : bool :=
-  match width op with
-  | Some w => (0 <=? off) && (off + w <=? 12)
-  | None => false
-  end.
-
+(* Writing down, at a load or a store, what is known of the address.
+   Proposes; nothing rests on it. *)
 Definition note_col (n : node) (a : ast) : option (list fact) :=
   Some (match n with
-        | NPlain p (QLoad op off) => if hdr op off then [(p, 0%nat, nth 0 (astk a) None)] else []
-        | NPlain p (QStore op off) => if hdr op off then [(p, 1%nat, nth 1 (astk a) None)] else []
+        | NPlain p (QLoad op off) => [(p, 0%nat, nth 0 (astk a) None)]
+        | NPlain p (QStore op off) => [(p, 1%nat, nth 1 (astk a) None)]
         | _ => []
         end).
 
@@ -1129,21 +1189,63 @@ Fixpoint accs1 (n : node) : list (nat * nat * Z * Z) :=
 
 Definition accs (ns : list node) : list (nat * nat * Z * Z) := flat_map accs1 ns.
 
-Definition header_at (tree : list node) (w : nat * nat * list src) : bool :=
-  existsb (fun c : nat * nat * Z * Z =>
-             Nat.eqb (fst (fst (fst c))) (fst (fst w)) && Nat.eqb (snd (fst (fst c))) (snd (fst w))
-             && (0 <=? snd (fst c)) && (snd (fst c) + snd c <=? 12)) (accs tree).
+(* How far past a value of source `r` an access may reach, to be listed:
+   the twelve bytes of a header, past what an allocation left or a parameter
+   held; the header and the `n` bytes asked for, past what an allocation
+   called with `n` left. A constant is not listed here. *)
+Definition reach_of (r : src) : option Z :=
+  match r with
+  | SFresh => Some 12
+  | SParam _ => Some 12
+  | SSized n => if 0 <=? n then Some (12 + n) else None
+  | SConst _ => None
+  end.
 
-Lemma header_at_sound : forall tree p k l,
-  header_at tree (p, k, l) = true ->
-  exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off /\ off + wd <= 12.
+Definition fits (off wd : Z) (r : src) : bool :=
+  match reach_of r with
+  | Some b => off + wd <=? b
+  | None => false
+  end.
+
+(* A listed access is a load or a store of the tree, at that byte, with that
+   operand as its address, and it reaches no further than EVERY source the
+   entry names allows. *)
+Definition within_in (zaccs : list (Z * nat * Z * Z)) (w : Z * nat * list src) : bool :=
+  existsb (fun c : Z * nat * Z * Z =>
+             (fst (fst (fst c)) =? fst (fst w)) && Nat.eqb (snd (fst (fst c))) (snd (fst w))
+             && (0 <=? snd (fst c)) && forallb (fits (snd (fst c)) (snd c)) (snd w)) zaccs.
+
+(* The tree's accesses with the byte as a binary integer (made once). *)
+Definition zaccs_of (tree : list node) : list (Z * nat * Z * Z) :=
+  map (fun c : nat * nat * Z * Z => (Z.of_nat (fst (fst (fst c))), snd (fst (fst c)), snd (fst c), snd c))
+      (accs tree).
+
+Definition within_at (tree : list node) (w : Z * nat * list src) : bool := within_in (zaccs_of tree) w.
+
+Definition within_all (tree : list node) (want : list (Z * nat * list src)) : bool :=
+  let za := zaccs_of tree in forallb (within_in za) want.
+
+Lemma within_at_sound : forall tree p k l,
+  within_at tree (Z.of_nat p, k, l) = true ->
+  exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
+                 /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b.
 Proof.
-  intros tree p k l H. unfold header_at in H. apply existsb_exists in H.
-  destruct H as ([[[q j] off] wd] & Hin & Hc). cbn [fst snd] in Hc.
+  intros tree p k l H. unfold within_at, within_in in H. apply existsb_exists in H.
+  destruct H as ([[[qz j] off] wd] & Hin & Hc). cbn [fst snd] in Hc.
+  unfold zaccs_of in Hin. apply in_map_iff in Hin. destruct Hin as ([[[q j0] off0] wd0] & He & Hin).
+  cbn [fst snd] in He. injection He as <- <- <- <-.
   apply andb_prop in Hc. destruct Hc as [Hc H4]. apply andb_prop in Hc. destruct Hc as [Hc H3].
   apply andb_prop in Hc. destruct Hc as [H1 H2].
-  apply Nat.eqb_eq in H1. apply Nat.eqb_eq in H2. apply Z.leb_le in H3. apply Z.leb_le in H4. subst q j.
-  exists off, wd. split; [exact Hin | split; [exact H3 | exact H4]].
+  apply Z.eqb_eq in H1. apply Nat2Z.inj in H1. apply Nat.eqb_eq in H2. apply Z.leb_le in H3. subst q j0.
+  exists off0, wd0. split; [exact Hin | split; [exact H3 |]].
+  intros r Hr. rewrite forallb_forall in H4. specialize (H4 r Hr). unfold fits in H4.
+  destruct (reach_of r) as [b|]; [| discriminate H4]. exists b. split; [reflexivity | apply Z.leb_le; exact H4].
+Qed.
+
+Lemma within_all_sound : forall tree want,
+  within_all tree want = true -> forall w, In w want -> within_at tree w = true.
+Proof.
+  intros tree want H w Hw. unfold within_all in H. cbv zeta in H. rewrite forallb_forall in H. exact (H w Hw).
 Qed.
 
 (* ══ THROUGH THE CALLS ═════════════════════════════════════════════════ *)
@@ -1161,8 +1263,6 @@ Variable tbl : list Z.
 Variable alloc : Z.
 Variable sm : Z -> option (list src).
 Variable K : nat.
-
-Definition sma (x : Z) : option (list src) := if x =? alloc then Some [SFresh] else sm x.
 
 (* `v` is what a call of the allocator left: in this function's run, or in
    the run of a function it called. *)
@@ -1182,13 +1282,46 @@ Fixpoint alloc_in (d : nat) (f : Z) (Or : orc) (fuel : nat) (s : cst) (tr : trac
                   /\ alloc_in d' x O' fuel' s' tr' o' v))
   end.
 
+(* The same, with what was on top of the stack the allocator was called on:
+   `n` (the allocator takes one operand: the size asked for). *)
+Fixpoint alloc_in_sz (d : nat) (f : Z) (Or : orc) (fuel : nat) (s : cst) (tr : trace) (o : outcome) (n v : Z)
+  {struct d} : Prop :=
+  match d with
+  | O => False
+  | S d' =>
+      exists tree,
+        trees f = Some tree
+        /\ ((exists q np y rest,
+               In (q, alloc, np, 1%nat) (calls tree) /\ In (q, y) tr /\ v = oval Or (cev y) 0%nat
+               /\ cstk y = n :: rest)
+            \/ (exists q x np y O' fuel' s' tr' o' sf,
+                  In (q, x, np, 1%nat) (calls tree) /\ In (q, y) tr
+                  /\ exec_r uo bo trees tbl d' x O' fuel' s' tr' o'
+                  /\ entered np y s' /\ outst o' sf /\ handed_back Or 1%nat y sf
+                  /\ alloc_in_sz d' x O' fuel' s' tr' o' n v))
+  end.
+
+(* What was left by a call with `n` on top was left by a call. *)
+Lemma alloc_in_sz_in : forall d f Or fuel s tr o n v,
+  alloc_in_sz d f Or fuel s tr o n v -> alloc_in d f Or fuel s tr o v.
+Proof.
+  induction d as [|d IH]; intros f Or fuel s tr o n v H; [destruct H |].
+  cbn [alloc_in_sz] in H. cbn [alloc_in]. destruct H as (tree & Ht & [H | H]); exists tree; (split; [exact Ht |]).
+  - left. destruct H as (q & np & y & rest & Hq & Hy & Hv & _). exists q, np, y.
+    split; [exact Hq | split; [exact Hy | exact Hv]].
+  - right. destruct H as (q & x & np & y & O' & fuel' & s' & tr' & o' & sf & Hq & Hy & E & He & Ho & Hb & H).
+    exists q, x, np, y, O', fuel', s', tr', o', sf.
+    split; [exact Hq |]. split; [exact Hy |]. split; [exact E |]. split; [exact He |].
+    split; [exact Ho |]. split; [exact Hb | exact (IH x O' fuel' s' tr' o' n v H)].
+Qed.
+
 (* Every summary is checked on its own function's tree, under the
    summaries. *)
 Hypothesis Hsm : forall x l, sm x = Some l -> x <> alloc ->
   0 <= x
   /\ exists tree n R,
        trees x = Some tree
-       /\ seqa (an1 sma K note_none) tree (init n) = Some R
+       /\ seqa (an1 alloc sm K note_none) tree (init n) = Some R
        /\ exit_ok l R = true.
 
 Theorem prov_exec : forall d f Or fuel s tr o,
@@ -1197,21 +1330,23 @@ Theorem prov_exec : forall d f Or fuel s tr o,
     (forall n ls a, note n (mkA ls (astk a)) = note n a) ->
     forall tree n R,
       trees f = Some tree ->
-      seqa (an1 sma K note) tree (init n) = Some R ->
-      noted (cloc s) (alloc_in d f Or fuel s tr o) note tr
+      seqa (an1 alloc sm K note) tree (init n) = Some R ->
+      noted (cloc s) (alloc_in d f Or fuel s tr o) (alloc_in_sz d f Or fuel s tr o) note tr
       /\ forall l sf v rest, outst o sf -> exit_ok l R = true -> cstk sf = v :: rest ->
-           from (cloc s) (alloc_in d f Or fuel s tr o) l v.
+           from (cloc s) (alloc_in d f Or fuel s tr o) (alloc_in_sz d f Or fuel s tr o) l v.
 Proof.
   induction d as [|d IH]; intros f Or fuel s tr o E note Hnote tree n R Ht Ha; [destruct E |].
   pose proof E as E0. cbn [exec_r] in E. destruct E as (tree' & Ht' & Er & Hc).
   rewrite Ht in Ht'. injection Ht' as <-.
-  apply (frame_prov (cloc s) (alloc_in (S d) f Or fuel s tr o) uo bo Or sma K note Hnote
-           tree n R fuel s tr o Ha (fun i => eq_refl) Er).
-  intros q x np y Hq Hy. unfold call_ok, sma.
+  apply (frame_prov (cloc s) (alloc_in (S d) f Or fuel s tr o) (alloc_in_sz (S d) f Or fuel s tr o)
+           uo bo Or alloc sm K note Hnote tree n R fuel s tr o Ha (fun i => eq_refl) Er).
+  intros q x np y Hq Hy. unfold call_ok.
   destruct (x =? alloc) eqn:Ex.
-  - apply Z.eqb_eq in Ex. subst x. exists SFresh. split; [left; reflexivity |].
-    cbn [alloc_in]. exists tree. split; [exact Ht |]. left. exists q, np, y.
-    split; [exact Hq | split; [exact Hy | reflexivity]].
+  - apply Z.eqb_eq in Ex. subst x. split.
+    + cbn [alloc_in]. exists tree. split; [exact Ht |]. left. exists q, np, y.
+      split; [exact Hq | split; [exact Hy | reflexivity]].
+    + intros n0 rest Hstk. cbn [alloc_in_sz]. exists tree. split; [exact Ht |]. left. exists q, np, y, rest.
+      split; [exact Hq | split; [exact Hy | split; [reflexivity | exact Hstk]]].
   - destruct (sm x) as [l|] eqn:Es; [| exact I].
     apply Z.eqb_neq in Ex. destruct (Hsm x l Es Ex) as (Hx0 & treex & nx & Rx & Htx & Hax & Hex).
     destruct (Hc q x np 1%nat y Hq Hy) as [Hnp [Hsub | [Hind | Himp]]].
@@ -1219,12 +1354,17 @@ Proof.
       destruct (IH x O' fuel' s' tr' o' E' note_none (fun _ _ _ => eq_refl) treex nx Rx Htx Hax) as [_ Hret].
       pose proof Hback as (_ & _ & Hres). destruct (Hres eq_refl) as [rest Hk].
       destruct (Hret l sf _ rest Hout Hex Hk) as (r & Hr & Hv).
-      exists r. split; [exact Hr |]. destruct r as [|j]; cbn [is_src] in Hv.
+      exists r. split; [exact Hr |]. destruct r as [|j|c|n0]; cbn [is_src] in Hv; cbn [src_ok].
       * cbn [alloc_in]. exists tree. split; [exact Ht |]. right.
         exists q, x, np, y, O', fuel', s', tr', o', sf.
         split; [exact Hq |]. split; [exact Hy |]. split; [exact E' |]. split; [exact Hent |].
         split; [exact Hout |]. split; [exact Hback | exact Hv].
       * intro Hj. rewrite Hv. destruct Hent as (_ & _ & Hpar). exact (Hpar j Hj).
+      * exact Hv.
+      * cbn [alloc_in_sz]. exists tree. split; [exact Ht |]. right.
+        exists q, x, np, y, O', fuel', s', tr', o', sf.
+        split; [exact Hq |]. split; [exact Hy |]. split; [exact E' |]. split; [exact Hent |].
+        split; [exact Hout |]. split; [exact Hback | exact Hv].
     + destruct Hind as [Hneg _]. lia.
     + destruct Himp as (_ & Hnone & _). rewrite Htx in Hnone. discriminate Hnone.
 Qed.
@@ -1266,7 +1406,7 @@ Definition sum_ok1 (Sm : list entry) (e : entry) : bool :=
   (0 <=? fst (fst e))
   && match tree_at types imps funcs fns (fst (fst e)) with
      | Some t =>
-         match seqa (an1 (sma alloc (sm_of Sm)) K note_none) t (init (snd (fst e))) with
+         match seqa (an1 alloc (sm_of Sm) K note_none) t (init (snd (fst e))) with
          | Some R => exit_ok (snd e) R
          | None => false
          end
@@ -1281,7 +1421,7 @@ Lemma sums_ok_sound : forall Sm,
   0 <= x
   /\ exists tree n R,
        tree_at types imps funcs fns x = Some tree
-       /\ seqa (an1 (sma alloc (sm_of Sm)) K note_none) tree (init n) = Some R
+       /\ seqa (an1 alloc (sm_of Sm) K note_none) tree (init n) = Some R
        /\ exit_ok l R = true.
 Proof.
   intros Sm H x l Hs _. destruct (sm_of_in Sm x l Hs) as (n & Hin).
@@ -1289,52 +1429,58 @@ Proof.
   unfold sum_ok1 in H. cbn [fst snd] in H.
   apply andb_prop in H. destruct H as [H0 H]. apply Z.leb_le in H0. split; [exact H0 |].
   destruct (tree_at types imps funcs fns x) as [t|]; [| discriminate H].
-  destruct (seqa (an1 (sma alloc (sm_of Sm)) K note_none) t (init n)) as [R|] eqn:ER; [| discriminate H].
+  destruct (seqa (an1 alloc (sm_of Sm) K note_none) t (init n)) as [R|] eqn:ER; [| discriminate H].
   exists t, n, R. split; [reflexivity |]. split; [exact ER | exact H].
 Qed.
 
-Definition prov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (nat * nat * list src)) : bool :=
+Definition prov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * list src)) : bool :=
   match tree_at types imps funcs fns f with
   | Some t =>
-      forallb (header_at t) want
-      && match seqa (an1 (sma alloc (sm_of Sm)) K (note_chk want)) t (init n) with
+      within_all t want
+      && match seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n) with
          | Some _ => true
          | None => false
          end
   | None => false
   end.
 
-(* At every listed byte of a listed function: a load or a store of the
-   first twelve bytes past its address starts there, and in every execution
-   through the calls, every time the run stands at that byte, the address
-   is what one of the named locals held when the function was entered, or
-   what a call of the allocator left in this execution. (That no other
-   instruction starts at the byte is not asked here: the conclusion is
-   about every time the run stands at it.) *)
+(* At every listed byte of a listed function: a load or a store starts
+   there, of bytes `off` to `off + wd` past its address, and every source
+   `r` the entry names allows that far (`reach_of`: twelve bytes past what a
+   parameter held or an allocation left; twelve and `n` past what an
+   allocation called with `n` left). And in every execution through the
+   calls, every time the run stands at that byte, the address is one of the
+   named sources: what that local held when the function was entered, what
+   a call of the allocator left in this execution, or what a call of the
+   allocator with `n` on top of its stack left in this execution. (That no
+   other instruction starts at the byte is not asked here: the conclusion
+   is about every time the run stands at it.) *)
 Theorem prov_frame_exec : forall Sm f n want,
   sums_ok Sm = true ->
   prov_ok Sm f n want = true ->
   exists tree,
     tree_at types imps funcs fns f = Some tree
-    /\ forall p k l, In (p, k, l) want ->
-       (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off /\ off + wd <= 12)
+    /\ forall p k l, In (Z.of_nat p, k, l) want ->
+       (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
+                       /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
        /\ forall d Or fuel s tr o,
             exec_r uo bo (tree_at types imps funcs fns) tbl d f Or fuel s tr o ->
             forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
             from (cloc s)
-                 (alloc_in uo bo (tree_at types imps funcs fns) tbl alloc d f Or fuel s tr o) l v.
+                 (alloc_in uo bo (tree_at types imps funcs fns) tbl alloc d f Or fuel s tr o)
+                 (alloc_in_sz uo bo (tree_at types imps funcs fns) tbl alloc d f Or fuel s tr o) l v.
 Proof.
   intros Sm f n want Hs Hp. unfold prov_ok in Hp.
   destruct (tree_at types imps funcs fns f) as [t|] eqn:Et; [| discriminate Hp].
   apply andb_prop in Hp. destruct Hp as [Hh Ha].
-  destruct (seqa (an1 (sma alloc (sm_of Sm)) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
+  destruct (seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
   exists t. split; [reflexivity |].
   intros p k l Hw. split.
-  - rewrite forallb_forall in Hh. exact (header_at_sound t p k l (Hh _ Hw)).
+  - exact (within_at_sound t p k l (within_all_sound t want Hh _ Hw)).
   - intros d Or fuel s tr o E x v Hx Hn.
     destruct (prov_exec uo bo (tree_at types imps funcs fns) tbl alloc (sm_of Sm) K (sums_ok_sound Sm Hs)
                 d f Or fuel s tr o E (note_chk want) (note_chk_stk want) t n R Et ER) as [Hnoted _].
-    exact (noted_chk _ _ want tr Hnoted p k l x v Hw Hx Hn).
+    exact (noted_chk _ _ _ want tr Hnoted p k l x v Hw Hx Hn).
 Qed.
 
 End Bodies.
@@ -1368,7 +1514,7 @@ Definition trees_of (types imps funcs : list Z) (fns : list (Z * list Z)) (L : l
 Definition resum (alloc : Z) (K : nat) (Sm : list entry) (t : tent) : option entry :=
   match sm_of Sm (fst (fst t)) with
   | Some _ =>
-      match seqa (an1 (sma alloc (sm_of Sm)) K note_none) (snd t) (init (snd (fst t))) with
+      match seqa (an1 alloc (sm_of Sm) K note_none) (snd t) (init (snd (fst t))) with
       | Some R =>
           match top_join R with
           | Some l => Some (fst (fst t), snd (fst t), l)
@@ -1391,7 +1537,7 @@ Fixpoint rounds (k : nat) (alloc : Z) (K : nat) (T : list tent) (Sm : list entry
 Definition sum_ok_t (alloc : Z) (K : nat) (T : list tent) (Sm : list entry) (e : entry) : bool :=
   existsb (fun t : tent =>
              (fst (fst t) =? fst (fst e))
-             && match seqa (an1 (sma alloc (sm_of Sm)) K note_none) (snd t) (init (snd (fst e))) with
+             && match seqa (an1 alloc (sm_of Sm) K note_none) (snd t) (init (snd (fst e))) with
                 | Some R => exit_ok (snd e) R
                 | None => false
                 end) T.
@@ -1410,17 +1556,19 @@ Definition propose (alloc : Z) (K : nat) (T : list tent) (r p : nat) : list entr
   prune p alloc K T
         (rounds r alloc K T (map (fun t : tent => (fst (fst t), snd (fst t), @nil src)) T)).
 
-Fixpoint wants_of (fs : list fact) : list (nat * nat * list src) :=
+Fixpoint wants_of (fs : list fact) : list (Z * nat * list src) :=
   match fs with
   | [] => []
-  | (p, k, Some l) :: r => (p, k, l) :: wants_of r
+  | (p, k, Some l) :: r => (Z.of_nat p, k, l) :: wants_of r
   | (_, _, None) :: r => wants_of r
   end.
 
+(* Every load and store whose address is one of several sources, and that
+   reaches no further than each of them allows (`within_at`). *)
 Definition collect (alloc : Z) (K : nat) (Sm : list entry) (tree : list node) (n : nat)
-  : list (nat * nat * list src) :=
-  match seqa (an1 (sma alloc (sm_of Sm)) K note_col) tree (init n) with
-  | Some (_, _, _, fs) => wants_of fs
+  : list (Z * nat * list src) :=
+  match seqa (an1 alloc (sm_of Sm) K note_col) tree (init n) with
+  | Some (_, _, _, fs) => let za := zaccs_of tree in filter (within_in za) (wants_of fs)
   | None => []
   end.
 
@@ -1430,8 +1578,8 @@ Definition collect (alloc : Z) (K : nat) (Sm : list entry) (tree : list node) (n
    or its first operand (a routine that grows a block). *)
 Definition ex_sm : list entry := [(7, 1%nat, [SFresh; SParam 0])].
 
-Definition ex_runs (want : list (nat * nat * list src)) (tree : list node) (n : nat) : bool :=
-  match seqa (an1 (sma 1 (sm_of ex_sm)) 3 (note_chk want)) tree (init n) with
+Definition ex_runs (want : list (Z * nat * list src)) (tree : list node) (n : nat) : bool :=
+  match seqa (an1 1 (sm_of ex_sm) 3 (note_chk want)) tree (init n) with
   | Some _ => true
   | None => false
   end.
@@ -1444,14 +1592,48 @@ Definition ex_join : list node :=
    NPlain 17 (QGet 1); NPlain 19 (QLoad 40 4)].
 
 Example ex_join_collect :
-  collect 1 3 ex_sm ex_join 1 = [(19%nat, 0%nat, [SFresh])].
+  collect 1 3 ex_sm ex_join 1 = [(19, 0%nat,[SFresh; SSized 16])].
 Proof. vm_compute. reflexivity. Qed.
 
-Example ex_join_ok : ex_runs [(19%nat, 0%nat, [SFresh])] ex_join 1 = true.
+Example ex_join_ok : ex_runs [(19, 0%nat,[SFresh; SSized 16])] ex_join 1 = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Only the allocation of 16 claimed: f7 may have handed back another block. *)
+Example ex_join_sized_refused : ex_runs [(19, 0%nat,[SSized 16])] ex_join 1 = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* local 1 := alloc(16); store at 12 (4 bytes), load at 20 (8 bytes): both
+   inside the header and the 16 bytes asked for. A load at 24 (8 bytes)
+   reaches past them and is not listed. *)
+Definition ex_sized : list node :=
+  [NPlain 0 (QConst 16); NCall 2 1 1 1; NPlain 4 (QSet 1);
+   NPlain 6 (QGet 1); NPlain 8 (QConst 0); NPlain 10 (QStore 54 12);
+   NPlain 13 (QGet 1); NPlain 15 (QLoad 41 20); NPlain 18 (QDrop);
+   NPlain 19 (QGet 1); NPlain 21 (QLoad 41 24)].
+
+Example ex_sized_collect :
+  collect 1 3 ex_sm ex_sized 1 = [(10, 1%nat, [SSized 16]); (15, 0%nat, [SSized 16])].
+Proof. vm_compute. reflexivity. Qed.
+
+Example ex_sized_beyond_not_within : within_at ex_sized (21, 0%nat, [SSized 16]) = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* if local 0 then local 1 := alloc(16) else local 1 := alloc(12); the tag
+   word at 12 (4 bytes) is inside both; a field at 20 (8 bytes) is inside
+   the first only, and is not listed. *)
+Definition ex_two_sizes : list node :=
+  [NPlain 0 (QGet 0);
+   NIf 2 false false [NPlain 4 (QConst 16); NCall 6 1 1 1; NPlain 8 (QSet 1)]
+                     [NPlain 10 (QConst 12); NCall 12 1 1 1; NPlain 14 (QSet 1)];
+   NPlain 17 (QGet 1); NPlain 19 (QLoad 40 12); NPlain 22 (QDrop);
+   NPlain 23 (QGet 1); NPlain 25 (QLoad 41 20)].
+
+Example ex_two_sizes_collect :
+  collect 1 3 ex_sm ex_two_sizes 1 = [(19, 0%nat,[SSized 16; SSized 12])].
 Proof. vm_compute. reflexivity. Qed.
 
 (* The same access claimed a parameter's: refused. *)
-Example ex_join_param_refused : ex_runs [(19%nat, 0%nat, [SParam 0])] ex_join 1 = false.
+Example ex_join_param_refused : ex_runs [(19, 0%nat,[SParam 0])] ex_join 1 = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* local 1 := local 0; loop { local 1 := f7(local 1); br_if 0 }; load 4(local 1):
@@ -1462,21 +1644,21 @@ Definition ex_loop : list node :=
    NPlain 17 (QGet 1); NPlain 19 (QLoad 40 4)].
 
 Example ex_loop_collect :
-  collect 1 3 ex_sm ex_loop 1 = [(19%nat, 0%nat, [SFresh; SParam 0])].
+  collect 1 3 ex_sm ex_loop 1 = [(19, 0%nat,[SFresh; SParam 0])].
 Proof. vm_compute. reflexivity. Qed.
 
-Example ex_loop_ok : ex_runs [(19%nat, 0%nat, [SParam 0; SFresh])] ex_loop 1 = true.
+Example ex_loop_ok : ex_runs [(19, 0%nat,[SParam 0; SFresh])] ex_loop 1 = true.
 Proof. vm_compute. reflexivity. Qed.
 
 (* Only the parameter claimed: the branch back brings what f7 left. *)
-Example ex_loop_param_refused : ex_runs [(19%nat, 0%nat, [SParam 0])] ex_loop 1 = false.
+Example ex_loop_param_refused : ex_runs [(19, 0%nat,[SParam 0])] ex_loop 1 = false.
 Proof. vm_compute. reflexivity. Qed.
 
 (* A call of a function with no summary leaves a value nobody knows. *)
 Definition ex_unknown : list node :=
   [NPlain 0 (QGet 0); NCall 2 9 1 1; NPlain 4 (QSet 1); NPlain 6 (QGet 1); NPlain 8 (QLoad 40 4)].
 
-Example ex_unknown_refused : ex_runs [(8%nat, 0%nat, [SFresh; SParam 0])] ex_unknown 1 = false.
+Example ex_unknown_refused : ex_runs [(8, 0%nat, [SFresh; SParam 0])] ex_unknown 1 = false.
 Proof. vm_compute. reflexivity. Qed.
 
 Example ex_unknown_collect : collect 1 3 ex_sm ex_unknown 1 = [].
@@ -1491,7 +1673,7 @@ Definition ex_f7 : list node :=
    NPlain 8 (QGet 1); NCall 10 1 1 1].
 
 Example ex_f7_summary :
-  match seqa (an1 (sma 1 (sm_of ex_sm)) 3 note_none) ex_f7 (init 2) with
+  match seqa (an1 1 (sm_of ex_sm) 3 note_none) ex_f7 (init 2) with
   | Some R => exit_ok [SFresh; SParam 0] R && negb (exit_ok [SFresh] R) && negb (exit_ok [SParam 0] R)
   | None => false
   end = true.

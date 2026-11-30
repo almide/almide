@@ -11,19 +11,23 @@
      `prov_trees_exec`         its theorem, over any table of trees.
      `prov_module_exec`        with the table `module_tree wasm`: at every
                                listed byte of function `f` a load or a store
-                               of the first twelve bytes past its address
-                               starts, and in every execution through the
-                               calls of the module's functions, every time
-                               the run stands there, the address is what one
-                               of the named locals held when `f` was entered
-                               or what a call of function `alloc` left in
-                               the execution.
+                               starts that reaches no further past its
+                               address than each named source allows
+                               (GuardProv.v's `reach_of`), and in every
+                               execution through the calls of the module's
+                               functions, every time the run stands there,
+                               the address is one of the named sources: what
+                               that local held when `f` was entered, what a
+                               call of function `alloc` left in the
+                               execution, or what a call of it with `n` on
+                               top of its stack left in the execution.
 
    What it does NOT say: that function `alloc` is the allocator (it is the
    index the statement is given; GuardFunction.v's `is_allocator` is the
    statement that would say so, and it is not asked here); and what
-   GuardProv.v's header lists. A function `module_tree` reads no tree for
-   is, to `exec_r`, a function not accounted for. *)
+   GuardProv.v's header lists (among it: that a block asked `n` bytes for
+   has twelve and `n`). A function `module_tree` reads no tree for is, to
+   `exec_r`, a function not accounted for. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -46,7 +50,7 @@ Definition tsum_ok1 (Sm : list entry) (e : entry) : bool :=
   (0 <=? fst (fst e))
   && match trees (fst (fst e)) with
      | Some t =>
-         match seqa (an1 (sma alloc (sm_of Sm)) K note_none) t (init (snd (fst e))) with
+         match seqa (an1 alloc (sm_of Sm) K note_none) t (init (snd (fst e))) with
          | Some R => exit_ok (snd e) R
          | None => false
          end
@@ -61,7 +65,7 @@ Lemma tsums_ok_sound : forall Sm,
   0 <= x
   /\ exists tree n R,
        trees x = Some tree
-       /\ seqa (an1 (sma alloc (sm_of Sm)) K note_none) tree (init n) = Some R
+       /\ seqa (an1 alloc (sm_of Sm) K note_none) tree (init n) = Some R
        /\ exit_ok l R = true.
 Proof.
   intros Sm H x l Hs _. destruct (sm_of_in Sm x l Hs) as (n & Hin).
@@ -69,15 +73,15 @@ Proof.
   unfold tsum_ok1 in H. cbn [fst snd] in H.
   apply andb_prop in H. destruct H as [H0 H]. apply Z.leb_le in H0. split; [exact H0 |].
   destruct (trees x) as [t|]; [| discriminate H].
-  destruct (seqa (an1 (sma alloc (sm_of Sm)) K note_none) t (init n)) as [R|] eqn:ER; [| discriminate H].
+  destruct (seqa (an1 alloc (sm_of Sm) K note_none) t (init n)) as [R|] eqn:ER; [| discriminate H].
   exists t, n, R. split; [reflexivity |]. split; [exact ER | exact H].
 Qed.
 
-Definition tprov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (nat * nat * list src)) : bool :=
+Definition tprov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * list src)) : bool :=
   match trees f with
   | Some t =>
-      forallb (header_at t) want
-      && match seqa (an1 (sma alloc (sm_of Sm)) K (note_chk want)) t (init n) with
+      within_all t want
+      && match seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n) with
          | Some _ => true
          | None => false
          end
@@ -89,24 +93,26 @@ Theorem prov_trees_exec : forall Sm f n want,
   tprov_ok Sm f n want = true ->
   exists tree,
     trees f = Some tree
-    /\ forall p k l, In (p, k, l) want ->
-       (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off /\ off + wd <= 12)
+    /\ forall p k l, In (Z.of_nat p, k, l) want ->
+       (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
+                       /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
        /\ forall d Or fuel s tr o,
             exec_r uo bo trees tbl d f Or fuel s tr o ->
             forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
-            from (cloc s) (alloc_in uo bo trees tbl alloc d f Or fuel s tr o) l v.
+            from (cloc s) (alloc_in uo bo trees tbl alloc d f Or fuel s tr o)
+                 (alloc_in_sz uo bo trees tbl alloc d f Or fuel s tr o) l v.
 Proof.
   intros Sm f n want Hs Hp. unfold tprov_ok in Hp.
   destruct (trees f) as [t|] eqn:Et; [| discriminate Hp].
   apply andb_prop in Hp. destruct Hp as [Hh Ha].
-  destruct (seqa (an1 (sma alloc (sm_of Sm)) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
+  destruct (seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
   exists t. split; [reflexivity |].
   intros p k l Hw. split.
-  - rewrite forallb_forall in Hh. exact (header_at_sound t p k l (Hh _ Hw)).
+  - exact (within_at_sound t p k l (within_all_sound t want Hh _ Hw)).
   - intros d Or fuel s tr o E x v Hx Hn.
     destruct (prov_exec uo bo trees tbl alloc (sm_of Sm) K (tsums_ok_sound Sm Hs)
                 d f Or fuel s tr o E (note_chk want) (note_chk_stk want) t n R Et ER) as [Hnoted _].
-    exact (noted_chk _ _ want tr Hnoted p k l x v Hw Hx Hn).
+    exact (noted_chk _ _ _ want tr Hnoted p k l x v Hw Hx Hn).
 Qed.
 
 End Trees.
@@ -214,12 +220,14 @@ Theorem prov_module_exec : forall wasm MT alloc K Sm f n want,
   (forall x t, tab MT x = Some t -> module_tree wasm x = Some t)
   /\ exists tree,
        module_tree wasm f = Some tree
-       /\ forall p k l, In (p, k, l) want ->
-          (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off /\ off + wd <= 12)
+       /\ forall p k l, In (Z.of_nat p, k, l) want ->
+          (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
+                          /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
           /\ forall uo bo tbl d Or fuel s tr o,
                exec_r uo bo (tab MT) tbl d f Or fuel s tr o ->
                forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
-               from (cloc s) (alloc_in uo bo (tab MT) tbl alloc d f Or fuel s tr o) l v.
+               from (cloc s) (alloc_in uo bo (tab MT) tbl alloc d f Or fuel s tr o)
+                    (alloc_in_sz uo bo (tab MT) tbl alloc d f Or fuel s tr o) l v.
 Proof.
   intros wasm MT alloc K Sm f n want EM Hs Hp.
   assert (Htab : forall x t, tab MT x = Some t -> module_tree wasm x = Some t).
@@ -235,3 +243,63 @@ Proof.
 Qed.
 
 Print Assumptions prov_module_exec.
+
+(* ══ ONE COMPUTATION PER MODULE ════════════════════════════════════════ *)
+
+(* `prov_module_exec` is handed the list of trees as a term. Written back
+   as a term, the trees of a module took gigabytes (a node holds its byte as
+   a unary natural), and left as `module_trees wasm` the kernel's machine
+   worked them out again for every statement. So the checks of a module are
+   ONE computation: the trees are made once inside it, the summaries are
+   checked, and every listed function's list of accesses is checked. What it
+   is handed is the module's bytes, the summaries and the lists (their bytes
+   are binary integers): no tree is written anywhere. *)
+Definition ask : Type := (Z * nat * list (Z * nat * list src))%type.
+
+Definition all_ok (wasm : list Z) (alloc : Z) (K : nat) (Sm : list entry) (asks : list ask) : bool :=
+  let MT := module_trees wasm in
+  tsums_ok (tab MT) alloc K Sm
+  && forallb (fun a : ask => tprov_ok (tab MT) alloc K Sm (fst (fst a)) (snd (fst a)) (snd a)) asks.
+
+(* What to state, computed the same way (nothing is proved of it: `all_ok`
+   checks what it returns): the summaries of the functions `L` lists (index,
+   parameters), and per function of `asked` (index, parameters) the accesses
+   `collect` finds. *)
+Definition propose_all (wasm : list Z) (alloc : Z) (K : nat) (L : list (Z * nat)) (r p : nat)
+  (asked : list (Z * nat)) : list entry * list ask :=
+  let MT := module_trees wasm in
+  let Sm := propose alloc K (tab_trees_of MT L) r p in
+  (Sm, map (fun fn : Z * nat =>
+              (fst fn, snd fn,
+               match tab MT (fst fn) with Some t => collect alloc K Sm t (snd fn) | None => [] end)) asked).
+
+Theorem prov_module_all : forall wasm alloc K Sm asks,
+  all_ok wasm alloc K Sm asks = true ->
+  forall f n want, In (f, n, want) asks ->
+  exists tree,
+    module_tree wasm f = Some tree
+    /\ forall p k l, In (Z.of_nat p, k, l) want ->
+       (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
+                       /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
+       /\ forall uo bo tbl d Or fuel s tr o,
+            exec_r uo bo (tab (module_trees wasm)) tbl d f Or fuel s tr o ->
+            forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
+            from (cloc s) (alloc_in uo bo (tab (module_trees wasm)) tbl alloc d f Or fuel s tr o)
+                 (alloc_in_sz uo bo (tab (module_trees wasm)) tbl alloc d f Or fuel s tr o) l v.
+Proof.
+  intros wasm alloc K Sm asks H f n want Hin. unfold all_ok in H. cbv zeta in H.
+  apply andb_prop in H. destruct H as [Hs Hp]. rewrite forallb_forall in Hp.
+  specialize (Hp (f, n, want) Hin). cbn [fst snd] in Hp.
+  exact (proj2 (prov_module_exec wasm (module_trees wasm) alloc K Sm f n want eq_refl Hs Hp)).
+Qed.
+
+(* Every function the table accounts for is the tree the kernel reads from
+   the module for that index (so `exec_r` over the table is an execution
+   through the module's own functions, as far as `module_tree` reads them). *)
+Theorem module_table : forall wasm x t,
+  tab (module_trees wasm) x = Some t -> module_tree wasm x = Some t.
+Proof.
+  intros wasm x t H. apply module_trees_sound. exact (tab_in (module_trees wasm) x t H).
+Qed.
+
+Print Assumptions prov_module_all.
