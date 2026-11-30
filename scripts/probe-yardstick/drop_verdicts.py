@@ -20,6 +20,12 @@ word to of the right type by the module's sections), 2 (a layout, a callee of an
 0 (none). Writes <dir>/bodies-layout.tsv, the rows of bodies.tsv for the functions answered 1:
 of those `release_unique_layout` says what the last reference does, call by call. And, with the
 one-byte changes, the list under 2002: the layout of each changed body.
+
+And the list under 2003 (`recorded_all`): per function, its layout against the emitter's own
+record of what that routine hands on (<dir>/records.tsv, the anchor files' `droplayouts` lines):
+1 the same, 2 another, 3 no record, 0 no layout. Writes <dir>/bodies-recorded.tsv, the rows of
+bodies.tsv for the functions with a layout, callees of the right type AND the record's layout.
+Under 2004, the same for the bodies with one byte changed.
 """
 import collections
 import glob
@@ -29,6 +35,13 @@ import sys
 
 PAIR = re.compile(r"\((\d+),(true|false)\)")
 LROW = re.compile(r"\((\d+),(\d),\[([\d;]*)\]\)")
+RROW = re.compile(r"\((\d+),(\d)\)")
+
+
+def codes(text, number):
+    """{function: code} of the list of pairs printed under `number`."""
+    got = re.search(r"=\(%d,\[(.*?)\]\):" % number, text)
+    return {int(f): c for f, c in RROW.findall(got.group(1))} if got else {}
 
 
 def layouts(text, number):
@@ -80,8 +93,21 @@ def main():
     shapes = collections.Counter()
     no_layout = []
     moved = collections.Counter()               # (kind of change, same|another|none) of a changed body's layout
+    recd = collections.Counter()                # of the bodies with a layout: against the emitter's record
+    against = collections.Counter()             # (kind of change, code) of a changed body against the record
+    recorded = collections.defaultdict(dict)    # goal -> {function the record names: the record's numbers}
+    apart = collections.defaultdict(list)       # "2" | "3" | "named" -> the first few, to read
+    try:
+        for line in open(f"{d}/records.tsv", encoding="utf-8"):
+            t = line.rstrip("\n").split("\t")
+            if len(t) == 3 and t[1].isdigit():
+                recorded[t[0]][int(t[1])] = t[2]
+    except OSError:
+        pass
+    named = agreed = 0
     with open(f"{d}/bodies.tsv", "w", encoding="utf-8") as out, \
-         open(f"{d}/bodies-layout.tsv", "w", encoding="utf-8") as lout:
+         open(f"{d}/bodies-layout.tsv", "w", encoding="utf-8") as lout, \
+         open(f"{d}/bodies-recorded.tsv", "w", encoding="utf-8") as rout:
         for p in sorted(glob.glob(f"{d}/DR_*.v")):
             goal = os.path.basename(p)[:-2]
             try:
@@ -103,6 +129,19 @@ def main():
             pairs = [(int(i), v) for i, v in PAIR.findall(text)]
             truly = {i for i, v in pairs if v == "true" and i in asked[goal]}
             lv, wl = layouts(text, 2001), layouts(text, 2002)
+            rv, wr = codes(text, 2003), codes(text, 2004)
+            named += len(recorded[goal])
+            for i in sorted(recorded[goal]):
+                if i in truly and lv.get(i, ("?", ()))[0] == "1" and rv.get(i) == "1":
+                    agreed += 1
+                elif len(apart["named"]) < 12:
+                    why = ("not asked about" if i not in asked[goal] else "not a body of the family" if i not in truly
+                           else f"layout code {lv.get(i, ('?', ()))[0]}, against the record {rv.get(i, '?')}")
+                    apart["named"].append(f"{label_of[goal]} fn {i} [{recorded[goal][i]}]: {why}")
+            for i, c in wr.items():
+                base = i % 1000000
+                if i in changed[goal] and base in truly and rv.get(base) == "1":
+                    against[(changed[goal][i], c)] += 1
             for i in sorted(truly):
                 code, nums = lv.get(i, ("?", ()))
                 lay[code] += 1
@@ -110,6 +149,15 @@ def main():
                 if code == "1":
                     shapes[shape(nums)] += 1
                     lout.write(f"{goal}\t{label_of[goal]}\t{i}\t{asked[goal][i]}\t{position.get((goal, i), '-')}\n")
+                    rc_ = rv.get(i, "?")
+                    recd[rc_] += 1
+                    recd[(rc_, "accesses")] += asked[goal][i]
+                    if rc_ in ("2", "3") and len(apart[rc_]) < 12:
+                        apart[rc_].append(f"{label_of[goal]}/{position.get((goal, i), '-')} fn {i}: the body reads "
+                                          f"[{','.join(str(x) for x in nums) or '-'}], the record "
+                                          f"[{recorded[goal].get(i, 'none')}]")
+                    if rc_ == "1":
+                        rout.write(f"{goal}\t{label_of[goal]}\t{i}\t{asked[goal][i]}\t{position.get((goal, i), '-')}\n")
                 elif len(no_layout) < 12:
                     no_layout.append(f"{label_of[goal]}/{position.get((goal, i), '-')} ({code})")
             for i, (code, nums) in wl.items():
@@ -162,7 +210,26 @@ def main():
         print("   the layouts by kind (offsets and routines left out), the most first: "
               + "; ".join(f"{s} {n}" for s, n in shapes.most_common(14))
               + (f"; ... {len(shapes) - 14} more kind(s)" if len(shapes) > 14 else ""))
-    print("   NOT SAID: that a layout is the one the block's TYPE has (the emitter prints no record of it to compare with)")
+    if named or recd["1"] or recd["2"]:
+        print(f"== against the emitter's own record of what each release routine hands on (the anchor files' "
+              f"`droplayouts` lines; `recorded_all`): of the {lay['1']} bodies with a layout and callees of the right type")
+        print(f"   the layout the kernel reads from the body IS the record's: {recd['1']}, holding {recd[('1', 'accesses')]} "
+              f"loads and stores; the record names ANOTHER: {recd['2']}, holding {recd[('2', 'accesses')]}; the record "
+              f"has none for the function: {recd['3']}, holding {recd[('3', 'accesses')]}; not read: {recd['?']}")
+        print(f"   the other way: functions the records name: {named}; of them a body of the family with that layout: "
+              f"{agreed}; not: {named - agreed}")
+        for key, title in (("2", "the record names ANOTHER"), ("3", "the record has none"),
+                           ("named", "named by a record and not a body of the family with that layout")):
+            if apart[key]:
+                print(f"   the first {len(apart[key])} where {title} (the body's numbers write the side table's item as "
+                      f"`4,<flag global>,<routine>`, the record's as `4,<routine>`):")
+                for line in apart[key]:
+                    print(f"     {line}")
+        print("   NOT SAID: that the record is the layout the block's TYPE has (it comes from the type table the body "
+              "was built from)")
+    else:
+        print("   NOT SAID: that a layout is the one the block's TYPE has (this corpus was kept before the emitter "
+              "wrote its record of the layouts: nothing to compare with)")
     if unread:
         print(f"   !! {sum(k for _, k in unread)} pair(s) of {len(unread)} accepted module(s) NOT READ (counted nowhere: the "
               f"reader's fault, not the kernel's): " + ", ".join(f"{g} {k}" for g, k in unread[:8]))
@@ -181,8 +248,15 @@ def main():
             print("   the same changed bodies' LAYOUTS (of bodies with a layout): "
                   + "; ".join(f"{kind}: another layout {moved[(kind, 'another')]}, THE SAME LAYOUT {moved[(kind, 'same')]}, "
                               f"none {moved[(kind, 'none')]}" for kind in ("field", "child")))
+        if against:
+            print("   the same changed bodies against the RECORD of the function they were made from (of bodies whose "
+                  "own layout is the record's): "
+                  + "; ".join(f"{kind}: another layout than the record's {against[(kind, '2')]}, no layout "
+                              f"{against[(kind, '0')]}, STILL THE RECORD'S {against[(kind, '1')]}"
+                              for kind in ("field", "child")))
         broken = sum(ctl[(k, "true")] for k in ("count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement"))
         broken += moved[("field", "same")] + moved[("child", "same")]
+        broken += against[("field", "1")] + against[("child", "1")]
         print(f"   changes of the count's discipline or of the free still read as a body: {broken}")
         if broken:
             sys.exit(1)

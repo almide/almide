@@ -31,6 +31,9 @@
                         nothing else is written, nothing else is called.
      `release_layout`   the layout of a body's bytes (with StructuralDrop.v's
                         `release_ok`: the body is of the family)
+     `recorded_all`     per function of a module: is its layout the one the
+                        emitter RECORDED for that function (the anchor file's
+                        `droplayouts` line)
      `layouts_all`      per function of a MODULE'S OWN BYTES: its layout, and
                         whether every routine the layout hands a word to takes
                         one value and leaves none by the module's own type,
@@ -40,11 +43,12 @@
    So the last reference's case has a specification, and the layout is a value
    the kernel computes from the body's bytes: it can be printed and compared.
 
-   NOT SAID here: that the layout is the one the block's TYPE has (no record of
-   the type's layout is compared: the emitter builds each routine from a list
-   of (offset, routine) of its own, crates/almide-wasm/src/runtime_alloc.rs,
-   and prints no such list); what the routines called do (`callsem`); that the
-   words handed on are blocks. Arithmetic is over Z, as in StructuralDrop.v. *)
+   NOT SAID here: that the layout is the one the block's TYPE has. The emitter
+   builds each routine from a list of (offset, routine) of its own and records
+   that list (`recorded_all` compares the body with it); the list itself comes
+   from the emitter's type table and is compared with nothing. Nor what the
+   routines called do (`callsem`), nor that the words handed on are blocks.
+   Arithmetic is over Z, as in StructuralDrop.v. *)
 
 From AlmideTrust Require Import GuardSigs GuardModule.
 From AlmideTrust Require Import RuntimeModel StructuralShipped StructuralDrop StructuralDropClosed.
@@ -489,6 +493,106 @@ Proof.
 Qed.
 
 Print Assumptions layouts_all_sound.
+
+(* ══ AGAINST THE EMITTER'S OWN RECORD ═══════════════════════════════════
+
+   The emitter builds each release routine from a list of its own -- per
+   type, which word goes to which routine (crates/almide-wasm/src/rc_shape.rs
+   `shape_slots`; runtime_alloc.rs `emit_drop_shape`, `emit_drop_list`,
+   `emit_drop_entries`, `emit_drop_map_spine`) -- and writes that list on the
+   anchor file's `droplayouts` line, per shipped function index, as numbers:
+
+     1 off k | 2 tag-offset tag n (off k)* | 3 stride n (off k)* | 4 k
+
+   (`layout_code`, but for the clearing of a side entry, which is written
+   without its global). Here the layout the kernel reads from the BODY is
+   compared with the record's for the same function.
+
+   What a 1 below says: the body does, at its last reference, what the
+   emitter recorded it built -- the body's emitter (the instructions written
+   from the list) is not trusted for it. What it does NOT say: that the
+   record is right for the block's TYPE (the list comes from the same type
+   table the body was built from). *)
+
+Definition item_written (i : item) : list Z :=
+  match i with
+  | ISide _ k => [4; k]
+  | _ => item_code i
+  end.
+
+Definition layout_rec (L : list item) : list Z := flat_map item_written L.
+
+Fixpoint zs_eqb (a b : list Z) : bool :=
+  match a, b with
+  | [], [] => true
+  | x :: r, y :: r' => (x =? y) && zs_eqb r r'
+  | _, _ => false
+  end.
+
+Lemma zs_eqb_eq : forall a b, zs_eqb a b = true -> a = b.
+Proof.
+  induction a as [ | x r IH ]; intros [ | y r' ] H; try discriminate H; [ reflexivity | ].
+  cbn [zs_eqb] in H. apply andb_prop in H. destruct H as [E H]. apply Z.eqb_eq in E. subst y.
+  rewrite (IH r' H). reflexivity.
+Qed.
+
+Fixpoint rec_of (R : list (Z * list Z)) (f : Z) : option (list Z) :=
+  match R with
+  | [] => None
+  | (g, r) :: rest => if g =? f then Some r else rec_of rest f
+  end.
+
+(* Per function asked about: 1 its layout is the record's; 2 it has a layout
+   and the record names another; 3 it has a layout and the record has none
+   for it; 0 it has no layout. *)
+Definition recorded_all (wasm : list Z) (fr ex g : Z) (R : list (Z * list Z)) (fs : list Z) : list (Z * Z) :=
+  let c := code_of (sections_of wasm) in
+  map (fun f => (f, match body_at c f with
+                    | Some bs => match release_layout fr ex g bs with
+                                 | Some L => match rec_of R f with
+                                             | Some r => if zs_eqb (layout_rec L) r then 1 else 2
+                                             | None => 3
+                                             end
+                                 | None => 0
+                                 end
+                    | None => 0
+                    end)) fs.
+
+Theorem recorded_all_sound : forall wasm fr ex g R fs f,
+  In (f, 1) (recorded_all wasm fr ex g R fs) ->
+  exists bs tail ro L,
+    body_of wasm f = Some bs
+    /\ ddecode_bytes bs = Some (release_body fr tail, ro)
+    /\ layout_of tail = Some L
+    /\ rec_of R f = Some (layout_rec L)
+    /\ d_floor ro = [g]
+    /\ all_are ex (d_exit ro) = true.
+Proof.
+  intros wasm fr ex g R fs f H. unfold recorded_all in H. cbv zeta in H.
+  apply in_map_iff in H. destruct H as [f' [E _]]. unfold body_of.
+  destruct (body_at (code_of (sections_of wasm)) f') as [bs | ] eqn:B; [ | discriminate E ].
+  destruct (release_layout fr ex g bs) as [L | ] eqn:RL; [ | discriminate E ].
+  destruct (rec_of R f') as [r | ] eqn:Rf; [ | discriminate E ].
+  destruct (zs_eqb (layout_rec L) r) eqn:Q; [ | discriminate E ].
+  injection E as E1. subst f'. apply zs_eqb_eq in Q. subst r.
+  destruct (release_layout_sound fr ex g bs L RL) as [tail [ro [D [Ly [G X]]]]].
+  rewrite B. exists bs, tail, ro, L. repeat split; assumption.
+Qed.
+
+Print Assumptions recorded_all_sound.
+
+Example the_record_s_layout :
+  recorded_all one_field_module 9 1 3 [(1, [1; 12; 18]); (0, [3; 4; 1; 0; 18])] [1; 0; 2]
+  = [(1, 1); (0, 0); (2, 0)].
+Proof. reflexivity. Qed.
+
+(* A record that names another routine, another offset, or nothing. *)
+Example another_record :
+  (recorded_all one_field_module 9 1 3 [(1, [1; 12; 17])] [1],
+   recorded_all one_field_module 9 1 3 [(1, [1; 16; 18])] [1],
+   recorded_all one_field_module 9 1 3 [] [1])
+  = ([(1, 2)], [(1, 2)], [(1, 3)]).
+Proof. reflexivity. Qed.
 
 Example asked_of_the_module_s_layout :
   layouts_all one_field_module 9 1 3 [1; 0] = [(1, 2, [1; 12; 18]); (0, 0, [])].

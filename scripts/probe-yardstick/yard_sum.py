@@ -667,10 +667,11 @@ def main():
             # `free` are the proven ones. Counted the way tier 1 counts a proven routine: every
             # load and store of the function. A row of its own (1'), and the rows above are what
             # they were.
-            fam_fns, lay_fns = set(), set()
+            fam_fns, lay_fns, rec_fns = set(), set(), set()
             # (bodies-layout.tsv: of the family's bodies, those whose tail the kernel read as a
             # LAYOUT with callees of the right type -- proofs/StructuralDropLayout.v)
-            for name, into in (("bodies.tsv", fam_fns), ("bodies-layout.tsv", lay_fns)):
+            # (bodies-recorded.tsv: of those, the ones whose layout is the emitter's own record)
+            for name, into in (("bodies.tsv", fam_fns), ("bodies-layout.tsv", lay_fns), ("bodies-recorded.tsv", rec_fns)):
                 if os.path.exists(f"{d}/drop/{name}"):
                     group = set(labels)
                     for line in open(f"{d}/drop/{name}", encoding="utf-8"):
@@ -678,6 +679,7 @@ def main():
                         if len(t) >= 5 and t[4].isdigit() and t[1] in group:
                             into.add((t[1], int(t[4])))
             lay_fns &= fam_fns
+            rec_fns &= lay_fns
             # ── two routines whose BODY is proved on the reference run (proofs/GuardPartPrint.v,
             # proofs/GuardPartCopy.v), in NO table above ──
             # The tree the kernel reads from the module for the function IS the tree the routine's
@@ -697,9 +699,11 @@ def main():
                 joined = {k for k in cls if (k[0], k[1]) in part_fns["concat"]} - proven - printed - copied
                 compared = {k for k in cls if (k[0], k[1]) in part_fns["streq"]} - proven - printed - copied - joined
                 written = {k for k in cls if (k[0], k[1]) in part_fns["itoa"]} - proven - printed - copied - joined - compared
-                laid = {k for k in cls if (k[0], k[1]) in lay_fns} - proven - printed - copied - joined - compared - written
+                agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - proven - printed - copied - joined - compared - written
+                laid = ({k for k in cls if (k[0], k[1]) in lay_fns} - proven - printed - copied - joined - compared
+                        - written - agreed)
                 family = ({k for k in cls if (k[0], k[1]) in fam_fns} - proven - printed - copied - joined - compared
-                          - written - laid)
+                          - written - agreed - laid)
                 print("\n== bodies of runtime routines beyond the four of row 1 (in no table above)")
                 print("   1p, 1c, 1j, 1q, 1d  proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, "
                       "GuardPartItoa.v: the tree the kernel reads from the module "
@@ -725,6 +729,10 @@ def main():
                       "`release_unique_layout` says the last reference writes the count 0, hands exactly those words "
                       "on in that order and frees -- no other write, no other call. NOT SAID: that the layout is the "
                       "one the block's TYPE has (no record of the emitter's is compared); what the routines called do")
+                print("   1R      as 1r, and the layout the kernel reads from the body IS the one the emitter recorded for "
+                      "that function (the anchor file's `droplayouts` line, `recorded_all`): the instructions written "
+                      "from the emitter's list are not trusted for the last reference. NOT SAID: that the list is right "
+                      "for the block's TYPE")
                 print("   1'      proofs/StructuralDrop.v, a release routine READ BACK BY SHAPE (not a proven body: which word is "
                       "handed to which routine is not compared with anything, and the last reference's case has no "
                       "specification): below the floor nothing; a count of 0 traps; a shared block has its count lowered "
@@ -735,7 +743,8 @@ def main():
                                         ("1j the join routine", part_fns["concat"], joined),
                                         ("1q the equality routine", part_fns["streq"], compared),
                                         ("1d the decimal routine", part_fns["itoa"], written),
-                                        ("1r a release routine with its layout", lay_fns, laid),
+                                        ("1R a release routine, its layout the emitter's record", rec_fns, agreed),
+                                        ("1r a release routine with its layout", lay_fns - rec_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
                     was = collections.Counter()
                     for k in held:
@@ -754,6 +763,7 @@ def main():
                                 ("1j the join routine's body, on the reference run", joined),
                                 ("1q the equality routine's body, on the reference run", compared),
                                 ("1d the decimal routine's body, on the reference run", written),
+                                ("1R a release routine, its layout the emitter's record", agreed),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
                                 ("2  a theorem about every run, no premise about the heap", t2b),
@@ -773,15 +783,15 @@ def main():
                       f"spine's small languages, the others on the reference run -- two kinds of statement, added): "
                       f"{len(bodies)} of {total} ({pct(len(bodies), total)}); parts {len(bodies & parts)} of {len(parts)} "
                       f"({pct(len(bodies & parts), len(parts))})")
-                with_r = bodies | laid
-                print(f"   with row 1r added (a third kind: the family's theorem in the spine's kind of small language, the "
+                with_r = bodies | agreed | laid
+                print(f"   with rows 1R and 1r added (a third kind: the family's theorem in the spine's kind of small language, the "
                       f"last reference specified by a layout read from the body itself): {len(with_r)} of {total} "
                       f"({pct(len(with_r), total)}); parts {len(with_r & parts)} of {len(parts)} ({pct(len(with_r & parts), len(parts))})")
                 both11 = with_r | family
                 print(f"   with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
                 every = both11 | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)

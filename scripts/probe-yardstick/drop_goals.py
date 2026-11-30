@@ -35,8 +35,16 @@ the kernel reads a function's body from the module itself):
                   under the number 2001, a layout as numbers
                   (1 off k | 2 tag-offset tag n (off k)* | 3 stride n (off k)* | 4 global k)
 
+  REC, RV, rv_ok  the emitter's own record of what each release routine hands on (the
+                  `droplayouts` line of the module's .anchors, beside the .wasm; none on a
+                  corpus kept before the emitter wrote it: REC is then empty), and per
+                  candidate's index (`recorded_all`): 1 its layout, as the kernel reads it from
+                  the body, is the record's; 2 the record names another; 3 the record has
+                  none for it; 0 it has no layout. Printed under the number 2003
+
 The dump's bytes of `dec` and of the free are given as the witnesses of dec_ok and free_ok: the
-kernel compares them with what it reads from the module. The file prints V and LV. Writes <out dir>/index.tsv: DR_<number>, label, function index,
+kernel compares them with what it reads from the module. The file prints V, LV and RV.
+Writes <out dir>/records.tsv: DR_<number>, function index, the record's numbers. Writes <out dir>/index.tsv: DR_<number>, label, function index,
 loads and stores in the function, the function's position among the defined ones (the number
 the yardstick's access list names it by), and `-`.
 
@@ -58,7 +66,9 @@ index's last column names the kind:
                                                                            } is a body of it too
 For the changed bodies the file also prints, under the number 2002, each one's layout
 (`release_layout` of the changed bytes, as numbers; `[0]` when it has none): a `field` or `child`
-change is still a body of the family, and its LAYOUT is another one.
+change is still a body of the family, and its LAYOUT is another one. And, under 2004, each
+changed body's layout against the record of the function it was made from (1 the same, 2
+another, 3 no record, 0 no layout).
 """
 import os
 import sys
@@ -66,6 +76,24 @@ import sys
 
 def zl(bs):
     return "[" + "; ".join(str(b) for b in bs) + "]"
+
+
+def record_of(wasm):
+    """{shipped function index: numbers} of the `droplayouts` line beside the module, or None
+    when the anchor file has no such line."""
+    try:
+        text = open(wasm[:-5] + ".anchors", encoding="utf-8").read()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line == "droplayouts" or line.startswith("droplayouts "):
+            out = {}
+            for tok in line.split()[1:]:
+                f, _, nums = tok.partition(":")
+                if f.isdigit():
+                    out[int(f)] = [] if nums in ("", "-") else [int(x) for x in nums.split(",")]
+            return out
+    return None
 
 
 HEAD = """From AlmideTrust Require Import GuardModule.
@@ -145,6 +173,8 @@ def main():
     import wasm_read as W
     os.makedirs(out, exist_ok=True)
     written = 0
+    with_record = 0
+    recs = open(f"{out}/records.tsv", "w", encoding="utf-8")
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for number, spec in enumerate(specs):
             label, rest = spec.split("=", 1)
@@ -209,6 +239,18 @@ def main():
                 f.write("Example lv_ok : layouts_all wasm FR EX G FS = LV.\n"
                         "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * list Z)) LV). Qed.\n")
                 f.write("Eval vm_compute in (2001, LV).\n")
+                rec = record_of(wasm)
+                with_record += rec is not None
+                for fi, nums in sorted((rec or {}).items()):
+                    recs.write(f"{goal}\t{fi}\t{','.join(str(x) for x in nums) or '-'}\n")
+                f.write("Definition REC : list (Z * list Z) := "
+                        + ("[" + "; ".join(f"({fi}, {zl(nums) if nums else '(@nil Z)'})"
+                                           for fi, nums in sorted((rec or {}).items())) + "]"
+                           if rec else "(@nil (Z * list Z))") + ".\n")
+                f.write("Definition RV : list (Z * Z) := Eval vm_compute in (recorded_all wasm FR EX G REC FS).\n")
+                f.write("Example rv_ok : recorded_all wasm FR EX G REC FS = RV.\n"
+                        "Proof. vm_cast_no_check (@eq_refl (list (Z * Z)) RV). Qed.\n")
+                f.write("Eval vm_compute in (2003, RV).\n")
                 if changed:
                     # the control: bodies with one byte changed are no function of the module; they
                     # are asked about as lists of bytes (StructuralDrop.release_ok, what
@@ -225,10 +267,19 @@ def main():
                             "                               | Some L => (fst c, 1, layout_code L)\n"
                             "                               | None => (fst c, 0, [0]) end) CHANGED).\n")
                     f.write("Eval vm_compute in (2002, WL).\n")
+                    f.write("Definition WR : list (Z * Z) := Eval vm_compute in\n"
+                            "  (map (fun c : Z * list Z => (fst c, match release_layout FR EX G (snd c) with\n"
+                            "     | Some L => match rec_of REC (Z.modulo (fst c) 1000000) with\n"
+                            "                 | Some r => if zs_eqb (layout_rec L) r then 1 else 2\n"
+                            "                 | None => 3 end\n"
+                            "     | None => 0 end)) CHANGED).\n")
+                    f.write("Eval vm_compute in (2004, WR).\n")
             for i, _, n, k, kind in cands:
                 idx.write(f"{goal}\t{label}\t{i}\t{n}\t{k}\t{kind}\n")
             written += 1
-    print(f"{written} module statement(s) written")
+    recs.close()
+    print(f"{written} module statement(s) written; {with_record} of them with the emitter's record of what its "
+          f"release routines hand on (the `droplayouts` line)")
 
 
 if __name__ == "__main__":
