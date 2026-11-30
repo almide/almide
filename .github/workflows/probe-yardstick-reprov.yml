@@ -14,6 +14,12 @@ permissions:
 
 env:
   FROM_RUN: "46350789273"
+  # The run whose kept corpus is read for the module statements, the five routines and the
+  # release family: the same programs kept by a later compiler, whose anchor files carry the
+  # emitter's own record of what each release routine hands on (`droplayouts`). Every module
+  # of it must be, byte for byte, the module FROM_RUN kept (checked below): the answers of
+  # FROM_RUN name instructions by their place in those bytes.
+  CORPUS_RUN: "46528411471"
 
 jobs:
   reprov:
@@ -57,13 +63,41 @@ jobs:
           merge-multiple: true
           run-id: ${{ env.FROM_RUN }}
           github-token: ${{ github.token }}
-      - name: Download the kept corpus
+      - name: Download the kept corpus of the earlier run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-corpus
+          path: ${{ runner.temp }}/keep-before
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download the kept corpus with the emitter's records
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kept-corpus
           path: ${{ runner.temp }}/keep
-          run-id: ${{ env.FROM_RUN }}
+          run-id: ${{ env.CORPUS_RUN }}
           github-token: ${{ github.token }}
+      - name: The two corpora hold the same modules, byte for byte
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus-before"
+          tar -C "$RUNNER_TEMP/corpus-before" -xzf "$RUNNER_TEMP/keep-before/corpus.tar.gz"
+          mkdir -p "$RUNNER_TEMP/corpus-after"
+          tar -C "$RUNNER_TEMP/corpus-after" -xzf "$RUNNER_TEMP/keep/corpus.tar.gz"
+          same=0; other=0; gone=0; lines=0; rest=0
+          for w in "$RUNNER_TEMP"/corpus-before/m/*.wasm; do
+            n="$(basename "$w")"
+            a="$RUNNER_TEMP/corpus-after/m/$n"
+            if [ ! -f "$a" ]; then gone=$((gone + 1)); continue; fi
+            if cmp -s "$w" "$a"; then same=$((same + 1)); else other=$((other + 1)); echo "   differs: $n"; fi
+            if grep -q '^droplayouts' "${a%.wasm}.anchors" 2>/dev/null; then lines=$((lines + 1)); fi
+            if ! diff -q <(grep -v '^droplayouts' "${a%.wasm}.anchors") "${w%.wasm}.anchors" > /dev/null 2>&1; then rest=$((rest + 1)); fi
+          done
+          more=$(( $(find "$RUNNER_TEMP/corpus-after/m" -name '*.wasm' | wc -l | tr -d ' ') - same - other ))
+          echo "== run $CORPUS_RUN's kept corpus against run $FROM_RUN's: the same bytes $same; other bytes $other; not kept there $gone; kept there only $more"
+          echo "   anchor files with a \`droplayouts\` line: $lines; anchor files that differ in another line: $rest"
+          if [ "$other" -ne 0 ] || [ "$gone" -ne 0 ] || [ "$more" -ne 0 ] || [ "$same" -eq 0 ]; then
+            echo "THE CORPORA ARE NOT THE SAME MODULES: the earlier run's answers name places in other bytes"; exit 1
+          fi
       - name: Unpack the earlier run
         run: |
           tar -C "$RUNNER_TEMP/yard" -xzf "$RUNNER_TEMP/yard/yard-goals.tgz"
@@ -77,7 +111,7 @@ jobs:
           echo "== answers from $n of 20 shard(s) of run $FROM_RUN (its revision: $(cat "$RUNNER_TEMP/yard/revision.txt"))"
           mkdir -p "$RUNNER_TEMP/corpus"
           tar -C "$RUNNER_TEMP/corpus" -xzf "$RUNNER_TEMP/keep/corpus.tar.gz"
-          echo "== the kept corpus of run $FROM_RUN: $(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | wc -l | tr -d ' ') module(s)"
+          echo "== the kept corpus of run $CORPUS_RUN (the same modules as run $FROM_RUN's, checked above): $(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | wc -l | tr -d ' ') module(s)"
       - name: Write the module statements again and ask the kernel
         run: bash scripts/probe-yardstick.sh reprov "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
       - name: Ask which functions are the five routines proved on the reference run
