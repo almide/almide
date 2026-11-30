@@ -47,6 +47,10 @@
    function of the callee's index, its one argument and memory; the clearing
    of a side entry is `sidesem`, as free), which global the flag is, that the
    words handed on are blocks, that a field's offset lies inside the block, or
+   that the words handed on are the ones the block's TYPE holds its children
+   in, or that each is handed to that child's own routine (a body that reads
+   its child 4 bytes further, or hands it to another routine, is a body of the
+   family too: the layout is the emitter's, and no record of it is compared),
    that the callee named last is `$free` (the statement a module's file makes
    compares that index with the function whose own bytes decode to
    StructuralRuntime.free_body). Arithmetic is over Z, as in StructuralRuntime.v:
