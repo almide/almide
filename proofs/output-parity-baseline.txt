@@ -201,6 +201,7 @@ spec/wasm_cross/bytes_writer_mut_from_declaration.almd
 spec/wasm_cross/call_arg_eval_order_with_drops.almd
 spec/wasm_cross/call_closure_lambda_param.almd
 spec/wasm_cross/call_lambda_ctor.almd
+spec/wasm_cross/callee_rebinds_passed_global.almd
 spec/wasm_cross/callee_shadowing_family.almd
 spec/wasm_cross/captured_var_value_stored.almd
 spec/wasm_cross/checked_conversion_exact_bounds.almd
