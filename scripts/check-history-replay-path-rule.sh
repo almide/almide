@@ -77,6 +77,20 @@ judge() {
     echo "FAIL $name: $ran replay(s) ran, the bug changed the module in $differ"
     bad=1
   fi
+  # Every replay says which unpatched module it compared with, and the replays of one name
+  # compared with the same one: the program emitted by the producer kept from before any
+  # patch. (A second replay of a run once emitted its "unpatched" module with the first one's
+  # bug still in the binary.)
+  base="$(grep -cF -- "UNPATCHED $name: sha256 " "$log" || true)"
+  if [ "$base" -ne "$ran" ]; then
+    echo "FAIL $name: $ran replay(s) ran, $base said which unpatched module it compared with"
+    bad=1
+  fi
+  bases="$(grep -F -- "UNPATCHED $name: sha256 " "$log" | awk '{ print $4 }' | sort -u | wc -l | tr -d ' ')"
+  if [ "$bases" -gt 1 ]; then
+    echo "FAIL $name: its replays compared with $bases different unpatched modules (one was not emitted by the unpatched compiler)"
+    bad=1
+  fi
   for r in $RULES; do
     told="$(grep -cF -- "VERDICT $name: the $r rule tells them apart" "$log" || true)"
     nottold="$(grep -cF -- "VERDICT $name: the $r rule does not tell them apart" "$log" || true)"
@@ -161,8 +175,9 @@ selftest)
   A=1786-closure-call-borrowed-arg.record-kept
   N=2395-value-keys-without-tag-test
   # An honest log of a replay the acquire rule tells apart.
-  log() { # <name> <told rule or -> <same|DIFFER>
+  log() { # <name> <told rule or -> <same|DIFFER> [<the unpatched module's sha>]
     echo "== $1 (proofs/fixtures/history-replay/$1.patch) on proofs/fixtures/heap-check/reinject/x.almd"
+    echo "   UNPATCHED $1: sha256 ${4:-0123456789ab}, emitted by the producer kept from before any patch"
     if [ "$3" = DIFFER ]; then echo "   module: bytes DIFFER from unpatched"; else echo "   module: same bytes as unpatched"; fi
     for r in $RULES; do
       if [ "$r" = "$2" ]; then echo "   VERDICT $1: the $r rule tells them apart: 4 frame(s) accepted in the unpatched module, 0 in the defect module"
@@ -190,6 +205,12 @@ selftest)
                                                        must fail "the log is of another replay of the same bug" "$A" "$d/sibling"
   { echo "== $A (proofs/fixtures/heap-check/reinject/$A.patch): the patch no longer applies"; log "$A" acquire DIFFER; } > "$d/second"
                                                        must pass "one of two patches of the name no longer applies, the other replays" "$A" "$d/second"
+  { log "$A" acquire DIFFER; log "$A" acquire DIFFER; } > "$d/twice"
+                                                       must pass "two patches of the name, both replayed against the same unpatched module" "$A" "$d/twice"
+  { log "$A" acquire DIFFER; log "$A" acquire DIFFER ba3df48fd5ba; } > "$d/stale-binary"
+                                                       must fail "the second replay compared with another unpatched module" "$A" "$d/stale-binary"
+  log "$A" acquire DIFFER | grep -v 'UNPATCHED' > "$d/unnamed"
+                                                       must fail "a replay does not say which unpatched module it compared with" "$A" "$d/unnamed"
   [ "$fail" -eq 0 ] && echo "history-replay selftest: the judge refuses every forged log"
   exit "$fail"
   ;;
