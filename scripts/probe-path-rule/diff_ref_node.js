@@ -1,0 +1,121 @@
+// Run every test function scripts/probe-path-rule/diff_ref.py wrote, in this process's own
+// WebAssembly engine, and write what each returned.
+//
+//   node diff_ref_node.js <out dir> <answers.tsv> [seconds a state may take]
+//
+// One line a state: id, state, and the number returned (as an unsigned 64-bit number), `trap`
+// (the engine stopped the run: a RuntimeError), or `error:<text>` (the module was not accepted,
+// the state did not finish in time, or anything else).
+//
+// A body with a loop may not end from a state. The tests run in a worker; when a state takes
+// longer than the limit the worker is stopped, the state is written `error:out of time`, and a
+// new worker goes on from the next state. A worker is also replaced every 200 tests, so that the
+// memories of the modules it ran are given back.
+'use strict';
+const fs = require('fs');
+const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
+
+function readTests(out) {
+  const tests = [];
+  for (const row of fs.readFileSync(`${out}/tests.tsv`, 'utf8').split('\n')) {
+    if (!row) continue;
+    const cols = row.split('\t');
+    tests.push({ id: cols[0], states: cols.length - 10 });
+  }
+  return tests;
+}
+
+if (!isMainThread) {
+  const { out, tests, t0, s0, upto } = workerData;
+  for (let t = t0; t < upto; t++) {
+    const { id, states } = tests[t];
+    let mod = null;
+    let why = '';
+    try {
+      mod = new WebAssembly.Module(fs.readFileSync(`${out}/t/w${id}.wasm`));
+    } catch (e) {
+      why = String(e && e.message).replace(/\s+/g, ' ').slice(0, 200);
+    }
+    for (let s = t === t0 ? s0 : 0; s < states; s++) {
+      let answer;
+      if (!mod) {
+        answer = `error:${why}`;
+      } else {
+        parentPort.postMessage({ t, s, start: true });
+        try {
+          // A state starts from the module as it is written: its own memory, globals and count.
+          const inst = new WebAssembly.Instance(mod, {});
+          answer = BigInt.asUintN(64, BigInt(inst.exports[`s${s}`]())).toString();
+        } catch (e) {
+          answer = e instanceof WebAssembly.RuntimeError
+            ? 'trap'
+            : `error:${String(e && e.message).replace(/\s+/g, ' ').slice(0, 200)}`;
+        }
+      }
+      parentPort.postMessage({ t, s, answer });
+    }
+  }
+  parentPort.postMessage({ done: true });
+} else {
+  const out = process.argv[2];
+  const limit = 1000 * Number(process.argv[4] || 10);
+  const tests = readTests(out);
+  const lines = [];
+  const count = { number: 0, trap: 0, error: 0 };
+  const put = (t, s, answer) => {
+    lines.push(`${tests[t].id}\t${s}\t${answer}`);
+    count[/^\d+$/.test(answer) ? 'number' : answer === 'trap' ? 'trap' : 'error']++;
+  };
+  const finish = () => {
+    fs.writeFileSync(process.argv[3], lines.join('\n') + '\n');
+    console.log(`${lines.length} run(s): error ${count.error}, number ${count.number}, trap ${count.trap}; ` +
+                `${process.version}, V8 ${process.versions.v8}`);
+  };
+  // The next state to run: (t, s).
+  const next = (t, s) => (s + 1 < tests[t].states ? [t, s + 1] : [t + 1, 0]);
+  const began = Date.now();
+  let told = 0;
+  const go = (t0, s0) => {
+    while (t0 < tests.length && tests[t0].states === 0) t0++;
+    if (t0 >= tests.length) return finish();
+    if (t0 >= told + 500) {
+      told = t0;
+      console.error(`   ${t0} of ${tests.length} test(s) in ${Math.round((Date.now() - began) / 1000)} s: ` +
+                    `error ${count.error}, number ${count.number}, trap ${count.trap}`);
+    }
+    const upto = Math.min(tests.length, t0 + 200);
+    const w = new Worker(__filename, { workerData: { out, tests, t0, s0, upto } });
+    let at = [t0, s0];
+    let timer = null;
+    let over = false;
+    const stop = (then) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      w.terminate().then(then);
+    };
+    w.on('message', (m) => {
+      if (over) return;
+      if (m.done) return stop(() => go(upto, 0));
+      if (m.start) {
+        at = [m.t, m.s];
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          put(at[0], at[1], 'error:out of time');
+          const [nt, ns] = next(at[0], at[1]);
+          stop(() => go(nt, ns));
+        }, limit);
+        return;
+      }
+      clearTimeout(timer);
+      put(m.t, m.s, m.answer);
+      at = next(m.t, m.s);
+    });
+    w.on('error', (e) => {
+      put(at[0], at[1], `error:${String(e && e.message).replace(/\s+/g, ' ').slice(0, 200)}`);
+      const [nt, ns] = next(at[0], at[1]);
+      stop(() => go(nt, ns));
+    });
+  };
+  go(0, 0);
+}
