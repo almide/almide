@@ -5,9 +5,13 @@ longest run of the function's bytes before it that proofs/GuardPath.v's `pdec` r
 each statement).
 
   cut_paths.py <module.wasm> <allocator index or -> [--max <instructions>] [--only <function>]
+               [--calls] [--writes]
 
 The allocator index is the anchor file's `alloc` line: a path may call that function and no
-other. Prints, per access,
+other -- unless `--calls`: then it may also pass a call of another function that leaves at
+most one value (no window of GuardPath.v's own rule; proofs/GuardThrough.v asks the statement
+of the function's tree, read through such calls). `--writes`: the accesses that write only.
+Prints, per access,
 
   ACCESS <function> <instruction> <kind> <allocator> <signature> <first> | <written> | <read> | <bytes> | <rest> | <events>
 
@@ -141,10 +145,12 @@ def region(ins, a, b):
     return xs, m, g
 
 
-def units(ins, sh, j, alloc, cap):
+def units(ins, sh, j, alloc, cap, arity=None):
     """The path's units before instruction j, nearest first: (first, effect, need), where
     effect is the stack change and need the depth it must find. Stops at anything `pdec`
-    does not read."""
+    does not read. With `arity` (a function index -> (operands, results)), a call of a
+    function other than the allocator that leaves at most one value is a unit too
+    (GuardPath's `pdecs`, given that function's signature)."""
     out, k = [], j - 1
     while k >= 0 and j - k <= cap:
         x = ins[k]
@@ -188,9 +194,13 @@ def units(ins, sh, j, alloc, cap):
         elif op == 0x1B:
             out.append((k, -2, 3))
         elif op == 0x10:
-            if x.imm != alloc:
+            if x.imm == alloc:
+                out.append((k, 0, 1))
+            elif arity is not None and arity(x.imm)[1] <= 1:
+                np, nr = arity(x.imm)
+                out.append((k, nr - np, np))
+            else:
                 break
-            out.append((k, 0, 1))
         elif 0x28 <= op <= 0x35 or is_un(op):
             out.append((k, 0, 1))
         elif is_bin(op):
@@ -208,9 +218,11 @@ def units(ins, sh, j, alloc, cap):
 class Run:
     """The symbolic run of instructions s..j-1 as `pdec` and `prun` do it."""
 
-    def __init__(self, ins, sh, s, j, alloc, stk=(), ver=0):
+    def __init__(self, ins, sh, s, j, alloc, stk=(), ver=0, arity=None):
         # `stk` / `ver`: a run that starts on a stack that already holds values (what a call
         # before the window left), the unknowns below `ver` being theirs
+        # `arity`: as `units`; the functions whose calls the run passed are in `passed`
+        self.arity, self.passed = arity, set()
         self.env, self.stk, self.reads = {}, list(stk), set()
         self.ver = ver
         self.mem = self.glo = 0
@@ -313,6 +325,18 @@ class Run:
         elif op == 0x1B:
             c, b, a = stk.pop(), stk.pop(), stk.pop()
             stk.append(("S", a, b, c))
+        elif op == 0x10 and x.imm != alloc and self.arity is not None:
+            # a call of another function on the way (`pdecs`): its operands taken, memory
+            # and the globals new, an unknown value left if it leaves one; no local touched
+            np, nr = self.arity(x.imm)
+            for _ in range(np):
+                stk.pop()
+            if nr:
+                stk.append(("J", self.ver))
+            self.ver += 1
+            self.mem = self.glo = self.ver
+            self.events.append((self.ver, "x", i))
+            self.passed.add(x.imm)
         elif op == 0x10:
             stk.pop()
             stk.append(("A", self.ver))
@@ -435,7 +459,14 @@ def main():
         k = args.index("--only")
         only = int(args[k + 1])
         del args[k:k + 2]
+    # --calls: a path may pass a call of a function other than the allocator that leaves at
+    # most one value (the tree's reading with `calls`, proofs/GuardThrough.v; GuardPath.v's
+    # own `pdec` reads no such window). --writes: only the accesses that write.
+    calls = "--calls" in args
+    writes = "--writes" in args
+    args = [a for a in args if a not in ("--calls", "--writes")]
     m = W.Module(args[0])
+    arity = (lambda f: (len(m.sig(f)[0]), len(m.sig(f)[1]))) if calls else None
     alloc = NONE if args[1] == "-" else int(args[1])
     for k in range(len(m.bodies)):
         if only is not None and k + m.nimp != only:
@@ -448,9 +479,9 @@ def main():
         sh = Shape(ins)
         for j, x in enumerate(ins):
             kind, operands = kind_of(x)
-            if kind is None:
+            if kind is None or (writes and kind == "load"):
                 continue
-            us = units(ins, sh, j, alloc, cap)
+            us = units(ins, sh, j, alloc, cap, arity)
             best = None
             for cut in range(len(us), 0, -1):
                 depth, ok = 0, True
@@ -465,7 +496,7 @@ def main():
             if best is None:
                 print(f"NOPATH {k + m.nimp} {j} {kind}")
                 continue
-            run = Run(ins, sh, best, j, alloc)
+            run = Run(ins, sh, best, j, alloc, arity=arity)
             stk = run.stk
             wr = rd = ["."]
             if kind == "load":

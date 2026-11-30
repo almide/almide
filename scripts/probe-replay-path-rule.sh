@@ -36,7 +36,26 @@ t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
       && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardPathShipped.v \
       && coqc -Q . AlmideTrust GuardAcquire.v && coqc -Q . AlmideTrust GuardView.v \
-      && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardPathRefute.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardRelease.v && coqc -Q . AlmideTrust GuardSigs.v \
+      && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v \
+      && coqc -Q . AlmideTrust GuardPathHist.v && coqc -Q . AlmideTrust GuardWasmRef.v \
+      && coqc -Q . AlmideTrust GuardWasmFrame.v && coqc -Q . AlmideTrust GuardPathAdequate.v \
+      && coqc -Q . AlmideTrust GuardWasmRefDiff.v && coqc -Q . AlmideTrust GuardEscape.v \
+      && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v \
+      && coqc -Q . AlmideTrust GuardPathRefute.v && coqc -Q . AlmideTrust GuardPathDiff.v \
+      && coqc -Q . AlmideTrust GuardPathFalse.v \
+      && coqc -Q . AlmideTrust GuardTag.v && coqc -Q . AlmideTrust GuardStatic.v \
+      && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
+      && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
+      && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
+      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v && coqc -Q . AlmideTrust GuardAcquireTree.v \
+      && coqc -Q . AlmideTrust Subset.v && coqc -Q . AlmideTrust OwnershipChecker.v \
+      && coqc -Q . AlmideTrust RuntimeModel.v && coqc -Q . AlmideTrust LargeList.v \
+      && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
+      && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
+      && coqc -Q . AlmideTrust StructuralShipped.v && coqc -Q . AlmideTrust GuardFunction.v \
+      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeClosed.v \
+      && coqc -Q . AlmideTrust GuardEscapeClosed.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -56,6 +75,31 @@ one() {
   echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
 }
 export -f one
+# One module's closed statements (scripts/probe-adequacy.sh's `own` does the
+# same): the sections, the module's bytes, the kernel's reading of the bytes
+# against the sections, then a file a function.
+ownmod() {
+  local d="$1" v c f t1 rc
+  cd "$d" || return 0
+  ls O_*.v > /dev/null 2>&1 || return 0
+  if ! { coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1 \
+         && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Wasm.v > Wasm.log 2>&1 \
+         && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W OwnOk.v > OwnOk.log 2>&1; }; then
+    for v in O_*.v; do echo "1 0" > "${v%.v}.rc"; done
+    return 0
+  fi
+  for v in O_*.v; do
+    c="${v%.v}"; f="${c#O_}"
+    if [ ! -f "B_$f.vo" ] && ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v" > "B_$f.log" 2>&1; then
+      echo "1 0" > "$c.rc"; continue
+    fi
+    t1=$(date +%s)
+    timeout "$LIMIT" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1
+    rc=$?
+    echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+    grep '^OWN ' "$c.log" > "$c.adq" || true
+  done
+}
 
 : > "$OUT/summary.tsv"
 build || { echo "the unpatched tree does not build"; exit 1; }
@@ -107,12 +151,15 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # The defect module's statements the kernel did not accept, in full (at most
   # thirty; first the ones whose counterpart in the unpatched module it
   # proved): `not proved` does not say a statement is false. Where
-  # proofs/fixtures/history-replay/refuted/ holds a proof of the NEGATION of
-  # the very same statement (one state that passes the path's tests and
-  # leaves the range outside the block: proofs/GuardPathRefute.v), the kernel
-  # checks it, and the statement is REFUTED.
+  # proofs/fixtures/history-replay/refuted/ holds a proof that the very same
+  # statement is FALSE (proofs/GuardPathFalse.v's `path_false`: the bytes are
+  # a path, and in one state, its memory given as bytes, every test on the
+  # path passes and the range lies outside the block), the kernel checks it,
+  # and the statement is REFUTED.
   if [ -s "$OUT/$name.ranges.tsv.lost" ]; then
     nref=0; npaired=0; nrefpaired=0
+    nentry=0; ntop=0; npathonly=0; npath=0; nnone=0; nnoans=0; nasked=0; nescref=0; mentry=0; mtop=0; mpath=0
+    nenteredasked=0; nentered=0; mentered=0
     while IFS= read -r g; do
       paired=no
       if grep -qx "$g" "$OUT/$name.ranges.tsv.lost-paired" 2>/dev/null; then paired=yes; npaired=$((npaired + 1)); fi
@@ -125,6 +172,42 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
         if [ "$(cut -d' ' -f1 "$G/N_$g.rc")" = 0 ]; then
           echo "   REFUTED $name $g: the kernel checked a proof that this statement is FALSE ($(basename "$r"))"
           nref=$((nref + 1)); [ "$paired" = yes ] && nrefpaired=$((nrefpaired + 1))
+          # The same refutation as a reference RUN (proofs/GuardEscape.v), from the
+          # refutation's state, in two forms that are different things: the WHOLE
+          # function from its first instruction (`entry` when every local the state
+          # names is a parameter, `top` when it names one that is not), and the list
+          # headed by the PATH's first instruction (`path`: the rest of a block, which
+          # a function that guards the access has too -- by itself not evidence of a
+          # defect). Each statement is counted under the strongest form that escapes.
+          emsg="$(python3 -I "$TOOLS/escape_goals.py" "$G" "$g" "$r" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug.cut" "$G/E_$g.v" --entered "$G/EE_$g.v" 2>&1 | tail -n 1 || true)"
+          if [ -f "$G/E_$g.v" ]; then
+            LIMIT="${ESCAPE_GOAL_SECONDS:-600}" one "$G/E_$g.v"
+            esc="$(sed -n 's/^ESC //p' "$G/E_$g.log" | tr '\n' ',' | sed 's/,$//; s/,/, /g' || true)"
+            echo "   ESCAPE $name $g ($emsg): ${esc:-no answer} [exit code and seconds: $(cat "$G/E_$g.rc")]"
+            # When the state names a local that is not a parameter: one more run, of the
+            # function ENTERED with the parameters it names and every other local zero.
+            if [ -f "$G/EE_$g.v" ]; then
+              LIMIT="${ESCAPE_GOAL_SECONDS:-600}" one "$G/EE_$g.v"
+              ent="$(sed -n 's/^ESC //p' "$G/EE_$g.log" | tr '\n' ',' | sed 's/,$//; s/,/, /g' || true)"
+              echo "   ESCAPE-ENTERED $name $g (the parameters the state names, every other local zero): ${ent:-no answer} [exit code and seconds: $(cat "$G/EE_$g.rc")]"
+              nenteredasked=$((nenteredasked + 1))
+              if grep -qx 'ESC entered escapes' "$G/EE_$g.log"; then nentered=$((nentered + 1)); fi
+              if grep -qx 'ESC entered module' "$G/EE_$g.log"; then mentered=$((mentered + 1)); fi
+            fi
+            nasked=$((nasked + 1))
+            if grep -qx 'ESC path escapes' "$G/E_$g.log"; then npath=$((npath + 1)); fi
+            if grep -qx 'ESC entry escapes' "$G/E_$g.log"; then nentry=$((nentry + 1))
+            elif grep -qx 'ESC top escapes' "$G/E_$g.log"; then ntop=$((ntop + 1))
+            elif grep -qx 'ESC path escapes' "$G/E_$g.log"; then npathonly=$((npathonly + 1))
+            elif grep -qE '^ESC (entry|top) no-escape$' "$G/E_$g.log" && grep -qx 'ESC path no-escape' "$G/E_$g.log"; then nnone=$((nnone + 1))
+            else nnoans=$((nnoans + 1)); fi   # the file ran out of time before both runs were answered
+            if grep -qE '^ESC (entry|top|path) refutes$' "$G/E_$g.log"; then nescref=$((nescref + 1)); fi
+            if grep -qx 'ESC entry module' "$G/E_$g.log"; then mentry=$((mentry + 1)); fi
+            if grep -qx 'ESC top module' "$G/E_$g.log"; then mtop=$((mtop + 1)); fi
+            if grep -qx 'ESC path module' "$G/E_$g.log"; then mpath=$((mpath + 1)); fi
+          else
+            echo "   ESCAPE $name $g: $emsg"
+          fi
         else
           echo "   the refutation on file for $g did not compile ($(basename "$r")): $(tail -n 3 "$G/N_$g.log" | tr '\n' ' ' | cut -c1-300)"
         fi
@@ -133,20 +216,27 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
       fi
     done < <(head -n 30 "$OUT/$name.ranges.tsv.lost")
     echo "   REFUTATIONS $name: of the $(wc -l < "$OUT/$name.ranges.tsv.lost" | tr -d ' ') statement(s) of the defect module the kernel did not accept, $nref shown false; of the $npaired whose counterpart in the unpatched module it proved, $nrefpaired shown false"
+    echo "   ESCAPES $name: of the $nref statement(s) shown false, $nasked put to a reference run from the refutation's state. The run comes to the access with the range outside the block -- the function ENTERED (every local the state names a parameter): $nentry; else the function from its FIRST INSTRUCTION in a state that names a local that is not a parameter: $ntop; else only the REST OF THE BLOCK the path starts in (by itself not evidence of a defect): $npathonly; in neither, both runs answered: $nnone; NO ANSWER, the file ran out of time before both runs were answered: $nnoans. (The rest-of-the-block run escapes for $npath in all.) The run refutes the statement (escapes_refutes) for $nescref. Proved of the module's own bytes (function_escapes): entered $mentry, first instruction $mtop, rest of the block $mpath"
+    echo "   ESCAPES-ENTERED $name: of the $nenteredasked statement(s) whose state names a local that is not a parameter, the function ENTERED with only the parameters it names (every other local zero, the same memory and answers) comes to the access with the range outside the block for $nentered; proved of the module's own bytes for $mentered"
   fi
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc
   # routine (`rcfns`, first index) that is handed the value that local holds.
-  # The cutter proposes the calls; the kernel evaluates `acquire_ok`. Where
-  # an acquire has no call and the body holds fewer rc_inc calls than the
-  # frame has named acquires, the kernel is asked to count them itself
-  # (`acquire_short`).
+  # The cutter proposes the calls; the kernel evaluates `acquire_frame`
+  # (proofs/GuardAcquireNone.v: every named acquire of the record has its
+  # certificate, each call's holder is one its acquire's name stands for,
+  # windows within the bound). Where an acquire has no call, the kernel is
+  # asked to try every window itself and say that no certificates exist
+  # (`acquire_none`), or, failing a proposal for that, to count the rc_inc
+  # calls itself (`acquire_short`).
   A="$OUT/$name.acquire"
   mkdir -p "$A"
   python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$A/base.cut" || { echo "   the acquire cutter failed on the unpatched module"; continue; }
   python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$A/bug.cut" || { echo "   the acquire cutter failed on the defect module"; continue; }
   python3 -I "$TOOLS/acquire_goals.py" "$A" "unpatched=$A/base.cut" "defect=$A/bug.cut" | sed 's/^/   /'
-  find "$A" -maxdepth 1 -name '[AS]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  # `TA_`, `TN_`: the same frames put to the rule that reads the function's
+  # tree alone (proofs/GuardAcquireTree.v).
+  find "$A" -maxdepth 1 \( -name '[ANS]_*.v' -o -name 'T[AN]_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   python3 -I "$TOOLS/acquire_verdicts.py" "$A" "$OUT/$name.frames.tsv" --replay "$name" \
     "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
@@ -178,11 +268,41 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   if python3 -I "$TOOLS/cut_releases.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$RL/base.cut" 2> "$RL/base.err" \
      && python3 -I "$TOOLS/cut_releases.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$RL/bug.cut" 2> "$RL/bug.err"; then
     python3 -I "$TOOLS/release_goals.py" "$RL" "unpatched=$RL/base.cut" "defect=$RL/bug.cut" | sed 's/^/   /'
-    find "$RL" -maxdepth 1 -name 'D_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    # `TD_`, `TN_`: the same frames put to the rule that reads the function's
+    # tree alone (proofs/GuardReleaseTreeNone.v).
+    # `TC_`: what the tree offers each call of a frame the cutter left a call
+    # of with no event; `TP_`: certificates made of that, put to the tree's rule.
+    find "$RL" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' -o -name 'TD_*.v' -o -name 'TN_*.v' -o -name 'TC_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    python3 -I "$TOOLS/release_tree_propose.py" "$RL" | sed 's/^/   /'
+    find "$RL" -maxdepth 1 -name 'TP_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
     python3 -I "$TOOLS/release_verdicts.py" "$RL" "$OUT/$name.release-frames.tsv" --replay "$name" | sed 's/^/   /'
   else
     echo "   the release cutter failed: $(head -n 1 "$RL/base.err" "$RL/bug.err" 2>/dev/null | cut -c1-200 | tr '\n' ' ')"
     echo "   VERDICT $name: the release rule gives no verdict: the cutter failed"
+  fi
+  # The two ownership rules' answers once more, as CLOSED statements: about
+  # the tree the kernel reads for each function out of the MODULE'S OWN BYTES
+  # (proofs/GuardReleaseTreeClosed.v). Above, the body and the sections a
+  # frame is asked with are the cutter's. scripts/probe-path-rule/own_goals.py
+  # writes, per function: what each call is handed in every run; the frame
+  # whole, accepted by the rule that reads the tree alone; and, for a frame
+  # the cutter could not certify, its refusal -- no certificates at all make
+  # that rule accept (the `REFUSAL` lines: in the defect module, the defect).
+  OW="$OUT/$name.own"
+  mkdir -p "$OW"
+  [ -f "$RL/base.cut" ] || : > "$RL/base.cut"
+  [ -f "$RL/bug.cut" ] || : > "$RL/bug.cut"
+  if python3 -I "$TOOLS/own_goals.py" "$OW" \
+       "unpatched=$OUT/$name.base/a.anchors.wasm=$RL/base.cut=$A/base.cut" \
+       "defect=$OUT/$name.bug/a.anchors.wasm=$RL/bug.cut=$A/bug.cut" > "$OW/goals.log" 2>&1; then
+    sed 's/^/   /' "$OW/goals.log"
+    for d in "$OW/unpatched" "$OW/defect"; do
+      [ -d "$d" ] && ( ownmod "$d" )
+    done
+    echo "   closed statements about each module's own bytes (unpatched, defect):"
+    python3 -I "$TOOLS/own_verdicts.py" "$OW" 2>&1 | sed 's/^/   /'
+  else
+    echo "   the closed statements were not written: $(tail -n 1 "$OW/goals.log" | cut -c1-200)"
   fi
 done
 echo "== view rule summary (replay, module, sha, counted globals, with a closed list, functions with a call that may rebind one, such calls, accepted, refused, out of time)"

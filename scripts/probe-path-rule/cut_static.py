@@ -17,6 +17,17 @@ Prints
   STATIC <position> <function> <accesses listed> | <start byte>:<access byte>:<instruction> ... | <body bytes>
 
 and nothing for a module with no allocator.
+
+  cut_static.py <module.wasm> <anchors> --calls
+
+lists instead ONLY the accesses the windows above do not show, by a window that passes calls of
+other functions (a call cannot assign its caller's locals, so a constant a local was given
+before the call is what it holds after). Those are asked of the function's TREE
+(proofs/GuardStaticTree.v's `statics_tree_ok`), which needs the module's sections:
+
+  HEAP <allocator> <the frontier global> <its initial value>
+  SECS | <type section bytes> | <import section bytes> | <function section bytes>
+  STATICT <position> <function> <accesses listed> | <start byte>:<access byte>:<instruction> ... | <body bytes>
 """
 import os
 import sys
@@ -63,8 +74,52 @@ def const_of(t):
     return None
 
 
+def window(ins, sh, j, alloc, need, arity=None):
+    """The first instruction of the shortest window that shows the access at instruction j is
+    addressed by a constant, or None. With `arity` the window passes calls (cut_paths.units)."""
+    # a window may start outside a loop the access stands in: `statics_ok` gives the
+    # kernel the bytes after the access too, to find where that loop ends
+    us = CP.units(ins, sh, j, alloc, 200, arity)
+    best = None
+    for cut in range(len(us), 0, -1):
+        depth, ok = 0, True
+        for first, eff, nd in reversed(us[:cut]):
+            if depth < nd:
+                ok = False
+                break
+            depth += eff
+        if ok and depth >= need:
+            best = us[cut - 1][0]
+            break
+    if best is None:
+        return None
+    # most addresses are no constant: the longest window says so in one run
+    try:
+        whole = CP.Run(ins, sh, best, j, alloc, arity=arity)
+    except IndexError:
+        return None
+    if len(whole.stk) < need or const_of(whole.stk[-need]) is None:
+        return None
+    # the shortest window that still shows the constant keeps the statement small:
+    # the address expression's own instructions end the search from the access back
+    for first, _, _ in us:
+        if first < best:
+            break
+        try:
+            run = CP.Run(ins, sh, first, j, alloc, arity=arity)
+        except IndexError:
+            continue
+        if len(run.stk) >= need and const_of(run.stk[-need]) is not None:
+            return first
+    return None
+
+
 def main():
     m = W.Module(sys.argv[1])
+    # --calls: list ONLY the accesses no window of bytes shows (the lines above), by a window
+    # that passes calls of other functions; asked of the function's tree (GuardStaticTree.v)
+    calls = "--calls" in sys.argv[3:]
+    arity = (lambda f: (len(m.sig(f)[0]), len(m.sig(f)[1]))) if calls else None
     alloc = None
     for l in open(sys.argv[2], encoding="utf-8"):
         t = l.split()
@@ -78,6 +133,10 @@ def main():
         sys.exit(f"the allocator sets global(s) {sets}: no single frontier with a constant initial value")
     heap = inits[sets[0] - m.globals_imported]
     print(f"HEAP {alloc} {sets[0]} {heap}")
+    if calls:
+        import adequacy_goals as AG
+        secs = AG.sections(m.bytes)
+        print("SECS | " + " | ".join(" ".join(str(b) for b in secs.get(i, b"")) for i in (1, 2, 3)))
     for k in range(len(m.bodies)):
         try:
             ins = W.instructions(m, k)
@@ -90,47 +149,14 @@ def main():
             if not (W.is_load(x.op) or W.is_store(x.op)):
                 continue
             need = 2 if W.is_store(x.op) else 1
-            # a window may start outside a loop the access stands in: `statics_ok` gives the
-            # kernel the bytes after the access too, to find where that loop ends
-            us = CP.units(ins, sh, j, alloc, 200)
-            best = None
-            for cut in range(len(us), 0, -1):
-                depth, ok = 0, True
-                for first, eff, nd in reversed(us[:cut]):
-                    if depth < nd:
-                        ok = False
-                        break
-                    depth += eff
-                if ok and depth >= need:
-                    best = us[cut - 1][0]
-                    break
-            if best is None:
-                continue
-            # most addresses are no constant: the longest window says so in one run
-            try:
-                whole = CP.Run(ins, sh, best, j, alloc)
-            except IndexError:
-                continue
-            if len(whole.stk) < need or const_of(whole.stk[-need]) is None:
-                continue
-            # the shortest window that still shows the constant keeps the statement small:
-            # the address expression's own instructions end the search from the access back
-            pick = None
-            for first, _, _ in us:
-                if first < best:
-                    break
-                try:
-                    run = CP.Run(ins, sh, first, j, alloc)
-                except IndexError:
-                    continue
-                if len(run.stk) >= need and const_of(run.stk[-need]) is not None:
-                    pick = first
-                    break
+            pick = window(ins, sh, j, alloc, need)
+            if calls:
+                pick = window(ins, sh, j, alloc, need, arity) if pick is None else None
             if pick is not None:
                 certs.append(f"{ins[pick].at - base}:{x.at - base}:{j}")
         if certs:
             body = m.bytes[base:ins[-1].end]
-            print(f"STATIC {k} {k + m.nimp} {len(certs)} | {' '.join(certs)} | {' '.join(str(b) for b in body)}")
+            print(f"{'STATICT' if calls else 'STATIC'} {k} {k + m.nimp} {len(certs)} | {' '.join(certs)} | {' '.join(str(b) for b in body)}")
 
 
 if __name__ == "__main__":
