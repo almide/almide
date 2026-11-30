@@ -34,13 +34,21 @@ if ! (cd proofs && coqc -Q . AlmideTrust Subset.v && coqc -Q . AlmideTrust Owner
       && coqc -Q . AlmideTrust RuntimeModel.v && coqc -Q . AlmideTrust LargeList.v \
       && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
       && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
-      && coqc -Q . AlmideTrust StructuralShipped.v && coqc -Q . AlmideTrust StructuralDrop.v) > "$OUT/coqc-drop.log" 2>&1; then
-  echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc-drop.log"; exit 1
+      && coqc -Q . AlmideTrust StructuralShipped.v \
+      && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardSigs.v \
+      && coqc -Q . AlmideTrust GuardModule.v) > "$OUT/coqc-drop.log" 2>&1; then
+  echo "the files the release family stands on do not compile:"; tail -n 60 "$OUT/coqc-drop.log"; exit 1
 fi
-echo "== the spine's routine files and proofs/StructuralDrop.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "   what StructuralDrop.v's three closing theorems stand on (\`Print Assumptions\`):"
-grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-drop.log" | tail -n 3 | sed 's/^/   /'
-[ "$(grep -c 'Closed under the global context' "$OUT/coqc-drop.log")" -ge 3 ] || { echo "an assumption is printed"; tail -n 20 "$OUT/coqc-drop.log"; exit 1; }
+# the family's own two files apart, so that what THEY print of their assumptions is read alone
+if ! (cd proofs && coqc -Q . AlmideTrust StructuralDrop.v && coqc -Q . AlmideTrust StructuralDropClosed.v) > "$OUT/coqc-drop-own.log" 2>&1; then
+  echo "proofs/StructuralDrop.v or StructuralDropClosed.v does not compile:"; tail -n 60 "$OUT/coqc-drop-own.log"; exit 1
+fi
+echo "== the spine's routine files, proofs/StructuralDrop.v and StructuralDropClosed.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what the family's four closing theorems stand on (\`Print Assumptions\`: release_ok_sound, release_unique_quiet, release_shared_realizes_rt_dec, release_all_sound):"
+grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-drop-own.log" | sed 's/^/   /'
+if grep -q 'Axioms:' "$OUT/coqc-drop-own.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-drop-own.log")" -ne 4 ]; then
+  echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-drop-own.log"; exit 1
+fi
 
 SPECS=()
 while IFS= read -r w; do

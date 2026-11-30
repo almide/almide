@@ -14,17 +14,21 @@ bytes are the first bytes of a release (`local.get 0; global.get _; i32.lt_u; if
 local.get 0; i32.load 0`): a script's choice of what to ASK, no more. A function this leaves out
 is not asked about; a function it lets in that is no release body is answered `false`.
 
-Per module one file DR_<number>.v:
+Per module one file DR_<number>.v, about the MODULE'S OWN BYTES (proofs/StructuralDropClosed.v:
+the kernel reads a function's body from the module itself):
 
-  FR, EX          the indices the dump names the free and the exit by
+  wasm            the module's bytes
+  FR, EX, DEC     the indices the dump names the free, the exit and the `dec` by
   G               the global the module's own `dec` reads as the floor, computed by the kernel
-  dec_ok          the module's `dec` decodes to StructuralRuntime.dec_body with FR, EX and G
-                  (the statement proofs/check-shipped-routines.sh makes of it)
-  free_ok         the function FR decodes to StructuralRuntime.free_body
-  V, v_ok         per candidate, StructuralDrop.release_ok FR EX G <its bytes>: computed, then
-                  checked by the kernel (one computation, at `Qed`)
+  dec_ok          function DEC of the module decodes to StructuralRuntime.dec_body with FR, EX
+                  and G (the statement proofs/check-shipped-routines.sh makes of the dump)
+  free_ok         function FR of the module decodes to StructuralRuntime.free_body
+  V, v_ok         per candidate's INDEX, is that function of the module a body of the release
+                  family (`release_all wasm FR EX G`): computed, then checked by the kernel
+                  (one computation, at `Qed`)
 
-and the last line prints V. Writes <out dir>/index.tsv: DR_<number>, label, function index,
+The dump's bytes of `dec` and of the free are given as the witnesses of dec_ok and free_ok: the
+kernel compares them with what it reads from the module. The last line prints V. Writes <out dir>/index.tsv: DR_<number>, label, function index,
 loads and stores in the function, the function's position among the defined ones (the number
 the yardstick's access list names it by), and `-`.
 
@@ -53,11 +57,13 @@ def zl(bs):
     return "[" + "; ".join(str(b) for b in bs) + "]"
 
 
-HEAD = """From AlmideTrust Require Import RuntimeModel StructuralRuntime StructuralAlloc StructuralDecode StructuralShipped StructuralDrop.
+HEAD = """From AlmideTrust Require Import GuardModule.
+From AlmideTrust Require Import RuntimeModel StructuralRuntime StructuralAlloc StructuralDecode StructuralShipped StructuralDrop StructuralDropClosed.
 From Stdlib Require Import ZArith List Bool.
 Import ListNotations.
 Open Scope Z_scope.
 """
+CHUNK = 4096
 # local.get 0; global.get <index>; i32.lt_u; if; return; end; local.get 0; i32.load 0
 OPEN = [(0x20, 0), (0x23, None), (0x49, None), (0x04, None), (0x0F, None), (0x0B, None), (0x20, 0), (0x28, 0)]
 
@@ -168,23 +174,37 @@ def main():
             if not cands:
                 continue
             goal = f"DR_{number:05d}"
+            real = [c for c in cands if c[4] == "-"]
+            changed = [c for c in cands if c[4] != "-"]
+            chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
             with open(f"{out}/{goal}.v", "w", encoding="utf-8") as f:
                 f.write(HEAD)
                 f.write(f"(* {label} *)\n")
-                f.write(f"Definition FR : Z := {shipped['free'][0]}.\nDefinition EX : Z := ({exit_ix}).\n")
-                f.write(f"Definition DEC : list Z := {zl(shipped['dec'][1])}.\n")
-                f.write(f"Definition FREE : list Z := {zl(shipped['free'][1])}.\n")
-                f.write("Definition G : Z := Eval vm_compute in\n"
-                        "  (match dec_verdict FR EX DEC with Some (_, [g], true) => g | _ => -1 end).\n")
-                f.write("Example dec_ok : dec_verdict FR EX DEC = Some (dec_body, [G], true).\nProof. vm_compute. reflexivity. Qed.\n")
-                f.write("Example free_ok : sdecode_bytes free_naming FREE = Some (free_body 48, no_roles).\nProof. vm_compute. reflexivity. Qed.\n")
-                f.write("Definition CANDS : list (Z * list Z) :=\n  [ "
-                        + ";\n    ".join(f"({i}, {zl(code)})" for i, code, _, _, _ in cands) + " ].\n")
-                f.write("Definition V : list (Z * bool) := Eval vm_compute in\n"
-                        "  (map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CANDS).\n")
-                f.write("Example v_ok : map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CANDS = V.\n"
+                f.write("".join(f"Definition wasm_{i} : list Z := {zl(c)}.\n" for i, c in enumerate(chunks)))
+                f.write("Definition wasm : list Z := " + " ++ ".join(f"wasm_{i}" for i in range(len(chunks))) + ".\n")
+                f.write(f"Definition FR : Z := {shipped['free'][0]}.\nDefinition EX : Z := ({exit_ix}).\n"
+                        f"Definition DEC : Z := {shipped['dec'][0]}.\n")
+                f.write("Definition G : Z := Eval vm_compute in (floor_of wasm FR EX DEC).\n")
+                f.write("Example dec_ok : module_dec wasm FR EX DEC G.\n"
+                        f"Proof. exists {zl(shipped['dec'][1])}. split; vm_compute; reflexivity. Qed.\n")
+                f.write("Example free_ok : module_free wasm FR.\n"
+                        f"Proof. exists {zl(shipped['free'][1])}. split; vm_compute; reflexivity. Qed.\n")
+                f.write("Definition FS : list Z := [" + "; ".join(str(i) for i, _, _, _, _ in real) + "].\n")
+                f.write("Definition V : list (Z * bool) := Eval vm_compute in (release_all wasm FR EX G FS).\n")
+                f.write("Example v_ok : release_all wasm FR EX G FS = V.\n"
                         "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) V). Qed.\n")
                 f.write("Eval vm_compute in V.\n")
+                if changed:
+                    # the control: bodies with one byte changed are no function of the module; they
+                    # are asked about as lists of bytes (StructuralDrop.release_ok, what
+                    # `release_all` applies to a function's body)
+                    f.write("Definition CHANGED : list (Z * list Z) :=\n  [ "
+                            + ";\n    ".join(f"({i}, {zl(code)})" for i, code, _, _, _ in changed) + " ].\n")
+                    f.write("Definition W : list (Z * bool) := Eval vm_compute in\n"
+                            "  (map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CHANGED).\n")
+                    f.write("Example w_ok : map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CHANGED = W.\n"
+                            "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) W). Qed.\n")
+                    f.write("Eval vm_compute in W.\n")
             for i, _, n, k, kind in cands:
                 idx.write(f"{goal}\t{label}\t{i}\t{n}\t{k}\t{kind}\n")
             written += 1
