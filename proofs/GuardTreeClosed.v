@@ -17,8 +17,8 @@
      (`module_heap`);
 
      a local said to be a parameter is below the number of parameters the
-     module's sections give the function (GuardEscapeClosed.v's
-     `module_params`).
+     module's own type, import and function sections give the function
+     (`fn_params`).
 
    The theorems are the four files' own, restated: nothing is proved here
    that they do not prove. *)
@@ -26,8 +26,7 @@
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
-  GuardModule GuardWrites GuardFunction GuardThrough GuardStaticTree GuardHeaderTree GuardHeaderFreshTree
-  GuardWasmRefDiff GuardEscape GuardEscapeClosed.
+  GuardModule GuardWrites GuardFunction GuardThrough GuardStaticTree GuardHeaderTree GuardHeaderFreshTree.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -66,13 +65,48 @@ Qed.
 
 (* ── a header word at what a parameter held when the run started ── *)
 
+(* How many parameters function `f` takes, by the module's own sections. *)
+Definition fn_params (wasm : list Z) (f : Z) : option nat :=
+  let ss := sections_of wasm in
+  match type_section (section_of 1 ss), import_section (section_of 2 ss),
+        function_section (section_of 3 ss) with
+  | Some ts, Some ims, Some fs => option_map fst (sig_in ts (ims ++ fs) f)
+  | _, _, _ => None
+  end.
+
+(* The same against sections given beside the module. *)
+Definition params_ok (types imps funcs : list Z) (f : Z) (np : nat) : bool :=
+  match type_section types, import_section imps, function_section funcs with
+  | Some ts, Some ims, Some fs =>
+      match sig_in ts (ims ++ fs) f with
+      | Some (np', _) => Nat.eqb np np'
+      | None => false
+      end
+  | _, _, _ => false
+  end.
+
+Lemma params_ok_sound : forall wasm types imps funcs f np,
+  module_ok wasm types imps funcs = true ->
+  params_ok types imps funcs f np = true ->
+  fn_params wasm f = Some np.
+Proof.
+  intros wasm types imps funcs f np Hm H.
+  destruct (module_ok_sound wasm types imps funcs Hm) as (_ & E1 & E2 & E3).
+  unfold fn_params. cbv zeta. rewrite E1, E2, E3. unfold params_ok in H.
+  destruct (type_section types) as [ts|]; [| discriminate H].
+  destruct (import_section imps) as [ims|]; [| discriminate H].
+  destruct (function_section funcs) as [fs|]; [| discriminate H].
+  destruct (sig_in ts (ims ++ fs) f) as [[np' nr]|]; [| discriminate H].
+  apply Nat.eqb_eq in H. subst np'. reflexivity.
+Qed.
+
 Definition params_below (np : nat) (cs : list (nat * nat * Z)) : bool :=
   forallb (fun c => (0 <=? snd c) && (snd c <? Z.of_nat np)) cs.
 
 Definition function_header_starts (wasm : list Z) (f alloc : Z) (cs : list (nat * nat * Z)) : Prop :=
   exists tree np,
     module_tree wasm f = Some tree
-    /\ module_params wasm f = Some np
+    /\ fn_params wasm f = Some np
     /\ params_below np cs = true
     /\ headers_start_ok alloc tree cs = true.
 
@@ -80,7 +114,7 @@ Theorem function_header_starts_run : forall wasm f alloc cs,
   function_header_starts wasm f alloc cs ->
   exists tree np,
     module_tree wasm f = Some tree
-    /\ module_params wasm f = Some np
+    /\ fn_params wasm f = Some np
     /\ forall a p n, In (a, p, n) cs ->
        0 <= n < Z.of_nat np
        /\ exists fi off wd,
@@ -208,7 +242,7 @@ Lemma function_header_starts_intro : forall wasm types imps funcs f body alloc n
   module_ok wasm types imps funcs = true ->
   body_ok (code_of (sections_of wasm)) f body = true ->
   tree_read types imps funcs body = true ->
-  form_ok types imps funcs f (FromEntry np) = true ->
+  params_ok types imps funcs f np = true ->
   params_below np cs = true ->
   headers_start_ok alloc (tree_or_nil types imps funcs body) cs = true ->
   function_header_starts wasm f alloc cs.
@@ -218,7 +252,7 @@ Proof.
   pose proof Hok as Hok'. unfold headers_start_ok in Hok'. apply andb_prop in Hok'. destruct Hok' as [Hinc _].
   split; [| split; [| split; [exact Hp | exact Hok]]].
   - exact (module_tree_intro wasm types imps funcs f body _ Hm Hb (tree_read_some types imps funcs body Hr) Hinc).
-  - exact (form_ok_sound wasm types imps funcs f (FromEntry np) Hm Hf).
+  - exact (params_ok_sound wasm types imps funcs f np Hm Hf).
 Qed.
 
 Lemma function_header_fresh_intro : forall wasm types imps funcs f body alloc H0 cs,
