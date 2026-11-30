@@ -99,7 +99,7 @@ TREE_STATIC = "constant addresses, through calls"
 TREE_HEADER = "header words, a parameter's copy"
 TREE_FRESH = "header words, a block kept across calls"
 TREE_PATH = "paths, through calls"
-TREE_PROV = "header words, by where the address came from"
+TREE_PROV = "loads and stores, by where the address came from"
 
 
 def pct(n, d):
@@ -543,10 +543,12 @@ def main():
             print("   TIED TO THE MODULE IN THE STATEMENT: the trees are the ones the kernel reads from the module's own "
                   "bytes (`module_tree`, proofs/GuardProvClosed.v); the allocator's index and how many parameters a "
                   "function has are the script's reading (a wrong count names other locals, it proves nothing false)")
-            print(f"   header words named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
+            print(f"   loads and stores named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
                   f"not accepted {c['not accepted']}; out of time {c['out of time']}")
-            print(f"   by source: a local as it was at entry {by['P']}; what a call of the allocator left in the "
-                  f"execution {by['F']}; one or the other {by['M']}; no source {by['N']}")
+            print(f"   by source: the first twelve bytes past a local as it was at entry {by['P']}; past what a call of "
+                  f"the allocator left in the execution {by['F']}; past one or the other {by['M']}; within twelve and n "
+                  f"bytes past what a call of the allocator with the constant n on top of its stack left {by['S']}; "
+                  f"no source (the run never stands there) {by['N']}")
             base_b = proven | t2b | t3b
             new_v = tv - base_b
             print(f"   accepted and in no tier 1 to 3 above (the four tree rules counted): {len(new_v)} "
@@ -557,10 +559,15 @@ def main():
             print("   five tiers with it (each load and store once, in the first row it reaches)")
             print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
             seen_c = set()
+            # the fifth rule's accesses in two rows: where every source is a block the execution
+            # allocated (or the run never stands there), and where a source is what a parameter
+            # held at entry (which says nothing of what the caller passed)
+            tv_alloc = {k for k in tv if prov_kind.get(k) in ("F", "S", "N")}
             for name, s in [("1  a proven body", proven),
                             ("2  a theorem about every run, no premise about the heap", t2b),
                             ("3  a theorem about every run, under a premise about the heap", t3b),
-                            ("E  a theorem about every execution through the calls", tv),
+                            ("E  every execution through the calls: a block it allocated", tv_alloc),
+                            ("E' every execution through the calls: a parameter's, or such", tv - tv_alloc),
                             ("4  the window's machine or the body's bytes only", t4)]:
                 s = s - seen_c
                 seen_c |= s
@@ -569,11 +576,12 @@ def main():
             rest_c = set(cls) - seen_c
             print(f"   {'5  none':<62} {len(rest_c):>8} {pct(len(rest_c), total):>7} {len(rest_c & parts):>8} "
                   f"{pct(len(rest_c & parts), len(parts)):>7} {len(rest_c & recorded):>8} {pct(len(rest_c & recorded), len(recorded)):>7}")
-            both = base_b | tv
-            print(f"   rows 1 to 3 and E together: {len(both)} of {total} ({pct(len(both), total)}); parts "
-                  f"{len(both & parts)} of {len(parts)} ({pct(len(both & parts), len(parts))}); recorded "
-                  f"{len(both & recorded)} of {len(recorded)} ({pct(len(both & recorded), len(recorded))})")
-            whole_functions(both)
+            for title, both in (("rows 1 to 3 and E together", base_b | tv_alloc),
+                                ("rows 1 to 3, E and E' together", base_b | tv)):
+                print(f"   {title}: {len(both)} of {total} ({pct(len(both), total)}); parts "
+                      f"{len(both & parts)} of {len(parts)} ({pct(len(both & parts), len(parts))}); recorded "
+                      f"{len(both & recorded)} of {len(recorded)} ({pct(len(both & recorded), len(recorded))})")
+                whole_functions(both)
 
     # ── a drafting list: JUDGED BY NOTHING ──
     # reach_list.py follows, per header word through a local the function assigns, the

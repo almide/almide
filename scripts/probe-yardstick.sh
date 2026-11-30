@@ -91,7 +91,6 @@ cut)
     # the same list with a call's result followed into the callee (a script's reading again)
     timeout "${DRAFT_SECONDS:-300}" python3 -I "$YARD/prov_list.py" "$TOOLS" "$m.wasm" "$m.anchors" > "$OUT/reach/$n.prov" 2>> "$OUT/st/$n.reach-err" \
       && cat "$OUT/reach/$n.prov" >> "$OUT/reach/$n.tsv" || echo "prov" >> "$OUT/st/$n.draft-cut"
-    rm -f "$OUT/reach/$n.prov"
     # the path rule's paths cut again with calls of other functions passed (GuardThrough.v)
     python3 -I "$TOOLS/cut_paths.py" "$m.wasm" "$alloc" --calls > "$OUT/cutc/$n.cut" 2> "$OUT/st/$n.cutc-err" \
       || { : > "$OUT/cutc/$n.cut"; echo "paths-through-calls" >> "$OUT/st/$n.late-failed"; }
@@ -280,6 +279,72 @@ judge)
   else
     echo "== THE RULE ABOUT WHERE A VALUE CAME FROM DOES NOT COMPILE (its statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-prov.log"
   fi
+  # The module statements (PV_) are WATCHED for the memory they hold: a shard of an earlier run
+  # was shut down with its runner while it asked them (no message: memory, by the look of it),
+  # and a runner shut down loses every answer of its shard. `watched <seconds> <kilobytes> <log>
+  # <command...>` looks at the command and everything it started five times a second and stops
+  # them at <seconds> (exit 124) or when they hold more than <kilobytes> resident (exit 96).
+  watched() {
+    local lim="$1" mem="$2" log="$3" pid stop=0 t1 fam kb pids q rc
+    shift 3
+    t1=$(date +%s)
+    "$@" > "$log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+      fam="$(ps -e -o pid=,ppid=,rss= | awk -v root="$pid" '
+        { pp[$1] = $2; r[$1] = $3 }
+        END { for (p in pp) { q = p; n = 0
+                              while (q != root && (q in pp) && n < 64) { q = pp[q]; n++ }
+                              if (q == root) { s += r[p]; l = l " " p } }
+              print s + 0 l }')"
+      read -r kb pids <<< "$fam"
+      if [ "${kb:-0}" -gt "$mem" ]; then stop=96
+      elif [ $(( $(date +%s) - t1 )) -ge "$lim" ]; then stop=124
+      fi
+      if [ "$stop" -ne 0 ]; then
+        for q in $pids "$pid"; do kill -9 "$q" 2>/dev/null; done
+        break
+      fi
+      sleep 0.2
+    done
+    wait "$pid" 2>/dev/null
+    rc=$?
+    [ "$stop" -ne 0 ] && rc=$stop
+    return "$rc"
+  }
+  export -f watched
+  export PMEM="${MODULE_GOAL_KB:-3000000}"
+  # Two things the module statements' answers rely on, checked here before they are relied on:
+  #  - the watch: a compile under a 20 MB limit is stopped with 96, under this run's limit it
+  #    ends by itself, under a limit of one second it is stopped with 124;
+  #  - the form of proof the statements use (`vm_cast_no_check`: the computation is run once,
+  #    by the kernel at `Qed`): a true statement in that form compiles and a FALSE one does not.
+  # If either fails, no module statement is asked (each is answered 95).
+  mkdir -p "$OUT/ctl"
+  cat > "$OUT/ctl/Held.v" <<'HELD'
+From Stdlib Require Import List ZArith.
+Fixpoint spin (n : nat) (a : Z) : Z :=
+  match n with
+  | O => a
+  | S m => spin m (a + Z.of_nat (length (repeat a 1000000)))%Z
+  end.
+Eval vm_compute in (spin 60 0%Z).
+HELD
+  printf 'From Stdlib Require Import Bool.\nExample held : negb false = true.\nProof. vm_cast_no_check (@eq_refl bool true). Qed.\n' > "$OUT/ctl/FormTrue.v"
+  printf 'From Stdlib Require Import Bool.\nExample refused : negb true = true.\nProof. vm_cast_no_check (@eq_refl bool true). Qed.\n' > "$OUT/ctl/FormFalse.v"
+  ( cd "$OUT/ctl" && watched 120 20000 Held-small.log coqc -noglob Held.v ); small=$?
+  ( cd "$OUT/ctl" && watched 120 "$PMEM" Held-run.log coqc -noglob Held.v ); own=$?
+  ( cd "$OUT/ctl" && watched 1 "$PMEM" Held-time.log coqc -noglob Held.v ); timed=$?
+  ( cd "$OUT/ctl" && coqc -noglob FormTrue.v > FormTrue.log 2>&1 ); ftrue=$?
+  ( cd "$OUT/ctl" && coqc -noglob FormFalse.v > FormFalse.log 2>&1 ); ffalse=$?
+  echo "== the watch: a compile under a 20 MB limit ended with $small (96: stopped for memory); under this run's limit of $PMEM kB with $own (0: ended by itself); under a limit of one second with $timed (124: stopped for time)"
+  echo "== the form of proof: a true statement compiled with $ftrue (0: accepted); a false one with $ffalse (not 0: refused)"
+  export CTL_STATE="$OUT/ctl/state"
+  echo held > "$CTL_STATE"
+  if [ "$small" -ne 96 ] || [ "$own" -ne 0 ] || [ "$timed" -ne 124 ] || [ "$ftrue" -ne 0 ] || [ "$ffalse" -eq 0 ]; then
+    echo "   !! A CONTROL FAILED: no module statement is asked in this shard (each is answered 95)"
+    echo failed > "$CTL_STATE"
+  fi
   DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
   export DEADLINE
   one() {
@@ -288,8 +353,15 @@ judge)
     if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; return 0; fi
     case "$(basename "$v")" in P_*) limit="$LIMIT_PATH" ;; PV_*) limit="$LIMIT_MODULE" ;; *) limit="$LIMIT_FRAME" ;; esac
     t1=$(date +%s)
-    timeout "$limit" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
-    rc=$?
+    case "$(basename "$v")" in
+      PV_*)
+        if [ "$(cat "$CTL_STATE" 2>/dev/null)" != held ]; then echo "95 0" > "$c.rc"; return 0; fi
+        watched "$limit" "$PMEM" "$c.log" coqc -Q "$PROOFS" AlmideTrust "$v"
+        rc=$? ;;
+      *)
+        timeout "$limit" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
+        rc=$? ;;
+    esac
     echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
   }
   export -f one
@@ -306,7 +378,7 @@ judge)
   xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {} < "$OUT/mine-$SHARD.txt"
   echo "== the kernel answered in $(( $(date +%s) - t0 )) s"
   sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
-    | awk '{ c[$1]++; t += $2 } END { printf "   by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 97 not reached, other: did not compile)\n", t }'
+    | awk '{ c[$1]++; t += $2 } END { printf "   by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 96 a module statement stopped for memory, 95 a module statement not asked: a control failed, 97 not reached, other: did not compile)\n", t }'
   # the answers; and, for the statements that print what the kernel proposed and then checked
   # (PV_), what it printed: the totals read the lists from there
   ( cd "$OUT" && sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt" > "pack-$SHARD.txt" \

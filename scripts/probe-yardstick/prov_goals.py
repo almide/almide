@@ -1,32 +1,47 @@
 #!/usr/bin/env python3
-"""Statements for proofs/GuardProv.v, one file per module: where the address of a header word
-came from, followed over the joins of the function's tree and through the functions it calls.
+"""Statements for proofs/GuardProv.v, one file per module: where the address of a load or a
+store came from, followed over the joins of the function's tree and through the functions it
+calls, and how far past that address the access reaches.
 
-  prov_goals.py <tools dir> <out dir> <label>=<module.wasm>,<anchors> ...
+  prov_goals.py <tools dir> <out dir> [--closed] <label>=<module.wasm>,<anchors> ...
 
 Per module, <out dir>/PV_<number>.v (the modules in the order given, from 0) states, about the
 bytes of the module's type, import and function sections and the bodies of its functions as
-this script reads them:
+this script reads them (`--closed`: about the module's own bytes, see below):
 
   Example sums : sums_ok ... Sm = true.
       every summary in `Sm` (per function with one result: the sources each result is one of)
       is within what the kernel's own run of that function's tree gives under `Sm`.
   Example c_<k> : prov_ok ... Sm <function> <parameters> W_<k> = true.
-      per function with a load or a store of the first twelve bytes past its address: at each
-      access in `W_<k>` the address is one of the sources listed there.
+      per function with a load or a store: at each access in `W_<k>` the address is one of the
+      sources listed there, and the access reaches no further than each of them allows (twelve
+      bytes past what a parameter held or an allocation left; twelve and `n` past what an
+      allocation called with the constant `n` left).
 
 `Sm` and `W_<k>` are NOT this script's: the file has the kernel compute them (`propose`,
 `collect`: proposals nothing is proved of) and then check them (`sums_ok`, `prov_ok`: what
 `prov_frame_exec` is about). After each `c_<k>` the file prints
 
-  (k, [bytes: no source], [bytes: parameters only], [bytes: allocations only], [bytes: both])
+  (k, [bytes: no source], [bytes: parameters only], [bytes: allocations only],
+      [bytes: a parameter or an allocation], [bytes: allocations of a known size only])
 
 so a line printed is a line whose statement the kernel had accepted when it printed it. (`no
-source`: the statement says the run never stands there.)
+source`: the statement says the run never stands there. The first four lists reach twelve
+bytes at most; the last may reach into the bytes asked for.)
+
+With `--closed` the file states it of the module's own bytes and holds ONE statement:
+
+  Example ok : all_ok wasm <allocator> <loop bound> Sm ASKS = true.
+      (proofs/GuardProvClosed.v: the trees are made from `wasm` once inside the computation,
+      `Sm` is checked as above, and every function's list in `ASKS` as `c_<k>` above)
+  Definition claim := prov_module_all wasm ... Sm ASKS ok.
+      (the theorem applied: a term the kernel types)
+
+and then prints the five lists of every function as ONE list of such rows.
 
 Writes <out dir>/index.tsv:  PV_<number>  <label>  <position>  <byte>  <instruction>  per load
-and store of the first twelve bytes past its address (the script's reading of the offset and
-the width, which `prov_ok` checks again: `header_at`).
+and store with a constant offset (the kernel finds the offset and the width itself:
+`within_at`).
 """
 import os
 import sys
@@ -45,22 +60,31 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
 Import ListNotations.
 Open Scope Z_scope.
 
-Definition has_param (w : nat * nat * list src) : bool :=
-  existsb (fun r : src => match r with SParam _ => true | SFresh => false end) (snd w).
-Definition has_fresh (w : nat * nat * list src) : bool :=
-  existsb (fun r : src => match r with SFresh => true | SParam _ => false end) (snd w).
-Definition bytes_of (ws : list (nat * nat * list src)) : list Z := map (fun w => Z.of_nat (fst (fst w))) ws.
-Definition by_source (k : Z) (ws : list (nat * nat * list src)) : Z * list Z * list Z * list Z * list Z :=
-  (k, bytes_of (filter (fun w => negb (has_param w) && negb (has_fresh w)) ws),
-      bytes_of (filter (fun w => has_param w && negb (has_fresh w)) ws),
-      bytes_of (filter (fun w => negb (has_param w) && has_fresh w) ws),
-      bytes_of (filter (fun w => has_param w && has_fresh w) ws)).
+Definition is_param (r : src) : bool := match r with SParam _ => true | _ => false end.
+Definition is_alloc (r : src) : bool := match r with SFresh => true | SSized _ => true | _ => false end.
+Definition is_sized (r : src) : bool := match r with SSized _ => true | _ => false end.
+Definition none_of (w : Z * nat * list src) : bool := match snd w with [] => true | _ => false end.
+Definition bytes_of (ws : list (Z * nat * list src)) : list Z := map (fun w => fst (fst w)) ws.
+(* Every entry is in one list: no source; parameters only; allocations only, not all of a known
+   size; a parameter or an allocation; allocations of a known size only. (`collect` lists an
+   access only when it reaches no further than each of its sources allows, and `c_<k>` checks
+   that again: a constant is in no list.) *)
+Definition by_source (k : Z) (ws : list (Z * nat * list src))
+  : Z * list Z * list Z * list Z * list Z * list Z :=
+  (k, bytes_of (filter none_of ws),
+      bytes_of (filter (fun w => negb (none_of w) && forallb is_param (snd w)) ws),
+      bytes_of (filter (fun w => negb (none_of w) && forallb is_alloc (snd w) && negb (forallb is_sized (snd w))) ws),
+      bytes_of (filter (fun w => existsb is_param (snd w) && existsb is_alloc (snd w)) ws),
+      bytes_of (filter (fun w => negb (none_of w) && forallb is_sized (snd w)) ws)).
 
 """
 
 # how often a loop's body is run to find its locals; rounds of summaries; rounds of dropping
 LOOP, ROUNDS, DROPS = 3, 8, 6
 CHUNK = 4096
+# The computation is run ONCE, by the kernel when it checks the term (`vm_cast_no_check` hands it
+# the cast unchecked; `vm_compute. reflexivity.` ran it and `Qed` ran it again).
+QED_TRUE = "Proof. vm_cast_no_check (@eq_refl bool true). Qed."
 
 # `--closed` (anywhere after the out dir): state it of the trees the kernel reads from the
 # module's own bytes (proofs/GuardProvClosed.v, `prov_module_exec`) instead of the bodies this
@@ -98,8 +122,9 @@ def module(out, goal, label, wasm, anchors, index):
         ps, rs = m.sig(f)
         if len(rs) == 1 and f != alloc:
             single.append((f, len(ps)))
+        # every load and store (the kernel lists the ones it can say something of: `collect`)
         heads = [(x.at - base, j) for j, x in enumerate(ins)
-                 if x.op in WIDTH and isinstance(x.imm, int) and 0 <= x.imm and x.imm + WIDTH[x.op] <= 12]
+                 if x.op in WIDTH and isinstance(x.imm, int) and 0 <= x.imm]
         if heads:
             asked.append((k, f, len(ps)))
             rows.extend(f"{goal}\t{label}\t{k}\t{byte}\t{j}\n" for byte, j in heads)
@@ -116,12 +141,24 @@ def module(out, goal, label, wasm, anchors, index):
             chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
             o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
             o.write("Definition wasm : list Z := " + " ++ ".join(f"wasm_{i}" for i in range(len(chunks))) + ".\n")
-            # the module's sections are read once: `MT` is every function's tree, and `mt` the
-            # kernel's check that it is what `module_trees` computes from the bytes
-            o.write("Definition MT : list (Z * list node) := Eval vm_compute in (module_trees wasm).\n")
-            o.write("Example mt : module_trees wasm = MT.\nProof. vm_compute. reflexivity. Qed.\n")
-            o.write(f"Definition T : list tent := Eval vm_compute in (tab_trees_of MT {listed}).\n")
-            trees, sums_ok, prov_ok = "tab MT", "tsums_ok (tab MT)", "tprov_ok (tab MT)"
+            # ONE computation proposes (`propose_all`) and ONE checks (`all_ok`): each makes the
+            # module's trees once, inside the kernel's machine. No tree is written back as a
+            # term (a node holds its byte as a unary natural: the trees of one module, written
+            # back, took four gigabytes; left as `module_trees wasm` per statement, the machine
+            # made them again for each and a module took more than ten minutes).
+            asked_lit = "[" + "; ".join(f"({f}, {n}%nat)" for _k, f, n in asked) + "]"
+            o.write(f"Definition P : list entry * list ask := Eval vm_compute in\n"
+                    f"  (propose_all wasm {alloc} {LOOP} {listed} {ROUNDS} {DROPS} {asked_lit}).\n")
+            o.write("Definition Sm : list entry := Eval vm_compute in (fst P).\n")
+            o.write("Definition ASKS : list ask := Eval vm_compute in (snd P).\n")
+            o.write(f"Example ok : all_ok wasm {alloc} {LOOP} Sm ASKS = true.\n{QED_TRUE}\n")
+            # the claim itself, as a term the kernel types: GuardProvClosed.v's theorem applied
+            # to this module's bytes, the summaries, the lists and the one computation above
+            o.write(f"Definition claim := prov_module_all wasm {alloc} {LOOP} Sm ASKS ok.\n")
+            o.write(f"Eval vm_compute in ({len(single)}%nat, length Sm).\n")
+            o.write(f"Eval vm_compute in (map (fun a : ask => by_source (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
+            index.writelines(rows)
+            return f"{len(asked)} function(s) asked, {len(single)} with one result"
         else:
             o.write(HEAD)
             o.write(f"Definition types : list Z := {lit(secs.get(1, b''))}.\n")
@@ -130,20 +167,13 @@ def module(out, goal, label, wasm, anchors, index):
             o.write("Definition fns : list (Z * list Z) :=\n  [" + ";\n   ".join(f"({f}, {lit(b)})" for f, b in fns) + "].\n")
             o.write(f"Definition T : list tent := Eval vm_compute in\n  (trees_of types imps funcs fns {listed}).\n")
             trees, sums_ok, prov_ok = ("tree_at types imps funcs fns", "sums_ok types imps funcs", "prov_ok types imps funcs")
-        fns_arg = "" if CLOSED else " fns"
         o.write(f"Definition Sm : list entry := Eval vm_compute in (propose {alloc} {LOOP} T {ROUNDS} {DROPS}).\n")
-        o.write(f"Example sums : {sums_ok} {alloc} {LOOP}{fns_arg} Sm = true.\n"
-                "Proof. vm_compute. reflexivity. Qed.\n")
+        o.write(f"Example sums : {sums_ok} {alloc} {LOOP} fns Sm = true.\n{QED_TRUE}\n")
         o.write("Eval vm_compute in (length T, length Sm).\n\n")
         for k, f, n in asked:
-            o.write(f"Definition W_{k} : list (nat * nat * list src) := Eval vm_compute in\n"
+            o.write(f"Definition W_{k} : list (Z * nat * list src) := Eval vm_compute in\n"
                     f"  (match {trees} {f} with Some t => collect {alloc} {LOOP} Sm t {n} | None => [] end).\n")
-            o.write(f"Example c_{k} : {prov_ok} {alloc} {LOOP}{fns_arg} Sm {f} {n} W_{k} = true.\n"
-                    "Proof. vm_compute. reflexivity. Qed.\n")
-            if CLOSED:
-                # the claim itself, as a term the kernel types: GuardProvClosed.v's theorem
-                # applied to this module's bytes and the three computations above
-                o.write(f"Definition claim_{k} := prov_module_exec wasm MT {alloc} {LOOP} Sm {f} {n} W_{k} mt sums c_{k}.\n")
+            o.write(f"Example c_{k} : {prov_ok} {alloc} {LOOP} fns Sm {f} {n} W_{k} = true.\n{QED_TRUE}\n")
             o.write(f"Eval vm_compute in (by_source {k} W_{k}).\n")
     index.writelines(rows)
     return f"{len(asked)} function(s) asked, {len(single)} with one result"
