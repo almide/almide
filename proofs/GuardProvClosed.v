@@ -77,10 +77,10 @@ Proof.
   exists t, n, R. split; [reflexivity |]. split; [exact ER | exact H].
 Qed.
 
-Definition tprov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * list src)) : bool :=
+Definition tprov_ok (hp : Z) (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * list src)) : bool :=
   match trees f with
   | Some t =>
-      within_all t want
+      within_all hp t want
       && match seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n) with
          | Some _ => true
          | None => false
@@ -88,27 +88,27 @@ Definition tprov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * 
   | None => false
   end.
 
-Theorem prov_trees_exec : forall Sm f n want,
+Theorem prov_trees_exec : forall hp Sm f n want,
   tsums_ok Sm = true ->
-  tprov_ok Sm f n want = true ->
+  tprov_ok hp Sm f n want = true ->
   exists tree,
     trees f = Some tree
     /\ forall p k l, In (Z.of_nat p, k, l) want ->
        (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
-                       /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
+                       /\ forall r, In r l -> exists b, reach_of hp r = Some b /\ off + wd <= b)
        /\ forall d Or fuel s tr o,
             exec_r uo bo trees tbl d f Or fuel s tr o ->
             forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
             from (cloc s) (alloc_in uo bo trees tbl alloc d f Or fuel s tr o)
                  (alloc_in_sz uo bo trees tbl alloc d f Or fuel s tr o) l v.
 Proof.
-  intros Sm f n want Hs Hp. unfold tprov_ok in Hp.
+  intros hp Sm f n want Hs Hp. unfold tprov_ok in Hp.
   destruct (trees f) as [t|] eqn:Et; [| discriminate Hp].
   apply andb_prop in Hp. destruct Hp as [Hh Ha].
   destruct (seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
   exists t. split; [reflexivity |].
   intros p k l Hw. split.
-  - exact (within_at_sound t p k l (within_all_sound t want Hh _ Hw)).
+  - exact (within_at_sound hp t p k l (within_all_sound hp t want Hh _ Hw)).
   - intros d Or fuel s tr o E x v Hx Hn.
     destruct (prov_exec uo bo trees tbl alloc (sm_of Sm) K (tsums_ok_sound Sm Hs)
                 d f Or fuel s tr o E (note_chk want) (note_chk_stk want) t n R Et ER) as [Hnoted _].
@@ -213,32 +213,32 @@ Definition tab_trees_of (T : list (Z * list node)) (L : list (Z * nat)) : list t
    for is the tree the kernel reads from the module for that index, and at
    every listed byte of `f` the address is one of the named sources, in
    every execution through the calls of the functions in the table. *)
-Theorem prov_module_exec : forall wasm MT alloc K Sm f n want,
+Theorem prov_module_exec : forall wasm MT alloc K hp Sm f n want,
   module_trees wasm = MT ->
   tsums_ok (tab MT) alloc K Sm = true ->
-  tprov_ok (tab MT) alloc K Sm f n want = true ->
+  tprov_ok (tab MT) alloc K hp Sm f n want = true ->
   (forall x t, tab MT x = Some t -> module_tree wasm x = Some t)
   /\ exists tree,
        module_tree wasm f = Some tree
        /\ forall p k l, In (Z.of_nat p, k, l) want ->
           (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
-                          /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
+                          /\ forall r, In r l -> exists b, reach_of hp r = Some b /\ off + wd <= b)
           /\ forall uo bo tbl d Or fuel s tr o,
                exec_r uo bo (tab MT) tbl d f Or fuel s tr o ->
                forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
                from (cloc s) (alloc_in uo bo (tab MT) tbl alloc d f Or fuel s tr o)
                     (alloc_in_sz uo bo (tab MT) tbl alloc d f Or fuel s tr o) l v.
 Proof.
-  intros wasm MT alloc K Sm f n want EM Hs Hp.
+  intros wasm MT alloc K hp Sm f n want EM Hs Hp.
   assert (Htab : forall x t, tab MT x = Some t -> module_tree wasm x = Some t).
   { intros x t H. apply module_trees_sound. rewrite EM. exact (tab_in MT x t H). }
   split; [exact Htab |].
-  destruct (prov_trees_exec (fun _ _ => 0) (fun _ _ _ => 0) (tab MT) [] alloc K Sm f n want Hs Hp)
+  destruct (prov_trees_exec (fun _ _ => 0) (fun _ _ _ => 0) (tab MT) [] alloc K hp Sm f n want Hs Hp)
     as (tree & Ht & H0).
   exists tree. split; [exact (Htab f tree Ht) |].
   intros p k l Hw. split; [exact (proj1 (H0 p k l Hw)) |].
   intros uo bo tbl d Or fuel s tr o E x v Hx Hn.
-  destruct (prov_trees_exec uo bo (tab MT) tbl alloc K Sm f n want Hs Hp) as (tree' & _ & H).
+  destruct (prov_trees_exec uo bo (tab MT) tbl alloc K hp Sm f n want Hs Hp) as (tree' & _ & H).
   exact (proj2 (H p k l Hw) d Or fuel s tr o E x v Hx Hn).
 Qed.
 
@@ -281,48 +281,48 @@ Definition params_ok (sg : option (list (nat * nat) * list Z)) (f : Z) (n : nat)
   | None => false
   end.
 
-Definition all_ok (wasm : list Z) (alloc : Z) (K : nat) (Sm : list entry) (asks : list ask) : bool :=
+Definition all_ok (wasm : list Z) (alloc : Z) (K : nat) (hp : Z) (Sm : list entry) (asks : list ask) : bool :=
   let MT := module_trees wasm in
   let sg := module_sigs wasm in
   tsums_ok (tab MT) alloc K Sm
   && forallb (fun a : ask => params_ok sg (fst (fst a)) (snd (fst a))
-                             && tprov_ok (tab MT) alloc K Sm (fst (fst a)) (snd (fst a)) (snd a)) asks.
+                             && tprov_ok (tab MT) alloc K hp Sm (fst (fst a)) (snd (fst a)) (snd a)) asks.
 
 (* What to state, computed the same way (nothing is proved of it: `all_ok`
    checks what it returns): the summaries of the functions `L` lists (index,
    parameters), and per function of `asked` (index, parameters) the accesses
    `collect` finds. *)
-Definition propose_all (wasm : list Z) (alloc : Z) (K : nat) (L : list (Z * nat)) (r p : nat)
+Definition propose_all (wasm : list Z) (alloc : Z) (K : nat) (hp : Z) (L : list (Z * nat)) (r p : nat)
   (asked : list (Z * nat)) : list entry * list ask :=
   let MT := module_trees wasm in
   let Sm := propose alloc K (tab_trees_of MT L) r p in
   (Sm, map (fun fn : Z * nat =>
               (fst fn, snd fn,
-               match tab MT (fst fn) with Some t => collect alloc K Sm t (snd fn) | None => [] end)) asked).
+               match tab MT (fst fn) with Some t => collect alloc K hp Sm t (snd fn) | None => [] end)) asked).
 
-Theorem prov_module_all : forall wasm alloc K Sm asks,
-  all_ok wasm alloc K Sm asks = true ->
+Theorem prov_module_all : forall wasm alloc K hp Sm asks,
+  all_ok wasm alloc K hp Sm asks = true ->
   forall f n want, In (f, n, want) asks ->
   params_of_module wasm f = Some n
   /\ exists tree,
     module_tree wasm f = Some tree
     /\ forall p k l, In (Z.of_nat p, k, l) want ->
        (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
-                       /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
+                       /\ forall r, In r l -> exists b, reach_of hp r = Some b /\ off + wd <= b)
        /\ forall uo bo tbl d Or fuel s tr o,
             exec_r uo bo (tab (module_trees wasm)) tbl d f Or fuel s tr o ->
             forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
             from (cloc s) (alloc_in uo bo (tab (module_trees wasm)) tbl alloc d f Or fuel s tr o)
                  (alloc_in_sz uo bo (tab (module_trees wasm)) tbl alloc d f Or fuel s tr o) l v.
 Proof.
-  intros wasm alloc K Sm asks H f n want Hin. unfold all_ok in H. cbv zeta in H.
+  intros wasm alloc K hp Sm asks H f n want Hin. unfold all_ok in H. cbv zeta in H.
   apply andb_prop in H. destruct H as [Hs Hp]. rewrite forallb_forall in Hp.
   specialize (Hp (f, n, want) Hin). cbn [fst snd] in Hp.
   apply andb_prop in Hp. destruct Hp as [Hn Hp]. split.
   - unfold params_ok in Hn. unfold params_of_module.
     destruct (params_from (module_sigs wasm) f) as [m|]; [| discriminate Hn].
     apply Nat.eqb_eq in Hn. subst m. reflexivity.
-  - exact (proj2 (prov_module_exec wasm (module_trees wasm) alloc K Sm f n want eq_refl Hs Hp)).
+  - exact (proj2 (prov_module_exec wasm (module_trees wasm) alloc K hp Sm f n want eq_refl Hs Hp)).
 Qed.
 
 (* Every function the table accounts for is the tree the kernel reads from

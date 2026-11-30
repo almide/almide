@@ -1192,17 +1192,20 @@ Definition accs (ns : list node) : list (nat * nat * Z * Z) := flat_map accs1 ns
 (* How far past a value of source `r` an access may reach, to be listed:
    the twelve bytes of a header, past what an allocation left or a parameter
    held; the header and the `n` bytes asked for, past what an allocation
-   called with `n` left. A constant is not listed here. *)
-Definition reach_of (r : src) : option Z :=
+   called with `n` left; and, past a constant `c` from 0 to `hp`, as far as
+   `hp` (so the bytes touched end at or below `hp`: with `hp` the heap's
+   start, the access is in the static area. With `hp` 0 no access at a
+   constant is listed). *)
+Definition reach_of (hp : Z) (r : src) : option Z :=
   match r with
   | SFresh => Some 12
   | SParam _ => Some 12
   | SSized n => if 0 <=? n then Some (12 + n) else None
-  | SConst _ => None
+  | SConst c => if (0 <=? c) && (c <=? hp) then Some (hp - c) else None
   end.
 
-Definition fits (off wd : Z) (r : src) : bool :=
-  match reach_of r with
+Definition fits (hp off wd : Z) (r : src) : bool :=
+  match reach_of hp r with
   | Some b => off + wd <=? b
   | None => false
   end.
@@ -1210,27 +1213,28 @@ Definition fits (off wd : Z) (r : src) : bool :=
 (* A listed access is a load or a store of the tree, at that byte, with that
    operand as its address, and it reaches no further than EVERY source the
    entry names allows. *)
-Definition within_in (zaccs : list (Z * nat * Z * Z)) (w : Z * nat * list src) : bool :=
+Definition within_in (hp : Z) (zaccs : list (Z * nat * Z * Z)) (w : Z * nat * list src) : bool :=
   existsb (fun c : Z * nat * Z * Z =>
              (fst (fst (fst c)) =? fst (fst w)) && Nat.eqb (snd (fst (fst c))) (snd (fst w))
-             && (0 <=? snd (fst c)) && forallb (fits (snd (fst c)) (snd c)) (snd w)) zaccs.
+             && (0 <=? snd (fst c)) && forallb (fits hp (snd (fst c)) (snd c)) (snd w)) zaccs.
 
 (* The tree's accesses with the byte as a binary integer (made once). *)
 Definition zaccs_of (tree : list node) : list (Z * nat * Z * Z) :=
   map (fun c : nat * nat * Z * Z => (Z.of_nat (fst (fst (fst c))), snd (fst (fst c)), snd (fst c), snd c))
       (accs tree).
 
-Definition within_at (tree : list node) (w : Z * nat * list src) : bool := within_in (zaccs_of tree) w.
+Definition within_at (hp : Z) (tree : list node) (w : Z * nat * list src) : bool :=
+  within_in hp (zaccs_of tree) w.
 
-Definition within_all (tree : list node) (want : list (Z * nat * list src)) : bool :=
-  let za := zaccs_of tree in forallb (within_in za) want.
+Definition within_all (hp : Z) (tree : list node) (want : list (Z * nat * list src)) : bool :=
+  let za := zaccs_of tree in forallb (within_in hp za) want.
 
-Lemma within_at_sound : forall tree p k l,
-  within_at tree (Z.of_nat p, k, l) = true ->
+Lemma within_at_sound : forall hp tree p k l,
+  within_at hp tree (Z.of_nat p, k, l) = true ->
   exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
-                 /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b.
+                 /\ forall r, In r l -> exists b, reach_of hp r = Some b /\ off + wd <= b.
 Proof.
-  intros tree p k l H. unfold within_at, within_in in H. apply existsb_exists in H.
+  intros hp tree p k l H. unfold within_at, within_in in H. apply existsb_exists in H.
   destruct H as ([[[qz j] off] wd] & Hin & Hc). cbn [fst snd] in Hc.
   unfold zaccs_of in Hin. apply in_map_iff in Hin. destruct Hin as ([[[q j0] off0] wd0] & He & Hin).
   cbn [fst snd] in He. injection He as <- <- <- <-.
@@ -1239,13 +1243,22 @@ Proof.
   apply Z.eqb_eq in H1. apply Nat2Z.inj in H1. apply Nat.eqb_eq in H2. apply Z.leb_le in H3. subst q j0.
   exists off0, wd0. split; [exact Hin | split; [exact H3 |]].
   intros r Hr. rewrite forallb_forall in H4. specialize (H4 r Hr). unfold fits in H4.
-  destruct (reach_of r) as [b|]; [| discriminate H4]. exists b. split; [reflexivity | apply Z.leb_le; exact H4].
+  destruct (reach_of hp r) as [b|]; [| discriminate H4]. exists b. split; [reflexivity | apply Z.leb_le; exact H4].
 Qed.
 
-Lemma within_all_sound : forall tree want,
-  within_all tree want = true -> forall w, In w want -> within_at tree w = true.
+Lemma within_all_sound : forall hp tree want,
+  within_all hp tree want = true -> forall w, In w want -> within_at hp tree w = true.
 Proof.
-  intros tree want H w Hw. unfold within_all in H. cbv zeta in H. rewrite forallb_forall in H. exact (H w Hw).
+  intros hp tree want H w Hw. unfold within_all in H. cbv zeta in H. rewrite forallb_forall in H. exact (H w Hw).
+Qed.
+
+(* What `reach_of` gives a constant: the bytes touched end at or below `hp`. *)
+Lemma reach_const : forall hp c b off wd,
+  reach_of hp (SConst c) = Some b -> off + wd <= b -> 0 <= c /\ c + off + wd <= hp.
+Proof.
+  intros hp c b off wd H Hle. cbn [reach_of] in H.
+  destruct ((0 <=? c) && (c <=? hp)) eqn:E; [| discriminate H]. injection H as <-.
+  apply andb_prop in E. destruct E as [E0 _]. apply Z.leb_le in E0. split; lia.
 Qed.
 
 (* ══ THROUGH THE CALLS ═════════════════════════════════════════════════ *)
@@ -1433,10 +1446,10 @@ Proof.
   exists t, n, R. split; [reflexivity |]. split; [exact ER | exact H].
 Qed.
 
-Definition prov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * list src)) : bool :=
+Definition prov_ok (hp : Z) (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * list src)) : bool :=
   match tree_at types imps funcs fns f with
   | Some t =>
-      within_all t want
+      within_all hp t want
       && match seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n) with
          | Some _ => true
          | None => false
@@ -1455,14 +1468,14 @@ Definition prov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (Z * nat * l
    allocator with `n` on top of its stack left in this execution. (That no
    other instruction starts at the byte is not asked here: the conclusion
    is about every time the run stands at it.) *)
-Theorem prov_frame_exec : forall Sm f n want,
+Theorem prov_frame_exec : forall hp Sm f n want,
   sums_ok Sm = true ->
-  prov_ok Sm f n want = true ->
+  prov_ok hp Sm f n want = true ->
   exists tree,
     tree_at types imps funcs fns f = Some tree
     /\ forall p k l, In (Z.of_nat p, k, l) want ->
        (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
-                       /\ forall r, In r l -> exists b, reach_of r = Some b /\ off + wd <= b)
+                       /\ forall r, In r l -> exists b, reach_of hp r = Some b /\ off + wd <= b)
        /\ forall d Or fuel s tr o,
             exec_r uo bo (tree_at types imps funcs fns) tbl d f Or fuel s tr o ->
             forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
@@ -1470,13 +1483,13 @@ Theorem prov_frame_exec : forall Sm f n want,
                  (alloc_in uo bo (tree_at types imps funcs fns) tbl alloc d f Or fuel s tr o)
                  (alloc_in_sz uo bo (tree_at types imps funcs fns) tbl alloc d f Or fuel s tr o) l v.
 Proof.
-  intros Sm f n want Hs Hp. unfold prov_ok in Hp.
+  intros hp Sm f n want Hs Hp. unfold prov_ok in Hp.
   destruct (tree_at types imps funcs fns f) as [t|] eqn:Et; [| discriminate Hp].
   apply andb_prop in Hp. destruct Hp as [Hh Ha].
   destruct (seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
   exists t. split; [reflexivity |].
   intros p k l Hw. split.
-  - exact (within_at_sound t p k l (within_all_sound t want Hh _ Hw)).
+  - exact (within_at_sound hp t p k l (within_all_sound hp t want Hh _ Hw)).
   - intros d Or fuel s tr o E x v Hx Hn.
     destruct (prov_exec uo bo (tree_at types imps funcs fns) tbl alloc (sm_of Sm) K (sums_ok_sound Sm Hs)
                 d f Or fuel s tr o E (note_chk want) (note_chk_stk want) t n R Et ER) as [Hnoted _].
@@ -1565,10 +1578,10 @@ Fixpoint wants_of (fs : list fact) : list (Z * nat * list src) :=
 
 (* Every load and store whose address is one of several sources, and that
    reaches no further than each of them allows (`within_at`). *)
-Definition collect (alloc : Z) (K : nat) (Sm : list entry) (tree : list node) (n : nat)
+Definition collect (alloc : Z) (K : nat) (hp : Z) (Sm : list entry) (tree : list node) (n : nat)
   : list (Z * nat * list src) :=
   match seqa (an1 alloc (sm_of Sm) K note_col) tree (init n) with
-  | Some (_, _, _, fs) => let za := zaccs_of tree in filter (within_in za) (wants_of fs)
+  | Some (_, _, _, fs) => let za := zaccs_of tree in filter (within_in hp za) (wants_of fs)
   | None => []
   end.
 
@@ -1592,7 +1605,7 @@ Definition ex_join : list node :=
    NPlain 17 (QGet 1); NPlain 19 (QLoad 40 4)].
 
 Example ex_join_collect :
-  collect 1 3 ex_sm ex_join 1 = [(19, 0%nat,[SFresh; SSized 16])].
+  collect 1 3 0 ex_sm ex_join 1 = [(19, 0%nat,[SFresh; SSized 16])].
 Proof. vm_compute. reflexivity. Qed.
 
 Example ex_join_ok : ex_runs [(19, 0%nat,[SFresh; SSized 16])] ex_join 1 = true.
@@ -1612,10 +1625,30 @@ Definition ex_sized : list node :=
    NPlain 19 (QGet 1); NPlain 21 (QLoad 41 24)].
 
 Example ex_sized_collect :
-  collect 1 3 ex_sm ex_sized 1 = [(10, 1%nat, [SSized 16]); (15, 0%nat, [SSized 16])].
+  collect 1 3 0 ex_sm ex_sized 1 = [(10, 1%nat, [SSized 16]); (15, 0%nat, [SSized 16])].
 Proof. vm_compute. reflexivity. Qed.
 
-Example ex_sized_beyond_not_within : within_at ex_sized (21, 0%nat, [SSized 16]) = false.
+Example ex_sized_beyond_not_within : within_at 0 ex_sized (21, 0%nat, [SSized 16]) = false.
+Proof. vm_compute. reflexivity. Qed.
+
+(* if local 0 then local 1 := alloc(16) else local 1 := 200 (a constant
+   address); load at 12 (4 bytes). With the heap's start at 1000 the access
+   is listed: inside the 16 bytes asked for, or ending at 216, below 1000.
+   With the start at 210 it is not (216 is past it), nor with no start given. *)
+Definition ex_static : list node :=
+  [NPlain 0 (QGet 0);
+   NIf 2 false false [NPlain 4 (QConst 16); NCall 6 1 1 1; NPlain 8 (QSet 1)]
+                     [NPlain 10 (QConst 200); NPlain 13 (QSet 1)];
+   NPlain 17 (QGet 1); NPlain 19 (QLoad 40 12)].
+
+Example ex_static_collect :
+  collect 1 3 1000 ex_sm ex_static 1 = [(19, 0%nat, [SSized 16; SConst 200])].
+Proof. vm_compute. reflexivity. Qed.
+
+Example ex_static_past_the_start : collect 1 3 210 ex_sm ex_static 1 = [].
+Proof. vm_compute. reflexivity. Qed.
+
+Example ex_static_no_start : collect 1 3 0 ex_sm ex_static 1 = [].
 Proof. vm_compute. reflexivity. Qed.
 
 (* if local 0 then local 1 := alloc(16) else local 1 := alloc(12); the tag
@@ -1629,7 +1662,7 @@ Definition ex_two_sizes : list node :=
    NPlain 23 (QGet 1); NPlain 25 (QLoad 41 20)].
 
 Example ex_two_sizes_collect :
-  collect 1 3 ex_sm ex_two_sizes 1 = [(19, 0%nat,[SSized 16; SSized 12])].
+  collect 1 3 0 ex_sm ex_two_sizes 1 = [(19, 0%nat,[SSized 16; SSized 12])].
 Proof. vm_compute. reflexivity. Qed.
 
 (* The same access claimed a parameter's: refused. *)
@@ -1644,7 +1677,7 @@ Definition ex_loop : list node :=
    NPlain 17 (QGet 1); NPlain 19 (QLoad 40 4)].
 
 Example ex_loop_collect :
-  collect 1 3 ex_sm ex_loop 1 = [(19, 0%nat,[SFresh; SParam 0])].
+  collect 1 3 0 ex_sm ex_loop 1 = [(19, 0%nat,[SFresh; SParam 0])].
 Proof. vm_compute. reflexivity. Qed.
 
 Example ex_loop_ok : ex_runs [(19, 0%nat,[SParam 0; SFresh])] ex_loop 1 = true.
@@ -1661,7 +1694,7 @@ Definition ex_unknown : list node :=
 Example ex_unknown_refused : ex_runs [(8, 0%nat, [SFresh; SParam 0])] ex_unknown 1 = false.
 Proof. vm_compute. reflexivity. Qed.
 
-Example ex_unknown_collect : collect 1 3 ex_sm ex_unknown 1 = [].
+Example ex_unknown_collect : collect 1 3 0 ex_sm ex_unknown 1 = [].
 Proof. vm_compute. reflexivity. Qed.
 
 (* Function 7's own tree, a block grown: `if local 1 then return local 0;
