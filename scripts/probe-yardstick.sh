@@ -496,6 +496,13 @@ control)
   EVERY="${4:-8}"
   bash "$ROOT/scripts/probe-yardstick.sh" judge "$OUT" compile 1 || { echo "the rules do not compile"; exit 1; }
   [ -f "$PROOFS/GuardProvClosed.vo" ] || { echo "the rule about where a value came from did not compile"; tail -n 30 "$OUT/coqc-prov.log"; exit 1; }
+  # What no control below can show refused, because nothing in the rule looks: whether the block
+  # is still allocated when the access comes. Stated as examples the kernel computes.
+  if (cd "$PROOFS" && coqc -Q . AlmideTrust GuardProvLimit.v) > "$OUT/coqc-limit.log" 2>&1; then
+    echo "== a stated limit, as $(grep -c '^Example ' "$PROOFS/GuardProvLimit.v") example(s) the kernel computes (proofs/GuardProvLimit.v): a block handed to a release and then read, and an old address read after a growth, are both STILL LISTED, with the sources they have without the call in the middle -- the rule does not say that a block is still allocated"
+  else
+    echo "proofs/GuardProvLimit.v does not compile:"; tail -n 20 "$OUT/coqc-limit.log"; exit 1
+  fi
   export CORPUS
   find "$CORPUS/m" -name '*.wasm' | sort | awk -v e="$EVERY" 'NR % e == 1 || e == 1' > "$OUT/control-modules.txt"
   echo "== control: $(wc -l < "$OUT/control-modules.txt" | tr -d ' ') of $(find "$CORPUS/m" -name '*.wasm' | wc -l | tr -d ' ') kept module(s) (every ${EVERY}th)"
