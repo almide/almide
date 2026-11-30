@@ -415,6 +415,91 @@ own)
   ( cd "$OUT" && { echo adq/own.tsv; find adq -name 'O_*.rc' -o -name 'O_*.adq'; } | tar -czf own-answers.tgz -T - ) || exit 1
   ;;
 
+tree)
+  # The four rules that read a function's tree, a call on the path or not
+  # (GuardStaticTree.v, GuardHeaderTree.v, GuardHeaderFreshTree.v,
+  # GuardThrough.v), asked as CLOSED statements about each module's bytes
+  # (proofs/GuardTreeClosed.v): build and anchor the fixtures as `own` does
+  # (SHARD of SHARDS: the fixtures whose number in the list leaves that
+  # remainder), cut (untrusted cutters), write the questions (tree_goals.py)
+  # and ask the kernel. Writes <dir>/tree-answers.tgz.
+  compile_proofs
+  if ! (cd proofs && coqc -Q . AlmideTrust GuardStaticTree.v && coqc -Q . AlmideTrust GuardHeaderTree.v \
+        && coqc -Q . AlmideTrust GuardHeaderFreshTree.v && coqc -Q . AlmideTrust GuardTreeClosed.v) > "$OUT/coqc-tree.log" 2>&1; then
+    echo "the tree rules do not compile:"; tail -n 40 "$OUT/coqc-tree.log"; exit 1
+  fi
+  echo "== the tree rules and their closed statements compile: $(grep -c 'Closed under the global context' "$OUT/coqc-tree.log") theorem(s) printed closed; axioms: $(grep -c 'Axioms:' "$OUT/coqc-tree.log")"
+  if grep -q 'Axioms:' "$OUT/coqc-tree.log"; then
+    echo "a theorem assumes an axiom:"; grep -n -A6 'Axioms:' "$OUT/coqc-tree.log"; exit 1
+  fi
+  TD="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
+  ALMIDE="$TD/almide"
+  PRODUCER="$TD/examples/emit_structural_bundle"
+  t0=$(date +%s)
+  cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_structural_bundle \
+    || { echo "the tree does not build"; exit 1; }
+  echo "== revision $(git rev-parse HEAD); the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
+  mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/adq"
+  grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
+    | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.all"
+  awk -F'\t' -v s="${SHARD:-0}" -v n="${SHARDS:-1}" '((NR - 1) % n) == s' "$OUT/listed.all" > "$OUT/listed.tsv"
+  echo "== $(wc -l < "$OUT/listed.tsv" | tr -d ' ') of $(wc -l < "$OUT/listed.all" | tr -d ' ') fixture(s) (shard ${SHARD:-0} of ${SHARDS:-1})"
+  t0=$(date +%s)
+  TREES=()
+  while IFS=$'\t' read -r m f; do
+    d="$OUT/mods/$m"
+    mkdir -p "$d"
+    "$ALMIDE" build "$f" --target wasm -o "$d/a.wasm" > "$d/build.err" 2>&1 || continue
+    "$PRODUCER" "$f" --artifact "$d/a.wasm" --anchors "$d/a.anchors" > "$d/a.bundle" 2> "$d/producer.err" || continue
+    alloc="$(awk '$1 == "alloc" { print $2 }' "$d/a.anchors")"
+    case "$alloc" in ''|*[!0-9]*) alloc=- ;; esac
+    python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" --calls > "$OUT/cut/$m.stcc" 2> "$d/stcc.err" || : > "$OUT/cut/$m.stcc"
+    python3 -I "$TOOLS/cut_header_start.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/cut/$m.hsc" 2> "$d/hsc.err" || : > "$OUT/cut/$m.hsc"
+    python3 -I "$TOOLS/cut_paths.py" "$d/a.wasm" "$alloc" > "$OUT/cut/$m.cut" 2> "$d/cut.err" || : > "$OUT/cut/$m.cut"
+    python3 -I "$TOOLS/cut_paths.py" "$d/a.wasm" "$alloc" --calls > "$OUT/cut/$m.cutc" 2> "$d/cutc.err" || : > "$OUT/cut/$m.cutc"
+    TREES+=("$m=$d/a.wasm=$OUT/cut/$m.stcc=$OUT/cut/$m.hsc=$OUT/cut/$m.cut=$OUT/cut/$m.cutc")
+  done < "$OUT/listed.tsv"
+  echo "== built, anchored and cut in $(( $(date +%s) - t0 )) s: ${#TREES[@]} module(s)"
+  [ "${#TREES[@]}" -gt 0 ] || { echo "no module was built"; exit 1; }
+  python3 -I "$TOOLS/tree_goals.py" "$OUT/adq" "${TREES[@]}" | sed 's/^/   /' || exit 1
+  # A module's files one after another (they share M.vo, the module's bytes
+  # and the bodies), the modules four at a time.
+  treemod() {
+    local d="$1" v c f t1 rc
+    cd "$d" || return 0
+    ls C_*.v > /dev/null 2>&1 || return 0
+    if ! { coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W M.v > M.log 2>&1 \
+           && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W Wasm.v > Wasm.log 2>&1 \
+           && coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W TreeOk.v > TreeOk.log 2>&1; }; then
+      for v in C_*.v; do echo "1 0" > "${v%.v}.rc"; done
+      return 0
+    fi
+    # the allocator and the heap's start: a module this does not compile for has
+    # no statement that needs them (those files then do not compile either)
+    if [ -f TreeHeap.v ]; then
+      coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W TreeHeap.v > TreeHeap.log 2>&1 || echo "1" > TreeHeap.failed
+    fi
+    for v in C_*.v; do
+      c="${v%.v}"; f="${c#C_}"; f="${f%%_*}"
+      if [ ! -f "B_$f.vo" ] && ! coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "B_$f.v" > "B_$f.log" 2>&1; then
+        echo "1 0" > "$c.rc"; continue
+      fi
+      t1=$(date +%s)
+      timeout "${TREE_FILE_SECONDS:-600}" coqc -noglob -Q "$PROOFS" AlmideTrust -Q . W "$v" > "$c.log" 2>&1
+      rc=$?
+      echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+      grep '^TREE ' "$c.log" > "$c.adq" || true
+    done
+  }
+  export -f treemod
+  t0=$(date +%s)
+  find "$OUT/adq" -mindepth 1 -maxdepth 1 -type d | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'treemod "$1"' _ {}
+  echo "== the kernel answered $(find "$OUT/adq" -name 'C_*.rc' | wc -l | tr -d ' ') file(s) in $(( $(date +%s) - t0 )) s; modules whose allocator was not shown to be the proven one: $(find "$OUT/adq" -name 'TreeHeap.failed' | wc -l | tr -d ' ')"
+  find "$OUT/adq" -name 'C_*.rc' -exec cat {} + | awk '{ c[$1]++; t += $2; if ($2 > mx) mx = $2 } END { printf "   files by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " slowest %d s; %d s of kernel time\n", mx, t }'
+  python3 -I "$TOOLS/tree_verdicts.py" "$OUT/adq" "$OUT/mods" || exit 1
+  ( cd "$OUT" && { echo adq/asks.tsv; echo adq/tree.tsv; find adq -name 'C_*.rc' -o -name 'C_*.adq' -o -name 'TreeHeap.failed'; } | tar -czf "tree-answers-${SHARD:-0}.tgz" -T - ) || exit 1
+  ;;
+
 sum)
   missing=0
   for v in "$OUT"/goals/P_*.v; do
