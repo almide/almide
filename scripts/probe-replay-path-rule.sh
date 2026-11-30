@@ -54,7 +54,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
       && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
       && coqc -Q . AlmideTrust StructuralShipped.v && coqc -Q . AlmideTrust GuardFunction.v \
-      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeClosed.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardOwnAdequate.v && coqc -Q . AlmideTrust GuardReleaseTreeClosed.v \
+      && coqc -Q . AlmideTrust GuardEscapeClosed.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardPath.v, GuardPathShipped.v, GuardAcquire.v and GuardView.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -156,7 +157,7 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # path passes and the range lies outside the block), the kernel checks it,
   # and the statement is REFUTED.
   if [ -s "$OUT/$name.ranges.tsv.lost" ]; then
-    nref=0; npaired=0; nrefpaired=0; nesc=0; nescref=0; nesc0=0
+    nref=0; npaired=0; nrefpaired=0; nesc=0; nescref=0; nesc0=0; nescmod=0
     while IFS= read -r g; do
       paired=no
       if grep -qx "$g" "$OUT/$name.ranges.tsv.lost-paired" 2>/dev/null; then paired=yes; npaired=$((npaired + 1)); fi
@@ -182,6 +183,7 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
               if grep -qx 'ESC start 0' "$G/E_$g.log"; then nesc0=$((nesc0 + 1)); fi
             fi
             if grep -qx 'ESC refutes' "$G/E_$g.log"; then nescref=$((nescref + 1)); fi
+            if grep -qx 'ESC module' "$G/E_$g.log"; then nescmod=$((nescmod + 1)); fi
           else
             echo "   ESCAPE $name $g: $emsg"
           fi
@@ -193,7 +195,7 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
       fi
     done < <(head -n 30 "$OUT/$name.ranges.tsv.lost")
     echo "   REFUTATIONS $name: of the $(wc -l < "$OUT/$name.ranges.tsv.lost" | tr -d ' ') statement(s) of the defect module the kernel did not accept, $nref shown false; of the $npaired whose counterpart in the unpatched module it proved, $nrefpaired shown false"
-    echo "   ESCAPES $name: of the $nref statement(s) shown false, the kernel ran the defect module's function to the access with the range outside the block for $nesc ($nesc0 of them on a path that starts at the function's first instruction); for $nescref the run alone refutes the statement (escapes_refutes)"
+    echo "   ESCAPES $name: of the $nref statement(s) shown false, the kernel ran the defect module's function to the access with the range outside the block for $nesc ($nesc0 of them on a path that starts at the function's first instruction); for $nescref the run alone refutes the statement (escapes_refutes); for $nescmod the kernel proved it of the module's own bytes (function_escapes)"
   fi
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc

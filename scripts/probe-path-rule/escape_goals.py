@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """For a statement of the defect module that has a refutation on file, ask the kernel for a RUN
-of the function's tree in which the range is outside the block (proofs/GuardEscape.v).
+of the function's tree in which the range is outside the block (proofs/GuardEscape.v), and for
+the same about the module's own bytes (proofs/GuardEscapeClosed.v).
 
   escape_goals.py <goals dir> <goal> <refutation.v> <module.wasm> <path cut file> <out.v>
 
@@ -17,13 +18,16 @@ Untrusted: it only writes what the kernel is asked. <out.v> always compiles and 
   ESC start <byte>                 the byte the path starts at (0: the function's first instruction)
   ESC read | unread                the body is a tree
   ESC apart | not-apart            no two instructions at one byte
-  ESC same | not-same              the tree's path is the window's (`same_reading`)
-  ESC escapes | no-escape          `escapes ...`: the kernel ran the tree from the state (the
-                                   locals as the refutation names them, the memory its bytes,
-                                   every call leaving that memory and answering the allocator's
-                                   number) and came to the access with the range outside the
-                                   block, in every reading the statement allows
-  ESC refutes | not-refuted        (after same and escapes) `~ path_vc ...` by `escapes_refutes`
+  ESC escapes | no-escape          the kernel ran the tree from the state (the locals as the
+                                   refutation names them, the memory its bytes, every call
+                                   leaving that memory and answering the allocator's number)
+                                   and came to the access with the range outside the block, in
+                                   every reading the statement allows (`escapes_run ... = true`,
+                                   and so `escapes ...` by `escapes_run_sound`)
+  ESC same | not-same              (after escapes) the tree's path is the window's (`same_reading`)
+  ESC refutes | not-refuted        (after same) `~ path_vc ...` by `escapes_refutes`
+  ESC module | not-module          (after escapes) `function_escapes <the module's bytes> ...`:
+                                   the tree is the kernel's own reading of the module's bytes
 
 The run starts at the function's first instruction. When the path starts later, the state the
 refutation names is not the function's entry state and `no-escape` says nothing.
@@ -39,6 +43,7 @@ import adequacy_goals as AG
 import wasm_read as W
 
 FUEL = 20000
+CHUNK = 4096        # bytes of the module in one definition
 STATED = re.compile(r"Example c :\s*path_false\s+(\d+)\s*\[(.*?)\]\s*\[(.*?)\]\s*(true|false)\s*\((.*?)\)\.\s*Proof\.", re.S)
 STATE = re.compile(r"Proof\.\s*false_at\s*\((.*?)\)\s*\(tile\s+(\d+)\s*\[(.*?)\]\)\s*(\d+)\.\s*Qed\.", re.S)
 
@@ -70,7 +75,7 @@ def main():
         t = line.split()
         if not t or t[0] != "ACCESS" or line.count("|") != 5:
             continue
-        head, _wr, _rd, craw, crest, _evs = line.split("|")
+        head, _wr, _rd, craw, _crest, _evs = line.split("|")
         h = head.split()
         if int(h[1]) == func and int(h[2]) == at and craw.split() == raw:
             first = int(h[6])
@@ -88,13 +93,17 @@ def main():
     secs = AG.sections(m.bytes)
     body = m.bytes[base:ins[-1].end]
     lit = AG.lit
-    stmt = (f"escapes uo_real bo_real (quiet (image_of img) {answer}) {alloc} tree "
-            f"(Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why})")
+    chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
+    args = f"{alloc} tree (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why})"
+    state = f"(Z.to_nat {FUEL}) locs img {answer}"
+    orc = f"(quiet (image_of img) {answer})"
     with open(out, "w", encoding="utf-8") as f:
         f.write("From Stdlib Require Import ZArith List Lia.\n"
-                "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardWasmRef GuardPathAdequate\n"
-                "  GuardWasmRefDiff GuardEscape.\n"
+                "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardWasmRef GuardPathAdequate\n"
+                "  GuardWasmRefDiff GuardEscape GuardModule GuardFunction GuardEscapeClosed.\n"
                 "Import ListNotations.\nOpen Scope Z_scope.\n\n"
+                + "".join(f"Definition c{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks))
+                + "Definition wasm : list Z := " + " ++ ".join(f"c{i}" for i in range(len(chunks))) + ".\n"
                 f"Definition types : list Z := {lit(secs.get(1, b''))}.\n"
                 f"Definition imps : list Z := {lit(secs.get(2, b''))}.\n"
                 f"Definition funcs : list Z := {lit(secs.get(3, b''))}.\n"
@@ -106,26 +115,26 @@ def main():
                 f"Definition rs : list Z := {lit(rest) if rest else '(@nil Z)'}.\n\n"
                 "Goal True.\n"
                 f"  idtac \"ESC\" \"start\" \"{a}\".\n"
-                "  tryif (assert (tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
+                "  tryif (assert (Hread : tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
                 "  then idtac \"ESC\" \"read\" else idtac \"ESC\" \"unread\".\n"
                 "  tryif (assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity))\n"
                 "  then (idtac \"ESC\" \"apart\";\n"
-                f"        tryif (assert (Hsame : same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
-                "        then (idtac \"ESC\" \"same\";\n"
-                f"              tryif (assert (He : {stmt})\n"
-                f"                       by (apply (escapes_run_sound {alloc} tree (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why})\n"
-                f"                                    (Z.to_nat {FUEL}) locs img {answer}); vm_compute; reflexivity))\n"
-                "              then (idtac \"ESC\" \"escapes\";\n"
-                f"                    tryif (assert (~ path_vc {alloc} bs rs {dst} ({why}))\n"
-                f"                             by exact (escapes_refutes uo_real bo_real (quiet (image_of img) {answer}) {alloc}\n"
-                f"                                         (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs {dst} ({why}) Hinc Hsame He))\n"
-                "                    then idtac \"ESC\" \"refutes\" else idtac \"ESC\" \"not-refuted\")\n"
-                "              else idtac \"ESC\" \"no-escape\")\n"
-                "        else (idtac \"ESC\" \"not-same\";\n"
-                f"              tryif (assert ({stmt})\n"
-                f"                       by (apply (escapes_run_sound {alloc} tree (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why})\n"
-                f"                                    (Z.to_nat {FUEL}) locs img {answer}); vm_compute; reflexivity))\n"
-                "              then idtac \"ESC\" \"escapes\" else idtac \"ESC\" \"no-escape\"))\n"
+                f"        tryif (assert (Hrun : escapes_run {args} {state} = true) by (vm_compute; reflexivity))\n"
+                "        then (idtac \"ESC\" \"escapes\";\n"
+                f"              pose proof (escapes_run_sound {args} {state} Hrun) as He;\n"
+                f"              (tryif (assert (Hsame : same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
+                "               then (idtac \"ESC\" \"same\";\n"
+                f"                     tryif (assert (~ path_vc {alloc} bs rs {dst} ({why}))\n"
+                f"                              by exact (escapes_refutes uo_real bo_real {orc} {alloc}\n"
+                f"                                          (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs {dst} ({why}) Hinc Hsame He))\n"
+                "                     then idtac \"ESC\" \"refutes\" else idtac \"ESC\" \"not-refuted\")\n"
+                "               else idtac \"ESC\" \"not-same\");\n"
+                f"              (tryif (assert (function_escapes wasm {func} {alloc} (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}))\n"
+                f"                        by (apply (function_escapes_intro wasm types imps funcs {func} body {alloc}\n"
+                f"                                     (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}) {state});\n"
+                "                            [ vm_compute; reflexivity | vm_compute; reflexivity | exact Hread | exact Hinc | exact Hrun ]))\n"
+                "               then idtac \"ESC\" \"module\" else idtac \"ESC\" \"not-module\"))\n"
+                "        else idtac \"ESC\" \"no-escape\")\n"
                 "  else idtac \"ESC\" \"not-apart\".\n"
                 "  exact I.\nQed.\n")
     print(f"asked: function {func}, the path starts at byte {a}, the access is at byte {p}")
