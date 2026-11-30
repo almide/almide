@@ -64,6 +64,17 @@ Kept apart from both, and never in a column's total:
                          under the heap model; the kernel did not check that step
   fields, layout only    a variant field past the tag that lies in its case's layout, with no
                          accepted statement that its tag test stands before it
+
+And, in their own table after the five tiers (every table before it is printed without them):
+
+  constant addresses, through calls
+                         an access at a constant address below the heap's start that only a path
+                         passing a call of another function shows, asked of the function's tree
+                         (proofs/GuardStaticTree.v) -- <dir>/statictree
+  header words, a parameter's copy
+                         a header word addressed by what a never-assigned PARAMETER held when the
+                         run started, through a copy only such a path shows
+                         (proofs/GuardHeaderTree.v) -- <dir>/headerstart
 """
 import collections
 import glob
@@ -73,6 +84,8 @@ import sys
 OUT_OF_TIME = ("124", "97", "98")
 VAR = "fields, layout only"
 CARRIED = "paths, carried"
+TREE_STATIC = "constant addresses, through calls"
+TREE_HEADER = "header words, a parameter's copy"
 
 
 def pct(n, d):
@@ -238,6 +251,15 @@ def main():
             rank = {"alloc": 0, "fixed": 1, "assigned": 2}
             if key not in header_base or rank[b] > rank[header_base[key]]:
                 header_base[key] = b
+    # Two rules asked of the function's TREE, a call on the path or not. They are in NO table
+    # above the one that names them (`TREE_STATIC`, `TREE_HEADER` are not access rules there):
+    # every count printed before it is what it was without them.
+    for key, st, _ in answers("statictree"):
+        put(TREE_STATIC, key, st)
+    for key, st, more in answers("headerstart"):
+        # the cutter's reading of the signature: only a PARAMETER's start value places anything
+        if len(more) > 1 and more[1] == "P":
+            put(TREE_HEADER, key, st)
     # a variant field past the tag is judged in full only with BOTH statements accepted: its
     # layout by the field rule, its case by the tag rule
     tagged = judged("tag tests")
@@ -401,26 +423,65 @@ def main():
     # what is counted above: the same accesses, grouped by the function they stand in. The four
     # proven routines are tier 1 and are shown apart, so that what the access-by-access rules
     # add to them can be read off.
-    t123 = proven | t2 | t3
-    hit123 = collections.Counter()
-    for k in t123:
-        hit123[(k[0], k[1])] += 1
-    full123 = {f for f, n in whole.items() if hit123[f] == n}
     proven_fns = {(k[0], k[1]) for k in proven}
     col_of = {}
     for k in cls:
         col_of[(k[0], k[1])] = "parts" if k in parts else "recorded"
-    print("   whole functions: every load and store of the function in tiers 1 to 3")
-    for col, size in (("parts", len(parts)), ("recorded", len(recorded))):
-        fs = {f for f in full123 if col_of.get(f) == col}
-        four = fs & proven_fns
-        rest_f = fs - proven_fns
-        n_all = sum(1 for f in whole if col_of.get(f) == col)
-        print(f"      {col:<9} {len(fs):>6} of {n_all} function(s) with a load or a store; they hold "
-              f"{sum(whole[f] for f in fs)} of the column's {size} ({pct(sum(whole[f] for f in fs), size)}; "
-              f"of all {total}: {pct(sum(whole[f] for f in fs), total)}): a proven routine's body "
-              f"{len(four)} function(s) / {sum(whole[f] for f in four)} access(es), other functions "
-              f"{len(rest_f)} / {sum(whole[f] for f in rest_f)}")
+
+    def whole_functions(t123):
+        hit123 = collections.Counter()
+        for k in t123:
+            hit123[(k[0], k[1])] += 1
+        full123 = {f for f, n in whole.items() if hit123[f] == n}
+        print("   whole functions: every load and store of the function in tiers 1 to 3")
+        for col, size in (("parts", len(parts)), ("recorded", len(recorded))):
+            fs = {f for f in full123 if col_of.get(f) == col}
+            four = fs & proven_fns
+            rest_f = fs - proven_fns
+            n_all = sum(1 for f in whole if col_of.get(f) == col)
+            print(f"      {col:<9} {len(fs):>6} of {n_all} function(s) with a load or a store; they hold "
+                  f"{sum(whole[f] for f in fs)} of the column's {size} ({pct(sum(whole[f] for f in fs), size)}; "
+                  f"of all {total}: {pct(sum(whole[f] for f in fs), total)}): a proven routine's body "
+                  f"{len(four)} function(s) / {sum(whole[f] for f in four)} access(es), other functions "
+                  f"{len(rest_f)} / {sum(whole[f] for f in rest_f)}")
+
+    whole_functions(proven | t2 | t3)
+
+    # ── the same tiers WITH the two rules asked of the function's tree ──
+    # (a) an access at a constant address below the heap's start that only a path passing a call
+    #     shows (proofs/GuardStaticTree.v, `static_tree_adequate`: every run of the tree) -- tier 2;
+    # (b) a header word of what a never-assigned PARAMETER held when the run started, reached
+    #     through a copy that only a path passing a call shows (proofs/GuardHeaderTree.v,
+    #     `header_start_adequate`: every run of the tree) -- tier 3, under the premise the
+    #     header rule's never-assigned local has: the parameter holds a block.
+    # The table above is NOT changed by them; this one is the same count with them in.
+    if status[TREE_STATIC] or status[TREE_HEADER]:
+        ts, th = judged(TREE_STATIC), judged(TREE_HEADER)
+        print("\n== the two rules asked of the function's tree (in no table above)")
+        print(f"   {'check':<34} {'proposed':>9} {'accepted':>9} {'not accepted':>13} {'out of time':>12}")
+        for r in (TREE_STATIC, TREE_HEADER):
+            c = collections.Counter(status[r].values())
+            print(f"   {r:<34} {len(status[r]):>9} {c['accepted']:>9} {c['not accepted']:>13} {c['out of time']:>12}")
+        base123 = proven | t2 | t3
+        print(f"   accepted and in no tier 1 to 3 above: constant addresses through calls {len(ts - base123)} "
+              f"(parts {len((ts - base123) & parts)}, recorded {len((ts - base123) & recorded)}); a parameter's copy "
+              f"{len(th - base123)} (parts {len((th - base123) & parts)}, recorded {len((th - base123) & recorded)})")
+        t2b, t3b = t2 | ts, t3 | th
+        print("   five tiers with them (each load and store once, in the first tier it reaches)")
+        print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
+        seen_b = set()
+        for name, s in [("1  a proven body", proven),
+                        ("2  a theorem about every run, no premise about the heap", t2b),
+                        ("3  a theorem about every run, under a premise about the heap", t3b),
+                        ("4  the window's machine or the body's bytes only", t4)]:
+            s = s - seen_b
+            seen_b |= s
+            print(f"   {name:<62} {len(s):>8} {pct(len(s), total):>7} {len(s & parts):>8} {pct(len(s & parts), len(parts)):>7} "
+                  f"{len(s & recorded):>8} {pct(len(s & recorded), len(recorded)):>7}")
+        rest_b = set(cls) - seen_b
+        print(f"   {'5  none':<62} {len(rest_b):>8} {pct(len(rest_b), total):>7} {len(rest_b & parts):>8} "
+              f"{pct(len(rest_b & parts), len(parts)):>7} {len(rest_b & recorded):>8} {pct(len(rest_b & recorded), len(recorded)):>7}")
+        whole_functions(proven | t2b | t3b)
 
     # ── the same count with every body once ──
     # The corpus ships the same runtime bodies in most modules, so a count per load and store

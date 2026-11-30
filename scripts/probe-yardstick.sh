@@ -50,7 +50,8 @@ cut)
   cp "$KEEP/list.tsv" "$KEEP/not-emitted.txt" "$KEEP/outside.txt" "$OUT/"
   git -C "$ROOT" rev-parse HEAD > "$OUT/revision.txt"
   mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/hdc" "$OUT/relc" "$OUT/acc" "$OUT/st" \
-           "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/header" "$OUT/release" "$OUT/dumps"
+           "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/header" "$OUT/release" "$OUT/dumps" \
+           "$OUT/stcc" "$OUT/hsc" "$OUT/statictree" "$OUT/headerstart"
   export KEEP
   cutone() {
     local n="$1" m="$KEEP/m/$1" alloc
@@ -74,6 +75,12 @@ cut)
       || { : > "$OUT/hdc/$n.cut"; echo "header" > "$OUT/st/$n.late-failed"; }
     python3 -I "$TOOLS/cut_releases.py" "$m.wasm" "$m.anchors" > "$OUT/relc/$n.cut" 2> "$OUT/st/$n.release-err" \
       || { : > "$OUT/relc/$n.cut"; echo "release" >> "$OUT/st/$n.late-failed"; }
+    # the two rules asked of the function's tree (a path that may pass a call): the accesses
+    # the two cutters above do not list
+    python3 -I "$TOOLS/cut_static.py" "$m.wasm" "$m.anchors" --calls > "$OUT/stcc/$n.cut" 2> "$OUT/st/$n.statictree-err" \
+      || { : > "$OUT/stcc/$n.cut"; echo "static-tree" >> "$OUT/st/$n.late-failed"; }
+    python3 -I "$TOOLS/cut_header_start.py" "$m.wasm" "$m.anchors" > "$OUT/hsc/$n.cut" 2> "$OUT/st/$n.headerstart-err" \
+      || { : > "$OUT/hsc/$n.cut"; echo "header-start" >> "$OUT/st/$n.late-failed"; }
     echo "ok" > "$OUT/st/$n"
   }
   export -f cutone
@@ -81,7 +88,7 @@ cut)
   cut -f2 "$OUT/list.tsv" | xargs -P "${JOBS:-4}" -I{} bash -c 'cutone "$1"' _ {}
   echo "== listed and cut in $(( $(date +%s) - t0 )) s"
   : > "$OUT/modules.tsv"
-  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=(); HEADERS=(); RELS=()
+  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=(); HEADERS=(); RELS=(); STATICTS=(); HSTARTS=()
   while IFS=$'\t' read -r f n; do
     st="$(cat "$OUT/st/$n" 2>/dev/null || echo missing)"
     printf '%s\t%s\t%s\n' "$n" "$f" "$st" >> "$OUT/modules.tsv"
@@ -92,6 +99,8 @@ cut)
       if grep -q '^STATIC ' "$OUT/stc/$n.cut"; then STATICS+=("$n=$OUT/stc/$n.cut"); fi
       if grep -q '^HEADER ' "$OUT/hdc/$n.cut"; then HEADERS+=("$n=$OUT/hdc/$n.cut"); fi
       if grep -q '^RELEASE ' "$OUT/relc/$n.cut"; then RELS+=("$n=$OUT/relc/$n.cut"); fi
+      if grep -q '^STATICT ' "$OUT/stcc/$n.cut"; then STATICTS+=("$n=$OUT/stcc/$n.cut"); fi
+      if grep -q '^HSTART ' "$OUT/hsc/$n.cut"; then HSTARTS+=("$n=$OUT/hsc/$n.cut"); fi
     fi
   done < "$OUT/list.tsv"
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
@@ -121,6 +130,16 @@ cut)
   if [ "${#HEADERS[@]}" -gt 0 ]; then
     python3 -I "$TOOLS/header_goals.py" "$OUT/header" "${HEADERS[@]}" | sed 's/^/   /' || exit 1
   fi
+  echo "== static-area rule statements asked of the function's tree, a call on the path (${#STATICTS[@]} module(s))"
+  : > "$OUT/statictree/index.tsv"; : > "$OUT/statictree/acc.tsv"
+  if [ "${#STATICTS[@]}" -gt 0 ]; then
+    python3 -I "$TOOLS/static_goals.py" --tree "$OUT/statictree" "${STATICTS[@]}" | sed 's/^/   /' || exit 1
+  fi
+  echo "== header words at what a never-assigned local held at the start, asked of the tree (${#HSTARTS[@]} module(s))"
+  : > "$OUT/headerstart/index.tsv"; : > "$OUT/headerstart/acc.tsv"
+  if [ "${#HSTARTS[@]}" -gt 0 ]; then
+    python3 -I "$TOOLS/header_start_goals.py" "$OUT/headerstart" "${HSTARTS[@]}" | sed 's/^/   /' || exit 1
+  fi
   echo "== release rule statements (${#RELS[@]} module(s))"
   : > "$OUT/release/index.tsv"
   if [ "${#RELS[@]}" -gt 0 ]; then
@@ -140,7 +159,8 @@ cut)
   echo "   statements: $(find "$OUT/goals" -maxdepth 1 -name 'P_*.v' | wc -l | tr -d ' ') path, $(find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v' | wc -l | tr -d ' ') acquire, $(find "$OUT/field" -maxdepth 1 -name 'F_*.v' | wc -l | tr -d ' ') field"
   echo "   more statements: $(find "$OUT/tag" -maxdepth 1 -name 'T_*.v' | wc -l | tr -d ' ') tag, $(find "$OUT/static" -maxdepth 1 -name 'K_*.v' | wc -l | tr -d ' ') static-area"
   echo "   and: $(find "$OUT/header" -maxdepth 1 -name 'H_*.v' | wc -l | tr -d ' ') header, $(find "$OUT/release" -maxdepth 1 -name 'D_*.v' | wc -l | tr -d ' ') release"
-  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
+  echo "   and of the tree: $(find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' | wc -l | tr -d ' ') static-area through calls, $(find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' | wc -l | tr -d ' ') header word at a start value"
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release statictree headerstart acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
   echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
   ;;
 
@@ -187,6 +207,27 @@ judge)
   fi
   echo "== the probe rules compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
   grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 26
+  # The two rules asked of the function's tree, and what they stand on (the reference run, the
+  # tree's reading, and -- for `never_set` -- the spine's files GuardFunction.v requires). Kept
+  # apart: when this chain does not compile, every count above the tree rules' table is what it
+  # would have been, and the tree rules' statements are all answered "did not compile".
+  t0=$(date +%s)
+  if (cd proofs && coqc -Q . AlmideTrust GuardSigs.v && coqc -Q . AlmideTrust GuardPathHist.v \
+        && coqc -Q . AlmideTrust GuardWasmRef.v && coqc -Q . AlmideTrust GuardWasmFrame.v \
+        && coqc -Q . AlmideTrust GuardPathAdequate.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
+        && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
+        && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardStaticTree.v \
+        && coqc -Q . AlmideTrust Subset.v && coqc -Q . AlmideTrust OwnershipChecker.v \
+        && coqc -Q . AlmideTrust RuntimeModel.v && coqc -Q . AlmideTrust LargeList.v \
+        && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
+        && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
+        && coqc -Q . AlmideTrust StructuralShipped.v \
+        && coqc -Q . AlmideTrust GuardFunction.v && coqc -Q . AlmideTrust GuardHeaderTree.v) > "$OUT/coqc-tree.log" 2>&1; then
+    echo "== the tree rules compile in $(( $(date +%s) - t0 )) s"
+    grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc-tree.log" | tail -n 12
+  else
+    echo "== THE TREE RULES DO NOT COMPILE (their statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-tree.log"
+  fi
   DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
   export DEADLINE
   one() {
@@ -202,7 +243,8 @@ judge)
   export -f one
   ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v'
     find "$OUT/tag" -maxdepth 1 -name 'T_*.v'; find "$OUT/static" -maxdepth 1 -name 'K_*.v'
-    find "$OUT/header" -maxdepth 1 -name 'H_*.v'; find "$OUT/release" -maxdepth 1 -name 'D_*.v' ) | sort \
+    find "$OUT/header" -maxdepth 1 -name 'H_*.v'; find "$OUT/release" -maxdepth 1 -name 'D_*.v'
+    find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' 2>/dev/null; find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' 2>/dev/null ) | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s)"
   t0=$(date +%s)
@@ -217,7 +259,7 @@ judge)
 sum)
   missing=0
   for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v \
-           "$OUT"/header/H_*.v "$OUT"/release/D_*.v; do
+           "$OUT"/header/H_*.v "$OUT"/release/D_*.v "$OUT"/statictree/KT_*.v "$OUT"/headerstart/HS_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done
