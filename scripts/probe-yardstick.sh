@@ -242,7 +242,8 @@ judge)
         && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
         && coqc -Q . AlmideTrust StructuralAlloc.v && coqc -Q . AlmideTrust StructuralDecode.v \
         && coqc -Q . AlmideTrust StructuralShipped.v \
-        && coqc -Q . AlmideTrust GuardFunction.v && coqc -Q . AlmideTrust GuardHeaderTree.v) > "$OUT/coqc-tree.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardFunction.v && coqc -Q . AlmideTrust GuardHeaderTree.v \
+        && coqc -Q . AlmideTrust GuardTreeClosed.v) > "$OUT/coqc-tree.log" 2>&1; then
     echo "== the tree rules compile in $(( $(date +%s) - t0 )) s"
     grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc-tree.log" | tail -n 12
   else
