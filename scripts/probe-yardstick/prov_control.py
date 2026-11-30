@@ -34,6 +34,14 @@ Two more controls of the same listing:
         targets (`TARGET f byte least-reach offset S`). Each must be listed no more: the block
         it reads or writes now ends before it.
   prov_control.py judge-shrink <targets file> <PV log after>
+  prov_control.py swap <tools dir> <module.wasm> <PV log> <allocator's index> <out.wasm>
+        the same accesses (every source an allocation of a known size, the address `local.get x`,
+        `x` assigned once, by an allocation) get ANOTHER local for their address: an i32
+        parameter the function never assigns. What the parameter held allows twelve bytes, so
+        an access at offset 12 or more must be listed no more (`TARGET f byte least-reach offset
+        OUT`), and one at offset 4 or less must stay listed, with a parameter and no allocation
+        for its source (`... IN`).
+  prov_control.py judge-swap <targets file> <PV log after>
 """
 import re, sys
 
@@ -197,6 +205,69 @@ def main():
         print(f"SHRUNK {len(sites)}")
         for t in done:
             print("TARGET %d %d %d %d S" % t)
+    elif mode == "swap":
+        sys.path.insert(0, sys.argv[2])
+        import wasm_read as W
+        wasm, log, alloc, out = sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6]
+        m = W.Module(wasm)
+        reach, sized, _ = read(log)
+        b = bytearray(m.bytes)
+        by_fn = {}
+        for (f, p) in sized:
+            if (f, p) in reach:
+                by_fn.setdefault(f, []).append(p)
+        done = []
+        for f, ps in sorted(by_fn.items()):
+            k = f - m.nimp
+            if not (0 <= k < len(m.bodies)):
+                continue
+            try:
+                ins = W.instructions(m, k)
+            except (W.Unread, IndexError):
+                continue
+            params = list(m.sig(f)[0])
+            writes = {}
+            for x in ins:
+                if x.op in (0x21, 0x22):
+                    writes[x.imm] = writes.get(x.imm, 0) + 1
+            quiet = [j for j, t in enumerate(params) if t == 0x7F and j not in writes and j < 128]
+            if not quiet:
+                continue
+            block = {st.imm for c, call, st in zip(ins, ins[1:], ins[2:])
+                     if c.op == 0x41 and call.op == 0x10 and call.imm == alloc and st.op in (0x21, 0x22)
+                     and writes.get(st.imm) == 1 and st.imm >= len(params)}
+            at = {x.at - ins[0].at: j for j, x in enumerate(ins)}
+            for p in sorted(ps):
+                j = at.get(p)
+                if j is None or not isinstance(ins[j].imm, int):
+                    continue
+                x = ins[j]
+                if 0x28 <= x.op <= 0x35 and j >= 1:
+                    addr = ins[j - 1]
+                elif 0x36 <= x.op <= 0x3E and j >= 2 and ins[j - 1].op in (0x20, 0x41, 0x42, 0x43, 0x44):
+                    addr = ins[j - 2]
+                else:
+                    continue
+                if addr.op != 0x20 or addr.imm not in block or addr.end - addr.at != 2:
+                    continue
+                if 5 <= x.imm <= 11:
+                    continue
+                b[addr.at + 1] = quiet[0]
+                done.append((f, p, reach[(f, p)], x.imm, "OUT" if x.imm >= 12 else "IN"))
+        open(out, "wb").write(bytes(b))
+        for t in done:
+            print("TARGET %d %d %d %d %s" % t)
+    elif mode == "judge-swap":
+        lines = [l.split() for l in open(sys.argv[2], encoding="utf-8") if l.startswith("TARGET ")]
+        outs = [(int(t[1]), int(t[2])) for t in lines if t[5] == "OUT"]
+        ins_ = [(int(t[1]), int(t[2])) for t in lines if t[5] == "IN"]
+        after_reach, after_sized, after_all = read(sys.argv[3])
+        still = [t for t in outs if t in after_all]
+        lost = [t for t in ins_ if t not in after_all]
+        as_block = [t for t in ins_ if t in after_sized]
+        print(f"SWAP out {len(outs)} still-listed {len(still)} in {len(ins_)} lost {len(lost)} still-an-allocation {len(as_block)}")
+        for t in still[:5]:
+            print("   STILL LISTED", t)
     elif mode == "judge-shrink":
         lines = [l.split() for l in open(sys.argv[2], encoding="utf-8") if l.startswith("TARGET ")]
         targets = [(int(t[1]), int(t[2])) for t in lines]

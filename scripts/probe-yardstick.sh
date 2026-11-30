@@ -490,7 +490,10 @@ control)
   # checked of the CHANGED module's bytes (`all_ok`): the answer must be `false` -- the check
   # reads the module, not the proposer; (2) the constant size of an allocation is made smaller,
   # and an access through the one local that allocation is assigned to, at or past twelve and
-  # the smaller size, must be listed no more (prov_control.py `old`, `shrink`).
+  # the smaller size, must be listed no more (prov_control.py `old`, `shrink`); (3) the address
+  # local of such an access is swapped for an i32 parameter the function never assigns: at
+  # offset 12 or more it must be listed no more, at 4 or less it must stay listed with the
+  # parameter for its source (`swap`).
   #   scripts/probe-yardstick.sh control <dir> <kept corpus dir (m/<name>.wasm, .anchors)> [<every nth module, default 8>]
   CORPUS="${3:?control <dir> <kept corpus dir> [<every>]}"
   EVERY="${4:-8}"
@@ -555,6 +558,23 @@ control)
     else
       line="$line SHRINK exit - SHRINK targets 0 still-listed 0"
     fi
+    # the address local of such an access swapped for a parameter the function never assigns
+    mkdir -p "$d/w" "$d/wm"
+    python3 -I "$YARD/prov_control.py" swap "$TOOLS" "$w" "$d/a/PV_00000.log" "$alloc" "$d/wm/x.wasm" > "$d/swap-targets.txt"
+    if grep -q '^TARGET ' "$d/swap-targets.txt"; then
+      cp "${w%.wasm}.anchors" "$d/wm/x.anchors"
+      python3 -I "$TOOLS/cut_static.py" "$d/wm/x.wasm" "$d/wm/x.anchors" > "$d/w.cut" 2> /dev/null || : > "$d/w.cut"
+      python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/w" --closed "$lab=$d/wm/x.wasm,$d/wm/x.anchors,$d/w.cut" > /dev/null 2>&1
+      if [ -f "$d/w/PV_00000.v" ]; then
+        python3 -I "$YARD/prov_control.py" tail "$d/w/PV_00000.v"
+        timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/w/PV_00000.v" > "$d/w/PV_00000.log" 2>&1; src=$?
+      else
+        src=95
+      fi
+      line="$line SWAP exit $src $(python3 -I "$YARD/prov_control.py" judge-swap "$d/swap-targets.txt" "$d/w/PV_00000.log" 2> /dev/null | head -n 1)"
+    else
+      line="$line SWAP exit - SWAP out 0 still-listed 0 in 0 lost 0 still-an-allocation 0"
+    fi
     echo "$line" > "$d/line"
   }
   export -f ctlone
@@ -566,6 +586,7 @@ control)
     $2 == "changed-exit" { n++; e[$3]++; tg += $6; st += $8; ob += $10; ol += $12; sz += $16; ot += $18
       if ($23 != "none") { on++; oe[$21]++; oc[$23]++; ou[$25]++ }
       if ($28 != "-") { sn++; se[$28]++; stg += $31; sst += $33 }
+      if ($36 != "-") { wn++; we[$36]++; wo += $39; ws += $41; wi += $43; wl += $45; wb += $47 }
       next }
     { other[$2 " " $3]++ }
     END {
@@ -578,9 +599,14 @@ control)
       printf "== an allocation'"'"'s constant size made smaller (accesses through a local assigned once, by that allocation, at or past twelve and the smaller size): %d module(s) with such an access; statements of the changed modules by exit code:", sn
       for (k in se) printf " %s: %d;", k, se[k]
       printf "\n   accesses now past their block: %d; of them STILL LISTED: %d\n", stg, sst
-      bad = st + ol + oc["true"] + (on - oc["false"] - oc["true"]) + (on - ou["true"]) + sst
+      printf "== the address local of such an access swapped for an i32 parameter the function never assigns: %d module(s) with such an access; statements of the changed modules by exit code:", wn
+      for (k in we) printf " %s: %d;", k, we[k]
+      printf "\n   at offset 12 or more (what a parameter held allows twelve bytes): %d; of them STILL LISTED: %d\n", wo, ws
+      printf "   at offset 4 or less: %d; of them LOST: %d; still listed with an allocation alone for its source (THE SWAP NOT SEEN): %d\n", wi, wl, wb
+      bad = st + ol + oc["true"] + (on - oc["false"] - oc["true"]) + (on - ou["true"]) + sst + ws + wl + wb
       for (k in e) if (k != 0) bad += e[k]
       for (k in se) if (k != 0) bad += se[k]
+      for (k in we) if (k != 0) bad += we[k]
       if (n == 0 || tg == 0) { print "   !! the control pushed nothing: it shows nothing"; exit 1 }
       exit (bad > 0 ? 1 : 0)
     }' "$OUT/control-lines.txt" || { echo "THE CONTROL FAILED"; cat "$OUT"/control/*/still.txt 2> /dev/null | head -n 10; grep -h -E 'changed true|still-listed [1-9]' "$OUT/control-lines.txt" | cut -c1-300 | head -n 10; exit 1; }
