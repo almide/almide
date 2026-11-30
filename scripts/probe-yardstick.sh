@@ -264,7 +264,8 @@ judge)
   t0=$(date +%s)
   if (cd proofs && coqc -Q . AlmideTrust GuardCalleeFirst.v && coqc -Q . AlmideTrust GuardReturnsFirst.v \
         && coqc -Q . AlmideTrust GuardGlobalLocal.v && coqc -Q . AlmideTrust GuardCalleeExec.v \
-        && coqc -Q . AlmideTrust GuardFrameExec.v && coqc -Q . AlmideTrust GuardProv.v) > "$OUT/coqc-prov.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardFrameExec.v && coqc -Q . AlmideTrust GuardProv.v \
+        && coqc -Q . AlmideTrust GuardProvExample.v) > "$OUT/coqc-prov.log" 2>&1; then
     echo "== the rule about where a value came from compiles in $(( $(date +%s) - t0 )) s"
     grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc-prov.log" | tail -n 12
   else
