@@ -646,8 +646,9 @@ def main():
     # they name have one shape; so may two unrelated small bodies: the grouping is this
     # script's, and no count above reads it). Per shape: how many functions ship it, how many
     # of their loads and stores the rows above hold (tiers 1 to 3, the tree rules, the fifth),
-    # and where the address of the others leads (reach_list.py's reading).
-    if reach_all:
+    # and where the address of the others leads (reach_list.py's reading; `not listed` when the
+    # run this is summed from did not make that list).
+    if cls:
         held = (proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
                 | judged(TREE_PROV))
         of_fn = collections.defaultdict(list)
@@ -674,9 +675,12 @@ def main():
             cum += un_n
             c = collections.Counter(reach_all.get(k, ("-", "not listed")) for k in un)
             lead = "; ".join(f"{w} {s} {n}" for (w, s), n in c.most_common(3))
-            ex = min(fs)
+            # the example: a function of the shape with the most accesses not held, and which
+            left_in = collections.Counter((k[0], k[1]) for k in un)
+            ex = min(fs, key=lambda f: (-left_in[f], f))
+            at_ = ",".join(str(k[2]) for k in sorted(of_fn[ex]) if k not in held)
             print(f"   {un_n:>8}  {pct(cum, left):>9}  {col:<9} {len(fs):>9}  {each:>13}  {all_n - un_n:>5}   "
-                  f"{ex[0]}/{ex[1]}   {lead}")
+                  f"{ex[0]}/{ex[1]} at {at_}   {lead}")
         if len(rows_) > 40:
             print(f"   ... {len(rows_) - 40} more shape(s), {sum(r[0] for r in rows_[40:])} access(es)")
         for n in (10, 20, 50, 100):

@@ -341,6 +341,7 @@ sum)
   if [ -s "$OUT/prov/index.tsv" ]; then
     python3 -I "$YARD/prov_verdicts.py" "$OUT/prov" || exit 1
   else
+    mkdir -p "$OUT/prov"
     : > "$OUT/prov/acc.tsv"
   fi
   echo "== release rule, frames by group of programs:"
