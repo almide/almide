@@ -82,6 +82,9 @@ def main():
             if ms:
                 tot["functions with one result"] += int(ms.group(1))
                 tot["summaries kept"] += int(ms.group(2))
+            # `Check alloc_ok.` prints the statement the file proved of the allocator's index
+            if "alloc_ok:is_allocatorwasm" in text:
+                tot["allocator shown"] += 1
             asked_k = {k for k, _byte in where[goal]}
             read_k = set()
             for mt in ROW.finditer(text):
@@ -105,6 +108,8 @@ def main():
           f"out of memory {tot['out of memory']}; no answer {tot['no answer']}")
     print(f"   in the accepted modules: {tot['functions with one result']} function(s) with one result, "
           f"{tot['summaries kept']} summary(ies) the kernel proposed and then checked")
+    print(f"   the allocator's index shown to name the proven allocator's body (`is_allocator`, a lemma of the same "
+          f"file): {tot['allocator shown']} of the {tot['accepted']} accepted module(s)")
     named = tot["N"] + tot["P"] + tot["F"] + tot["M"] + tot["S"]
     print(f"   loads and stores with a constant offset, as the script lists them: {listed}; "
           f"of those the accepted statements name {named}:")

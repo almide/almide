@@ -98,7 +98,19 @@ def lit(bs):
     return "[" + "; ".join(str(x) for x in bs) + "]" if len(bs) else "(@nil Z)"
 
 
-def module(out, goal, label, wasm, anchors, index):
+def frontier(static_cut, alloc):
+    """The global cut_static.py read as the allocator's frontier (its `HEAP` line), when that
+    line names the same allocator; None when there is no such line."""
+    if not static_cut or not os.path.exists(static_cut):
+        return None
+    for line in open(static_cut, encoding="utf-8"):
+        t = line.split()
+        if len(t) == 4 and t[0] == "HEAP" and t[1] == str(alloc) and t[2].isdigit():
+            return int(t[2])
+    return None
+
+
+def module(out, goal, label, wasm, anchors, index, static_cut=None):
     m = W.Module(wasm)
     alloc = None
     for line in open(anchors, encoding="utf-8"):
@@ -136,7 +148,8 @@ def module(out, goal, label, wasm, anchors, index):
             # The trees are the ones the kernel reads from the module's own bytes
             # (GuardFunction.v's `module_tree`): nothing this script cut is in the statement
             # but the bytes of the file and the numbers of the functions.
-            o.write(HEAD.replace("GuardFrameExec GuardProv.", "GuardFrameExec GuardProv GuardModule GuardFunction GuardProvClosed."))
+            o.write(HEAD.replace("GuardFrameExec GuardProv.", "GuardFrameExec GuardProv GuardModule GuardFunction GuardProvClosed.\n"
+                                 "From AlmideTrust Require StructuralAlloc StructuralShipped."))
             # in pieces: one list literal of a whole module overflows the reader's stack
             chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
             o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -155,6 +168,22 @@ def module(out, goal, label, wasm, anchors, index):
             # the claim itself, as a term the kernel types: GuardProvClosed.v's theorem applied
             # to this module's bytes, the summaries, the lists and the one computation above
             o.write(f"Definition claim := prov_module_all wasm {alloc} {LOOP} Sm ASKS ok.\n")
+            # That function <alloc> IS the allocator: its body, as the module's code section has
+            # it, decodes to the proven allocator's tree (GuardFunction.v's `is_allocator`). The
+            # frontier global and the exit import are hints the kernel checks; a module the
+            # static cutter read no frontier for states nothing of it (and prints no line).
+            hg = frontier(static_cut, alloc)
+            try:
+                ains = W.instructions(m, alloc - m.nimp) if 0 <= alloc - m.nimp < len(m.bodies) else None
+            except (W.Unread, IndexError):
+                ains = None
+            if hg is not None and ains:
+                exits = [i for i, (_mod, nm) in enumerate(m.imports) if nm == "proc_exit"]
+                ex = exits[0] if exits else -1
+                o.write(f"Definition alloc_bytes : list Z := {lit(m.bytes[ains[0].at:ains[-1].end])}.\n"
+                        f"Lemma alloc_ok : is_allocator wasm {alloc} {hg}.\n"
+                        f"Proof. exists ({ex}), alloc_bytes. split; vm_compute; reflexivity. Qed.\n"
+                        "Check alloc_ok.\n")
             o.write(f"Eval vm_compute in ({len(single)}%nat, length Sm).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => by_source (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
             index.writelines(rows)
@@ -186,10 +215,11 @@ def main():
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as index:
         for i, arg in enumerate(sys.argv[3:]):
             label, rest = arg.split("=", 1)
-            wasm, anchors = rest.split(",")
+            # <module.wasm>,<anchors>[,<cut_static.py's output for the module>]
+            wasm, anchors, *more = rest.split(",")
             goal = f"PV_{i:05d}"
             try:
-                r = module(out, goal, label, wasm, anchors, index)
+                r = module(out, goal, label, wasm, anchors, index, more[0] if more else None)
             except (W.Unread, IndexError, KeyError) as e:
                 r = f"not read ({type(e).__name__})"
             if os.path.exists(f"{out}/{goal}.v"):

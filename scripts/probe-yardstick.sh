@@ -116,7 +116,7 @@ cut)
       if grep -q '^HSTART ' "$OUT/hsc/$n.cut"; then HSTARTS+=("$n=$OUT/hsc/$n.cut"); fi
       if grep -q '^HFRESH ' "$OUT/hsc/$n.cut"; then HFRESHS+=("$n=$OUT/hsc/$n.cut"); fi
       if grep -q '^ACCESS ' "$OUT/cutc/$n.cut"; then THROUGHS+=("$n=$KEEP/m/$n.wasm,$OUT/cut/$n.cut,$OUT/cutc/$n.cut"); fi
-      PROVS+=("$n=$KEEP/m/$n.wasm,$KEEP/m/$n.anchors")
+      PROVS+=("$n=$KEEP/m/$n.wasm,$KEEP/m/$n.anchors,$OUT/stc/$n.cut")
     fi
   done < "$OUT/list.tsv"
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
