@@ -46,6 +46,18 @@ Untrusted: it only writes what the kernel is asked. <out.v> always compiles and 
                                    tree is the kernel's own reading of the module's bytes, and
                                    for `entry` the number of parameters is the module's
 
+With `--entered <out2.v>` after the six arguments, and when the refutation names a local that is
+not a parameter, a second file is written that asks ONE more run: the function ENTERED with the
+parameters the refutation names and every other local zero (the locals it names that are not
+parameters are dropped: the function's own instructions have to set them). It prints
+
+  ESC entered escapes | no-escape  `escapes_run (FromEntry <np>) ... = true` from that state
+  ESC entered refutes | not-refuted
+  ESC entered module | not-module
+
+A run that escapes here is a run of the function from a state a caller could enter it in; the
+memory is still the refutation's bytes and the calls still answer as written down.
+
 Prints one line: `asked` and what was asked, or why nothing was written.
 """
 import os
@@ -130,8 +142,8 @@ def main():
                 f"                      | vm_compute; reflexivity | exact {hyp} ]))\n"
                 f"         then idtac \"ESC\" \"{label}\" \"module\" else idtac \"ESC\" \"{label}\" \"not-module\")")
 
-    with open(out, "w", encoding="utf-8") as f:
-        f.write("From Stdlib Require Import ZArith List Lia.\n"
+    def prelude(the_locs):
+        return ("From Stdlib Require Import ZArith List Lia.\n"
                 "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardWasmRef GuardPathAdequate\n"
                 "  GuardWasmRefDiff GuardEscape GuardModule GuardFunction GuardEscapeClosed.\n"
                 "Import ListNotations.\nOpen Scope Z_scope.\n\n"
@@ -143,10 +155,31 @@ def main():
                 f"Definition body : list Z := {lit(body)}.\n"
                 "Definition tree : list node := tree_or_nil types imps funcs body.\n"
                 f"Definition img : list Z := concat (repeat [{word}] {copies}).\n"
-                f"Definition locs : list (Z * Z) := [{'; '.join(f'({n}, {v})' for n, v in locs)}].\n"
+                f"Definition locs : list (Z * Z) := [{'; '.join(f'({n}, {v})' for n, v in the_locs)}].\n"
                 f"Definition bs : list Z := {lit(raw)}.\n"
-                f"Definition rs : list Z := {lit(rest) if rest else '(@nil Z)'}.\n\n"
-                "Goal True.\n"
+                f"Definition rs : list Z := {lit(rest) if rest else '(@nil Z)'}.\n\n")
+
+    entered = sys.argv[sys.argv.index("--entered") + 1] if "--entered" in sys.argv else None
+    if entered and beyond > 0:
+        eform = f"(FromEntry {np})"
+        with open(entered, "w", encoding="utf-8") as f:
+            f.write(prelude([(n, v) for n, v in locs if int(n) < np])
+                    + "Goal True.\n"
+                    "  tryif (assert (Hread : tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
+                    "  then idtac else idtac \"ESC\" \"entered\" \"unread\".\n"
+                    "  tryif (assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity))\n"
+                    "  then idtac else idtac \"ESC\" \"entered\" \"not-apart\".\n"
+                    f"  tryif (assert (Hsame : same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
+                    "  then idtac else idtac \"ESC\" \"entered\" \"not-same\".\n"
+                    f"  tryif (assert (Hent : escapes_run {eform} {args} {state} = true) by (vm_compute; reflexivity))\n"
+                    "  then (idtac \"ESC\" \"entered\" \"escapes\";\n"
+                    + refutes("entered", eform, "Hent") + ";\n"
+                    + module("entered", eform, "Hent") + ")\n"
+                    "  else idtac \"ESC\" \"entered\" \"no-escape\".\n"
+                    "  exact I.\nQed.\n")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(prelude(locs)
+                + "Goal True.\n"
                 f"  idtac \"ESC\" \"start\" \"{a}\".\n"
                 f"  idtac \"ESC\" \"params\" \"{np}\" \"beyond\" \"{beyond}\".\n"
                 "  tryif (assert (Hread : tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"

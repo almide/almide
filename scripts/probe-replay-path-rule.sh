@@ -159,6 +159,7 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   if [ -s "$OUT/$name.ranges.tsv.lost" ]; then
     nref=0; npaired=0; nrefpaired=0
     nentry=0; ntop=0; npathonly=0; npath=0; nnone=0; nasked=0; nescref=0; mentry=0; mtop=0; mpath=0
+    nenteredasked=0; nentered=0; mentered=0
     while IFS= read -r g; do
       paired=no
       if grep -qx "$g" "$OUT/$name.ranges.tsv.lost-paired" 2>/dev/null; then paired=yes; npaired=$((npaired + 1)); fi
@@ -178,11 +179,21 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
           # headed by the PATH's first instruction (`path`: the rest of a block, which
           # a function that guards the access has too -- by itself not evidence of a
           # defect). Each statement is counted under the strongest form that escapes.
-          emsg="$(python3 -I "$TOOLS/escape_goals.py" "$G" "$g" "$r" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug.cut" "$G/E_$g.v" 2>&1 | tail -n 1 || true)"
+          emsg="$(python3 -I "$TOOLS/escape_goals.py" "$G" "$g" "$r" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug.cut" "$G/E_$g.v" --entered "$G/EE_$g.v" 2>&1 | tail -n 1 || true)"
           if [ -f "$G/E_$g.v" ]; then
             LIMIT="${ESCAPE_GOAL_SECONDS:-600}" one "$G/E_$g.v"
             esc="$(sed -n 's/^ESC //p' "$G/E_$g.log" | tr '\n' ',' | sed 's/,$//; s/,/, /g' || true)"
             echo "   ESCAPE $name $g ($emsg): ${esc:-no answer} [exit code and seconds: $(cat "$G/E_$g.rc")]"
+            # When the state names a local that is not a parameter: one more run, of the
+            # function ENTERED with the parameters it names and every other local zero.
+            if [ -f "$G/EE_$g.v" ]; then
+              LIMIT="${ESCAPE_GOAL_SECONDS:-600}" one "$G/EE_$g.v"
+              ent="$(sed -n 's/^ESC //p' "$G/EE_$g.log" | tr '\n' ',' | sed 's/,$//; s/,/, /g' || true)"
+              echo "   ESCAPE-ENTERED $name $g (the parameters the state names, every other local zero): ${ent:-no answer} [exit code and seconds: $(cat "$G/EE_$g.rc")]"
+              nenteredasked=$((nenteredasked + 1))
+              if grep -qx 'ESC entered escapes' "$G/EE_$g.log"; then nentered=$((nentered + 1)); fi
+              if grep -qx 'ESC entered module' "$G/EE_$g.log"; then mentered=$((mentered + 1)); fi
+            fi
             nasked=$((nasked + 1))
             if grep -qx 'ESC path escapes' "$G/E_$g.log"; then npath=$((npath + 1)); fi
             if grep -qx 'ESC entry escapes' "$G/E_$g.log"; then nentry=$((nentry + 1))
@@ -205,6 +216,7 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     done < <(head -n 30 "$OUT/$name.ranges.tsv.lost")
     echo "   REFUTATIONS $name: of the $(wc -l < "$OUT/$name.ranges.tsv.lost" | tr -d ' ') statement(s) of the defect module the kernel did not accept, $nref shown false; of the $npaired whose counterpart in the unpatched module it proved, $nrefpaired shown false"
     echo "   ESCAPES $name: of the $nref statement(s) shown false, $nasked put to a reference run from the refutation's state. The run comes to the access with the range outside the block -- the function ENTERED (every local the state names a parameter): $nentry; else the function from its FIRST INSTRUCTION in a state that names a local that is not a parameter: $ntop; else only the REST OF THE BLOCK the path starts in (by itself not evidence of a defect): $npathonly; in neither: $nnone. (The rest-of-the-block run escapes for $npath in all.) The run refutes the statement (escapes_refutes) for $nescref. Proved of the module's own bytes (function_escapes): entered $mentry, first instruction $mtop, rest of the block $mpath"
+    echo "   ESCAPES-ENTERED $name: of the $nenteredasked statement(s) whose state names a local that is not a parameter, the function ENTERED with only the parameters it names (every other local zero, the same memory and answers) comes to the access with the range outside the block for $nentered; proved of the module's own bytes for $mentered"
   fi
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc
