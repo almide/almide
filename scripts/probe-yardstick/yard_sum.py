@@ -523,7 +523,7 @@ def main():
     # assignments that reach the access back to where the value came from. It is a script's
     # reading and stands behind no count above; it is printed for the accesses the tiers 1 to 3
     # (the tree rules counted) do NOT hold, to say what a rule about them would have to know.
-    reach_src = {}
+    reach_src, reach_all = {}, {}
     in_group = set(labels)
     for p in sorted(glob.glob(f"{d}/reach/*.tsv")):
         label = os.path.basename(p)[:-4]
@@ -533,6 +533,8 @@ def main():
             t = line.split()
             if len(t) == 5 and t[0] == "REACH" and t[1].isdigit() and t[2].isdigit():
                 reach_src[(label, int(t[1]), int(t[2]))] = t[4]
+            elif len(t) == 5 and t[0] == "REACHALL" and t[1].isdigit() and t[2].isdigit():
+                reach_all[(label, int(t[1]), int(t[2]))] = (t[3], t[4])
     if reach_src:
         held = proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
         print("\n== NOT JUDGED BY ANYTHING, a drafting list: accepted header words through a local the function assigns "
@@ -546,6 +548,20 @@ def main():
                 print(f"      {n:>7} {pct(n, len(cset)):>6} of the column   {src}")
             if len(rows_) > 14:
                 print(f"      ... {len(rows_) - 14} more kind(s), {sum(n for _, n in rows_[14:])} access(es)")
+    if reach_all:
+        held = proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
+        print("\n== NOT JUDGED BY ANYTHING, a drafting list: EVERY load and store that no tier 1 to 3 holds (the tree rules "
+              "counted), by where its address leads once a constant added is taken off (`header`: the access lies in the "
+              "first twelve bytes past that; `payload`: further)")
+        for col, cset in (("parts", parts), ("recorded", recorded)):
+            keys = [k for k in cset if k not in held]
+            c = collections.Counter(reach_all.get(k, ("-", "not listed")) for k in keys)
+            print(f"   {col}: {len(keys)} such access(es), of the column's {len(cset)}")
+            rows_ = c.most_common()
+            for (where, src), n in rows_[:18]:
+                print(f"      {n:>7} {pct(n, len(cset)):>6} of the column   {where:<8} {src}")
+            if len(rows_) > 18:
+                print(f"      ... {len(rows_) - 18} more kind(s), {sum(n for _, n in rows_[18:])} access(es)")
 
     # ── the same count with every body once ──
     # The corpus ships the same runtime bodies in most modules, so a count per load and store
