@@ -1,0 +1,27 @@
+# Release evidence seal — v0.70.1. IMMUTABLE: every [derived] field is
+# re-measured from the tag's tree by `scripts/release-seal.sh check`;
+# an edit that disagrees with the tag fails CI. [recorded] fields are
+# facts the tag cannot re-derive (fill them in before committing).
+
+[release]
+version = "0.70.1"
+tag = "v0.70.1"
+tag_commit = "64c6611ad77e787992997a3b75a4808d64913c49"
+date = "2026-11-30"
+url = "https://github.com/almide/almide/releases/tag/v0.70.1"
+
+[derived]
+cargo_version = "0.70.1"
+contracts_sha256 = "faa27b43796bdcd01d284df6995c268458cbfda46eb68ce475a4c9642151fd2b"
+contracts_total = "466"
+contracts_flagged = "0"
+abstain_ledger_sha256 = "7a7f93ea3d0406a836e27d0aed571d172566060f10a50c1b91a60482985060a6"
+abstain_ledger_entries = "11"
+wasm_cross_fixtures = "1068"
+rust_toolchain = "1.97.0"
+wasmtime = "v50.0.1"
+
+[recorded]
+release_gate = "Tag on the merge of release PR #4974 (64c6611ad7, tree of develop b0ffdda0ba); #4974 204 check-runs, 191 success, 13 skipped, 0 failed. Main CI on the merge green (run 46297591446); Trust spine on main and on the tag green (runs 46297591343, 46323115209, dossier attached); Acceptance Ring on main green (run 46297591347); Release workflow on the tag green (run 46323115214). Blocker gate before the tag: 0 (#1482). Interface diff v0.70.0 -> b0ffdda0ba: identical (added=0 removed=0) (#1488). Release-gate fuzz: fuzz-nightly dispatch run 46262956782 on post-release-0700 2b1845b1fe, whose compiler, runtime and stdlib sources are those of the tag (2b1845b1fe..64c6611ad7 changes no file under crates/, src/, runtime/ or stdlib/ but three golden manifests and the version); both builds green, 8 of 8 shards x 60 min. Its verdict is red on 1 finding (#4971): 2 wasm Hang instances, mutants of spec/wasm_cross/range_head_fold_edges.almd folding a list.range of about 9e18 elements, which native computes in closed form and wasm iterates; v0.69.1 hangs on the same programs, the class the 2026-11-18 ruling on #4587 names a fuzz false positive. No correctness divergence."
+assets = "7: almide-linux-x86_64.tar.gz, almide-linux-aarch64.tar.gz, almide-macos-x86_64.tar.gz, almide-macos-aarch64.tar.gz, almide-windows-x86_64.zip, almide-checksums.sha256, almide-dossier-v0.70.1.md (release run 46323115214, published 2026-11-30, not a prerelease; the dossier attached by Trust spine run 46323115209)"
+known_problems = "Open at the tag: 0 issue labeled I-*/regression (blocker count 0, #1482); fixed for this release: #4967 (unix.shm_create EINVAL on aarch64 Linux) and #4968 (fuzz-nightly build). Found after the tag: #4976 (I-unsound, I-divergence: on wasm a fn that reassigns the module-level var it was passed reads the freed block through its parameter; v0.69.1 has the same output, not a regression), fix in PR #4977; #4973 (wasm-checked-alloc-nightly red since 2026-11-09: 17 re-injection patches no longer apply, so those drills did not run on v0.70.0 or v0.70.1); #4971 (the fuzz Hang finding above). The known limitations of v0.70.0 (docs/releases/v0.70.0.md) carry over unchanged, as do its unlabeled open issues."
