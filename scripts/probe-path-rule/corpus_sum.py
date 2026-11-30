@@ -140,16 +140,27 @@ def acquire_totals(d):
     rows = [line.rstrip("\n").split("\t") for line in open(f"{d}/frames.tsv", encoding="utf-8")]
     if len(goals) != len(rows):
         sys.exit(f"acquire: index.tsv has {len(goals)} line(s), frames.tsv {len(rows)}")
-    frames, acquires = collections.Counter(), 0
-    for g, (label, pos, func, total_a, placed, v, left, _) in zip(goals, rows):
+    frames, acquires, tree = collections.Counter(), 0, collections.Counter()
+    for g, row in zip(goals, rows):
+        # acquire_verdicts.py: label, position, function, acquires, placed, verdict, left, seconds,
+        # and (since the rule that reads the function's tree alone) that rule's answer.
+        total_a, v = row[3], row[5]
+        on_tree = row[8] if len(row) > 8 else "-"
         if g != "-" and v in ("refused", "out of time", "not placed") and arc.get(g, ("98", 0))[0] in NOT_ASKED:
             v = "not asked"
         frames[v] += 1
         acquires += int(total_a)
+        if on_tree != "-":
+            tree[(v, on_tree)] += 1
     nf = sum(frames.values())
     print(f"== acquire rule: {nf} frame(s) with a named acquire ({acquires} acquire(s)):")
     for v in ("accepted", "no certificate", "too few calls", "refused", "not placed", "out of time", "not asked"):
         print(f"   {v:<14} {frames[v]:>8}  {pct(frames[v], nf)}")
+    if tree:
+        print("   the same frames put to the rule that reads the function's tree alone (GuardAcquireTree.v), "
+              "by the frozen rule's verdict and the tree rule's answer:")
+        for (v, t), n in sorted(tree.items(), key=lambda kv: (-kv[1], kv[0])):
+            print(f"      {v:<14} on the tree: {t:<12} {n:>8}")
     ac = by_code(arc)
     print(f"   the kernel's work: {len(arc)} statement(s): " + ", ".join(f"{n} {k}" for k, n in ac.most_common())
           + f"; {sum(s for _, s in arc.values())} s in all")
