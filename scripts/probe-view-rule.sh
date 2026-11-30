@@ -34,7 +34,7 @@ cargo build -q --bin almide && cargo build -q -p almide-wasm --example emit_stru
   || { echo "the tree does not build"; exit 1; }
 echo "== revision $(git rev-parse HEAD); the compiler and the bundle producer built in $(( $(date +%s) - t0 )) s"
 mkdir -p "$OUT/mods" "$OUT/cut" "$OUT/goals" "$OUT/tagcut" "$OUT/taggoals" "$OUT/staticcut" "$OUT/staticgoals" \
-         "$OUT/relcut" "$OUT/relgoals"
+         "$OUT/relcut" "$OUT/relgoals" "$OUT/staticcutc" "$OUT/staticgoalsc"
 grep -v -E '^(#|$)' crates/almide-wasm/tests/golden/witness-fixtures.txt \
   | awk '{ printf "m%04d\t%s\n", NR, $0 }' > "$OUT/listed.tsv"
 [ -z "${ONLY_FIRST:-}" ] || { head -n "$ONLY_FIRST" "$OUT/listed.tsv" > "$OUT/listed.cut"; mv "$OUT/listed.cut" "$OUT/listed.tsv"; }
@@ -62,6 +62,11 @@ while IFS=$'\t' read -r m f; do
   fi
   if ! python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/staticcut/$m.cut" 2> "$d/staticcut.err"; then
     echo "static-cutter-failed" > "$d/status"; continue
+  fi
+  # the accesses no window of bytes shows at a constant address, by a window that
+  # passes a call (asked of the function's tree: proofs/GuardStaticTree.v)
+  if ! python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" --calls > "$OUT/staticcutc/$m.cut" 2> "$d/staticcutc.err"; then
+    echo "static-calls-cutter-failed" > "$d/status"; continue
   fi
   if ! python3 -I "$TOOLS/cut_releases.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/relcut/$m.cut" 2> "$d/relcut.err"; then
     echo "release-cutter-failed" > "$d/status"; continue
@@ -110,6 +115,17 @@ echo "== fixtures with an access at a constant address: ${#STATICS[@]}"
 if [ "${#STATICS[@]}" -gt 0 ]; then
   python3 -I "$TOOLS/static_goals.py" "$OUT/staticgoals" "${STATICS[@]}" | sed 's/^/   /' || exit 1
 fi
+# The same rule asked of the function's TREE, a call on the way or not
+# (proofs/GuardStaticTree.v): only the accesses the windows above do not show.
+STATICSC=()
+while IFS=$'\t' read -r m f st _; do
+  case "$m" in m*) ;; *) continue ;; esac
+  if [ "$st" = ok ] && grep -q '^STATICT ' "$OUT/staticcutc/$m.cut"; then STATICSC+=("$m=$OUT/staticcutc/$m.cut"); fi
+done < "$OUT/modules.tsv"
+echo "== fixtures with an access at a constant address that only a path through a call shows: ${#STATICSC[@]}"
+if [ "${#STATICSC[@]}" -gt 0 ]; then
+  python3 -I "$TOOLS/static_goals.py" --tree "$OUT/staticgoalsc" "${STATICSC[@]}" | sed 's/^/   /' || exit 1
+fi
 # The release rule (proofs/GuardRelease.v), over the wall's fixtures only:
 # every live call of a release routine in a recorded frame is one recorded
 # event of a kind that may be a release, and a call given an event that names
@@ -137,7 +153,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardHeader.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
       && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
       && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
-      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v) > "$OUT/coqc.log" 2>&1; then
+      && coqc -Q . AlmideTrust GuardReleaseTreeNone.v \
+      && coqc -Q . AlmideTrust GuardStaticTree.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
 echo "== proofs/GuardView.v, GuardTag.v, GuardStatic.v and what they read compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
@@ -178,6 +195,12 @@ if [ "${#STATICS[@]}" -gt 0 ]; then
   find "$OUT/staticgoals" -maxdepth 1 -name 'K_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   echo "== static-area rule: the kernel answered $(find "$OUT/staticgoals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
   python3 -I "$TOOLS/static_verdicts.py" "$OUT/staticgoals" "$OUT/static-functions.tsv" | sed 's/^/   /' || exit 1
+fi
+if [ "${#STATICSC[@]}" -gt 0 ]; then
+  t0=$(date +%s)
+  find "$OUT/staticgoalsc" -maxdepth 1 -name 'KT_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  echo "== static-area rule on the function's tree (a path that may pass a call; the accesses below are NOT among the ones above): the kernel answered $(find "$OUT/staticgoalsc" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
+  python3 -I "$TOOLS/static_verdicts.py" "$OUT/staticgoalsc" "$OUT/static-tree-functions.tsv" | sed 's/^/   /' || exit 1
 fi
 if [ "${#RELS[@]}" -gt 0 ]; then
   t0=$(date +%s)
