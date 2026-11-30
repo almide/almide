@@ -80,8 +80,8 @@ def main():
           f"and the list below is the kernel's)")
     print(f"   functions asked about (one parameter, opening like a release): {tot['functions asked']}, holding "
           f"{tot['accesses asked']} loads and stores")
-    print(f"   of those, bodies of the family (`release_ok`: the five statements, a quiet tail, the free through the "
-          f"module's proven free, the floor the module's `dec` reads): {tot['bodies']}, holding {tot['accesses']}")
+    print(f"   of those, bodies of the family (`release_ok`: the five statements, a quiet tail that hands on only "
+          f"loaded words and never calls the free, the free through the module's proven free, the floor the module's `dec` reads): {tot['bodies']}, holding {tot['accesses']}")
     print(f"   answered `false`: {tot['not bodies']}, holding {tot['accesses not']}")
     print(f"   pairs read from what the accepted statements printed: {tot['read']} of {tot['in accepted']} function(s) asked about there")
     if unread:

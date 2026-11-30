@@ -40,6 +40,9 @@
      property of memory that every call keeps is kept by the tail
      (quiet_run), and so by the whole unique case up to the free (release_unique_quiet).
 
+   An accepted body's tail also HANDS ON ONLY LOADED WORDS and never calls the
+   function it frees through (`hands_list`, read off the tail's text).
+
    NOT SAID here: what the routines the tail calls do (they are `callsem`, any
    function of the callee's index, its one argument and memory; the clearing
    of a side entry is `sidesem`, as free), which global the flag is, that the
@@ -527,6 +530,30 @@ Proof.
     inversion H; subst. rewrite (IH a0 z eq_refl). reflexivity.
 Qed.
 
+(* What a tail hands on, read off its text: every call's one argument is a word
+   LOADED from the block or from the cursor's place, and no call (and no
+   clearing of a side entry) goes to the function the body frees through. So a
+   body that hands the block itself to the free a second time, under whatever
+   arithmetic, is not of the family. *)
+Definition handed (a : dexpr) : bool :=
+  match a with
+  | XLoad XBlk _ | XLoad XCur _ => true
+  | _ => false
+  end.
+
+Fixpoint hands (fr : Z) (s : dstmt) : bool :=
+  match s with
+  | DCall k a => handed a && negb (k =? fr)
+  | DSide _ k => negb (k =? fr)
+  | DIf _ b => (fix all (l : list dstmt) : bool :=
+                  match l with [] => true | x :: r => hands fr x && all r end) b
+  | DWhile _ b => (fix all (l : list dstmt) : bool :=
+                     match l with [] => true | x :: r => hands fr x && all r end) b
+  | _ => true
+  end.
+
+Definition hands_list (fr : Z) (l : list dstmt) : bool := forallb (hands fr) l.
+
 (* The five statements, and what stands under the last test. *)
 Definition release_inner (ss : list dstmt) : option (list dstmt) :=
   match ss with
@@ -564,7 +591,7 @@ Definition release_verdict (free_ix exit_ix : Z) (bs : list Z)
           match split_last inner with
           | Some (tail, DFree f) =>
               Some (tail, d_floor ro,
-                    quiet_list tail && (f =? free_ix)
+                    quiet_list tail && hands_list f tail && (f =? free_ix)
                     && StructuralShipped.all_are exit_ix (d_exit ro))
           | _ => None
           end
@@ -580,13 +607,16 @@ Definition release_ok (free_ix exit_ix g : Z) (bs : list Z) : bool :=
   end.
 
 (* What an accepted body is: its bytes decode to `release_body free_ix tail` for
-   a quiet tail, with one global read (g) and every exit call the given one. So
+   a quiet tail that hands on only words loaded from the block or the cursor's
+   place and never calls the free, with one global read (g) and every exit call
+   the given one. So
    the theorems of the section above are about it. *)
 Theorem release_ok_sound : forall free_ix exit_ix g bs,
   release_ok free_ix exit_ix g bs = true ->
   exists tail ro,
     ddecode_bytes bs = Some (release_body free_ix tail, ro)
     /\ quiet_list tail = true
+    /\ hands_list free_ix tail = true
     /\ d_floor ro = [g]
     /\ StructuralShipped.all_are exit_ix (d_exit ro) = true.
 Proof.
@@ -595,13 +625,14 @@ Proof.
   destruct (release_inner ss) as [inner | ] eqn:I; [ | discriminate H ].
   destruct (split_last inner) as [[tail z] | ] eqn:L; [ | discriminate H ].
   destruct z; try discriminate H.
-  destruct (quiet_list tail && (f =? free_ix) && StructuralShipped.all_are exit_ix (d_exit ro)) eqn:B;
+  destruct (quiet_list tail && hands_list f tail && (f =? free_ix) && StructuralShipped.all_are exit_ix (d_exit ro)) eqn:B;
     [ | destruct (d_floor ro) as [ | ? [ | ? ? ] ]; discriminate H ].
   destruct (d_floor ro) as [ | g' l ] eqn:G; [ discriminate H | ].
   destruct l as [ | ? ? ]; [ | discriminate H ].
-  apply andb_prop in B. destruct B as [B X]. apply andb_prop in B. destruct B as [Q F].
+  apply andb_prop in B. destruct B as [B X]. apply andb_prop in B. destruct B as [B F].
+  apply andb_prop in B. destruct B as [Q Hd].
   apply Z.eqb_eq in F. apply Z.eqb_eq in H. subst.
-  exists tail, ro. split; [ | split; [ exact Q | split; [ exact G | exact X ] ] ].
+  exists tail, ro. split; [ | split; [ exact Q | split; [ exact Hd | split; [ exact G | exact X ] ] ] ].
   rewrite (release_inner_form _ _ I), (split_last_app _ _ _ L). reflexivity.
 Qed.
 
@@ -723,6 +754,40 @@ Definition no_count_test : list Z :=
    11].
 
 Example no_count_test_is_refused : release_ok 9 1 3 no_count_test = false.
+Proof. reflexivity. Qed.
+
+(* REFUSED: the block handed to the free a second time as `block + 0`: the
+   decoder reads that call as a call with another value, and `hands` refuses a
+   tail that calls the function the body frees through, or hands on anything
+   but a loaded word. *)
+Definition freed_twice_under_an_addition : list Z :=
+  [32;0; 35;3; 73; 4;64; 15; 11;
+   32;0; 40;2;0; 65;1; 107; 33;1;
+   32;1; 65;127; 70; 4;64; 65;1; 16;1; 0; 11;
+   32;0; 32;1; 54;2;0;
+   32;1; 69; 4;64; 32;0; 65;0; 106; 16;9; 32;0; 16;9; 11;
+   11].
+
+Example freed_twice_under_an_addition_decodes :
+  match release_verdict 9 1 freed_twice_under_an_addition with
+  | Some (tail, _, ok) => (tail, ok)
+  | None => ([], true)
+  end = ([DCall 9 (XAdd XBlk (XC 0))], false).
+Proof. reflexivity. Qed.
+
+Example freed_twice_under_an_addition_is_refused : release_ok 9 1 3 freed_twice_under_an_addition = false.
+Proof. reflexivity. Qed.
+
+(* REFUSED: the block itself handed to a child's routine under an addition. *)
+Definition the_block_handed_on : list Z :=
+  [32;0; 35;3; 73; 4;64; 15; 11;
+   32;0; 40;2;0; 65;1; 107; 33;1;
+   32;1; 65;127; 70; 4;64; 65;1; 16;1; 0; 11;
+   32;0; 32;1; 54;2;0;
+   32;1; 69; 4;64; 32;0; 65;0; 106; 16;18; 32;0; 16;9; 11;
+   11].
+
+Example the_block_handed_on_is_refused : release_ok 9 1 3 the_block_handed_on = false.
 Proof. reflexivity. Qed.
 
 (* REFUSED: the block is freed twice. *)
