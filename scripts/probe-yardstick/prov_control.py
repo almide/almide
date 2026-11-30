@@ -17,6 +17,23 @@ more whenever one of its sources allows less than 128.
         Prints the targets (`TARGET f byte least-reach offset S|O`: S when every source is an
         allocation of a known size, O otherwise).
   prov_control.py judge <PV log before> <targets file> <PV log after>
+
+Two more controls of the same listing:
+
+  prov_control.py old <PV file of the unchanged module> <PV file of the changed module> <out.v>
+        the lists the kernel made of the UNCHANGED module (`Sm`, `ASKS`), checked of the
+        CHANGED module's bytes: writes a file that prints `(7777, all_ok <changed> ... Sm ASKS)`.
+        It must print `false` whenever an access was pushed out: the check reads the module,
+        not the proposer.
+  prov_control.py shrink <tools dir> <module.wasm> <PV log> <allocator's index> <out.wasm>
+        a listed access EVERY source of which is an allocation of a known size, whose address
+        is `local.get x` just before it (before its one-instruction value, for a store), `x`
+        being assigned ONCE in the function, by `i32.const n; call <allocator>; local.set|tee x`:
+        that `n` gets a smaller constant of the same length in bytes (0 for 1 to 63, 64 for 65
+        to 8191) when the access's offset is at or past twelve and the smaller size. Prints the
+        targets (`TARGET f byte least-reach offset S`). Each must be listed no more: the block
+        it reads or writes now ends before it.
+  prov_control.py judge-shrink <targets file> <PV log after>
 """
 import re, sys
 
@@ -97,6 +114,97 @@ def main():
         open(out, "wb").write(bytes(b))
         for t in done:
             print("TARGET %d %d %d %d %s" % t)
+    elif mode == "old":
+        ta = open(sys.argv[2], encoding="utf-8").read()
+        tb = open(sys.argv[3], encoding="utf-8").read()
+        said = re.search(r"Example ok : all_ok wasm (.*?) Sm ASKS = true\.", ta)
+        if said is None:
+            sys.exit("no checked statement in " + sys.argv[2])
+        changed = [l for l in tb.splitlines() if re.match(r"Definition wasm(_\d+)? : list Z :=", l)]
+        if not changed:
+            sys.exit("no module bytes in " + sys.argv[3])
+        with open(sys.argv[4], "w", encoding="utf-8") as o:
+            o.write(ta[:said.start()])
+            o.write("\n".join(re.sub(r"\bwasm(_\d+)?\b", lambda g: "x" + g.group(0), l) for l in changed) + "\n")
+            o.write(f"Eval vm_compute in (7777, all_ok xwasm {said.group(1)} Sm ASKS).\n")
+            o.write(f"Eval vm_compute in (7778, all_ok wasm {said.group(1)} Sm ASKS).\n")
+    elif mode == "alloc":
+        m = CHECKED.search(open(sys.argv[2], encoding="utf-8").read())
+        if m is None:
+            sys.exit("no checked statement in " + sys.argv[2])
+        print(int(m.group(1)))
+    elif mode == "shrink":
+        sys.path.insert(0, sys.argv[2])
+        import wasm_read as W
+        wasm, log, alloc, out = sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6]
+        m = W.Module(wasm)
+        reach, sized, _ = read(log)
+        b = bytearray(m.bytes)
+        by_fn = {}
+        for (f, p) in sized:
+            if (f, p) in reach:
+                by_fn.setdefault(f, []).append(p)
+        done, sites = [], set()
+        for f, ps in sorted(by_fn.items()):
+            k = f - m.nimp
+            if not (0 <= k < len(m.bodies)):
+                continue
+            try:
+                ins = W.instructions(m, k)
+            except (W.Unread, IndexError):
+                continue
+            writes = {}
+            for x in ins:
+                if x.op in (0x21, 0x22):
+                    writes[x.imm] = writes.get(x.imm, 0) + 1
+            # local -> (the constant's instruction, the size after): `i32.const n; call <allocator>;
+            # local.set|tee x`, the only assignment of x in the function
+            block = {}
+            for c, call, st in zip(ins, ins[1:], ins[2:]):
+                if not (c.op == 0x41 and call.op == 0x10 and call.imm == alloc and st.op in (0x21, 0x22)
+                        and writes.get(st.imm) == 1 and isinstance(c.imm, int)):
+                    continue
+                width = c.end - c.at - 1
+                if width == 1 and 1 <= c.imm <= 63:
+                    block[st.imm] = (c, 0)
+                elif width == 2 and 65 <= c.imm <= 8191:
+                    block[st.imm] = (c, 64)
+            at = {x.at - ins[0].at: j for j, x in enumerate(ins)}
+            for p in sorted(ps):
+                j = at.get(p)
+                if j is None or not isinstance(ins[j].imm, int):
+                    continue
+                x = ins[j]
+                if 0x28 <= x.op <= 0x35 and j >= 1:
+                    addr = ins[j - 1]
+                elif 0x36 <= x.op <= 0x3E and j >= 2 and ins[j - 1].op in (0x20, 0x41, 0x42, 0x43, 0x44):
+                    addr = ins[j - 2]
+                else:
+                    continue
+                if addr.op != 0x20 or addr.imm not in block:
+                    continue
+                c, after = block[addr.imm]
+                if x.imm < 12 + after:
+                    continue
+                sites.add((c.at, after))
+                done.append((f, p, reach[(f, p)], x.imm))
+        for at_, after in sites:
+            if after == 0:
+                b[at_ + 1] = 0x00
+            else:
+                b[at_ + 1], b[at_ + 2] = 0xC0, 0x00
+        open(out, "wb").write(bytes(b))
+        print(f"SHRUNK {len(sites)}")
+        for t in done:
+            print("TARGET %d %d %d %d S" % t)
+    elif mode == "judge-shrink":
+        lines = [l.split() for l in open(sys.argv[2], encoding="utf-8") if l.startswith("TARGET ")]
+        targets = [(int(t[1]), int(t[2])) for t in lines]
+        _, _, after_all = read(sys.argv[3])
+        still = [t for t in targets if t in after_all]
+        print(f"SHRINK targets {len(targets)} still-listed {len(still)}")
+        for t in still[:5]:
+            print("   STILL LISTED", t)
     elif mode == "judge":
         _, _, before_all = read(sys.argv[2])
         lines = [l.split() for l in open(sys.argv[3], encoding="utf-8") if l.startswith("TARGET ")]

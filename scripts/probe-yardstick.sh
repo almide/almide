@@ -486,6 +486,11 @@ control)
   # module, and the kernel is asked both. It fails when an access pushed out is still listed,
   # when an access not touched is lost, or when a statement of a changed module does not
   # compile. The heap's start is read from each module, changed or not, the way `cut` reads it.
+  # Two more of the same modules: (1) the lists the kernel made of the UNCHANGED module are
+  # checked of the CHANGED module's bytes (`all_ok`): the answer must be `false` -- the check
+  # reads the module, not the proposer; (2) the constant size of an allocation is made smaller,
+  # and an access through the one local that allocation is assigned to, at or past twelve and
+  # the smaller size, must be listed no more (prov_control.py `old`, `shrink`).
   #   scripts/probe-yardstick.sh control <dir> <kept corpus dir (m/<name>.wasm, .anchors)> [<every nth module, default 8>]
   CORPUS="${3:?control <dir> <kept corpus dir> [<every>]}"
   EVERY="${4:-8}"
@@ -512,7 +517,38 @@ control)
     [ -f "$d/b/PV_00000.v" ] || { echo "$lab changed-not-stated" > "$d/line"; return 0; }
     python3 -I "$YARD/prov_control.py" tail "$d/b/PV_00000.v"
     timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/b/PV_00000.v" > "$d/b/PV_00000.log" 2>&1; rc=$?
-    echo "$lab changed-exit $rc $(python3 -I "$YARD/prov_control.py" judge "$d/a/PV_00000.log" "$d/targets.txt" "$d/b/PV_00000.log")" > "$d/line"
+    local line orc flat alloc src
+    line="$lab changed-exit $rc $(python3 -I "$YARD/prov_control.py" judge "$d/a/PV_00000.log" "$d/targets.txt" "$d/b/PV_00000.log" | head -n 1)"
+    python3 -I "$YARD/prov_control.py" judge "$d/a/PV_00000.log" "$d/targets.txt" "$d/b/PV_00000.log" | grep 'STILL LISTED' > "$d/still.txt" || :
+    # the lists the kernel made of the UNCHANGED module, checked of the CHANGED module's bytes
+    if grep -q '^TARGET ' "$d/targets.txt"; then
+      mkdir -p "$d/o"
+      python3 -I "$YARD/prov_control.py" old "$d/a/PV_00000.v" "$d/b/PV_00000.v" "$d/o/PVX.v"
+      timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/o/PVX.v" > "$d/o/PVX.log" 2>&1; orc=$?
+      flat="$(tr -d ' \n\t' < "$d/o/PVX.log")"
+      line="$line OLD exit $orc changed $(echo "$flat" | grep -o '(7777,[a-z]*)' | head -n 1 | tr -d '()' | cut -d, -f2 | grep . || echo none) unchanged $(echo "$flat" | grep -o '(7778,[a-z]*)' | head -n 1 | tr -d '()' | cut -d, -f2 | grep . || echo none)"
+    else
+      line="$line OLD exit - changed none unchanged none"
+    fi
+    # an allocation's constant size made smaller: what was read or written past the smaller block
+    mkdir -p "$d/s" "$d/sm"
+    alloc="$(python3 -I "$YARD/prov_control.py" alloc "$d/a/PV_00000.v")"
+    python3 -I "$YARD/prov_control.py" shrink "$TOOLS" "$w" "$d/a/PV_00000.log" "$alloc" "$d/sm/x.wasm" > "$d/shrink-targets.txt"
+    if grep -q '^TARGET ' "$d/shrink-targets.txt"; then
+      cp "${w%.wasm}.anchors" "$d/sm/x.anchors"
+      python3 -I "$TOOLS/cut_static.py" "$d/sm/x.wasm" "$d/sm/x.anchors" > "$d/s.cut" 2> /dev/null || : > "$d/s.cut"
+      python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/s" --closed "$lab=$d/sm/x.wasm,$d/sm/x.anchors,$d/s.cut" > /dev/null 2>&1
+      if [ -f "$d/s/PV_00000.v" ]; then
+        python3 -I "$YARD/prov_control.py" tail "$d/s/PV_00000.v"
+        timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/s/PV_00000.v" > "$d/s/PV_00000.log" 2>&1; src=$?
+      else
+        src=95
+      fi
+      line="$line SHRINK exit $src $(python3 -I "$YARD/prov_control.py" judge-shrink "$d/shrink-targets.txt" "$d/s/PV_00000.log" 2> /dev/null | head -n 1)"
+    else
+      line="$line SHRINK exit - SHRINK targets 0 still-listed 0"
+    fi
+    echo "$line" > "$d/line"
   }
   export -f ctlone
   t0=$(date +%s)
@@ -520,7 +556,10 @@ control)
   echo "== asked in $(( $(date +%s) - t0 )) s"
   cat "$OUT"/control/*/line > "$OUT/control-lines.txt"
   awk '
-    $2 == "changed-exit" { n++; e[$3]++; tg += $6; st += $8; ob += $10; ol += $12; sz += $16; ot += $18; next }
+    $2 == "changed-exit" { n++; e[$3]++; tg += $6; st += $8; ob += $10; ol += $12; sz += $16; ot += $18
+      if ($23 != "none") { on++; oe[$21]++; oc[$23]++; ou[$25]++ }
+      if ($28 != "-") { sn++; se[$28]++; stg += $31; sst += $33 }
+      next }
     { other[$2 " " $3]++ }
     END {
       printf "== control: %d module(s) asked both ways; statements of the changed modules by exit code:", n
@@ -528,11 +567,16 @@ control)
       printf "\n   accesses pushed past what their sources allow: %d (every source an allocation of a known size: %d; a parameter, an allocation of unknown size or a constant among them: %d); of them STILL LISTED: %d\n", tg, sz, ot, st
       printf "   accesses listed and not touched: %d; of them LOST: %d\n", ob, ol
       for (k in other) printf "   not asked both ways (%s): %d\n", k, other[k]
-      bad = st + ol
+      printf "== the lists made of the UNCHANGED module, checked of the CHANGED module (`all_ok`, the kernel computing): %d module(s) with an access pushed out; the answer `false`: %d; `true` (THE OLD LISTS STILL PASS): %d; no answer: %d; the same lists checked of the unchanged module `true`: %d\n", on, oc["false"], oc["true"], on - oc["false"] - oc["true"], ou["true"]
+      printf "== an allocation'"'"'s constant size made smaller (accesses through a local assigned once, by that allocation, at or past twelve and the smaller size): %d module(s) with such an access; statements of the changed modules by exit code:", sn
+      for (k in se) printf " %s: %d;", k, se[k]
+      printf "\n   accesses now past their block: %d; of them STILL LISTED: %d\n", stg, sst
+      bad = st + ol + oc["true"] + (on - oc["false"] - oc["true"]) + (on - ou["true"]) + sst
       for (k in e) if (k != 0) bad += e[k]
+      for (k in se) if (k != 0) bad += se[k]
       if (n == 0 || tg == 0) { print "   !! the control pushed nothing: it shows nothing"; exit 1 }
       exit (bad > 0 ? 1 : 0)
-    }' "$OUT/control-lines.txt" || { echo "THE CONTROL FAILED"; grep -h 'STILL LISTED' "$OUT"/control/*/line | head -n 10; exit 1; }
+    }' "$OUT/control-lines.txt" || { echo "THE CONTROL FAILED"; cat "$OUT"/control/*/still.txt 2> /dev/null | head -n 10; grep -h -E 'changed true|still-listed [1-9]' "$OUT/control-lines.txt" | cut -c1-300 | head -n 10; exit 1; }
   ;;
 
 reprov)
