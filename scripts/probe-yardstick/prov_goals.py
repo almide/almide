@@ -66,16 +66,20 @@ Definition is_sized (r : src) : bool := match r with SSized _ => true | _ => fal
 Definition none_of (w : Z * nat * list src) : bool := match snd w with [] => true | _ => false end.
 Definition bytes_of (ws : list (Z * nat * list src)) : list Z := map (fun w => fst (fst w)) ws.
 (* Every entry is in one list: no source; parameters only; allocations only, not all of a known
-   size; a parameter or an allocation; allocations of a known size only. (`collect` lists an
-   access only when it reaches no further than each of its sources allows, and `c_<k>` checks
-   that again: a constant is in no list.) *)
+   size; a parameter among other sources; allocations of a known size only; constants only;
+   constants and allocations. (`collect` lists an access only when it reaches no further than
+   each of its sources allows, and the checked statement asks that again.) *)
+Definition is_const (r : src) : bool := match r with SConst _ => true | _ => false end.
 Definition by_source (k : Z) (ws : list (Z * nat * list src))
-  : Z * list Z * list Z * list Z * list Z * list Z :=
+  : Z * list Z * list Z * list Z * list Z * list Z * list Z * list Z :=
   (k, bytes_of (filter none_of ws),
       bytes_of (filter (fun w => negb (none_of w) && forallb is_param (snd w)) ws),
       bytes_of (filter (fun w => negb (none_of w) && forallb is_alloc (snd w) && negb (forallb is_sized (snd w))) ws),
-      bytes_of (filter (fun w => existsb is_param (snd w) && existsb is_alloc (snd w)) ws),
-      bytes_of (filter (fun w => negb (none_of w) && forallb is_sized (snd w)) ws)).
+      bytes_of (filter (fun w => existsb is_param (snd w) && negb (forallb is_param (snd w))) ws),
+      bytes_of (filter (fun w => negb (none_of w) && forallb is_sized (snd w)) ws),
+      bytes_of (filter (fun w => negb (none_of w) && forallb is_const (snd w)) ws),
+      bytes_of (filter (fun w => negb (existsb is_param (snd w)) && existsb is_const (snd w)
+                                 && negb (forallb is_const (snd w))) ws)).
 
 """
 
@@ -99,14 +103,15 @@ def lit(bs):
 
 
 def frontier(static_cut, alloc):
-    """The global cut_static.py read as the allocator's frontier (its `HEAP` line), when that
-    line names the same allocator; None when there is no such line."""
+    """(the global cut_static.py read as the allocator's frontier, the value it starts as): its
+    `HEAP` line, when that line names the same allocator; None when there is no such line. Both
+    are hints: the file states them (`module_heap`) and the kernel checks that."""
     if not static_cut or not os.path.exists(static_cut):
         return None
     for line in open(static_cut, encoding="utf-8"):
         t = line.split()
-        if len(t) == 4 and t[0] == "HEAP" and t[1] == str(alloc) and t[2].isdigit():
-            return int(t[2])
+        if len(t) == 4 and t[0] == "HEAP" and t[1] == str(alloc) and t[2].isdigit() and t[3].isdigit():
+            return int(t[2]), int(t[3])
     return None
 
 
@@ -160,30 +165,39 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
             # back, took four gigabytes; left as `module_trees wasm` per statement, the machine
             # made them again for each and a module took more than ten minutes).
             asked_lit = "[" + "; ".join(f"({f}, {n}%nat)" for _k, f, n in asked) + "]"
-            o.write(f"Definition P : list entry * list ask := Eval vm_compute in\n"
-                    f"  (propose_all wasm {alloc} {LOOP} {listed} {ROUNDS} {DROPS} {asked_lit}).\n")
-            o.write("Definition Sm : list entry := Eval vm_compute in (fst P).\n")
-            o.write("Definition ASKS : list ask := Eval vm_compute in (snd P).\n")
-            o.write(f"Example ok : all_ok wasm {alloc} {LOOP} Sm ASKS = true.\n{QED_TRUE}\n")
-            # the claim itself, as a term the kernel types: GuardProvClosed.v's theorem applied
-            # to this module's bytes, the summaries, the lists and the one computation above
-            o.write(f"Definition claim := prov_module_all wasm {alloc} {LOOP} Sm ASKS ok.\n")
-            # That function <alloc> IS the allocator: its body, as the module's code section has
-            # it, decodes to the proven allocator's tree (GuardFunction.v's `is_allocator`). The
-            # frontier global and the exit import are hints the kernel checks; a module the
-            # static cutter read no frontier for states nothing of it (and prints no line).
-            hg = frontier(static_cut, alloc)
+            # The heap's start: what the allocator's frontier global starts as. An access at a
+            # constant is listed only when it ends at or below it. The number is a hint; the
+            # lemma `heap_ok` below is what makes it the heap's start. A module the static cutter
+            # read no frontier for is stated with 0: no access at a constant is listed.
+            fr = frontier(static_cut, alloc)
             try:
                 ains = W.instructions(m, alloc - m.nimp) if 0 <= alloc - m.nimp < len(m.bodies) else None
             except (W.Unread, IndexError):
                 ains = None
-            if hg is not None and ains:
+            if fr is None or not ains:
+                fr = None
+            hp = fr[1] if fr else 0
+            o.write(f"Definition P : list entry * list ask := Eval vm_compute in\n"
+                    f"  (propose_all wasm {alloc} {LOOP} {hp} {listed} {ROUNDS} {DROPS} {asked_lit}).\n")
+            o.write("Definition Sm : list entry := Eval vm_compute in (fst P).\n")
+            o.write("Definition ASKS : list ask := Eval vm_compute in (snd P).\n")
+            o.write(f"Example ok : all_ok wasm {alloc} {LOOP} {hp} Sm ASKS = true.\n{QED_TRUE}\n")
+            # the claim itself, as a term the kernel types: GuardProvClosed.v's theorem applied
+            # to this module's bytes, the summaries, the lists and the one computation above
+            o.write(f"Definition claim := prov_module_all wasm {alloc} {LOOP} {hp} Sm ASKS ok.\n")
+            # That function <alloc> IS the allocator, and <hp> the heap's start: the function's
+            # body, as the module's code section has it, decodes to the proven allocator's tree,
+            # and its frontier global starts as <hp> (GuardFunction.v's `module_heap`). The
+            # frontier global and the exit import are hints the kernel checks.
+            if fr:
                 exits = [i for i, (_mod, nm) in enumerate(m.imports) if nm == "proc_exit"]
                 ex = exits[0] if exits else -1
                 o.write(f"Definition alloc_bytes : list Z := {lit(m.bytes[ains[0].at:ains[-1].end])}.\n"
-                        f"Lemma alloc_ok : is_allocator wasm {alloc} {hg}.\n"
-                        f"Proof. exists ({ex}), alloc_bytes. split; vm_compute; reflexivity. Qed.\n"
-                        "Check alloc_ok.\n")
+                        f"Lemma heap_ok : module_heap wasm {alloc} {hp}.\n"
+                        f"Proof.\n  exists {fr[0]}. split.\n"
+                        f"  - exists ({ex}), alloc_bytes. split; vm_compute; reflexivity.\n"
+                        "  - vm_compute. reflexivity.\nQed.\n"
+                        "Check heap_ok.\n")
             o.write(f"Eval vm_compute in ({len(single)}%nat, length Sm).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => by_source (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
             index.writelines(rows)
@@ -201,8 +215,8 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
         o.write("Eval vm_compute in (length T, length Sm).\n\n")
         for k, f, n in asked:
             o.write(f"Definition W_{k} : list (Z * nat * list src) := Eval vm_compute in\n"
-                    f"  (match {trees} {f} with Some t => collect {alloc} {LOOP} Sm t {n} | None => [] end).\n")
-            o.write(f"Example c_{k} : {prov_ok} {alloc} {LOOP} fns Sm {f} {n} W_{k} = true.\n{QED_TRUE}\n")
+                    f"  (match {trees} {f} with Some t => collect {alloc} {LOOP} 0 Sm t {n} | None => [] end).\n")
+            o.write(f"Example c_{k} : {prov_ok} {alloc} {LOOP} fns 0 Sm {f} {n} W_{k} = true.\n{QED_TRUE}\n")
             o.write(f"Eval vm_compute in (by_source {k} W_{k}).\n")
     index.writelines(rows)
     return f"{len(asked)} function(s) asked, {len(single)} with one result"

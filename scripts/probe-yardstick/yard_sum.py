@@ -548,7 +548,8 @@ def main():
             print(f"   by source: the first twelve bytes past a local as it was at entry {by['P']}; past what a call of "
                   f"the allocator left in the execution {by['F']}; past one or the other {by['M']}; within twelve and n "
                   f"bytes past what a call of the allocator with the constant n on top of its stack left {by['S']}; "
-                  f"no source (the run never stands there) {by['N']}")
+                  f"a constant, the access ending at or below the heap's start {by['C']}; such a constant or what a "
+                  f"call of the allocator left {by['X']}; no source (the run never stands there) {by['N']}")
             base_b = proven | t2b | t3b
             new_v = tv - base_b
             print(f"   accepted and in no tier 1 to 3 above (the four tree rules counted): {len(new_v)} "
@@ -560,13 +561,14 @@ def main():
             print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
             seen_c = set()
             # the fifth rule's accesses in two rows: where every source is a block the execution
-            # allocated (or the run never stands there), and where a source is what a parameter
-            # held at entry (which says nothing of what the caller passed)
-            tv_alloc = {k for k in tv if prov_kind.get(k) in ("F", "S", "N")}
+            # allocated or a constant below the heap's start (or the run never stands there), and
+            # where a source is what a parameter held at entry (which says nothing of what the
+            # caller passed)
+            tv_alloc = {k for k in tv if prov_kind.get(k) in ("F", "S", "N", "C", "X")}
             for name, s in [("1  a proven body", proven),
                             ("2  a theorem about every run, no premise about the heap", t2b),
                             ("3  a theorem about every run, under a premise about the heap", t3b),
-                            ("E  every execution through the calls: a block it allocated", tv_alloc),
+                            ("E  every execution through calls: its own block, or static", tv_alloc),
                             ("E' every execution through the calls: a parameter's, or such", tv - tv_alloc),
                             ("4  the window's machine or the body's bytes only", t4)]:
                 s = s - seen_c

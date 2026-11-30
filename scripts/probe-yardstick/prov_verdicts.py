@@ -20,6 +20,9 @@ lists accesses the accepted `c_<k>` names. Writes <dir>/acc.tsv, one row per suc
   M  one or the other (the first twelve bytes past it)
   S  what a call of the allocator with the constant `n` on top of its stack left in the
      execution, the access within twelve and `n` bytes past it (every source of the entry)
+  C  a constant, the access ending at or below the heap's start (every source of the entry)
+  X  such a constant or what a call of the allocator left (within what each allows)
+  (M: a local as it was at entry AMONG the sources, whatever the others)
 
 the shape yard_sum.py reads every rule's answers in. An access of the index the kernel listed in
 no list is not written: nothing was said of it.
@@ -36,7 +39,9 @@ LIST = r"(\[[^\]]*\]|nil)"
 # (`[(k, ...); (k, ...)]`). The printer breaks lines where it likes (after a `(` too), so the
 # text is matched with ALL its white space taken out; and the rows read are counted against the
 # functions the statement was asked about, so a row this does not read is named, not lost.
-ROW = re.compile(r"\((\d+)," + ",".join([LIST] * 5) + r"\)")
+ROW = re.compile(r"\((\d+)," + ",".join([LIST] * 7) + r"\)")
+# an earlier form of the statements printed five lists (no constants): read when no row has seven
+ROW5 = re.compile(r"\((\d+)," + ",".join([LIST] * 5) + r"\)")
 SIZES = re.compile(r"=\((\d+)%nat,(\d+)%nat\)")
 
 
@@ -82,15 +87,16 @@ def main():
             if ms:
                 tot["functions with one result"] += int(ms.group(1))
                 tot["summaries kept"] += int(ms.group(2))
-            # `Check alloc_ok.` prints the statement the file proved of the allocator's index
-            if "alloc_ok:is_allocatorwasm" in text:
+            # `Check heap_ok.` prints the statement the file proved of the allocator's index and
+            # of the heap's start (an earlier form stated the allocator alone: `alloc_ok`)
+            if "heap_ok:module_heapwasm" in text or "alloc_ok:is_allocatorwasm" in text:
                 tot["allocator shown"] += 1
             asked_k = {k for k, _byte in where[goal]}
             read_k = set()
-            for mt in ROW.finditer(text):
+            for mt in (list(ROW.finditer(text)) or list(ROW5.finditer(text))):
                 k = int(mt.group(1))
                 read_k.add(k)
-                for kind, s in zip("NPFMS", mt.groups()[1:]):
+                for kind, s in zip("NPFMSCX", mt.groups()[1:]):
                     for byte in nums(s):
                         j = where[goal].get((k, byte))
                         if j is None:
@@ -110,12 +116,14 @@ def main():
           f"{tot['summaries kept']} summary(ies) the kernel proposed and then checked")
     print(f"   the allocator's index shown to name the proven allocator's body (`is_allocator`, a lemma of the same "
           f"file): {tot['allocator shown']} of the {tot['accepted']} accepted module(s)")
-    named = tot["N"] + tot["P"] + tot["F"] + tot["M"] + tot["S"]
+    named = tot["N"] + tot["P"] + tot["F"] + tot["M"] + tot["S"] + tot["C"] + tot["X"]
     print(f"   loads and stores with a constant offset, as the script lists them: {listed}; "
           f"of those the accepted statements name {named}:")
     print(f"      {tot['P']:>8}  the first twelve bytes past what one of the function's locals held at entry")
     print(f"      {tot['F']:>8}  the first twelve bytes past what a call of the allocator left in the execution")
-    print(f"      {tot['M']:>8}  the first twelve bytes past one or the other")
+    print(f"      {tot['M']:>8}  what one of the locals held at entry, or another of the sources (within what each allows)")
+    print(f"      {tot['C']:>8}  a constant, the access ending at or below the heap's start")
+    print(f"      {tot['X']:>8}  such a constant, or what a call of the allocator left (within what each allows)")
     print(f"      {tot['S']:>8}  within twelve and n bytes past what a call of the allocator with the constant n on "
           f"top of its stack left in the execution")
     print(f"      {tot['N']:>8}  no source (the statement says the run never stands there)")
