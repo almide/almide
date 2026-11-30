@@ -19,6 +19,12 @@ record's positions still mean what they meant):
   rel-same-value    at the call (by the cutter's own run over the longest window before it):
                     nothing was broken. These are the CONTROL: a change with no harm, which a
                     rule must still accept. (The label is the experiment's, not the kernel's.)
+  rel-other-value   the release call is handed the SAME local as before, and the value in it is
+                    another one: the nearest assignment of that local before the call copies a
+                    local (`local.get z ; local.set x`), and the copy now reads a third local.
+                    The release rule matches by the local's name, so it is not expected to see
+                    this; counted apart, in no total of the other kinds (when the third local
+                    holds the same value at the call, the mutant is a `rel-same-value` control).
 
   mutants.py make <module.wasm> <anchors> <work dir> <label> <per kind> <seed>
       writes <work>/<label>.m<n>.wasm, <work>/sites.tsv (mutant, kind, position, instruction,
@@ -71,9 +77,13 @@ import cut_releases as CR
 import diff_windows as DW
 
 I32 = 0x7F
-KINDS = ("inc-dropped", "inc-other-local", "rel-other-local", "rel-dropped", "inc-same-value", "rel-same-value")
+KINDS = ("inc-dropped", "inc-other-local", "rel-other-local", "rel-dropped", "inc-same-value", "rel-same-value",
+         "rel-other-value")
 HARM = ("inc-dropped", "inc-other-local", "rel-other-local")
 SAME = ("inc-same-value", "rel-same-value")
+# Kept out of HARM, and so out of the headline: the release rule matches a call to an event by the
+# NAME of the local the call is handed, and this mutant leaves the name as it was.
+VALUE = "rel-other-value"
 
 
 def handed_term(ins, j, alloc, arity):
@@ -125,6 +135,19 @@ def sites(m, anchors):
                 others = [y for y in used if y != p.imm and y < 128 and y < len(types) and types[y] == I32]
                 if others:
                     out.append((f"{what}-other-local", pos, j, others))
+                if what == "rel":
+                    # the nearest assignment of the handed local before the call, when what it
+                    # assigns is a copy of another local: that `local.get` reads a third local
+                    for i in range(j - 2, 0, -1):
+                        s = ins[i]
+                        if s.op in (0x21, 0x22) and s.imm == p.imm:
+                            g = ins[i - 1]
+                            if g.op == 0x20 and g.end - g.at == 2 and g.imm != p.imm:
+                                third = [y for y in used if y not in (g.imm, p.imm) and y < 128
+                                         and y < len(types) and types[y] == I32]
+                                if third:
+                                    out.append((VALUE, pos, j, third, i - 1))
+                            break
     return out
 
 
@@ -250,7 +273,9 @@ def make(wasm, anchors, work, label, per, seed):
     for kind in KINDS:
         cand = by_kind[kind]
         rng.shuffle(cand)
-        for kind_, pos, j, others in cand[:per]:
+        for site in cand[:per]:
+            kind_, pos, j, others = site[:4]
+            src = site[4] if len(site) > 4 else None
             ins = W.instructions(m, pos)
             b = bytearray(m.bytes)
             x = ins[j]
@@ -259,6 +284,12 @@ def make(wasm, anchors, work, label, per, seed):
                 for k in range(x.at + 1, x.end):
                     b[k] = 0x01
                 text = f"call {x.imm} at instruction {j} becomes drop"
+            elif src is not None:
+                y = rng.choice(others)
+                p = ins[src]
+                b[p.at + 1] = y
+                text = (f"local.get {p.imm} at instruction {src}, assigned to local {ins[j - 1].imm} that call {x.imm} "
+                        f"at instruction {j} is handed, becomes local.get {y}")
             else:
                 y = rng.choice(others)
                 p = ins[j - 1]
@@ -452,7 +483,8 @@ def total(path):
     print("== what the certificates gave the changed call (the cutter's proposal, read by this script)")
     for kind in KINDS:
         outs = ("accepted", "out of time") if kind in HARM else (
-            "refused, kernel", "refused, not proposed") if kind in SAME else ()
+            "refused, kernel", "refused, not proposed") if kind in SAME else (
+            "accepted", "refused, kernel", "refused, not proposed", "out of time") if kind == VALUE else ()
         for out in outs:
             c = how[(kind, out)]
             if c:
@@ -483,6 +515,14 @@ def total(path):
     sref = sum(t[k]["refused, kernel"] + t[k]["refused, not proposed"] for k in SAME)
     print(f"VERDICT control: of {sreach} change(s) that hand the call another local holding the same value (no harm done), "
           f"{sum(t[k]['accepted'] for k in SAME)} accepted, {sref} refused (a refusal here is a false alarm)")
+    v = t[VALUE]
+    if sum(v.values()):
+        vreach = sum(v.values()) - v["not in a rule's reach"]
+        print(f"VERDICT value: of {vreach} mutant(s) that leave the release call's local as it was and change the VALUE "
+              f"put in it (the local is assigned a third local's value; in a frame the rules accept unchanged), "
+              f"{v['refused, kernel'] + v['refused, not proposed']} refused, {v['accepted']} accepted, "
+              f"{v['out of time']} out of time. The release rule matches a call to an event by the local's NAME: "
+              "an acceptance here is the rule's stated limit, and this count is in no total above")
 
 
 if __name__ == "__main__":

@@ -123,6 +123,20 @@ def main():
     body = m.bytes[base:ins[-1].end]
     lit = AG.lit
     chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
+    # Hints for `is_allocator` (the closed statement asks it; the kernel checks each): the body of
+    # the function the statement takes for the allocator, the import its exits call, the one
+    # global it sets.
+    abody, ex, frontier = b"", -1, 0
+    if alloc.lstrip("-").isdigit() and 0 <= int(alloc) - m.nimp < len(m.bodies):
+        try:
+            ains = W.instructions(m, int(alloc) - m.nimp)
+            abody = m.bytes[ains[0].at:ains[-1].end]
+            sets = sorted({x.imm for x in ains if x.op == 0x24})
+            frontier = sets[0] if len(sets) == 1 else 0
+        except W.Unread:
+            pass
+    exits = [i for i, (_mod, nm) in enumerate(m.imports) if nm == "proc_exit"]
+    ex = exits[0] if exits else -1
     args = f"{alloc} tree (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why})"
     state = f"(Z.to_nat {FUEL}) locs img {answer}"
     orc = f"(calls_reset (image_of img) {answer})"
@@ -137,9 +151,10 @@ def main():
     def module(label, form, hyp):
         return (f"        (tryif (assert (function_escapes wasm {func} {alloc} {form} (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}))\n"
                 f"                  by (apply (function_escapes_intro wasm types imps funcs {func} body {alloc} {form}\n"
-                f"                               (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}) {state});\n"
+                f"                               (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}) {state} abody ({ex}) ({frontier}));\n"
                 f"                      [ vm_compute; reflexivity | vm_compute; reflexivity | exact Hread | exact Hinc\n"
-                f"                      | vm_compute; reflexivity | exact {hyp} ]))\n"
+                f"                      | vm_compute; reflexivity | vm_compute; reflexivity | vm_compute; reflexivity\n"
+                f"                      | exact {hyp} ]))\n"
                 f"         then idtac \"ESC\" \"{label}\" \"module\" else idtac \"ESC\" \"{label}\" \"not-module\")")
 
     def prelude(the_locs):
@@ -153,6 +168,7 @@ def main():
                 f"Definition imps : list Z := {lit(secs.get(2, b''))}.\n"
                 f"Definition funcs : list Z := {lit(secs.get(3, b''))}.\n"
                 f"Definition body : list Z := {lit(body)}.\n"
+                f"Definition abody : list Z := {lit(abody) if len(abody) else '(@nil Z)'}.\n"
                 "Definition tree : list node := tree_or_nil types imps funcs body.\n"
                 f"Definition img : list Z := concat (repeat [{word}] {copies}).\n"
                 f"Definition locs : list (Z * Z) := [{'; '.join(f'({n}, {v})' for n, v in the_locs)}].\n"
@@ -204,15 +220,22 @@ def main():
     # The answers of the calls leave the memory the image: a call that comes after a store undoes
     # it in the run asked for. Read off the instructions between the path's first and the access
     # in their order (a stand-in for the path; said, not proved).
-    stored, undone = False, 0
-    for x in ins[first:at]:
-        if 0x36 <= x.op <= 0x3E or (x.op == 0xFC and x.sub in (10, 11)):
-            stored = True
-        elif x.op in (0x10, 0x11) and stored:
-            undone += 1
+    def undone_in(part):
+        stored, n = False, 0
+        for x in part:
+            if 0x36 <= x.op <= 0x3E or (x.op == 0xFC and x.sub in (10, 11)):
+                stored = True
+            elif x.op in (0x10, 0x11) and stored:
+                n += 1
+        return n
+
+    # The runs from the function's entry or first instruction execute what stands BEFORE the
+    # path's first instruction too: the same count over every instruction before the access
+    # (in their order in the body, not the order a run takes them: an upper reading of position).
     print(f"asked: function {func} of {np} parameter(s), the path starts at byte {a}, the access is at byte {p}; "
           f"locals the state names that are not parameters: {beyond}; "
-          f"calls that come after a store on the way (their answer undoes it): {undone}")
+          f"calls that come after a store on the way (their answer undoes it): {undone_in(ins[first:at])}; "
+          f"the same counted from the function's first instruction to the access: {undone_in(ins[:at])}")
 
 
 if __name__ == "__main__":

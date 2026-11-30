@@ -14,6 +14,13 @@
    (`module_params`): the run starts with nothing on the stack and every
    local that is not one of `f`'s parameters zero.
 
+   `alloc` is the module's allocator and not a number taken on trust: the
+   function it names decodes, in the kernel, to the proven allocator
+   (GuardFunction.v's `is_allocator`). Without that a statement about "a
+   block the run allocated" would hold of a healthy function whenever
+   `alloc` names a function the body does not call -- the run then makes no
+   allocation, and every range is outside every block it made.
+
    `function_escapes_intro`: from the computations the probes make (the
    sections are the module's, the body is the function's, the body is a tree
    with no two instructions at one byte, the form is the function's, and the
@@ -29,6 +36,7 @@
 From Stdlib Require Import ZArith List PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardWasmRef GuardPathAdequate
   GuardWasmRefDiff GuardEscape GuardModule GuardFunction.
+From AlmideTrust Require StructuralAlloc StructuralShipped.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -54,6 +62,7 @@ Definition function_escapes (wasm : list Z) (f alloc : Z) (fm : form) (a p : nat
   exists tree,
     module_tree wasm f = Some tree
     /\ form_of wasm f fm
+    /\ (exists h, is_allocator wasm alloc h)
     /\ exists O, escapes uo_real bo_real O fm alloc tree a p dst w.
 
 Lemma module_tree_apart : forall wasm f tree,
@@ -99,20 +108,27 @@ Proof.
   apply Nat.eqb_eq in H. subst np'. reflexivity.
 Qed.
 
-Theorem function_escapes_intro : forall wasm types imps funcs f body alloc fm a p dst w fuel locs img r,
+(* `abody`, `ex`, `h`: the allocator's body as the module ships it, the
+   function its exits call, the global it bumps -- hints, each checked by the
+   two computations that make `is_allocator`. *)
+Theorem function_escapes_intro : forall wasm types imps funcs f body alloc fm a p dst w fuel locs img r
+                                        abody ex h,
   module_ok wasm types imps funcs = true ->
   body_ok (code_of (sections_of wasm)) f body = true ->
   tree_read types imps funcs body = true ->
   incb (poss (tree_or_nil types imps funcs body)) = true ->
   form_ok types imps funcs f fm = true ->
+  body_at (code_of (sections_of wasm)) alloc = Some abody ->
+  StructuralShipped.alloc_verdict ex abody = Some (StructuralAlloc.alloc_body 48, [h; h; h; h], true) ->
   escapes_run fm alloc (tree_or_nil types imps funcs body) a p dst w fuel locs img r = true ->
   function_escapes wasm f alloc fm a p dst w.
 Proof.
-  intros wasm types imps funcs f body alloc fm a p dst w fuel locs img r Hm Hb Hr Hi Hf He.
-  exists (tree_or_nil types imps funcs body). split; [| split].
+  intros wasm types imps funcs f body alloc fm a p dst w fuel locs img r abody ex h Hm Hb Hr Hi Hf Hab Hav He.
+  exists (tree_or_nil types imps funcs body). split; [| split; [| split]].
   - exact (module_tree_intro wasm types imps funcs f body _ Hm Hb
              (tree_read_some types imps funcs body Hr) Hi).
   - exact (form_ok_sound wasm types imps funcs f fm Hm Hf).
+  - exists h, ex, abody. split; [exact Hab | exact Hav].
   - exists (calls_reset (image_of img) r).
     exact (escapes_run_sound fm alloc _ a p dst w fuel locs img r He).
 Qed.
@@ -122,8 +138,8 @@ Lemma function_escapes_entry_top : forall wasm f alloc np a p dst w,
   function_escapes wasm f alloc (FromEntry np) a p dst w ->
   function_escapes wasm f alloc FromTop a p dst w.
 Proof.
-  intros wasm f alloc np a p dst w (tree & Ht & _ & O & He).
-  exists tree. split; [exact Ht | split; [exact I |]].
+  intros wasm f alloc np a p dst w (tree & Ht & _ & Hal & O & He).
+  exists tree. split; [exact Ht | split; [exact I | split; [exact Hal |]]].
   exists O. exact (escapes_entry_top uo_real bo_real O np alloc tree a p dst w He).
 Qed.
 
@@ -133,7 +149,7 @@ Theorem function_escapes_refutes : forall wasm f alloc fm a p dst w tree bs rest
   same_reading alloc a p tree bs rest ->
   ~ path_vc alloc bs rest dst w.
 Proof.
-  intros wasm f alloc fm a p dst w tree bs rest (tree' & Ht' & _ & O & He) Ht Hs.
+  intros wasm f alloc fm a p dst w tree bs rest (tree' & Ht' & _ & _ & O & He) Ht Hs.
   rewrite Ht in Ht'. injection Ht' as E. subst tree'.
   exact (escapes_refutes uo_real bo_real O fm alloc a p tree bs rest dst w
            (module_tree_apart wasm f tree Ht) Hs He).
