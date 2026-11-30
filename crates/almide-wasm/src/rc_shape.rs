@@ -145,6 +145,13 @@ impl Emitter<'_> {
         }
         self.work.drop_bodies.borrow_mut().push((h.clone(), None));
         let (slots, tagged) = self.shape_slots(ty);
+        // The `droplayouts` anchor line: what this routine hands on, as it
+        // is built below (the deep walk of a type on a cycle is another body
+        // and has no line).
+        let deep = matches!(ty, SliceTy::Named(ti) if self.types.named_on_cycle(ti));
+        if matches!(h, crate::work::Helper::DropShape { .. }) && !deep {
+            crate::witness::rc::drop_layout(idx, crate::runtime_alloc::drop_shape_items(&slots, tagged.as_ref()));
+        }
         let body = match (h.clone(), ty) {
             (crate::work::Helper::IncShape { .. }, _) => crate::runtime_alloc::emit_inc_shape(&slots, tagged),
             // #4252: a type on a cycle drops a deep value without one frame

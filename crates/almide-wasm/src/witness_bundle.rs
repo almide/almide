@@ -82,8 +82,10 @@ pub fn records(
 /// holds <one token per list `for` loop's +1 on its subject (#4280)>
 /// ```
 ///
-/// followed by the `rcfns` block, the `prims` and `selfhost` lines, and
-/// `proved <flat release index | -> <free routine index | ->`.
+/// followed by the `rcfns` block, the `prims` and `selfhost` lines,
+/// `proved <flat release index | -> <free routine index | ->`, `rcnames`,
+/// and `droplayouts` (what each release routine hands on: witness_rc.rs
+/// `drop_layouts`).
 ///
 /// laid out exactly as the witness texts (`;` between sites / stretches,
 /// one token per event). `position` is the defined function's position in
@@ -118,7 +120,7 @@ fn records_inner(
     let hold_anchors = super::bounds::take_holds();
     let prim_anchors = super::bounds::take_prims();
     let heap_params = super::bounds::take_heaps();
-    let (rc_frames, rc_releases, rc_arms, rc_routines, rc_window_ids, rc_helpers) = super::rc::take(pass);
+    let (rc_frames, rc_releases, rc_arms, rc_routines, rc_window_ids, rc_helpers, rc_layouts) = super::rc::take(pass);
     let init_anchors = super::init::take_anchors();
     let super::anchor::Sealed { sealed: seals, remaps, names: body_names } = super::anchor::take_all();
     let decls = super::decls::take_for(emitted).ok_or("no declaration table for the shipped module")?;
@@ -203,6 +205,22 @@ fn records_inner(
         // did not ship): the anchor check refuses a certified function with
         // no entry, or one whose position carries no `rc` frame.
         + &format!("rcnames {}\n", rc_names(&locate, &rc_frames, &records))
+        // What each release routine built from a list of slots hands on at
+        // its last reference, as the emitter built it (witness_rc.rs
+        // `DropItem`): a reader of the shipped body can compare.
+        + &{
+            let (ei, si) = (
+                cp::function_imports(emitted).map_err(|e| format!("imports: {e}"))?,
+                cp::function_imports(shipped).map_err(|e| format!("imports: {e}"))?,
+            );
+            let ship = |f: u32| {
+                post_declare(f, &decls.stubs, ei)
+                    .checked_sub(ei)
+                    .and_then(|d| fmap.get(d as usize).copied().flatten())
+                    .map(|j| j + si)
+            };
+            format!("droplayouts {}\n", super::rc::drop_layouts(&rc_layouts, ship))
+        }
         }
     };
     let b = bounds.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
