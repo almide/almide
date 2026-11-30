@@ -12,8 +12,9 @@
                        apart as GuardApart.v's `apart_l` reads the tree the
                        kernel makes from the module's own sections; and when
                        they are apart by a way out and both are handed what
-                       one local holds, no instruction between the two
-                       assigns that local;
+                       one local holds, no instruction from where the two
+                       ways part (`fork_l`) to the later call assigns that
+                       local;
 
      `release_frame_t` GuardReleaseNone.v's `release_frame`, and that;
 
@@ -27,11 +28,13 @@
    A frame GuardReleaseNone.v's `release_refused` refuses is refused here
    too (`release_refused_t`): the rule here accepts no more.
 
-   What it does NOT say. The condition on the local between the two calls is
-   computed and has no theorem: it keeps a way out's release and the later
-   one from being releases of two different values under one name, and says
-   nothing when a holder is a word of a block, a global, or the event names
-   nothing. That the record's one event stands for one release a turn of a
+   What it does NOT say. The condition on the local is computed and has NO
+   THEOREM: it is meant to keep a way out's release and the later one from
+   being releases of two different values under one name, and no statement
+   about a run says it does. It says nothing when a holder is a word of a
+   block, a global, or the event names nothing. And the rule reads NAMES,
+   not values, with or without sharing: `local.set 0` of another value and
+   then a release of local 0 is a release "of local 0" to it. That the record's one event stands for one release a turn of a
    loop is how the record is read, not a theorem. The reference run is this
    development's own definition. *)
 
@@ -63,7 +66,38 @@ Definition sets_between (tree : list node) (l : Z) (p q : nat) : bool :=
 (* Fuel for `apart_l`: it spends one unit a list element and one a block. *)
 Definition tfuel (tree : list node) : nat := S (S (2 * length (poss tree))).
 
-(* Two calls (at bytes `p` and `q`) with one event. *)
+(* Where two calls PART: the byte of the outermost node that holds one of
+   `p`, `q` and not the other (the `if` or block whose way out one of them
+   stands on; the call itself when both stand in one list). Both ways run
+   through that node, and what a local holds there is what both would be
+   handed if nothing after it assigned the local. *)
+Fixpoint fork_l (k : nat) (ns : list node) (p q : nat) : option nat :=
+  match k with
+  | O => None
+  | S k' =>
+      match ns with
+      | [] => None
+      | n :: r =>
+          if inp p (poss1 n) && inp q (poss1 n) then
+            match n with
+            | NBlock _ _ body => fork_l k' body p q
+            | NLoop _ _ body => fork_l k' body p q
+            | NIf _ _ _ thn els =>
+                if inp p (poss thn) && inp q (poss thn) then fork_l k' thn p q
+                else if inp p (poss els) && inp q (poss els) then fork_l k' els p q
+                else None
+            | _ => None
+            end
+          else if inp p (poss1 n) || inp q (poss1 n) then Some (npos n)
+          else fork_l k' r p q
+      end
+  end.
+
+(* Two calls (at bytes `p` and `q`) with one event. Apart by a way out and
+   both handed what one local holds: no instruction from where they part to
+   the later of the two assigns that local. (Looking only BETWEEN the two
+   calls would miss an assignment inside the way out's own arm, before its
+   call: `a_local_assigned_on_the_way_out` below.) *)
 Definition share_ok (tree : list node) (p q : nat) (cp cq : rcert) : bool :=
   negb (Nat.eqb p q)
   && match apart_l (tfuel tree) tree p q with
@@ -71,7 +105,12 @@ Definition share_ok (tree : list node) (p q : nat) (cp cq : rcert) : bool :=
      | Some (true, _) =>
          match cp, cq with
          | RNamed _ (RLocal l) _, RNamed _ (RLocal l') _ =>
-             negb (sets_between tree l p q) && negb (sets_between tree l' p q)
+             match fork_l (tfuel tree) tree p q with
+             | Some c =>
+                 negb (sets_between tree l c (Nat.max p q))
+                 && negb (sets_between tree l' c (Nat.max p q))
+             | None => false
+             end
          | _, _ => true
          end
      | None => false
@@ -278,6 +317,21 @@ Example not_when_the_local_is_assigned_between :
   /\ release_frame_t [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
        [ 32; 1; 4; 64; 32; 0; 16; 1; 15; 11; 65; 0; 33; 0; 32; 0; 16; 1; 11 ] [ Some 0 ]
        [ RNamed 0%nat (RLocal 0) 4%nat; RNamed 0%nat (RLocal 0) 14%nat ] = false.
+Proof. split; vm_compute; reflexivity. Qed.
+
+(* The assignment INSIDE the way out, before its call: `local.get 1 ; if ;
+   local.get 2 ; local.set 0 ; local.get 0 ; call 1 ; return ; end ;
+   local.get 0 ; call 1 ; end`. On the way out the release "of local 0" is
+   of what local 2 held. No instruction BETWEEN the two calls assigns local
+   0; one between where they part (the `if`, byte 2) and the later call
+   does. The walk over the bytes shares; the tree does not. *)
+Example a_local_assigned_on_the_way_out :
+  release_frame [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+    [ 32; 1; 4; 64; 32; 2; 33; 0; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 11 ] [ Some 0 ]
+    [ RNamed 0%nat (RLocal 0) 8%nat; RNamed 0%nat (RLocal 0) 14%nat ] = true
+  /\ release_frame_t [] 64 [ 2; 96; 0; 0; 96; 1; 127; 0 ] [ 0 ] [ 2; 0; 1 ] 99 [1]
+       [ 32; 1; 4; 64; 32; 2; 33; 0; 32; 0; 16; 1; 15; 11; 32; 0; 16; 1; 11 ] [ Some 0 ]
+       [ RNamed 0%nat (RLocal 0) 8%nat; RNamed 0%nat (RLocal 0) 14%nat ] = false.
 Proof. split; vm_compute; reflexivity. Qed.
 
 (* The two arms of an `if`, inside a loop: `loop ; local.get 1 ; if ;

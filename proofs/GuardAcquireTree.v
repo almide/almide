@@ -37,6 +37,19 @@
      `acquire_tree_none_sound`  then NO certificates make `acquire_on_tree`
                               accept.
 
+   THE CLAUSE ABOUT TWO ACQUIRES AND ONE CALL IS EMPTY, and so is the second
+   half of `acquire_on_tree_sound`. Two certificates may name one call only
+   when their paths start in the two arms of one `if`; a certificate's path
+   is a path of the list its first byte stands in (GuardWasmRef.v's `find`:
+   the rest of that arm), so the call it reaches stands in that same arm;
+   and no byte stands in both arms. No two certificates that both check
+   name one call. On the tree an acquire's call is its own, and a frame in
+   which the record's two alternative acquires go to ONE call after the
+   `if` is neither accepted nor refused by this rule (the record's
+   alternatives still weaken `acquire_tree_none`, which is the safe side).
+   The clause is left as written, not proved empty: a path that leaves an
+   arm is what would give it content.
+
    What it does NOT say. This rule has ONE kind of certificate. The frozen
    rule's second kind (a share taken on what another call handed back, two
    windows: `ATwo`) has no counterpart here: the tree's path passes a call
