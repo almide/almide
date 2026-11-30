@@ -1,8 +1,8 @@
 diff --git a/crates/almide-mir/src/pipeline_native_render.rs b/crates/almide-mir/src/pipeline_native_render.rs
-index be3ae97d9..e774f4967 100644
+index 5250923aec..36fa9830b2 100644
 --- a/crates/almide-mir/src/pipeline_native_render.rs
 +++ b/crates/almide-mir/src/pipeline_native_render.rs
-@@ -294,6 +294,12 @@ fn render_native_parts(source: &str) -> Result<NativeRenderParts, LowerError> {
+@@ -561,6 +561,12 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
      // Op::MakeUnique => {}`), so this is a no-op cleanup here, kept only so both
      // legs run the identical target-agnostic MIR pass list.
      crate::alias_safety::elide_unaliased_make_unique(&mut functions);
@@ -12,17 +12,17 @@ index be3ae97d9..e774f4967 100644
 +            f.ops.remove(k);
 +        }
 +    }
+     // A loop slot that only re-points at its own payloads borrows the param.
+     crate::native_borrowed_slots::rewrite(&mut functions, &sigs);
      // #4006 class P: a heap param its body takes over becomes a move param,
-     // and every call hands the argument over at the call.
-     crate::native_move_params::rewrite(&mut functions);
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index ea051164f..9fc47bacc 100644
+index c809fc3ae2..e516423fba 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -202,6 +202,10 @@ use crate::render_native_shims::{
- /// Drops from — the certificate that scope-end drop realizes it. A violation is
- /// a wall, with the whole op list dumped under `ALMIDE_DUMP_VERIFY`.
- fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+             let _ = writeln!(err, "  [{i}] {op:?}");
+         }
+     }
 +    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());

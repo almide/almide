@@ -2276,6 +2276,11 @@ jobs:
       - name: ALS pin gate fires on forged statements, titles and allowances (negative controls)
         run: bash scripts/check-als-pin-negative.sh
 
+      # #4973: the nightly drills re-inject bugs with these patches; a patch
+      # that no longer applies made five drill jobs judge nothing for weeks.
+      - name: Re-injection patches apply — every proofs/fixtures/*/reinject/*.patch applies to the tree (#4973)
+        run: bash scripts/check-reinject-patches-apply.sh
+
       - name: Action pins — every third-party action is pinned to a commit, not a movable tag (#4094)
         run: bash scripts/check-action-pins.sh
 

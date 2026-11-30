@@ -246,6 +246,26 @@ impl<'a> CallWrites<'a> {
         }
         out
     }
+
+    /// #4976 — what the call to `target` itself may write once its operands
+    /// are evaluated: the module-level variables the callee's body (and every
+    /// fn it calls) assigns. Its `mut` arguments are not here; they name
+    /// places, which [`hoist_operands_before_mut_places`] orders.
+    pub fn written_by_call(&self, target: &CallTarget) -> HashSet<u32> {
+        match target {
+            CallTarget::Named { name } => self.by_fn.get(name).cloned().unwrap_or_default(),
+            CallTarget::Module { module, func, .. } if Some(*module) == self.module => {
+                self.by_fn.get(func).cloned().unwrap_or_default()
+            }
+            CallTarget::Computed { .. } | CallTarget::Method { .. } => self.any_call.clone(),
+            CallTarget::Module { .. } => HashSet::new(),
+        }
+    }
+
+    /// The `mut` positions of a call to `target` made in this table.
+    pub fn mut_positions_of(&self, target: &CallTarget) -> Vec<usize> {
+        call_mut_positions(target, self.module, self.user).unwrap_or_default()
+    }
 }
 
 /// An operand that may stay where it is when the others are bound: it

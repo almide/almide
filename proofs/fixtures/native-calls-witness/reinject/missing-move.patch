@@ -1,7 +1,8 @@
 diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src/native_move_params.rs
+index 7d9ba7fe99..f9beb12f60 100644
 --- a/crates/almide-mir/src/native_move_params.rs
 +++ b/crates/almide-mir/src/native_move_params.rs
-@@ -329,10 +329,8 @@ fn move_at_sites(func: &MirFunction, owned: &BTreeMap<String, Vec<bool>>) -> Mir
+@@ -563,10 +563,8 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
                  }
              }
          }
@@ -14,28 +15,30 @@ diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src
          i = call + 1;
      }
      f
-@@ -387,11 +385,8 @@ pub(crate) fn rewrite(functions: &mut [MirFunction]) {
-     for f in next.iter_mut() {
-         // The join releases sunk into the arms first, so an arm's call takes
-         // the slot over; the plain body if the mirror refuses that.
--        let sunk = move_at_sites(&sink_join_releases(f, &owned), &owned);
--        let moved = if crate::verify_ownership(&sunk).is_ok() { sunk } else { move_at_sites(f, &owned) };
--        if crate::verify_ownership(&moved).is_err() {
--            return;
--        }
-+        let moved = move_at_sites(&sink_join_releases(f, &owned), &owned);
-+        // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
-         *f = moved;
-     }
-     functions.clone_from_slice(&next);
+@@ -774,12 +772,9 @@ fn solve_modes<'t>(
+         for (f, before) in next.iter_mut().zip(functions) {
+             // The join releases sunk into the arms first, so an arm's call takes
+             // the slot over (judged once); the plain body if the mirror refuses.
+-            let sunk = move_at_sites(&sink_join_releases(f, &owned), &owned);
+-            let accepted = no_new_violations(before, &sunk) && !newly_poisoned(before, &sunk);
+-            let moved = if accepted { sunk } else { move_at_sites(f, &owned) };
+-            if !accepted && !no_new_violations(before, &moved) {
+-                return None;
+-            }
++            let moved = move_at_sites(&sink_join_releases(f, &owned), &owned);
++            // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
++            let _ = (before, no_new_violations, newly_poisoned);
+             *f = moved;
+         }
+         Some((next, owned))
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index 2fd446586..1d39ae3ef 100644
+index c809fc3ae2..e516423fba 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -195,6 +195,10 @@ use crate::render_native_shims::{
- /// Drops from — the certificate that scope-end drop realizes it. A violation is
- /// a wall, with the whole op list dumped under `ALMIDE_DUMP_VERIFY`.
- fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+             let _ = writeln!(err, "  [{i}] {op:?}");
+         }
+     }
 +    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());

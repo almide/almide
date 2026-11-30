@@ -1,20 +1,22 @@
 diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src/native_move_params.rs
-index 6586cffa1..e5a98712b 100644
+index 7d9ba7fe99..0f2f7bbe7d 100644
 --- a/crates/almide-mir/src/native_move_params.rs
 +++ b/crates/almide-mir/src/native_move_params.rs
-@@ -105,7 +105,8 @@ fn own_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Option<MirFu
+@@ -378,9 +378,8 @@ fn own_params(
      for i in at.into_iter().rev() {
          f.ops.remove(i);
      }
--    crate::verify_ownership(&f).is_ok().then_some(f)
+-    let (verified, poisoned) = judged(func, &f, &movable, &consumed);
+-    // Unverified: no takeover. Consumed in an arm of an arm: the same body as sibling early returns.
+-    if !verified { return None; } else if poisoned { return own_unnested(func, takes, hands, owned); }
 +    // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
-+    Some(f)
++    let _ = (judged, own_unnested);
+     Some(f)
  }
  
- /// Whether the caller can move `v` into the call at `call` without a copy:
-@@ -162,6 +163,10 @@ fn next_value(func: &MirFunction) -> u32 {
+@@ -523,6 +522,10 @@ fn sink_join_releases(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
  /// Hand every owned-parameter argument of `func`'s calls over at the call.
- fn move_at_sites(func: &MirFunction, owned: &BTreeMap<String, Vec<bool>>) -> MirFunction {
+ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
      let mut f = func.clone();
 +    // RE-INJECTED (#4006 class P drill): the callee takes its param over, the callers keep borrowing.
 +    if !f.name.is_empty() {
@@ -24,13 +26,13 @@ index 6586cffa1..e5a98712b 100644
      let mut i = 0;
      while i < f.ops.len() {
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index 2fd446586..1d39ae3ef 100644
+index c809fc3ae2..e516423fba 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -195,6 +195,10 @@ use crate::render_native_shims::{
- /// Drops from — the certificate that scope-end drop realizes it. A violation is
- /// a wall, with the whole op list dumped under `ALMIDE_DUMP_VERIFY`.
- fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+             let _ = writeln!(err, "  [{i}] {op:?}");
+         }
+     }
 +    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());

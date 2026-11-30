@@ -28,6 +28,8 @@ SPINE_FILES=(
   WasmIsa.v WasmDecode.v CowSafety.v UniqueTake.v LargeList.v LargeTree.v StructuralRuntime.v StructuralAlloc.v StructuralDecode.v StructuralShipped.v StructuralRun.v
   MemorySafe.v SpatialCert.v BoundsCert.v CoreSafe.v Certified.v InitCert.v FieldCert.v RoutineBounds.v RoutineBoundsCert.v RoutineProcs.v RoutineProcsCert.v RoutineLin.v RoutineLinCert.v
   AnchorCore.v GuardWindow.v GuardFresh.v GuardLoop.v
+  GuardPath.v GuardAcquire.v GuardView.v GuardRelease.v GuardSigs.v GuardReleaseNone.v GuardAcquireNone.v
+  GuardPathRefute.v GuardPathDiff.v GuardPathFalse.v
 )
 
 echo "== kernel check (coqc) + axiom audit (Print Assumptions) =="
@@ -118,7 +120,10 @@ COQCHK_OUT="$("$COQCHK" -Q . AlmideTrust "${COQCHK_MODULES[@]}" 2>&1)"
 echo "$COQCHK_OUT"
 # (b) coqchk's summary lists an "* Axioms:" section when any constant rests on
 # one — the independent checker's edition of the same assertion.
-if printf '%s\n' "$COQCHK_OUT" | grep -qE '^\s*\*?\s*Axioms:'; then
+# Read from a here-string, not a pipe: under `pipefail` a `grep -q` that matches
+# and exits while `printf` is still writing fails the PIPELINE (SIGPIPE), and the
+# `if` then takes the "no match" branch — fail-open here, a false FAIL below.
+if grep -qE '^\s*\*?\s*Axioms:' <<< "$COQCHK_OUT"; then
   echo "FAIL: coqchk reports an Axioms section — the spine is not axiom-clean."
   exit 1
 fi
@@ -132,7 +137,7 @@ CHECKED="$(printf '%s\n' "$COQCHK_OUT" | grep -oE 'cst:AlmideTrust\.[A-Za-z0-9]+
 CLAIMED="$(grep -oE '^\| `[A-Za-z0-9_]+`' TRUSTED_BASE.md | tr -d '|` ' | sort -u)"
 drift=0
 for t in $CLAIMED; do
-  if printf '%s\n' "$CHECKED" | grep -qx "$t"; then
+  if grep -qxF "$t" <<< "$CHECKED"; then
     echo "  ok   $t"
   else
     echo "  FAIL $t — claimed in the axiom ledger but NOT kernel-checked (claim drift)"; drift=1

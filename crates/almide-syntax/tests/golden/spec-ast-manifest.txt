@@ -1,4 +1,4 @@
-# oracle: almide 0.70.1 (dev) — the CLI built from this tree; informational (scripts/check-parity-goldens.sh regenerates the rows and diffs them)
+# oracle: almide 0.70.2 (dev) — the CLI built from this tree; informational (scripts/check-parity-goldens.sh regenerates the rows and diffs them)
 9e174e6cc9ab173d59b961cc661eb5ad49ebf240e8099edca409c3a40db9f4d4	spec/churn/closure_env_churn.almd
 2b1c42676caca20af04e182941d53484f93c88e08fb03a09efc07e94ec37f895	spec/churn/construct_from_temp_churn.almd
 5d02cd41ef410020f099769da494465fd8141da0fd1068072ee3e94df9d143d3	spec/churn/enumerate_rich_churn.almd
@@ -970,6 +970,7 @@ d7f9fba8a41050f47e1e5eb3fdb7ce331bba90b90a247ceaae34127bb6d3d947	spec/wasm_cross
 3a46c9ff3f429b8f7efd9e2e6e73ebd583a978e54a3da9311a73544994dde07a	spec/wasm_cross/call_arg_eval_order_with_drops.almd
 0bd0a44cdbbe84053fe39d10c3bdee0c0250f339d8035f2d926fc179ddfa234d	spec/wasm_cross/call_closure_lambda_param.almd
 0abf2625f3a735c0738213f1e486ac5fca50886d3586911f95902bd2f2bcd2c7	spec/wasm_cross/call_lambda_ctor.almd
+7cd83a06cc95bd3b72d641c2326498b2157d5587eae0a334a9828c9b3d6f18ca	spec/wasm_cross/callee_rebinds_passed_global.almd
 ebd884ace27e2879e19d6d0bc1e7e4ed32b1b48ae1a127ec5719ccd6e0459608	spec/wasm_cross/callee_shadowing_family.almd
 0a9e46805fc1c854749a8932a32bb15a4b3925c321f7b301890e68c3488792b1	spec/wasm_cross/captured_var_value_stored.almd
 b072d22a389e174e2b2ba4883cc35a290554a2ada2754cd42e5de415fb6db45a	spec/wasm_cross/checked_conversion_exact_bounds.almd
