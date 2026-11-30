@@ -262,7 +262,7 @@ judge)
     echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
   }
   export -f one
-  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v'
+  ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[ASN]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v'
     find "$OUT/tag" -maxdepth 1 -name 'T_*.v'; find "$OUT/static" -maxdepth 1 -name 'K_*.v'
     find "$OUT/header" -maxdepth 1 -name 'H_*.v'; find "$OUT/release" -maxdepth 1 -name 'D_*.v'
     find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' 2>/dev/null; find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' 2>/dev/null
@@ -281,7 +281,9 @@ judge)
 
 sum)
   missing=0
-  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v \
+  # `N_` of the acquire rule (a refusal the cutter proposes) is asked and listed too: the totals
+  # stopped on its missing answer file when it was in neither list.
+  for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[ASN]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v \
            "$OUT"/header/H_*.v "$OUT"/release/D_*.v "$OUT"/statictree/KT_*.v "$OUT"/headerstart/HS_*.v "$OUT"/headerfresh/HF_*.v \
            "$OUT"/through/PT_*.v; do
     [ -e "$v" ] || continue

@@ -42,6 +42,9 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: "8"
+          # Four at a time took four of the eight runners down (a shutdown signal with no
+          # message: memory, by the look of it).
+          JOBS: "2"
         run: bash scripts/probe-adequacy.sh tree "$RUNNER_TEMP/tree"
       - name: Upload the answers
         if: always()
