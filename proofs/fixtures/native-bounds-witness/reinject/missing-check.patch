@@ -1,13 +1,13 @@
 diff --git a/crates/almide-mir/src/render_native_addr_op.rs b/crates/almide-mir/src/render_native_addr_op.rs
-index d97bce11c..294d2c3f7 100644
+index dda17d959d..b08ee991bc 100644
 --- a/crates/almide-mir/src/render_native_addr_op.rs
 +++ b/crates/almide-mir/src/render_native_addr_op.rs
-@@ -170,13 +170,8 @@ fn addr_elem(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bool, Low
+@@ -195,13 +195,8 @@ fn addr_elem(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bool, Low
      if ty(tys, &i) != Some(NTy::I64) {
          return Err(wall("native: ElemAddr with a non-scalar index"));
      }
 -    line!(
--        "if {i} < 0 || {i} as usize >= {b}.len() {{ eprintln!(\"Error: index out of bounds\"); std::process::exit(1); }}",
+-        "if {i} < 0 || {i} as usize >= {b}.len() {{ almide_oob() }}",
 -        i = var(i),
 -        b = var(ad.base)
 -    );

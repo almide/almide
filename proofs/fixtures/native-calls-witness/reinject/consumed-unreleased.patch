@@ -1,48 +1,46 @@
 diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src/native_move_params.rs
+index 7d9ba7fe99..8773c118b1 100644
 --- a/crates/almide-mir/src/native_move_params.rs
 +++ b/crates/almide-mir/src/native_move_params.rs
-@@ -141,7 +141,8 @@ fn own_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Option<MirFu
-         consumed.iter().map(|&(k, at)| (at, func.params[k].value)).collect();
-     releases.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
-     for &(at, p) in &releases {
--        f.ops.insert(at + 1, Op::Drop { v: p });
-+        // RE-INJECTED (#4006 class P drill): the consumed param is taken over but never released.
-+        let _ = at;
-         f.owned_params.insert(p);
-     }
-     // A movable param's Dup index shifts by the releases inserted before it.
-@@ -159,7 +160,8 @@ fn own_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Option<MirFu
+@@ -378,9 +378,11 @@ fn own_params(
      for i in at.into_iter().rev() {
          f.ops.remove(i);
      }
--    crate::verify_ownership(&f).is_ok().then_some(f)
-+    // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
-+    Some(f)
+-    let (verified, poisoned) = judged(func, &f, &movable, &consumed);
+-    // Unverified: no takeover. Consumed in an arm of an arm: the same body as sibling early returns.
+-    if !verified { return None; } else if poisoned { return own_unnested(func, takes, hands, owned); }
++    // RE-INJECTED (#4006 class P drill): a param taken over (consumed or
++    // moved in) is never released, and the Rust mirror is bypassed.
++    let taken = f.owned_params.clone();
++    f.ops.retain(|op| !matches!(op, Op::Drop { v } if taken.contains(v)));
++    let _ = (judged, own_unnested);
+     Some(f)
  }
  
- /// Whether the caller can move `v` into the call at `call` without a copy:
-@@ -387,11 +389,8 @@ pub(crate) fn rewrite(functions: &mut [MirFunction]) {
-     for f in next.iter_mut() {
-         // The join releases sunk into the arms first, so an arm's call takes
-         // the slot over; the plain body if the mirror refuses that.
--        let sunk = move_at_sites(&sink_join_releases(f, &owned), &owned);
--        let moved = if crate::verify_ownership(&sunk).is_ok() { sunk } else { move_at_sites(f, &owned) };
--        if crate::verify_ownership(&moved).is_err() {
--            return;
--        }
-+        let moved = move_at_sites(&sink_join_releases(f, &owned), &owned);
-+        // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
-         *f = moved;
-     }
-     functions.clone_from_slice(&next);
+@@ -774,12 +776,9 @@ fn solve_modes<'t>(
+         for (f, before) in next.iter_mut().zip(functions) {
+             // The join releases sunk into the arms first, so an arm's call takes
+             // the slot over (judged once); the plain body if the mirror refuses.
+-            let sunk = move_at_sites(&sink_join_releases(f, &owned), &owned);
+-            let accepted = no_new_violations(before, &sunk) && !newly_poisoned(before, &sunk);
+-            let moved = if accepted { sunk } else { move_at_sites(f, &owned) };
+-            if !accepted && !no_new_violations(before, &moved) {
+-                return None;
+-            }
++            let moved = move_at_sites(&sink_join_releases(f, &owned), &owned);
++            // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
++            let _ = (before, no_new_violations, newly_poisoned);
+             *f = moved;
+         }
+         Some((next, owned))
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index 2fd446586..1d39ae3ef 100644
+index c809fc3ae2..e516423fba 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -195,6 +195,10 @@ use crate::render_native_shims::{
- /// Drops from — the certificate that scope-end drop realizes it. A violation is
- /// a wall, with the whole op list dumped under `ALMIDE_DUMP_VERIFY`.
- fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+             let _ = writeln!(err, "  [{i}] {op:?}");
+         }
+     }
 +    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());

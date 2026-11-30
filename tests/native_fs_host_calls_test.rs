@@ -151,7 +151,8 @@ fn named_host_boundary_accepts_optional_bytes_and_rejects_unknown_ids() {
     assert!(!check(Property::NativeCalls, format!("||| {id}\nidd").as_bytes()));
     // Keep the saved poison outside the admitted set when that set grows.
     let poison = include_str!("../proofs/poisoned-certs/native-calls/4006-host-outside-set.cert");
-    let host = poison.lines().next().unwrap().strip_prefix("|||").unwrap();
+    // The header is `<modes>|<sites>|<marks>|<hosts>`: the host id is the last field.
+    let host = poison.lines().next().unwrap().rsplit('|').next().unwrap();
     assert_eq!(host.parse::<usize>().unwrap(), named);
     assert!(!check(Property::NativeCalls, poison.as_bytes()));
 }

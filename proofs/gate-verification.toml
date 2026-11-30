@@ -1161,6 +1161,16 @@ varies = "sec-proof-chain, aarch64-apple-darwin and ubuntu CI: bounds — 3 patc
 blind = "on the structural wasm leg, a changed instruction the anchor check does not inspect (a representation, a located judge call that is not a copy-on-write judge, an in-place shrink through a call not handed the list) -> .github/workflows/ci-cross-target.yml; on the native leg, a lost release whose recording survives (the native render has no byte check) -> .github/workflows/miri-nightly.yml; a lost bounds check on a heap access outside the index operator, or a lost store at an allocation site other than a list literal, which no witness records -> .github/workflows/wasm-checked-alloc-nightly.yml"
 
 [[gate]]
+path = "scripts/check-reinject-patches-apply.sh"
+reads = "scalar"
+wired_by = ".github/workflows/ci.yml"
+class = "NEGATIVE_TESTED"
+evidence = "#4973 landing (2026-11-30): on develop 98fa700237 it exits 1 naming 17 of 71 patches under proofs/fixtures/*/reinject/ that `git apply --check` refuses (the 17 the nightly reported since 2026-11-09: 2397-fused-fold-borrowed-result, ffi-region-write-without-bounds, exit-other-list, missing-check, consumed-unreleased, host-outside-set, missing-move, mode-lie, mode-lie-matrix, mode-lie-set, runtime-mode-lie, share-after-release, arena-free-doubled, arena-free-lost, fused-release-lost, release-dropped, rc-arm-values-swapped); on fix-4973-reinject-patches, with the 17 re-derived, it exits 0 with 71 of 71."
+measures = "per re-injection patch under proofs/fixtures/*/reinject/, whether `git apply --check` applies it to the tree the PR builds"
+varies = "2026-11-30 (#4973): 17 of 71 refused at develop 98fa700237, 0 of 71 on fix-4973-reinject-patches 4103e71e52"
+blind = "a patch that still applies but no longer re-injects its bug at its site (the base accepted, the patched tree refused) -> scripts/witness-reinject.sh; the same for the heap-check patches -> scripts/wasm-checked-alloc-reinject.sh; a re-injection patch kept outside proofs/fixtures/*/reinject/ (proofs/fixtures/history-replay/ has its own `applies`) -> scripts/check-history-replay-path-rule.sh"
+
+[[gate]]
 path = "scripts/check-build-certifies.sh"
 reads = "scalar"
 wired_by = ".github/workflows/wasm-checked-alloc-nightly.yml"
