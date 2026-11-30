@@ -22,15 +22,27 @@
                                execution, or what a call of it with `n` on
                                top of its stack left in the execution.
 
-   What it does NOT say: that function `alloc` is the allocator and `hp` the
-   heap's start. They are the numbers the statement is given, and they are in
-   no hypothesis of the theorems here: GuardFunction.v's `module_heap` says it
-   of a module, and the file a module's statement is written in
-   (scripts/probe-yardstick/prov_goals.py) proves that lemma BESIDE the
-   statement; the totals count a module's lists only when it is there. And
-   what GuardProv.v's header lists (among it: that a block asked `n` bytes for
-   has twelve and `n`, and everything about an execution that reaches a call
-   which does not return). A function `module_tree` reads no tree for is, to
+     `module_prov`             ONE proposition per module: function `alloc`
+                               of the module is the allocator and `hp` what
+                               its frontier global starts as (GuardFunction.v's
+                               `module_heap`), and the one computation
+                               (`all_ok`) accepted the summaries and the lists.
+     `module_prov_upto`        of a module so stated: the same conclusions about
+                               a run of `f` that has COME TO a listed byte
+                               (GuardProv.v's `exec_r_upto`: nothing is asked
+                               of the call the run may stand in or of any later
+                               one), the allocator's call having come BEFORE
+                               (`alloc_before`).
+
+   What it does NOT say. `prov_module_exec` and `prov_module_all` take the
+   allocator's index and the heap's start as numbers in no hypothesis, speak of
+   whole executions only, and find the allocator's call anywhere in the
+   execution: `module_prov_upto` is the statement that has `module_heap` in its
+   premise and its conclusion, and it is the one a module's file is counted by
+   (scripts/probe-yardstick/prov_goals.py writes `stated : module_prov ...`).
+   And what GuardProv.v's header lists (among it: that a block asked `n` bytes
+   for has twelve and `n`, and that the block is still allocated at the
+   access). A function `module_tree` reads no tree for is, to
    `exec_r`, a function not accounted for. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
@@ -117,6 +129,41 @@ Proof.
     destruct (prov_exec uo bo trees tbl alloc (sm_of Sm) K (tsums_ok_sound Sm Hs)
                 d f Or fuel s tr o E (note_chk want) (note_chk_stk want) t n R Et ER) as [Hnoted _].
     exact (noted_chk _ _ _ want tr Hnoted p k l x v Hw Hx Hn).
+Qed.
+
+(* The same of a run that has COME TO a state `x` standing at a listed byte
+   (GuardProv.v's `exec_r_upto`): only the calls the run met before `x` are
+   asked about, and what the allocator left was left before the run came to
+   `x` (`alloc_before`). *)
+Theorem prov_trees_upto : forall hp Sm f n want,
+  tsums_ok Sm = true ->
+  tprov_ok hp Sm f n want = true ->
+  exists tree,
+    trees f = Some tree
+    /\ forall p k l, In (Z.of_nat p, k, l) want ->
+       (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
+                       /\ forall r, In r l -> exists b, reach_of hp r = Some b /\ off + wd <= b)
+       /\ forall d Or fuel s t1 x,
+            exec_r_upto uo bo trees tbl d f Or fuel s t1 p x ->
+            forall v, nth_error (cstk x) k = Some v ->
+            from (cloc s) (alloc_before uo bo trees tbl alloc d tree Or t1 x)
+                 (alloc_before_sz uo bo trees tbl alloc d tree Or t1 x) l v.
+Proof.
+  intros hp Sm f n want Hs Hp. unfold tprov_ok in Hp.
+  destruct (trees f) as [t|] eqn:Et; [| discriminate Hp].
+  apply andb_prop in Hp. destruct Hp as [Hh Ha].
+  destruct (seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
+  exists t. split; [reflexivity |].
+  intros p k l Hw. split.
+  - exact (within_at_sound hp t p k l (within_all_sound hp t want Hh _ Hw)).
+  - intros d Or fuel s t1 x E v Hn.
+    destruct (prov_upto uo bo trees tbl alloc (sm_of Sm) K (tsums_ok_sound Sm Hs)
+                d f Or fuel s t1 p x E (note_chk want) (note_chk_stk want) t n R Et ER)
+      as (nd & a & Hp & Hnn & Hsim).
+    apply (noted_chk _ _ _ want [(p, x)]) with (p := p) (k := k) (x := x);
+      [| exact Hw | left; reflexivity | exact Hn].
+    intros p' x' [Hx | []]. injection Hx as <- <-.
+    exists nd, a. split; [exact Hp | split; [exact Hnn | exact Hsim]].
 Qed.
 
 End Trees.
@@ -339,3 +386,60 @@ Proof.
 Qed.
 
 Print Assumptions prov_module_all.
+
+(* ══ ONE STATEMENT PER MODULE, UP TO A STATE ═══════════════════════════ *)
+
+(* What a module's file states, as ONE proposition: function `alloc` of the
+   module IS the allocator and `hp` what its frontier global starts as
+   (GuardFunction.v's `module_heap`), and the one computation accepted the
+   summaries and the lists. There is no list without the lemma about the
+   numbers the list was made with. *)
+Definition module_prov (wasm : list Z) (alloc : Z) (K : nat) (hp : Z) (Sm : list entry) (asks : list ask)
+  : Prop :=
+  module_heap wasm alloc hp /\ all_ok wasm alloc K hp Sm asks = true.
+
+(* Of a module so stated. Function `alloc` is the allocator and `hp` the
+   heap's start; and for every listed byte of every listed function: a load
+   or a store starts there that reaches no further past its address than
+   each named source allows; and whenever a run of the function has COME TO
+   that byte -- the calls it met before answered by executions that ended,
+   NOTHING asked of the call it may stand at or of any later one -- the
+   address is one of the named sources: what that parameter held when the
+   function was entered, a constant, or what a call of the allocator left
+   BEFORE the run came there (with `n` on top of its stack, for `SSized n`). *)
+Theorem module_prov_upto : forall wasm alloc K hp Sm asks,
+  module_prov wasm alloc K hp Sm asks ->
+  module_heap wasm alloc hp
+  /\ forall f n want, In (f, n, want) asks ->
+     params_of_module wasm f = Some n
+     /\ exists tree,
+       module_tree wasm f = Some tree
+       /\ forall p k l, In (Z.of_nat p, k, l) want ->
+          (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
+                          /\ forall r, In r l -> exists b, reach_of hp r = Some b /\ off + wd <= b)
+          /\ forall uo bo tbl d Or fuel s t1 x,
+               exec_r_upto uo bo (tab (module_trees wasm)) tbl d f Or fuel s t1 p x ->
+               forall v, nth_error (cstk x) k = Some v ->
+               from (cloc s)
+                    (alloc_before uo bo (tab (module_trees wasm)) tbl alloc d tree Or t1 x)
+                    (alloc_before_sz uo bo (tab (module_trees wasm)) tbl alloc d tree Or t1 x) l v.
+Proof.
+  intros wasm alloc K hp Sm asks [Hheap H]. split; [exact Hheap |].
+  intros f n want Hin. unfold all_ok in H. cbv zeta in H.
+  apply andb_prop in H. destruct H as [Hs Hp]. rewrite forallb_forall in Hp.
+  specialize (Hp (f, n, want) Hin). cbn [fst snd] in Hp.
+  apply andb_prop in Hp. destruct Hp as [Hn Hp]. split.
+  - unfold params_ok in Hn. unfold params_of_module.
+    destruct (params_from (module_sigs wasm) f) as [m|]; [| discriminate Hn].
+    apply Nat.eqb_eq in Hn. subst m. reflexivity.
+  - destruct (prov_trees_upto (fun _ _ => 0) (fun _ _ _ => 0) (tab (module_trees wasm)) [] alloc K hp Sm f n want Hs Hp)
+      as (tree & Ht & H0).
+    exists tree. split; [exact (module_trees_sound wasm f tree (tab_in (module_trees wasm) f tree Ht)) |].
+    intros p k l Hw. split; [exact (proj1 (H0 p k l Hw)) |].
+    intros uo bo tbl d Or fuel s t1 x E v Hv.
+    destruct (prov_trees_upto uo bo (tab (module_trees wasm)) tbl alloc K hp Sm f n want Hs Hp) as (tree' & Ht' & H).
+    rewrite Ht in Ht'. injection Ht' as <-.
+    exact (proj2 (H p k l Hw) d Or fuel s t1 x E v Hv).
+Qed.
+
+Print Assumptions module_prov_upto.

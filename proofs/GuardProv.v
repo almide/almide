@@ -62,6 +62,21 @@
                     it is 48 or less: never a byte of the free lists' table,
                     which is the thirteen words from 48 (`reach_const`).
 
+     `frame_prov_upto` / `prov_upto` / `prov_frame_upto`   the same of a run
+                    that has COME TO a state `x`: only the calls the run met
+                    before `x`, answered by then, are asked about (each by an
+                    execution of the callee that ended: `exec_r_upto`), and
+                    nothing is asked of the call the run may stand at in `x`
+                    or of any later one. A machine that stops inside a call
+                    (a trap, an exit) has come to every state before it, so
+                    the accesses before a call that never returns are spoken
+                    of. `SFresh` and `SSized n` are then read as
+                    `alloc_before`: what a call of the allocator left BEFORE
+                    the run came to `x` (the call was answered by then; or it
+                    is in the run of a function called and returned by then).
+                    `alloc_before_in`: of a whole execution this says no less
+                    than `prov_exec`.
+
    `propose`, `collect` and `note_col` compute what to state (summaries, the
    accesses to list). Nothing is proved of them and nothing rests on them:
    what they return is checked by `sums_ok` and `prov_ok`.
@@ -73,12 +88,16 @@
    live at the access (a release is not looked for: not by a call in between,
    and not by the function itself, so an access just after the function's own
    release of the block, or through an address a growing routine has moved
-   away from, is listed all the same). That the allocator's call came BEFORE
-   the access is not in the statement either (`alloc_in` finds it somewhere in
-   the execution). And of an execution that reaches a call which does not
-   return, NOTHING is said, the accesses before that call included: `exec_r`
-   asks every call for its end state (a trap has none), and there is no form
-   of the theorem "up to that state". A
+   away from, is listed all the same). In the theorems about a WHOLE
+   execution (`prov_exec`, `prov_frame_exec`) the allocator's call is found
+   somewhere in the execution (`alloc_in`), and of an execution that reaches a
+   call which does not return they say nothing (`exec_r` asks every call for
+   its end state; a trap has none): the forms "up to a state" above are the
+   ones that say the call came before the access, and that speak of the
+   accesses before a call that never returns. What those still ask: that the
+   calls ANSWERED before the state were answered by executions of the callees
+   that ended (so of a callee's own run that stops, it is the callee's
+   instance of the theorem that speaks, not the caller's). A
    parameter's entry value is whatever the caller passed. An access listed
    under two sizes is within the smaller. That `hp` is the heap's start is
    not said here (GuardFunction.v's `module_heap` says it of a module, and a
@@ -1143,9 +1162,365 @@ Proof.
   split; [exact Hh |]. intros l sf v rest Ho Hx Hk. exact (exit_sound R o sf l v rest Hp Ho Hx Hk).
 Qed.
 
+(* ── up to a state ──
+
+   `frame_prov` asks an answer of every call the run comes to. A machine may
+   stop inside a call: that call has no answer, and nor have the calls after
+   it. Here the same is said of the states the run has come to while it had
+   made at most `N` calls, and only the calls answered by then are asked
+   about. Of a state that has made more, and of what the run ends in when
+   that has made more, nothing is said. *)
+
+Section Upto.
+
+Variable N : nat.
+
+Definition olive (o : outcome) : Prop :=
+  match o with
+  | ONext s' => (cev s' <= N)%nat
+  | OBr _ s' => (cev s' <= N)%nat
+  | ORet s' => (cev s' <= N)%nat
+  | _ => True
+  end.
+
+Definition calls_ok_upto (cs : list (nat * Z * nat * nat)) (t : trace) : Prop :=
+  forall q x np y, In (q, x, np, 1%nat) cs -> In (q, y) t -> (S (cev y) <= N)%nat ->
+  call_ok x np (cstk y) (oval O (cev y) 0%nat).
+
+Definition noted_upto (t : trace) : Prop :=
+  forall p x, In (p, x) t -> (cev x <= N)%nat -> exists n a, npos n = p /\ note n a <> None /\ sim a x.
+
+Lemma noted_upto_one : forall n a f0 s,
+  note n a = Some f0 -> ((cev s <= N)%nat -> sim a s) -> noted_upto [(npos n, s)].
+Proof.
+  intros n a f0 s Hn Hs p x [Hx | []] Hl. injection Hx as <- <-.
+  exists n, a. split; [reflexivity |]. split; [rewrite Hn; discriminate | exact (Hs Hl)].
+Qed.
+
+Lemma noted_upto_app : forall t1 t2, noted_upto t1 -> noted_upto t2 -> noted_upto (t1 ++ t2).
+Proof.
+  intros t1 t2 H1 H2 p x Hx Hl. apply in_app_or in Hx.
+  destruct Hx as [Hx | Hx]; [exact (H1 p x Hx Hl) | exact (H2 p x Hx Hl)].
+Qed.
+
+Lemma olive_leave_at : forall res oc s1,
+  olive (leave_at res oc s1) -> leave_at res oc s1 = OTrap \/ (cev s1 <= N)%nat.
+Proof.
+  intros res oc s1 H. unfold leave_at in *.
+  destruct (arity res <=? length (cstk s1))%nat; [right; exact H | left; reflexivity].
+Qed.
+
+(* A list that ended in a state that had made at most `N` calls was entered
+   in one. *)
+Lemma run_end_upto : forall f ns s t o sb,
+  run uo bo O f ns s = (t, o) -> outst o sb -> (cev sb <= N)%nat -> (cev s <= N)%nat.
+Proof.
+  intros f ns s t o sb E Ho Hl.
+  destruct (run_calls_rise uo bo O f ns s t o E) as (_ & _ & H3 & _). specialize (H3 sb Ho). lia.
+Qed.
+
+Lemma post_leave_upto : forall res oa oc nrm brs rets ob (E : list ast) (B : list (nat * ast)) (Rt : list ast),
+  (olive ob -> post3 nrm brs rets ob) ->
+  (forall sb, outst ob sb -> (cev sb <= N)%nat -> stk_sim oa oc) ->
+  (forall e, In e (opt nrm ++ here brs) -> In e E) ->
+  (forall b, In b (outer_brs brs) -> In b B) ->
+  (forall e, In e rets -> In e Rt) ->
+  olive (leave res oc ob) -> post3 (sjoins (map (aleave res oa) E)) B Rt (leave res oc ob).
+Proof.
+  intros res oa oc nrm brs rets ob E B Rt Hp Ho HE HB HR Hol.
+  destruct ob as [s1 | [|l] s1 | s1 | |]; cbn [leave] in Hol |- *.
+  - destruct (olive_leave_at res oc s1 Hol) as [Et | Hl]; [rewrite Et; exact I |].
+    exact (post_leave res oa oc nrm brs rets (ONext s1) E B Rt (Hp Hl) (Ho s1 eq_refl Hl) HE HB HR).
+  - destruct (olive_leave_at res oc s1 Hol) as [Et | Hl]; [rewrite Et; exact I |].
+    exact (post_leave res oa oc nrm brs rets (OBr 0%nat s1) E B Rt (Hp Hl) (Ho s1 eq_refl Hl) HE HB HR).
+  - exact (post_leave res oa oc nrm brs rets (OBr (S l) s1) E B Rt (Hp Hol) (Ho s1 eq_refl Hol) HE HB HR).
+  - exact (post_leave res oa oc nrm brs rets (ORet s1) E B Rt (Hp Hol) (Ho s1 eq_refl Hol) HE HB HR).
+  - exact I.
+  - exact I.
+Qed.
+
+Definition list_up (f : nat) : Prop :=
+  forall ns a R s tr o, seqa an1 ns a = Some R -> ((cev s <= N)%nat -> sim a s) ->
+  run uo bo O f ns s = (tr, o) -> calls_ok_upto (calls ns) tr ->
+  (olive o -> post R o) /\ noted_upto tr.
+
+Definition node_up (f : nat) : Prop :=
+  forall n a R s tr o, an1 n a = Some R -> ((cev s <= N)%nat -> sim a s) ->
+  node_run uo bo O (run uo bo O f) n s = (tr, o) -> calls_ok_upto (calls1 n) tr ->
+  (olive o -> post R o) /\ noted_upto tr.
+
+Lemma node_up_step : forall f, list_up f -> node_up f.
+Proof.
+  intros f IH n a R s tr o Ha Hs E Hc.
+  destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos lb | pos lb
+                | pos ls d | pos | pos | pos fx np nr | pos np nr wm].
+  - (* not control *)
+    cbn [an1] in Ha. destruct (note (NPlain pos i) a) as [f0|] eqn:En; [| discriminate Ha].
+    cbn [node_run] in E. injection E as <- <-.
+    split; [| exact (noted_upto_one _ a f0 s En Hs)].
+    destruct (aplain i a) as [a'|] eqn:Ei; [| discriminate Ha]. injection Ha as <-.
+    cbn [post]. destruct (pstep1 uo bo i s) as [s'|] eqn:Ep; [| intros _; exact I].
+    intro Hol. cbn [olive] in Hol. rewrite (pstep1_cev uo bo i s s' Ep) in Hol.
+    exists a'. split; [reflexivity | exact (aplain_sound i a a' s s' Ei (Hs Hol) Ep)].
+  - (* a block *)
+    rewrite an1_block in Ha. destruct (note (NBlock pos res body) a) as [f0|] eqn:En; [| discriminate Ha].
+    destruct (seqa an1 body (mkA (alocs a) [])) as [[[[nrm brs] rets] fs]|] eqn:Eb; [| discriminate Ha].
+    injection Ha as <-.
+    cbn [node_run] in E. destruct (run uo bo O f body (with_stk s [])) as [t ob] eqn:Er. injection E as <- <-.
+    destruct (IH body (mkA (alocs a) []) (nrm, brs, rets, fs) (with_stk s []) t ob Eb
+                (fun Hl => conj (proj1 (Hs Hl)) I) Er (fun q x np y Hq Hy => Hc q x np y Hq (or_intror Hy))) as [Hp Hh].
+    split.
+    + cbn [post] in Hp |- *.
+      apply (post_leave_upto res (astk a) (cstk s) nrm brs rets ob); [exact Hp | | | |];
+        try (intros e He; exact He).
+      intros sb Hsb Hl. exact (proj2 (Hs (run_end_upto f body (with_stk s []) t ob sb Er Hsb Hl))).
+    + exact (noted_upto_app [(pos, s)] t (noted_upto_one _ a f0 s En Hs) Hh).
+  - (* a loop *)
+    rewrite an1_loop in Ha. destruct (note (NLoop pos res body) a) as [f0|] eqn:En; [| discriminate Ha].
+    remember (iter (S K) (fun i => seqa an1 body (mkA i [])) (alocs a)) as inv eqn:Einv.
+    destruct (lle (alocs a) inv) eqn:Hle; [| discriminate Ha].
+    destruct (seqa an1 body (mkA inv [])) as [[[[nrm brs] rets] fs]|] eqn:Eb; [| discriminate Ha].
+    destruct (forallb (fun e : ast => lle (alocs e) inv) (here brs)) eqn:Hback; [| discriminate Ha].
+    injection Ha as <-.
+    cbn [node_run] in E. destruct (run uo bo O f body (with_stk s [])) as [t ob] eqn:Er.
+    assert (Hpre : exists rest0, tr = (pos, s) :: t ++ rest0).
+    { destruct ob as [s1 | [|l] s1 | s1 | |]; try (injection E as <- _; exists []; rewrite app_nil_r; reflexivity).
+      destruct (run uo bo O f [NLoop pos res body] (with_stk s1 (cstk s))) as [t2 o2].
+      injection E as <- _. exists t2. reflexivity. }
+    assert (Hcb : calls_ok_upto (calls body) t).
+    { destruct Hpre as [rest0 ->]. intros q x np y Hq Hy. apply (Hc q x np y Hq).
+      right. apply in_or_app. left. exact Hy. }
+    destruct (IH body (mkA inv []) (nrm, brs, rets, fs) (with_stk s []) t ob Eb
+                (fun Hl => conj (lle_sound _ _ _ Hle (proj1 (Hs Hl))) I) Er Hcb) as [Hp Hh].
+    assert (Hin_s : forall sb, outst ob sb -> (cev sb <= N)%nat -> (cev s <= N)%nat).
+    { intros sb Hsb Hl. exact (run_end_upto f body (with_stk s []) t ob sb Er Hsb Hl). }
+    cbn [post] in Hp |- *.
+    destruct ob as [s1 | [|l] s1 | s1 | |].
+    2: { (* a branch to the loop: its body again *)
+         destruct (run uo bo O f [NLoop pos res body] (with_stk s1 (cstk s))) as [t2 o2] eqn:E2.
+         injection E as <- <-.
+         cbn [post3 olive] in Hp.
+         assert (Ha2 : an1 (NLoop pos res body) (mkA inv (astk a))
+                       = Some (option_map (aleave res (astk a)) nrm, outer_brs brs, rets, f0 ++ fs)).
+         { rewrite an1_loop. rewrite (Hnote (NLoop pos res body) inv a), En. cbn [alocs astk].
+           rewrite (iter_stable K (fun i => seqa an1 body (mkA i [])) inv nrm brs rets fs Eb Hback).
+           rewrite lle_refl, Eb, Hback. reflexivity. }
+         destruct (seqa_one _ _ _ _ _ _ Ha2) as (nrm' & brs' & rets' & fs' & ER' & HR').
+         assert (Hc2 : calls_ok_upto (calls [NLoop pos res body]) t2).
+         { intros q x np y Hq Hy. apply (Hc q x np y (pcalls_one _ _ Hq)).
+           right. apply in_or_app. right. exact Hy. }
+         assert (Hs2 : (cev (with_stk s1 (cstk s)) <= N)%nat -> sim (mkA inv (astk a)) (with_stk s1 (cstk s))).
+         { intro Hl. cbn [with_stk cev] in Hl. destruct (Hp Hl) as (e & Hin & He). split.
+           - rewrite forallb_forall in Hback. exact (lle_sound _ _ _ (Hback e (here_in _ _ Hin)) (proj1 He)).
+           - exact (proj2 (Hs (Hin_s s1 eq_refl Hl))). }
+         destruct (IH [NLoop pos res body] (mkA inv (astk a)) (nrm', brs', rets', fs')
+                     (with_stk s1 (cstk s)) t2 o2 ER' Hs2 E2 Hc2) as [Hp2 Hh2].
+         split; [intro Hol; exact (HR' o2 (Hp2 Hol)) |].
+         apply (noted_upto_app [(pos, s)] (t ++ t2) (noted_upto_one _ a f0 s En Hs)).
+         exact (noted_upto_app t t2 Hh Hh2). }
+    all: injection E as <- <-;
+      (split; [| exact (noted_upto_app [(pos, s)] t (noted_upto_one _ a f0 s En Hs) Hh)]);
+      cbn [leave]; cbn [post3 olive] in Hp; try (intros _; exact I).
+    + intro Hol. destruct (olive_leave_at res (cstk s) s1 Hol) as [Et | Hl]; [rewrite Et; exact I |].
+      destruct (Hp Hl) as (e & -> & He). cbn [option_map].
+      destruct (aleave_sound res (astk a) (cstk s) e s1 He (proj2 (Hs (Hin_s s1 eq_refl Hl))))
+        as [-> | (s2 & -> & H2)]; [exact I |].
+      exists (aleave res (astk a) e). split; [reflexivity | exact H2].
+    + intro Hol. destruct (Hp Hol) as (e & Hin & He). exists e. split; [exact (outer_in _ _ _ Hin) | exact He].
+    + intro Hol. destruct (Hp Hol) as (e & Hin & He). exists e. split; [exact Hin | exact He].
+  - (* an if *)
+    rewrite an1_if in Ha. destruct (note (NIf pos res he thn els) a) as [f0|] eqn:En; [| discriminate Ha].
+    pose proof (noted_upto_one _ a f0 s En Hs) as Hn0.
+    destruct (astk a) as [|ac sta] eqn:Eas; [discriminate Ha |].
+    destruct (seqa an1 thn (mkA (alocs a) [])) as [[[[n1 b1] r1] f1]|] eqn:E1; [| discriminate Ha].
+    destruct (seqa an1 els (mkA (alocs a) [])) as [[[[n2 b2] r2] f2]|] eqn:E2; [| discriminate Ha].
+    injection Ha as <-.
+    cbn [node_run] in E.
+    destruct (cstk s) as [|c st] eqn:Ecs.
+    { injection E as <- <-. split; [intros _; exact I | exact Hn0]. }
+    assert (Hk : (cev s <= N)%nat -> stk_sim sta st).
+    { intro Hl. pose proof (proj2 (Hs Hl)) as Hk. rewrite Eas, Ecs in Hk. exact (proj2 Hk). }
+    destruct (u32 c =? 0).
+    + destruct (run uo bo O f els (with_stk s [])) as [t ob] eqn:Er. injection E as <- <-.
+      destruct (IH els (mkA (alocs a) []) (n2, b2, r2, f2) (with_stk s []) t ob E2
+                  (fun Hl => conj (proj1 (Hs Hl)) I) Er
+                  (fun q x np y Hq Hy => Hc q x np y (in_or_app _ _ _ (or_intror Hq)) (or_intror Hy)))
+        as [Hp Hh].
+      split; [| exact (noted_upto_app [(pos, s)] t Hn0 Hh)].
+      cbn [post] in Hp |- *. apply (post_leave_upto res sta st n2 b2 r2 ob); [exact Hp | | | |].
+      * intros sb Hsb Hl. exact (Hk (run_end_upto f els (with_stk s []) t ob sb Er Hsb Hl)).
+      * intros e He. apply in_or_app. right. exact He.
+      * intros b Hb. apply in_or_app. right. exact Hb.
+      * intros e He. apply in_or_app. right. exact He.
+    + destruct (run uo bo O f thn (with_stk s [])) as [t ob] eqn:Er. injection E as <- <-.
+      destruct (IH thn (mkA (alocs a) []) (n1, b1, r1, f1) (with_stk s []) t ob E1
+                  (fun Hl => conj (proj1 (Hs Hl)) I) Er
+                  (fun q x np y Hq Hy => Hc q x np y (in_or_app _ _ _ (or_introl Hq)) (or_intror Hy)))
+        as [Hp Hh].
+      split; [| exact (noted_upto_app [(pos, s)] t Hn0 Hh)].
+      cbn [post] in Hp |- *. apply (post_leave_upto res sta st n1 b1 r1 ob); [exact Hp | | | |].
+      * intros sb Hsb Hl. exact (Hk (run_end_upto f thn (with_stk s []) t ob sb Er Hsb Hl)).
+      * intros e He. apply in_or_app. left. exact He.
+      * intros b Hb. apply in_or_app. left. exact Hb.
+      * intros e He. apply in_or_app. left. exact He.
+  - (* br *)
+    cbn [an1] in Ha. destruct (note (NBr pos lb) a) as [f0|] eqn:En; [| discriminate Ha]. injection Ha as <-.
+    cbn [node_run] in E. injection E as <- <-. split; [| exact (noted_upto_one _ a f0 s En Hs)].
+    intro Hol. exists a. split; [left; reflexivity | exact (Hs Hol)].
+  - (* br_if *)
+    cbn [an1] in Ha. destruct (note (NBrIf pos lb) a) as [f0|] eqn:En; [| discriminate Ha].
+    pose proof (noted_upto_one _ a f0 s En Hs) as Hn0.
+    destruct (astk a) as [|ac sta] eqn:Eas; [discriminate Ha |]. injection Ha as <-.
+    cbn [node_run] in E.
+    destruct (cstk s) as [|c st] eqn:Ecs.
+    { injection E as <- <-. split; [intros _; exact I | exact Hn0]. }
+    assert (Hs' : (cev s <= N)%nat -> sim (mkA (alocs a) sta) (with_stk s st)).
+    { intro Hl. destruct (Hs Hl) as [Hl0 Hk]. rewrite Eas, Ecs in Hk. split; [exact Hl0 | exact (proj2 Hk)]. }
+    destruct (u32 c =? 0); injection E as <- <-; (split; [| exact Hn0]); intro Hol.
+    + exists (mkA (alocs a) sta). split; [reflexivity | exact (Hs' Hol)].
+    + exists (mkA (alocs a) sta). split; [left; reflexivity | exact (Hs' Hol)].
+  - (* br_table *)
+    cbn [an1] in Ha. destruct (note (NBrTable pos ls d) a) as [f0|] eqn:En; [| discriminate Ha].
+    pose proof (noted_upto_one _ a f0 s En Hs) as Hn0.
+    destruct (astk a) as [|ac sta] eqn:Eas; [discriminate Ha |]. injection Ha as <-.
+    cbn [node_run] in E.
+    destruct (cstk s) as [|c st] eqn:Ecs.
+    { injection E as <- <-. split; [intros _; exact I | exact Hn0]. }
+    injection E as <- <-. split; [| exact Hn0]. intro Hol.
+    destruct (Hs Hol) as [Hl0 Hk]. rewrite Eas, Ecs in Hk.
+    exists (mkA (alocs a) sta). split; [exact (brtable_in ls d _ _) | split; [exact Hl0 | exact (proj2 Hk)]].
+  - (* return *)
+    cbn [an1] in Ha. destruct (note (NReturn pos) a) as [f0|] eqn:En; [| discriminate Ha]. injection Ha as <-.
+    cbn [node_run] in E. injection E as <- <-. split; [| exact (noted_upto_one _ a f0 s En Hs)].
+    intro Hol. exists a. split; [left; reflexivity | exact (Hs Hol)].
+  - (* unreachable *)
+    cbn [an1] in Ha. destruct (note (NUnreachable pos) a) as [f0|] eqn:En; [| discriminate Ha]. injection Ha as <-.
+    cbn [node_run] in E. injection E as <- <-.
+    split; [intros _; exact I | exact (noted_upto_one _ a f0 s En Hs)].
+  - (* a call: asked about only when it was answered by then *)
+    cbn [an1] in Ha. destruct (note (NCall pos fx np nr) a) as [f0|] eqn:En; [| discriminate Ha]. injection Ha as <-.
+    cbn [node_run] in E. injection E as <- <-. split; [| exact (noted_upto_one _ a f0 s En Hs)].
+    cbn [post post3]. destruct (np <=? length (cstk s))%nat; [| intros _; exact I].
+    intro Hol. cbn [olive cev] in Hol.
+    assert (Hls : (cev s <= N)%nat) by lia.
+    eexists. split; [reflexivity |]. destruct (Hs Hls) as [Hl Hk]. split; [exact Hl |].
+    cbn [astk cstk]. unfold pushed, results.
+    destruct (Nat.eqb nr 1) eqn:Enr.
+    + apply Nat.eqb_eq in Enr. subst nr. cbn [seq map app stk_sim]. split.
+      * apply (acall_sound fx np (astk a) (cstk s)); [| exact Hk].
+        apply (Hc pos fx np s); [left; reflexivity | left; reflexivity | exact Hol].
+      * exact (stk_sim_skipn np _ _ Hk).
+    + apply stk_sim_tops. exact (stk_sim_skipn np _ _ Hk).
+  - (* another instruction *)
+    cbn [an1] in Ha. destruct (note (NOther pos np nr wm) a) as [f0|] eqn:En; [| discriminate Ha]. injection Ha as <-.
+    cbn [node_run] in E. injection E as <- <-. split; [| exact (noted_upto_one _ a f0 s En Hs)].
+    cbn [post post3]. destruct (np <=? length (cstk s))%nat; [| intros _; exact I].
+    intro Hol. cbn [olive cev] in Hol.
+    assert (Hls : (cev s <= N)%nat) by lia.
+    eexists. split; [reflexivity |]. destruct (Hs Hls) as [Hl Hk]. split; [exact Hl |].
+    cbn [astk cstk]. unfold results. apply stk_sim_tops. exact (stk_sim_skipn np _ _ Hk).
+Qed.
+
+Lemma up_fuel : forall f, list_up f.
+Proof.
+  induction f as [|f IH]; intros ns a R s tr o Ha Hs E Hc.
+  - cbn [run] in E. injection E as <- <-.
+    split; [intros _; destruct R as [[[nrm brs] rets] fs]; exact I | intros p x []].
+  - destruct ns as [|n r].
+    + cbn [run] in E. injection E as <- <-. cbn [seqa] in Ha. injection Ha as <-.
+      split; [intro Hol; exists a; split; [reflexivity | exact (Hs Hol)] | intros p x []].
+    + cbn [run] in E. cbn [seqa] in Ha.
+      destruct (node_run uo bo O (run uo bo O f) n s) as [t1 o1] eqn:E1.
+      destruct (an1 n a) as [[[[nrm1 b1] r1] f1]|] eqn:A1; [| discriminate Ha].
+      destruct o1 as [s1 | l1 s1 | s1 | |].
+      * (* it goes on *)
+        destruct (run uo bo O f r s1) as [t2 o2] eqn:E2. injection E as <- <-.
+        destruct (node_up_step f IH n a (nrm1, b1, r1, f1) s t1 (ONext s1) A1 Hs E1
+                    (fun q x np y Hq Hy => Hc q x np y (pcalls_first _ _ _ Hq) (in_or_app _ _ _ (or_introl Hy))))
+          as [Hp1 Hh1].
+        cbn [post post3 olive] in Hp1.
+        destruct (Nat.le_gt_cases (cev s1) N) as [Hl1 | Hd1].
+        -- destruct (Hp1 Hl1) as (a1 & -> & Hs1).
+           destruct (seqa an1 r a1) as [[[[nrm2 b2] r2] f2]|] eqn:A2; [| discriminate Ha]. injection Ha as <-.
+           destruct (IH r a1 (nrm2, b2, r2, f2) s1 t2 o2 A2 (fun _ => Hs1) E2
+                       (fun q x np y Hq Hy => Hc q x np y (pcalls_rest _ _ _ Hq) (in_or_app _ _ _ (or_intror Hy))))
+             as [Hp2 Hh2].
+           split; [| exact (noted_upto_app t1 t2 Hh1 Hh2)].
+           intro Hol. specialize (Hp2 Hol).
+           cbn [post] in Hp2 |- *. destruct o2 as [s2 | l2 s2 | s2 | |]; cbn [post3] in Hp2 |- *; try exact I.
+           ++ exact Hp2.
+           ++ destruct Hp2 as (e & Hin & He). exists e. split; [apply in_or_app; right; exact Hin | exact He].
+           ++ destruct Hp2 as (e & Hin & He). exists e. split; [apply in_or_app; right; exact Hin | exact He].
+        -- (* the rest runs past the calls asked about: nothing is said of it *)
+           destruct (run_calls_rise uo bo O f r s1 t2 o2 E2) as (Hr1 & _ & Hr3 & _).
+           split.
+           ++ intro Hol. destruct R as [[[nrm brs] rets] fs].
+              destruct o2 as [s2 | l2 s2 | s2 | |]; cbn [olive] in Hol; cbn [post post3]; try exact I;
+                exfalso; pose proof (Hr3 s2 eq_refl); lia.
+           ++ intros p x Hin Hl. apply in_app_or in Hin. destruct Hin as [Hin | Hin]; [exact (Hh1 p x Hin Hl) |].
+              exfalso. pose proof (Hr1 p x Hin). lia.
+      * (* a branch *)
+        injection E as <- <-.
+        destruct (node_up_step f IH n a (nrm1, b1, r1, f1) s t1 (OBr l1 s1) A1 Hs E1
+                    (fun q x np y Hq Hy => Hc q x np y (pcalls_first _ _ _ Hq) Hy)) as [Hp1 Hh1].
+        split; [| exact Hh1]. cbn [post post3 olive] in Hp1.
+        destruct nrm1 as [a1|].
+        -- destruct (seqa an1 r a1) as [[[[nrm2 b2] r2] f2]|]; [| discriminate Ha]. injection Ha as <-.
+           intro Hol. destruct (Hp1 Hol) as (e & Hin & He).
+           exists e. split; [apply in_or_app; left; exact Hin | exact He].
+        -- injection Ha as <-. intro Hol. destruct (Hp1 Hol) as (e & Hin & He).
+           exists e. split; [exact Hin | exact He].
+      * (* a return *)
+        injection E as <- <-.
+        destruct (node_up_step f IH n a (nrm1, b1, r1, f1) s t1 (ORet s1) A1 Hs E1
+                    (fun q x np y Hq Hy => Hc q x np y (pcalls_first _ _ _ Hq) Hy)) as [Hp1 Hh1].
+        split; [| exact Hh1]. cbn [post post3 olive] in Hp1.
+        destruct nrm1 as [a1|].
+        -- destruct (seqa an1 r a1) as [[[[nrm2 b2] r2] f2]|]; [| discriminate Ha]. injection Ha as <-.
+           intro Hol. destruct (Hp1 Hol) as (e & Hin & He).
+           exists e. split; [apply in_or_app; left; exact Hin | exact He].
+        -- injection Ha as <-. intro Hol. destruct (Hp1 Hol) as (e & Hin & He).
+           exists e. split; [exact Hin | exact He].
+      * injection E as <- <-.
+        destruct (node_up_step f IH n a (nrm1, b1, r1, f1) s t1 OTrap A1 Hs E1
+                    (fun q x np y Hq Hy => Hc q x np y (pcalls_first _ _ _ Hq) Hy)) as [_ Hh1].
+        split; [intros _; destruct R as [[[nrm brs] rets] fs]; exact I | exact Hh1].
+      * injection E as <- <-.
+        destruct (node_up_step f IH n a (nrm1, b1, r1, f1) s t1 OFuel A1 Hs E1
+                    (fun q x np y Hq Hy => Hc q x np y (pcalls_first _ _ _ Hq) Hy)) as [_ Hh1].
+        split; [intros _; destruct R as [[[nrm brs] rets] fs]; exact I | exact Hh1].
+Qed.
+
+End Upto.
+
+(* The run has come to `x` (the events before it: `t1`). Only the calls the
+   run met BEFORE `x` are asked about; of the call `x` may stand at, and of
+   everything after, nothing is. Then a description `note` accepted where
+   `x` stands holds of `x`. *)
+Theorem frame_prov_upto : forall tree n R fuel s tr o t1 p x t2,
+  seqa an1 tree (init n) = Some R ->
+  (forall i, cloc s (Z.of_nat i) = loc0 (Z.of_nat i)) ->
+  run uo bo O fuel tree s = (tr, o) ->
+  tr = t1 ++ (p, x) :: t2 ->
+  (forall q c np y, In (q, c, np, 1%nat) (calls tree) -> In (q, y) t1 ->
+     (S (cev y) <= cev x)%nat -> call_ok c np (cstk y) (oval O (cev y) 0%nat)) ->
+  exists nd a, npos nd = p /\ note nd a <> None /\ sim a x.
+Proof.
+  intros tree n R fuel s tr o t1 p x t2 Ha H0 E Etr Hc.
+  assert (Hcu : calls_ok_upto (cev x) (calls tree) tr).
+  { intros q c np y Hq Hy Hlt. apply (Hc q c np y Hq); [| exact Hlt].
+    rewrite Etr in Hy. apply in_app_or in Hy. destruct Hy as [Hy | [Hy | Hy]]; [exact Hy | |].
+    - injection Hy as _ <-. lia.
+    - destruct (run_calls_rise uo bo O fuel tree s tr o E) as (_ & H2 & _).
+      specialize (H2 t1 p x t2 Etr q y Hy). lia. }
+  destruct (up_fuel (cev x) fuel tree (init n) R s tr o Ha (fun _ => init_sim n s H0) E Hcu) as [_ Hh].
+  apply (Hh p x); [rewrite Etr; apply in_or_app; right; left; reflexivity | lia].
+Qed.
+
 End Prov.
 
 Print Assumptions frame_prov.
+Print Assumptions frame_prov_upto.
 
 (* ══ WHAT `note` IS ════════════════════════════════════════════════════ *)
 
@@ -1435,9 +1810,146 @@ Proof.
     + destruct Himp as (_ & Hnone & _). rewrite Htx in Hnone. discriminate Hnone.
 Qed.
 
+(* ── up to a state ──
+
+   `exec_r` is of a function's whole run, and of calls that all returned.
+   Here the run of `f` has COME TO a state `x` (the events before it: `t1`),
+   and only the calls it met before `x` that had been answered by then are
+   accounted for, each by an execution of the callee that ended. Nothing is
+   asked of the call the run may stand at in `x` (it may never return: a
+   trap, an exit), nor of anything after it. *)
+Definition exec_r_upto (d : nat) (f : Z) (Or : orc) (fuel : nat) (s : cst) (t1 : trace) (p : nat) (x : cst)
+  : Prop :=
+  exists tree tr o t2,
+    trees f = Some tree
+    /\ run uo bo Or fuel tree s = (tr, o)
+    /\ tr = t1 ++ (p, x) :: t2
+    /\ forall q c np nr y, In (q, c, np, nr) (calls tree) -> In (q, y) t1 -> (S (cev y) <= cev x)%nat ->
+         (np <= length (cstk y))%nat
+         /\ ((0 <= c
+              /\ exists O' fuel' s' tr' o' sf,
+                   exec_r uo bo trees tbl d c O' fuel' s' tr' o'
+                   /\ entered np y s' /\ outst o' sf /\ handed_back Or nr y sf)
+             \/ (c < 0
+                 /\ exists t O' fuel' s' tr' o' sf,
+                      In t tbl /\ exec_r uo bo trees tbl d t O' fuel' s' tr' o'
+                      /\ cmem s' = cmem y /\ cglo s' = cglo y /\ outst o' sf
+                      /\ omem Or (cev y) = cmem sf /\ oglo Or (cev y) = cglo sf)
+             \/ (0 <= c /\ trees c = None /\ oglo Or (cev y) = cglo y)).
+
+(* Every state of a whole execution is one it has come to. *)
+Lemma exec_r_is_upto : forall d f Or fuel s tr o t1 p x t2,
+  exec_r uo bo trees tbl (S d) f Or fuel s tr o -> tr = t1 ++ (p, x) :: t2 ->
+  exec_r_upto d f Or fuel s t1 p x.
+Proof.
+  intros d f Or fuel s tr o t1 p x t2 H Etr. cbn [exec_r] in H. destruct H as (tree & Ht & Er & Hc).
+  exists tree, tr, o, t2. split; [exact Ht |]. split; [exact Er |]. split; [exact Etr |].
+  intros q c np nr y Hq Hy _. apply (Hc q c np nr y Hq). rewrite Etr. apply in_or_app. left. exact Hy.
+Qed.
+
+(* What a call of the allocator left BEFORE the run came to `x`: a call among
+   the events before `x`, answered by then; or a call in the run of a
+   function called there, which had returned by then. *)
+Definition alloc_before (d : nat) (tree : list node) (Or : orc) (t1 : trace) (x : cst) (v : Z) : Prop :=
+  (exists q np y,
+     In (q, alloc, np, 1%nat) (calls tree) /\ In (q, y) t1 /\ (S (cev y) <= cev x)%nat
+     /\ v = oval Or (cev y) 0%nat)
+  \/ (exists q c np y O' fuel' s' tr' o' sf,
+        In (q, c, np, 1%nat) (calls tree) /\ In (q, y) t1 /\ (S (cev y) <= cev x)%nat
+        /\ exec_r uo bo trees tbl d c O' fuel' s' tr' o'
+        /\ entered np y s' /\ outst o' sf /\ handed_back Or 1%nat y sf
+        /\ alloc_in d c O' fuel' s' tr' o' v).
+
+(* The same, with the size the allocator was asked for. *)
+Definition alloc_before_sz (d : nat) (tree : list node) (Or : orc) (t1 : trace) (x : cst) (n v : Z) : Prop :=
+  (exists q np y rest,
+     In (q, alloc, np, 1%nat) (calls tree) /\ In (q, y) t1 /\ (S (cev y) <= cev x)%nat
+     /\ v = oval Or (cev y) 0%nat /\ cstk y = n :: rest)
+  \/ (exists q c np y O' fuel' s' tr' o' sf,
+        In (q, c, np, 1%nat) (calls tree) /\ In (q, y) t1 /\ (S (cev y) <= cev x)%nat
+        /\ exec_r uo bo trees tbl d c O' fuel' s' tr' o'
+        /\ entered np y s' /\ outst o' sf /\ handed_back Or 1%nat y sf
+        /\ alloc_in_sz d c O' fuel' s' tr' o' n v).
+
+Lemma alloc_before_sz_in : forall d tree Or t1 x n v,
+  alloc_before_sz d tree Or t1 x n v -> alloc_before d tree Or t1 x v.
+Proof.
+  intros d tree Or t1 x n v [H | H].
+  - left. destruct H as (q & np & y & rest & Hq & Hy & Hlt & Hv & _). exists q, np, y.
+    split; [exact Hq | split; [exact Hy | split; [exact Hlt | exact Hv]]].
+  - right. destruct H as (q & c & np & y & O' & fuel' & s' & tr' & o' & sf & Hq & Hy & Hlt & E & He & Ho & Hb & H).
+    exists q, c, np, y, O', fuel', s', tr', o', sf.
+    split; [exact Hq |]. split; [exact Hy |]. split; [exact Hlt |]. split; [exact E |]. split; [exact He |].
+    split; [exact Ho |]. split; [exact Hb | exact (alloc_in_sz_in d c O' fuel' s' tr' o' n v H)].
+Qed.
+
+(* What was left before a state of a whole execution was left in that
+   execution: the statement up to a state says no less of a whole execution
+   than `prov_exec` does. *)
+Lemma alloc_before_in : forall d f Or fuel s tr o tree t1 p x t2 v,
+  trees f = Some tree -> tr = t1 ++ (p, x) :: t2 ->
+  alloc_before d tree Or t1 x v -> alloc_in (S d) f Or fuel s tr o v.
+Proof.
+  intros d f Or fuel s tr o tree t1 p x t2 v Ht Etr H. cbn [alloc_in]. exists tree. split; [exact Ht |].
+  assert (Hin : forall q y, In (q, y) t1 -> In (q, y) tr).
+  { intros q y Hy. rewrite Etr. apply in_or_app. left. exact Hy. }
+  destruct H as [H | H].
+  - left. destruct H as (q & np & y & Hq & Hy & _ & Hv). exists q, np, y.
+    split; [exact Hq | split; [exact (Hin q y Hy) | exact Hv]].
+  - right. destruct H as (q & c & np & y & O' & fuel' & s' & tr' & o' & sf & Hq & Hy & _ & E & He & Ho & Hb & H).
+    exists q, c, np, y, O', fuel', s', tr', o', sf.
+    split; [exact Hq |]. split; [exact (Hin q y Hy) |]. split; [exact E |]. split; [exact He |].
+    split; [exact Ho |]. split; [exact Hb | exact H].
+Qed.
+
+(* In a run that has come to `x`, a description accepted where `x` stands
+   holds of `x`, `SFresh` and `SSized n` standing for what a call of the
+   allocator left before the run came to `x`. *)
+Theorem prov_upto : forall d f Or fuel s t1 p x,
+  exec_r_upto d f Or fuel s t1 p x ->
+  forall (note : node -> ast -> option (list fact)),
+    (forall n ls a, note n (mkA ls (astk a)) = note n a) ->
+    forall tree n R,
+      trees f = Some tree ->
+      seqa (an1 alloc sm K note) tree (init n) = Some R ->
+      exists nd a, npos nd = p /\ note nd a <> None
+        /\ sim (cloc s) (alloc_before d tree Or t1 x) (alloc_before_sz d tree Or t1 x) a x.
+Proof.
+  intros d f Or fuel s t1 p x (tree' & tr & o & t2 & Ht' & Er & Etr & Hc) note Hnote tree n R Ht Ha.
+  rewrite Ht in Ht'. injection Ht' as <-.
+  apply (frame_prov_upto (cloc s) (alloc_before d tree Or t1 x) (alloc_before_sz d tree Or t1 x)
+           uo bo Or alloc sm K note Hnote tree n R fuel s tr o t1 p x t2 Ha (fun i => eq_refl) Er Etr).
+  intros q c np y Hq Hy Hlt. unfold call_ok.
+  destruct (c =? alloc) eqn:Ex.
+  - apply Z.eqb_eq in Ex. subst c. split.
+    + left. exists q, np, y. split; [exact Hq | split; [exact Hy | split; [exact Hlt | reflexivity]]].
+    + intros n0 rest Hstk. left. exists q, np, y, rest.
+      split; [exact Hq | split; [exact Hy | split; [exact Hlt | split; [reflexivity | exact Hstk]]]].
+  - destruct (sm c) as [l|] eqn:Es; [| exact I].
+    apply Z.eqb_neq in Ex. destruct (Hsm c l Es Ex) as (Hx0 & treex & nx & Rx & Htx & Hax & Hex).
+    destruct (Hc q c np 1%nat y Hq Hy Hlt) as [Hnp [Hsub | [Hind | Himp]]].
+    + destruct Hsub as (_ & O' & fuel' & s' & tr' & o' & sf & E' & Hent & Hout & Hback).
+      destruct (prov_exec d c O' fuel' s' tr' o' E' note_none (fun _ _ _ => eq_refl) treex nx Rx Htx Hax)
+        as [_ Hret].
+      pose proof Hback as (_ & _ & Hres). destruct (Hres eq_refl) as [rest Hk].
+      destruct (Hret l sf _ rest Hout Hex Hk) as (r & Hr & Hv).
+      exists r. split; [exact Hr |]. destruct r as [|j|c0|n0]; cbn [is_src] in Hv; cbn [src_ok].
+      * right. exists q, c, np, y, O', fuel', s', tr', o', sf.
+        split; [exact Hq |]. split; [exact Hy |]. split; [exact Hlt |]. split; [exact E' |].
+        split; [exact Hent |]. split; [exact Hout |]. split; [exact Hback | exact Hv].
+      * intro Hj. rewrite Hv. destruct Hent as (_ & _ & Hpar). exact (Hpar j Hj).
+      * exact Hv.
+      * right. exists q, c, np, y, O', fuel', s', tr', o', sf.
+        split; [exact Hq |]. split; [exact Hy |]. split; [exact Hlt |]. split; [exact E' |].
+        split; [exact Hent |]. split; [exact Hout |]. split; [exact Hback | exact Hv].
+    + destruct Hind as [Hneg _]. lia.
+    + destruct Himp as (_ & Hnone & _). rewrite Htx in Hnone. discriminate Hnone.
+Qed.
+
 End Exec.
 
 Print Assumptions prov_exec.
+Print Assumptions prov_upto.
 
 (* ══ ON THE BODIES OF A MODULE ═════════════════════════════════════════ *)
 
@@ -1549,9 +2061,42 @@ Proof.
     exact (noted_chk _ _ _ want tr Hnoted p k l x v Hw Hx Hn).
 Qed.
 
+(* The same of a run that has COME TO a state `x` standing at a listed byte:
+   only the calls the run met before `x` are asked about (the call `x` may
+   stand at, and every later one, may never return), and what the allocator
+   left was left BEFORE the run came to `x`. *)
+Theorem prov_frame_upto : forall hp Sm f n want,
+  sums_ok Sm = true ->
+  prov_ok hp Sm f n want = true ->
+  exists tree,
+    tree_at types imps funcs fns f = Some tree
+    /\ forall p k l, In (Z.of_nat p, k, l) want ->
+       forall d Or fuel s t1 x,
+         exec_r_upto uo bo (tree_at types imps funcs fns) tbl d f Or fuel s t1 p x ->
+         forall v, nth_error (cstk x) k = Some v ->
+         from (cloc s)
+              (alloc_before uo bo (tree_at types imps funcs fns) tbl alloc d tree Or t1 x)
+              (alloc_before_sz uo bo (tree_at types imps funcs fns) tbl alloc d tree Or t1 x) l v.
+Proof.
+  intros hp Sm f n want Hs Hp. unfold prov_ok in Hp.
+  destruct (tree_at types imps funcs fns f) as [t|] eqn:Et; [| discriminate Hp].
+  apply andb_prop in Hp. destruct Hp as [_ Ha].
+  destruct (seqa (an1 alloc (sm_of Sm) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
+  exists t. split; [reflexivity |].
+  intros p k l Hw d Or fuel s t1 x E v Hn.
+  destruct (prov_upto uo bo (tree_at types imps funcs fns) tbl alloc (sm_of Sm) K (sums_ok_sound Sm Hs)
+              d f Or fuel s t1 p x E (note_chk want) (note_chk_stk want) t n R Et ER)
+    as (nd & a & Hp & Hnn & Hsim).
+  apply (noted_chk _ _ _ want [(p, x)]) with (p := p) (k := k) (x := x);
+    [| exact Hw | left; reflexivity | exact Hn].
+  intros p' x' [Hx | []]. injection Hx as <- <-.
+  exists nd, a. split; [exact Hp | split; [exact Hnn | exact Hsim]].
+Qed.
+
 End Bodies.
 
 Print Assumptions prov_frame_exec.
+Print Assumptions prov_frame_upto.
 
 (* ══ WHAT TO STATE (proposals: nothing is proved of these) ═════════════ *)
 

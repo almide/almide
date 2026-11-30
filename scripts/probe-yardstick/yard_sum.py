@@ -547,23 +547,26 @@ def main():
             c = collections.Counter(status[TREE_PROV].values())
             by = collections.Counter(prov_kind.get(k, "?") for k in tv)
             print("\n== a fifth rule asked of the function's tree AND of the functions it calls (in no table above)")
-            print("   its theorem is about every execution through the calls (`exec_r`), with no premise left about "
-                  "what the calls answered; the summaries and the accesses are the kernel's own proposals, checked by it")
+            print("   its theorem (`module_prov_upto`) is about every run of the function that has COME TO the access: "
+                  "the calls it met before are answered by executions that ended (`exec_r_upto`), and NOTHING is asked "
+                  "of the call the run may stand in there or of any later one (it may trap or exit); the summaries and "
+                  "the accesses are the kernel's own proposals, checked by it")
             print("   TIED TO THE MODULE IN THE STATEMENT: the trees are the ones the kernel reads from the module's own "
                   "bytes (`module_tree`, proofs/GuardProvClosed.v); how many parameters a function has is read from "
                   "the module's type section by the checked statement (`params_ok`); the allocator's index and the "
                   "heap's start are shown by a lemma of the same file where the count above says so (`module_heap`)")
+            print("   SAID since the form up to a state: the allocator's call came BEFORE the access and had returned "
+                  "(`alloc_before`); a run that later reaches a call which does not return is a run that has come to "
+                  "each access before it")
             print("   NOT SAID by it: that the block the allocator returned is still allocated when the access runs "
-                  "(neither what the calls did to it nor the function's own releases are followed); that the "
-                  "allocator's call came before the access; anything of an execution that reaches a call which "
-                  "does not return (`exec_r` asks every call for its end state), the accesses before that call "
-                  "included; anything past the first twelve bytes of what a parameter held")
+                  "(neither what the calls did to it nor the function's own releases are followed); anything past "
+                  "the first twelve bytes of what a parameter held; that a parameter held a block")
             print("   SO: rows E and E' are rows of their own and are added to no tier; a size is a constant below "
                   "2^31, and a constant address is never a word of the free lists' table (48 to 99)")
             print(f"   loads and stores named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
                   f"not accepted {c['not accepted']}; out of time {c['out of time']}")
             print(f"   by source: the first twelve bytes past a local as it was at entry {by['P']}; past what a call of "
-                  f"the allocator left in the execution {by['F']}; past one or the other {by['M']}; within twelve and n "
+                  f"the allocator left before the run came there {by['F']}; past one or the other {by['M']}; within twelve and n "
                   f"bytes past what a call of the allocator with the constant n on top of its stack left {by['S']}; "
                   f"a constant, the access ending at or below the heap's start {by['C']}; such a constant or what a "
                   f"call of the allocator left {by['X']}; no source (the run never stands there) {by['N']}")
@@ -585,8 +588,8 @@ def main():
             for name, s in [("1  a proven body", proven),
                             ("2  a theorem about every run, no premise about the heap", t2b),
                             ("3  a theorem about every run, under a premise about the heap", t3b),
-                            ("E  every execution through calls: its own block, or static", tv_alloc),
-                            ("E' every execution through the calls: a parameter's, or such", tv - tv_alloc),
+                            ("E  a run come to the access: its own earlier block, or static", tv_alloc),
+                            ("E' a run come to the access: what a parameter held, or such", tv - tv_alloc),
                             ("4  the window's machine or the body's bytes only", t4)]:
                 s = s - seen_c
                 seen_c |= s
@@ -639,8 +642,8 @@ def main():
                                 ("1' a body of the release family", family),
                                 ("2  a theorem about every run, no premise about the heap", t2b),
                                 ("3  a theorem about every run, under a premise about the heap", t3b),
-                                ("E  every execution through calls: its own block, or static", tv_alloc),
-                                ("E' every execution through the calls: a parameter's, or such", tv - tv_alloc),
+                                ("E  a run come to the access: its own earlier block, or static", tv_alloc),
+                                ("E' a run come to the access: what a parameter held, or such", tv - tv_alloc),
                                 ("4  the window's machine or the body's bytes only", t4)]:
                     s = s - seen_f
                     seen_f |= s

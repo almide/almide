@@ -16,7 +16,7 @@ lists accesses the accepted `c_<k>` names. Writes <dir>/acc.tsv, one row per suc
 
   N  no source: the statement says the run never stands there
   P  what one of the function's locals held at entry (the first twelve bytes past it)
-  F  what a call of the allocator left in the execution (the first twelve bytes past it)
+  F  what a call of the allocator left before the run came there (the first twelve bytes past it)
   M  one or the other (the first twelve bytes past it)
   S  what a call of the allocator with the constant `n` on top of its stack left in the
      execution, the access within twelve and `n` bytes past it (every source of the entry)
@@ -89,7 +89,11 @@ def main():
                 tot["summaries kept"] += int(ms.group(2))
             # `Check heap_ok.` prints the statement the file proved of the allocator's index and
             # of the heap's start (an earlier form stated the allocator alone: `alloc_ok`)
-            if "heap_ok:module_heapwasm" in text or "alloc_ok:is_allocatorwasm" in text:
+            if "stated:module_provwasm" in text:
+                # ONE proposition (GuardProvClosed.v's `module_prov`): the lemma and the lists
+                tot["allocator shown"] += 1
+                tot["one proposition"] += 1
+            elif "heap_ok:module_heapwasm" in text or "alloc_ok:is_allocatorwasm" in text:
                 tot["allocator shown"] += 1
             else:
                 # The statement's lists read the allocator's index and the heap's start as given;
@@ -123,16 +127,19 @@ def main():
     print(f"   the allocator's index shown to name the proven allocator's body and the heap's start to be its "
           f"frontier's (`module_heap`, a lemma of the same file): {tot['allocator shown']} of the {tot['accepted']} "
           f"accepted module(s); accepted with no such lemma, and so with NOTHING of their lists counted: {tot['no lemma']}")
+    print(f"   stated as ONE proposition with that lemma (`module_prov`), which `module_prov_upto` is about -- a run "
+          f"that has COME TO a listed access, nothing asked of the call it may stand in or of later ones, and what "
+          f"the allocator left was left BEFORE: {tot['one proposition']} of the {tot['accepted']} accepted module(s)")
     named = tot["N"] + tot["P"] + tot["F"] + tot["M"] + tot["S"] + tot["C"] + tot["X"]
     print(f"   loads and stores with a constant offset, as the script lists them: {listed}; "
           f"of those the accepted statements name {named}:")
     print(f"      {tot['P']:>8}  the first twelve bytes past what one of the function's locals held at entry")
-    print(f"      {tot['F']:>8}  the first twelve bytes past what a call of the allocator left in the execution")
+    print(f"      {tot['F']:>8}  the first twelve bytes past what a call of the allocator left before the run came there")
     print(f"      {tot['M']:>8}  what one of the locals held at entry, or another of the sources (within what each allows)")
     print(f"      {tot['C']:>8}  a constant, the access ending at or below the heap's start")
     print(f"      {tot['X']:>8}  such a constant, or what a call of the allocator left (within what each allows)")
     print(f"      {tot['S']:>8}  within twelve and n bytes past what a call of the allocator with the constant n on "
-          f"top of its stack left in the execution")
+          f"top of its stack left before the run came there")
     print(f"      {tot['N']:>8}  no source (the statement says the run never stands there)")
     print(f"   rows read from what the accepted statements printed: {tot['rows read']} of {tot['rows asked']} "
           f"function(s) asked about")
