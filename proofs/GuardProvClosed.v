@@ -25,8 +25,11 @@
      `module_prov`             ONE proposition per module: function `alloc`
                                of the module is the allocator and `hp` what
                                its frontier global starts as (GuardFunction.v's
-                               `module_heap`), and the one computation
-                               (`all_ok`) accepted the summaries and the lists.
+                               `module_heap`), the module declares one memory
+                               and imports none (`one_memory`: "the address"
+                               of a load or a store is an address of it), and
+                               the one computation (`all_ok`) accepted the
+                               summaries and the lists.
      `module_prov_upto`        of a module so stated: the same conclusions about
                                a run of `f` that has COME TO a listed byte
                                (GuardProv.v's `exec_r_upto`: nothing is asked
@@ -391,12 +394,13 @@ Print Assumptions prov_module_all.
 
 (* What a module's file states, as ONE proposition: function `alloc` of the
    module IS the allocator and `hp` what its frontier global starts as
-   (GuardFunction.v's `module_heap`), and the one computation accepted the
-   summaries and the lists. There is no list without the lemma about the
-   numbers the list was made with. *)
+   (GuardFunction.v's `module_heap`), the module has ONE memory, its own
+   (`one_memory`), and the one computation accepted the summaries and the
+   lists. There is no list without the lemma about the numbers the list was
+   made with. *)
 Definition module_prov (wasm : list Z) (alloc : Z) (K : nat) (hp : Z) (Sm : list entry) (asks : list ask)
   : Prop :=
-  module_heap wasm alloc hp /\ all_ok wasm alloc K hp Sm asks = true.
+  module_heap wasm alloc hp /\ one_memory wasm = true /\ all_ok wasm alloc K hp Sm asks = true.
 
 (* Of a module so stated. Function `alloc` is the allocator and `hp` the
    heap's start; and for every listed byte of every listed function: a load
@@ -409,7 +413,7 @@ Definition module_prov (wasm : list Z) (alloc : Z) (K : nat) (hp : Z) (Sm : list
    BEFORE the run came there (with `n` on top of its stack, for `SSized n`). *)
 Theorem module_prov_upto : forall wasm alloc K hp Sm asks,
   module_prov wasm alloc K hp Sm asks ->
-  module_heap wasm alloc hp
+  module_heap wasm alloc hp /\ one_memory wasm = true
   /\ forall f n want, In (f, n, want) asks ->
      params_of_module wasm f = Some n
      /\ exists tree,
@@ -424,7 +428,7 @@ Theorem module_prov_upto : forall wasm alloc K hp Sm asks,
                     (alloc_before uo bo (tab (module_trees wasm)) tbl alloc d tree Or t1 x)
                     (alloc_before_sz uo bo (tab (module_trees wasm)) tbl alloc d tree Or t1 x) l v.
 Proof.
-  intros wasm alloc K hp Sm asks [Hheap H]. split; [exact Hheap |].
+  intros wasm alloc K hp Sm asks [Hheap [Hmem H]]. split; [exact Hheap |]. split; [exact Hmem |].
   intros f n want Hin. unfold all_ok in H. cbv zeta in H.
   apply andb_prop in H. destruct H as [Hs Hp]. rewrite forallb_forall in Hp.
   specialize (Hp (f, n, want) Hin). cbn [fst snd] in Hp.

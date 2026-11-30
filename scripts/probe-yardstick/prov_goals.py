@@ -37,7 +37,8 @@ With `--closed` the file states it of the module's own bytes and holds ONE state
   Definition claim := prov_module_all wasm ... Sm ASKS ok.
       (the theorem applied: a term the kernel types)
   Lemma heap_ok : module_heap wasm <allocator> <heap start>.
-  Definition stated : module_prov wasm <allocator> <loop bound> <heap start> Sm ASKS := conj heap_ok ok.
+  Lemma mem_ok : one_memory wasm = true.
+  Definition stated : module_prov wasm <allocator> <loop bound> <heap start> Sm ASKS := conj heap_ok (conj mem_ok ok).
   Definition claim_upto := module_prov_upto wasm ... Sm ASKS stated.
       (ONE proposition per module: the allocator's index and the heap's start are the module's
       own, and the lists passed. `module_prov_upto` is about a run that has COME TO a listed
@@ -241,7 +242,8 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
                 # ONE proposition per module (GuardProvClosed.v's `module_prov`): the lemma about
                 # the two numbers and the computation the lists passed, together. `claim_upto`
                 # is the theorem about a run that has COME TO a listed access applied to it.
-                o.write(f"Definition stated : module_prov wasm {alloc} {LOOP} {hp} Sm ASKS := conj heap_ok ok.\n"
+                o.write(f"Lemma mem_ok : one_memory wasm = true.\n{QED_TRUE}\n"
+                        f"Definition stated : module_prov wasm {alloc} {LOOP} {hp} Sm ASKS := conj heap_ok (conj mem_ok ok).\n"
                         f"Definition claim_upto := module_prov_upto wasm {alloc} {LOOP} {hp} Sm ASKS stated.\n"
                         "Check stated.\n")
             o.write(f"Eval vm_compute in ({len(single)}%nat, length Sm).\n")
