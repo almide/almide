@@ -288,11 +288,14 @@ judge)
     echo "== THE RULE ABOUT WHERE A VALUE CAME FROM DOES NOT COMPILE (its statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-prov.log"
   fi
   # The acquire and the release statements (totalled beside the columns, in no tier) require
-  # four files more. They were in no chain here, and every such statement of the runs before this
+  # seven files more (four were added first, and statement_needs.py then named the other three:
+  # run 46426591454). They were in no chain here, and every such statement of the runs before this
   # was answered "did not compile" (accepted: 0), which the totals printed as the rules' verdicts.
   t0=$(date +%s)
   if (cd proofs && coqc -Q . AlmideTrust GuardReleaseNone.v && coqc -Q . AlmideTrust GuardAcquireNone.v \
-        && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v) > "$OUT/coqc-own.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardApart.v && coqc -Q . AlmideTrust GuardReleaseTree.v \
+        && coqc -Q . AlmideTrust GuardOwnTree.v && coqc -Q . AlmideTrust GuardReleaseTreeNone.v \
+        && coqc -Q . AlmideTrust GuardAcquireTree.v) > "$OUT/coqc-own.log" 2>&1; then
     echo "== the files the acquire and the release statements require compile in $(( $(date +%s) - t0 )) s"
   else
     echo "== THE FILES THE ACQUIRE AND THE RELEASE STATEMENTS REQUIRE DO NOT COMPILE (those statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-own.log"
