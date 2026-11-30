@@ -1,0 +1,77 @@
+// @contract: C-258
+// #4976: a fn that reassigns the module-level `var` it was passed keeps the
+// value it was passed. Arguments are values (C-258), so the parameter is what
+// the caller read, not the var's current value. Native runs that.
+//
+// Before, the wasm leg passed the read as a view of the var's block with no
+// share of its own: the callee's assignment released the block, and the
+// parameter then read freed memory (the bytes of the next allocation, or an
+// empty name). The sibling #4476 (arg_call_rebinds_global.almd) is a LATER
+// operand that rebinds the var; here the callee itself does.
+//
+// Rows: a String global, a record global, a field of a record global, a
+// callee that rebinds through another fn it calls, a closure value that
+// rebinds, and a List global (which already took a share).
+type Box = { name: String, n: Int }
+
+var gs: String = string.repeat("ab", 20)
+
+var gb: Box = Box { name: string.repeat("xy", 12), n: 1 }
+
+var gl: List[String] = ["p", "q"]
+
+fn str_after_reset(s: String) -> String = {
+  gs = string.repeat("cd", 20)
+  let t = string.repeat("ef", 20)
+  s + "|" + t
+}
+
+fn box_after_reset(b: Box) -> String = {
+  gb = Box { name: string.repeat("zw", 12), n: 2 }
+  let t = string.repeat("uv", 12)
+  b.name + "|" + int.to_string(b.n) + "|" + t
+}
+
+fn name_after_reset(s: String) -> String = {
+  gb = Box { name: string.repeat("zw", 12), n: 2 }
+  let t = string.repeat("uv", 12)
+  s + "|" + t
+}
+
+fn reset_gs() -> Int = {
+  gs = string.repeat("gh", 20)
+  1
+}
+
+fn str_after_indirect_reset(s: String) -> String = {
+  let k = reset_gs()
+  let t = string.repeat("ij", 20)
+  s + "|" + int.to_string(k) + "|" + t
+}
+
+fn list_after_reset(xs: List[String]) -> String = {
+  gl = ["r"]
+  let t = string.repeat("kl", 8)
+  list.join(xs, ",") + "|" + t
+}
+
+fn main() -> Unit = {
+  println(str_after_reset(gs))
+  println(gs)
+  println(box_after_reset(gb))
+  println(gb.name)
+  gb = Box { name: string.repeat("xy", 12), n: 1 }
+  println(name_after_reset(gb.name))
+  gs = string.repeat("mn", 20)
+  println(str_after_indirect_reset(gs))
+  println(gs)
+  let f = (s: String) => {
+    gs = string.repeat("op", 20)
+    let t = string.repeat("qr", 20)
+    s + "|" + t
+  }
+  gs = string.repeat("st", 20)
+  println(f(gs))
+  println(list_after_reset(gl))
+  println(list.join(gl, ","))
+}

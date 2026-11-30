@@ -81,6 +81,7 @@
 913	spec/wasm_cross/call_arg_eval_order_with_drops.almd
 2918	spec/wasm_cross/call_closure_lambda_param.almd
 2022	spec/wasm_cross/call_lambda_ctor.almd
+4440	spec/wasm_cross/callee_rebinds_passed_global.almd
 2975	spec/wasm_cross/callee_shadowing_family.almd
 5144	spec/wasm_cross/captured_var_value_stored.almd
 14973	spec/wasm_cross/checked_conversion_exact_bounds.almd
@@ -623,7 +624,7 @@
 5739	spec/wasm_cross/mut_param_effect_unpropagated.almd
 11093	spec/wasm_cross/mut_param_err_write_visible.almd
 4310	spec/wasm_cross/mut_param_fn_value_alternatives.almd
-4715	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
+4723	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
 2954	spec/wasm_cross/mut_param_global_no_reach_in_place.almd
 14927	spec/wasm_cross/mut_param_interpolated.almd
 3049	spec/wasm_cross/mut_param_loop_stays_in_place.almd
@@ -639,7 +640,7 @@
 6739	spec/wasm_cross/mutable_global_bytes_arena.almd
 4082	spec/wasm_cross/mutable_global_bytes_copy_from.almd
 9553	spec/wasm_cross/mutable_global_field_mut_arg.almd
-5915	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
+5881	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
 3645	spec/wasm_cross/mutable_global_repeat_writes.almd
 1897	spec/wasm_cross/mutable_global_scalar_assign.almd
 12380	spec/wasm_cross/mutator_writeback_releases_old_block.almd
@@ -731,7 +732,7 @@
 5500	spec/wasm_cross/pure_fn_output_and_assert_abort.almd
 3043	spec/wasm_cross/qq_record_fallback.almd
 8034	spec/wasm_cross/r5_lowmisc_param_try_err.almd
-2885	spec/wasm_cross/r5_mod_global_init_order.almd
+2929	spec/wasm_cross/r5_mod_global_init_order.almd
 2127	spec/wasm_cross/r5_mod_producer_variant.almd
 3251	spec/wasm_cross/r5_wasm_inferred_record_repr.almd
 12719	spec/wasm_cross/r5_wasm_interp_alias_rc.almd

@@ -25,6 +25,13 @@
 //! `reset()` that reassigns the module-level var an earlier operand read
 //! (`almide_ir::call_writes`). Reading only the operand's own statements
 //! missed it, and the call read the block the callee had released.
+//!
+//! #4976: the call itself rebinds what its callee writes. `f(gs)`, where `f`
+//! reassigns `gs` before it reads its parameter, passed a view of the block
+//! the assignment released; the parameter then read freed memory. The call
+//! counts as one more operand after the last, so even a call with one
+//! argument binds that argument first. Its `mut` arguments name places and
+//! are not bound.
 
 use almide_base::intern::sym;
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -209,8 +216,19 @@ impl IrMutVisitor for Orderer<'_, '_> {
             *e = IrExpr { kind: IrExprKind::Block { stmts: vec![bind], expr: Some(Box::new(node)) }, ty, span, def_id: None };
             return;
         }
+        // #4976: a call acts after its operands, and the callee itself may
+        // assign the module-level var an operand read. Its `mut` operands
+        // name places and stay where they are.
+        let (acts, mut_ops): (HashSet<u32>, HashSet<usize>) = match &e.kind {
+            IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => {
+                let head = usize::from(matches!(target, CallTarget::Computed { .. } | CallTarget::Method { .. }));
+                let muts = self.writes.mut_positions_of(target).into_iter().map(|i| i + head).collect();
+                (self.writes.written_by_call(target), muts)
+            }
+            _ => (HashSet::new(), HashSet::new()),
+        };
         let Some(ops) = operands(e) else { return };
-        if ops.len() < 2 {
+        if ops.is_empty() || (ops.len() < 2 && acts.is_empty()) {
             return;
         }
         // The variables each operand's SUCCESSORS assign.
@@ -223,7 +241,10 @@ impl IrMutVisitor for Orderer<'_, '_> {
         let rebound: Vec<bool> = ops
             .iter()
             .zip(&later)
-            .map(|(a, l)| plain_read_root(a).is_some_and(|v| l.contains(&v.0)))
+            .enumerate()
+            .map(|(i, (a, l))| {
+                plain_read_root(a).is_some_and(|v| l.contains(&v.0) || (!mut_ops.contains(&i) && acts.contains(&v.0)))
+            })
             .collect();
         let Some(last) = rebound.iter().rposition(|r| *r) else { return };
         let mut binds = Vec::new();
