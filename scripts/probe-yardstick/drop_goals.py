@@ -25,7 +25,8 @@ Per module one file DR_<number>.v:
                   checked by the kernel (one computation, at `Qed`)
 
 and the last line prints V. Writes <out dir>/index.tsv: DR_<number>, label, function index,
-loads and stores in the function.
+loads and stores in the function, the function's position among the defined ones (the number
+the yardstick's access list names it by).
 """
 import os
 import sys
@@ -83,7 +84,7 @@ def main():
                     continue
                 code = list(m.bytes[ins[0].at:ins[-1].end])
                 accesses = sum(1 for x in ins if W.is_load(x.op) or W.is_store(x.op))
-                cands.append((m.nimp + k, code, accesses))
+                cands.append((m.nimp + k, code, accesses, k))
             if not cands:
                 continue
             goal = f"DR_{number:05d}"
@@ -98,14 +99,14 @@ def main():
                 f.write("Example dec_ok : dec_verdict FR EX DEC = Some (dec_body, [G], true).\nProof. vm_compute. reflexivity. Qed.\n")
                 f.write("Example free_ok : sdecode_bytes free_naming FREE = Some (free_body 48, no_roles).\nProof. vm_compute. reflexivity. Qed.\n")
                 f.write("Definition CANDS : list (Z * list Z) :=\n  [ "
-                        + ";\n    ".join(f"({i}, {zl(code)})" for i, code, _ in cands) + " ].\n")
+                        + ";\n    ".join(f"({i}, {zl(code)})" for i, code, _, _ in cands) + " ].\n")
                 f.write("Definition V : list (Z * bool) := Eval vm_compute in\n"
                         "  (map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CANDS).\n")
                 f.write("Example v_ok : map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CANDS = V.\n"
                         "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) V). Qed.\n")
                 f.write("Eval vm_compute in V.\n")
-            for i, _, n in cands:
-                idx.write(f"{goal}\t{label}\t{i}\t{n}\n")
+            for i, _, n, k in cands:
+                idx.write(f"{goal}\t{label}\t{i}\t{n}\t{k}\n")
             written += 1
     print(f"{written} module statement(s) written")
 

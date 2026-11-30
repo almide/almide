@@ -33,14 +33,16 @@
      tail, and hands the block to f                            (release_unique)
 
    and of every QUIET tail (no store, no assignment of the count, no return, no
-   trap, no call with the block: `quiet_list`):
+   trap, no call with the block but the clearing of a map's side entry under
+   its flag: `quiet_list`):
 
    - it ends normally, and memory changes ONLY THROUGH THE CALLS it makes: a
      property of memory that every call keeps is kept by the tail
      (quiet_run), and so by the whole unique case up to the free (release_unique_quiet).
 
    NOT SAID here: what the routines the tail calls do (they are `callsem`, any
-   function of the callee's index, its one argument and memory), that the
+   function of the callee's index, its one argument and memory; the clearing
+   of a side entry is `sidesem`, as free), which global the flag is, that the
    words handed on are blocks, that a field's offset lies inside the block, or
    that the callee named last is `$free` (the statement a module's file makes
    compares that index with the function whose own bytes decode to
@@ -83,13 +85,19 @@ Inductive dstmt : Type :=
   | DRet
   | DTrap
   | DFree (f : Z)                            (* call f with the block *)
-  | DCall (k : Z) (arg : dexpr).             (* call k with one other value *)
+  | DCall (k : Z) (arg : dexpr)              (* call k with one other value *)
+  | DSide (g k : Z).                         (* global.get g; if; call k with the block and 0; drop; end:
+                                                a map's entry in the index side table is cleared (emit_drop_map_spine) *)
 
 Section Run.
 
 Variables blk floor : Z.
 (* what a call does to memory: the callee's index, its argument, memory *)
 Variable callsem : Z -> Z -> Mem -> Mem.
+(* a global's value, and what the clearing of a side entry does to memory: the
+   callee's index, the block, memory *)
+Variable glob : Z -> Z.
+Variable sidesem : Z -> Z -> Mem -> Mem.
 
 Record DS := mkDS { dtmp : Z; dcur : Z; dend : Z; dmem : Mem }.
 
@@ -143,6 +151,9 @@ Fixpoint drun (fuel : nat) (ss : list dstmt) (s : DS) : option (out * DS) :=
           | DTrap => Some (OTrap, s)
           | DFree fn => drun f rest (mkDS (dtmp s) (dcur s) (dend s) (callsem fn blk (dmem s)))
           | DCall k a => drun f rest (mkDS (dtmp s) (dcur s) (dend s) (callsem k (xev a s) (dmem s)))
+          | DSide g k =>
+              if glob g =? 0 then drun f rest s
+              else drun f rest (mkDS (dtmp s) (dcur s) (dend s) (sidesem k blk (dmem s)))
           end
       end
   end.
@@ -218,11 +229,12 @@ Qed.
 (* ══ A QUIET TAIL ═══════════════════════════════════════════════════════
 
    No store, no assignment of the count, no return, no trap, no call with the
-   block: what is left reads memory, moves the cursor, and calls. *)
+   block but the clearing of a side entry: what is left reads memory, moves the
+   cursor, and calls. *)
 
 Fixpoint quiet (s : dstmt) : bool :=
   match s with
-  | DSetCur _ | DSetEnd _ | DCall _ _ => true
+  | DSetCur _ | DSetEnd _ | DCall _ _ | DSide _ _ => true
   | DIf _ b => (fix all (l : list dstmt) : bool :=
                   match l with [] => true | x :: r => quiet x && all r end) b
   | DWhile _ b => (fix all (l : list dstmt) : bool :=
@@ -246,12 +258,13 @@ Proof. intros c b. cbn [quiet]. induction b as [ | x r IH ]; [ reflexivity | cbn
    every property of memory that every call keeps. *)
 Lemma quiet_run : forall (P : Mem -> Prop),
   (forall k v m, P m -> P (callsem k v m)) ->
+  (forall k v m, P m -> P (sidesem k v m)) ->
   forall n ss s o s',
   quiet_list ss = true ->
   drun n ss s = Some (o, s') ->
   o = ONorm /\ dtmp s' = dtmp s /\ (P (dmem s) -> P (dmem s')).
 Proof.
-  intros P HP n. induction n as [ | n IH ]; intros ss s o s' Q R; [ discriminate R | ].
+  intros P HP HS n. induction n as [ | n IH ]; intros ss s o s' Q R; [ discriminate R | ].
   destruct ss as [ | st rest ].
   - cbn [drun] in R. inversion R; subst. auto.
   - cbn [quiet_list] in Q. apply andb_prop in Q. destruct Q as [Qs Qr].
@@ -276,18 +289,23 @@ Proof.
       * exact (IH _ _ _ _ Qr R).
     + (* DCall *) destruct (IH _ _ _ _ Qr R) as [A [B C]]. cbn [dtmp dmem] in *.
       split; [ exact A | split; [ exact B | intro M; apply C, HP, M ] ].
+    + (* DSide *) destruct (glob g =? 0).
+      * exact (IH _ _ _ _ Qr R).
+      * destruct (IH _ _ _ _ Qr R) as [A [B C]]. cbn [dtmp dmem] in *.
+        split; [ exact A | split; [ exact B | intro M; apply C, HS, M ] ].
 Qed.
 
 (* A quiet tail and then the free: the run ends normally, and memory is what the
    free made of a memory the tail reached through calls alone. *)
 Lemma quiet_then_free : forall (P : Mem -> Prop),
   (forall k v m, P m -> P (callsem k v m)) ->
+  (forall k v m, P m -> P (sidesem k v m)) ->
   forall n f tail s o s',
   quiet_list tail = true ->
   drun n (tail ++ [DFree f]) s = Some (o, s') ->
   o = ONorm /\ exists m2, dmem s' = callsem f blk m2 /\ (P (dmem s) -> P m2).
 Proof.
-  intros P HP n. induction n as [ | n IH ]; intros f tail s o s' Q R; [ discriminate R | ].
+  intros P HP HS n. induction n as [ | n IH ]; intros f tail s o s' Q R; [ discriminate R | ].
   destruct tail as [ | st rest ].
   - cbn [app drun] in R. destruct n as [ | n' ]; [ discriminate R | ].
     cbn [drun] in R. inversion R; subst. cbn [dmem]. split; [ reflexivity | ].
@@ -301,13 +319,13 @@ Proof.
       destruct (xev c s =? 0).
       * exact (IH _ _ _ _ _ Qr R).
       * destruct (drun n body s) as [[ob sb] | ] eqn:E; [ | discriminate R ].
-        destruct (quiet_run P HP _ _ _ _ _ Qs E) as [A [B C]]. subst ob.
+        destruct (quiet_run P HP HS _ _ _ _ _ Qs E) as [A [B C]]. subst ob.
         destruct (IH _ _ _ _ _ Qr R) as [A' [m2 [B' C']]].
         split; [ exact A' | exists m2; split; [ exact B' | auto ] ].
     + rewrite quiet_while in Qs.
       destruct (xev c s =? 0).
       * destruct (drun n body s) as [[ob sb] | ] eqn:E; [ | discriminate R ].
-        destruct (quiet_run P HP _ _ _ _ _ Qs E) as [A [B C]]. subst ob.
+        destruct (quiet_run P HP HS _ _ _ _ _ Qs E) as [A [B C]]. subst ob.
         assert (Q2 : quiet_list (DWhile c body :: rest) = true).
         { cbn [quiet_list]. rewrite quiet_while, Qs, Qr. reflexivity. }
         change (DWhile c body :: rest ++ [DFree f]) with ((DWhile c body :: rest) ++ [DFree f]) in R.
@@ -316,23 +334,28 @@ Proof.
       * exact (IH _ _ _ _ _ Qr R).
     + destruct (IH _ _ _ _ _ Qr R) as [A [m2 [B C]]]. cbn [dmem] in *.
       split; [ exact A | exists m2; split; [ exact B | intro M; apply C, HP, M ] ].
+    + destruct (glob g =? 0).
+      * exact (IH _ _ _ _ _ Qr R).
+      * destruct (IH _ _ _ _ _ Qr R) as [A [m2 [B C]]]. cbn [dmem] in *.
+        split; [ exact A | exists m2; split; [ exact B | intro M; apply C, HS, M ] ].
 Qed.
 
 (* The unique case of a body with a quiet tail, in one statement: if the run
    ends, it ends normally; memory is `callsem f blk m2` for a memory m2 that
-   keeps every property the calls keep, starting from memory with the count 0
-   written. *)
+   keeps every property the calls and the clearing of a side entry keep, starting
+   from memory with the count 0 written. *)
 Theorem release_unique_quiet : forall (P : Mem -> Prop),
   (forall k v m, P m -> P (callsem k v m)) ->
+  (forall k v m, P m -> P (sidesem k v m)) ->
   forall f tail n s o s',
   floor <= blk -> dmem s blk = 1 ->
   quiet_list tail = true ->
   drun (S (S (S (S (S n))))) (release_body f tail) s = Some (o, s') ->
   o = ONorm /\ exists m2, dmem s' = callsem f blk m2 /\ (P (upd (dmem s) blk 0) -> P m2).
 Proof.
-  intros P HP f tail n s o s' H R Q E.
+  intros P HP HS f tail n s o s' H R Q E.
   rewrite (release_unique f tail n s H R) in E.
-  destruct (quiet_then_free P HP _ _ _ _ _ _ Q E) as [A [m2 [B C]]].
+  destruct (quiet_then_free P HP HS _ _ _ _ _ _ Q E) as [A [m2 [B C]]].
   split; [ exact A | exists m2; split; [ exact B | exact C ] ].
 Qed.
 
@@ -341,14 +364,16 @@ End Run.
 (* ══ THE DECODER ════════════════════════════════════════════════════════
 
    From the tokens StructuralShipped.tokens makes of a body's bytes (an index
-   is one element). It binds the global it reads as the floor and the callee
-   of an exit call in front of a trap, and reports them; every other opcode,
+   is one element). It binds the global it reads as the floor, the callee of an
+   exit call in front of a trap, and the flag and the callee of a side entry's
+   clearing, and reports them; every other opcode,
    local index, memarg and constant is read as it stands, and anything it does
    not know is no tree. *)
 
 Record droles := mkDR {
-  d_floor : list Z;   (* globals read as the floor *)
-  d_exit : list Z     (* callees of the exit call in front of a trap *)
+  d_floor : list Z;        (* globals read as the floor *)
+  d_exit : list Z;         (* callees of the exit call in front of a trap *)
+  d_side : list (Z * Z)    (* the flag and the callee of a side entry's clearing *)
 }.
 
 Inductive dterm : Type := TEnd | TBr0 | TBrIf1.
@@ -378,7 +403,10 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
               else None
           | [] => None
           end
-      | 35 :: g :: r => ddecode_go f r (XFloor :: stk) acc (mkDR (g :: d_floor ro) (d_exit ro))
+      | 35 :: g :: 4 :: 64 :: 32 :: 0 :: 65 :: 0 :: 16 :: k :: 26 :: 11 :: r =>
+          (* global.get g; if; local.get 0; i32.const 0; call k; drop; end *)
+          ddecode_go f r stk (DSide g k :: acc) (mkDR (d_floor ro) (d_exit ro) ((g, k) :: d_side ro))
+      | 35 :: g :: r => ddecode_go f r (XFloor :: stk) acc (mkDR (g :: d_floor ro) (d_exit ro) (d_side ro))
       | 40 :: 2 :: off :: r =>
           if off <? 128 then
             match stk with
@@ -395,7 +423,7 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
           else None
       | 65 :: 1 :: 16 :: x :: 0 :: r =>
           (* i32.const 1; call x; unreachable: the trap as it ships *)
-          ddecode_go f r stk (DTrap :: acc) (mkDR (d_floor ro) (x :: d_exit ro))
+          ddecode_go f r stk (DTrap :: acc) (mkDR (d_floor ro) (x :: d_exit ro) (d_side ro))
       | 65 :: b :: r =>
           if b <? 128 then ddecode_go f r (XC (StructuralDecode.sleb1 b) :: stk) acc ro else None
       | 69 :: r =>
@@ -460,7 +488,7 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
 (* One full body: an empty stack at the start, drained at its closing `end`,
    nothing after it. *)
 Definition ddecode (ts : list Z) : option (list dstmt * droles) :=
-  match ddecode_go (S (length ts)) ts [] [] (mkDR [] []) with
+  match ddecode_go (S (length ts)) ts [] [] (mkDR [] [] []) with
   | Some (TEnd, ss, [], [], ro) => Some (ss, ro)
   | _ => None
   end.
@@ -638,6 +666,37 @@ Example elements_is_a_release :
              [DCall 18 (XLoad XCur 0); DSetCur (XAdd XCur (XC 4))]], [3], true).
 Proof. reflexivity. Qed.
 
+Definition a_list_head (a : Z) : Z := if a =? 500 then 1 else 0.
+Definition log_call0 (k v : Z) (m : Mem) : Mem := upd (upd m (9000 + m 9000 + 1) v) 9000 (m 9000 + 1).
+
+(* a map's spine: its entry in the index side table is cleared under the flag
+   (global 5, function 30), then the block is freed *)
+Definition map_spine : list Z :=
+  [32;0; 35;3; 73; 4;64; 15; 11;
+   32;0; 40;2;0; 65;1; 107; 33;1;
+   32;1; 65;127; 70; 4;64; 65;1; 16;1; 0; 11;
+   32;0; 32;1; 54;2;0;
+   32;1; 69; 4;64; 35;5; 4;64; 32;0; 65;0; 16;30; 26; 11; 32;0; 16;9; 11;
+   11].
+
+Example map_spine_is_a_release :
+  release_verdict 9 1 map_spine = Some ([DSide 5 30], [3], true).
+Proof. reflexivity. Qed.
+
+(* with the flag down nothing is cleared; with it up the clearing runs before the free *)
+Example the_side_entry_is_cleared_under_the_flag :
+  match release_verdict 9 1 map_spine with
+  | Some (tail, _, _) =>
+      let run g := match drun 500 0 log_call0 (fun _ => g) (fun k b m => upd m 8000 (k + b)) 60
+                               (release_body 9 tail) (mkDS 0 0 0 a_list_head) with
+                   | Some (ONorm, s) => [dmem s 8000; dmem s 9000; dmem s 9001]
+                   | _ => []
+                   end in
+      (run 0, run 1)
+  | None => ([], [])
+  end = ([0; 1; 500], [530; 1; 500]).
+Proof. reflexivity. Qed.
+
 (* REFUSED: the free through another function than the one named. *)
 Example freeing_elsewhere_is_refused : release_ok 8 1 3 one_field = false.
 Proof. reflexivity. Qed.
@@ -693,7 +752,7 @@ Definition a_list (a : Z) : Z :=
 Example the_elements_are_handed_on_in_order :
   match release_verdict 9 1 elements with
   | Some (tail, _, _) =>
-      match drun 500 0 log_call 60 (release_body 9 tail) (mkDS 0 0 0 a_list) with
+      match drun 500 0 log_call (fun _ => 0) (fun _ _ m => m) 60 (release_body 9 tail) (mkDS 0 0 0 a_list) with
       | Some (ONorm, s) => [dmem s 500; dmem s 9000; dmem s 9001; dmem s 9002; dmem s 9003]
       | _ => []
       end

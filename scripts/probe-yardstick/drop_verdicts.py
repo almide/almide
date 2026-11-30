@@ -3,13 +3,13 @@
 
   drop_verdicts.py <dir>
 
-Reads <dir>/index.tsv (DR_<number>, label, function index, loads and stores in it), and per
+Reads <dir>/index.tsv (DR_<number>, label, function index, loads and stores in it, position), and per
 module <dir>/DR_<number>.rc (the compiler's exit code) and <dir>/DR_<number>.log (what it
 printed). A module counts when its file compiled to the end (exit code 0): then `dec_ok`,
 `free_ok` and `v_ok` were accepted, and the printed list `[(index, true|false); ...]` is the one
 `v_ok` checked. Writes <dir>/bodies.tsv, one row per function answered `true`:
 
-  DR_<number>  <label>  <function index>  <loads and stores in it>
+  DR_<number>  <label>  <function index>  <loads and stores in it>  <its position among the defined functions>
 
 The rows read are counted against the functions asked about: a pair this does not read is
 named, not lost.
@@ -27,12 +27,14 @@ OUT_OF_TIME = {"124", "137", "142"}
 def main():
     d = sys.argv[1]
     asked = collections.defaultdict(dict)       # goal -> function index -> accesses
-    label_of = {}
+    label_of, position = {}, {}
     for line in open(f"{d}/index.tsv", encoding="utf-8"):
         t = line.rstrip("\n").split("\t")
-        if len(t) == 4:
+        if len(t) >= 4:
             asked[t[0]][int(t[2])] = int(t[3])
             label_of[t[0]] = t[1]
+            if len(t) > 4:
+                position[(t[0], int(t[2]))] = t[4]
     tot = collections.Counter()
     unread, bad = [], []
     with open(f"{d}/bodies.tsv", "w", encoding="utf-8") as out:
@@ -63,7 +65,7 @@ def main():
                 if v == "true":
                     tot["bodies"] += 1
                     tot["accesses"] += asked[goal][i]
-                    out.write(f"{goal}\t{label_of[goal]}\t{i}\t{asked[goal][i]}\n")
+                    out.write(f"{goal}\t{label_of[goal]}\t{i}\t{asked[goal][i]}\t{position.get((goal, i), '-')}\n")
                 else:
                     tot["not bodies"] += 1
                     tot["accesses not"] += asked[goal][i]
