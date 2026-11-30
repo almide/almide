@@ -395,6 +395,33 @@ def main():
           f"{len((judged('tag tests') & J['fields']) - proven - t2)} (an access may be in more than one)")
     print(f"   header words through a local the function assigns (tier 4 at most): {len(hb_other)}")
 
+    # ── whole functions, by the same tiers ──
+    # A function whose EVERY load and store is in tiers 1 to 3 (a proven body, or a rule with a
+    # theorem about every run, with or without the premise about the heap). Nothing is added to
+    # what is counted above: the same accesses, grouped by the function they stand in. The four
+    # proven routines are tier 1 and are shown apart, so that what the access-by-access rules
+    # add to them can be read off.
+    t123 = proven | t2 | t3
+    hit123 = collections.Counter()
+    for k in t123:
+        hit123[(k[0], k[1])] += 1
+    full123 = {f for f, n in whole.items() if hit123[f] == n}
+    proven_fns = {(k[0], k[1]) for k in proven}
+    col_of = {}
+    for k in cls:
+        col_of[(k[0], k[1])] = "parts" if k in parts else "recorded"
+    print("   whole functions: every load and store of the function in tiers 1 to 3")
+    for col, size in (("parts", len(parts)), ("recorded", len(recorded))):
+        fs = {f for f in full123 if col_of.get(f) == col}
+        four = fs & proven_fns
+        rest_f = fs - proven_fns
+        n_all = sum(1 for f in whole if col_of.get(f) == col)
+        print(f"      {col:<9} {len(fs):>6} of {n_all} function(s) with a load or a store; they hold "
+              f"{sum(whole[f] for f in fs)} of the column's {size} ({pct(sum(whole[f] for f in fs), size)}; "
+              f"of all {total}: {pct(sum(whole[f] for f in fs), total)}): a proven routine's body "
+              f"{len(four)} function(s) / {sum(whole[f] for f in four)} access(es), other functions "
+              f"{len(rest_f)} / {sum(whole[f] for f in rest_f)}")
+
     # ── the same count with every body once ──
     # The corpus ships the same runtime bodies in most modules, so a count per load and store
     # counts a body as often as it ships. Here an access is (body, instruction): once.
