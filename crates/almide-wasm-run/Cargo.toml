@@ -38,7 +38,7 @@ wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow",
 # rustls): the transport is the `send_request` hook, which is almide-rt-core,
 # the client native runs (§2.2). Pinned in lockstep with wasmtime's major
 # (proofs/wasi-pin-policy.toml [runtime].crate_major).
-wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p3"] }
+wasmtime-wasi = { version = "51.0.0", default-features = false, features = ["p3"] }
 wasmtime-wasi-http = { version = "50.0.1", default-features = false, features = ["p3"] }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread"] }
 http = "1"
