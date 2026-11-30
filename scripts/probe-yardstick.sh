@@ -52,7 +52,7 @@ cut)
   mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/hdc" "$OUT/relc" "$OUT/acc" "$OUT/st" \
            "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/header" "$OUT/release" "$OUT/dumps" \
            "$OUT/stcc" "$OUT/hsc" "$OUT/statictree" "$OUT/headerstart" "$OUT/headerfresh" "$OUT/reach" \
-           "$OUT/cutc" "$OUT/through"
+           "$OUT/cutc" "$OUT/through" "$OUT/prov"
   export KEEP
   cutone() {
     local n="$1" m="$KEEP/m/$1" alloc
@@ -85,6 +85,8 @@ cut)
     # a drafting list (judged by nothing): where the assignments that reach a header word lead
     python3 -I "$YARD/reach_list.py" "$TOOLS" "$m.wasm" "$m.anchors" "$OUT/hdc/$n.cut" > "$OUT/reach/$n.tsv" 2> "$OUT/st/$n.reach-err" \
       || : > "$OUT/reach/$n.tsv"
+    # the same list with a call's result followed into the callee (a script's reading again)
+    python3 -I "$YARD/prov_list.py" "$TOOLS" "$m.wasm" "$m.anchors" >> "$OUT/reach/$n.tsv" 2>> "$OUT/st/$n.reach-err" || true
     # the path rule's paths cut again with calls of other functions passed (GuardThrough.v)
     python3 -I "$TOOLS/cut_paths.py" "$m.wasm" "$alloc" --calls > "$OUT/cutc/$n.cut" 2> "$OUT/st/$n.cutc-err" \
       || { : > "$OUT/cutc/$n.cut"; echo "paths-through-calls" >> "$OUT/st/$n.late-failed"; }
@@ -95,7 +97,7 @@ cut)
   cut -f2 "$OUT/list.tsv" | xargs -P "${JOBS:-4}" -I{} bash -c 'cutone "$1"' _ {}
   echo "== listed and cut in $(( $(date +%s) - t0 )) s"
   : > "$OUT/modules.tsv"
-  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=(); HEADERS=(); RELS=(); STATICTS=(); HSTARTS=(); HFRESHS=(); THROUGHS=()
+  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=(); HEADERS=(); RELS=(); STATICTS=(); HSTARTS=(); HFRESHS=(); THROUGHS=(); PROVS=()
   while IFS=$'\t' read -r f n; do
     st="$(cat "$OUT/st/$n" 2>/dev/null || echo missing)"
     printf '%s\t%s\t%s\n' "$n" "$f" "$st" >> "$OUT/modules.tsv"
@@ -110,6 +112,7 @@ cut)
       if grep -q '^HSTART ' "$OUT/hsc/$n.cut"; then HSTARTS+=("$n=$OUT/hsc/$n.cut"); fi
       if grep -q '^HFRESH ' "$OUT/hsc/$n.cut"; then HFRESHS+=("$n=$OUT/hsc/$n.cut"); fi
       if grep -q '^ACCESS ' "$OUT/cutc/$n.cut"; then THROUGHS+=("$n=$KEEP/m/$n.wasm,$OUT/cut/$n.cut,$OUT/cutc/$n.cut"); fi
+      PROVS+=("$n=$KEEP/m/$n.wasm,$KEEP/m/$n.anchors")
     fi
   done < "$OUT/list.tsv"
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
@@ -159,6 +162,13 @@ cut)
   if [ "${#THROUGHS[@]}" -gt 0 ]; then
     python3 -I "$TOOLS/through_goals.py" "$OUT/through" "${THROUGHS[@]}" | sed 's/^/   /' || exit 1
   fi
+  # where a header word's address came from, over the joins of the tree and through the calls
+  # (GuardProv.v): one statement per module, the kernel proposing what it then checks
+  echo "== statements about where a header word's address came from, over joins and through calls (${#PROVS[@]} module(s))"
+  : > "$OUT/prov/index.tsv"
+  if [ "${#PROVS[@]}" -gt 0 ]; then
+    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$OUT/prov" "${PROVS[@]}" | sed 's/^/   /' || exit 1
+  fi
   echo "== release rule statements (${#RELS[@]} module(s))"
   : > "$OUT/release/index.tsv"
   if [ "${#RELS[@]}" -gt 0 ]; then
@@ -179,7 +189,7 @@ cut)
   echo "   more statements: $(find "$OUT/tag" -maxdepth 1 -name 'T_*.v' | wc -l | tr -d ' ') tag, $(find "$OUT/static" -maxdepth 1 -name 'K_*.v' | wc -l | tr -d ' ') static-area"
   echo "   and: $(find "$OUT/header" -maxdepth 1 -name 'H_*.v' | wc -l | tr -d ' ') header, $(find "$OUT/release" -maxdepth 1 -name 'D_*.v' | wc -l | tr -d ' ') release"
   echo "   and of the tree: $(find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' | wc -l | tr -d ' ') static-area through calls, $(find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' | wc -l | tr -d ' ') header word at a start value"
-  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release statictree headerstart headerfresh through reach acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release statictree headerstart headerfresh through prov reach acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
   echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
   ;;
 
@@ -215,7 +225,7 @@ gates)
 judge)
   SHARD="${3:?judge <dir> <shard> <of>}"
   OF="${4:?judge <dir> <shard> <of>}"
-  export LIMIT_PATH="${PATH_GOAL_SECONDS:-45}" LIMIT_FRAME="${FRAME_GOAL_SECONDS:-300}"
+  export LIMIT_PATH="${PATH_GOAL_SECONDS:-45}" LIMIT_FRAME="${FRAME_GOAL_SECONDS:-300}" LIMIT_MODULE="${MODULE_GOAL_SECONDS:-900}"
   t0=$(date +%s)
   if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust GuardFresh.v \
         && coqc -Q . AlmideTrust GuardPath.v && coqc -Q . AlmideTrust GuardAcquire.v \
@@ -249,13 +259,24 @@ judge)
   else
     echo "== THE TREE RULES DO NOT COMPILE (their statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-tree.log"
   fi
+  # Where a value came from, over joins and through calls (GuardProv.v) and the account of an
+  # execution through the calls it stands on. Kept apart for the same reason.
+  t0=$(date +%s)
+  if (cd proofs && coqc -Q . AlmideTrust GuardCalleeFirst.v && coqc -Q . AlmideTrust GuardReturnsFirst.v \
+        && coqc -Q . AlmideTrust GuardGlobalLocal.v && coqc -Q . AlmideTrust GuardCalleeExec.v \
+        && coqc -Q . AlmideTrust GuardFrameExec.v && coqc -Q . AlmideTrust GuardProv.v) > "$OUT/coqc-prov.log" 2>&1; then
+    echo "== the rule about where a value came from compiles in $(( $(date +%s) - t0 )) s"
+    grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc-prov.log" | tail -n 12
+  else
+    echo "== THE RULE ABOUT WHERE A VALUE CAME FROM DOES NOT COMPILE (its statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-prov.log"
+  fi
   DEADLINE=$(( $(date +%s) + ${JUDGE_BUDGET_SECONDS:-18000} ))
   export DEADLINE
   one() {
     local v="$1" c t1 rc limit
     c="${v%.v}"
     if [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "97 0" > "$c.rc"; return 0; fi
-    case "$(basename "$v")" in P_*) limit="$LIMIT_PATH" ;; *) limit="$LIMIT_FRAME" ;; esac
+    case "$(basename "$v")" in P_*) limit="$LIMIT_PATH" ;; PV_*) limit="$LIMIT_MODULE" ;; *) limit="$LIMIT_FRAME" ;; esac
     t1=$(date +%s)
     timeout "$limit" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
     rc=$?
@@ -267,7 +288,8 @@ judge)
     find "$OUT/header" -maxdepth 1 -name 'H_*.v'; find "$OUT/release" -maxdepth 1 -name '[DN]_*.v'
     find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' 2>/dev/null; find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' 2>/dev/null
     find "$OUT/headerfresh" -maxdepth 1 -name 'HF_*.v' 2>/dev/null
-    find "$OUT/through" -maxdepth 1 -name 'PT_*.v' 2>/dev/null ) | sort \
+    find "$OUT/through" -maxdepth 1 -name 'PT_*.v' 2>/dev/null
+    find "$OUT/prov" -maxdepth 1 -name 'PV_*.v' 2>/dev/null ) | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s)"
   t0=$(date +%s)
@@ -275,7 +297,12 @@ judge)
   echo "== the kernel answered in $(( $(date +%s) - t0 )) s"
   sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
     | awk '{ c[$1]++; t += $2 } END { printf "   by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 97 not reached, other: did not compile)\n", t }'
-  ( cd "$OUT" && sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt" | tar -czf "rc-$SHARD.tgz" -T - ) || exit 1
+  # the answers; and, for the statements that print what the kernel proposed and then checked
+  # (PV_), what it printed: the totals read the lists from there
+  ( cd "$OUT" && sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt" > "pack-$SHARD.txt" \
+      && { awk '/\/PV_[0-9]*\.v$/' "mine-$SHARD.txt" | sed "s|^$OUT/||; s/\.v$/.log/" \
+             | while IFS= read -r l; do if [ -f "$l" ]; then echo "$l"; fi; done >> "pack-$SHARD.txt"; true; } \
+      && tar -czf "rc-$SHARD.tgz" -T "pack-$SHARD.txt" ) || exit 1
   echo "   rc-$SHARD.tgz: $(du -k "$OUT/rc-$SHARD.tgz" | cut -f1) KB"
   ;;
 
@@ -285,7 +312,7 @@ sum)
   # stopped on its missing answer file when it was in neither list.
   for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[ASN]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v \
            "$OUT"/header/H_*.v "$OUT"/release/[DN]_*.v "$OUT"/statictree/KT_*.v "$OUT"/headerstart/HS_*.v "$OUT"/headerfresh/HF_*.v \
-           "$OUT"/through/PT_*.v; do
+           "$OUT"/through/PT_*.v "$OUT"/prov/PV_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done
@@ -300,6 +327,12 @@ sum)
   python3 -I "$TOOLS/static_verdicts.py" "$OUT/static" "$OUT/static-functions.tsv" || exit 1
   python3 -I "$TOOLS/header_verdicts.py" "$OUT/header" "$OUT/header-functions.tsv" || exit 1
   python3 -I "$TOOLS/release_verdicts.py" "$OUT/release" "$OUT/release-frames.tsv" || exit 1
+  # writes prov/acc.tsv, which the totals below read like every rule's list of accesses
+  if [ -s "$OUT/prov/index.tsv" ]; then
+    python3 -I "$YARD/prov_verdicts.py" "$OUT/prov" || exit 1
+  else
+    : > "$OUT/prov/acc.tsv"
+  fi
   echo "== release rule, frames by group of programs:"
   awk -F'\t' '{ g = ($1 ~ /^spec_/) ? "the contract programs" : "the outside programs"; n[g]++; v[g "\t" $6]++ }
               END { for (g in n) printf "   %s: %d frame(s): %d accepted, %d refused, %d not placed, %d out of time\n", g, n[g],

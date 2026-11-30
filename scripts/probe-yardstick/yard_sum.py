@@ -99,6 +99,7 @@ TREE_STATIC = "constant addresses, through calls"
 TREE_HEADER = "header words, a parameter's copy"
 TREE_FRESH = "header words, a block kept across calls"
 TREE_PATH = "paths, through calls"
+TREE_PROV = "header words, by where the address came from"
 
 
 def pct(n, d):
@@ -277,6 +278,13 @@ def main():
         put(TREE_FRESH, key, st)
     for key, st, _ in answers("through"):
         put(TREE_PATH, key, st)
+    # the fifth: one statement per module (prov_verdicts.py lists the accesses the accepted
+    # statements name, with the kind of source)
+    prov_kind = {}
+    for key, st, more in answers("prov"):
+        put(TREE_PROV, key, st)
+        if more:
+            prov_kind[key] = more[0]
     # a variant field past the tag is judged in full only with BOTH statements accepted: its
     # layout by the field rule, its case by the tag rule
     tagged = judged("tag tests")
@@ -480,7 +488,7 @@ def main():
     #     the tree THROUGH a call of another function (proofs/GuardThrough.v, `adequate_tree`:
     #     every run of the tree; the path rule's own statement, `WFresh`) -- tier 2, as a path
     #     about a block the path allocated is.
-    if status[TREE_STATIC] or status[TREE_HEADER] or status[TREE_FRESH] or status[TREE_PATH]:
+    if status[TREE_STATIC] or status[TREE_HEADER] or status[TREE_FRESH] or status[TREE_PATH] or status[TREE_PROV]:
         ts, th, tf, tp = judged(TREE_STATIC), judged(TREE_HEADER), judged(TREE_FRESH), judged(TREE_PATH)
         print("\n== the four rules asked of the function's tree (in no table above)")
         print("   NOT TIED TO THE MODULE IN THE STATEMENT: the tree is the one the kernel reads from the type, import and "
@@ -518,12 +526,58 @@ def main():
               f"{pct(len(rest_b & parts), len(parts)):>7} {len(rest_b & recorded):>8} {pct(len(rest_b & recorded), len(recorded)):>7}")
         whole_functions(proven | t2b | t3b)
 
+        # ── a fifth rule, in NO table above this one ──
+        # proofs/GuardProv.v, `prov_frame_exec`: a header word whose address is one of several
+        # sources, followed over the joins of the function's tree and through the functions it
+        # calls (their summaries checked on their own trees). Its theorem is about every
+        # EXECUTION THROUGH THE CALLS (GuardCalleeExec.v's `exec_r`: an account of a call this
+        # development defines), not about every run of one tree under any answers: so it gets a
+        # row of its own, between tier 3 and tier 4, and the tables above are what they were.
+        if status[TREE_PROV]:
+            tv = judged(TREE_PROV)
+            c = collections.Counter(status[TREE_PROV].values())
+            by = collections.Counter(prov_kind.get(k, "?") for k in tv)
+            print("\n== a fifth rule asked of the function's tree AND of the functions it calls (in no table above)")
+            print("   its theorem is about every execution through the calls (`exec_r`), with no premise left about "
+                  "what the calls answered; the summaries and the accesses are the kernel's own proposals, checked by it")
+            print(f"   header words named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
+                  f"not accepted {c['not accepted']}; out of time {c['out of time']}")
+            print(f"   by source: a local as it was at entry {by['P']}; what a call of the allocator left in the "
+                  f"execution {by['F']}; one or the other {by['M']}; no source {by['N']}")
+            base_b = proven | t2b | t3b
+            new_v = tv - base_b
+            print(f"   accepted and in no tier 1 to 3 above (the four tree rules counted): {len(new_v)} "
+                  f"(parts {len(new_v & parts)}, recorded {len(new_v & recorded)})")
+            byn = collections.Counter((prov_kind.get(k, "?"), "recorded" if k in recorded else "parts") for k in new_v)
+            print("   of those, by source and column: "
+                  + "; ".join(f"{kd} {col} {n}" for (kd, col), n in sorted(byn.items())))
+            print("   five tiers with it (each load and store once, in the first row it reaches)")
+            print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
+            seen_c = set()
+            for name, s in [("1  a proven body", proven),
+                            ("2  a theorem about every run, no premise about the heap", t2b),
+                            ("3  a theorem about every run, under a premise about the heap", t3b),
+                            ("E  a theorem about every execution through the calls", tv),
+                            ("4  the window's machine or the body's bytes only", t4)]:
+                s = s - seen_c
+                seen_c |= s
+                print(f"   {name:<62} {len(s):>8} {pct(len(s), total):>7} {len(s & parts):>8} {pct(len(s & parts), len(parts)):>7} "
+                      f"{len(s & recorded):>8} {pct(len(s & recorded), len(recorded)):>7}")
+            rest_c = set(cls) - seen_c
+            print(f"   {'5  none':<62} {len(rest_c):>8} {pct(len(rest_c), total):>7} {len(rest_c & parts):>8} "
+                  f"{pct(len(rest_c & parts), len(parts)):>7} {len(rest_c & recorded):>8} {pct(len(rest_c & recorded), len(recorded)):>7}")
+            both = base_b | tv
+            print(f"   rows 1 to 3 and E together: {len(both)} of {total} ({pct(len(both), total)}); parts "
+                  f"{len(both & parts)} of {len(parts)} ({pct(len(both & parts), len(parts))}); recorded "
+                  f"{len(both & recorded)} of {len(recorded)} ({pct(len(both & recorded), len(recorded))})")
+            whole_functions(both)
+
     # ── a drafting list: JUDGED BY NOTHING ──
     # reach_list.py follows, per header word through a local the function assigns, the
     # assignments that reach the access back to where the value came from. It is a script's
     # reading and stands behind no count above; it is printed for the accesses the tiers 1 to 3
     # (the tree rules counted) do NOT hold, to say what a rule about them would have to know.
-    reach_src, reach_all = {}, {}
+    reach_src, reach_all, reach_calls = {}, {}, {}
     in_group = set(labels)
     for p in sorted(glob.glob(f"{d}/reach/*.tsv")):
         label = os.path.basename(p)[:-4]
@@ -535,10 +589,29 @@ def main():
                 reach_src[(label, int(t[1]), int(t[2]))] = t[4]
             elif len(t) == 5 and t[0] == "REACHALL" and t[1].isdigit() and t[2].isdigit():
                 reach_all[(label, int(t[1]), int(t[2]))] = (t[3], t[4])
+            elif len(t) == 7 and t[0] == "PROV" and t[1].isdigit() and t[2].isdigit():
+                reach_calls[(label, int(t[1]), int(t[2]))] = (t[3], t[4], t[5])
+    if reach_calls:
+        held = (proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
+                | judged(TREE_PROV))
+        print("\n== NOT JUDGED BY ANYTHING, a drafting list (prov_list.py): the loads and stores of the first twelve bytes "
+              "past their address that no row above holds (the fifth rule counted), by where the address leads: with a "
+              "call left a call => with a call's result followed into the callee")
+        for col, cset in (("parts", parts), ("recorded", recorded)):
+            keys = [k for k in cset if k not in held and reach_calls.get(k, ("-",))[0] == "header"]
+            c = collections.Counter((reach_calls[k][1], reach_calls[k][2]) for k in keys)
+            print(f"   {col}: {len(keys)} such access(es), of the column's {len(cset)}")
+            rows_ = c.most_common()
+            for (direct, through), n in rows_[:16]:
+                print(f"      {n:>7} {pct(n, len(cset)):>6} of the column   {direct} => {through}")
+            if len(rows_) > 16:
+                print(f"      ... {len(rows_) - 16} more kind(s), {sum(n for _, n in rows_[16:])} access(es)")
     if reach_src:
-        held = proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
+        held = (proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
+                | judged(TREE_PROV))
         print("\n== NOT JUDGED BY ANYTHING, a drafting list: accepted header words through a local the function assigns "
-              "that no tier 1 to 3 holds, by where the assignments that reach the access lead")
+              "that no tier 1 to 3 and no rule asked of the tree holds (the fifth counted), by where the assignments "
+              "that reach the access lead")
         for col, cset in (("parts", parts), ("recorded", recorded)):
             keys = [k for k in reach_src if k in cset and k in hb_other and k not in held]
             c = collections.Counter(reach_src[k] for k in keys)
@@ -549,9 +622,10 @@ def main():
             if len(rows_) > 14:
                 print(f"      ... {len(rows_) - 14} more kind(s), {sum(n for _, n in rows_[14:])} access(es)")
     if reach_all:
-        held = proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
+        held = (proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
+                | judged(TREE_PROV))
         print("\n== NOT JUDGED BY ANYTHING, a drafting list: EVERY load and store that no tier 1 to 3 holds (the tree rules "
-              "counted), by where its address leads once a constant added is taken off (`header`: the access lies in the "
+              "counted, the fifth too), by where its address leads once a constant added is taken off (`header`: the access lies in the "
               "first twelve bytes past that; `payload`: further)")
         for col, cset in (("parts", parts), ("recorded", recorded)):
             keys = [k for k in cset if k not in held]

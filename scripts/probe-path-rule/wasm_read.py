@@ -297,8 +297,9 @@ def is_store(op):
     return 0x36 <= op <= 0x3E
 
 
-def origins(m, k, conds=None):
-    """With `conds` a dict, it is filled: instruction of an `if` or a `br_if` -> its condition term."""
+def origins(m, k, conds=None, lpos=False):
+    """With `conds` a dict, it is filled: instruction of an `if` or a `br_if` -> its condition term.
+    With `lpos`, a local read is ("L", x, i): i the instruction of the `local.get`."""
     ins = instructions(m, k)
     fidx = m.nimp + k
     nres_fn = len(m.sig(fidx)[1])
@@ -439,7 +440,7 @@ def origins(m, k, conds=None):
             a_ = pop(i)
             stack.append(("S", a_, b_))
         elif op == 0x20:
-            stack.append(("L", x.imm))
+            stack.append(("L", x.imm, i) if lpos else ("L", x.imm))
         elif op == 0x21:
             local_assign.setdefault(x.imm, []).append(pop(i))
         elif op == 0x22:
