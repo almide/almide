@@ -47,9 +47,9 @@ echo "== proofs/GuardPath.v, GuardAcquire.v, GuardView.v and GuardRelease.v comp
 grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 12
 
 build() { cargo build -q -p almide-wasm --example emit_structural_bundle; }
-emit() {
-  mkdir -p "$2"
-  "$T/examples/emit_structural_bundle" "$1" --anchors "$2/a.anchors" > "$2/a.bundle" 2> "$2/producer.err"
+emit() { # <the producer's binary> <program> <dir>
+  mkdir -p "$3"
+  "$1" "$2" --anchors "$3/a.anchors" > "$3/a.bundle" 2> "$3/producer.err"
 }
 one() {
   local v="$1" c t1 rc
@@ -63,9 +63,20 @@ export -f one
 
 : > "$OUT/summary.tsv"
 build || { echo "the unpatched tree does not build"; exit 1; }
+# The unpatched compiler, KEPT. A replay takes its patch back but not the binary it built with
+# it: the binary in the build tree after a replay is the one with that replay's bug in it. So
+# every "unpatched" module below is emitted by this copy, made before any patch was applied.
+# (Without it the second replay of a run emitted its "unpatched" module with the first one's
+# bug: two patches of one bug then gave "same bytes as unpatched".)
+KEPT="$OUT/emit_structural_bundle.unpatched"
+cp "$T/examples/emit_structural_bundle" "$KEPT" || { echo "the unpatched producer could not be kept"; exit 1; }
+SEEN=" "
 for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-replay/*.patch; do
   name="$(basename "$p" .patch)"
   case " ${ONLY:-$name} " in *" $name "*) ;; *) continue ;; esac
+  # A name may have a patch in both directories: each replay keeps its files apart, so that
+  # nothing the first left is read as the second's.
+  case "$SEEN" in *" $name "*) O="$OUT/$name@$(basename "$(dirname "$p")")" ;; *) O="$OUT/$name" ;; esac
   issue="${name%%-*}"
   repro="$(ls proofs/fixtures/heap-check/reinject/"$issue"-*.almd 2>/dev/null | head -1)"
   [ -f "$repro" ] || { echo "== $name: no reproduction"; continue; }
@@ -73,40 +84,42 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     echo "== $name ($p): the patch no longer applies"
     continue
   fi
+  SEEN="$SEEN$name "
   echo "== $name ($p) on $repro"
-  if ! emit "$repro" "$OUT/$name.base"; then
-    echo "   unpatched: the producer refused: $(head -2 "$OUT/$name.base/producer.err" | cut -c1-300 | tr '\n' ' ')"
+  if ! emit "$KEPT" "$repro" "$O.base"; then
+    echo "   unpatched: the producer refused: $(head -2 "$O.base/producer.err" | cut -c1-300 | tr '\n' ' ')"
     continue
   fi
   git apply "$p"
-  if build 2> "$OUT/$name.build.err"; then
-    if ! emit "$repro" "$OUT/$name.bug"; then
-      echo "   defect put back: the producer refused: $(head -2 "$OUT/$name.bug/producer.err" | cut -c1-300 | tr '\n' ' ')"
+  if build 2> "$O.build.err"; then
+    if ! emit "$T/examples/emit_structural_bundle" "$repro" "$O.bug"; then
+      echo "   defect put back: the producer refused: $(head -2 "$O.bug/producer.err" | cut -c1-300 | tr '\n' ' ')"
       git apply -R "$p"
       continue
     fi
   else
-    echo "   defect put back: does not build ; $(grep -m3 -E '^error' "$OUT/$name.build.err" | cut -c1-300 | tr '\n' ' ')"
+    echo "   defect put back: does not build ; $(grep -m3 -E '^error' "$O.build.err" | cut -c1-300 | tr '\n' ' ')"
     git apply -R "$p"
     continue
   fi
   git apply -R "$p"
-  if cmp -s "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.bug/a.anchors.wasm"; then echo "   module: same bytes as unpatched"; else echo "   module: bytes DIFFER from unpatched"; fi
-  G="$OUT/$name.goals"
+  echo "   UNPATCHED $name: sha256 $(sha256sum < "$O.base/a.anchors.wasm" | cut -c1-12), emitted by the producer kept from before any patch"
+  if cmp -s "$O.base/a.anchors.wasm" "$O.bug/a.anchors.wasm"; then echo "   module: same bytes as unpatched"; else echo "   module: bytes DIFFER from unpatched"; fi
+  G="$O.goals"
   mkdir -p "$G"
   # the one function a path may call: the anchor file's `alloc` line
-  abase="$(awk '$1 == "alloc" { print $2 }' "$OUT/$name.base/a.anchors")"
-  abug="$(awk '$1 == "alloc" { print $2 }' "$OUT/$name.bug/a.anchors")"
+  abase="$(awk '$1 == "alloc" { print $2 }' "$O.base/a.anchors")"
+  abug="$(awk '$1 == "alloc" { print $2 }' "$O.bug/a.anchors")"
   echo "   allocator index: unpatched ${abase:-none}, defect ${abug:-none}"
-  python3 -I "$TOOLS/cut_paths.py" "$OUT/$name.base/a.anchors.wasm" "${abase:--}" > "$OUT/$name.base.cut" || { echo "   the cutter failed on the unpatched module"; continue; }
-  python3 -I "$TOOLS/cut_paths.py" "$OUT/$name.bug/a.anchors.wasm" "${abug:--}" > "$OUT/$name.bug.cut" || { echo "   the cutter failed on the defect module"; continue; }
-  python3 -I "$TOOLS/path_goals.py" "$G" "unpatched=$OUT/$name.base.cut" "defect=$OUT/$name.bug.cut" | sed 's/^/   /'
+  python3 -I "$TOOLS/cut_paths.py" "$O.base/a.anchors.wasm" "${abase:--}" > "$O.base.cut" || { echo "   the cutter failed on the unpatched module"; continue; }
+  python3 -I "$TOOLS/cut_paths.py" "$O.bug/a.anchors.wasm" "${abug:--}" > "$O.bug.cut" || { echo "   the cutter failed on the defect module"; continue; }
+  python3 -I "$TOOLS/path_goals.py" "$G" "unpatched=$O.base.cut" "defect=$O.bug.cut" | sed 's/^/   /'
   t1=$(date +%s)
   find "$G" -maxdepth 1 -name 'P_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
   echo "   the kernel answered in $(( $(date +%s) - t1 )) s"
-  python3 -I "$TOOLS/path_verdicts.py" "$G" "$OUT/$name.ranges.tsv" --replay "$name" \
-    "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
-    "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
+  python3 -I "$TOOLS/path_verdicts.py" "$G" "$O.ranges.tsv" --replay "$name" \
+    "unpatched=$(sha256sum < "$O.base/a.anchors.wasm" | cut -c1-12)" \
+    "defect=$(sha256sum < "$O.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/summary.tsv" | sed 's/^/   /'
   # The defect module's statements the kernel did not accept, in full (at most
   # thirty; first the ones whose counterpart in the unpatched module it
@@ -116,11 +129,11 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # a path, and in one state, its memory given as bytes, every test on the
   # path passes and the range lies outside the block), the kernel checks it,
   # and the statement is REFUTED.
-  if [ -s "$OUT/$name.ranges.tsv.lost" ]; then
+  if [ -s "$O.ranges.tsv.lost" ]; then
     nref=0; npaired=0; nrefpaired=0
     while IFS= read -r g; do
       paired=no
-      if grep -qx "$g" "$OUT/$name.ranges.tsv.lost-paired" 2>/dev/null; then paired=yes; npaired=$((npaired + 1)); fi
+      if grep -qx "$g" "$O.ranges.tsv.lost-paired" 2>/dev/null; then paired=yes; npaired=$((npaired + 1)); fi
       echo "   LOST-STATEMENT $name $g (its counterpart in the unpatched module proved: $paired):"
       sed -n '/^Example c/,/^Proof/p' "$G/$g.v" | sed 's/^/   | /'
       r="$(python3 -I "$TOOLS/find_refuted.py" "$G/$g.v" "$PROOFS/fixtures/history-replay/refuted")"
@@ -136,8 +149,8 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
       else
         echo "   no refutation on file for $g"
       fi
-    done < <(head -n 30 "$OUT/$name.ranges.tsv.lost")
-    echo "   REFUTATIONS $name: of the $(wc -l < "$OUT/$name.ranges.tsv.lost" | tr -d ' ') statement(s) of the defect module the kernel did not accept, $nref shown false; of the $npaired whose counterpart in the unpatched module it proved, $nrefpaired shown false"
+    done < <(head -n 30 "$O.ranges.tsv.lost")
+    echo "   REFUTATIONS $name: of the $(wc -l < "$O.ranges.tsv.lost" | tr -d ' ') statement(s) of the defect module the kernel did not accept, $nref shown false; of the $npaired whose counterpart in the unpatched module it proved, $nrefpaired shown false"
   fi
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc
@@ -149,15 +162,15 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # asked to try every window itself and say that no certificates exist
   # (`acquire_none`), or, failing a proposal for that, to count the rc_inc
   # calls itself (`acquire_short`).
-  A="$OUT/$name.acquire"
+  A="$O.acquire"
   mkdir -p "$A"
-  python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$A/base.cut" || { echo "   the acquire cutter failed on the unpatched module"; continue; }
-  python3 -I "$TOOLS/cut_acquires.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$A/bug.cut" || { echo "   the acquire cutter failed on the defect module"; continue; }
+  python3 -I "$TOOLS/cut_acquires.py" "$O.base/a.anchors.wasm" "$O.base/a.anchors" > "$A/base.cut" || { echo "   the acquire cutter failed on the unpatched module"; continue; }
+  python3 -I "$TOOLS/cut_acquires.py" "$O.bug/a.anchors.wasm" "$O.bug/a.anchors" > "$A/bug.cut" || { echo "   the acquire cutter failed on the defect module"; continue; }
   python3 -I "$TOOLS/acquire_goals.py" "$A" "unpatched=$A/base.cut" "defect=$A/bug.cut" | sed 's/^/   /'
   find "$A" -maxdepth 1 -name '[ANS]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
-  python3 -I "$TOOLS/acquire_verdicts.py" "$A" "$OUT/$name.frames.tsv" --replay "$name" \
-    "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
-    "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
+  python3 -I "$TOOLS/acquire_verdicts.py" "$A" "$O.frames.tsv" --replay "$name" \
+    "unpatched=$(sha256sum < "$O.base/a.anchors.wasm" | cut -c1-12)" \
+    "defect=$(sha256sum < "$O.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/acquire-summary.tsv" | sed 's/^/   /'
   # The view rule (proofs/GuardView.v): a function does not carry a value it
   # read from a counted global (one the `rc` line names as a holder), with no
@@ -165,15 +178,15 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # counted global, the functions that may rebind it; the kernel checks the
   # list against every function body (`rebinders_closed`), counts the calls
   # itself (`rebind_points`) and judges every function (`views_ok`).
-  V="$OUT/$name.view"
+  V="$O.view"
   mkdir -p "$V"
-  python3 -I "$TOOLS/cut_views.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$V/base.cut" || { echo "   the view cutter failed on the unpatched module"; continue; }
-  python3 -I "$TOOLS/cut_views.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$V/bug.cut" || { echo "   the view cutter failed on the defect module"; continue; }
+  python3 -I "$TOOLS/cut_views.py" "$O.base/a.anchors.wasm" "$O.base/a.anchors" > "$V/base.cut" || { echo "   the view cutter failed on the unpatched module"; continue; }
+  python3 -I "$TOOLS/cut_views.py" "$O.bug/a.anchors.wasm" "$O.bug/a.anchors" > "$V/bug.cut" || { echo "   the view cutter failed on the defect module"; continue; }
   python3 -I "$TOOLS/view_goals.py" "$V" "unpatched=$V/base.cut" "defect=$V/bug.cut" | sed 's/^/   /'
   find "$V" -maxdepth 1 -name '[WVC]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
-  python3 -I "$TOOLS/view_verdicts.py" "$V" "$OUT/$name.views.tsv" --replay "$name" \
-    "unpatched=$(sha256sum < "$OUT/$name.base/a.anchors.wasm" | cut -c1-12)" \
-    "defect=$(sha256sum < "$OUT/$name.bug/a.anchors.wasm" | cut -c1-12)" \
+  python3 -I "$TOOLS/view_verdicts.py" "$V" "$O.views.tsv" --replay "$name" \
+    "unpatched=$(sha256sum < "$O.base/a.anchors.wasm" | cut -c1-12)" \
+    "defect=$(sha256sum < "$O.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/view-summary.tsv" | sed 's/^/   /'
   # The release rule (proofs/GuardRelease.v): every live call of a release
   # routine in a recorded frame is one recorded event of a kind that may be a
@@ -181,13 +194,13 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # may share one), and a call given an event that names a local is handed
   # what that name stands for. The cutter proposes each call's event; the
   # kernel finds the calls itself (`rel_calls`) and evaluates `release_ok`.
-  RL="$OUT/$name.release"
+  RL="$O.release"
   mkdir -p "$RL"
-  if python3 -I "$TOOLS/cut_releases.py" "$OUT/$name.base/a.anchors.wasm" "$OUT/$name.base/a.anchors" > "$RL/base.cut" 2> "$RL/base.err" \
-     && python3 -I "$TOOLS/cut_releases.py" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug/a.anchors" > "$RL/bug.cut" 2> "$RL/bug.err"; then
+  if python3 -I "$TOOLS/cut_releases.py" "$O.base/a.anchors.wasm" "$O.base/a.anchors" > "$RL/base.cut" 2> "$RL/base.err" \
+     && python3 -I "$TOOLS/cut_releases.py" "$O.bug/a.anchors.wasm" "$O.bug/a.anchors" > "$RL/bug.cut" 2> "$RL/bug.err"; then
     python3 -I "$TOOLS/release_goals.py" "$RL" "unpatched=$RL/base.cut" "defect=$RL/bug.cut" | sed 's/^/   /'
     find "$RL" -maxdepth 1 \( -name 'D_*.v' -o -name 'N_*.v' \) | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
-    python3 -I "$TOOLS/release_verdicts.py" "$RL" "$OUT/$name.release-frames.tsv" --replay "$name" | sed 's/^/   /'
+    python3 -I "$TOOLS/release_verdicts.py" "$RL" "$O.release-frames.tsv" --replay "$name" | sed 's/^/   /'
   else
     echo "   the release cutter failed: $(head -n 1 "$RL/base.err" "$RL/bug.err" 2>/dev/null | cut -c1-200 | tr '\n' ' ')"
     echo "   VERDICT $name: the release rule gives no verdict: the cutter failed"
