@@ -3,16 +3,17 @@
 
   part_verdicts.py <dir>
 
-Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq, function, position, loads and
-stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
-<dir>/PT_<number>.log (what it printed: four lists, each under a number of its own -- 1001 print,
-1002 copy, 1003 concat, 1004 streq -- of rows `(function, ..., true|false)`). A function counts
+Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa, function, position, loads
+and stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
+<dir>/PT_<number>.log (what it printed: five lists, each under a number of its own -- 1001 print,
+1002 copy, 1003 concat, 1004 streq, 1005 itoa -- of rows `(function, ..., true|false)`). A function counts
 when its module's file compiled to the end and its routine's list has it with `true`: then, by
 that list's `_sound` theorem (proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v,
-GuardPartStrEq.v), the tree the kernel reads from the module for that function IS the tree the
+GuardPartStrEq.v, GuardPartItoa.v), the tree the kernel reads from the module for that function IS the tree the
 routine's theorem is proved about.
 
-Writes <dir>/bodies-print.tsv, bodies-copy.tsv, bodies-concat.tsv and bodies-streq.tsv:
+Writes <dir>/bodies-print.tsv, bodies-copy.tsv, bodies-concat.tsv, bodies-streq.tsv and
+bodies-itoa.tsv:
   <label>  <function>  <loads and stores>  <position>
 per such function (the shape yard_sum.py reads a row of bodies in).
 
@@ -27,16 +28,18 @@ import re
 import sys
 
 ROW = re.compile(r"\((\d+),(?:\d+,)*(true|false)\)")      # the function first, the answer last
-LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004}
+LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005}
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
          "copy": ["threshold", "eight", "load-offset", "branch", "step"],
          "concat": ["length-offset", "header", "threshold", "branch", "second-length"],
-         "streq": ["length-offset", "answer", "header", "branch", "last-answer"]}
+         "streq": ["length-offset", "answer", "header", "branch", "last-answer"],
+         "itoa": ["start", "step", "ten", "branch", "sign-step"]}
 WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `print_hands`)",
         "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)",
         "concat": "the routine that joins two strings (proofs/GuardPartConcat.v, `concat_ends`)",
-        "streq": "the routine that says whether two strings are equal (proofs/GuardPartStrEq.v, `streq_ends`)"}
+        "streq": "the routine that says whether two strings are equal (proofs/GuardPartStrEq.v, `streq_ends`)",
+        "itoa": "the routine that writes a number in decimal (proofs/GuardPartItoa.v, `itoa_ends`)"}
 
 
 def answers(d, goal):

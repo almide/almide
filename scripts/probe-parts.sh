@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Probe only, not a gate: four runtime routines whose BODY is proved on the
+# Probe only, not a gate: five runtime routines whose BODY is proved on the
 # reference run (proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v,
-# GuardPartStrEq.v), on kept modules.
+# GuardPartStrEq.v, GuardPartItoa.v), on kept modules.
 #
 # The four proven routines of the spine are each read into a small language of
 # their own. Here the routine is the tree GuardFunction.v's `module_tree` reads
@@ -12,14 +12,15 @@
 # the routine that joins two strings leaves the first's bytes and then the
 # second's past the header of what the function it called returned; the
 # routine that compares two strings writes nothing and returns 1 exactly when
-# the lengths and the bytes are the same.
+# the lengths and the bytes are the same; the routine that writes a number in
+# decimal writes inside the twenty bytes below address 48 and nowhere else.
 # This asks the kernel, per kept module, which of its functions ARE those trees
-# (`prints_all`, `copies_all`, `concats_all`, `streqs_all`). The scripts under scripts/probe-yardstick/
+# (`prints_all`, `copies_all`, `concats_all`, `streqs_all`, `itoas_all`). The scripts under scripts/probe-yardstick/
 # (part_goals.py, part_verdicts.py) choose what to ask and count the answers.
 #
 #   scripts/probe-parts.sh <dir> <kept corpus dir (m/<name>.wasm)>
 #
-# The four files stand on the yardstick's chain (through proofs/GuardProvClosed.v):
+# The five files stand on the yardstick's chain (through proofs/GuardProvClosed.v):
 # this is run after `scripts/probe-yardstick.sh reprov` or `judge` has compiled it
 # in proofs/. PART_GOAL_SECONDS (a module's statement, default 300), JOBS,
 # PART_MUTANTS (<n>: every <n>th module is asked again with one byte of every
@@ -41,13 +42,14 @@ export LIMIT="${PART_GOAL_SECONDS:-300}"
 [ -f proofs/GuardProvClosed.vo ] || { echo "proofs/GuardProvClosed.vo is not there: the yardstick's chain is compiled first (scripts/probe-yardstick.sh reprov or judge)"; exit 1; }
 t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTrust GuardPartCopy.v \
-        && coqc -Q . AlmideTrust GuardPartConcat.v && coqc -Q . AlmideTrust GuardPartStrEq.v) > "$OUT/coqc-part.log" 2>&1; then
-  echo "proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v or GuardPartStrEq.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
+        && coqc -Q . AlmideTrust GuardPartConcat.v && coqc -Q . AlmideTrust GuardPartStrEq.v \
+        && coqc -Q . AlmideTrust GuardPartItoa.v) > "$OUT/coqc-part.log" 2>&1; then
+  echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
 fi
-echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v and GuardPartStrEq.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "   what their twelve closing theorems stand on (\`Print Assumptions\`: print_hands, module_print_hands, prints_all_sound, copy_ends, module_copy_ends, copies_all_sound, concat_ends, module_concat_ends, concats_all_sound, streq_ends, module_streq_ends, streqs_all_sound):"
+echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v and GuardPartItoa.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what their fifteen closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's/^/   /'
-if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 12 ]; then
+if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 15 ]; then
   echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
 fi
 

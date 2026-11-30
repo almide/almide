@@ -683,7 +683,7 @@ def main():
             # The tree the kernel reads from the module for the function IS the tree the routine's
             # theorem is about (`prints_all`, `copies_all`: compared instruction by instruction), and
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
-            part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set()}
+            part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set()}
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -696,11 +696,13 @@ def main():
                 copied = {k for k in cls if (k[0], k[1]) in part_fns["copy"]} - proven - printed
                 joined = {k for k in cls if (k[0], k[1]) in part_fns["concat"]} - proven - printed - copied
                 compared = {k for k in cls if (k[0], k[1]) in part_fns["streq"]} - proven - printed - copied - joined
-                laid = {k for k in cls if (k[0], k[1]) in lay_fns} - proven - printed - copied - joined - compared
-                family = {k for k in cls if (k[0], k[1]) in fam_fns} - proven - printed - copied - joined - compared - laid
+                written = {k for k in cls if (k[0], k[1]) in part_fns["itoa"]} - proven - printed - copied - joined - compared
+                laid = {k for k in cls if (k[0], k[1]) in lay_fns} - proven - printed - copied - joined - compared - written
+                family = ({k for k in cls if (k[0], k[1]) in fam_fns} - proven - printed - copied - joined - compared
+                          - written - laid)
                 print("\n== bodies of runtime routines beyond the four of row 1 (in no table above)")
-                print("   1p, 1c, 1j, 1q  proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v: the "
-                      "tree the kernel reads from the module "
+                print("   1p, 1c, 1j, 1q, 1d  proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, "
+                      "GuardPartItoa.v: the tree the kernel reads from the module "
                       "is the routine's, instruction by instruction, and the theorem is about the reference run of that "
                       "tree. print: at every call the routine hands the host a slice inside the string it was called "
                       "with, then a newline (under answers of the host that never count more than they were handed). "
@@ -711,7 +713,10 @@ def main():
                       "other byte as that call left it, and returns what the call returned (ranges in the address "
                       "space, the result's overlapping neither source's). "
                       "equal: a run that ends ends in a return, with memory as it was and the one value 1 when the "
-                      "two lengths and every byte are the same, 0 when not (the two strings in the address space). NOT "
+                      "two lengths and every byte are the same, 0 when not (the two strings in the address space). "
+                      "decimal: a run that ends leaves one value len, 1 to 20, and every byte outside the len bytes "
+                      "that end at address 48 as it was (which digits is not said: the remainder is an instruction "
+                      "the reference run gives no meaning to). NOT "
                       "SAID: that a run ends; what the host does; what the function the join calls is or returns")
                 print("   1r      proofs/StructuralDropLayout.v, a release routine of the family below WITH ITS LAYOUT: the kernel "
                       "reads from the body the list of what the last reference hands on (a field's word to a routine; "
@@ -729,6 +734,7 @@ def main():
                                         ("1c the copy routine", part_fns["copy"], copied),
                                         ("1j the join routine", part_fns["concat"], joined),
                                         ("1q the equality routine", part_fns["streq"], compared),
+                                        ("1d the decimal routine", part_fns["itoa"], written),
                                         ("1r a release routine with its layout", lay_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
                     was = collections.Counter()
@@ -747,6 +753,7 @@ def main():
                                 ("1c the copy routine's body, on the reference run", copied),
                                 ("1j the join routine's body, on the reference run", joined),
                                 ("1q the equality routine's body, on the reference run", compared),
+                                ("1d the decimal routine's body, on the reference run", written),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
                                 ("2  a theorem about every run, no premise about the heap", t2b),
@@ -761,8 +768,8 @@ def main():
                 rest_f = set(cls) - seen_f
                 print(f"   {'5  none':<62} {len(rest_f):>8} {pct(len(rest_f), total):>7} {len(rest_f & parts):>8} "
                       f"{pct(len(rest_f & parts), len(parts)):>7} {len(rest_f & recorded):>8} {pct(len(rest_f & recorded), len(recorded)):>7}")
-                bodies = proven | printed | copied | joined | compared
-                print(f"   rows 1, 1p, 1c, 1j and 1q added (bodies with a theorem about their own run: the four of row 1 in the "
+                bodies = proven | printed | copied | joined | compared | written
+                print(f"   rows 1, 1p, 1c, 1j, 1q and 1d added (bodies with a theorem about their own run: the four of row 1 in the "
                       f"spine's small languages, the others on the reference run -- two kinds of statement, added): "
                       f"{len(bodies)} of {total} ({pct(len(bodies), total)}); parts {len(bodies & parts)} of {len(parts)} "
                       f"({pct(len(bodies & parts), len(parts))})")
@@ -774,7 +781,7 @@ def main():
                 print(f"   with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
                 every = both11 | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)
