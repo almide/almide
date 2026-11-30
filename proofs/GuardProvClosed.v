@@ -256,10 +256,37 @@ Print Assumptions prov_module_exec.
    are binary integers): no tree is written anywhere. *)
 Definition ask : Type := (Z * nat * list (Z * nat * list src))%type.
 
+(* How many parameters the module's own type, import and function sections
+   give a function. `SParam i` of an entry of `asks` is a PARAMETER only when
+   the number the entry carries is that one, so `all_ok` asks it. *)
+Definition module_sigs (wasm : list Z) : option (list (nat * nat) * list Z) :=
+  let ss := sections_of wasm in
+  match type_section (section_of 1 ss), import_section (section_of 2 ss),
+        function_section (section_of 3 ss) with
+  | Some ts, Some ims, Some fs => Some (ts, ims ++ fs)
+  | _, _, _ => None
+  end.
+
+Definition params_from (sg : option (list (nat * nat) * list Z)) (f : Z) : option nat :=
+  match sg with
+  | Some (ts, fs) => option_map fst (sig_in ts fs f)
+  | None => None
+  end.
+
+Definition params_of_module (wasm : list Z) (f : Z) : option nat := params_from (module_sigs wasm) f.
+
+Definition params_ok (sg : option (list (nat * nat) * list Z)) (f : Z) (n : nat) : bool :=
+  match params_from sg f with
+  | Some m => Nat.eqb m n
+  | None => false
+  end.
+
 Definition all_ok (wasm : list Z) (alloc : Z) (K : nat) (Sm : list entry) (asks : list ask) : bool :=
   let MT := module_trees wasm in
+  let sg := module_sigs wasm in
   tsums_ok (tab MT) alloc K Sm
-  && forallb (fun a : ask => tprov_ok (tab MT) alloc K Sm (fst (fst a)) (snd (fst a)) (snd a)) asks.
+  && forallb (fun a : ask => params_ok sg (fst (fst a)) (snd (fst a))
+                             && tprov_ok (tab MT) alloc K Sm (fst (fst a)) (snd (fst a)) (snd a)) asks.
 
 (* What to state, computed the same way (nothing is proved of it: `all_ok`
    checks what it returns): the summaries of the functions `L` lists (index,
@@ -276,7 +303,8 @@ Definition propose_all (wasm : list Z) (alloc : Z) (K : nat) (L : list (Z * nat)
 Theorem prov_module_all : forall wasm alloc K Sm asks,
   all_ok wasm alloc K Sm asks = true ->
   forall f n want, In (f, n, want) asks ->
-  exists tree,
+  params_of_module wasm f = Some n
+  /\ exists tree,
     module_tree wasm f = Some tree
     /\ forall p k l, In (Z.of_nat p, k, l) want ->
        (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off
@@ -290,7 +318,11 @@ Proof.
   intros wasm alloc K Sm asks H f n want Hin. unfold all_ok in H. cbv zeta in H.
   apply andb_prop in H. destruct H as [Hs Hp]. rewrite forallb_forall in Hp.
   specialize (Hp (f, n, want) Hin). cbn [fst snd] in Hp.
-  exact (proj2 (prov_module_exec wasm (module_trees wasm) alloc K Sm f n want eq_refl Hs Hp)).
+  apply andb_prop in Hp. destruct Hp as [Hn Hp]. split.
+  - unfold params_ok in Hn. unfold params_of_module.
+    destruct (params_from (module_sigs wasm) f) as [m|]; [| discriminate Hn].
+    apply Nat.eqb_eq in Hn. subst m. reflexivity.
+  - exact (proj2 (prov_module_exec wasm (module_trees wasm) alloc K Sm f n want eq_refl Hs Hp)).
 Qed.
 
 (* Every function the table accounts for is the tree the kernel reads from
