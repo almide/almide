@@ -153,9 +153,11 @@ def stands(n, h):
     return h.startswith(f"W{n}.") and int(h.split(".")[1]) >= 12
 
 
-def match(calls, nev, fits, shares):
+def match_shared(calls, nev, fits, shares):
     """Each call one event; an event several calls only when every two of them may share it
-    (`shares(earlier, later, event)`). Returns call -> event for the calls that got one."""
+    (`shares(earlier, later, event)`). Returns call -> event for the calls that got one.
+    Events are tried in the record's order, a call that shares is added where it can be, and
+    one call in the way is moved when it finds another event."""
     owner = {}
 
     def augment(a, seen):
@@ -181,6 +183,64 @@ def match(calls, nev, fits, shares):
     for a in sorted(calls, key=lambda a: (sum(1 for e in range(nev) if fits(a, e)), a)):
         augment(a, set())
     return {c: e for e, cs in owner.items() for c in cs}
+
+
+def match_alone_first(calls, nev, fits, shares, last):
+    """The same question, asked in two steps. First every call an event of its OWN, as many
+    calls as can be (an augmenting path a call; an event that names nothing -- `last(e)` -- is
+    tried after the events that name the call's holder, so it is left for a call that can take
+    nothing else). Then a call left over joins an event whose holders it may all share it
+    with; or takes the event of a call that can itself join another's."""
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+    order = sorted(range(nev), key=lambda e: (bool(last(e)), e))
+    cand = {c: [e for e in order if fits(c, e)] for c in calls}
+    own, has = {}, {}
+
+    def place(c, seen):
+        for e in cand[c]:
+            if e in seen:
+                continue
+            seen.add(e)
+            if e not in own or place(own[e], seen):
+                own[e], has[c] = c, e
+                return True
+        return False
+
+    for c in sorted(calls, key=lambda c: (len(cand[c]), c)):
+        place(c, set())
+    group = {e: [c] for e, c in own.items()}
+
+    def joins(u, e):
+        return e in group and all(shares(min(u, c), max(u, c), e) for c in group[e])
+
+    for u in [c for c in calls if c not in has]:
+        e = next((e for e in cand[u] if joins(u, e)), None)
+        if e is not None:
+            group[e].append(u)
+            has[u] = e
+            continue
+        for e in cand[u]:
+            if e not in group or len(group[e]) != 1:
+                continue
+            d = group[e][0]
+            e2 = next((x for x in cand[d] if x != e and joins(d, x)), None)
+            if e2 is not None:
+                group[e2].append(d)
+                has[d] = e2
+                group[e] = [u]
+                has[u] = e
+                break
+    return has
+
+
+def match(calls, nev, fits, shares, last=None):
+    """Whichever of the two ways gives more calls an event (neither is a search of every
+    assignment; the certificates are checked by the kernel, whoever found them)."""
+    a = match_shared(calls, nev, fits, shares)
+    if last is None or len(a) == len(calls):
+        return a
+    b = match_alone_first(calls, nev, fits, shares, last)
+    return b if len(b) > len(a) else a
 
 
 def views(ins, sh, j, alloc, arity):
@@ -367,7 +427,7 @@ def main():
                 return True
             return shown(j, e) or moved(j, e)
 
-        got = match(calls, len(evs), fits, shares)
+        got = match(calls, len(evs), fits, shares, last=lambda e: evs[e] is None)
         certs = []
         for j in calls:
             if j not in got:
