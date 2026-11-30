@@ -60,6 +60,14 @@ Definition by_source (k : Z) (ws : list (nat * nat * list src)) : Z * list Z * l
 
 # how often a loop's body is run to find its locals; rounds of summaries; rounds of dropping
 LOOP, ROUNDS, DROPS = 3, 8, 6
+CHUNK = 4096
+
+# `--closed` (anywhere after the out dir): state it of the trees the kernel reads from the
+# module's own bytes (proofs/GuardProvClosed.v, `prov_module_exec`) instead of the bodies this
+# script cut.
+CLOSED = "--closed" in sys.argv
+if CLOSED:
+    sys.argv.remove("--closed")
 
 
 def lit(bs):
@@ -97,22 +105,40 @@ def module(out, goal, label, wasm, anchors, index):
             rows.extend(f"{goal}\t{label}\t{k}\t{byte}\t{j}\n" for byte, j in heads)
     if not asked:
         return "no header word"
+    listed = "[" + "; ".join(f"({f}, {n}%nat)" for f, n in single) + "]"
     with open(f"{out}/{goal}.v", "w", encoding="utf-8") as o:
-        o.write(HEAD)
-        o.write(f"Definition types : list Z := {lit(secs.get(1, b''))}.\n")
-        o.write(f"Definition imps : list Z := {lit(secs.get(2, b''))}.\n")
-        o.write(f"Definition funcs : list Z := {lit(secs.get(3, b''))}.\n")
-        o.write("Definition fns : list (Z * list Z) :=\n  [" + ";\n   ".join(f"({f}, {lit(b)})" for f, b in fns) + "].\n")
-        o.write("Definition T : list tent := Eval vm_compute in\n  (trees_of types imps funcs fns ["
-                + "; ".join(f"({f}, {n}%nat)" for f, n in single) + "]).\n")
+        if CLOSED:
+            # The trees are the ones the kernel reads from the module's own bytes
+            # (GuardFunction.v's `module_tree`): nothing this script cut is in the statement
+            # but the bytes of the file and the numbers of the functions.
+            o.write(HEAD.replace("GuardFrameExec GuardProv.", "GuardFrameExec GuardProv GuardModule GuardFunction GuardProvClosed."))
+            # in pieces: one list literal of a whole module overflows the reader's stack
+            chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
+            o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
+            o.write("Definition wasm : list Z := " + " ++ ".join(f"wasm_{i}" for i in range(len(chunks))) + ".\n")
+            # the module's sections are read once: `MT` is every function's tree, and `mt` the
+            # kernel's check that it is what `module_trees` computes from the bytes
+            o.write("Definition MT : list (Z * list node) := Eval vm_compute in (module_trees wasm).\n")
+            o.write("Example mt : module_trees wasm = MT.\nProof. vm_compute. reflexivity. Qed.\n")
+            o.write(f"Definition T : list tent := Eval vm_compute in (tab_trees_of MT {listed}).\n")
+            trees, sums_ok, prov_ok = "tab MT", "tsums_ok (tab MT)", "tprov_ok (tab MT)"
+        else:
+            o.write(HEAD)
+            o.write(f"Definition types : list Z := {lit(secs.get(1, b''))}.\n")
+            o.write(f"Definition imps : list Z := {lit(secs.get(2, b''))}.\n")
+            o.write(f"Definition funcs : list Z := {lit(secs.get(3, b''))}.\n")
+            o.write("Definition fns : list (Z * list Z) :=\n  [" + ";\n   ".join(f"({f}, {lit(b)})" for f, b in fns) + "].\n")
+            o.write(f"Definition T : list tent := Eval vm_compute in\n  (trees_of types imps funcs fns {listed}).\n")
+            trees, sums_ok, prov_ok = ("tree_at types imps funcs fns", "sums_ok types imps funcs", "prov_ok types imps funcs")
+        fns_arg = "" if CLOSED else " fns"
         o.write(f"Definition Sm : list entry := Eval vm_compute in (propose {alloc} {LOOP} T {ROUNDS} {DROPS}).\n")
-        o.write(f"Example sums : sums_ok types imps funcs {alloc} {LOOP} fns Sm = true.\n"
+        o.write(f"Example sums : {sums_ok} {alloc} {LOOP}{fns_arg} Sm = true.\n"
                 "Proof. vm_compute. reflexivity. Qed.\n")
         o.write("Eval vm_compute in (length T, length Sm).\n\n")
         for k, f, n in asked:
             o.write(f"Definition W_{k} : list (nat * nat * list src) := Eval vm_compute in\n"
-                    f"  (match tree_at types imps funcs fns {f} with Some t => collect {alloc} {LOOP} Sm t {n} | None => [] end).\n")
-            o.write(f"Example c_{k} : prov_ok types imps funcs {alloc} {LOOP} fns Sm {f} {n} W_{k} = true.\n"
+                    f"  (match {trees} {f} with Some t => collect {alloc} {LOOP} Sm t {n} | None => [] end).\n")
+            o.write(f"Example c_{k} : {prov_ok} {alloc} {LOOP}{fns_arg} Sm {f} {n} W_{k} = true.\n"
                     "Proof. vm_compute. reflexivity. Qed.\n")
             o.write(f"Eval vm_compute in (by_source {k} W_{k}).\n")
     index.writelines(rows)

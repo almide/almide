@@ -540,6 +540,9 @@ def main():
             print("\n== a fifth rule asked of the function's tree AND of the functions it calls (in no table above)")
             print("   its theorem is about every execution through the calls (`exec_r`), with no premise left about "
                   "what the calls answered; the summaries and the accesses are the kernel's own proposals, checked by it")
+            print("   TIED TO THE MODULE IN THE STATEMENT: the trees are the ones the kernel reads from the module's own "
+                  "bytes (`module_tree`, proofs/GuardProvClosed.v); the allocator's index and how many parameters a "
+                  "function has are the script's reading (a wrong count names other locals, it proves nothing false)")
             print(f"   header words named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
                   f"not accepted {c['not accepted']}; out of time {c['out of time']}")
             print(f"   by source: a local as it was at entry {by['P']}; what a call of the allocator left in the "

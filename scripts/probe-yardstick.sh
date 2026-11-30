@@ -163,11 +163,12 @@ cut)
     python3 -I "$TOOLS/through_goals.py" "$OUT/through" "${THROUGHS[@]}" | sed 's/^/   /' || exit 1
   fi
   # where a header word's address came from, over the joins of the tree and through the calls
-  # (GuardProv.v): one statement per module, the kernel proposing what it then checks
+  # (GuardProv.v): one statement per module, the kernel proposing what it then checks. Stated
+  # of the trees the kernel reads from the module's own bytes (GuardProvClosed.v).
   echo "== statements about where a header word's address came from, over joins and through calls (${#PROVS[@]} module(s))"
   : > "$OUT/prov/index.tsv"
   if [ "${#PROVS[@]}" -gt 0 ]; then
-    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$OUT/prov" "${PROVS[@]}" | sed 's/^/   /' || exit 1
+    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$OUT/prov" --closed "${PROVS[@]}" | sed 's/^/   /' || exit 1
   fi
   echo "== release rule statements (${#RELS[@]} module(s))"
   : > "$OUT/release/index.tsv"
@@ -265,7 +266,7 @@ judge)
   if (cd proofs && coqc -Q . AlmideTrust GuardCalleeFirst.v && coqc -Q . AlmideTrust GuardReturnsFirst.v \
         && coqc -Q . AlmideTrust GuardGlobalLocal.v && coqc -Q . AlmideTrust GuardCalleeExec.v \
         && coqc -Q . AlmideTrust GuardFrameExec.v && coqc -Q . AlmideTrust GuardProv.v \
-        && coqc -Q . AlmideTrust GuardProvExample.v) > "$OUT/coqc-prov.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardProvExample.v && coqc -Q . AlmideTrust GuardProvClosed.v) > "$OUT/coqc-prov.log" 2>&1; then
     echo "== the rule about where a value came from compiles in $(( $(date +%s) - t0 )) s"
     grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc-prov.log" | tail -n 12
   else
