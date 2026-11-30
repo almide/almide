@@ -13,6 +13,13 @@ printed). A module counts when its file compiled to the end (exit code 0): then 
 
 The rows read are counted against the functions asked about: a pair this does not read is
 named, not lost.
+
+Also reads the list the file prints under the number 2001 (proofs/StructuralDropLayout.v,
+`layouts_all`): per function its layout as numbers and 1 (a layout, every routine it hands a
+word to of the right type by the module's sections), 2 (a layout, a callee of another type) or
+0 (none). Writes <dir>/bodies-layout.tsv, the rows of bodies.tsv for the functions answered 1:
+of those `release_unique_layout` says what the last reference does, call by call. And, with the
+one-byte changes, the list under 2002: the layout of each changed body.
 """
 import collections
 import glob
@@ -21,6 +28,33 @@ import re
 import sys
 
 PAIR = re.compile(r"\((\d+),(true|false)\)")
+LROW = re.compile(r"\((\d+),(\d),\[([\d;]*)\]\)")
+
+
+def layouts(text, number):
+    """{function: (code, layout as a tuple of numbers)} of the list printed under `number`."""
+    got = re.search(r"=\(%d,\[(.*?)\]\):" % number, text)
+    if not got:
+        return {}
+    return {int(f): (c, tuple(int(x) for x in nums.split(";") if x)) for f, c, nums in LROW.findall(got.group(1))}
+
+
+def shape(nums):
+    """A layout's kind, the offsets and routines left out: `field field`, `case(2)`, `elements(4 apart, 1)`."""
+    out, i = [], 0
+    while i < len(nums):
+        k = nums[i]
+        if k == 1:
+            out.append("field"); i += 3
+        elif k == 2 and i + 3 < len(nums):
+            out.append(f"case({nums[i + 3]})"); i += 4 + 2 * nums[i + 3]
+        elif k == 3 and i + 2 < len(nums):
+            out.append(f"elements({nums[i + 1]} apart, {nums[i + 2]})"); i += 3 + 2 * nums[i + 2]
+        elif k == 4:
+            out.append("side"); i += 3
+        else:
+            out.append("?"); break
+    return " ".join(out) if out else "(nothing handed on)"
 OUT_OF_TIME = {"124", "137", "142"}
 
 
@@ -42,7 +76,12 @@ def main():
                 position[(t[0], int(t[2]))] = t[4]
     tot = collections.Counter()
     unread, bad = [], []
-    with open(f"{d}/bodies.tsv", "w", encoding="utf-8") as out:
+    lay = collections.Counter()                 # of the family's bodies: by the layout's answer
+    shapes = collections.Counter()
+    no_layout = []
+    moved = collections.Counter()               # (kind of change, same|another|none) of a changed body's layout
+    with open(f"{d}/bodies.tsv", "w", encoding="utf-8") as out, \
+         open(f"{d}/bodies-layout.tsv", "w", encoding="utf-8") as lout:
         for p in sorted(glob.glob(f"{d}/DR_*.v")):
             goal = os.path.basename(p)[:-2]
             try:
@@ -63,6 +102,20 @@ def main():
             seen = set()
             pairs = [(int(i), v) for i, v in PAIR.findall(text)]
             truly = {i for i, v in pairs if v == "true" and i in asked[goal]}
+            lv, wl = layouts(text, 2001), layouts(text, 2002)
+            for i in sorted(truly):
+                code, nums = lv.get(i, ("?", ()))
+                lay[code] += 1
+                lay[(code, "accesses")] += asked[goal][i]
+                if code == "1":
+                    shapes[shape(nums)] += 1
+                    lout.write(f"{goal}\t{label_of[goal]}\t{i}\t{asked[goal][i]}\t{position.get((goal, i), '-')}\n")
+                elif len(no_layout) < 12:
+                    no_layout.append(f"{label_of[goal]}/{position.get((goal, i), '-')} ({code})")
+            for i, (code, nums) in wl.items():
+                base = i % 1000000
+                if i in changed[goal] and base in truly and lv.get(base, ("0", ()))[0] in ("1", "2"):
+                    moved[(changed[goal][i], "none" if code == "0" else "same" if nums == lv[base][1] else "another")] += 1
             for i, v in pairs:
                 if i in changed[goal]:
                     # counted only for a body the kernel read as one of the family unchanged
@@ -95,6 +148,21 @@ def main():
           f"loaded words and never calls the free, the free through the module's proven free, the floor the module's `dec` reads): {tot['bodies']}, holding {tot['accesses']}")
     print(f"   answered `false`: {tot['not bodies']}, holding {tot['accesses not']}")
     print(f"   pairs read from what the accepted statements printed: {tot['read']} of {tot['in accepted']} function(s) asked about there")
+    fam = tot["bodies"]
+    print(f"== what the last reference hands on (proofs/StructuralDropLayout.v): of the {fam} bodies of the family")
+    print(f"   a LAYOUT the kernel reads from the body, every routine it hands a word to taking one value and leaving "
+          f"none by the module's own sections: {lay['1']}, holding {lay[('1', 'accesses')]} loads and stores "
+          f"(of these `release_unique_layout` says what the last reference does: the count 0, the layout's words "
+          f"handed on in order, the free -- no other write, no other call)")
+    print(f"   a layout with a callee of another type: {lay['2']}, holding {lay[('2', 'accesses')]}; no layout (a tail "
+          f"that is not a list of items): {lay['0']}, holding {lay[('0', 'accesses')]}; not read: {lay['?']}")
+    if no_layout:
+        print("   without such a layout, the first: " + ", ".join(no_layout))
+    if shapes:
+        print("   the layouts by kind (offsets and routines left out), the most first: "
+              + "; ".join(f"{s} {n}" for s, n in shapes.most_common(14))
+              + (f"; ... {len(shapes) - 14} more kind(s)" if len(shapes) > 14 else ""))
+    print("   NOT SAID: that a layout is the one the block's TYPE has (the emitter prints no record of it to compare with)")
     if unread:
         print(f"   !! {sum(k for _, k in unread)} pair(s) of {len(unread)} accepted module(s) NOT READ (counted nowhere: the "
               f"reader's fault, not the kernel's): " + ", ".join(f"{g} {k}" for g, k in unread[:8]))
@@ -109,7 +177,12 @@ def main():
             no, yes = ctl[(kind, "false")], ctl[(kind, "true")]
             note = "   (the family does not look at which word is handed on, nor to which routine: a stated limit)" if kind in ("field", "child") else ""
             print(f"   {kind:<14} {no + yes:>7} {no:>8} {yes:>13}{note}")
+        if moved:
+            print("   the same changed bodies' LAYOUTS (of bodies with a layout): "
+                  + "; ".join(f"{kind}: another layout {moved[(kind, 'another')]}, THE SAME LAYOUT {moved[(kind, 'same')]}, "
+                              f"none {moved[(kind, 'none')]}" for kind in ("field", "child")))
         broken = sum(ctl[(k, "true")] for k in ("count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement"))
+        broken += moved[("field", "same")] + moved[("child", "same")]
         print(f"   changes of the count's discipline or of the free still read as a body: {broken}")
         if broken:
             sys.exit(1)

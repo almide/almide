@@ -27,8 +27,16 @@ the kernel reads a function's body from the module itself):
                   family (`release_all wasm FR EX G`): computed, then checked by the kernel
                   (one computation, at `Qed`)
 
+  LV, lv_ok       per candidate's index, its LAYOUT (proofs/StructuralDropLayout.v, `layouts_all`):
+                  what the last reference hands on, as a list of items the kernel reads from the
+                  body, with 1 when every routine it hands a word to takes one value and leaves
+                  none by the module's own sections, 2 when one does not, 0 when the body has no
+                  layout (not of the family, or a tail that is not a list of items). Printed
+                  under the number 2001, a layout as numbers
+                  (1 off k | 2 tag-offset tag n (off k)* | 3 stride n (off k)* | 4 global k)
+
 The dump's bytes of `dec` and of the free are given as the witnesses of dec_ok and free_ok: the
-kernel compares them with what it reads from the module. The last line prints V. Writes <out dir>/index.tsv: DR_<number>, label, function index,
+kernel compares them with what it reads from the module. The file prints V and LV. Writes <out dir>/index.tsv: DR_<number>, label, function index,
 loads and stores in the function, the function's position among the defined ones (the number
 the yardstick's access list names it by), and `-`.
 
@@ -48,6 +56,9 @@ index's last column names the kind:
   child        the routine the first word is handed to becomes another    } NOT look at: a body
                                                                            } with another layout
                                                                            } is a body of it too
+For the changed bodies the file also prints, under the number 2002, each one's layout
+(`release_layout` of the changed bytes, as numbers; `[0]` when it has none): a `field` or `child`
+change is still a body of the family, and its LAYOUT is another one.
 """
 import os
 import sys
@@ -58,7 +69,7 @@ def zl(bs):
 
 
 HEAD = """From AlmideTrust Require Import GuardModule.
-From AlmideTrust Require Import RuntimeModel StructuralRuntime StructuralAlloc StructuralDecode StructuralShipped StructuralDrop StructuralDropClosed.
+From AlmideTrust Require Import RuntimeModel StructuralRuntime StructuralAlloc StructuralDecode StructuralShipped StructuralDrop StructuralDropClosed StructuralDropLayout.
 From Stdlib Require Import ZArith List Bool.
 Import ListNotations.
 Open Scope Z_scope.
@@ -194,6 +205,10 @@ def main():
                 f.write("Example v_ok : release_all wasm FR EX G FS = V.\n"
                         "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) V). Qed.\n")
                 f.write("Eval vm_compute in V.\n")
+                f.write("Definition LV : list (Z * Z * list Z) := Eval vm_compute in (layouts_all wasm FR EX G FS).\n")
+                f.write("Example lv_ok : layouts_all wasm FR EX G FS = LV.\n"
+                        "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * list Z)) LV). Qed.\n")
+                f.write("Eval vm_compute in (2001, LV).\n")
                 if changed:
                     # the control: bodies with one byte changed are no function of the module; they
                     # are asked about as lists of bytes (StructuralDrop.release_ok, what
@@ -205,6 +220,11 @@ def main():
                     f.write("Example w_ok : map (fun c : Z * list Z => (fst c, release_ok FR EX G (snd c))) CHANGED = W.\n"
                             "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) W). Qed.\n")
                     f.write("Eval vm_compute in W.\n")
+                    f.write("Definition WL : list (Z * Z * list Z) := Eval vm_compute in\n"
+                            "  (map (fun c : Z * list Z => match release_layout FR EX G (snd c) with\n"
+                            "                               | Some L => (fst c, 1, layout_code L)\n"
+                            "                               | None => (fst c, 0, [0]) end) CHANGED).\n")
+                    f.write("Eval vm_compute in (2002, WL).\n")
             for i, _, n, k, kind in cands:
                 idx.write(f"{goal}\t{label}\t{i}\t{n}\t{k}\t{kind}\n")
             written += 1
