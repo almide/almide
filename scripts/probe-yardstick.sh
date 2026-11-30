@@ -51,7 +51,7 @@ cut)
   git -C "$ROOT" rev-parse HEAD > "$OUT/revision.txt"
   mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/hdc" "$OUT/relc" "$OUT/acc" "$OUT/st" \
            "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/header" "$OUT/release" "$OUT/dumps" \
-           "$OUT/stcc" "$OUT/hsc" "$OUT/statictree" "$OUT/headerstart"
+           "$OUT/stcc" "$OUT/hsc" "$OUT/statictree" "$OUT/headerstart" "$OUT/reach"
   export KEEP
   cutone() {
     local n="$1" m="$KEEP/m/$1" alloc
@@ -81,6 +81,9 @@ cut)
       || { : > "$OUT/stcc/$n.cut"; echo "static-tree" >> "$OUT/st/$n.late-failed"; }
     python3 -I "$TOOLS/cut_header_start.py" "$m.wasm" "$m.anchors" > "$OUT/hsc/$n.cut" 2> "$OUT/st/$n.headerstart-err" \
       || { : > "$OUT/hsc/$n.cut"; echo "header-start" >> "$OUT/st/$n.late-failed"; }
+    # a drafting list (judged by nothing): where the assignments that reach a header word lead
+    python3 -I "$YARD/reach_list.py" "$TOOLS" "$m.wasm" "$m.anchors" "$OUT/hdc/$n.cut" > "$OUT/reach/$n.tsv" 2> "$OUT/st/$n.reach-err" \
+      || : > "$OUT/reach/$n.tsv"
     echo "ok" > "$OUT/st/$n"
   }
   export -f cutone
@@ -160,7 +163,7 @@ cut)
   echo "   more statements: $(find "$OUT/tag" -maxdepth 1 -name 'T_*.v' | wc -l | tr -d ' ') tag, $(find "$OUT/static" -maxdepth 1 -name 'K_*.v' | wc -l | tr -d ' ') static-area"
   echo "   and: $(find "$OUT/header" -maxdepth 1 -name 'H_*.v' | wc -l | tr -d ' ') header, $(find "$OUT/release" -maxdepth 1 -name 'D_*.v' | wc -l | tr -d ' ') release"
   echo "   and of the tree: $(find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' | wc -l | tr -d ' ') static-area through calls, $(find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' | wc -l | tr -d ' ') header word at a start value"
-  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release statictree headerstart acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release statictree headerstart reach acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
   echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
   ;;
 

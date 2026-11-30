@@ -483,6 +483,35 @@ def main():
               f"{pct(len(rest_b & parts), len(parts)):>7} {len(rest_b & recorded):>8} {pct(len(rest_b & recorded), len(recorded)):>7}")
         whole_functions(proven | t2b | t3b)
 
+    # ── a drafting list: JUDGED BY NOTHING ──
+    # reach_list.py follows, per header word through a local the function assigns, the
+    # assignments that reach the access back to where the value came from. It is a script's
+    # reading and stands behind no count above; it is printed for the accesses the tiers 1 to 3
+    # (the tree rules counted) do NOT hold, to say what a rule about them would have to know.
+    reach_src = {}
+    in_group = set(labels)
+    for p in sorted(glob.glob(f"{d}/reach/*.tsv")):
+        label = os.path.basename(p)[:-4]
+        if label not in in_group:
+            continue
+        for line in open(p, encoding="utf-8"):
+            t = line.split()
+            if len(t) == 5 and t[0] == "REACH" and t[1].isdigit() and t[2].isdigit():
+                reach_src[(label, int(t[1]), int(t[2]))] = t[4]
+    if reach_src:
+        held = proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER)
+        print("\n== NOT JUDGED BY ANYTHING, a drafting list: accepted header words through a local the function assigns "
+              "that no tier 1 to 3 holds, by where the assignments that reach the access lead")
+        for col, cset in (("parts", parts), ("recorded", recorded)):
+            keys = [k for k in reach_src if k in cset and k in hb_other and k not in held]
+            c = collections.Counter(reach_src[k] for k in keys)
+            print(f"   {col}: {len(keys)} such access(es), of the column's {len(cset)}")
+            rows_ = c.most_common()
+            for src, n in rows_[:14]:
+                print(f"      {n:>7} {pct(n, len(cset)):>6} of the column   {src}")
+            if len(rows_) > 14:
+                print(f"      ... {len(rows_) - 14} more kind(s), {sum(n for _, n in rows_[14:])} access(es)")
+
     # ── the same count with every body once ──
     # The corpus ships the same runtime bodies in most modules, so a count per load and store
     # counts a body as often as it ships. Here an access is (body, instruction): once.
