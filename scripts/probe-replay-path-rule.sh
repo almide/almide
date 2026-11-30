@@ -157,7 +157,8 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   # path passes and the range lies outside the block), the kernel checks it,
   # and the statement is REFUTED.
   if [ -s "$OUT/$name.ranges.tsv.lost" ]; then
-    nref=0; npaired=0; nrefpaired=0; nesc=0; nescref=0; nesc0=0; nescmod=0
+    nref=0; npaired=0; nrefpaired=0
+    nentry=0; ntop=0; npathonly=0; npath=0; nnone=0; nasked=0; nescref=0; mentry=0; mtop=0; mpath=0
     while IFS= read -r g; do
       paired=no
       if grep -qx "$g" "$OUT/$name.ranges.tsv.lost-paired" 2>/dev/null; then paired=yes; npaired=$((npaired + 1)); fi
@@ -170,20 +171,28 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
         if [ "$(cut -d' ' -f1 "$G/N_$g.rc")" = 0 ]; then
           echo "   REFUTED $name $g: the kernel checked a proof that this statement is FALSE ($(basename "$r"))"
           nref=$((nref + 1)); [ "$paired" = yes ] && nrefpaired=$((nrefpaired + 1))
-          # The same refutation as a RUN of the function's tree (proofs/GuardEscape.v):
-          # the kernel runs the reference run of the defect module's function from the
-          # refutation's state and comes to the access with the range outside the block.
+          # The same refutation as a reference RUN (proofs/GuardEscape.v), from the
+          # refutation's state, in two forms that are different things: the WHOLE
+          # function from its first instruction (`entry` when every local the state
+          # names is a parameter, `top` when it names one that is not), and the list
+          # headed by the PATH's first instruction (`path`: the rest of a block, which
+          # a function that guards the access has too -- by itself not evidence of a
+          # defect). Each statement is counted under the strongest form that escapes.
           emsg="$(python3 -I "$TOOLS/escape_goals.py" "$G" "$g" "$r" "$OUT/$name.bug/a.anchors.wasm" "$OUT/$name.bug.cut" "$G/E_$g.v" 2>&1 | tail -n 1 || true)"
           if [ -f "$G/E_$g.v" ]; then
-            one "$G/E_$g.v"
+            LIMIT="${ESCAPE_GOAL_SECONDS:-600}" one "$G/E_$g.v"
             esc="$(sed -n 's/^ESC //p' "$G/E_$g.log" | tr '\n' ',' | sed 's/,$//; s/,/, /g' || true)"
             echo "   ESCAPE $name $g ($emsg): ${esc:-no answer} [exit code and seconds: $(cat "$G/E_$g.rc")]"
-            if grep -qx 'ESC escapes' "$G/E_$g.log"; then
-              nesc=$((nesc + 1))
-              if grep -qx 'ESC start 0' "$G/E_$g.log"; then nesc0=$((nesc0 + 1)); fi
-            fi
-            if grep -qx 'ESC refutes' "$G/E_$g.log"; then nescref=$((nescref + 1)); fi
-            if grep -qx 'ESC module' "$G/E_$g.log"; then nescmod=$((nescmod + 1)); fi
+            nasked=$((nasked + 1))
+            if grep -qx 'ESC path escapes' "$G/E_$g.log"; then npath=$((npath + 1)); fi
+            if grep -qx 'ESC entry escapes' "$G/E_$g.log"; then nentry=$((nentry + 1))
+            elif grep -qx 'ESC top escapes' "$G/E_$g.log"; then ntop=$((ntop + 1))
+            elif grep -qx 'ESC path escapes' "$G/E_$g.log"; then npathonly=$((npathonly + 1))
+            else nnone=$((nnone + 1)); fi
+            if grep -qE '^ESC (entry|top|path) refutes$' "$G/E_$g.log"; then nescref=$((nescref + 1)); fi
+            if grep -qx 'ESC entry module' "$G/E_$g.log"; then mentry=$((mentry + 1)); fi
+            if grep -qx 'ESC top module' "$G/E_$g.log"; then mtop=$((mtop + 1)); fi
+            if grep -qx 'ESC path module' "$G/E_$g.log"; then mpath=$((mpath + 1)); fi
           else
             echo "   ESCAPE $name $g: $emsg"
           fi
@@ -195,7 +204,7 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
       fi
     done < <(head -n 30 "$OUT/$name.ranges.tsv.lost")
     echo "   REFUTATIONS $name: of the $(wc -l < "$OUT/$name.ranges.tsv.lost" | tr -d ' ') statement(s) of the defect module the kernel did not accept, $nref shown false; of the $npaired whose counterpart in the unpatched module it proved, $nrefpaired shown false"
-    echo "   ESCAPES $name: of the $nref statement(s) shown false, the kernel ran the defect module's function to the access with the range outside the block for $nesc ($nesc0 of them on a path that starts at the function's first instruction); for $nescref the run alone refutes the statement (escapes_refutes); for $nescmod the kernel proved it of the module's own bytes (function_escapes)"
+    echo "   ESCAPES $name: of the $nref statement(s) shown false, $nasked put to a reference run from the refutation's state. The run comes to the access with the range outside the block -- the function ENTERED (every local the state names a parameter): $nentry; else the function from its FIRST INSTRUCTION in a state that names a local that is not a parameter: $ntop; else only the REST OF THE BLOCK the path starts in (by itself not evidence of a defect): $npathonly; in neither: $nnone. (The rest-of-the-block run escapes for $npath in all.) The run refutes the statement (escapes_refutes) for $nescref. Proved of the module's own bytes (function_escapes): entered $mentry, first instruction $mtop, rest of the block $mpath"
   fi
   # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
   # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc

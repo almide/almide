@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""For a statement of the defect module that has a refutation on file, ask the kernel for a RUN
-of the function's tree in which the range is outside the block (proofs/GuardEscape.v), and for
-the same about the module's own bytes (proofs/GuardEscapeClosed.v).
+"""For a statement of the defect module that has a refutation on file, ask the kernel for a
+reference RUN in which the range is outside the block (proofs/GuardEscape.v), and for the same
+about the module's own bytes (proofs/GuardEscapeClosed.v).
 
   escape_goals.py <goals dir> <goal> <refutation.v> <module.wasm> <path cut file> <out.v>
 
@@ -13,29 +13,40 @@ module gives the type, import and function sections and the function's body. The
   Proof. false_at (fun x : Z => if x =? <local> then <value> else ... else 0)
                   (tile <n> [<bytes of one word>]) <what the allocator answers>. Qed.
 
+Two runs are asked for, from that one state (the locals as the refutation names them, the
+memory its bytes, every call leaving the memory those bytes again and answering the
+allocator's number), and they are different things (GuardEscape.v's `form`):
+
+  the WHOLE function from its first instruction. When every local the refutation names is one
+      of the function's parameters this is the form `FromEntry <np>` (label `entry`): the
+      state is one the function is entered in. When it names a local that is not a parameter
+      it is the form `FromTop` (label `top`): a run of the body from its first instruction in
+      a state no call enters it in.
+  the list of instructions headed by the PATH's first (label `path`, form `FromPath`): the
+      rest of the block that instruction stands in. Nothing is said of how a run of the
+      function comes there in that state, and a function that guards the access before the
+      path has such runs too: by itself not evidence of a defect.
+
 Untrusted: it only writes what the kernel is asked. <out.v> always compiles and prints
 
   ESC start <byte>                 the byte the path starts at (0: the function's first instruction)
+  ESC params <np> beyond <k>       the function's parameters (the kernel checks the number
+                                   against the module's sections in the `module` step) and how
+                                   many locals the refutation names that are not parameters
   ESC read | unread                the body is a tree
   ESC apart | not-apart            no two instructions at one byte
-  ESC escapes | no-escape          the kernel ran the tree from the state (the locals as the
-                                   refutation names them, the memory its bytes, every call
-                                   leaving that memory and answering the allocator's number)
-                                   and came to the access with the range outside the block, in
-                                   every reading the statement allows (`escapes_run ... = true`,
-                                   and so `escapes ...` by `escapes_run_sound`)
-  ESC same | not-same              (after escapes) the tree's path is the window's (`same_reading`)
-  ESC refutes | not-refuted        (after same) `~ path_vc ...` by `escapes_refutes`
-  ESC module | not-module          (after escapes) `function_escapes <the module's bytes> ...`:
-                                   the tree is the kernel's own reading of the module's bytes
+  ESC same | not-same              the tree's path is the window's (`same_reading`)
+  ESC <form> escapes | no-escape   <form> is `entry` or `top`, then `path`: the kernel made the
+                                   run and came to the access with the range outside the
+                                   block, in every reading the statement allows
+                                   (`escapes_run <form> ... = true`, so `escapes <form> ...`)
+  ESC <form> refutes | not-refuted (after escapes and same) `~ path_vc ...` by `escapes_refutes`
+  ESC <form> module | not-module   (after escapes; for `path` only when the whole function did
+                                   not escape) `function_escapes <the module's bytes> ...`: the
+                                   tree is the kernel's own reading of the module's bytes, and
+                                   for `entry` the number of parameters is the module's
 
-The run is of the tree's own list of instructions headed by the path's first (GuardEscape.v's
-`escapes`: the rest of the block that instruction stands in), from the state the refutation
-names for the path's first instruction. When the path starts at byte 0 that is a run of the
-function from its entry; when it starts later, nothing is said of how a run of the function
-comes there in that state.
-
-Prints one line: `asked` and the byte the path starts at, or why nothing was written.
+Prints one line: `asked` and what was asked, or why nothing was written.
 """
 import os
 import re
@@ -93,13 +104,32 @@ def main():
         print("not asked: the window is not the body's bytes")
         return
     a, p = ins[first].at - base, ins[at].at - base
+    np = m.nparams(func - m.nimp)
+    beyond = sum(1 for n, _v in locs if int(n) >= np)
+    whole, wform = ("entry", f"(FromEntry {np})") if beyond == 0 else ("top", "FromTop")
     secs = AG.sections(m.bytes)
     body = m.bytes[base:ins[-1].end]
     lit = AG.lit
     chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
     args = f"{alloc} tree (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why})"
     state = f"(Z.to_nat {FUEL}) locs img {answer}"
-    orc = f"(quiet (image_of img) {answer})"
+    orc = f"(calls_reset (image_of img) {answer})"
+
+    def refutes(label, form, hyp):
+        return (f"        (tryif (assert (~ path_vc {alloc} bs rs {dst} ({why}))\n"
+                f"                  by exact (escapes_refutes uo_real bo_real {orc} {form} {alloc}\n"
+                f"                              (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs {dst} ({why}) Hinc Hsame\n"
+                f"                              (escapes_run_sound {form} {args} {state} {hyp})))\n"
+                f"         then idtac \"ESC\" \"{label}\" \"refutes\" else idtac \"ESC\" \"{label}\" \"not-refuted\")")
+
+    def module(label, form, hyp):
+        return (f"        (tryif (assert (function_escapes wasm {func} {alloc} {form} (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}))\n"
+                f"                  by (apply (function_escapes_intro wasm types imps funcs {func} body {alloc} {form}\n"
+                f"                               (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}) {state});\n"
+                f"                      [ vm_compute; reflexivity | vm_compute; reflexivity | exact Hread | exact Hinc\n"
+                f"                      | vm_compute; reflexivity | exact {hyp} ]))\n"
+                f"         then idtac \"ESC\" \"{label}\" \"module\" else idtac \"ESC\" \"{label}\" \"not-module\")")
+
     with open(out, "w", encoding="utf-8") as f:
         f.write("From Stdlib Require Import ZArith List Lia.\n"
                 "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardWasmRef GuardPathAdequate\n"
@@ -118,27 +148,25 @@ def main():
                 f"Definition rs : list Z := {lit(rest) if rest else '(@nil Z)'}.\n\n"
                 "Goal True.\n"
                 f"  idtac \"ESC\" \"start\" \"{a}\".\n"
+                f"  idtac \"ESC\" \"params\" \"{np}\" \"beyond\" \"{beyond}\".\n"
                 "  tryif (assert (Hread : tree_read types imps funcs body = true) by (vm_compute; reflexivity))\n"
                 "  then idtac \"ESC\" \"read\" else idtac \"ESC\" \"unread\".\n"
                 "  tryif (assert (Hinc : incb (poss tree) = true) by (vm_compute; reflexivity))\n"
-                "  then (idtac \"ESC\" \"apart\";\n"
-                f"        tryif (assert (Hrun : escapes_run {args} {state} = true) by (vm_compute; reflexivity))\n"
-                "        then (idtac \"ESC\" \"escapes\";\n"
-                f"              pose proof (escapes_run_sound {args} {state} Hrun) as He;\n"
-                f"              (tryif (assert (Hsame : same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
-                "               then (idtac \"ESC\" \"same\";\n"
-                f"                     tryif (assert (~ path_vc {alloc} bs rs {dst} ({why}))\n"
-                f"                              by exact (escapes_refutes uo_real bo_real {orc} {alloc}\n"
-                f"                                          (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs {dst} ({why}) Hinc Hsame He))\n"
-                "                     then idtac \"ESC\" \"refutes\" else idtac \"ESC\" \"not-refuted\")\n"
-                "               else idtac \"ESC\" \"not-same\");\n"
-                f"              (tryif (assert (function_escapes wasm {func} {alloc} (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}))\n"
-                f"                        by (apply (function_escapes_intro wasm types imps funcs {func} body {alloc}\n"
-                f"                                     (Z.to_nat {a}) (Z.to_nat {p}) {dst} ({why}) {state});\n"
-                "                            [ vm_compute; reflexivity | vm_compute; reflexivity | exact Hread | exact Hinc | exact Hrun ]))\n"
-                "               then idtac \"ESC\" \"module\" else idtac \"ESC\" \"not-module\"))\n"
-                "        else idtac \"ESC\" \"no-escape\")\n"
-                "  else idtac \"ESC\" \"not-apart\".\n"
+                "  then idtac \"ESC\" \"apart\" else idtac \"ESC\" \"not-apart\".\n"
+                f"  tryif (assert (Hsame : same_reading {alloc} (Z.to_nat {a}) (Z.to_nat {p}) tree bs rs) by same_auto)\n"
+                "  then idtac \"ESC\" \"same\" else idtac \"ESC\" \"not-same\".\n"
+                f"  tryif (assert (Hwhole : escapes_run {wform} {args} {state} = true) by (vm_compute; reflexivity))\n"
+                f"  then (idtac \"ESC\" \"{whole}\" \"escapes\";\n"
+                + refutes(whole, wform, "Hwhole") + ";\n"
+                + module(whole, wform, "Hwhole") + ")\n"
+                f"  else idtac \"ESC\" \"{whole}\" \"no-escape\".\n"
+                f"  tryif (assert (Hpath : escapes_run FromPath {args} {state} = true) by (vm_compute; reflexivity))\n"
+                "  then (idtac \"ESC\" \"path\" \"escapes\";\n"
+                + refutes("path", "FromPath", "Hpath") + ";\n"
+                "        (tryif (assert (Hdone : True) by (pose proof Hwhole; exact I)) then idtac\n"
+                "         else\n"
+                + module("path", "FromPath", "Hpath") + "))\n"
+                "  else idtac \"ESC\" \"path\" \"no-escape\".\n"
                 "  exact I.\nQed.\n")
     # The answers of the calls leave the memory the image: a call that comes after a store undoes
     # it in the run asked for. Read off the instructions between the path's first and the access
@@ -149,7 +177,8 @@ def main():
             stored = True
         elif x.op in (0x10, 0x11) and stored:
             undone += 1
-    print(f"asked: function {func}, the path starts at byte {a}, the access is at byte {p}; "
+    print(f"asked: function {func} of {np} parameter(s), the path starts at byte {a}, the access is at byte {p}; "
+          f"locals the state names that are not parameters: {beyond}; "
           f"calls that come after a store on the way (their answer undoes it): {undone}")
 
 
