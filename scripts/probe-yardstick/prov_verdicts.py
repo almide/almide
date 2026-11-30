@@ -12,7 +12,12 @@ Reads <dir>/index.tsv, and per module <dir>/PV_<number>.rc (the compiler's exit 
 
 lists accesses the accepted `c_<k>` names. Writes <dir>/acc.tsv, one row per such access:
 
-  PV_<number>  <label>  <position>  <instruction>  N | P | F | M | S
+  PV_<number>  <label>  <position>  <instruction>  N | P | F | M | S | C | X  n | c | ?  l | -
+
+(the sixth column is prov_goals.py's reading of the body: `n` when no call of anything but the
+allocator can run before the access in a run of the body, `c` otherwise, `?` when it wrote none;
+the seventh is `l` when the kernel listed the entry among those whose every source is a
+constant of 48 or less)
 
   N  no source: the statement says the run never stands there
   P  what one of the function's locals held at entry (the first twelve bytes past it)
@@ -43,6 +48,10 @@ ROW = re.compile(r"\((\d+)," + ",".join([LIST] * 7) + r"\)")
 # an earlier form of the statements printed five lists (no constants): read when no row has seven
 ROW5 = re.compile(r"\((\d+)," + ",".join([LIST] * 5) + r"\)")
 SIZES = re.compile(r"=\((\d+)%nat,(\d+)%nat\)")
+# `Print trees_read.`: (bodies the kernel reads a tree for, bodies the code section holds)
+TREES = re.compile(r"trees_read=\((\d+)%nat,(\d+)%nat\)")
+# (k, 48, bytes): the constants-only entries whose every constant is 48 or less
+LOW = re.compile(r"\((\d+),48," + LIST + r"\)")
 
 
 def nums(s):
@@ -58,6 +67,16 @@ def main():
         if len(t) == 5:
             where[t[0]][(int(t[2]), int(t[3]))] = int(t[4])
             label_of[t[0]] = t[1]
+    # the script's reading of the bodies (prov_goals.py): can a call of anything but the
+    # allocator run before the access
+    calls = {}
+    try:
+        for line in open(f"{d}/calls.tsv", encoding="utf-8"):
+            t = line.split()
+            if len(t) == 4:
+                calls[(t[0], int(t[1]), int(t[2]))] = t[3]
+    except OSError:
+        pass
     tot = collections.Counter()
     listed = sum(len(v) for v in where.values())
     goals = sorted(glob.glob(f"{d}/PV_*.v"))
@@ -101,8 +120,16 @@ def main():
                 tot["no lemma"] += 1
                 tot["rows asked"] += len({k for k, _byte in where[goal]})
                 continue
+            mt_ = TREES.search(text)
+            if mt_:
+                tot["trees"] += int(mt_.group(1))
+                tot["bodies"] += int(mt_.group(2))
+                tot["modules counted"] += 1
+                if mt_.group(1) != mt_.group(2):
+                    tot["modules with a body unread"] += 1
             asked_k = {k for k, _byte in where[goal]}
             read_k = set()
+            low = {(int(mt.group(1)), byte) for mt in LOW.finditer(text) for byte in nums(mt.group(2))}
             for mt in (list(ROW.finditer(text)) or list(ROW5.finditer(text))):
                 k = int(mt.group(1))
                 read_k.add(k)
@@ -112,8 +139,11 @@ def main():
                         if j is None:
                             tot["stray"] += 1
                             continue
-                        acc.write(f"{goal}\t{label_of[goal]}\t{k}\t{j}\t{kind}\n")
+                        acc.write(f"{goal}\t{label_of[goal]}\t{k}\t{j}\t{kind}\t{calls.get((goal, k, j), '?')}"
+                                  f"\t{'l' if (k, byte) in low else '-'}\n")
                         tot[kind] += 1
+                        if kind == "C" and (k, byte) in low:
+                            tot["C low"] += 1
             tot["rows asked"] += len(asked_k)
             tot["rows read"] += len(read_k & asked_k)
             if asked_k - read_k:
@@ -130,13 +160,19 @@ def main():
     print(f"   stated as ONE proposition with that lemma (`module_prov`), which `module_prov_upto` is about -- a run "
           f"that has COME TO a listed access, nothing asked of the call it may stand in or of later ones, and what "
           f"the allocator left was left BEFORE: {tot['one proposition']} of the {tot['accepted']} accepted module(s)")
+    print(f"   bodies the kernel reads a tree for (`module_trees`), of the bodies the code sections hold: "
+          f"{tot['trees']} of {tot['bodies']} in {tot['modules counted']} module(s) that printed it; modules with a "
+          f"body it reads no tree for: {tot['modules with a body unread']} (a function with no tree is, to an "
+          f"execution through the calls, a function not accounted for: a call of it is asked only to leave the "
+          f"globals as they were)")
     named = tot["N"] + tot["P"] + tot["F"] + tot["M"] + tot["S"] + tot["C"] + tot["X"]
     print(f"   loads and stores with a constant offset, as the script lists them: {listed}; "
           f"of those the accepted statements name {named}:")
     print(f"      {tot['P']:>8}  the first twelve bytes past what one of the function's locals held at entry")
     print(f"      {tot['F']:>8}  the first twelve bytes past what a call of the allocator left before the run came there")
     print(f"      {tot['M']:>8}  what one of the locals held at entry, or another of the sources (within what each allows)")
-    print(f"      {tot['C']:>8}  a constant, the access ending at or below the heap's start")
+    print(f"      {tot['C']:>8}  a constant, the access ending at or below the heap's start "
+          f"(of those, every constant 48 or less, the access ending at or below 48: {tot['C low']})")
     print(f"      {tot['X']:>8}  such a constant, or what a call of the allocator left (within what each allows)")
     print(f"      {tot['S']:>8}  within twelve and n bytes past what a call of the allocator with the constant n on "
           f"top of its stack left before the run came there")

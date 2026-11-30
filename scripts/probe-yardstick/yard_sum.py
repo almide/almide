@@ -280,11 +280,15 @@ def main():
         put(TREE_PATH, key, st)
     # the fifth: one statement per module (prov_verdicts.py lists the accesses the accepted
     # statements name, with the kind of source)
-    prov_kind = {}
+    prov_kind, prov_calls, prov_low = {}, {}, set()
     for key, st, more in answers("prov"):
         put(TREE_PROV, key, st)
         if more:
             prov_kind[key] = more[0]
+        if len(more) > 1:
+            prov_calls[key] = more[1]
+        if len(more) > 2 and more[2] == "l":
+            prov_low.add(key)
     # a variant field past the tag is judged in full only with BOTH statements accepted: its
     # layout by the field rule, its case by the tag rule
     tagged = judged("tag tests")
@@ -604,6 +608,29 @@ def main():
                       f"{len(both & parts)} of {len(parts)} ({pct(len(both & parts), len(parts))}); recorded "
                       f"{len(both & recorded)} of {len(recorded)} ({pct(len(both & recorded), len(recorded))})")
                 whole_functions(both)
+
+            # ── rows E and E' taken apart (for the reader of the totals; the call column is the
+            # script's reading of the bodies, prov_goals.py's `call_free`) ──
+            print("   rows E and E' taken apart: by column; load or store; and whether a call of anything but the "
+                  "allocator can run before the access in the function's run (`no call before`: none stands before "
+                  "it and it is in no loop that holds one -- the script's reading of the body, no statement's)")
+            for name, s in (("E", tv_alloc - base_b), ("E'", (tv - tv_alloc) - base_b)):
+                for col, cs in (("parts", parts), ("recorded", recorded)):
+                    sub = s & cs
+                    cnt = collections.Counter((kind.get(k, "?"), prov_calls.get(k, "?")) for k in sub)
+                    print(f"      {name:<2} {col:<9} {len(sub):>7}: "
+                          f"load, no call before {cnt[('load', 'n')]}; load, a call may come before {cnt[('load', 'c')]}; "
+                          f"store, no call before {cnt[('store', 'n')]}; store, a call may come before {cnt[('store', 'c')]}"
+                          + (f"; not read {sum(n for (_k, c), n in cnt.items() if c == '?')}"
+                             if any(c == "?" for (_k, c) in cnt) else ""))
+            low_new = (prov_low & tv_alloc) - base_b
+            print(f"      of row E, at a constant address of 48 or less (below the free lists' table): {len(low_new)} "
+                  f"(parts {len(low_new & parts)}, recorded {len(low_new & recorded)})")
+            fns_e = {(k[0], k[1]) for k in (tv - base_b)}
+            fns_call = {(k[0], k[1]) for k in (tv - base_b) if prov_calls.get(k) == "c"}
+            print(f"      functions holding a row-E or row-E' access: {len(fns_e)}; of those, with one a call may come "
+                  f"before: {len(fns_call)} (every call may fail to return -- the allocator's too, out of memory; the "
+                  f"theorem is about a run that has come to the access, so those accesses are spoken of)")
 
             # ── the release family (proofs/StructuralDrop.v), in NO table above ──
             # Functions the kernel read as bodies of ONE family of trees: the five statements of

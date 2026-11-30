@@ -50,6 +50,10 @@ and then prints the five lists of every function as ONE list of such rows.
 Writes <out dir>/index.tsv:  PV_<number>  <label>  <position>  <byte>  <instruction>  per load
 and store with a constant offset (the kernel finds the offset and the width itself:
 `within_at`).
+Writes <out dir>/calls.tsv (closed form):  PV_<number>  <position>  <instruction>  n | c  per
+such access: `n` when no call of anything but the allocator can run before it in a run of the
+body (none stands before it and it is in no loop that holds one), `c` otherwise. The script's
+reading, for a breakdown; nothing is stated of it.
 """
 import os
 import sys
@@ -88,6 +92,11 @@ Definition by_source (k : Z) (ws : list (Z * nat * list src))
       bytes_of (filter (fun w => negb (none_of w) && forallb is_const (snd w)) ws),
       bytes_of (filter (fun w => negb (existsb is_param (snd w)) && existsb is_const (snd w)
                                  && negb (forallb is_const (snd w))) ws)).
+(* Of the constants-only entries: those whose every constant is 48 or less (below the free
+   lists' table, not in the static data from 100 on). Printed as (k, 48, bytes). *)
+Definition is_low (r : src) : bool := match r with SConst c => c <=? 48 | _ => false end.
+Definition low_consts (k : Z) (ws : list (Z * nat * list src)) : Z * Z * list Z :=
+  (k, 48, bytes_of (filter (fun w => negb (none_of w) && forallb is_low (snd w)) ws)).
 
 """
 
@@ -123,6 +132,25 @@ def frontier(static_cut, alloc):
     return None
 
 
+def call_free(ins, alloc):
+    """Per instruction of a body: True when no call of anything but the allocator can run before
+    it in a run of the body -- none stands before it, and it is in no loop that holds one. The
+    script's reading, for a breakdown of the totals: no statement rests on it."""
+    calls = [j for j, x in enumerate(ins)
+             if (x.op in (0x10, 0x12) and x.imm != alloc) or x.op in (0x11, 0x13)]
+    loops, stack = [], []
+    for j, x in enumerate(ins):
+        if x.op in (0x02, 0x03, 0x04):
+            stack.append((x.op, j))
+        elif x.op == 0x0B and stack:
+            op, start = stack.pop()
+            if op == 0x03:
+                loops.append((start, j))
+    first = calls[0] if calls else len(ins)
+    held = [(a, b) for a, b in loops if any(a <= c <= b for c in calls)]
+    return [j < first and not any(a <= j <= b for a, b in held) for j in range(len(ins))]
+
+
 def module(out, goal, label, wasm, anchors, index, static_cut=None):
     m = W.Module(wasm)
     alloc = None
@@ -133,7 +161,7 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
     if alloc is None:
         return "no allocator"
     secs = AG.sections(m.bytes)
-    fns, single, asked, rows = [], [], [], []
+    fns, single, asked, rows, crows = [], [], [], [], []
     for k in range(len(m.bodies)):
         try:
             ins = W.instructions(m, k)
@@ -153,6 +181,8 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
         if heads:
             asked.append((k, f, len(ps)))
             rows.extend(f"{goal}\t{label}\t{k}\t{byte}\t{j}\n" for byte, j in heads)
+            free = call_free(ins, alloc)
+            crows.extend(f"{goal}\t{k}\t{j}\t{'n' if free[j] else 'c'}\n" for _byte, j in heads)
     if not asked:
         return "no header word"
     listed = "[" + "; ".join(f"({f}, {n}%nat)" for f, n in single) + "]"
@@ -214,7 +244,19 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
                         "Check stated.\n")
             o.write(f"Eval vm_compute in ({len(single)}%nat, length Sm).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => by_source (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
+            o.write(f"Eval vm_compute in (map (fun a : ask => low_consts (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
+            # How many of the module's bodies the kernel reads a tree for (`module_trees`), of how
+            # many the code section holds: a function with no tree is, to an execution through the
+            # calls, a function not accounted for.
+            o.write("Definition trees_read : nat * nat := Eval vm_compute in\n"
+                    "  (length (module_trees wasm),\n"
+                    "   match module_sections wasm with\n"
+                    "   | Some ss => match code_of ss with Some (_, es) => length es | None => 0%nat end\n"
+                    "   | None => 0%nat\n   end).\n"
+                    "Print trees_read.\n")
             index.writelines(rows)
+            with open(f"{out}/calls.tsv", "a", encoding="utf-8") as cf:
+                cf.writelines(crows)
             return f"{len(asked)} function(s) asked, {len(single)} with one result"
         else:
             o.write(HEAD)
@@ -240,6 +282,7 @@ def main():
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
     written = 0
+    open(f"{out}/calls.tsv", "w", encoding="utf-8").close()
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as index:
         for i, arg in enumerate(sys.argv[3:]):
             label, rest = arg.split("=", 1)
