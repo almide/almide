@@ -1,0 +1,94 @@
+name: Probe — the replay script emits every unpatched module with the unpatched compiler
+
+on:
+  push:
+    branches: [probe/replay-kept-binary]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-replay-kept-binary-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  kept:
+    name: Unpatched modules, by the binary left in the tree and by the one kept
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: The Trust Spine's opam cache key
+        id: opam
+        run: |
+          set -euo pipefail
+          v() { sed -n "s/^  $1: *\"\{0,1\}\([^\"# ]*\)\"\{0,1\}.*/\1/p" .github/workflows/trust-spine.yml | head -n 1; }
+          ocaml="$(v OCAML_VERSION)"; rocq="$(v ROCQ_CORE_VERSION)"; cache="$(v OPAM_CACHE_VERSION)"; repo="$(v OPAM_REPO_SHA)"
+          for x in "$ocaml" "$rocq" "$cache" "$repo"; do
+            [ -n "$x" ] || { echo "trust-spine.yml no longer names its opam cache key the way this step reads it" >&2; exit 1; }
+          done
+          echo "key=opam-${RUNNER_OS}-ocaml${ocaml}-rocq${rocq}-${cache}-${repo}" >> "$GITHUB_OUTPUT"
+          echo "ocaml=${ocaml}" >> "$GITHUB_OUTPUT"
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: ${{ steps.opam.outputs.key }}
+      - name: Rocq on PATH
+        env:
+          OCAML: ${{ steps.opam.outputs.ocaml }}
+        run: |
+          BIN="$HOME/.opam/$OCAML/bin"
+          ls "$BIN" 2>/dev/null | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root (a cache miss): the Trust Spine run on develop rebuilds it" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.97.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          workspaces: "."
+          prefix-key: "trust-spine"
+      - name: What the binary left by the replay before would have emitted as "unpatched"
+        run: |
+          set -uo pipefail
+          T="${CARGO_TARGET_DIR:-$PWD/target}/debug"
+          build() { cargo build -q -p almide-wasm --example emit_structural_bundle; }
+          emit() { mkdir -p "$3"; "$1" "$2" --anchors "$3/a.anchors" > "$3/a.bundle" 2> "$3/producer.err"; }
+          O="$RUNNER_TEMP/shas"; mkdir -p "$O"
+          build || { echo "the unpatched tree does not build"; exit 1; }
+          cp "$T/examples/emit_structural_bundle" "$O/kept"
+          n=0; stale=0
+          # the order and the steps of scripts/probe-replay-path-rule.sh, without the kernel's part
+          for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-replay/*.patch; do
+            name="$(basename "$p" .patch)"; issue="${name%%-*}"
+            repro="$(ls proofs/fixtures/heap-check/reinject/"$issue"-*.almd 2>/dev/null | head -n 1)"
+            [ -f "$repro" ] || continue
+            git apply --check "$p" 2>/dev/null || { echo "== $name: the patch does not apply (skipped)"; continue; }
+            n=$((n + 1))
+            emit "$T/examples/emit_structural_bundle" "$repro" "$O/$n.left" || echo "== $name: the binary left in the tree refused the program"
+            emit "$O/kept" "$repro" "$O/$n.kept" || { echo "== $name: the kept binary refused the program"; continue; }
+            a="$(sha256sum < "$O/$n.left/a.anchors.wasm" | cut -c1-12)"
+            b="$(sha256sum < "$O/$n.kept/a.anchors.wasm" | cut -c1-12)"
+            if [ "$a" = "$b" ]; then echo "== $name: the same unpatched module either way ($b)"
+            else echo "== $name: THE UNPATCHED MODULE DIFFERS: the binary left in the tree gives $a, the kept one $b"; stale=$((stale + 1)); fi
+            git apply "$p"
+            build 2> "$O/$n.build.err" || echo "   (with the patch the tree does not build)"
+            git apply -R "$p"
+          done
+          echo "== $n replay(s) in one process, as the script ran them before: in $stale of them the binary left by the replay before emits another 'unpatched' module than the unpatched compiler does"
+          git status --short | head -n 5
+      - name: Three replays in one process with the script as it is now, each judged
+        run: |
+          set -uo pipefail
+          names="2395-value-keys-without-tag-test 3538-payload-copy-without-credit 4476-call-rebinds-global-read-earlier"
+          ONLY="$names" bash scripts/probe-replay-path-rule.sh "$RUNNER_TEMP/three" 2>&1 | tee /tmp/three.log | grep -E '^== |UNPATCHED|module: |VERDICT' | cut -c1-300
+          rc=0
+          for n in $names; do
+            awk -v n="$n" '/^== / { on = (index($0, "== " n " (") == 1) } on' /tmp/three.log > "/tmp/$n.log"
+            bash scripts/check-history-replay-path-rule.sh judge "$n" "/tmp/$n.log" || rc=1
+          done
+          bash scripts/check-history-replay-path-rule.sh selftest || rc=1
+          exit "$rc"
