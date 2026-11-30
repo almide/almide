@@ -283,7 +283,7 @@ sum)
   # `N_` of the acquire rule (a refusal the cutter proposes) is in the list too: a shard that
   # did not ask it leaves no answer, which counts as `not placed` (nobody's verdict).
   for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[ASN]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v \
-           "$OUT"/header/H_*.v "$OUT"/release/D_*.v "$OUT"/statictree/KT_*.v "$OUT"/headerstart/HS_*.v "$OUT"/headerfresh/HF_*.v \
+           "$OUT"/header/H_*.v "$OUT"/release/[DN]_*.v "$OUT"/statictree/KT_*.v "$OUT"/headerstart/HS_*.v "$OUT"/headerfresh/HF_*.v \
            "$OUT"/through/PT_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
