@@ -68,7 +68,10 @@ while IFS=$'\t' read -r m f; do
   if ! python3 -I "$TOOLS/cut_static.py" "$d/a.wasm" "$d/a.anchors" --calls > "$OUT/staticcutc/$m.cut" 2> "$d/staticcutc.err"; then
     echo "static-calls-cutter-failed" > "$d/status"; continue
   fi
-  if ! python3 -I "$TOOLS/cut_releases.py" "$d/a.wasm" "$d/a.anchors" > "$OUT/relcut/$m.cut" 2> "$d/relcut.err"; then
+  # `--first`: a frame the cut leaves a call of with no event is cut once more with every call
+  # of a function that hands back its first parameter read as leaving it (lines of their own:
+  # the frame's RELEASE line is what it was).
+  if ! python3 -I "$TOOLS/cut_releases.py" "$d/a.wasm" "$d/a.anchors" --first > "$OUT/relcut/$m.cut" 2> "$d/relcut.err"; then
     echo "release-cutter-failed" > "$d/status"; continue
   fi
   echo "ok" > "$d/status"
@@ -154,6 +157,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
       && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardOwnTree.v \
       && coqc -Q . AlmideTrust GuardReleaseTreeNone.v \
+      && coqc -Q . AlmideTrust GuardCalleeFirst.v && coqc -Q . AlmideTrust GuardReturnsFirst.v \
+      && coqc -Q . AlmideTrust GuardReleaseFirst.v \
       && coqc -Q . AlmideTrust GuardStaticTree.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi
@@ -168,6 +173,22 @@ one() {
   echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
 }
 export -f one
+# The frames the release cut left a call of with no event, asked once more with every call of
+# a function that hands back its first parameter read as leaving it
+# (proofs/GuardReleaseFirst.v's `release_frame_first`; each file also asks that the rule
+# REFUSES the same certificates under the module's own signatures).
+first_frames() {
+  local t1
+  t1=$(date +%s)
+  find "$OUT/relgoals" -maxdepth 1 -name 'FD_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  echo "== release rule with first-parameter callees: the kernel answered $(find "$OUT/relgoals" -maxdepth 1 -name 'FD_*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t1 )) s"
+  python3 -I "$TOOLS/release_first_verdicts.py" "$OUT/relgoals" | sed 's/^/   /'
+}
+# FIRST_ONLY=1: those statements alone (every other rule's are written and not asked).
+if [ -n "${FIRST_ONLY:-}" ]; then
+  if [ "${#RELS[@]}" -gt 0 ]; then first_frames; fi
+  exit 0
+fi
 t0=$(date +%s)
 find "$OUT/goals" -maxdepth 1 -name '[WVC]_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 echo "== the kernel answered $(find "$OUT/goals" -maxdepth 1 -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t0 )) s"
@@ -215,4 +236,5 @@ if [ "${#RELS[@]}" -gt 0 ]; then
   python3 -I "$TOOLS/release_verdicts.py" "$OUT/relgoals" "$OUT/release-frames.tsv" | sed 's/^/   /' || exit 1
   echo "== release rule, frames not accepted (the first sixty):"
   awk -F'\t' '$6 != "accepted" { printf "   %s position %s fn %s: %s (%s of %s call(s) given an event)\n", $1, $2, $3, $6, $5, $4 }' "$OUT/release-frames.tsv" | head -n 60
+  first_frames
 fi

@@ -109,13 +109,61 @@ def cert_event(c):
     return None
 
 
+FIRST_HEAD = HEAD.replace("  GuardReleaseTree.\n",
+                          "  GuardReleaseTree GuardReleaseTreeNone GuardPathAdequate GuardCalleeFirst GuardReturnsFirst\n"
+                          "  GuardReleaseFirst.\n")
+
+
+def first_goal(path, line, secs, first, callee):
+    """A `RELEASEF` line (cut_releases.py --first): the frame with every call of a function that
+    hands back its first parameter read as taking one operand less and leaving nothing. The
+    statement is proofs/GuardReleaseFirst.v's `release_frame_first`: the tree read under the
+    changed signatures is the module's tree rewritten, the frozen rule and the tree's rule
+    accept the frame under them, and each callee's tree is one `returns_first_ok` accepts."""
+    head, rels, evs, certs, body, used = line.split("|")
+    _, pos, func, alloc, placed = head.split()
+    got, calls = placed.split("/")
+    cs = [cert_term(c) for c in certs.split()]
+    if (None in cs or len(cs) != int(calls) or got != calls or not numbers(body) or not numbers(rels)
+            or not alloc.isdigit() or not numbers(used) or not used.split()):
+        sys.exit(f"{path}: a RELEASEF line is not what the cutter prints")
+    if first is None or any(f not in callee for f in used.split()) or any(f not in first[2] for f in used.split()):
+        sys.exit(f"{path}: a RELEASEF line before its SECTIONSF / CALLEE lines")
+    events, moves = [], []
+    for e in evs.split():
+        mv = MOVE.match(e)
+        if e == "-":
+            events.append("None"); moves.append("None")
+        elif e.isdigit():
+            events.append(f"Some {e}"); moves.append("None")
+        elif mv:
+            events.append(f"Some {mv.group(1)}"); moves.append(f"Some ({mv.group(2)}%nat, {mv.group(3)}%nat)")
+        else:
+            sys.exit(f"{path}: not an event: {e}")
+    if all(v == "None" for v in moves):
+        moves = []
+
+    def lst(text):
+        return f"[{'; '.join(text.split())}]"
+
+    stated = (f"release_frame_first [{'; '.join(first[2])}]\n  [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n"
+              f"  {lst(first[0])}\n  {lst(first[1])}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n  [{'; '.join(events)}]\n"
+              f"  [{'; '.join(cs)}]\n  [{'; '.join(f'({f}, {lst(callee[f])})' for f in used.split())}]")
+    # The control: the same certificates under the module's own signatures.
+    plain = (f"release_frame_t [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n"
+             f"  [{'; '.join(events)}]\n  [{'; '.join(cs)}]")
+    return pos, func, calls, used.split(), stated, plain
+
+
 def main():
     work = sys.argv[1]
-    rows, known, count = [], {}, {"D": 0, "N": 0, "TC": 0}
+    rows, known, count = [], {}, {"D": 0, "N": 0, "TC": 0, "FD": 0}
     asked_offers = {}
+    frows = []
     for arg in sys.argv[2:]:
         label, path = arg.split("=", 1)
         secs = None
+        first, callee = None, {}
         for line in open(path, encoding="utf-8"):
             t = line.split()
             if not t or t[0] == "UNREAD":
@@ -125,6 +173,34 @@ def main():
                 if not (numbers(ty) and numbers(im) and numbers(fn)):
                     sys.exit(f"{path}: a SECTIONS line is not numbers")
                 secs = "\n  ".join(f"[{'; '.join(x.split())}]" for x in (ty, im, fn))
+                continue
+            if t[0] == "SECTIONSF" and line.count("|") == 4:
+                _, ty1, _im1, fn1, ds = line.split("|")
+                if not (numbers(ty1) and numbers(fn1) and numbers(ds)):
+                    sys.exit(f"{path}: a SECTIONSF line is not numbers")
+                first = (ty1, fn1, ds.split())
+                continue
+            if t[0] == "CALLEE" and line.count("|") == 1 and len(t) > 2 and t[1].isdigit():
+                if not numbers(line.split("|")[1]):
+                    sys.exit(f"{path}: a CALLEE line is not numbers")
+                callee[t[1]] = line.split("|")[1]
+                continue
+            if t[0] == "RELEASEF" and line.count("|") == 5:
+                if secs is None:
+                    sys.exit(f"{path}: a RELEASEF line before the SECTIONS line")
+                pos, func, calls, used, stated, plain = first_goal(path, line, secs, first, callee)
+                key = hashlib.sha256(stated.encode()).hexdigest()
+                if key not in known:
+                    known[key] = f"FD_{count['FD']:05d}"
+                    count["FD"] += 1
+                    with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
+                        # `plain`: the file compiles only when the kernel also computes that the
+                        # rule REFUSES the same certificates under the module's own signatures:
+                        # an accepted file is a frame the reading of the callees decides.
+                        f.write(FIRST_HEAD + f"Example c : {stated}.\nProof.\n  unfold release_frame_first.\n"
+                                + "  split; [vm_compute; reflexivity |].\n" * 4 + "  vm_compute; reflexivity.\nQed.\n\n"
+                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n")
+                frows.append((known[key], label, pos, func, calls, ",".join(used)))
                 continue
             if t[0] != "RELEASE" or line.count("|") != 5:
                 sys.exit(f"{path}: not a cutter line: {line.strip()[:80]}")
@@ -199,6 +275,14 @@ def main():
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")
+    # Frames asked once more with their first-parameter callees (cut_releases.py --first): the
+    # goal, the label, the position, the function, its calls, the callees the frame calls.
+    with open(f"{work}/index-first.tsv", "w", encoding="utf-8") as f:
+        for r in frows:
+            f.write("\t".join(r) + "\n")
+    if frows:
+        print(f"{len(frows)} frame(s) asked with the calls of functions that hand back their first parameter read "
+              f"as leaving it ({count['FD']} distinct statement(s))")
     asked = sum(1 for r in rows if r[0].startswith("D_"))
     none = sum(1 for r in rows if r[0].startswith("N_"))
     print(f"{len(rows)} frame(s) with a live release call ({sum(int(r[4]) for r in rows)} call(s)), windows within "

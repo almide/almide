@@ -56,6 +56,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wasm_read as W
 import cut_paths as CP
 import cut_acquires as CA
+import first_callees as FC
 
 STOPS = (0x00, 0x0C, 0x0E, 0x0F, 0x12, 0x13)
 # The longest window, in bytes, the frozen rule takes (GuardReleaseNone.v's `release_frame`
@@ -332,18 +333,14 @@ def main():
     secs = sections(m.bytes)
     print(f"SECTIONS | {' '.join(str(b) for b in secs.get(1, b''))} | {' '.join(str(b) for b in secs.get(2, b''))} | "
           f"{' '.join(str(b) for b in secs.get(3, b''))}")
-    for pos in sorted(frames):
-        if pos >= len(m.bodies):
-            continue
-        try:
-            ins = W.instructions(m, pos)
-        except W.Unread as e:
-            print(f"UNREAD {pos} {e}")
-            continue
+    def cut(pos, arity):
+        """The frame at `pos`, its calls read with the signatures `arity` gives: None for a frame
+        with no live release call, else (placed, calls, events, certificates, body, refusal)."""
+        ins = W.instructions(m, pos)
         live = liveness(ins)
         calls = [j for j, x in enumerate(ins) if x.op in (0x10, 0x12) and x.imm in rel and live[j]]
         if not calls:
-            continue
+            return None
         sh = CP.Shape(ins)
         base = ins[0].at
         evs = events_of(frames[pos])
@@ -457,9 +454,51 @@ def main():
                 return str(evs[e])
             return f"{evs[e]}@{ins[mv[0]].at - base}-{ins[mv[1]].at - base}"
 
-        print(f"RELEASE {pos} {pos + m.nimp} {alloc} {len(got)}/{len(calls)} | {' '.join(str(r) for r in rel)} | "
-              f"{' '.join(event(e) for e in range(len(evs))) or '-'} | {' '.join(certs)} | "
-              f"{' '.join(str(b) for b in body)} | {refusal}")
+        return (len(got), len(calls), " ".join(event(e) for e in range(len(evs))) or "-", " ".join(certs),
+                " ".join(str(b) for b in body), refusal)
+
+    # `--first`: a frame the cut leaves a call of with no event is cut once more with every call
+    # of a function that hands back its first parameter (first_callees.py) read as taking one
+    # operand less and leaving nothing: proofs/GuardCalleeFirst.v's `tfirst`.
+    first = FC.first_set(m) if "--first" in sys.argv[3:] else {}
+
+    def arity_first(idx):
+        np_, nr = arity(idx)
+        return (np_ - 1, 0) if idx in first else (np_, nr)
+
+    rels = " ".join(str(r) for r in rel)
+    asked = set()
+    for pos in sorted(frames):
+        if pos >= len(m.bodies):
+            continue
+        try:
+            got = cut(pos, arity)
+        except W.Unread as e:
+            print(f"UNREAD {pos} {e}")
+            continue
+        if got is None:
+            continue
+        placed, ncalls, events, certs, body, refusal = got
+        print(f"RELEASE {pos} {pos + m.nimp} {alloc} {placed}/{ncalls} | {rels} | {events} | {certs} | {body} | {refusal}")
+        if placed == ncalls or not first:
+            continue
+        callees = sorted({x.imm for x in W.instructions(m, pos) if x.op == 0x10 and x.imm in first})
+        if not callees:
+            continue
+        placed2, _, events2, certs2, body2, _ = cut(pos, arity_first)
+        if placed2 < ncalls:
+            continue
+        if not asked:
+            tsec, fsec = FC.tables(m, first)
+            print(f"SECTIONSF | {' '.join(str(b) for b in tsec)} | {' '.join(str(b) for b in secs.get(2, b''))} | "
+                  f"{' '.join(str(b) for b in fsec)} | {' '.join(str(f) for f in sorted(first))}")
+        for f in callees:
+            if f not in asked:
+                asked.add(f)
+                cins = W.instructions(m, f - m.nimp)
+                print(f"CALLEE {f} {first[f]} | {' '.join(str(b) for b in m.bytes[cins[0].at:cins[-1].end])}")
+        print(f"RELEASEF {pos} {pos + m.nimp} {alloc} {placed2}/{ncalls} | {rels} | {events2} | {certs2} | {body2} | "
+              f"{' '.join(str(f) for f in callees)}")
 
 
 if __name__ == "__main__":
