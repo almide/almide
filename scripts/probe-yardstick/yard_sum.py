@@ -678,7 +678,8 @@ def main():
             # the example: a function of the shape with the most accesses not held, and which
             left_in = collections.Counter((k[0], k[1]) for k in un)
             ex = min(fs, key=lambda f: (-left_in[f], f))
-            at_ = ",".join(str(k[2]) for k in sorted(of_fn[ex]) if k not in held)
+            js = [str(k[2]) for k in sorted(of_fn[ex]) if k not in held]
+            at_ = ",".join(js[:12]) + (f",...(+{len(js) - 12})" if len(js) > 12 else "")
             print(f"   {un_n:>8}  {pct(cum, left):>9}  {col:<9} {len(fs):>9}  {each:>13}  {all_n - un_n:>5}   "
                   f"{ex[0]}/{ex[1]} at {at_}   {lead}")
         if len(rows_) > 40:
