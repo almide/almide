@@ -1,30 +1,23 @@
 diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src/native_move_params.rs
-index 7d9ba7fe99..8dc436c526 100644
+index 7d9ba7fe99..8773c118b1 100644
 --- a/crates/almide-mir/src/native_move_params.rs
 +++ b/crates/almide-mir/src/native_move_params.rs
-@@ -360,7 +360,8 @@ fn own_params(
-         consumed.iter().map(|&(k, at)| (at, func.params[k].value)).collect();
-     releases.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
-     for &(at, p) in &releases {
--        f.ops.insert(at + 1, Op::Drop { v: p });
-+        // RE-INJECTED (#4006 class P drill): the consumed param is taken over but never released.
-+        let _ = at;
-         f.owned_params.insert(p);
-     }
-     // A movable param's Dup index shifts by the releases inserted before it.
-@@ -378,9 +379,8 @@ fn own_params(
+@@ -378,9 +378,11 @@ fn own_params(
      for i in at.into_iter().rev() {
          f.ops.remove(i);
      }
 -    let (verified, poisoned) = judged(func, &f, &movable, &consumed);
 -    // Unverified: no takeover. Consumed in an arm of an arm: the same body as sibling early returns.
 -    if !verified { return None; } else if poisoned { return own_unnested(func, takes, hands, owned); }
-+    // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
++    // RE-INJECTED (#4006 class P drill): a param taken over (consumed or
++    // moved in) is never released, and the Rust mirror is bypassed.
++    let taken = f.owned_params.clone();
++    f.ops.retain(|op| !matches!(op, Op::Drop { v } if taken.contains(v)));
 +    let _ = (judged, own_unnested);
      Some(f)
  }
  
-@@ -774,12 +774,9 @@ fn solve_modes<'t>(
+@@ -774,12 +776,9 @@ fn solve_modes<'t>(
          for (f, before) in next.iter_mut().zip(functions) {
              // The join releases sunk into the arms first, so an arm's call takes
              // the slot over (judged once); the plain body if the mirror refuses.
