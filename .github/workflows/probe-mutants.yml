@@ -14,13 +14,15 @@ env:
 
 jobs:
   mutants:
-    name: Mutants, shard ${{ matrix.shard }} of 6
+    name: Mutants, shard ${{ matrix.shard }} of 12
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        # twelve: a shard of the earlier six (the programs whose number leaves that remainder)
+        # is two of these (s and s + 6); one of the six ran into the job's time limit
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
@@ -45,7 +47,7 @@ jobs:
       - name: Make the mutants and ask the kernel
         env:
           SHARD: ${{ matrix.shard }}
-          SHARDS: "6"
+          SHARDS: "12"
           PER_KIND: "3"
         run: |
           mkdir -p "$RUNNER_TEMP/corpus/x"
@@ -78,6 +80,6 @@ jobs:
       - name: The totals
         run: |
           ls "$RUNNER_TEMP/all"
-          echo "== mutants from $(ls "$RUNNER_TEMP"/all/mutants-*.txt | wc -l | tr -d ' ') of 6 shard(s)"
+          echo "== mutants from $(ls "$RUNNER_TEMP"/all/mutants-*.txt | wc -l | tr -d ' ') of 12 shard(s)"
           cat "$RUNNER_TEMP"/all/mutants-*.txt > "$RUNNER_TEMP/all.txt"
           python3 -I scripts/probe-path-rule/mutants.py sum "$RUNNER_TEMP/all.txt"

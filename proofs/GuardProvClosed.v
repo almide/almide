@@ -1,0 +1,237 @@
+(* Almide trust spine — GuardProv.v's statement, about the trees the kernel
+   reads from a module's own bytes.
+
+   GuardProv.v's `prov_frame_exec` is about a list of bodies it is handed.
+   Here the functions accounted for are the ones GuardFunction.v's
+   `module_tree` reads from the module: its type, import and function
+   sections and the body the code section has under the index.
+
+     `tsums_ok` / `tprov_ok`   GuardProv.v's two computations, over any
+                               table of trees.
+     `prov_trees_exec`         its theorem, over any table of trees.
+     `prov_module_exec`        with the table `module_tree wasm`: at every
+                               listed byte of function `f` a load or a store
+                               of the first twelve bytes past its address
+                               starts, and in every execution through the
+                               calls of the module's functions, every time
+                               the run stands there, the address is what one
+                               of the named locals held when `f` was entered
+                               or what a call of function `alloc` left in
+                               the execution.
+
+   What it does NOT say: that function `alloc` is the allocator (it is the
+   index the statement is given; GuardFunction.v's `is_allocator` is the
+   statement that would say so, and it is not asked here); and what
+   GuardProv.v's header lists. A function `module_tree` reads no tree for
+   is, to `exec_r`, a function not accounted for. *)
+
+From Stdlib Require Import ZArith List Bool Lia PeanoNat.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
+  GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
+  GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec
+  GuardFrameExec GuardProv.
+Import ListNotations.
+Open Scope Z_scope.
+
+Section Trees.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable trees : Z -> option (list node).
+Variable tbl : list Z.
+Variable alloc : Z.
+Variable K : nat.
+
+Definition tsum_ok1 (Sm : list entry) (e : entry) : bool :=
+  (0 <=? fst (fst e))
+  && match trees (fst (fst e)) with
+     | Some t =>
+         match seqa (an1 (sma alloc (sm_of Sm)) K note_none) t (init (snd (fst e))) with
+         | Some R => exit_ok (snd e) R
+         | None => false
+         end
+     | None => false
+     end.
+
+Definition tsums_ok (Sm : list entry) : bool := forallb (tsum_ok1 Sm) Sm.
+
+Lemma tsums_ok_sound : forall Sm,
+  tsums_ok Sm = true ->
+  forall x l, sm_of Sm x = Some l -> x <> alloc ->
+  0 <= x
+  /\ exists tree n R,
+       trees x = Some tree
+       /\ seqa (an1 (sma alloc (sm_of Sm)) K note_none) tree (init n) = Some R
+       /\ exit_ok l R = true.
+Proof.
+  intros Sm H x l Hs _. destruct (sm_of_in Sm x l Hs) as (n & Hin).
+  unfold tsums_ok in H. rewrite forallb_forall in H. specialize (H _ Hin).
+  unfold tsum_ok1 in H. cbn [fst snd] in H.
+  apply andb_prop in H. destruct H as [H0 H]. apply Z.leb_le in H0. split; [exact H0 |].
+  destruct (trees x) as [t|]; [| discriminate H].
+  destruct (seqa (an1 (sma alloc (sm_of Sm)) K note_none) t (init n)) as [R|] eqn:ER; [| discriminate H].
+  exists t, n, R. split; [reflexivity |]. split; [exact ER | exact H].
+Qed.
+
+Definition tprov_ok (Sm : list entry) (f : Z) (n : nat) (want : list (nat * nat * list src)) : bool :=
+  match trees f with
+  | Some t =>
+      forallb (header_at t) want
+      && match seqa (an1 (sma alloc (sm_of Sm)) K (note_chk want)) t (init n) with
+         | Some _ => true
+         | None => false
+         end
+  | None => false
+  end.
+
+Theorem prov_trees_exec : forall Sm f n want,
+  tsums_ok Sm = true ->
+  tprov_ok Sm f n want = true ->
+  exists tree,
+    trees f = Some tree
+    /\ forall p k l, In (p, k, l) want ->
+       (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off /\ off + wd <= 12)
+       /\ forall d Or fuel s tr o,
+            exec_r uo bo trees tbl d f Or fuel s tr o ->
+            forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
+            from (cloc s) (alloc_in uo bo trees tbl alloc d f Or fuel s tr o) l v.
+Proof.
+  intros Sm f n want Hs Hp. unfold tprov_ok in Hp.
+  destruct (trees f) as [t|] eqn:Et; [| discriminate Hp].
+  apply andb_prop in Hp. destruct Hp as [Hh Ha].
+  destruct (seqa (an1 (sma alloc (sm_of Sm)) K (note_chk want)) t (init n)) as [R|] eqn:ER; [| discriminate Ha].
+  exists t. split; [reflexivity |].
+  intros p k l Hw. split.
+  - rewrite forallb_forall in Hh. exact (header_at_sound t p k l (Hh _ Hw)).
+  - intros d Or fuel s tr o E x v Hx Hn.
+    destruct (prov_exec uo bo trees tbl alloc (sm_of Sm) K (tsums_ok_sound Sm Hs)
+                d f Or fuel s tr o E (note_chk want) (note_chk_stk want) t n R Et ER) as [Hnoted _].
+    exact (noted_chk _ _ want tr Hnoted p k l x v Hw Hx Hn).
+Qed.
+
+End Trees.
+
+(* ══ THE MODULE'S TREES, READ ONCE ═════════════════════════════════════ *)
+
+(* `module_tree wasm f` reads the module's sections again for every `f`. A
+   statement about hundreds of functions reads them once: `module_trees` is
+   the list of every function's tree, and each entry of it is what
+   `module_tree` gives for that index (`module_trees_sound`). *)
+
+(* A table of trees: the first under an index. *)
+Fixpoint tab (T : list (Z * list node)) (x : Z) : option (list node) :=
+  match T with
+  | [] => None
+  | ft :: r => if fst ft =? x then Some (snd ft) else tab r x
+  end.
+
+Lemma tab_in : forall T x t, tab T x = Some t -> In (x, t) T.
+Proof.
+  induction T as [|[y t0] r IH]; intros x t H; [discriminate H |].
+  cbn [tab fst snd] in H. destruct (y =? x) eqn:E.
+  - apply Z.eqb_eq in E. subst y. injection H as <-. left. reflexivity.
+  - right. exact (IH x t H).
+Qed.
+
+Lemma somes_in : forall (A : Type) (l : list (option A)) (a : A), In a (somes l) -> In (Some a) l.
+Proof.
+  intros A l. induction l as [|[b|] r IH]; intros a H; cbn [somes] in H.
+  - destruct H.
+  - destruct H as [-> | H]; [left; reflexivity | right; exact (IH a H)].
+  - right. exact (IH a H).
+Qed.
+
+Lemma combine_seq_nth : forall (A : Type) (l : list A) (b k : nat) (e : A),
+  In (k, e) (combine (seq b (length l)) l) -> (b <= k)%nat /\ nth_error l (k - b) = Some e.
+Proof.
+  intros A l. induction l as [|x r IH]; intros b k e H; [destruct H |].
+  cbn [length seq combine] in H. destruct H as [H | H].
+  - injection H as <- <-. split; [lia |]. rewrite Nat.sub_diag. reflexivity.
+  - destruct (IH (S b) k e H) as [Hle Hn]. split; [lia |].
+    replace (k - b)%nat with (S (k - S b)) by lia. exact Hn.
+Qed.
+
+Definition tree_entry (ty im fu : list Z) (nimp : nat) (ke : nat * list Z) : option (Z * list node) :=
+  match entry_body (snd ke) with
+  | Some body =>
+      match tree_of ty im fu body with
+      | Some tree => if incb (poss tree) then Some (Z.of_nat nimp + Z.of_nat (fst ke), tree) else None
+      | None => None
+      end
+  | None => None
+  end.
+
+Definition module_trees (wasm : list Z) : list (Z * list node) :=
+  match module_sections wasm with
+  | Some ss =>
+      match code_of ss with
+      | Some (nimp, es) =>
+          somes (map (tree_entry (section_of 1 ss) (section_of 2 ss) (section_of 3 ss) nimp)
+                     (combine (seq 0 (length es)) es))
+      | None => []
+      end
+  | None => []
+  end.
+
+Lemma module_trees_sound : forall wasm f t,
+  In (f, t) (module_trees wasm) -> module_tree wasm f = Some t.
+Proof.
+  intros wasm f t H. unfold module_trees in H. unfold module_tree, sections_of.
+  destruct (module_sections wasm) as [ss|] eqn:Es; [| destruct H].
+  cbv beta iota zeta in H |- *.
+  destruct (code_of ss) as [[nimp es]|] eqn:Ec; [| destruct H].
+  apply somes_in in H. apply in_map_iff in H. destruct H as ([k e] & He & Hin).
+  apply combine_seq_nth in Hin. destruct Hin as [_ Hn]. rewrite Nat.sub_0_r in Hn.
+  unfold tree_entry in He. cbn [fst snd] in He.
+  destruct (entry_body e) as [body|] eqn:Eb; [| discriminate He].
+  destruct (tree_of (section_of 1 ss) (section_of 2 ss) (section_of 3 ss) body) as [tree|] eqn:Et;
+    [| discriminate He].
+  destruct (incb (poss tree)) eqn:Ei; [| discriminate He]. injection He as <- <-.
+  unfold body_at. cbv beta iota zeta.
+  replace (Z.of_nat nimp + Z.of_nat k - Z.of_nat nimp) with (Z.of_nat k) by lia.
+  destruct (Z.of_nat k <? 0) eqn:E0; [apply Z.ltb_lt in E0; lia |].
+  rewrite Nat2Z.id, Hn, Eb, Et, Ei. reflexivity.
+Qed.
+
+(* The trees of the listed functions, out of the table: for the proposals
+   (`propose`, `collect`). *)
+Definition tab_trees_of (T : list (Z * list node)) (L : list (Z * nat)) : list tent :=
+  somes (map (fun xn : Z * nat =>
+                match tab T (fst xn) with
+                | Some t => Some (fst xn, snd xn, t)
+                | None => None
+                end) L).
+
+(* `MT` is the list of the module's trees (a computation the kernel runs
+   once), and the two checks are run on it. Then every function accounted
+   for is the tree the kernel reads from the module for that index, and at
+   every listed byte of `f` the address is one of the named sources, in
+   every execution through the calls of the functions in the table. *)
+Theorem prov_module_exec : forall wasm MT alloc K Sm f n want,
+  module_trees wasm = MT ->
+  tsums_ok (tab MT) alloc K Sm = true ->
+  tprov_ok (tab MT) alloc K Sm f n want = true ->
+  (forall x t, tab MT x = Some t -> module_tree wasm x = Some t)
+  /\ exists tree,
+       module_tree wasm f = Some tree
+       /\ forall p k l, In (p, k, l) want ->
+          (exists off wd, In (p, k, off, wd) (accs tree) /\ 0 <= off /\ off + wd <= 12)
+          /\ forall uo bo tbl d Or fuel s tr o,
+               exec_r uo bo (tab MT) tbl d f Or fuel s tr o ->
+               forall x v, In (p, x) tr -> nth_error (cstk x) k = Some v ->
+               from (cloc s) (alloc_in uo bo (tab MT) tbl alloc d f Or fuel s tr o) l v.
+Proof.
+  intros wasm MT alloc K Sm f n want EM Hs Hp.
+  assert (Htab : forall x t, tab MT x = Some t -> module_tree wasm x = Some t).
+  { intros x t H. apply module_trees_sound. rewrite EM. exact (tab_in MT x t H). }
+  split; [exact Htab |].
+  destruct (prov_trees_exec (fun _ _ => 0) (fun _ _ _ => 0) (tab MT) [] alloc K Sm f n want Hs Hp)
+    as (tree & Ht & H0).
+  exists tree. split; [exact (Htab f tree Ht) |].
+  intros p k l Hw. split; [exact (proj1 (H0 p k l Hw)) |].
+  intros uo bo tbl d Or fuel s tr o E x v Hx Hn.
+  destruct (prov_trees_exec uo bo (tab MT) tbl alloc K Sm f n want Hs Hp) as (tree' & _ & H).
+  exact (proj2 (H p k l Hw) d Or fuel s tr o E x v Hx Hn).
+Qed.
+
+Print Assumptions prov_module_exec.

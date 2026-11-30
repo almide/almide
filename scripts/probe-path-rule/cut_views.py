@@ -48,12 +48,10 @@ def read_anchors(path):
     return alloc, counted
 
 
-def main():
-    m = W.Module(sys.argv[1])
-    alloc, counted = read_anchors(sys.argv[2])
-    print(f"MODULE {NONE if alloc is None else alloc} {len(m.bodies)} {m.nimp}")
-    if not counted:
-        return
+def rebinders(m):
+    """(w, table, bodies): per defined function the globals it may assign (itself, through a
+    call, or through an indirect call while an element segment holds a function that may);
+    the functions the element segments hold; per function its position and instructions."""
     own, callees, indirect, bodies = {}, {}, set(), {}
     for k in range(len(m.bodies)):
         f = k + m.nimp
@@ -80,6 +78,16 @@ def main():
                 if add:
                     w[f] |= add
                     changed = True
+    return w, table, bodies
+
+
+def main():
+    m = W.Module(sys.argv[1])
+    alloc, counted = read_anchors(sys.argv[2])
+    print(f"MODULE {NONE if alloc is None else alloc} {len(m.bodies)} {m.nimp}")
+    if not counted:
+        return
+    w, table, bodies = rebinders(m)
     for f in sorted(bodies):
         k, ins = bodies[f]
         print(f"FN {f} | {' '.join(str(b) for b in m.bytes[ins[0].at:ins[-1].end])}")

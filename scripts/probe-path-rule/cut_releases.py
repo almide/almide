@@ -56,6 +56,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wasm_read as W
 import cut_paths as CP
 import cut_acquires as CA
+import cut_views as CV
+import first_callees as FC
 
 STOPS = (0x00, 0x0C, 0x0E, 0x0F, 0x12, 0x13)
 # The longest window, in bytes, the frozen rule takes (GuardReleaseNone.v's `release_frame`
@@ -332,22 +334,22 @@ def main():
     secs = sections(m.bytes)
     print(f"SECTIONS | {' '.join(str(b) for b in secs.get(1, b''))} | {' '.join(str(b) for b in secs.get(2, b''))} | "
           f"{' '.join(str(b) for b in secs.get(3, b''))}")
-    for pos in sorted(frames):
-        if pos >= len(m.bodies):
-            continue
-        try:
-            ins = W.instructions(m, pos)
-        except W.Unread as e:
-            print(f"UNREAD {pos} {e}")
-            continue
+    def cut(pos, arity, ins=None, raw=None, record=None):
+        """The frame at `pos`, its calls read with the signatures `arity` gives: None for a frame
+        with no live release call, else (placed, calls, events, certificates, body, refusal).
+        `ins`, `raw`, `record`: the frame's instructions, the module's bytes and the frame's
+        record when they are not the module's own (a rewriting of the body, byte for byte)."""
+        ins = W.instructions(m, pos) if ins is None else ins
+        raw = m.bytes if raw is None else raw
+        record = frames[pos] if record is None else record
         live = liveness(ins)
         calls = [j for j, x in enumerate(ins) if x.op in (0x10, 0x12) and x.imm in rel and live[j]]
         if not calls:
-            continue
+            return None
         sh = CP.Shape(ins)
         base = ins[0].at
-        evs = events_of(frames[pos])
-        mvs = moves_of(frames[pos])
+        evs = events_of(record)
+        mvs = moves_of(record)
         at = {x.at - base: i for i, x in enumerate(ins)}
         win = {j: views(ins, sh, j, alloc, arity) if ins[j].op == 0x10 else [] for j in calls}
         arm = {}
@@ -446,7 +448,7 @@ def main():
             xs = violator(calls, len(evs), fits, apart, got)
             if xs:
                 refusal = " ".join(str(calls.index(j)) for j in xs)
-        body = m.bytes[base:ins[-1].end]
+        body = raw[base:ins[-1].end]
 
         def event(e):
             # a move is printed with its stretch in bytes (those its first and last instruction start at)
@@ -457,9 +459,118 @@ def main():
                 return str(evs[e])
             return f"{evs[e]}@{ins[mv[0]].at - base}-{ins[mv[1]].at - base}"
 
-        print(f"RELEASE {pos} {pos + m.nimp} {alloc} {len(got)}/{len(calls)} | {' '.join(str(r) for r in rel)} | "
-              f"{' '.join(event(e) for e in range(len(evs))) or '-'} | {' '.join(certs)} | "
-              f"{' '.join(str(b) for b in body)} | {refusal}")
+        return (len(got), len(calls), " ".join(event(e) for e in range(len(evs))) or "-", " ".join(certs),
+                " ".join(str(b) for b in body), refusal)
+
+    # `--first`: a frame the cut leaves a call of with no event is cut once more with every call
+    # of a function that hands back its first parameter (first_callees.py) read as taking one
+    # operand less and leaving nothing: proofs/GuardCalleeFirst.v's `tfirst`.
+    first = FC.first_set(m) if "--first" in sys.argv[3:] else {}
+    as_local = "--global" in sys.argv[3:]
+    rebs, gasked = None, set()
+
+    def arity_first(idx):
+        np_, nr = arity(idx)
+        return (np_ - 1, 0) if idx in first else (np_, nr)
+
+    rels = " ".join(str(r) for r in rel)
+    asked = set()
+    fns_out = []
+
+    def print_fns():
+        # Every function body this reader reads, once a module: what the kernel checks the
+        # callees' facts on (proofs/GuardFrameExec.v's `firsts_ok`, `closed_trees`).
+        if fns_out:
+            return
+        fns_out.append(True)
+        for k in range(len(m.bodies)):
+            try:
+                fins = W.instructions(m, k)
+            except W.Unread:
+                continue
+            print(f"FNG {k + m.nimp} | {' '.join(str(b) for b in m.bytes[fins[0].at:fins[-1].end])}")
+
+    for pos in sorted(frames):
+        if pos >= len(m.bodies):
+            continue
+        try:
+            got = cut(pos, arity)
+        except W.Unread as e:
+            print(f"UNREAD {pos} {e}")
+            continue
+        if got is None:
+            continue
+        placed, ncalls, events, certs, body, refusal = got
+        print(f"RELEASE {pos} {pos + m.nimp} {alloc} {placed}/{ncalls} | {rels} | {events} | {certs} | {body} | {refusal}")
+        if placed == ncalls:
+            continue
+        ins0 = W.instructions(m, pos)
+        callees = sorted({x.imm for x in ins0 if x.op == 0x10 and x.imm in first})
+        if callees:
+            placed2, _, events2, certs2, body2, _ = cut(pos, arity_first)
+            if placed2 == ncalls:
+                if not asked:
+                    tsec, fsec = FC.tables(m, first)
+                    print(f"SECTIONSF | {' '.join(str(b) for b in tsec)} | {' '.join(str(b) for b in secs.get(2, b''))} | "
+                          f"{' '.join(str(b) for b in fsec)} | {' '.join(str(f) for f in sorted(first))}")
+                for f in callees:
+                    if f not in asked:
+                        asked.add(f)
+                        cins = W.instructions(m, f - m.nimp)
+                        print(f"CALLEE {f} {first[f]} | {' '.join(str(b) for b in m.bytes[cins[0].at:cins[-1].end])}")
+                print_fns()
+                print(f"RELEASEF {pos} {pos + m.nimp} {alloc} {placed2}/{ncalls} | {rels} | {events2} | {certs2} | {body2} | "
+                      f"{' '.join(str(f) for f in callees)}")
+                continue
+        if not as_local:
+            continue
+        # `--global`: a global the record names, read as a local no instruction of the body names
+        # (proofs/GuardGlobalLocal.v's `tglob`): `global.get g` as `local.get L`, `global.set g` as
+        # `local.set L`, each at its byte, and the record's name of the global as L. The calls are
+        # then not seen to forget what the global holds, which is true of a run in which no call
+        # assigns it (the theorem's premise).
+        names = [n for n in events_of(frames[pos]) if n is not None]
+        named = {x.imm for x in ins0 if x.op in (0x20, 0x21, 0x22)} | set(names)
+        for gl in sorted({n - CA.GLOBAL_HOLDER for n in names if n >= CA.GLOBAL_HOLDER}):
+            width = len(FC.uleb_bytes(gl))
+            lo, hi = (0, 128) if width == 1 else (1 << (7 * (width - 1)), 1 << (7 * width))
+            loc = next((x for x in range(lo, hi) if x not in named), None)
+            if loc is None or any(x.op in (0x23, 0x24) and x.imm == gl and x.end - x.at != 1 + width for x in ins0):
+                continue
+            raw, ins1 = bytearray(m.bytes), []
+            for x in ins0:
+                if x.op in (0x23, 0x24) and x.imm == gl:
+                    op = 0x20 if x.op == 0x23 else 0x21
+                    raw[x.at] = op
+                    raw[x.at + 1:x.end] = bytes(FC.uleb_bytes(loc))
+                    ins1.append(W.Ins(x.at, x.end, op, None, loc))
+                else:
+                    ins1.append(x)
+            record = " ".join(t[0] + str(loc) if t[1:] == str(gl + CA.GLOBAL_HOLDER) else t for t in frames[pos].split())
+            got3 = cut(pos, arity, ins=ins1, raw=bytes(raw), record=record)
+            if got3 is None or got3[0] < ncalls:
+                continue
+            # Who may assign the global, as cut_views.py reads it: the kernel checks the list
+            # against the tree of every body (proofs/GuardFrameExec.v's `closed_trees`) and that
+            # no call of this body is of a listed function (`no_rebind_call`).
+            if rebs is None:
+                try:
+                    rebs = CV.rebinders(m)
+                except (SystemExit, W.Unread):
+                    rebs = False
+            if rebs is False:
+                continue
+            w, table, bodies = rebs
+            print_fns()
+            if gl not in gasked:
+                gasked.add(gl)
+                reb = sorted(f for f in w if gl in w[f])
+                ind = any(t in reb for t in table)
+                print(f"GLOBALG {gl} {1 if ind else 0} | {' '.join(str(f) for f in reb) or '-'} | "
+                      f"{' '.join(str(t) for t in table) or '-'}")
+            print(f"RELEASEG {pos} {pos + m.nimp} {alloc} {got3[0]}/{ncalls} | {rels} | {got3[2]} | {got3[3]} | {got3[4]} | "
+                  f"{gl} {loc} | {events} | {body}")
+            break
 
 
 if __name__ == "__main__":

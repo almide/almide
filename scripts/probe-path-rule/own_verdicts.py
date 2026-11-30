@@ -135,13 +135,22 @@ def main():
         if not mine:
             continue
         c = collections.Counter()
+        # the same by CALL: a frame holds as many calls as it has rows of the rule's own kind
+        kind = "release" if rule == "release-frame" else "acquire"
+        ncalls = collections.Counter((r[0], r[1]) for r in rows if r[3] == kind)
+        calls = collections.Counter()
         for r in mine:
             st = state.get((r[0], r[1]), "no answer")
             v = frames.get((r[0], r[1], key), "no answer") if st == "ok" else st
-            c[{"tree-accepts": "accepted", "tree-no": "not accepted"}.get(v, v)] += 1
+            ans = {"tree-accepts": "accepted", "tree-no": "not accepted"}.get(v, v)
+            c[ans] += 1
+            calls[ans] += ncalls[(r[0], r[1])]
         print(f"== {what}: {len(mine)}, asked whole of the rule that reads the tree of the module's function alone: "
               + "; ".join(f"{k} {c[k]}" for k in ("accepted", "not accepted", "not the module's tree", "out of time", "no answer"))
               + f" (accepted: {100.0 * c['accepted'] / len(mine):.1f}%)")
+        other = sum(calls.values()) - calls["accepted"] - calls["not accepted"] - calls["out of time"]
+        print(f"   the {kind} calls those frames hold ({sum(calls.values())}): in a frame accepted {calls['accepted']}; "
+              f"not accepted {calls['not accepted']}; out of time {calls['out of time']}; no answer {other}")
     # A frame the cutter could not certify, with the refusal it proposed: no certificates at all
     # make the tree's rule accept it (`tree_refuses`, `tree_refuses_acquires`), on the tree of the
     # module's own bytes. In a healthy module such a refusal is the rule's own shortfall; in a

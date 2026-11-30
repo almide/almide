@@ -109,13 +109,142 @@ def cert_event(c):
     return None
 
 
+FIRST_HEAD = HEAD.replace("  GuardReleaseTree.\n",
+                          "  GuardReleaseTree GuardReleaseTreeNone GuardPathAdequate GuardCalleeFirst GuardReturnsFirst\n"
+                          "  GuardReleaseFirst.\n")
+
+
+def first_goal(path, line, secs, first, callee):
+    """A `RELEASEF` line (cut_releases.py --first): the frame with every call of a function that
+    hands back its first parameter read as taking one operand less and leaving nothing. The
+    statement is proofs/GuardReleaseFirst.v's `release_frame_first`: the tree read under the
+    changed signatures is the module's tree rewritten, the frozen rule and the tree's rule
+    accept the frame under them, and each callee's tree is one `returns_first_ok` accepts."""
+    head, rels, evs, certs, body, used = line.split("|")
+    _, pos, func, alloc, placed = head.split()
+    got, calls = placed.split("/")
+    cs = [cert_term(c) for c in certs.split()]
+    if (None in cs or len(cs) != int(calls) or got != calls or not numbers(body) or not numbers(rels)
+            or not alloc.isdigit() or not numbers(used) or not used.split()):
+        sys.exit(f"{path}: a RELEASEF line is not what the cutter prints")
+    if first is None or any(f not in callee for f in used.split()) or any(f not in first[2] for f in used.split()):
+        sys.exit(f"{path}: a RELEASEF line before its SECTIONSF / CALLEE lines")
+    events, moves = [], []
+    for e in evs.split():
+        mv = MOVE.match(e)
+        if e == "-":
+            events.append("None"); moves.append("None")
+        elif e.isdigit():
+            events.append(f"Some {e}"); moves.append("None")
+        elif mv:
+            events.append(f"Some {mv.group(1)}"); moves.append(f"Some ({mv.group(2)}%nat, {mv.group(3)}%nat)")
+        else:
+            sys.exit(f"{path}: not an event: {e}")
+    if all(v == "None" for v in moves):
+        moves = []
+
+    def lst(text):
+        return f"[{'; '.join(text.split())}]"
+
+    # `D`: the functions of that kind THIS body calls (the signatures were changed for every one
+    # the module has; the others are in no call of this tree, so the rewriting is the same).
+    stated = (f"release_frame_first [{'; '.join(used.split())}]\n  [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n"
+              f"  {lst(first[0])}\n  {lst(first[1])}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n  [{'; '.join(events)}]\n"
+              f"  [{'; '.join(cs)}]\n  [{'; '.join(f'({f}, {lst(callee[f])})' for f in used.split())}]")
+    # The control: the same certificates under the module's own signatures.
+    plain = (f"release_frame_t [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n"
+             f"  [{'; '.join(events)}]\n  [{'; '.join(cs)}]")
+    # On the bodies of the module's functions (proofs/GuardFrameExec.v): every function the
+    # signatures were changed for hands back its first parameter, and the body is the one
+    # listed under the frame's function.
+    firsts = f"firsts_ok {secs}\n  [{'; '.join(used.split())}] fns = true"
+    mine = f"tree_at {secs}\n  fns {func} = Some (tree_or_nil {secs}\n  {lst(body)})"
+    return pos, func, calls, used.split(), stated, plain, firsts, mine
+
+
+GLOBAL_HEAD = HEAD.replace("  GuardReleaseTree.\n",
+                           "  GuardReleaseTree GuardReleaseTreeNone GuardPathAdequate GuardGlobalLocal GuardReleaseGlobal.\n")
+# The callees' facts on the bodies of the module's functions (`firsts_ok`, `closed_trees`,
+# `tree_at`: proofs/GuardFrameExec.v; `no_rebind_call`: proofs/GuardCalleeExec.v).
+EXEC_HEAD = "From AlmideTrust Require Import GuardCalleeExec GuardFrameExec GuardReleaseExec.\n\n"
+
+# The accepted frame and its side facts, put through GuardReleaseExec.v: what the certificates
+# say, of every execution through the calls of the frame's function, with no premise left about
+# what the calls answered. A term the kernel checks; its type is the theorem's conclusion.
+WHOLE_FIRST = ("\nDefinition whole := fun (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) (tbl : list Z) =>\n"
+               "  release_first_exec _ _ _ uo bo fns tbl {func} _ _ _ _ _ _ _ _ _ _ _ c firsts mine.\n"
+               "Print Assumptions whole.\n")
+WHOLE_GLOBAL = ("\nDefinition whole := fun (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) =>\n"
+                "  release_global_exec _ _ _ uo bo fns _ {func} _ _ _ _ _ _ _ _ _ _ _ _ c closed mine quiet.\n"
+                "Print Assumptions whole.\n")
+
+
+def fns_term(gfns):
+    """Every function body the cutter printed, as a list of (index, body)."""
+    return "[" + ";\n   ".join(f"({f}, [{'; '.join(b.split())}])" for f, b in gfns.items()) + "]"
+
+
+def global_goal(path, line, secs, globs, gfns):
+    """A `RELEASEG` line (cut_releases.py --global): the frame with a global the record names
+    read as a local no instruction of the body names. The statement is
+    proofs/GuardReleaseGlobal.v's `release_frame_global`; the control is the same certificates,
+    said of the global again, under the body and the record as they are. `globs`: per global,
+    whether an indirect call may assign it, the functions that may, the functions the element
+    segments hold; `gfns`: every function's body."""
+    head, rels, _evs1, certs, body1, gl, evs, body = line.split("|")
+    _, pos, func, alloc, placed = head.split()
+    got, calls = placed.split("/")
+    cs = [cert_term(c) for c in certs.split()]
+    if (None in cs or len(cs) != int(calls) or got != calls or not numbers(body) or not numbers(body1)
+            or not numbers(rels) or not alloc.isdigit() or not numbers(gl) or len(gl.split()) != 2
+            or len(body.split()) != len(body1.split())):
+        sys.exit(f"{path}: a RELEASEG line is not what the cutter prints")
+    g, loc = gl.split()
+    events, moves = [], []
+    for e in evs.split():
+        mv = MOVE.match(e)
+        if e == "-":
+            events.append("None"); moves.append("None")
+        elif e.isdigit():
+            events.append(f"Some {e}"); moves.append("None")
+        elif mv:
+            events.append(f"Some {mv.group(1)}"); moves.append(f"Some ({mv.group(2)}%nat, {mv.group(3)}%nat)")
+        else:
+            sys.exit(f"{path}: not an event: {e}")
+    if all(v == "None" for v in moves):
+        moves = []
+
+    def lst(text):
+        return f"[{'; '.join(text.split())}]"
+
+    stated = (f"release_frame_global {g} {loc}\n  [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n"
+              f"  {lst(body)}\n  {lst(body1)}\n  [{'; '.join(events)}]\n  [{'; '.join(cs)}]")
+    back = [c.replace(f"(RLocal {loc})", f"(RGlobal {g})") for c in cs]
+    plain = (f"release_frame_t [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n"
+             f"  [{'; '.join(events)}]\n  [{'; '.join(back)}]")
+    # Who may assign the global (proofs/GuardFrameExec.v, on the TREE of every body): the list is
+    # closed against every function, no call of this body is of a listed function, and the body
+    # is the one listed under the frame's function.
+    if g not in globs or not gfns:
+        sys.exit(f"{path}: a RELEASEG line before its GLOBALG / FNG lines")
+    ind, reb, tbl = globs[g]
+    given = f"[{'; '.join(reb)}] {'true' if ind else 'false'}"
+    quiet = f"no_rebind_call {given} (tree_or_nil {secs}\n  {lst(body)}) = true"
+    closed = f"closed_trees {secs}\n  {g} {given} [{'; '.join(tbl)}] fns = true"
+    mine = f"tree_at {secs}\n  fns {func} = Some (tree_or_nil {secs}\n  {lst(body)})"
+    return pos, func, calls, f"global {g} as local {loc}", stated, plain, quiet, closed, mine
+
+
 def main():
     work = sys.argv[1]
-    rows, known, count = [], {}, {"D": 0, "N": 0, "TC": 0}
+    rows, known, count = [], {}, {"D": 0, "N": 0, "TC": 0, "FD": 0, "GD": 0}
     asked_offers = {}
+    frows = []
     for arg in sys.argv[2:]:
         label, path = arg.split("=", 1)
         secs = None
+        first, callee = None, {}
+        globs, gfns = {}, {}
         for line in open(path, encoding="utf-8"):
             t = line.split()
             if not t or t[0] == "UNREAD":
@@ -125,6 +254,82 @@ def main():
                 if not (numbers(ty) and numbers(im) and numbers(fn)):
                     sys.exit(f"{path}: a SECTIONS line is not numbers")
                 secs = "\n  ".join(f"[{'; '.join(x.split())}]" for x in (ty, im, fn))
+                continue
+            if t[0] == "SECTIONSF" and line.count("|") == 4:
+                _, ty1, _im1, fn1, ds = line.split("|")
+                if not (numbers(ty1) and numbers(fn1) and numbers(ds)):
+                    sys.exit(f"{path}: a SECTIONSF line is not numbers")
+                first = (ty1, fn1, ds.split())
+                continue
+            if t[0] == "CALLEE" and line.count("|") == 1 and len(t) > 2 and t[1].isdigit():
+                if not numbers(line.split("|")[1]):
+                    sys.exit(f"{path}: a CALLEE line is not numbers")
+                callee[t[1]] = line.split("|")[1]
+                continue
+            if t[0] == "RELEASEF" and line.count("|") == 5:
+                if secs is None:
+                    sys.exit(f"{path}: a RELEASEF line before the SECTIONS line")
+                pos, func, calls, used, stated, plain, firsts, mine = first_goal(path, line, secs, first, callee)
+                if not gfns:
+                    sys.exit(f"{path}: a RELEASEF line before its FNG lines")
+                every = fns_term(gfns)
+                key = hashlib.sha256((stated + every).encode()).hexdigest()
+                if key not in known:
+                    known[key] = f"FD_{count['FD']:05d}"
+                    count["FD"] += 1
+                    with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
+                        # The file compiles only when the kernel also computes that every
+                        # function the signatures were changed for hands back its first
+                        # parameter (`firsts`), that the body is the one listed under the
+                        # frame's function (`mine`), and that the rule REFUSES the same
+                        # certificates under the module's own signatures (`plain`): an accepted
+                        # file is a frame the reading of the callees decides.
+                        f.write(FIRST_HEAD + EXEC_HEAD + f"Definition fns : list (Z * list Z) :=\n  {every}.\n\n"
+                                + f"Example c : {stated}.\nProof.\n  unfold release_frame_first.\n"
+                                + "  split; [vm_compute; reflexivity |].\n" * 4 + "  vm_compute; reflexivity.\nQed.\n\n"
+                                + f"Example firsts : {firsts}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example mine : {mine}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n"
+                                + WHOLE_FIRST.format(func=func))
+                frows.append((known[key], label, pos, func, calls, "callee(s) " + ",".join(used)))
+                continue
+            if t[0] == "FNG" and line.count("|") == 1 and len(t) > 2 and t[1].isdigit():
+                if not numbers(line.split("|")[1]):
+                    sys.exit(f"{path}: an FNG line is not numbers")
+                gfns[t[1]] = line.split("|")[1]
+                continue
+            if t[0] == "GLOBALG" and line.count("|") == 2 and len(t) > 2 and t[1].isdigit() and t[2] in ("0", "1"):
+                _, reb, tbl = line.split("|")
+                reb, tbl = ([] if x.split() == ["-"] else x.split() for x in (reb, tbl))
+                if not all(v.isdigit() for v in reb + tbl):
+                    sys.exit(f"{path}: a GLOBALG line is not numbers")
+                globs[t[1]] = (t[2] == "1", reb, tbl)
+                continue
+            if t[0] == "RELEASEG" and line.count("|") == 7:
+                if secs is None:
+                    sys.exit(f"{path}: a RELEASEG line before the SECTIONS line")
+                pos, func, calls, what, stated, plain, quiet, closed, mine = global_goal(path, line, secs, globs, gfns)
+                every = fns_term(gfns)
+                key = hashlib.sha256((stated + quiet + closed + every).encode()).hexdigest()
+                if key not in known:
+                    known[key] = f"GD_{count['GD']:05d}"
+                    count["GD"] += 1
+                    with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
+                        # The file compiles only when the kernel also computes that the list of
+                        # the functions that may assign the global is closed against the tree of
+                        # every body (`closed`), that no call of this body is of a listed
+                        # function (`quiet`), that the body is the one listed under the frame's
+                        # function (`mine`), and that the rule REFUSES the same certificates
+                        # under the frame as it is (`plain`).
+                        f.write(GLOBAL_HEAD + EXEC_HEAD + f"Definition fns : list (Z * list Z) :=\n  {every}.\n\n"
+                                + f"Example c : {stated}.\nProof.\n  unfold release_frame_global.\n"
+                                + "  split; [vm_compute; reflexivity |].\n" * 6 + "  vm_compute; reflexivity.\nQed.\n\n"
+                                + f"Example quiet : {quiet}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example closed : {closed}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example mine : {mine}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n"
+                                + WHOLE_GLOBAL.format(func=func))
+                frows.append((known[key], label, pos, func, calls, what))
                 continue
             if t[0] != "RELEASE" or line.count("|") != 5:
                 sys.exit(f"{path}: not a cutter line: {line.strip()[:80]}")
@@ -199,6 +404,15 @@ def main():
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
         for r in rows:
             f.write("\t".join(r) + "\n")
+    # Frames asked once more with their first-parameter callees (cut_releases.py --first): the
+    # goal, the label, the position, the function, its calls, the callees the frame calls.
+    with open(f"{work}/index-first.tsv", "w", encoding="utf-8") as f:
+        for r in frows:
+            f.write("\t".join(r) + "\n")
+    if frows:
+        print(f"{len(frows)} frame(s) asked once more: with the calls of functions that hand back their first "
+              f"parameter read as leaving it ({count['FD']} distinct statement(s)), or with a global the record "
+              f"names read as a local ({count['GD']} distinct statement(s))")
     asked = sum(1 for r in rows if r[0].startswith("D_"))
     none = sum(1 for r in rows if r[0].startswith("N_"))
     print(f"{len(rows)} frame(s) with a live release call ({sum(int(r[4]) for r in rows)} call(s)), windows within "

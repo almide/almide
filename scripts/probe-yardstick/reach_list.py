@@ -21,6 +21,16 @@ ifs and loops (reaching definitions), and each assigned value is followed back t
 Prints, per such access,
 
   REACH <position> <instruction> <local> <sources, sorted, joined by +>
+
+and, for EVERY load and store of every function the reader reads,
+
+  REACHALL <position> <instruction> <header | payload | indexed> <sources>
+
+where the address term has a constant added taken off (`header`: the access then lies in the
+first twelve bytes past what is left; `payload`: further) or is a pointer-like term plus
+something computed (`indexed`), and what is left is followed back the same way. A local in the
+address is read where the access stands: an assignment of it between the address being pushed
+and the access is not seen.
 """
 import collections
 import sys
@@ -29,6 +39,12 @@ sys.path.insert(0, sys.argv[1])
 import wasm_read as W
 
 ENTRY = -1
+WIDTH = {0x28: 4, 0x29: 8, 0x2A: 4, 0x2B: 8, 0x2C: 1, 0x2D: 1, 0x2E: 2, 0x2F: 2, 0x30: 1, 0x31: 1, 0x32: 2,
+         0x33: 2, 0x34: 4, 0x35: 4, 0x36: 4, 0x37: 8, 0x38: 4, 0x39: 8, 0x3A: 1, 0x3B: 2, 0x3C: 1, 0x3D: 2, 0x3E: 4}
+
+
+class Spent(Exception):
+    pass
 
 
 def join(a, b):
@@ -116,13 +132,16 @@ def main():
         t = line.rstrip("\n").split(" ")
         if t[0] == "alloc" and len(t) > 1 and t[1].isdigit():
             alloc = int(t[1])
+    certs_of = {}
     for line in open(hdr, encoding="utf-8"):
         if not line.startswith("HEADER "):
             continue
-        head, certs, _ = line.split("|")
-        k = int(head.split()[1])
+        head, cs, _ = line.split("|")
+        certs_of[int(head.split()[1])] = cs
+    for k in range(len(m.bodies)):
+        certs = certs_of.get(k, "")
         try:
-            ins, _addr, la, _ca, _rets = W.origins(m, k)
+            ins, addr, la, _ca, _rets = W.origins(m, k)
         except (W.Unread, IndexError):
             continue
         np = m.nparams(k)
@@ -141,12 +160,19 @@ def main():
             l = int(f[0][1:])
             if l in seen_n:
                 todo.append((l, int(f[3])))
-        if not todo:
+        if not todo and not addr:
             continue
-        at = reach(ins, {j for _, j in todo} | set(site_term))
+        at = reach(ins, {j for _, j in todo} | set(site_term) | set(addr))
+
+        # The following goes by reaching definition and by way, and nothing bounds the number
+        # of ways: past this many steps in one function, what is left of it is `unknown`.
+        budget = [400000]
 
         def src_local(l, i, depth, busy):
             """sources of what local l holds just before instruction i"""
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise Spent()
             st = at.get(i)
             if st is None:
                 return {"unknown"}
@@ -186,8 +212,36 @@ def main():
             return {"unknown"}
 
         for l, j in todo:
-            s = src_local(l, j, 0, frozenset()) or {"unknown"}
+            try:
+                s = src_local(l, j, 0, frozenset()) or {"unknown"}
+            except Spent:
+                s = {"unknown"}
             print(f"REACH {k} {j} {l} {'+'.join(sorted(s))}")
+        # Every load and store, by the term its address is: a constant added is peeled off, and
+        # what is left is followed back as above. A local is read where the ACCESS stands (the
+        # address was pushed earlier: an assignment of that local in between is not seen).
+        # `indexed`: the address is a pointer-like term (a local, a call's result, a loaded value,
+        # a global) plus something computed (an index): the pointer-like term is followed.
+        for j in sorted(addr):
+            x = ins[j]
+            root, c = W.peel(addr[j])
+            indexed = False
+            if root[0] == "B" and root[1] == 0x6A:
+                a, b = root[2], root[3]
+                pa, pb = a[0] in "LCMGP", b[0] in "LCMGP"
+                if pa != pb:
+                    root, indexed = (a if pa else b), True
+                    root, c2 = W.peel(root)
+                    c += c2
+            off = (c + x.imm) if isinstance(x.imm, int) else None
+            wd = WIDTH.get(x.op)
+            where = ("indexed" if indexed else
+                     "header" if off is not None and wd is not None and 0 <= off and off + wd <= 12 else "payload")
+            try:
+                s = src_term(root, j, 0, frozenset()) or {"unknown"}
+            except Spent:
+                s = {"unknown"}
+            print(f"REACHALL {k} {j} {where} {'+'.join(sorted(s))}")
 
 
 if __name__ == "__main__":
