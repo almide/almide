@@ -589,6 +589,62 @@ def main():
                       f"{len(both & recorded)} of {len(recorded)} ({pct(len(both & recorded), len(recorded))})")
                 whole_functions(both)
 
+            # ── the release family (proofs/StructuralDrop.v), in NO table above ──
+            # Functions the kernel read as bodies of ONE family of trees: the five statements of
+            # the proven `$dec_flat`, with the block's children handed on in front of the free.
+            # The module's statement shows, in the same file, that the module's own `dec` and
+            # `free` are the proven ones. Counted the way tier 1 counts a proven routine: every
+            # load and store of the function. A row of its own (1'), and the rows above are what
+            # they were.
+            fam_fns = set()
+            if os.path.exists(f"{d}/drop/bodies.tsv"):
+                group = set(labels)
+                for line in open(f"{d}/drop/bodies.tsv", encoding="utf-8"):
+                    t = line.rstrip("\n").split("\t")
+                    if len(t) >= 5 and t[4].isdigit() and t[1] in group:
+                        fam_fns.add((t[1], int(t[4])))
+            if fam_fns:
+                family = {k for k in cls if (k[0], k[1]) in fam_fns} - proven
+                print("\n== the release routines written per type, read as bodies of one family of proven trees (in no table above)")
+                print("   proofs/StructuralDrop.v: below the floor nothing; a count of 0 traps; a shared block has its count "
+                      "lowered and nothing else; the last reference writes the count 0, hands the children on and frees "
+                      "through the module's proven free. NOT SAID by it: what the routines it hands the children to do, "
+                      "that the words handed on are blocks, that a field's offset lies inside the block")
+                print(f"   functions the kernel read as bodies of the family: {len(fam_fns)} "
+                      f"(parts {sum(1 for f in fam_fns if col_of.get(f) == 'parts')}, recorded "
+                      f"{sum(1 for f in fam_fns if col_of.get(f) == 'recorded')}); they hold {len(family)} loads and stores")
+                was = collections.Counter()
+                for k in family:
+                    was["tier 2" if k in t2b else "tier 3" if k in t3b else "E" if k in tv_alloc else "E'" if k in tv
+                        else "tier 4" if k in t4 else "tier 5"] += 1
+                print("   where those stood in the table above: "
+                      + "; ".join(f"{name} {was[name]}" for name in ("tier 2", "tier 3", "E", "E'", "tier 4", "tier 5")))
+                print("   the tiers with it (each load and store once, in the first row it reaches)")
+                print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
+                seen_f = set()
+                for name, s in [("1  a proven body", proven),
+                                ("1' a body of the release family", family),
+                                ("2  a theorem about every run, no premise about the heap", t2b),
+                                ("3  a theorem about every run, under a premise about the heap", t3b),
+                                ("E  every execution through calls: its own block, or static", tv_alloc),
+                                ("E' every execution through the calls: a parameter's, or such", tv - tv_alloc),
+                                ("4  the window's machine or the body's bytes only", t4)]:
+                    s = s - seen_f
+                    seen_f |= s
+                    print(f"   {name:<62} {len(s):>8} {pct(len(s), total):>7} {len(s & parts):>8} {pct(len(s & parts), len(parts)):>7} "
+                          f"{len(s & recorded):>8} {pct(len(s & recorded), len(recorded)):>7}")
+                rest_f = set(cls) - seen_f
+                print(f"   {'5  none':<62} {len(rest_f):>8} {pct(len(rest_f), total):>7} {len(rest_f & parts):>8} "
+                      f"{pct(len(rest_f & parts), len(parts)):>7} {len(rest_f & recorded):>8} {pct(len(rest_f & recorded), len(recorded)):>7}")
+                both11 = proven | family
+                print(f"   rows 1 and 1' together (bodies the kernel reads as proven trees): {len(both11)} of {total} "
+                      f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
+                every = both11 | t2b | t3b | tv_alloc
+                print(f"   rows 1, 1', 2, 3 and E together: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                      f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
+                      f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
+                whole_functions(every)
+
     # ── a drafting list: JUDGED BY NOTHING ──
     # reach_list.py follows, per header word through a local the function assigns, the
     # assignments that reach the access back to where the value came from. It is a script's
