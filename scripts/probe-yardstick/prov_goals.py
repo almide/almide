@@ -140,6 +140,10 @@ def module(out, goal, label, wasm, anchors, index):
                     f"  (match {trees} {f} with Some t => collect {alloc} {LOOP} Sm t {n} | None => [] end).\n")
             o.write(f"Example c_{k} : {prov_ok} {alloc} {LOOP}{fns_arg} Sm {f} {n} W_{k} = true.\n"
                     "Proof. vm_compute. reflexivity. Qed.\n")
+            if CLOSED:
+                # the claim itself, as a term the kernel types: GuardProvClosed.v's theorem
+                # applied to this module's bytes and the three computations above
+                o.write(f"Definition claim_{k} := prov_module_exec wasm MT {alloc} {LOOP} Sm {f} {n} W_{k} mt sums c_{k}.\n")
             o.write(f"Eval vm_compute in (by_source {k} W_{k}).\n")
     index.writelines(rows)
     return f"{len(asked)} function(s) asked, {len(single)} with one result"
