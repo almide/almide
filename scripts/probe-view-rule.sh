@@ -162,6 +162,7 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardWindow.v && coqc -Q . AlmideTrust 
       && coqc -Q . AlmideTrust GuardReleaseFirst.v \
       && coqc -Q . AlmideTrust GuardGlobalLocal.v && coqc -Q . AlmideTrust GuardReleaseGlobal.v \
       && coqc -Q . AlmideTrust GuardCalleeExec.v && coqc -Q . AlmideTrust GuardFrameExec.v \
+      && coqc -Q . AlmideTrust GuardReleaseExec.v \
       && coqc -Q . AlmideTrust GuardStaticTree.v) > "$OUT/coqc.log" 2>&1; then
   echo "the proofs do not compile:"; tail -n 60 "$OUT/coqc.log"; exit 1
 fi

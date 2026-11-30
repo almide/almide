@@ -60,8 +60,10 @@ def main():
           f"({sum(c['GD'].values())}): " + "; ".join(f"{k} {c['GD'][k]}" for k in order))
     print("   (accepted: the kernel checked that the rewritten tree is the module's tree rewritten, that the "
           "frozen rule and the tree's rule accept the frame under the reading, for a callee that its own tree "
-          "hands back its first parameter, and that the same certificates are REFUSED under the frame as it is. "
-          "The theorem each stands on has a premise about what the calls of the run answered.)")
+          "hands back its first parameter, and that the same certificates are REFUSED under the frame as it is; "
+          "and the file's last term, `whole`, is the frame and those facts put through proofs/GuardReleaseExec.v: "
+          "what the certificates say, of every execution through the calls of the frame's function (`exec_r`), "
+          "with no premise left about what the calls answered.)")
     for l in lines:
         print(l)
 

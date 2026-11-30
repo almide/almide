@@ -166,7 +166,17 @@ GLOBAL_HEAD = HEAD.replace("  GuardReleaseTree.\n",
                            "  GuardReleaseTree GuardReleaseTreeNone GuardPathAdequate GuardGlobalLocal GuardReleaseGlobal.\n")
 # The callees' facts on the bodies of the module's functions (`firsts_ok`, `closed_trees`,
 # `tree_at`: proofs/GuardFrameExec.v; `no_rebind_call`: proofs/GuardCalleeExec.v).
-EXEC_HEAD = "From AlmideTrust Require Import GuardCalleeExec GuardFrameExec.\n\n"
+EXEC_HEAD = "From AlmideTrust Require Import GuardCalleeExec GuardFrameExec GuardReleaseExec.\n\n"
+
+# The accepted frame and its side facts, put through GuardReleaseExec.v: what the certificates
+# say, of every execution through the calls of the frame's function, with no premise left about
+# what the calls answered. A term the kernel checks; its type is the theorem's conclusion.
+WHOLE_FIRST = ("\nDefinition whole := fun (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) (tbl : list Z) =>\n"
+               "  release_first_exec _ _ _ uo bo fns tbl {func} _ _ _ _ _ _ _ _ _ _ _ c firsts mine.\n"
+               "Print Assumptions whole.\n")
+WHOLE_GLOBAL = ("\nDefinition whole := fun (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) =>\n"
+                "  release_global_exec _ _ _ uo bo fns _ {func} _ _ _ _ _ _ _ _ _ _ _ _ c closed mine quiet.\n"
+                "Print Assumptions whole.\n")
 
 
 def fns_term(gfns):
@@ -279,7 +289,8 @@ def main():
                                 + "  split; [vm_compute; reflexivity |].\n" * 4 + "  vm_compute; reflexivity.\nQed.\n\n"
                                 + f"Example firsts : {firsts}.\nProof. vm_compute. reflexivity. Qed.\n\n"
                                 + f"Example mine : {mine}.\nProof. vm_compute. reflexivity. Qed.\n\n"
-                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n")
+                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n"
+                                + WHOLE_FIRST.format(func=func))
                 frows.append((known[key], label, pos, func, calls, "callee(s) " + ",".join(used)))
                 continue
             if t[0] == "FNG" and line.count("|") == 1 and len(t) > 2 and t[1].isdigit():
@@ -316,7 +327,8 @@ def main():
                                 + f"Example quiet : {quiet}.\nProof. vm_compute. reflexivity. Qed.\n\n"
                                 + f"Example closed : {closed}.\nProof. vm_compute. reflexivity. Qed.\n\n"
                                 + f"Example mine : {mine}.\nProof. vm_compute. reflexivity. Qed.\n\n"
-                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n")
+                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n"
+                                + WHOLE_GLOBAL.format(func=func))
                 frows.append((known[key], label, pos, func, calls, what))
                 continue
             if t[0] != "RELEASE" or line.count("|") != 5:
