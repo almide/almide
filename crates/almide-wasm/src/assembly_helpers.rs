@@ -121,6 +121,9 @@ pub(crate) fn resolve_extras(
         let ti = work.itype(params, ret);
         let (f, sig) = helper_body(h, work, helper_snapshot.as_slice(), hpos);
         sig.iter().for_each(|s| crate::witness::rc::helper(extra_base + extra_fns.len() as u32, s));
+        if let Some(items) = runtime_alloc::drop_layout_of(h) {
+            crate::witness::rc::drop_layout(extra_base + extra_fns.len() as u32, items);
+        }
         extra_fns.push((ti, f));
     }
     let mut entry_fn_indices: Vec<u32> = Vec::new();

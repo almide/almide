@@ -644,7 +644,7 @@ pub(crate) fn emit_drop_fn(ti: u32) -> Function {
 // The helper ABI (params, result, body dispatch) lives in runtime_alloc_helpers.rs.
 #[path = "runtime_alloc_helpers.rs"]
 mod helpers;
-pub(crate) use helpers::{helper_body, helper_params, helper_result};
+pub(crate) use helpers::{drop_layout_of, drop_shape_items, helper_body, helper_params, helper_result};
 
 // `$map_reserve` and `$cow` live in runtime_alloc_cow.rs (the file budget).
 #[path = "runtime_alloc_cow.rs"]
