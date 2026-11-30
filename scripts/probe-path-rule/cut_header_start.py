@@ -13,14 +13,18 @@ address is, with nothing added, what a local held WHERE THE WINDOW STARTS, and n
 of the function assigns that local -- it is then, in every run of the function, what the
 function was entered with in it.
 
-Not listed: an access cut_headers.py already lists by a local the function never assigns (the
-rule in place says as much of it), and one whose address is what an allocation of the window
-returned.
+Not listed: an access cut_headers.py already lists by a local the function never assigns or by
+what an allocation of its window of bytes returned (the rule in place says as much of it).
+
+The same longer window may show the address to be WHAT AN ALLOCATION OF THE WINDOW RETURNED,
+kept in a local across a call of another function (proofs/GuardHeaderFreshTree.v's
+`headers_fresh_tree_ok`): those accesses are listed apart, on `HFRESH` lines.
 
 Prints
 
   SECS | <type section> | <import section> | <function section>
   HSTART <position> <function> <allocator> <accesses listed> | <local>:<start byte>:<access byte>:<instruction>:<P|L> ... | <body bytes>
+  HFRESH <position> <function> <allocator> <accesses listed> | <start byte>:<access byte>:<instruction> ... | <body bytes>
 
 (`P`: the local is one of the function's parameters; `L`: it is not -- the function was entered
 with zero in it, and the statement, true, places nothing.)
@@ -82,7 +86,7 @@ def main():
         base = ins[0].at
         np = m.nparams(k)
         assigned = {x.imm for x in ins if x.op in (0x21, 0x22)}
-        certs = []
+        certs, fresh = [], []
         for j, x in enumerate(ins):
             if not (W.is_load(x.op) or W.is_store(x.op)):
                 continue
@@ -105,6 +109,20 @@ def main():
             if got is None:
                 continue
             a = got[1]
+            if a[0] == "A":
+                # what an allocation of the window returned, kept across a call: the shortest
+                # window that still holds the allocation (a shorter one renumbers it, and one
+                # that starts after it shows a local)
+                pick = best
+                for first, _, _ in us:
+                    if first < best:
+                        break
+                    g = address(ins, sh, first, j, alloc, need, arity)
+                    if g is not None and g[1][0] == "A":
+                        pick = first
+                        break
+                fresh.append(f"{ins[pick].at - base}:{x.at - base}:{j}")
+                continue
             if a[0] != "L" or a[1] in assigned:
                 continue
             # the shortest window that still shows the same start value keeps the kernel's run short
@@ -117,9 +135,11 @@ def main():
                     pick = first
                     break
             certs.append(f"{a[1]}:{ins[pick].at - base}:{x.at - base}:{j}:{'P' if a[1] < np else 'L'}")
+        body = m.bytes[base:ins[-1].end]
         if certs:
-            body = m.bytes[base:ins[-1].end]
             print(f"HSTART {k} {k + m.nimp} {alloc} {len(certs)} | {' '.join(certs)} | {' '.join(str(b) for b in body)}")
+        if fresh:
+            print(f"HFRESH {k} {k + m.nimp} {alloc} {len(fresh)} | {' '.join(fresh)} | {' '.join(str(b) for b in body)}")
 
 
 if __name__ == "__main__":

@@ -51,7 +51,7 @@ cut)
   git -C "$ROOT" rev-parse HEAD > "$OUT/revision.txt"
   mkdir -p "$OUT/cut" "$OUT/acq" "$OUT/fld" "$OUT/tagc" "$OUT/stc" "$OUT/hdc" "$OUT/relc" "$OUT/acc" "$OUT/st" \
            "$OUT/goals" "$OUT/acquire" "$OUT/field" "$OUT/tag" "$OUT/static" "$OUT/header" "$OUT/release" "$OUT/dumps" \
-           "$OUT/stcc" "$OUT/hsc" "$OUT/statictree" "$OUT/headerstart" "$OUT/reach"
+           "$OUT/stcc" "$OUT/hsc" "$OUT/statictree" "$OUT/headerstart" "$OUT/headerfresh" "$OUT/reach"
   export KEEP
   cutone() {
     local n="$1" m="$KEEP/m/$1" alloc
@@ -91,7 +91,7 @@ cut)
   cut -f2 "$OUT/list.tsv" | xargs -P "${JOBS:-4}" -I{} bash -c 'cutone "$1"' _ {}
   echo "== listed and cut in $(( $(date +%s) - t0 )) s"
   : > "$OUT/modules.tsv"
-  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=(); HEADERS=(); RELS=(); STATICTS=(); HSTARTS=()
+  PATHS=(); ACQS=(); FLDS=(); TAGS=(); STATICS=(); HEADERS=(); RELS=(); STATICTS=(); HSTARTS=(); HFRESHS=()
   while IFS=$'\t' read -r f n; do
     st="$(cat "$OUT/st/$n" 2>/dev/null || echo missing)"
     printf '%s\t%s\t%s\n' "$n" "$f" "$st" >> "$OUT/modules.tsv"
@@ -104,6 +104,7 @@ cut)
       if grep -q '^RELEASE ' "$OUT/relc/$n.cut"; then RELS+=("$n=$OUT/relc/$n.cut"); fi
       if grep -q '^STATICT ' "$OUT/stcc/$n.cut"; then STATICTS+=("$n=$OUT/stcc/$n.cut"); fi
       if grep -q '^HSTART ' "$OUT/hsc/$n.cut"; then HSTARTS+=("$n=$OUT/hsc/$n.cut"); fi
+      if grep -q '^HFRESH ' "$OUT/hsc/$n.cut"; then HFRESHS+=("$n=$OUT/hsc/$n.cut"); fi
     fi
   done < "$OUT/list.tsv"
   echo "== modules by status: $(cut -f3 "$OUT/modules.tsv" | sort | uniq -c | tr '\n' ' ')"
@@ -143,6 +144,11 @@ cut)
   if [ "${#HSTARTS[@]}" -gt 0 ]; then
     python3 -I "$TOOLS/header_start_goals.py" "$OUT/headerstart" "${HSTARTS[@]}" | sed 's/^/   /' || exit 1
   fi
+  echo "== header words at what an allocation returned, kept across a call, asked of the tree (${#HFRESHS[@]} module(s))"
+  : > "$OUT/headerfresh/index.tsv"; : > "$OUT/headerfresh/acc.tsv"
+  if [ "${#HFRESHS[@]}" -gt 0 ]; then
+    python3 -I "$TOOLS/header_start_goals.py" --fresh "$OUT/headerfresh" "${HFRESHS[@]}" | sed 's/^/   /' || exit 1
+  fi
   echo "== release rule statements (${#RELS[@]} module(s))"
   : > "$OUT/release/index.tsv"
   if [ "${#RELS[@]}" -gt 0 ]; then
@@ -163,7 +169,7 @@ cut)
   echo "   more statements: $(find "$OUT/tag" -maxdepth 1 -name 'T_*.v' | wc -l | tr -d ' ') tag, $(find "$OUT/static" -maxdepth 1 -name 'K_*.v' | wc -l | tr -d ' ') static-area"
   echo "   and: $(find "$OUT/header" -maxdepth 1 -name 'H_*.v' | wc -l | tr -d ' ') header, $(find "$OUT/release" -maxdepth 1 -name 'D_*.v' | wc -l | tr -d ' ') release"
   echo "   and of the tree: $(find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' | wc -l | tr -d ' ') static-area through calls, $(find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' | wc -l | tr -d ' ') header word at a start value"
-  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release statictree headerstart reach acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
+  tar -C "$OUT" -czf "$OUT/yard-goals.tgz" goals acquire field tag static header release statictree headerstart headerfresh reach acc dumps list.tsv not-emitted.txt outside.txt modules.tsv revision.txt || exit 1
   echo "   yard-goals.tgz: $(du -m "$OUT/yard-goals.tgz" | cut -f1) MB"
   ;;
 
@@ -220,6 +226,7 @@ judge)
         && coqc -Q . AlmideTrust GuardPathAdequate.v && coqc -Q . AlmideTrust GuardRulesAdequate.v \
         && coqc -Q . AlmideTrust GuardModule.v && coqc -Q . AlmideTrust GuardWrites.v \
         && coqc -Q . AlmideTrust GuardThrough.v && coqc -Q . AlmideTrust GuardStaticTree.v \
+        && coqc -Q . AlmideTrust GuardHeaderFreshTree.v \
         && coqc -Q . AlmideTrust Subset.v && coqc -Q . AlmideTrust OwnershipChecker.v \
         && coqc -Q . AlmideTrust RuntimeModel.v && coqc -Q . AlmideTrust LargeList.v \
         && coqc -Q . AlmideTrust LargeTree.v && coqc -Q . AlmideTrust StructuralRuntime.v \
@@ -247,7 +254,8 @@ judge)
   ( find "$OUT/goals" -maxdepth 1 -name 'P_*.v'; find "$OUT/acquire" -maxdepth 1 -name '[AS]_*.v'; find "$OUT/field" -maxdepth 1 -name 'F_*.v'
     find "$OUT/tag" -maxdepth 1 -name 'T_*.v'; find "$OUT/static" -maxdepth 1 -name 'K_*.v'
     find "$OUT/header" -maxdepth 1 -name 'H_*.v'; find "$OUT/release" -maxdepth 1 -name 'D_*.v'
-    find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' 2>/dev/null; find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' 2>/dev/null ) | sort \
+    find "$OUT/statictree" -maxdepth 1 -name 'KT_*.v' 2>/dev/null; find "$OUT/headerstart" -maxdepth 1 -name 'HS_*.v' 2>/dev/null
+    find "$OUT/headerfresh" -maxdepth 1 -name 'HF_*.v' 2>/dev/null ) | sort \
     | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s)"
   t0=$(date +%s)
@@ -262,7 +270,7 @@ judge)
 sum)
   missing=0
   for v in "$OUT"/goals/P_*.v "$OUT"/acquire/[AS]_*.v "$OUT"/field/F_*.v "$OUT"/tag/T_*.v "$OUT"/static/K_*.v \
-           "$OUT"/header/H_*.v "$OUT"/release/D_*.v "$OUT"/statictree/KT_*.v "$OUT"/headerstart/HS_*.v; do
+           "$OUT"/header/H_*.v "$OUT"/release/D_*.v "$OUT"/statictree/KT_*.v "$OUT"/headerstart/HS_*.v "$OUT"/headerfresh/HF_*.v; do
     [ -e "$v" ] || continue
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done

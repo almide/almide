@@ -75,6 +75,14 @@ And, in their own table after the five tiers (every table before it is printed w
                          a header word addressed by what a never-assigned PARAMETER held when the
                          run started, through a copy only such a path shows
                          (proofs/GuardHeaderTree.v) -- <dir>/headerstart
+  header words, a block kept across calls
+                         a header word addressed by what a call of the allocator returned
+                         earlier in the run, kept in a local across a call of another function
+                         (proofs/GuardHeaderFreshTree.v) -- <dir>/headerfresh
+
+Last, a DRAFTING list that nothing judged (<dir>/reach, reach_list.py): for the accepted header
+words through a local the function assigns that no tier 1 to 3 holds, where the assignments that
+reach the access lead.
 """
 import collections
 import glob
@@ -86,6 +94,7 @@ VAR = "fields, layout only"
 CARRIED = "paths, carried"
 TREE_STATIC = "constant addresses, through calls"
 TREE_HEADER = "header words, a parameter's copy"
+TREE_FRESH = "header words, a block kept across calls"
 
 
 def pct(n, d):
@@ -260,6 +269,8 @@ def main():
         # the cutter's reading of the signature: only a PARAMETER's start value places anything
         if len(more) > 1 and more[1] == "P":
             put(TREE_HEADER, key, st)
+    for key, st, _ in answers("headerfresh"):
+        put(TREE_FRESH, key, st)
     # a variant field past the tag is judged in full only with BOTH statements accepted: its
     # layout by the field rule, its case by the tag rule
     tagged = judged("tag tests")
@@ -455,18 +466,26 @@ def main():
     #     `header_start_adequate`: every run of the tree) -- tier 3, under the premise the
     #     header rule's never-assigned local has: the parameter holds a block.
     # The table above is NOT changed by them; this one is the same count with them in.
-    if status[TREE_STATIC] or status[TREE_HEADER]:
-        ts, th = judged(TREE_STATIC), judged(TREE_HEADER)
-        print("\n== the two rules asked of the function's tree (in no table above)")
-        print(f"   {'check':<34} {'proposed':>9} {'accepted':>9} {'not accepted':>13} {'out of time':>12}")
-        for r in (TREE_STATIC, TREE_HEADER):
+    # (c) a header word of what a call of the allocator returned EARLIER IN THE RUN, kept in a
+    #     local across a call of another function (proofs/GuardHeaderFreshTree.v,
+    #     `header_fresh_tree_adequate`: every run of the tree) -- tier 2, as the header rule's
+    #     "what an allocation of the path returned" is.
+    if status[TREE_STATIC] or status[TREE_HEADER] or status[TREE_FRESH]:
+        ts, th, tf = judged(TREE_STATIC), judged(TREE_HEADER), judged(TREE_FRESH)
+        print("\n== the three rules asked of the function's tree (in no table above)")
+        print(f"   {'check':<40} {'proposed':>9} {'accepted':>9} {'not accepted':>13} {'out of time':>12}")
+        for r in (TREE_STATIC, TREE_HEADER, TREE_FRESH):
             c = collections.Counter(status[r].values())
-            print(f"   {r:<34} {len(status[r]):>9} {c['accepted']:>9} {c['not accepted']:>13} {c['out of time']:>12}")
+            print(f"   {r:<40} {len(status[r]):>9} {c['accepted']:>9} {c['not accepted']:>13} {c['out of time']:>12}")
         base123 = proven | t2 | t3
         print(f"   accepted and in no tier 1 to 3 above: constant addresses through calls {len(ts - base123)} "
               f"(parts {len((ts - base123) & parts)}, recorded {len((ts - base123) & recorded)}); a parameter's copy "
-              f"{len(th - base123)} (parts {len((th - base123) & parts)}, recorded {len((th - base123) & recorded)})")
-        t2b, t3b = t2 | ts, t3 | th
+              f"{len(th - base123)} (parts {len((th - base123) & parts)}, recorded {len((th - base123) & recorded)}); "
+              f"a block kept across calls {len(tf - base123)} (parts {len((tf - base123) & parts)}, "
+              f"recorded {len((tf - base123) & recorded)})")
+        print(f"   a block kept across calls, accepted, that tier 3 above held and tier 2 did not: "
+              f"{len((tf & t3) - proven - t2)} (they move from tier 3 to tier 2 below)")
+        t2b, t3b = t2 | ts | tf, t3 | th
         print("   five tiers with them (each load and store once, in the first tier it reaches)")
         print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
         seen_b = set()
@@ -499,7 +518,7 @@ def main():
             if len(t) == 5 and t[0] == "REACH" and t[1].isdigit() and t[2].isdigit():
                 reach_src[(label, int(t[1]), int(t[2]))] = t[4]
     if reach_src:
-        held = proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER)
+        held = proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH)
         print("\n== NOT JUDGED BY ANYTHING, a drafting list: accepted header words through a local the function assigns "
               "that no tier 1 to 3 holds, by where the assignments that reach the access lead")
         for col, cset in (("parts", parts), ("recorded", recorded)):
