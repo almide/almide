@@ -18,8 +18,8 @@
                   operand: the size asked for). A call of the allocator
                   leaves this when the description has the constant `n` on
                   top of the stack, and `SFresh` otherwise.
-     `SConst c`   the constant `c` (an `i32.const` or an `i64.const`): there
-                  for the size above; no access is listed at a constant.
+     `SConst c`   the constant `c` (an `i32.const` or an `i64.const`): the
+                  size above, or an address in the static area.
 
    `an1` / `seqa an1` run a tree on a description of the state: per local
    and per stack slot, a list of sources the value is one of, or nothing
@@ -54,7 +54,10 @@
                     EACH of them allows (`reach_of`): twelve bytes past what
                     a local held at entry or a call of the allocator left;
                     twelve and `n` bytes past what a call of the allocator
-                    with `n` on top of its stack left.
+                    with `n` on top of its stack left; and, past a constant
+                    from 0 to `hp`, as far as `hp` (the number the statement
+                    is given as the heap's start: the bytes touched then end
+                    at or below it; `reach_const`).
 
    `propose`, `collect` and `note_col` compute what to state (summaries, the
    accesses to list). Nothing is proved of them and nothing rests on them:
@@ -66,7 +69,10 @@
    the allocator's own body is not read here), and that the block is still
    live at the access (a release by a call in between is not looked for). A
    parameter's entry value is whatever the caller passed. An access listed
-   under two sizes is within the smaller. `exec_r` is GuardCalleeExec.v's
+   under two sizes is within the smaller. That `hp` is the heap's start is
+   not said here (GuardFunction.v's `module_heap` says it of a module, and a
+   statement that wants it carries that lemma beside this one), nor that
+   nothing but static data lies below it. `exec_r` is GuardCalleeExec.v's
    own account of a call; the reference run is this development's own
    definition. *)
 
