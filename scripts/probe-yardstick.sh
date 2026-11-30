@@ -30,7 +30,7 @@
 #       With the answers in place: each rule's totals, then the two columns.
 #   scripts/probe-yardstick.sh control <dir> <kept corpus dir> [<every>]
 #       A control of the rule about where an address came from: accesses the
-#       kernel listed inside an allocation are pushed past it in the module's
+#       kernel listed are pushed past what their sources allow in the module's
 #       bytes, and must be listed no more (see the mode below).
 #   scripts/probe-yardstick.sh reprov <dir> <kept corpus dir>
 #       With an earlier run's statements and answers unpacked in <dir>: the
@@ -452,11 +452,13 @@ sum)
 
 control)
   # A control of the rule about where an address came from (proofs/GuardProv.v), on kept
-  # modules: every access the kernel listed as inside an allocation of a known size (under 100
-  # bytes, the access's offset one byte) gets the offset 127 in the module's bytes, the
-  # statement is made again of the changed module, and the kernel is asked both. It fails when
-  # an access pushed out is still listed, when an access not touched is lost, or when a
-  # statement of a changed module does not compile.
+  # modules: every OTHER access the kernel listed, one of whose sources allows less than 128
+  # bytes past it (a parameter or an allocation of unknown size: twelve; an allocation of the
+  # constant size n: twelve and n; a constant: up to the heap's start) and whose offset is one
+  # byte, gets the offset 127 in the module's bytes; the statement is made again of the changed
+  # module, and the kernel is asked both. It fails when an access pushed out is still listed,
+  # when an access not touched is lost, or when a statement of a changed module does not
+  # compile. The heap's start is read from each module, changed or not, the way `cut` reads it.
   #   scripts/probe-yardstick.sh control <dir> <kept corpus dir (m/<name>.wasm, .anchors)> [<every nth module, default 8>]
   CORPUS="${3:?control <dir> <kept corpus dir> [<every>]}"
   EVERY="${4:-8}"
@@ -470,14 +472,16 @@ control)
     local w="$1" lab d rc
     lab="$(basename "${w%.wasm}")"
     d="$OUT/control/$lab"; mkdir -p "$d/a" "$d/b" "$d/m"
-    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/a" --closed "$lab=$w,${w%.wasm}.anchors" > /dev/null 2>&1
+    python3 -I "$TOOLS/cut_static.py" "$w" "${w%.wasm}.anchors" > "$d/a.cut" 2> /dev/null || : > "$d/a.cut"
+    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/a" --closed "$lab=$w,${w%.wasm}.anchors,$d/a.cut" > /dev/null 2>&1
     [ -f "$d/a/PV_00000.v" ] || { echo "$lab nothing-to-state" > "$d/line"; return 0; }
     python3 -I "$YARD/prov_control.py" tail "$d/a/PV_00000.v"
     timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/a/PV_00000.v" > "$d/a/PV_00000.log" 2>&1; rc=$?
     [ "$rc" -eq 0 ] || { echo "$lab unchanged-exit $rc" > "$d/line"; return 0; }
     python3 -I "$YARD/prov_control.py" mutate "$TOOLS" "$w" "$d/a/PV_00000.log" "$d/m/x.wasm" > "$d/targets.txt"
     cp "${w%.wasm}.anchors" "$d/m/x.anchors"
-    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/b" --closed "$lab=$d/m/x.wasm,$d/m/x.anchors" > /dev/null 2>&1
+    python3 -I "$TOOLS/cut_static.py" "$d/m/x.wasm" "$d/m/x.anchors" > "$d/b.cut" 2> /dev/null || : > "$d/b.cut"
+    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/b" --closed "$lab=$d/m/x.wasm,$d/m/x.anchors,$d/b.cut" > /dev/null 2>&1
     [ -f "$d/b/PV_00000.v" ] || { echo "$lab changed-not-stated" > "$d/line"; return 0; }
     python3 -I "$YARD/prov_control.py" tail "$d/b/PV_00000.v"
     timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/b/PV_00000.v" > "$d/b/PV_00000.log" 2>&1; rc=$?
@@ -489,12 +493,12 @@ control)
   echo "== asked in $(( $(date +%s) - t0 )) s"
   cat "$OUT"/control/*/line > "$OUT/control-lines.txt"
   awk '
-    $2 == "changed-exit" { n++; e[$3]++; tg += $6; st += $8; ob += $10; ol += $12; next }
+    $2 == "changed-exit" { n++; e[$3]++; tg += $6; st += $8; ob += $10; ol += $12; sz += $16; ot += $18; next }
     { other[$2 " " $3]++ }
     END {
       printf "== control: %d module(s) asked both ways; statements of the changed modules by exit code:", n
       for (k in e) printf " %s: %d;", k, e[k]
-      printf "\n   accesses pushed past their allocation: %d; of them STILL LISTED: %d\n", tg, st
+      printf "\n   accesses pushed past what their sources allow: %d (every source an allocation of a known size: %d; a parameter, an allocation of unknown size or a constant among them: %d); of them STILL LISTED: %d\n", tg, sz, ot, st
       printf "   accesses listed and not touched: %d; of them LOST: %d\n", ob, ol
       for (k in other) printf "   not asked both ways (%s): %d\n", k, other[k]
       bad = st + ol
