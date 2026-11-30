@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Statements for proofs/GuardPartPrint.v, proofs/GuardPartCopy.v and proofs/GuardPartConcat.v, one
-file per module: which functions of the module are the routine that prints a line
-(crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies bytes, and
-which are the routine that joins two strings.
+"""Statements for proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v and GuardPartStrEq.v,
+one file per module: which functions of the module are the routine that prints a line
+(crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies bytes, which
+are the routine that joins two strings, and which are the routine that says whether two strings
+are equal.
 
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and THREE computations:
+holds the module's own bytes and FOUR computations:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
   Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
@@ -15,14 +16,19 @@ holds the module's own bytes and THREE computations:
   Definition CV := Eval vm_compute in (copies_all wasm CCANDS).
   Definition JCANDS : list (Z * Z) := [(<function>, <the function it calls>); ...].
   Definition JV := Eval vm_compute in (concats_all wasm JCANDS).
+  Definition QCANDS : list (Z * Z) := [(<function>, <the function on its dead path>); ...].
+  Definition QV := Eval vm_compute in (streqs_all wasm QCANDS).
 
-`prints_all`, `copies_all` and `concats_all` have the kernel read the module's trees from its
-bytes (GuardFunction.v's `module_tree`) and compare each candidate's tree, instruction by
-instruction, with `print_tree <descriptor> <area's address>`, `copy_tree` or
-`concat_tree <the function it calls>`: the trees `print_hands`, `copy_ends` and `concat_ends` are
-proved about, on the reference run. A `true` is, by `prints_all_sound`, `copies_all_sound` or
-`concats_all_sound`, `module_prints wasm f fd park`, `module_copies wasm f` or
-`module_concats wasm f c`.
+`prints_all`, `copies_all`, `concats_all` and `streqs_all` have the kernel read the module's trees
+from its bytes (GuardFunction.v's `module_tree`) and compare each candidate's tree, instruction by
+instruction, with `print_tree <descriptor> <area's address>`, `copy_tree`,
+`concat_tree <the function it calls>` or `streq_tree <the function on its dead path>`: the trees
+`print_hands`, `copy_ends`, `concat_ends` and `streq_ends` are proved about, on the reference run.
+A `true` is, by the list's `_sound` theorem, `module_prints wasm f fd park`, `module_copies wasm f`,
+`module_concats wasm f c` or `module_streqs wasm f x`.
+
+Each list is printed under a number of its own (1001 print, 1002 copy, 1003 concat, 1004 streq):
+that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
 numbers): by the number of parameters and of instructions and the first instructions. A wrong
@@ -33,7 +39,7 @@ place kept), once per kind of change. Every candidate must then be answered `fal
 (part_verdicts.py checks that).
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy|concat  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat|streq  <function>  <position>  <loads and stores>
 """
 import sys
 
@@ -52,7 +58,7 @@ ACCESS = {0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33
 CHUNK = 4096
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat.
+  GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -62,12 +68,16 @@ Open Scope Z_scope.
 # copy:  1 `i32.const 16`; 11 `i32.const 8`; 16 `i64.load offset=0`; 51 `br_if 1`; 57 `i32.const 1`.
 # concat: 1 `i32.load offset=4` (the first length); 21 `i32.const 12` (past the result's header);
 #        29 `i32.const 16`; 41 `br_if 1`; 105 `local.get 3` (the second copy's length).
+# streq: 8 `i32.load offset=4` (the first length); 15 `i32.const 0` (the answer to two lengths that
+#        differ); 31 `i64.load offset=12`; 27 `br_if 1`; 53 `i32.const 1` (the answer at the end).
 KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1), ("callee", 22, -1),
                    ("newline-offset", 42, -1)],
          "copy": [("threshold", 1, -1), ("eight", 11, -1), ("load-offset", 16, -1), ("branch", 51, -1),
                   ("step", 57, -1)],
          "concat": [("length-offset", 1, -1), ("header", 21, -1), ("threshold", 29, -1), ("branch", 41, -1),
-                    ("second-length", 105, -1)]}
+                    ("second-length", 105, -1)],
+         "streq": [("length-offset", 8, -1), ("answer", 15, -1), ("header", 31, -1), ("branch", 27, -1),
+                   ("last-answer", 53, -1)]}
 
 
 def lit(bs):
@@ -93,6 +103,10 @@ def candidates(m):
               and (ins[1].op, ins[2].op, ins[2].imm) == (0x28, 0x21, 2) and ins[18].op == 0x10
               and isinstance(ins[18].imm, int) and ins[61].op == 0xFC and ins[106].op == 0xFC):
             out.append(("concat", k, m.nimp + k, ins, ins[18].imm, None))    # (.., the function it calls, -)
+        elif (len(ins) == 79 and np_ == 2 and (ins[0].op, ins[0].imm) == (0x20, 0)
+              and (ins[1].op, ins[1].imm) == (0x20, 1) and ins[2].op == 0x46 and ins[76].op == 0x10
+              and isinstance(ins[76].imm, int) and ins[77].op == 0x00):
+            out.append(("streq", k, m.nimp + k, ins, ins[76].imm, None))     # (.., the function on its dead path, -)
     return out
 
 
@@ -101,6 +115,7 @@ def write(path, data, cs):
     pc = [(f, fd, park) for kind, _k, f, _i, fd, park in cs if kind == "print"]
     cc = [f for kind, _k, f, _i, _fd, _park in cs if kind == "copy"]
     jc = [(f, callee) for kind, _k, f, _i, callee, _park in cs if kind == "concat"]
+    qc = [(f, callee) for kind, _k, f, _i, callee, _park in cs if kind == "streq"]
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -119,15 +134,20 @@ def write(path, data, cs):
         o.write("Definition JV : list (Z * Z * bool) := Eval vm_compute in (concats_all wasm JCANDS).\n")
         o.write("Example jv_ok : concats_all wasm JCANDS = JV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) JV). Qed.\n")
-        # the three lists' rows differ in how many numbers stand before the answer (3, 1, 2), which
-        # is how part_verdicts.py tells them apart
-        o.write("Eval vm_compute in PV.\nEval vm_compute in CV.\nEval vm_compute in JV.\n")
+        o.write("Definition QCANDS : list (Z * Z) := "
+                + ("[" + "; ".join(f"({f}, {c})" for f, c in qc) + "]" if qc else "(@nil (Z * Z))") + ".\n")
+        o.write("Definition QV : list (Z * Z * bool) := Eval vm_compute in (streqs_all wasm QCANDS).\n")
+        o.write("Example qv_ok : streqs_all wasm QCANDS = QV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) QV). Qed.\n")
+        # each list under a number of its own: part_verdicts.py reads a row as of the list it stands in
+        o.write("Eval vm_compute in (1001, PV).\nEval vm_compute in (1002, CV).\n"
+                "Eval vm_compute in (1003, JV).\nEval vm_compute in (1004, QV).\n")
 
 
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0, "concat": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -156,7 +176,7 @@ def main():
                         x = ins[at]
                         b[x.at + which if which >= 0 else x.end + which] ^= 0x01
                     write(f"{out}/{goal}_M{j}.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}"
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 
