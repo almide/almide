@@ -566,7 +566,8 @@ def main():
                   "(neither what the calls did to it nor the function's own releases are followed); anything past "
                   "the first twelve bytes of what a parameter held; that a parameter held a block")
             print("   SO: rows E and E' are rows of their own and are added to no tier; a size is a constant below "
-                  "2^31, and a constant address is never a word of the free lists' table (48 to 99)")
+                  "2^31, and a constant address is never a word of the free lists' table (48 to 99) nor one of the "
+                  "sixteen bytes from 0 (the sentinel of the allocator's list of large blocks)")
             print(f"   loads and stores named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
                   f"not accepted {c['not accepted']}; out of time {c['out of time']}")
             print(f"   by source: the first twelve bytes past a local as it was at entry {by['P']}; past what a call of "
@@ -588,7 +589,9 @@ def main():
             # allocated or a constant below the heap's start (or the run never stands there), and
             # where a source is what a parameter held at entry (which says nothing of what the
             # caller passed)
-            tv_alloc = {k for k in tv if prov_kind.get(k) in ("F", "S", "N", "C", "X")}
+            # (an entry with NO source says the run never stands there: it is in neither row)
+            tv = {k for k in tv if prov_kind.get(k) != "N"}
+            tv_alloc = {k for k in tv if prov_kind.get(k) in ("F", "S", "C", "X")}
             for name, s in [("1  a proven body", proven),
                             ("2  a theorem about every run, no premise about the heap", t2b),
                             ("3  a theorem about every run, under a premise about the heap", t3b),
@@ -624,7 +627,7 @@ def main():
                           + (f"; not read {sum(n for (_k, c), n in cnt.items() if c == '?')}"
                              if any(c == "?" for (_k, c) in cnt) else ""))
             low_new = (prov_low & tv_alloc) - base_b
-            print(f"      of row E, at a constant address of 48 or less (below the free lists' table): {len(low_new)} "
+            print(f"      of row E, at a constant address of 16 to 48 (between the large list's sentinel and the free lists' table): {len(low_new)} "
                   f"(parts {len(low_new & parts)}, recorded {len(low_new & recorded)})")
             fns_e = {(k[0], k[1]) for k in (tv - base_b)}
             fns_call = {(k[0], k[1]) for k in (tv - base_b) if prov_calls.get(k) == "c"}
@@ -646,27 +649,54 @@ def main():
                     t = line.rstrip("\n").split("\t")
                     if len(t) >= 5 and t[4].isdigit() and t[1] in group:
                         fam_fns.add((t[1], int(t[4])))
-            if fam_fns:
-                family = {k for k in cls if (k[0], k[1]) in fam_fns} - proven
-                print("\n== the release routines written per type, read as bodies of one family of proven trees (in no table above)")
-                print("   proofs/StructuralDrop.v: below the floor nothing; a count of 0 traps; a shared block has its count "
-                      "lowered and nothing else; the last reference writes the count 0, hands the children on and frees "
-                      "through the module's proven free. NOT SAID by it: what the routines it hands the children to do, "
-                      "that the words handed on are blocks, that a field's offset lies inside the block")
-                print(f"   functions the kernel read as bodies of the family: {len(fam_fns)} "
-                      f"(parts {sum(1 for f in fam_fns if col_of.get(f) == 'parts')}, recorded "
-                      f"{sum(1 for f in fam_fns if col_of.get(f) == 'recorded')}); they hold {len(family)} loads and stores")
-                was = collections.Counter()
-                for k in family:
-                    was["tier 2" if k in t2b else "tier 3" if k in t3b else "E" if k in tv_alloc else "E'" if k in tv
-                        else "tier 4" if k in t4 else "tier 5"] += 1
-                print("   where those stood in the table above: "
-                      + "; ".join(f"{name} {was[name]}" for name in ("tier 2", "tier 3", "E", "E'", "tier 4", "tier 5")))
-                print("   the tiers with it (each load and store once, in the first row it reaches)")
+            # ── two routines whose BODY is proved on the reference run (proofs/GuardPartPrint.v,
+            # proofs/GuardPartCopy.v), in NO table above ──
+            # The tree the kernel reads from the module for the function IS the tree the routine's
+            # theorem is about (`prints_all`, `copies_all`: compared instruction by instruction), and
+            # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
+            part_fns = {"print": set(), "copy": set()}
+            for kind in part_fns:
+                if os.path.exists(f"{d}/part/bodies-{kind}.tsv"):
+                    group = set(labels)
+                    for line in open(f"{d}/part/bodies-{kind}.tsv", encoding="utf-8"):
+                        t = line.rstrip("\n").split("\t")
+                        if len(t) >= 4 and t[3].isdigit() and t[0] in group:
+                            part_fns[kind].add((t[0], int(t[3])))
+            if fam_fns or part_fns["print"] or part_fns["copy"]:
+                printed = {k for k in cls if (k[0], k[1]) in part_fns["print"]} - proven
+                copied = {k for k in cls if (k[0], k[1]) in part_fns["copy"]} - proven - printed
+                family = {k for k in cls if (k[0], k[1]) in fam_fns} - proven - printed - copied
+                print("\n== bodies of runtime routines beyond the four of row 1 (in no table above)")
+                print("   1p, 1c  proofs/GuardPartPrint.v, proofs/GuardPartCopy.v: the tree the kernel reads from the module "
+                      "is the routine's, instruction by instruction, and the theorem is about the reference run of that "
+                      "tree. print: at every call the routine hands the host a slice inside the string it was called "
+                      "with, then a newline (under answers of the host that never count more than they were handed). "
+                      "copy: a run that ends leaves the destination's bytes the source's and every other byte as it was "
+                      "(two ranges that do not overlap, the source's not ending at the top of the address space). NOT "
+                      "SAID: that a run ends; what the host does")
+                print("   1'      proofs/StructuralDrop.v, a release routine READ BACK BY SHAPE (not a proven body: which word is "
+                      "handed to which routine is not compared with anything, and the last reference's case has no "
+                      "specification): below the floor nothing; a count of 0 traps; a shared block has its count lowered "
+                      "and nothing else; the last reference writes the count 0, runs a tail that writes nothing and "
+                      "frees through the module's proven free")
+                for name, fns, held in (("1p the print routine", part_fns["print"], printed),
+                                        ("1c the copy routine", part_fns["copy"], copied),
+                                        ("1' a release routine read back by shape", fam_fns, family)):
+                    was = collections.Counter()
+                    for k in held:
+                        was["tier 2" if k in t2b else "tier 3" if k in t3b else "E" if k in tv_alloc else "E'" if k in tv
+                            else "tier 4" if k in t4 else "tier 5"] += 1
+                    print(f"   {name}: {len(fns)} function(s) (parts {sum(1 for f in fns if col_of.get(f) == 'parts')}, "
+                          f"recorded {sum(1 for f in fns if col_of.get(f) == 'recorded')}), holding {len(held)} loads and "
+                          f"stores; where those stood in the table above: "
+                          + "; ".join(f"{nm} {was[nm]}" for nm in ("tier 2", "tier 3", "E", "E'", "tier 4", "tier 5")))
+                print("   the tiers with them (each load and store once, in the first row it reaches)")
                 print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
                 seen_f = set()
                 for name, s in [("1  a proven body", proven),
-                                ("1' a body of the release family", family),
+                                ("1p the print routine's body, on the reference run", printed),
+                                ("1c the copy routine's body, on the reference run", copied),
+                                ("1' a release routine read back by shape", family),
                                 ("2  a theorem about every run, no premise about the heap", t2b),
                                 ("3  a theorem about every run, under a premise about the heap", t3b),
                                 ("E  a run come to the access: its own earlier block, or static", tv_alloc),
@@ -679,11 +709,16 @@ def main():
                 rest_f = set(cls) - seen_f
                 print(f"   {'5  none':<62} {len(rest_f):>8} {pct(len(rest_f), total):>7} {len(rest_f & parts):>8} "
                       f"{pct(len(rest_f & parts), len(parts)):>7} {len(rest_f & recorded):>8} {pct(len(rest_f & recorded), len(recorded)):>7}")
-                both11 = proven | family
-                print(f"   rows 1 and 1' together (bodies the kernel reads as proven trees): {len(both11)} of {total} "
+                bodies = proven | printed | copied
+                print(f"   rows 1, 1p and 1c added (bodies with a theorem about their own run: the four of row 1 in the "
+                      f"spine's small languages, 1p and 1c on the reference run -- two kinds of statement, added): "
+                      f"{len(bodies)} of {total} ({pct(len(bodies), total)}); parts {len(bodies & parts)} of {len(parts)} "
+                      f"({pct(len(bodies & parts), len(parts))})")
+                both11 = bodies | family
+                print(f"   with row 1' added too (a third kind: a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
                 every = both11 | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1', 2, 3 and E together: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                print(f"   rows 1, 1p, 1c, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)

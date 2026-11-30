@@ -113,7 +113,12 @@ def main():
                 tot["allocator shown"] += 1
                 tot["one proposition"] += 1
             elif "heap_ok:module_heapwasm" in text or "alloc_ok:is_allocatorwasm" in text:
-                tot["allocator shown"] += 1
+                # An earlier form: the lemma beside the lists, not one proposition with them.
+                # `module_prov_upto` is about `module_prov`: such a module's lists are not counted.
+                tot["lemma beside, not counted"] += 1
+                tot["no lemma"] += 1
+                tot["rows asked"] += len({k for k, _byte in where[goal]})
+                continue
             else:
                 # The statement's lists read the allocator's index and the heap's start as given;
                 # with no lemma tying them to the module, nothing of the lists is counted.
@@ -157,6 +162,8 @@ def main():
     print(f"   the allocator's index shown to name the proven allocator's body and the heap's start to be its "
           f"frontier's (`module_heap`, a lemma of the same file): {tot['allocator shown']} of the {tot['accepted']} "
           f"accepted module(s); accepted with no such lemma, and so with NOTHING of their lists counted: {tot['no lemma']}")
+    print(f"   (of those not counted, with the lemma BESIDE the lists and not one proposition with them: "
+          f"{tot['lemma beside, not counted']})")
     print(f"   stated as ONE proposition with that lemma (`module_prov`), which `module_prov_upto` is about -- a run "
           f"that has COME TO a listed access, nothing asked of the call it may stand in or of later ones, and what "
           f"the allocator left was left BEFORE: {tot['one proposition']} of the {tot['accepted']} accepted module(s)")
@@ -172,7 +179,9 @@ def main():
     print(f"      {tot['F']:>8}  the first twelve bytes past what a call of the allocator left before the run came there")
     print(f"      {tot['M']:>8}  what one of the locals held at entry, or another of the sources (within what each allows)")
     print(f"      {tot['C']:>8}  a constant, the access ending at or below the heap's start "
-          f"(of those, every constant 48 or less, the access ending at or below 48: {tot['C low']})")
+          f"(of those, every constant 16 to 48, the access ending at or below 48: {tot['C low']}; a constant below "
+          f"16, where the allocator's large list keeps its sentinel, or from 49 to 99, its free lists' table, is "
+          f"never listed)")
     print(f"      {tot['X']:>8}  such a constant, or what a call of the allocator left (within what each allows)")
     print(f"      {tot['S']:>8}  within twelve and n bytes past what a call of the allocator with the constant n on "
           f"top of its stack left before the run came there")

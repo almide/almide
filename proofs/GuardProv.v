@@ -59,8 +59,10 @@
                     when the constant is 100 or more (the number the
                     statement is given as the heap's start: the bytes
                     touched then end at or below it), or as far as 48 when
-                    it is 48 or less: never a byte of the free lists' table,
-                    which is the thirteen words from 48 (`reach_const`).
+                    it is 16 to 48: never a byte of the free lists' table,
+                    which is the thirteen words from 48, and never one of
+                    the sixteen bytes from 0, where the allocator's list of
+                    large blocks keeps its sentinel (`reach_const`).
 
      `frame_prov_upto` / `prov_upto` / `prov_frame_upto`   the same of a run
                     that has COME TO a state `x`: only the calls the run met
@@ -1584,10 +1586,14 @@ Definition accs (ns : list node) : list (nat * nat * Z * Z) := flat_map accs1 ns
 (* How far past a value of source `r` an access may reach, to be listed:
    the twelve bytes of a header, past what an allocation left or a parameter
    held; the header and the `n` bytes asked for, past what an allocation
-   called with `n` left; and, past a constant `c` from 0 to `hp`, as far as
-   `hp` (so the bytes touched end at or below `hp`: with `hp` the heap's
-   start, the access is in the static area. With `hp` 0 no access at a
-   constant is listed). *)
+   called with `n` below 2^31 left; and, past a constant `c`: as far as `hp`
+   when `c` is 100 or more (so the bytes touched end at or below `hp`: with
+   `hp` the heap's start, the access is in the static area), or as far as 48
+   when `c` is 16 to 48. A constant from 49 to 99 is never listed (the free
+   lists' table: thirteen words from 48), nor one below 16: the allocator's
+   list of large blocks keeps its sentinel there (its size word at 4, its
+   next word at 12: LargeTree.v's `LHEAD`). The low range does not depend on
+   `hp`: with `hp` 0 a constant of 16 to 48 is still listed. *)
 Definition reach_of (hp : Z) (r : src) : option Z :=
   match r with
   | SFresh => Some 12
@@ -1595,7 +1601,7 @@ Definition reach_of (hp : Z) (r : src) : option Z :=
   | SSized n => if (0 <=? n) && (n <? 2147483648) then Some (12 + n) else None
   | SConst c =>
       if (100 <=? c) && (c <=? hp) then Some (hp - c)
-      else if (0 <=? c) && (c <=? 48) then Some (48 - c)
+      else if (16 <=? c) && (c <=? 48) then Some (48 - c)
       else None
   end.
 
@@ -1654,14 +1660,14 @@ Qed.
    that table. *)
 Lemma reach_const : forall hp c b off wd,
   reach_of hp (SConst c) = Some b -> off + wd <= b -> 0 <= off ->
-  0 <= c /\ ((100 <= c + off /\ c + off + wd <= hp) \/ c + off + wd <= 48).
+  0 <= c /\ ((100 <= c + off /\ c + off + wd <= hp) \/ (16 <= c + off /\ c + off + wd <= 48)).
 Proof.
   intros hp c b off wd H Hle Hoff. cbn [reach_of] in H.
   destruct ((100 <=? c) && (c <=? hp)) eqn:E.
   - assert (Hb : b = hp - c) by (inversion H; reflexivity). subst b.
     apply andb_prop in E. destruct E as [E0 _]. apply Z.leb_le in E0.
     split; [lia | left; lia].
-  - destruct ((0 <=? c) && (c <=? 48)) eqn:E2; [| discriminate H].
+  - destruct ((16 <=? c) && (c <=? 48)) eqn:E2; [| discriminate H].
     assert (Hb : b = 48 - c) by (inversion H; reflexivity). subst b.
     apply andb_prop in E2. destruct E2 as [E0 _]. apply Z.leb_le in E0.
     split; [lia | right; lia].
@@ -1687,6 +1693,14 @@ Proof. split; reflexivity. Qed.
 Example the_free_lists_table_is_never_within_reach :
   fits 70000 0 4 (SConst 60) = false /\ fits 70000 8 4 (SConst 44) = false
   /\ fits 70000 0 4 (SConst 44) = true /\ fits 70000 0 4 (SConst 100) = true.
+Proof. repeat split; reflexivity. Qed.
+
+(* 0 with offset 12 is the next word of the sentinel of the allocator's list
+   of large blocks, and 4 its size word: neither is listed, nor anything else
+   below 16. *)
+Example the_large_list_s_sentinel_is_never_within_reach :
+  fits 70000 12 4 (SConst 0) = false /\ fits 70000 0 4 (SConst 4) = false
+  /\ fits 70000 0 4 (SConst 12) = false /\ fits 70000 0 4 (SConst 16) = true.
 Proof. repeat split; reflexivity. Qed.
 
 (* ══ THROUGH THE CALLS ═════════════════════════════════════════════════ *)

@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Statements for proofs/GuardPartPrint.v and proofs/GuardPartCopy.v, one file per module: which
+functions of the module are the routine that prints a line (crates/almide-wasi/src/wasi_shims.rs,
+`shim_print`) and which are the routine that copies bytes.
+
+  part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
+
+Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
+holds the module's own bytes and TWO computations:
+
+  Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
+  Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
+  Definition CCANDS : list Z := [<function>; ...].
+  Definition CV := Eval vm_compute in (copies_all wasm CCANDS).
+
+`prints_all` and `copies_all` have the kernel read the module's trees from its bytes
+(GuardFunction.v's `module_tree`) and compare each candidate's tree, instruction by instruction,
+with `print_tree <descriptor> <area's address>` or `copy_tree`: the trees `print_hands` and
+`copy_ends` are proved about, on the reference run. A `true` is, by `prints_all_sound` or
+`copies_all_sound`, `module_prints wasm f fd park` or `module_copies wasm f`.
+
+What this script chooses is which functions to ask about (and, for the first, with which two
+numbers): by the number of parameters and of instructions and the first instructions. A wrong
+guess is answered `false`; a function not guessed is not counted.
+
+With `--mutants` each module (`--mutants=<n>`: every <n>th) is asked again with ONE byte of every candidate's body changed (its
+place kept), once per kind of change. Every candidate must then be answered `false`
+(part_verdicts.py checks that).
+
+Writes <out dir>/index.tsv:
+  PT_<number>  <label>  print|copy  <function>  <position>  <loads and stores>
+"""
+import sys
+
+# `--mutants` or `--mutants=<n>`: the one-byte changes, of every module or of every <n>th
+EVERY = 0
+for a_ in list(sys.argv):
+    if a_ == "--mutants" or a_.startswith("--mutants="):
+        EVERY = int(a_.split("=", 1)[1]) if "=" in a_ else 1
+        sys.argv.remove(a_)
+MUTANTS = EVERY > 0
+sys.path.insert(0, sys.argv[1])
+import wasm_read as W
+
+ACCESS = {0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
+          0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E}
+CHUNK = 4096
+HEAD = """From Stdlib Require Import ZArith List Bool.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
+  GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy.
+Import ListNotations.
+Open Scope Z_scope.
+"""
+# One byte of the body changed, its place kept: (name, instruction, which byte of it).
+# print: 14 the second `i32.const 65536`; 17 `i32.store offset=4`; 6 the first `br_if 1`;
+#        22 the first `call 0`; 42 `i32.store8 offset=24`.
+# copy:  1 `i32.const 16`; 11 `i32.const 8`; 16 `i64.load offset=0`; 51 `br_if 1`; 57 `i32.const 1`.
+KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1), ("callee", 22, -1),
+                   ("newline-offset", 42, -1)],
+         "copy": [("threshold", 1, -1), ("eight", 11, -1), ("load-offset", 16, -1), ("branch", 51, -1),
+                  ("step", 57, -1)]}
+
+
+def lit(bs):
+    return "[" + "; ".join(str(x) for x in bs) + "]" if len(bs) else "(@nil Z)"
+
+
+def candidates(m):
+    """(kind, position, function, instructions, descriptor, area's address) per function guessed."""
+    out = []
+    for k in range(len(m.bodies)):
+        try:
+            ins = W.instructions(m, k)
+        except (W.Unread, IndexError):
+            continue
+        np_ = m.nparams(k)
+        if (len(ins) == 56 and np_ == 2 and ins[0].op == 0x41 and (ins[1].op, ins[1].imm) == (0x21, 3)
+                and ins[18].op == 0x41 and isinstance(ins[0].imm, int) and isinstance(ins[18].imm, int)):
+            out.append(("print", k, m.nimp + k, ins, ins[18].imm, ins[0].imm))
+        elif (len(ins) == 74 and np_ == 3 and (ins[0].op, ins[0].imm) == (0x20, 2)
+              and (ins[1].op, ins[1].imm) == (0x41, 16) and ins[71].op == 0xFC):
+            out.append(("copy", k, m.nimp + k, ins, None, None))
+    return out
+
+
+def write(path, data, cs):
+    chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
+    pc = [(f, fd, park) for kind, _k, f, _i, fd, park in cs if kind == "print"]
+    cc = [f for kind, _k, f, _i, _fd, _park in cs if kind == "copy"]
+    with open(path, "w", encoding="utf-8") as o:
+        o.write(HEAD)
+        o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
+        o.write("Definition wasm : list Z := " + " ++ ".join(f"wasm_{i}" for i in range(len(chunks))) + ".\n")
+        o.write("Definition PCANDS : list cand := ["
+                + "; ".join(f"({f}, {fd}, {park})" for f, fd, park in pc) + "].\n")
+        o.write("Definition PV : list (cand * bool) := Eval vm_compute in (prints_all wasm PCANDS).\n")
+        o.write("Example pv_ok : prints_all wasm PCANDS = PV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (cand * bool)) PV). Qed.\n")
+        o.write("Definition CCANDS : list Z := " + lit(cc) + ".\n")
+        o.write("Definition CV : list (Z * bool) := Eval vm_compute in (copies_all wasm CCANDS).\n")
+        o.write("Example cv_ok : copies_all wasm CCANDS = CV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) CV). Qed.\n")
+        o.write("Eval vm_compute in PV.\nEval vm_compute in CV.\n")
+
+
+def main():
+    out = sys.argv[2]
+    n, written = 0, 0
+    nc = {"print": 0, "copy": 0}
+    with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
+        for spec in sys.argv[3:]:
+            label, wasm = spec.split("=", 1)
+            goal = f"PT_{n:05d}"
+            n += 1
+            try:
+                m = W.Module(wasm)
+            except Exception as e:      # an unreadable module is named and skipped
+                print(f"{label}: unread ({type(e).__name__})")
+                continue
+            cs = candidates(m)
+            if not cs:
+                continue
+            data = bytes(m.bytes)
+            write(f"{out}/{goal}.v", data, cs)
+            written += 1
+            for kind, k, f, ins, _fd, _park in cs:
+                nc[kind] += 1
+                acc = sum(1 for x in ins if x.op in ACCESS)
+                idx.write(f"{goal}\t{label}\t{kind}\t{f}\t{k}\t{acc}\n")
+            if MUTANTS and (n - 1) % EVERY == 0:
+                for j in range(5):
+                    b = bytearray(data)
+                    for kind, _k, _f, ins, _fd, _park in cs:
+                        _name, at, which = KINDS[kind][j]
+                        x = ins[at]
+                        b[x.at + which if which >= 0 else x.end + which] ^= 0x01
+                    write(f"{out}/{goal}_M{j}.v", bytes(b), cs)
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}"
+          + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
+
+
+if __name__ == "__main__":
+    main()

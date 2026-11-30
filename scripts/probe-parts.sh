@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Probe only, not a gate: two runtime routines whose BODY is proved on the
+# reference run (proofs/GuardPartPrint.v, proofs/GuardPartCopy.v), on kept modules.
+#
+# The four proven routines of the spine are each read into a small language of
+# their own. Here the routine is the tree GuardFunction.v's `module_tree` reads
+# from the module's own bytes, and the theorem is about GuardWasmRef.v's run of
+# that tree: the routine that prints a line hands the host a slice inside the
+# string it was called with and then a newline; the routine that copies bytes
+# leaves the destination's bytes the source's and every other byte as it was.
+# This asks the kernel, per kept module, which of its functions ARE those trees
+# (`prints_all`, `copies_all`). The scripts under scripts/probe-yardstick/
+# (part_goals.py, part_verdicts.py) choose what to ask and count the answers.
+#
+#   scripts/probe-parts.sh <dir> <kept corpus dir (m/<name>.wasm)>
+#
+# The two files stand on the yardstick's chain (through proofs/GuardProvClosed.v):
+# this is run after `scripts/probe-yardstick.sh reprov` or `judge` has compiled it
+# in proofs/. PART_GOAL_SECONDS (a module's statement, default 300), JOBS,
+# PART_MUTANTS (<n>: every <n>th module is asked again with one byte of every
+# candidate's body changed, five ways). Needs coqc.
+set -uo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+OUT="${1:?usage: scripts/probe-parts.sh <dir> <kept corpus dir>}"
+CORPUS="${2:?usage: scripts/probe-parts.sh <dir> <kept corpus dir>}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+TOOLS="$ROOT/scripts/probe-path-rule"
+YARD="$ROOT/scripts/probe-yardstick"
+PROOFS="$ROOT/proofs"
+export OUT PROOFS
+export LIMIT="${PART_GOAL_SECONDS:-300}"
+
+[ -f proofs/GuardProvClosed.vo ] || { echo "proofs/GuardProvClosed.vo is not there: the yardstick's chain is compiled first (scripts/probe-yardstick.sh reprov or judge)"; exit 1; }
+t0=$(date +%s)
+if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTrust GuardPartCopy.v) > "$OUT/coqc-part.log" 2>&1; then
+  echo "proofs/GuardPartPrint.v or GuardPartCopy.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
+fi
+echo "== proofs/GuardPartPrint.v and GuardPartCopy.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what their six closing theorems stand on (\`Print Assumptions\`: print_hands, module_print_hands, prints_all_sound, copy_ends, module_copy_ends, copies_all_sound):"
+grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's/^/   /'
+if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 6 ]; then
+  echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
+fi
+
+SPECS=()
+while IFS= read -r w; do
+  SPECS+=("$(basename "${w%.wasm}")=$w")
+done < <(find "$CORPUS/m" -name '*.wasm' | sort)
+echo "== kept modules: ${#SPECS[@]}"
+[ "${#SPECS[@]}" -gt 0 ] || { echo "nothing to ask"; exit 1; }
+mkdir -p "$OUT/part"
+python3 -I "$YARD/part_goals.py" "$TOOLS" "$OUT/part" ${PART_MUTANTS:+--mutants=$PART_MUTANTS} "${SPECS[@]}" | sed 's/^/   /' || exit 1
+
+one() {
+  local v="$1" c t1 rc
+  c="${v%.v}"
+  t1=$(date +%s)
+  timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
+  rc=$?
+  echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+}
+export -f one
+
+[ -n "$(find "$OUT/part" -maxdepth 1 -name 'PT_*.v' | head -n 1)" ] || { echo "no statement was written"; exit 1; }
+t0=$(date +%s)
+find "$OUT/part" -maxdepth 1 -name 'PT_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+echo "== the kernel answered in $(( $(date +%s) - t0 )) s"
+python3 -I "$YARD/part_verdicts.py" "$OUT/part" || exit 1
+( cd "$OUT" && tar -czf part-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' part ) || exit 1
+echo "   part-answers.tgz: $(du -k "$OUT/part-answers.tgz" | cut -f1) KB"

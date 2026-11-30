@@ -92,8 +92,9 @@ Definition by_source (k : Z) (ws : list (Z * nat * list src))
       bytes_of (filter (fun w => negb (none_of w) && forallb is_const (snd w)) ws),
       bytes_of (filter (fun w => negb (existsb is_param (snd w)) && existsb is_const (snd w)
                                  && negb (forallb is_const (snd w))) ws)).
-(* Of the constants-only entries: those whose every constant is 48 or less (below the free
-   lists' table, not in the static data from 100 on). Printed as (k, 48, bytes). *)
+(* Of the constants-only entries: those whose every constant is 48 or less (`reach_of` lists
+   none below 16: between the large list's sentinel and the free lists' table, not in the static
+   data from 100 on). Printed as (k, 48, bytes). *)
 Definition is_low (r : src) : bool := match r with SConst c => c <=? 48 | _ => false end.
 Definition low_consts (k : Z) (ws : list (Z * nat * list src)) : Z * Z * list Z :=
   (k, 48, bytes_of (filter (fun w => negb (none_of w) && forallb is_low (snd w)) ws)).
@@ -206,7 +207,8 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
             # The heap's start: what the allocator's frontier global starts as. An access at a
             # constant is listed only when it ends at or below it. The number is a hint; the
             # lemma `heap_ok` below is what makes it the heap's start. A module the static cutter
-            # read no frontier for is stated with 0: no access at a constant is listed.
+            # read no frontier for is stated with 0 and gets no lemma: none of its lists is counted
+            # (a constant of 16 to 48 would still be listed: that range does not depend on it).
             fr = frontier(static_cut, alloc)
             try:
                 ains = W.instructions(m, alloc - m.nimp) if 0 <= alloc - m.nimp < len(m.bodies) else None
