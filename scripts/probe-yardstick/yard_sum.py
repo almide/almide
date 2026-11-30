@@ -629,6 +629,31 @@ def main():
             low_new = (prov_low & tv_alloc) - base_b
             print(f"      of row E, at a constant address of 16 to 48 (between the large list's sentinel and the free lists' table): {len(low_new)} "
                   f"(parts {len(low_new & parts)}, recorded {len(low_new & recorded)})")
+            # ── the recorded column in three numbers, to be read TOGETHER ──
+            # (i) the fixed yardstick's tiers 2 and 3; (ii) every row with a theorem on the
+            # reference run (the four tree rules, rows E and E'); (iii) the part of (ii) that
+            # leans on no premise about the heap: tier 2 without what only the two rules passing
+            # a call with a block in hand hold, and of row E what is at a constant address or has
+            # no call before it (the last by the script's reading of the body).
+            fixed23 = ((t2 | t3) - proven) & recorded
+            all_e = ((base_b | tv_alloc) - proven) & recorded
+            all_ee = ((base_b | tv) - proven) & recorded
+            free2 = (t2b - proven - kept) & recorded
+            e_new = (tv_alloc - base_b) & recorded
+            e_const = {k for k in e_new if prov_kind.get(k) == "C"}
+            e_nocall = {k for k in e_new if prov_calls.get(k) == "n"}
+            free = free2 | e_const | e_nocall
+            nrec = len(recorded)
+            print("   the recorded column in three numbers (none is to be quoted without the other two):")
+            print(f"      (i)   the fixed yardstick, tiers 2 and 3: {len(fixed23)} of {nrec} ({pct(len(fixed23), nrec)})")
+            print(f"      (ii)  with the four tree rules and rows E and E': {len(all_ee)} ({pct(len(all_ee), nrec)}); "
+                  f"without row E': {len(all_e)} ({pct(len(all_e), nrec)})")
+            print(f"      (iii) of (ii), leaning on NO premise about the heap: {len(free)} ({pct(len(free), nrec)}) = tier 2 "
+                  f"without the {len(kept & recorded)} held only by the two rules that pass a call with a block in hand "
+                  f"{len(free2)}; of row E, at a constant address {len(e_const)}; of row E, no call before it "
+                  f"{len(e_nocall)} (in both: {len(e_const & e_nocall)}). The other {len(all_ee) - len(free)} "
+                  f"({pct(len(all_ee) - len(free), nrec)}) stand under one of: the block is still allocated; it has "
+                  f"twelve and n bytes; the parameter held a block")
             fns_e = {(k[0], k[1]) for k in (tv - base_b)}
             fns_call = {(k[0], k[1]) for k in (tv - base_b) if prov_calls.get(k) == "c"}
             print(f"      functions holding a row-E or row-E' access: {len(fns_e)}; of those, with one a call may come "
@@ -655,13 +680,13 @@ def main():
             # theorem is about (`prints_all`, `copies_all`: compared instruction by instruction), and
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
             part_fns = {"print": set(), "copy": set()}
-            for kind in part_fns:
-                if os.path.exists(f"{d}/part/bodies-{kind}.tsv"):
+            for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
+                if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
-                    for line in open(f"{d}/part/bodies-{kind}.tsv", encoding="utf-8"):
+                    for line in open(f"{d}/part/bodies-{routine}.tsv", encoding="utf-8"):
                         t = line.rstrip("\n").split("\t")
                         if len(t) >= 4 and t[3].isdigit() and t[0] in group:
-                            part_fns[kind].add((t[0], int(t[3])))
+                            part_fns[routine].add((t[0], int(t[3])))
             if fam_fns or part_fns["print"] or part_fns["copy"]:
                 printed = {k for k in cls if (k[0], k[1]) in part_fns["print"]} - proven
                 copied = {k for k in cls if (k[0], k[1]) in part_fns["copy"]} - proven - printed

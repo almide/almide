@@ -391,6 +391,9 @@ HELD
         timeout "$limit" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
         rc=$? ;;
     esac
+    # A statement that names a proof file this script did not compile is NOT a refusal: the kernel
+    # never read the statement. It gets its own exit code (94), so the totals can say so.
+    if [ "$rc" -ne 0 ] && grep -qE 'Cannot find a physical path|Unable to locate library|Cannot find library' "$c.log" 2>/dev/null; then rc=94; fi
     echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
   }
   export -f one
@@ -409,7 +412,7 @@ HELD
   xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {} < "$OUT/mine-$SHARD.txt"
   echo "== the kernel answered in $(( $(date +%s) - t0 )) s"
   sed 's/\.v$/.rc/' "$OUT/mine-$SHARD.txt" | while IFS= read -r r; do [ -f "$r" ] && cat "$r"; done \
-    | awk '{ c[$1]++; t += $2 } END { printf "   by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 96 a module statement stopped for memory, 95 a module statement not asked: a control failed, 97 not reached, other: did not compile)\n", t }'
+    | awk '{ c[$1]++; t += $2 } END { printf "   by exit code:"; for (k in c) printf " %s: %d;", k, c[k]; printf " %d s of kernel time (0 compiled, 124 out of time, 96 a module statement stopped for memory, 95 a module statement not asked: a control failed, 97 not reached, 94 NOT READ: a proof file the statement names was not compiled, other: not accepted)\n", t }'
   # the answers; and, for the statements that print what the kernel proposed and then checked
   # (PV_), what it printed: the totals read the lists from there
   ( cd "$OUT" && sed "s|^$OUT/||; s/\.v$/.rc/" "mine-$SHARD.txt" > "pack-$SHARD.txt" \
@@ -430,6 +433,12 @@ sum)
     [ -f "${v%.v}.rc" ] || { echo "98 0" > "${v%.v}.rc"; missing=$((missing + 1)); }
   done
   echo "== revision $(cat "$OUT/revision.txt" 2>/dev/null); statements with no answer file (their shard was lost): $missing"
+  # Exit code 94: the statement names a proof file that was not compiled, so the kernel never read
+  # it. The tables below have no word for that and print such a frame as `refused` or `not placed`;
+  # this line is where it is told apart. Anything but 0 here means the compile chain is short.
+  unread=$(find "$OUT" -mindepth 2 -maxdepth 2 -name '*.rc' -exec awk '$1 == 94 { print FILENAME }' {} + 2>/dev/null \
+             | awk -F/ '{ d = $(NF - 1); n[d]++; t++ } END { printf "%d", t + 0; for (d in n) printf " (%s: %d)", d, n[d] }')
+  echo "== statements the kernel NEVER READ, a proof file they name not being compiled (printed below as refused or not placed): $unread"
   python3 -I "$TOOLS/path_verdicts.py" "$OUT/goals" "$OUT/ranges.tsv" > "$OUT/path-by-module.txt" || { echo "path_verdicts.py failed"; tail -n 5 "$OUT/path-by-module.txt"; exit 1; }
   python3 -I "$TOOLS/acquire_verdicts.py" "$OUT/acquire" "$OUT/frames.tsv" > "$OUT/acquire-by-module.txt" || { echo "acquire_verdicts.py failed"; tail -n 5 "$OUT/acquire-by-module.txt"; exit 1; }
   python3 -I "$TOOLS/corpus_sum.py" "$OUT" || exit 1
