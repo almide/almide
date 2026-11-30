@@ -541,8 +541,12 @@ def main():
             print("   its theorem is about every execution through the calls (`exec_r`), with no premise left about "
                   "what the calls answered; the summaries and the accesses are the kernel's own proposals, checked by it")
             print("   TIED TO THE MODULE IN THE STATEMENT: the trees are the ones the kernel reads from the module's own "
-                  "bytes (`module_tree`, proofs/GuardProvClosed.v); the allocator's index and how many parameters a "
-                  "function has are the script's reading (a wrong count names other locals, it proves nothing false)")
+                  "bytes (`module_tree`, proofs/GuardProvClosed.v); how many parameters a function has is read from "
+                  "the module's type section by the checked statement (`params_ok`); the allocator's index and the "
+                  "heap's start are shown by a lemma of the same file where the count above says so (`module_heap`)")
+            print("   NOT SAID by it: that the block the allocator returned is still allocated when the access runs "
+                  "(what the calls did to it is not followed), nor anything past the first twelve bytes of what a "
+                  "parameter held")
             print(f"   loads and stores named by an accepted module statement: {len(status[TREE_PROV])}; accepted {c['accepted']}; "
                   f"not accepted {c['not accepted']}; out of time {c['out of time']}")
             print(f"   by source: the first twelve bytes past a local as it was at entry {by['P']}; past what a call of "
