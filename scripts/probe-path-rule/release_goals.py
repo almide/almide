@@ -155,15 +155,70 @@ def first_goal(path, line, secs, first, callee):
     return pos, func, calls, used.split(), stated, plain
 
 
+GLOBAL_HEAD = HEAD.replace("  GuardReleaseTree.\n",
+                           "  GuardReleaseTree GuardReleaseTreeNone GuardPathAdequate GuardGlobalLocal GuardReleaseGlobal.\n")
+
+
+def global_goal(path, line, secs, globs, gfns):
+    """A `RELEASEG` line (cut_releases.py --global): the frame with a global the record names
+    read as a local no instruction of the body names. The statement is
+    proofs/GuardReleaseGlobal.v's `release_frame_global`; the control is the same certificates,
+    said of the global again, under the body and the record as they are. `globs`: per global,
+    whether an indirect call may assign it, the functions that may, the functions the element
+    segments hold; `gfns`: every function's body."""
+    head, rels, _evs1, certs, body1, gl, evs, body = line.split("|")
+    _, pos, func, alloc, placed = head.split()
+    got, calls = placed.split("/")
+    cs = [cert_term(c) for c in certs.split()]
+    if (None in cs or len(cs) != int(calls) or got != calls or not numbers(body) or not numbers(body1)
+            or not numbers(rels) or not alloc.isdigit() or not numbers(gl) or len(gl.split()) != 2
+            or len(body.split()) != len(body1.split())):
+        sys.exit(f"{path}: a RELEASEG line is not what the cutter prints")
+    g, loc = gl.split()
+    events, moves = [], []
+    for e in evs.split():
+        mv = MOVE.match(e)
+        if e == "-":
+            events.append("None"); moves.append("None")
+        elif e.isdigit():
+            events.append(f"Some {e}"); moves.append("None")
+        elif mv:
+            events.append(f"Some {mv.group(1)}"); moves.append(f"Some ({mv.group(2)}%nat, {mv.group(3)}%nat)")
+        else:
+            sys.exit(f"{path}: not an event: {e}")
+    if all(v == "None" for v in moves):
+        moves = []
+
+    def lst(text):
+        return f"[{'; '.join(text.split())}]"
+
+    stated = (f"release_frame_global {g} {loc}\n  [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n"
+              f"  {lst(body)}\n  {lst(body1)}\n  [{'; '.join(events)}]\n  [{'; '.join(cs)}]")
+    back = [c.replace(f"(RLocal {loc})", f"(RGlobal {g})") for c in cs]
+    plain = (f"release_frame_t [{'; '.join(moves)}]\n  {CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  {lst(rels)}\n  {lst(body)}\n"
+             f"  [{'; '.join(events)}]\n  [{'; '.join(back)}]")
+    # Who may assign the global (GuardView.v): the list is closed against every body of the
+    # module, and no call of this body is a call that may.
+    if g not in globs or not gfns:
+        sys.exit(f"{path}: a RELEASEG line before its GLOBALG / FNG lines")
+    ind, reb, tbl = globs[g]
+    given = f"[{'; '.join(reb)}] {'true' if ind else 'false'}"
+    quiet = f"rebind_points {len(body.split()) + 1} {given}\n  {lst(body)} = 0%nat"
+    every = "; ".join(f"({f}, {lst(b)})" for f, b in gfns.items())
+    closed = f"rebinders_closed {g} {given} [{'; '.join(tbl)}]\n  [{every}] = true"
+    return pos, func, calls, f"global {g} as local {loc}", stated, plain, quiet, closed
+
+
 def main():
     work = sys.argv[1]
-    rows, known, count = [], {}, {"D": 0, "N": 0, "TC": 0, "FD": 0}
+    rows, known, count = [], {}, {"D": 0, "N": 0, "TC": 0, "FD": 0, "GD": 0}
     asked_offers = {}
     frows = []
     for arg in sys.argv[2:]:
         label, path = arg.split("=", 1)
         secs = None
         first, callee = None, {}
+        globs, gfns = {}, {}
         for line in open(path, encoding="utf-8"):
             t = line.split()
             if not t or t[0] == "UNREAD":
@@ -200,7 +255,41 @@ def main():
                         f.write(FIRST_HEAD + f"Example c : {stated}.\nProof.\n  unfold release_frame_first.\n"
                                 + "  split; [vm_compute; reflexivity |].\n" * 4 + "  vm_compute; reflexivity.\nQed.\n\n"
                                 + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n")
-                frows.append((known[key], label, pos, func, calls, ",".join(used)))
+                frows.append((known[key], label, pos, func, calls, "callee(s) " + ",".join(used)))
+                continue
+            if t[0] == "FNG" and line.count("|") == 1 and len(t) > 2 and t[1].isdigit():
+                if not numbers(line.split("|")[1]):
+                    sys.exit(f"{path}: an FNG line is not numbers")
+                gfns[t[1]] = line.split("|")[1]
+                continue
+            if t[0] == "GLOBALG" and line.count("|") == 2 and len(t) > 2 and t[1].isdigit() and t[2] in ("0", "1"):
+                _, reb, tbl = line.split("|")
+                reb, tbl = ([] if x.split() == ["-"] else x.split() for x in (reb, tbl))
+                if not all(v.isdigit() for v in reb + tbl):
+                    sys.exit(f"{path}: a GLOBALG line is not numbers")
+                globs[t[1]] = (t[2] == "1", reb, tbl)
+                continue
+            if t[0] == "RELEASEG" and line.count("|") == 7:
+                if secs is None:
+                    sys.exit(f"{path}: a RELEASEG line before the SECTIONS line")
+                pos, func, calls, what, stated, plain, quiet, closed = global_goal(path, line, secs, globs, gfns)
+                key = hashlib.sha256((stated + quiet + closed).encode()).hexdigest()
+                if key not in known:
+                    known[key] = f"GD_{count['GD']:05d}"
+                    count["GD"] += 1
+                    with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
+                        # The file compiles only when the kernel also computes that the list of
+                        # the functions that may assign the global is closed against every body
+                        # (`closed`), that no call of this body is one that may (`quiet`), and
+                        # that the rule REFUSES the same certificates under the frame as it is
+                        # (`plain`).
+                        f.write(GLOBAL_HEAD + "From AlmideTrust Require Import GuardView.\n\n"
+                                + f"Example c : {stated}.\nProof.\n  unfold release_frame_global.\n"
+                                + "  split; [vm_compute; reflexivity |].\n" * 6 + "  vm_compute; reflexivity.\nQed.\n\n"
+                                + f"Example quiet : {quiet}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example closed : {closed}.\nProof. vm_compute. reflexivity. Qed.\n\n"
+                                + f"Example plain : {plain} = false.\nProof. vm_compute. reflexivity. Qed.\n")
+                frows.append((known[key], label, pos, func, calls, what))
                 continue
             if t[0] != "RELEASE" or line.count("|") != 5:
                 sys.exit(f"{path}: not a cutter line: {line.strip()[:80]}")
@@ -281,8 +370,9 @@ def main():
         for r in frows:
             f.write("\t".join(r) + "\n")
     if frows:
-        print(f"{len(frows)} frame(s) asked with the calls of functions that hand back their first parameter read "
-              f"as leaving it ({count['FD']} distinct statement(s))")
+        print(f"{len(frows)} frame(s) asked once more: with the calls of functions that hand back their first "
+              f"parameter read as leaving it ({count['FD']} distinct statement(s)), or with a global the record "
+              f"names read as a local ({count['GD']} distinct statement(s))")
     asked = sum(1 for r in rows if r[0].startswith("D_"))
     none = sum(1 for r in rows if r[0].startswith("N_"))
     print(f"{len(rows)} frame(s) with a live release call ({sum(int(r[4]) for r in rows)} call(s)), windows within "

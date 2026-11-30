@@ -51,6 +51,9 @@ jobs:
             ${{ runner.temp }}/first/relgoals/FD_*.v
             ${{ runner.temp }}/first/relgoals/FD_*.rc
             ${{ runner.temp }}/first/relgoals/FD_*.log
+            ${{ runner.temp }}/first/relgoals/GD_*.v
+            ${{ runner.temp }}/first/relgoals/GD_*.rc
+            ${{ runner.temp }}/first/relgoals/GD_*.log
             ${{ runner.temp }}/first/coqc.log
           retention-days: 14
           if-no-files-found: warn
