@@ -172,7 +172,7 @@ the row lists where it does not hold yet.
 
 ## Axiom ledger (the "Print Assumptions ⊆ standard" gate)
 
-The spine has 167 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
+The spine has 180 audited theorems; `proofs/check.sh` fails when this number differs from the measured count.
 
 Every theorem rests on **nothing but the kernel** — `Print Assumptions` reports
 *Closed under the global context* for all of them (no `Admitted`, no extra
@@ -256,6 +256,18 @@ fabricated row fails the gate). The table is a representative sample of the spin
 | `ftrace_safe` | FieldCert.v | Closed under the global context |
 | `fields_memory_safe` | FieldCert.v | Closed under the global context |
 | `check_fields_cert_sound` | FieldCert.v | Closed under the global context |
+| `path_sound` | GuardPath.v | Closed under the global context |
+| `acquire_alt_sound` | GuardAcquire.v | Closed under the global context |
+| `rcert_sound` | GuardAcquire.v | Closed under the global context |
+| `acquire_frame_sound` | GuardAcquireNone.v | Closed under the global context |
+| `acquire_none_sound` | GuardAcquireNone.v | Closed under the global context |
+| `release_sound` | GuardRelease.v | Closed under the global context |
+| `release_frame_sound` | GuardReleaseNone.v | Closed under the global context |
+| `release_none_sound` | GuardReleaseNone.v | Closed under the global context |
+| `release_refused_sound` | GuardReleaseNone.v | Closed under the global context |
+| `sigs_ok_sound` | GuardSigs.v | Closed under the global context |
+| `sigs_all_ok` | GuardSigs.v | Closed under the global context |
+| `path_false_refutes` | GuardPathFalse.v | Closed under the global context |
 
 ## Known limitations (what is NOT yet proven — recorded, not hidden)
 
@@ -620,6 +632,55 @@ rules take a load or a store to be an access of the one linear memory no
 other thread writes, and the kernel is shown neither section. Two forged
 modules (a second memory added; the memory made shared) are refused on every
 run. This is this script's reading of two sections, not a proof.
+
+RE-INJECTED MEMORY BUGS, TOLD APART BY FOUR RULES (`proofs/GuardPath.v`,
+`GuardAcquire.v`, `GuardAcquireNone.v`, `GuardRelease.v`,
+`GuardReleaseNone.v`, `GuardSigs.v`, `GuardView.v`). Twelve memory bugs this
+compiler once shipped are kept as patches that put each bug back, with the
+program that reproduced it. `scripts/check-history-replay-path-rule.sh`
+(nightly, `history-replay-nightly.yml`) re-injects one, emits the reproduction
+with and without the bug, and has the Rocq kernel judge both modules by four
+rules; the table in that script names the rule that accepts in the unpatched
+module what it does not accept in the module with the bug — ten of the twelve.
+What each rule's theorem says:
+the PATH rule reads a run of one function's bytes that ends in a load, a
+store, `memory.copy` or `memory.fill` as a path (compares the run aborts or
+branches on, arithmetic, the allocator's call) and `path_sound` says the
+range the path ends on lies in the payload of a block a local holds, by the
+length word the path read, or of a block the path itself allocated, by the
+size it asked for — as long as that block lies in the 32-bit address space,
+and trivially for a zero length;
+the ACQUIRE rule: every named acquire of a frame's record has its own call of
+the rc_inc routine that is handed the value the name stands for
+(`acquire_alt_sound`, `rcert_sound`), frozen into one judgment that either
+accepts the frame (`acquire_frame_sound`) or, the kernel having tried every
+window within its bound, says no certificates exist (`acquire_none_sound`);
+the RELEASE rule: every call of a release routine in a recorded frame is one
+recorded event that may be a release, handed what the event names
+(`release_sound`, `release_frame_sound`, `release_none_sound`,
+`release_refused_sound`); the arity of every callee the two rules step over
+is read by the kernel from the module's type, import and function sections
+(`sigs_ok_sound`, `sigs_all_ok`);
+the VIEW rule is a computation with no theorem: no function carries a value
+it read from a counted global, with no share, into a call that may rebind
+that global.
+Where a statement of the path rule is lost in the module with the bug,
+`proofs/fixtures/history-replay/refuted/` may hold a proof that the very
+statement is FALSE in one state (`path_false_refutes`, `GuardPathFalse.v`);
+fifteen are on file, and they are reported, not required.
+NOT PROVED, and trusted or simply open: every theorem above is about the
+rules' own reading of the bytes (a small machine that steps the run from an
+arbitrary state), and nothing in this tree ties that reading to the
+execution of the module; that the bytes are one function's run at one
+control depth, and which window and which certificate to try, are the
+cutters' proposals (`scripts/probe-path-rule/*.py`, untrusted: a missed
+proposal loses a statement and cannot get a false one accepted); the frames'
+records are the producer's, read by the cutters; that a rule TELLS a bug
+apart is a comparison of two modules made by the verdict scripts over the
+kernel's answers, not a statement the kernel proves of the module with the
+bug alone; "not accepted" is not "false" outside the fifteen refutations; and
+two of the twelve (#2395, a runtime routine with no record; #3538, a copied
+reference given no share) no rule tells apart.
 
 **The passes after the emitter.** A module ships after the stock-WASI
 transform (`crates/almide-wasi/src/lib.rs`: the `almide.*` imports become WASI

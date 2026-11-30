@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Turn cut_releases.py output into Rocq files, one per distinct statement.
+
+  release_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
+
+Both statements are GuardReleaseNone.v's, about one rule: the table of signatures is the one
+the kernel makes from the module's type, import and function sections, and every window is
+within W bytes (cut_releases.WINDOW).
+
+Per `RELEASE` line whose every call was given an event (<work>/D_<n>.v):
+
+  Example c : release_frame W [types] [imports] [funcs] <alloc> [release routines] [body]
+                            [events] [certificates] = true.
+
+Per `RELEASE` line with a call no event could be given and a refusal (<work>/N_<n>.v): the
+kernel finds every window and every event the listed calls may take, and is asked whether they
+are fewer than the calls,
+
+  Example c : release_refused W [types] [imports] [funcs] <alloc> [release routines] [body]
+                              [events] [calls] = true.
+
+(`release_refused_sound`: then no certificates at all make `release_frame` accept the frame.)
+A statement is written once and shared by the frames that state it.
+
+<work>/index.tsv has one line per frame with a live release call:
+
+  <goal: D_<n>, N_<n>, or `-` for a frame with neither> <label> <position> <function> <calls>
+  <calls given an event>
+"""
+import hashlib
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cut_releases as CR
+
+HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire GuardRelease GuardSigs GuardReleaseNone.\n"
+        "From Stdlib Require Import ZArith List.\nImport ListNotations.\nOpen Scope Z_scope.\n\n")
+NAMED = re.compile(r"^N(\d+):(L(\d+)|W(\d+)\.(\d+)|G(\d+)):(\d+)$")
+FREE = re.compile(r"^F(\d+)$")
+
+
+def holder(n):
+    """A certificate's holder as GuardRelease.v spells it."""
+    if n.group(3) is not None:
+        return f"RLocal {n.group(3)}"
+    if n.group(4) is not None:
+        return f"RWord {n.group(4)} {n.group(5)}"
+    return f"RGlobal {n.group(6)}"
+
+
+def numbers(text):
+    return all(b.isdigit() for b in text.split())
+
+
+def main():
+    work = sys.argv[1]
+    rows, known, count = [], {}, {"D": 0, "N": 0}
+    for arg in sys.argv[2:]:
+        label, path = arg.split("=", 1)
+        secs = None
+        for line in open(path, encoding="utf-8"):
+            t = line.split()
+            if not t or t[0] == "UNREAD":
+                continue
+            if t[0] == "SECTIONS" and line.count("|") == 3:
+                _, ty, im, fn = line.split("|")
+                if not (numbers(ty) and numbers(im) and numbers(fn)):
+                    sys.exit(f"{path}: a SECTIONS line is not numbers")
+                secs = "\n  ".join(f"[{'; '.join(x.split())}]" for x in (ty, im, fn))
+                continue
+            if t[0] != "RELEASE" or line.count("|") != 5:
+                sys.exit(f"{path}: not a cutter line: {line.strip()[:80]}")
+            if secs is None:
+                sys.exit(f"{path}: a RELEASE line before the SECTIONS line")
+            head, rels, evs, certs, body, refusal = line.split("|")
+            _, pos, func, alloc, placed = head.split()
+            got, calls = placed.split("/")
+            cs = certs.split()
+            if len(cs) != int(calls) or not numbers(body) or not numbers(rels) or not alloc.isdigit():
+                sys.exit(f"{path}: a RELEASE line is not numbers")
+            events = []
+            for e in evs.split():
+                if e == "-":
+                    events.append("None")
+                elif e.isdigit():
+                    events.append(f"Some {e}")
+                else:
+                    sys.exit(f"{path}: not an event: {e}")
+            frame = (f"{CR.WINDOW}%nat\n  {secs}\n  {alloc}\n  [{'; '.join(rels.split())}]\n  [{'; '.join(body.split())}]\n"
+                     f"  [{'; '.join(events)}]")
+            if "?" in cs:
+                xs = refusal.split()
+                if xs == ["-"]:
+                    rows.append(("-", label, pos, func, calls, got))
+                    continue
+                if not numbers(refusal) or not xs:
+                    sys.exit(f"{path}: not a refusal: {refusal.strip()[:80]}")
+                kind, stated = "N", f"release_refused {frame}\n  [{'; '.join(x + '%nat' for x in xs)}]"
+            else:
+                given = []
+                for c in cs:
+                    n, f = NAMED.match(c), FREE.match(c)
+                    if n:
+                        given.append(f"RNamed {n.group(1)}%nat ({holder(n)}) {n.group(7)}%nat")
+                    elif f:
+                        given.append(f"RFree {f.group(1)}%nat")
+                    else:
+                        sys.exit(f"{path}: not a certificate: {c}")
+                kind, stated = "D", f"release_frame {frame}\n  [{'; '.join(given)}]"
+            key = hashlib.sha256(stated.encode()).hexdigest()
+            if key not in known:
+                known[key] = f"{kind}_{count[kind]:05d}"
+                count[kind] += 1
+                with open(f"{work}/{known[key]}.v", "w", encoding="utf-8") as f:
+                    f.write(HEAD + f"Example c : {stated} = true.\nProof. vm_compute. reflexivity. Qed.\n")
+            rows.append((known[key], label, pos, func, calls, got))
+    with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write("\t".join(r) + "\n")
+    asked = sum(1 for r in rows if r[0].startswith("D_"))
+    none = sum(1 for r in rows if r[0].startswith("N_"))
+    print(f"{len(rows)} frame(s) with a live release call ({sum(int(r[4]) for r in rows)} call(s)), windows within "
+          f"{CR.WINDOW} bytes: {asked} with every call given an event ({count['D']} distinct statement(s)), "
+          f"{none} with a refusal to check ({count['N']} distinct statement(s)), {len(rows) - asked - none} with neither")
+
+
+if __name__ == "__main__":
+    main()

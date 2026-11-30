@@ -161,7 +161,13 @@
 # that one, the two arguments about the instruction set that are not
 # theorems, the three "the block is live / its length word" limits, and the
 # sharing discipline behind a held or a kept loop.
-# uncompensated_blind_ceiling = "59"
+# 2026-11-29: the history replay gate maps three limits it does not cover (a
+# memory bug with no replay patch; the re-injected #2395, which no rule tells
+# apart; and that its verdict compares two modules through the verdict scripts
+# and is not a statement the kernel proves of the module with the bug alone)
+# as UNCOMPENSATED: 59 -> 62. The same inventory reading: the gate is new, and
+# it names what it leaves open.
+# uncompensated_blind_ceiling = "62"
 #
 # History of the unverified ceiling: it moved 0 -> 2 when enumerating the
 # Almide gates (#2128) brought `output-parity` and `fuzz-track-record` INTO the
@@ -1928,3 +1934,17 @@ evidence = "#4006 landing (2026-11-24, GCE bm-1, develop feba294050): the unforg
 measures = "per corpus program (every .almd with a `main` under spec/, research/benchmark/perf/ and research/benchmark/exercises/), the class `almide verify <f> --mir` gives it — the v1 native render walls it, or almide-verify rejects a certificate of the MIR it rendered — against the shrink-only rows of proofs/native-walls.txt"
 varies = "2026-11-24 (#4006): the wall set is 13 programs on develop feba294050; the forged rows above read as one new wall and one stale row"
 blind = "a wall or rejection in a program the floor lists, judged by the Rocq kernel and the extracted checker too -> proofs/native-wall.sh"
+
+[[gate]]
+path = "scripts/check-history-replay-path-rule.sh"
+reads = "scalar"
+wired_by = ".github/workflows/history-replay-nightly.yml"
+class = "NEGATIVE_TESTED"
+evidence = "landing (2026-11-29, on develop ceb96874bc, no build): `selftest` forges eight logs and requires the judge to refuse each for its own reason — the rule the table names no longer tells the two modules apart; another rule does and the named one does not; the bug did not change the module; the patch no longer applies; an empty log; a rule gave no verdict; a replay the table marks `none` is told apart; the log is of another replay of the same bug — and to take three honest ones (a replay told apart, a replay no rule tells apart, and one where one of two patches of the name no longer applies and the other replays): 11 of 11 read as expected. The judge read the twelve job logs of run 46205165593 (the branch the rules were developed on, 7abbf9b31d, Rocq 9.3.0) as ok: ten told apart by the rule the table names, two by none. `applies` read ok on all twelve at develop ceb96874bc, where two older patches of proofs/fixtures/heap-check/reinject/ (2397-fused-fold-borrowed-result, ffi-region-write-without-bounds) do not apply; #2397 replays from its copy in proofs/fixtures/history-replay/. `selftest` and `applies` run first in every run of the workflow."
+measures = "per replay (twelve, the table in the script): whether the rule the table names accepts in the unpatched module what it does not accept in the module emitted with the bug re-injected, read from the VERDICT lines scripts/probe-replay-path-rule.sh prints (scripts/probe-path-rule/{path,acquire,view,release}_verdicts.py compute them from the Rocq kernel's exit code on each statement cut from the two modules); and whether each replay ran to its verdicts at all"
+varies = "the branch the rules were developed on: 0 of 12 told apart before the rules (2026-11-26), 9 of 12 on 2026-11-27, 10 of 12 from 2026-11-29 (run 46205165593: the path rule 4, the acquire rule 5, the view rule 1); inside that run the acquire rule accepted 4 of 4 frames in the unpatched module of #1786 and 0 of 4 in the module with the bug"
+blind = "a memory bug with no replay patch (twelve have one) -> UNCOMPENSATED; the re-injected #3538 (a copied reference that is given no share), which no rule tells apart -> scripts/check-memory-traps.sh; the re-injected #2395 (a runtime routine that has no record), which no rule tells apart -> UNCOMPENSATED; that a verdict compares two modules through the verdict scripts and is not a statement the kernel proves of the module with the bug alone -> UNCOMPENSATED"
+
+[[not_a_gate]]
+path = "scripts/probe-replay-path-rule.sh"
+reason = "the replay itself (run by scripts/check-history-replay-path-rule.sh replay): it re-injects one bug, emits the reproduction twice, asks the Rocq kernel and prints the VERDICT lines; it exits non-zero only when the proofs do not compile or the unpatched tree does not build, and judges nothing — the verdict over its lines is check-history-replay-path-rule.sh's"
