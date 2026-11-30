@@ -28,6 +28,10 @@
 #       statement not reached is code 97). Writes <dir>/rc-<shard>.tgz.
 #   scripts/probe-yardstick.sh sum   <dir>
 #       With the answers in place: each rule's totals, then the two columns.
+#   scripts/probe-yardstick.sh control <dir> <kept corpus dir> [<every>]
+#       A control of the rule about where an address came from: accesses the
+#       kernel listed inside an allocation are pushed past it in the module's
+#       bytes, and must be listed no more (see the mode below).
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -279,6 +283,9 @@ judge)
   else
     echo "== THE RULE ABOUT WHERE A VALUE CAME FROM DOES NOT COMPILE (its statements below are answered 'did not compile'):"; tail -n 30 "$OUT/coqc-prov.log"
   fi
+  # `judge <dir> compile 1`: the rules are compiled and nothing is asked (the `control` mode
+  # below compiles them this way).
+  if [ "$SHARD" = compile ]; then exit 0; fi
   # The module statements (PV_) are WATCHED for the memory they hold: a shard of an earlier run
   # was shut down with its runner while it asked them (no message: memory, by the look of it),
   # and a runner shut down loses every answer of its shard. `watched <seconds> <kilobytes> <log>
@@ -437,6 +444,60 @@ sum)
   python3 -I "$YARD/yard_sum.py" "$OUT" --except spec_ || exit 1
   ;;
 
+control)
+  # A control of the rule about where an address came from (proofs/GuardProv.v), on kept
+  # modules: every access the kernel listed as inside an allocation of a known size (under 100
+  # bytes, the access's offset one byte) gets the offset 127 in the module's bytes, the
+  # statement is made again of the changed module, and the kernel is asked both. It fails when
+  # an access pushed out is still listed, when an access not touched is lost, or when a
+  # statement of a changed module does not compile.
+  #   scripts/probe-yardstick.sh control <dir> <kept corpus dir (m/<name>.wasm, .anchors)> [<every nth module, default 8>]
+  CORPUS="${3:?control <dir> <kept corpus dir> [<every>]}"
+  EVERY="${4:-8}"
+  bash "$ROOT/scripts/probe-yardstick.sh" judge "$OUT" compile 1 || { echo "the rules do not compile"; exit 1; }
+  [ -f "$PROOFS/GuardProvClosed.vo" ] || { echo "the rule about where a value came from did not compile"; tail -n 30 "$OUT/coqc-prov.log"; exit 1; }
+  export CORPUS
+  find "$CORPUS/m" -name '*.wasm' | sort | awk -v e="$EVERY" 'NR % e == 1 || e == 1' > "$OUT/control-modules.txt"
+  echo "== control: $(wc -l < "$OUT/control-modules.txt" | tr -d ' ') of $(find "$CORPUS/m" -name '*.wasm' | wc -l | tr -d ' ') kept module(s) (every ${EVERY}th)"
+  mkdir -p "$OUT/control"
+  ctlone() {
+    local w="$1" lab d rc
+    lab="$(basename "${w%.wasm}")"
+    d="$OUT/control/$lab"; mkdir -p "$d/a" "$d/b" "$d/m"
+    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/a" --closed "$lab=$w,${w%.wasm}.anchors" > /dev/null 2>&1
+    [ -f "$d/a/PV_00000.v" ] || { echo "$lab nothing-to-state" > "$d/line"; return 0; }
+    python3 -I "$YARD/prov_control.py" tail "$d/a/PV_00000.v"
+    timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/a/PV_00000.v" > "$d/a/PV_00000.log" 2>&1; rc=$?
+    [ "$rc" -eq 0 ] || { echo "$lab unchanged-exit $rc" > "$d/line"; return 0; }
+    python3 -I "$YARD/prov_control.py" mutate "$TOOLS" "$w" "$d/a/PV_00000.log" "$d/m/x.wasm" > "$d/targets.txt"
+    cp "${w%.wasm}.anchors" "$d/m/x.anchors"
+    python3 -I "$YARD/prov_goals.py" "$TOOLS" "$d/b" --closed "$lab=$d/m/x.wasm,$d/m/x.anchors" > /dev/null 2>&1
+    [ -f "$d/b/PV_00000.v" ] || { echo "$lab changed-not-stated" > "$d/line"; return 0; }
+    python3 -I "$YARD/prov_control.py" tail "$d/b/PV_00000.v"
+    timeout "${MODULE_GOAL_SECONDS:-900}" coqc -Q "$PROOFS" AlmideTrust "$d/b/PV_00000.v" > "$d/b/PV_00000.log" 2>&1; rc=$?
+    echo "$lab changed-exit $rc $(python3 -I "$YARD/prov_control.py" judge "$d/a/PV_00000.log" "$d/targets.txt" "$d/b/PV_00000.log")" > "$d/line"
+  }
+  export -f ctlone
+  t0=$(date +%s)
+  xargs -P "${JOBS:-4}" -I{} bash -c 'ctlone "$1"' _ {} < "$OUT/control-modules.txt"
+  echo "== asked in $(( $(date +%s) - t0 )) s"
+  cat "$OUT"/control/*/line > "$OUT/control-lines.txt"
+  awk '
+    $2 == "changed-exit" { n++; e[$3]++; tg += $6; st += $8; ob += $10; ol += $12; next }
+    { other[$2 " " $3]++ }
+    END {
+      printf "== control: %d module(s) asked both ways; statements of the changed modules by exit code:", n
+      for (k in e) printf " %s: %d;", k, e[k]
+      printf "\n   accesses pushed past their allocation: %d; of them STILL LISTED: %d\n", tg, st
+      printf "   accesses listed and not touched: %d; of them LOST: %d\n", ob, ol
+      for (k in other) printf "   not asked both ways (%s): %d\n", k, other[k]
+      bad = st + ol
+      for (k in e) if (k != 0) bad += e[k]
+      if (n == 0 || tg == 0) { print "   !! the control pushed nothing: it shows nothing"; exit 1 }
+      exit (bad > 0 ? 1 : 0)
+    }' "$OUT/control-lines.txt" || { echo "THE CONTROL FAILED"; grep -h 'STILL LISTED' "$OUT"/control/*/line | head -n 10; exit 1; }
+  ;;
+
 *)
-  echo "usage: scripts/probe-yardstick.sh cut|gates|judge|sum <dir> ..."; exit 2 ;;
+  echo "usage: scripts/probe-yardstick.sh cut|gates|judge|sum|control <dir> ..."; exit 2 ;;
 esac
