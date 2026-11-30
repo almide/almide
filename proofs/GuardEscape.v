@@ -4,31 +4,38 @@
    GuardPathFalse.v shows a statement false in a state of GuardPath.v's
    machine: the path's own instructions, read off a window of bytes. That is
    the rule's side. The theorems the rule's acceptance stands on
-   (GuardPathAdequate.v's `adequate_same`) are about the reference run of
-   GuardWasmRef.v over the function's TREE; a refusal that stays on the
-   machine speaks of another thing than the acceptance does.
+   (GuardPathAdequate.v's `adequate`, `adequate_same`) are about the
+   reference run of GuardWasmRef.v over the function's TREE; a refusal that
+   stays on the machine speaks of another thing than the acceptance does.
 
    Here the refusal is put in the run's own terms. `escapes`: the tree gives
-   a path from byte `a` to the access at byte `p`, and there is a run of the
-   tree (a state to start in, answers of the calls it makes) that comes to
+   a path from byte `a` to the access at byte `p`; `suf` is the tree's own
+   list of instructions headed by the one at `a` (GuardWasmRef.v's `find`:
+   the rest of the block that instruction stands in); and there is a run of
+   `suf` (a state to start in, answers of the calls it makes) that comes to
    the access with its operands on the stack, in which the range read or
    written is NOT where the statement says: for `WLen h _`, not in the
    payload of the block local `h` points at, by the length word of ANY
    memory the run had; for `WFresh _`, not in the block of any call of the
    allocator the run made before the access.
 
+   When `a` is the function's first instruction, `suf` is the whole tree and
+   the run is a run of the function from its entry.
+
    `escapes_at`: the kernel makes that run itself and looks (a
    computation). `escapes_at_sound`: when it says `true`, there is such a
    run. `escapes_refutes`: then the statement is one the rule cannot have
-   accepted for this path (`path_vc` fails), by `adequate_same` read the
-   other way round.
+   accepted for this path (`path_vc` fails): `adequate`, which says of an
+   accepted statement that EVERY run of `suf` bears it out, read the other
+   way round.
 
    What this does NOT say:
      - that the state the run starts in is one a run of the whole MODULE
-       reaches. It is a state written down: locals, a memory given as
-       bytes, the answers of the calls. Whether it is a heap the language's
-       runtime could have built is said in words beside each use, not
-       proved.
+       reaches, nor (when the path starts inside the function) one a run of
+       the function reaches at `a`. It is a state written down: locals, a
+       memory given as bytes, the answers of the calls. Whether it is a
+       heap the language's runtime could have built is said in words beside
+       each use, not proved.
      - that every false statement has such a run within the fuel given.
      - anything of a statement the tree gives no path for. *)
 
@@ -104,6 +111,31 @@ Proof.
     exact (outsideb_not_inside _ _ _ _ H Hi).
 Qed.
 
+(* The list `find` gives is headed by the instruction at `a`: looked for
+   again in that list, it is found at once. *)
+Lemma find_self : forall fuel a ns suf,
+  find fuel a ns = Some suf -> find 1 a suf = Some suf.
+Proof.
+  induction fuel as [|f IH]; intros a ns suf H; cbn [find] in H; [discriminate H |].
+  destruct ns as [|n r]; [discriminate H |].
+  destruct (Nat.eqb (npos n) a) eqn:E.
+  - injection H as <-. cbn [find]. rewrite E. reflexivity.
+  - destruct n as [pos i | pos res body | pos res body | pos res he thn els | pos l | pos l
+                  | pos ls d | pos | pos | pos fx np nr | pos np nr wm];
+      cbv beta iota in H; try exact (IH a r suf H).
+    + destruct (find f a body) as [s0|] eqn:Eb.
+      * injection H as <-. exact (IH a body s0 Eb).
+      * exact (IH a r suf H).
+    + destruct (find f a body) as [s0|] eqn:Eb.
+      * injection H as <-. exact (IH a body s0 Eb).
+      * exact (IH a r suf H).
+    + destruct (find f a thn) as [s0|] eqn:Et.
+      * injection H as <-. exact (IH a thn s0 Et).
+      * destruct (find f a els) as [s1|] eqn:Ee.
+        -- injection H as <-. exact (IH a els s1 Ee).
+        -- exact (IH a r suf H).
+Qed.
+
 (* ── the statement, and the computation that finds it ── *)
 
 Section Escape.
@@ -113,56 +145,65 @@ Variable bo : Z -> Z -> Z -> Z.
 Variable O : orc.
 
 Definition escapes (alloc : Z) (tree : list node) (a p : nat) (dst : bool) (w : why) : Prop :=
-  exists ws fi,
-    tree_reading alloc a p tree = WFound ws fi
+  exists suf ws fi,
+    find (fuel_of tree) a tree = Some suf
+    /\ has p suf = true
+    /\ walk false alloc p (fuel_of tree) suf [] = WFound ws fi
     /\ exists fuel s tr o x lo n,
-         run uo bo O fuel tree s = (tr, o)
+         run uo bo O fuel suf s = (tr, o)
          /\ In (p, x) tr
          /\ (needs fi <= length (cstk x))%nat
          /\ crange fi dst (cstk x) = Some (lo, n)
-         /\ ~ says O alloc tree (now_mem ws) w tr x lo n.
+         /\ ~ says O alloc suf (now_mem ws) w tr x lo n.
 
 (* A state of the trace at the access, with its operands, whose range no
    state of the trace bears out. *)
-Definition escape_here (alloc : Z) (tree : list node) (p : nat) (fi : fin) (dst : bool) (w : why)
+Definition escape_here (alloc : Z) (ns : list node) (p : nat) (fi : fin) (dst : bool) (w : why)
                        (tr : trace) (px : nat * cst) : bool :=
   Nat.eqb (fst px) p
   && (needs fi <=? length (cstk (snd px)))%nat
   && match crange fi dst (cstk (snd px)) with
-     | Some (lo, n) => escapesb O alloc tree w tr (snd px) lo n
+     | Some (lo, n) => escapesb O alloc ns w tr (snd px) lo n
      | None => false
      end.
 
 Definition escapes_at (alloc : Z) (tree : list node) (a p : nat) (dst : bool) (w : why)
                       (fuel : nat) (s : cst) : bool :=
-  match tree_reading alloc a p tree with
-  | WFound _ fi =>
-      let tr := fst (run uo bo O fuel tree s) in
-      existsb (escape_here alloc tree p fi dst w tr) tr
-  | _ => false
+  match find (fuel_of tree) a tree with
+  | Some suf =>
+      has p suf
+      && match walk false alloc p (fuel_of tree) suf [] with
+         | WFound _ fi =>
+             let tr := fst (run uo bo O fuel suf s) in
+             existsb (escape_here alloc suf p fi dst w tr) tr
+         | _ => false
+         end
+  | None => false
   end.
 
 Theorem escapes_at_sound : forall alloc tree a p dst w fuel s,
   escapes_at alloc tree a p dst w fuel s = true -> escapes alloc tree a p dst w.
 Proof.
   intros alloc tree a p dst w fuel s H. unfold escapes_at in H.
-  destruct (tree_reading alloc a p tree) as [ws fi | acc |] eqn:Et; try discriminate H.
-  destruct (run uo bo O fuel tree s) as [tr o] eqn:Er. cbn [fst] in H.
+  destruct (find (fuel_of tree) a tree) as [suf |] eqn:Ef; [| discriminate H].
+  apply andb_prop in H. destruct H as [Eh H].
+  destruct (walk false alloc p (fuel_of tree) suf []) as [ws fi | acc |] eqn:Ew; try discriminate H.
+  destruct (run uo bo O fuel suf s) as [tr o] eqn:Er. cbn [fst] in H.
   apply existsb_exists in H. destruct H as ([q x] & Hin & Hh).
   unfold escape_here in Hh. cbn [fst snd] in Hh.
   apply andb_prop in Hh. destruct Hh as [Hh H3].
   apply andb_prop in Hh. destruct Hh as [H1 H2].
   apply Nat.eqb_eq in H1. subst q. apply Nat.leb_le in H2.
   destruct (crange fi dst (cstk x)) as [[lo n] |] eqn:Ec; [| discriminate H3].
-  exists ws, fi. split; [exact Et |].
+  exists suf, ws, fi. refine (conj Ef (conj Eh (conj Ew _))).
   exists fuel, s, tr, o, x, lo, n.
   refine (conj Er (conj Hin (conj H2 (conj Ec _)))).
-  exact (escapesb_not_says O alloc tree (now_mem ws) w tr x lo n H3).
+  exact (escapesb_not_says O alloc suf (now_mem ws) w tr x lo n H3).
 Qed.
 
 (* A statement with such a run is not one the rule accepted for this path:
-   `adequate_same` says of an accepted statement that EVERY run bears it
-   out. *)
+   `adequate` says of an accepted statement that EVERY run of the list
+   headed by the path's first instruction bears it out. *)
 Theorem escapes_refutes : forall alloc a p tree bs rest dst w,
   incb (poss tree) = true ->
   same_reading alloc a p tree bs rest ->
@@ -170,12 +211,15 @@ Theorem escapes_refutes : forall alloc a p tree bs rest dst w,
   ~ path_vc alloc bs rest dst w.
 Proof.
   intros alloc a p tree bs rest dst w Hinc Hsame He Hvc.
-  destruct He as (ws & fi & Ht & fuel & s & tr & o & x & lo & n & Hr & Hx & Hlen & Hc & Hn).
-  destruct (adequate_same alloc a p tree bs rest dst w Hinc Hsame Hvc) as (ws' & fi' & Hd & Hall).
+  destruct He as (suf & ws & fi & Ef & Eh & Ew & fuel & s & tr & o & x & lo & n
+                  & Hr & Hx & Hlen & Hc & Hn).
   destruct Hsame as (ws2 & fi2 & Ht2 & Hd2).
-  rewrite Ht in Ht2. injection Ht2 as E1 E2. subst ws2 fi2.
-  rewrite Hd in Hd2. injection Hd2 as E1 E2. subst ws' fi'.
-  destruct (Hall uo bo O fuel s tr o Hr x Hx Hlen) as (lo' & n' & Hc' & Hs).
+  unfold tree_reading in Ht2. rewrite Ef, Eh, Ew in Ht2. injection Ht2 as E1 E2. subst ws2 fi2.
+  unfold path_vc in Hvc. rewrite Hd2 in Hvc.
+  destruct (pplan ws fi dst w) as [pl|] eqn:Ep; [| contradiction].
+  destruct (adequate uo bo O false alloc p fuel suf s tr o 1%nat a suf (fuel_of tree) ws fi dst w pl
+              Hr (find_nodup _ _ _ _ Ef (incb_nodup _ Hinc)) (find_self _ _ _ _ Ef) Eh Ew Ep Hvc
+              x Hx Hlen) as (lo' & n' & Hc' & Hs).
   rewrite Hc in Hc'. injection Hc' as E1 E2. subst lo' n'.
   exact (Hn Hs).
 Qed.
@@ -269,3 +313,20 @@ Proof. vm_compute. reflexivity. Qed.
 Example the_long_copy_reads_past_its_source :
   escapes uo_real bo_real (quiet (image_of ex_img) 1000) 7 ex_long_tree 0 26 false (WLen 0 0).
 Proof. apply (escapes_run_sound 7 ex_long_tree 0 26 false (WLen 0 0) 100 [(0, 16)]). vm_compute. reflexivity. Qed.
+
+(* A path that starts INSIDE the function. The same long copy after an
+   instruction that never returns unless local 3 is zero:
+
+     local.get 3 ; if ; unreachable ; end ; <the long copy>
+
+   The path from the copy's first instruction (byte 6) to the copy (byte
+   32) is a path of the tree, and the list headed by byte 6, run from the
+   state above, escapes: nothing is said of how a run of the function
+   comes to byte 6. *)
+Definition ex_inner : list Z := [ 32; 3; 4; 64; 0; 11 ] ++ ex_long.
+
+Definition ex_inner_tree : list node := tree_or_nil ex_types [] ex_funcs (ex_inner ++ [11]).
+
+Example a_path_from_inside_the_function_escapes :
+  escapes uo_real bo_real (quiet (image_of ex_img) 1000) 7 ex_inner_tree 6 32 true (WFresh 0).
+Proof. apply (escapes_run_sound 7 ex_inner_tree 6 32 true (WFresh 0) 100 [(0, 16)]). vm_compute. reflexivity. Qed.

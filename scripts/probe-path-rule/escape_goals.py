@@ -29,8 +29,11 @@ Untrusted: it only writes what the kernel is asked. <out.v> always compiles and 
   ESC module | not-module          (after escapes) `function_escapes <the module's bytes> ...`:
                                    the tree is the kernel's own reading of the module's bytes
 
-The run starts at the function's first instruction. When the path starts later, the state the
-refutation names is not the function's entry state and `no-escape` says nothing.
+The run is of the tree's own list of instructions headed by the path's first (GuardEscape.v's
+`escapes`: the rest of the block that instruction stands in), from the state the refutation
+names for the path's first instruction. When the path starts at byte 0 that is a run of the
+function from its entry; when it starts later, nothing is said of how a run of the function
+comes there in that state.
 
 Prints one line: `asked` and the byte the path starts at, or why nothing was written.
 """
