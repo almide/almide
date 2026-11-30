@@ -137,7 +137,17 @@ def main():
                 "        else idtac \"ESC\" \"no-escape\")\n"
                 "  else idtac \"ESC\" \"not-apart\".\n"
                 "  exact I.\nQed.\n")
-    print(f"asked: function {func}, the path starts at byte {a}, the access is at byte {p}")
+    # The answers of the calls leave the memory the image: a call that comes after a store undoes
+    # it in the run asked for. Read off the instructions between the path's first and the access
+    # in their order (a stand-in for the path; said, not proved).
+    stored, undone = False, 0
+    for x in ins[first:at]:
+        if 0x36 <= x.op <= 0x3E or (x.op == 0xFC and x.sub in (10, 11)):
+            stored = True
+        elif x.op in (0x10, 0x11) and stored:
+            undone += 1
+    print(f"asked: function {func}, the path starts at byte {a}, the access is at byte {p}; "
+          f"calls that come after a store on the way (their answer undoes it): {undone}")
 
 
 if __name__ == "__main__":
