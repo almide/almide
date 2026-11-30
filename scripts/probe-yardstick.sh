@@ -32,6 +32,10 @@
 #       A control of the rule about where an address came from: accesses the
 #       kernel listed inside an allocation are pushed past it in the module's
 #       bytes, and must be listed no more (see the mode below).
+#   scripts/probe-yardstick.sh reprov <dir> <kept corpus dir>
+#       With an earlier run's statements and answers unpacked in <dir>: the
+#       module statements (PV_) alone are written again with this revision's
+#       rule and asked again; every other rule's answers stay that run's.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -379,7 +383,9 @@ HELD
     find "$OUT/headerfresh" -maxdepth 1 -name 'HF_*.v' 2>/dev/null
     find "$OUT/through" -maxdepth 1 -name 'PT_*.v' 2>/dev/null
     find "$OUT/prov" -maxdepth 1 -name 'PV_*.v' 2>/dev/null ) | sort \
-    | awk -v s="$SHARD" -v of="$OF" '{ n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
+    | awk -v s="$SHARD" -v of="$OF" -v only="${ONLY_PROV:-}" '
+        only != "" && $0 !~ /\/PV_[0-9]*\.v$/ { next }      # `reprov`: the module statements alone
+        { n = $0; sub(/.*_/, "", n); sub(/\.v$/, "", n); if ((n + 0) % of == s) print }' > "$OUT/mine-$SHARD.txt"
   echo "== shard $SHARD of $OF: $(wc -l < "$OUT/mine-$SHARD.txt" | tr -d ' ') statement(s)"
   t0=$(date +%s)
   xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {} < "$OUT/mine-$SHARD.txt"
@@ -498,6 +504,46 @@ control)
     }' "$OUT/control-lines.txt" || { echo "THE CONTROL FAILED"; grep -h 'STILL LISTED' "$OUT"/control/*/line | head -n 10; exit 1; }
   ;;
 
+reprov)
+  # The module statements (PV_: where the address of a load or a store came from,
+  # proofs/GuardProv.v) written and asked AGAIN with this revision's rule, of the kept corpus of
+  # an earlier run whose statements and answers are unpacked in <dir>. Every other rule's
+  # statements and answers stay that run's, so the totals after this differ from that run's in
+  # the module statements' rows alone. The earlier module statements and their answers are moved
+  # to <dir>/prov-before; nothing is deleted. The heap's start each statement names is read
+  # again from the kept module (cut_static.py), the way the `cut` mode reads it.
+  #   scripts/probe-yardstick.sh reprov <dir> <kept corpus dir (m/<name>.wasm, .anchors)>
+  CORPUS="${3:?reprov <dir> <kept corpus dir>}"
+  [ -f "$OUT/modules.tsv" ] || { echo "no modules.tsv in $OUT: the earlier run's statements are not unpacked there"; exit 1; }
+  [ ! -e "$OUT/prov-before" ] || { echo "$OUT/prov-before exists: this directory was asked again already"; exit 1; }
+  if [ -d "$OUT/prov" ]; then mv "$OUT/prov" "$OUT/prov-before"; fi
+  before="$(find "$OUT/prov-before" -maxdepth 1 -name 'PV_*.v' 2>/dev/null | wc -l | tr -d ' ')"
+  mkdir -p "$OUT/prov" "$OUT/stc-again" "$OUT/st-again"
+  export CORPUS
+  stone() {
+    local n="$1"
+    timeout "${DRAFT_SECONDS:-300}" python3 -I "$TOOLS/cut_static.py" "$CORPUS/m/$n.wasm" "$CORPUS/m/$n.anchors" \
+      > "$OUT/stc-again/$n.cut" 2> "$OUT/st-again/$n.err" || { : > "$OUT/stc-again/$n.cut"; echo failed > "$OUT/st-again/$n.failed"; }
+  }
+  export -f stone
+  t0=$(date +%s)
+  awk -F'\t' '$3 == "ok" { print $1 }' "$OUT/modules.tsv" > "$OUT/reprov-modules.txt"
+  xargs -P "${JOBS:-4}" -I{} bash -c 'stone "$1"' _ {} < "$OUT/reprov-modules.txt"
+  PROVS=(); absent=0
+  while IFS= read -r n; do
+    if [ ! -f "$CORPUS/m/$n.wasm" ] || [ ! -f "$CORPUS/m/$n.anchors" ]; then absent=$((absent + 1)); continue; fi
+    PROVS+=("$n=$CORPUS/m/$n.wasm,$CORPUS/m/$n.anchors,$OUT/stc-again/$n.cut")
+  done < "$OUT/reprov-modules.txt"
+  echo "== asked again: $(wc -l < "$OUT/reprov-modules.txt" | tr -d ' ') module(s) the earlier run cut (it wrote $before module statement(s)); not in the kept corpus: $absent; the heap's start not read again (the statement then names none): $(find "$OUT/st-again" -name '*.failed' | wc -l | tr -d ' '); read in $(( $(date +%s) - t0 )) s"
+  [ "${#PROVS[@]}" -gt 0 ] || { echo "nothing to state"; exit 1; }
+  [ "$absent" -eq 0 ] || { echo "the kept corpus is not the earlier run's"; exit 1; }
+  python3 -I "$YARD/prov_goals.py" "$TOOLS" "$OUT/prov" --closed "${PROVS[@]}" | sed 's/^/   /' || exit 1
+  [ -s "$OUT/prov/index.tsv" ] || { echo "no module statement was written"; exit 1; }
+  git -C "$ROOT" rev-parse HEAD > "$OUT/revision-reprov.txt"
+  echo "== module statements written again at revision $(cat "$OUT/revision-reprov.txt"): $(find "$OUT/prov" -maxdepth 1 -name 'PV_*.v' | wc -l | tr -d ' ')"
+  ONLY_PROV=1 bash "$ROOT/scripts/probe-yardstick.sh" judge "$OUT" 0 1 || exit 1
+  ;;
+
 *)
-  echo "usage: scripts/probe-yardstick.sh cut|gates|judge|sum|control <dir> ..."; exit 2 ;;
+  echo "usage: scripts/probe-yardstick.sh cut|gates|judge|sum|control|reprov <dir> ..."; exit 2 ;;
 esac
