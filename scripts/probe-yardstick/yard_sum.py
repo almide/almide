@@ -483,6 +483,9 @@ def main():
     if status[TREE_STATIC] or status[TREE_HEADER] or status[TREE_FRESH] or status[TREE_PATH]:
         ts, th, tf, tp = judged(TREE_STATIC), judged(TREE_HEADER), judged(TREE_FRESH), judged(TREE_PATH)
         print("\n== the four rules asked of the function's tree (in no table above)")
+        print("   NOT TIED TO THE MODULE IN THE STATEMENT: the tree is the one the kernel reads from the type, import and "
+              "function sections and the body THE CUTTER PRINTED (as every statement of this run is about bytes the "
+              "cutter printed); the heap's start and `the local is a parameter` are the cutter's reading too")
         print(f"   {'check':<40} {'proposed':>9} {'accepted':>9} {'not accepted':>13} {'out of time':>12}")
         for r in (TREE_STATIC, TREE_HEADER, TREE_FRESH, TREE_PATH):
             c = collections.Counter(status[r].values())
