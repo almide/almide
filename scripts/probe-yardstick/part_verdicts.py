@@ -3,15 +3,16 @@
 
   part_verdicts.py <dir>
 
-Reads <dir>/index.tsv (PT_<number>, label, print|copy, function, position, loads and stores in
-it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and <dir>/PT_<number>.log
-(what it printed: the list PV of `(function, descriptor, area's address, true|false)` and the
-list CV of `(function, true|false)`). A function counts when its module's file compiled to the
-end and its list has it with `true`: then, by proofs/GuardPartPrint.v's `prints_all_sound` or
-proofs/GuardPartCopy.v's `copies_all_sound`, the tree the kernel reads from the module for that
-function IS the tree the routine's theorem is proved about.
+Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat, function, position, loads and
+stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
+<dir>/PT_<number>.log (what it printed: the list PV of `(function, descriptor, area's address,
+true|false)`, the list CV of `(function, true|false)` and the list JV of `(function, the function
+it calls, true|false)`). A function counts when its module's file compiled to the end and its list
+has it with `true`: then, by proofs/GuardPartPrint.v's `prints_all_sound`, proofs/GuardPartCopy.v's
+`copies_all_sound` or proofs/GuardPartConcat.v's `concats_all_sound`, the tree the kernel reads
+from the module for that function IS the tree the routine's theorem is proved about.
 
-Writes <dir>/bodies-print.tsv and <dir>/bodies-copy.tsv:
+Writes <dir>/bodies-print.tsv, <dir>/bodies-copy.tsv and <dir>/bodies-concat.tsv:
   <label>  <function>  <loads and stores>  <position>
 per such function (the shape yard_sum.py reads a row of bodies in).
 
@@ -27,11 +28,14 @@ import sys
 
 PROW = re.compile(r"\((\d+),(\d+),(\d+),(true|false)\)")
 CROW = re.compile(r"\((\d+),(true|false)\)")
+JROW = re.compile(r"\((\d+),(\d+),(true|false)\)")
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
-         "copy": ["threshold", "eight", "load-offset", "branch", "step"]}
+         "copy": ["threshold", "eight", "load-offset", "branch", "step"],
+         "concat": ["length-offset", "header", "threshold", "branch", "second-length"]}
 WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `print_hands`)",
-        "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)"}
+        "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)",
+        "concat": "the routine that joins two strings (proofs/GuardPartConcat.v, `concat_ends`)"}
 
 
 def answers(d, goal):
@@ -48,6 +52,7 @@ def answers(d, goal):
         text = ""
     out = {("print", int(m.group(1))): m.group(4) == "true" for m in PROW.finditer(text)}
     out.update({("copy", int(m.group(1))): m.group(2) == "true" for m in CROW.finditer(text)})
+    out.update({("concat", int(m.group(1))): m.group(3) == "true" for m in JROW.finditer(text)})
     return rc, out
 
 

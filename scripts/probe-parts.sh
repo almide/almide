@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Probe only, not a gate: two runtime routines whose BODY is proved on the
-# reference run (proofs/GuardPartPrint.v, proofs/GuardPartCopy.v), on kept modules.
+# Probe only, not a gate: three runtime routines whose BODY is proved on the
+# reference run (proofs/GuardPartPrint.v, proofs/GuardPartCopy.v,
+# proofs/GuardPartConcat.v), on kept modules.
 #
 # The four proven routines of the spine are each read into a small language of
 # their own. Here the routine is the tree GuardFunction.v's `module_tree` reads
 # from the module's own bytes, and the theorem is about GuardWasmRef.v's run of
 # that tree: the routine that prints a line hands the host a slice inside the
 # string it was called with and then a newline; the routine that copies bytes
-# leaves the destination's bytes the source's and every other byte as it was.
+# leaves the destination's bytes the source's and every other byte as it was;
+# the routine that joins two strings leaves the first's bytes and then the
+# second's past the header of what the function it called returned.
 # This asks the kernel, per kept module, which of its functions ARE those trees
-# (`prints_all`, `copies_all`). The scripts under scripts/probe-yardstick/
+# (`prints_all`, `copies_all`, `concats_all`). The scripts under scripts/probe-yardstick/
 # (part_goals.py, part_verdicts.py) choose what to ask and count the answers.
 #
 #   scripts/probe-parts.sh <dir> <kept corpus dir (m/<name>.wasm)>
 #
-# The two files stand on the yardstick's chain (through proofs/GuardProvClosed.v):
+# The three files stand on the yardstick's chain (through proofs/GuardProvClosed.v):
 # this is run after `scripts/probe-yardstick.sh reprov` or `judge` has compiled it
 # in proofs/. PART_GOAL_SECONDS (a module's statement, default 300), JOBS,
 # PART_MUTANTS (<n>: every <n>th module is asked again with one byte of every
@@ -35,13 +38,14 @@ export LIMIT="${PART_GOAL_SECONDS:-300}"
 
 [ -f proofs/GuardProvClosed.vo ] || { echo "proofs/GuardProvClosed.vo is not there: the yardstick's chain is compiled first (scripts/probe-yardstick.sh reprov or judge)"; exit 1; }
 t0=$(date +%s)
-if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTrust GuardPartCopy.v) > "$OUT/coqc-part.log" 2>&1; then
-  echo "proofs/GuardPartPrint.v or GuardPartCopy.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
+if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTrust GuardPartCopy.v \
+        && coqc -Q . AlmideTrust GuardPartConcat.v) > "$OUT/coqc-part.log" 2>&1; then
+  echo "proofs/GuardPartPrint.v, GuardPartCopy.v or GuardPartConcat.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
 fi
-echo "== proofs/GuardPartPrint.v and GuardPartCopy.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "   what their six closing theorems stand on (\`Print Assumptions\`: print_hands, module_print_hands, prints_all_sound, copy_ends, module_copy_ends, copies_all_sound):"
+echo "== proofs/GuardPartPrint.v, GuardPartCopy.v and GuardPartConcat.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what their nine closing theorems stand on (\`Print Assumptions\`: print_hands, module_print_hands, prints_all_sound, copy_ends, module_copy_ends, copies_all_sound, concat_ends, module_concat_ends, concats_all_sound):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's/^/   /'
-if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 6 ]; then
+if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 9 ]; then
   echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
 fi
 

@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""Statements for proofs/GuardPartPrint.v and proofs/GuardPartCopy.v, one file per module: which
-functions of the module are the routine that prints a line (crates/almide-wasi/src/wasi_shims.rs,
-`shim_print`) and which are the routine that copies bytes.
+"""Statements for proofs/GuardPartPrint.v, proofs/GuardPartCopy.v and proofs/GuardPartConcat.v, one
+file per module: which functions of the module are the routine that prints a line
+(crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies bytes, and
+which are the routine that joins two strings.
 
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and TWO computations:
+holds the module's own bytes and THREE computations:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
   Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
   Definition CCANDS : list Z := [<function>; ...].
   Definition CV := Eval vm_compute in (copies_all wasm CCANDS).
+  Definition JCANDS : list (Z * Z) := [(<function>, <the function it calls>); ...].
+  Definition JV := Eval vm_compute in (concats_all wasm JCANDS).
 
-`prints_all` and `copies_all` have the kernel read the module's trees from its bytes
-(GuardFunction.v's `module_tree`) and compare each candidate's tree, instruction by instruction,
-with `print_tree <descriptor> <area's address>` or `copy_tree`: the trees `print_hands` and
-`copy_ends` are proved about, on the reference run. A `true` is, by `prints_all_sound` or
-`copies_all_sound`, `module_prints wasm f fd park` or `module_copies wasm f`.
+`prints_all`, `copies_all` and `concats_all` have the kernel read the module's trees from its
+bytes (GuardFunction.v's `module_tree`) and compare each candidate's tree, instruction by
+instruction, with `print_tree <descriptor> <area's address>`, `copy_tree` or
+`concat_tree <the function it calls>`: the trees `print_hands`, `copy_ends` and `concat_ends` are
+proved about, on the reference run. A `true` is, by `prints_all_sound`, `copies_all_sound` or
+`concats_all_sound`, `module_prints wasm f fd park`, `module_copies wasm f` or
+`module_concats wasm f c`.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
 numbers): by the number of parameters and of instructions and the first instructions. A wrong
@@ -28,7 +33,7 @@ place kept), once per kind of change. Every candidate must then be answered `fal
 (part_verdicts.py checks that).
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat  <function>  <position>  <loads and stores>
 """
 import sys
 
@@ -47,7 +52,7 @@ ACCESS = {0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33
 CHUNK = 4096
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy.
+  GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -55,10 +60,14 @@ Open Scope Z_scope.
 # print: 14 the second `i32.const 65536`; 17 `i32.store offset=4`; 6 the first `br_if 1`;
 #        22 the first `call 0`; 42 `i32.store8 offset=24`.
 # copy:  1 `i32.const 16`; 11 `i32.const 8`; 16 `i64.load offset=0`; 51 `br_if 1`; 57 `i32.const 1`.
+# concat: 1 `i32.load offset=4` (the first length); 21 `i32.const 12` (past the result's header);
+#        29 `i32.const 16`; 41 `br_if 1`; 105 `local.get 3` (the second copy's length).
 KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1), ("callee", 22, -1),
                    ("newline-offset", 42, -1)],
          "copy": [("threshold", 1, -1), ("eight", 11, -1), ("load-offset", 16, -1), ("branch", 51, -1),
-                  ("step", 57, -1)]}
+                  ("step", 57, -1)],
+         "concat": [("length-offset", 1, -1), ("header", 21, -1), ("threshold", 29, -1), ("branch", 41, -1),
+                    ("second-length", 105, -1)]}
 
 
 def lit(bs):
@@ -80,6 +89,10 @@ def candidates(m):
         elif (len(ins) == 74 and np_ == 3 and (ins[0].op, ins[0].imm) == (0x20, 2)
               and (ins[1].op, ins[1].imm) == (0x41, 16) and ins[71].op == 0xFC):
             out.append(("copy", k, m.nimp + k, ins, None, None))
+        elif (len(ins) == 110 and np_ == 2 and (ins[0].op, ins[0].imm) == (0x20, 0)
+              and (ins[1].op, ins[2].op, ins[2].imm) == (0x28, 0x21, 2) and ins[18].op == 0x10
+              and isinstance(ins[18].imm, int) and ins[61].op == 0xFC and ins[106].op == 0xFC):
+            out.append(("concat", k, m.nimp + k, ins, ins[18].imm, None))    # (.., the function it calls, -)
     return out
 
 
@@ -87,6 +100,7 @@ def write(path, data, cs):
     chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
     pc = [(f, fd, park) for kind, _k, f, _i, fd, park in cs if kind == "print"]
     cc = [f for kind, _k, f, _i, _fd, _park in cs if kind == "copy"]
+    jc = [(f, callee) for kind, _k, f, _i, callee, _park in cs if kind == "concat"]
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -100,13 +114,20 @@ def write(path, data, cs):
         o.write("Definition CV : list (Z * bool) := Eval vm_compute in (copies_all wasm CCANDS).\n")
         o.write("Example cv_ok : copies_all wasm CCANDS = CV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) CV). Qed.\n")
-        o.write("Eval vm_compute in PV.\nEval vm_compute in CV.\n")
+        o.write("Definition JCANDS : list (Z * Z) := "
+                + ("[" + "; ".join(f"({f}, {c})" for f, c in jc) + "]" if jc else "(@nil (Z * Z))") + ".\n")
+        o.write("Definition JV : list (Z * Z * bool) := Eval vm_compute in (concats_all wasm JCANDS).\n")
+        o.write("Example jv_ok : concats_all wasm JCANDS = JV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) JV). Qed.\n")
+        # the three lists' rows differ in how many numbers stand before the answer (3, 1, 2), which
+        # is how part_verdicts.py tells them apart
+        o.write("Eval vm_compute in PV.\nEval vm_compute in CV.\nEval vm_compute in JV.\n")
 
 
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -135,7 +156,7 @@ def main():
                         x = ins[at]
                         b[x.at + which if which >= 0 else x.end + which] ^= 0x01
                     write(f"{out}/{goal}_M{j}.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}"
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 
