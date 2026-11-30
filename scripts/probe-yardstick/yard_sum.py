@@ -640,6 +640,49 @@ def main():
             if len(rows_) > 18:
                 print(f"      ... {len(rows_) - 18} more kind(s), {sum(n for _, n in rows_[18:])} access(es)")
 
+    # ── a drafting list: which bodies hold the loads and stores no row holds ──
+    # The functions are grouped by SHAPE: the same loads and stores at the same instructions, in
+    # the same column (two bodies that differ only in the functions they call and the globals
+    # they name have one shape; so may two unrelated small bodies: the grouping is this
+    # script's, and no count above reads it). Per shape: how many functions ship it, how many
+    # of their loads and stores the rows above hold (tiers 1 to 3, the tree rules, the fifth),
+    # and where the address of the others leads (reach_list.py's reading).
+    if reach_all:
+        held = (proven | t2 | t3 | judged(TREE_STATIC) | judged(TREE_HEADER) | judged(TREE_FRESH) | judged(TREE_PATH)
+                | judged(TREE_PROV))
+        of_fn = collections.defaultdict(list)
+        for k in cls:
+            of_fn[(k[0], k[1])].append(k)
+        shapes = collections.defaultdict(list)
+        for f, ks in of_fn.items():
+            shapes[(col_of.get(f), tuple(sorted((k[2], kind[k]) for k in ks)))].append(f)
+        rows_ = []
+        for (col, sig), fs in shapes.items():
+            ks = [k for f in fs for k in of_fn[f]]
+            un = [k for k in ks if k not in held]
+            if un:
+                rows_.append((len(un), col, len(sig), fs, len(ks), un))
+        rows_.sort(key=lambda r: (-r[0], r[3][0]))
+        left = sum(r[0] for r in rows_)
+        print(f"\n== NOT JUDGED BY ANYTHING, a drafting list: the {len(rows_)} shape(s) of function (the same loads and "
+              f"stores at the same instructions) with a load or a store no row above holds; they hold all {left} such, "
+              "the most first")
+        print("   not held  cumulative  column    functions  accesses each  held   an example (module/function)  "
+              "where the address of the ones not held leads")
+        cum = 0
+        for un_n, col, each, fs, all_n, un in rows_[:40]:
+            cum += un_n
+            c = collections.Counter(reach_all.get(k, ("-", "not listed")) for k in un)
+            lead = "; ".join(f"{w} {s} {n}" for (w, s), n in c.most_common(3))
+            ex = min(fs)
+            print(f"   {un_n:>8}  {pct(cum, left):>9}  {col:<9} {len(fs):>9}  {each:>13}  {all_n - un_n:>5}   "
+                  f"{ex[0]}/{ex[1]}   {lead}")
+        if len(rows_) > 40:
+            print(f"   ... {len(rows_) - 40} more shape(s), {sum(r[0] for r in rows_[40:])} access(es)")
+        for n in (10, 20, 50, 100):
+            if len(rows_) >= n:
+                print(f"   the first {n} shape(s) hold {pct(sum(r[0] for r in rows_[:n]), left)} of the loads and stores not held")
+
     # ── the same count with every body once ──
     # The corpus ships the same runtime bodies in most modules, so a count per load and store
     # counts a body as often as it ships. Here an access is (body, instruction): once.
