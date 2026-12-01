@@ -39,3 +39,8 @@ jobs:
           specs=()
           while IFS= read -r w; do specs+=("$(basename "${w%.wasm}")=$w"); done < <(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | sort)
           python3 -I scripts/probe-yardstick/call_shapes.py scripts/probe-path-rule "${specs[@]}"
+      - name: Count the shapes the heap's chain asks of a module's code
+        run: |
+          specs=()
+          while IFS= read -r w; do specs+=("$(basename "${w%.wasm}")=$w"); done < <(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | sort)
+          python3 -I scripts/probe-yardstick/step_shapes.py scripts/probe-path-rule "${specs[@]}"
