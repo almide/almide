@@ -4,10 +4,10 @@
    Each routine file's list (`prints_all`, `copies_all`, ..., `shashes_all`)
    has the kernel read the module's trees from its bytes
    (`module_trees wasm`) and compare candidates' trees with the tree its
-   theorem is about. Asked one after another, the eighteen lists read the
-   same module eighteen times -- nearly all of what a statement costs.
+   theorem is about. Asked one after another, the nineteen lists read the
+   same module nineteen times -- nearly all of what a statement costs.
 
-   `all_of` is the eighteen in one record, the trees read once and handed to
+   `all_of` is the nineteen in one record, the trees read once and handed to
    each. The projections of it ARE the lists (`all_print`, ..., `all_shash`:
    by unfolding, no computation), so a row `true` in a field is a row `true`
    in that file's list and that file's `_sound` theorem applies as before.
@@ -24,7 +24,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
-  GuardPartHash GuardPartChars GuardPartSHash.
+  GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -46,7 +46,8 @@ Record answers : Type := mkA {
   a_hget : list (Z * Z * bool);
   a_chars : list (Z * bool);
   a_shash : list (Z * bool);
-  a_kread : list (Z * bool)
+  a_kread : list (Z * bool);
+  a_mnew : list (ncand * bool)
 }.
 
 Section Once.
@@ -142,6 +143,9 @@ Definition shashes_mt (fs : list Z) : list (Z * bool) :=
 Definition kreads_mt (fs : list Z) : list (Z * bool) :=
   map (fun f => (f, match tab MT f with Some _ => true | None => false end)) fs.
 
+Definition mnews_mt (cs : list ncand) : list (ncand * bool) :=
+  map (fun c => match c with (f, al) => (c, same_upto MT (mnew_tree al) f) end) cs.
+
 End Once.
 
 (* What is asked of a module: each routine's candidates, and the functions
@@ -164,7 +168,8 @@ Record asked : Type := mkQ {
   q_hget : list (Z * Z);
   q_chars : list Z;
   q_shash : list Z;
-  q_kread : list Z
+  q_kread : list Z;
+  q_mnew : list ncand
 }.
 
 Definition all_of (wasm : list Z) (q : asked) : answers :=
@@ -173,7 +178,7 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (itoas_mt MT (q_itoa q)) (rots_mt MT (q_rot q)) (says_mt MT (q_say q)) (bals_mt MT (q_bal q))
       (inss_mt MT (q_ins q)) (push8s_mt MT (q_push8 q)) (msets_mt MT (q_mset q)) (resvs_mt MT (q_resv q))
       (cmps_mt MT (q_cmp q)) (hputs_mt MT (q_hput q)) (hgets_mt MT (q_hget q)) (chars_mt MT (q_chars q))
-      (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)).
+      (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -211,7 +216,11 @@ Proof. reflexivity. Qed.
 Theorem all_shash : forall wasm q, a_shash (all_of wasm q) = shashes_all wasm (q_shash q).
 Proof. reflexivity. Qed.
 
+Theorem all_mnew : forall wasm q, a_mnew (all_of wasm q) = mnews_all wasm (q_mnew q).
+Proof. reflexivity. Qed.
+
 Print Assumptions all_print.
 Print Assumptions all_bal.
 Print Assumptions all_ins.
 Print Assumptions all_shash.
+Print Assumptions all_mnew.

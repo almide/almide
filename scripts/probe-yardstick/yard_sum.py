@@ -687,7 +687,7 @@ def main():
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
             part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set(),
                         "rot": set(), "say": set(), "bal": set(), "ins": set(),
-                        "push8": set(), "mset": set(), "resv": set(), "cmp": set(), "hput": set(), "hget": set(), "chars": set(), "shash": set()}
+                        "push8": set(), "mset": set(), "resv": set(), "cmp": set(), "hput": set(), "hget": set(), "chars": set(), "shash": set(), "mnew": set()}
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -721,8 +721,10 @@ def main():
                            - pushed - keyed - roomed - ordered - placed - found)
                 hashed = ({k for k in cls if (k[0], k[1]) in part_fns["shash"]} - five - turned - said - balanced - inserted
                           - pushed - keyed - roomed - ordered - placed - found - counted)
+                made = ({k for k in cls if (k[0], k[1]) in part_fns["mnew"]} - five - turned - said - balanced - inserted
+                        - pushed - keyed - roomed - ordered - placed - found - counted - hashed)
                 later = (turned | said | balanced | inserted | pushed | keyed | roomed | ordered | placed | found | counted
-                         | hashed)
+                         | hashed | made)
                 agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - five - later
                 laid = {k for k in cls if (k[0], k[1]) in lay_fns} - five - later - agreed
                 family = {k for k in cls if (k[0], k[1]) in fam_fns} - five - later - agreed - laid
@@ -823,6 +825,14 @@ def main():
                       "GuardPartSHashReal.v, `sh_val_real`, `module_shash_real`: GuardWasmRefDiff.v's, which is put against "
                       "engines) each round is `(h xor w) * 2654435761` in 64 bits and the last word is the string's last "
                       "bytes not yet taken. NOT SAID: that the argument is a string, that the words read lie inside it")
+                print("   1n      proofs/GuardPartMNew.v (no loop: run without fuel, as 1a). the empty tree of a keyed table: "
+                      "every run from an empty stack that ends in a state ends with the block the allocator answered "
+                      "returned, forty bytes from twelve past it made zero (the words before the nodes -- root and count "
+                      "among them -- and slot 0), the mark of a tree and the room written, every other byte as the "
+                      "allocator left it; exactly one call, of the allocator, with the size; with more fuel than "
+                      "instructions it does not stop for want of fuel. And when those forty bytes lie in the address "
+                      "space, that table meets the premise rows 1i and 1m stand under, with the count 0 (`new_tab_ok`). "
+                      "NOT SAID: what the allocator does or answers")
                 print("   1h, 1g  proofs/GuardPartHash.v (the same way as 1o: a loop followed forwards). The hash table's walk over "
                       "its places (pairs of a key word and a value word), from the place the key starts at, one on under the "
                       "mask each round, to the FIRST place that holds the key or 0. put: the routine HAS a run ending in its "
@@ -865,6 +875,7 @@ def main():
                                         ("1g the routine that looks a key up in the hash table's places", part_fns["hget"], found),
                                         ("1u the routine that counts a string's characters", part_fns["chars"], counted),
                                         ("1w the routine that hashes a string's bytes", part_fns["shash"], hashed),
+                                        ("1n the routine that makes an empty tree for a keyed table", part_fns["mnew"], made),
                                         ("1R a release routine, its layout the emitter's record", rec_fns, agreed),
                                         ("1r a release routine with its layout", lay_fns - rec_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
@@ -897,6 +908,7 @@ def main():
                                 ("1g the hash table's look-up, on the reference run", found),
                                 ("1u the count of a string's characters, on the reference run", counted),
                                 ("1w the hash of a string's bytes, on the reference run", hashed),
+                                ("1n the empty tree of a keyed table, its body on the reference run", made),
                                 ("1R a release routine, its layout the emitter's record", agreed),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
@@ -938,17 +950,26 @@ def main():
                       f"premise -- the value written with two operations the reference run gives no meaning, whatever they "
                       f"are): {len(nine)} of {total} ({pct(len(nine), total)}), {len(nine) - len(eight)} more; parts "
                       f"{len(nine & parts)} of {len(parts)} ({pct(len(nine & parts), len(parts))})")
+                nine_n = nine | made
+                print(f"   with row 1n added too (the empty tree of a keyed table: the state it ends in, the allocator answering "
+                      f"anything): {len(nine_n)} of {total} ({pct(len(nine_n), total)}), {len(nine_n) - len(nine)} more; parts "
+                      f"{len(nine_n & parts)} of {len(parts)} ({pct(len(nine_n & parts), len(parts))})")
                 print("   -- the lines above are of routines whose theorem says the WHOLE state the routine ends in (what it "
                       "wrote, all of it, and what it returns) from the state it was entered in and the premises named. The "
                       "next two rows are NOT of that kind and are NOT in the sums above:")
-                own = (inserted | keyed) - nine
-                print(f"   rows 1i and 1m, a row of their own (a PART of a frame of the whole insertion, its calls followed "
-                      f"however deep: of the bytes four to seven past a multiple of sixteen from the table -- the slots' "
-                      f"entry words among them -- one slot's entry word is written, with the entry, every other such byte "
-                      f"as it was. Not what the insertion returns, not the child, height and count words, not that its "
-                      f"writes stay in the table): {len(own)} of {total} ({pct(len(own), total)}); parts "
+                own = (inserted | keyed) - nine_n
+                print(f"   rows 1i and 1m, a row of their own (the whole insertion, its calls followed however deep. With NO "
+                      f"premise, of the bytes four to seven past a multiple of sixteen from the table -- the slots' entry "
+                      f"words among them: one slot's entry word is written, with the entry, every other such byte as it was "
+                      f"(GuardPartInsWhole.v). UNDER A PREMISE on the table -- the child words of slots 0 to its count, and "
+                      f"for 1m its root word, hold numbers no greater than the count, and slots 0 to the count and one lie "
+                      f"in the address space: no byte is written but the count word, for 1m the root word, and those "
+                      f"slots; the count is one more; the premise holds again; what the insertion returns is no greater "
+                      f"than the new count (GuardPartInsFrame.v; row 1n's table meets the premise). A frame and an "
+                      f"invariant: WHICH child word holds what, the heights, that the tree is balanced or ordered, are not "
+                      f"said): {len(own)} of {total} ({pct(len(own), total)}); parts "
                       f"{len(own & parts)} of {len(parts)} ({pct(len(own & parts), len(parts))})")
-                ten = nine | inserted | keyed
+                ten = nine_n | inserted | keyed
                 print(f"   (the sum above with rows 1i and 1m: {len(ten)} of {total} ({pct(len(ten), total)}); parts "
                       f"{len(ten & parts)} of {len(parts)} ({pct(len(ten & parts), len(parts))}) -- two kinds of statement added)")
                 with_r = bodies | agreed | laid
@@ -959,7 +980,7 @@ def main():
                 print(f"   and with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
                 every = both11 | later | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1o, 1h, 1g, 1u, 1w, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1o, 1h, 1g, 1u, 1w, 1n, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)

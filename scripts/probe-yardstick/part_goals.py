@@ -55,6 +55,8 @@ was a computation of its own and read the module again; what each list is has no
   Definition CHV := Eval vm_compute in (chars_all wasm CHCANDS).
   Definition SHCANDS : list Z := [<function>; ...].
   Definition SHV := Eval vm_compute in (shashes_all wasm SHCANDS).
+  Definition MNCANDS : list ncand := [(<function>, <the allocator>); ...].
+  Definition MNV := Eval vm_compute in (mnews_all wasm MNCANDS).
   Definition KCANDS : list Z := [<the comparison of an insert candidate>; ...].
   (and, under 1017, which of KCANDS the kernel reads a tree for at all)
 
@@ -74,7 +76,7 @@ on the reference run. A `true` is, by the list's `_sound` theorem, `module_print
 
 Each list is printed under a number of its own (1001 print, 1002 copy, 1003 concat, 1004 streq,
 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset, 1012 resv, 1013 cmp,
-1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read, 1018 shash):
+1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read, 1018 shash, 1019 mnew):
 that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
@@ -93,7 +95,7 @@ puts a key in a table must then be answered `false`, for the comparison is no lo
 writes nothing -- while the kernel still reads a tree for it (list 1017).
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash|mnew  <function>  <position>  <loads and stores>
 """
 import sys
 
@@ -186,7 +188,11 @@ KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1
          # shash: 1 `i32.load offset=4` (the length); 17 `i64.load offset=8` (a word); 19 `i64.const 2654435761`;
          #        23 `i32.const 8` (the walk's step); 51 `i64.const 32` (the last mixing's shift).
          "shash": [("length-offset", 1, -1), ("word-offset", 17, -1), ("constant", 19, -1), ("step", 23, -1),
-                   ("mixing-shift", 51, -1)]}
+                   ("mixing-shift", 51, -1)],
+         # mnew:  0 `i32.const 24` (the bytes before the nodes); 10 `i32.const 12` (past the header); 13 `i32.const 40`
+         #        (how many bytes are made zero); 17 `i32.store offset=16` (the mark); 20 `i32.store offset=32` (the room).
+         "mnew": [("before-nodes", 0, -1), ("header", 10, -1), ("zeroed", 13, -1), ("mark-offset", 17, -1),
+                  ("room-offset", 20, -1)]}
 # changed alone, in files of their own (their answer also looks at other functions' bodies)
 SOLO = ["bal", "ins", "push8", "mset", "resv"]
 
@@ -279,6 +285,10 @@ def candidates(m):
               and (ins[19].op, ins[19].imm) == (0x42, 2654435761) and sum(1 for x in ins if x.op == 0x03) == 1
               and not any(x.op in (0x10, 0x11) for x in ins)):
             out.append(("shash", k, m.nimp + k, ins, None, None))
+        elif (len(ins) == 23 and np_ == 1
+              and [x.op for x in ins[:8]] == [0x41, 0x20, 0x41, 0x6A, 0x41, 0x74, 0x6A, 0x10] and ins[0].imm == 24
+              and isinstance(ins[7].imm, int) and ins[14].op == 0xFC):
+            out.append(("mnew", k, m.nimp + k, ins, ins[7].imm, None))       # (.., the allocator, -)
         elif len(ins) == 70 and np_ == 5 and (ins[1].op, ins[1].imm) == (0x28, 28):
             calls = [x.imm for x in ins if x.op == 0x10]
             if len(calls) == 3 and all(isinstance(c, int) for c in calls):
@@ -309,6 +319,7 @@ def write(path, data, cs):
     ch = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "chars"]
     kc = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind == "ins"})
     sh = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "shash"]
+    mn = [(f, al) for kind, _k, f, _i, al, _d2 in cs if kind == "mnew"]
     def tups(rows):
         return "[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]"
 
@@ -320,7 +331,7 @@ def write(path, data, cs):
         # answer IS that routine file's own list: `all_print`, ..., `all_shash`)
         o.write("Definition ASKED : asked := mkQ\n  " + "\n  ".join(
             [tups(pc), lit(cc), tups(jc), tups(qc), lit(ic), tups(rc), tups(sc), tups(bc), tups(nc_), tups(p8), tups(ms),
-             tups(rs), lit(oc), lit(hp), tups(hg), lit(ch), lit(sh), lit(kc)]) + ".\n")
+             tups(rs), lit(oc), lit(hp), tups(hg), lit(ch), lit(sh), lit(kc), tups(mn)]) + ".\n")
         o.write("Definition ANS : answers := Eval vm_compute in (all_of wasm ASKED).\n")
         o.write("Example ans_ok : all_of wasm ASKED = ANS.\n"
                 "Proof. vm_cast_no_check (@eq_refl answers ANS). Qed.\n")
@@ -329,14 +340,14 @@ def write(path, data, cs):
                               (1005, "a_itoa"), (1006, "a_rot"), (1007, "a_say"), (1008, "a_bal"), (1009, "a_ins"),
                               (1010, "a_push8"), (1011, "a_mset"), (1012, "a_resv"), (1013, "a_cmp"),
                               (1014, "a_hput"), (1015, "a_hget"), (1016, "a_chars"), (1017, "a_kread"),
-                              (1018, "a_shash")):
+                              (1018, "a_shash"), (1019, "a_mnew")):
             o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0, "chars": 0, "shash": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0, "chars": 0, "shash": 0, "mnew": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -399,7 +410,7 @@ def main():
                             break
                 if cmps and changed == len(cmps):
                     write(f"{out}/{goal}_M30.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}"
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 
