@@ -108,7 +108,10 @@ Theorem put_full_strict : forall t mem c (rk : Z -> nat) path loc glo ev r,
     exec_s uo bo trees Env d path fm Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
     /\ alloc_answer uo bo ta Or ev mem glo n /\ oval Or ev 0%nat = r
-    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo n.
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo n
+    /\ omem Or (S ev) = (if fr_tiny (ms_grown (omem Or ev) mem t r) t then ms_grown (omem Or ev) mem t r
+                         else fr_mem uo (ms_grown (omem Or ev) mem t r) t)
+    /\ cglo s' = oglo Or ev.
 Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Hal0 Haw Hdc Hdc0 Hclz.
   intros t mem c rk path loc glo ev r n HT Ecap Ft Hrk Ht Hroom
          (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
@@ -186,13 +189,14 @@ Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hi
   pose proof (mset_ends uo bo Or al dc f 69%nat _ tr0 _ Hrun eq_refl s' eq_refl) as P.
   cbn [cloc cmem cglo cev] in P. unfold mset_post in P. cbv zeta in P. rewrite Ht in P. rewrite Hroom in P.
   rewrite Om0, Ov0, Om1 in P.
-  destruct P as (S1 & M1 & E1 & S2 & M2 & E2 & S3 & M3 & E3 & _ & Sst & _ & _ & Sev).
+  destruct P as (S1 & M1 & E1 & S2 & M2 & E2 & S3 & M3 & E3 & _ & Sst & _ & Sgl & Sev).
   destruct (mset_glos uo bo Or al dc f 69%nat _ tr0 _ Hrun eq_refl ltac:(discriminate)
               ltac:(cbn [cmem cloc]; rewrite Ht; exact Hroom)) as (G1 & G2' & G3).
   cbn [cglo cev] in G1, G2', G3. rewrite Og0 in G2'. rewrite Og1 in G3.
   exists (S (S (S k))), Or, 69%nat, (map (rl rhom) tr0), s'.
   split; [| split; [exact Sst | split; [exact Sev | split; [| split; [exact Ov0 |]]]]].
-  3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; [exact Om0 | exact Og0]. }
+  3: { split; [exists fa, tra, oa, sa; split; [exact Ra |]; split; [exact Outa |]; split; [exact Om0 | exact Og0] |].
+       split; [rewrite Om0; exact Om1 | rewrite Sgl, Og2, Og0; reflexivity]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
        split; [exact Tma |]. split; [exact Outa |].
@@ -261,7 +265,10 @@ Theorem msets_heap_full_strict : forall wasm cs fs f al dc ins cmp bal ra rb,
       exec_s uo bo (tab (module_trees wasm)) Env d path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
       /\ alloc_answer uo bo ta Or ev mem glo (ms_size mem t) /\ oval Or ev 0%nat = r
-      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (ms_size mem t).
+      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (ms_size mem t)
+      /\ omem Or (S ev) = (if fr_tiny (ms_grown (omem Or ev) mem t r) t then ms_grown (omem Or ev) mem t r
+                           else fr_mem uo (ms_grown (omem Or ev) mem t r) t)
+      /\ cglo s' = oglo Or ev.
 Proof.
   intros wasm cs fs f al dc ins cmp bal ra rb H Hcm. unfold msets_heap in H.
   apply in_map_iff in H. destruct H as ([[[[[[[f' al'] dc'] ins'] cmp'] bal'] ra'] rb'] & E & _).

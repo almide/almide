@@ -257,12 +257,12 @@ Theorem alloc_step_heap : forall uo B L F m (glo : Z -> Z) (gl : Z) n,
                 heap_inv B (fun x => x = (u32 (glo gl), c) \/ L x) F (al_mem uo m (glo gl) n (al_sz n))
                          (u32 (al_end uo (glo gl) (al_sz n)))
                 /\ (forall b, L b -> off (u32 (glo gl), c) b)
-                /\ 100 <= u32 (glo gl) /\ u32 (glo gl) + bsz c <= M32))
+                /\ 100 <= u32 (glo gl) /\ u32 (glo gl) + bsz c < M32))
     /\ (forall a rest, F c = a :: rest ->
           al_head uo m (al_sz n) = a /\ is0 a = false /\ u32 a = a
           /\ heap_inv B (fun x => x = (a, c) \/ L x) (fset F c rest) (al_pop_mem uo m n (al_sz n))
                       (u32 (glo gl))
-          /\ (forall b, L b -> off (a, c) b) /\ 100 <= a /\ a + bsz c <= M32).
+          /\ (forall b, L b -> off (a, c) b) /\ 100 <= a /\ a + bsz c < M32).
 Proof.
   intros uo B L F m glo gl n Hclz Inv Hov Hcl.
   destruct (round_fits n Hov) as [Hn H16].
@@ -330,7 +330,7 @@ Theorem alloc_heap_run : forall wasm al,
       alloc_to uo bo ta O1 mem glo n r A gA
       /\ 0 <= c < 13 /\ u32 n + 12 <= bsz c
       /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F' A (u32 (gA gl))
-      /\ (forall b, L b -> off (u32 r, c) b) /\ 100 <= u32 r /\ u32 r + bsz c <= M32.
+      /\ (forall b, L b -> off (u32 r, c) b) /\ 100 <= u32 r /\ u32 r + bsz c < M32.
 Proof.
   intros wasm al Ea.
   destruct (alloc_shape_bump wasm al Ea) as (ta & gl & Fb & Ta & Hbump).
