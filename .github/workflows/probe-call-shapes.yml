@@ -1,0 +1,41 @@
+name: Probe — what each function calls, counted over the kept modules
+# A one-off count on its own branch. Not a gate, and no statement: how many of a module's
+# functions call nothing, only the allocator, only the runtime's routines, or other
+# functions too, and how many loads and stores each kind holds
+# (scripts/probe-yardstick/call_shapes.py). Python only.
+on:
+  push:
+    branches: [probe/call-shapes]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The run whose kept corpus is read (the one the yardstick's later runs read).
+  CORPUS_RUN: "46545947462"
+
+jobs:
+  count:
+    name: What each function calls, and its loads and stores
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the kept corpus
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-corpus
+          path: ${{ runner.temp }}/keep
+          run-id: ${{ env.CORPUS_RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack it
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus"
+          tar -C "$RUNNER_TEMP/corpus" -xzf "$RUNNER_TEMP/keep/corpus.tar.gz"
+          echo "== the kept corpus of run $CORPUS_RUN: $(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | wc -l | tr -d ' ') module(s)"
+      - name: Count
+        run: |
+          specs=()
+          while IFS= read -r w; do specs+=("$(basename "${w%.wasm}")=$w"); done < <(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | sort)
+          python3 -I scripts/probe-yardstick/call_shapes.py scripts/probe-path-rule "${specs[@]}"
