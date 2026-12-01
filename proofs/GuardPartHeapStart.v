@@ -37,6 +37,17 @@
                     memory with the globals as the module starts them
                     (GuardPartHeapNew.v's premises on the heap are theorems
                     here), and the table is the one live block.
+     module_start_puts_live
+                    FROM THE MODULE'S START, ONE STATEMENT: the routine that
+                    makes an empty table run from that memory, and after it
+                    any number of puts the module's own execution makes one
+                    after another (GuardPartHeapSeq.v's `puts_from`): the
+                    table answered last is a live table with as many keys as
+                    puts, in a heap in the invariant whose base is `H0`. No
+                    premise on the heap is left: only the allocator's at
+                    each step that takes a block (`al_room`: room below the
+                    memory's end, or the environment's answer to
+                    `memory.grow`), and `i32.clz`.
 
    NOT SAID: that a run of the module comes to the routine with the heap
    still so (the code between the start and the routine is no theorem's);
@@ -310,7 +321,52 @@ Proof.
   destruct (I4 (u32 r, c) (or_introl eq_refl)) as (_ & Bb & _). exact Bb.
 Qed.
 
+(* ══ FROM THE START, THROUGH THE PUTS ══════════════════════════════════ *)
+
+Theorem module_start_puts_live : forall wasm csn fn al cs fs f dc ins cmp bal ra rb,
+  start_ok wasm al = true -> In ((fn, al), true) (mnews_heap wasm csn) ->
+  In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_heap wasm cs) -> In (cmp, true) (cmps_all wasm fs) ->
+  exists gl H0 segs,
+    module_global wasm gl = Some H0 /\ module_segs wasm = Some segs /\
+    forall uo bo tbl Env Tgt path loc glo ev, clz_means uo -> glo gl = H0 ->
+      1 <= u32 (loc 0) -> 24 + 16 * (u32 (loc 0) + 1) < M32 ->
+      al_over (mn_size (loc 0)) = false -> al_classed uo (al_sz (mn_size (loc 0))) = true ->
+      (al_head uo (lay (fun _ => 0) segs) (al_sz (mn_size (loc 0))) = 0 ->
+         al_wrap uo (glo gl) (al_sz (mn_size (loc 0))) = false
+         /\ al_room uo (Env (ev :: path)) (lay (fun _ => 0) segs) (glo gl) (al_sz (mn_size (loc 0)))) ->
+      exists r tr s' Fu,
+        (forall fuel, (Fu <= fuel)%nat ->
+           mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 2 fuel path fn
+                (mkC loc [] (lay (fun _ => 0) segs) glo ev) = Some (tr, ONext s'))
+        /\ cstk s' = [r]
+        /\ forall n mem' glo' t',
+             puts_from uo bo wasm tbl Env Tgt f gl (cmem s') (cglo s') r n mem' glo' t' ->
+             exists L' F' ct', tab_live H0 L' F' mem' (u32 (glo' gl)) (Z.of_nat n) t' ct'.
+Proof.
+  intros wasm csn fn al cs fs f dc ins cmp bal ra rb Hs Hn H Hcm.
+  destruct (module_heap_start wasm al Hs) as (ta & gl & H0 & segs & Ta & Hgl & Hg & Hsg & Inv & Hcn & _).
+  destruct (module_mnew_heap wasm csn fn al Hn) as (ta' & gl' & Ta' & Hgl' & New).
+  pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+  destruct (module_puts_live wasm cs fs f al dc ins cmp bal ra rb H Hcm) as (ta2 & gl2 & Ta2 & Hgl2 & Puts).
+  pose proof (one_frontier (module_trees wasm) al ta ta2 gl gl2 Ta Hgl Ta2 Hgl2) as <-.
+  exists gl, H0, segs. split; [exact Hg |]. split; [exact Hsg |].
+  intros uo bo tbl Env Tgt path loc glo ev Hclz Eg Hcap Hsz Hov Hcl Hrm.
+  pose proof Inv as (HB0 & _ & HM & _).
+  assert (Up : u32 (glo gl) = H0) by (rewrite Eg; apply u32_id; lia).
+  rewrite <- Up in Inv at 2.
+  destruct (New uo bo tbl Env Tgt H0 (fun _ => False) (fun _ => []) path loc (lay (fun _ => 0) segs) glo ev
+              Hclz Inv Hcap Hsz Hov Hcl Hrm)
+    as (c & r & tr & s' & Fu & F' & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & _ & _ & Hcn1).
+  exists r, tr, s', Fu. split; [exact HF |]. split; [exact Sst |].
+  intros n mem' glo' t' Hp.
+  replace (Z.of_nat n) with (0 + Z.of_nat n) by lia.
+  apply (Puts uo bo tbl Env Tgt Hclz _ _ _ n mem' glo' t' Hp H0 (fun x => x = (u32 r, c) \/ False) F' c 0).
+  split; [exact Inv1 |]. split; [exact (Hcn1 Hcn) |]. split; [left; reflexivity |]. split; [exact TInv |].
+  rewrite Ecap. exact Hin.
+Qed.
+
 Print Assumptions lay_out.
 Print Assumptions starts_ok_sound.
 Print Assumptions module_heap_start.
 Print Assumptions module_start_new_heap.
+Print Assumptions module_start_puts_live.
