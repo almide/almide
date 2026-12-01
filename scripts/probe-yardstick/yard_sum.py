@@ -685,7 +685,8 @@ def main():
             # The tree the kernel reads from the module for the function IS the tree the routine's
             # theorem is about (`prints_all`, `copies_all`: compared instruction by instruction), and
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
-            part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set()}
+            part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set(),
+                        "rot": set(), "say": set()}
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -699,11 +700,12 @@ def main():
                 joined = {k for k in cls if (k[0], k[1]) in part_fns["concat"]} - proven - printed - copied
                 compared = {k for k in cls if (k[0], k[1]) in part_fns["streq"]} - proven - printed - copied - joined
                 written = {k for k in cls if (k[0], k[1]) in part_fns["itoa"]} - proven - printed - copied - joined - compared
-                agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - proven - printed - copied - joined - compared - written
-                laid = ({k for k in cls if (k[0], k[1]) in lay_fns} - proven - printed - copied - joined - compared
-                        - written - agreed)
-                family = ({k for k in cls if (k[0], k[1]) in fam_fns} - proven - printed - copied - joined - compared
-                          - written - agreed - laid)
+                five = proven | printed | copied | joined | compared | written
+                turned = {k for k in cls if (k[0], k[1]) in part_fns["rot"]} - five
+                said = {k for k in cls if (k[0], k[1]) in part_fns["say"]} - five - turned
+                agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - five - turned - said
+                laid = {k for k in cls if (k[0], k[1]) in lay_fns} - five - turned - said - agreed
+                family = {k for k in cls if (k[0], k[1]) in fam_fns} - five - turned - said - agreed - laid
                 print("\n== bodies of runtime routines beyond the four of row 1 (in no table above)")
                 print("   1p, 1c, 1j, 1q, 1d  proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, "
                       "GuardPartItoa.v: the tree the kernel reads from the module "
@@ -723,6 +725,17 @@ def main():
                       "instruction -- which the reference run gives no meaning to -- is the signed remainder, those "
                       "bytes are the number's text: its digits, no 0 in front, a `-` in front below 0. NOT "
                       "SAID: that a run ends; what the host does; what the function the join calls is or returns")
+                print("   1t, 1s  proofs/GuardPartRot.v, GuardPartSay.v: the same kind of statement, of two more routines. "
+                      "rotation (the two that turn a node of the keyed table's tree with one of its children; no branch, "
+                      "no call): a run from an empty stack ends in a state -- with more fuel than it has instructions it "
+                      "does end -- leaving the child's slot on the stack and four words written, every other byte as it "
+                      "was; and when the node and the child are two slots and the three subtrees hanging off them are "
+                      "neither, the child's field holds the node, the node's field what the child's held, the other two "
+                      "child fields are as they were, and both height fields are one more than the taller of their "
+                      "children's, as those stand at the end. say (the routine a string is printed through): at its one "
+                      "call stand the address twelve past its argument and the word at the argument's +4, memory as it "
+                      "was entered with; with more than six of fuel it ends in the state that call left. NOT SAID: "
+                      "that the slots are a tree's or the argument a string; what the function called does")
                 print("   1r      proofs/StructuralDropLayout.v, a release routine of the family below WITH ITS LAYOUT: the kernel "
                       "reads from the body the list of what the last reference hands on (a field's word to a routine; "
                       "fields under a test of the tag; the elements' words in a loop; a side entry's clearing), every "
@@ -744,6 +757,8 @@ def main():
                                         ("1j the join routine", part_fns["concat"], joined),
                                         ("1q the equality routine", part_fns["streq"], compared),
                                         ("1d the decimal routine", part_fns["itoa"], written),
+                                        ("1t a rotation of the keyed table's tree", part_fns["rot"], turned),
+                                        ("1s the routine a string is printed through", part_fns["say"], said),
                                         ("1R a release routine, its layout the emitter's record", rec_fns, agreed),
                                         ("1r a release routine with its layout", lay_fns - rec_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
@@ -764,6 +779,8 @@ def main():
                                 ("1j the join routine's body, on the reference run", joined),
                                 ("1q the equality routine's body, on the reference run", compared),
                                 ("1d the decimal routine's body, on the reference run", written),
+                                ("1t a rotation's body, on the reference run", turned),
+                                ("1s the body a string is printed through, on the reference run", said),
                                 ("1R a release routine, its layout the emitter's record", agreed),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
@@ -784,6 +801,9 @@ def main():
                       f"spine's small languages, the others on the reference run -- two kinds of statement, added): "
                       f"{len(bodies)} of {total} ({pct(len(bodies), total)}); parts {len(bodies & parts)} of {len(parts)} "
                       f"({pct(len(bodies & parts), len(parts))})")
+                more = bodies | turned | said
+                print(f"   with rows 1t and 1s added (the same kind as 1p to 1d: on the reference run): {len(more)} of {total} "
+                      f"({pct(len(more), total)}); parts {len(more & parts)} of {len(parts)} ({pct(len(more & parts), len(parts))})")
                 with_r = bodies | agreed | laid
                 print(f"   with rows 1R and 1r added (a third kind: the family's theorem in the spine's kind of small language, the "
                       f"last reference specified by a layout read from the body itself): {len(with_r)} of {total} "
@@ -791,8 +811,8 @@ def main():
                 both11 = with_r | family
                 print(f"   with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
-                every = both11 | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                every = both11 | turned | said | t2b | t3b | tv_alloc
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)
