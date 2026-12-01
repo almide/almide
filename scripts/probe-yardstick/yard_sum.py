@@ -687,7 +687,7 @@ def main():
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
             part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set(),
                         "rot": set(), "say": set(), "bal": set(), "ins": set(),
-                        "push8": set(), "mset": set(), "resv": set()}
+                        "push8": set(), "mset": set(), "resv": set(), "cmp": set()}
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -711,7 +711,9 @@ def main():
                          - pushed)
                 roomed = ({k for k in cls if (k[0], k[1]) in part_fns["resv"]} - five - turned - said - balanced - inserted
                           - pushed - keyed)
-                later = turned | said | balanced | inserted | pushed | keyed | roomed
+                ordered = ({k for k in cls if (k[0], k[1]) in part_fns["cmp"]} - five - turned - said - balanced - inserted
+                           - pushed - keyed - roomed)
+                later = turned | said | balanced | inserted | pushed | keyed | roomed | ordered
                 agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - five - later
                 laid = {k for k in cls if (k[0], k[1]) in lay_fns} - five - later - agreed
                 family = {k for k in cls if (k[0], k[1]) in fam_fns} - five - later - agreed - laid
@@ -771,6 +773,12 @@ def main():
                       "floor whose count is more than one is not given up: the exit is called with 1 and the run traps. "
                       "By the module's bytes the routine that copies is row 1c's, the insert routine row 1i's. NOT SAID: "
                       "what a call does")
+                print("   1o      proofs/GuardPartCmp.v (through GuardPartFuel.v: more fuel changes nothing a run did not stop for, so "
+                      "there is ONE run; a loop is followed forwards, round by round). order: from an empty stack the "
+                      "routine HAS a run that ends in a state, with one value -- by the first index below the shorter "
+                      "length at which the two byte sequences differ, -1 or 1; else 0 for equal lengths, else -1 or 1 by "
+                      "the lengths -- and memory, globals and the count of calls as they were; and every run that did not "
+                      "stop for want of fuel is that run. No premise. NOT SAID: that the arguments are strings")
                 print("   1r      proofs/StructuralDropLayout.v, a release routine of the family below WITH ITS LAYOUT: the kernel "
                       "reads from the body the list of what the last reference hands on (a field's word to a routine; "
                       "fields under a test of the tag; the elements' words in a loop; a side entry's clearing), every "
@@ -799,6 +807,7 @@ def main():
                                         ("1a the routine that adds an eight-byte value", part_fns["push8"], pushed),
                                         ("1m the routine that puts a key in a keyed table", part_fns["mset"], keyed),
                                         ("1v the routine that makes room in a list", part_fns["resv"], roomed),
+                                        ("1o the routine that orders two strings", part_fns["cmp"], ordered),
                                         ("1R a release routine, its layout the emitter's record", rec_fns, agreed),
                                         ("1r a release routine with its layout", lay_fns - rec_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
@@ -826,6 +835,7 @@ def main():
                                 ("1a the eight-byte add's body, on the reference run", pushed),
                                 ("1m the keyed table's put, its body on the reference run", keyed),
                                 ("1v the list's make-room, its body on the reference run", roomed),
+                                ("1o the strings' order, its body on the reference run", ordered),
                                 ("1R a release routine, its layout the emitter's record", agreed),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
@@ -847,7 +857,7 @@ def main():
                       f"{len(bodies)} of {total} ({pct(len(bodies), total)}); parts {len(bodies & parts)} of {len(parts)} "
                       f"({pct(len(bodies & parts), len(parts))})")
                 more = bodies | later
-                print(f"   with rows 1t, 1s, 1b, 1i, 1a, 1m and 1v added (the same kind as 1p to 1d: on the reference run): {len(more)} of {total} "
+                print(f"   with rows 1t, 1s, 1b, 1i, 1a, 1m, 1v and 1o added (the same kind as 1p to 1d: on the reference run): {len(more)} of {total} "
                       f"({pct(len(more), total)}); parts {len(more & parts)} of {len(parts)} ({pct(len(more & parts), len(parts))})")
                 with_r = bodies | agreed | laid
                 print(f"   with rows 1R and 1r added (a third kind: the family's theorem in the spine's kind of small language, the "
@@ -857,7 +867,7 @@ def main():
                 print(f"   with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
                 every = both11 | later | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1o, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)

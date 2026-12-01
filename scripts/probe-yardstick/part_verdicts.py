@@ -3,18 +3,18 @@
 
   part_verdicts.py <dir>
 
-Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv, function, position, loads
+Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp, function, position, loads
 and stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
-<dir>/PT_<number>.log (what it printed: twelve lists, each under a number of its own -- 1001 print,
+<dir>/PT_<number>.log (what it printed: thirteen lists, each under a number of its own -- 1001 print,
 1002 copy, 1003 concat, 1004 streq, 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset,
-1012 resv -- of rows `(function, ..., true|false)`). A function counts
+1012 resv, 1013 cmp -- of rows `(function, ..., true|false)`). A function counts
 when its module's file compiled to the end and its routine's list has it with `true`: then, by
 that list's `_sound` theorem (proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v,
-GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v), the tree the kernel reads from the module for that function IS the tree the
+GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v), the tree the kernel reads from the module for that function IS the tree the
 routine's theorem is proved about.
 
 Writes <dir>/bodies-print.tsv, bodies-copy.tsv, bodies-concat.tsv, bodies-streq.tsv,
-bodies-itoa.tsv, bodies-rot.tsv, bodies-say.tsv, bodies-bal.tsv, bodies-ins.tsv, bodies-push8.tsv, bodies-mset.tsv and bodies-resv.tsv:
+bodies-itoa.tsv, bodies-rot.tsv, bodies-say.tsv, bodies-bal.tsv, bodies-ins.tsv, bodies-push8.tsv, bodies-mset.tsv, bodies-resv.tsv and bodies-cmp.tsv:
   <label>  <function>  <loads and stores>  <position>
 per such function (the shape yard_sum.py reads a row of bodies in).
 
@@ -30,7 +30,7 @@ import sys
 
 ROW = re.compile(r"\((\d+),(?:\d+,)*(true|false)\)")      # the function first, the answer last
 LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005, "rot": 1006, "say": 1007, "bal": 1008, "ins": 1009,
-         "push8": 1010, "mset": 1011, "resv": 1012}
+         "push8": 1010, "mset": 1011, "resv": 1012, "cmp": 1013}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -44,7 +44,8 @@ KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset
          "ins": ["count-offset", "leaf-height", "key-header", "left-callee", "bal-callee"],
          "push8": ["room", "value-offset", "least", "header", "length-step"],
          "mset": ["count-offset", "before-nodes", "room-store", "key-header", "root-offset"],
-         "resv": ["wanted", "four-times", "header", "length-store", "shared-test"]}
+         "resv": ["wanted", "four-times", "header", "length-store", "shared-test"],
+         "cmp": ["length-offset", "header", "branch", "answer", "equal-answer"]}
 WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `print_hands`)",
         "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)",
         "concat": "the routine that joins two strings (proofs/GuardPartConcat.v, `concat_ends`)",
@@ -56,7 +57,8 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "ins": "the routine that puts a key in the keyed table's tree (proofs/GuardPartIns.v, `ins_ends`, `ins_halts`; its last callee the balancing routine)",
         "push8": "the routine that adds an eight-byte value to a list (proofs/GuardPartPush8.v, `push8_ends`, `push8_halts`; the routine it has copy the elements the copying routine)",
         "mset": "the routine that puts an entry's key in a keyed table (proofs/GuardPartMSet.v, `mset_ends`, `mset_halts`; its last callee the insert routine)",
-        "resv": "the routine that makes room in a list (proofs/GuardPartResv.v, `resv_ends`, `resv_halts`; the routine it has copy the elements the copying routine)"}
+        "resv": "the routine that makes room in a list (proofs/GuardPartResv.v, `resv_ends`, `resv_halts`; the routine it has copy the elements the copying routine)",
+        "cmp": "the routine that orders two strings (proofs/GuardPartCmp.v, `cmp_runs`, `cmp_ends`: followed forwards, loop and all)"}
 
 
 def answers(d, goal):
