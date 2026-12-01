@@ -406,7 +406,7 @@ def start_controls(out, goal, m, data, cs):
       _M46  the first data segment made a passive one (its flag 1): the kernel does not read the data section
       _M47  a start section `(start <the allocator>)` put in: instantiating the module would run its code"""
     als = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind in ("push8", "resv", "mset")}
-                 | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")})
+                 | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")} | set(EXTRA_ALLOCS))
     if not als:
         return
     try:
@@ -460,6 +460,21 @@ def start_controls(out, goal, m, data, cs):
         write(f"{out}/{goal}_M47.v", started, cs)
 
 
+# The functions of the module being written whose instructions are those of an allocator some module's
+# routines name (set a module by `main`): `starts_ok` is asked of them too -- a module whose own routines
+# name no allocator has one all the same when it takes blocks some other way.
+EXTRA_ALLOCS = []
+
+
+def named_allocators(m, cs):
+    out = set()
+    for kind, _k, _f, _i, d1, _d2 in cs:
+        a = d1[0] if kind in ("push8", "resv", "mset") else d1 if kind in ("mnew", "concat") else None
+        if isinstance(a, int):
+            out.add(a)
+    return out
+
+
 def write(path, data, cs):
     chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
     pc = [(f, fd, park) for kind, _k, f, _i, fd, park in cs if kind == "print"]
@@ -484,7 +499,7 @@ def write(path, data, cs):
     mn = [(f, al) for kind, _k, f, _i, al, _d2 in cs if kind == "mnew"]
     # the functions the candidates name as their allocator: proofs/GuardPartHeapStart.v's `starts_ok` is asked of each
     al_ = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind in ("push8", "resv", "mset")}
-                 | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")})
+                 | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")} | set(EXTRA_ALLOCS))
     def tups(rows):
         return "[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]"
 
@@ -516,6 +531,20 @@ def main():
     out = sys.argv[2]
     n, written = 0, 0
     nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0, "chars": 0, "shash": 0, "mnew": 0}
+    # a first reading of every module: the opcodes of the bodies the routines name as their allocator
+    sigs = set()
+    for spec in sys.argv[3:]:
+        try:
+            m = W.Module(spec.split("=", 1)[1])
+        except Exception:
+            continue
+        for a in named_allocators(m, candidates(m)):
+            if 0 <= a - m.nimp < len(m.bodies):
+                try:
+                    sigs.add(tuple(x.op for x in W.instructions(m, a - m.nimp)))
+                except Exception:
+                    pass
+    shaped = {"modules": 0, "functions": 0, "new modules": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -529,6 +558,18 @@ def main():
             cs = candidates(m)
             if not cs:
                 continue
+            EXTRA_ALLOCS.clear()
+            for j in range(len(m.bodies)):
+                try:
+                    o = tuple(x.op for x in W.instructions(m, j))
+                except Exception:
+                    continue
+                if o in sigs:
+                    EXTRA_ALLOCS.append(m.nimp + j)
+            if EXTRA_ALLOCS:
+                shaped["modules"] += 1
+                shaped["functions"] += len(EXTRA_ALLOCS)
+                shaped["new modules"] += 0 if named_allocators(m, cs) else 1
             data = bytes(m.bytes)
             write(f"{out}/{goal}.v", data, cs)
             written += 1
@@ -648,7 +689,10 @@ def main():
                 start_controls(out, goal, m, data, cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else "")
-          + ("; the five changes of the module's start (`_M43`..`_M47`) of EVERY module" if MUTANTS and START_ALL else ""))
+          + ("; the five changes of the module's start (`_M43`..`_M47`) of EVERY module" if MUTANTS and START_ALL else "")
+          + f"; functions with the instructions of an allocator the routines name ({len(sigs)} sequence(s) of opcodes): "
+          f"{shaped['functions']} in {shaped['modules']} module(s), {shaped['new modules']} of them module(s) whose own "
+          f"routines name none -- the heap's start is asked of all of them")
 
 
 if __name__ == "__main__":

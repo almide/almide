@@ -241,7 +241,8 @@ def main():
           f"{tot[('roomask', 'callers a')]}, with the second {tot[('roomask', 'callers b')]}, "
           f"otherwise {tot[('roomask', 'callers other')]}")
     print("   and the heap a module starts with (proofs/GuardPartHeapStart.v, `starts_ok`, asked of the functions the "
-          "candidates name as their allocator: `true` when that function has the allocator's body, the global its tree "
+          "candidates name as their allocator and of every function with the instructions of one so named in some "
+          "module: `true` when that function has the allocator's body, the global its tree "
           "reads first starts as a constant of at least 100, and every entry of the data section is an active segment "
           "at a constant offset of at least 100 that ends at or below that constant; then `module_heap_start`: the "
           "memory the segments leave is a heap in the invariant with no block live): "
