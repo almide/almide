@@ -25,8 +25,9 @@
                     IS such an execution, with no premise on the child
                     words.
 
-   NOT SAID: that the allocator's block is apart from the table (a premise:
-   the heap's own invariant is not shown); blocks over 65,536 bytes. *)
+   NOT SAID: that the allocator's block is apart from the table (a premise
+   here; a theorem on a heap in the invariant: GuardPartHeapPut.v); blocks
+   over 65,536 bytes. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

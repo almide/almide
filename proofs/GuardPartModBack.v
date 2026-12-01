@@ -24,10 +24,10 @@
                  `mfun` ends with the same trace in the same state. THE
                  MODULE'S OWN EXECUTION ENDS THERE.
 
-   NOT SAID: that the executions the existence theorems exhibit are
-   `exec_s` (they enter some functions with other locals than zeros: to be
-   rewritten); calls through the table and imports (an `exec_s` comes to
-   none). The reference run is this development's own definition. *)
+   NOT SAID: calls through the table and imports (an `exec_s` comes to
+   none). The reference run is this development's own definition. (That the
+   executions the existence theorems exhibit are `exec_s` is shown since:
+   GuardPartStrictNew.v and the other GuardPartStrict files.) *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

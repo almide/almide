@@ -30,8 +30,9 @@
    `msets_heap_grow_tree`, `mnew_tree_made` here.
 
    NOT SAID: the allocator's premises (a quiet run; the block answered apart
-   from the table and in the address space) -- the heap's own invariant is
-   not shown; that the room asked of the empty table is at least one (the
+   from the table and in the address space) -- premises here; theorems on a
+   heap in the invariant: GuardPartHeap.v and the GuardPartHeap files after
+   it; that the room asked of the empty table is at least one (the
    callers' premise, GuardPartRoomAsk.v); order and balance of the tree. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.

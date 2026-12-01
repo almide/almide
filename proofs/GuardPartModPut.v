@@ -19,10 +19,9 @@
    The premise on the module: no two instructions of a function start at
    the same byte (`NoDup (poss t)` of each tree).
 
-   NOT SAID: that the module's own execution ends (the existence theorems
-   are of executions that follow their calls, and those enter some
-   functions with other locals than zeros: GuardPartModExec.v); the put
-   that grows the table (its theorem is about the allocator's answer). *)
+   NOT SAID here: that the module's own execution ends, and the put that
+   grows the table -- both are shown since (GuardPartStrictPut.v's
+   `module_put_room_runs`, GuardPartStrictFull.v's `module_put_full_runs`). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

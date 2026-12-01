@@ -16,8 +16,10 @@
                          so on a `tab_inv c` with room: with fuel enough,
                          `mfun` (the module's own execution) ends, the
                          table returned, in `tab_inv (c + 1)` at the same
-                         address; no byte outside the table's block
-                         changed.
+                         address. (That no byte outside the table's block
+                         changes is not in this statement: it is
+                         GuardPartTreeInv.v's `msets_string_room_inv` and
+                         GuardPartHeapPut.v's `module_put_room_heap`.)
 
    NOT SAID: the put that grows the table; order and balance of the tree. *)
 

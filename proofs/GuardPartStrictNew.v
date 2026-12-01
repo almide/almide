@@ -31,7 +31,8 @@
                      `memory.size` leaving room), and from a class's list.
 
    NOT SAID: the allocator's block apart from what is live and in the
-   address space (premises: the heap's own invariant is not shown); the
+   address space (premises here; theorems on a heap in the invariant:
+   GuardPartHeap.v, GuardPartHeapNew.v); the
    room asked at least one (the callers' premise). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.

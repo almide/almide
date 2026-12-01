@@ -19,8 +19,9 @@
                          block returned, in `tab_inv (c + 1)` there.
 
    NOT SAID: the allocator's premises (a quiet run from its frame; its block
-   apart from the table and in the address space) -- the heap's own
-   invariant is not shown; blocks over 65,536 bytes. *)
+   apart from the table and in the address space) -- premises here;
+   theorems on a heap in the invariant: GuardPartHeap.v, GuardPartHeapPut.v;
+   blocks over 65,536 bytes. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

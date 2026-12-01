@@ -28,8 +28,9 @@
                          the mask word and one; `half_room`: at least 1 when
                          the word is at least 1 and not all ones.
      rooms_asked wasm fs ONE LIST the kernel computes, per candidate `f`:
-                         `true` when every function of the module either does
-                         not call `f` or `asks_with` one of the two heads.
+                         `true` when every function of the module the kernel
+                         reads a tree of either does not call `f` or
+                         `asks_with` one of the two heads.
      room_counts wasm fs how many functions call it with each head, and how
                          many otherwise.
      rooms_asked_sound   from one row `true`: in any run, from an empty stack,
@@ -44,7 +45,9 @@
                          first head, and with the second when the mask word
                          is at least 1 and not all ones (`half_room`).
 
-   NOT SAID: that the mask word is at least 1 and not all ones (the compiler's
+   NOT SAID: a function whose body the kernel reads no tree of (the lists go
+   over the module's trees; GuardPartOnce.v's `a_bodies` counts the bodies
+   with none); that the mask word is at least 1 and not all ones (the compiler's
    source says a hash index's mask is its capacity less one, at least 31: the
    routines that make and grow a hash index have no theorem here); a call of
    `f` through the table (`call_indirect`); that `f` is the routine (the row

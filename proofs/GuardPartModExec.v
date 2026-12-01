@@ -26,8 +26,9 @@
                    deep), handing back the memory and globals it ended with
                    and the top of its stack -- nothing when it does not end
                    in a state or leaves fewer values than the call takes
-                   back; a call of a function with no tree (an import) is
-                   answered by the environment, the globals kept; a call
+                   back; a call of a function with no tree (an import, or
+                   a body the kernel reads no tree of) is answered by the
+                   environment, the globals kept; a call
                    through the table goes to the function the environment
                    names, when the table holds it.
 
@@ -39,9 +40,14 @@
                    that follows its calls and ends, ends so" is a theorem
                    of the module's own execution.
 
-   NOT SAID: the converse -- that an `exec_r` is the module's execution.
+   NOT SAID: the converse -- that an `exec_r` is the module's execution
    (`exec_r` lets a function be entered with any other locals and any
-   stack; the executions the existence theorems exhibit do enter some so.)
+   stack; for the executions that enter every function from its frame the
+   converse is GuardPartModBack.v's). A function whose body is not read has
+   no tree, and a call of it is answered as an import's is: the globals
+   kept, whatever the body does (GuardPartOnce.v's `a_bodies` counts the
+   bodies with no tree). A callee out of fuel or of depth is `None`, as a
+   trap is. A load or a store past the end of memory does not stop the run.
    The environment answers what the reference run leaves open: the model
    has no size of memory and no table of indices. A function's own locals
    are zero whatever their types; a call leaving two values or more hands
