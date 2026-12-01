@@ -141,6 +141,10 @@ def answers(d, goal):
     if got:
         for m in re.finditer(r"\((-?\d+),(-?\d+),(true|false)\)", got.group(1)):
             out[("floor", (int(m.group(1)), int(m.group(2))))] = m.group(3) == "true"
+    # GuardPartReadOnly.v's counts: the trees that only read, the calls of one of them, the calls in all
+    got = re.search(r"=\(1034,\((\d+)(?:%nat)?,\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)\):", text)
+    if got:
+        out[("reads", 0)] = (int(got.group(1)), int(got.group(2)), int(got.group(3)))
     return rc, out
 
 
@@ -182,6 +186,12 @@ def main():
                 tot[(lk, "true")] += sum(1 for v in rows if v is True)
                 tot[(lk, "modules some")] += 1 if any(v is True for v in rows) else 0
                 tot[(lk, "modules true")] += 1 if all(v is True for v in rows) else 0
+        reads = ans.get(("reads", 0))
+        if reads:
+            tot[("reads", "modules")] += 1
+            tot[("reads", "trees")] += reads[0]
+            tot[("reads", "calls of them")] += reads[1]
+            tot[("reads", "calls")] += reads[2]
         held = ans.get(("bodies", 0))
         if held:
             tot[("bodies", "modules")] += 1
@@ -284,6 +294,12 @@ def main():
           f"rows `true` {tot[('floor', 'true')]} of {tot[('floor', 'asked')]}; modules with every row `true` "
           f"{tot[('floor', 'modules true')]}, with some row `true` {tot[('floor', 'modules some')]}, of "
           f"{tot[('floor', 'modules')]} module(s) with a row")
+    print("   and the functions that ONLY READ (proofs/GuardPartReadOnly.v, `call_counts`: a tree with no store, no "
+          "`global.set` and no call; then `calls_reads_only`: a call of one is a step of the chain that changes "
+          "nothing): "
+          f"{tot[('reads', 'trees')]} tree(s) in {tot[('reads', 'modules')]} module(s); of the "
+          f"{tot[('reads', 'calls')]} call(s) by index their trees hold (each place once), {tot[('reads', 'calls of them')]} "
+          f"are calls of such a tree")
     print("   and the bodies the kernel reads (proofs/GuardPartOnce.v, `a_bodies`: the bodies a module's code section "
           "holds, and the trees `module_trees` reads of them -- a body with no tree is passed by in every list; where "
           "the two counts are equal `all_bodies_read` says every function the module defines has a tree): "

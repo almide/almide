@@ -65,6 +65,12 @@
    `a_inc` is GuardPartInc.v's `inc_shape`, asked of the functions that are
    candidates for the routine that takes a reference.
 
+   `a_reads` is three counts and no list (GuardPartReadOnly.v's
+   `call_counts`): the trees that ONLY READ -- no store, no `global.set`, no
+   call -- and, of all the calls by index the module's trees hold, those of
+   such a tree. A call of one is a step of GuardPartHeapWorld.v's chain that
+   changes nothing (`calls_reads_only`).
+
    `a_floor` is asked of pairs (a function that tests a floor, an allocator):
    whether THE FLOOR IS ONE NUMBER UNDER THE HEAP -- the first global the
    function's tree reads is set by no body of the module (GuardPartGloModule
@@ -86,7 +92,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
   GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
-  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapWorld.
+  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapWorld GuardPartReadOnly.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -123,7 +129,8 @@ Record answers : Type := mkA {
   a_bodies : nat * nat;
   a_room : list (Z * Z);
   a_inc : list (Z * bool);
-  a_floor : list (Z * Z * bool)
+  a_floor : list (Z * Z * bool);
+  a_reads : nat * (nat * nat)
 }.
 
 Section Once.
@@ -339,7 +346,7 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (push8s_heap_mt MT (q_push8 q)) (resvs_heap_mt MT (q_resv q)) (mnews_heap_mt MT (q_mnew q))
       (concats_heap_mt MT (q_concat q)) (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q)))
       (starts_of MT wasm (q_alloc q)) (bodies_of wasm, length MT) (rooms_at_start MT wasm (q_alloc q))
-      (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)).
+      (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)) (call_counts MT).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -411,6 +418,11 @@ Theorem all_start : forall wasm q, a_start (all_of wasm q) = starts_ok wasm (q_a
 Proof. reflexivity. Qed.
 
 Theorem all_bodies : forall wasm q, a_bodies (all_of wasm q) = (bodies_of wasm, length (module_trees wasm)).
+Proof. reflexivity. Qed.
+
+(* Three counts and no list: the trees that only read, the calls of one of
+   them, and the calls in all (GuardPartReadOnly.v). *)
+Theorem all_reads : forall wasm q, a_reads (all_of wasm q) = call_counts (module_trees wasm).
 Proof. reflexivity. Qed.
 
 Theorem all_inc : forall wasm q,
@@ -616,6 +628,7 @@ Print Assumptions all_insstr.
 Print Assumptions all_roomask.
 Print Assumptions all_start.
 Print Assumptions all_inc.
+Print Assumptions all_reads.
 Print Assumptions all_floor.
 Print Assumptions floor_row_drop.
 Print Assumptions floor_row_inc.
