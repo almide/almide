@@ -14,8 +14,10 @@
                               that puts a key runs on it from the state the
                               first routine ended in -- and ends with the
                               table invariant one key on, the heap in the
-                              invariant, and every byte of every block that
-                              was live before the two as it was.
+                              invariant, every byte of every block that
+                              was live before the two as it was, and the
+                              live blocks' counts at least one if they were
+                              (GuardPartHeapCount.v).
 
    NOT SAID: that a module's memory at its start is such a heap (the list
    heads zero, the frontier's global at or above 100): that is of the data
@@ -33,7 +35,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartFreeRuns GuardPartHeapCalls GuardPartPutHeap GuardPartMNewHeap GuardPartPutFullRuns GuardPartMNewRuns
   GuardPartTree GuardPartTreeBal GuardPartTreeIns GuardPartTreeTab GuardPartTreeGrow GuardPartTreeInv
   GuardPartModExec GuardPartModBack GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut
-  GuardPartStrictFull GuardPartHeap GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut.
+  GuardPartStrictFull GuardPartHeap GuardPartHeapCount GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -83,14 +85,15 @@ Theorem module_new_then_put_heap : forall wasm csn fn al csp fs fp alp dc ins cm
                      (mkC loc2 [] (cmem s1) (cglo s1) ev2) = Some (tr2, ONext s2))
              /\ cstk s2 = [r] /\ tab_inv 1 r (cmem s2)
              /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F1 (cmem s2) (u32 (cglo s2 gl))
-             /\ (forall b a, L b -> fst b <= a < bend b -> cmem s2 a = mem a).
+             /\ (forall b a, L b -> fst b <= a < bend b -> cmem s2 a = mem a)
+             /\ (counted L mem -> counted (fun x => x = (u32 r, c) \/ L x) (cmem s2)).
 Proof.
   intros wasm csn fn al csp fs fp alp dc ins cmp bal ra rb Hn Hp Hcm.
   destruct (module_mnew_heap wasm csn fn al Hn) as (ta & gl & Ta & Hgl & New).
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm.
   destruct (New uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm)
-    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & Hlive & Hkeep & _).
+    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & Hlive & Hkeep & Hcn1).
   exists c, r, tr, s1, Fu, F1. split; [exact HF |]. split; [exact Sst |].
   intros path2 loc2 ev2 E0.
   pose proof (bsz_range c Hc) as Bc. pose proof (u32_in (loc 0)) as Rcap.
@@ -102,10 +105,11 @@ Proof.
               (fun x => x = (u32 r, c) \/ L x) F1 (u32 (cglo s1 gl)) c path2 (cmem s1) 0 loc2 (cglo s1) ev2
               Inv1 ltac:(left; rewrite E0; reflexivity) ltac:(rewrite E0, Ecap; exact Hin)
               ltac:(rewrite E0; exact TInv) Hroom)
-    as (d & tr2 & s2 & Fu2 & HF2 & Sst2 & Sg2 & TInv2 & _ & Inv2 & Hkeep2 & _).
+    as (d & tr2 & s2 & Fu2 & HF2 & Sst2 & Sg2 & TInv2 & _ & Inv2 & Hkeep2 & Hcn2).
   exists d, tr2, s2, Fu2. split; [exact HF2 |]. split; [rewrite Sst2; rewrite E0; reflexivity |].
   split; [rewrite E0 in TInv2; exact TInv2 |].
   split; [rewrite Sg2; exact Inv2 |].
+  split; [| intros Hcn; exact (Hcn2 (Hcn1 Hcn))].
   intros b a Hb Ha.
   pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
   rewrite (Hkeep2 b a (or_intror Hb)); [exact (Hkeep b a Hb Ha) | | exact Ha].
