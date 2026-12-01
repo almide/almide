@@ -38,7 +38,11 @@
                         the list; the push and the routine that keeps room,
                         on bytes of the list; the join of two strings of the
                         list, EACH A LIVE BLOCK OR A STATIC STRING
-                        (GuardPartHeapConcat.v's `readable`). A step may also
+                        (GuardPartHeapConcat.v's `readable`); and a call of
+                        the allocator itself (`CFAlloc`), whose block is
+                        bytes of the list holding whatever is there -- with
+                        `CFSet` below, what code that makes a list or a
+                        string of its own does. A step may also
                         take a static string into the list (`CFStat`: it
                         lies under the base and its length word and bytes
                         are read from the memory; nothing is run). Each
@@ -383,6 +387,26 @@ Proof.
     rewrite Hb by lia. apply Hys. lia.
 Qed.
 
+(* ── the bytes a block of the allocator's holds ── *)
+
+Definition bytes_at (m : Z -> Z) (r : Z) (n : nat) : list Z :=
+  map (fun i => mbyte m (u32 r + 12 + Z.of_nat i)) (seq 0 n).
+
+Lemma len_map_seq : forall (g : nat -> Z) k a, length (map g (seq a k)) = k.
+Proof.
+  intros g k. induction k as [|k IH]; intros a; [reflexivity |]. cbn [seq map length]. rewrite IH. reflexivity.
+Qed.
+
+Lemma nth_map_seq : forall (g : nat -> Z) k a i, (i < k)%nat -> nth i (map g (seq a k)) 0 = g (a + i)%nat.
+Proof.
+  intros g k. induction k as [|k IH]; intros a i Hi; [lia |].
+  cbn [seq map]. destruct i as [|i]; cbn [nth]; [f_equal; lia |].
+  rewrite IH by lia. f_equal. lia.
+Qed.
+
+Lemma outst_end : forall o s, outst o s -> end_state o = Some s.
+Proof. intros o s H. destruct o; cbn [outst] in H; try contradiction; subst; reflexivity. Qed.
+
 (* ══ THE CALLS ═════════════════════════════════════════════════════════ *)
 
 Section Calls.
@@ -453,6 +477,15 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
       al_ok path ev mem1 glo1 (asked loc mem1) ->
       calls_from mem glo os (cmem s') (cglo s') (OBytes r (xs ++ ys) :: os1)
+  (* a call of the allocator itself, entered with one operand: the block it
+     answers, holding whatever bytes are there *)
+  | CFAlloc : forall mem1 glo1 os1 path e n s' r rest,
+      calls_from mem glo os mem1 glo1 os1 ->
+      alloc_shape (module_trees wasm) al = true ->
+      ends al (floc 1 [n]) mem1 glo1 s' (e :: path) 0%nat -> cstk s' = r :: rest ->
+      al_ok path e mem1 glo1 n ->
+      calls_from mem glo os (cmem s') (cglo s')
+                 (OBytes r (bytes_at (cmem s') r (Z.to_nat (u32 n))) :: os1)
   (* a static string is taken into the list: nothing is run *)
   | CFStat : forall mem1 glo1 os1 l bs,
       calls_from mem glo os mem1 glo1 os1 ->
@@ -526,6 +559,7 @@ Proof.
       | mem1 glo1 os1 cs f cp dc path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
       | mem1 glo1 os1 cs f cp ex dc g path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
       | mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys Hc IH Hm Hina Ea Hinb Eb He Est Hal
+      | mem1 glo1 os1 path e n s' r rest Hc IH Hsh He Est Hal
       | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
       | mem1 glo1 os1 m' g' Hc IH Eg Hout Hst
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst
@@ -612,6 +646,41 @@ Proof.
     split; [exact Hlenw |]. split; [lia |].
     rewrite <- len_cat.
     exact (holds_cat (cmem s') mem1 (u32 r') (u32 (loc 0)) (u32 (loc 1)) xs ys R1 R2 Hbsa Hbsb).
+  - (* the allocator itself *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    destruct (alloc_heap_run wasm al Hsh) as (ta' & gl' & Ta' & Hgl' & Hrun).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    rewrite Ta in Ta'. injection Ta' as <-.
+    destruct Hal as (Hov & Hcl & Hrm).
+    destruct (Hrun uo bo (Env (e :: path)) B L1 F1 mem1 glo1 n Hclz Inv Hov Hcl Hrm)
+      as (c & r' & A & gA & F' & Hto & Hc' & Hn & Hup & Inv' & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA).
+    destruct Hto as (fuel & tra & oa & sa & rest' & Ra & Tm & Out & Sa & EA & EgA & Fr).
+    assert (He' : exec_s uo bo (tab (module_trees wasm)) Env 1 (e :: path) al (Env (e :: path)) fuel
+                    (mkC (floc 1 [n]) [] mem1 glo1 0%nat) tra oa).
+    { cbn [exec_s]. exists ta. split; [exact Ta |]. split; [exact Ra |].
+      split; [intros q y _ _; apply agree_refl |].
+      intros q x np nr y Hc0 Hy. exfalso. exact (Tm q x np nr y Hc0 Hy). }
+    destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 1 (e :: path) al (Env (e :: path)) fuel _
+                tra oa sa He' Out) as (Fu & HF).
+    pose proof (ends_same uo bo wasm tbl Env Tgt al (floc 1 [n]) mem1 glo1 s' (e :: path) 0%nat _ Fu tra oa sa
+                  He HF (outst_end oa sa Out)) as E.
+    subst sa. rewrite Sa in Est. injection Est as <- _. rewrite EA, EgA.
+    pose proof Inv as (HB0 & _ & _ & Hib & _).
+    pose proof Inv' as (_ & _ & _ & Hib' & _).
+    destruct (Hib' (u32 r', c) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
+    pose proof (bsz_range c Hc') as Bc. pose proof (u32_in n) as Rn.
+    assert (Hkeep : forall b a, L1 b -> fst b <= a < bend b -> A a = mem1 a).
+    { intros b a Hb Ha. destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
+      pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob. unfold bend in Ha.
+      apply HfrA; lia. }
+    exists (fun x => x = (u32 r', c) \/ L1 x), F'.
+    refine (world_add B L1 _ F' mem1 A _ os1 _ Hos H12 Inv'
+              (counted_new B L1 F1 mem1 (u32 (glo1 gl)) A (u32 r') c Inv Hcn Hone Hkeep) _
+              (fun x Hx => or_intror Hx) Hkeep _).
+    + cbn [obj_ok]. exists c. split; [left; reflexivity |]. unfold bytes_at. rewrite len_map_seq.
+      rewrite Z2Nat.id by lia. split; [exact HlenA |]. split; [lia |].
+      intros i Hi. rewrite nth_map_seq by exact Hi. reflexivity.
+    + intros x Hx Nh. apply HfrA; lia.
   - (* a static string taken into the list *)
     destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
     exists L1, F1. split; [exact Inv |]. split; [exact Hcn |]. split; [exact H12 |].
@@ -664,6 +733,7 @@ Print Assumptions obj_ext.
 Print Assumptions low12.
 Print Assumptions world_off.
 Print Assumptions world_code.
+Print Assumptions nth_map_seq.
 Print Assumptions holds_cat.
 Print Assumptions module_calls_world.
 Print Assumptions module_start_calls_world.
