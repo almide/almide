@@ -17,10 +17,14 @@
                         and the new length in it, a live block of a class
                         that holds them, apart from every block that was
                         live -- every byte of every other block that was
-                        live as it was, and the heap in the invariant: the
-                        new block live, every other block that was live
-                        still live, the old list live or (its count come to
-                        zero) on its class's list.
+                        live as it was, and the heap in the invariant with
+                        the live blocks named: the new one and those that
+                        were, less the old list EXACTLY WHEN it lies at or
+                        above the floor the releasing routine tests and its
+                        count was one (`list_gone`, `after_list`). When the
+                        old list stays, every byte of it past its count
+                        word is as it was, and its count word is as it was
+                        (under the floor) or one less.
 
      rv_newcap_room     the capacity the routine that keeps room asks for
                         (four times the bytes wanted, at least twice the
@@ -32,7 +36,9 @@
 
    Both take the live blocks' count words at least one (GuardPartHeapCount.v)
    and leave them so: the old list is not refused for a count of zero, and
-   it stays live only with a count still at least one.
+   it stays live only with a count still at least one. The floor's global
+   is named in the statement (`gd`): the global the releasing routine reads;
+   nothing here says it is the heap's base.
    Both name the frontier's global as the first one the allocator's tree
    reads and bound the answered block's class from above.
 
@@ -42,8 +48,8 @@
    NOT SAID: the path that grows memory is followed under a premise on the
    environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
    memory does not fail and hands back the memory it was come to with), and
-   not otherwise; that the count is the count of
-   references. *)
+   not otherwise; that the count is the count of references (who else
+   holds the old list, and that they hold it only while it stays). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -61,6 +67,33 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
 Import ListNotations.
 Open Scope Z_scope.
 
+(* The old list is given back by the routine: it lies at or above the floor
+   the releasing routine tests (the global `g`) and its count was one. *)
+Definition list_gone (G : Z -> Z) (g : Z) (m : Z -> Z) (l : Z) : bool := negb (rv_below G g l) && dc_last m l.
+
+(* The blocks live after the routine: the new one and those that were, less
+   the old list when it is given back. *)
+Definition after_list (L : blk -> Prop) (new old : blk) (gone : bool) : blk -> Prop :=
+  fun x => (x = new \/ L x) /\ (gone = true -> x <> old).
+
+(* The invariant of a heap is the invariant of it with fewer blocks named
+   live. *)
+Lemma heap_less : forall B (L L' : blk -> Prop) F m p,
+  (forall x, L' x -> L x) -> heap_inv B L F m p -> heap_inv B L' F m p.
+Proof.
+  intros B L L' F m p Hs (H1 & H2 & H3 & H4 & H5 & H6 & H7 & H8).
+  assert (Ho : forall b, occ L' F b -> occ L F b)
+    by (intros b [Hb | Hb]; [left; apply Hs; exact Hb | right; exact Hb]).
+  split; [exact H1 |]. split; [exact H2 |]. split; [exact H3 |].
+  split; [intros b Hb; exact (H4 b (Ho b Hb)) |].
+  split; [intros b b' Hb Hb'; exact (H5 b b' (Ho b Hb) (Ho b' Hb')) |].
+  split; [intros b Hb; exact (H6 b (Hs b Hb)) |].
+  split; [exact H7 |]. intros b Hb. exact (H8 b (Hs b Hb)).
+Qed.
+
+Lemma word_stored : forall m a v, word (mstore m 4 (a + 0) v) a = u32 v.
+Proof. intros m a v. replace (a + 0) with a by lia. unfold word. rewrite word_at. reflexivity. Qed.
+
 Lemma newcap_room : forall m l cap, p8_cap m l = cap -> 0 <= cap <= 65524 ->
   forall len, len <= cap -> len + 8 <= u32 (p8_newcap m l).
 Proof.
@@ -77,7 +110,7 @@ Qed.
 
 Theorem module_push8_heap : forall wasm cs f al cp dc,
   In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
+  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) ->
@@ -87,7 +120,7 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
     (al_head uo mem (al_sz (p8_newcap mem (loc 0))) = 0 ->
        al_wrap uo (glo gl) (al_sz (p8_newcap mem (loc 0))) = false
        /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (p8_newcap mem (loc 0)))) ->
-    exists c2 r d tr s' Fu (L' : blk -> Prop) F',
+    exists c2 r d tr s' Fu F',
       (forall fuel, (Fu <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
          = Some (tr, ONext s'))
@@ -99,12 +132,15 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
       /\ word (cmem s') (u32 r + 4) = (u32 (p8_len mem (loc 0)) + 8) mod M32
       /\ 0 <= c2 < 13 /\ 12 + u32 (p8_len mem (loc 0)) + 8 <= bsz c2
       /\ bsz c2 <= 2 * (u32 (p8_newcap mem (loc 0)) + 15)
-      /\ heap_inv B L' F' (cmem s') (u32 (cglo s' gl))
-      /\ L' (u32 r, c2) /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
-      /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)
+      /\ heap_inv B (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) F'
+                  (cmem s') (u32 (cglo s' gl))
+      /\ (list_gone (cglo s') gd mem (loc 0) = false ->
+            (forall a, u32 (loc 0) + 4 <= a < u32 (loc 0) + bsz cl -> cmem s' a = mem a)
+            /\ word (cmem s') (u32 (loc 0))
+               = (if rv_below (cglo s') gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))
       /\ (forall b, L b -> off (u32 r, c2) b)
       /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ counted L' (cmem s').
+      /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) (cmem s').
 Proof.
   intros wasm cs f al cp dc H.
   destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & Runs).
@@ -118,7 +154,7 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
+  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hfits Hfull Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].
@@ -184,49 +220,63 @@ Proof.
     pose proof (bsz_range (snd b) Cb) as Sb.
     destruct (Hoff2 b (u32 (loc 0), cl) (or_introl Hb) (or_introl Ll)) as [E | O]; [contradiction |].
     unfold off, bend in O. cbn [fst snd] in O. lia. }
-  assert (Hheap : exists (L' : blk -> Prop) F',
-            heap_inv B L' F' (cmem s') (u32 (gA gl)) /\ L' (u32 r, c2)
-            /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
-            /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)
-            /\ counted L' (cmem s')).
-  { unfold dec_end in Efin.
+  assert (EM3 : forall a, u32 (loc 0) <= a < u32 (loc 0) + bsz cl -> M3 a = mem a).
+  { intros a Ha. first [rewrite HM3 by lia | rewrite HM2 by lia]. apply HA; lia. }
+  assert (Edl0 : dc_left M3 (loc 0) = dc_left mem (loc 0)).
+  { unfold dc_left. rewrite (word_ext M3 mem (u32 (loc 0) + 0)); [reflexivity |].
+    intros x Hx. apply EM3. lia. }
+  assert (Hheap : exists F',
+            heap_inv B (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone gA gd mem (loc 0))) F'
+                     (cmem s') (u32 (gA gl))
+            /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone gA gd mem (loc 0))) (cmem s')
+            /\ (list_gone gA gd mem (loc 0) = false ->
+                  (forall a, u32 (loc 0) + 4 <= a < u32 (loc 0) + bsz cl -> cmem s' a = mem a)
+                  /\ word (cmem s') (u32 (loc 0))
+                     = (if rv_below gA gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))).
+  { unfold dec_end in Efin. unfold list_gone, dc_last. rewrite <- Edl0. fold (dc_last M3 (loc 0)).
     destruct (rv_below gA gd (loc 0)).
-    - exists (fun x => x = (u32 r, c2) \/ L x), F1. rewrite Efin.
-      split; [exact Inv2 |]. split; [left; reflexivity |]. split; [intros x Hx; exact Hx |].
-      split; [intros x Hx _; right; exact Hx | exact CntM3].
-    - destruct (dc_last M3 (loc 0)) eqn:Edl.
+    - cbn [negb andb]. exists F1. rewrite Efin.
+      split; [apply heap_less with (L := fun x => x = (u32 r, c2) \/ L x);
+              [intros x Hx; exact (proj1 Hx) | exact Inv2] |].
+      split; [intros b Hb; exact (CntM3 b (proj1 Hb)) |].
+      intros _. split; [intros a Ha; apply EM3; lia |].
+      apply word_ext. intros x Hx. apply EM3. lia.
+    - cbn [negb andb]. destruct (dc_last M3 (loc 0)) eqn:Edl.
       + destruct (free_step_heap uo B (fun x => x = (u32 r, c2) \/ L x) F1 _ (u32 (gA gl)) (loc 0) cl
                     Hclz InvD Ll) as (Etiny & Inv3 & EcwD & _).
         rewrite Etiny in Efin.
         destruct (fr_mem_is uo (dec_mem M3 (loc 0)) (loc 0) cl Hclz Hcl0 EcwD) as [_ Efm].
-        exists (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 (loc 0), cl)),
-               (fset F1 cl (u32 (loc 0) :: F1 cl)).
-        rewrite Efin. split; [exact Inv3 |]. split; [split; [left; reflexivity | exact Ne] |].
-        split; [intros x [Hx _]; exact Hx |].
-        split; [intros x Hx Nx; split; [right; exact Hx | exact Nx] |].
-        intros b [Hb Nb]. pose proof (Away b Hb Nb) as Aw'.
+        exists (fset F1 cl (u32 (loc 0) :: F1 cl)). rewrite Efin.
+        split; [apply heap_less with (L := fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 (loc 0), cl));
+                [intros x Hx; exact (conj (proj1 Hx) (proj2 Hx eq_refl)) | exact Inv3] |].
+        split; [| intros Ef; discriminate Ef].
+        intros b [Hb Nb']. pose proof (Nb' eq_refl) as Nb. pose proof (Away b Hb Nb) as Aw'.
         destruct (Hin2 b (or_introl Hb)) as (_ & Bb & _).
         rewrite (word_ext (fr_mem uo (dec_mem M3 (loc 0)) (loc 0)) M3 (fst b)); [exact (CntM3 b Hb) |].
         intros x Hx. rewrite Efm. unfold free_mem, hslot, dec_mem.
         rewrite stored_out by lia. rewrite stored_out by lia. apply stored_out. lia.
-      + exists (fun x => x = (u32 r, c2) \/ L x), F1. rewrite Efin.
-        split; [exact InvD |]. split; [left; reflexivity |]. split; [intros x Hx; exact Hx |].
-        split; [intros x Hx _; right; exact Hx |].
-        intros b Hb.
-        destruct (Hoff2 b (u32 (loc 0), cl) (or_introl Hb) (or_introl Ll)) as [E | O].
-        * subst b. cbn [fst]. exact (proj2 (counted_dec M3 (loc 0) (CntM3 _ Ll)) Edl).
-        * assert (Nb : b <> (u32 (loc 0), cl)).
-          { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
-          pose proof (Away b Hb Nb) as Aw'. unfold dec_mem. rewrite word_keep by lia. exact (CntM3 b Hb). }
-  destruct Hheap as (L' & F' & InvF & Lr & Lsub & Lkeep & CntF).
+      + exists F1. rewrite Efin.
+        split; [apply heap_less with (L := fun x => x = (u32 r, c2) \/ L x);
+                [intros x Hx; exact (proj1 Hx) | exact InvD] |].
+        split.
+        { intros b [Hb _].
+          destruct (Hoff2 b (u32 (loc 0), cl) (or_introl Hb) (or_introl Ll)) as [E | O].
+          * subst b. cbn [fst]. exact (proj2 (counted_dec M3 (loc 0) (CntM3 _ Ll)) Edl).
+          * assert (Nb : b <> (u32 (loc 0), cl)).
+            { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
+            pose proof (Away b Hb Nb) as Aw'. unfold dec_mem. rewrite word_keep by lia. exact (CntM3 b Hb). }
+        intros _. split.
+        { intros a Ha. unfold dec_mem. rewrite stored_out by lia. apply EM3. lia. }
+        unfold dec_mem. rewrite word_stored. reflexivity. }
+  destruct Hheap as (F' & InvF & CntF & Hstay).
   destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path f Or fuel _ tr _ s' He eq_refl)
     as (Fu & HF).
-  exists c2, r, (S (S d)), tr, s', Fu, L', F'.
+  exists c2, r, (S (S d)), tr, s', Fu, F'.
   split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |]. split; [exact R3 |].
   split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
   split; [rewrite Sgg; exact InvF |].
-  split; [exact Lr |]. split; [exact Lsub |]. split; [exact Lkeep |]. split; [exact Hlive |].
-  split; [| exact CntF].
+  split; [rewrite Sgg; exact Hstay |]. split; [exact Hlive |].
+  split; [| rewrite Sgg; exact CntF].
   intros b a Hb Nb Ha.
   destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
   pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
@@ -251,7 +301,7 @@ Qed.
 
 Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
   In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
+  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) ->
@@ -262,7 +312,7 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
     (al_head uo mem (al_sz (rv_newcap mem (loc 0) (loc 1))) = 0 ->
        al_wrap uo (glo gl) (al_sz (rv_newcap mem (loc 0) (loc 1))) = false
        /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (rv_newcap mem (loc 0) (loc 1)))) ->
-    exists c2 r d tr s' Fu (L' : blk -> Prop) F',
+    exists c2 r d tr s' Fu F',
       (forall fuel, (Fu <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
          = Some (tr, ONext s'))
@@ -272,12 +322,15 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
       /\ word (cmem s') (u32 r + 4) = u32 (rv_len mem (loc 0))
       /\ 0 <= c2 < 13 /\ 12 + u32 (rv_len mem (loc 0)) <= bsz c2
       /\ bsz c2 <= 2 * (u32 (rv_newcap mem (loc 0) (loc 1)) + 15)
-      /\ heap_inv B L' F' (cmem s') (u32 (cglo s' gl))
-      /\ L' (u32 r, c2) /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
-      /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)
+      /\ heap_inv B (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) F'
+                  (cmem s') (u32 (cglo s' gl))
+      /\ (list_gone (cglo s') gd mem (loc 0) = false ->
+            (forall a, u32 (loc 0) + 4 <= a < u32 (loc 0) + bsz cl -> cmem s' a = mem a)
+            /\ word (cmem s') (u32 (loc 0))
+               = (if rv_below (cglo s') gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))
       /\ (forall b, L b -> off (u32 r, c2) b)
       /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ counted L' (cmem s').
+      /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) (cmem s').
 Proof.
   intros wasm cs f al cp ex dc g H.
   destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & Runs).
@@ -291,7 +344,7 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
+  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hfits Hshort Hsh Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].
@@ -353,49 +406,63 @@ Proof.
     pose proof (bsz_range (snd b) Cb) as Sb.
     destruct (Hoff2 b (u32 (loc 0), cl) (or_introl Hb) (or_introl Ll)) as [E | O]; [contradiction |].
     unfold off, bend in O. cbn [fst snd] in O. lia. }
-  assert (Hheap : exists (L' : blk -> Prop) F',
-            heap_inv B L' F' (cmem s') (u32 (gA gl)) /\ L' (u32 r, c2)
-            /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
-            /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)
-            /\ counted L' (cmem s')).
-  { unfold dec_end in Efin.
+  assert (EM3 : forall a, u32 (loc 0) <= a < u32 (loc 0) + bsz cl -> M3 a = mem a).
+  { intros a Ha. first [rewrite HM3 by lia | rewrite HM2 by lia]. apply HA; lia. }
+  assert (Edl0 : dc_left M3 (loc 0) = dc_left mem (loc 0)).
+  { unfold dc_left. rewrite (word_ext M3 mem (u32 (loc 0) + 0)); [reflexivity |].
+    intros x Hx. apply EM3. lia. }
+  assert (Hheap : exists F',
+            heap_inv B (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone gA gd mem (loc 0))) F'
+                     (cmem s') (u32 (gA gl))
+            /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone gA gd mem (loc 0))) (cmem s')
+            /\ (list_gone gA gd mem (loc 0) = false ->
+                  (forall a, u32 (loc 0) + 4 <= a < u32 (loc 0) + bsz cl -> cmem s' a = mem a)
+                  /\ word (cmem s') (u32 (loc 0))
+                     = (if rv_below gA gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))).
+  { unfold dec_end in Efin. unfold list_gone, dc_last. rewrite <- Edl0. fold (dc_last M3 (loc 0)).
     destruct (rv_below gA gd (loc 0)).
-    - exists (fun x => x = (u32 r, c2) \/ L x), F1. rewrite Efin.
-      split; [exact Inv2 |]. split; [left; reflexivity |]. split; [intros x Hx; exact Hx |].
-      split; [intros x Hx _; right; exact Hx | exact CntM3].
-    - destruct (dc_last M3 (loc 0)) eqn:Edl.
+    - cbn [negb andb]. exists F1. rewrite Efin.
+      split; [apply heap_less with (L := fun x => x = (u32 r, c2) \/ L x);
+              [intros x Hx; exact (proj1 Hx) | exact Inv2] |].
+      split; [intros b Hb; exact (CntM3 b (proj1 Hb)) |].
+      intros _. split; [intros a Ha; apply EM3; lia |].
+      apply word_ext. intros x Hx. apply EM3. lia.
+    - cbn [negb andb]. destruct (dc_last M3 (loc 0)) eqn:Edl.
       + destruct (free_step_heap uo B (fun x => x = (u32 r, c2) \/ L x) F1 _ (u32 (gA gl)) (loc 0) cl
                     Hclz InvD Ll) as (Etiny & Inv3 & EcwD & _).
         rewrite Etiny in Efin.
         destruct (fr_mem_is uo (dec_mem M3 (loc 0)) (loc 0) cl Hclz Hcl0 EcwD) as [_ Efm].
-        exists (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 (loc 0), cl)),
-               (fset F1 cl (u32 (loc 0) :: F1 cl)).
-        rewrite Efin. split; [exact Inv3 |]. split; [split; [left; reflexivity | exact Ne] |].
-        split; [intros x [Hx _]; exact Hx |].
-        split; [intros x Hx Nx; split; [right; exact Hx | exact Nx] |].
-        intros b [Hb Nb]. pose proof (Away b Hb Nb) as Aw'.
+        exists (fset F1 cl (u32 (loc 0) :: F1 cl)). rewrite Efin.
+        split; [apply heap_less with (L := fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 (loc 0), cl));
+                [intros x Hx; exact (conj (proj1 Hx) (proj2 Hx eq_refl)) | exact Inv3] |].
+        split; [| intros Ef; discriminate Ef].
+        intros b [Hb Nb']. pose proof (Nb' eq_refl) as Nb. pose proof (Away b Hb Nb) as Aw'.
         destruct (Hin2 b (or_introl Hb)) as (_ & Bb & _).
         rewrite (word_ext (fr_mem uo (dec_mem M3 (loc 0)) (loc 0)) M3 (fst b)); [exact (CntM3 b Hb) |].
         intros x Hx. rewrite Efm. unfold free_mem, hslot, dec_mem.
         rewrite stored_out by lia. rewrite stored_out by lia. apply stored_out. lia.
-      + exists (fun x => x = (u32 r, c2) \/ L x), F1. rewrite Efin.
-        split; [exact InvD |]. split; [left; reflexivity |]. split; [intros x Hx; exact Hx |].
-        split; [intros x Hx _; right; exact Hx |].
-        intros b Hb.
-        destruct (Hoff2 b (u32 (loc 0), cl) (or_introl Hb) (or_introl Ll)) as [E | O].
-        * subst b. cbn [fst]. exact (proj2 (counted_dec M3 (loc 0) (CntM3 _ Ll)) Edl).
-        * assert (Nb : b <> (u32 (loc 0), cl)).
-          { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
-          pose proof (Away b Hb Nb) as Aw'. unfold dec_mem. rewrite word_keep by lia. exact (CntM3 b Hb). }
-  destruct Hheap as (L' & F' & InvF & Lr & Lsub & Lkeep & CntF).
+      + exists F1. rewrite Efin.
+        split; [apply heap_less with (L := fun x => x = (u32 r, c2) \/ L x);
+                [intros x Hx; exact (proj1 Hx) | exact InvD] |].
+        split.
+        { intros b [Hb _].
+          destruct (Hoff2 b (u32 (loc 0), cl) (or_introl Hb) (or_introl Ll)) as [E | O].
+          * subst b. cbn [fst]. exact (proj2 (counted_dec M3 (loc 0) (CntM3 _ Ll)) Edl).
+          * assert (Nb : b <> (u32 (loc 0), cl)).
+            { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
+            pose proof (Away b Hb Nb) as Aw'. unfold dec_mem. rewrite word_keep by lia. exact (CntM3 b Hb). }
+        intros _. split.
+        { intros a Ha. unfold dec_mem. rewrite stored_out by lia. apply EM3. lia. }
+        unfold dec_mem. rewrite word_stored. reflexivity. }
+  destruct Hheap as (F' & InvF & CntF & Hstay).
   destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path f Or fuel _ tr _ s' He eq_refl)
     as (Fu & HF).
-  exists c2, r, (S (S d)), tr, s', Fu, L', F'.
+  exists c2, r, (S (S d)), tr, s', Fu, F'.
   split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |].
   split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
   split; [rewrite Sgg; exact InvF |].
-  split; [exact Lr |]. split; [exact Lsub |]. split; [exact Lkeep |]. split; [exact Hlive |].
-  split; [| exact CntF].
+  split; [rewrite Sgg; exact Hstay |]. split; [exact Hlive |].
+  split; [| rewrite Sgg; exact CntF].
   intros b a Hb Nb Ha.
   destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
   pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
