@@ -687,7 +687,7 @@ def main():
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
             part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set(),
                         "rot": set(), "say": set(), "bal": set(), "ins": set(),
-                        "push8": set(), "mset": set(), "resv": set(), "cmp": set(), "hput": set(), "hget": set(), "chars": set()}
+                        "push8": set(), "mset": set(), "resv": set(), "cmp": set(), "hput": set(), "hget": set(), "chars": set(), "shash": set()}
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -719,7 +719,10 @@ def main():
                          - pushed - keyed - roomed - ordered - placed)
                 counted = ({k for k in cls if (k[0], k[1]) in part_fns["chars"]} - five - turned - said - balanced - inserted
                            - pushed - keyed - roomed - ordered - placed - found)
-                later = turned | said | balanced | inserted | pushed | keyed | roomed | ordered | placed | found | counted
+                hashed = ({k for k in cls if (k[0], k[1]) in part_fns["shash"]} - five - turned - said - balanced - inserted
+                          - pushed - keyed - roomed - ordered - placed - found - counted)
+                later = (turned | said | balanced | inserted | pushed | keyed | roomed | ordered | placed | found | counted
+                         | hashed)
                 agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - five - later
                 laid = {k for k in cls if (k[0], k[1]) in lay_fns} - five - later - agreed
                 family = {k for k in cls if (k[0], k[1]) in fam_fns} - five - later - agreed - laid
@@ -810,6 +813,14 @@ def main():
                       "byte is not one whose top two bits are 1 0 (a continuation byte of UTF-8) -- and memory, globals and "
                       "the count of calls as they were; and every run that did not stop for want of fuel is that run. No "
                       "premise. NOT SAID: that the argument is a string, or that its bytes are UTF-8")
+                print("   1w      proofs/GuardPartSHash.v (the same way as 1o). hash of a string's bytes: from an empty stack the "
+                      "routine HAS a run that ends in a state, with one value -- a 64-bit number that starts as the length "
+                      "word, folds in the string's bytes eight at a time (while more than eight remain, then the last "
+                      "eight, shifted), and is mixed once more, 32 bits of it returned -- and memory, globals and the count "
+                      "of calls as they were; and every run that did not stop for want of fuel is that run. No premise. "
+                      "The 64-bit exclusive or and shift right have NO MEANING in the reference run: the value is written "
+                      "with them as whatever functions they are. NOT SAID: that the argument is a string, that the words "
+                      "read lie inside it")
                 print("   1h, 1g  proofs/GuardPartHash.v (the same way as 1o: a loop followed forwards). The hash table's walk over "
                       "its places (pairs of a key word and a value word), from the place the key starts at, one on under the "
                       "mask each round, to the FIRST place that holds the key or 0. put: the routine HAS a run ending in its "
@@ -851,6 +862,7 @@ def main():
                                         ("1h the routine that puts a pair in the hash table's places", part_fns["hput"], placed),
                                         ("1g the routine that looks a key up in the hash table's places", part_fns["hget"], found),
                                         ("1u the routine that counts a string's characters", part_fns["chars"], counted),
+                                        ("1w the routine that hashes a string's bytes", part_fns["shash"], hashed),
                                         ("1R a release routine, its layout the emitter's record", rec_fns, agreed),
                                         ("1r a release routine with its layout", lay_fns - rec_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
@@ -882,6 +894,7 @@ def main():
                                 ("1h the hash table's put over its places, on the reference run", placed),
                                 ("1g the hash table's look-up, on the reference run", found),
                                 ("1u the count of a string's characters, on the reference run", counted),
+                                ("1w the hash of a string's bytes, on the reference run", hashed),
                                 ("1R a release routine, its layout the emitter's record", agreed),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
@@ -918,17 +931,22 @@ def main():
                       f"routine has one run and what it leaves, under the premise that the walk comes to a place holding the key "
                       f"or 0): {len(eight)} of {total} ({pct(len(eight), total)}), {len(eight) - len(six)} more; parts "
                       f"{len(eight & parts)} of {len(parts)} ({pct(len(eight & parts), len(parts))})")
+                nine = eight | hashed
+                print(f"   with row 1w added too (the hash of a string's bytes: the routine has one run and what it returns, no "
+                      f"premise -- the value written with two operations the reference run gives no meaning, whatever they "
+                      f"are): {len(nine)} of {total} ({pct(len(nine), total)}), {len(nine) - len(eight)} more; parts "
+                      f"{len(nine & parts)} of {len(parts)} ({pct(len(nine & parts), len(parts))})")
                 print("   -- the lines above are of routines whose theorem says the WHOLE state the routine ends in (what it "
                       "wrote, all of it, and what it returns) from the state it was entered in and the premises named. The "
                       "next two rows are NOT of that kind and are NOT in the sums above:")
-                own = (inserted | keyed) - eight
+                own = (inserted | keyed) - nine
                 print(f"   rows 1i and 1m, a row of their own (a PART of a frame of the whole insertion, its calls followed "
                       f"however deep: of the bytes four to seven past a multiple of sixteen from the table -- the slots' "
                       f"entry words among them -- one slot's entry word is written, with the entry, every other such byte "
                       f"as it was. Not what the insertion returns, not the child, height and count words, not that its "
                       f"writes stay in the table): {len(own)} of {total} ({pct(len(own), total)}); parts "
                       f"{len(own & parts)} of {len(parts)} ({pct(len(own & parts), len(parts))})")
-                ten = eight | inserted | keyed
+                ten = nine | inserted | keyed
                 print(f"   (the sum above with rows 1i and 1m: {len(ten)} of {total} ({pct(len(ten), total)}); parts "
                       f"{len(ten & parts)} of {len(parts)} ({pct(len(ten & parts), len(parts))}) -- two kinds of statement added)")
                 with_r = bodies | agreed | laid
@@ -939,7 +957,7 @@ def main():
                 print(f"   and with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
                 every = both11 | later | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1o, 1h, 1g, 1u, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1o, 1h, 1g, 1u, 1w, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)

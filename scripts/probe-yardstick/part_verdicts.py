@@ -3,18 +3,18 @@
 
   part_verdicts.py <dir>
 
-Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars, function, position, loads
+Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash, function, position, loads
 and stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
-<dir>/PT_<number>.log (what it printed: sixteen lists, each under a number of its own -- 1001 print,
+<dir>/PT_<number>.log (what it printed: seventeen lists of candidates, each under a number of its own -- 1001 print,
 1002 copy, 1003 concat, 1004 streq, 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset,
-1012 resv, 1013 cmp, 1014 hput, 1015 hget, 1016 chars -- of rows `(function, ..., true|false)`). A function counts
+1012 resv, 1013 cmp, 1014 hput, 1015 hget, 1016 chars, 1018 shash -- of rows `(function, ..., true|false)`). A function counts
 when its module's file compiled to the end and its routine's list has it with `true`: then, by
 that list's `_sound` theorem (proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v,
-GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v, GuardPartHash.v, GuardPartChars.v), the tree the kernel reads from the module for that function IS the tree the
+GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v, GuardPartHash.v, GuardPartChars.v, GuardPartSHash.v), the tree the kernel reads from the module for that function IS the tree the
 routine's theorem is proved about.
 
 Writes <dir>/bodies-print.tsv, bodies-copy.tsv, bodies-concat.tsv, bodies-streq.tsv,
-bodies-itoa.tsv, bodies-rot.tsv, bodies-say.tsv, bodies-bal.tsv, bodies-ins.tsv, bodies-push8.tsv, bodies-mset.tsv, bodies-resv.tsv, bodies-cmp.tsv, bodies-hput.tsv, bodies-hget.tsv and bodies-chars.tsv:
+bodies-itoa.tsv, bodies-rot.tsv, bodies-say.tsv, bodies-bal.tsv, bodies-ins.tsv, bodies-push8.tsv, bodies-mset.tsv, bodies-resv.tsv, bodies-cmp.tsv, bodies-hput.tsv, bodies-hget.tsv, bodies-chars.tsv and bodies-shash.tsv:
   <label>  <function>  <loads and stores>  <position>
 per such function (the shape yard_sum.py reads a row of bodies in).
 
@@ -31,7 +31,7 @@ import sys
 ROW = re.compile(r"\((\d+),(?:\d+,)*(true|false)\)")      # the function first, the answer last
 LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005, "rot": 1006, "say": 1007, "bal": 1008, "ins": 1009,
          "push8": 1010, "mset": 1011, "resv": 1012, "cmp": 1013, "hput": 1014, "hget": 1015, "chars": 1016,
-         "cmpread": 1017}
+         "cmpread": 1017, "shash": 1018}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -49,7 +49,8 @@ KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset
          "cmp": ["length-offset", "header", "branch", "answer", "equal-answer"],
          "hput": ["mask-offset", "pair-shift", "key-offset", "value-store", "count-store"],
          "hget": ["mask-offset", "pair-shift", "key-offset", "value-offset", "step"],
-         "chars": ["length-offset", "byte-offset", "top-bits", "continuation", "step"]}
+         "chars": ["length-offset", "byte-offset", "top-bits", "continuation", "step"],
+         "shash": ["length-offset", "word-offset", "constant", "step", "mixing-shift"]}
 WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `print_hands`)",
         "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)",
         "concat": "the routine that joins two strings (proofs/GuardPartConcat.v, `concat_ends`)",
@@ -65,7 +66,8 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "cmp": "the routine that orders two strings (proofs/GuardPartCmp.v, `cmp_runs`, `cmp_ends`: followed forwards, loop and all)",
         "hput": "the routine that puts a key and a value in the hash table's places (proofs/GuardPartHash.v, `hput_runs`, `hput_ends`: followed forwards; under the premise that the walk comes to a place holding the key or 0)",
         "hget": "the routine that looks a key up in the hash table's places (proofs/GuardPartHash.v, `hget_runs`, `hget_ends`: the same way, the same premise)",
-        "chars": "the routine that counts a string's characters (proofs/GuardPartChars.v, `chars_runs`, `chars_ends`: followed forwards, loop and all; no premise)"}
+        "chars": "the routine that counts a string's characters (proofs/GuardPartChars.v, `chars_runs`, `chars_ends`: followed forwards, loop and all; no premise)",
+        "shash": "the routine that hashes a string's bytes (proofs/GuardPartSHash.v, `shash_runs`, `shash_ends`: followed forwards, loop and all; no premise; written with the two operations the reference run gives no meaning, whatever they are)"}
 
 
 def answers(d, goal):

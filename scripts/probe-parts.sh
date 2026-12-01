@@ -4,7 +4,7 @@
 # GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v, GuardPartRepos.v,
 # GuardPartBal.v, GuardPartBalExec.v, GuardPartBalRuns.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v,
 # GuardPartResv.v, GuardPartFuel.v, GuardPartCmp.v, GuardPartCopyRuns.v, GuardPartGrow.v,
-# GuardPartInsWhole.v, GuardPartHash.v, GuardPartChars.v),
+# GuardPartInsWhole.v, GuardPartHash.v, GuardPartChars.v, GuardPartSHash.v),
 # on kept modules.
 #
 # The four proven routines of the spine are each read into a small language of
@@ -23,14 +23,15 @@
 # keyed table's tree and the routine that balances a node of it (with the
 # rotations followed into their own runs, and such an execution shown to be
 # there); the routine a string is printed through; the routine that orders two
-# strings and the one that counts a string's characters (no premise); the
+# strings, the one that counts a string's characters and the one that hashes
+# a string's bytes (no premise); the
 # routines that add an eight-byte value to a list and make room in one (under
 # a premise on the allocator's answer); the hash table's put and look-up over
 # its places (under the premise that the walk ends); and, a row of its own,
 # the insert routine and the routine above it (a part of a frame only).
 # This asks the kernel, per kept module, which of its functions ARE those trees
 # (`prints_all`, `copies_all`, `concats_all`, `streqs_all`, `itoas_all`, `rots_all`, `says_print`, `bals_all`,
-# `inss_whole`, `push8s_all`, `msets_whole`, `resvs_all`, `cmps_all`, `hputs_all`, `hgets_all`, `chars_all`).
+# `inss_whole`, `push8s_all`, `msets_whole`, `resvs_all`, `cmps_all`, `hputs_all`, `hgets_all`, `chars_all`, `shashes_all`).
 # The scripts under scripts/probe-yardstick/ (part_goals.py, part_verdicts.py) choose what to ask and
 # count the answers.
 #
@@ -69,13 +70,13 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTru
         && coqc -Q . AlmideTrust GuardPartResv.v && coqc -Q . AlmideTrust GuardPartFuel.v \
         && coqc -Q . AlmideTrust GuardPartCmp.v && coqc -Q . AlmideTrust GuardPartCopyRuns.v \
         && coqc -Q . AlmideTrust GuardPartGrow.v && coqc -Q . AlmideTrust GuardPartInsWhole.v \
-        && coqc -Q . AlmideTrust GuardPartHash.v && coqc -Q . AlmideTrust GuardPartChars.v) > "$OUT/coqc-part.log" 2>&1; then
-  echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa,Rot,Say,Eval,Repos,Bal,BalExec,BalRuns,Ins,Push8,MSet,Resv,Fuel,Cmp,CopyRuns,Grow,InsWhole,Hash,Chars}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
+        && coqc -Q . AlmideTrust GuardPartHash.v && coqc -Q . AlmideTrust GuardPartChars.v && coqc -Q . AlmideTrust GuardPartSHash.v) > "$OUT/coqc-part.log" 2>&1; then
+  echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa,Rot,Say,Eval,Repos,Bal,BalExec,BalRuns,Ins,Push8,MSet,Resv,Fuel,Cmp,CopyRuns,Grow,InsWhole,Hash,Chars,SHash}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
 fi
-echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v, GuardPartRepos.v, GuardPartBal.v, GuardPartBalExec.v, GuardPartBalRuns.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, GuardPartFuel.v, GuardPartCmp.v, GuardPartCopyRuns.v, GuardPartGrow.v, GuardPartInsWhole.v, GuardPartHash.v and GuardPartChars.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "   what their ninety-eight closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...; the decimal routine's digits under the one hypothesis that the remainder instruction is the remainder, itoa_digits and module_itoa_digits; the rotations' rot_ends, rot_halts, rot_frame, rot_words and their three of a module; the say routine's say_hands, say_halts and its two of a module; the run without fuel's run_evals and evals_run; the balancing routine's bal_ends, bal_halts and its two of a module, and with its two rotations FOLLOWED (an execution in which a call is a run of the function called) bal_turns and bals_all_turns; the insert routine's ins_ends, ins_halts and its two of a module; and the same four each of the eight-byte add, the keyed table's put and the list's make-room; the fuel's run_mono, run_one, loop_forward, run_free_then, run_free_stop and run_block_then; the strings' order's cmp_runs, cmp_ends and its two of a module; the count of a string's characters' chars_runs, chars_ends and its two of a module):"
+echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v, GuardPartRepos.v, GuardPartBal.v, GuardPartBalExec.v, GuardPartBalRuns.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, GuardPartFuel.v, GuardPartCmp.v, GuardPartCopyRuns.v, GuardPartGrow.v, GuardPartInsWhole.v, GuardPartHash.v, GuardPartChars.v and GuardPartSHash.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what their hundred and two closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...; the decimal routine's digits under the one hypothesis that the remainder instruction is the remainder, itoa_digits and module_itoa_digits; the rotations' rot_ends, rot_halts, rot_frame, rot_words and their three of a module; the say routine's say_hands, say_halts and its two of a module; the run without fuel's run_evals and evals_run; the balancing routine's bal_ends, bal_halts and its two of a module, and with its two rotations FOLLOWED (an execution in which a call is a run of the function called) bal_turns and bals_all_turns; the insert routine's ins_ends, ins_halts and its two of a module; and the same four each of the eight-byte add, the keyed table's put and the list's make-room; the fuel's run_mono, run_one, loop_forward, run_free_then, run_free_stop and run_block_then; the strings' order's cmp_runs, cmp_ends and its two of a module; the count of a string's characters' chars_runs, chars_ends and its two of a module; the hash of a string's bytes' shash_runs, shash_ends and its two of a module):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's/^/   /'
-if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 98 ]; then
+if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 102 ]; then
   echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
 fi
 

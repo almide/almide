@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Statements for proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v,
 GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v,
-GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v, GuardPartInsWhole.v, GuardPartHash.v and GuardPartChars.v, one file per module: which functions of the module are the routine that prints a
+GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v, GuardPartInsWhole.v, GuardPartHash.v, GuardPartChars.v and GuardPartSHash.v, one file per module: which functions of the module are the routine that prints a
 line (crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies
 bytes, which are the routine that joins two strings, which are the routine that says whether two
 strings are equal, which are the routine that writes a number in decimal, which are one of the two
@@ -10,12 +10,13 @@ the routine that balances a node of that tree, which are the routine that puts a
 are the routine that adds an eight-byte value to a list, which are the routine that puts an entry's
 key in a keyed table, which are the routine that makes room in a list, which are the routine
 that orders two strings, which are the two routines of the hash table's places (put, look-up), and
-which are the routine that counts a string's characters.
+which are the routine that counts a string's characters, and which are the routine that hashes a
+string's bytes.
 
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and SEVENTEEN computations:
+holds the module's own bytes and EIGHTEEN computations:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
   Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
@@ -49,6 +50,8 @@ holds the module's own bytes and SEVENTEEN computations:
   Definition HGV := Eval vm_compute in (hgets_all wasm HGCANDS).
   Definition CHCANDS : list Z := [<function>; ...].
   Definition CHV := Eval vm_compute in (chars_all wasm CHCANDS).
+  Definition SHCANDS : list Z := [<function>; ...].
+  Definition SHV := Eval vm_compute in (shashes_all wasm SHCANDS).
   Definition KCANDS : list Z := [<the comparison of an insert candidate>; ...].
   (and, under 1017, which of KCANDS the kernel reads a tree for at all)
 
@@ -68,7 +71,7 @@ on the reference run. A `true` is, by the list's `_sound` theorem, `module_print
 
 Each list is printed under a number of its own (1001 print, 1002 copy, 1003 concat, 1004 streq,
 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset, 1012 resv, 1013 cmp,
-1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read):
+1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read, 1018 shash):
 that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
@@ -87,7 +90,7 @@ puts a key in a table must then be answered `false`, for the comparison is no lo
 writes nothing -- while the kernel still reads a tree for it (list 1017).
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash  <function>  <position>  <loads and stores>
 """
 import sys
 
@@ -109,7 +112,7 @@ HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardModule GuardFunction GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp
-  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash GuardPartChars.
+  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash GuardPartChars GuardPartSHash.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -176,7 +179,11 @@ KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1
          # chars: 1 `i32.load offset=4` (the length); 16 `i32.load8_u offset=12` (a byte); 17 `i32.const 192` (the top
          #        two bits); 19 `i32.const 128` (a continuation byte's); 28 `i32.const 1` (the walk's step).
          "chars": [("length-offset", 1, -1), ("byte-offset", 16, -1), ("top-bits", 17, -1), ("continuation", 19, -1),
-                   ("step", 28, -1)]}
+                   ("step", 28, -1)],
+         # shash: 1 `i32.load offset=4` (the length); 17 `i64.load offset=8` (a word); 19 `i64.const 2654435761`;
+         #        23 `i32.const 8` (the walk's step); 51 `i64.const 32` (the last mixing's shift).
+         "shash": [("length-offset", 1, -1), ("word-offset", 17, -1), ("constant", 19, -1), ("step", 23, -1),
+                   ("mixing-shift", 51, -1)]}
 # changed alone, in files of their own (their answer also looks at other functions' bodies)
 SOLO = ["bal", "ins", "push8", "mset", "resv"]
 
@@ -265,6 +272,10 @@ def candidates(m):
               and (ins[17].op, ins[17].imm) == (0x41, 192) and (ins[19].op, ins[19].imm) == (0x41, 128)
               and sum(1 for x in ins if x.op == 0x03) == 1 and not any(x.op in (0x10, 0x11) for x in ins)):
             out.append(("chars", k, m.nimp + k, ins, None, None))
+        elif (len(ins) == 61 and np_ == 1 and (ins[1].op, ins[1].imm) == (0x28, 4) and ins[17].op == 0x29
+              and (ins[19].op, ins[19].imm) == (0x42, 2654435761) and sum(1 for x in ins if x.op == 0x03) == 1
+              and not any(x.op in (0x10, 0x11) for x in ins)):
+            out.append(("shash", k, m.nimp + k, ins, None, None))
         elif len(ins) == 70 and np_ == 5 and (ins[1].op, ins[1].imm) == (0x28, 28):
             calls = [x.imm for x in ins if x.op == 0x10]
             if len(calls) == 3 and all(isinstance(c, int) for c in calls):
@@ -294,6 +305,7 @@ def write(path, data, cs):
     hg = [(f, g) for kind, _k, f, _i, g, _d2 in cs if kind == "hget"]
     ch = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "chars"]
     kc = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind == "ins"})
+    sh = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "shash"]
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -376,6 +388,11 @@ def write(path, data, cs):
                 "Eval vm_compute in (1011, MSV).\nEval vm_compute in (1012, RSV).\n"
                 "Eval vm_compute in (1013, OV).\nEval vm_compute in (1014, HPV).\nEval vm_compute in (1015, HGV).\n"
                 "Eval vm_compute in (1016, CHV).\n")
+        o.write("Definition SHCANDS : list Z := " + lit(sh) + ".\n")
+        o.write("Definition SHV : list (Z * bool) := Eval vm_compute in (shashes_all wasm SHCANDS).\n")
+        o.write("Example shv_ok : shashes_all wasm SHCANDS = SHV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) SHV). Qed.\n")
+        o.write("Eval vm_compute in (1018, SHV).\n")
         o.write("Definition KCANDS : list Z := " + lit(kc) + ".\n")
         o.write("Eval vm_compute in (1017, let MT := module_trees wasm in map (fun f : Z => (f, match tab MT f with "
                 "Some _ => true | None => false end)) KCANDS).\n")
@@ -384,7 +401,7 @@ def write(path, data, cs):
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0, "chars": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0, "chars": 0, "shash": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -447,7 +464,7 @@ def main():
                             break
                 if cmps and changed == len(cmps):
                     write(f"{out}/{goal}_M30.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}"
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 
