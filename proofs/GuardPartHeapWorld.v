@@ -68,7 +68,11 @@
                         the object then no object; or (`CFSet`) the same of
                         bytes, with the bytes they are after (a length
                         within the capacity word, read from the memory
-                        left).
+                        left); or (`CFCount`) the COUNT word of one object's
+                        block changed and left at least one -- a reference
+                        taken or given back -- every object staying what it
+                        was (`world_count`: the invariant reads no count
+                        word, and no table or bytes read their block's).
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -95,7 +99,7 @@
    list under the floor's global as the step finds it. And `i32.clz`.
 
    NOT SAID: that the module's code between two calls IS a step of one of
-   the three kinds (`calls_from` says what such a step leaves and takes it
+   the four kinds (`calls_from` says what such a step leaves and takes it
    as given: that the code a module has between two calls sets no frontier,
    writes no head, no count word, no capacity word, no byte of a free block
    and no byte of a second object is no theorem here -- it is what a rule on
@@ -175,11 +179,11 @@ Qed.
 
 Lemma tab_inv_ext : forall c t ct m m',
   tab_inv c t m -> 36 + 16 * (ms_cap m t + 1) <= bsz ct ->
-  (forall a, u32 t <= a < u32 t + bsz ct -> m' a = m a) ->
+  (forall a, u32 t + 4 <= a < u32 t + bsz ct -> m' a = m a) ->
   tab_inv c t m' /\ ms_cap m' t = ms_cap m t.
 Proof.
   intros c t ct m m' (TT & Hc & H1 & Hfit) Hin Hsame.
-  assert (W : forall a, u32 t <= a -> a + 4 <= u32 t + bsz ct -> word m' a = word m a).
+  assert (W : forall a, u32 t + 4 <= a -> a + 4 <= u32 t + bsz ct -> word m' a = word m a).
   { intros a A1 A2. apply word_ext. intros x Hx. apply Hsame. lia. }
   assert (Ecap : ms_cap m' t = ms_cap m t) by (unfold ms_cap; apply W; lia).
   assert (Fl : forall i off, 0 <= i <= ms_cap m t -> 40 <= off <= 48 -> fld m' t i off = fld m t i off).
@@ -200,12 +204,13 @@ Proof.
   - rewrite Ecap. split; [exact Hc |]. split; [exact H1 | exact Hfit].
 Qed.
 
-(* A table or bytes in a block read the block; a static string reads its
-   length word and its bytes. *)
+(* A table or bytes in a block read the block PAST ITS COUNT WORD (the first
+   four bytes are read by neither); a static string reads its length word
+   and its bytes. *)
 Lemma obj_ext : forall B (L L' : blk -> Prop) m m' o,
   obj_ok B L m o ->
   (forall c, L (u32 (optr o), c) ->
-     L' (u32 (optr o), c) /\ forall a, u32 (optr o) <= a < u32 (optr o) + bsz c -> m' a = m a) ->
+     L' (u32 (optr o), c) /\ forall a, u32 (optr o) + 4 <= a < u32 (optr o) + bsz c -> m' a = m a) ->
   (forall l bs, o = OStat l bs -> forall a, u32 l + 4 <= a < u32 l + 12 + Z.of_nat (length bs) -> m' a = m a) ->
   obj_ok B L' m' o.
 Proof.
@@ -260,7 +265,7 @@ Proof.
   intros c Hl.
   assert (Nb : (u32 (optr o), c) <> (u32 q, cq)) by (intros E; injection E as E1 _; contradiction).
   split; [exact (Hstay _ Hl Nb) |].
-  intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl Nb). unfold bend. cbn [fst snd]. exact Ha.
+  intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl Nb). unfold bend. cbn [fst snd]. lia.
 Qed.
 
 (* A step that answers an object and changes none. *)
@@ -277,7 +282,7 @@ Proof.
   intros o [<- | Ho]; [exact Hnew |].
   apply (obj_ext B L L' m m' o (Hos o Ho)); [| exact (stat_low B L m m' o (Hos o Ho) Hlow)].
   intros c Hl. split; [exact (Hsub _ Hl) |].
-  intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. exact Ha.
+  intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. lia.
 Qed.
 
 (* A list or a string of the list is one the join may be given. *)
@@ -374,7 +379,53 @@ Proof.
   apply (obj_ext B L L m m' o (Hos o Hino)); [| intros l bs -> a Ha; exact (Hst l bs a Hino Ha)].
   intros c Hl. split; [exact Hl |]. intros a Ha.
   apply (Far (u32 (optr o), c) a (or_introl Hl));
-    [intros E; injection E as E1 _; contradiction | unfold bend; cbn [fst snd]; exact Ha].
+    [intros E; injection E as E1 _; contradiction | unfold bend; cbn [fst snd]; lia].
+Qed.
+
+(* A memory that differs, at the heads and from the base up, only in the
+   COUNT word of one live block, left at least one: the same world, every
+   object of the list still what it was -- the invariant reads no count
+   word, and neither does a table or bytes in a block. *)
+Lemma world_count : forall B L F m m' p os q cq,
+  world B L F m p os -> L (u32 q, cq) ->
+  (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 q <= x < u32 q + 4) -> m' x = m x) ->
+  (forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x) ->
+  1 <= word m' (u32 q) ->
+  world B L F m' p os.
+Proof.
+  intros B L F m m' p os q cq (Inv & Hcn & H12 & Hos) Hl0 Hout Hst Hone.
+  pose proof Inv as (HB & Hp1 & Hp2 & Hin & Hoff & Hlf & Hch & Hcap).
+  destruct (Hin (u32 q, cq) (or_introl Hl0)) as (C0 & B0 & E0). unfold bend in E0. cbn [fst snd] in C0, B0, E0.
+  pose proof (bsz_range cq C0) as S0.
+  assert (Far : forall b x, occ L F b -> b <> (u32 q, cq) -> fst b <= x < bend b -> m' x = m x).
+  { intros b x Hb Nb Hx. destruct (Hin b Hb) as (Cb & Bb & Eb).
+    destruct (Hoff b (u32 q, cq) Hb (or_introl Hl0)) as [E | O]; [contradiction |].
+    unfold off, bend in O. cbn [fst snd] in O. unfold bend in Hx. apply Hout; lia. }
+  assert (Own : forall b x, L b -> fst b + 4 <= x < bend b -> m' x = m x).
+  { intros b x Hb Hx. destruct (Hin b (or_introl Hb)) as (Cb & Bb & Eb).
+    destruct (Hoff b (u32 q, cq) (or_introl Hb) (or_introl Hl0)) as [E | O].
+    - subst b. unfold bend in Hx. cbn [fst snd] in Hx. apply Hout; lia.
+    - unfold off, bend in O. cbn [fst snd] in O. unfold bend in Hx. apply Hout; lia. }
+  split.
+  { apply (heap_frame B L F m m' p Inv).
+    - intros c Hc. apply word_ext. intros x Hx. unfold hslot in Hx. apply Hout; lia.
+    - intros b Hf. apply word_ext. intros x Hx.
+      destruct (Hin b (or_intror Hf)) as (Cb & Bb & Eb). pose proof (bsz_range (snd b) Cb) as Sb.
+      apply (Far b x (or_intror Hf)); [intros E; apply (Hlf _ Hl0); rewrite <- E; exact Hf | unfold bend; lia].
+    - intros b Hl. apply word_ext. intros x Hx.
+      destruct (Hin b (or_introl Hl)) as (Cb & Bb & Eb). pose proof (bsz_range (snd b) Cb) as Sb.
+      apply (Own b x Hl). unfold bend. lia. }
+  split.
+  { intros b Hb. destruct (Hin b (or_introl Hb)) as (Cb & Bb & Eb). pose proof (bsz_range (snd b) Cb) as Sb.
+    unfold bend in Eb.
+    destruct (Hoff b (u32 q, cq) (or_introl Hb) (or_introl Hl0)) as [E | O].
+    - subst b. cbn [fst]. exact Hone.
+    - rewrite (word_ext m' m (fst b)); [exact (Hcn b Hb) |]. intros x Hx.
+      apply (Far b x (or_introl Hb)); [intros E; subst b; unfold off, bend in O; cbn [fst snd] in O; lia |
+                                       unfold bend; lia]. }
+  split; [rewrite (word_ext m' m 12); [exact H12 | intros x Hx; apply Hout; lia] |].
+  intros o Ho. apply (obj_ext B L L m m' o (Hos o Ho)); [| intros l bs -> a Ha; exact (Hst l bs a Ho Ha)].
+  intros c Hl. split; [exact Hl |]. intros a Ha. apply (Own (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. lia.
 Qed.
 
 (* ── the bytes of two strings joined ── *)
@@ -564,7 +615,18 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       stats_kept os1 mem1 m' ->
       word m' (u32 l + 4) = Z.of_nat (length bs') -> Z.of_nat (length bs') <= word mem1 (u32 l + 8) ->
       (forall i, (i < length bs')%nat -> mbyte m' (u32 l + 12 + Z.of_nat i) = nth i bs' 0) ->
-      calls_from mem glo os m' g' (OBytes l bs' :: others l os1).
+      calls_from mem glo os m' g' (OBytes l bs' :: others l os1)
+  (* code that changes the COUNT word of one object's block -- a reference
+     taken or given back -- and leaves it at least one: every object stays *)
+  | CFCount : forall mem1 glo1 os1 (m' g' : Z -> Z) o,
+      calls_from mem glo os mem1 glo1 os1 ->
+      g' gl = glo1 gl ->
+      In o os1 -> olive o = true ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) <= x < u32 (optr o) + 4) ->
+                 m' x = mem1 x) ->
+      stats_kept os1 mem1 m' ->
+      1 <= word m' (u32 (optr o)) ->
+      calls_from mem glo os m' g' os1.
 
 End Calls.
 
@@ -605,7 +667,8 @@ Proof.
       | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
       | mem1 glo1 os1 m' g' Hc IH Eg Hout Hst
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst
-      | mem1 glo1 os1 m' g' l bs bs' Hc IH Eg Hin Hout Hst Hlen' Hfit' Hbs' ];
+      | mem1 glo1 os1 m' g' l bs bs' Hc IH Eg Hin Hout Hst Hlen' Hfit' Hbs'
+      | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst Hone ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -785,6 +848,10 @@ Proof.
     exists L1, F1. rewrite Eg. split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' |].
     intros o [<- | Ho]; [| exact (Hos' o Ho)].
     cbn [obj_ok]. exists cl. split; [exact Hl0 |]. split; [exact Hlen' |]. split; [lia | exact Hbs'].
+  - (* code that changes one object's count word *)
+    destruct (IH L F W) as (L1 & F1 & W1).
+    destruct (obj_blk B L1 mem1 o (proj2 (proj2 (proj2 W1)) o Hin) Hv) as (cq & Hl0).
+    exists L1, F1. rewrite Eg. exact (world_count B L1 F1 mem1 m' _ os1 (optr o) cq W1 Hl0 Hout Hst Hone).
 Qed.
 
 (* ══ FROM THE MODULE'S START ═══════════════════════════════════════════ *)
@@ -817,6 +884,7 @@ Print Assumptions obj_ext.
 Print Assumptions low12.
 Print Assumptions world_off.
 Print Assumptions world_code.
+Print Assumptions world_count.
 Print Assumptions nth_map_seq.
 Print Assumptions holds_cat.
 Print Assumptions module_calls_world.
