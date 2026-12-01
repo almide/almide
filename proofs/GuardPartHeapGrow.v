@@ -67,6 +67,24 @@
    The old list may be a block of any of the thirteen classes, the top one
    too (GuardPartFreeTop.v).
 
+     module_push8_static_heap, module_resv_static_heap
+                        the two routines handed a STATIC list -- one in the
+                        module's data: under the heap's base (its header and
+                        its bytes, and four bytes past the header), its
+                        length not more than its capacity word, and under
+                        the floor(s) the routines test. The module's own
+                        execution ends with a new live block holding the
+                        list's bytes (and the eight appended); the heap is
+                        in the invariant with that block added and NONE
+                        taken away; every live block's bytes are as they
+                        were; and under the heap's base nothing changes but
+                        the thirteen heads -- the static list is whole. The
+                        floor's global may be the frontier's own or another
+                        (the allocator leaves every other global as it was:
+                        GuardPartHeapAlloc.v's `alloc_heap_run_g`), and it is
+                        NAMED: the first global the releasing routine's tree
+                        reads (GuardPartStrictGrow.v's `floor_of`).
+
    Each theorem also says what the run leaves UNDER the heap's base: no byte
    there is written but the thirteen heads (addresses 48 to 99) -- so the
    module's data, and the word at address 12 where the list of the blocks
@@ -171,7 +189,7 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
       /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp dc H.
-  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & Runs).
+  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & _ & Runs).
   destruct (push8s_heap_grown wasm cs f al cp dc H) as (ta' & Ta' & Grown).
   rewrite Ta in Ta'. injection Ta' as <-.
   assert (Ea : alloc_shape (module_trees wasm) al = true).
@@ -201,7 +219,7 @@ Proof.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
   assert (Hcap65 : p8_cap mem (loc 0) <= 65524) by (rewrite Ecap; lia).
   destruct (Runs uo bo Env Hclz path loc mem glo ev r Hfull (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto)
-              ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65 Hcnt)
+              ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65 (or_intror Hcnt))
     as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & Hend & Hgood & Edec & Smm & Sgg).
   destruct (alloc_end_to _ _ _ _ _ _ _ _ _ _ _ _ Hend Hto) as [EA EgA].
   rewrite EA in Hgood. rewrite EgA in Edec, Sgg.
@@ -318,6 +336,129 @@ Proof.
   apply R4; lia.
 Qed.
 
+(* ══ A STATIC LIST ══════════════════════════════════════════════════════ *)
+
+(* The same routine handed a list that is NOT a block of the heap: a full
+   list in the module's data, under the heap's base and under the floor the
+   releasing routine tests (what a list literal is). The routine takes a
+   block, copies the list there and appends; the releasing routine, called
+   on the static list, touches nothing. So the heap gains one live block and
+   loses none, and NO byte under the heap's base changes but the thirteen
+   heads -- the static list itself stays as it was, whole. *)
+Theorem module_push8_static_heap : forall wasm cs f al cp dc,
+  In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
+  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\ floor_of wasm dc gd /\
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall B L F path loc mem glo ev,
+    heap_inv B L F mem (u32 (glo gl)) -> counted L mem ->
+    100 <= u32 (loc 0) -> u32 (loc 0) + 16 <= B -> u32 (loc 0) + 12 + u32 (p8_len mem (loc 0)) <= B ->
+    rv_below glo gd (loc 0) = true ->
+    p8_full mem (loc 0) = true ->
+    u32 (p8_len mem (loc 0)) <= p8_cap mem (loc 0) -> p8_cap mem (loc 0) <= 65524 ->
+    al_over (p8_newcap mem (loc 0)) = false -> al_classed uo (al_sz (p8_newcap mem (loc 0))) = true ->
+    (al_head uo mem (al_sz (p8_newcap mem (loc 0))) = 0 ->
+       al_wrap uo (glo gl) (al_sz (p8_newcap mem (loc 0))) = false
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (p8_newcap mem (loc 0)))) ->
+    exists c2 r d tr s' Fu F',
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
+         = Some (tr, ONext s'))
+      /\ cstk s' = [r]
+      /\ (forall i, 0 <= i < u32 (p8_len mem (loc 0)) ->
+            mbyte (cmem s') (u32 r + 12 + i) = mbyte mem (u32 (loc 0) + 12 + i))
+      /\ (forall j, 0 <= j < 8 ->
+            mbyte (cmem s') (u32 r + 12 + u32 (p8_len mem (loc 0)) + j) = (loc 1 / 256 ^ j) mod 256)
+      /\ word (cmem s') (u32 r + 4) = (u32 (p8_len mem (loc 0)) + 8) mod M32
+      /\ 0 <= c2 < 13 /\ 12 + u32 (p8_len mem (loc 0)) + 8 <= bsz c2
+      /\ bsz c2 <= 2 * (u32 (p8_newcap mem (loc 0)) + 15)
+      /\ heap_inv B (fun x => x = (u32 r, c2) \/ L x) F' (cmem s') (u32 (cglo s' gl))
+      /\ (forall b, L b -> off (u32 r, c2) b)
+      /\ (forall b a, L b -> fst b <= a < bend b -> cmem s' a = mem a)
+      /\ counted (fun x => x = (u32 r, c2) \/ L x) (cmem s')
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
+Proof.
+  intros wasm cs f al cp dc H.
+  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & Fl & Runs).
+  destruct (push8s_heap_grown wasm cs f al cp dc H) as (ta' & Ta' & Grown).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  assert (Ea : alloc_shape (module_trees wasm) al = true).
+  { pose proof H as H0. unfold push8s_heap in H0. apply in_map_iff in H0.
+    destruct H0 as ([[[f' al'] cp'] dc'] & E & _). injection E as -> -> -> -> E.
+    apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. exact (proj2 E). }
+  destruct (alloc_heap_run_g wasm al Ea) as (ta' & gl & Ta' & Hgl & Hrun).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |]. split; [exact Fl |].
+  intros uo bo tbl Env Tgt Hclz B L F path loc mem glo ev Inv Hcn Hl100 Hl16 Hstat Hbelow Hfull Hlencap Hcap65
+         Hov Hcl Hrm.
+  pose proof (eq_refl : M32 = 4294967296) as EM.
+  pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
+  pose proof (u32_in (p8_len mem (loc 0))) as Rlen. pose proof (u32_in (loc 0)) as Rl.
+  pose proof (newcap_room mem (loc 0) (p8_cap mem (loc 0)) eq_refl ltac:(lia) (u32 (p8_len mem (loc 0))) Hlencap)
+    as Hnc.
+  destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (p8_newcap mem (loc 0)) Hclz Inv Hov Hcl Hrm)
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA
+        & Hglo).
+  pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
+  pose proof Inv1 as (_ & Hp1' & _ & Hib1 & _).
+  destruct (Hib1 (u32 r, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
+  (* the static list is under the floor when the allocator has answered *)
+  assert (HbA : rv_below gA gd (loc 0) = true).
+  { unfold rv_below in Hbelow |- *. apply Z.ltb_lt in Hbelow. apply Z.ltb_lt.
+    destruct (Z.eq_dec gd gl) as [E | Ng]; [rewrite E; lia | rewrite (Hglo gd Ng); exact Hbelow]. }
+  assert (Hu : under_then uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem (loc 0)) gd (loc 0)).
+  { intros fa tra oa sa Ra Outa.
+    pose proof Hto as (f2 & tr2 & o2 & s2 & rest2 & R2 & _ & Out2 & _ & _ & EgA' & _).
+    pose proof (run_same_end uo bo _ ta _ fa tra oa sa f2 tr2 o2 s2 Ra Outa R2 Out2) as E. subst s2.
+    rewrite EgA'. exact HbA. }
+  destruct (Runs uo bo Env Hclz path loc mem glo ev r Hfull (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto)
+              ltac:(lia) ltac:(lia) H100 Hl100 ltac:(lia) Hcap65 (or_introl Hu))
+    as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & Hend & Hgood & Edec & Smm & Sgg).
+  destruct (alloc_end_to _ _ _ _ _ _ _ _ _ _ _ _ Hend Hto) as [EA EgA].
+  rewrite EA in Hgood. rewrite EgA in Edec, Sgg.
+  pose proof (answer_frame uo bo ta Or ev mem glo _ Aw Hans) as HA. rewrite Ov, EA in HA.
+  pose proof (exec_s_exec_r uo bo (tab (module_trees wasm)) tbl Env _ _ _ _ _ _ _ _ He) as Her.
+  pose proof (Grown uo bo tbl Hclz d Or fuel (mkC loc [] mem glo ev) tr (ONext s') Her eq_refl s' eq_refl) as R.
+  cbv zeta in R. cbn [cloc cmem cglo cev] in R. rewrite Ov in R.
+  specialize (R Hfull Hans ltac:(lia) ltac:(lia) H100 Hl100 ltac:(lia) Hcap65).
+  destruct R as (_ & _ & R1 & R2 & R3 & _).
+  destruct Hgood as [_ Hout].
+  assert (Ual : u32 (add32 r (p8_len mem (loc 0))) = u32 r + u32 (p8_len mem (loc 0))).
+  { unfold add32. rewrite u32_id by (apply Z.mod_pos_bound; lia). apply Z.mod_small. lia. }
+  set (M3 := p8_put (omem Or (S ev)) r (p8_len mem (loc 0)) (loc 1)) in *.
+  assert (HM3 : forall x, ~ (u32 r + 4 <= x < u32 r + 8) -> ~ (u32 r + 12 <= x < u32 r + bsz c2) -> M3 x = A x).
+  { intros x X1 X2. unfold M3, p8_put. rewrite stored_out by lia. rewrite stored_out by (rewrite Ual; lia).
+    apply Hout. lia. }
+  (* the releasing routine, on a list under the floor, leaves the memory as it came to it *)
+  assert (Efin : cmem s' = M3).
+  { rewrite Smm, Edec. unfold dec_end. rewrite HbA. reflexivity. }
+  assert (Inv2 : heap_inv B (fun x => x = (u32 r, c2) \/ L x) F1 M3 (u32 (gA gl))).
+  { apply (heap_inside B (fun x => x = (u32 r, c2) \/ L x) F1 A _ (u32 (gA gl)) (u32 r, c2) Inv1
+             (or_introl eq_refl)).
+    intros x X1 X2. unfold bend in X2. cbn [fst snd] in X1, X2. apply HM3; lia. }
+  assert (C1 : word M3 (u32 r) = 1).
+  { rewrite <- Hone. apply word_ext. intros x Hx. apply HM3; lia. }
+  assert (Same : forall b a, L b -> fst b <= a < bend b -> M3 a = mem a).
+  { intros b a Hb Ha.
+    destruct (Hib b (or_introl Hb)) as (Cb & Bb & _). pose proof (bsz_range (snd b) Cb) as Sb.
+    pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob, Ha. cbn [fst snd] in Ob.
+    rewrite HM3 by lia. apply HA; lia. }
+  destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path f Or fuel _ tr _ s' He eq_refl)
+    as (Fu & HF).
+  exists c2, r, (S (S d)), tr, s', Fu, F1.
+  split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |]. split; [exact R3 |].
+  split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
+  split; [rewrite Sgg, Efin; exact Inv2 |]. split; [exact Hlive |].
+  split; [intros b a Hb Ha; rewrite Efin; exact (Same b a Hb Ha) |].
+  split.
+  { rewrite Efin. intros b [-> | Hb]; [cbn [fst]; rewrite C1; lia |].
+    destruct (Hib b (or_introl Hb)) as (Cb & _ & _). pose proof (bsz_range (snd b) Cb) as Sb.
+    rewrite (word_ext M3 mem (fst b)); [exact (Hcn b Hb) |].
+    intros x Hx. apply (Same b x Hb). unfold bend. lia. }
+  intros x Hx Nh. rewrite Efin. rewrite HM3 by lia. apply HA; lia.
+Qed.
+
 Lemma rv_newcap_room : forall m l n cap, rv_cap m l = cap -> 0 <= cap <= 65524 ->
   cap <= u32 (rv_newcap m l n).
 Proof.
@@ -367,7 +508,7 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
       /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp ex dc g H.
-  destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & Runs).
+  destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & _ & Runs).
   destruct (resvs_heap_grown wasm cs f al cp ex dc g H) as (ta' & Ta' & Grown).
   rewrite Ta in Ta'. injection Ta' as <-.
   assert (Ea : alloc_shape (module_trees wasm) al = true).
@@ -396,7 +537,7 @@ Proof.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
   assert (Hcap65 : rv_cap mem (loc 0) <= 65524) by (rewrite Ecap; lia).
   destruct (Runs uo bo Env Hclz path loc mem glo ev r Hshort (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto)
-              ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65 Hsh Hcnt)
+              ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65 (or_intror Hsh) (or_intror Hcnt))
     as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & Hend & Hgood & Edec & Smm & Sgg).
   destruct (alloc_end_to _ _ _ _ _ _ _ _ _ _ _ _ Hend Hto) as [EA EgA].
   rewrite EA in Hgood. rewrite EgA in Edec, Sgg.
@@ -511,6 +652,121 @@ Proof.
 Qed.
 
 (* ══ THE PATH WITH ROOM ════════════════════════════════════════════════ *)
+
+(* The routine that keeps room, handed a STATIC list short of the room asked
+   for: under the heap's base, under the floor that routine tests (the
+   global `g`: it then gives the list up whatever its count word holds) and
+   under the floor the releasing routine tests (`gd`: that routine touches
+   nothing). The heap gains one live block and loses none; no byte under the
+   heap's base changes but the thirteen heads. *)
+Theorem module_resv_static_heap : forall wasm cs f al cp ex dc g,
+  In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) ->
+  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\ floor_of wasm dc gd /\
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall B L F path loc mem glo ev,
+    heap_inv B L F mem (u32 (glo gl)) -> counted L mem ->
+    100 <= u32 (loc 0) -> u32 (loc 0) + 16 <= B -> u32 (loc 0) + 12 + u32 (rv_len mem (loc 0)) <= B ->
+    rv_below glo g (loc 0) = true -> rv_below glo gd (loc 0) = true ->
+    rv_short mem (loc 0) (loc 1) = true ->
+    u32 (rv_len mem (loc 0)) <= rv_cap mem (loc 0) -> rv_cap mem (loc 0) <= 65524 ->
+    al_over (rv_newcap mem (loc 0) (loc 1)) = false ->
+    al_classed uo (al_sz (rv_newcap mem (loc 0) (loc 1))) = true ->
+    (al_head uo mem (al_sz (rv_newcap mem (loc 0) (loc 1))) = 0 ->
+       al_wrap uo (glo gl) (al_sz (rv_newcap mem (loc 0) (loc 1))) = false
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (rv_newcap mem (loc 0) (loc 1)))) ->
+    exists c2 r d tr s' Fu F',
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
+         = Some (tr, ONext s'))
+      /\ cstk s' = [r]
+      /\ (forall i, 0 <= i < u32 (rv_len mem (loc 0)) ->
+            mbyte (cmem s') (u32 r + 12 + i) = mbyte mem (u32 (loc 0) + 12 + i))
+      /\ word (cmem s') (u32 r + 4) = u32 (rv_len mem (loc 0))
+      /\ 0 <= c2 < 13 /\ 12 + u32 (rv_len mem (loc 0)) <= bsz c2
+      /\ bsz c2 <= 2 * (u32 (rv_newcap mem (loc 0) (loc 1)) + 15)
+      /\ heap_inv B (fun x => x = (u32 r, c2) \/ L x) F' (cmem s') (u32 (cglo s' gl))
+      /\ (forall b, L b -> off (u32 r, c2) b)
+      /\ (forall b a, L b -> fst b <= a < bend b -> cmem s' a = mem a)
+      /\ counted (fun x => x = (u32 r, c2) \/ L x) (cmem s')
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
+Proof.
+  intros wasm cs f al cp ex dc g H.
+  destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & Fl & Runs).
+  destruct (resvs_heap_grown wasm cs f al cp ex dc g H) as (ta' & Ta' & Grown).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  assert (Ea : alloc_shape (module_trees wasm) al = true).
+  { pose proof H as H0. unfold resvs_heap in H0. apply in_map_iff in H0.
+    destruct H0 as ([[[[[f' al'] cp'] ex'] dc'] g'] & E & _). injection E as -> -> -> -> -> -> E.
+    apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. exact (proj2 E). }
+  destruct (alloc_heap_run_g wasm al Ea) as (ta' & gl & Ta' & Hgl & Hrun).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |]. split; [exact Fl |].
+  intros uo bo tbl Env Tgt Hclz B L F path loc mem glo ev Inv Hcn Hl100 Hl16 Hstat Hbelow Hbelowd Hshort Hlencap
+         Hcap65 Hov Hcl Hrm.
+  pose proof (eq_refl : M32 = 4294967296) as EM.
+  pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
+  pose proof (u32_in (rv_len mem (loc 0))) as Rlen. pose proof (u32_in (loc 0)) as Rl.
+  pose proof (rv_newcap_room mem (loc 0) (loc 1) (rv_cap mem (loc 0)) eq_refl ltac:(lia)) as Hnc.
+  destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (rv_newcap mem (loc 0) (loc 1)) Hclz Inv Hov Hcl Hrm)
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA
+        & Hglo).
+  pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
+  pose proof Inv1 as (_ & Hp1' & _ & Hib1 & _).
+  destruct (Hib1 (u32 r, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
+  (* the static list is under both floors when the allocator has answered *)
+  assert (Under : forall g0, rv_below glo g0 (loc 0) = true -> rv_below gA g0 (loc 0) = true).
+  { intros g0 Hb. unfold rv_below in Hb |- *. apply Z.ltb_lt in Hb. apply Z.ltb_lt.
+    destruct (Z.eq_dec g0 gl) as [E | Ng]; [rewrite E; lia | rewrite (Hglo g0 Ng); exact Hb]. }
+  assert (Hu : forall g0, rv_below glo g0 (loc 0) = true ->
+            under_then uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem (loc 0) (loc 1)) g0 (loc 0)).
+  { intros g0 Hb fa tra oa sa Ra Outa.
+    pose proof Hto as (f2 & tr2 & o2 & s2 & rest2 & R2 & _ & Out2 & _ & _ & EgA' & _).
+    pose proof (run_same_end uo bo _ ta _ fa tra oa sa f2 tr2 o2 s2 Ra Outa R2 Out2) as E. subst s2.
+    rewrite EgA'. exact (Under g0 Hb). }
+  destruct (Runs uo bo Env Hclz path loc mem glo ev r Hshort (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto)
+              ltac:(lia) ltac:(lia) H100 Hl100 ltac:(lia) Hcap65 (or_introl (Hu g Hbelow)) (or_introl (Hu gd Hbelowd)))
+    as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & Hend & Hgood & Edec & Smm & Sgg).
+  destruct (alloc_end_to _ _ _ _ _ _ _ _ _ _ _ _ Hend Hto) as [EA EgA].
+  rewrite EA in Hgood. rewrite EgA in Edec, Sgg.
+  pose proof (answer_frame uo bo ta Or ev mem glo _ Aw Hans) as HA. rewrite Ov, EA in HA.
+  pose proof (exec_s_exec_r uo bo (tab (module_trees wasm)) tbl Env _ _ _ _ _ _ _ _ He) as Her.
+  pose proof (Grown uo bo tbl Hclz d Or fuel (mkC loc [] mem glo ev) tr (ONext s') Her eq_refl s' eq_refl) as R.
+  cbv zeta in R. cbn [cloc cmem cglo cev] in R. rewrite Ov in R.
+  specialize (R Hshort Hans ltac:(lia) ltac:(lia) H100 Hl100 ltac:(lia) Hcap65).
+  destruct R as (_ & _ & R1 & R2 & _).
+  destruct Hgood as [_ Hout]. rewrite (add32_small r 12) in Hout by lia.
+  set (M3 := mstore (omem Or (S ev)) 4 (u32 r + 4) (rv_len mem (loc 0))) in *.
+  assert (HM2 : forall x, ~ (u32 r + 4 <= x < u32 r + 8) -> ~ (u32 r + 12 <= x < u32 r + bsz c2) -> M3 x = A x).
+  { intros x X1 X2. unfold M3. rewrite stored_out by lia. apply Hout. lia. }
+  assert (Efin : cmem s' = M3).
+  { rewrite Smm, Edec. unfold dec_end. rewrite (Under gd Hbelowd). reflexivity. }
+  assert (Inv2 : heap_inv B (fun x => x = (u32 r, c2) \/ L x) F1 M3 (u32 (gA gl))).
+  { apply (heap_inside B (fun x => x = (u32 r, c2) \/ L x) F1 A _ (u32 (gA gl)) (u32 r, c2) Inv1
+             (or_introl eq_refl)).
+    intros x X1 X2. unfold bend in X2. cbn [fst snd] in X1, X2. apply HM2; lia. }
+  assert (C1 : word M3 (u32 r) = 1).
+  { rewrite <- Hone. apply word_ext. intros x Hx. apply HM2; lia. }
+  assert (Same : forall b a, L b -> fst b <= a < bend b -> M3 a = mem a).
+  { intros b a Hb Ha.
+    destruct (Hib b (or_introl Hb)) as (Cb & Bb & _). pose proof (bsz_range (snd b) Cb) as Sb.
+    pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob, Ha. cbn [fst snd] in Ob.
+    rewrite HM2 by lia. apply HA; lia. }
+  destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path f Or fuel _ tr _ s' He eq_refl)
+    as (Fu & HF).
+  exists c2, r, (S (S d)), tr, s', Fu, F1.
+  split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |].
+  split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
+  split; [rewrite Sgg, Efin; exact Inv2 |]. split; [exact Hlive |].
+  split; [intros b a Hb Ha; rewrite Efin; exact (Same b a Hb Ha) |].
+  split.
+  { rewrite Efin. intros b [-> | Hb]; [cbn [fst]; rewrite C1; lia |].
+    destruct (Hib b (or_introl Hb)) as (Cb & _ & _). pose proof (bsz_range (snd b) Cb) as Sb.
+    rewrite (word_ext M3 mem (fst b)); [exact (Hcn b Hb) |].
+    intros x Hx. apply (Same b x Hb). unfold bend. lia. }
+  intros x Hx Nh. rewrite Efin. rewrite HM2 by lia. apply HA; lia.
+Qed.
 
 Lemma mbyte_stored : forall m w a v j, 0 <= j < w -> mbyte (mstore m w a v) (a + j) = (v / 256 ^ j) mod 256.
 Proof.
@@ -693,8 +949,10 @@ Qed.
 
 Print Assumptions newcap_room.
 Print Assumptions module_push8_heap.
+Print Assumptions module_push8_static_heap.
 Print Assumptions rv_newcap_room.
 Print Assumptions module_resv_heap.
+Print Assumptions module_resv_static_heap.
 Print Assumptions mbyte_stored.
 Print Assumptions module_push8_room_heap.
 Print Assumptions module_resv_room_heap.

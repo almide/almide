@@ -354,7 +354,9 @@ Proof.
   split; [exact Sa |]. rewrite EA. exact Fr.
 Qed.
 
-Theorem alloc_heap_run : forall wasm al,
+(* The run, and besides what `alloc_heap_run` below says of it: every global
+   but the frontier's is as it was. *)
+Theorem alloc_heap_run_g : forall wasm al,
   alloc_shape (module_trees wasm) al = true ->
   exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo O1 B L F mem glo n, clz_means uo ->
@@ -369,7 +371,8 @@ Theorem alloc_heap_run : forall wasm al,
       /\ (forall b, L b -> off (u32 r, c) b) /\ 100 <= u32 r /\ u32 r + bsz c < M32
       /\ word A (u32 r) = 1
       /\ word A (u32 r + 4) = u32 n /\ word A (u32 r + 8) = bsz c - 12
-      /\ (forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> A z = mem z).
+      /\ (forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> A z = mem z)
+      /\ (forall x, x <> gl -> gA x = glo x).
 Proof.
   intros wasm al Ea.
   destruct (alloc_shape_bump_gl wasm al Ea) as (ta & gl & Fb & Ta & Hgl & Hbump).
@@ -408,7 +411,8 @@ Proof.
     split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit |].
     split; [exact Hone |]. split; [exact Hlen |].
     split; [destruct Inv' as (_ & _ & _ & _ & _ & _ & _ & I8); exact (I8 (u32 (glo gl), c) (or_introl eq_refl)) |].
-    intros z _ H2. exact (Hfr z H2).
+    split; [intros z _ H2; exact (Hfr z H2) |].
+    intros x Hx. unfold upd_loc. destruct (gl =? x) eqn:Ex; [apply Z.eqb_eq in Ex; subst x; contradiction | reflexivity].
   - destruct (Hne a rest eq_refl) as (Eh & Hz & Ua & Inv' & Hlive & H100 & Hfit & Hone & Hlen & Hfr).
     assert (Hz' : is0 (al_head uo mem (al_sz n)) = false) by (rewrite Eh; exact Hz).
     destruct (Hpop uo bo O1 (floc 1 [n]) [] mem glo 0%nat Hov Hcl Hz' (S Fp) ltac:(lia))
@@ -425,11 +429,39 @@ Proof.
     split; [exact Hc |]. split; [exact Hn |]. split; [exact Hup |].
     rewrite Ua. split; [exact Inv' |]. split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit |].
     split; [exact Hone |]. split; [exact Hlen |].
-    split; [destruct Inv' as (_ & _ & _ & _ & _ & _ & _ & I8); exact (I8 (a, c) (or_introl eq_refl)) | exact Hfr].
+    split; [destruct Inv' as (_ & _ & _ & _ & _ & _ & _ & I8); exact (I8 (a, c) (or_introl eq_refl)) |].
+    split; [exact Hfr | intros x _; reflexivity].
+Qed.
+
+Theorem alloc_heap_run : forall wasm al,
+  alloc_shape (module_trees wasm) al = true ->
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
+  forall uo bo O1 B L F mem glo n, clz_means uo ->
+    heap_inv B L F mem (u32 (glo gl)) -> al_over n = false -> al_classed uo (al_sz n) = true ->
+    (al_head uo mem (al_sz n) = 0 ->
+       al_wrap uo (glo gl) (al_sz n) = false
+       /\ al_room uo O1 mem (glo gl) (al_sz n)) ->
+    exists c r A gA F',
+      alloc_to uo bo ta O1 mem glo n r A gA
+      /\ 0 <= c < 13 /\ u32 n + 12 <= bsz c /\ bsz c <= 2 * (u32 n + 15)
+      /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F' A (u32 (gA gl))
+      /\ (forall b, L b -> off (u32 r, c) b) /\ 100 <= u32 r /\ u32 r + bsz c < M32
+      /\ word A (u32 r) = 1
+      /\ word A (u32 r + 4) = u32 n /\ word A (u32 r + 8) = bsz c - 12
+      /\ (forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> A z = mem z).
+Proof.
+  intros wasm al Ea. destruct (alloc_heap_run_g wasm al Ea) as (ta & gl & Ta & Hgl & H).
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
+  intros uo bo O1 B L F mem glo n Hclz Inv Hov Hcl Hroom.
+  destruct (H uo bo O1 B L F mem glo n Hclz Inv Hov Hcl Hroom)
+    as (c & r & A & gA & F' & H1 & H2 & H3 & H4 & H5 & H6 & H7 & H8 & H9 & H10 & H11 & H12 & _).
+  exists c, r, A, gA, F'.
+  exact (conj H1 (conj H2 (conj H3 (conj H4 (conj H5 (conj H6 (conj H7 (conj H8 (conj H9 (conj H10 (conj H11 H12))))))))))).
 Qed.
 
 Print Assumptions round_fits.
 Print Assumptions class_facts.
 Print Assumptions alloc_step_heap.
 Print Assumptions free_step_heap.
+Print Assumptions alloc_heap_run_g.
 Print Assumptions alloc_heap_run.

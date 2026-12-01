@@ -38,7 +38,13 @@
                         the list; the push and the routine that keeps room,
                         on bytes of the list; the join of two strings of the
                         list, EACH A LIVE BLOCK OR A STATIC STRING
-                        (GuardPartHeapConcat.v's `readable`); and a call of
+                        (GuardPartHeapConcat.v's `readable`); the push and
+                        the routine that keeps room GIVEN A STATIC LIST of
+                        the list (`CFPushS`, `CFResvS`: a list of the
+                        module's data, full or short of the room asked for,
+                        under the floor the releasing routine tests -- the
+                        answer is bytes in a block, and the static list
+                        stays an object of the list); and a call of
                         the allocator itself (`CFAlloc`), whose block is
                         bytes of the list holding whatever is there -- with
                         `CFSet` below, what code that makes a list or a
@@ -83,16 +89,21 @@
    the frontier does not wrap and there is room below the memory's end or
    the environment's answer to `memory.grow` is not a failure and hands back
    the memory it was come to with); of the routine that keeps room when the
-   list has none, that the list's count word is one. And `i32.clz`.
+   list has none, that the list's count word is one. Of a step given a
+   static list: four bytes past its header under the heap's base, its length
+   not more than its capacity word, that word not more than 65,524, and the
+   list under the floor's global as the step finds it. And `i32.clz`.
 
    NOT SAID: that the module's code between two calls IS a step of one of
    the three kinds (`calls_from` says what such a step leaves and takes it
    as given: that the code a module has between two calls sets no frontier,
    writes no head, no count word, no capacity word, no byte of a free block
    and no byte of a second object is no theorem here -- it is what a rule on
-   every store of the module would have to say); a
-   push, or the routine that keeps room, GIVEN a static list (under the
-   heap's base) is no step here -- only the join takes static strings; after
+   every store of the module would have to say); a push on a static list
+   that has ROOM (it would write into the module's data: the step asks the
+   list full, which a list literal is when its capacity word is its
+   length); that the floor the releasing routine tests is the heap's base
+   (the step asks the static list under it); after
    a call that answered another pointer for an object, the old pointer is no
    object (its block may still be live, when its count was more than one);
    a write through one pointer when a second names the same block is seen by
@@ -468,6 +479,34 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       (rv_short mem1 (loc 0) (loc 1) = true ->
          rv_shared mem1 (loc 0) = false /\ al_ok path ev mem1 glo1 (rv_newcap mem1 (loc 0) (loc 1))) ->
       calls_from mem glo os (cmem s') (cglo s') (OBytes r bs :: others (loc 0) os1)
+  (* the push and the routine that keeps room GIVEN A STATIC LIST: a list of
+     the module's data (full; short of the room asked for), four bytes past
+     its header under the heap's base, its length not more than its capacity
+     word and that word not more than 65,524, under the floor the releasing
+     routine tests (`gd`: the first global that routine's tree reads) as the
+     step finds the globals -- and, for the routine that keeps room, under
+     its own floor too. The answer is bytes in a block; the static list
+     stays an object. *)
+  | CFPushS : forall mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In ((f, al, cp, dc), true) (push8s_heap wasm cs) -> floor_of wasm dc gd ->
+      In (OStat (loc 0) bs) os1 ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      u32 (loc 0) + 16 <= B -> rv_below glo1 gd (loc 0) = true ->
+      p8_full mem1 (loc 0) = true ->
+      Z.of_nat (length bs) <= p8_cap mem1 (loc 0) -> p8_cap mem1 (loc 0) <= 65524 ->
+      al_ok path ev mem1 glo1 (p8_newcap mem1 (loc 0)) ->
+      calls_from mem glo os (cmem s') (cglo s') (OBytes r (bs ++ le8 (loc 1)) :: os1)
+  | CFResvS : forall mem1 glo1 os1 cs f cp ex dc g gd path loc ev s' r rest bs,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) -> floor_of wasm dc gd ->
+      In (OStat (loc 0) bs) os1 ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      u32 (loc 0) + 16 <= B -> rv_below glo1 g (loc 0) = true -> rv_below glo1 gd (loc 0) = true ->
+      rv_short mem1 (loc 0) (loc 1) = true ->
+      Z.of_nat (length bs) <= rv_cap mem1 (loc 0) -> rv_cap mem1 (loc 0) <= 65524 ->
+      al_ok path ev mem1 glo1 (rv_newcap mem1 (loc 0) (loc 1)) ->
+      calls_from mem glo os (cmem s') (cglo s') (OBytes r bs :: os1)
   (* the join: each string an object of the list that is bytes -- in a live
      block or static *)
   | CFCat : forall mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys,
@@ -558,6 +597,9 @@ Proof.
       | mem1 glo1 os1 cs fs f dc ins cmp bal ra rb path loc ev s' r rest c Hc IH Hm Hcm Hin He Est Hal
       | mem1 glo1 os1 cs f cp dc path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
       | mem1 glo1 os1 cs f cp ex dc g path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hl16 Hbelow Hfull Hlc Hcap65 Hal
+      | mem1 glo1 os1 cs f cp ex dc g gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hl16 Hbelow Hbelowd Hshort
+          Hlc Hcap65 Hal
       | mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys Hc IH Hm Hina Ea Hinb Eb He Est Hal
       | mem1 glo1 os1 path e n s' r rest Hc IH Hsh He Est Hal
       | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
@@ -622,6 +664,48 @@ Proof.
     exists L', F'.
     refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) cl (OBytes r' bs) Hos H12 Inv' Hcn' _ Hstay Hkeep Hlow).
     cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact Hlen' |]. split; [exact Hfit' | exact Hbs'].
+  - (* the push on a static list *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    destruct (module_push8_static_heap wasm cs f al cp dc Hm) as (ta' & gl' & gd' & Ta' & Hgl' & Fl' & Push).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    pose proof (floor_one wasm dc gd gd' Hfl Fl') as <-.
+    destruct (Hos _ Hin) as (H100 & Hend & Hlen & Hbs).
+    assert (Ul : u32 (p8_len mem1 (loc 0)) = Z.of_nat (length bs)) by (unfold p8_len; rewrite word_u32; exact Hlen).
+    pose proof (eq_refl : M32 = 4294967296) as EM.
+    pose proof Inv as (_ & HpB & HpM & _).
+    destruct Hal as (Hov & Hcl & Hrm).
+    destruct (Push uo bo tbl Env Tgt Hclz B L1 F1 path loc mem1 glo1 ev Inv Hcn H100 Hl16
+                ltac:(rewrite Ul; exact Hend) Hbelow Hfull ltac:(rewrite Ul; exact Hlc) Hcap65 Hov Hcl Hrm)
+      as (c2 & r' & d' & tr' & s2 & Fu & F' & HF & Sst & R1 & R2 & R3 & Hc2 & Hfit2 & _ & Inv' & _ & Hkeep & Hcn'
+          & Hlow).
+    rewrite Ul in R1, R2, R3, Hfit2.
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    exists (fun x => x = (u32 r', c2) \/ L1 x), F'.
+    refine (world_add B L1 _ F' mem1 _ _ os1 (OBytes r' (bs ++ le8 (loc 1))) Hos H12 Inv' Hcn' _
+              (fun x Hx => or_intror Hx) Hkeep Hlow).
+    cbn [obj_ok]. exists c2. split; [left; reflexivity |].
+    rewrite len_push. split; [rewrite R3; rewrite Z.mod_small by lia; lia |]. split; [lia |].
+    rewrite <- len_push with (v := loc 1).
+    exact (holds_push (cmem s') mem1 (u32 r') (u32 (loc 0)) bs (loc 1) R1 R2 Hbs).
+  - (* the routine that keeps room, on a static list *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    destruct (module_resv_static_heap wasm cs f al cp ex dc g Hm) as (ta' & gl' & gd' & Ta' & Hgl' & Fl' & Resv).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    pose proof (floor_one wasm dc gd gd' Hfl Fl') as <-.
+    destruct (Hos _ Hin) as (H100 & Hend & Hlen & Hbs).
+    assert (Ul : u32 (rv_len mem1 (loc 0)) = Z.of_nat (length bs)) by (unfold rv_len; rewrite word_u32; exact Hlen).
+    destruct Hal as (Hov & Hcl & Hrm).
+    destruct (Resv uo bo tbl Env Tgt Hclz B L1 F1 path loc mem1 glo1 ev Inv Hcn H100 Hl16
+                ltac:(rewrite Ul; exact Hend) Hbelow Hbelowd Hshort ltac:(rewrite Ul; exact Hlc) Hcap65 Hov Hcl Hrm)
+      as (c2 & r' & d' & tr' & s2 & Fu & F' & HF & Sst & R1 & R2 & Hc2 & Hfit2 & _ & Inv' & _ & Hkeep & Hcn' & Hlow).
+    rewrite Ul in R1, R2, Hfit2.
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    exists (fun x => x = (u32 r', c2) \/ L1 x), F'.
+    refine (world_add B L1 _ F' mem1 _ _ os1 (OBytes r' bs) Hos H12 Inv' Hcn' _ (fun x Hx => or_intror Hx) Hkeep Hlow).
+    cbn [obj_ok]. exists c2. split; [left; reflexivity |]. split; [exact R2 |]. split; [exact Hfit2 |].
+    intros i Hi. rewrite R1 by lia. exact (Hbs i Hi).
   - (* the join *)
     destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
     destruct (module_concat_heap wasm fs f al Hm) as (ta' & gl' & Ta' & Hgl' & Cat).
