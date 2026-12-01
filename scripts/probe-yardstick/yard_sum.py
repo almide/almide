@@ -747,8 +747,9 @@ def main():
                       "children's, as those stand at the end. say (the routine a string is printed through): at its one "
                       "call stand the address twelve past its argument and the word at the argument's +4, memory as it "
                       "was entered with; with more than six of fuel it ends in the state that call left. NOT SAID: "
-                      "that the slots are a tree's or the argument a string; what the function called does, or that it is the "
-                      "print routine of row 1p (its index is not compared with that row's)")
+                      "that the slots are a tree's or the argument a string. The function `say` calls IS, by the module's "
+                      "bytes, the print routine of row 1p (`says_print_sound`: the kernel compares its tree too); that "
+                      "routine's theorem is of its run from an empty stack, and the two runs are not joined here")
                 print("   1b, 1i  proofs/GuardPartBal.v, GuardPartIns.v (through GuardPartEval.v: a tree without a loop is run "
                       "without fuel, and that run is the reference run's whenever the fuel did not run out). balance: it "
                       "writes the node's height; leaning by more than one to a side it calls, when that side's child leans "

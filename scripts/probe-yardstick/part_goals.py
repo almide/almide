@@ -29,7 +29,7 @@ holds the module's own bytes and THIRTEEN computations:
   Definition RCANDS : list (Z * Z) := [(<function>, <the offset of the child that comes up>); ...].
   Definition RV := Eval vm_compute in (rots_all wasm RCANDS).
   Definition SCANDS : list (Z * Z) := [(<function>, <the function it calls>); ...].
-  Definition SV := Eval vm_compute in (says_all wasm SCANDS).
+  Definition SV := Eval vm_compute in (says_print wasm SCANDS).
   Definition BCANDS : list (Z * Z * Z) := [(<function>, <the rotation it calls first>, <the other>); ...].
   Definition BV := Eval vm_compute in (bals_all wasm BCANDS).
   Definition NCANDS : list icand := [(<function>, <the comparison>, <the balancing routine>, <its two rotations>); ...].
@@ -245,7 +245,8 @@ def write(path, data, cs):
     qc = [(f, callee) for kind, _k, f, _i, callee, _park in cs if kind == "streq"]
     ic = [f for kind, _k, f, _i, _fd, _park in cs if kind == "itoa"]
     rc = [(f, a) for kind, _k, f, _i, a, _park in cs if kind == "rot"]
-    sc = [(f, c) for kind, _k, f, _i, c, _park in cs if kind == "say"]
+    pof = {f: (fd, park) for f, fd, park in pc}      # a print routine guessed -> (its descriptor, its iovec's address)
+    sc = [(f, c) + pof.get(c, (0, 0)) for kind, _k, f, _i, c, _park in cs if kind == "say"]
     bc = [(f, ra, rb) for kind, _k, f, _i, ra, rb in cs if kind == "bal"]
     nc_ = [(f, d1[0], d1[1], d2[0], d2[1]) for kind, _k, f, _i, d1, d2 in cs if kind == "ins"]
     p8 = [(f,) + d1 for kind, _k, f, _i, d1, _d2 in cs if kind == "push8"]
@@ -284,10 +285,11 @@ def write(path, data, cs):
         o.write("Definition RV : list (Z * Z * bool) := Eval vm_compute in (rots_all wasm RCANDS).\n")
         o.write("Example rv_ok : rots_all wasm RCANDS = RV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) RV). Qed.\n")
-        o.write("Definition SCANDS : list (Z * Z) := "
-                + ("[" + "; ".join(f"({f}, {c})" for f, c in sc) + "]" if sc else "(@nil (Z * Z))") + ".\n")
-        o.write("Definition SV : list (Z * Z * bool) := Eval vm_compute in (says_all wasm SCANDS).\n")
-        o.write("Example sv_ok : says_all wasm SCANDS = SV.\n"
+        o.write("Definition SCANDS : list (Z * Z * Z * Z) := "
+                + ("[" + "; ".join(f"({f}, {c}, {fd}, {park})" for f, c, fd, park in sc) + "]" if sc
+                   else "(@nil (Z * Z * Z * Z))") + ".\n")
+        o.write("Definition SV : list (Z * Z * bool) := Eval vm_compute in (says_print wasm SCANDS).\n")
+        o.write("Example sv_ok : says_print wasm SCANDS = SV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) SV). Qed.\n")
         o.write("Definition BCANDS : list (Z * Z * Z) := "
                 + ("[" + "; ".join(f"({f}, {ra}, {rb})" for f, ra, rb in bc) + "]" if bc else "(@nil (Z * Z * Z))") + ".\n")

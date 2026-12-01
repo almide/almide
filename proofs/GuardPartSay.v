@@ -139,5 +139,37 @@ Proof.
   exact (module_trees_sound wasm f _ (tab_in (module_trees wasm) f _ Et)).
 Qed.
 
+(* The same, AND the function it calls is the print routine of
+   GuardPartPrint.v (writing to descriptor `fd`, its iovec at `park`): the
+   kernel compares that function's tree too. What the print routine hands
+   the host is GuardPartPrint.v's `module_print_hands`, of its run from an
+   empty stack; that run is not joined to this routine's here. *)
+Definition says_print (wasm : list Z) (cs : list (Z * Z * Z * Z)) : list (Z * Z * bool) :=
+  let MT := module_trees wasm in
+  map (fun q => match q with
+                | (f, c, fd, park) =>
+                    (f, c, match tab MT f with Some t => tree_eqb t (say_tree c) | None => false end
+                           && prints_one MT (c, fd, park))
+                end) cs.
+
+Theorem says_print_sound : forall wasm cs f c,
+  In (f, c, true) (says_print wasm cs) ->
+  module_says wasm f c /\ exists fd park, module_prints wasm c fd park.
+Proof.
+  intros wasm cs f c H. unfold says_print in H. cbv zeta in H.
+  apply in_map_iff in H. destruct H as ([[[f' c'] fd] park] & E & _). injection E as -> -> E.
+  apply andb_true_iff in E. destruct E as [E1 E2]. split.
+  - destruct (tab (module_trees wasm) f) as [t|] eqn:Et; [| discriminate E1].
+    apply tree_eqb_eq in E1. subst t.
+    exact (module_trees_sound wasm f _ (tab_in (module_trees wasm) f _ Et)).
+  - exists fd, park. unfold prints_one in E2.
+    destruct (tab (module_trees wasm) c) as [t|] eqn:Et; [| discriminate E2].
+    apply andb_prop in E2. destruct E2 as [E2 E4]. apply andb_prop in E2. destruct E2 as [E2 E3].
+    apply tree_eqb_eq in E2. subst t. apply Z.leb_le in E3. apply Z.leb_le in E4.
+    split; [| split; assumption].
+    exact (module_trees_sound wasm c _ (tab_in (module_trees wasm) c _ Et)).
+Qed.
+
 Print Assumptions module_say_hands.
 Print Assumptions says_all_sound.
+Print Assumptions says_print_sound.
