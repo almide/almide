@@ -7,28 +7,27 @@
    calls (`exec_r`). Here the other way, for the executions that could be
    the module's own:
 
-     exec_s d f Or fuel s tr o
+     exec_s d path f Or fuel s tr o
                  `exec_r` with every function called entered in `frame`,
                  every call a call of a function of the module that takes
                  back at most one value and gets it from the top of the
-                 stack its callee ended with, and no `memory.size` or
-                 `memory.grow` come to.
+                 stack its callee ended with, and every `memory.size` or
+                 `memory.grow` it comes to answered as the environment
+                 answers it (`path`: the calls it was reached through).
      exec_s_exec_r
                  such an execution is an `exec_r`.
      back        a reference run whose calls a handler answers as the
-                 table of answers does, and that comes to no
-                 `memory.size` or `memory.grow`, is the run `mrun` makes
-                 with that handler.
+                 table of answers does, and whose `memory.size` and
+                 `memory.grow` the environment answers so, is the run
+                 `mrun` makes with that handler and that environment.
      exec_s_mfun such an execution that ends in a state: with fuel enough,
-                 `mfun` -- whatever the environment -- ends with the same
-                 trace in the same state. THE MODULE'S OWN EXECUTION ENDS
-                 THERE.
+                 `mfun` ends with the same trace in the same state. THE
+                 MODULE'S OWN EXECUTION ENDS THERE.
 
    NOT SAID: that the executions the existence theorems exhibit are
    `exec_s` (they enter some functions with other locals than zeros: to be
-   rewritten); calls through the table, imports, `memory.size`,
-   `memory.grow` (an `exec_s` comes to none). The reference run is this
-   development's own definition. *)
+   rewritten); calls through the table and imports (an `exec_s` comes to
+   none). The reference run is this development's own definition. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -73,13 +72,14 @@ Variable H : node -> cst -> option ans.
 Variable O : orc.
 
 (* Every call the trace comes to (with its operands) the handler answers as
-   `O` does; the trace comes to no `memory.size` or `memory.grow`. *)
+   `O` does; every `memory.size` or `memory.grow` it comes to, the
+   environment answers as `O` does. *)
 Definition answered (cs : list (nat * Z * nat * nat)) (os : list nat) (tr : trace) : Prop :=
   (forall q x np nr y, In (q, x, np, nr) cs -> In (q, y) tr -> (np <= length (cstk y))%nat ->
      exists a, H (NCall q x np nr) y = Some a
                /\ omem O (cev y) = fst (fst a) /\ oglo O (cev y) = snd (fst a)
                /\ map (oval O (cev y)) (seq 0 nr) = map (snd a) (seq 0 nr))
-  /\ (forall q y, In (q, y) tr -> ~ In q os).
+  /\ (forall q y, In (q, y) tr -> In q os -> agree_at O E (cev y)).
 
 Lemma answered_sub : forall cs os tr cs' os' tr',
   (forall c, In c cs' -> In c cs) -> (forall q, In q os' -> In q os) -> (forall e, In e tr' -> In e tr) ->
@@ -148,9 +148,12 @@ Proof.
       rewrite E1, E2, E3. reflexivity.
     + destruct (H (NCall pos x np nr) s) as [a|]; [| reflexivity].
       cbn [node_run]. rewrite Enp. reflexivity.
-  - (* memory.size, memory.grow: not come to *)
-    exfalso. cbn [node_run] in E0. injection E0 as <- _. destruct An as [_ B].
-    apply (B pos s); [left; reflexivity | cbn [oposs1]; left; reflexivity].
+  - (* memory.size, memory.grow: the environment's answer *)
+    cbn [mnode]. destruct An as [_ B].
+    assert (Ag : agree_at O E (cev s)).
+    { apply (B pos s); [| cbn [oposs1]; left; reflexivity].
+      pose proof E0 as E0'. cbn [node_run] in E0'. injection E0' as Et _. rewrite <- Et. left. reflexivity. }
+    rewrite <- (ask_agree uo bo O E (run uo bo O f) (mrun uo bo E H f) (NOther pos np nr wm) s I Ag). exact E0.
 Qed.
 
 Theorem back : forall f, back_list f.
@@ -188,40 +191,45 @@ Variable bo : Z -> Z -> Z -> Z.
 Variable trees : Z -> option (list node).
 Variable tbl : list Z.
 
-Fixpoint exec_s (d : nat) (f : Z) (Or : orc) (fuel : nat) (s : cst) (tr : trace) (o : outcome) : Prop :=
+(* The environment: what `memory.size` and `memory.grow` answer in the
+   execution of the function reached through the calls numbered `path`. *)
+Variable Env : list nat -> orc.
+
+Fixpoint exec_s (d : nat) (path : list nat) (f : Z) (Or : orc) (fuel : nat) (s : cst) (tr : trace) (o : outcome)
+  : Prop :=
   match d with
   | 0%nat => False
   | S d' =>
       exists tree,
         trees f = Some tree
         /\ run uo bo Or fuel tree s = (tr, o)
-        /\ (forall q y, In (q, y) tr -> ~ In q (oposs tree))
+        /\ (forall q y, In (q, y) tr -> In q (oposs tree) -> agree_at Or (Env path) (cev y))
         /\ forall q x np nr y, In (q, x, np, nr) (calls tree) -> In (q, y) tr ->
              (np <= length (cstk y))%nat /\ (nr <= 1)%nat /\ 0 <= x
              /\ exists O' fuel' tr' o' sf,
-                  exec_s d' x O' fuel' (frame np y) tr' o'
+                  exec_s d' (cev y :: path) x O' fuel' (frame np y) tr' o'
                   /\ outst o' sf /\ (nr <= length (cstk sf))%nat
                   /\ omem Or (cev y) = cmem sf /\ oglo Or (cev y) = cglo sf
                   /\ (nr = 1%nat -> oval Or (cev y) 0%nat = nth 0 (cstk sf) 0)
   end.
 
-Lemma exec_s_tree : forall d f Or fuel s tr o, exec_s d f Or fuel s tr o -> exists t, trees f = Some t.
+Lemma exec_s_tree : forall d path f Or fuel s tr o, exec_s d path f Or fuel s tr o -> exists t, trees f = Some t.
 Proof.
-  intros d f Or fuel s tr o He. destruct d as [|d]; [destruct He |].
+  intros d path f Or fuel s tr o He. destruct d as [|d]; [destruct He |].
   cbn [exec_s] in He. destruct He as (tree & Et & _). exists tree. exact Et.
 Qed.
 
-Theorem exec_s_exec_r : forall d f Or fuel s tr o,
-  exec_s d f Or fuel s tr o -> exec_r uo bo trees tbl d f Or fuel s tr o.
+Theorem exec_s_exec_r : forall d path f Or fuel s tr o,
+  exec_s d path f Or fuel s tr o -> exec_r uo bo trees tbl d f Or fuel s tr o.
 Proof.
-  induction d as [|d IH]; intros f Or fuel s tr o He; [destruct He |].
+  induction d as [|d IH]; intros path f Or fuel s tr o He; [destruct He |].
   cbn [exec_s] in He. destruct He as (tree & Et & Hrun & _ & Hcalls).
   cbn [exec_r]. exists tree. split; [exact Et |]. split; [exact Hrun |].
   intros q x np nr y Hc Hy.
   destruct (Hcalls q x np nr y Hc Hy) as (Hnp & _ & Hx & O' & fuel' & tr' & o' & sf & He' & Ho' & Hlen & Om & Og & Ov).
   split; [exact Hnp |]. left. split; [exact Hx |].
   exists O', fuel', (frame np y), tr', o', sf.
-  split; [exact (IH _ _ _ _ _ _ He') |]. split; [| split; [exact Ho' |]].
+  split; [exact (IH _ _ _ _ _ _ _ He') |]. split; [| split; [exact Ho' |]].
   - unfold entered, frame. cbn [cmem cglo cloc]. split; [reflexivity |]. split; [reflexivity |].
     intros i Hi. unfold floc.
     replace ((0 <=? Z.of_nat i) && (Z.of_nat i <? Z.of_nat np)) with true
@@ -232,15 +240,14 @@ Proof.
     destruct (cstk sf) as [|v rest]; [cbn [length] in Hlen; lia |]. exists rest. rewrite Ov. reflexivity.
 Qed.
 
-Variable Env : list nat -> orc.
 Variable Tgt : list nat -> nat -> Z.
 
-Theorem exec_s_mfun : forall d f Or fuel s tr o sf,
-  exec_s d f Or fuel s tr o -> outst o sf ->
-  forall path, exists F, forall fuel2, (F <= fuel2)%nat ->
+Theorem exec_s_mfun : forall d path f Or fuel s tr o sf,
+  exec_s d path f Or fuel s tr o -> outst o sf ->
+  exists F, forall fuel2, (F <= fuel2)%nat ->
     mfun uo bo trees tbl Env Tgt d fuel2 path f s = Some (tr, o).
 Proof.
-  induction d as [|d IH]; intros f Or fuel s tr o sf He Hsf path; [destruct He |].
+  induction d as [|d IH]; intros path f Or fuel s tr o sf He Hsf; [destruct He |].
   cbn [exec_s] in He. destruct He as (tree & Et & Hrun & Hno & Hcalls).
   (* one bound for the calls the trace comes to *)
   set (P := fun (p : (nat * Z * nat * nat) * (nat * cst)) (n : nat) =>
@@ -257,8 +264,8 @@ Proof.
     destruct (Nat.eq_dec q q') as [<- | Nq]; [| exists 0%nat; intros n _ Eq; contradiction].
     destruct (Hcalls q x np nr y Hc Hy)
       as (_ & Hnr & Hx & O' & fuel' & tr' & o' & sf' & He' & Ho' & Hlen & Om & Og & Ov).
-    destruct (IH x O' fuel' (frame np y) tr' o' sf' He' Ho' (cev y :: path)) as (F1 & HF1).
-    destruct (exec_s_tree _ _ _ _ _ _ _ He') as (tx & Etx).
+    destruct (IH (cev y :: path) x O' fuel' (frame np y) tr' o' sf' He' Ho') as (F1 & HF1).
+    destruct (exec_s_tree _ _ _ _ _ _ _ _ He') as (tx & Etx).
     exists F1. intros n Hn _. split; [exact Hnr |]. split; [exact Hx |]. split; [exists tx; exact Etx |].
     exists tr', o', sf'. split; [exact (HF1 n Hn) |]. split; [exact Ho' |]. split; [exact Hlen |].
     split; [exact Om |]. split; [exact Og | exact Ov]. }
