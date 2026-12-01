@@ -18,6 +18,9 @@ here (<out>/image-<id>.txt), the same for every state of the test:
   a keys block at 512 whose entry words point at strings; 24 strings from 1024, each of 0 to 7
   bytes over a two-letter alphabet (so ties and prefixes are common).
 
+An insert routine whose comparison is not the strings' order (GuardPartCmp.v) is left out and
+counted: GuardPartInsState.v says nothing of it.
+
 A state is the routine's seven operands: the table, a node (every slot 0 .. count), the keys
 block, its stride and offset, the entry number count + 1, and a key (the address of one of six
 strings). One exported function a state calls the routine and returns ONE number folded from the
@@ -101,7 +104,7 @@ def gen(out, cap, specs):
     W, D = G.W, R.D
     two, seven = ((R.I32, R.I32), (R.I32,)), ((R.I32,) * 7, (R.I32,))
     seen = collections.OrderedDict()
-    read, with_ins = 0, 0
+    read, with_ins, other = 0, 0, 0
     for spec in specs:
         label, path = spec.split("=", 1)
         try:
@@ -109,11 +112,18 @@ def gen(out, cap, specs):
         except Exception:
             continue
         read += 1
-        ins = [c for c in G.candidates(m) if c[0] == "ins"]
+        cands = G.candidates(m)
+        ins = [c for c in cands if c[0] == "ins"]
         if not ins:
             continue
         with_ins += 1
         _kind, k, f, _ins, (cmp_, bal_), (ra, rb) = ins[0]
+        # GuardPartInsState.v is about the insertion whose comparison is the strings' order: an insert
+        # routine that calls another comparison is counted and left out (the kernel is still asked, of
+        # every test written, whether the comparison's bytes are that tree: `parts_are`).
+        if cmp_ not in {c[2] for c in cands if c[0] == "cmp"}:
+            other += 1
+            continue
         parts = []
         for g in (f, cmp_, bal_, ra, rb):
             j = g - m.nimp
@@ -168,8 +178,9 @@ def gen(out, cap, specs):
             o.write("".join("\t".join(r) + "\n" for r in rows))
     with open(f"{out}/parts.tsv", "w", encoding="utf-8") as o:
         o.write("".join("\t".join(r) + "\n" for r in prow))
-    print(f"modules read: {read}; with an insert routine the tool's reader guesses: {with_ins}; distinct (the five "
-          f"bodies' bytes and their indices): {len(seen)}; tests written: {len(rows)} ({IMAGES} image(s) a set of "
+    print(f"modules read: {read}; with an insert routine the tool's reader guesses: {with_ins}; of those, with a "
+          f"comparison the reader does not guess to be the strings' order (not what the theorem is about; left "
+          f"out): {other}; distinct (the five bodies' bytes and their indices): {len(seen)}; tests written: {len(rows)} ({IMAGES} image(s) a set of "
           f"bodies), {nstates} state(s) in all (every slot 0 .. count of the image's table, six keys each)")
     for r in rows:
         print(f"   test {r[0]}: {r[2]} function {r[3]} (comparison {r[4]}, balancing routine {r[5]}); its body "
