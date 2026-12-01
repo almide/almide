@@ -172,6 +172,72 @@ Proof.
     split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx |]. split; [exact Hkeep | exact Hlow].
 Qed.
 
+(* The push of a FULL list that the routine does not give up -- the list lies
+   under the floor the releasing routine tests, or its count word is not one
+   (a second owner holds it): the old list STAYS LIVE beside the list
+   answered, every byte of it past its count word as it was, and so does
+   every other live block. *)
+Theorem module_push8_kept : forall wasm cs f al cp dc,
+  In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
+  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\ floor_of wasm dc gd /\
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall B L F cl l bs mem path loc glo ev,
+    list_live B L F mem (u32 (glo gl)) l cl bs -> loc 0 = l ->
+    p8_full mem l = true ->
+    al_over (p8_newcap mem l) = false -> al_classed uo (al_sz (p8_newcap mem l)) = true ->
+    (al_head uo mem (al_sz (p8_newcap mem l)) = 0 ->
+       al_wrap uo (glo gl) (al_sz (p8_newcap mem l)) = false
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (p8_newcap mem l))) ->
+    exists d tr o s' Fu r cr (L' : blk -> Prop) F',
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev) = Some (tr, o))
+      /\ end_state o = Some s' /\ cstk s' = [r]
+      /\ list_live B L' F' (cmem s') (u32 (cglo s' gl)) r cr (bs ++ le8 (loc 1))
+      /\ (list_gone (cglo s') gd mem l = false ->
+            (forall x, L x -> L' x)
+            /\ (forall b a, L b -> fst b + 4 <= a < bend b -> cmem s' a = mem a))
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
+Proof.
+  intros wasm cs f al cp dc H.
+  destruct (module_push8_heap wasm cs f al cp dc H) as (ta & gl & gd & Ta & Hgl & Fl & Full).
+  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |]. split; [exact Fl |].
+  intros uo bo tbl Env Tgt Hclz B L F cl l bs mem path loc glo ev (Inv & Hcn & Hl & Hlen & Hin & Hbs) Ht Hroom Hov Hcl
+    Hrm.
+  subst l.
+  assert (Ul : u32 (p8_len mem (loc 0)) = Z.of_nat (length bs)).
+  { unfold p8_len. rewrite word_u32. exact Hlen. }
+  pose proof (eq_refl : M32 = 4294967296) as EM.
+  destruct (Full uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl ltac:(rewrite Ul; exact Hin)
+              Hroom Hcn Hov Hcl Hrm)
+    as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & R1 & R2 & R3 & Hc2 & Hfit2 & _ & InvF & Hst & Hlive & Hkeep
+        & CntF & Hlow).
+  rewrite Ul in R1, R2, R3, Hfit2.
+  pose proof (bsz_range c2 Hc2) as B2.
+  pose proof Inv as (_ & _ & _ & Hib & Hoff & _).
+  destruct (Hib (u32 (loc 0), cl) (or_introl Hl)) as (Hct & _ & _). cbn [snd] in Hct.
+  pose proof (bsz_range cl Hct) as Bt.
+  exists d, tr, (ONext s'), s', Fu, r, c2,
+    (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))), F'.
+  split; [exact HF |]. split; [reflexivity |]. split; [exact Sst |].
+  split.
+  { split; [exact InvF |]. split; [exact CntF |].
+    split.
+    { unfold after_list. split; [left; reflexivity |]. intros _ E.
+      pose proof (Hlive (u32 (loc 0), cl) Hl) as O. unfold off, bend in O. cbn [fst snd] in O.
+      injection E as E1 E2. lia. }
+    rewrite len_push. split; [rewrite R3; rewrite Z.mod_small by lia; lia |]. split; [lia |].
+    rewrite <- len_push with (v := loc 1). exact (holds_push (cmem s') mem (u32 r) (u32 (loc 0)) bs (loc 1) R1 R2 Hbs). }
+  split; [| exact Hlow].
+  intros Hg. destruct (Hst Hg) as [Hpast _]. split.
+  - intros x Hx. unfold after_list. split; [right; exact Hx |]. rewrite Hg. intros E. discriminate E.
+  - intros b a Hb Ha.
+    destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O].
+    + subst b. unfold bend in Ha. cbn [fst snd] in Ha. apply Hpast. lia.
+    + assert (Nb : b <> (u32 (loc 0), cl)).
+      { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
+      apply (Hkeep b a Hb Nb). lia.
+Qed.
+
 (* ══ THE ROUTINE THAT KEEPS ROOM, WHICHEVER WAY IT GOES ════════════════ *)
 
 (* From a live list that holds `bs`, the module's own execution of the
@@ -313,5 +379,6 @@ Qed.
 Print Assumptions le8_nth.
 Print Assumptions holds_push.
 Print Assumptions module_push8_live.
+Print Assumptions module_push8_kept.
 Print Assumptions module_resv_live.
 Print Assumptions module_pushes_live.

@@ -85,6 +85,14 @@
                         every object staying), or on a pointer under the
                         floor that routine tests (`CFIncS`: nothing is
                         written).
+                        AN OBJECT WITH A SECOND OWNER STAYS: the push of a
+                        full list the routine does not give up -- its count
+                        word not one, or the list under the floor -- leaves
+                        the old list an object beside the list answered
+                        (`CFPushKept`), and so does the routine that gives a
+                        block up, called on an object it does not free
+                        (`CFDropKept`: the count one less, the object as it
+                        was). The owner that is left can go on with it.
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -295,6 +303,39 @@ Proof.
   apply (obj_ext B L L' m m' o (Hos o Ho)); [| exact (stat_low B L m m' o (Hos o Ho) Hlow)].
   intros c Hl. split; [exact (Hsub _ Hl) |].
   intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. lia.
+Qed.
+
+(* A step that keeps every object: every live block stays live, and is as
+   it was PAST ITS COUNT WORD (a table or bytes read no count word). *)
+Lemma world_past : forall B (L L' : blk -> Prop) F' m m' p' os,
+  (forall o, In o os -> obj_ok B L m o) -> word m 12 = 0 ->
+  heap_inv B L' F' m' p' -> counted L' m' ->
+  (forall x, L x -> L' x) ->
+  (forall b a, L b -> fst b + 4 <= a < bend b -> m' a = m a) ->
+  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) ->
+  world B L' F' m' p' os.
+Proof.
+  intros B L L' F' m m' p' os Hos H12 Inv' Hcn' Hsub Hpast Hlow.
+  split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact (low12 B m m' (proj1 Inv') H12 Hlow) |].
+  intros o Ho.
+  apply (obj_ext B L L' m m' o (Hos o Ho)); [| exact (stat_low B L m m' o (Hos o Ho) Hlow)].
+  intros c Hl. split; [exact (Hsub _ Hl) |].
+  intros a Ha. apply (Hpast (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. lia.
+Qed.
+
+(* The same, and an object answered besides. *)
+Lemma world_add_past : forall B (L L' : blk -> Prop) F' m m' p' os (onew : obj),
+  (forall o, In o os -> obj_ok B L m o) -> word m 12 = 0 ->
+  heap_inv B L' F' m' p' -> counted L' m' -> obj_ok B L' m' onew ->
+  (forall x, L x -> L' x) ->
+  (forall b a, L b -> fst b + 4 <= a < bend b -> m' a = m a) ->
+  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) ->
+  world B L' F' m' p' (onew :: os).
+Proof.
+  intros B L L' F' m m' p' os onew Hos H12 Inv' Hcn' Hnew Hsub Hpast Hlow.
+  destruct (world_past B L L' F' m m' p' os Hos H12 Inv' Hcn' Hsub Hpast Hlow) as (I & C & Z0 & Os).
+  split; [exact I |]. split; [exact C |]. split; [exact Z0 |].
+  intros o [<- | Ho]; [exact Hnew | exact (Os o Ho)].
 Qed.
 
 (* A step that answers nothing and may take one block away: the objects at
@@ -687,6 +728,28 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       inc_shape (module_trees wasm) ic = true -> floor_of wasm ic gi ->
       rv_below glo1 gi (loc 0) = true ->
       ends ic loc mem1 glo1 s' path ev ->
+      calls_from mem glo os (cmem s') (cglo s') os1
+  (* THE OLD OBJECT KEPT. The push of a FULL list the routine does not give
+     up -- under the floor the releasing routine tests, or its count word not
+     one (a second owner holds it): the old list stays an object of the list
+     beside the list answered (GuardPartHeapList.v's `module_push8_kept`) *)
+  | CFPushKept : forall mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In ((f, al, cp, dc), true) (push8s_heap wasm cs) -> floor_of wasm dc gd ->
+      In (OBytes (loc 0) bs) os1 ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      p8_full mem1 (loc 0) = true -> al_ok path ev mem1 glo1 (p8_newcap mem1 (loc 0)) ->
+      list_gone (cglo s') gd mem1 (loc 0) = false ->
+      calls_from mem glo os (cmem s') (cglo s') (OBytes r (bs ++ le8 (loc 1)) :: os1)
+  (* and the routine that gives a block up called on an object it does not
+     free -- under its floor, or its count word not one: the object STAYS an
+     object, its count one less or as it was *)
+  | CFDropKept : forall mem1 glo1 os1 dc gd path loc ev s' o,
+      calls_from mem glo os mem1 glo1 os1 ->
+      dec_shape (module_trees wasm) dc = true -> floor_of wasm dc gd ->
+      In o os1 -> olive o = true -> loc 0 = optr o ->
+      list_gone glo1 gd mem1 (loc 0) = false ->
+      ends dc loc mem1 glo1 s' path ev ->
       calls_from mem glo os (cmem s') (cglo s') os1.
 
 End Calls.
@@ -732,7 +795,9 @@ Proof.
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst Hone
       | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He
       | mem1 glo1 os1 ic path loc ev s' o Hc IH Hi Hin Hv El Hmax He
-      | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He ];
+      | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He
+      | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
+      | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -952,6 +1017,47 @@ Proof.
     destruct (Runs uo bo tbl Env Tgt path loc mem1 glo1 ev) as (d' & tr' & o' & s2 & Fu & HF & Hend' & Eg' & Em').
     pose proof (ends_same uo bo wasm tbl Env Tgt ic loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
     exists L1, F1. rewrite Eg', Em'. unfold inc_end. rewrite Hbel. exact W1.
+  - (* the push that leaves the old list an object *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    destruct (module_push8_kept wasm cs f al cp dc Hm) as (ta' & gl' & gd' & Ta' & Hgl' & Fl' & Push).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    pose proof (floor_one wasm dc gd' gd Fl' Hfl) as ->.
+    destruct (Hos _ Hin) as (cl & Hl & Hlen & Hfit & Hbs).
+    destruct Hal as (Hov & Hcl & Hrm).
+    destruct (Push uo bo tbl Env Tgt Hclz B L1 F1 cl (loc 0) bs mem1 path loc glo1 ev
+                (conj Inv (conj Hcn (conj Hl (conj Hlen (conj Hfit Hbs))))) eq_refl Hfull Hov Hcl Hrm)
+      as (d' & tr' & o' & s2 & Fu & r' & cr & L' & F' & HF & Hend' & Sst & (Inv' & Hcn' & Hl' & Hlen' & Hfit' & Hbs')
+          & Hk & Hlow).
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    destruct (Hk Hkept) as [Hsub Hpast].
+    exists L', F'.
+    refine (world_add_past B L1 L' F' mem1 _ _ os1 (OBytes r' (bs ++ le8 (loc 1))) Hos H12 Inv' Hcn' _ Hsub Hpast
+              Hlow).
+    cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact Hlen' |]. split; [exact Hfit' | exact Hbs'].
+  - (* a block given up that stays live: the object stays *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    destruct (obj_blk B L1 mem1 o (Hos o Hin) Hv) as (cq & Hl0).
+    destruct (module_dec_heap wasm dc Hd) as (gd' & Fl' & Dec).
+    pose proof (floor_one wasm dc gd' gd Fl' Hfl) as ->.
+    rewrite <- El in Hl0.
+    destruct (Dec uo bo tbl Env Tgt Hclz B L1 F1 cq (u32 (glo1 gl)) path loc mem1 glo1 ev Inv Hcn Hl0)
+      as (d' & tr' & o' & s2 & Fu & F' & HF & Hend' & Eg' & Inv' & Hcn' & Hst & Hkeep & Hlow & _).
+    pose proof (ends_same uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    destruct (Hst Hkept) as [Hpast _].
+    pose proof Inv as (_ & _ & _ & Hib & Hoff & _).
+    destruct (Hib (u32 (loc 0), cq) (or_introl Hl0)) as (Hct & _ & _). cbn [snd] in Hct.
+    pose proof (bsz_range cq Hct) as Bt.
+    exists (fun x => L1 x /\ (list_gone glo1 gd mem1 (loc 0) = true -> x <> (u32 (loc 0), cq))), F'.
+    rewrite Eg'.
+    refine (world_past B L1 _ F' mem1 _ _ os1 Hos H12 Inv' Hcn' _ _ Hlow).
+    + intros x Hx. split; [exact Hx |]. rewrite Hkept. intros E. discriminate E.
+    + intros b a Hb Ha.
+      destruct (Hoff b (u32 (loc 0), cq) (or_introl Hb) (or_introl Hl0)) as [E | O].
+      * subst b. unfold bend in Ha. cbn [fst snd] in Ha. apply Hpast. lia.
+      * assert (Nb : b <> (u32 (loc 0), cq)).
+        { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
+        apply (Hkeep b a Hb Nb). lia.
 Qed.
 
 (* ══ FROM THE MODULE'S START ═══════════════════════════════════════════ *)
@@ -985,6 +1091,8 @@ Print Assumptions low12.
 Print Assumptions world_off.
 Print Assumptions world_code.
 Print Assumptions world_count.
+Print Assumptions world_past.
+Print Assumptions world_add_past.
 Print Assumptions nth_map_seq.
 Print Assumptions holds_cat.
 Print Assumptions module_calls_world.
