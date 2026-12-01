@@ -4,7 +4,7 @@
 # GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v, GuardPartRepos.v,
 # GuardPartBal.v, GuardPartBalExec.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v,
 # GuardPartResv.v, GuardPartFuel.v, GuardPartCmp.v, GuardPartCopyRuns.v, GuardPartGrow.v,
-# GuardPartInsWhole.v),
+# GuardPartInsWhole.v, GuardPartHash.v),
 # on kept modules.
 #
 # The four proven routines of the spine are each read into a small language of
@@ -55,13 +55,14 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTru
         && coqc -Q . AlmideTrust GuardPartPush8.v && coqc -Q . AlmideTrust GuardPartMSet.v \
         && coqc -Q . AlmideTrust GuardPartResv.v && coqc -Q . AlmideTrust GuardPartFuel.v \
         && coqc -Q . AlmideTrust GuardPartCmp.v && coqc -Q . AlmideTrust GuardPartCopyRuns.v \
-        && coqc -Q . AlmideTrust GuardPartGrow.v && coqc -Q . AlmideTrust GuardPartInsWhole.v) > "$OUT/coqc-part.log" 2>&1; then
-  echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa,Rot,Say,Eval,Repos,Bal,BalExec,Ins,Push8,MSet,Resv,Fuel,Cmp,CopyRuns,Grow,InsWhole}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
+        && coqc -Q . AlmideTrust GuardPartGrow.v && coqc -Q . AlmideTrust GuardPartInsWhole.v \
+        && coqc -Q . AlmideTrust GuardPartHash.v) > "$OUT/coqc-part.log" 2>&1; then
+  echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa,Rot,Say,Eval,Repos,Bal,BalExec,Ins,Push8,MSet,Resv,Fuel,Cmp,CopyRuns,Grow,InsWhole,Hash}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
 fi
-echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v, GuardPartRepos.v, GuardPartBal.v, GuardPartBalExec.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, GuardPartFuel.v, GuardPartCmp.v, GuardPartCopyRuns.v, GuardPartGrow.v and GuardPartInsWhole.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "   what their eighty-two closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...; the decimal routine's digits under the one hypothesis that the remainder instruction is the remainder, itoa_digits and module_itoa_digits; the rotations' rot_ends, rot_halts, rot_frame, rot_words and their three of a module; the say routine's say_hands, say_halts and its two of a module; the run without fuel's run_evals and evals_run; the balancing routine's bal_ends, bal_halts and its two of a module, and with its two rotations FOLLOWED (an execution in which a call is a run of the function called) bal_turns and bals_all_turns; the insert routine's ins_ends, ins_halts and its two of a module; and the same four each of the eight-byte add, the keyed table's put and the list's make-room; the fuel's run_mono, run_one, loop_forward, run_free_then, run_free_stop and run_block_then; the strings' order's cmp_runs, cmp_ends and its two of a module):"
+echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v, GuardPartRepos.v, GuardPartBal.v, GuardPartBalExec.v, GuardPartIns.v, GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, GuardPartFuel.v, GuardPartCmp.v, GuardPartCopyRuns.v, GuardPartGrow.v, GuardPartInsWhole.v and GuardPartHash.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what their ninety closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...; the decimal routine's digits under the one hypothesis that the remainder instruction is the remainder, itoa_digits and module_itoa_digits; the rotations' rot_ends, rot_halts, rot_frame, rot_words and their three of a module; the say routine's say_hands, say_halts and its two of a module; the run without fuel's run_evals and evals_run; the balancing routine's bal_ends, bal_halts and its two of a module, and with its two rotations FOLLOWED (an execution in which a call is a run of the function called) bal_turns and bals_all_turns; the insert routine's ins_ends, ins_halts and its two of a module; and the same four each of the eight-byte add, the keyed table's put and the list's make-room; the fuel's run_mono, run_one, loop_forward, run_free_then, run_free_stop and run_block_then; the strings' order's cmp_runs, cmp_ends and its two of a module):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's/^/   /'
-if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 82 ]; then
+if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 90 ]; then
   echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
 fi
 

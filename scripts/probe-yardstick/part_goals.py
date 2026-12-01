@@ -94,7 +94,7 @@ HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp
-  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole.
+  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -149,7 +149,15 @@ KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1
          "resv": [("wanted", 9, -1), ("four-times", 26, -1), ("header", 39, -1), ("length-store", 48, -1),
                   ("shared-test", 54, -1)],
          "cmp": [("length-offset", 1, -1), ("header", 22, -1), ("branch", 20, -1), ("answer", 40, -1),
-                 ("equal-answer", 58, -1)]}
+                 ("equal-answer", 58, -1)],
+         # hput: 1 `i32.load offset=12` (the mask); 19 `i32.const 3` (a pair's eight bytes); 23 `i32.load
+         #       offset=20` (the key word); 30 `i32.store offset=24` (the value); 48 `i32.store offset=16` (the count).
+         "hput": [("mask-offset", 1, -1), ("pair-shift", 19, -1), ("key-offset", 23, -1), ("value-store", 30, -1),
+                  ("count-store", 48, -1)],
+         # hget: 8 the mask; 26 `i32.const 3`; 30 the key word; 42 `i32.load offset=24` (the value); 46 `i32.const 1`
+         #       (the walk's step).
+         "hget": [("mask-offset", 8, -1), ("pair-shift", 26, -1), ("key-offset", 30, -1), ("value-offset", 42, -1),
+                  ("step", 46, -1)]}
 # changed alone, in files of their own (their answer also looks at other functions' bodies)
 SOLO = ["bal", "ins", "push8", "mset", "resv"]
 
@@ -228,6 +236,12 @@ def candidates(m):
               and ins[1].imm == 4 and ins[4].imm == 4 and sum(1 for x in ins if x.op == 0x03) == 1
               and not any(x.op in (0x10, 0x11) for x in ins)):
             out.append(("cmp", k, m.nimp + k, ins, None, None))
+        elif (len(ins) == 62 and np_ == 3 and (ins[0].op, ins[0].imm) == (0x20, 0) and (ins[1].op, ins[1].imm) == (0x28, 12)
+              and (ins[6].op, ins[6].imm) == (0x41, 2654435761) and not any(x.op in (0x10, 0x11) for x in ins)):
+            out.append(("hput", k, m.nimp + k, ins, None, None))
+        elif (len(ins) == 55 and np_ == 1 and ins[0].op == 0x23 and isinstance(ins[0].imm, int)
+              and (ins[13].op, ins[13].imm) == (0x41, 2654435761) and not any(x.op in (0x10, 0x11) for x in ins)):
+            out.append(("hget", k, m.nimp + k, ins, ins[0].imm, None))      # (.., the global that holds the table, -)
         elif len(ins) == 70 and np_ == 5 and (ins[1].op, ins[1].imm) == (0x28, 28):
             calls = [x.imm for x in ins if x.op == 0x10]
             if len(calls) == 3 and all(isinstance(c, int) for c in calls):
@@ -253,6 +267,8 @@ def write(path, data, cs):
     ms = [(f,) + d1 + d2 for kind, _k, f, _i, d1, d2 in cs if kind == "mset"]
     rs = [(f,) + d1 + (d2,) for kind, _k, f, _i, d1, d2 in cs if kind == "resv"]
     oc = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "cmp"]
+    hp = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "hput"]
+    hg = [(f, g) for kind, _k, f, _i, g, _d2 in cs if kind == "hget"]
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -313,6 +329,15 @@ def write(path, data, cs):
         o.write("Definition OV : list (Z * bool) := Eval vm_compute in (cmps_all wasm OCANDS).\n")
         o.write("Example ov_ok : cmps_all wasm OCANDS = OV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) OV). Qed.\n")
+        o.write("Definition HPCANDS : list Z := " + lit(hp) + ".\n")
+        o.write("Definition HPV : list (Z * bool) := Eval vm_compute in (hputs_all wasm HPCANDS).\n")
+        o.write("Example hpv_ok : hputs_all wasm HPCANDS = HPV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) HPV). Qed.\n")
+        o.write("Definition HGCANDS : list (Z * Z) := "
+                + ("[" + "; ".join(f"({f}, {g})" for f, g in hg) + "]" if hg else "(@nil (Z * Z))") + ".\n")
+        o.write("Definition HGV : list (Z * Z * bool) := Eval vm_compute in (hgets_all wasm HGCANDS).\n")
+        o.write("Example hgv_ok : hgets_all wasm HGCANDS = HGV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) HGV). Qed.\n")
         # each list under a number of its own: part_verdicts.py reads a row as of the list it stands in
         o.write("Eval vm_compute in (1001, PV).\nEval vm_compute in (1002, CV).\n"
                 "Eval vm_compute in (1003, JV).\nEval vm_compute in (1004, QV).\n"
@@ -320,13 +345,13 @@ def write(path, data, cs):
                 "Eval vm_compute in (1007, SV).\nEval vm_compute in (1008, BV).\n"
                 "Eval vm_compute in (1009, NV).\nEval vm_compute in (1010, P8V).\n"
                 "Eval vm_compute in (1011, MSV).\nEval vm_compute in (1012, RSV).\n"
-                "Eval vm_compute in (1013, OV).\n")
+                "Eval vm_compute in (1013, OV).\nEval vm_compute in (1014, HPV).\nEval vm_compute in (1015, HGV).\n")
 
 
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -369,7 +394,7 @@ def main():
                             x = ins[at]
                             b[x.at + which if which >= 0 else x.end + which] ^= 0x01
                         write(f"{out}/{goal}_M{5 + 5 * si + j}.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}"
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 

@@ -30,7 +30,7 @@ import sys
 
 ROW = re.compile(r"\((\d+),(?:\d+,)*(true|false)\)")      # the function first, the answer last
 LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005, "rot": 1006, "say": 1007, "bal": 1008, "ins": 1009,
-         "push8": 1010, "mset": 1011, "resv": 1012, "cmp": 1013}
+         "push8": 1010, "mset": 1011, "resv": 1012, "cmp": 1013, "hput": 1014, "hget": 1015}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -45,7 +45,9 @@ KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset
          "push8": ["room", "value-offset", "least", "header", "length-step"],
          "mset": ["count-offset", "before-nodes", "room-store", "key-header", "root-offset"],
          "resv": ["wanted", "four-times", "header", "length-store", "shared-test"],
-         "cmp": ["length-offset", "header", "branch", "answer", "equal-answer"]}
+         "cmp": ["length-offset", "header", "branch", "answer", "equal-answer"],
+         "hput": ["mask-offset", "pair-shift", "key-offset", "value-store", "count-store"],
+         "hget": ["mask-offset", "pair-shift", "key-offset", "value-offset", "step"]}
 WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `print_hands`)",
         "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)",
         "concat": "the routine that joins two strings (proofs/GuardPartConcat.v, `concat_ends`)",
@@ -58,7 +60,9 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "push8": "the routine that adds an eight-byte value to a list (proofs/GuardPartPush8.v, `push8_ends`, `push8_halts`; the routine it has copy the elements the copying routine, and that call followed into the copying routine's own run: proofs/GuardPartGrow.v, `push8s_all_grown`)",
         "mset": "the routine that puts an entry's key in a keyed table (proofs/GuardPartMSet.v, `mset_ends`, `mset_halts`; its last callee the insert routine, that call followed: proofs/GuardPartInsWhole.v, `msets_whole_keeps`; the tree is compared UP TO the bytes its instructions start at -- a call index of two bytes moves the later ones, and the run uses those bytes only to label the trace: proofs/GuardPartRepos.v, `run_repos`)",
         "resv": "the routine that makes room in a list (proofs/GuardPartResv.v, `resv_ends`, `resv_halts`; the routine it has copy the elements the copying routine, and that call followed into the copying routine's own run: proofs/GuardPartGrow.v, `resvs_all_grown`)",
-        "cmp": "the routine that orders two strings (proofs/GuardPartCmp.v, `cmp_runs`, `cmp_ends`: followed forwards, loop and all)"}
+        "cmp": "the routine that orders two strings (proofs/GuardPartCmp.v, `cmp_runs`, `cmp_ends`: followed forwards, loop and all)",
+        "hput": "the routine that puts a key and a value in the keyed table's places (proofs/GuardPartHash.v, `hput_runs`, `hput_ends`: followed forwards; under the premise that the walk comes to a place holding the key or 0)",
+        "hget": "the routine that looks a key up in the keyed table's places (proofs/GuardPartHash.v, `hget_runs`, `hget_ends`: the same way, the same premise)"}
 
 
 def answers(d, goal):
