@@ -30,6 +30,12 @@
 # every case, and the kernel prints how `mfun` ends them. Of the cases the
 # engine trapped in at the end of its memory, the kernel also prints how
 # `mfun` ends when its environment answers one page more than there is.
+# Besides: a memory that grows; a test AS SHIPPED (the image, the globals and
+# the pages the shipped module starts with, read by the kernel of the shipped
+# module's bytes: GuardPartModDiff.v's `ships_as`); a test that KEEPS THE
+# MODULE'S IMPORTS (the bodies at their indices after them); and, in the test
+# of four pages, a table of real contents through 100 puts. The last three
+# are written of the first set of each combination of routines.
 #
 #   scripts/probe-mod-follow.sh <out dir> <kept corpus dir (m/<name>.wasm)>
 #
@@ -59,7 +65,8 @@ if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTru
         && coqc -Q . AlmideTrust GuardPartRepos.v && coqc -Q . AlmideTrust GuardPartBal.v \
         && coqc -Q . AlmideTrust GuardPartBalExec.v && coqc -Q . AlmideTrust GuardPartBalRuns.v \
         && coqc -Q . AlmideTrust GuardPartFuel.v && coqc -Q . AlmideTrust GuardPartModExec.v \
-        && coqc -Q . AlmideTrust GuardWasmRefDiff.v && coqc -Q . AlmideTrust GuardPartModDiff.v) > "$OUT/coqc-mod.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardWasmRefDiff.v && coqc -Q . AlmideTrust GuardPartSegs.v \
+        && coqc -Q . AlmideTrust GuardPartModDiff.v) > "$OUT/coqc-mod.log" 2>&1; then
   echo "a file the module's own execution stands on does not compile:"; tail -n 60 "$OUT/coqc-mod.log"; exit 1
 fi
 echo "== proofs/GuardPartModExec.v and GuardPartModDiff.v (and what they stand on) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"

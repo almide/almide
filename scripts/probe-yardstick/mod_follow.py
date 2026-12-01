@@ -63,6 +63,36 @@ environment for a call there answers that `memory.grow` did not fail and hands b
 call was entered with; the pages there are after a step are TOLD by this script (`GPages`), folded
 by the kernel as told and by the engine as its own `memory.size` at that place.
 
+A fifth test a set of bodies, AS SHIPPED: the image is the memory the shipped module's own data
+segments leave, the globals start as the shipped module's own do, and the memory is the pages the
+shipped module's starts with (it may not grow: the shipped module's may). The heap is then where
+the module ships it -- the frontier and the floor the bodies were compiled against, not 4096 -- and
+what is static is the module's own data. Nothing of the image is made here, so the cases make what
+they use through the allocator (strings and a block of keys written by stores) or name strings the
+module ships with. The statement says besides (GuardPartModDiff.v's `ships_as`) that the kernel
+reads that image, those globals and those pages OF THE SHIPPED MODULE'S BYTES, with the definitions
+the theorem of the heap a module starts with reads them by (GuardPartSegs.v).
+
+A sixth test a set of bodies, THE MODULE'S IMPORTS KEPT: every other test is a module of no import
+(a function index under the count of the shipped module's imports is a function that traps), so
+nothing in them asks that the kernel and an engine count a module's functions from its imports on
+alike. This one keeps the shipped module's import section -- its function imports, each with its
+own type -- so the bodies stand at their own indices AFTER the imports, as they shipped. It is
+written of a set whose module imports functions of `wasi_snapshot_preview1` only (an engine has
+those). The routines reach an import only where the allocator has no memory left (it prints and
+exits); the cases of this test, the first of the one-page test's, do not come there, so no import
+is called -- on either side: the kernel is asked for a tree of every function reached that the
+module DEFINES, and a call of an import would be answered by `mfun`'s environment, not run.
+
+And one test in all, A TABLE OF REAL CONTENTS (one page; of the first set taken that holds the
+table's routines): grown from room 1 through BIG puts, its keys strings written into blocks of the
+allocator's. At every doubling the put takes a block of twice the room, copies the entries, gives
+the old block up and inserts -- the copy and the tree's balancing on entries that are there. (The
+cases of four pages whose count word is set to the room come to the same put with nothing to copy.)
+It is one test because the kernel's memory is a function a store wraps: reading every byte of the
+page back through some thousands of stores is minutes. A case of more than 64 steps has no shorter
+lists exported.
+
 The control is read by the kernel too: where the engine's numbers with the rotations exchanged are
 others, the statement also says that `mfun` over the EXCHANGED module's bytes folds to the numbers
 the engine gave for it, and that these are not the numbers of the module as it shipped.
@@ -98,6 +128,10 @@ WIDE = 4                        # the pages of the second test's memory
 TOP = 65524                     # the most bytes a block of the largest class holds
 FAR = 70000                     # an address past the end of one page
 GROWMAX = 16                    # the pages the growing test's memory may come to
+SHIPMAX = 70000                 # the longest image of a shipped module a test is written of
+BIG = 150                       # the puts of the table of real contents (eight doublings: room 1 to 256)
+LONG = 64                       # a case of more steps has no shorter lists exported
+IMPCASES = 4                    # the cases of the test that keeps the module's imports
 STRIDE, OFF = 8, 4              # the keys block's stride and offset
 
 
@@ -157,10 +191,11 @@ def reach(m, W, D, roots):
     return got
 
 
-def build(R, D, parts, ng, image, cases, pages=1, swap=None, maxpages=None, finals=None):
+def build(R, D, parts, ng, image, cases, pages=1, swap=None, maxpages=None, finals=None, ginit=None, imports=None):
     """The module: every function of `parts` at its own index, one exported function a case; a memory
     of `pages` pages that may not grow (or may, to `maxpages`). finals: per case, the pages its memory has at
-    its end (how far its bytes are folded)."""
+    its end (how far its bytes are folded). imports: the shipped module's function imports kept, each (module
+    name, field name, parameters, results) -- the functions under their count are then imports, not bodies."""
     I32, I64 = R.I32, R.I64
     types = []
 
@@ -172,8 +207,10 @@ def build(R, D, parts, ng, image, cases, pages=1, swap=None, maxpages=None, fina
 
     t_void, t_wrap = tix([], []), tix([], [I64])
     nfun = max(parts) + 1
+    nimp = len(imports) if imports else 0
+    imps = [(mo.encode(), nm.encode(), tix(ps, rs)) for mo, nm, ps, rs in (imports or [])]
     ftypes, codes = [], []
-    for x in range(nfun):
+    for x in range(nimp, nfun):
         if x not in parts:
             ftypes.append(t_void)
             codes.append(b"\x00\x0B")
@@ -226,9 +263,13 @@ def build(R, D, parts, ng, image, cases, pages=1, swap=None, maxpages=None, fina
     mod = b"\x00asm\x01\x00\x00\x00"
     mod += D.section(1, D.vec([b"\x60" + D.vec([bytes([t]) for t in ps]) + D.vec([bytes([t]) for t in rs])
                                for ps, rs in types]))
+    if imps:
+        mod += D.section(2, D.vec([D.uleb(len(mo)) + mo + D.uleb(len(nm)) + nm + b"\x00" + D.uleb(t)
+                                   for mo, nm, t in imps]))
     mod += D.section(3, D.vec([D.uleb(t) for t in ftypes]))
     mod += D.section(5, D.vec([b"\x01" + bytes([pages, maxpages or pages])]))
-    mod += D.section(6, D.vec([bytes([I32, 1]) + D.const(I32, BASE) + b"\x0B" for _ in range(ng)]))
+    mod += D.section(6, D.vec([bytes([I32, 1]) + D.const(I32, ginit[g] if ginit is not None else BASE) + b"\x0B"
+                               for g in range(ng)]))
     mod += D.section(7, D.vec([D.uleb(len(n)) + n + b"\x00" + D.uleb(nfun + i)
                                for i, n in ((i, f"s{i}".encode()) for i in range(len(cases)))]))
     mod += D.section(10, D.vec([D.uleb(len(c)) + c for c in codes]))
@@ -365,6 +406,28 @@ def wide_cases(rng, fs, gl, rel):
     return cases, names
 
 
+def big_case(fs):
+    """One case, a test of its own (one page): a table of real contents. A block of keys and BIG strings of four
+    bytes, each written into a block of the allocator's (the bytes a multiple of an odd number: all different,
+    in no order), then the puts from room 1: at every doubling the put copies entries that are there."""
+    C = lambda v: ("c", v)
+    Rk = lambda k: ("r", k)
+    new, mset, al = (fs.get(k) for k in ("mnew", "mset", "alloc"))
+    if new is None or mset is None or al is None:
+        return [], []
+    st = [("call", new, [C(1)], True), ("call", al, [C(12 + STRIDE * BIG)], True)]
+    k = 2
+    for e in range(1, BIG + 1):
+        st += [("call", al, [C(8)], True), ("store", Rk(k), 4, C(4)),
+               ("store", Rk(k), 12, C((e * 2654435761) & 0x7FFFFFFF)),
+               ("store", Rk(1), 12 + (e - 1) * STRIDE + OFF, Rk(k))]
+        k += 1
+    t = 0
+    for e in range(1, BIG + 1):
+        st.append(("call", mset, [Rk(t), Rk(1), C(STRIDE), C(OFF), C(e)], True)); t, k = k, k + 1
+    return [st], [f"a table from room 1 through {BIG} puts, its keys strings written into blocks"]
+
+
 def beyond_cases(fs, rel):
     """Cases handed an address past the end of the one page: an engine traps in each."""
     C = lambda v: ("c", v)
@@ -437,6 +500,164 @@ def grow_cases(fs, gl):
         names.append("room kept past a list's room at the page's end: its block makes memory grow")
         finals.append(2)
     return cases, names, finals
+
+
+def shipped_start(W, G, m, ng):
+    """What the module starts with, as it shipped: (the constants its first `ng` globals start as, the memory
+    its data segments leave from address 0 to the end of the last, the pages its memory starts with). None when
+    one of those globals does not start as a 32-bit constant from 0 to under 2^31, an entry of the data section is
+    not an active segment of memory 0 at a constant offset, the module has not a memory section of one memory of
+    under 128 pages, or the segments end past that memory or past SHIPMAX."""
+    b = bytes(m.bytes)
+    inits = []
+    for g in range(ng):
+        span = G.global_init_span(b, g - m.globals_imported)
+        if span is None:
+            return None
+        v = W.sleb(b, span[0])[0]
+        if not 0 <= v < (1 << 31):
+            return None
+        inits.append(v)
+    segs, pages, p = [], None, 8
+    while p < len(b):
+        sid = b[p]
+        size, p = W.uleb(b, p + 1)
+        if sid == 5:
+            n, q = W.uleb(b, p)
+            if n != 1:
+                return None
+            pages, q = W.uleb(b, q + 1)
+        elif sid == 11:
+            n, q = W.uleb(b, p)
+            for _ in range(n):
+                if b[q] != 0x00 or b[q + 1] != 0x41:
+                    return None
+                off, q = W.sleb(b, q + 2)
+                if b[q] != 0x0B:
+                    return None
+                ln, q = W.uleb(b, q + 1)
+                segs.append((off & 0xFFFFFFFF, bytes(b[q:q + ln])))
+                q += ln
+        p += size
+    if pages is None or not 0 < pages < 128:
+        return None
+    top = max((o + len(c) for o, c in segs), default=0)
+    if top > pages * 65536 or top > SHIPMAX:
+        return None
+    img = bytearray(top)
+    for o, c in segs:
+        img[o:o + len(c)] = c
+    return inits, bytes(img), pages
+
+
+def only_function_imports(W, b):
+    """Whether every entry of the module's import section is a function (no table, memory, global or tag)."""
+    p = 8
+    while p < len(b):
+        sid = b[p]
+        size, p = W.uleb(b, p + 1)
+        if sid == 2:
+            n, q = W.uleb(b, p)
+            for _ in range(n):
+                ln, q = W.uleb(b, q); q += ln
+                ln, q = W.uleb(b, q); q += ln
+                if b[q] != 0:
+                    return False
+                _, q = W.uleb(b, q + 1)
+            return True
+        p += size
+    return True
+
+
+def shipped_strings(img, under):
+    """Addresses in the shipped image that read as a string of the module's data: a multiple of four from 100
+    up, the word at +4 (the length) from 1 to 40 and the word at +8 (the capacity) the same, the bytes within the
+    image and under `under`. At most three, none over another. (Whether the compiler put a string there is not
+    asked: both sides read the same bytes.)"""
+    out, a = [], 100
+    while a + 12 <= len(img) and len(out) < 3:
+        n = int.from_bytes(img[a + 4:a + 8], "little")
+        c = int.from_bytes(img[a + 8:a + 12], "little")
+        if 1 <= n <= 40 and c == n and a + 12 + n <= len(img) and a + 12 + n <= under:
+            out.append(a)
+            a += (12 + n + 3) // 4 * 4
+        else:
+            a += 4
+    return out
+
+
+def ship_cases(rng, fs, gl, rel, floor, inits, img, pages):
+    """The cases of the test AS SHIPPED: nothing is where this script put it, so what a case uses it makes
+    through the allocator, or it is a string of the module's own data. floor: the value the routine that gives a
+    block up tests against (the global it reads first, as the module starts it), or None."""
+    C = lambda v: ("c", v)
+    Rk = lambda k: ("r", k)
+    cases, names = [], []
+    new, mset, cat, push, resv, al = (fs.get(k) for k in ("mnew", "mset", "concat", "push8", "resv", "alloc"))
+    room = pages * 65536 - inits[gl]
+    stat = shipped_strings(img, floor if floor is not None else 0)
+    if al is not None:
+        cases.append([("call", al, [C(n)], True) for n in (0, 1, 3, 4, 5, 19, 20, 21, 51, 52, 53, 115, 116, 117, 243, 244, 245)])
+        names.append("17 blocks at the edges of the first size classes, from the frontier the module ships with")
+        # blocks of 30,000 bytes (each a block of 32,768) until one does not fit the memory the module ships with
+        fit = room // 32768 if room >= 0 else 0
+        if fit <= 6:
+            cases.append([("call", al, [C(30000)], True) for _ in range(fit + 1)])
+            names.append(f"{fit + 1} block(s) of 30,000 bytes: the last is past the memory the module ships with")
+        if rel is not None:
+            cases.append([("call", al, [C(8)], True), ("call", rel, [Rk(0)], False), ("call", al, [C(8)], True),
+                          ("call", al, [C(8)], True)])
+            names.append("a block given up and asked for again, at the frontier the module ships with")
+    if rel is not None and al is not None and stat:
+        cases.append([("call", rel, [C(a)], False) for a in stat] + [("call", al, [C(8)], True)])
+        names.append(f"the routine that gives a block up, handed {len(stat)} string(s) of the module's own data "
+                     "(under the floor it ships with), then a block")
+    if cat is not None and len(stat) >= 2:
+        cases.append([("call", cat, [C(stat[0]), C(stat[1])], True), ("call", cat, [Rk(0), C(stat[-1])], True),
+                      ("call", cat, [Rk(1), Rk(0)], True)])
+        names.append("joins of strings of the module's own data, and of their results")
+    if cat is not None and al is not None:
+        cases.append([("call", al, [C(8)], True), ("store", Rk(0), 4, C(3)), ("store", Rk(0), 12, C(0x00636261)),
+                      ("call", al, [C(8)], True), ("store", Rk(1), 4, C(4)), ("store", Rk(1), 12, C(0x64636261)),
+                      ("call", cat, [Rk(0), Rk(1)], True), ("call", cat, [Rk(2), Rk(0)], True),
+                      ("call", cat, [Rk(3), Rk(3)], True)])
+        names.append("two strings written into blocks, three joins")
+    if push is not None and al is not None:
+        vals = [rng.getrandbits(64) for _ in range(12)]
+        st = [("call", al, [C(8)], True), ("store", Rk(0), 4, C(0))]
+        t, k = 0, 1
+        for v in vals:
+            st.append(("call", push, [Rk(t), C(v)], True)); t, k = k, k + 1
+        cases.append(st)
+        names.append("a list from a block of the allocator's, 12 pushes")
+        st = [("call", al, [C(8)], True), ("store", Rk(0), 4, C(0)), ("store", Rk(0), 0, C(2))]
+        t, k = 0, 1
+        for v in vals[:6]:
+            st.append(("call", push, [Rk(t), C(v)], True)); t, k = k, k + 1
+        cases.append(st)
+        names.append("a list whose count word is two, 6 pushes")
+        if resv is not None:
+            cases.append([("call", al, [C(8)], True), ("store", Rk(0), 4, C(0)),
+                          ("call", resv, [Rk(0), C(8)], True), ("call", push, [Rk(1), C(vals[3])], True),
+                          ("call", resv, [Rk(2), C(100)], True), ("call", push, [Rk(3), C(vals[4])], True),
+                          ("call", resv, [Rk(4), C(4)], True)])
+            names.append("room kept: within the list's room, past it, within again")
+    if new is not None and mset is not None and al is not None:
+        # a table and its keys: a block of keys and six strings, each written into a block of the allocator's
+        n = 6
+        st = [("call", new, [C(2)], True), ("call", al, [C(12 + STRIDE * n)], True)]
+        k = 2
+        for e in range(1, n + 1):
+            st += [("call", al, [C(8)], True), ("store", Rk(k), 4, C(1 + e % 4)),
+                   ("store", Rk(k), 12, C(0x64636261 + 7 * e)),
+                   ("store", Rk(1), 12 + (e - 1) * STRIDE + OFF, Rk(k))]
+            k += 1
+        t = 0
+        for e in range(1, n + 1):
+            st.append(("call", mset, [Rk(t), Rk(1), C(STRIDE), C(OFF), C(e)], True)); t, k = k, k + 1
+        cases.append(st)
+        names.append("a table of room 2 and 6 puts, its keys strings written into blocks")
+    return cases, names
 
 
 def coq_step(s):
@@ -523,7 +744,14 @@ def gen(out, cap, specs):
             rel = None
         key = tuple(sorted((f, p[3]) for f, p in parts.items())) + tuple(sorted(fs.items()))
         if key not in seen:
-            seen[key] = [0, label, parts, fs, ng, gl, rots, rel]
+            # the function imports, kept in one test: when the module imports nothing else and an engine has
+            # them all
+            kept = None
+            if (m.nimp and not m.globals_imported
+                    and all(mo == "wasi_snapshot_preview1" for mo, _nm in m.imports)
+                    and only_function_imports(W, bytes(m.bytes))):
+                kept = [(mo, nm) + tuple(tuple(x) for x in m.sig(g)) for g, (mo, nm) in enumerate(m.imports)]
+            seen[key] = [0, label, parts, fs, ng, gl, rots, rel, shipped_start(W, G, m, ng), path, kept]
         seen[key][0] += 1
     keys = list(seen)
     keys.sort(key=lambda k: (-len(seen[k][3]), sum(len(b) for _f, b in k if isinstance(b, bytes)), seen[k][1]))
@@ -548,32 +776,62 @@ def gen(out, cap, specs):
             keys += [ks[round(t * step)] for t in range(n)]
     for d in (f"{out}/t", f"{out}/x/t"):
         os.makedirs(d, exist_ok=True)
-    rows, ncases, nid, nrel, nprefix, nmain = [], 0, 0, 0, 0, {}
+    rows, ncases, nid, nrel, nprefix, nmain, nship, noship, nkept = [], 0, 0, 0, 0, {}, 0, 0, 0
+    shipped_groups, kept_groups, big_done = set(), set(), False
     for kix, key in enumerate(keys):
-        occ, label, parts, fs, ng, gl, rots, rel = seen[key]
+        occ, label, parts, fs, ng, gl, rots, rel, start, path, kept = seen[key]
         nrel += rel is not None
         image = an_image(1000 + kix)
         swap = {rots[0]: rots[1], rots[1]: rots[0]} if len(rots) == 2 and rots[0] in parts and rots[1] in parts else {}
         gcases, gnames, gfinals = grow_cases(fs, gl)
-        sets = [("agree", 1, 1, "one page", the_cases(random.Random(7000 + kix), fs, gl), swap, None),
+        first = the_cases(random.Random(7000 + kix), fs, gl)
+        sets = [("agree", 1, 1, "one page", first, swap, None, image, None),
                 ("agree", WIDE, WIDE, f"{WIDE} pages: the edges of the largest class",
-                 wide_cases(random.Random(8000 + kix), fs, gl, rel), {}, None),
-                ("beyond", 1, 1, "one page: addresses past its end", beyond_cases(fs, rel), {}, None),
-                ("grow", 1, GROWMAX, f"one page that may grow to {GROWMAX}", (gcases, gnames), {}, gfinals)]
-        for kind, pg, mx, what, (cases, names), sw, finals in sets:
+                 wide_cases(random.Random(8000 + kix), fs, gl, rel), {}, None, image, None),
+                ("beyond", 1, 1, "one page: addresses past its end", beyond_cases(fs, rel), {}, None, image, None),
+                ("grow", 1, GROWMAX, f"one page that may grow to {GROWMAX}", (gcases, gnames), {}, gfinals, image, None)]
+        # the test as shipped and the test that keeps the imports: of the FIRST set taken of each combination of
+        # routines (a statement of seven pages is a hundred seconds of the kernel's)
+        group = " ".join(sorted(fs))
+        if start is not None and group not in shipped_groups:
+            shipped_groups.add(group)
+            inits, simg, spages = start
+            # the floor the routine that gives a block up tests: the global its body reads first, as shipped
+            fg = parts[rel][5] if rel is not None else None
+            floor = inits[fg] if fg is not None and fg < len(inits) else None
+            sets.append(("ship", spages, spages,
+                         f"AS SHIPPED: the module's own data ({len(simg)} bytes), globals and {spages} page(s)",
+                         ship_cases(random.Random(9000 + kix), fs, gl, rel, floor, inits, simg, spages), {}, None,
+                         simg, inits))
+            nship += 1
+        elif start is None:
+            noship += 1
+        if not big_done:
+            bc = big_case(fs)
+            if bc[0]:
+                sets.append(("agree", 1, 1, f"one page: A TABLE OF REAL CONTENTS, {BIG} puts", bc, {}, None, image, None))
+                big_done = True
+        if kept is not None and group not in kept_groups:
+            kept_groups.add(group)
+            sets.append(("agree", 1, 1, f"one page, THE MODULE'S {len(kept)} IMPORT(S) KEPT",
+                         (first[0][:IMPCASES], first[1][:IMPCASES]), {}, None, image, None))
+            nkept += 1
+        for kind, pg, mx, what, (cases, names), sw, finals, image, ginit in sets:
             if not cases:
                 continue
+            imports = kept if "IMPORT(S) KEPT" in what else None
             ncases += len(cases)
             # every SHORTER list of a case's steps, a function of its own after the cases: the engine runs them
             # too, and where a case traps the first of them that traps says at which step (`goals`)
-            pre = [(i, k) for i, c in enumerate(cases) for k in range(1, len(c))] if kind == "agree" else []
+            pre = ([(i, k) for i, c in enumerate(cases) if len(c) <= LONG for k in range(1, len(c))]
+                   if kind in ("agree", "ship") else [])
             allc = cases + [cases[i][:k] for i, k in pre]
             nprefix += len(pre)
-            wasm = build(R, D, parts, ng, image, allc, pg, None, mx, finals)
+            wasm = build(R, D, parts, ng, image, allc, pg, None, mx, finals, ginit, imports)
             with open(f"{out}/t/w{nid}.wasm", "wb") as o:
                 o.write(wasm)
             with open(f"{out}/x/t/w{nid}.wasm", "wb") as o:
-                o.write(build(R, D, parts, ng, image, allc, pg, sw, mx, finals))
+                o.write(build(R, D, parts, ng, image, allc, pg, sw, mx, finals, ginit, imports))
             with open(f"{out}/image-{nid}.txt", "w", encoding="utf-8") as o:
                 o.write(" ".join(str(b) for b in image) + "\n")
             with open(f"{out}/cases-{nid}.txt", "w", encoding="utf-8") as o:
@@ -584,8 +842,13 @@ def gen(out, cap, specs):
             with open(f"{out}/pre-{nid}.txt", "w", encoding="utf-8") as o:
                 o.write("".join(f"{i}\t{k}\n" for i, k in pre))
             with open(f"{out}/meta-{nid}.txt", "w", encoding="utf-8") as o:
-                o.write(f"{ng}\n{' '.join(str(f) for f in sorted(parts))}\n"
-                        f"{' '.join(f'{k}={f}' for k, f in sorted(fs.items()))}\n{1 if sw else 0}\n{pg}\n{kind}\n{mx}\n")
+                o.write(f"{ng}\n{' '.join(str(f) for f in sorted(parts) if not imports or f >= len(imports))}\n"
+                        f"{' '.join(f'{k}={f}' for k, f in sorted(fs.items()))}\n{1 if sw else 0}\n{pg}\n{kind}\n{mx}\n"
+                        + ("ship " + " ".join(str(v) for v in ginit) if ginit is not None else "-") + "\n")
+            if kind == "ship":
+                # the shipped module's own bytes: the statement has the kernel read the start of them
+                with open(f"{out}/shipped-{nid}.txt", "w", encoding="utf-8") as o:
+                    o.write(" ".join(str(b) for b in open(path, "rb").read()) + "\n")
             rows.append([str(nid), "mod", f"{label} [{what}]", str(fs.get("mset", "-")), str(fs.get("alloc", "-")),
                          str(len(parts)), "1", str(occ), str(len(wasm)), " ".join(sorted(fs))] + [n for n in names]
                         + [f"{names[i]} <{k}" for i, k in pre])
@@ -599,7 +862,11 @@ def gen(out, cap, specs):
           + f"; distinct (the bytes of every function reached, and which are the routines): {len(seen)}; sets of "
           f"bodies taken: {len(keys)} ({nrel} with a routine that gives a block up, called by itself in the cases "
           f"of {WIDE} pages); tests written: {len(rows)}, {ncases} case(s) in all, and {nprefix} shorter list(s) "
-          f"of their steps the engine runs besides (where a case traps: at which step)")
+          f"of their steps the engine runs besides (where a case traps: at which step); sets with a test AS "
+          f"SHIPPED: {nship} (the first set of each combination of routines that has such a start; sets without "
+          f"one: {noship} -- a global that starts as no constant under 2^31, a data section with another kind of "
+          f"entry, or data past {SHIPMAX} bytes); sets with a test that keeps the module's imports: {nkept} (the "
+          f"first of each combination whose module imports only functions an engine has)")
     for r in rows:
         print(f"   test {r[0]}: {r[2]} (routines: {r[9]}; {r[5]} function(s) reached, each its own bytes; the module "
               f"{r[8]} byte(s)); those bytes ship in {r[7]} module(s) of those read; {nmain[r[0]]} case(s)")
@@ -621,7 +888,9 @@ def goals(out, apath, xpath, gdir):
         for line in open(f"{out}/tests.tsv", encoding="utf-8"):
             t = line.rstrip("\n").split("\t")
             nid, label = t[0], t[2]
-            ng, fs, _kinds, swapped, pg, kind, mx = open(f"{out}/meta-{nid}.txt", encoding="utf-8").read().split("\n")[:7]
+            meta = open(f"{out}/meta-{nid}.txt", encoding="utf-8").read().split("\n")
+            ng, fs, _kinds, swapped, pg, kind, mx = meta[:7]
+            gstart = meta[7].split()[1:] if len(meta) > 7 and meta[7].startswith("ship") else None
             img = open(f"{out}/image-{nid}.txt", encoding="utf-8").read().split()
             wasm = open(f"{out}/t/w{nid}.wasm", "rb").read()
             rows_ = [c.rstrip("\n").split("\t") for c in open(f"{out}/cases-{nid}.txt", encoding="utf-8")]
@@ -661,8 +930,13 @@ def goals(out, apath, xpath, gdir):
                       f"\t{','.join(tpos) or '-'}\t{mx}\t{1 if ctl else 0}\n")
 
             def lst(name, items):
-                return f"Definition {name} : list Z := [{'; '.join(items)}].\n"
-            glos = "; ".join(f"({g}, {BASE})" for g in range(int(ng)))
+                if len(items) <= 16384:
+                    return f"Definition {name} : list Z := [{'; '.join(items)}].\n"
+                # a long list in pieces
+                parts_ = [items[i:i + 4096] for i in range(0, len(items), 4096)]
+                return ("".join(f"Definition {name}_{i} : list Z := [{'; '.join(c)}].\n" for i, c in enumerate(parts_))
+                        + f"Definition {name} : list Z := " + " ++ ".join(f"{name}_{i}" for i in range(len(parts_))) + ".\n")
+            glos = "; ".join(f"({g}, {gstart[g] if gstart is not None else BASE})" for g in range(int(ng)))
             call = f"{DEPTH} (Z.to_nat {FUEL})"
             with open(f"{gdir}/MF_{nid}.v", "w", encoding="utf-8") as o:
                 o.write("From Stdlib Require Import ZArith List Bool.\n"
@@ -711,6 +985,12 @@ def goals(out, apath, xpath, gdir):
                 o.write(f"Definition GOT : list (option Z) := Eval vm_compute in (mod_all {call} {pg} {ng} WASM IMG GLOS CASES).\n")
                 o.write("Eval vm_compute in (3202, differ_t GOT ENGINE).\n")
                 o.write("Eval vm_compute in (3204, differ_t GOT SWAPPED).\n")
+                ships = ""
+                if kind == "ship":
+                    # the start is the shipped module's: its bytes, read by the kernel
+                    o.write(lst("SHIPPED", open(f"{out}/shipped-{nid}.txt", encoding="utf-8").read().split()))
+                    o.write(f"Eval vm_compute in (3213, ships_as SHIPPED IMG GLOS {pg}).\n")
+                    ships = f"ships_as SHIPPED IMG GLOS {pg} && "
                 # how the cases end when the environment answers one page more than the memory has
                 # (3209: the reasons; 0 is a state)
                 o.write(f"Eval vm_compute in (3209, map fst (mod_deep {int(pg) + 1} {call} WASM IMG GLOS CASES)).\n")
@@ -720,8 +1000,9 @@ def goals(out, apath, xpath, gdir):
                 # kernel reads the module's bytes and computes `mfun` through every case again. It says the
                 # engine's numbers; that no case ran out of fuel or depth anywhere down its calls; and that
                 # `mfun` has no state at the step the engine trapped at.
-                o.write("Example the_module_ends_as_the_engines : "
-                        f"mod_reads WASM IMG GLOS FS {pg} && same_t (mod_all {call} {pg} {ng} WASM IMG GLOS CASES) ENGINE\n"
+                o.write(("Example the_module_ends_as_the_engines_from_the_start_it_ships_with : " if ships
+                         else "Example the_module_ends_as_the_engines : ")
+                        + f"{ships}mod_reads WASM IMG GLOS FS {pg} && same_t (mod_all {call} {pg} {ng} WASM IMG GLOS CASES) ENGINE\n"
                         f"  && deep_ok (mod_deep {pg} {call} WASM IMG GLOS CASES) ESTEPS = true.\n"
                         "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
                 if ctl:
@@ -760,6 +1041,7 @@ def verdict(out, gdir, engine):
         mdeep = re.search(r"=\(3209,\[([^\]]*)\]\)", text)
         xsame = re.search(r"=\(3210,(-?\d+)\)", text)
         xother = re.search(r"=\(3211,(-?\d+)\)", text)
+        shp = re.search(r"=\(3213,(true|false)\)", text)
         w = [int(v) for v in whys.group(1).split(";")] if whys else []
         dp = [int(v) for v in deep.group(1).split(";")] if deep and deep.group(1) else []
         said = "the statement compiles" if rc == "0" else f"THE STATEMENT DOES NOT COMPILE (exit {rc})"
@@ -802,7 +1084,16 @@ def verdict(out, gdir, engine):
                 bad += 1
                 tot["a memory that grows: a number differs, or the statement has no answer"] += 1
             continue
-        wide = pg != "1"
+        ship = kind == "ship"
+        imp = "IMPORT(S) KEPT" in label
+        bigt = "A TABLE OF REAL CONTENTS" in label
+        tot["big tests"] += bigt
+        tot["imp tests"] += imp
+        tot["imp cases"] += int(n) if imp else 0
+        wide = pg != "1" and not ship
+        tot["ship tests"] += ship
+        tot["ship cases"] += int(n) if ship else 0
+        tot["ship trap"] += int(traps) if ship else 0
         tot["tests"] += 1
         tot["cases"] += int(n)
         tot["trap"] += int(traps)
@@ -813,6 +1104,8 @@ def verdict(out, gdir, engine):
               and int(errors) == 0
               # no case out of fuel or depth anywhere down its calls, and the step the engine's
               and len(dp) == 5 and dp[2] == dp[3] == dp[4] == 0 and stepd and stepd.group(1) == "0"
+              # a test as shipped: the kernel reads the image, the globals and the pages of the shipped module
+              and (not ship or (shp is not None and shp.group(1) == "true"))
               # the control, where it is stated: the exchanged module's numbers are the engine's for it, and others
               and (ctl != "1" or (xsame and xsame.group(1) == "0" and xother and int(xother.group(1)) > 0)))
         md = [int(v) for v in mdeep.group(1).split(";")] if mdeep and mdeep.group(1) else []
@@ -827,12 +1120,19 @@ def verdict(out, gdir, engine):
               f"told one page more, `mfun` ends in a state in {goes} "
               f"of those {len(at)}; with the rotations exchanged the engine's number is another in "
               f"{swp.group(1) if swp else '?'}"
+              + (f"; THE KERNEL READS THAT START OF THE SHIPPED MODULE'S BYTES: {shp.group(1) if shp else '?'}"
+                 if ship else "")
               + (f"; the kernel reads the exchanged module: its numbers differ from the engine's for it in "
                  f"{xsame.group(1) if xsame else '?'}, from the shipped module's in {xother.group(1) if xother else '?'}"
                  if ctl == "1" else ""))
         if ok:
             tot["agree"] += 1
             tot["wide agree"] += wide
+            tot["ship agree"] += ship
+            tot["imp agree"] += imp
+            tot["big agree"] += bigt
+            tot["ship state"] += w[0] if ship else 0
+            tot["ship ktrap"] += w[1] if ship else 0
             for i, v in enumerate(w):
                 tot[("why", i)] += v
             tot["swap"] += int(swp.group(1)) if swp and int(swapped) else 0
@@ -863,6 +1163,15 @@ def verdict(out, gdir, engine):
           f"{tot['agree']}; cases {tot['cases']}; cases the engine trapped in {tot['trap']}, did not answer {tot['error']}")
     print(f"   of those, in a memory of {WIDE} pages (the edges of the largest class): tests {tot['wide tests']}; in "
           f"agreement {tot['wide agree']}; cases {tot['wide cases']}")
+    print(f"   of those, AS SHIPPED (the image the shipped module's own data segments leave, its globals as it starts "
+          f"them, the pages its memory starts with -- each read by the kernel of the shipped module's bytes): tests "
+          f"{tot['ship tests']}; in agreement {tot['ship agree']}; cases {tot['ship cases']} (`mfun` ends them: in a "
+          f"state {tot['ship state']}, in a trap {tot['ship ktrap']}); the engine trapped in {tot['ship trap']}")
+    print(f"   of those, WITH THE MODULE'S IMPORTS KEPT (its function imports in the engine's module, the bodies at "
+          f"their own indices after them): tests {tot['imp tests']}; in agreement {tot['imp agree']}; cases "
+          f"{tot['imp cases']}")
+    print(f"   of those, A TABLE OF REAL CONTENTS ({BIG} puts from room 1, the keys strings written into blocks): tests "
+          f"{tot['big tests']}; in agreement {tot['big agree']}")
     print(f"   how `mfun` ends the cases of the tests in agreement: in a state {tot[('why', 0)]}; in a trap "
           f"{tot[('why', 1)]}; out of fuel {tot[('why', 2)]}; with no answer {tot[('why', 3)]}")
     print(f"   why `mfun` has no state in a case, followed down the failed calls (tests in agreement): a trap at an "
@@ -894,6 +1203,15 @@ def verdict(out, gdir, engine):
     # rotations, has not shown what it is run for
     if tot["g agree"] == 0:
         print("   NO TEST of a memory that grows is in agreement")
+        bad += 1
+    if tot["big agree"] == 0:
+        print("   NO TEST of a table of real contents is in agreement")
+        bad += 1
+    if tot["imp agree"] == 0:
+        print("   NO TEST that keeps the module's imports is in agreement")
+        bad += 1
+    if tot["ship agree"] == 0:
+        print("   NO TEST as shipped is in agreement")
         bad += 1
     if tot["swapped"] and tot["ctl tests"] == 0:
         print("   NO CONTROL was read by the kernel though there were tests with both rotations")

@@ -44,7 +44,14 @@ if (!isMainThread) {
         parentPort.postMessage({ t, s, start: true });
         try {
           // A state starts from the module as it is written: its own memory, globals and count.
-          const inst = new WebAssembly.Instance(mod, {});
+          // A module that keeps its function imports is given one that throws for each: none is called.
+          const given = {};
+          for (const im of WebAssembly.Module.imports(mod)) {
+            if (im.kind === 'function') {
+              (given[im.module] = given[im.module] || {})[im.name] = () => { throw new Error('an import was called'); };
+            }
+          }
+          const inst = new WebAssembly.Instance(mod, given);
           answer = BigInt.asUintN(64, BigInt(inst.exports[`s${s}`]())).toString();
         } catch (e) {
           answer = e instanceof WebAssembly.RuntimeError

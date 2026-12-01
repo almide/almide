@@ -75,6 +75,17 @@
    and the engine folds its own `memory.size` at that place, so a told
    number the engine's memory does not have is a disagreement.
 
+   THE START A MODULE SHIPS WITH (`ships_as`). The tests above start in an
+   image the script made, with every global 4096. One kind of test starts
+   where the shipped module does: `ships_as` says of the SHIPPED module's
+   bytes that the test's image is the memory its data segments leave
+   (GuardPartSegs.v's `module_segs` and `lay`: the definitions
+   GuardPartHeapStart.v's `module_heap_start` reads a module's data by), that
+   the test's globals start as the shipped module's do, and that its memory
+   starts with the shipped module's pages. With `mod_reads` of the engine's
+   module over the same image, globals and pages: the engine's module starts
+   in the shipped module's memory and globals.
+
    NOT A THEOREM about engines: a test, over the modules and the steps the
    script chose. *)
 
@@ -84,7 +95,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate GuardModule
   GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec GuardFrameExec
   GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartBal GuardPartRepos
-  GuardPartBalExec GuardPartBalRuns GuardPartFuel GuardPartModExec GuardWasmRefDiff.
+  GuardPartBalExec GuardPartBalRuns GuardPartFuel GuardPartModExec GuardWasmRefDiff GuardPartSegs.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -399,6 +410,35 @@ Definition mod_reads_g (wasm img : list Z) (glos : list (Z * Z)) (fs : list Z) (
   | None => false
   end.
 
+(* ── the start a test is given, read OF THE SHIPPED MODULE ── *)
+
+(* The memory section's first memory starts with `pg` pages (a count of one
+   byte). *)
+Definition mem_starts (bs : list Z) (pg : Z) : bool :=
+  match bs with
+  | 1 :: _ :: p :: _ => (p =? pg) && (0 <? pg) && (pg <? 128)
+  | _ => false
+  end.
+
+(* `img` IS the memory the shipped module's data segments leave, from address
+   0 to its last byte, and no segment reaches past it (GuardPartSegs.v's
+   `module_segs` and `lay`: what the theorem of the heap a module starts with
+   reads); each global of `glos` starts in the shipped module as written
+   (GuardFunction.v's `module_global`); and the shipped module's memory starts
+   with `pg` pages. So a test whose module `mod_reads` with this image, these
+   globals and these pages starts in the memory and the globals the shipped
+   module starts in. NOT SAID: that the shipped memory may not grow (a test's
+   may not). *)
+Definition ships_as (shipped img : list Z) (glos : list (Z * Z)) (pg : Z) : bool :=
+  match module_sections shipped, module_segs shipped with
+  | Some ss, Some segs =>
+      forallb (fun s => (0 <=? fst s) && (fst s + Z.of_nat (length (snd s)) <=? Z.of_nat (length img))) segs
+      && list_eqb (map (fun i => lay (fun _ => 0) segs (Z.of_nat i)) (seq 0 (length img))) img
+      && forallb (fun gv => match module_global shipped (fst gv) with Some v => v =? snd gv | None => false end) glos
+      && mem_starts (section_of 5 ss) pg
+  | _, _ => false
+  end.
+
 (* ── an example the kernel computes here ── *)
 
 (* A module of one function, `(func (param i32) (result i32) local.get 0
@@ -446,7 +486,16 @@ Example ex_pages :
   mod_whys_g 4 100 1 ex_mod [7; 8; 9] [] [([GDo (SCall 0 [AConst 5] 1); GPages 2; GDo (SCall 0 [ARes 1] 1)], 2)] = [0].
 Proof. vm_compute. reflexivity. Qed.
 
+(* The example module's own start: its three bytes, its one page. Not with a
+   byte changed, a byte short (the segment reaches past), or two pages. *)
+Example ex_ships :
+  ships_as ex_mod [7; 8; 9] [] 1 = true /\ ships_as ex_mod [7; 8; 0] [] 1 = false
+  /\ ships_as ex_mod [7; 8] [] 1 = false /\ ships_as ex_mod [7; 8; 9] [] 2 = false
+  /\ ships_as ex_mod [7; 8; 9] [(0, 5)] 1 = false.
+Proof. repeat split; vm_compute; reflexivity. Qed.
+
 Print Assumptions ex_reads.
+Print Assumptions ex_ships.
 Print Assumptions ex_deep.
 Print Assumptions ex_reads_g.
 Print Assumptions ex_pages.
