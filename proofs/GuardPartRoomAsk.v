@@ -37,6 +37,12 @@
                          of `f` has one value on the stack -- at least 16, or
                          half of the mask word and one -- with memory, the
                          globals and the count of answers as the run began.
+     rooms_entered       so in an execution that follows its calls `f` is
+                         entered, at every call of it, with that room in its
+                         first local: the premise of GuardPartMNewHeap.v's
+                         theorem (a room of at least 1) holds there with the
+                         first head, and with the second when the mask word
+                         is at least 1 and not all ones (`half_room`).
 
    NOT SAID: that the mask word is at least 1 and not all ones (the compiler's
    source says a hash index's mask is its capacity less one, at least 31: the
@@ -146,7 +152,7 @@ Theorem asked_at : forall qs f t fuel s tr o,
   asks_with qs f t = true ->
   run uo bo O fuel t s = (tr, o) ->
   forall q np nr y, In (q, f, np, nr) (calls t) -> In (q, y) tr ->
-    psteps uo bo (at0 qs) s = Some y.
+    np = 1%nat /\ nr = 1%nat /\ psteps uo bo (at0 qs) s = Some y.
 Proof.
   intros qs f t fuel s tr o Ha E q np nr y Hc Hy.
   unfold asks_with in Ha.
@@ -164,12 +170,12 @@ Proof.
   pose proof (has_not p _ Hf) as Np1. rewrite poss_plains in Np1.
   pose proof (has_not p _ Hr) as Np2.
   (* the call of `f` is the one after the head *)
-  assert (Eq : q = p).
+  assert (Eq : q = p /\ np = 1%nat /\ nr = 1%nat).
   { rewrite calls_app, calls_plains in Hc. cbn [app] in Hc.
     change (calls (NCall p f 1 1 :: rest)) with ((p, f, 1%nat, 1%nat) :: calls rest) in Hc.
-    destruct Hc as [Hc | Hc]; [injection Hc as <- _ _; reflexivity |].
+    destruct Hc as [Hc | Hc]; [injection Hc as <- <- <-; repeat split |].
     exfalso. exact (calls_none_in f rest q np nr Hn Hc). }
-  subst q.
+  destruct Eq as (-> & -> & ->). split; [reflexivity |]. split; [reflexivity |].
   assert (Ep : psteps uo bo (at0 qs) s = psteps uo bo ps s).
   { apply psteps_snd. unfold at0. rewrite map_map. cbn [snd]. rewrite map_id. symmetry. exact Hs. }
   rewrite Ep.
@@ -271,7 +277,7 @@ Theorem rooms_asked_sound : forall wasm fs f,
   forall uo bo O fuel loc mem glo ev tr o,
     run uo bo O fuel t (mkC loc [] mem glo ev) = (tr, o) ->
     forall q np nr y, In (q, f, np, nr) (calls t) -> In (q, y) tr ->
-      cmem y = mem /\ cglo y = glo /\ cev y = ev
+      np = 1%nat /\ nr = 1%nat /\ cmem y = mem /\ cglo y = glo /\ cev y = ev
       /\ exists v, cstk y = [v]
            /\ (16 <= u32 v \/ v = room_b loc mem).
 Proof.
@@ -281,14 +287,48 @@ Proof.
   unfold room_asker in Ef. apply orb_true_iff in Ef. destruct Ef as [Ef | Eb].
   - apply orb_true_iff in Ef. destruct Ef as [En | Ea].
     + exfalso. exact (calls_none_in f t q np nr En Hc).
-    + pose proof (asked_at uo bo O ask_a f t fuel _ tr o Ea E q np nr y Hc Hy) as P.
+    + destruct (asked_at uo bo O ask_a f t fuel _ tr o Ea E q np nr y Hc Hy) as (Hnp & Hnr & P).
       destruct (ask_a_room uo bo loc mem glo ev y P) as (v & Sv & Hv & Hm & Hg & He).
+      split; [exact Hnp |]. split; [exact Hnr |].
       split; [exact Hm |]. split; [exact Hg |]. split; [exact He |].
       exists v. split; [exact Sv | left; exact Hv].
-  - pose proof (asked_at uo bo O ask_b f t fuel _ tr o Eb E q np nr y Hc Hy) as P.
+  - destruct (asked_at uo bo O ask_b f t fuel _ tr o Eb E q np nr y Hc Hy) as (Hnp & Hnr & P).
     destruct (ask_b_room uo bo loc mem glo ev y P) as (Sv & _ & Hm & Hg & He).
+    split; [exact Hnp |]. split; [exact Hnr |].
     split; [exact Hm |]. split; [exact Hg |]. split; [exact He |].
     eexists. split; [exact Sv | right; reflexivity].
 Qed.
 
+(* ... so in an execution that follows its calls, the routine is ENTERED --
+   at every call of it, from whichever function of the module -- with that
+   room in its first local, in the memory and the globals the caller was
+   entered with. *)
+Theorem rooms_entered : forall wasm fs f tf,
+  In (f, true) (rooms_asked wasm fs) -> 0 <= f -> tab (module_trees wasm) f = Some tf ->
+  forall g t, tab (module_trees wasm) g = Some t ->
+  forall uo bo tbl d Or fuel loc mem glo ev tr o,
+    exec_r uo bo (tab (module_trees wasm)) tbl (S d) g Or fuel (mkC loc [] mem glo ev) tr o ->
+    forall q np nr y, In (q, f, np, nr) (calls t) -> In (q, y) tr ->
+      exists O' fuel' s' tr' o' sf,
+        exec_r uo bo (tab (module_trees wasm)) tbl d f O' fuel' s' tr' o'
+        /\ cmem s' = mem /\ cglo s' = glo
+        /\ (16 <= u32 (cloc s' 0) \/ cloc s' 0 = room_b loc mem)
+        /\ outst o' sf /\ handed_back Or 1 y sf.
+Proof.
+  intros wasm fs f tf H F0 Tf g t Ht uo bo tbl d Or fuel loc mem glo ev tr o He q np nr y Hc Hy.
+  cbn [exec_r] in He. destruct He as (t' & Ht' & Hrun & Hcalls). rewrite Ht in Ht'. injection Ht' as <-.
+  destruct (rooms_asked_sound wasm fs f H g t Ht uo bo Or fuel loc mem glo ev tr o Hrun q np nr y Hc Hy)
+    as (-> & -> & Ym & Yg & _ & v & Ys & Hv).
+  destruct (Hcalls q f 1%nat 1%nat y Hc Hy) as (_ & [Hin | [Hneg | Hnone]]).
+  - destruct Hin as (_ & O' & fuel' & s' & tr' & o' & sf & He' & (Em & Eg & El) & Hsf & Hback).
+    exists O', fuel', s', tr', o', sf.
+    split; [exact He' |]. split; [rewrite Em; exact Ym |]. split; [rewrite Eg; exact Yg |].
+    split; [| split; [exact Hsf | exact Hback]].
+    pose proof (El 0%nat ltac:(lia)) as L0. rewrite Ys in L0. cbn [nth Nat.sub] in L0.
+    change (Z.of_nat 0) with 0 in L0. rewrite L0. exact Hv.
+  - destruct Hneg as (Hneg & _). lia.
+  - destruct Hnone as (_ & Hn & _). rewrite Tf in Hn. discriminate Hn.
+Qed.
+
 Print Assumptions rooms_asked_sound.
+Print Assumptions rooms_entered.
