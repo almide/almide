@@ -1,0 +1,86 @@
+name: Probe — the routine readers, a statement made only with nothing left on the stack below its operands
+# A one-off measurement on its own branch. Not a gate. The readers of the proven routines
+# (proofs/StructuralDecode.v, StructuralShipped.v, and the release family's StructuralDrop.v)
+# keep EXPRESSIONS on their stack and read them when a statement is made; this revision makes
+# a statement only when nothing is left below its operands. The four checks of the proof
+# spine are asked again, with these readers, of the dumps an earlier yardstick run kept, and
+# their verdicts are compared, line by line, with that run's.
+on:
+  push:
+    branches: [probe/readers-drained]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  FROM_RUN: "46350789273"
+
+jobs:
+  readers:
+    name: The four checks again, and their verdicts against the earlier run's
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Download the statements and the dumps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: yard-goals
+          path: ${{ runner.temp }}/yard
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download the earlier run's verdicts of the four checks
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gates
+          path: ${{ runner.temp }}/before
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Ask the four checks again with this revision's readers
+        run: |
+          tar -C "$RUNNER_TEMP/yard" -xzf "$RUNNER_TEMP/yard/yard-goals.tgz"
+          mkdir -p "$RUNNER_TEMP/before-x"
+          tar -C "$RUNNER_TEMP/before-x" -xzf "$RUNNER_TEMP/before/gates.tgz"
+          echo "== the dumps are run $FROM_RUN's (its revision: $(cat "$RUNNER_TEMP/yard/revision.txt")); the readers are this revision's"
+          bash scripts/probe-yardstick.sh gates "$RUNNER_TEMP/yard"
+          bad=0
+          for n in routines windows fresh loops; do
+            a="$RUNNER_TEMP/before-x/gates/$n.tsv"
+            b="$RUNNER_TEMP/yard/gates/$n.tsv"
+            if [ ! -f "$a" ] || [ ! -f "$b" ]; then
+              echo "== $n: a verdicts file is missing (before: $([ -f "$a" ] && echo there || echo none); now: $([ -f "$b" ] && echo there || echo none))"
+              bad=$((bad + 1)); continue
+            fi
+            la=$(wc -l < "$a" | tr -d ' '); lb=$(wc -l < "$b" | tr -d ' ')
+            if cmp -s "$a" "$b"; then
+              echo "== $n: $lb verdict line(s), the same as the earlier run's, byte for byte"
+            else
+              d=$(diff "$a" "$b" | grep -c '^[<>]' || true)
+              echo "== $n: THE VERDICTS DIFFER: $la line(s) before, $lb now, $d line(s) on one side only; the first of them:"
+              diff "$a" "$b" | grep '^[<>]' | head -n 12 | cut -c1-240 | sed 's/^/   /'
+              bad=$((bad + 1))
+            fi
+          done
+          [ "$bad" -eq 0 ] || { echo "A ROUTINE AS IT SHIPS IS READ ANOTHER WAY BY THESE READERS"; exit 1; }
+      - name: The release family's reader and its examples
+        run: |
+          cd proofs
+          for f in GuardSigs.v GuardModule.v StructuralDrop.v StructuralDropClosed.v StructuralDropLayout.v; do
+            coqc -Q . AlmideTrust "$f" > "$RUNNER_TEMP/$f.log" 2>&1 || { echo "$f does not compile:"; tail -n 30 "$RUNNER_TEMP/$f.log"; exit 1; }
+          done
+          echo "== proofs/StructuralDrop.v, StructuralDropClosed.v and StructuralDropLayout.v compile with the reader that asks for an empty stack; $(coqc --version | head -1)"
+          grep -c 'Closed under the global context' "$RUNNER_TEMP"/StructuralDrop*.log | sed 's/^.*\///; s/^/   closed statements, /'
+          if grep -q 'Axioms:' "$RUNNER_TEMP"/StructuralDrop*.log; then echo "an assumption is printed"; exit 1; fi
