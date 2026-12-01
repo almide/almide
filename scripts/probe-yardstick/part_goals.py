@@ -95,7 +95,7 @@ puts a key in a table must then be answered `false`, for the comparison is no lo
 writes nothing -- while the kernel still reads a tree for it (list 1017).
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash|mnew  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash|mnew  <function>  <position>  <loads and stores>  <alloc=<function>,release=<function> | ->
 """
 import sys
 
@@ -364,10 +364,16 @@ def main():
             data = bytes(m.bytes)
             write(f"{out}/{goal}.v", data, cs)
             written += 1
-            for kind, k, f, ins, _fd, _park in cs:
+            for kind, k, f, ins, d1, _park in cs:
                 nc[kind] += 1
                 acc = sum(1 for x in ins if x.op in ACCESS)
-                idx.write(f"{goal}\t{label}\t{kind}\t{f}\t{k}\t{acc}\n")
+                # the functions called in the allocator's and the release's place (yard_sum.py puts the numbers
+                # against row 1's proven routines; nothing is asked of the kernel about them)
+                roles = {"push8": lambda c: f"alloc={c[0]},release={c[2]}",
+                         "resv": lambda c: f"alloc={c[0]},release={c[3]}",
+                         "mset": lambda c: f"alloc={c[0]},release={c[1]}",
+                         "mnew": lambda c: f"alloc={c}"}.get(kind, lambda c: "-")(d1)
+                idx.write(f"{goal}\t{label}\t{kind}\t{f}\t{k}\t{acc}\t{roles}\n")
             if MUTANTS and (n - 1) % EVERY == 0:
                 for j in range(5):
                     b = bytearray(data)

@@ -15,7 +15,7 @@ routine's theorem is proved about.
 
 Writes <dir>/bodies-print.tsv, bodies-copy.tsv, bodies-concat.tsv, bodies-streq.tsv,
 bodies-itoa.tsv, bodies-rot.tsv, bodies-say.tsv, bodies-bal.tsv, bodies-ins.tsv, bodies-push8.tsv, bodies-mset.tsv, bodies-resv.tsv, bodies-cmp.tsv, bodies-hput.tsv, bodies-hget.tsv, bodies-chars.tsv, bodies-shash.tsv and bodies-mnew.tsv:
-  <label>  <function>  <loads and stores>  <position>
+  <label>  <function>  <loads and stores>  <position>  <the callees part_goals.py listed, or ->
 per such function (the shape yard_sum.py reads a row of bodies in).
 
 With the one-byte changes (<dir>/PT_<number>_M<j>.*, part_goals.py --mutants): prints, per
@@ -96,10 +96,13 @@ def answers(d, goal):
 def main():
     d = sys.argv[1]
     asked = collections.defaultdict(list)       # goal -> [(label, kind, function, position, accesses)]
+    roles = {}                                   # (goal, kind, function) -> the callees part_goals.py listed, or "-"
     for line in open(f"{d}/index.tsv", encoding="utf-8"):
         t = line.rstrip("\n").split("\t")
-        if len(t) == 6:
+        if len(t) in (6, 7):
             asked[t[0]].append((t[1], t[2], int(t[3]), int(t[4]), int(t[5])))
+            if len(t) == 7:
+                roles[(t[0], t[2], int(t[3]))] = t[6]
     tot = collections.Counter()
     base_true = {}                               # goal -> {(kind, function)} answered `true` as shipped
     outs = {k: open(f"{d}/bodies-{k}.tsv", "w", encoding="utf-8") for k in KINDS}
@@ -120,7 +123,7 @@ def main():
             elif ans[(kind, f)]:
                 tot[(kind, "true")] += 1
                 tot[(kind, "true accesses")] += acc
-                outs[kind].write(f"{label}\t{f}\t{acc}\t{k}\n")
+                outs[kind].write(f"{label}\t{f}\t{acc}\t{k}\t{roles.get((goal, kind, f), '-')}\n")
             else:
                 tot[(kind, "false")] += 1
                 tot[(kind, "false accesses")] += acc

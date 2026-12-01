@@ -688,6 +688,7 @@ def main():
             part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set(),
                         "rot": set(), "say": set(), "bal": set(), "ins": set(),
                         "push8": set(), "mset": set(), "resv": set(), "cmp": set(), "hput": set(), "hget": set(), "chars": set(), "shash": set(), "mnew": set()}
+            part_roles = {}     # (routine, label, position) -> (function, the callees part_goals.py listed)
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -695,6 +696,8 @@ def main():
                         t = line.rstrip("\n").split("\t")
                         if len(t) >= 4 and t[3].isdigit() and t[0] in group:
                             part_fns[routine].add((t[0], int(t[3])))
+                            if len(t) >= 5 and "=" in t[4] and t[1].isdigit():
+                                part_roles[(routine, t[0], int(t[3]))] = (int(t[1]), t[4])
             if fam_fns or any(part_fns.values()):
                 printed = {k for k in cls if (k[0], k[1]) in part_fns["print"]} - proven
                 copied = {k for k in cls if (k[0], k[1]) in part_fns["copy"]} - proven - printed
@@ -887,6 +890,33 @@ def main():
                           f"recorded {sum(1 for f in fns if col_of.get(f) == 'recorded')}), holding {len(held)} loads and "
                           f"stores; where those stood in the table above: "
                           + "; ".join(f"{nm} {was[nm]}" for nm in ("tier 2", "tier 3", "E", "E'", "tier 4", "tier 5")))
+                # The callees of rows 1a, 1v, 1m and 1n, against row 1: is the function called in the allocator's
+                # place one the kernel decoded to the proven allocator, the one in the release's place to a
+                # proven release? Two numbers compared by this script; no statement of the kernel's names them.
+                try:
+                    named = {(key[0], key[1]): c.split(":", 1)[1] for key, c in cls.items()
+                             if c.startswith("proven:") and key[0] in proven_ok}
+                    print("   the functions rows 1a, 1v, 1m and 1n call in the allocator's and the release's place, against "
+                          "row 1 (is the number that of a function the kernel decoded to its proven tree -- alloc, dec, "
+                          "free, inc? a script's comparison of two numbers; the routines' theorems take those calls to "
+                          "answer anything)")
+                    for routine, row in (("push8", "1a"), ("resv", "1v"), ("mset", "1m"), ("mnew", "1n")):
+                        tally = collections.Counter()
+                        n_fns = 0
+                        for (r_, label, k), (f, listed) in part_roles.items():
+                            if r_ != routine or (label, k) not in part_fns[routine]:
+                                continue
+                            n_fns += 1
+                            for part in listed.split(","):
+                                role, _sep, num = part.partition("=")
+                                if not num.isdigit():
+                                    continue
+                                name = named.get((label, int(num) - (f - k)))
+                                tally[role + (": row 1's " + name if name else ": none of row 1's")] += 1
+                        print(f"   {row}: {n_fns} function(s) with their callees listed"
+                              + "".join(f"; {what} {n}" for what, n in sorted(tally.items())))
+                except Exception as e:      # a look: never a reason to lose the tables below
+                    print(f"   (the comparison of callees with row 1's routines did not run: {e!r})")
                 print("   the tiers with them (each load and store once, in the first row it reaches)")
                 print(f"   {'':<62} {'both':>8} {'':>7} {'parts':>8} {'':>7} {'recorded':>8}")
                 seen_f = set()
