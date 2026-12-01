@@ -3,17 +3,17 @@
 
   part_verdicts.py <dir>
 
-Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say, function, position, loads
+Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say|bal|ins, function, position, loads
 and stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
-<dir>/PT_<number>.log (what it printed: seven lists, each under a number of its own -- 1001 print,
-1002 copy, 1003 concat, 1004 streq, 1005 itoa, 1006 rot, 1007 say -- of rows `(function, ..., true|false)`). A function counts
+<dir>/PT_<number>.log (what it printed: nine lists, each under a number of its own -- 1001 print,
+1002 copy, 1003 concat, 1004 streq, 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins -- of rows `(function, ..., true|false)`). A function counts
 when its module's file compiled to the end and its routine's list has it with `true`: then, by
 that list's `_sound` theorem (proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v,
-GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v), the tree the kernel reads from the module for that function IS the tree the
+GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v), the tree the kernel reads from the module for that function IS the tree the
 routine's theorem is proved about.
 
 Writes <dir>/bodies-print.tsv, bodies-copy.tsv, bodies-concat.tsv, bodies-streq.tsv,
-bodies-itoa.tsv, bodies-rot.tsv and bodies-say.tsv:
+bodies-itoa.tsv, bodies-rot.tsv, bodies-say.tsv, bodies-bal.tsv and bodies-ins.tsv:
   <label>  <function>  <loads and stores>  <position>
 per such function (the shape yard_sum.py reads a row of bodies in).
 
@@ -28,7 +28,8 @@ import re
 import sys
 
 ROW = re.compile(r"\((\d+),(?:\d+,)*(true|false)\)")      # the function first, the answer last
-LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005, "rot": 1006, "say": 1007}
+LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005, "rot": 1006, "say": 1007, "bal": 1008, "ins": 1009}
+SOLO = ["bal", "ins"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
          "copy": ["threshold", "eight", "load-offset", "branch", "step"],
@@ -36,14 +37,18 @@ KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset
          "streq": ["length-offset", "answer", "header", "branch", "last-answer"],
          "itoa": ["start", "step", "ten", "branch", "sign-step"],
          "rot": ["child-field", "cross-store", "back-store", "slot-shift", "height-step"],
-         "say": ["header", "length-offset", "callee", "argument", "second-argument"]}
+         "say": ["header", "length-offset", "callee", "argument", "second-argument"],
+         "bal": ["height-store", "left-test", "first-callee", "child-store", "right-test"],
+         "ins": ["count-offset", "leaf-height", "key-header", "left-callee", "bal-callee"]}
 WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `print_hands`)",
         "copy": "the routine that copies bytes (proofs/GuardPartCopy.v, `copy_ends`)",
         "concat": "the routine that joins two strings (proofs/GuardPartConcat.v, `concat_ends`)",
         "streq": "the routine that says whether two strings are equal (proofs/GuardPartStrEq.v, `streq_ends`)",
         "itoa": "the routine that writes a number in decimal (proofs/GuardPartItoa.v, `itoa_ends`, `itoa_digits`)",
         "rot": "the two rotations of the keyed table's tree (proofs/GuardPartRot.v, `rot_ends`, `rot_halts`, `rot_frame`, `rot_words`)",
-        "say": "the routine a string is printed through (proofs/GuardPartSay.v, `say_hands`, `say_halts`)"}
+        "say": "the routine a string is printed through (proofs/GuardPartSay.v, `say_hands`, `say_halts`)",
+        "bal": "the routine that balances a node of the keyed table's tree (proofs/GuardPartBal.v, `bal_ends`, `bal_halts`; its two callees the two rotations)",
+        "ins": "the routine that puts a key in the keyed table's tree (proofs/GuardPartIns.v, `ins_ends`, `ins_halts`; its last callee the balancing routine)"}
 
 
 def answers(d, goal):
@@ -120,7 +125,17 @@ def main():
             base, j = goal.rsplit("_M", 1)
             rc, ans = answers(d, goal)
             for _label, kind, f, _k, _acc in asked.get(base, []):
-                name = KINDS[kind][int(j)] if j.isdigit() and int(j) < 5 else j
+                if not j.isdigit():
+                    continue
+                if int(j) < 5:
+                    if kind in SOLO:
+                        continue
+                    name = KINDS[kind][int(j)]
+                else:
+                    si, jj = divmod(int(j) - 5, 5)
+                    if si >= len(SOLO) or kind != SOLO[si]:
+                        continue
+                    name = KINDS[kind][jj]
                 c[(kind, name, "made")] += 1
                 if rc != "0":
                     c[(kind, name, "no answer")] += 1

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Probe only, not a gate: five runtime routines whose BODY is proved on the
 # reference run (proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v,
-# GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v), on kept modules.
+# GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v,
+# GuardPartBal.v, GuardPartIns.v), on kept modules.
 #
 # The four proven routines of the spine are each read into a small language of
 # their own. Here the routine is the tree GuardFunction.v's `module_tree` reads
@@ -44,13 +45,14 @@ t0=$(date +%s)
 if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTrust GuardPartCopy.v \
         && coqc -Q . AlmideTrust GuardPartConcat.v && coqc -Q . AlmideTrust GuardPartStrEq.v \
         && coqc -Q . AlmideTrust GuardPartItoa.v && coqc -Q . AlmideTrust GuardPartRot.v \
-        && coqc -Q . AlmideTrust GuardPartSay.v) > "$OUT/coqc-part.log" 2>&1; then
-  echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa,Rot,Say}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
+        && coqc -Q . AlmideTrust GuardPartSay.v && coqc -Q . AlmideTrust GuardPartEval.v \
+        && coqc -Q . AlmideTrust GuardPartBal.v && coqc -Q . AlmideTrust GuardPartIns.v) > "$OUT/coqc-part.log" 2>&1; then
+  echo "a file of proofs/GuardPart{Print,Copy,Concat,StrEq,Itoa,Rot,Say,Eval,Bal,Ins}.v does not compile:"; tail -n 60 "$OUT/coqc-part.log"; exit 1
 fi
-echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v and GuardPartSay.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-echo "   what their twenty-eight closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...; the decimal routine's digits under the one hypothesis that the remainder instruction is the remainder, itoa_digits and module_itoa_digits; the rotations' rot_ends, rot_halts, rot_frame, rot_words and their three of a module; the say routine's say_hands, say_halts and its two of a module):"
+echo "== proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartEval.v, GuardPartBal.v and GuardPartIns.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what their thirty-eight closing theorems stand on (\`Print Assumptions\`: per routine its theorem, the theorem of a module's function, and the soundness of the list -- print_hands, copy_ends, concat_ends, streq_ends, itoa_ends, ...; the decimal routine's digits under the one hypothesis that the remainder instruction is the remainder, itoa_digits and module_itoa_digits; the rotations' rot_ends, rot_halts, rot_frame, rot_words and their three of a module; the say routine's say_hands, say_halts and its two of a module; the run without fuel's run_evals and evals_run; the balancing routine's bal_ends, bal_halts and its two of a module; the insert routine's ins_ends, ins_halts and its two of a module):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's/^/   /'
-if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 28 ]; then
+if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 38 ]; then
   echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
 fi
 

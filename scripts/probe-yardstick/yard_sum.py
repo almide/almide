@@ -686,7 +686,7 @@ def main():
             # theorem is about (`prints_all`, `copies_all`: compared instruction by instruction), and
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
             part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set(),
-                        "rot": set(), "say": set()}
+                        "rot": set(), "say": set(), "bal": set(), "ins": set()}
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -703,9 +703,12 @@ def main():
                 five = proven | printed | copied | joined | compared | written
                 turned = {k for k in cls if (k[0], k[1]) in part_fns["rot"]} - five
                 said = {k for k in cls if (k[0], k[1]) in part_fns["say"]} - five - turned
-                agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - five - turned - said
-                laid = {k for k in cls if (k[0], k[1]) in lay_fns} - five - turned - said - agreed
-                family = {k for k in cls if (k[0], k[1]) in fam_fns} - five - turned - said - agreed - laid
+                balanced = {k for k in cls if (k[0], k[1]) in part_fns["bal"]} - five - turned - said
+                inserted = {k for k in cls if (k[0], k[1]) in part_fns["ins"]} - five - turned - said - balanced
+                later = turned | said | balanced | inserted
+                agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - five - later
+                laid = {k for k in cls if (k[0], k[1]) in lay_fns} - five - later - agreed
+                family = {k for k in cls if (k[0], k[1]) in fam_fns} - five - later - agreed - laid
                 print("\n== bodies of runtime routines beyond the four of row 1 (in no table above)")
                 print("   1p, 1c, 1j, 1q, 1d  proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v, "
                       "GuardPartItoa.v: the tree the kernel reads from the module "
@@ -736,6 +739,19 @@ def main():
                       "call stand the address twelve past its argument and the word at the argument's +4, memory as it "
                       "was entered with; with more than six of fuel it ends in the state that call left. NOT SAID: "
                       "that the slots are a tree's or the argument a string; what the function called does")
+                print("   1b, 1i  proofs/GuardPartBal.v, GuardPartIns.v (through GuardPartEval.v: a tree without a loop is run "
+                      "without fuel, and that run is the reference run's whenever the fuel did not run out). balance: it "
+                      "writes the node's height; leaning by more than one to a side it calls, when that side's child leans "
+                      "the other way, the one rotation on (table, child) and stores the answer in the node's field, then "
+                      "returns the other rotation's answer on (table, node); else it returns the node -- for each case "
+                      "the state at the end and EXACTLY the calls made, with the values, memory and count of calls at "
+                      "each; its two callees are, by the module's bytes, the two rotations of row 1t. insert: a node of 0 "
+                      "takes the next slot (count, entry, no children, height 1) and returns it; else one call of the "
+                      "comparison, one of ITSELF on the left or right child by its sign, the answer stored in that "
+                      "field, and the balancing routine's answer on (table, node) returned; its last callee is, by the "
+                      "module's bytes, the routine of row 1b. Both end in a state with more fuel than they have "
+                      "instructions. NOT SAID: what a call does (on the reference run a call returns anything and "
+                      "leaves any memory): nothing about the tree after a whole insertion, or how deep it calls itself")
                 print("   1r      proofs/StructuralDropLayout.v, a release routine of the family below WITH ITS LAYOUT: the kernel "
                       "reads from the body the list of what the last reference hands on (a field's word to a routine; "
                       "fields under a test of the tag; the elements' words in a loop; a side entry's clearing), every "
@@ -759,6 +775,8 @@ def main():
                                         ("1d the decimal routine", part_fns["itoa"], written),
                                         ("1t a rotation of the keyed table's tree", part_fns["rot"], turned),
                                         ("1s the routine a string is printed through", part_fns["say"], said),
+                                        ("1b the balancing routine of the tree", part_fns["bal"], balanced),
+                                        ("1i the routine that puts a key in the tree", part_fns["ins"], inserted),
                                         ("1R a release routine, its layout the emitter's record", rec_fns, agreed),
                                         ("1r a release routine with its layout", lay_fns - rec_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
@@ -781,6 +799,8 @@ def main():
                                 ("1d the decimal routine's body, on the reference run", written),
                                 ("1t a rotation's body, on the reference run", turned),
                                 ("1s the body a string is printed through, on the reference run", said),
+                                ("1b the balancing routine's body, on the reference run", balanced),
+                                ("1i the insert routine's body, on the reference run", inserted),
                                 ("1R a release routine, its layout the emitter's record", agreed),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
@@ -801,8 +821,8 @@ def main():
                       f"spine's small languages, the others on the reference run -- two kinds of statement, added): "
                       f"{len(bodies)} of {total} ({pct(len(bodies), total)}); parts {len(bodies & parts)} of {len(parts)} "
                       f"({pct(len(bodies & parts), len(parts))})")
-                more = bodies | turned | said
-                print(f"   with rows 1t and 1s added (the same kind as 1p to 1d: on the reference run): {len(more)} of {total} "
+                more = bodies | later
+                print(f"   with rows 1t, 1s, 1b and 1i added (the same kind as 1p to 1d: on the reference run): {len(more)} of {total} "
                       f"({pct(len(more), total)}); parts {len(more & parts)} of {len(parts)} ({pct(len(more & parts), len(parts))})")
                 with_r = bodies | agreed | laid
                 print(f"   with rows 1R and 1r added (a third kind: the family's theorem in the spine's kind of small language, the "
@@ -811,8 +831,8 @@ def main():
                 both11 = with_r | family
                 print(f"   with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
-                every = both11 | turned | said | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                every = both11 | later | t2b | t3b | tv_alloc
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Statements for proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v,
-GuardPartItoa.v, GuardPartRot.v and GuardPartSay.v, one file per module: which functions of the module are the routine that prints a
+GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v and GuardPartIns.v, one file per module: which functions of the module are the routine that prints a
 line (crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies
 bytes, which are the routine that joins two strings, which are the routine that says whether two
 strings are equal, which are the routine that writes a number in decimal, which are one of the two
-rotations of the keyed table's tree, and which are the routine a string is printed through.
+rotations of the keyed table's tree, which are the routine a string is printed through, which are
+the routine that balances a node of that tree, and which are the routine that puts a key in it.
 
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and SEVEN computations:
+holds the module's own bytes and NINE computations:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
   Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
@@ -25,19 +26,26 @@ holds the module's own bytes and SEVEN computations:
   Definition RV := Eval vm_compute in (rots_all wasm RCANDS).
   Definition SCANDS : list (Z * Z) := [(<function>, <the function it calls>); ...].
   Definition SV := Eval vm_compute in (says_all wasm SCANDS).
+  Definition BCANDS : list (Z * Z * Z) := [(<function>, <the rotation it calls first>, <the other>); ...].
+  Definition BV := Eval vm_compute in (bals_all wasm BCANDS).
+  Definition NCANDS : list icand := [(<function>, <the comparison>, <the balancing routine>, <its two rotations>); ...].
+  Definition NV := Eval vm_compute in (inss_all wasm NCANDS).
 
 `prints_all`, `copies_all`, `concats_all`, `streqs_all`, `itoas_all`, `rots_all` and `says_all` have the kernel read the
 module's trees from its bytes (GuardFunction.v's `module_tree`) and compare each candidate's tree,
 instruction by instruction, with `print_tree <descriptor> <area's address>`, `copy_tree`,
 `concat_tree <the function it calls>`, `streq_tree <the function on its dead path>`, `itoa_tree`,
-`rot_tree <offset> <84 - offset>` or `say_tree <the function it calls>`:
+`rot_tree <offset> <84 - offset>`, `say_tree <the function it calls>`, `bal_tree <the two rotations>`
+(and those two functions' trees with the two rotations') or `ins_tree <the comparison> <itself> <the
+balancing routine>` (and that routine's tree, and its two rotations', with theirs):
 the trees `print_hands`, `copy_ends`, `concat_ends`, `streq_ends` and `itoa_ends` are proved about,
 on the reference run. A `true` is, by the list's `_sound` theorem, `module_prints wasm f fd park`,
 `module_copies wasm f`, `module_concats wasm f c`, `module_streqs wasm f x`, `module_itoas wasm f`,
-`module_rots wasm f a` or `module_says wasm f c`.
+`module_rots wasm f a`, `module_says wasm f c`, `module_bals wasm f ra rb` or
+`module_inss wasm f cmp bal ra rb`.
 
 Each list is printed under a number of its own (1001 print, 1002 copy, 1003 concat, 1004 streq,
-1005 itoa, 1006 rot, 1007 say):
+1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins):
 that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
@@ -46,10 +54,12 @@ guess is answered `false`; a function not guessed is not counted.
 
 With `--mutants` each module (`--mutants=<n>`: every <n>th) is asked again with ONE byte of every candidate's body changed (its
 place kept), once per kind of change. Every candidate must then be answered `false`
-(part_verdicts.py checks that).
+(part_verdicts.py checks that). The routines whose answer also looks at OTHER functions' bodies
+(bal: its two rotations; ins: its balancing routine) are changed ALONE, in files of their own
+(`_M5`..`_M9` bal, `_M10`..`_M14` ins), so that a `false` there is of their own body.
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins  <function>  <position>  <loads and stores>
 """
 import sys
 
@@ -69,7 +79,7 @@ CHUNK = 4096
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
-  GuardPartRot GuardPartSay.
+  GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -88,6 +98,10 @@ Open Scope Z_scope.
 #        2 `i32.const 4` (a slot's sixteen bytes); 61 `i32.const 1` (one more than the taller).
 # say:   1 `i32.const 12` (past the header); 4 `i32.load offset=4` (the length); 5 `call c`;
 #        0 and 3 `local.get 0`.
+# bal:   37 `i32.store offset=48` (the height); 63 `i32.const 1` (leans left by more than one);
+#        104 the first `call`; 105 `i32.store offset=40` (the left field); 113 `i32.const -1`.
+# ins:   4 `i32.load offset=28` (the count); 37 `i32.const 1` (a new node's height); 44 `i32.const 12`
+#        (past the keys' header); 81 the `call` of itself on the left; 106 the `call` that balances.
 KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1), ("callee", 22, -1),
                    ("newline-offset", 42, -1)],
          "copy": [("threshold", 1, -1), ("eight", 11, -1), ("load-offset", 16, -1), ("branch", 51, -1),
@@ -100,7 +114,13 @@ KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1
          "rot": [("child-field", 5, -1), ("cross-store", 18, -1), ("back-store", 25, -1), ("slot-shift", 2, -1),
                  ("height-step", 61, -1)],
          "say": [("header", 1, -1), ("length-offset", 4, -1), ("callee", 5, -1), ("argument", 0, -1),
-                 ("second-argument", 3, -1)]}
+                 ("second-argument", 3, -1)],
+         "bal": [("height-store", 37, -1), ("left-test", 63, -1), ("first-callee", 104, -1), ("child-store", 105, -1),
+                 ("right-test", 113, -1)],
+         "ins": [("count-offset", 4, -1), ("leaf-height", 37, -1), ("key-header", 44, -1), ("left-callee", 81, -1),
+                 ("bal-callee", 106, -1)]}
+# changed alone, in files of their own (their answer also looks at other functions' bodies)
+SOLO = ["bal", "ins"]
 
 
 def lit(bs):
@@ -110,6 +130,16 @@ def lit(bs):
 def candidates(m):
     """(kind, position, function, instructions, descriptor, area's address) per function guessed."""
     out = []
+    bals = {}       # a balancing routine guessed -> its two rotations
+    for k in range(len(m.bodies)):
+        try:
+            ins = W.instructions(m, k)
+        except (W.Unread, IndexError):
+            continue
+        calls = [x.imm for x in ins if x.op == 0x10]
+        if (len(ins) == 164 and m.nparams(k) == 2 and len(calls) == 4 and calls[0] == calls[3]
+                and calls[1] == calls[2] and all(isinstance(c, int) for c in calls)):
+            bals[m.nimp + k] = (calls[0], calls[1])
     for k in range(len(m.bodies)):
         try:
             ins = W.instructions(m, k)
@@ -140,6 +170,13 @@ def candidates(m):
         elif (len(ins) == 7 and np_ == 1 and [x.op for x in ins[:6]] == [0x20, 0x41, 0x6A, 0x20, 0x28, 0x10]
               and ins[1].imm == 12 and ins[4].imm == 4 and isinstance(ins[5].imm, int)):
             out.append(("say", k, m.nimp + k, ins, ins[5].imm, None))      # (.., the function it calls, -)
+        elif (m.nimp + k) in bals:
+            out.append(("bal", k, m.nimp + k, ins, bals[m.nimp + k][0], bals[m.nimp + k][1]))
+        elif len(ins) == 108 and np_ == 7:
+            calls = [x.imm for x in ins if x.op == 0x10]
+            if len(calls) == 4 and all(isinstance(c, int) for c in calls) and calls[1] == calls[2] == m.nimp + k:
+                # (.., (the comparison, the balancing routine), that routine's two rotations)
+                out.append(("ins", k, m.nimp + k, ins, (calls[0], calls[3]), bals.get(calls[3], (0, 0))))
     return out
 
 
@@ -152,6 +189,8 @@ def write(path, data, cs):
     ic = [f for kind, _k, f, _i, _fd, _park in cs if kind == "itoa"]
     rc = [(f, a) for kind, _k, f, _i, a, _park in cs if kind == "rot"]
     sc = [(f, c) for kind, _k, f, _i, c, _park in cs if kind == "say"]
+    bc = [(f, ra, rb) for kind, _k, f, _i, ra, rb in cs if kind == "bal"]
+    nc_ = [(f, d1[0], d1[1], d2[0], d2[1]) for kind, _k, f, _i, d1, d2 in cs if kind == "ins"]
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -189,17 +228,28 @@ def write(path, data, cs):
         o.write("Definition SV : list (Z * Z * bool) := Eval vm_compute in (says_all wasm SCANDS).\n")
         o.write("Example sv_ok : says_all wasm SCANDS = SV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) SV). Qed.\n")
+        o.write("Definition BCANDS : list (Z * Z * Z) := "
+                + ("[" + "; ".join(f"({f}, {ra}, {rb})" for f, ra, rb in bc) + "]" if bc else "(@nil (Z * Z * Z))") + ".\n")
+        o.write("Definition BV : list (Z * Z * Z * bool) := Eval vm_compute in (bals_all wasm BCANDS).\n")
+        o.write("Example bv_ok : bals_all wasm BCANDS = BV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * Z * bool)) BV). Qed.\n")
+        o.write("Definition NCANDS : list icand := "
+                + ("[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in nc_) + "]" if nc_ else "(@nil icand)") + ".\n")
+        o.write("Definition NV : list (icand * bool) := Eval vm_compute in (inss_all wasm NCANDS).\n")
+        o.write("Example nv_ok : inss_all wasm NCANDS = NV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (icand * bool)) NV). Qed.\n")
         # each list under a number of its own: part_verdicts.py reads a row as of the list it stands in
         o.write("Eval vm_compute in (1001, PV).\nEval vm_compute in (1002, CV).\n"
                 "Eval vm_compute in (1003, JV).\nEval vm_compute in (1004, QV).\n"
                 "Eval vm_compute in (1005, IV).\nEval vm_compute in (1006, RV).\n"
-                "Eval vm_compute in (1007, SV).\n")
+                "Eval vm_compute in (1007, SV).\nEval vm_compute in (1008, BV).\n"
+                "Eval vm_compute in (1009, NV).\n")
 
 
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -224,11 +274,25 @@ def main():
                 for j in range(5):
                     b = bytearray(data)
                     for kind, _k, _f, ins, _fd, _park in cs:
+                        if kind in SOLO:
+                            continue
                         _name, at, which = KINDS[kind][j]
                         x = ins[at]
                         b[x.at + which if which >= 0 else x.end + which] ^= 0x01
                     write(f"{out}/{goal}_M{j}.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}"
+                for si, solo in enumerate(SOLO):
+                    if not any(c[0] == solo for c in cs):
+                        continue
+                    for j in range(5):
+                        b = bytearray(data)
+                        for kind, _k, _f, ins, _fd, _park in cs:
+                            if kind != solo:
+                                continue
+                            _name, at, which = KINDS[kind][j]
+                            x = ins[at]
+                            b[x.at + which if which >= 0 else x.end + which] ^= 0x01
+                        write(f"{out}/{goal}_M{5 + 5 * si + j}.v", bytes(b), cs)
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 
