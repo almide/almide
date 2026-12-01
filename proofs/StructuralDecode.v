@@ -109,21 +109,21 @@ Fixpoint ldecode_go (fuel : nat) (bs : list Z) (stk : list L.lexpr) (acc : list 
       | 15 :: r =>
           match stk with
           | [] => Some (rev acc, [], 15, r)
-          | v :: stk' => ldecode_go f r stk' (L.LRet v :: acc)
+          | v :: stk' => (match stk' with [] => ldecode_go f r stk' (L.LRet v :: acc) | _ :: _ => None end)
           end
       | 32 :: i :: r =>
           if andb (0 <=? i) (i <? 16) then ldecode_go f r (L.LL (Z.to_nat i) :: stk) acc else None
       | 33 :: i :: r =>
           match stk with
           | v :: stk' =>
-              if andb (0 <=? i) (i <? 16) then ldecode_go f r stk' (L.LSet (Z.to_nat i) v :: acc)
+              if andb (0 <=? i) (i <? 16) then (match stk' with [] => ldecode_go f r stk' (L.LSet (Z.to_nat i) v :: acc) | _ :: _ => None end)
               else None
           | [] => None
           end
       | 35 :: 1 :: r => ldecode_go f r (L.LG :: stk) acc
       | 36 :: 1 :: r =>
           match stk with
-          | v :: stk' => ldecode_go f r stk' (L.LSetG v :: acc)
+          | v :: stk' => (match stk' with [] => ldecode_go f r stk' (L.LSetG v :: acc) | _ :: _ => None end)
           | [] => None
           end
       | 40 :: 2 :: off :: r =>
@@ -133,7 +133,7 @@ Fixpoint ldecode_go (fuel : nat) (bs : list Z) (stk : list L.lexpr) (acc : list 
           end
       | 54 :: 2 :: off :: r =>
           match stk with
-          | v :: a :: stk' => ldecode_go f r stk' (L.LStore (L.LAdd a (L.LC off)) v :: acc)
+          | v :: a :: stk' => (match stk' with [] => ldecode_go f r stk' (L.LStore (L.LAdd a (L.LC off)) v :: acc) | _ :: _ => None end)
           | _ => None
           end
       | 65 :: r =>
@@ -145,7 +145,7 @@ Fixpoint ldecode_go (fuel : nat) (bs : list Z) (stk : list L.lexpr) (acc : list 
           match ldecode_go f r [] [] with
           | Some ([], [cnd], 13, r1) =>
               match ldecode_go f r1 [] [] with
-              | Some (body, [], 12, r2) => ldecode_go f r2 stk (L.LWhile cnd body :: acc)
+              | Some (body, [], 12, r2) => (match stk with [] => ldecode_go f r2 stk (L.LWhile cnd body :: acc) | _ :: _ => None end)
               | _ => None
               end
           | _ => None
@@ -154,10 +154,10 @@ Fixpoint ldecode_go (fuel : nat) (bs : list Z) (stk : list L.lexpr) (acc : list 
           match stk with
           | cnd :: stk' =>
               match ldecode_go f r [] [] with
-              | Some (th, [], 11, r1) => ldecode_go f r1 stk' (L.LIf cnd th [] :: acc)
+              | Some (th, [], 11, r1) => (match stk' with [] => ldecode_go f r1 stk' (L.LIf cnd th [] :: acc) | _ :: _ => None end)
               | Some (th, [], 5, r1) =>
                   match ldecode_go f r1 [] [] with
-                  | Some (el, [], 11, r2) => ldecode_go f r2 stk' (L.LIf cnd th el :: acc)
+                  | Some (el, [], 11, r2) => (match stk' with [] => ldecode_go f r2 stk' (L.LIf cnd th el :: acc) | _ :: _ => None end)
                   | _ => None
                   end
               | _ => None
@@ -201,7 +201,7 @@ Fixpoint decode_go (fuel : nat) (nm : naming) (bs : list Z)
           | _ => None
           end
       | 15 :: r => (* return *)
-          decode_go f nm r stk (SRet :: acc)
+          (match stk with [] => decode_go f nm r stk (SRet :: acc) | _ :: _ => None end)
       | 32 :: i :: r => (* local.get *)
           match n_get nm i with
           | Some e => decode_go f nm r (e :: stk) acc
@@ -209,7 +209,7 @@ Fixpoint decode_go (fuel : nat) (nm : naming) (bs : list Z)
           end
       | 33 :: i :: r => (* local.set *)
           match n_set nm i, stk with
-          | Some mk, v :: stk' => decode_go f nm r stk' (mk v :: acc)
+          | Some mk, v :: stk' => (match stk' with [] => decode_go f nm r stk' (mk v :: acc) | _ :: _ => None end)
           | _, _ => None
           end
       | 35 :: 3 :: r => (* global.get $line_end (index 3) *)
@@ -222,7 +222,7 @@ Fixpoint decode_go (fuel : nat) (nm : naming) (bs : list Z)
       | 54 :: 2 :: off :: r => (* i32.store align=2 *)
           match stk with
           | v :: a :: stk' =>
-              decode_go f nm r stk' (SStore (fold_off a off) v :: acc)
+              (match stk' with [] => decode_go f nm r stk' (SStore (fold_off a off) v :: acc) | _ :: _ => None end)
           | _ => None
           end
       | 65 :: b :: r =>
@@ -241,7 +241,7 @@ Fixpoint decode_go (fuel : nat) (nm : naming) (bs : list Z)
           | _ => None
           end
       | 0 :: r => (* unreachable — the double-free trap (#4023) *)
-          decode_go f nm r stk (STrap :: acc)
+          (match stk with [] => decode_go f nm r stk (STrap :: acc) | _ :: _ => None end)
       | 73 :: r => (* i32.lt_u *)
           match stk with
           | b :: a :: stk' => decode_go f nm r (ELtU a b :: stk') acc
@@ -279,7 +279,7 @@ Fixpoint decode_go (fuel : nat) (nm : naming) (bs : list Z)
           end
       | 16 :: 33 :: r => (* call $free (fixed index 33): the block arg *)
           match stk with
-          | EBlk :: stk' => decode_go f nm r stk' (SCallFree :: acc)
+          | EBlk :: stk' => (match stk' with [] => decode_go f nm r stk' (SCallFree :: acc) | _ :: _ => None end)
           | _ => None
           end
       | 4 :: 64 :: r => (* if, empty blocktype — body must be ONE stmt,
@@ -288,11 +288,11 @@ Fixpoint decode_go (fuel : nat) (nm : naming) (bs : list Z)
           | cnd :: stk' =>
               match ldecode_go f r [] [] with
               | Some (s0 :: ss, [], 15, 11 :: rest) =>
-                  decode_go f nm rest stk' (SIf cnd (SLRun (s0 :: ss)) :: acc)
+                  (match stk' with [] => decode_go f nm rest stk' (SIf cnd (SLRun (s0 :: ss)) :: acc) | _ :: _ => None end)
               | _ =>
               match decode_go f nm r [] [] with
               | Some ([s], rest) =>
-                  decode_go f nm rest stk' (SIf cnd s :: acc)
+                  (match stk' with [] => decode_go f nm rest stk' (SIf cnd s :: acc) | _ :: _ => None end)
               | _ => None
               end
               end
@@ -446,7 +446,7 @@ Fixpoint adecode_go (fuel : nat) (oom_leb : list Z) (bs : list Z)
       | Some r =>
           match stk with
           | cnd :: stk' =>
-              adecode_go f oom_leb r stk' (AIf cnd [SGrow] :: acc)
+              (match stk' with [] => adecode_go f oom_leb r stk' (AIf cnd [SGrow] :: acc) | _ :: _ => None end)
           | [] => None
           end
       | None =>
@@ -454,7 +454,7 @@ Fixpoint adecode_go (fuel : nat) (oom_leb : list Z) (bs : list Z)
       | Some r =>
           match stk with
           | cnd :: stk' =>
-              adecode_go f oom_leb r stk' (AIf cnd [SOom] :: acc)
+              (match stk' with [] => adecode_go f oom_leb r stk' (AIf cnd [SOom] :: acc) | _ :: _ => None end)
           | [] => None
           end
       | None =>
@@ -472,7 +472,7 @@ Fixpoint adecode_go (fuel : nat) (oom_leb : list Z) (bs : list Z)
           end
       | 15 :: r =>
           match stk with
-          | v :: stk' => adecode_go f oom_leb r stk' (ARetV v :: acc)
+          | v :: stk' => (match stk' with [] => adecode_go f oom_leb r stk' (ARetV v :: acc) | _ :: _ => None end)
           | [] => None
           end
       | 32 :: i :: r =>
@@ -482,19 +482,19 @@ Fixpoint adecode_go (fuel : nat) (oom_leb : list Z) (bs : list Z)
           end
       | 33 :: i :: r =>
           match a_set i, stk with
-          | Some mk, v :: stk' => adecode_go f oom_leb r stk' (mk v :: acc)
+          | Some mk, v :: stk' => (match stk' with [] => adecode_go f oom_leb r stk' (mk v :: acc) | _ :: _ => None end)
           | _, _ => None
           end
       | 34 :: i :: r =>
           match a_set i, a_get i, stk with
           | Some mk, Some rd, v :: stk' =>
-              adecode_go f oom_leb r (rd :: stk') (mk v :: acc)
+              (match stk' with [] => adecode_go f oom_leb r (rd :: stk') (mk v :: acc) | _ :: _ => None end)
           | _, _, _ => None
           end
       | 35 :: 1 :: r => adecode_go f oom_leb r (AGHeap :: stk) acc
       | 36 :: 1 :: r =>
           match stk with
-          | v :: stk' => adecode_go f oom_leb r stk' (ASetGHeap v :: acc)
+          | v :: stk' => (match stk' with [] => adecode_go f oom_leb r stk' (ASetGHeap v :: acc) | _ :: _ => None end)
           | [] => None
           end
       | 63 :: 0 :: r => adecode_go f oom_leb r (AMemSize :: stk) acc
@@ -508,8 +508,8 @@ Fixpoint adecode_go (fuel : nat) (oom_leb : list Z) (bs : list Z)
       | 54 :: 2 :: off :: r =>
           match stk with
           | v :: a :: stk' =>
-              adecode_go f oom_leb r stk'
-                (AStore (if off =? 0 then a else AAdd a (AC off)) v :: acc)
+              (match stk' with [] => adecode_go f oom_leb r stk'
+                (AStore (if off =? 0 then a else AAdd a (AC off)) v :: acc) | _ :: _ => None end)
           | _ => None
           end
       | 65 :: r =>
@@ -570,11 +570,11 @@ Fixpoint adecode_go (fuel : nat) (oom_leb : list Z) (bs : list Z)
                   (* the else arm: the inlined large-list take *)
                   match ldecode_go f r1 [] [] with
                   | Some (ss, [], 11, r2) =>
-                      adecode_go f oom_leb r2 stk' (AIfElse cnd body [SLTake ss] :: acc)
+                      (match stk' with [] => adecode_go f oom_leb r2 stk' (AIfElse cnd body [SLTake ss] :: acc) | _ :: _ => None end)
                   | _ => None
                   end
               | Some (body, rest) =>
-                  adecode_go f oom_leb rest stk' (AIf cnd body :: acc)
+                  (match stk' with [] => adecode_go f oom_leb rest stk' (AIf cnd body :: acc) | _ :: _ => None end)
               | None => None
               end
           | [] => None
@@ -642,3 +642,18 @@ Theorem alloc_bytes_decode_to_the_tree :
   adecode [0] alloc_bytes = Some (alloc_body 48).
 Proof. reflexivity. Qed.
 
+
+(* An expression left on the reader's stack across a statement would be read
+   later than the instruction that pushed it ran (StructuralShipped.v, at its
+   end, has the release this was found on): a statement is made only when
+   nothing is left below its operands. *)
+Example a_store_whose_operands_were_pushed_early_does_not_decode :
+  decode dec_naming
+    [32;0;35;3;73;4;64;15;11;
+     32;0;32;1;
+     32;0;40;2;0;65;1;107;33;1;
+     32;1;65;127;70;4;64;0;11;
+     54;2;0;
+     32;1;69;4;64;32;0;16;33;11;
+     11] = None.
+Proof. reflexivity. Qed.
