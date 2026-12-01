@@ -60,7 +60,19 @@
 
    `a_room` is a number per function named as an allocator, and no
    statement: the bytes from the frontier's start to the end of the memory
-   the module starts with (GuardPartHeapStart.v's `rooms_at_start`). *)
+   the module starts with (GuardPartHeapStart.v's `rooms_at_start`).
+
+   `a_inc` is GuardPartInc.v's `inc_shape`, asked of the functions that are
+   candidates for the routine that takes a reference.
+
+   `a_floor` is asked of pairs (a function that tests a floor, an allocator):
+   whether THE FLOOR IS ONE NUMBER UNDER THE HEAP -- the first global the
+   function's tree reads is set by no body of the module (GuardPartGloModule
+   .v's `never_sets`) and starts as a constant between 0 and the constant
+   the allocator's frontier global starts as. A row `true` gives
+   GuardPartGloModule.v's `floor_fixed` of that global (`all_floor`), which
+   is what GuardPartHeapWorld.v's `calls_push_static` and its fellows ask of
+   a floor to read it of the globals a chain started with. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -70,7 +82,8 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
-  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart.
+  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
+  GuardPartStrictGrow GuardPartGloModule.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -105,7 +118,9 @@ Record answers : Type := mkA {
   a_roomcount : list (Z * (nat * nat * nat));
   a_start : list (Z * bool);
   a_bodies : nat * nat;
-  a_room : list (Z * Z)
+  a_room : list (Z * Z);
+  a_inc : list (Z * bool);
+  a_floor : list (Z * Z * bool)
 }.
 
 Section Once.
@@ -239,6 +254,43 @@ Definition concats_heap_mt (fs : list (Z * Z)) : list (Z * Z * bool) :=
 
 End Once.
 
+(* The routine that takes a reference: GuardPartInc.v's check, per candidate. *)
+Definition incs_of (MT : list (Z * list node)) (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, inc_shape MT f)) fs.
+
+(* The floor function `f` tests, against allocator `al`'s frontier: the first
+   global `f`'s tree reads is set by no body, and starts as a constant between
+   0 and the constant the first global `al`'s tree reads starts as. *)
+Definition floor_ok_mt (MT : list (Z * list node)) (wasm : list Z) (f al : Z) : bool :=
+  match tab MT f with
+  | Some tf =>
+      match tab MT al with
+      | Some ta =>
+          match first_gget tf with
+          | Some gd =>
+              match first_gget ta with
+              | Some gl =>
+                  never_sets MT gd
+                  && match module_global wasm gd with
+                     | Some v =>
+                         match module_global wasm gl with
+                         | Some h0 => (0 <=? v) && (v <=? h0)
+                         | None => false
+                         end
+                     | None => false
+                     end
+              | None => false
+              end
+          | None => false
+          end
+      | None => false
+      end
+  | None => false
+  end.
+
+Definition floors_of (MT : list (Z * list node)) (wasm : list Z) (cs : list (Z * Z)) : list (Z * Z * bool) :=
+  map (fun c => (fst c, snd c, floor_ok_mt MT wasm (fst c) (snd c))) cs.
+
 (* What is asked of a module: each routine's candidates, and the functions
    to say "read" or "not read" of. *)
 Record asked : Type := mkQ {
@@ -261,7 +313,9 @@ Record asked : Type := mkQ {
   q_shash : list Z;
   q_kread : list Z;
   q_mnew : list ncand;
-  q_alloc : list Z
+  q_alloc : list Z;
+  q_inc : list Z;
+  q_floor : list (Z * Z)
 }.
 
 (* The bodies the module's code section holds: how many. *)
@@ -281,7 +335,8 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) (msets_heap_mt MT (q_mset q))
       (push8s_heap_mt MT (q_push8 q)) (resvs_heap_mt MT (q_resv q)) (mnews_heap_mt MT (q_mnew q))
       (concats_heap_mt MT (q_concat q)) (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q)))
-      (starts_of MT wasm (q_alloc q)) (bodies_of wasm, length MT) (rooms_at_start MT wasm (q_alloc q)).
+      (starts_of MT wasm (q_alloc q)) (bodies_of wasm, length MT) (rooms_at_start MT wasm (q_alloc q))
+      (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -354,6 +409,53 @@ Proof. reflexivity. Qed.
 
 Theorem all_bodies : forall wasm q, a_bodies (all_of wasm q) = (bodies_of wasm, length (module_trees wasm)).
 Proof. reflexivity. Qed.
+
+Theorem all_inc : forall wasm q,
+  a_inc (all_of wasm q) = map (fun f => (f, inc_shape (module_trees wasm) f)) (q_inc q).
+Proof. reflexivity. Qed.
+
+(* A row `true` of the floor list: the function reads a global first, the
+   allocator reads one first that starts as a constant, and the kernel's check
+   of a fixed floor holds of the first under the second's start. *)
+Theorem all_floor : forall wasm q f al,
+  In (f, al, true) (a_floor (all_of wasm q)) ->
+  exists gd gl H0 ta,
+    floor_of wasm f gd /\ tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl
+    /\ module_global wasm gl = Some H0 /\ floor_fixed wasm gd H0 = true.
+Proof.
+  intros wasm q f al H.
+  change (In (f, al, true) (floors_of (module_trees wasm) wasm (q_floor q))) in H.
+  unfold floors_of in H. apply in_map_iff in H. destruct H as (c & E & _).
+  injection E as <- <- E. unfold floor_ok_mt in E.
+  destruct (tab (module_trees wasm) (fst c)) as [tf |] eqn:Tf; [| discriminate E].
+  destruct (tab (module_trees wasm) (snd c)) as [ta |] eqn:Ta; [| discriminate E].
+  destruct (first_gget tf) as [gd |] eqn:Gd; [| discriminate E].
+  destruct (first_gget ta) as [gl |] eqn:Gl; [| discriminate E].
+  apply andb_true_iff in E. destruct E as [Hn E].
+  destruct (module_global wasm gd) as [v |] eqn:Ev; [| discriminate E].
+  destruct (module_global wasm gl) as [h0 |] eqn:Eh; [| discriminate E].
+  exists gd, gl, h0, ta. split; [exists tf; split; [exact Tf | exact Gd] |].
+  split; [reflexivity |]. split; [exact Gl |]. split; [exact Eh |].
+  unfold floor_fixed. rewrite Hn, Ev. exact E.
+Qed.
+
+(* A module of three functions and three globals: function 0 reads global 0
+   first, function 1 global 1, function 2 global 2; each then sets global 2,
+   and no body sets another. Global 0 starts as 5, global 1 as 9, global 2
+   as 0. The floor function 0 tests is fixed under function 1's start; the
+   other way about it is not (9 is above 5); and the global function 2 tests
+   is set by a body. *)
+Definition ex_floor_mod : list Z :=
+  [ 0; 97; 115; 109; 1; 0; 0; 0;
+    1; 4; 1; 96; 0; 0;
+    3; 4; 3; 0; 0; 0;
+    6; 16; 3; 127; 0; 65; 5; 11; 127; 0; 65; 9; 11; 127; 1; 65; 0; 11;
+    10; 22; 3; 6; 0; 35; 0; 36; 2; 11; 6; 0; 35; 1; 36; 2; 11; 6; 0; 35; 2; 36; 2; 11 ].
+
+Example ex_floor_rows :
+  floors_of (module_trees ex_floor_mod) ex_floor_mod [(0, 1); (1, 0); (2, 1)]
+  = [(0, 1, true); (1, 0, false); (2, 1, false)].
+Proof. vm_compute. reflexivity. Qed.
 
 (* ══ EVERY BODY READ ═══════════════════════════════════════════════════ *)
 
@@ -464,6 +566,9 @@ Print Assumptions all_mnew.
 Print Assumptions all_insstr.
 Print Assumptions all_roomask.
 Print Assumptions all_start.
+Print Assumptions all_inc.
+Print Assumptions all_floor.
+Print Assumptions ex_floor_rows.
 Print Assumptions bodies_read.
 Print Assumptions all_bodies_read.
 Print Assumptions rooms_asked_all.

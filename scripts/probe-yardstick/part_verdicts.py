@@ -38,6 +38,10 @@ START_CHANGES = {"43": ("segment", "the first data segment's offset made 96"),
                  "45": ("frontier100", "that initial value made 100 (under a segment's end)"),
                  "46": ("passive", "the first data segment made a passive one"),
                  "47": ("startfn", "a start section put in")}
+# the routine that takes a reference and the floor, changed (part_goals.py's `floor_controls`): file suffix ->
+# (name, the list whose rows must turn `false`, the list whose rows must stay `true`, what was changed)
+FLOOR_CHANGES = {"48": ("incadd", "inc", "floor", "the reference-taking routine's `i32.add` made `i32.sub`"),
+                 "49": ("floorset", "floor", "inc", "a `global.set` of some body made a set of the floor's global")}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -127,6 +131,16 @@ def answers(d, goal):
     if got:
         for m in re.finditer(r"\((\d+),(-?\d+)\)", got.group(1)):
             out[("room", int(m.group(1)))] = (int(m.group(2)),)
+    # GuardPartOnce.v's `a_inc`: GuardPartInc.v's `inc_shape`, per candidate for the routine that takes a reference
+    got = re.search(r"=\(1032,\[(.*?)\]\):", text)
+    if got:
+        out.update({("inc", int(m.group(1))): m.group(2) == "true" for m in ROW.finditer(got.group(1))})
+    # ... and `a_floor`: per pair (a function that tests a floor, an allocator), whether the floor's global is set
+    # by no body and starts as a constant between 0 and the frontier's start
+    got = re.search(r"=\(1033,\[(.*?)\]\):", text)
+    if got:
+        for m in re.finditer(r"\((-?\d+),(-?\d+),(true|false)\)", got.group(1)):
+            out[("floor", (int(m.group(1)), int(m.group(2))))] = m.group(3) == "true"
     return rc, out
 
 
@@ -160,6 +174,14 @@ def main():
             tot[("start", "true")] += sum(1 for v in starts if v is True)
             if all(v is True for v in starts):
                 tot[("start", "modules true")] += 1
+        for lk in ("inc", "floor"):
+            rows = [v for (kind, _a), v in ans.items() if kind == lk]
+            if rows:
+                tot[(lk, "modules")] += 1
+                tot[(lk, "asked")] += len(rows)
+                tot[(lk, "true")] += sum(1 for v in rows if v is True)
+                tot[(lk, "modules some")] += 1 if any(v is True for v in rows) else 0
+                tot[(lk, "modules true")] += 1 if all(v is True for v in rows) else 0
         held = ans.get(("bodies", 0))
         if held:
             tot[("bodies", "modules")] += 1
@@ -248,6 +270,20 @@ def main():
           "memory the segments leave is a heap in the invariant with no block live): "
           f"{tot[('start', 'modules true')]} of {tot[('start', 'modules')]} module(s) with every row `true`; rows "
           f"`true` {tot[('start', 'true')]} of {tot[('start', 'asked')]}")
+    print("   and the routine that takes a reference (proofs/GuardPartInc.v, `inc_shape`, asked of every function with "
+          "that routine's instructions whatever its global: `true` when the tree the kernel reads is the proved "
+          "tree; then `module_inc_runs`, `module_inc_heap`): "
+          f"rows `true` {tot[('inc', 'true')]} of {tot[('inc', 'asked')]}, in {tot[('inc', 'modules some')]} of "
+          f"{tot[('inc', 'modules')]} module(s) with a candidate")
+    print("   and THE FLOOR (proofs/GuardPartOnce.v, `a_floor`, asked of each function a candidate for the push or for "
+          "the routine that keeps room names as the routine that gives a block up, with the allocator named beside "
+          "it, and of each candidate for the routine that takes a reference with every allocator: `true` when the first global the function's tree reads is set by NO body of the module and "
+          "starts as a constant between 0 and the constant the allocator's frontier starts as; then `all_floor`: "
+          "proofs/GuardPartGloModule.v's `floor_fixed` -- the floor is one number through the module's own execution, "
+          "at or under the heap's base): "
+          f"rows `true` {tot[('floor', 'true')]} of {tot[('floor', 'asked')]}; modules with every row `true` "
+          f"{tot[('floor', 'modules true')]}, with some row `true` {tot[('floor', 'modules some')]}, of "
+          f"{tot[('floor', 'modules')]} module(s) with a row")
     print("   and the bodies the kernel reads (proofs/GuardPartOnce.v, `a_bodies`: the bodies a module's code section "
           "holds, and the trees `module_trees` reads of them -- a body with no tree is passed by in every list; where "
           "the two counts are equal `all_bodies_read` says every function the module defines has a tree): "
@@ -361,6 +397,25 @@ def main():
                     else:
                         c[("start", name, "no answer")] += 1
                 continue
+            if j in FLOOR_CHANGES:
+                # the reference-taking routine's body (48), or a body made to set the floor's global (49): a row of
+                # the one list `true` as shipped must be `false` -- and every row of the other list `true` as
+                # shipped still `true` (48 changes no global's use; 49 changes no instruction of that routine)
+                name, lk, other, _said = FLOOR_CHANGES[j]
+                was = base_true.get(base, set())
+                for kf in sorted(kf for kf in was if kf[0] == lk):
+                    c[(lk, name, "made")] += 1
+                    if rc != "0":
+                        c[(lk, name, "no answer")] += 1
+                    elif ans.get(kf) is True:
+                        c[(lk, name, "still")] += 1
+                    elif ans.get(kf) is False:
+                        c[(lk, name, "refused")] += 1
+                        if all(ans.get(k2) is True for k2 in was if k2[0] == other):
+                            c[(lk, name, "own")] += 1
+                    else:
+                        c[(lk, name, "no answer")] += 1
+                continue
             for _label, kind, f, _k, _acc in asked.get(base, []):
                 if not j.isdigit():
                     continue
@@ -471,6 +526,17 @@ def main():
             # a refusal that takes a heap list's row with it is not the start's alone
             if c[("start", name, "own")] != c[("start", name, "refused")]:
                 print(f"      NOT EVERY REFUSAL of `{name}` left the heap lists' rows `true`")
+                bad += 1
+        print("== and the routine that takes a reference, and the floor, changed, every other byte as it shipped; "
+              "asked of the rows the kernel answered `true` for in the module as it shipped")
+        print(f"   {'change':<62} {'made':>6} {'refused':>8} {'STILL TRUE':>11} {'no answer':>10} "
+              f"{'refused with the other list rows still true':>46}")
+        for _j, (name, lk, _other, said) in sorted(FLOOR_CHANGES.items()):
+            print(f"   {said:<62} {c[(lk, name, 'made')]:>6} {c[(lk, name, 'refused')]:>8} "
+                  f"{c[(lk, name, 'still')]:>11} {c[(lk, name, 'no answer')]:>10} {c[(lk, name, 'own')]:>46}")
+            bad += c[(lk, name, "still")]
+            if c[(lk, name, "own")] != c[(lk, name, "refused")]:
+                print(f"      NOT EVERY REFUSAL of `{name}` left the other list's rows `true`")
                 bad += 1
         # A control the kernel did not answer is not a control that was refused: the run stops unless
         # every change made was refused.

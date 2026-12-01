@@ -465,6 +465,66 @@ def start_controls(out, goal, m, data, cs):
 # name no allocator has one all the same when it takes blocks some other way.
 EXTRA_ALLOCS = []
 
+# The routine that takes a reference (proofs/GuardPartInc.v's `inc_tree`, whatever its global): (opcode,
+# immediate or None for "any"). The functions of the module being written with these instructions (set a module
+# by `main`) are the candidates `inc_shape` is asked of -- the kernel's answer is the row, not this pattern.
+INC = [(0x20, 0), (0x23, None), (0x49, None), (0x04, 0x40), (0x0F, None), (0x0B, None), (0x20, 0), (0x20, 0),
+       (0x28, 0), (0x41, 1), (0x6A, None), (0x36, 0), (0x0B, None)]
+INCS = []
+
+
+def is_inc(ins):
+    if len(ins) != len(INC):
+        return False
+    return all(x.op == op and (imm is None or x.imm == imm) for x, (op, imm) in zip(ins, INC))
+
+
+def floor_pairs(cs):
+    """(the routine that gives a block up, the allocator) of every candidate for the push and for the routine
+    that keeps room. (The put names the free routine itself in that place: it tests no floor.)"""
+    return ({(d1[2], d1[0]) for kind, _k, _f, _i, d1, _d2 in cs if kind == "push8"}
+            | {(d1[3], d1[0]) for kind, _k, _f, _i, d1, _d2 in cs if kind == "resv"})
+
+
+def floor_controls(out, goal, m, data, cs):
+    """Two changes more, every other byte as it shipped (part_verdicts.py):
+      _M48  the `i32.add` of every candidate for the routine that takes a reference made `i32.sub`: a row of that
+            routine's list `true` as shipped must be `false`
+      _M49  for each global a function of the floor list reads first, ONE `global.set` of some body made a set of
+            that global: every row of the floor list `true` as shipped must be `false` (the module so changed need
+            not validate -- a floor's global is not one that may be set; the kernel's check reads the bodies)"""
+    if INCS:
+        b = bytearray(data)
+        for f in INCS:
+            b[W.instructions(m, f - m.nimp)[10].at] = 0x6B
+        write(f"{out}/{goal}_M48.v", bytes(b), cs)
+    gds = set()
+    for f in sorted({f for f, _al in floor_pairs(cs)} | set(INCS)):
+        j = f - m.nimp
+        if not 0 <= j < len(m.bodies):
+            continue
+        try:
+            g = next((x.imm for x in W.instructions(m, j) if x.op == 0x23), None)
+        except Exception:
+            g = None
+        if g is not None:
+            gds.add(g)
+    if not gds or any(g >= 128 for g in gds):
+        return
+    sets = []
+    for j in range(len(m.bodies)):
+        try:
+            body = W.instructions(m, j)
+        except Exception:
+            continue
+        sets += [x for x in body if x.op == 0x24 and x.end - x.at == 2 and x.imm not in gds]
+    if len(sets) < len(gds):
+        return
+    b = bytearray(data)
+    for g, x in zip(sorted(gds), sets):
+        b[x.at + 1] = g
+    write(f"{out}/{goal}_M49.v", bytes(b), cs)
+
 
 def named_allocators(m, cs):
     out = set()
@@ -500,6 +560,12 @@ def write(path, data, cs):
     # the functions the candidates name as their allocator: proofs/GuardPartHeapStart.v's `starts_ok` is asked of each
     al_ = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind in ("push8", "resv", "mset")}
                  | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")} | set(EXTRA_ALLOCS))
+    # the candidates for the routine that takes a reference, and the pairs (a function that tests a floor, an
+    # allocator) proofs/GuardPartOnce.v's `floors_of` is asked of: each routine that gives a block up with the
+    # allocator its caller names, and each candidate for the routine that takes a reference with every allocator
+    ic_ = sorted(set(INCS))
+    fl_ = sorted(floor_pairs(cs) | {(i, a) for i in ic_ for a in al_})
+
     def tups(rows):
         return "[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]"
 
@@ -511,7 +577,8 @@ def write(path, data, cs):
         # answer IS that routine file's own list: `all_print`, ..., `all_shash`)
         o.write("Definition ASKED : asked := mkQ\n  " + "\n  ".join(
             [tups(pc), lit(cc), tups(jc), tups(qc), lit(ic), tups(rc), tups(sc), tups(bc), tups(nc_), tups(p8), tups(ms),
-             tups(rs), lit(oc), lit(hp), tups(hg), lit(ch), lit(sh), lit(kc), tups(mn), lit(al_)]) + ".\n")
+             tups(rs), lit(oc), lit(hp), tups(hg), lit(ch), lit(sh), lit(kc), tups(mn), lit(al_), lit(ic_),
+             tups(fl_)]) + ".\n")
         o.write("Definition ANS : answers := Eval vm_compute in (all_of wasm ASKED).\n")
         o.write("Example ans_ok : all_of wasm ASKED = ANS.\n"
                 "Proof. vm_cast_no_check (@eq_refl answers ANS). Qed.\n")
@@ -523,7 +590,8 @@ def write(path, data, cs):
                               (1018, "a_shash"), (1019, "a_mnew"), (1020, "a_insstr"), (1021, "a_msetstr"),
                               (1022, "a_msetheap"), (1023, "a_push8heap"), (1024, "a_resvheap"),
                               (1025, "a_mnewheap"), (1026, "a_concatheap"), (1027, "a_roomask"),
-                              (1028, "a_roomcount"), (1029, "a_start"), (1030, "a_bodies"), (1031, "a_room")):
+                              (1028, "a_roomcount"), (1029, "a_start"), (1030, "a_bodies"), (1031, "a_room"),
+                              (1032, "a_inc"), (1033, "a_floor")):
             o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 
@@ -544,7 +612,7 @@ def main():
                     sigs.add(tuple(x.op for x in W.instructions(m, a - m.nimp)))
                 except Exception:
                     pass
-    shaped = {"modules": 0, "functions": 0, "new modules": 0}
+    shaped = {"modules": 0, "functions": 0, "new modules": 0, "inc modules": 0, "inc functions": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -559,13 +627,19 @@ def main():
             if not cs:
                 continue
             EXTRA_ALLOCS.clear()
+            INCS.clear()
             for j in range(len(m.bodies)):
                 try:
-                    o = tuple(x.op for x in W.instructions(m, j))
+                    body = W.instructions(m, j)
                 except Exception:
                     continue
-                if o in sigs:
+                if tuple(x.op for x in body) in sigs:
                     EXTRA_ALLOCS.append(m.nimp + j)
+                if is_inc(body):
+                    INCS.append(m.nimp + j)
+            if INCS:
+                shaped["inc modules"] += 1
+                shaped["inc functions"] += len(INCS)
             if EXTRA_ALLOCS:
                 shaped["modules"] += 1
                 shaped["functions"] += len(EXTRA_ALLOCS)
@@ -687,12 +761,15 @@ def main():
                     write(f"{out}/{goal}_M42.v", bytes(b), cs)
             if MUTANTS and (START_ALL or (n - 1) % EVERY == 0):
                 start_controls(out, goal, m, data, cs)
+                floor_controls(out, goal, m, data, cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else "")
-          + ("; the five changes of the module's start (`_M43`..`_M47`) of EVERY module" if MUTANTS and START_ALL else "")
+          + ("; the five changes of the module's start (`_M43`..`_M47`) and the two of the routine that takes a "
+             "reference and of the floor (`_M48`, `_M49`) of EVERY module" if MUTANTS and START_ALL else "")
           + f"; functions with the instructions of an allocator the routines name ({len(sigs)} sequence(s) of opcodes): "
           f"{shaped['functions']} in {shaped['modules']} module(s), {shaped['new modules']} of them module(s) whose own "
-          f"routines name none -- the heap's start is asked of all of them")
+          f"routines name none -- the heap's start is asked of all of them; candidates for the routine that takes "
+          f"a reference: {shaped['inc functions']} in {shaped['inc modules']} module(s)")
 
 
 if __name__ == "__main__":
