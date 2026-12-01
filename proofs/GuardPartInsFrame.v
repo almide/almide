@@ -56,7 +56,12 @@
    up rests on the heights (a node that leans has a child of height one or
    more), of which nothing is assumed here.
 
-   NOT SAID: which child word holds what after (GuardPartIns.v says one
+   NOT SAID, and first: that the slots written lie in the block the table
+   was asked the allocator for. A table whose ROOM word is 0 meets `tab_ok`,
+   and a put in it writes slot 1, sixteen bytes past the forty asked for,
+   with every theorem of this file true. GuardPartTabRoom.v puts the room in
+   the premise (`tab_room`, `mset_room`) and says the writes lie in the
+   block. Nor: which child word holds what after (GuardPartIns.v says one
    level of it); that the tree is balanced or ordered after, or that the new
    slot is reachable from the root; that slot 0 is left as it was; that the
    premise holds of a table the compiler's code built (it is a premise:

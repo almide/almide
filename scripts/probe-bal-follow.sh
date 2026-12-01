@@ -8,7 +8,7 @@
 # two rotations followed into their own runs. scripts/probe-yardstick/
 # bal_follow.py takes the routine of kept modules, byte for byte, puts it in a
 # module with THE TWO ROTATIONS' OWN BYTES as the functions it calls, and has
-# each engine run it from 256 states; the kernel computes the run with
+# each engine run it from 512 states; the kernel computes the run with
 # `bal_orc` from the same bytes and the same states (proofs/GuardPartBalDiff.v).
 # What is compared is one number folded from the value returned and every
 # byte of the page of memory. A statement compiles when every number in it is

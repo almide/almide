@@ -782,8 +782,13 @@ def main():
                       "their own runs, the comparison a function of the module that holds no store, no copy and no call: "
                       "of the bytes of the slots' entry words it writes ONE slot's, the slot the count names once it is "
                       "one more, with the entry it was called with; every other such byte is as it was. No premise on the "
-                      "table. NOT SAID: that the tree is balanced or ordered after, or the new slot reachable; the child, "
-                      "height and count words beyond one level; that an insertion ends")
+                      "table. And UNDER A PREMISE on the table (GuardPartInsFrame.v, `ins_frame`: the child words of slots "
+                      "0 to its count hold numbers no greater than the count, and slots 0 to the count and one lie in the "
+                      "address space): no byte is written but the count word and those slots, the count is one more, the "
+                      "premise holds again, and what it returns is no greater than the new count. NOT SAID: that the tree "
+                      "is balanced or ordered after, or the new slot reachable; which child word holds what beyond one "
+                      "level, and the heights; that slot 0 is left as it was; that those slots lie in the block the table "
+                      "was asked for (said of row 1m with the room in the premise); that an insertion ends")
                 print("   1a, 1m, 1v  proofs/GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, the same way (no loop; the state "
                       "at the end and EXACTLY the calls made, with the values, memory and count of calls at each; a run with "
                       "more fuel than instructions does not stop for want of it). add: with eight bytes of room it stores the "
@@ -802,7 +807,13 @@ def main():
                       "the length, every other byte as the allocator's call left it. For key, its call of the insert "
                       "routine followed (`mset_keeps`): of the bytes of the entry words of the table it goes on with -- "
                       "the one it was called with when there was room; else the block the allocator answered, in the "
-                      "memory the call that gives the old one up left -- it writes one slot's, with the entry. NOT SAID: "
+                      "memory the call that gives the old one up left -- it writes one slot's, with the entry. Under row 1i's "
+                      "premise with the root word in it (`mset_frame`) the premise is kept and the table returned; and "
+                      "with the table's ROOM in it -- the count no more than the room, the room one or more "
+                      "(GuardPartTabRoom.v, `mset_room`) -- on the path with room no byte outside the table's block is "
+                      "written, and on the path that grows the new table holds twice the room, every word of it but the "
+                      "room the old table's before the insertion, and after the call that gives the old table up no byte "
+                      "outside the new block, of the size asked for, is written; the premise holds again on both. NOT SAID: "
                       "that the allocator answers such a block; what it left of the old block; what the other calls do. For rows "
                       "1b, 1i and 1m the kernel compares the module's tree with the proved one UP TO the bytes the "
                       "instructions start at (GuardPartRepos.v: a call index of two bytes moves the later instructions; "
@@ -834,8 +845,12 @@ def main():
                       "among them -- and slot 0), the mark of a tree and the room written, every other byte as the "
                       "allocator left it; exactly one call, of the allocator, with the size; with more fuel than "
                       "instructions it does not stop for want of fuel. And when those forty bytes lie in the address "
-                      "space, that table meets the premise rows 1i and 1m stand under, with the count 0 (`new_tab_ok`). "
-                      "NOT SAID: what the allocator does or answers")
+                      "space, that table meets the premise rows 1i and 1m stand under, with the count 0 (`new_tab_ok`); "
+                      "called with a room of one or more, its block in the address space, it meets the premise WITH THE "
+                      "ROOM, no byte outside the block asked for written (GuardPartTabRoom.v, `new_tab_room`). "
+                      "NOT SAID: what the allocator does or answers; that the room it is called with is one or more -- "
+                      "it does not refuse 0, and a table of room 0 has its first put write past the block asked for; "
+                      "the compiler's two callers hand 16 or more, which is its source and no statement here")
                 print("   1h, 1g  proofs/GuardPartHash.v (the same way as 1o: a loop followed forwards). The hash table's walk over "
                       "its places (pairs of a key word and a value word), from the place the key starts at, one on under the "
                       "mask each round, to the FIRST place that holds the key or 0. put: the routine HAS a run ending in its "
@@ -985,7 +1000,8 @@ def main():
                       f"anything): {len(nine_n)} of {total} ({pct(len(nine_n), total)}), {len(nine_n) - len(nine)} more; parts "
                       f"{len(nine_n & parts)} of {len(parts)} ({pct(len(nine_n & parts), len(parts))})")
                 print("   -- the lines above are of routines whose theorem says the WHOLE state the routine ends in (what it "
-                      "wrote, all of it, and what it returns) from the state it was entered in and the premises named. The "
+                      "wrote, all of it, and what it returns -- row 1w's value written with two operations the reference run "
+                      "gives no meaning) from the state it was entered in and the premises named. The "
                       "next two rows are NOT of that kind and are NOT in the sums above:")
                 own = (inserted | keyed) - nine_n
                 print(f"   rows 1i and 1m, a row of their own (the whole insertion, its calls followed however deep. With NO "
@@ -995,7 +1011,9 @@ def main():
                       f"for 1m its root word, hold numbers no greater than the count, and slots 0 to the count and one lie "
                       f"in the address space: no byte is written but the count word, for 1m the root word, and those "
                       f"slots; the count is one more; the premise holds again; what the insertion returns is no greater "
-                      f"than the new count (GuardPartInsFrame.v; row 1n's table meets the premise). A frame and an "
+                      f"than the new count (GuardPartInsFrame.v; row 1n's table meets the premise). With the table's room in "
+                      f"the premise, of row 1m, every write lies in the block the table was asked the allocator for, on "
+                      f"the path with room and on the path that grows (GuardPartTabRoom.v). A frame and an "
                       f"invariant: WHICH child word holds what, the heights, that the tree is balanced or ordered, are not "
                       f"said): {len(own)} of {total} ({pct(len(own), total)}); parts "
                       f"{len(own & parts)} of {len(parts)} ({pct(len(own & parts), len(parts))})")

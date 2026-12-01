@@ -110,6 +110,8 @@ export -f one
 t0=$(date +%s)
 find "$OUT/part" -maxdepth 1 -name 'PT_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 echo "== the kernel answered in $(( $(date +%s) - t0 )) s"
-python3 -I "$YARD/part_verdicts.py" "$OUT/part" || exit 1
+# The answers are packed whatever the verdicts say; a control that was not refused stops the run after.
+python3 -I "$YARD/part_verdicts.py" "$OUT/part"; vrc=$?
 ( cd "$OUT" && tar -czf part-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' part ) || exit 1
 echo "   part-answers.tgz: $(du -k "$OUT/part-answers.tgz" | cut -f1) KB"
+[ "$vrc" -eq 0 ] || { echo "the verdicts stopped the run ($vrc)"; exit 1; }

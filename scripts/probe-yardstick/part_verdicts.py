@@ -5,7 +5,7 @@
 
 Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash|mnew, function, position, loads
 and stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
-<dir>/PT_<number>.log (what it printed: eighteen lists of candidates, each under a number of its own -- 1001 print,
+<dir>/PT_<number>.log (what it printed: nineteen lists of candidates, each under a number of its own -- 1001 print,
 1002 copy, 1003 concat, 1004 streq, 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset,
 1012 resv, 1013 cmp, 1014 hput, 1015 hget, 1016 chars, 1018 shash, 1019 mnew -- of rows `(function, ..., true|false)`). A function counts
 when its module's file compiled to the end and its routine's list has it with `true`: then, by
@@ -237,6 +237,14 @@ def main():
                 wrote += c[(kind, "write", "still")]
         print(f"   still read as the routine though its comparison writes: {wrote}")
         bad += wrote
+        # A control the kernel did not answer is not a control that was refused: the run stops unless
+        # every change made was refused.
+        made = sum(n for (k, name, what), n in c.items() if what == "made")
+        refused = sum(n for (k, name, what), n in c.items() if what == "refused")
+        print(f"   the three controls together: {made} change(s) made, {refused} refused"
+              + ("" if made == refused else " -- NOT ALL REFUSED"))
+        if made != refused:
+            bad += 1
     return 1 if bad else 0
 
 

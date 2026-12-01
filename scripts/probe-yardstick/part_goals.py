@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Statements for proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v,
 GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v,
-GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v, GuardPartInsWhole.v, GuardPartHash.v, GuardPartChars.v and GuardPartSHash.v, one file per module: which functions of the module are the routine that prints a
+GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v, GuardPartInsWhole.v, GuardPartHash.v, GuardPartChars.v, GuardPartSHash.v and GuardPartMNew.v, one file per module: which functions of the module are the routine that prints a
 line (crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies
 bytes, which are the routine that joins two strings, which are the routine that says whether two
 strings are equal, which are the routine that writes a number in decimal, which are one of the two
@@ -10,15 +10,15 @@ the routine that balances a node of that tree, which are the routine that puts a
 are the routine that adds an eight-byte value to a list, which are the routine that puts an entry's
 key in a keyed table, which are the routine that makes room in a list, which are the routine
 that orders two strings, which are the two routines of the hash table's places (put, look-up), and
-which are the routine that counts a string's characters, and which are the routine that hashes a
-string's bytes.
+which are the routine that counts a string's characters, which are the routine that hashes a
+string's bytes, and which are the routine that makes an empty keyed table's tree.
 
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and ONE computation of eighteen lists, the module's trees read once
+holds the module's own bytes and ONE computation of nineteen lists, the module's trees read once
 (proofs/GuardPartOnce.v: `Definition ANS := Eval vm_compute in (all_of wasm ASKED)`; each field of the
-answer is, by that file's `all_print` .. `all_shash`, the routine file's own list). Before, each list
+answer is, by that file's `all_print` .. `all_mnew`, the routine file's own list). Before, each list
 was a computation of its own and read the module again; what each list is has not changed:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
