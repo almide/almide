@@ -37,7 +37,8 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartInsState GuardPartPutSame GuardPartInsStr GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns
   GuardPartFreeRuns GuardPartHeapCalls GuardPartPutHeap GuardPartMNewHeap GuardPartPutFullRuns GuardPartMNewRuns
   GuardPartAllocPop GuardPartTree GuardPartTreeBal GuardPartTreeIns GuardPartTreeTab GuardPartTreeGrow
-  GuardPartTreeInv GuardPartModExec GuardPartModBack GuardPartStrictNew GuardPartHeap GuardPartHeapAlloc.
+  GuardPartTreeInv GuardPartModExec GuardPartModBack GuardPartStrictNew GuardPartHeap GuardPartHeapCount
+  GuardPartHeapAlloc.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -82,7 +83,8 @@ Theorem module_mnew_heap : forall wasm cs f al,
       /\ 0 <= c < 13 /\ 36 + 16 * (u32 (loc 0) + 1) <= bsz c
       /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b, L b -> off (u32 r, c) b)
-      /\ (forall b a, L b -> fst b <= a < bend b -> cmem s' a = mem a).
+      /\ (forall b a, L b -> fst b <= a < bend b -> cmem s' a = mem a)
+      /\ (counted L mem -> counted (fun x => x = (u32 r, c) \/ L x) (cmem s')).
 Proof.
   intros wasm cs f al H.
   pose proof H as H0. unfold mnews_heap in H0.
@@ -99,7 +101,7 @@ Proof.
   exists ta, gl. split; [exact Ta |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hroom.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (mn_size (loc 0)) Hclz Inv Hov Hcl Hroom)
-    as (c & r & A & gA & F' & Hto & Hc & Hn & Inv1 & Hlive & H100 & Hfit).
+    as (c & r & A & gA & F' & Hto & Hc & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c Hc) as Bc. pose proof (u32_in r) as Rr.
   assert (Usz : u32 (mn_size (loc 0)) = 24 + 16 * (u32 (loc 0) + 1))
     by (unfold mn_size; apply size_is; exact Hsz).
@@ -122,11 +124,17 @@ Proof.
     rewrite Sm. unfold mn_mem. rewrite stored_out by lia. rewrite stored_out by lia.
     apply filled_out. rewrite (add32_small r 12) by lia. change (u32 40) with 40. lia. }
   split; [exact Hlive |].
-  intros b a Hb Ha.
-  pose proof Inv as (HB0 & _ & _ & Hin & _).
-  destruct (Hin b (or_introl Hb)) as (_ & Bb & _).
-  pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob. unfold bend in Ha.
-  apply Fr; [unfold inblock; lia | lia | lia].
+  assert (Hkeep : forall b a, L b -> fst b <= a < bend b -> cmem s' a = mem a).
+  { intros b a Hb Ha.
+    pose proof Inv as (HB0 & _ & _ & Hin & _).
+    destruct (Hin b (or_introl Hb)) as (_ & Bb & _).
+    pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob. unfold bend in Ha.
+    apply Fr; [unfold inblock; lia | lia | lia]. }
+  split; [exact Hkeep |].
+  intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r) c Inv Hcn); [| exact Hkeep].
+  rewrite <- Hone. apply word_ext. intros x Hx. rewrite Sm. unfold mn_mem.
+  rewrite stored_out by lia. rewrite stored_out by lia.
+  apply filled_out. rewrite (add32_small r 12) by lia. change (u32 40) with 40. lia.
 Qed.
 
 Print Assumptions run_same_end.

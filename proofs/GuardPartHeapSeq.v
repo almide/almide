@@ -80,7 +80,7 @@ Proof.
   exists ta, gl. split; [exact Ta |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm.
   destruct (New uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm)
-    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & Inv1 & Hlive & Hkeep).
+    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & Inv1 & Hlive & Hkeep & _).
   exists c, r, tr, s1, Fu, F1. split; [exact HF |]. split; [exact Sst |].
   intros path2 loc2 ev2 E0.
   pose proof (bsz_range c Hc) as Bc. pose proof (u32_in (loc 0)) as Rcap.
@@ -92,7 +92,7 @@ Proof.
               (fun x => x = (u32 r, c) \/ L x) F1 (u32 (cglo s1 gl)) c path2 (cmem s1) 0 loc2 (cglo s1) ev2
               Inv1 ltac:(left; rewrite E0; reflexivity) ltac:(rewrite E0, Ecap; exact Hin)
               ltac:(rewrite E0; exact TInv) Hroom)
-    as (d & tr2 & s2 & Fu2 & HF2 & Sst2 & Sg2 & TInv2 & _ & Inv2 & Hkeep2).
+    as (d & tr2 & s2 & Fu2 & HF2 & Sst2 & Sg2 & TInv2 & _ & Inv2 & Hkeep2 & _).
   exists d, tr2, s2, Fu2. split; [exact HF2 |]. split; [rewrite Sst2; rewrite E0; reflexivity |].
   split; [rewrite E0 in TInv2; exact TInv2 |].
   split; [rewrite Sg2; exact Inv2 |].

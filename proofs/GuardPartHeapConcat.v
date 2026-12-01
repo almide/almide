@@ -37,7 +37,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartFreeRuns GuardPartHeapCalls GuardPartDec GuardPartPutHeap GuardPartGrowHeap GuardPartPutFullRuns
   GuardPartGrowRuns GuardPartConcat GuardPartConcatHeap GuardPartConcatRuns GuardPartModExec GuardPartModBack
   GuardPartStrictNew GuardPartStrictBal GuardPartStrictFull GuardPartStrictConcat GuardPartGloKept
-  GuardPartHeap GuardPartHeapAlloc GuardPartHeapNew.
+  GuardPartHeap GuardPartHeapCount GuardPartHeapAlloc GuardPartHeapNew.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -79,7 +79,8 @@ Theorem module_concat_heap : forall wasm fs f c,
       /\ 0 <= c2 < 13 /\ 12 + u32 (len_a loc mem) + u32 (len_b loc mem) <= bsz c2
       /\ heap_inv B (fun x => x = (u32 r0, c2) \/ L x) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b0, L b0 -> off (u32 r0, c2) b0)
-      /\ (forall b0 y, L b0 -> fst b0 <= y < bend b0 -> cmem s' y = mem y).
+      /\ (forall b0 y, L b0 -> fst b0 <= y < bend b0 -> cmem s' y = mem y)
+      /\ (counted L mem -> counted (fun x => x = (u32 r0, c2) \/ L x) (cmem s')).
 Proof.
   intros wasm fs f c H.
   destruct (concats_heap_strict wasm fs f c H) as (ta & Ta & Runs).
@@ -112,7 +113,7 @@ Proof.
   assert (Uas : u32 (asked loc mem) = u32 (len_a loc mem) + u32 (len_b loc mem))
     by (rewrite Eas; apply u32_id; lia).
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (asked loc mem) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r0 & A & gA & F1 & Hto & Hc2 & Hn & Inv1 & Hlive & H100 & Hfit).
+    as (c2 & r0 & A & gA & F1 & Hto & Hc2 & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r0) as Rr.
   pose proof (Hlive (u32 (loc 0), ca) Hla) as Oa. pose proof (Hlive (u32 (loc 1), cb) Hlb) as Ob.
   unfold off, bend in Oa, Ob. cbn [fst snd] in Oa, Ob.
@@ -144,10 +145,14 @@ Proof.
              (or_introl eq_refl)).
     intros x X1 X2. unfold bend in X2. cbn [fst snd] in X1, X2. apply J3. lia. }
   split; [exact Hlive |].
-  intros b0 y Hb0 Hy.
-  destruct (Hib b0 (or_introl Hb0)) as (_ & Bb0 & _).
-  pose proof (Hlive b0 Hb0) as O0. unfold off, bend in O0. cbn [fst snd] in O0. unfold bend in Hy.
-  apply R3; lia.
+  assert (Hkeep : forall b0 y, L b0 -> fst b0 <= y < bend b0 -> cmem s' y = mem y).
+  { intros b0 y Hb0 Hy.
+    destruct (Hib b0 (or_introl Hb0)) as (_ & Bb0 & _).
+    pose proof (Hlive b0 Hb0) as O0. unfold off, bend in O0. cbn [fst snd] in O0. unfold bend in Hy.
+    apply R3; lia. }
+  split; [exact Hkeep |].
+  intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r0) c2 Inv Hcn); [| exact Hkeep].
+  rewrite <- Hone. apply word_ext. intros x Hx. apply J3. lia.
 Qed.
 
 Print Assumptions concat_glo.

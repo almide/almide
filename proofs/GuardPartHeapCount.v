@@ -84,6 +84,25 @@ Proof.
     rewrite pop_word_out by (unfold hslot; lia). exact (Hcnt b Hb).
 Qed.
 
+Lemma kept_count : forall B L F m p m' b, heap_inv B L F m p -> L b ->
+  (forall a, fst b <= a < bend b -> m' a = m a) -> word m' (fst b) = word m (fst b).
+Proof.
+  intros B L F m p m' b (_ & _ & _ & Hin & _) Hb Hk.
+  destruct (Hin b (or_introl Hb)) as (Cb & _ & _). pose proof (bsz_range (snd b) Cb) as Sb.
+  apply word_ext. intros x Hx. apply Hk. unfold bend. lia.
+Qed.
+
+(* A new block with count one, every block that was live as it was. *)
+Lemma counted_new : forall B (L : blk -> Prop) F m p m' r c,
+  heap_inv B L F m p -> counted L m -> word m' r = 1 ->
+  (forall b a, L b -> fst b <= a < bend b -> m' a = m a) ->
+  counted (fun x => x = (r, c) \/ L x) m'.
+Proof.
+  intros B L F m p m' r c Inv Hc H1 Hk b [-> | Hb].
+  - cbn [fst]. rewrite H1. lia.
+  - rewrite (kept_count B L F m p m' b Inv Hb (fun a Ha => Hk b a Hb Ha)). exact (Hc b Hb).
+Qed.
+
 (* The routine that takes one from the count. *)
 Theorem counted_dec : forall m l, 1 <= word m (u32 l) ->
   dc_none m l = false
@@ -106,3 +125,5 @@ Print Assumptions counted_keeps.
 Print Assumptions counted_bump.
 Print Assumptions counted_pop.
 Print Assumptions counted_dec.
+Print Assumptions kept_count.
+Print Assumptions counted_new.
