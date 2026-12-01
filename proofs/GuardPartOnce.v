@@ -1,0 +1,217 @@
+(* Almide trust spine — every list of the routine files, the module's trees
+   read ONCE.
+
+   Each routine file's list (`prints_all`, `copies_all`, ..., `shashes_all`)
+   has the kernel read the module's trees from its bytes
+   (`module_trees wasm`) and compare candidates' trees with the tree its
+   theorem is about. Asked one after another, the eighteen lists read the
+   same module eighteen times -- nearly all of what a statement costs.
+
+   `all_of` is the eighteen in one record, the trees read once and handed to
+   each. The projections of it ARE the lists (`all_print`, ..., `all_shash`:
+   by unfolding, no computation), so a row `true` in a field is a row `true`
+   in that file's list and that file's `_sound` theorem applies as before.
+
+   `a_kread` is not a list of a routine file: per function given, whether
+   the kernel reads a tree for it at all (the control that gives an insert
+   candidate's comparison a store prints it, to show the refusal is not for
+   an unread body). *)
+
+From Stdlib Require Import ZArith List Bool.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
+  GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
+  GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec
+  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
+  GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
+  GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
+  GuardPartHash GuardPartChars GuardPartSHash.
+Import ListNotations.
+Open Scope Z_scope.
+
+Record answers : Type := mkA {
+  a_print : list (cand * bool);
+  a_copy : list (Z * bool);
+  a_concat : list (Z * Z * bool);
+  a_streq : list (Z * Z * bool);
+  a_itoa : list (Z * bool);
+  a_rot : list (Z * Z * bool);
+  a_say : list (Z * Z * bool);
+  a_bal : list (Z * Z * Z * bool);
+  a_ins : list (icand * bool);
+  a_push8 : list (pcand8 * bool);
+  a_mset : list (mcand * bool);
+  a_resv : list (rcand * bool);
+  a_cmp : list (Z * bool);
+  a_hput : list (Z * bool);
+  a_hget : list (Z * Z * bool);
+  a_chars : list (Z * bool);
+  a_shash : list (Z * bool);
+  a_kread : list (Z * bool)
+}.
+
+Section Once.
+
+(* The module's trees, read. *)
+Variable MT : list (Z * list node).
+
+Definition same_mt (t0 : list node) (g : Z) : bool :=
+  (0 <=? g) && match tab MT g with Some t => tree_eqb t t0 | None => false end.
+
+Definition prints_mt (cs : list cand) : list (cand * bool) := map (fun c => (c, prints_one MT c)) cs.
+
+Definition copies_mt (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, match tab MT f with Some t => tree_eqb t copy_tree | None => false end)) fs.
+
+Definition concats_mt (fs : list (Z * Z)) : list (Z * Z * bool) :=
+  map (fun fc => (fst fc, snd fc,
+                  match tab MT (fst fc) with Some t => tree_eqb t (concat_tree (snd fc)) | None => false end)) fs.
+
+Definition streqs_mt (fs : list (Z * Z)) : list (Z * Z * bool) :=
+  map (fun fc => (fst fc, snd fc,
+                  match tab MT (fst fc) with Some t => tree_eqb t (streq_tree (snd fc)) | None => false end)) fs.
+
+Definition itoas_mt (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, match tab MT f with Some t => tree_eqb t itoa_tree | None => false end)) fs.
+
+Definition rots_mt (fs : list (Z * Z)) : list (Z * Z * bool) :=
+  map (fun fa => (fst fa, snd fa,
+                  ((snd fa =? 44) || (snd fa =? 40))
+                  && match tab MT (fst fa) with
+                     | Some t => tree_eqb t (rot_tree (snd fa) (84 - snd fa))
+                     | None => false
+                     end)) fs.
+
+Definition says_mt (cs : list (Z * Z * Z * Z)) : list (Z * Z * bool) :=
+  map (fun q => match q with
+                | (f, c, fd, park) =>
+                    (f, c, match tab MT f with Some t => tree_eqb t (say_tree c) | None => false end
+                           && prints_one MT (c, fd, park))
+                end) cs.
+
+Definition bals_mt (fs : list (Z * Z * Z)) : list (Z * Z * Z * bool) :=
+  map (fun c => (fst (fst c), snd (fst c), snd c,
+                 same_upto MT (bal_tree (snd (fst c)) (snd c)) (fst (fst c))
+                 && same_mt (rot_tree 44 40) (snd (fst c)) && same_mt (rot_tree 40 44) (snd c))) fs.
+
+Definition inss_mt (cs : list icand) : list (icand * bool) :=
+  map (fun c => match c with
+                | (f, cmp, bal, ra, rb) =>
+                    (c, same_upto MT (ins_tree cmp f bal) f && same_upto MT (bal_tree ra rb) bal
+                        && same_mt (rot_tree 44 40) ra && same_mt (rot_tree 40 44) rb
+                        && ((0 <=? cmp) && match tab MT cmp with Some t => quiet t | None => false end))
+                end) cs.
+
+Definition push8s_mt (cs : list pcand8) : list (pcand8 * bool) :=
+  map (fun c => match c with
+                | (f, al, cp, dc) => (c, same_mt (push8_tree al cp dc) f && same_mt copy_tree cp)
+                end) cs.
+
+Definition msets_mt (cs : list mcand) : list (mcand * bool) :=
+  map (fun c => match c with
+                | (f, al, dc, ins, cmp, bal, ra, rb) =>
+                    (c, same_upto MT (mset_tree al dc ins) f && same_upto MT (ins_tree cmp ins bal) ins
+                        && same_upto MT (bal_tree ra rb) bal
+                        && same_mt (rot_tree 44 40) ra && same_mt (rot_tree 40 44) rb
+                        && ((0 <=? cmp) && match tab MT cmp with Some t => quiet t | None => false end))
+                end) cs.
+
+Definition resvs_mt (cs : list rcand) : list (rcand * bool) :=
+  map (fun c => match c with
+                | (f, al, cp, ex, dc, g) => (c, same_mt (resv_tree al cp ex dc g) f && same_mt copy_tree cp)
+                end) cs.
+
+Definition cmps_mt (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, (0 <=? f) && match tab MT f with Some t => tree_eqb t cmp_tree | None => false end)) fs.
+
+Definition hputs_mt (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, (0 <=? f) && match tab MT f with Some t => tree_eqb t hput_tree | None => false end)) fs.
+
+Definition hgets_mt (cs : list (Z * Z)) : list (Z * Z * bool) :=
+  map (fun c => (fst c, snd c,
+                 (0 <=? fst c) && match tab MT (fst c) with
+                                  | Some t => tree_eqb t (hget_tree (snd c))
+                                  | None => false
+                                  end)) cs.
+
+Definition chars_mt (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, (0 <=? f) && match tab MT f with Some t => tree_eqb t chars_tree | None => false end)) fs.
+
+Definition shashes_mt (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, (0 <=? f) && match tab MT f with Some t => tree_eqb t sh_tree | None => false end)) fs.
+
+Definition kreads_mt (fs : list Z) : list (Z * bool) :=
+  map (fun f => (f, match tab MT f with Some _ => true | None => false end)) fs.
+
+End Once.
+
+(* What is asked of a module: each routine's candidates, and the functions
+   to say "read" or "not read" of. *)
+Record asked : Type := mkQ {
+  q_print : list cand;
+  q_copy : list Z;
+  q_concat : list (Z * Z);
+  q_streq : list (Z * Z);
+  q_itoa : list Z;
+  q_rot : list (Z * Z);
+  q_say : list (Z * Z * Z * Z);
+  q_bal : list (Z * Z * Z);
+  q_ins : list icand;
+  q_push8 : list pcand8;
+  q_mset : list mcand;
+  q_resv : list rcand;
+  q_cmp : list Z;
+  q_hput : list Z;
+  q_hget : list (Z * Z);
+  q_chars : list Z;
+  q_shash : list Z;
+  q_kread : list Z
+}.
+
+Definition all_of (wasm : list Z) (q : asked) : answers :=
+  let MT := module_trees wasm in
+  mkA (prints_mt MT (q_print q)) (copies_mt MT (q_copy q)) (concats_mt MT (q_concat q)) (streqs_mt MT (q_streq q))
+      (itoas_mt MT (q_itoa q)) (rots_mt MT (q_rot q)) (says_mt MT (q_say q)) (bals_mt MT (q_bal q))
+      (inss_mt MT (q_ins q)) (push8s_mt MT (q_push8 q)) (msets_mt MT (q_mset q)) (resvs_mt MT (q_resv q))
+      (cmps_mt MT (q_cmp q)) (hputs_mt MT (q_hput q)) (hgets_mt MT (q_hget q)) (chars_mt MT (q_chars q))
+      (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)).
+
+(* Each field is the routine file's own list. *)
+Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
+Proof. reflexivity. Qed.
+Theorem all_copy : forall wasm q, a_copy (all_of wasm q) = copies_all wasm (q_copy q).
+Proof. reflexivity. Qed.
+Theorem all_concat : forall wasm q, a_concat (all_of wasm q) = concats_all wasm (q_concat q).
+Proof. reflexivity. Qed.
+Theorem all_streq : forall wasm q, a_streq (all_of wasm q) = streqs_all wasm (q_streq q).
+Proof. reflexivity. Qed.
+Theorem all_itoa : forall wasm q, a_itoa (all_of wasm q) = itoas_all wasm (q_itoa q).
+Proof. reflexivity. Qed.
+Theorem all_rot : forall wasm q, a_rot (all_of wasm q) = rots_all wasm (q_rot q).
+Proof. reflexivity. Qed.
+Theorem all_say : forall wasm q, a_say (all_of wasm q) = says_print wasm (q_say q).
+Proof. reflexivity. Qed.
+Theorem all_bal : forall wasm q, a_bal (all_of wasm q) = bals_all wasm (q_bal q).
+Proof. reflexivity. Qed.
+Theorem all_ins : forall wasm q, a_ins (all_of wasm q) = inss_whole wasm (q_ins q).
+Proof. reflexivity. Qed.
+Theorem all_push8 : forall wasm q, a_push8 (all_of wasm q) = push8s_all wasm (q_push8 q).
+Proof. reflexivity. Qed.
+Theorem all_mset : forall wasm q, a_mset (all_of wasm q) = msets_whole wasm (q_mset q).
+Proof. reflexivity. Qed.
+Theorem all_resv : forall wasm q, a_resv (all_of wasm q) = resvs_all wasm (q_resv q).
+Proof. reflexivity. Qed.
+Theorem all_cmp : forall wasm q, a_cmp (all_of wasm q) = cmps_all wasm (q_cmp q).
+Proof. reflexivity. Qed.
+Theorem all_hput : forall wasm q, a_hput (all_of wasm q) = hputs_all wasm (q_hput q).
+Proof. reflexivity. Qed.
+Theorem all_hget : forall wasm q, a_hget (all_of wasm q) = hgets_all wasm (q_hget q).
+Proof. reflexivity. Qed.
+Theorem all_chars : forall wasm q, a_chars (all_of wasm q) = chars_all wasm (q_chars q).
+Proof. reflexivity. Qed.
+Theorem all_shash : forall wasm q, a_shash (all_of wasm q) = shashes_all wasm (q_shash q).
+Proof. reflexivity. Qed.
+
+Print Assumptions all_print.
+Print Assumptions all_bal.
+Print Assumptions all_ins.
+Print Assumptions all_shash.

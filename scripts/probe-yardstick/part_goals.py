@@ -16,7 +16,10 @@ string's bytes.
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and EIGHTEEN computations:
+holds the module's own bytes and ONE computation of eighteen lists, the module's trees read once
+(proofs/GuardPartOnce.v: `Definition ANS := Eval vm_compute in (all_of wasm ASKED)`; each field of the
+answer is, by that file's `all_print` .. `all_shash`, the routine file's own list). Before, each list
+was a computation of its own and read the module again; what each list is has not changed:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
   Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
@@ -112,7 +115,7 @@ HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardModule GuardFunction GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp
-  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash GuardPartChars GuardPartSHash.
+  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash GuardPartChars GuardPartSHash GuardPartOnce.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -306,96 +309,28 @@ def write(path, data, cs):
     ch = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "chars"]
     kc = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind == "ins"})
     sh = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "shash"]
+    def tups(rows):
+        return "[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]"
+
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
         o.write("Definition wasm : list Z := " + " ++ ".join(f"wasm_{i}" for i in range(len(chunks))) + ".\n")
-        o.write("Definition PCANDS : list cand := ["
-                + "; ".join(f"({f}, {fd}, {park})" for f, fd, park in pc) + "].\n")
-        o.write("Definition PV : list (cand * bool) := Eval vm_compute in (prints_all wasm PCANDS).\n")
-        o.write("Example pv_ok : prints_all wasm PCANDS = PV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (cand * bool)) PV). Qed.\n")
-        o.write("Definition CCANDS : list Z := " + lit(cc) + ".\n")
-        o.write("Definition CV : list (Z * bool) := Eval vm_compute in (copies_all wasm CCANDS).\n")
-        o.write("Example cv_ok : copies_all wasm CCANDS = CV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) CV). Qed.\n")
-        o.write("Definition JCANDS : list (Z * Z) := "
-                + ("[" + "; ".join(f"({f}, {c})" for f, c in jc) + "]" if jc else "(@nil (Z * Z))") + ".\n")
-        o.write("Definition JV : list (Z * Z * bool) := Eval vm_compute in (concats_all wasm JCANDS).\n")
-        o.write("Example jv_ok : concats_all wasm JCANDS = JV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) JV). Qed.\n")
-        o.write("Definition QCANDS : list (Z * Z) := "
-                + ("[" + "; ".join(f"({f}, {c})" for f, c in qc) + "]" if qc else "(@nil (Z * Z))") + ".\n")
-        o.write("Definition QV : list (Z * Z * bool) := Eval vm_compute in (streqs_all wasm QCANDS).\n")
-        o.write("Example qv_ok : streqs_all wasm QCANDS = QV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) QV). Qed.\n")
-        o.write("Definition ICANDS : list Z := " + lit(ic) + ".\n")
-        o.write("Definition IV : list (Z * bool) := Eval vm_compute in (itoas_all wasm ICANDS).\n")
-        o.write("Example iv_ok : itoas_all wasm ICANDS = IV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) IV). Qed.\n")
-        o.write("Definition RCANDS : list (Z * Z) := "
-                + ("[" + "; ".join(f"({f}, {a})" for f, a in rc) + "]" if rc else "(@nil (Z * Z))") + ".\n")
-        o.write("Definition RV : list (Z * Z * bool) := Eval vm_compute in (rots_all wasm RCANDS).\n")
-        o.write("Example rv_ok : rots_all wasm RCANDS = RV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) RV). Qed.\n")
-        o.write("Definition SCANDS : list (Z * Z * Z * Z) := "
-                + ("[" + "; ".join(f"({f}, {c}, {fd}, {park})" for f, c, fd, park in sc) + "]" if sc
-                   else "(@nil (Z * Z * Z * Z))") + ".\n")
-        o.write("Definition SV : list (Z * Z * bool) := Eval vm_compute in (says_print wasm SCANDS).\n")
-        o.write("Example sv_ok : says_print wasm SCANDS = SV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) SV). Qed.\n")
-        o.write("Definition BCANDS : list (Z * Z * Z) := "
-                + ("[" + "; ".join(f"({f}, {ra}, {rb})" for f, ra, rb in bc) + "]" if bc else "(@nil (Z * Z * Z))") + ".\n")
-        o.write("Definition BV : list (Z * Z * Z * bool) := Eval vm_compute in (bals_all wasm BCANDS).\n")
-        o.write("Example bv_ok : bals_all wasm BCANDS = BV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * Z * bool)) BV). Qed.\n")
-        o.write("Definition NCANDS : list icand := "
-                + ("[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in nc_) + "]" if nc_ else "(@nil icand)") + ".\n")
-        o.write("Definition NV : list (icand * bool) := Eval vm_compute in (inss_whole wasm NCANDS).\n")
-        o.write("Example nv_ok : inss_whole wasm NCANDS = NV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (icand * bool)) NV). Qed.\n")
-        for nm, ty, fn, rows in (("P8", "pcand8", "push8s_all", p8), ("MS", "mcand", "msets_whole", ms),
-                                 ("RS", "rcand", "resvs_all", rs)):
-            o.write(f"Definition {nm}CANDS : list {ty} := "
-                    + ("[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]" if rows
-                       else f"(@nil {ty})") + ".\n")
-            o.write(f"Definition {nm}V : list ({ty} * bool) := Eval vm_compute in ({fn} wasm {nm}CANDS).\n")
-            o.write(f"Example {nm.lower()}v_ok : {fn} wasm {nm}CANDS = {nm}V.\n"
-                    f"Proof. vm_cast_no_check (@eq_refl (list ({ty} * bool)) {nm}V). Qed.\n")
-        o.write("Definition OCANDS : list Z := " + lit(oc) + ".\n")
-        o.write("Definition OV : list (Z * bool) := Eval vm_compute in (cmps_all wasm OCANDS).\n")
-        o.write("Example ov_ok : cmps_all wasm OCANDS = OV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) OV). Qed.\n")
-        o.write("Definition HPCANDS : list Z := " + lit(hp) + ".\n")
-        o.write("Definition HPV : list (Z * bool) := Eval vm_compute in (hputs_all wasm HPCANDS).\n")
-        o.write("Example hpv_ok : hputs_all wasm HPCANDS = HPV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) HPV). Qed.\n")
-        o.write("Definition HGCANDS : list (Z * Z) := "
-                + ("[" + "; ".join(f"({f}, {g})" for f, g in hg) + "]" if hg else "(@nil (Z * Z))") + ".\n")
-        o.write("Definition HGV : list (Z * Z * bool) := Eval vm_compute in (hgets_all wasm HGCANDS).\n")
-        o.write("Example hgv_ok : hgets_all wasm HGCANDS = HGV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) HGV). Qed.\n")
-        o.write("Definition CHCANDS : list Z := " + lit(ch) + ".\n")
-        o.write("Definition CHV : list (Z * bool) := Eval vm_compute in (chars_all wasm CHCANDS).\n")
-        o.write("Example chv_ok : chars_all wasm CHCANDS = CHV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) CHV). Qed.\n")
+        # every list at once, the module's trees read once (proofs/GuardPartOnce.v's `all_of`; each field of the
+        # answer IS that routine file's own list: `all_print`, ..., `all_shash`)
+        o.write("Definition ASKED : asked := mkQ\n  " + "\n  ".join(
+            [tups(pc), lit(cc), tups(jc), tups(qc), lit(ic), tups(rc), tups(sc), tups(bc), tups(nc_), tups(p8), tups(ms),
+             tups(rs), lit(oc), lit(hp), tups(hg), lit(ch), lit(sh), lit(kc)]) + ".\n")
+        o.write("Definition ANS : answers := Eval vm_compute in (all_of wasm ASKED).\n")
+        o.write("Example ans_ok : all_of wasm ASKED = ANS.\n"
+                "Proof. vm_cast_no_check (@eq_refl answers ANS). Qed.\n")
         # each list under a number of its own: part_verdicts.py reads a row as of the list it stands in
-        o.write("Eval vm_compute in (1001, PV).\nEval vm_compute in (1002, CV).\n"
-                "Eval vm_compute in (1003, JV).\nEval vm_compute in (1004, QV).\n"
-                "Eval vm_compute in (1005, IV).\nEval vm_compute in (1006, RV).\n"
-                "Eval vm_compute in (1007, SV).\nEval vm_compute in (1008, BV).\n"
-                "Eval vm_compute in (1009, NV).\nEval vm_compute in (1010, P8V).\n"
-                "Eval vm_compute in (1011, MSV).\nEval vm_compute in (1012, RSV).\n"
-                "Eval vm_compute in (1013, OV).\nEval vm_compute in (1014, HPV).\nEval vm_compute in (1015, HGV).\n"
-                "Eval vm_compute in (1016, CHV).\n")
-        o.write("Definition SHCANDS : list Z := " + lit(sh) + ".\n")
-        o.write("Definition SHV : list (Z * bool) := Eval vm_compute in (shashes_all wasm SHCANDS).\n")
-        o.write("Example shv_ok : shashes_all wasm SHCANDS = SHV.\n"
-                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) SHV). Qed.\n")
-        o.write("Eval vm_compute in (1018, SHV).\n")
-        o.write("Definition KCANDS : list Z := " + lit(kc) + ".\n")
-        o.write("Eval vm_compute in (1017, let MT := module_trees wasm in map (fun f : Z => (f, match tab MT f with "
-                "Some _ => true | None => false end)) KCANDS).\n")
+        for number, field in ((1001, "a_print"), (1002, "a_copy"), (1003, "a_concat"), (1004, "a_streq"),
+                              (1005, "a_itoa"), (1006, "a_rot"), (1007, "a_say"), (1008, "a_bal"), (1009, "a_ins"),
+                              (1010, "a_push8"), (1011, "a_mset"), (1012, "a_resv"), (1013, "a_cmp"),
+                              (1014, "a_hput"), (1015, "a_hget"), (1016, "a_chars"), (1017, "a_kread"),
+                              (1018, "a_shash")):
+            o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 
 def main():
