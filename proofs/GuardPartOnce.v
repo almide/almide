@@ -50,12 +50,19 @@
    and the trees the kernel reads of them. Where the second is less, a body
    was not read -- and `module_trees` holds no tree for it, so every list
    here and every statement about "a function with a tree" passes it by.
+   Where the two are EQUAL, every body the code section holds has a tree
+   (`all_bodies_read`): an index the kernel has no tree for is then under
+   the count the imports give or past the bodies -- no function the module
+   defines. So for such a module "every function with a tree" is "every
+   function the module defines", and the module's own execution
+   (GuardPartModExec.v's `mfun`, which hands a call without a tree to the
+   environment) hands the environment no function the module defines.
 
    `a_room` is a number per function named as an allocator, and no
    statement: the bytes from the frontier's start to the end of the memory
    the module starts with (GuardPartHeapStart.v's `rooms_at_start`). *)
 
-From Stdlib Require Import ZArith List Bool.
+From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
   GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec
@@ -348,6 +355,84 @@ Proof. reflexivity. Qed.
 Theorem all_bodies : forall wasm q, a_bodies (all_of wasm q) = (bodies_of wasm, length (module_trees wasm)).
 Proof. reflexivity. Qed.
 
+(* ══ EVERY BODY READ ═══════════════════════════════════════════════════ *)
+
+Lemma somes_map_len : forall (A B : Type) (g : A -> option B) (l : list A),
+  (length (somes (map g l)) <= length l)%nat.
+Proof.
+  intros A B g l. induction l as [|x r IH]; [apply Nat.le_refl |].
+  cbn [map somes length]. destruct (g x); cbn [length]; lia.
+Qed.
+
+Lemma somes_all : forall (A B : Type) (g : A -> option B) (l : list A),
+  length (somes (map g l)) = length l ->
+  forall a, In a l -> exists b, g a = Some b /\ In b (somes (map g l)).
+Proof.
+  intros A B g l. induction l as [|x r IH]; intros Hlen a Ha; [destruct Ha |].
+  cbn [map somes length] in Hlen |- *. destruct (g x) as [b|] eqn:Ex.
+  - cbn [length] in Hlen. destruct Ha as [-> | Ha].
+    + exists b. split; [exact Ex | left; reflexivity].
+    + destruct (IH ltac:(lia) a Ha) as (b' & Eb & Hb). exists b'. split; [exact Eb | right; exact Hb].
+  - pose proof (somes_map_len A B g r) as Hle. lia.
+Qed.
+
+Lemma comb_len : forall (A : Type) (l : list A) (b : nat), length (combine (seq b (length l)) l) = length l.
+Proof.
+  intros A l. induction l as [|x r IH]; intros b; [reflexivity |].
+  cbn [length seq combine]. rewrite IH. reflexivity.
+Qed.
+
+Lemma combine_seq_in : forall (A : Type) (l : list A) (b k : nat),
+  (k < length l)%nat -> exists e, In ((b + k)%nat, e) (combine (seq b (length l)) l).
+Proof.
+  intros A l. induction l as [|x r IH]; intros b k Hk; [cbn [length] in Hk; lia |].
+  cbn [length seq combine]. destruct k as [|k].
+  - exists x. left. rewrite Nat.add_0_r. reflexivity.
+  - destruct (IH (S b) k ltac:(cbn [length] in Hk; lia)) as (e & He). exists e. right.
+    replace (b + S k)%nat with (S b + k)%nat by lia. exact He.
+Qed.
+
+Lemma tab_first : forall (T : list (Z * list node)) x t, In (x, t) T -> exists t', tab T x = Some t'.
+Proof.
+  induction T as [|[y t0] r IH]; intros x t H; [destruct H |].
+  cbn [tab fst snd]. destruct (y =? x) eqn:E; [exists t0; reflexivity |].
+  destruct H as [H | H]; [injection H as -> ->; rewrite Z.eqb_refl in E; discriminate E | exact (IH x t H)].
+Qed.
+
+(* As many trees as bodies: every body has a tree, at the index the imports'
+   count and its place in the code section give. *)
+Theorem bodies_read : forall wasm ss nimp es,
+  module_sections wasm = Some ss -> code_of ss = Some (nimp, es) ->
+  length (module_trees wasm) = length es ->
+  forall k, (k < length es)%nat -> exists t, tab (module_trees wasm) (Z.of_nat nimp + Z.of_nat k) = Some t.
+Proof.
+  intros wasm ss nimp es Es Ec Hlen k Hk.
+  unfold module_trees in Hlen |- *. rewrite Es in Hlen |- *. cbv beta iota zeta in Hlen |- *.
+  rewrite Ec in Hlen |- *.
+  set (g := tree_entry (section_of 1 ss) (section_of 2 ss) (section_of 3 ss) nimp) in *.
+  set (C := combine (seq 0 (length es)) es) in *.
+  assert (Hlen' : length (somes (map g C)) = length C) by (rewrite Hlen; symmetry; apply comb_len).
+  destruct (combine_seq_in _ es 0%nat k Hk) as (e & He).
+  destruct (somes_all _ _ g C Hlen' _ He) as ([key tree] & Eg & Hin).
+  assert (Ek : key = Z.of_nat nimp + Z.of_nat k).
+  { unfold g, tree_entry in Eg. cbn [fst snd] in Eg. destruct (entry_body e); [| discriminate Eg].
+    destruct (tree_of _ _ _ _); [| discriminate Eg]. destruct (incb _); [| discriminate Eg].
+    injection Eg as <- _. reflexivity. }
+  subst key. exact (tab_first _ _ tree Hin).
+Qed.
+
+(* The kernel's row of the two counts, equal: every function the module
+   defines has a tree. *)
+Theorem all_bodies_read : forall wasm q n ss nimp es,
+  a_bodies (all_of wasm q) = (n, n) ->
+  module_sections wasm = Some ss -> code_of ss = Some (nimp, es) ->
+  forall k, (k < length es)%nat -> exists t, tab (module_trees wasm) (Z.of_nat nimp + Z.of_nat k) = Some t.
+Proof.
+  intros wasm q n ss nimp es Hrow Es Ec.
+  rewrite all_bodies in Hrow. injection Hrow as Hb Ht.
+  apply (bodies_read wasm ss nimp es Es Ec). rewrite Ht, <- Hb. unfold bodies_of. rewrite Es, Ec. reflexivity.
+Qed.
+
 Print Assumptions all_print.
 Print Assumptions all_bal.
 Print Assumptions all_ins.
@@ -356,3 +441,5 @@ Print Assumptions all_mnew.
 Print Assumptions all_insstr.
 Print Assumptions all_roomask.
 Print Assumptions all_start.
+Print Assumptions bodies_read.
+Print Assumptions all_bodies_read.
