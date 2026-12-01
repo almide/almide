@@ -237,17 +237,28 @@ Qed.
 Definition bals_all (wasm : list Z) (fs : list (Z * Z * Z)) : list (Z * Z * Z * bool) :=
   let MT := module_trees wasm in
   let same := fun (t0 : list node) (g : Z) =>
-              match tab MT g with Some t => tree_eqb t t0 | None => false end in
+              (0 <=? g) && match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => (fst (fst c), snd (fst c), snd c,
                  same (bal_tree (snd (fst c)) (snd c)) (fst (fst c))
                  && same (rot_tree 44 40) (snd (fst c)) && same (rot_tree 40 44) (snd c))) fs.
 
+(* A function the list names: its index is not negative (a direct call's
+   index), and the tree the kernel reads for it is the one compared with. *)
+Lemma tab_at : forall wasm g t0,
+  (0 <=? g) && match tab (module_trees wasm) g with Some t => tree_eqb t t0 | None => false end = true ->
+  0 <= g /\ tab (module_trees wasm) g = Some t0.
+Proof.
+  intros wasm g t0 H. apply andb_true_iff in H. destruct H as [H0 H]. apply Z.leb_le in H0.
+  split; [exact H0 |].
+  destruct (tab (module_trees wasm) g) as [t|] eqn:Et; [| discriminate H].
+  apply tree_eqb_eq in H. subst t. reflexivity.
+Qed.
+
 Lemma tab_is : forall wasm g t0,
-  match tab (module_trees wasm) g with Some t => tree_eqb t t0 | None => false end = true ->
+  (0 <=? g) && match tab (module_trees wasm) g with Some t => tree_eqb t t0 | None => false end = true ->
   module_tree wasm g = Some t0.
 Proof.
-  intros wasm g t0 H. destruct (tab (module_trees wasm) g) as [t|] eqn:Et; [| discriminate H].
-  apply tree_eqb_eq in H. subst t.
+  intros wasm g t0 H. destruct (tab_at wasm g t0 H) as [_ Et].
   exact (module_trees_sound wasm g _ (tab_in (module_trees wasm) g _ Et)).
 Qed.
 

@@ -347,7 +347,7 @@ Qed.
 
 Definition cmps_all (wasm : list Z) (fs : list Z) : list (Z * bool) :=
   let MT := module_trees wasm in
-  map (fun f => (f, match tab MT f with Some t => tree_eqb t cmp_tree | None => false end)) fs.
+  map (fun f => (f, (0 <=? f) && match tab MT f with Some t => tree_eqb t cmp_tree | None => false end)) fs.
 
 Theorem cmps_all_sound : forall wasm fs f,
   In (f, true) (cmps_all wasm fs) -> module_cmps wasm f.

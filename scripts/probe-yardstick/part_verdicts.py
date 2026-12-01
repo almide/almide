@@ -55,9 +55,9 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "say": "the routine a string is printed through (proofs/GuardPartSay.v, `say_hands`, `say_halts`)",
         "bal": "the routine that balances a node of the keyed table's tree (proofs/GuardPartBal.v, `bal_ends`, `bal_halts`; its two callees the two rotations)",
         "ins": "the routine that puts a key in the keyed table's tree (proofs/GuardPartIns.v, `ins_ends`, `ins_halts`; its last callee the balancing routine)",
-        "push8": "the routine that adds an eight-byte value to a list (proofs/GuardPartPush8.v, `push8_ends`, `push8_halts`; the routine it has copy the elements the copying routine)",
+        "push8": "the routine that adds an eight-byte value to a list (proofs/GuardPartPush8.v, `push8_ends`, `push8_halts`; the routine it has copy the elements the copying routine, and that call followed into the copying routine's own run: proofs/GuardPartGrow.v, `push8s_all_grown`)",
         "mset": "the routine that puts an entry's key in a keyed table (proofs/GuardPartMSet.v, `mset_ends`, `mset_halts`; its last callee the insert routine)",
-        "resv": "the routine that makes room in a list (proofs/GuardPartResv.v, `resv_ends`, `resv_halts`; the routine it has copy the elements the copying routine)",
+        "resv": "the routine that makes room in a list (proofs/GuardPartResv.v, `resv_ends`, `resv_halts`; the routine it has copy the elements the copying routine, and that call followed into the copying routine's own run: proofs/GuardPartGrow.v, `resvs_all_grown`)",
         "cmp": "the routine that orders two strings (proofs/GuardPartCmp.v, `cmp_runs`, `cmp_ends`: followed forwards, loop and all)"}
 
 
@@ -90,6 +90,7 @@ def main():
         if len(t) == 6:
             asked[t[0]].append((t[1], t[2], int(t[3]), int(t[4]), int(t[5])))
     tot = collections.Counter()
+    base_true = {}                               # goal -> {(kind, function)} answered `true` as shipped
     outs = {k: open(f"{d}/bodies-{k}.tsv", "w", encoding="utf-8") for k in KINDS}
     for goal in sorted(asked):
         rc, ans = answers(d, goal)
@@ -99,6 +100,7 @@ def main():
             tot["asked in a module with no answer"] += len(asked[goal])
             continue
         tot["accepted"] += 1
+        base_true[goal] = {kf for kf, v in ans.items() if v is True}
         for label, kind, f, k, acc in asked[goal]:
             tot[(kind, "asked")] += 1
             tot[(kind, "asked accesses")] += acc
@@ -139,6 +141,19 @@ def main():
                     continue
                 if int(j) < 5:
                     if kind in SOLO:
+                        # this routine's own body is as it shipped here; the bodies of the routines it is
+                        # compared WITH (the rotations, the copying routine) are the ones changed
+                        was = base_true.get(base, set())
+                        if (kind, f) in was:
+                            c[(kind, "callee", "made")] += 1
+                            if rc != "0":
+                                c[(kind, "callee", "no answer")] += 1
+                            elif ans.get((kind, f)) is True:
+                                c[(kind, "callee", "still")] += 1
+                            elif ans.get((kind, f)) is False:
+                                c[(kind, "callee", "refused")] += 1
+                            else:
+                                c[(kind, "callee", "no answer")] += 1
                         continue
                     name = KINDS[kind][int(j)]
                 else:
@@ -164,6 +179,17 @@ def main():
                     print(f"   {kind:<8} {name:<16} {c[(kind, name, 'made')]:>6} {c[(kind, name, 'refused')]:>8} "
                           f"{c[(kind, name, 'still')]:>18} {c[(kind, name, 'no answer')]:>10}")
         print(f"   changes still read as the routine: {bad}")
+        print("== the other direction: a routine's own body as it shipped, the bodies of the routines it is compared with "
+              "(the rotations, the copying routine) changed by one byte; asked of the functions the kernel answered "
+              "`true` for in the module as it shipped")
+        print(f"   {'routine':<8} {'made':>6} {'refused':>8} {'STILL THE ROUTINE':>18} {'no answer':>10}")
+        still = 0
+        for kind in SOLO:
+            if c[(kind, "callee", "made")]:
+                print(f"   {kind:<8} {c[(kind, 'callee', 'made')]:>6} {c[(kind, 'callee', 'refused')]:>8} "
+                      f"{c[(kind, 'callee', 'still')]:>18} {c[(kind, 'callee', 'no answer')]:>10}")
+                still += c[(kind, "callee", "still")]
+        print(f"   still read as the routine though a routine it is compared with was changed: {still}")
     return 1 if bad else 0
 
 

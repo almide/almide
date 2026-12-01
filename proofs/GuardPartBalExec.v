@@ -200,21 +200,19 @@ Print Assumptions bal_turns.
    the module -- its trees the ones the kernel reads from its bytes -- that
    follows calls two deep. *)
 Theorem bals_all_turns : forall wasm fs f ra rb,
-  In (f, ra, rb, true) (bals_all wasm fs) -> 0 <= ra -> 0 <= rb ->
+  In (f, ra, rb, true) (bals_all wasm fs) ->
   forall uo bo tbl d Or fuel s tr o,
     exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel s tr o -> cstk s = [] ->
     forall s', outst o s' -> bal_turned (cloc s) (cmem s) (cglo s) o s'.
 Proof.
-  intros wasm fs f ra rb H Ha0 Hb0 uo bo tbl d Or fuel s tr o He Hs s' Hs'.
+  intros wasm fs f ra rb H uo bo tbl d Or fuel s tr o He Hs s' Hs'.
   unfold bals_all in H. cbv zeta in H.
   apply in_map_iff in H. destruct H as ([[f' ra'] rb'] & E & _). cbn [fst snd] in E. injection E as -> -> -> E.
   apply andb_true_iff in E. destruct E as [E E3]. apply andb_true_iff in E. destruct E as [E1 E2].
-  assert (T : forall g t0, match tab (module_trees wasm) g with Some t => tree_eqb t t0 | None => false end = true ->
-                           tab (module_trees wasm) g = Some t0).
-  { intros g t0 Hg. destruct (tab (module_trees wasm) g) as [t|]; [| discriminate Hg].
-    apply tree_eqb_eq in Hg. subst t. reflexivity. }
+  destruct (tab_at wasm f _ E1) as [_ T1]. destruct (tab_at wasm ra _ E2) as [Ha0 T2].
+  destruct (tab_at wasm rb _ E3) as [Hb0 T3].
   exact (bal_turns uo bo (tab (module_trees wasm)) tbl f ra rb d Or fuel s tr o
-           (T f _ E1) (T ra _ E2) (T rb _ E3) Ha0 Hb0 He Hs s' Hs').
+           T1 T2 T3 Ha0 Hb0 He Hs s' Hs').
 Qed.
 
 Print Assumptions bals_all_turns.

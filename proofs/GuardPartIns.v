@@ -206,7 +206,7 @@ Definition icand : Type := (Z * Z * Z * Z * Z)%type.
 Definition inss_all (wasm : list Z) (cs : list icand) : list (icand * bool) :=
   let MT := module_trees wasm in
   let same := fun (t0 : list node) (g : Z) =>
-              match tab MT g with Some t => tree_eqb t t0 | None => false end in
+              (0 <=? g) && match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => match c with
                 | (f, cmp, bal, ra, rb) =>
                     (c, same (ins_tree cmp f bal) f && same (bal_tree ra rb) bal

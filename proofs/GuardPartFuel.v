@@ -246,6 +246,39 @@ Proof.
   - exfalso. exact (Hl eq_refl).
 Qed.
 
+(* An `if` whose chosen arm's run is known, then the rest. *)
+Theorem run_if_then : forall pos res he thn els rest loc c st mem glo ev f t o,
+  run uo bo O f (if u32 c =? 0 then els else thn) (mkC loc [] mem glo ev) = (t, o) -> o <> OFuel ->
+  (forall s1, leave res st o = ONext s1 ->
+     exists f' t2 o2, run uo bo O f' rest s1 = (t2, o2) /\ o2 <> OFuel) ->
+  exists F tr o', run uo bo O F (NIf pos res he thn els :: rest) (mkC loc (c :: st) mem glo ev) = (tr, o')
+    /\ o' <> OFuel
+    /\ match leave res st o with
+       | ONext s1 => exists f' t2, run uo bo O f' rest s1 = (t2, o')
+       | o1 => o' = o1
+       end.
+Proof.
+  intros pos res he thn els rest loc c st mem glo ev f t o Eb Ho Hrest.
+  assert (Hl : leave res st o <> OFuel) by (intros Hc; apply leave_fuel in Hc; exact (Ho Hc)).
+  destruct (leave res st o) as [s1 | l s1 | s1 | |] eqn:El.
+  - destruct (Hrest s1 eq_refl) as (f' & t2 & o2 & Er & Ho2).
+    pose (G := Nat.max f f').
+    exists (S G). eexists. exists o2. split; [| split; [exact Ho2 | exists f', t2; exact Er]].
+    cbn [run node_run cstk].
+    change (with_stk (mkC loc (c :: st) mem glo ev) []) with (mkC loc [] mem glo ev). rewrite (run_le f G _ _ t o Eb Ho ltac:(unfold G; lia)). rewrite El.
+    rewrite (run_le f' G _ _ t2 o2 Er Ho2 ltac:(unfold G; lia)). reflexivity.
+  - exists (S f). eexists. exists (OBr l s1). split; [| split; [discriminate | reflexivity]].
+    cbn [run node_run cstk].
+    change (with_stk (mkC loc (c :: st) mem glo ev) []) with (mkC loc [] mem glo ev). rewrite Eb, El. reflexivity.
+  - exists (S f). eexists. exists (ORet s1). split; [| split; [discriminate | reflexivity]].
+    cbn [run node_run cstk].
+    change (with_stk (mkC loc (c :: st) mem glo ev) []) with (mkC loc [] mem glo ev). rewrite Eb, El. reflexivity.
+  - exists (S f). eexists. exists OTrap. split; [| split; [discriminate | reflexivity]].
+    cbn [run node_run cstk].
+    change (with_stk (mkC loc (c :: st) mem glo ev) []) with (mkC loc [] mem glo ev). rewrite Eb, El. reflexivity.
+  - exfalso. exact (Hl eq_refl).
+Qed.
+
 End Fuel.
 
 Print Assumptions run_mono.
@@ -254,3 +287,4 @@ Print Assumptions loop_forward.
 Print Assumptions run_free_then.
 Print Assumptions run_free_stop.
 Print Assumptions run_block_then.
+Print Assumptions run_if_then.

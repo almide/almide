@@ -221,7 +221,7 @@ Definition rcand : Type := (Z * Z * Z * Z * Z * Z)%type.
 Definition resvs_all (wasm : list Z) (cs : list rcand) : list (rcand * bool) :=
   let MT := module_trees wasm in
   let same := fun (t0 : list node) (h : Z) =>
-              match tab MT h with Some t => tree_eqb t t0 | None => false end in
+              (0 <=? h) && match tab MT h with Some t => tree_eqb t t0 | None => false end in
   map (fun c => match c with
                 | (f, al, cp, ex, dc, g) => (c, same (resv_tree al cp ex dc g) f && same copy_tree cp)
                 end) cs.
