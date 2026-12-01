@@ -302,14 +302,14 @@ Proof using Hm Hf Hb Hra Hrb Hc Hcc Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Ha
   { change (word G (u32 t + 8) <= 65520). rewrite (word_ext G mem (u32 t + 8)); [exact Hcap |].
     intros x Hx. rewrite HG by lia. apply HA; lia. }
   destruct (free_small_runs uo bo O0 loc_f [] G gA 0%nat Hclz Hcapf (S (wts free_tree)) ltac:(lia))
-    as (trf & of & sf & Rf & Outf & Mf & Gf & Ef).
+    as (trf & ofr & sf & Rf & Outf & Mf & Gf & Ef).
   set (Fm := if fr_tiny G t then G else fr_mem uo G t).
   change (cmem sf = Fm) in Mf.
   assert (HFm : forall z, ~ (u32 t + 12 <= z < u32 t + 16) -> ~ (48 <= z < 100) -> Fm z = G z).
   { intros z H1 H2.
-    pose proof (free_small_block uo bo O0 (S (wts free_tree)) (mkC loc_f [] G gA 0%nat) trf of Hclz Hcapf Rf)
+    pose proof (free_small_block uo bo O0 (S (wts free_tree)) (mkC loc_f [] G gA 0%nat) trf ofr Hclz Hcapf Rf)
       as Hsm.
-    destruct (free_writes uo bo O0 (S (wts free_tree)) (mkC loc_f [] G gA 0%nat) trf of Rf Hsm z H1 H2)
+    destruct (free_writes uo bo O0 (S (wts free_tree)) (mkC loc_f [] G gA 0%nat) trf ofr Rf Hsm z H1 H2)
       as [_ Fz].
     rewrite <- Mf. exact (Fz sf Outf). }
   (* 3. the new table, in the memory the insert routine is called in *)
@@ -391,7 +391,7 @@ Proof using Hm Hf Hb Hra Hrb Hc Hcc Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Ha
       pose proof (only_glo tr0 75%nat y' _ Hy G2') as Yg.
       split; [rewrite Ys; cbn [length]; lia |].
       left. split; [exact Hdc0 |].
-      exists O0, (S (wts free_tree)), (mkC loc_f [] G gA 0%nat), trf, of, sf.
+      exists O0, (S (wts free_tree)), (mkC loc_f [] G gA 0%nat), trf, ofr, sf.
       split; [| split; [| split; [exact Outf |]]].
       * cbn [exec_r]. exists free_tree. split; [exact Hdc |]. split; [exact Rf |].
         intros q0 x0 np0 nr0 y0 Hc0'. destruct Hc0'.

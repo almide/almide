@@ -168,7 +168,7 @@ Proof using Hdc Hid Hfr Hfr0 Hclz.
   { change (word Md (u32 l + 8) <= 65520). rewrite (word_ext Md mem (u32 l + 8)); [exact Hcap |].
     intros x Hx. unfold Md, dec_mem. apply stored_out. lia. }
   destruct (free_small_runs uo bo O0 loc_f [] Md glo 0%nat Hclz Hcapf (S (wts free_tree)) ltac:(lia))
-    as (trf & of & sf & Rf & Outf & _).
+    as (trf & ofr & sf & Rf & Outf & _).
   set (Od := mkO (fun _ : nat => cmem sf) (fun _ : nat => cglo sf) (fun (_ _ : nat) => 0)).
   destruct (dec_runs Od g ex fr loc [] mem glo ev Hlive (S (wts (dec_tree g ex fr))) ltac:(lia))
     as (tr0 & o & s' & Hrun & Outd & C28 & Cs).
@@ -190,7 +190,7 @@ Proof using Hdc Hid Hfr Hfr0 Hclz.
       pose proof (only_glo tr0 46%nat y' _ Hy G1) as Yg.
       split; [rewrite Ys; cbn [length]; lia |].
       left. split; [exact Hfr0 |].
-      exists O0, (S (wts free_tree)), (mkC loc_f [] Md glo 0%nat), trf, of, sf.
+      exists O0, (S (wts free_tree)), (mkC loc_f [] Md glo 0%nat), trf, ofr, sf.
       split; [| split; [| split; [exact Outf |]]].
       * cbn [exec_r]. exists free_tree. split; [exact Hfr |]. split; [exact Rf |].
         intros q0 x0 np0 nr0 y0 Hc0'. destruct Hc0'.
