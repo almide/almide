@@ -30,9 +30,9 @@
                         - the function called to give the old table up has
                           the free routine's tree, `i32.clz` means the count
                           of leading zeros, and the old table's capacity word
-                          is at most 65520 (then GuardFreeRun.v's
-                          `free_small_block`: its run takes no large-list
-                          path);
+                          is at most 65524 (then GuardPartFreeTop.v's
+                          `free_small_block_top`: its run takes no
+                          large-list path);
                         - the block answered, `r`, lies in the address space
                           for twice the room, both blocks lie at 100 or
                           above, and the new block lies wholly below the old
@@ -71,7 +71,7 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardFreeRun GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
+  GuardWasmFrame GuardFreeRun GuardPartFreeTop GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
   GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
   GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval
   GuardPartBal GuardPartRepos GuardPartBalExec GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv
@@ -172,7 +172,7 @@ Theorem mset_grow_heap : forall rhom fm d Or fuel s tr o,
   alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
   arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
   (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-  word (cmem s) (u32 t + 8) <= 65520 ->
+  word (cmem s) (u32 t + 8) <= 65524 ->
   tab_room (c + 1) r (cmem s') /\ cstk s' = [r] /\ ms_cap (cmem s') r = 2 * c
   /\ (forall a, ~ inblock (2 * c) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
         ~ (48 <= a < 100) -> cmem s' a = cmem s a).
@@ -220,8 +220,8 @@ Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0 Haw Hdc Hdc0 Hclz.
     change (Z.of_nat 0) with 0 in L0.
     assert (Em' : cmem s0 = G) by (rewrite Em; exact Y2m).
     assert (Hsm : forall y, ~ In (free_large, y) tr0).
-    { apply (free_small_block uo bo O' fuel' s0 tr0 o0 Hclz); [| exact Hrun0].
-      change (word (cmem s0) (u32 (cloc s0 0) + 8) <= 65520). rewrite L0, Em'.
+    { apply (free_small_block_top uo bo O' fuel' s0 tr0 o0 Hclz); [| exact Hrun0].
+      change (word (cmem s0) (u32 (cloc s0 0) + 8) <= 65524). rewrite L0, Em'.
       rewrite (word_ext G (cmem s) (u32 t + 8)); [exact Hcap |].
       intros x Hx. apply HG; lia. }
     intros z Hz1 Hz2.
@@ -259,7 +259,7 @@ Theorem msets_whole_grow_heap : forall wasm cs f al dc ins cmp bal ra rb,
     alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word (cmem s) (u32 t + 8) <= 65520 ->
+    word (cmem s) (u32 t + 8) <= 65524 ->
     tab_room (c + 1) r (cmem s') /\ cstk s' = [r] /\ ms_cap (cmem s') r = 2 * c
     /\ (forall a, ~ inblock (2 * c) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
           ~ (48 <= a < 100) -> cmem s' a = cmem s a).
@@ -303,7 +303,7 @@ Theorem msets_heap_grow : forall wasm cs f al dc ins cmp bal ra rb,
     alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word (cmem s) (u32 t + 8) <= 65520 ->
+    word (cmem s) (u32 t + 8) <= 65524 ->
     tab_room (c + 1) r (cmem s') /\ cstk s' = [r] /\ ms_cap (cmem s') r = 2 * c
     /\ (forall a, ~ inblock (2 * c) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
           ~ (48 <= a < 100) -> cmem s' a = cmem s a).

@@ -2,8 +2,9 @@
    THERE IS such a run, and what it ends in.
 
    GuardFreeRun.v says where a run of the free routine's tree writes if it
-   keeps off the large list's branch, and that it does when the block's
-   capacity word is at most 65520 (`i32.clz` the count of leading zeros).
+   keeps off the large list's branch, and GuardPartFreeTop.v that it does
+   when the block's capacity word is at most 65524 -- a block of any of the
+   thirteen classes (`i32.clz` the count of leading zeros).
    That there is a run that ENDS was not said: the tree has a loop (the walk
    of the large list). Here the two paths that come to no loop are followed
    forwards (GuardPartEvalTame.v):
@@ -16,8 +17,8 @@
                          block at the head.
 
      free_classed        `i32.clz` the count of leading zeros, the capacity
-                         word at most 65520, not under 16: the size has a
-                         class (GuardFreeRun.v's `small_class`).
+                         word at most 65524, not under 16: the size has a
+                         class (GuardPartFreeTop.v's `small_class_top`).
      free_small_evals    under those two premises `evals` of the tree ends in
                          a state -- memory as it was when the size is under
                          16, `fr_mem` otherwise; the globals and the count of
@@ -31,7 +32,7 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardFreeRun GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
+  GuardWasmFrame GuardFreeRun GuardPartFreeTop GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
   GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
   GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval
   GuardPartBal GuardPartRepos GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns.
@@ -45,12 +46,12 @@ Definition fr_mem (uo : Z -> Z -> Z) (m : Z -> Z) (l : Z) : Z -> Z :=
          4 (u32 (al_slot uo (fr_round m l)) + 0) l.
 
 Lemma free_classed : forall uo (bo : Z -> Z -> Z -> Z) m l,
-  clz_means uo -> mle m 4 (u32 l + 8) <= 65520 -> fr_tiny m l = false ->
+  clz_means uo -> mle m 4 (u32 l + 8) <= 65524 -> fr_tiny m l = false ->
   al_classed uo (fr_round m l) = true.
 Proof.
   intros uo bo m l Hclz Hcap Ht.
   pose proof (mload32_range m (u32 l + 8)) as Hr.
-  pose proof (small_class uo bo (mle m 4 (u32 l + 8)) Hclz (conj (proj1 Hr) Hcap)) as S.
+  pose proof (small_class_top uo bo (mle m 4 (u32 l + 8)) Hclz (conj (proj1 Hr) Hcap)) as S.
   cbn [bsem usem] in S.
   unfold fr_tiny, fr_round, add32 in Ht. rewrite Ht in S. specialize (S eq_refl).
   match type of S with
@@ -90,7 +91,7 @@ Ltac fr_pick c H :=
 Definition off49 (tr : trace) : bool := forallb (fun e => negb (Nat.eqb (fst e) 49)) tr.
 
 Theorem free_small_evals : forall loc stk mem glo ev,
-  clz_means uo -> mle mem 4 (u32 (loc 0) + 8) <= 65520 ->
+  clz_means uo -> mle mem 4 (u32 (loc 0) + 8) <= 65524 ->
   exists tr o s',
     evals uo bo O free_tree (mkC loc stk mem glo ev) = (tr, o) /\ outst o s'
     /\ off49 tr = true
@@ -121,7 +122,7 @@ Lemma loops_free : loops free_tree = [49%nat].
 Proof. reflexivity. Qed.
 
 Theorem free_small_runs : forall loc stk mem glo ev,
-  clz_means uo -> mle mem 4 (u32 (loc 0) + 8) <= 65520 ->
+  clz_means uo -> mle mem 4 (u32 (loc 0) + 8) <= 65524 ->
   forall f, (wts free_tree < f)%nat ->
   exists tr o s',
     run uo bo O f free_tree (mkC loc stk mem glo ev) = (tr, o) /\ outst o s'

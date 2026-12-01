@@ -26,7 +26,7 @@
                            block's count (GuardPartDec.v), the function THAT
                            calls last the free routine's tree, `i32.clz`
                            means the count of leading zeros, and the old
-                           list's capacity word is at most 65520;
+                           list's capacity word is at most 65524;
                          - the block answered, `r`, holds the elements and
                            the value within the address space, both blocks
                            lie at 100 or above, and the new block (its header
@@ -195,7 +195,7 @@ Theorem push8_grown_heap : forall f al cp dc ta rhod gd exd fr d Or fuel s tr o,
   alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (p8_newcap (cmem s) l) ->
   u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-  p8_cap (cmem s) l <= 65520 ->
+  p8_cap (cmem s) l <= 65524 ->
   o = ONext s' /\ cstk s' = [r]
   /\ (forall i, 0 <= i < u32 len -> mbyte (cmem s') (u32 r + 12 + i) = mbyte (cmem s) (u32 l + 12 + i))
   /\ (forall j, 0 <= j < 8 -> mbyte (cmem s') (u32 r + 12 + u32 len + j) = (v / 256 ^ j) mod 256)
@@ -256,7 +256,7 @@ Theorem resv_grown_heap : forall f al cp ex dc g ta rhod gd exd fr d Or fuel s t
   alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (rv_newcap (cmem s) l n) ->
   u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-  rv_cap (cmem s) l <= 65520 ->
+  rv_cap (cmem s) l <= 65524 ->
   o = ONext s' /\ cstk s' = [r]
   /\ (forall i, 0 <= i < u32 len -> mbyte (cmem s') (u32 r + 12 + i) = mbyte (cmem s) (u32 l + 12 + i))
   /\ word (cmem s') (u32 r + 4) = u32 len
@@ -335,7 +335,7 @@ Theorem push8s_heap_grown : forall wasm cs f al cp dc,
     alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (p8_newcap (cmem s) l) ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    p8_cap (cmem s) l <= 65520 ->
+    p8_cap (cmem s) l <= 65524 ->
     o = ONext s' /\ cstk s' = [r]
     /\ (forall i, 0 <= i < u32 len -> mbyte (cmem s') (u32 r + 12 + i) = mbyte (cmem s) (u32 l + 12 + i))
     /\ (forall j, 0 <= j < 8 -> mbyte (cmem s') (u32 r + 12 + u32 len + j) = (v / 256 ^ j) mod 256)
@@ -386,7 +386,7 @@ Theorem resvs_heap_grown : forall wasm cs f al cp ex dc g,
     alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (rv_newcap (cmem s) l n) ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    rv_cap (cmem s) l <= 65520 ->
+    rv_cap (cmem s) l <= 65524 ->
     o = ONext s' /\ cstk s' = [r]
     /\ (forall i, 0 <= i < u32 len -> mbyte (cmem s') (u32 r + 12 + i) = mbyte (cmem s) (u32 l + 12 + i))
     /\ word (cmem s') (u32 r + 4) = u32 len

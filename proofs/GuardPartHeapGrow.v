@@ -36,8 +36,11 @@
    Both name the frontier's global as the first one the allocator's tree
    reads and bound the answered block's class from above.
 
-   NOT SAID: the path that grows memory; an old list whose block is of the
-   top class; that the count is the count of references. *)
+   The old list may be a block of any of the thirteen classes, the top one
+   too (GuardPartFreeTop.v).
+
+   NOT SAID: the path that grows memory; that the count is the count of
+   references. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -74,7 +77,7 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
   exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
-    heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) -> cl < 12 ->
+    heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) ->
     12 + u32 (p8_len mem (loc 0)) <= bsz cl ->
     p8_full mem (loc 0) = true -> counted L mem ->
     al_over (p8_newcap mem (loc 0)) = false -> al_classed uo (al_sz (p8_newcap mem (loc 0))) = true ->
@@ -113,13 +116,13 @@ Proof.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
-  intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hcl12 Hfits Hfull Hcn Hov Hcl Hrm.
+  intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hfits Hfull Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].
   pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
   destruct (Hib (u32 (loc 0), cl) (or_introl Hl)) as (Hcl0 & Bl & El).
   unfold bend in El. cbn [fst snd] in Hcl0, Bl, El.
-  pose proof (bsz_range cl Hcl0) as Bcl. pose proof (bsz_small cl ltac:(lia)) as Scl.
+  pose proof (bsz_range cl Hcl0) as Bcl.
   pose proof (Hcapw (u32 (loc 0), cl) Hl) as Ecw. cbn [fst snd] in Ecw.
   pose proof (u32_in (p8_len mem (loc 0))) as Rlen. pose proof (u32_in (loc 0)) as Rl.
   assert (Ecap : p8_cap mem (loc 0) = bsz cl - 12) by exact Ecw.
@@ -129,7 +132,7 @@ Proof.
     as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
-  assert (Hcap65 : p8_cap mem (loc 0) <= 65520) by (rewrite Ecap; lia).
+  assert (Hcap65 : p8_cap mem (loc 0) <= 65524) by (rewrite Ecap; lia).
   destruct (Runs uo bo Env Hclz path loc mem glo ev r Hfull (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto)
               ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65 Hcnt)
     as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & Hend & Hgood & Edec & Smm & Sgg).
@@ -248,7 +251,7 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
   exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
-    heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) -> cl < 12 ->
+    heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) ->
     12 + u32 (rv_len mem (loc 0)) <= bsz cl ->
     rv_short mem (loc 0) (loc 1) = true -> rv_shared mem (loc 0) = false -> counted L mem ->
     al_over (rv_newcap mem (loc 0) (loc 1)) = false ->
@@ -287,13 +290,13 @@ Proof.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
-  intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hcl12 Hfits Hshort Hsh Hcn Hov Hcl Hrm.
+  intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hfits Hshort Hsh Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].
   pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
   destruct (Hib (u32 (loc 0), cl) (or_introl Hl)) as (Hcl0 & Bl & El).
   unfold bend in El. cbn [fst snd] in Hcl0, Bl, El.
-  pose proof (bsz_range cl Hcl0) as Bcl. pose proof (bsz_small cl ltac:(lia)) as Scl.
+  pose proof (bsz_range cl Hcl0) as Bcl.
   pose proof (Hcapw (u32 (loc 0), cl) Hl) as Ecw. cbn [fst snd] in Ecw.
   pose proof (u32_in (rv_len mem (loc 0))) as Rlen. pose proof (u32_in (loc 0)) as Rl.
   assert (Ecap : rv_cap mem (loc 0) = bsz cl - 12) by exact Ecw.
@@ -302,7 +305,7 @@ Proof.
     as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
-  assert (Hcap65 : rv_cap mem (loc 0) <= 65520) by (rewrite Ecap; lia).
+  assert (Hcap65 : rv_cap mem (loc 0) <= 65524) by (rewrite Ecap; lia).
   destruct (Runs uo bo Env Hclz path loc mem glo ev r Hshort (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto)
               ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65 Hsh Hcnt)
     as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & Hend & Hgood & Edec & Smm & Sgg).

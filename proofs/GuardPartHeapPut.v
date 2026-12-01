@@ -29,9 +29,11 @@
    (GuardPartHeapCount.v): at least one before, at least one after, the
    answered block's count one.
 
-   NOT SAID: the path that grows memory; a table whose block is of the top
-   class (the free routine's theorem asks the capacity word at most 65520);
-   a new table past a size class (65536 bytes). *)
+   The old table may be a block of any of the thirteen classes, the top one
+   too (GuardPartFreeTop.v).
+
+   NOT SAID: the path that grows memory; a new table past a size class
+   (65536 bytes). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -110,7 +112,7 @@ Theorem module_put_full_heap : forall wasm cs fs f al dc ins cmp bal ra rb,
   exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F ct t mem c path loc glo ev,
-    heap_inv B L F mem (u32 (glo gl)) -> L (u32 t, ct) -> ct < 12 -> 36 + 16 * (c + 1) <= bsz ct ->
+    heap_inv B L F mem (u32 (glo gl)) -> L (u32 t, ct) -> 36 + 16 * (c + 1) <= bsz ct ->
     tab_inv c t mem -> loc 0 = t -> ms_room mem t = false ->
     al_over (ms_size mem t) = false -> al_classed uo (al_sz (ms_size mem t)) = true ->
     (al_head uo mem (al_sz (ms_size mem t)) = 0 ->
@@ -145,13 +147,13 @@ Proof.
   destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hgl & Hrun).
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
-  intros uo bo tbl Env Tgt Hclz B L F ct t mem c path loc glo ev Inv Hl Hct Hfits TInv Ht Hroom Hov Hcl Hrm.
+  intros uo bo tbl Env Tgt Hclz B L F ct t mem c path loc glo ev Inv Hl Hfits TInv Ht Hroom Hov Hcl Hrm.
   destruct (full_count c t mem TInv Hroom) as [Ecap C1].
   pose proof TInv as (HT & _ & _ & HB). rewrite Ecap in HB.
   destruct (tree_tab_ok c t HB c mem ltac:(lia) HT) as [Tok Rk].
   pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
   destruct (Hib (u32 t, ct) (or_introl Hl)) as (Hct0 & Bt & Et). unfold bend in Et. cbn [fst snd] in Hct0, Bt, Et.
-  pose proof (bsz_range ct Hct0) as Bct. pose proof (bsz_small ct ltac:(lia)) as Sct.
+  pose proof (bsz_range ct Hct0) as Bct.
   pose proof (Hcapw (u32 t, ct) Hl) as Ecw. cbn [fst snd] in Ecw.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   assert (Usz : u32 (ms_size mem t) = 24 + 16 * (2 * c + 1)).
@@ -162,7 +164,7 @@ Proof.
   assert (Fp : arr_fits (2 * c) r) by (unfold arr_fits; lia).
   pose proof (Hlive (u32 t, ct) Hl) as Ot. unfold off, bend in Ot. cbn [fst snd] in Ot.
   assert (Hab : u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) by lia.
-  assert (Hcapw' : word mem (u32 t + 8) <= 65520) by (rewrite Ecw; lia).
+  assert (Hcapw' : word mem (u32 t + 8) <= 65524) by (rewrite Ecw; lia).
   assert (Ht100 : 100 <= u32 t) by lia.
   destruct (Full uo bo Env Hclz t mem c (fun j => Z.to_nat (fld mem t j 48)) path loc glo ev r
               Tok Ecap HB Rk Ht Hroom (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto) Fp H100 Ht100 Hab Hcapw')

@@ -59,7 +59,7 @@ Hypothesis Hclz : clz_means uo.
 
 Theorem dec_exec_s : forall d path loc mem glo ev,
   rv_below glo g (loc 0) = true \/ dc_none mem (loc 0) = false ->
-  word mem (u32 (loc 0) + 8) <= 65520 ->
+  word mem (u32 (loc 0) + 8) <= 65524 ->
   exists Od fuel tr o sf,
     exec_s uo bo trees Env (S (S d)) path dc Od fuel (mkC loc [] mem glo ev) tr o /\ outst o sf
     /\ cmem sf = dec_end uo glo g mem (loc 0) /\ cglo sf = glo.
@@ -69,8 +69,8 @@ Proof using Hdc Hid Hfr Hfr0 Hclz.
   set (Md := dec_mem mem l).
   set (O0 := mkO (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0)).
   set (loc_f := floc 1 [l]).
-  assert (Hcapf : mle Md 4 (u32 (loc_f 0) + 8) <= 65520).
-  { change (word Md (u32 l + 8) <= 65520). rewrite (word_ext Md mem (u32 l + 8)); [exact Hcap |].
+  assert (Hcapf : mle Md 4 (u32 (loc_f 0) + 8) <= 65524).
+  { change (word Md (u32 l + 8) <= 65524). rewrite (word_ext Md mem (u32 l + 8)); [exact Hcap |].
     intros x Hx. unfold Md, dec_mem. apply stored_out. lia. }
   destruct (free_small_runs uo bo O0 loc_f [] Md glo 0%nat Hclz Hcapf (S (wts free_tree)) ltac:(lia))
     as (trf & ofr & sf & Rf & Outf & Mf & Gf & _).
@@ -145,7 +145,7 @@ Theorem push8_full_strict : forall f path loc mem glo ev r,
   quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
   u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-  p8_cap mem l <= 65520 -> dc_none mem l = false ->
+  p8_cap mem l <= 65524 -> dc_none mem l = false ->
   exists d Or fuel tr s',
     exec_s uo bo trees Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -193,7 +193,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   destruct (dec_exec_s uo bo trees Env dc gd exd fr rhod Hdc Hid Hfr Hfr0 Hclz 0%nat (S (S ev) :: path) loc_d M3 gA 0%nat
               ltac:(right; change (dc_none M3 l = false); unfold dc_none, dc_left;
                     rewrite (word_ext M3 mem (u32 l + 0)) by (intros x Hx; apply HM3; lia); exact Hcnt)
-              ltac:(change (word M3 (u32 l + 8) <= 65520);
+              ltac:(change (word M3 (u32 l + 8) <= 65524);
                     rewrite (word_ext M3 mem (u32 l + 8)) by (intros x Hx; apply HM3; lia); exact Hcap))
     as (Od & fd & trd & od & sd & Exd & Outd & Emd & Egd).
   (* the answers: the ends of the three *)
@@ -274,7 +274,7 @@ Theorem resv_short_strict : forall f ex g path loc mem glo ev r,
   quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
   u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-  rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+  rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
   exists d Or fuel tr s',
     exec_s uo bo trees Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -336,7 +336,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   destruct (dec_exec_s uo bo trees Env dc gd exd fr rhod Hdc Hid Hfr Hfr0 Hclz 0%nat (S (S ev) :: path) loc_d M2 gA 0%nat
               ltac:(right; change (dc_none M2 l = false); unfold dc_none, dc_left;
                     rewrite (word_ext M2 mem (u32 l + 0)) by (intros x Hx; apply HM2; lia); exact Hcnt)
-              ltac:(change (word M2 (u32 l + 8) <= 65520);
+              ltac:(change (word M2 (u32 l + 8) <= 65524);
                     rewrite (word_ext M2 mem (u32 l + 8)) by (intros x Hx; apply HM2; lia); exact Hcap))
     as (Od & fd & trd & od & sd & Exd & Outd & Emd & Egd).
   (* the answers: the ends of the three *)
@@ -427,7 +427,7 @@ Theorem push8s_heap_strict : forall wasm cs f al cp dc,
     quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    p8_cap mem l <= 65520 -> dc_none mem l = false ->
+    p8_cap mem l <= 65524 -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_s uo bo (tab (module_trees wasm)) Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -468,7 +468,7 @@ Theorem module_push8_runs : forall wasm cs f al cp dc,
     quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    p8_cap mem l <= 65520 -> dc_none mem l = false ->
+    p8_cap mem l <= 65524 -> dc_none mem l = false ->
     exists d tr s' F,
       (forall fuel, (F <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
@@ -511,7 +511,7 @@ Theorem resvs_heap_strict : forall wasm cs f al cp ex dc g,
     quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+    rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_s uo bo (tab (module_trees wasm)) Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -552,7 +552,7 @@ Theorem module_resv_runs : forall wasm cs f al cp ex dc g,
     quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+    rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
     exists d tr s' F,
       (forall fuel, (F <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)

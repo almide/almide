@@ -20,7 +20,7 @@
                         block, in the memory with the count written.
      dec_exec           so THERE IS an execution of it that follows its call
                         of the free routine (GuardPartFreeRuns.v's run), the
-                        block's capacity word at most 65520 and `i32.clz` the
+                        block's capacity word at most 65524 and `i32.clz` the
                         count of leading zeros.
      push8_glos, resv_glos
                         the globals at the two routines' calls.
@@ -155,7 +155,7 @@ Hypothesis Hclz : clz_means uo.
 
 Theorem dec_exec : forall d loc mem glo ev,
   rv_below glo g (loc 0) = true \/ dc_none mem (loc 0) = false ->
-  word mem (u32 (loc 0) + 8) <= 65520 ->
+  word mem (u32 (loc 0) + 8) <= 65524 ->
   exists Od fuel tr o sf,
     exec_r uo bo trees tbl (S (S d)) dc Od fuel (mkC loc [] mem glo ev) tr o /\ outst o sf.
 Proof using Hdc Hid Hfr Hfr0 Hclz.
@@ -164,8 +164,8 @@ Proof using Hdc Hid Hfr Hfr0 Hclz.
   set (Md := dec_mem mem l).
   set (O0 := mkO (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0)).
   set (loc_f := fun i : Z => if i =? 0 then l else 0).
-  assert (Hcapf : mle Md 4 (u32 (loc_f 0) + 8) <= 65520).
-  { change (word Md (u32 l + 8) <= 65520). rewrite (word_ext Md mem (u32 l + 8)); [exact Hcap |].
+  assert (Hcapf : mle Md 4 (u32 (loc_f 0) + 8) <= 65524).
+  { change (word Md (u32 l + 8) <= 65524). rewrite (word_ext Md mem (u32 l + 8)); [exact Hcap |].
     intros x Hx. unfold Md, dec_mem. apply stored_out. lia. }
   destruct (free_small_runs uo bo O0 loc_f [] Md glo 0%nat Hclz Hcapf (S (wts free_tree)) ltac:(lia))
     as (trf & ofr & sf & Rf & Outf & _).
@@ -344,7 +344,7 @@ Theorem push8_full_runs : forall f loc mem glo ev r,
   quiet_alloc uo bo ta mem glo (p8_newcap mem l) r ->
   u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-  p8_cap mem l <= 65520 -> dc_none mem l = false ->
+  p8_cap mem l <= 65524 -> dc_none mem l = false ->
   exists d Or fuel tr s',
     exec_r uo bo trees tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -383,7 +383,7 @@ Proof using Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   destruct (dec_exec uo bo trees tbl dc gd exd fr rhod Hdc Hid Hfr Hfr0 Hclz 0%nat loc_d M3 gA 0%nat
               ltac:(right; change (dc_none M3 l = false); unfold dc_none, dc_left;
                     rewrite (word_ext M3 mem (u32 l + 0)) by (intros x Hx; apply HM3; lia); exact Hcnt)
-              ltac:(change (word M3 (u32 l + 8) <= 65520);
+              ltac:(change (word M3 (u32 l + 8) <= 65524);
                     rewrite (word_ext M3 mem (u32 l + 8)) by (intros x Hx; apply HM3; lia); exact Hcap))
     as (Od & fd & trd & od & sd & Exd & Outd).
   (* the answers: the ends of the three *)
@@ -474,7 +474,7 @@ Theorem resv_short_runs : forall f ex g loc mem glo ev r,
   quiet_alloc uo bo ta mem glo (rv_newcap mem l n) r ->
   u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-  rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+  rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
   exists d Or fuel tr s',
     exec_r uo bo trees tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -527,7 +527,7 @@ Proof using Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   destruct (dec_exec uo bo trees tbl dc gd exd fr rhod Hdc Hid Hfr Hfr0 Hclz 0%nat loc_d M2 gA 0%nat
               ltac:(right; change (dc_none M2 l = false); unfold dc_none, dc_left;
                     rewrite (word_ext M2 mem (u32 l + 0)) by (intros x Hx; apply HM2; lia); exact Hcnt)
-              ltac:(change (word M2 (u32 l + 8) <= 65520);
+              ltac:(change (word M2 (u32 l + 8) <= 65524);
                     rewrite (word_ext M2 mem (u32 l + 8)) by (intros x Hx; apply HM2; lia); exact Hcap))
     as (Od & fd & trd & od & sd & Exd & Outd).
   (* the answers: the ends of the three *)
@@ -676,7 +676,7 @@ Theorem push8s_heap_runs : forall wasm cs f al cp dc,
     quiet_alloc uo bo ta mem glo (p8_newcap mem l) r ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    p8_cap mem l <= 65520 -> dc_none mem l = false ->
+    p8_cap mem l <= 65524 -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -716,7 +716,7 @@ Theorem push8s_heap_pushed : forall wasm cs f al cp dc,
     quiet_alloc uo bo ta mem glo (p8_newcap mem l) r ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    p8_cap mem l <= 65520 -> dc_none mem l = false ->
+    p8_cap mem l <= 65524 -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -762,7 +762,7 @@ Theorem push8s_heap_bump : forall wasm cs f al cp dc,
     al_wrap uo p sz = false -> al_short uo msz p sz = false ->
     u32 p + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 p -> 100 <= u32 l ->
     (u32 p + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 p /\ u32 l + 16 <= u32 p)) ->
-    p8_cap mem l <= 65520 -> dc_none mem l = false ->
+    p8_cap mem l <= 65524 -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [p] /\ cev s' = S (S (S ev))
@@ -800,7 +800,7 @@ Theorem resvs_heap_runs : forall wasm cs f al cp ex dc g,
     quiet_alloc uo bo ta mem glo (rv_newcap mem l n) r ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+    rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -839,7 +839,7 @@ Theorem resvs_heap_roomed : forall wasm cs f al cp ex dc g,
     quiet_alloc uo bo ta mem glo (rv_newcap mem l n) r ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+    rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -883,7 +883,7 @@ Theorem resvs_heap_bump : forall wasm cs f al cp ex dc g,
     al_wrap uo p sz = false -> al_short uo msz p sz = false ->
     u32 p + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 p -> 100 <= u32 l ->
     (u32 p + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 p /\ u32 l + 16 <= u32 p)) ->
-    rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+    rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [p] /\ cev s' = S (S (S ev))

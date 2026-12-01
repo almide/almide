@@ -20,7 +20,7 @@
      dec_frame          in an execution that follows its call, the function
                         called there the free routine's tree, `i32.clz` the
                         count of leading zeros, the block's capacity word at
-                        most 65520: NO BYTE differs at the end from the
+                        most 65524: NO BYTE differs at the end from the
                         memory entered but the block's count word, its first
                         payload word and the list heads at 48..99.
      call_dec           the same of a call of it, from the caller's line of
@@ -112,7 +112,7 @@ Variable tbl : list Z.
 Theorem dec_frame : forall rho fm g ex fr d Or fuel s tr o,
   trees fm = Some (repos rho (dec_tree g ex fr)) -> trees fr = Some free_tree -> 0 <= fr -> clz_means uo ->
   exec_r uo bo trees tbl (S d) fm Or fuel s tr o ->
-  word (cmem s) (u32 (cloc s 0) + 8) <= 65520 ->
+  word (cmem s) (u32 (cloc s 0) + 8) <= 65524 ->
   forall s', outst o s' ->
   forall z, ~ (u32 (cloc s 0) <= z < u32 (cloc s 0) + 4) -> ~ (u32 (cloc s 0) + 12 <= z < u32 (cloc s 0) + 16) ->
     ~ (48 <= z < 100) -> cmem s' z = cmem s z.
@@ -135,7 +135,7 @@ Qed.
 Lemma call_dec : forall d Or dc rho g ex fr y t rest,
   trees dc = Some (repos rho (dec_tree g ex fr)) -> 0 <= dc ->
   trees fr = Some free_tree -> 0 <= fr -> clz_means uo ->
-  cstk y = t :: rest -> word (cmem y) (u32 t + 8) <= 65520 ->
+  cstk y = t :: rest -> word (cmem y) (u32 t + 8) <= 65524 ->
   call_line uo bo trees tbl (S d) Or dc 1 0 y ->
   forall z, ~ (u32 t <= z < u32 t + 4) -> ~ (u32 t + 12 <= z < u32 t + 16) -> ~ (48 <= z < 100) ->
     omem Or (cev y) z = cmem y z.

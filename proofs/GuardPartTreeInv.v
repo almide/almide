@@ -163,7 +163,7 @@ Theorem msets_heap_full_inv : forall wasm cs fs f al dc ins cmp bal ra rb,
     quiet_alloc uo bo ta mem glo n r ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word mem (u32 t + 8) <= 65520 ->
+    word mem (u32 t + 8) <= 65524 ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S d) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))

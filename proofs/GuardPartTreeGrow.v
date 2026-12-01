@@ -30,7 +30,7 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardFreeRun GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
+  GuardWasmFrame GuardFreeRun GuardPartFreeTop GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
   GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
   GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval
   GuardPartBal GuardPartRepos GuardPartBalExec GuardPartBalRuns GuardPartIns GuardPartPush8 GuardPartMSet
@@ -119,7 +119,7 @@ Theorem mset_grow_words : forall rhom fm d Or fuel s tr o,
   alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
   arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
   (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-  word (cmem s) (u32 t + 8) <= 65520 ->
+  word (cmem s) (u32 t + 8) <= 65524 ->
   forall off, 12 <= off -> off + 4 <= 36 + 16 * (c + 1) -> off + 4 <= 32 \/ 36 <= off ->
     word (omem Or (S (cev s))) (u32 r + off) = word (cmem s) (u32 t + off).
 Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0 Haw Hdc Hdc0 Hclz.
@@ -161,8 +161,8 @@ Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0 Haw Hdc Hdc0 Hclz.
     change (Z.of_nat 0) with 0 in L0.
     assert (Em' : cmem s0 = G) by (rewrite Em; exact Y2m).
     assert (Hsm : forall y, ~ In (free_large, y) tr0).
-    { apply (free_small_block uo bo O' fuel' s0 tr0 o0 Hclz); [| exact Hrun0].
-      change (word (cmem s0) (u32 (cloc s0 0) + 8) <= 65520). rewrite L0, Em'.
+    { apply (free_small_block_top uo bo O' fuel' s0 tr0 o0 Hclz); [| exact Hrun0].
+      change (word (cmem s0) (u32 (cloc s0 0) + 8) <= 65524). rewrite L0, Em'.
       rewrite (word_ext G (cmem s) (u32 t + 8)); [exact Hcap |].
       intros x Hx. apply HG; lia. }
     intros z Hz1 Hz2.
@@ -184,7 +184,7 @@ Theorem mset_grow_tree : forall rhom fm d Or fuel s tr o,
   alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
   arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
   (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-  word (cmem s) (u32 t + 8) <= 65520 ->
+  word (cmem s) (u32 t + 8) <= 65524 ->
   tree_tab (c + 1) r (cmem s') /\ ms_cap (cmem s') r = 2 * c /\ cstk s' = [r]
   /\ (forall a, ~ inblock (2 * c) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
         ~ (48 <= a < 100) -> cmem s' a = cmem s a).
@@ -235,7 +235,7 @@ Theorem msets_heap_grow_tree : forall wasm cs fs f al dc ins cmp bal ra rb,
     alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word (cmem s) (u32 t + 8) <= 65520 ->
+    word (cmem s) (u32 t + 8) <= 65524 ->
     tree_tab (c + 1) r (cmem s') /\ ms_cap (cmem s') r = 2 * c /\ cstk s' = [r]
     /\ (forall a, ~ inblock (2 * c) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
           ~ (48 <= a < 100) -> cmem s' a = cmem s a).
@@ -279,7 +279,7 @@ Theorem msets_heap_full_tree : forall wasm cs fs f al dc ins cmp bal ra rb,
     quiet_alloc uo bo ta mem glo n r ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word mem (u32 t + 8) <= 65520 ->
+    word mem (u32 t + 8) <= 65524 ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S d) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))

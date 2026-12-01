@@ -31,7 +31,7 @@
                   routines' theorems ask `alloc_answer`, not this.)
      call_free    a call of a function whose tree is the free routine's,
                   followed, the block on top of the stack, the block's
-                  capacity word at most 65520, `i32.clz` the count of leading
+                  capacity word at most 65524, `i32.clz` the count of leading
                   zeros: every byte the caller goes on with is the call's,
                   except the block's first payload word and the list heads.
 
@@ -47,7 +47,7 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardFreeRun GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
+  GuardWasmFrame GuardFreeRun GuardPartFreeTop GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
   GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
   GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot.
 Import ListNotations.
@@ -142,7 +142,7 @@ Qed.
 
 Lemma call_free : forall d Or dc y t rest,
   trees dc = Some free_tree -> 0 <= dc -> clz_means uo ->
-  cstk y = t :: rest -> word (cmem y) (u32 t + 8) <= 65520 ->
+  cstk y = t :: rest -> word (cmem y) (u32 t + 8) <= 65524 ->
   call_line d Or dc 1 0 y ->
   forall z, ~ (u32 t + 12 <= z < u32 t + 16) -> ~ (48 <= z < 100) -> omem Or (cev y) z = cmem y z.
 Proof.
@@ -153,8 +153,8 @@ Proof.
     pose proof (El 0%nat ltac:(lia)) as L0. rewrite Hy in L0. cbn [nth Nat.sub] in L0.
     change (Z.of_nat 0) with 0 in L0.
     assert (Hsm : forall y0, ~ In (free_large, y0) tr0).
-    { apply (free_small_block uo bo O' fuel' s0 tr0 o0 Hclz); [| exact Hrun0].
-      change (word (cmem s0) (u32 (cloc s0 0) + 8) <= 65520). rewrite L0, Em. exact Hcap. }
+    { apply (free_small_block_top uo bo O' fuel' s0 tr0 o0 Hclz); [| exact Hrun0].
+      change (word (cmem s0) (u32 (cloc s0 0) + 8) <= 65524). rewrite L0, Em. exact Hcap. }
     intros z Hz1 Hz2.
     destruct (free_writes uo bo O' fuel' s0 tr0 o0 Hrun0 Hsm z ltac:(rewrite L0; exact Hz1) Hz2) as [_ Fz].
     rewrite Bm. rewrite (Fz sf Hsf). rewrite Em. reflexivity.

@@ -24,7 +24,7 @@
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardFreeRun GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
+  GuardWasmFrame GuardFreeRun GuardPartFreeTop GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
   GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
   GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval
   GuardPartBal GuardPartRepos GuardPartBalExec GuardPartBalRuns GuardPartIns GuardPartPush8 GuardPartMSet
@@ -103,7 +103,7 @@ Theorem put_full_strict : forall t mem c (rk : Z -> nat) path loc glo ev r,
   quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo n r ->
   arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
   (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-  word mem (u32 t + 8) <= 65520 ->
+  word mem (u32 t + 8) <= 65524 ->
   exists d Or fuel tr s',
     exec_s uo bo trees Env d path fm Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -137,8 +137,8 @@ Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hi
     by (intros x Hx; exact (grown_out A mem t r c x Ecap Frc C0 Hx)).
   set (O0 := mkO (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0)).
   set (loc_f := floc 1 [t]).
-  assert (Hcapf : mle G 4 (u32 (loc_f 0) + 8) <= 65520).
-  { change (word G (u32 t + 8) <= 65520). rewrite (word_ext G mem (u32 t + 8)); [exact Hcap |].
+  assert (Hcapf : mle G 4 (u32 (loc_f 0) + 8) <= 65524).
+  { change (word G (u32 t + 8) <= 65524). rewrite (word_ext G mem (u32 t + 8)); [exact Hcap |].
     intros x Hx. rewrite HG by lia. apply HA; lia. }
   destruct (free_small_runs uo bo O0 loc_f [] G gA 0%nat Hclz Hcapf (S (wts free_tree)) ltac:(lia))
     as (trf & ofr & sf & Rf & Outf & Mf & Gf & Ef).
@@ -146,7 +146,7 @@ Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hi
   change (cmem sf = Fm) in Mf.
   assert (HFm : forall z, ~ (u32 t + 12 <= z < u32 t + 16) -> ~ (48 <= z < 100) -> Fm z = G z).
   { intros z H1 H2.
-    pose proof (free_small_block uo bo O0 (S (wts free_tree)) (mkC loc_f [] G gA 0%nat) trf ofr Hclz Hcapf Rf)
+    pose proof (free_small_block_top uo bo O0 (S (wts free_tree)) (mkC loc_f [] G gA 0%nat) trf ofr Hclz Hcapf Rf)
       as Hsm.
     destruct (free_writes uo bo O0 (S (wts free_tree)) (mkC loc_f [] G gA 0%nat) trf ofr Rf Hsm z H1 H2)
       as [_ Fz].
@@ -260,7 +260,7 @@ Theorem msets_heap_full_strict : forall wasm cs fs f al dc ins cmp bal ra rb,
     quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (ms_size mem t) r ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word mem (u32 t + 8) <= 65520 ->
+    word mem (u32 t + 8) <= 65524 ->
     exists d Or fuel tr s',
       exec_s uo bo (tab (module_trees wasm)) Env d path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -307,7 +307,7 @@ Theorem module_put_full_runs : forall wasm cs fs f al dc ins cmp bal ra rb,
     quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (ms_size mem t) r ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word mem (u32 t + 8) <= 65520 ->
+    word mem (u32 t + 8) <= 65524 ->
     exists d tr s' F,
       (forall fuel, (F <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)

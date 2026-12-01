@@ -47,9 +47,7 @@
                        ends in is `alloc_step_heap`'s.
 
    NOT SAID: the path that grows memory; the large list (a size without a
-   class); that the oracle's answer to `memory.size` is the size of memory;
-   a block of the top class given back through the routines' theorems (they
-   ask the capacity word at most 65520; the top class's is 65524). *)
+   class); that the oracle's answer to `memory.size` is the size of memory. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

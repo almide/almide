@@ -271,7 +271,7 @@ Theorem msets_heap_pop : forall wasm cs fs f al dc ins cmp bal ra rb,
     al_over n = false -> al_classed uo sz = true -> is0 r = false ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
-    word mem (u32 t + 8) <= 65520 ->
+    word mem (u32 t + 8) <= 65524 ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S d) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -334,7 +334,7 @@ Theorem push8s_heap_pop : forall wasm cs f al cp dc,
     al_over n = false -> al_classed uo sz = true -> is0 r = false ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    p8_cap mem l <= 65520 -> dc_none mem l = false ->
+    p8_cap mem l <= 65524 -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
@@ -370,7 +370,7 @@ Theorem resvs_heap_pop : forall wasm cs f al cp ex dc g,
     al_over m = false -> al_classed uo sz = true -> is0 r = false ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
-    rv_cap mem l <= 65520 -> rv_shared mem l = false -> dc_none mem l = false ->
+    rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
