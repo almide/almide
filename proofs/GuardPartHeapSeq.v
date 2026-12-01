@@ -50,10 +50,20 @@ Proof.
   intros b [].
 Qed.
 
+(* Two theorems that each name the frontier's global of one function of one
+   module name one global. *)
+Lemma one_frontier : forall (MT : list (Z * list node)) al ta ta' gl gl',
+  tab MT al = Some ta -> first_gget ta = Some gl ->
+  tab MT al = Some ta' -> first_gget ta' = Some gl' -> gl = gl'.
+Proof.
+  intros MT al ta ta' gl gl' T G T' G'. rewrite T in T'. injection T' as <-.
+  rewrite G in G'. injection G' as <-. reflexivity.
+Qed.
+
 Theorem module_new_then_put_heap : forall wasm csn fn al csp fs fp alp dc ins cmp bal ra rb,
   In ((fn, al), true) (mnews_heap wasm csn) ->
   In ((fp, alp, dc, ins, cmp, bal, ra, rb), true) (msets_whole wasm csp) -> In (cmp, true) (cmps_all wasm fs) ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt B L F path loc mem glo ev, clz_means uo ->
     heap_inv B L F mem (u32 (glo gl)) ->
     1 <= u32 (loc 0) -> 24 + 16 * (u32 (loc 0) + 1) < M32 ->
@@ -76,8 +86,8 @@ Theorem module_new_then_put_heap : forall wasm csn fn al csp fs fp alp dc ins cm
              /\ (forall b a, L b -> fst b <= a < bend b -> cmem s2 a = mem a).
 Proof.
   intros wasm csn fn al csp fs fp alp dc ins cmp bal ra rb Hn Hp Hcm.
-  destruct (module_mnew_heap wasm csn fn al Hn) as (ta & gl & Ta & New).
-  exists ta, gl. split; [exact Ta |].
+  destruct (module_mnew_heap wasm csn fn al Hn) as (ta & gl & Ta & Hgl & New).
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm.
   destruct (New uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm)
     as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & Inv1 & Hlive & Hkeep & _).
@@ -103,4 +113,5 @@ Proof.
 Qed.
 
 Print Assumptions heap_empty.
+Print Assumptions one_frontier.
 Print Assumptions module_new_then_put_heap.

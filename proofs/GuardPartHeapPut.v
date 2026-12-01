@@ -100,7 +100,7 @@ Qed.
 
 Theorem module_put_full_heap : forall wasm cs fs f al dc ins cmp bal ra rb,
   In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_heap wasm cs) -> In (cmp, true) (cmps_all wasm fs) ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F ct t mem c path loc glo ev,
     heap_inv B L F mem (u32 (glo gl)) -> L (u32 t, ct) -> ct < 12 -> 36 + 16 * (c + 1) <= bsz ct ->
@@ -135,9 +135,9 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-.
   assert (Ea : alloc_shape (module_trees wasm) al = true)
     by (unfold heap_parts in E2; apply andb_true_iff in E2; exact (proj1 E2)).
-  destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hrun).
+  destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hgl & Hrun).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl. split; [exact Ta |].
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt Hclz B L F ct t mem c path loc glo ev Inv Hl Hct Hfits TInv Ht Hroom Hov Hcl Hrm.
   destruct (full_count c t mem TInv Hroom) as [Ecap C1].
   pose proof TInv as (HT & _ & _ & HB). rewrite Ecap in HB.

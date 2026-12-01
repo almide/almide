@@ -57,7 +57,7 @@ Qed.
 
 Theorem module_concat_heap : forall wasm fs f c,
   In (f, c, true) (concats_heap wasm fs) ->
-  exists ta gl, tab (module_trees wasm) c = Some ta /\
+  exists ta gl, tab (module_trees wasm) c = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F ca cb path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) ->
@@ -93,9 +93,9 @@ Proof.
   { unfold concats_all in E1. cbv zeta in E1. cbn [map fst snd one_b] in E1.
     destruct (tab (module_trees wasm) f) as [t|] eqn:Et; [| discriminate E1].
     apply tree_eqb_eq in E1. subst t. reflexivity. }
-  destruct (alloc_heap_run wasm c E2) as (ta' & gl & Ta' & Hrun).
+  destruct (alloc_heap_run wasm c E2) as (ta' & gl & Ta' & Hgl & Hrun).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl. split; [exact Ta |].
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt Hclz B L F ca cb path loc mem glo ev Inv Hla Hlb Hfa Hfb Hov Hcl Hrm.
   pose proof (u32_in (len_a loc mem)) as Rla. pose proof (u32_in (len_b loc mem)) as Rlb.
   pose proof (eq_refl : M32 = 4294967296) as EM.

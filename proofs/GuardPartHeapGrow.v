@@ -69,7 +69,7 @@ Qed.
 
 Theorem module_push8_heap : forall wasm cs f al cp dc,
   In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) -> cl < 12 ->
@@ -105,11 +105,11 @@ Proof.
   { pose proof H as H0. unfold push8s_heap in H0. apply in_map_iff in H0.
     destruct H0 as ([[[f' al'] cp'] dc'] & E & _). injection E as -> -> -> -> E.
     apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. exact (proj2 E). }
-  destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hrun).
+  destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hgl & Hrun).
   rewrite Ta in Ta'. injection Ta' as <-.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl. split; [exact Ta |].
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hcl12 Hfits Hfull Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].
@@ -242,7 +242,7 @@ Qed.
 
 Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
   In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) -> cl < 12 ->
@@ -278,11 +278,11 @@ Proof.
   { pose proof H as H0. unfold resvs_heap in H0. apply in_map_iff in H0.
     destruct H0 as ([[[[[f' al'] cp'] ex'] dc'] g'] & E & _). injection E as -> -> -> -> -> -> E.
     apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. exact (proj2 E). }
-  destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hrun).
+  destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hgl & Hrun).
   rewrite Ta in Ta'. injection Ta' as <-.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl. split; [exact Ta |].
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hcl12 Hfits Hshort Hsh Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].

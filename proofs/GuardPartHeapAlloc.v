@@ -39,7 +39,9 @@
                        none of the tree's wild bytes, with the block, the
                        memory and the globals it ends in.
      alloc_heap_run    of a module's function `alloc_shape` answers `true`
-                       for: from a heap in the invariant there IS such a
+                       for, the frontier's global the first one its tree
+                       reads (GuardPartAllocGl.v, so two uses speak of one
+                       global): from a heap in the invariant there IS such a
                        run (on the frontier path when the oracle's answer to
                        `memory.size` reaches the block's end), and what it
                        ends in is `alloc_step_heap`'s.
@@ -60,7 +62,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartInsState GuardPartPutSame GuardPartInsStr GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns
   GuardPartFreeRuns GuardPartHeapCalls GuardPartPutHeap GuardPartMNewHeap GuardPartPutFullRuns GuardPartMNewRuns
   GuardPartAllocPop GuardPartTree GuardPartTreeBal GuardPartTreeIns GuardPartTreeTab GuardPartTreeGrow
-  GuardPartTreeInv GuardPartModExec GuardPartModBack GuardPartStrictNew GuardPartHeap.
+  GuardPartTreeInv GuardPartModExec GuardPartModBack GuardPartStrictNew GuardPartAllocGl GuardPartHeap.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -324,7 +326,7 @@ Qed.
 
 Theorem alloc_heap_run : forall wasm al,
   alloc_shape (module_trees wasm) al = true ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo O1 B L F mem glo n, clz_means uo ->
     heap_inv B L F mem (u32 (glo gl)) -> al_over n = false -> al_classed uo (al_sz n) = true ->
     (al_head uo mem (al_sz n) = 0 ->
@@ -338,10 +340,10 @@ Theorem alloc_heap_run : forall wasm al,
       /\ word A (u32 r) = 1.
 Proof.
   intros wasm al Ea.
-  destruct (alloc_shape_bump wasm al Ea) as (ta & gl & Fb & Ta & Hbump).
+  destruct (alloc_shape_bump_gl wasm al Ea) as (ta & gl & Fb & Ta & Hgl & Hbump).
   destruct (alloc_shape_pop wasm al Ea) as (ta' & Fp & Ta' & Hpop).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl. split; [exact Ta |].
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo O1 B L F mem glo n Hclz Inv Hov Hcl Hroom.
   destruct (alloc_step_heap uo B L F mem glo gl n Hclz Inv Hov Hcl) as (c & Hc & Hn & Hemp & Hne).
   exists c.

@@ -67,7 +67,7 @@ Qed.
 
 Theorem module_mnew_heap : forall wasm cs f al,
   In ((f, al), true) (mnews_heap wasm cs) ->
-  exists ta gl, tab (module_trees wasm) al = Some ta /\
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt B L F path loc mem glo ev, clz_means uo ->
     heap_inv B L F mem (u32 (glo gl)) ->
     1 <= u32 (loc 0) -> 24 + 16 * (u32 (loc 0) + 1) < M32 ->
@@ -91,14 +91,14 @@ Proof.
   apply in_map_iff in H0. destruct H0 as ([f' al'] & E & _). injection E as -> -> E.
   apply andb_true_iff in E. destruct E as [E1 E2].
   destruct (alloc_shape_at wasm al E2) as (A0 & ta & Ta & Aw).
-  destruct (alloc_heap_run wasm al E2) as (ta' & gl & Ta' & Hrun).
+  destruct (alloc_heap_run wasm al E2) as (ta' & gl & Ta' & Hgl & Hrun).
   rewrite Ta in Ta'. injection Ta' as <-.
   assert (Hw : In ((f, al), true) (mnews_all wasm [(f, al)]))
     by (apply one_b_in; [eexists; reflexivity | exact E1]).
   unfold mnews_all in Hw. cbv zeta in Hw.
   apply in_map_iff in Hw. destruct Hw as ([f' al'] & E & _). injection E as -> -> E.
   destruct (same_upto_inj wasm _ f E) as (_ & rho & T1 & Him).
-  exists ta, gl. split; [exact Ta |].
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hroom.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (mn_size (loc 0)) Hclz Inv Hov Hcl Hroom)
     as (c & r & A & gA & F' & Hto & Hc & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
