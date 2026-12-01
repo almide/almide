@@ -35,7 +35,8 @@
 #
 # The yardstick's chain (through proofs/GuardProvClosed.v) is compiled first
 # in proofs/. Engines: node (always; its V8), and wasmtime when it is on
-# PATH. MOD_TESTS (12: how many distinct sets of bodies; three tests each), JOBS,
+# PATH. MOD_TESTS (12: how many distinct sets of bodies, spread over the
+# combinations of routines they hold; three tests each), JOBS,
 # MOD_FILE_SECONDS (2400: a test's statement). Needs coqc.
 set -uo pipefail
 export LC_ALL=C

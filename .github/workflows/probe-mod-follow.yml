@@ -69,7 +69,7 @@ jobs:
           echo "== $n file(s) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
       - name: The module's own execution against the engines
         env:
-          MOD_TESTS: "12"
+          MOD_TESTS: "24"
         run: bash scripts/probe-mod-follow.sh "$RUNNER_TEMP/mod" "$RUNNER_TEMP/corpus"
       - name: Upload the tests, the engines' numbers and the kernel's answers
         if: always()

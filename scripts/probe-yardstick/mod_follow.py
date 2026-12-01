@@ -451,9 +451,25 @@ def gen(out, cap, specs):
         seen[key][0] += 1
     keys = list(seen)
     keys.sort(key=lambda k: (-len(seen[k][3]), sum(len(b) for _f, b in k if isinstance(b, bytes)), seen[k][1]))
+    # The sets taken: spread over the COMBINATIONS of routines a set holds (the richest first), and
+    # within a combination spread over its sets -- most sets hold the join alone.
+    groups = collections.OrderedDict()
+    for k in keys:
+        groups.setdefault(" ".join(sorted(seen[k][3])), []).append(k)
+    print("sets of bodies by the routines they hold: " + "; ".join(f"{g}: {len(ks)}" for g, ks in groups.items()))
     if cap and len(keys) > cap:
-        step = (len(keys) - 1) / (cap - 1) if cap > 1 else 0
-        keys = [keys[round(i * step)] for i in range(cap)]
+        gs = list(groups.values())
+        share, more, i = [0] * len(gs), cap, 0
+        while more > 0 and any(share[j] < len(gs[j]) for j in range(len(gs))):
+            j = i % len(gs)
+            if share[j] < len(gs[j]):
+                share[j] += 1
+                more -= 1
+            i += 1
+        keys = []
+        for ks, n in zip(gs, share):
+            step = (len(ks) - 1) / (n - 1) if n > 1 else 0
+            keys += [ks[round(t * step)] for t in range(n)]
     for d in (f"{out}/t", f"{out}/x/t"):
         os.makedirs(d, exist_ok=True)
     rows, ncases, nid, nrel = [], 0, 0, 0
