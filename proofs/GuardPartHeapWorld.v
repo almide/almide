@@ -1,0 +1,422 @@
+(* Almide trust spine — the routines in ANY order, any number of times, from
+   the module's start: the heap stays in the invariant and every table,
+   list and string made stays what it was made.
+
+   GuardPartHeapSeq.v and GuardPartHeapList.v follow one table through its
+   puts and one list through its pushes. Here every object at once, and the
+   routines mixed:
+
+     obj                an object the routines made: a table at a pointer
+                        with a number of keys (`OTab`), or bytes at a
+                        pointer -- a list or a string -- with the bytes it
+                        holds (`OBytes`).
+     obj_ok             the object is what it was made, in a live block:
+                        a table -- its block live, GuardPartTreeInv.v's
+                        `tab_inv` with that many keys, the table inside its
+                        block; bytes -- the block live, its length word the
+                        number of the bytes, the bytes inside the block, and
+                        the block's bytes past its header those bytes.
+     world              the heap's invariant, the live blocks' counts at
+                        least one, and EVERY object of a list `obj_ok`.
+     tab_inv_ext, obj_ext
+                        `obj_ok` reads the object's own block and no other
+                        byte: a memory that agrees on the block, the block
+                        still live, keeps it.
+     calls_from         calls of the module's own functions one after
+                        another, each an answer of `mfun` -- at whatever
+                        fuel and depth -- that is a state, from the memory
+                        and the globals the one before ended with. A step is
+                        a call of ANY function the kernel's lists answer
+                        `true` for as one of five routines over one
+                        allocator: the empty table; the put, on a table of
+                        the list; the push and the routine that keeps room,
+                        on bytes of the list; the join of two strings of the
+                        list. Each step says what the list of objects
+                        becomes: the object answered, and (but for the join
+                        and the empty table, which change no object) every
+                        object not at the pointer the call was given.
+     module_calls_world from a world, after any such calls: a world, of the
+                        objects the calls leave.
+     module_start_calls_world
+                        FROM THE MODULE'S START (GuardPartHeapStart.v: the
+                        memory the data segments leave, the frontier global
+                        as the module starts it), after any such calls: the
+                        heap in the invariant and every object the calls
+                        left `obj_ok`. No premise on the heap is left.
+
+   Asked of each step: the allocator's premises when the step takes a block
+   (`al_ok`: the size has a class; and, when that class's list is empty,
+   the frontier does not wrap and there is room below the memory's end or
+   the environment's answer to `memory.grow` is not a failure and hands back
+   the memory it was come to with); of the routine that keeps room when the
+   list has none, that the list's count word is one. And `i32.clz`.
+
+   NOT SAID: what the module's code does BETWEEN two calls (`calls_from`
+   takes each call from the state the one before ended with: code that
+   writes memory or sets a global between them is not followed; that the
+   module's code writes only inside live blocks is no theorem here); a
+   pointer the routines did not answer -- a static string or list, under the
+   heap's base -- is no object here, and a call given one is no step; after
+   a call that answered another pointer for an object, the old pointer is no
+   object (its block may still be live, when its count was more than one);
+   a write through one pointer when a second names the same block is seen by
+   every object at that pointer and by no other (objects are told apart by
+   pointer, and the step drops every object at the pointer it was given);
+   what a table's slots hold beyond `tab_inv`; the routines that look a key
+   up or take one out; blocks past the thirteen classes. *)
+
+From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
+  GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate GuardModule
+  GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec GuardFrameExec
+  GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartRot GuardPartEval
+  GuardPartRepos GuardPartBal GuardPartBalExec GuardPartBalRuns GuardPartIns GuardPartPush8 GuardPartMSet
+  GuardPartResv GuardPartFuel GuardPartCmp GuardPartCmpOn GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
+  GuardPartInsFrame GuardPartMNew GuardPartTabRoom GuardPartFirstPut GuardPartInsRuns GuardPartPutRuns
+  GuardPartInsState GuardPartPutSame GuardPartInsStr GuardFreeRun GuardAllocRun GuardPartEvalTame
+  GuardPartAllocTree GuardPartAllocRuns GuardPartFreeRuns GuardPartHeapCalls GuardPartDec GuardPartPutHeap
+  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartPutFullRuns GuardPartMNewRuns
+  GuardPartGrowRuns GuardPartConcatRuns GuardPartAsks GuardPartTree GuardPartTreeBal GuardPartTreeIns
+  GuardPartTreeTab GuardPartTreeGrow GuardPartTreeInv GuardPartModExec GuardPartModBack GuardPartModMono
+  GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut GuardPartStrictFull
+  GuardPartDecEnd GuardPartStrictGrow GuardPartStrictConcat GuardPartHeap GuardPartHeapCount
+  GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut GuardPartGloKept GuardPartHeapConcat GuardPartHeapGrow
+  GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart.
+Import ListNotations.
+Open Scope Z_scope.
+
+(* ══ THE OBJECTS ═══════════════════════════════════════════════════════ *)
+
+Inductive obj : Type :=
+  | OTab (t c : Z)
+  | OBytes (l : Z) (bs : list Z).
+
+Definition optr (o : obj) : Z := match o with OTab t _ => t | OBytes l _ => l end.
+
+Definition obj_ok (L : blk -> Prop) (m : Z -> Z) (o : obj) : Prop :=
+  match o with
+  | OTab t c => exists ct, L (u32 t, ct) /\ tab_inv c t m /\ 36 + 16 * (ms_cap m t + 1) <= bsz ct
+  | OBytes l bs => exists cl, L (u32 l, cl) /\ word m (u32 l + 4) = Z.of_nat (length bs)
+                     /\ 12 + Z.of_nat (length bs) <= bsz cl
+                     /\ (forall i, (i < length bs)%nat -> mbyte m (u32 l + 12 + Z.of_nat i) = nth i bs 0)
+  end.
+
+Definition world (B : Z) (L : blk -> Prop) (F : Z -> list Z) (m : Z -> Z) (p : Z) (os : list obj) : Prop :=
+  heap_inv B L F m p /\ counted L m /\ forall o, In o os -> obj_ok L m o.
+
+(* The objects not at pointer `q`. *)
+Definition others (q : Z) (os : list obj) : list obj := filter (fun o => negb (u32 (optr o) =? u32 q)) os.
+
+Lemma others_in : forall q os o, In o (others q os) -> In o os /\ u32 (optr o) <> u32 q.
+Proof.
+  intros q os o H. unfold others in H. apply filter_In in H. destruct H as [H1 H2]. split; [exact H1 |].
+  apply negb_true_iff in H2. apply Z.eqb_neq in H2. exact H2.
+Qed.
+
+(* ── what `obj_ok` reads ── *)
+
+Lemma tab_inv_ext : forall c t ct m m',
+  tab_inv c t m -> 36 + 16 * (ms_cap m t + 1) <= bsz ct ->
+  (forall a, u32 t <= a < u32 t + bsz ct -> m' a = m a) ->
+  tab_inv c t m' /\ ms_cap m' t = ms_cap m t.
+Proof.
+  intros c t ct m m' (TT & Hc & H1 & Hfit) Hin Hsame.
+  assert (W : forall a, u32 t <= a -> a + 4 <= u32 t + bsz ct -> word m' a = word m a).
+  { intros a A1 A2. apply word_ext. intros x Hx. apply Hsame. lia. }
+  assert (Ecap : ms_cap m' t = ms_cap m t) by (unfold ms_cap; apply W; lia).
+  assert (Fl : forall i off, 0 <= i <= ms_cap m t -> 40 <= off <= 48 -> fld m' t i off = fld m t i off).
+  { intros i off Hi Ho. unfold fld. rewrite (slot_lin (ms_cap m t) t i Hfit Hi). apply W; lia. }
+  split; [| exact Ecap].
+  split.
+  - destruct TT as (T & Hh & Hperm & Z0 & Z40 & Z44 & Hcnt).
+    exists T.
+    assert (Hi : forall i, In i (nodes T) -> 0 <= i <= ms_cap m t).
+    { intros i Hi. apply (Permutation_in _ Hperm) in Hi. apply ones_in in Hi. lia. }
+    split.
+    { rewrite (W (u32 t + 24)) by lia. apply (holds_ext t m m' T _); [| exact Hh].
+      intros i Hin'. pose proof (Hi i Hin'). split; [apply Fl; lia |]. split; apply Fl; lia. }
+    split; [exact Hperm |].
+    split; [unfold zero0; rewrite Fl by lia; exact Z0 |].
+    split; [rewrite Fl by lia; exact Z40 |]. split; [rewrite Fl by lia; exact Z44 |].
+    rewrite (W (u32 t + 28)) by lia. exact Hcnt.
+  - rewrite Ecap. split; [exact Hc |]. split; [exact H1 | exact Hfit].
+Qed.
+
+Lemma obj_ext : forall (L L' : blk -> Prop) m m' o,
+  obj_ok L m o ->
+  (forall c, L (u32 (optr o), c) ->
+     L' (u32 (optr o), c) /\ forall a, u32 (optr o) <= a < u32 (optr o) + bsz c -> m' a = m a) ->
+  obj_ok L' m' o.
+Proof.
+  intros L L' m m' [t c | l bs] Hok Hk; cbn [obj_ok optr] in *.
+  - destruct Hok as (ct & Hl & TInv & Hin). destruct (Hk ct Hl) as [Hl' Hsame].
+    destruct (tab_inv_ext c t ct m m' TInv Hin Hsame) as [TInv' Ecap].
+    exists ct. split; [exact Hl' |]. split; [exact TInv' |]. rewrite Ecap. exact Hin.
+  - destruct Hok as (cl & Hl & Hlen & Hfit & Hbs). destruct (Hk cl Hl) as [Hl' Hsame].
+    exists cl. split; [exact Hl' |].
+    split; [rewrite <- Hlen; apply word_ext; intros x Hx; apply Hsame; lia |]. split; [exact Hfit |].
+    intros i Hi. rewrite <- (Hbs i Hi). unfold mbyte. rewrite Hsame by lia. reflexivity.
+Qed.
+
+(* A step that answers an object in place of those at pointer `q`. *)
+Lemma world_step : forall B (L L' : blk -> Prop) F' m m' p' os q cq (onew : obj),
+  (forall o, In o os -> obj_ok L m o) ->
+  heap_inv B L' F' m' p' -> counted L' m' -> obj_ok L' m' onew ->
+  (forall x, L x -> x <> (u32 q, cq) -> L' x) ->
+  (forall b a, L b -> b <> (u32 q, cq) -> fst b <= a < bend b -> m' a = m a) ->
+  world B L' F' m' p' (onew :: others q os).
+Proof.
+  intros B L L' F' m m' p' os q cq onew Hos Inv' Hcn' Hnew Hstay Hkeep.
+  split; [exact Inv' |]. split; [exact Hcn' |].
+  intros o [<- | Ho]; [exact Hnew |].
+  destruct (others_in q os o Ho) as [Hin Hne].
+  apply (obj_ext L L' m m' o (Hos o Hin)). intros c Hl.
+  assert (Nb : (u32 (optr o), c) <> (u32 q, cq)) by (intros E; injection E as E1 _; contradiction).
+  split; [exact (Hstay _ Hl Nb) |].
+  intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl Nb). unfold bend. cbn [fst snd]. exact Ha.
+Qed.
+
+(* A step that answers an object and changes none. *)
+Lemma world_add : forall B (L L' : blk -> Prop) F' m m' p' os (onew : obj),
+  (forall o, In o os -> obj_ok L m o) ->
+  heap_inv B L' F' m' p' -> counted L' m' -> obj_ok L' m' onew ->
+  (forall x, L x -> L' x) ->
+  (forall b a, L b -> fst b <= a < bend b -> m' a = m a) ->
+  world B L' F' m' p' (onew :: os).
+Proof.
+  intros B L L' F' m m' p' os onew Hos Inv' Hcn' Hnew Hsub Hkeep.
+  split; [exact Inv' |]. split; [exact Hcn' |].
+  intros o [<- | Ho]; [exact Hnew |].
+  apply (obj_ext L L' m m' o (Hos o Ho)). intros c Hl.
+  split; [exact (Hsub _ Hl) |].
+  intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. exact Ha.
+Qed.
+
+(* ── the bytes of two strings joined ── *)
+
+Lemma len_cat : forall (xs ys : list Z), length (xs ++ ys) = (length xs + length ys)%nat.
+Proof. intros xs ys. induction xs as [|x xs IH]; [reflexivity |]. cbn [app length]. rewrite IH. reflexivity. Qed.
+
+Lemma holds_cat : forall (M' mem : Z -> Z) r a b (xs ys : list Z),
+  (forall i, 0 <= i < Z.of_nat (length xs) -> mbyte M' (r + 12 + i) = mbyte mem (a + 12 + i)) ->
+  (forall i, 0 <= i < Z.of_nat (length ys) ->
+     mbyte M' (r + 12 + Z.of_nat (length xs) + i) = mbyte mem (b + 12 + i)) ->
+  (forall i, (i < length xs)%nat -> mbyte mem (a + 12 + Z.of_nat i) = nth i xs 0) ->
+  (forall i, (i < length ys)%nat -> mbyte mem (b + 12 + Z.of_nat i) = nth i ys 0) ->
+  forall i, (i < length (xs ++ ys))%nat -> mbyte M' (r + 12 + Z.of_nat i) = nth i (xs ++ ys) 0.
+Proof.
+  intros M' mem r a b xs ys Ha Hb Hxs Hys i Hi. rewrite len_cat in Hi.
+  destruct (Nat.lt_ge_cases i (length xs)) as [Hlt | Hge].
+  - rewrite app_nth1 by exact Hlt. rewrite Ha by lia. apply Hxs. exact Hlt.
+  - rewrite app_nth2 by exact Hge.
+    replace (r + 12 + Z.of_nat i) with (r + 12 + Z.of_nat (length xs) + Z.of_nat (i - length xs)) by lia.
+    rewrite Hb by lia. apply Hys. lia.
+Qed.
+
+(* ══ THE CALLS ═════════════════════════════════════════════════════════ *)
+
+Section Calls.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable wasm : list Z.
+Variable tbl : list Z.
+Variable Env : list nat -> orc.
+Variable Tgt : list nat -> nat -> Z.
+Variable al gl : Z.
+
+(* An answer of the module's own execution of function `f`, at whatever fuel
+   and depth, that is a state. *)
+Definition ends (f : Z) (loc mem glo : Z -> Z) (s' : cst) (path : list nat) (ev : nat) : Prop :=
+  exists d fuel tr o,
+    mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev) = Some (tr, o)
+    /\ end_state o = Some s'.
+
+(* The allocator's premises for a block of `n` bytes. *)
+Definition al_ok (path : list nat) (ev : nat) (mem glo : Z -> Z) (n : Z) : Prop :=
+  al_over n = false /\ al_classed uo (al_sz n) = true
+  /\ (al_head uo mem (al_sz n) = 0 ->
+        al_wrap uo (glo gl) (al_sz n) = false /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz n)).
+
+Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -> list obj -> Prop :=
+  | CF0 : calls_from mem glo os mem glo os
+  | CFNew : forall mem1 glo1 os1 cs f path loc ev s' r rest,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In ((f, al), true) (mnews_heap wasm cs) ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      1 <= u32 (loc 0) -> 24 + 16 * (u32 (loc 0) + 1) < M32 ->
+      al_ok path ev mem1 glo1 (mn_size (loc 0)) ->
+      calls_from mem glo os (cmem s') (cglo s') (OTab r 0 :: os1)
+  | CFPut : forall mem1 glo1 os1 cs fs f dc ins cmp bal ra rb path loc ev s' r rest c,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_heap wasm cs) -> In (cmp, true) (cmps_all wasm fs) ->
+      In (OTab (loc 0) c) os1 ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      (ms_room mem1 (loc 0) = false -> al_ok path ev mem1 glo1 (ms_size mem1 (loc 0))) ->
+      calls_from mem glo os (cmem s') (cglo s') (OTab r (c + 1) :: others (loc 0) os1)
+  | CFPush : forall mem1 glo1 os1 cs f cp dc path loc ev s' r rest bs,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
+      In (OBytes (loc 0) bs) os1 ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      (p8_full mem1 (loc 0) = true -> al_ok path ev mem1 glo1 (p8_newcap mem1 (loc 0))) ->
+      calls_from mem glo os (cmem s') (cglo s') (OBytes r (bs ++ le8 (loc 1)) :: others (loc 0) os1)
+  | CFResv : forall mem1 glo1 os1 cs f cp ex dc g path loc ev s' r rest bs,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) ->
+      In (OBytes (loc 0) bs) os1 ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      (rv_short mem1 (loc 0) (loc 1) = true ->
+         rv_shared mem1 (loc 0) = false /\ al_ok path ev mem1 glo1 (rv_newcap mem1 (loc 0) (loc 1))) ->
+      calls_from mem glo os (cmem s') (cglo s') (OBytes r bs :: others (loc 0) os1)
+  | CFCat : forall mem1 glo1 os1 fs f path loc ev s' r rest xs ys,
+      calls_from mem glo os mem1 glo1 os1 ->
+      In (f, al, true) (concats_heap wasm fs) ->
+      In (OBytes (loc 0) xs) os1 -> In (OBytes (loc 1) ys) os1 ->
+      ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+      al_ok path ev mem1 glo1 (asked loc mem1) ->
+      calls_from mem glo os (cmem s') (cglo s') (OBytes r (xs ++ ys) :: os1).
+
+End Calls.
+
+(* An answer that is a state is the answer a theorem of the form "with fuel
+   enough, `mfun` ends in ..." names (GuardPartModMono.v). *)
+Lemma ends_same : forall uo bo wasm tbl Env Tgt f loc mem glo s' path ev d' Fu tr' o' s2,
+  ends uo bo wasm tbl Env Tgt f loc mem glo s' path ev ->
+  (forall fuel, (Fu <= fuel)%nat ->
+     mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d' fuel path f (mkC loc [] mem glo ev) = Some (tr', o')) ->
+  end_state o' = Some s2 -> s' = s2.
+Proof.
+  intros uo bo wasm tbl Env Tgt f loc mem glo s' path ev d' Fu tr' o' s2 (d & fuel & tr & o & Em & Hend) HF Hend'.
+  destruct (ended_not o s' Hend) as [N1 N2]. destruct (ended_not o' s2 Hend') as [N1' N2'].
+  destruct (mfun_same uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel d' Fu path f _ tr o tr' o' Em N1 N2
+              (HF Fu (Nat.le_refl Fu)) N1' N2') as [_ Eo].
+  subst o'. rewrite Hend in Hend'. injection Hend' as E. exact E.
+Qed.
+
+Theorem module_calls_world : forall wasm al ta gl,
+  tab (module_trees wasm) al = Some ta -> first_gget ta = Some gl ->
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall mem glo os mem' glo' os',
+    calls_from uo bo wasm tbl Env Tgt al gl mem glo os mem' glo' os' ->
+    forall B L F, world B L F mem (u32 (glo gl)) os ->
+    exists L' F', world B L' F' mem' (u32 (glo' gl)) os'.
+Proof.
+  intros wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz mem glo os mem' glo' os' Hc.
+  induction Hc as
+    [ | mem1 glo1 os1 cs f path loc ev s' r rest Hc IH Hm He Est Hcap Hsz Hal
+      | mem1 glo1 os1 cs fs f dc ins cmp bal ra rb path loc ev s' r rest c Hc IH Hm Hcm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp dc path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp ex dc g path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
+      | mem1 glo1 os1 fs f path loc ev s' r rest xs ys Hc IH Hm Hina Hinb He Est Hal ];
+    intros B L F W.
+  - exists L, F. exact W.
+  - (* the empty table *)
+    destruct (IH B L F W) as (L1 & F1 & Inv & Hcn & Hos).
+    destruct (module_mnew_heap wasm cs f al Hm) as (ta' & gl' & Ta' & Hgl' & New).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    destruct Hal as (Hov & Hcl & Hrm).
+    destruct (New uo bo tbl Env Tgt B L1 F1 path loc mem1 glo1 ev Hclz Inv Hcap Hsz Hov Hcl Hrm)
+      as (c & r' & tr' & s2 & Fu & F' & HF & Sst & TInv & Ecap & Hc' & Hfit & _ & Inv' & _ & Hkeep & Hcn').
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    exists (fun x => x = (u32 r', c) \/ L1 x), F'.
+    refine (world_add B L1 _ F' mem1 _ _ os1 (OTab r' 0) Hos Inv' (Hcn' Hcn) _ (fun x Hx => or_intror Hx) Hkeep).
+    cbn [obj_ok]. exists c. split; [left; reflexivity |]. split; [exact TInv |]. rewrite Ecap. exact Hfit.
+  - (* the put *)
+    destruct (IH B L F W) as (L1 & F1 & Inv & Hcn & Hos).
+    destruct (module_put_live wasm cs fs f al dc ins cmp bal ra rb Hm Hcm) as (ta' & gl' & Ta' & Hgl' & Put).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    destruct (Hos _ Hin) as (ct & Hl & TInv & Hfit).
+    destruct (Put uo bo tbl Env Tgt Hclz B L1 F1 ct (loc 0) mem1 c path loc glo1 ev
+                (conj Inv (conj Hcn (conj Hl (conj TInv Hfit)))) eq_refl Hal)
+      as (d' & tr' & s2 & Fu & r' & cr & L' & F' & HF & Sst & (Inv' & Hcn' & Hl' & TInv' & Hfit') & _ & Hstay
+          & Hkeep).
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    exists L', F'.
+    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) ct (OTab r' (c + 1)) Hos Inv' Hcn' _ Hstay Hkeep).
+    cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact TInv' | exact Hfit'].
+  - (* the push *)
+    destruct (IH B L F W) as (L1 & F1 & Inv & Hcn & Hos).
+    destruct (module_push8_live wasm cs f al cp dc Hm) as (ta' & gl' & Ta' & Hgl' & Push).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    destruct (Hos _ Hin) as (cl & Hl & Hlen & Hfit & Hbs).
+    destruct (Push uo bo tbl Env Tgt Hclz B L1 F1 cl (loc 0) bs mem1 path loc glo1 ev
+                (conj Inv (conj Hcn (conj Hl (conj Hlen (conj Hfit Hbs))))) eq_refl Hal)
+      as (d' & tr' & o' & s2 & Fu & r' & cr & L' & F' & HF & Hend' & Sst & (Inv' & Hcn' & Hl' & Hlen' & Hfit' & Hbs')
+          & _ & Hstay & Hkeep).
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    exists L', F'.
+    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) cl (OBytes r' (bs ++ le8 (loc 1))) Hos Inv' Hcn' _ Hstay
+              Hkeep).
+    cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact Hlen' |]. split; [exact Hfit' | exact Hbs'].
+  - (* the routine that keeps room *)
+    destruct (IH B L F W) as (L1 & F1 & Inv & Hcn & Hos).
+    destruct (module_resv_live wasm cs f al cp ex dc g Hm) as (ta' & gl' & Ta' & Hgl' & Resv).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    destruct (Hos _ Hin) as (cl & Hl & Hlen & Hfit & Hbs).
+    destruct (Resv uo bo tbl Env Tgt Hclz B L1 F1 cl (loc 0) bs mem1 path loc glo1 ev
+                (conj Inv (conj Hcn (conj Hl (conj Hlen (conj Hfit Hbs))))) eq_refl Hal)
+      as (d' & tr' & o' & s2 & Fu & r' & cr & L' & F' & HF & Hend' & Sst & (Inv' & Hcn' & Hl' & Hlen' & Hfit' & Hbs')
+          & _ & Hstay & Hkeep).
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    exists L', F'.
+    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) cl (OBytes r' bs) Hos Inv' Hcn' _ Hstay Hkeep).
+    cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact Hlen' |]. split; [exact Hfit' | exact Hbs'].
+  - (* the join *)
+    destruct (IH B L F W) as (L1 & F1 & Inv & Hcn & Hos).
+    destruct (module_concat_heap wasm fs f al Hm) as (ta' & gl' & Ta' & Hgl' & Cat).
+    pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
+    destruct (Hos _ Hina) as (ca & Hla & Hlena & Hfa & Hbsa).
+    destruct (Hos _ Hinb) as (cb & Hlb & Hlenb & Hfb & Hbsb).
+    assert (Ua : u32 (len_a loc mem1) = Z.of_nat (length xs))
+      by (rewrite <- Hlena; exact (word_u32 mem1 (u32 (loc 0) + 4))).
+    assert (Ub : u32 (len_b loc mem1) = Z.of_nat (length ys))
+      by (rewrite <- Hlenb; exact (word_u32 mem1 (u32 (loc 1) + 4))).
+    destruct Hal as (Hov & Hcl & Hrm).
+    destruct (Cat uo bo tbl Env Tgt Hclz B L1 F1 ca cb path loc mem1 glo1 ev Inv Hla Hlb
+                ltac:(rewrite Ua; exact Hfa) ltac:(rewrite Ub; exact Hfb) Hov Hcl Hrm)
+      as (c2 & r' & tr' & s2 & Fu & F' & HF & Sst & R1 & R2 & Hc2 & Hfit2 & _ & Inv' & _ & Hkeep & Hcn' & Hlenw).
+    rewrite Ua in R1, R2, Hfit2, Hlenw. rewrite Ub in R2, Hfit2, Hlenw.
+    pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
+    rewrite Sst in Est. injection Est as <- _.
+    exists (fun x => x = (u32 r', c2) \/ L1 x), F'.
+    refine (world_add B L1 _ F' mem1 _ _ os1 (OBytes r' (xs ++ ys)) Hos Inv' (Hcn' Hcn) _
+              (fun x Hx => or_intror Hx) Hkeep).
+    cbn [obj_ok]. exists c2. split; [left; reflexivity |]. rewrite len_cat, Nat2Z.inj_add.
+    split; [exact Hlenw |]. split; [lia |].
+    rewrite <- len_cat.
+    exact (holds_cat (cmem s') mem1 (u32 r') (u32 (loc 0)) (u32 (loc 1)) xs ys R1 R2 Hbsa Hbsb).
+Qed.
+
+(* ══ FROM THE MODULE'S START ═══════════════════════════════════════════ *)
+
+Theorem module_start_calls_world : forall wasm al,
+  start_ok wasm al = true ->
+  exists gl H0 segs, module_global wasm gl = Some H0 /\ module_segs wasm = Some segs /\
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall glo, glo gl = H0 ->
+  forall mem' glo' os',
+    calls_from uo bo wasm tbl Env Tgt al gl (lay (fun _ => 0) segs) glo [] mem' glo' os' ->
+    exists L' F', world H0 L' F' mem' (u32 (glo' gl)) os'.
+Proof.
+  intros wasm al Hs.
+  destruct (module_heap_start wasm al Hs) as (ta & gl & H0 & segs & Ta & Hgl & Hg & Hsg & Inv & Hcn & _).
+  exists gl, H0, segs. split; [exact Hg |]. split; [exact Hsg |].
+  intros uo bo tbl Env Tgt Hclz glo Eg mem' glo' os' Hc.
+  pose proof Inv as (HB0 & _ & HM & _).
+  assert (Up : u32 (glo gl) = H0) by (rewrite Eg; apply u32_id; lia).
+  rewrite <- Up in Inv at 2.
+  apply (module_calls_world wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz _ _ _ _ _ _ Hc H0 (fun _ => False)
+           (fun _ => [])).
+  split; [exact Inv |]. split; [exact Hcn |]. intros o [].
+Qed.
+
+Print Assumptions tab_inv_ext.
+Print Assumptions obj_ext.
+Print Assumptions holds_cat.
+Print Assumptions module_calls_world.
+Print Assumptions module_start_calls_world.
