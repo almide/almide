@@ -189,6 +189,14 @@ def main():
             al = None
             tot["no allocator named (or more than one)"] += 1
             later.append(list(ops.values()))
+        # the frontier: is the allocator the only function that sets the global its body reads first?
+        if al is not None and al in bodies:
+            gf = first_global(bodies[al])
+            if gf is not None:
+                others = [f for f, ins in bodies.items() if f != al and any(x.op == 0x24 and x.imm == gf for x in ins)]
+                tot["frontier: n"] += 1
+                tot["frontier: set by the allocator alone"] += 1 if not others else 0
+                tot["frontier: other functions that set it"] += len(others)
         # the routine that takes a reference
         incs = {f: is_inc(ins) for f, ins in bodies.items()}
         incs = {f: g for f, g in incs.items() if g is not None}
@@ -269,6 +277,10 @@ def main():
           f"{tot['an allocator named: it is the one function with `memory.grow`']} of them it is the one function with "
           f"`memory.grow`); the others {tot['no allocator named (or more than one)']}, of which {found} hold a body "
           f"with the opcodes of an allocator named in another module ({len(sigs)} such sequence(s) of opcodes)")
+    print(f"the frontier: modules with an allocator named whose body reads a global first: {tot['frontier: n']}; no "
+          f"OTHER function of the module holds a `global.set` of that global in "
+          f"{tot['frontier: set by the allocator alone']} (the chain's steps of code are asked to leave it as it was); "
+          f"functions that do, in the rest: {tot['frontier: other functions that set it']}")
     print(f"the reference: functions that are the thirteen instructions of the routine that takes a reference "
           f"{tot['functions that are the routine that takes a reference']}; modules with one {tot['modules with one such function']}, "
           f"with more than one {tot['modules with more than one']}; calls of them "
