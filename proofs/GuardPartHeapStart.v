@@ -270,7 +270,7 @@ Theorem module_start_new_heap : forall wasm cs f al,
       al_over (mn_size (loc 0)) = false -> al_classed uo (al_sz (mn_size (loc 0))) = true ->
       (al_head uo (lay (fun _ => 0) segs) (al_sz (mn_size (loc 0))) = 0 ->
          al_wrap uo (glo gl) (al_sz (mn_size (loc 0))) = false
-         /\ al_short uo (oval (Env (ev :: path)) 0%nat 0%nat) (glo gl) (al_sz (mn_size (loc 0))) = false) ->
+         /\ al_room uo (Env (ev :: path)) (lay (fun _ => 0) segs) (glo gl) (al_sz (mn_size (loc 0)))) ->
       exists c r tr s' Fu F',
         (forall fuel, (Fu <= fuel)%nat ->
            mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 2 fuel path f

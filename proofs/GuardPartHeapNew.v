@@ -29,9 +29,11 @@
    (GuardPartHeapCount.v): at least one before, at least one after, the
    answered block's count one.
 
-   NOT SAID: the path that grows memory (on the frontier path the
-   environment's answer to `memory.size` is asked to reach the block's
-   end); a room whose size has no class (past 65536 bytes). *)
+   NOT SAID: the path that grows memory is followed under a premise on the
+   environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
+   memory does not fail and hands back the memory it was come to with), and
+   not otherwise; a room whose size has no class (past 65536
+   bytes). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -81,7 +83,7 @@ Theorem module_mnew_heap : forall wasm cs f al,
     al_over (mn_size (loc 0)) = false -> al_classed uo (al_sz (mn_size (loc 0))) = true ->
     (al_head uo mem (al_sz (mn_size (loc 0))) = 0 ->
        al_wrap uo (glo gl) (al_sz (mn_size (loc 0))) = false
-       /\ al_short uo (oval (Env (ev :: path)) 0%nat 0%nat) (glo gl) (al_sz (mn_size (loc 0))) = false) ->
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (mn_size (loc 0)))) ->
     exists c r tr s' Fu F',
       (forall fuel, (Fu <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 2 fuel path f (mkC loc [] mem glo ev)

@@ -28,7 +28,10 @@
    (GuardPartHeapCount.v): at least one before, at least one after, the
    answered block's count one.
 
-   NOT SAID: the path that grows memory; two strings whose joined length
+   NOT SAID: the path that grows memory is followed under a premise on the
+   environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
+   memory does not fail and hands back the memory it was come to with), and
+   not otherwise; two strings whose joined length
    has no size class (past 65524 bytes); the length word of the answer (the
    allocator writes the length asked). *)
 
@@ -73,7 +76,7 @@ Theorem module_concat_heap : forall wasm fs f c,
     al_over (asked loc mem) = false -> al_classed uo (al_sz (asked loc mem)) = true ->
     (al_head uo mem (al_sz (asked loc mem)) = 0 ->
        al_wrap uo (glo gl) (al_sz (asked loc mem)) = false
-       /\ al_short uo (oval (Env (ev :: path)) 0%nat 0%nat) (glo gl) (al_sz (asked loc mem)) = false) ->
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (asked loc mem))) ->
     exists c2 r0 tr s' Fu F',
       (forall fuel, (Fu <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 2 fuel path f (mkC loc [] mem glo ev)

@@ -39,7 +39,10 @@
    The old list may be a block of any of the thirteen classes, the top one
    too (GuardPartFreeTop.v).
 
-   NOT SAID: the path that grows memory; that the count is the count of
+   NOT SAID: the path that grows memory is followed under a premise on the
+   environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
+   memory does not fail and hands back the memory it was come to with), and
+   not otherwise; that the count is the count of
    references. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
@@ -83,7 +86,7 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
     al_over (p8_newcap mem (loc 0)) = false -> al_classed uo (al_sz (p8_newcap mem (loc 0))) = true ->
     (al_head uo mem (al_sz (p8_newcap mem (loc 0))) = 0 ->
        al_wrap uo (glo gl) (al_sz (p8_newcap mem (loc 0))) = false
-       /\ al_short uo (oval (Env (ev :: path)) 0%nat 0%nat) (glo gl) (al_sz (p8_newcap mem (loc 0))) = false) ->
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (p8_newcap mem (loc 0)))) ->
     exists c2 r d tr s' Fu (L' : blk -> Prop) F',
       (forall fuel, (Fu <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
@@ -258,8 +261,7 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
     al_classed uo (al_sz (rv_newcap mem (loc 0) (loc 1))) = true ->
     (al_head uo mem (al_sz (rv_newcap mem (loc 0) (loc 1))) = 0 ->
        al_wrap uo (glo gl) (al_sz (rv_newcap mem (loc 0) (loc 1))) = false
-       /\ al_short uo (oval (Env (ev :: path)) 0%nat 0%nat) (glo gl) (al_sz (rv_newcap mem (loc 0) (loc 1)))
-          = false) ->
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (rv_newcap mem (loc 0) (loc 1)))) ->
     exists c2 r d tr s' Fu (L' : blk -> Prop) F',
       (forall fuel, (Fu <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)

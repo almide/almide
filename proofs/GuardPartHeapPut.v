@@ -32,7 +32,10 @@
    The old table may be a block of any of the thirteen classes, the top one
    too (GuardPartFreeTop.v).
 
-   NOT SAID: the path that grows memory; a new table past a size class
+   NOT SAID: the path that grows memory is followed under a premise on the
+   environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
+   memory does not fail and hands back the memory it was come to with), and
+   not otherwise; a new table past a size class
    (65536 bytes). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
@@ -117,7 +120,7 @@ Theorem module_put_full_heap : forall wasm cs fs f al dc ins cmp bal ra rb,
     al_over (ms_size mem t) = false -> al_classed uo (al_sz (ms_size mem t)) = true ->
     (al_head uo mem (al_sz (ms_size mem t)) = 0 ->
        al_wrap uo (glo gl) (al_sz (ms_size mem t)) = false
-       /\ al_short uo (oval (Env (ev :: path)) 0%nat 0%nat) (glo gl) (al_sz (ms_size mem t)) = false) ->
+       /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (ms_size mem t))) ->
     exists c2 r d tr s' Fu F',
       (forall fuel, (Fu <= fuel)%nat ->
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)

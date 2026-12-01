@@ -36,18 +36,26 @@
 
      alloc_to          the run of the allocator's tree from its frame (the
                        size its one local, the stack empty) that comes to
-                       none of the tree's wild bytes, with the block, the
-                       memory and the globals it ends in.
+                       no call, with the block, the memory and the globals
+                       it ends in, every byte as it was but the block's
+                       header and the list heads.
+     al_room           memory, as the run is told its size, reaches the
+                       block's end -- or the growing of memory does not fail
+                       and hands the run back the memory it had
+                       (GuardPartAllocGrow.v).
      alloc_heap_run    of a module's function `alloc_shape` answers `true`
                        for, the frontier's global the first one its tree
                        reads (GuardPartAllocGl.v, so two uses speak of one
                        global): from a heap in the invariant there IS such a
-                       run (on the frontier path when the oracle's answer to
-                       `memory.size` reaches the block's end), and what it
-                       ends in is `alloc_step_heap`'s.
+                       run (on the frontier path under `al_room`: memory
+                       enough, or grown and handed back as it was), and what
+                       it ends in is `alloc_step_heap`'s.
 
-   NOT SAID: the path that grows memory; the large list (a size without a
-   class); that the oracle's answer to `memory.size` is the size of memory. *)
+   NOT SAID: that a growing of memory leaves memory as it was (a premise on
+   the environment's answers: the reference run lets the growing leave any
+   memory); the path on which the growing fails; the large list (a size
+   without a class); that the oracle's answer to `memory.size` is the size
+   of memory, or that memory after a growing reaches the block's end. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -57,7 +65,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartBal GuardPartRepos GuardPartBalExec GuardPartBalRuns GuardPartIns GuardPartPush8 GuardPartMSet
   GuardPartResv GuardPartFuel GuardPartCmp GuardPartCmpOn GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartMNew GuardPartTabRoom GuardPartFirstPut GuardPartInsRuns GuardPartPutRuns
-  GuardPartInsState GuardPartPutSame GuardPartInsStr GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns
+  GuardPartInsState GuardPartPutSame GuardPartInsStr GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns GuardPartAllocGrow
   GuardPartFreeRuns GuardPartHeapCalls GuardPartPutHeap GuardPartMNewHeap GuardPartPutFullRuns GuardPartMNewRuns
   GuardPartAllocPop GuardPartTree GuardPartTreeBal GuardPartTreeIns GuardPartTreeTab GuardPartTreeGrow
   GuardPartTreeInv GuardPartModExec GuardPartModBack GuardPartStrictNew GuardPartAllocGl GuardPartHeap.
@@ -309,6 +317,14 @@ Qed.
 
 (* ══ THE ALLOCATOR'S RUN FROM ITS FRAME ════════════════════════════════ *)
 
+(* Memory, as the run is told its size, reaches the block's end; or the
+   growing of memory does not fail and hands the run back the memory it had
+   (GuardPartAllocGrow.v: the answer taken at the sixth place, five sizes of
+   memory before it). *)
+Definition al_room (uo : Z -> Z -> Z) (O1 : orc) (mem : Z -> Z) (p sz : Z) : Prop :=
+  al_short uo (oval O1 0%nat 0%nat) p sz = false
+  \/ (al_failed (oval O1 5%nat 0%nat) = false /\ omem O1 5%nat = mem).
+
 Definition alloc_to (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) (ta : list node) (O1 : orc)
   (mem glo : Z -> Z) (n r : Z) (A gA : Z -> Z) : Prop :=
   exists fuel tra oa sa rest,
@@ -332,7 +348,7 @@ Theorem alloc_heap_run : forall wasm al,
     heap_inv B L F mem (u32 (glo gl)) -> al_over n = false -> al_classed uo (al_sz n) = true ->
     (al_head uo mem (al_sz n) = 0 ->
        al_wrap uo (glo gl) (al_sz n) = false
-       /\ al_short uo (oval O1 0%nat 0%nat) (glo gl) (al_sz n) = false) ->
+       /\ al_room uo O1 mem (glo gl) (al_sz n)) ->
     exists c r A gA F',
       alloc_to uo bo ta O1 mem glo n r A gA
       /\ 0 <= c < 13 /\ u32 n + 12 <= bsz c /\ bsz c <= 2 * (u32 n + 15)
@@ -345,18 +361,28 @@ Proof.
   destruct (alloc_shape_pop wasm al Ea) as (ta' & Fp & Ta' & Hpop).
   rewrite Ta in Ta'. injection Ta' as <-.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw). rewrite Ta in Ta'. injection Ta' as <-.
+  destruct (alloc_shape_grow wasm al Ea) as (ta' & gl' & Fg & Ta' & Hgl' & Hgrow).
+  rewrite Ta in Ta'. injection Ta' as <-. rewrite Hgl in Hgl'. injection Hgl' as <-.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo O1 B L F mem glo n Hclz Inv Hov Hcl Hroom.
   destruct (alloc_step_heap uo B L F mem glo gl n Hclz Inv Hov Hcl) as (c & Hc & Hn & Hup & Hemp & Hne).
   exists c.
   destruct (F c) as [| a rest] eqn:EF.
-  - destruct (Hemp eq_refl) as [Eh Step]. destruct (Hroom Eh) as [Hw Hs].
+  - destruct (Hemp eq_refl) as [Eh Step]. destruct (Hroom Eh) as [Hw Hrm].
     destruct (Step Hw) as (Inv' & Hlive & H100 & Hfit & Hone).
-    destruct (Hbump uo bo O1 (floc 1 [n]) [] mem glo 0%nat Hov Hcl Eh Hw Hs (S Fb) ltac:(lia))
-      as (tr & s' & Hrun & Tm & Sst & Sm & Sg & _).
     exists (glo gl), (al_mem uo mem (glo gl) n (al_sz n)), (upd_loc glo gl (al_end uo (glo gl) (al_sz n))), F.
     split.
-    { destruct (Aw uo bo O1 (S Fb) _ tr (ONext s') Hrun Tm s' eq_refl) as (r' & rest' & Sst' & Fr).
+    { destruct (al_short uo (oval O1 0%nat 0%nat) (glo gl) (al_sz n)) eqn:Hs.
+      { (* memory is grown, and handed back as it was *)
+        destruct Hrm as [Hf | [Hok Hkeep]]; [rewrite Hs in Hf; discriminate Hf |].
+        destruct (Hgrow uo bo O1 (floc 1 [n]) [] mem glo 0%nat Hov Hcl Eh Hw Hs Hok Hkeep (S Fg) ltac:(lia))
+          as (tr & s' & Hrun & Nc & Sst & Sm & Sg & _).
+        exists (S Fg), tr, (ONext s'), s', []. split; [exact Hrun |]. split; [exact Nc |].
+        split; [reflexivity |]. split; [exact Sst |]. split; [exact Sm |]. split; [exact Sg |].
+        intros z H1 H2. unfold al_mem. rewrite !stored_out by lia. reflexivity. }
+      destruct (Hbump uo bo O1 (floc 1 [n]) [] mem glo 0%nat Hov Hcl Eh Hw Hs (S Fb) ltac:(lia))
+        as (tr & s' & Hrun & Tm & Sst & Sm & Sg & _).
+      destruct (Aw uo bo O1 (S Fb) _ tr (ONext s') Hrun Tm s' eq_refl) as (r' & rest' & Sst' & Fr).
       rewrite Sst in Sst'. injection Sst' as Er _. subst r'.
       exists (S Fb), tr, (ONext s'), s', []. split; [exact Hrun |].
       split; [intros q x np nr y Hcq Hy; exact (Tm q y Hy (calls_wild ta q x np nr Hcq)) |].
