@@ -433,6 +433,29 @@ Proof.
   apply (bodies_read wasm ss nimp es Es Ec). rewrite Ht, <- Hb. unfold bodies_of. rewrite Es, Ec. reflexivity.
 Qed.
 
+(* So, of a module whose two counts are equal, what GuardPartRoomAsk.v's
+   list says of "every function with a tree" it says of EVERY function the
+   module defines: each has a tree, and every run of it comes to the routine
+   that makes an empty table with a room of sixteen or more, or of half the
+   mask word and one. *)
+Theorem rooms_asked_all : forall wasm fs f q0 n ss nimp es,
+  In (f, true) (rooms_asked wasm fs) ->
+  a_bodies (all_of wasm q0) = (n, n) ->
+  module_sections wasm = Some ss -> code_of ss = Some (nimp, es) ->
+  forall k, (k < length es)%nat ->
+  exists t, tab (module_trees wasm) (Z.of_nat nimp + Z.of_nat k) = Some t
+    /\ forall uo bo O fuel loc mem glo ev tr o,
+         run uo bo O fuel t (mkC loc [] mem glo ev) = (tr, o) ->
+         forall q np nr y, In (q, f, np, nr) (calls t) -> In (q, y) tr ->
+           np = 1%nat /\ nr = 1%nat /\ cmem y = mem /\ cglo y = glo /\ cev y = ev
+           /\ exists v, cstk y = [v] /\ (16 <= u32 v \/ v = room_b loc mem).
+Proof.
+  intros wasm fs f q0 n ss nimp es H Hrow Es Ec k Hk.
+  destruct (all_bodies_read wasm q0 n ss nimp es Hrow Es Ec k Hk) as (t & Ht).
+  exists t. split; [exact Ht |].
+  exact (rooms_asked_sound wasm fs f H _ t Ht).
+Qed.
+
 Print Assumptions all_print.
 Print Assumptions all_bal.
 Print Assumptions all_ins.
@@ -443,3 +466,4 @@ Print Assumptions all_roomask.
 Print Assumptions all_start.
 Print Assumptions bodies_read.
 Print Assumptions all_bodies_read.
+Print Assumptions rooms_asked_all.
