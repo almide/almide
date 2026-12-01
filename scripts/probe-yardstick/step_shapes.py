@@ -140,6 +140,8 @@ def main():
     stores = collections.Counter()          # (offset class) of four-byte stores of code
     sigs = set()                            # the opcodes of the allocators the reader names
     later = []                              # modules without one: (opcode tuples of their bodies)
+    pending = []                            # per function of code: (module, its opcodes, its stores, what stands
+                                            # before each four-byte store at offset 8)
     for spec in SPECS:
         _label, path = spec.split("=", 1)
         try:
@@ -236,14 +238,28 @@ def main():
         for f, ins in bodies.items():
             if f in own or f in incs:
                 continue
-            for x in ins:
+            rec, before = collections.Counter(), []
+            for i, x in enumerate(ins):
                 if x.op == 0x36:
                     k = x.imm
-                    stores["0" if k == 0 else "4" if k == 4 else "8" if k == 8 else "12 and more" if k >= 12 else "another"] += 1
+                    rec["0" if k == 0 else "4" if k == 4 else "8" if k == 8 else "12 and more" if k >= 12 else "another"] += 1
                     if k == 8:
-                        tot["functions of code with a four-byte store at offset 8 (counted a store)"] += 1
+                        before.append(" ".join(f"{y.op:02x}" + ("" if y.imm is None else f":{y.imm}")
+                                               for y in ins[max(0, i - 4):i]))
                 elif 0x37 <= x.op <= 0x3E:
-                    stores["of another width"] += 1
+                    rec["of another width"] += 1
+            # counted at the end: a function with the opcodes of an allocator named in ANOTHER module is that
+            # module's allocator (its own routines name none), not code
+            pending.append((tot["modules"], ops[f], rec, before))
+    shaped, at8, mods8 = collections.Counter(), collections.Counter(), set()
+    for mi, o, rec, before in pending:
+        if o in sigs:
+            shaped.update(rec)
+            continue
+        stores.update(rec)
+        for b in before:
+            at8[b] += 1
+            mods8.add(mi)
     # the modules no allocator was named in: a body with the opcodes of a named allocator
     found = sum(1 for bs in later if any(o in sigs for o in bs))
     print(f"modules read: {tot['modules']} (not read: {tot['modules not read']}; bodies not read: {tot['bodies not read']})")
@@ -278,7 +294,14 @@ def main():
     alls = sum(stores.values())
     print(f"the stores of the functions that are none of the routines: {alls}; of four bytes at offset 0: {stores['0']}, at 4: "
           f"{stores['4']}, at 8: {stores['8']}, at 12 and more: {stores['12 and more']}, at another offset: "
-          f"{stores['another']}; of another width: {stores['of another width']}")
+          f"{stores['another']}; of another width: {stores['of another width']} -- NOT counted among them, the stores of "
+          f"functions with the opcodes of an allocator named in another module (their module's routines name none): "
+          f"at 0: {shaped['0']}, at 4: {shaped['4']}, at 8: {shaped['8']}, at 12 and more: {shaped['12 and more']}, of "
+          f"another width: {shaped['of another width']}")
+    print(f"the four-byte stores at offset 8 that are left (the capacity word of a block, where the address is a "
+          f"block's): {sum(at8.values())} in {len(mods8)} module(s); the four instructions before each (opcode:immediate), "
+          f"most frequent first: "
+          + ("; ".join(f"[{b}] x{n}" for b, n in at8.most_common(12)) or "none"))
     return 0
 
 
