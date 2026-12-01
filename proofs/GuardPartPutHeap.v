@@ -4,15 +4,16 @@
    GuardPartTabRoom.v's `mset_room` says where a put that grows writes under
    two premises about memory: the allocator's call leaves the old table's
    bytes as they were, and the call that gives the old table up leaves the
-   new table's. Here those two are not premises. The allocator's call is a
-   run of the allocator's own tree and GuardAllocRun.v's `alloc_writes` says
-   where such a run writes (the header of the block it returns and the list
-   heads at 48..99); the call that gives the old table up is a run of the
-   free routine's tree and GuardFreeRun.v's `free_writes` says where that
-   writes (the block's first payload word and the list heads). What is left
-   as a premise is about WHERE the block the allocator answered lies -- in
-   the address space, at 100 or above, apart from the old table -- not about
-   what the two routines do to memory.
+   new table's. Here those two are not premises. The answer to the
+   allocator's call is the end of a run of the allocator's own tree and
+   GuardAllocRun.v's `alloc_writes` says where such a run writes (the header
+   of the block it returns and the list heads at 48..99); the call that
+   gives the old table up is a run of the free routine's tree and
+   GuardFreeRun.v's `free_writes` says where that writes (the block's first
+   payload word and the list heads). What is left as a premise is about
+   WHERE the block the allocator answered lies -- in the address space, at
+   100 or above, apart from the old table -- and that the answer came of a
+   run of the allocator that grew no memory.
 
      mset_glo         the globals at the put's call of the allocator are
                       those it was entered with.
@@ -20,11 +21,12 @@
                       `tab_room c`, in an execution that follows its three
                       calls, when
                         - the allocator's tree is one `alloc_writes` holds of
-                          (proved of each module's own tree by
-                          GuardAllocRun.v's script), and a run of it from the
-                          memory, the globals and the size of this call comes
-                          to no call, no growing of memory and no loop (the
-                          runs `alloc_writes` speaks of);
+                          (GuardPartAllocTree.v: of every module's whose body
+                          is the allocator's), and the answer to the call is
+                          the end of a run of that tree -- from the memory
+                          and the globals entered, the size asked -- that
+                          comes to no call, no growing of memory and no loop
+                          (GuardPartHeapCalls.v's `alloc_answer`);
                         - the function called to give the old table up has
                           the free routine's tree, `i32.clz` means the count
                           of leading zeros, and the old table's capacity word
@@ -60,11 +62,11 @@
 
    NOT SAID: that the allocator answers a block that lies so (that it is
    apart from every live block is the heap's invariant, of which nothing is
-   proved on the reference run); that its run is one of the runs
-   `alloc_writes` speaks of (a table of more than the size classes takes the
-   large list, a loop: of that run nothing is said); that there is such an
-   execution (the allocator's and the free routine's runs are not shown to
-   be there); that the old table's capacity word is what the allocator wrote
+   proved on the reference run); that the answer is such an answer in a
+   given execution (a table of more than the size classes takes the large
+   list, a loop; an allocator that grew memory may, in the reference run,
+   have left any memory: of those nothing is said); that there is such an
+   execution; that the old table's capacity word is what the allocator wrote
    there. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
@@ -75,7 +77,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartBal GuardPartRepos GuardPartBalExec GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv
   GuardPartFuel GuardPartCmp GuardPartCmpOn GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartInsFrame
   GuardPartMNew GuardPartTabRoom GuardPartFirstPut GuardPartInsRuns GuardPartPutRuns GuardPartInsState
-  GuardPartPutSame GuardPartInsStr GuardPartAllocTree.
+  GuardPartPutSame GuardPartInsStr GuardPartAllocTree GuardPartHeapCalls.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -154,8 +156,6 @@ Hypothesis Hc0 : 0 <= cmp.
 (* The allocator: a tree `alloc_writes` holds of. The free routine. *)
 Variable al dc : Z.
 Variable ta : list node.
-Hypothesis Hal : trees al = Some ta.
-Hypothesis Hal0 : 0 <= al.
 Hypothesis Haw : alloc_writes ta.
 Hypothesis Hdc : trees dc = Some free_tree.
 Hypothesis Hdc0 : 0 <= dc.
@@ -169,16 +169,15 @@ Theorem mset_grow_heap : forall rhom fm d Or fuel s tr o,
   ms_room (cmem s) (cloc s 0) = false ->
   let t := cloc s 0 in
   let r := oval Or (cev s) 0%nat in
-  (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-     cloc s0 0 = ms_size (cmem s) t -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+  alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
   arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
   (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
   word (cmem s) (u32 t + 8) <= 65520 ->
   tab_room (c + 1) r (cmem s') /\ cstk s' = [r] /\ ms_cap (cmem s') r = 2 * c
   /\ (forall a, ~ inblock (2 * c) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
         ~ (48 <= a < 100) -> cmem s' a = cmem s a).
-Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0 Hal Hal0 Haw Hdc Hdc0 Hclz.
-  intros rhom fm d Or fuel s tr1 o Hm He Hs s' Hs' c TR HB Hroom t r Htame HBr Hr100 Ht100 Hdis Hcap.
+Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0 Haw Hdc Hdc0 Hclz.
+  intros rhom fm d Or fuel s tr1 o Hm He Hs s' Hs' c TR HB Hroom t r Hans HBr Hr100 Ht100 Hdis Hcap.
   (* what GuardPartTabRoom.v says, its two premises about memory still to show *)
   pose proof (mset_room uo bo trees tbl f cmp bal ra rb tc rhof rhob Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0
                 rhom fm al dc d Or fuel s tr1 o Hm He Hs s' Hs' c TR HB) as R.
@@ -194,23 +193,10 @@ Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0 Hal Hal0 Haw Hdc Hdc0 Hclz
   assert (Ho : o <> OFuel) by (intros ->; exact Hs').
   pose proof (mset_ends uo bo Or al dc f fuel s tr o Hrun Hs s' Hs') as P.
   unfold mset_post in P. cbv zeta in P. rewrite Hroom in P. fold t r in P.
-  destruct P as (S1 & M1 & E1 & S2 & M2 & E2 & _).
-  pose proof (mset_glo uo bo Or al dc f fuel s tr o Hrun Hs Ho Hroom) as G1.
-  (* the allocator's call: its own run, tame; where it writes *)
-  assert (HA : forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> omem Or (cev s) z = cmem s z).
-  { destruct (calls_at_one tr 34 _ _ _ _ S1 M1 G1 E1) as (y1 & I1 & Y1s & Y1m & Y1g & Y1e).
-    destruct (Hcalls 34%nat al 1%nat 1%nat y1 ltac:(rewrite mset_calls; cbn [In]; tauto) I1) as [_ [H | [H | H]]];
-      [| destruct H as (Hneg & _); lia | destruct H as (_ & Hn & _); rewrite Hal in Hn; discriminate Hn].
-    destruct H as (_ & O' & fuel' & s0 & tr0 & o0 & sf & He0 & (Em & Eg & El) & Hsf & (Bm & _ & Bv)).
-    destruct d as [| d']; [destruct He0 |].
-    cbn [exec_r] in He0. destruct He0 as (tree & Ht & Hrun0 & _). rewrite Hal in Ht. injection Ht as <-.
-    pose proof (El 0%nat ltac:(lia)) as L0. rewrite Y1s in L0. cbn [nth Nat.sub] in L0.
-    change (Z.of_nat 0) with 0 in L0.
-    pose proof (Htame O' fuel' s0 tr0 o0 Hrun0 ltac:(rewrite Em; exact Y1m) ltac:(rewrite Eg; exact Y1g) L0) as Tm.
-    destruct (Haw uo bo O' fuel' s0 tr0 o0 Hrun0 Tm sf Hsf) as (r' & rest & Sst & Fr).
-    destruct (Bv eq_refl) as (rest' & Bs). rewrite Sst in Bs. injection Bs as Er _.
-    rewrite Y1e in Bm, Er. fold r in Er. subst r'.
-    intros z Hz1 Hz2. rewrite Bm. rewrite (Fr z Hz1 Hz2). rewrite Em. rewrite Y1m. reflexivity. }
+  destruct P as (_ & _ & _ & S2 & M2 & E2 & _).
+  (* the allocator's answer: the end of a quiet run of its own tree; where that writes *)
+  assert (HA : forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> omem Or (cev s) z = cmem s z)
+    by exact (answer_frame uo bo ta Or (cev s) (cmem s) (cglo s) _ Haw Hans).
   (* the memory the old table is given up in, outside the new block *)
   set (G := ms_grown (omem Or (cev s)) (cmem s) t r) in *.
   assert (E12 : u32 (add32 r 12) = u32 r + 12) by (apply add32_small; lia).
@@ -270,8 +256,7 @@ Theorem msets_whole_grow_heap : forall wasm cs f al dc ins cmp bal ra rb,
     ms_room (cmem s) (cloc s 0) = false ->
     let t := cloc s 0 in
     let r := oval Or (cev s) 0%nat in
-    (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-       cloc s0 0 = ms_size (cmem s) t -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+    alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
     word (cmem s) (u32 t + 8) <= 65520 ->
@@ -291,7 +276,7 @@ Proof.
   destruct (tab_at wasm ra _ E4) as [Ra0 T4]. destruct (tab_at wasm rb _ E5) as [Rb0 T5].
   destruct (quiet_at wasm cmp E6) as (C0 & tc & T6 & Q).
   exact (mset_grow_heap uo bo (tab (module_trees wasm)) tbl ins cmp bal ra rb tc rhof rhob T2 T3 T4 T5 T6 Q I0 B0 Ra0 Rb0 C0
-           al dc ta Ta Al0 Aw Tf Dc0 Hclz rhom f d Or fuel s tr o T1 He Hs s' Hs').
+           al dc ta Aw Tf Dc0 Hclz rhom f d Or fuel s tr o T1 He Hs s' Hs').
 Qed.
 
 Print Assumptions msets_whole_grow_heap.
@@ -315,8 +300,7 @@ Theorem msets_heap_grow : forall wasm cs f al dc ins cmp bal ra rb,
     ms_room (cmem s) (cloc s 0) = false ->
     let t := cloc s 0 in
     let r := oval Or (cev s) 0%nat in
-    (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-       cloc s0 0 = ms_size (cmem s) t -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+    alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (ms_size (cmem s) t) ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
     word (cmem s) (u32 t + 8) <= 65520 ->

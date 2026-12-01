@@ -13,13 +13,15 @@
                      the stack, memory, the globals and the count of calls as
                      the routine was entered.
      concat_heap     the routine, from an empty stack, in an execution that
-                     follows its call, when the function called has a tree
-                     `alloc_writes` holds of, a run of it from the memory,
-                     the globals and the size of this call comes to no call,
-                     no growing of memory and no loop, the two strings lie at
-                     100 or above, and the block answered -- its header and
-                     the bytes written -- lies in the address space apart
-                     from the two strings' bytes:
+                     follows its calls, when the function called has a tree
+                     `alloc_writes` holds of, the answer to the call is the
+                     end of a run of that tree -- from the memory and the
+                     globals entered, the size asked -- that comes to no
+                     call, no growing of memory and no loop
+                     (GuardPartHeapCalls.v's `alloc_answer`), the two strings
+                     lie at 100 or above, and the block answered -- its
+                     header and the bytes written -- lies in the address
+                     space apart from the two strings' bytes:
                      ends at its end with the block returned, and in the
                      memory it ENDS with the block holds the first string's
                      bytes and then the second's AS THE MEMORY ENTERED HAD
@@ -34,7 +36,7 @@
                      `concat_heap` from one row `true` of that list.
 
    NOT SAID: that the block answered is free or as large as the size asked;
-   that the allocator's run is one `alloc_writes` speaks of; what the header
+   that the answer is such an answer in a given execution; what the header
    holds (the length word is the allocator's to write: nothing here reads
    it); that there is such an execution. *)
 
@@ -79,15 +81,14 @@ Variable trees : Z -> option (list node).
 Variable tbl : list Z.
 
 Theorem concat_heap : forall fm c ta d Or fuel s tr o,
-  trees fm = Some (concat_tree c) -> trees c = Some ta -> 0 <= c -> alloc_writes ta ->
+  trees fm = Some (concat_tree c) -> alloc_writes ta ->
   exec_r uo bo trees tbl (S d) fm Or fuel s tr o -> cstk s = [] ->
   let a := u32 (cloc s 0) in
   let b := u32 (cloc s 1) in
   let la := u32 (len_a (cloc s) (cmem s)) in
   let lb := u32 (len_b (cloc s) (cmem s)) in
   let r := u32 (oval Or (cev s) 0) in
-  (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-     cloc s0 0 = asked (cloc s) (cmem s) -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+  alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (asked (cloc s) (cmem s)) ->
   a + 12 + la < M32 -> b + 12 + lb < M32 -> r + 12 + la + lb < M32 -> 100 <= a -> 100 <= b ->
   (r + 12 + la + lb <= a + 12 \/ a + 12 + la <= r) ->
   (r + 12 + la + lb <= b + 12 \/ b + 12 + lb <= r) ->
@@ -97,15 +98,11 @@ Theorem concat_heap : forall fm c ta d Or fuel s tr o,
     /\ (forall i, 0 <= i < lb -> mbyte (cmem s') (r + 12 + la + i) = mbyte (cmem s) (b + 12 + i))
     /\ (forall y, ~ (r <= y < r + 12 + la + lb) -> ~ (48 <= y < 100) -> cmem s' y = cmem s y).
 Proof.
-  intros fm c ta d Or fuel s tr o Hf Hal Hal0 Haw He Hs a b la lb r Htame Ha Hb Hr Ha100 Hb100 HapA HapB s' Hs'.
-  cbn [exec_r] in He. destruct He as (tree & Ht & Hrun & Hcalls). rewrite Hf in Ht. injection Ht as <-.
+  intros fm c ta d Or fuel s tr o Hf Haw He Hs a b la lb r Hans Ha Hb Hr Ha100 Hb100 HapA HapB s' Hs'.
+  cbn [exec_r] in He. destruct He as (tree & Ht & Hrun & _). rewrite Hf in Ht. injection Ht as <-.
   destruct (concat_ends uo bo Or c fuel s tr o Hrun Hs a b la lb r eq_refl eq_refl eq_refl eq_refl eq_refl
               Ha Hb Hr ltac:(lia) ltac:(lia) s' Hs') as ((J1 & J2 & J3) & Hstk & Eo).
-  destruct (concat_call Or c fuel s tr o Hrun Hs s' Hs') as (y1 & I1 & Y1s & Y1m & Y1g & Y1e).
-  pose proof (call_alloc uo bo trees tbl d Or c ta y1 _ [] Hal Hal0 Haw Y1s
-                ltac:(rewrite Y1m, Y1g; exact Htame)
-                (Hcalls 35%nat c 1%nat 1%nat y1 ltac:(rewrite concat_calls; cbn [In]; tauto) I1)) as HA.
-  rewrite Y1e, Y1m in HA. fold r in HA.
+  pose proof (answer_frame uo bo ta Or (cev s) (cmem s) (cglo s) _ Haw Hans) as HA. fold r in HA.
   assert (Bla : 0 <= la) by (unfold la; apply u32_range).
   assert (Blb : 0 <= lb) by (unfold lb; apply u32_range).
   split; [exact Hstk |]. split; [exact Eo |]. split; [| split].
@@ -134,8 +131,7 @@ Theorem concats_heap_joined : forall wasm fs f c,
     let la := u32 (len_a (cloc s) (cmem s)) in
     let lb := u32 (len_b (cloc s) (cmem s)) in
     let r := u32 (oval Or (cev s) 0) in
-    (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-       cloc s0 0 = asked (cloc s) (cmem s) -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+    alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (asked (cloc s) (cmem s)) ->
     a + 12 + la < M32 -> b + 12 + lb < M32 -> r + 12 + la + lb < M32 -> 100 <= a -> 100 <= b ->
     (r + 12 + la + lb <= a + 12 \/ a + 12 + la <= r) ->
     (r + 12 + la + lb <= b + 12 \/ b + 12 + lb <= r) ->
@@ -155,7 +151,7 @@ Proof.
     apply tree_eqb_eq in E1. subst t. reflexivity. }
   exists ta. split; [exact Ta |].
   intros uo bo tbl d Or fuel s tr o He Hs.
-  exact (concat_heap uo bo (tab (module_trees wasm)) tbl f c ta d Or fuel s tr o T1 Ta A0 Aw He Hs).
+  exact (concat_heap uo bo (tab (module_trees wasm)) tbl f c ta d Or fuel s tr o T1 Aw He Hs).
 Qed.
 
 Print Assumptions concats_heap_joined.

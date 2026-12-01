@@ -10,12 +10,14 @@
      mnew_glo        the globals at the routine's call of the allocator are
                      those it was entered with.
      mnew_heap       the routine, from an empty stack, asked for room for at
-                     least one entry, in an execution that follows its call,
+                     least one entry, in an execution that follows its calls,
                      when the allocator's tree is one `alloc_writes` holds of,
-                     a run of it from the memory, the globals and the size of
-                     this call comes to no call, no growing of memory and no
-                     loop, and the block answered, `r`, lies in the address
-                     space for that room:
+                     the answer to the call is the end of a run of that tree
+                     -- from the memory and the globals entered, the size
+                     asked -- that comes to no call, no growing of memory and
+                     no loop (GuardPartHeapCalls.v's `alloc_answer`), and the
+                     block answered, `r`, lies in the address space for that
+                     room:
                      ends with `tab_room 0 r` (an empty table with room),
                      `r` returned, its room what was asked -- and NO BYTE
                      differs from the memory entered but the table's block,
@@ -31,7 +33,8 @@
    NOT SAID: that the block answered is free, or as large as the size asked
    (the table's block is `inblock`: the bytes the table's own words say it
    has; that the allocator gave that many is the allocator's contract); that
-   the allocator's run is one `alloc_writes` speaks of; that there is such an
+   the answer is such an answer in a given execution (one in which the
+   allocator grew memory is not of this kind); that there is such an
    execution; anything when the room asked is 0. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
@@ -82,32 +85,24 @@ Variable trees : Z -> option (list node).
 Variable tbl : list Z.
 
 Theorem mnew_heap : forall rho fm al ta d Or fuel s tr o,
-  trees fm = Some (repos rho (mnew_tree al)) ->
-  trees al = Some ta -> 0 <= al -> alloc_writes ta ->
+  trees fm = Some (repos rho (mnew_tree al)) -> alloc_writes ta ->
   exec_r uo bo trees tbl (S d) fm Or fuel s tr o -> cstk s = [] ->
   forall s', outst o s' ->
   let cap := cloc s 0 in
   let r := oval Or (cev s) 0%nat in
-  (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-     cloc s0 0 = mn_size cap -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+  alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (mn_size cap) ->
   1 <= u32 cap -> arr_fits (u32 cap) r ->
   tab_room 0 r (cmem s') /\ cstk s' = [r] /\ ms_cap (cmem s') r = u32 cap
   /\ (forall a, ~ inblock (u32 cap) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (48 <= a < 100) ->
         cmem s' a = cmem s a).
 Proof.
-  intros rho fm al ta d Or fuel s tr1 o Hm Hal Hal0 Haw He Hs s' Hs' cap r Htame Hcap HB.
+  intros rho fm al ta d Or fuel s tr1 o Hm Haw He Hs s' Hs' cap r Hans Hcap HB.
   destruct (exec_r_repos uo bo trees tbl rho (mnew_tree al) d fm Or fuel s tr1 o Hm eq_refl He)
-    as (tr & Hrun & Hcalls).
-  assert (Ho : o <> OFuel) by (intros ->; exact Hs').
+    as (tr & Hrun & _).
   pose proof (mnew_ends uo bo Or al fuel s tr o Hrun Hs s' Hs') as P.
   unfold mnew_post in P. cbv zeta in P. fold cap r in P.
-  destruct P as (S1 & M1 & E1 & _ & Hstk & Hmem & _).
-  pose proof (mnew_glo uo bo Or al fuel s tr o Hrun Hs Ho) as G1.
-  destruct (calls_at_one tr 11 _ _ _ _ S1 M1 G1 E1) as (y1 & I1 & Y1s & Y1m & Y1g & Y1e).
-  pose proof (call_alloc uo bo trees tbl d Or al ta y1 _ [] Hal Hal0 Haw Y1s
-                ltac:(rewrite Y1m, Y1g; exact Htame)
-                (Hcalls 11%nat al 1%nat 1%nat y1 ltac:(rewrite mnew_calls; cbn [In]; tauto) I1)) as HA.
-  rewrite Y1e, Y1m in HA. fold r in HA.
+  destruct P as (_ & _ & _ & _ & Hstk & Hmem & _).
+  pose proof (answer_frame uo bo ta Or (cev s) (cmem s) (cglo s) _ Haw Hans) as HA. fold r in HA.
   destruct (new_tab_room (omem Or (cev s)) r cap Hcap HB) as (TR & Ecap & Fr).
   rewrite Hmem. split; [exact TR |]. split; [exact Hstk |]. split; [exact Ecap |].
   intros a Ha H1 H2. rewrite (Fr a Ha). apply HA; assumption.
@@ -133,8 +128,7 @@ Theorem mnews_heap_made : forall wasm cs f al,
     forall s', outst o s' ->
     let cap := cloc s 0 in
     let r := oval Or (cev s) 0%nat in
-    (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-       cloc s0 0 = mn_size cap -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+    alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (mn_size cap) ->
     1 <= u32 cap -> arr_fits (u32 cap) r ->
     tab_room 0 r (cmem s') /\ cstk s' = [r] /\ ms_cap (cmem s') r = u32 cap
     /\ (forall a, ~ inblock (u32 cap) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (48 <= a < 100) ->
@@ -151,7 +145,7 @@ Proof.
   destruct (same_upto_at wasm _ f E) as (_ & rho & T1).
   exists ta. split; [exact Ta |].
   intros uo bo tbl d Or fuel s tr o He Hs s' Hs'.
-  exact (mnew_heap uo bo (tab (module_trees wasm)) tbl rho f al ta d Or fuel s tr o T1 Ta A0 Aw He Hs s' Hs').
+  exact (mnew_heap uo bo (tab (module_trees wasm)) tbl rho f al ta d Or fuel s tr o T1 Aw He Hs s' Hs').
 Qed.
 
 Print Assumptions mnews_heap_made.

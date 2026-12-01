@@ -16,9 +16,11 @@
      push8_grown_heap  the routine, from an empty stack, on a full list, in an
                        execution that follows its calls two deep, when
                          - the allocator's tree is one `alloc_writes` holds
-                           of, and a run of it from the memory, the globals
-                           and the size of this call comes to no call, no
-                           growing of memory and no loop;
+                           of, and the answer to the call is the end of a run
+                           of that tree -- from the memory and the globals
+                           entered, the size asked -- that comes to no call,
+                           no growing of memory and no loop
+                           (GuardPartHeapCalls.v's `alloc_answer`);
                          - the function called to give the old list up has
                            the tree of the routine that takes one from a
                            block's count (GuardPartDec.v), the function THAT
@@ -57,7 +59,8 @@
 
    NOT SAID: that the allocator answers a block that lies so, or one large
    enough for what was asked (the header's capacity word is the allocator's,
-   and nothing here reads it); that its run is one `alloc_writes` speaks of;
+   and nothing here reads it); that the answer is such an answer in a given
+   execution (one in which the allocator grew memory is not of this kind);
    that there is such an execution; that the routine that makes room does
    not trap. *)
 
@@ -179,7 +182,7 @@ Variable tbl : list Z.
 
 Theorem push8_grown_heap : forall f al cp dc ta rhod gd exd fr d Or fuel s tr o,
   trees f = Some (push8_tree al cp dc) -> trees cp = Some copy_tree -> 0 <= cp ->
-  trees al = Some ta -> 0 <= al -> alloc_writes ta ->
+  alloc_writes ta ->
   trees dc = Some (repos rhod (dec_tree gd exd fr)) -> 0 <= dc ->
   trees fr = Some free_tree -> 0 <= fr -> clz_means uo ->
   exec_r uo bo trees tbl (S (S d)) f Or fuel s tr o -> cstk s = [] ->
@@ -189,8 +192,7 @@ Theorem push8_grown_heap : forall f al cp dc ta rhod gd exd fr d Or fuel s tr o,
   let len := p8_len (cmem s) l in
   let r := oval Or (cev s) 0%nat in
   p8_full (cmem s) l = true ->
-  (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-     cloc s0 0 = p8_newcap (cmem s) l -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+  alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (p8_newcap (cmem s) l) ->
   u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
   p8_cap (cmem s) l <= 65520 ->
@@ -201,8 +203,8 @@ Theorem push8_grown_heap : forall f al cp dc ta rhod gd exd fr d Or fuel s tr o,
   /\ (forall a, ~ (u32 r <= a < u32 r + 12 + u32 len + 8) -> ~ (u32 l <= a < u32 l + 4) ->
         ~ (u32 l + 12 <= a < u32 l + 16) -> ~ (48 <= a < 100) -> cmem s' a = cmem s a).
 Proof.
-  intros f al cp dc ta rhod gd exd fr d Or fuel s tr o Hf Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hfr Hfr0 Hclz He Hs s' Hs'
-         l v len r Hfull Htame Hfit Hsrc Hr100 Hl100 Hdis Hcap.
+  intros f al cp dc ta rhod gd exd fr d Or fuel s tr o Hf Hcp Hcp0 Haw Hdc Hdc0 Hfr Hfr0 Hclz He Hs s' Hs'
+         l v len r Hfull Hans Hfit Hsrc Hr100 Hl100 Hdis Hcap.
   pose proof (u32_range r) as Br. pose proof (u32_range l) as Bl. pose proof (u32_range len) as Bn.
   (* what GuardPartGrow.v says of the memory handed on at the last call *)
   pose proof (push8_grown uo bo trees tbl f al cp dc d Or fuel s tr o Hf Hcp Hcp0 He Hs s' Hs') as G.
@@ -214,14 +216,9 @@ Proof.
   assert (Ho : o <> OFuel) by (intros ->; exact Hs').
   pose proof (push8_ends uo bo Or al cp dc fuel s tr o Hrun Hs s' Hs') as P.
   unfold push8_post in P. cbv zeta in P. fold l in P. rewrite Hfull in P. fold len r v in P.
-  destruct P as (S1 & M1 & E1 & _ & _ & _ & S3 & M3 & E3 & _ & _ & Mf & _).
-  pose proof (push8_glo uo bo Or al cp dc fuel s tr o Hrun Hs Ho Hfull) as G0.
+  destruct P as (_ & _ & _ & _ & _ & _ & S3 & M3 & E3 & _ & _ & Mf & _).
   (* the allocator's call *)
-  destruct (calls_at_one tr 77 _ _ _ _ S1 M1 G0 E1) as (y1 & I1 & Y1s & Y1m & Y1g & Y1e).
-  pose proof (call_alloc uo bo trees tbl (S d) Or al ta y1 _ [] Hal Hal0 Haw Y1s
-                ltac:(rewrite Y1m, Y1g; exact Htame)
-                (Hcalls 77%nat al 1%nat 1%nat y1 ltac:(rewrite push8_calls; cbn [In]; tauto) I1)) as HA.
-  rewrite Y1e, Y1m in HA. fold r in HA.
+  pose proof (answer_frame uo bo ta Or (cev s) (cmem s) (cglo s) _ Haw Hans) as HA. fold r in HA.
   (* the call that gives the old list up *)
   destruct (calls_at_one3 tr 117 _ _ _ S3 M3 E3) as (y3 & I3 & Y3s & Y3m & Y3e).
   unfold p8_cap in Hcap.
@@ -246,7 +243,7 @@ Qed.
 
 Theorem resv_grown_heap : forall f al cp ex dc g ta rhod gd exd fr d Or fuel s tr o,
   trees f = Some (resv_tree al cp ex dc g) -> trees cp = Some copy_tree -> 0 <= cp ->
-  trees al = Some ta -> 0 <= al -> alloc_writes ta ->
+  alloc_writes ta ->
   trees dc = Some (repos rhod (dec_tree gd exd fr)) -> 0 <= dc ->
   trees fr = Some free_tree -> 0 <= fr -> clz_means uo ->
   exec_r uo bo trees tbl (S (S d)) f Or fuel s tr o -> cstk s = [] ->
@@ -256,8 +253,7 @@ Theorem resv_grown_heap : forall f al cp ex dc g ta rhod gd exd fr d Or fuel s t
   let len := rv_len (cmem s) l in
   let r := oval Or (cev s) 0%nat in
   rv_short (cmem s) l n = true ->
-  (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-     cloc s0 0 = rv_newcap (cmem s) l n -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+  alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (rv_newcap (cmem s) l n) ->
   u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
   rv_cap (cmem s) l <= 65520 ->
@@ -267,8 +263,8 @@ Theorem resv_grown_heap : forall f al cp ex dc g ta rhod gd exd fr d Or fuel s t
   /\ (forall a, ~ (u32 r <= a < u32 r + 12 + u32 len) -> ~ (u32 l <= a < u32 l + 4) ->
         ~ (u32 l + 12 <= a < u32 l + 16) -> ~ (48 <= a < 100) -> cmem s' a = cmem s a).
 Proof.
-  intros f al cp ex dc g ta rhod gd exd fr d Or fuel s tr o Hf Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hfr Hfr0 Hclz He Hs s' Hs'
-         l n len r Hshort Htame Hfit Hsrc Hr100 Hl100 Hdis Hcap.
+  intros f al cp ex dc g ta rhod gd exd fr d Or fuel s tr o Hf Hcp Hcp0 Haw Hdc Hdc0 Hfr Hfr0 Hclz He Hs s' Hs'
+         l n len r Hshort Hans Hfit Hsrc Hr100 Hl100 Hdis Hcap.
   pose proof (u32_range r) as Br. pose proof (u32_range l) as Bl. pose proof (u32_range len) as Bn.
   assert (Ho : o <> OFuel) by (intros ->; exact Hs').
   (* what GuardPartGrow.v says of the memory handed on after the length is written *)
@@ -280,14 +276,9 @@ Proof.
   cbn [exec_r] in He. destruct He as (tree & Ht & Hrun & Hcalls). rewrite Hf in Ht. injection Ht as <-.
   pose proof (resv_ends uo bo Or al cp ex dc g fuel s tr o Hrun Hs Ho) as P.
   unfold resv_post in P. cbv zeta in P. fold l n in P. rewrite Hshort in P. fold len r in P.
-  destruct P as (S1 & M1 & E1 & _ & _ & _ & Rest).
-  pose proof (resv_glo uo bo Or al cp ex dc g fuel s tr o Hrun Hs Ho Hshort) as G0.
+  destruct P as (_ & _ & _ & _ & _ & _ & Rest).
   (* the allocator's call *)
-  destruct (calls_at_one tr 63 _ _ _ _ S1 M1 G0 E1) as (y1 & I1 & Y1s & Y1m & Y1g & Y1e).
-  pose proof (call_alloc uo bo trees tbl (S d) Or al ta y1 _ [] Hal Hal0 Haw Y1s
-                ltac:(rewrite Y1m, Y1g; exact Htame)
-                (Hcalls 63%nat al 1%nat 1%nat y1 ltac:(rewrite resv_calls; cbn [In]; tauto) I1)) as HA.
-  rewrite Y1e, Y1m in HA. fold r in HA.
+  pose proof (answer_frame uo bo ta Or (cev s) (cmem s) (cglo s) _ Haw Hans) as HA. fold r in HA.
   (* it ends in a state: the old list was given up *)
   set (M2 := mstore (omem Or (S (cev s))) 4 (u32 r + 4) len) in *.
   assert (Give : rv_giveup Or l r M2 (cev s) tr o).
@@ -341,8 +332,7 @@ Theorem push8s_heap_grown : forall wasm cs f al cp dc,
     let len := p8_len (cmem s) l in
     let r := oval Or (cev s) 0%nat in
     p8_full (cmem s) l = true ->
-    (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-       cloc s0 0 = p8_newcap (cmem s) l -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+    alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (p8_newcap (cmem s) l) ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
     p8_cap (cmem s) l <= 65520 ->
@@ -369,7 +359,7 @@ Proof.
   exists ta. split; [exact Ta |].
   intros uo bo tbl Hclz d Or fuel s tr o He Hs s' Hs'.
   exact (push8_grown_heap uo bo (tab (module_trees wasm)) tbl f al cp dc ta rhod gd exd fr d Or fuel s tr o
-           T1 T2 Hc0 Ta A0 Aw Td D0 Tf F0 Hclz He Hs s' Hs').
+           T1 T2 Hc0 Aw Td D0 Tf F0 Hclz He Hs s' Hs').
 Qed.
 
 Print Assumptions push8s_heap_grown.
@@ -393,8 +383,7 @@ Theorem resvs_heap_grown : forall wasm cs f al cp ex dc g,
     let len := rv_len (cmem s) l in
     let r := oval Or (cev s) 0%nat in
     rv_short (cmem s) l n = true ->
-    (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
-       cloc s0 0 = rv_newcap (cmem s) l n -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+    alloc_answer uo bo ta Or (cev s) (cmem s) (cglo s) (rv_newcap (cmem s) l n) ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
     rv_cap (cmem s) l <= 65520 ->
@@ -420,7 +409,7 @@ Proof.
   exists ta. split; [exact Ta |].
   intros uo bo tbl Hclz d Or fuel s tr o He Hs s' Hs'.
   exact (resv_grown_heap uo bo (tab (module_trees wasm)) tbl f al cp ex dc g ta rhod gd exd fr d Or fuel s tr o
-           T1 T2 Hc0 Ta A0 Aw Td D0 Tf F0 Hclz He Hs s' Hs').
+           T1 T2 Hc0 Aw Td D0 Tf F0 Hclz He Hs s' Hs').
 Qed.
 
 Print Assumptions resvs_heap_grown.
