@@ -23,7 +23,8 @@ one-byte changes, the list under 2002: the layout of each changed body.
 
 And the list under 2003 (`recorded_all`): per function, its layout against the emitter's own
 record of what that routine hands on (<dir>/records.tsv, the anchor files' `droplayouts` lines):
-1 the same, 2 another, 3 no record, 0 no layout. Writes <dir>/bodies-recorded.tsv, the rows of
+1 the same and every routine in it of the type it must have, 4 the same and a routine of another
+type, 2 another, 3 no record, 0 no layout. Writes <dir>/bodies-recorded.tsv, the rows of
 bodies.tsv for the functions with a layout, callees of the right type AND the record's layout.
 Under 2004, the same for the bodies with one byte changed.
 """
@@ -213,16 +214,17 @@ def main():
     if named or recd["1"] or recd["2"]:
         print(f"== against the emitter's own record of what each release routine hands on (the anchor files' "
               f"`droplayouts` lines; `recorded_all`): of the {lay['1']} bodies with a layout and callees of the right type")
-        print(f"   the layout the kernel reads from the body IS the record's: {recd['1']}, holding {recd[('1', 'accesses')]} "
+        print(f"   the layout the kernel reads from the body IS the record's, its routines of the types they must have "
+              f"(ONE answer of the kernel's, `recorded_all`): {recd['1']}, holding {recd[('1', 'accesses')]} "
               f"loads and stores; the record names ANOTHER: {recd['2']}, holding {recd[('2', 'accesses')]}; the record "
-              f"has none for the function: {recd['3']}, holding {recd[('3', 'accesses')]}; not read: {recd['?']}")
+              f"has none for the function: {recd['3']}, holding {recd[('3', 'accesses')]}; the record's layout with a "
+              f"routine of another type: {recd['4']}; not read: {recd['?']}")
         print(f"   the other way: functions the records name: {named}; of them a body of the family with that layout: "
               f"{agreed}; not: {named - agreed}")
         for key, title in (("2", "the record names ANOTHER"), ("3", "the record has none"),
                            ("named", "named by a record and not a body of the family with that layout")):
             if apart[key]:
-                print(f"   the first {len(apart[key])} where {title} (the body's numbers write the side table's item as "
-                      f"`4,<flag global>,<routine>`, the record's as `4,<routine>`):")
+                print(f"   the first {len(apart[key])} where {title}:")
                 for line in apart[key]:
                     print(f"     {line}")
         print("   NOT SAID: that the record is the layout the block's TYPE has (it comes from the type table the body "
@@ -240,23 +242,24 @@ def main():
     if ctl:
         print("== a control: bodies of the family with ONE byte changed (its place kept), asked the same question")
         print(f"   {'the change':<14} {'made':>7} {'refused':>8} {'STILL A BODY':>13}")
-        for kind in ("count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement", "field", "child"):
+        for kind in ("count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement", "field", "child", "flag"):
             no, yes = ctl[(kind, "false")], ctl[(kind, "true")]
-            note = "   (the family does not look at which word is handed on, nor to which routine: a stated limit)" if kind in ("field", "child") else ""
+            note = ("   (the family does not look at which word is handed on, nor to which routine, nor under which "
+                    "global a side entry is cleared: a stated limit)" if kind in ("field", "child", "flag") else "")
             print(f"   {kind:<14} {no + yes:>7} {no:>8} {yes:>13}{note}")
         if moved:
             print("   the same changed bodies' LAYOUTS (of bodies with a layout): "
                   + "; ".join(f"{kind}: another layout {moved[(kind, 'another')]}, THE SAME LAYOUT {moved[(kind, 'same')]}, "
-                              f"none {moved[(kind, 'none')]}" for kind in ("field", "child")))
+                              f"none {moved[(kind, 'none')]}" for kind in ("field", "child", "flag")))
         if against:
             print("   the same changed bodies against the RECORD of the function they were made from (of bodies whose "
                   "own layout is the record's): "
                   + "; ".join(f"{kind}: another layout than the record's {against[(kind, '2')]}, no layout "
                               f"{against[(kind, '0')]}, STILL THE RECORD'S {against[(kind, '1')]}"
-                              for kind in ("field", "child")))
+                              for kind in ("field", "child", "flag")))
         broken = sum(ctl[(k, "true")] for k in ("count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement"))
-        broken += moved[("field", "same")] + moved[("child", "same")]
-        broken += against[("field", "1")] + against[("child", "1")]
+        broken += moved[("field", "same")] + moved[("child", "same")] + moved[("flag", "same")]
+        broken += against[("field", "1")] + against[("child", "1")] + against[("flag", "1")]
         print(f"   changes of the count's discipline or of the free still read as a body: {broken}")
         if broken:
             sys.exit(1)

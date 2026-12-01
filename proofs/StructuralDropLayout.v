@@ -502,11 +502,12 @@ Print Assumptions layouts_all_sound.
    `emit_drop_entries`, `emit_drop_map_spine`) -- and writes that list on the
    anchor file's `droplayouts` line, per shipped function index, as numbers:
 
-     1 off k | 2 tag-offset tag n (off k)* | 3 stride n (off k)* | 4 k
+     1 off k | 2 tag-offset tag n (off k)* | 3 stride n (off k)* | 4 g k
 
-   (`layout_code`, but for the clearing of a side entry, which is written
-   without its global). Here the layout the kernel reads from the BODY is
-   compared with the record's for the same function.
+   (`layout_code`: the clearing of a side entry with the global it is done
+   under, as that global ships). Here the layout the kernel reads from the
+   BODY is compared with the record's for the same function, and the routines
+   it hands words to are held to their types in the same answer.
 
    What a 1 below says: the body does, at its last reference, what the
    emitter recorded it built -- the body's emitter (the instructions written
@@ -514,13 +515,7 @@ Print Assumptions layouts_all_sound.
    record is right for the block's TYPE (the list comes from the same type
    table the body was built from). *)
 
-Definition item_written (i : item) : list Z :=
-  match i with
-  | ISide _ k => [4; k]
-  | _ => item_code i
-  end.
-
-Definition layout_rec (L : list item) : list Z := flat_map item_written L.
+Definition layout_rec (L : list item) : list Z := layout_code L.
 
 Fixpoint zs_eqb (a b : list Z) : bool :=
   match a, b with
@@ -542,15 +537,19 @@ Fixpoint rec_of (R : list (Z * list Z)) (f : Z) : option (list Z) :=
   | (g, r) :: rest => if g =? f then Some r else rec_of rest f
   end.
 
-(* Per function asked about: 1 its layout is the record's; 2 it has a layout
-   and the record names another; 3 it has a layout and the record has none
-   for it; 0 it has no layout. *)
+(* Per function asked about: 1 its layout is the record's AND every routine it
+   hands a word to has the type it must (`callees_ok`); 4 its layout is the
+   record's and a routine in it has another type; 2 it has a layout and the
+   record names another; 3 it has a layout and the record has none for it;
+   0 it has no layout. *)
 Definition recorded_all (wasm : list Z) (fr ex g : Z) (R : list (Z * list Z)) (fs : list Z) : list (Z * Z) :=
   let c := code_of (sections_of wasm) in
   map (fun f => (f, match body_at c f with
                     | Some bs => match release_layout fr ex g bs with
                                  | Some L => match rec_of R f with
-                                             | Some r => if zs_eqb (layout_rec L) r then 1 else 2
+                                             | Some r => if zs_eqb (layout_rec L) r
+                                                         then (if callees_ok wasm L then 1 else 4)
+                                                         else 2
                                              | None => 3
                                              end
                                  | None => 0
@@ -565,6 +564,7 @@ Theorem recorded_all_sound : forall wasm fr ex g R fs f,
     /\ ddecode_bytes bs = Some (release_body fr tail, ro)
     /\ layout_of tail = Some L
     /\ rec_of R f = Some (layout_rec L)
+    /\ callees_ok wasm L = true
     /\ d_floor ro = [g]
     /\ all_are ex (d_exit ro) = true.
 Proof.
@@ -574,6 +574,7 @@ Proof.
   destruct (release_layout fr ex g bs) as [L | ] eqn:RL; [ | discriminate E ].
   destruct (rec_of R f') as [r | ] eqn:Rf; [ | discriminate E ].
   destruct (zs_eqb (layout_rec L) r) eqn:Q; [ | discriminate E ].
+  destruct (callees_ok wasm L) eqn:C; [ | discriminate E ].
   injection E as E1. subst f'. apply zs_eqb_eq in Q. subst r.
   destruct (release_layout_sound fr ex g bs L RL) as [tail [ro [D [Ly [G X]]]]].
   rewrite B. exists bs, tail, ro, L. repeat split; assumption.
@@ -581,9 +582,11 @@ Qed.
 
 Print Assumptions recorded_all_sound.
 
+(* The example module has two functions and calls an eighteenth: its layout
+   is the record's, and the routine it names has no type there (4, not 1). *)
 Example the_record_s_layout :
   recorded_all one_field_module 9 1 3 [(1, [1; 12; 18]); (0, [3; 4; 1; 0; 18])] [1; 0; 2]
-  = [(1, 1); (0, 0); (2, 0)].
+  = [(1, 4); (0, 0); (2, 0)].
 Proof. reflexivity. Qed.
 
 (* A record that names another routine, another offset, or nothing. *)

@@ -39,8 +39,9 @@ the kernel reads a function's body from the module itself):
                   `droplayouts` line of the module's .anchors, beside the .wasm; none on a
                   corpus kept before the emitter wrote it: REC is then empty), and per
                   candidate's index (`recorded_all`): 1 its layout, as the kernel reads it from
-                  the body, is the record's; 2 the record names another; 3 the record has
-                  none for it; 0 it has no layout. Printed under the number 2003
+                  the body, is the record's and its routines have the types they must; 4 the
+                  record's layout, a routine of another type; 2 the record names another; 3 the
+                  record has none for it; 0 it has no layout. Printed under the number 2003
 
 The dump's bytes of `dec` and of the free are given as the witnesses of dec_ok and free_ok: the
 kernel compares them with what it reads from the module. The file prints V, LV and RV.
@@ -107,7 +108,7 @@ CHUNK = 4096
 OPEN = [(0x20, 0), (0x23, None), (0x49, None), (0x04, None), (0x0F, None), (0x0B, None), (0x20, 0), (0x28, 0)]
 
 
-KINDS = ["count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement", "field", "child"]
+KINDS = ["count-test", "free-callee", "count-store", "trap-test", "floor-test", "decrement", "field", "child", "flag"]
 
 
 def mutants(W, ins, code, free_ix, exit_ix):
@@ -161,6 +162,16 @@ def mutants(W, ins, code, free_ix, exit_ix):
             other = x.imm ^ 2
         if 0 <= other < 128:
             add("child", changed(x.at + 1, other))
+    # the global a side entry's clearing is done under: the LAST global read of the body, when it
+    # is not the first (the first is the floor's) -- another global, one byte
+    reads = [x for x in ins if x.op == 0x23 and isinstance(x.imm, int) and one_byte(x, 2)]
+    if len(reads) >= 2 and reads[-1].imm != reads[0].imm:
+        x = reads[-1]
+        other = x.imm ^ 1
+        if other == reads[0].imm:
+            other = x.imm ^ 2
+        if 0 <= other < 128:
+            add("flag", changed(x.at + 1, other))
     return out
 
 
