@@ -1,0 +1,45 @@
+name: Probe — the routine files compile (a quick check before the long run)
+# A one-off measurement on its own branch. Not a gate. The yardstick's chain of proof
+# files and the files of the routines proved on the reference run are compiled, in the
+# order the probes compile them, with the kernel the measurements use. Nothing is asked
+# of a module here.
+on:
+  push:
+    branches: [probe/parts-compile]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: The chain and the routine files, compiled
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Compile, in the probes' order
+        run: |
+          files="$(grep -oh 'coqc -Q \. AlmideTrust [A-Za-z0-9_]*\.v' scripts/probe-yardstick.sh scripts/probe-parts.sh | awk '{print $5}' | awk '!seen[$0]++') GuardPartFuel.v"
+          cd proofs
+          n=0
+          t0=$(date +%s)
+          for f in $files; do
+            coqc -Q . AlmideTrust "$f" > "$RUNNER_TEMP/$f.log" 2>&1 || { echo "$f does not compile (after $n file(s)):"; tail -n 40 "$RUNNER_TEMP/$f.log"; exit 1; }
+            n=$((n + 1))
+          done
+          echo "== $n file(s) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+          grep -c 'Closed under the global context' "$RUNNER_TEMP"/GuardPart*.log | sed 's/^.*\///; s/^/   closed statements, /'
+          echo "   in all, of the routine files: $(cat "$RUNNER_TEMP"/GuardPart*.log | grep -c 'Closed under the global context')"
+          if grep -q 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log; then echo "an assumption is printed"; grep -l 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log; exit 1; fi
