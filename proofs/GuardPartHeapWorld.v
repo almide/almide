@@ -67,7 +67,9 @@
                         list -- any other global, any other byte under the
                         base and EVERY BYTE AT OR ABOVE THE FRONTIER whatever
                         (`world_under`: a world reads its blocks, and they end
-                        at or under the frontier);
+                        at or under the frontier -- the three kinds of step
+                        below leave the bytes at or above the frontier free
+                        too);
                         or (`CFIn`) that,
                         but for the bytes of ONE object's block that are its
                         length word and its bytes up to its capacity word --
@@ -154,10 +156,9 @@
    (the frontier and the heads saved in a block of its own, the heads zeroed,
    blocks taken at the frontier, then the heads put back, the frontier
    rewound and the block given to the free routine) -- no step is that
-   block's release by the free routine called directly, the steps of code
-   that write inside an object ask every byte from the base up as it was
-   (above the frontier too), and that the window's producer writes nothing
-   under the frontier is the compiler's own reasoning;
+   block's release by the free routine called directly, and that the
+   window's producer writes nothing under the frontier is the compiler's own
+   reasoning;
    that the module's code between two calls IS a step of one of
    the four kinds (`calls_from` says what such a step leaves and takes it
    as given: that the code a module has between two calls sets no frontier,
@@ -483,7 +484,7 @@ Qed.
    another pointer what it was. *)
 Lemma world_code : forall B L F m m' p os q cq,
   world B L F m p os -> L (u32 q, cq) ->
-  (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 q + 4 <= x < u32 q + 8) ->
+  (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < p -> ~ (u32 q + 4 <= x < u32 q + 8) ->
              ~ (u32 q + 12 <= x < u32 q + 12 + word m (u32 q + 8)) -> m' x = m x) ->
   (forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x) ->
   heap_inv B L F m' p /\ counted L m' /\ word m' 12 = 0 /\ (forall o, In o (others q os) -> obj_ok B L m' o)
@@ -496,7 +497,7 @@ Proof.
   pose proof (Hcap (u32 q, cq) Hl0) as Ecap. cbn [fst snd] in Ecap.
   rewrite Ecap in Hout.
   assert (Far : forall b x, occ L F b -> b <> (u32 q, cq) -> fst b <= x < bend b -> m' x = m x).
-  { intros b x Hb Nb Hx. destruct (Hin b Hb) as (Cb & Bb & Eb).
+  { intros b x Hb Nb Hx. destruct (Hin b Hb) as (Cb & Bb & Eb). unfold bend in Eb.
     destruct (Hoff b (u32 q, cq) Hb (or_introl Hl0)) as [E | O]; [contradiction |].
     unfold off, bend in O. cbn [fst snd] in O. unfold bend in Hx. apply Hout; lia. }
   split.
@@ -533,7 +534,7 @@ Qed.
    word, and neither does a table or bytes in a block. *)
 Lemma world_count : forall B L F m m' p os q cq,
   world B L F m p os -> L (u32 q, cq) ->
-  (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 q <= x < u32 q + 4) -> m' x = m x) ->
+  (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < p -> ~ (u32 q <= x < u32 q + 4) -> m' x = m x) ->
   (forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x) ->
   1 <= word m' (u32 q) ->
   world B L F m' p os.
@@ -543,11 +544,11 @@ Proof.
   destruct (Hin (u32 q, cq) (or_introl Hl0)) as (C0 & B0 & E0). unfold bend in E0. cbn [fst snd] in C0, B0, E0.
   pose proof (bsz_range cq C0) as S0.
   assert (Far : forall b x, occ L F b -> b <> (u32 q, cq) -> fst b <= x < bend b -> m' x = m x).
-  { intros b x Hb Nb Hx. destruct (Hin b Hb) as (Cb & Bb & Eb).
+  { intros b x Hb Nb Hx. destruct (Hin b Hb) as (Cb & Bb & Eb). unfold bend in Eb.
     destruct (Hoff b (u32 q, cq) Hb (or_introl Hl0)) as [E | O]; [contradiction |].
     unfold off, bend in O. cbn [fst snd] in O. unfold bend in Hx. apply Hout; lia. }
   assert (Own : forall b x, L b -> fst b + 4 <= x < bend b -> m' x = m x).
-  { intros b x Hb Hx. destruct (Hin b (or_introl Hb)) as (Cb & Bb & Eb).
+  { intros b x Hb Hx. destruct (Hin b (or_introl Hb)) as (Cb & Bb & Eb). unfold bend in Eb.
     destruct (Hoff b (u32 q, cq) (or_introl Hb) (or_introl Hl0)) as [E | O].
     - subst b. unfold bend in Hx. cbn [fst snd] in Hx. apply Hout; lia.
     - unfold off, bend in O. cbn [fst snd] in O. unfold bend in Hx. apply Hout; lia. }
@@ -749,7 +750,8 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       In o os1 -> olive o = true ->
-      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (glo1 gl) ->
+                 ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
                  ~ (u32 (optr o) + 12 <= x < u32 (optr o) + 12 + word mem1 (u32 (optr o) + 8)) ->
                  m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
@@ -761,7 +763,8 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       In o os1 -> olive o = true ->
-      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (glo1 gl) ->
+                 ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
                  ~ (u32 (optr o) + 12 <= x < u32 (optr o) + 12 + word mem1 (u32 (optr o) + 8)) -> m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
       word m' (u32 (optr o) + 4) = Z.of_nat (length bs') ->
@@ -774,7 +777,7 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       In o os1 -> olive o = true ->
-      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) <= x < u32 (optr o) + 4) ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (glo1 gl) -> ~ (u32 (optr o) <= x < u32 (optr o) + 4) ->
                  m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
       1 <= word m' (u32 (optr o)) ->
