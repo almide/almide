@@ -38,7 +38,9 @@
                         the path the routine takes when the list HAS room
                         for the eight bytes (it calls nothing): the module's
                         own execution returns the list, the value written
-                        past its last element and its length eight more,
+                        past its last element (its eight bytes said, and
+                        the elements before them as they were) and its
+                        length eight more,
                         both inside the list's block; the heap in the
                         invariant with the same blocks live, every other
                         live block's bytes as they were, the counts kept.
@@ -493,6 +495,14 @@ Qed.
 
 (* ══ THE PATH WITH ROOM ════════════════════════════════════════════════ *)
 
+Lemma mbyte_stored : forall m w a v j, 0 <= j < w -> mbyte (mstore m w a v) (a + j) = (v / 256 ^ j) mod 256.
+Proof.
+  intros m w a v j Hj. unfold mbyte, mstore.
+  replace ((a <=? a + j) && (a + j <? a + w)) with true
+    by (symmetry; apply andb_true_iff; split; [apply Z.leb_le | apply Z.ltb_lt]; lia).
+  replace (a + j - a) with j by lia. apply Z.mod_mod. lia.
+Qed.
+
 Lemma no_calls_at : forall (tr : trace) q y, calls_at tr q = [] -> ~ In (q, y) tr.
 Proof.
   intros tr q y H Hin. assert (X : In y (calls_at tr q)).
@@ -518,6 +528,10 @@ Theorem module_push8_room_heap : forall wasm cs f al cp dc,
          = Some (tr, ORet s'))
       /\ cstk s' = [loc 0] /\ cglo s' = glo
       /\ cmem s' = p8_put mem (loc 0) (p8_len mem (loc 0)) (loc 1)
+      /\ (forall i, 0 <= i < u32 (p8_len mem (loc 0)) ->
+            mbyte (cmem s') (u32 (loc 0) + 12 + i) = mbyte mem (u32 (loc 0) + 12 + i))
+      /\ (forall j, 0 <= j < 8 ->
+            mbyte (cmem s') (u32 (loc 0) + 12 + u32 (p8_len mem (loc 0)) + j) = (loc 1 / 256 ^ j) mod 256)
       /\ word (cmem s') (u32 (loc 0) + 4) = u32 (p8_len mem (loc 0)) + 8
       /\ 12 + (u32 (p8_len mem (loc 0)) + 8) <= bsz cl
       /\ heap_inv B L F (cmem s') p
@@ -569,6 +583,14 @@ Proof.
                     ~ (u32 (loc 0) + 12 <= x < u32 (loc 0) + bsz cl) -> cmem s' x = mem x).
     { intros x X1 X2. rewrite Sm. unfold p8_put. rewrite stored_out by lia.
       rewrite stored_out by (rewrite Ual; lia). reflexivity. }
+    split.
+    { intros i Hi. rewrite Sm. unfold p8_put. rewrite mbyte_mstore_other by lia.
+      rewrite mbyte_mstore_other by (rewrite Ual; lia). reflexivity. }
+    split.
+    { intros j Hj. rewrite Sm. unfold p8_put. rewrite mbyte_mstore_other by lia.
+      replace (u32 (loc 0) + 12 + u32 (p8_len mem (loc 0)) + j)
+        with (u32 (add32 (loc 0) (p8_len mem (loc 0))) + 12 + j) by (rewrite Ual; lia).
+      apply mbyte_stored. lia. }
     split.
     { rewrite Sm. unfold p8_put. rewrite word_set_u32. unfold add32. change (u32 8) with 8.
       rewrite u32_id by (apply Z.mod_pos_bound; lia). apply Z.mod_small. lia. }
@@ -653,5 +675,6 @@ Print Assumptions newcap_room.
 Print Assumptions module_push8_heap.
 Print Assumptions rv_newcap_room.
 Print Assumptions module_resv_heap.
+Print Assumptions mbyte_stored.
 Print Assumptions module_push8_room_heap.
 Print Assumptions module_resv_room_heap.
