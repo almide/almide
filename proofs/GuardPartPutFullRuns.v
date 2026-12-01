@@ -22,7 +22,10 @@
                      has an execution that follows its calls -- of the
                      allocator's own tree, of the free routine's, of the
                      insert routine's on the new table -- and ends at its
-                     end with the frontier returned, three answers taken.
+                     end with the frontier returned, three answers taken;
+                     and the answer to its call of the allocator is
+                     GuardPartHeapCalls.v's `alloc_answer` (the end of a run
+                     of the allocator's tree that grew no memory).
 
    The answers the execution is given are the ends of those three runs: the
    allocator's is told that memory has `msz` pages.
@@ -33,11 +36,19 @@
                      body the allocator's, the release's the free routine's)
                      whose comparison `cmps_all` answers `true` for (the
                      strings' order).
+     msets_heap_full_put
+                     ... and, the table's room at least 1, THE TABLE IT ENDS
+                     WITH (GuardPartPutHeap.v's `msets_heap_grow` of that
+                     execution): `tab_room (c + 1)` at the frontier, the room
+                     twice what it was, and no byte of the memory entered
+                     changed but the new table's block, its header, the old
+                     table's first payload word and the list heads.
 
    NOT SAID: that the frontier is above every live block; that a class's
    list is empty (when it is not the allocator takes its head: that path's
-   run is not shown here); what the table holds at the end (GuardPartPutHeap.v
-   says it of any such execution). *)
+   run is not shown here); which child word holds what, the heights, that
+   the tree is balanced or ordered (GuardPartInsState.v says the state as a
+   function; no invariant of the tree is shown kept). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -266,7 +277,8 @@ Theorem put_full_runs : forall t mem c (rk : Z -> nat) loc glo ev msz,
   word mem (u32 t + 8) <= 65520 ->
   exists d Or fuel tr s',
     exec_r uo bo trees tbl d fm Or fuel (mkC loc [] mem glo ev) tr (ONext s')
-    /\ cstk s' = [p] /\ cev s' = S (S (S ev)).
+    /\ cstk s' = [p] /\ cev s' = S (S (S ev))
+    /\ alloc_answer uo bo ta Or ev mem glo n /\ oval Or ev 0%nat = p.
 Proof using Hm Hf Hb Hra Hrb Hc Hcc Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Hal0 Hbump Hdc Hdc0 Hclz.
   intros t mem c rk loc glo ev msz n sz p HT Ecap Ft Hrk Ht Hroom Hov Hcl Hh Hwr Hsh Fp Hp100 Ht100 Hab Hcap.
   pose proof (u32_range t) as Bt. pose proof (u32_range p) as Bp.
@@ -345,7 +357,12 @@ Proof using Hm Hf Hb Hra Hrb Hc Hcc Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Ha
               ltac:(cbn [cmem cloc]; rewrite Ht; exact Hroom)) as (G1 & G2' & G3).
   cbn [cglo cev] in G1, G2', G3. rewrite Og0 in G2'. rewrite Og1 in G3.
   exists (S (S (S k))), Or, 69%nat, (map (rl rhom) tr0), s'.
-  split; [| split; [exact Sst | exact Sev]].
+  split; [| split; [exact Sst | split; [exact Sev | split; [| exact Ov0]]]].
+  2: { exists O1, (S Fa), (mkC loc_a [] mem glo 0%nat), tra, (ONext sa), sa.
+       split; [exact Ra |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
+       split; [exact Tma |]. split; [reflexivity |].
+       split; [rewrite Om0; symmetry; exact Ma |]. split; [rewrite Og0; symmetry; exact Ga |].
+       exists []. rewrite Ov0. exact Sa. }
   apply (exec_r_repos_back uo bo trees tbl rhom (mset_tree al dc f) (S (S k)) fm Or 69%nat _ tr0
            (ONext s') Hm eq_refl Him).
   - intros q x np nr Hin. rewrite mset_calls in Hin. cbn [In] in Hin.
@@ -407,7 +424,8 @@ Print Assumptions put_full_runs.
 
 Theorem msets_heap_full_runs : forall wasm cs fs f al dc ins cmp bal ra rb,
   In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_heap wasm cs) -> In (cmp, true) (cmps_all wasm fs) ->
-  exists gl,
+  exists gl ta,
+  tab (module_trees wasm) al = Some ta /\
   forall uo bo tbl, clz_means uo ->
   forall t mem c (rk : Z -> nat) loc glo ev msz,
     let n := ms_size mem t in
@@ -423,7 +441,8 @@ Theorem msets_heap_full_runs : forall wasm cs fs f al dc ins cmp bal ra rb,
     word mem (u32 t + 8) <= 65520 ->
     exists d Or fuel tr s',
       exec_r uo bo (tab (module_trees wasm)) tbl d f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
-      /\ cstk s' = [p] /\ cev s' = S (S (S ev)).
+      /\ cstk s' = [p] /\ cev s' = S (S (S ev))
+      /\ alloc_answer uo bo ta Or ev mem glo n /\ oval Or ev 0%nat = p.
 Proof.
   intros wasm cs fs f al dc ins cmp bal ra rb H Hcm. unfold msets_heap in H.
   apply in_map_iff in H. destruct H as ([[[[[[[f' al'] dc'] ins'] cmp'] bal'] ra'] rb'] & E & _).
@@ -449,10 +468,54 @@ Proof.
   unfold cmps_all in Hcm. cbv zeta in Hcm.
   apply in_map_iff in Hcm. destruct Hcm as (c' & Ec & _). injection Ec as -> Ec.
   destruct (tab_at wasm cmp _ Ec) as [C0 T6].
-  exists gl. intros uo bo tbl Hclz.
+  exists gl, ta. split; [exact Ta |]. intros uo bo tbl Hclz.
   exact (put_full_runs uo bo (tab (module_trees wasm)) tbl f al dc ins cmp bal ra rb cmp_tree rhom rhof rhob
            T1 T2 T3 T4 T5 T6 eq_refl (cmp_tree_runs uo bo) I0 B0 Ra0 Rb0 C0 Him Hif Hib
            ta gl Fa Ta A0 (Hbump uo bo) Td D0 Hclz).
 Qed.
 
 Print Assumptions msets_heap_full_runs.
+
+(* ... and the table that execution ends with. *)
+Theorem msets_heap_full_put : forall wasm cs fs f al dc ins cmp bal ra rb,
+  In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_heap wasm cs) -> In (cmp, true) (cmps_all wasm fs) ->
+  exists gl,
+  forall uo bo tbl, clz_means uo ->
+  forall t mem c (rk : Z -> nat) loc glo ev msz,
+    let n := ms_size mem t in
+    let sz := al_sz n in
+    let p := glo gl in
+    tab_ok c t mem -> ms_cap mem t = c -> 1 <= c -> arr_fits c t ->
+    (forall i, 1 <= i <= c ->
+       (rk (word mem (u32 t + 16 * i + 40)) < rk i)%nat /\ (rk (word mem (u32 t + 16 * i + 44)) < rk i)%nat) ->
+    loc 0 = t -> ms_room mem t = false ->
+    al_over n = false -> al_classed uo sz = true -> al_head uo mem sz = 0 ->
+    al_wrap uo p sz = false -> al_short uo msz p sz = false ->
+    arr_fits (2 * c) p -> 100 <= u32 p -> 100 <= u32 t -> u32 t + 36 + 16 * (c + 1) <= u32 p ->
+    word mem (u32 t + 8) <= 65520 ->
+    exists d Or fuel tr s',
+      exec_r uo bo (tab (module_trees wasm)) tbl (S d) f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
+      /\ cstk s' = [p] /\ cev s' = S (S (S ev))
+      /\ tab_room (c + 1) p (cmem s') /\ ms_cap (cmem s') p = 2 * c
+      /\ (forall a, ~ inblock (2 * c) p a -> ~ (u32 p <= a < u32 p + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
+            ~ (48 <= a < 100) -> cmem s' a = mem a).
+Proof.
+  intros wasm cs fs f al dc ins cmp bal ra rb H Hcm.
+  destruct (msets_heap_full_runs wasm cs fs f al dc ins cmp bal ra rb H Hcm) as (gl & ta & Ta & Runs).
+  destruct (msets_heap_grow wasm cs f al dc ins cmp bal ra rb H) as (ta' & Ta' & Grow).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  exists gl. intros uo bo tbl Hclz t mem c rk loc glo ev msz n sz p
+                    HT Ecap C1 Ft Hrk Ht Hroom Hov Hcl Hh Hwr Hsh Fp Hp100 Ht100 Hab Hcap.
+  destruct (Runs uo bo tbl Hclz t mem c rk loc glo ev msz HT Ecap Ft Hrk Ht Hroom Hov Hcl Hh Hwr Hsh
+              Fp Hp100 Ht100 Hab Hcap) as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov).
+  destruct d as [| d]; [destruct He |].
+  pose proof (Grow uo bo tbl Hclz d Or fuel (mkC loc [] mem glo ev) tr (ONext s') He eq_refl s' eq_refl c) as R.
+  assert (TR : tab_room c t mem) by (unfold tab_room; rewrite Ecap; split; [exact HT | split; lia]).
+  cbn [cloc cmem cglo cev] in R. rewrite Ht, Ecap, Ov in R.
+  specialize (R TR Ft Hroom Hans Fp Hp100 Ht100 (or_intror Hab) Hcap).
+  destruct R as (TR' & _ & Ecap' & Fr).
+  exists d, Or, fuel, tr, s'.
+  split; [exact He |]. split; [exact Sst |]. split; [exact Sev |]. split; [exact TR' |]. split; [exact Ecap' | exact Fr].
+Qed.
+
+Print Assumptions msets_heap_full_put.
