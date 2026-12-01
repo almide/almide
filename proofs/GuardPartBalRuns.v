@@ -18,6 +18,10 @@
                        called (entered with the call's operands, ending at its
                        end, its answer the oracle's), and it ends in a state.
      bal_runs_turned   ... and that state is the one `bal_turned` describes.
+     bal_orc_run_followed
+                       and ANY run of the tree with that oracle that ends in a
+                       state is such an execution (the run GuardPartBalDiff.v
+                       computes and puts against an engine).
      bals_all_run      of a function the kernel answers `true` for
                        (`bals_all`): in the module's own trees.
 
@@ -193,26 +197,24 @@ Definition bal_orc (loc mem glo : Z -> Z) (ev : nat) : orc :=
 
 (* ── the execution ── *)
 
-(* With ANY oracle that answers so on the side the node leans to. *)
-Lemma bal_followed_with : forall Or rho f ra rb d loc st mem glo ev,
+(* With ANY oracle that answers so on the side the node leans to: a run of
+   the routine's tree that ends in a state IS an execution, following its
+   calls, of the function whose tree is that tree with its start bytes
+   replaced. *)
+Lemma bal_run_followed : forall Or rho f ra rb d fuel loc st mem glo ev tr0 o s',
   trees f = Some (repos rho (bal_tree ra rb)) -> trees ra = Some (rot_tree 44 40) -> trees rb = Some (rot_tree 40 44) ->
   0 <= ra -> 0 <= rb ->
   (forall p q, In p (poss (bal_tree ra rb)) -> In q (poss (bal_tree ra rb)) -> rho p = rho q -> p = q) ->
   (heavy_l mem (loc 0) (loc 1) = true -> side_says Or (lean_l mem (loc 0) (loc 1)) 44 40 loc mem glo ev) ->
   (heavy_l mem (loc 0) (loc 1) = false -> heavy_r mem (loc 0) (loc 1) = true ->
    side_says Or (lean_r mem (loc 0) (loc 1)) 40 44 loc mem glo ev) ->
-  exists tr o s',
-    exec_r uo bo trees tbl (S (S d)) f Or 160 (mkC loc st mem glo ev) tr o /\ outst o s'.
+  run uo bo Or fuel (bal_tree ra rb) (mkC loc st mem glo ev) = (tr0, o) -> outst o s' ->
+  exec_r uo bo trees tbl (S (S d)) f Or fuel (mkC loc st mem glo ev) (map (rl rho) tr0) o.
 Proof.
-  intros Or rho f ra rb d loc st mem glo ev Hf Ha Hb Ha0 Hb0 Hinj HL HR.
-  destruct (bal_halts uo bo Or ra rb (mkC loc st mem glo ev) 160%nat ltac:(lia)) as (tr0 & s' & E).
-  assert (Ex : exists o, run uo bo Or 160 (bal_tree ra rb) (mkC loc st mem glo ev) = (tr0, o) /\ outst o s').
-  { destruct E as [E | E]; eexists; (split; [exact E | reflexivity]). }
-  destruct Ex as (o & Hrun & Hs'). clear E.
-  exists (map (rl rho) tr0), o, s'. split; [| exact Hs'].
-  pose proof (bal_ends uo bo Or ra rb 160%nat _ tr0 o Hrun s' Hs') as P.
+  intros Or rho f ra rb d fuel loc st mem glo ev tr0 o s' Hf Ha Hb Ha0 Hb0 Hinj HL HR Hrun Hs'.
+  pose proof (bal_ends uo bo Or ra rb fuel _ tr0 o Hrun s' Hs') as P.
   cbn [cstk cloc cmem cglo cev] in P.
-  apply (exec_r_repos_back uo bo trees tbl rho (bal_tree ra rb) (S d) f Or 160%nat _ tr0 o Hf eq_refl Hinj).
+  apply (exec_r_repos_back uo bo trees tbl rho (bal_tree ra rb) (S d) f Or fuel _ tr0 o Hf eq_refl Hinj).
   - intros q x np nr Hin. rewrite bal_calls in Hin. cbn [In] in Hin.
     destruct Hin as [E | [E | [E | [E | []]]]]; injection E as <- _ _ _; apply has_in; reflexivity.
   - exact Hrun.
@@ -243,6 +245,53 @@ Proof.
         -- exact (calls_at_none tr0 _ N4 y Hy).
 Qed.
 
+(* ... and the routine has such a run. *)
+Lemma bal_followed_with : forall Or rho f ra rb d loc st mem glo ev,
+  trees f = Some (repos rho (bal_tree ra rb)) -> trees ra = Some (rot_tree 44 40) -> trees rb = Some (rot_tree 40 44) ->
+  0 <= ra -> 0 <= rb ->
+  (forall p q, In p (poss (bal_tree ra rb)) -> In q (poss (bal_tree ra rb)) -> rho p = rho q -> p = q) ->
+  (heavy_l mem (loc 0) (loc 1) = true -> side_says Or (lean_l mem (loc 0) (loc 1)) 44 40 loc mem glo ev) ->
+  (heavy_l mem (loc 0) (loc 1) = false -> heavy_r mem (loc 0) (loc 1) = true ->
+   side_says Or (lean_r mem (loc 0) (loc 1)) 40 44 loc mem glo ev) ->
+  exists tr o s',
+    exec_r uo bo trees tbl (S (S d)) f Or 160 (mkC loc st mem glo ev) tr o /\ outst o s'.
+Proof.
+  intros Or rho f ra rb d loc st mem glo ev Hf Ha Hb Ha0 Hb0 Hinj HL HR.
+  destruct (bal_halts uo bo Or ra rb (mkC loc st mem glo ev) 160%nat ltac:(lia)) as (tr0 & s' & E).
+  assert (Ex : exists o, run uo bo Or 160 (bal_tree ra rb) (mkC loc st mem glo ev) = (tr0, o) /\ outst o s').
+  { destruct E as [E | E]; eexists; (split; [exact E | reflexivity]). }
+  destruct Ex as (o & Hrun & Hs').
+  exists (map (rl rho) tr0), o, s'. split; [| exact Hs'].
+  exact (bal_run_followed Or rho f ra rb d 160%nat loc st mem glo ev tr0 o s' Hf Ha Hb Ha0 Hb0 Hinj HL HR Hrun Hs').
+Qed.
+
+(* The oracle written down answers so. *)
+Lemma bal_orc_says : forall loc mem glo ev,
+  (heavy_l mem (loc 0) (loc 1) = true ->
+   side_says (bal_orc loc mem glo ev) (lean_l mem (loc 0) (loc 1)) 44 40 loc mem glo ev)
+  /\ (heavy_l mem (loc 0) (loc 1) = false -> heavy_r mem (loc 0) (loc 1) = true ->
+      side_says (bal_orc loc mem glo ev) (lean_r mem (loc 0) (loc 1)) 40 44 loc mem glo ev).
+Proof.
+  intros loc mem glo ev. split.
+  - intros Hl. unfold bal_orc. rewrite Hl. apply side_orc_says.
+  - intros Hl Hr. unfold bal_orc. rewrite Hl, Hr. apply side_orc_says.
+Qed.
+
+(* So ANY run of the routine's tree with that oracle that ends in a state is
+   such an execution (the run GuardPartBalDiff.v computes and puts against
+   an engine is one). *)
+Theorem bal_orc_run_followed : forall rho f ra rb d fuel loc st mem glo ev tr0 o s',
+  trees f = Some (repos rho (bal_tree ra rb)) -> trees ra = Some (rot_tree 44 40) -> trees rb = Some (rot_tree 40 44) ->
+  0 <= ra -> 0 <= rb ->
+  (forall p q, In p (poss (bal_tree ra rb)) -> In q (poss (bal_tree ra rb)) -> rho p = rho q -> p = q) ->
+  run uo bo (bal_orc loc mem glo ev) fuel (bal_tree ra rb) (mkC loc st mem glo ev) = (tr0, o) -> outst o s' ->
+  exec_r uo bo trees tbl (S (S d)) f (bal_orc loc mem glo ev) fuel (mkC loc st mem glo ev) (map (rl rho) tr0) o.
+Proof.
+  intros rho f ra rb d fuel loc st mem glo ev tr0 o s' Hf Ha Hb Ha0 Hb0 Hinj Hrun Hs'.
+  destruct (bal_orc_says loc mem glo ev) as [HL HR].
+  exact (bal_run_followed _ rho f ra rb d fuel loc st mem glo ev tr0 o s' Hf Ha Hb Ha0 Hb0 Hinj HL HR Hrun Hs').
+Qed.
+
 Theorem bal_followed : forall rho f ra rb d loc st mem glo ev,
   trees f = Some (repos rho (bal_tree ra rb)) -> trees ra = Some (rot_tree 44 40) -> trees rb = Some (rot_tree 40 44) ->
   0 <= ra -> 0 <= rb ->
@@ -252,9 +301,8 @@ Theorem bal_followed : forall rho f ra rb d loc st mem glo ev,
     /\ outst o s'.
 Proof.
   intros rho f ra rb d loc st mem glo ev Hf Ha Hb Ha0 Hb0 Hinj.
-  apply (bal_followed_with (bal_orc loc mem glo ev) rho f ra rb d loc st mem glo ev Hf Ha Hb Ha0 Hb0 Hinj).
-  - intros Hl. unfold bal_orc. rewrite Hl. apply side_orc_says.
-  - intros Hl Hr. unfold bal_orc. rewrite Hl, Hr. apply side_orc_says.
+  destruct (bal_orc_says loc mem glo ev) as [HL HR].
+  exact (bal_followed_with (bal_orc loc mem glo ev) rho f ra rb d loc st mem glo ev Hf Ha Hb Ha0 Hb0 Hinj HL HR).
 Qed.
 
 Theorem bal_runs_turned : forall rho f ra rb d loc st mem glo ev,
@@ -274,6 +322,7 @@ Qed.
 End Runs.
 
 Print Assumptions bal_runs_turned.
+Print Assumptions bal_orc_run_followed.
 
 (* ══ OF A MODULE'S OWN FUNCTION ════════════════════════════════════════ *)
 

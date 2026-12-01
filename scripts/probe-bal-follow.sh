@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Probe only, not a gate: does an execution that FOLLOWS ITS CALLS
+# (proofs/GuardCalleeExec.v's `exec_r`: a call is a run of the function
+# called) end as a real engine's run of the same shipped bytes ends?
+#
+# proofs/GuardPartBalRuns.v's `bal_orc_run_followed`: the run of the
+# balancing routine's tree with the oracle `bal_orc` IS such an execution, the
+# two rotations followed into their own runs. scripts/probe-yardstick/
+# bal_follow.py takes the routine of kept modules, byte for byte, puts it in a
+# module with THE TWO ROTATIONS' OWN BYTES as the functions it calls, and has
+# each engine run it from 256 states; the kernel computes the run with
+# `bal_orc` from the same bytes and the same states (proofs/GuardPartBalDiff.v).
+# What is compared is one number folded from the value returned and every
+# byte of the page of memory. A statement compiles when every number in it is
+# the engine's.
+#
+# The control: the engine's module with the two rotations' bodies exchanged.
+#
+#   scripts/probe-bal-follow.sh <out dir> <kept corpus dir (m/<name>.wasm)>
+#
+# The yardstick's chain (through proofs/GuardProvClosed.v) is compiled first
+# in proofs/. Engines: node (always; its V8), and wasmtime when it is on
+# PATH. BAL_TESTS (12: how many distinct routines), JOBS, BAL_FILE_SECONDS
+# (1800: a test's statement). Needs coqc.
+set -uo pipefail
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+OUT="${1:?usage: scripts/probe-bal-follow.sh <out dir> <kept corpus dir>}"
+CORPUS="${2:?usage: scripts/probe-bal-follow.sh <out dir> <kept corpus dir>}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+TOOLS="$ROOT/scripts/probe-path-rule"
+YARD="$ROOT/scripts/probe-yardstick"
+PROOFS="$ROOT/proofs"
+export PROOFS
+export LIMIT="${BAL_FILE_SECONDS:-1800}"
+
+[ -f proofs/GuardProvClosed.vo ] || { echo "proofs/GuardProvClosed.vo is not there: the yardstick's chain is compiled first"; exit 1; }
+t0=$(date +%s)
+if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTrust GuardPartCopy.v \
+        && coqc -Q . AlmideTrust GuardPartRot.v && coqc -Q . AlmideTrust GuardPartEval.v \
+        && coqc -Q . AlmideTrust GuardPartRepos.v && coqc -Q . AlmideTrust GuardPartBal.v \
+        && coqc -Q . AlmideTrust GuardPartBalExec.v && coqc -Q . AlmideTrust GuardPartBalRuns.v \
+        && coqc -Q . AlmideTrust GuardWasmRefDiff.v && coqc -Q . AlmideTrust GuardPartBalDiff.v) > "$OUT/coqc-bal.log" 2>&1; then
+  echo "a file of the balancing routine's does not compile:"; tail -n 60 "$OUT/coqc-bal.log"; exit 1
+fi
+echo "== proofs/GuardPartBalRuns.v and GuardPartBalDiff.v (and what they stand on) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+echo "   what the theorems stand on (\`Print Assumptions\`: bal_ends, bal_halts and the two of a module; bal_turns and bals_all_turns; bal_runs_turned, bal_orc_run_followed and bals_all_run; and those of the files before):"
+grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-bal.log" | sed 's/^/   /'
+if grep -q 'Axioms:' "$OUT/coqc-bal.log"; then echo "an assumption is printed"; exit 1; fi
+[ -f "$CORPUS/revision.txt" ] && echo "== the corpus: $(tr '\n' ' ' < "$CORPUS/revision.txt")"
+
+SPECS=()
+while IFS= read -r w; do
+  SPECS+=("$(basename "${w%.wasm}")=$w")
+done < <(find "$CORPUS/m" -name '*.wasm' | sort)
+echo "== kept modules: ${#SPECS[@]}"
+[ "${#SPECS[@]}" -gt 0 ] || { echo "nothing to ask"; exit 1; }
+python3 -I "$YARD/bal_follow.py" gen "$TOOLS" "$OUT/o" "${BAL_TESTS:-12}" "${SPECS[@]}" | sed 's/^/   /' || exit 1
+
+one() {
+  local v="$1" c t1 rc
+  c="${v%.v}"
+  t1=$(date +%s)
+  timeout "$LIMIT" coqc -Q "$PROOFS" AlmideTrust "$v" > "$c.log" 2>&1
+  rc=$?
+  echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+}
+export -f one
+
+# judge <engine name> <answers.tsv> <the control's answers.tsv> <goals dir>
+judge() {
+  local t1
+  python3 -I "$YARD/bal_follow.py" goals "$TOOLS" "$OUT/o" "$2" "$3" "$4" | sed 's/^/   /' || return 1
+  t1=$(date +%s)
+  find "$4" -name 'BF_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  echo "   the kernel answered $(find "$4" -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t1 )) s"
+  python3 -I "$YARD/bal_follow.py" verdict "$TOOLS" "$OUT/o" "$4" "$1"
+}
+
+NODE="node $(node --version) (V8 $(node -p process.versions.v8))"
+echo "== the engine: $NODE"
+node "$TOOLS/diff_ref_node.js" "$OUT/o" "$OUT/answers-node.tsv" 10 | sed 's/^/   /' || exit 1
+node "$TOOLS/diff_ref_node.js" "$OUT/o/x" "$OUT/answers-x-node.tsv" 10 | sed 's/^/   the control: /' || exit 1
+bad=0
+judge "$NODE" "$OUT/answers-node.tsv" "$OUT/answers-x-node.tsv" "$OUT/g-node" || bad=1
+
+if command -v wasmtime > /dev/null 2>&1; then
+  WT="$(wasmtime --version)"
+  echo "== the engine: $WT"
+  python3 -I "$TOOLS/diff_ref.py" wasmtime "$OUT/o" "$(command -v wasmtime)" "${JOBS:-4}" "$OUT/answers-wasmtime.tsv" | sed 's/^/   /' || exit 1
+  python3 -I "$TOOLS/diff_ref.py" wasmtime "$OUT/o/x" "$(command -v wasmtime)" "${JOBS:-4}" "$OUT/answers-x-wasmtime.tsv" | sed 's/^/   the control: /' || exit 1
+  judge "$WT" "$OUT/answers-wasmtime.tsv" "$OUT/answers-x-wasmtime.tsv" "$OUT/g-wasmtime" || bad=1
+else
+  echo "== wasmtime is not on PATH: one engine only"
+fi
+( cd "$OUT" && tar -czf bal-follow.tgz --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' o g-node $( [ -d g-wasmtime ] && echo g-wasmtime ) answers-*.tsv ) || exit 1
+echo "   bal-follow.tgz: $(du -k "$OUT/bal-follow.tgz" | cut -f1) KB"
+exit "$bad"

@@ -213,12 +213,14 @@ def decl(types):
     return D.vec([D.uleb(c) + bytes([t]) for c, t in run])
 
 
-def module(sig, ltypes, body, callees, gtypes, states, image, starts=None):
+def module(sig, ltypes, body, callees, gtypes, states, image, starts=None, real=None):
     """The module around one body. sig: (parameter types, result types) of the function;
     ltypes: the locals it declares; callees: {function index: (parameters, results)};
     gtypes: the types of globals 0..; states: a list of lists of values, one a parameter;
     starts: per state, (the number of the first call, the memory: 0 the image, m + 1 the words
-    the stand-in of call m writes)."""
+    the stand-in of call m writes). real: {function index: (the locals it declares, its body)}
+    -- a function the body calls that is NOT a stand-in but those bytes (it then keeps no log
+    and no count: scripts/probe-yardstick/bal_follow.py)."""
     params, results = sig
     types = []
 
@@ -244,6 +246,10 @@ def module(sig, ltypes, body, callees, gtypes, states, image, starts=None):
             codes.append(b"\x00\x0B")
             continue
         ps, rs = callees[x]
+        if real and x in real:
+            ftypes.append(tix(ps, rs))
+            codes.append(decl(real[x][0]) + real[x][1])
+            continue
         ftypes.append(tix(ps, rs))
         code = b"\x00" + more + b"\x42" + D.sleb(x) + b"\x7C" + seth
         for a in reversed(range(len(ps))):
