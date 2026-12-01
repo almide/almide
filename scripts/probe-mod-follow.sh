@@ -21,11 +21,21 @@
 #
 # The control: the engine's module with the two rotations' bodies exchanged.
 #
+# Three tests a set of bodies: one page; FOUR pages, for the edges of the
+# largest size class (blocks of 65,523 / 65,524 / 65,525 bytes, a class's
+# free list empty, of one and of two, tables whose put asks for a block at
+# and past the last class); and, KEPT APART, calls handed an address past
+# the end of memory -- there an engine traps and the model, whose memory is
+# every address, goes on: that test says only that the engine trapped in
+# every case, and the kernel prints how `mfun` ends them. Of the cases the
+# engine trapped in at the end of its memory, the kernel also prints how
+# `mfun` ends when its environment answers one page more than there is.
+#
 #   scripts/probe-mod-follow.sh <out dir> <kept corpus dir (m/<name>.wasm)>
 #
 # The yardstick's chain (through proofs/GuardProvClosed.v) is compiled first
 # in proofs/. Engines: node (always; its V8), and wasmtime when it is on
-# PATH. MOD_TESTS (12: how many distinct sets of bodies), JOBS,
+# PATH. MOD_TESTS (12: how many distinct sets of bodies; three tests each), JOBS,
 # MOD_FILE_SECONDS (2400: a test's statement). Needs coqc.
 set -uo pipefail
 export LC_ALL=C

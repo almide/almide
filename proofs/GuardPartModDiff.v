@@ -34,16 +34,24 @@
    calls, leaves the number the engine returned -- or ends in a trap where
    the engine trapped.
 
-   The environment of these runs (`page1`): `memory.size` answers one page,
-   and the sixth thing a function asks of the environment fails -- in the
-   allocator that is its `memory.grow`, after `memory.size` five times
-   (GuardPartAllocTree.v), and the engine's module has one page and may not
-   grow. No other function of a test asks the environment anything.
+   The environment of these runs (`pages n`): `memory.size` answers `n`
+   pages, and the sixth thing a function asks of the environment fails -- in
+   the allocator that is its `memory.grow`, after `memory.size` five times
+   (GuardPartAllocTree.v). `mod_reads` reads `n` off the module's bytes: its
+   one memory is `n` pages and may not grow. No other function of a test
+   asks the environment anything.
+
+   WHERE THE MODEL AND AN ENGINE PART, as numbers (the script prints them):
+     - an address past the end of memory: the model's memory is every
+       address, so `mfun` goes on where an engine traps. The script keeps
+       such cases apart (a test of them is not a statement of agreement: it
+       says the engine trapped in every one, and prints how `mfun` ends).
+     - an environment that answers more memory than there is: `mfun` told
+       one page more ends in a state where the engine, at the end of its
+       memory, traps (`mod_whys` under `pages (n + 1)`).
 
    NOT A THEOREM about engines: a test, over the modules and the steps the
-   script chose. Where `mfun` goes on and the engine traps for another
-   reason (an address past the page) the two differ, and the statement does
-   not compile. *)
+   script chose. *)
 
 From Stdlib Require Import ZArith List Bool FMapPositive.
 From Stdlib Require Uint63.
@@ -57,8 +65,10 @@ Open Scope Z_scope.
 
 (* ── the environment of a test ── *)
 
-Definition page1 : orc :=
-  mkO (fun _ _ => 0) (fun _ _ => 0) (fun k _ => if (k <? 5)%nat then 1 else 4294967295).
+Definition pages (n : Z) : orc :=
+  mkO (fun _ _ => 0) (fun _ _ => 0) (fun k _ => if (k <? 5)%nat then n else 4294967295).
+
+Definition page1 : orc := pages 1.
 
 (* ── the steps ── *)
 
@@ -87,35 +97,35 @@ Inductive send : Type :=
   | SFuel (k : nat)
   | SNone (k : nat).
 
-Fixpoint run_steps (trees : Z -> option (list node)) (d fuel : nat) (steps : list sstep) (k : nat)
+Fixpoint run_steps (E : orc) (trees : Z -> option (list node)) (d fuel : nat) (steps : list sstep) (k : nat)
                    (res : list Z) (m g : Z -> Z) : send :=
   match steps with
   | [] => SEnd res m g
   | SCall f args nres :: r =>
-      match mfun uo_real bo_real trees [] (fun _ => page1) (fun _ _ => 0) d fuel [] f
+      match mfun uo_real bo_real trees [] (fun _ => E) (fun _ _ => 0) d fuel [] f
                  (mkC (args_loc (map (sval res) args)) [] m g 0%nat) with
       | Some (_, OTrap) => STrap k
       | Some (_, OFuel) => SFuel k
       | Some (_, o) =>
           match end_state o with
-          | Some sf => run_steps trees d fuel r (S k) (res ++ firstn nres (cstk sf)) (cmem sf) (cglo sf)
+          | Some sf => run_steps E trees d fuel r (S k) (res ++ firstn nres (cstk sf)) (cmem sf) (cglo sf)
           | None => SNone k
           end
       | None => SNone k
       end
   | SStore a off v :: r =>
-      run_steps trees d fuel r (S k) res (mstore m 4 (u32 (sval res a) + off) (sval res v)) g
-  | SGlo x v :: r => run_steps trees d fuel r (S k) res m (set_glo g x (sval res v))
+      run_steps E trees d fuel r (S k) res (mstore m 4 (u32 (sval res a) + off) (sval res v)) g
+  | SGlo x v :: r => run_steps E trees d fuel r (S k) res m (set_glo g x (sval res v))
   end.
 
 (* ── everything the steps leave, as one number ── *)
 
-Definition steps_sum (ng : nat) (e : send) : option Z :=
+Definition steps_sum (pg : Z) (ng : nat) (e : send) : option Z :=
   match e with
   | SEnd res m g =>
       let h1 := fold_left fold1 res 0 in
       let h2 := sum_glo ng g 0 h1 in
-      Some (fold1 h2 (Uint63.to_Z (sum_mem (Z.to_nat CK) m 0 (Uint63.of_Z 0))))
+      Some (fold1 h2 (Uint63.to_Z (sum_mem (Z.to_nat (CK * pg)) m 0 (Uint63.of_Z 0))))
   | _ => None
   end.
 
@@ -124,19 +134,22 @@ Definition steps_sum (ng : nat) (e : send) : option Z :=
 Definition steps_why (e : send) : Z :=
   match e with SEnd _ _ _ => 0 | STrap _ => 1 | SFuel _ => 2 | SNone _ => 3 end.
 
-Definition mod_ends (d fuel : nat) (wasm img : list Z) (glos : list (Z * Z)) (cases : list (list sstep))
-  : list send :=
+Definition mod_ends (E : orc) (d fuel : nat) (wasm img : list Z) (glos : list (Z * Z))
+                    (cases : list (list sstep)) : list send :=
   let T := module_trees wasm in
   let im := image_of img in
-  map (fun steps => run_steps (tab T) d fuel steps 0%nat [] (rbyte im) (rlook glos)) cases.
+  map (fun steps => run_steps E (tab T) d fuel steps 0%nat [] (rbyte im) (rlook glos)) cases.
 
-Definition mod_all (d fuel ng : nat) (wasm img : list Z) (glos : list (Z * Z)) (cases : list (list sstep))
-  : list (option Z) :=
-  map (steps_sum ng) (mod_ends d fuel wasm img glos cases).
+(* The memory is `pg` pages: what the environment answers, and how far the
+   bytes are folded. *)
+Definition mod_all (d fuel : nat) (pg : Z) (ng : nat) (wasm img : list Z) (glos : list (Z * Z))
+                   (cases : list (list sstep)) : list (option Z) :=
+  map (steps_sum pg ng) (mod_ends (pages pg) d fuel wasm img glos cases).
 
-Definition mod_whys (d fuel : nat) (wasm img : list Z) (glos : list (Z * Z)) (cases : list (list sstep))
-  : list Z :=
-  map steps_why (mod_ends d fuel wasm img glos cases).
+(* How the cases end when the environment answers `told` pages. *)
+Definition mod_whys (told : Z) (d fuel : nat) (wasm img : list Z) (glos : list (Z * Z))
+                    (cases : list (list sstep)) : list Z :=
+  map steps_why (mod_ends (pages told) d fuel wasm img glos cases).
 
 (* ── the module the engine ran, read ── *)
 
@@ -159,13 +172,18 @@ Definition data_is (bs img : list Z) : bool :=
   | _ => false
   end.
 
-Definition mod_reads (wasm img : list Z) (glos : list (Z * Z)) (fs : list Z) : bool :=
+(* The memory section: one memory, of `pg` pages at the least and at the
+   most (`pg` under 128: one byte each). *)
+Definition mem_is (bs : list Z) (pg : Z) : bool := (0 <? pg) && (pg <? 128) && list_eqb bs [1; 1; pg; pg].
+
+Definition mod_reads (wasm img : list Z) (glos : list (Z * Z)) (fs : list Z) (pg : Z) : bool :=
   match module_sections wasm with
   | Some ss =>
       let T := module_trees wasm in
       forallb (fun f => match tab T f with Some _ => true | None => false end) fs
       && forallb (fun gv => match module_global wasm (fst gv) with Some v => v =? snd gv | None => false end) glos
       && data_is (section_of 11 ss) img
+      && mem_is (section_of 5 ss) pg
   | None => false
   end.
 
@@ -196,6 +214,10 @@ Fixpoint differ_t (a b : list (option Z)) : Z :=
 
 Definition count_why (w : Z) (p : list Z) : Z := Z.of_nat (length (filter (fun v => v =? w) p)).
 
+(* The engine trapped in every case. *)
+Definition all_none (a : list (option Z)) : bool :=
+  forallb (fun x => match x with None => true | Some _ => false end) a.
+
 (* ── an example the kernel computes here ── *)
 
 (* A module of one function, `(func (param i32) (result i32) local.get 0
@@ -210,21 +232,26 @@ Definition ex_mod : list Z :=
     10; 9; 1; 7; 0; 32; 0; 65; 1; 106; 11;
     11; 9; 1; 0; 65; 0; 11; 3; 7; 8; 9 ].
 
-Example ex_reads : mod_reads ex_mod [7; 8; 9] [] [0] = true.
+Example ex_reads : mod_reads ex_mod [7; 8; 9] [] [0] 1 = true.
 Proof. vm_compute. reflexivity. Qed.
 
 Example ex_runs :
-  mod_whys 4 100 ex_mod [7; 8; 9] [] [[SCall 0 [AConst 5] 1]; [SCall 0 [AConst 5] 1; SCall 0 [ARes 0] 1]]
+  mod_whys 1 4 100 ex_mod [7; 8; 9] [] [[SCall 0 [AConst 5] 1]; [SCall 0 [AConst 5] 1; SCall 0 [ARes 0] 1]]
   = [0; 0].
 Proof. vm_compute. reflexivity. Qed.
 
 Example ex_number :
-  mod_all 4 100 0 ex_mod [7; 8; 9] [] [[SCall 0 [AConst 5] 1]]
+  mod_all 4 100 1 0 ex_mod [7; 8; 9] [] [[SCall 0 [AConst 5] 1]]
   = [Some (fold1 (fold1 0 6)
                  (Uint63.to_Z (sum_mem (Z.to_nat CK) (rbyte (image_of [7; 8; 9])) 0 (Uint63.of_Z 0))))].
 Proof. vm_compute. reflexivity. Qed.
 
+(* The same bytes are not read as a module of two pages. *)
+Example ex_reads_not : mod_reads ex_mod [7; 8; 9] [] [0] 2 = false.
+Proof. vm_compute. reflexivity. Qed.
+
 Print Assumptions ex_reads.
+Print Assumptions ex_reads_not.
 Print Assumptions ex_runs.
 (* `ex_number`, and every statement the script writes, stands on the
    machine's 63-bit numbers besides (`sum_mem` folds the page in them, as

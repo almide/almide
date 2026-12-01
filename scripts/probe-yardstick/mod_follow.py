@@ -31,6 +31,23 @@ statement is closed.
 The control: the same module with the two rotations' bodies EXCHANGED. Where a put rotates, the
 engine should then leave another number.
 
+Three tests a set of bodies:
+  - one page: tables from their first room through their puts, joins, pushes, room kept, the
+    allocator at the edges of its first classes, and the end of memory (the engine traps: the
+    allocator's `memory.grow` fails, and so it does for `mfun`, whose environment answers one page);
+  - FOUR pages (the same bodies, the same image): the edges of the LARGEST class -- blocks of 65,523,
+    65,524 and 65,525 bytes; a class's free list empty, of one and of two; blocks past the classes
+    given up and asked for again; tables of the largest room a class holds and one past it; a put on
+    a table whose count word is set to its room (2,045, 2,046, 2,047: the put asks for a block of
+    twice the room, the last past the classes); a push into the last eight bytes of a block;
+  - PAST THE END of memory, kept apart: calls handed an address past the one page. An engine traps
+    in each. The model's memory is every address, so `mfun` goes on: that test's statement is NOT
+    one of agreement -- it says the engine trapped in every case, and the kernel prints how `mfun`
+    ends them.
+And of every case of the first two in which the engine trapped, the kernel prints how `mfun` ends
+when its environment answers ONE PAGE MORE than the memory has: where the theorems' premise about
+what `memory.size` answers is not what the engine's memory is.
+
   mod_follow.py gen <tools dir> <out dir> <max tests> <label>=<module.wasm> ...
       writes <out>/t/w<id>.wasm, <out>/tests.tsv, <out>/image-<id>.txt, <out>/cases-<id>.txt and
       <out>/meta-<id>.txt, and the control <out>/x/t/w<id>.wasm with <out>/x/tests.tsv (the layout
@@ -58,6 +75,9 @@ STRINGS, CELL, NSTR = 1024, 32, 24      # the strings: where, how far apart, how
 SLIST = 3072                    # a static list, full: two elements
 IMAGE = 4096
 DEPTH, FUEL = 48, 20000         # `mfun`'s bounds: how deep calls go, and the instructions of one function
+WIDE = 4                        # the pages of the second test's memory
+TOP = 65524                     # the most bytes a block of the largest class holds
+FAR = 70000                     # an address past the end of one page
 STRIDE, OFF = 8, 4              # the keys block's stride and offset
 
 
@@ -117,8 +137,9 @@ def reach(m, W, D, roots):
     return got
 
 
-def build(R, D, parts, ng, image, cases, swap=None):
-    """The module: every function of `parts` at its own index, one exported function a case."""
+def build(R, D, parts, ng, image, cases, pages=1, swap=None):
+    """The module: every function of `parts` at its own index, one exported function a case; a memory
+    of `pages` pages that may not grow."""
     I32, I64 = R.I32, R.I64
     types = []
 
@@ -170,10 +191,10 @@ def build(R, D, parts, ng, image, cases, swap=None):
             code += b"\x20" + D.uleb(3 + i) + b"\xAD" + fold
         for g in range(ng):
             code += b"\x23" + D.uleb(g) + b"\xAD" + fold
-        # every byte of the page, folded apart in 63 bits (GuardWasmRefDiff.v's `foldm`), and that folded in last
+        # every byte of the memory, folded apart in 63 bits (GuardWasmRefDiff.v's `foldm`), and that folded in last
         code += b"\x03\x40" + b"\x20\x02" + b"\x42" + D.sleb(R.P) + b"\x7E" + b"\x20\x01" + b"\x31\x00\x00" + b"\x7C"
         code += b"\x42" + D.sleb((1 << 63) - 1) + b"\x83" + b"\x21\x02"
-        code += b"\x20\x01" + R.i32c(1) + b"\x6A" + b"\x22\x01" + R.i32c(R.CK) + b"\x49" + b"\x0D\x00" + b"\x0B"
+        code += b"\x20\x01" + R.i32c(1) + b"\x6A" + b"\x22\x01" + R.i32c(R.CK * pages) + b"\x49" + b"\x0D\x00" + b"\x0B"
         code += b"\x20\x02" + fold + b"\x20\x00" + b"\x0B"
         ftypes.append(t_wrap)
         codes.append(R.decl([I64, I32, I64] + [I32] * nres) + code)
@@ -181,7 +202,7 @@ def build(R, D, parts, ng, image, cases, swap=None):
     mod += D.section(1, D.vec([b"\x60" + D.vec([bytes([t]) for t in ps]) + D.vec([bytes([t]) for t in rs])
                                for ps, rs in types]))
     mod += D.section(3, D.vec([D.uleb(t) for t in ftypes]))
-    mod += D.section(5, D.vec([b"\x01\x01\x01"]))
+    mod += D.section(5, D.vec([b"\x01" + bytes([pages, pages])]))
     mod += D.section(6, D.vec([bytes([I32, 1]) + D.const(I32, BASE) + b"\x0B" for _ in range(ng)]))
     mod += D.section(7, D.vec([D.uleb(len(n)) + n + b"\x00" + D.uleb(nfun + i)
                                for i, n in ((i, f"s{i}".encode()) for i in range(len(cases)))]))
@@ -278,6 +299,75 @@ def the_cases(rng, fs, gl):
     return cases, names
 
 
+def wide_cases(rng, fs, gl, rel):
+    """The cases of the test of four pages: the edges of the largest class. rel: the routine that gives a
+    block up (one operand, no result), or None."""
+    C = lambda v: ("c", v)
+    Rk = lambda k: ("r", k)
+    cases, names = [], []
+    new, mset, push, al = (fs.get(k) for k in ("mnew", "mset", "push8", "alloc"))
+    if al is not None:
+        cases.append([("call", al, [C(n)], True) for n in (TOP - 1, TOP, 100, TOP + 1, 8)])
+        names.append("blocks at the edge of the largest class, and one byte past it")
+        if rel is not None:
+            for n, what in ((8, "the smallest class"), (TOP, "the largest class")):
+                cases.append([("call", al, [C(n)], True), ("call", rel, [Rk(0)], False),
+                              ("call", al, [C(n)], True), ("call", al, [C(n)], True),
+                              ("call", rel, [Rk(1)], False), ("call", rel, [Rk(2)], False),
+                              ("call", al, [C(n)], True), ("call", al, [C(n)], True), ("call", al, [C(n)], True)])
+                names.append(f"{what}: a block asked for with its free list empty, of one, of two")
+            cases.append([("call", al, [C(TOP + 1)], True), ("call", rel, [Rk(0)], False),
+                          ("call", al, [C(TOP + 1)], True), ("call", al, [C(70000)], True),
+                          ("call", rel, [Rk(2)], False), ("call", rel, [Rk(1)], False),
+                          ("call", al, [C(TOP + 1)], True), ("call", al, [C(8)], True)])
+            names.append("blocks past the classes, given up and asked for again")
+    if new is not None and mset is not None:
+        def put(t, e):
+            return ("call", mset, [Rk(t), C(KEYS), C(STRIDE), C(OFF), C(e)], True)
+        for room, what in ((4092, "the largest a class holds"), (4093, "one more: its block is past the classes")):
+            cases.append([("call", new, [C(room)], True), put(0, 1), put(1, 2), put(2, 3)])
+            names.append(f"a table of room {room} ({what}), 3 puts")
+        # a full table without its puts: the count word (28 past the table) set to the room. The put then
+        # asks for a block of twice the room, copies, gives the old block up and inserts.
+        for room in (2045, 2046, 2047):
+            cases.append([("call", new, [C(room)], True), ("store", Rk(0), 28, C(room)), put(0, 1), put(1, 2)])
+            names.append(f"a table of room {room}, its count word set to the room: a put"
+                         + (" (its block is past the classes)" if room == 2047 else "") + ", and a second")
+    if push is not None and al is not None:
+        v = rng.getrandbits(64)
+        cases.append([("call", al, [C(TOP)], True), ("store", Rk(0), 4, C(TOP - 12)), ("call", push, [Rk(0), C(v)], True)])
+        names.append("a list in a block of the largest class with eight bytes of room left: a push")
+    return cases, names
+
+
+def beyond_cases(fs, rel):
+    """Cases handed an address past the end of the one page: an engine traps in each."""
+    C = lambda v: ("c", v)
+    cases, names = [], []
+    mset, cat, push, resv, al = (fs.get(k) for k in ("mset", "concat", "push8", "resv", "alloc"))
+    if push is not None:
+        cases.append([("call", push, [C(FAR), C(1)], True)])
+        names.append("a push on a list past the end of memory")
+    if resv is not None:
+        cases.append([("call", resv, [C(FAR), C(8)], True)])
+        names.append("room kept for a list past the end of memory")
+    if cat is not None:
+        cases.append([("call", cat, [C(FAR), C(STRINGS)], True)])
+        names.append("a join whose first string is past the end of memory")
+        cases.append([("call", cat, [C(STRINGS), C(FAR)], True)])
+        names.append("a join whose second string is past the end of memory")
+    if mset is not None:
+        cases.append([("call", mset, [C(FAR), C(KEYS), C(STRIDE), C(OFF), C(1)], True)])
+        names.append("a put on a table past the end of memory")
+    if rel is not None:
+        cases.append([("call", rel, [C(FAR)], False)])
+        names.append("a block past the end of memory given up")
+    if al is not None:
+        cases.append([("call", al, [C(8)], True), ("store", C(65536 - 3), 0, C(1))])
+        names.append("four bytes stored one byte past the last place they fit")
+    return cases, names
+
+
 def coq_steps(steps):
     out = []
     for s in steps:
@@ -350,9 +440,14 @@ def gen(out, cap, specs):
             left["an allocator that reads no global"] += 1
             continue
         rots = by["mset"][5][2:] if "mset" in fs else ()
+        # the routine that gives a block up: the third the push calls (part_goals.py), when it takes one
+        # address and answers nothing
+        rel = by["push8"][4][2] if "push8" in fs and len(by["push8"][4]) > 2 else None
+        if rel is not None and (rel not in parts or rel < m.nimp or parts[rel][:2] != ((I32,), ())):
+            rel = None
         key = tuple(sorted((f, p[3]) for f, p in parts.items())) + tuple(sorted(fs.items()))
         if key not in seen:
-            seen[key] = [0, label, parts, fs, ng, gl, rots]
+            seen[key] = [0, label, parts, fs, ng, gl, rots, rel]
         seen[key][0] += 1
     keys = list(seen)
     keys.sort(key=lambda k: (-len(seen[k][3]), sum(len(b) for _f, b in k if isinstance(b, bytes)), seen[k][1]))
@@ -361,34 +456,42 @@ def gen(out, cap, specs):
         keys = [keys[round(i * step)] for i in range(cap)]
     for d in (f"{out}/t", f"{out}/x/t"):
         os.makedirs(d, exist_ok=True)
-    rows, ncases = [], 0
-    for nid, key in enumerate(keys):
-        occ, label, parts, fs, ng, gl, rots = seen[key]
-        image = an_image(1000 + nid)
-        cases, names = the_cases(random.Random(7000 + nid), fs, gl)
-        ncases += len(cases)
+    rows, ncases, nid, nrel = [], 0, 0, 0
+    for kix, key in enumerate(keys):
+        occ, label, parts, fs, ng, gl, rots, rel = seen[key]
+        nrel += rel is not None
+        image = an_image(1000 + kix)
         swap = {rots[0]: rots[1], rots[1]: rots[0]} if len(rots) == 2 and rots[0] in parts and rots[1] in parts else {}
-        wasm = build(R, D, parts, ng, image, cases)
-        with open(f"{out}/t/w{nid}.wasm", "wb") as o:
-            o.write(wasm)
-        with open(f"{out}/x/t/w{nid}.wasm", "wb") as o:
-            o.write(build(R, D, parts, ng, image, cases, swap))
-        with open(f"{out}/image-{nid}.txt", "w", encoding="utf-8") as o:
-            o.write(" ".join(str(b) for b in image) + "\n")
-        with open(f"{out}/cases-{nid}.txt", "w", encoding="utf-8") as o:
-            o.write("".join(f"{n}\t{coq_steps(c)}\n" for n, c in zip(names, cases)))
-        with open(f"{out}/meta-{nid}.txt", "w", encoding="utf-8") as o:
-            o.write(f"{ng}\n{' '.join(str(f) for f in sorted(parts))}\n"
-                    f"{' '.join(f'{k}={f}' for k, f in sorted(fs.items()))}\n{1 if swap else 0}\n")
-        rows.append([str(nid), "mod", label, str(fs.get("mset", "-")), str(fs.get("alloc", "-")), str(len(parts)),
-                     "1", str(occ), str(len(wasm)), " ".join(sorted(fs))] + [n for n in names])
+        sets = [("agree", 1, "one page", the_cases(random.Random(7000 + kix), fs, gl), swap),
+                ("agree", WIDE, f"{WIDE} pages: the edges of the largest class", wide_cases(random.Random(8000 + kix), fs, gl, rel), {}),
+                ("beyond", 1, "one page: addresses past its end", beyond_cases(fs, rel), {})]
+        for kind, pg, what, (cases, names), sw in sets:
+            if not cases:
+                continue
+            ncases += len(cases)
+            wasm = build(R, D, parts, ng, image, cases, pg)
+            with open(f"{out}/t/w{nid}.wasm", "wb") as o:
+                o.write(wasm)
+            with open(f"{out}/x/t/w{nid}.wasm", "wb") as o:
+                o.write(build(R, D, parts, ng, image, cases, pg, sw))
+            with open(f"{out}/image-{nid}.txt", "w", encoding="utf-8") as o:
+                o.write(" ".join(str(b) for b in image) + "\n")
+            with open(f"{out}/cases-{nid}.txt", "w", encoding="utf-8") as o:
+                o.write("".join(f"{n}\t{coq_steps(c)}\n" for n, c in zip(names, cases)))
+            with open(f"{out}/meta-{nid}.txt", "w", encoding="utf-8") as o:
+                o.write(f"{ng}\n{' '.join(str(f) for f in sorted(parts))}\n"
+                        f"{' '.join(f'{k}={f}' for k, f in sorted(fs.items()))}\n{1 if sw else 0}\n{pg}\n{kind}\n")
+            rows.append([str(nid), "mod", f"{label} [{what}]", str(fs.get("mset", "-")), str(fs.get("alloc", "-")),
+                         str(len(parts)), "1", str(occ), str(len(wasm)), " ".join(sorted(fs))] + [n for n in names])
+            nid += 1
     for d in (out, f"{out}/x"):
         with open(f"{d}/tests.tsv", "w", encoding="utf-8") as o:
             o.write("".join("\t".join(r) + "\n" for r in rows))
     print(f"modules read: {read}; with a routine the tool's reader guesses: {with_any}; left out: "
           + ("; ".join(f"{k} {v}" for k, v in sorted(left.items())) or "none")
-          + f"; distinct (the bytes of every function reached, and which are the routines): {len(seen)}; tests written: "
-          f"{len(rows)}, {ncases} case(s) in all")
+          + f"; distinct (the bytes of every function reached, and which are the routines): {len(seen)}; sets of "
+          f"bodies taken: {len(keys)} ({nrel} with a routine that gives a block up, called by itself in the cases "
+          f"of {WIDE} pages); tests written: {len(rows)}, {ncases} case(s) in all")
     for r in rows:
         print(f"   test {r[0]}: {r[2]} (routines: {r[9]}; {r[5]} function(s) reached, each its own bytes; the module "
               f"{r[8]} byte(s)); those bytes ship in {r[7]} module(s) of those read; {len(r) - 10} case(s)")
@@ -410,11 +513,11 @@ def goals(out, apath, xpath, gdir):
         for line in open(f"{out}/tests.tsv", encoding="utf-8"):
             t = line.rstrip("\n").split("\t")
             nid, label = t[0], t[2]
-            ng, fs, _kinds, swapped = open(f"{out}/meta-{nid}.txt", encoding="utf-8").read().split("\n")[:4]
+            ng, fs, _kinds, swapped, pg, kind = open(f"{out}/meta-{nid}.txt", encoding="utf-8").read().split("\n")[:6]
             img = open(f"{out}/image-{nid}.txt", encoding="utf-8").read().split()
             wasm = open(f"{out}/t/w{nid}.wasm", "rb").read()
             cases = [c.rstrip("\n").split("\t")[1] for c in open(f"{out}/cases-{nid}.txt", encoding="utf-8")]
-            eng, swp, left = [], [], collections.Counter()
+            eng, swp, left, tpos = [], [], collections.Counter(), []
             for i in range(len(cases)):
                 a = ans.get((nid, i), "error:no answer")
                 x = xans.get((nid, i), "error:no answer")
@@ -423,11 +526,13 @@ def goals(out, apath, xpath, gdir):
                 elif a == "trap":
                     eng.append("None")
                     left["trap"] += 1
+                    tpos.append(str(i))
                 else:
                     eng.append("Some (-1)")          # no number the fold gives: the statement does not compile
                     left["error"] += 1
                 swp.append(f"Some {x}" if x.isdigit() else "None")
-            idx.write(f"MF_{nid}\t{label}\t{t[9]}\t{len(cases)}\t{left['trap']}\t{left['error']}\t{swapped}\n")
+            idx.write(f"MF_{nid}\t{label}\t{t[9]}\t{len(cases)}\t{left['trap']}\t{left['error']}\t{swapped}\t{pg}\t{kind}"
+                      f"\t{','.join(tpos) or '-'}\n")
 
             def lst(name, items):
                 return f"Definition {name} : list Z := [{'; '.join(items)}].\n"
@@ -445,18 +550,27 @@ def goals(out, apath, xpath, gdir):
                 o.write("Definition CASES : list (list sstep) :=\n  [" + ";\n   ".join(cases) + "].\n")
                 o.write("Definition ENGINE : list (option Z) := [" + "; ".join(eng) + "].\n")
                 o.write("Definition SWAPPED : list (option Z) := [" + "; ".join(swp) + "].\n")
-                o.write(f"Definition GOT : list (option Z) := Eval vm_compute in (mod_all {call} {ng} WASM IMG GLOS CASES).\n")
-                o.write(f"Definition WHYS : list Z := Eval vm_compute in (mod_whys {call} WASM IMG GLOS CASES).\n")
-                o.write("Eval vm_compute in (3201, mod_reads WASM IMG GLOS FS).\n")
-                o.write("Eval vm_compute in (3202, differ_t GOT ENGINE).\n")
+                o.write(f"Definition WHYS : list Z := Eval vm_compute in (mod_whys {pg} {call} WASM IMG GLOS CASES).\n")
+                o.write(f"Eval vm_compute in (3201, mod_reads WASM IMG GLOS FS {pg}).\n")
                 o.write("Eval vm_compute in (3203, [count_why 0 WHYS; count_why 1 WHYS; count_why 2 WHYS; "
                         "count_why 3 WHYS]).\n")
-                o.write("Eval vm_compute in (3204, differ_t GOT SWAPPED).\n")
                 o.write("Eval vm_compute in (3205, WHYS).\n")
+                if kind == "beyond":
+                    # Not a statement of agreement: the engine trapped in every case (an address past the end
+                    # of its memory); how `mfun`, whose memory is every address, ends them is printed above.
+                    o.write("Example the_engine_traps_in_every_case : "
+                            f"mod_reads WASM IMG GLOS FS {pg} && all_none ENGINE = true.\n"
+                            "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
+                    continue
+                o.write(f"Definition GOT : list (option Z) := Eval vm_compute in (mod_all {call} {pg} {ng} WASM IMG GLOS CASES).\n")
+                o.write("Eval vm_compute in (3202, differ_t GOT ENGINE).\n")
+                o.write("Eval vm_compute in (3204, differ_t GOT SWAPPED).\n")
+                # how the cases end when the environment answers one page more than the memory has
+                o.write(f"Eval vm_compute in (3206, mod_whys {int(pg) + 1} {call} WASM IMG GLOS CASES).\n")
                 # The statement names the computation itself, not the list printed above: closing it, the
                 # kernel reads the module's bytes and computes `mfun` through every case again.
                 o.write("Example the_module_ends_as_the_engines : "
-                        f"mod_reads WASM IMG GLOS FS && same_t (mod_all {call} {ng} WASM IMG GLOS CASES) ENGINE = true.\n"
+                        f"mod_reads WASM IMG GLOS FS {pg} && same_t (mod_all {call} {pg} {ng} WASM IMG GLOS CASES) ENGINE = true.\n"
                         "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
     print(f"statements written: {sum(1 for _ in open(f'{gdir}/index.tsv', encoding='utf-8'))}")
 
@@ -465,11 +579,7 @@ def verdict(out, gdir, engine):
     tot = collections.Counter()
     bad = 0
     for line in open(f"{gdir}/index.tsv", encoding="utf-8"):
-        goal, label, kinds, n, traps, errors, swapped = line.rstrip("\n").split("\t")
-        tot["tests"] += 1
-        tot["cases"] += int(n)
-        tot["trap"] += int(traps)
-        tot["error"] += int(errors)
+        goal, label, kinds, n, traps, errors, swapped, pg, kind, tpos = line.rstrip("\n").split("\t")
         try:
             rc = open(f"{gdir}/{goal}.rc", encoding="utf-8").read().split()[0]
         except (OSError, IndexError):
@@ -482,22 +592,53 @@ def verdict(out, gdir, engine):
         dif = re.search(r"=\(3202,(-?\d+)\)", text)
         whys = re.search(r"=\(3203,\[([^\]]*)\]\)", text)
         swp = re.search(r"=\(3204,(-?\d+)\)", text)
+        more = re.search(r"=\(3206,\[([^\]]*)\]\)", text)
         w = [int(v) for v in whys.group(1).split(";")] if whys else []
+        said = "the statement compiles" if rc == "0" else f"THE STATEMENT DOES NOT COMPILE (exit {rc})"
+        read = (f"the kernel reads the engine's module (every function reached a tree, the globals, the image, a "
+                f"memory of {pg} page(s)): {reads.group(1) if reads else '?'}")
+        if kind == "beyond":
+            tot["b tests"] += 1
+            tot["b cases"] += int(n)
+            tot["b trap"] += int(traps)
+            ok = (rc == "0" and reads and reads.group(1) == "true" and int(n) > 0 and int(errors) == 0
+                  and int(traps) == int(n) and len(w) == 4)
+            print(f"   {goal}: {label} (routines: {kinds}): {said}; {read}; cases {n}; the engine trapped in {traps}, "
+                  f"did not answer {errors}; how `mfun` ends them (a state, a trap, out of fuel, no answer): {w}")
+            if ok:
+                tot["b ok"] += 1
+                for i, v in enumerate(w):
+                    tot[("b why", i)] += v
+            else:
+                bad += 1
+                tot["past the end: the engine did not trap in every case, or the statement has no answer"] += 1
+            continue
+        wide = pg != "1"
+        tot["tests"] += 1
+        tot["cases"] += int(n)
+        tot["trap"] += int(traps)
+        tot["error"] += int(errors)
+        tot["wide tests"] += wide
+        tot["wide cases"] += int(n) if wide else 0
         ok = (rc == "0" and reads and reads.group(1) == "true" and dif and dif.group(1) == "0" and int(n) > 0
               and int(errors) == 0)
-        print(f"   {goal}: {label} (routines: {kinds}): "
-              + ("the statement compiles" if rc == "0" else f"THE STATEMENT DOES NOT COMPILE (exit {rc})")
-              + f"; the kernel reads the engine's module (every function reached a tree, the globals, the image): "
-              f"{reads.group(1) if reads else '?'}; cases {n}, differing from the engine {dif.group(1) if dif else '?'}; "
-              f"how `mfun` ends them (a state, a trap, out of fuel, no answer): {w}; the engine trapped in {traps}, "
-              f"did not answer {errors}; with the rotations exchanged the engine's number is another in "
+        told = [int(v) for v in more.group(1).split(";")] if more and more.group(1) else []
+        at = [int(i) for i in tpos.split(",")] if tpos != "-" else []
+        goes = sum(1 for i in at if i < len(told) and told[i] == 0)
+        print(f"   {goal}: {label} (routines: {kinds}): {said}; {read}; cases {n}, differing from the engine "
+              f"{dif.group(1) if dif else '?'}; how `mfun` ends them (a state, a trap, out of fuel, no answer): {w}; the "
+              f"engine trapped in {traps}, did not answer {errors}; told one page more, `mfun` ends in a state in {goes} "
+              f"of those {len(at)}; with the rotations exchanged the engine's number is another in "
               f"{swp.group(1) if swp else '?'}")
         if ok:
             tot["agree"] += 1
+            tot["wide agree"] += wide
             for i, v in enumerate(w):
                 tot[("why", i)] += v
             tot["swap"] += int(swp.group(1)) if swp and int(swapped) else 0
             tot["swapped"] += int(swapped)
+            tot["told traps"] += len(at)
+            tot["told goes"] += goes
         else:
             bad += 1
             if reads and reads.group(1) == "false":
@@ -512,16 +653,27 @@ def verdict(out, gdir, engine):
           f"against the engine's run of the same bytes")
     print(f"   tests {tot['tests']}; in agreement (every case: the engine's number, or no state where it trapped) "
           f"{tot['agree']}; cases {tot['cases']}; cases the engine trapped in {tot['trap']}, did not answer {tot['error']}")
+    print(f"   of those, in a memory of {WIDE} pages (the edges of the largest class): tests {tot['wide tests']}; in "
+          f"agreement {tot['wide agree']}; cases {tot['wide cases']}")
     print(f"   how `mfun` ends the cases of the tests in agreement: in a state {tot[('why', 0)]}; in a trap "
           f"{tot[('why', 1)]}; out of fuel {tot[('why', 2)]}; with no answer {tot[('why', 3)]}")
     print(f"   the control (the two rotations exchanged in the engine's module, {tot['swapped']} test(s) with both): "
           f"the engine's number is another in {tot['swap']} case(s) -- those in which a rotation ran and the two "
           f"leave different memories")
+    print(f"   WHERE THE MODEL AND THE ENGINE PART (not agreement; numbers of the model's edge):")
+    print(f"   an environment that answers one page more than the memory has: of the {tot['told traps']} case(s) the "
+          f"engine trapped in (tests in agreement), `mfun` so told ends in a state in {tot['told goes']}")
+    print(f"   addresses past the end of memory: tests {tot['b tests']}; cases {tot['b cases']}; the engine trapped in "
+          f"{tot['b trap']}; of the {tot['b ok']} test(s) in which it trapped in every case, `mfun` ends the cases: in a "
+          f"state {tot[('b why', 0)]}; in a trap {tot[('b why', 1)]}; out of fuel {tot[('b why', 2)]}; with no answer "
+          f"{tot[('b why', 3)]}")
     if bad or tot["tests"] == 0 or tot["cases"] == 0:
         print(f"   NOT IN AGREEMENT: {bad} test(s) -- the kernel does not read the engine's module as the script wrote "
               f"it: {tot['not read']}; the engine did not answer a case: {tot['the engine did not answer']}; a number "
               f"is not the engine's, or a trap is on one side only: {tot['a number differs']}; the statement has no "
-              f"answer: {tot['no answer']}")
+              f"answer: {tot['no answer']}; a test past the end of memory in which the engine did not trap in every "
+              f"case, or without an answer: "
+              f"{tot['past the end: the engine did not trap in every case, or the statement has no answer']}")
         return 1
     return 0
 
