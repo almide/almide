@@ -40,7 +40,14 @@
    cycle) the insertion is a function: one end, and it is this.
 
    NOT SAID: that `ins_fun` leaves a tree that is ordered or balanced (it
-   is what the routine does, not what a tree should be); a comparison other
+   is what the routine does, not what a tree should be). It ALWAYS adds a
+   slot: called with a key the tree already holds it goes right at the equal
+   node and adds a second node of that key -- that the routine is called
+   only for a key not there is the caller's, and no statement here. And it
+   says nothing of safety: of a state whose node is past the count, or
+   whose child words point outside the table, the end is `ins_fun` still,
+   and `ins_fun` then writes outside the table (where an insertion writes is
+   GuardPartInsFrame.v's and GuardPartTabRoom.v's). Nor: a comparison other
    than the strings' order; the put into a full table beyond "of the block
    the allocator answered and the memory the call that gives the old table
    up left" (those two are the oracle's); that an execution of a module is

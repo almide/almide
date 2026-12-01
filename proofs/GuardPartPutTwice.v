@@ -24,7 +24,8 @@
    NOT SAID: a third put (after the second the tree has two nodes, one the
    other's child: the premise holds of it, but that is not proved here, and
    from the third on a rotation may move child words -- that no cycle comes
-   of it rests on the heights); anything of a table that is full. *)
+   of it rests on the nodes being a tree and the height words being those of
+   the tree, neither of which is proved); anything of a table that is full. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

@@ -66,12 +66,11 @@
    slot is reachable from the root; that slot 0 is left as it was; that the
    premise holds of a table the compiler's code built (it is a premise:
    `mset_frame` says the routine keeps it, not that an empty table meets
-   it); that slots 0 .. c + 1 lie in the block the allocator was asked for
-   (they do when the old room was one or more: the block asked for holds
-   twice the room and one); that the allocator and the call that gives the
+   it); that the allocator and the call that gives the
    old table up leave those bytes (premises of `grown_tab_ok`); that an
    execution of a module is an `exec_r`; that an insertion ends, or that
-   there is such an execution at all. *)
+   there is such an execution at all (there is one when the table's child
+   words lead round in no cycle: GuardPartInsRuns.v). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

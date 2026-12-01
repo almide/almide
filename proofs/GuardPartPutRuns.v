@@ -30,7 +30,10 @@
    NOT SAID: the put into a FULL table (the allocator's call and the call
    that gives the old table up are not followed: the allocator has no
    theorem on the reference run); that the premise of no cycle holds again
-   after (a rotation moves child words; that rests on the heights); that
+   after -- it does NOT always: a table may meet every premise here -- no cycle among them -- and the put leave one with a cycle: when a
+   node is the child of two nodes and a height word is stale, a rotation makes one. What would keep the
+   premise is that the nodes are a TREE (no node the child of two) and that every height word is one more
+   than the taller child's; neither is proved; that
    the execution is the only one; a comparison other than the strings'
    order at the level of a module. *)
 

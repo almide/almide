@@ -245,6 +245,9 @@ def goals(out, apath, xpath, gdir):
                 o.write("Eval vm_compute in (3103, [count_way 0 DEPTHS; count_way 1 DEPTHS; count_way 2 DEPTHS; "
                         "count_from 3 DEPTHS]).\n")
                 o.write("Eval vm_compute in (3104, differ GOT SWAPPED).\n")
+                o.write(f"Definition WAYS : list Z := Eval vm_compute in (ways_all {FUEL} IMG CASES).\n")
+                o.write("Eval vm_compute in (3105, [count_way 0 WAYS; count_way 1 WAYS; count_way 2 WAYS; "
+                        "count_way 3 WAYS; count_way 4 WAYS]).\n")
                 # The statement names the computation itself, not the list printed above: closing it, the
                 # kernel computes `ins_all` from the image and the states again and compares.
                 o.write("Example the_function_ends_as_the_engines : "
@@ -275,31 +278,52 @@ def verdict(out, gdir, engine):
         dif = re.search(r"=\(3102,(-?\d+)\)", text)
         deep = re.search(r"=\(3103,\[([^\]]*)\]\)", text)
         swp = re.search(r"=\(3104,(-?\d+)\)", text)
+        ways = re.search(r"=\(3105,\[([^\]]*)\]\)", text)
         w = [int(v) for v in deep.group(1).split(";")] if deep else []
+        wy = [int(v) for v in ways.group(1).split(";")] if ways else []
         ok = rc == "0" and is_ and is_.group(1) == "true" and dif and dif.group(1) == "0" and int(n) > 0
         print(f"   {goal}: {label} function {f} (comparison {cmp_}, balancing routine {bal_}): "
               + ("the statement compiles" if rc == "0" else f"THE STATEMENT DOES NOT COMPILE (exit {rc})")
               + f"; the five bodies are the five trees: {is_.group(1) if is_ else '?'}; states {n}, differing from "
-              f"the engine {dif.group(1) if dif else '?'}; nodes gone down (0, 1, 2, 3 or more): {w}; with the "
-              f"rotations exchanged the engine's number is another in {swp.group(1) if swp else '?'}")
+              f"the engine {dif.group(1) if dif else '?'}; nodes gone down (0, 1, 2, 3 or more): {w}; the balancing "
+              f"routine's calls by the way each goes (none, left one, left two, right one, right two): {wy}; with "
+              f"the rotations exchanged the engine's number is another in {swp.group(1) if swp else '?'}")
         if ok:
             tot["agree"] += 1
             for i, v in enumerate(w):
                 tot[("deep", i)] += v
+            for i, v in enumerate(wy):
+                tot[("way", i)] += v
             tot["swap"] += int(swp.group(1)) if swp else 0
         else:
             bad += 1
+            # why: the kernel does not read the bodies as the five trees; or it does and a number is not the
+            # engine's; or the engine answered for no state; or the statement has no answer
+            if is_ and is_.group(1) == "false":
+                tot["not the trees"] += 1
+            elif is_ and dif and dif.group(1) != "0":
+                tot["a number differs"] += 1
+            elif int(n) == 0:
+                tot["no state answered"] += 1
+            else:
+                tot["no answer"] += 1
     print(f"== {engine}: `ins_fun` of the state, against the engine's run of the insert routine with the own bytes "
           f"of the comparison, itself, the balancing routine and the two rotations")
     print(f"   tests {tot['tests']}; in agreement (every state's number the engine's) {tot['agree']}; states compared "
           f"{tot['states']}; states the engine trapped in {tot['trap']}, did not answer {tot['error']}")
     print(f"   nodes the insertion goes down in the states compared: none (a node of 0) {tot[('deep', 0)]}; one "
           f"{tot[('deep', 1)]}; two {tot[('deep', 2)]}; three or more {tot[('deep', 3)]}")
+    print(f"   the balancing routine's calls in the states compared (one for every node gone down), by the way each "
+          f"goes: no rotation {tot[('way', 0)]}; left, one {tot[('way', 1)]}; left, two {tot[('way', 2)]}; right, one "
+          f"{tot[('way', 3)]}; right, two {tot[('way', 4)]}")
     print(f"   the control (the two rotations exchanged in the engine's module): the engine's number is another in "
           f"{tot['swap']} of the {tot['states']} state(s) -- those in which a rotation ran and the two rotations "
           f"leave different memories")
     if bad or tot["tests"] == 0 or tot["states"] == 0:
-        print(f"   NOT IN AGREEMENT: {bad} test(s)")
+        print(f"   NOT IN AGREEMENT: {bad} test(s) -- the kernel does not read the five bodies as the five trees: "
+              f"{tot['not the trees']}; it does and a number is not the engine's: {tot['a number differs']}; the "
+              f"engine answered for no state: {tot['no state answered']}; the statement has no answer: "
+              f"{tot['no answer']}")
         return 1
     return 0
 

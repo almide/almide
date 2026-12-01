@@ -37,7 +37,7 @@
 # order the state the insertion ends in is said whole, GuardPartInsState.v).
 # This asks the kernel, per kept module, which of its functions ARE those trees
 # (`prints_all`, `copies_all`, `concats_all`, `streqs_all`, `itoas_all`, `rots_all`, `says_print`, `bals_all`,
-# `inss_whole`, `push8s_all`, `msets_whole`, `resvs_all`, `cmps_all`, `hputs_all`, `hgets_all`, `chars_all`, `shashes_all`).
+# `inss_whole`, `push8s_all`, `msets_whole`, `resvs_all`, `cmps_all`, `hputs_all`, `hgets_all`, `chars_all`, `shashes_all`, `mnews_all`).
 # The scripts under scripts/probe-yardstick/ (part_goals.py, part_verdicts.py) choose what to ask and
 # count the answers.
 #

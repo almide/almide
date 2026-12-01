@@ -26,9 +26,13 @@
                   room it was called with, and no byte outside those forty
                   is written.
 
-   So the premise under which GuardPartInsFrame.v speaks of the insertion is
-   met by the table this routine makes, and `mset_frame` says the routine
-   that puts a key keeps it.
+   So `tab_ok 0`, the part of GuardPartInsFrame.v's premise that is about the
+   table's words, is met by the table this routine makes, and `mset_frame`
+   says the routine that puts a key keeps it. The other part, that the slots
+   lie in the address space (`arr_fits`), is a premise apart. Called with a
+   room of one or more it meets the premise with the room, `tab_room 0`
+   (GuardPartTabRoom.v, `new_tab_room`); called with a room of 0 it does
+   not, and the puts that follow write past the block and lose slots.
 
    NOT SAID: what the allocator does (its call returns anything and leaves
    any memory); that the block it answers lies in the address space (the

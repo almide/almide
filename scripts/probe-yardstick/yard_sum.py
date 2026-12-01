@@ -1022,7 +1022,8 @@ def main():
                 print("   -- the lines above are of routines whose theorem says the WHOLE state the routine ends in (what it "
                       "wrote, all of it, and what it returns -- row 1w's value written with two operations the reference run "
                       "gives no meaning) from the state it was entered in and the premises named. The "
-                      "next two rows are NOT of that kind and are NOT in the sums above:")
+                      "next two rows, taken whole, are NOT of that kind and are NOT in the sums above (of their functions, those "
+                      "whose comparison is the strings' order ARE of that kind: the lines after them add those alone):")
                 own = (inserted | keyed) - nine_n
                 print(f"   rows 1i and 1m, a row of their own (the whole insertion, its calls followed however deep. With NO "
                       f"premise, of the bytes four to seven past a multiple of sixteen from the table -- the slots' entry "
@@ -1060,6 +1061,11 @@ def main():
                           f"{len(parts)} ({pct(len(nine_s & parts), len(parts))})")
                     no_s = nine_s - said
                     print(f"   (those lines without row 1s: {len(no_s)} of {total} ({pct(len(no_s), total)}))")
+                    no_3 = nine_s - said - hashed - made
+                    ins_s = {key for key in own_s if key in inserted}
+                    print(f"   (without rows 1s, 1w and 1n: {len(no_3)} of {total} ({pct(len(no_3), total)}); and without "
+                          f"row 1m's functions too: {len(no_3 - keyed)} ({pct(len(no_3 - keyed), total)}); of the "
+                          f"{len(own_s)} added, row 1i alone: {len(ins_s)})")
                 except Exception as e:      # a look: never a reason to lose the tables below
                     print(f"   (the comparison of rows 1i and 1m with row 1o did not run: {e!r})")
                 ten = nine_n | inserted | keyed

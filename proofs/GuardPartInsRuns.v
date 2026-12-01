@@ -41,8 +41,13 @@
    and one, and keeps `kids_ok`.
 
    NOT SAID: that the premise holds of a table the compiler's code built, or
-   that the insertion keeps it (a rotation moves child words: that no cycle
-   comes of it rests on the heights, of which nothing is proved); the
+   that the insertion keeps it. It does NOT always: a table may meet every premise here -- no cycle among them -- and the put leave one with a cycle: when a
+   node is the child of two nodes and a height word is stale, a rotation makes one. What would keep the
+   premise is that the nodes are a TREE (no node the child of two) and that every height word is one more
+   than the taller child's; neither is proved;
+   that the callees of the execution shown start with their other locals 0
+   (GuardCalleeExec.v's `entered` asks only the operands of them; the five
+   trees write those locals before they read them); the
    routine that puts a key when the table is full (its calls of the
    allocator and of the routine that gives a block up are not followed
    here); a comparison other than the strings' order at the level of a

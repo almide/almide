@@ -105,3 +105,35 @@ Definition depths_all (n : nat) (img : list Z) (cases : list (list (Z * Z))) : l
 
 (* How many of the states go down `d` nodes; `d` or more. *)
 Definition count_from (d : Z) (p : list Z) : Z := Z.of_nat (length (filter (fun w => d <=? w) p)).
+
+(* Which way the balancing routine goes at a node, in the memory it is called
+   in. 0: no rotation; 1 and 3: one (the node heavy on the left, on the
+   right); 2 and 4: two (the child leaning the other way). *)
+Definition bal_way (m : Z -> Z) (t x : Z) : Z :=
+  if heavy_l m t x then (if lean_l m t x then 2 else 1)
+  else if heavy_r m t x then (if lean_r m t x then 4 else 3)
+  else 0.
+
+(* The ways of the balancing routine's calls in one insertion, the deepest
+   node's first: one for every node gone down. *)
+Fixpoint ins_ways (n : nat) (m : Z -> Z) (t x k2 k3 k4 e key : Z) : list Z :=
+  match n with
+  | O => []
+  | S n' =>
+      if u32 x =? 0 then []
+      else
+        let fld := if s32 (cmp_val m key (ins_key m t x k2 k3 k4)) <? s32 0 then 40 else 44 in
+        match ins_fun n' m t (word m (u32 (slot t x) + fld)) k2 k3 k4 e key with
+        | None => []
+        | Some (m2, r2) =>
+            ins_ways n' m t (word m (u32 (slot t x) + fld)) k2 k3 k4 e key
+            ++ [bal_way (mstore m2 4 (u32 (slot t x) + fld) r2) t x]
+        end
+  end.
+
+Definition ways_all (n : nat) (img : list Z) (cases : list (list (Z * Z))) : list Z :=
+  let im := image_of img in
+  flat_map (fun locs => let s0 := first_state locs im in
+                        ins_ways n (cmem s0) (cloc s0 0) (cloc s0 1) (cloc s0 2) (cloc s0 3) (cloc s0 4) (cloc s0 5)
+                                 (cloc s0 6))
+           cases.
