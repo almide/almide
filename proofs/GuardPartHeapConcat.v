@@ -77,6 +77,7 @@ Theorem module_concat_heap : forall wasm fs f c,
       /\ (forall i, 0 <= i < u32 (len_b loc mem) ->
             mbyte (cmem s') (u32 r0 + 12 + u32 (len_a loc mem) + i) = mbyte mem (u32 (loc 1) + 12 + i))
       /\ 0 <= c2 < 13 /\ 12 + u32 (len_a loc mem) + u32 (len_b loc mem) <= bsz c2
+      /\ bsz c2 <= 2 * (u32 (len_a loc mem) + u32 (len_b loc mem) + 15)
       /\ heap_inv B (fun x => x = (u32 r0, c2) \/ L x) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b0, L b0 -> off (u32 r0, c2) b0)
       /\ (forall b0 y, L b0 -> fst b0 <= y < bend b0 -> cmem s' y = mem y)
@@ -113,7 +114,7 @@ Proof.
   assert (Uas : u32 (asked loc mem) = u32 (len_a loc mem) + u32 (len_b loc mem))
     by (rewrite Eas; apply u32_id; lia).
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (asked loc mem) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r0 & A & gA & F1 & Hto & Hc2 & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r0 & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r0) as Rr.
   pose proof (Hlive (u32 (loc 0), ca) Hla) as Oa. pose proof (Hlive (u32 (loc 1), cb) Hlb) as Ob.
   unfold off, bend in Oa, Ob. cbn [fst snd] in Oa, Ob.
@@ -138,7 +139,7 @@ Proof.
     as (Fu & HF).
   exists c2, r0, tr, s', Fu, F1.
   split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |].
-  split; [exact Hc2 |]. split; [lia |].
+  split; [exact Hc2 |]. split; [lia |]. split; [lia |].
   split.
   { rewrite Sg.
     apply (heap_inside B (fun x => x = (u32 r0, c2) \/ L x) F1 A (cmem s') (u32 (gA gl)) (u32 r0, c2) Inv1

@@ -114,7 +114,7 @@ Theorem module_put_full_heap : forall wasm cs fs f al dc ins cmp bal ra rb,
          mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
          = Some (tr, ONext s'))
       /\ cstk s' = [r] /\ tab_inv (c + 1) r (cmem s') /\ ms_cap (cmem s') r = 2 * c
-      /\ 0 <= c2 < 13 /\ 36 + 16 * (2 * c + 1) <= bsz c2
+      /\ 0 <= c2 < 13 /\ 36 + 16 * (2 * c + 1) <= bsz c2 /\ bsz c2 <= 2 * (39 + 16 * (2 * c + 1))
       /\ heap_inv B (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 t, ct)) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b, L b -> off (u32 r, c2) b)
       /\ (forall b a, L b -> b <> (u32 t, ct) -> fst b <= a < bend b -> cmem s' a = mem a)
@@ -150,7 +150,7 @@ Proof.
   assert (Usz : u32 (ms_size mem t) = 24 + 16 * (2 * c + 1)).
   { apply (ms_size_block mem t 0 c Ecap ltac:(lia)). unfold arr_fits. change (u32 0) with 0. lia. }
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (ms_size mem t) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr. pose proof (u32_in t) as Rt.
   assert (Fp : arr_fits (2 * c) r) by (unfold arr_fits; lia).
   pose proof (Hlive (u32 t, ct) Hl) as Ot. unfold off, bend in Ot. cbn [fst snd] in Ot.
@@ -200,7 +200,7 @@ Proof.
   exists c2, r, (S d), tr, s', Fu, (fset F1 ct (u32 t :: F1 ct)).
   split; [exact HF |]. split; [exact Sst |].
   split; [split; [exact T1 |]; rewrite Ecap'; split; [lia | split; [lia | exact Fp]] |].
-  split; [exact Ecap' |]. split; [exact Hc2 |]. split; [lia |].
+  split; [exact Ecap' |]. split; [exact Hc2 |]. split; [lia |]. split; [lia |].
   split.
   { rewrite Sgl.
     apply (heap_inside B (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 t, ct)) (fset F1 ct (u32 t :: F1 ct))

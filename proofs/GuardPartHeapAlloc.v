@@ -89,7 +89,8 @@ Proof.
   lia.
 Qed.
 
-Lemma round_fits : forall n, al_over n = false -> u32 n + 12 <= u32 (al_sz n) /\ 16 <= u32 (al_sz n).
+Lemma round_fits : forall n, al_over n = false ->
+  u32 n + 12 <= u32 (al_sz n) /\ 16 <= u32 (al_sz n) /\ u32 (al_sz n) <= u32 n + 16.
 Proof.
   intros n Hov.
   pose proof (u32_in n) as Rn. pose proof (eq_refl : M32 = 4294967296) as EM.
@@ -162,7 +163,7 @@ Proof.
 Qed.
 
 Lemma class_facts : forall uo sz, clz_means uo -> al_classed uo sz = true -> 16 <= u32 sz ->
-  exists c, 0 <= c < 13 /\ al_cls uo sz = c /\ u32 sz <= bsz c.
+  exists c, 0 <= c < 13 /\ al_cls uo sz = c /\ u32 sz <= bsz c /\ bsz c <= 2 * (u32 sz - 1).
 Proof.
   intros uo sz Hclz Hcl Hsz.
   pose proof (u32_in sz) as Rs. pose proof (eq_refl : M32 = 4294967296) as EM.
@@ -184,10 +185,10 @@ Proof.
   { unfold al_classed in Hcl. rewrite Ec in Hcl. apply Z.ltb_lt in Hcl.
     rewrite (u32_id (k - 3)) in Hcl by lia. change (u32 13) with 13 in Hcl. exact Hcl. }
   exists (k - 3). split; [lia |]. split; [exact Ec |].
-  pose proof (Z.log2_spec (u32 sz - 1) ltac:(lia)) as [_ Hlt]. rewrite <- Dk in Hlt.
+  pose proof (Z.log2_spec (u32 sz - 1) ltac:(lia)) as [Hle Hlt]. rewrite <- Dk in Hle, Hlt.
   assert (Eb : bsz (k - 3) = 2 ^ Z.succ k).
   { unfold bsz. replace (Z.succ k) with (4 + (k - 3)) by lia. rewrite Z.pow_add_r by lia. reflexivity. }
-  rewrite Eb. lia.
+  rewrite Eb. pose proof (Z.pow_succ_r 2 k ltac:(lia)) as Ps. rewrite Ps. rewrite Ps in Hlt. lia.
 Qed.
 
 (* ── the allocator's words are the heap's ── *)
@@ -252,7 +253,7 @@ Qed.
 Theorem alloc_step_heap : forall uo B L F m (glo : Z -> Z) (gl : Z) n,
   clz_means uo -> heap_inv B L F m (u32 (glo gl)) ->
   al_over n = false -> al_classed uo (al_sz n) = true ->
-  exists c, 0 <= c < 13 /\ u32 n + 12 <= bsz c
+  exists c, 0 <= c < 13 /\ u32 n + 12 <= bsz c /\ bsz c <= 2 * (u32 n + 15)
     /\ (F c = [] ->
           al_head uo m (al_sz n) = 0
           /\ (al_wrap uo (glo gl) (al_sz n) = false ->
@@ -269,9 +270,9 @@ Theorem alloc_step_heap : forall uo B L F m (glo : Z -> Z) (gl : Z) n,
           /\ word (al_pop_mem uo m n (al_sz n)) a = 1).
 Proof.
   intros uo B L F m glo gl n Hclz Inv Hov Hcl.
-  destruct (round_fits n Hov) as [Hn H16].
-  destruct (class_facts uo (al_sz n) Hclz Hcl H16) as (c & Hc & Ec & Hsz).
-  exists c. split; [exact Hc |]. split; [lia |].
+  destruct (round_fits n Hov) as (Hn & H16 & Hup).
+  destruct (class_facts uo (al_sz n) Hclz Hcl H16) as (c & Hc & Ec & Hsz & Hsu).
+  exists c. split; [exact Hc |]. split; [lia |]. split; [lia |].
   pose proof Inv as (HB & Hp1 & Hp2 & Hin & Hoff & Hlf & Hch & Hcap).
   split.
   - intros EF. destruct (Hch c Hc) as [_ Ch]. rewrite EF in Ch. cbn [chain] in Ch.
@@ -334,7 +335,7 @@ Theorem alloc_heap_run : forall wasm al,
        /\ al_short uo (oval O1 0%nat 0%nat) (glo gl) (al_sz n) = false) ->
     exists c r A gA F',
       alloc_to uo bo ta O1 mem glo n r A gA
-      /\ 0 <= c < 13 /\ u32 n + 12 <= bsz c
+      /\ 0 <= c < 13 /\ u32 n + 12 <= bsz c /\ bsz c <= 2 * (u32 n + 15)
       /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F' A (u32 (gA gl))
       /\ (forall b, L b -> off (u32 r, c) b) /\ 100 <= u32 r /\ u32 r + bsz c < M32
       /\ word A (u32 r) = 1.
@@ -345,7 +346,7 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo O1 B L F mem glo n Hclz Inv Hov Hcl Hroom.
-  destruct (alloc_step_heap uo B L F mem glo gl n Hclz Inv Hov Hcl) as (c & Hc & Hn & Hemp & Hne).
+  destruct (alloc_step_heap uo B L F mem glo gl n Hclz Inv Hov Hcl) as (c & Hc & Hn & Hup & Hemp & Hne).
   exists c.
   destruct (F c) as [| a rest] eqn:EF.
   - destruct (Hemp eq_refl) as [Eh Step]. destruct (Hroom Eh) as [Hw Hs].
@@ -356,7 +357,7 @@ Proof.
     split.
     { exists (S Fb), tr, (ONext s'), s', []. split; [exact Hrun |]. split; [exact Tm |].
       split; [reflexivity |]. split; [exact Sst |]. split; [exact Sm | exact Sg]. }
-    split; [exact Hc |]. split; [exact Hn |].
+    split; [exact Hc |]. split; [exact Hn |]. split; [exact Hup |].
     split; [unfold upd_loc; rewrite Z.eqb_refl; exact Inv' |].
     split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit | exact Hone].
   - destruct (Hne a rest eq_refl) as (Eh & Hz & Ua & Inv' & Hlive & H100 & Hfit & Hone).
@@ -368,7 +369,7 @@ Proof.
     { exists (S Fp), tr, (ORet s'), s', []. split; [exact Hrun |]. split; [exact Tm |].
       split; [reflexivity |]. split; [exact (eq_trans Sst (f_equal (fun h => [h]) Eh)) |].
       split; [exact Sm | exact Sg]. }
-    split; [exact Hc |]. split; [exact Hn |].
+    split; [exact Hc |]. split; [exact Hn |]. split; [exact Hup |].
     rewrite Ua. split; [exact Inv' |]. split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit | exact Hone].
 Qed.
 

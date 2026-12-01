@@ -90,7 +90,7 @@ Proof.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm.
   destruct (New uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm)
-    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & Inv1 & Hlive & Hkeep & _).
+    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & Hlive & Hkeep & _).
   exists c, r, tr, s1, Fu, F1. split; [exact HF |]. split; [exact Sst |].
   intros path2 loc2 ev2 E0.
   pose proof (bsz_range c Hc) as Bc. pose proof (u32_in (loc 0)) as Rcap.

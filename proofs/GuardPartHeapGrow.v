@@ -90,6 +90,7 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
             mbyte (cmem s') (u32 r + 12 + u32 (p8_len mem (loc 0)) + j) = (loc 1 / 256 ^ j) mod 256)
       /\ word (cmem s') (u32 r + 4) = (u32 (p8_len mem (loc 0)) + 8) mod M32
       /\ 0 <= c2 < 13 /\ 12 + u32 (p8_len mem (loc 0)) + 8 <= bsz c2
+      /\ bsz c2 <= 2 * (u32 (p8_newcap mem (loc 0)) + 15)
       /\ heap_inv B L' F' (cmem s') (u32 (cglo s' gl))
       /\ L' (u32 r, c2) /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
       /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)
@@ -123,7 +124,7 @@ Proof.
   pose proof (newcap_room mem (loc 0) (bsz cl - 12) Ecap ltac:(lia) (u32 (p8_len mem (loc 0))) ltac:(lia))
     as Hnc.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (p8_newcap mem (loc 0)) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
   assert (Hcap65 : p8_cap mem (loc 0) <= 65520) by (rewrite Ecap; lia).
@@ -214,7 +215,7 @@ Proof.
     as (Fu & HF).
   exists c2, r, (S (S d)), tr, s', Fu, L', F'.
   split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |]. split; [exact R3 |].
-  split; [exact Hc2 |]. split; [lia |].
+  split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
   split; [rewrite Sgg; exact InvF |].
   split; [exact Lr |]. split; [exact Lsub |]. split; [exact Lkeep |]. split; [exact Hlive |].
   split; [| exact CntF].
@@ -263,6 +264,7 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
             mbyte (cmem s') (u32 r + 12 + i) = mbyte mem (u32 (loc 0) + 12 + i))
       /\ word (cmem s') (u32 r + 4) = u32 (rv_len mem (loc 0))
       /\ 0 <= c2 < 13 /\ 12 + u32 (rv_len mem (loc 0)) <= bsz c2
+      /\ bsz c2 <= 2 * (u32 (rv_newcap mem (loc 0) (loc 1)) + 15)
       /\ heap_inv B L' F' (cmem s') (u32 (cglo s' gl))
       /\ L' (u32 r, c2) /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
       /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)
@@ -295,7 +297,7 @@ Proof.
   assert (Ecap : rv_cap mem (loc 0) = bsz cl - 12) by exact Ecw.
   pose proof (rv_newcap_room mem (loc 0) (loc 1) (bsz cl - 12) Ecap ltac:(lia)) as Hnc.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (rv_newcap mem (loc 0) (loc 1)) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
   assert (Hcap65 : rv_cap mem (loc 0) <= 65520) by (rewrite Ecap; lia).
@@ -383,7 +385,7 @@ Proof.
     as (Fu & HF).
   exists c2, r, (S (S d)), tr, s', Fu, L', F'.
   split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |].
-  split; [exact Hc2 |]. split; [lia |].
+  split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
   split; [rewrite Sgg; exact InvF |].
   split; [exact Lr |]. split; [exact Lsub |]. split; [exact Lkeep |]. split; [exact Hlive |].
   split; [| exact CntF].

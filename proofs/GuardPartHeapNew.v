@@ -81,6 +81,7 @@ Theorem module_mnew_heap : forall wasm cs f al,
          = Some (tr, ONext s'))
       /\ cstk s' = [r] /\ tab_inv 0 r (cmem s') /\ ms_cap (cmem s') r = u32 (loc 0)
       /\ 0 <= c < 13 /\ 36 + 16 * (u32 (loc 0) + 1) <= bsz c
+      /\ bsz c <= 2 * (39 + 16 * (u32 (loc 0) + 1))
       /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b, L b -> off (u32 r, c) b)
       /\ (forall b a, L b -> fst b <= a < bend b -> cmem s' a = mem a)
@@ -101,7 +102,7 @@ Proof.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hroom.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (mn_size (loc 0)) Hclz Inv Hov Hcl Hroom)
-    as (c & r & A & gA & F' & Hto & Hc & Hn & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c & r & A & gA & F' & Hto & Hc & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
   pose proof (bsz_range c Hc) as Bc. pose proof (u32_in r) as Rr.
   assert (Usz : u32 (mn_size (loc 0)) = 24 + 16 * (u32 (loc 0) + 1))
     by (unfold mn_size; apply size_is; exact Hsz).
@@ -115,7 +116,7 @@ Proof.
     as (Fu & HF).
   exists c, r, tr, s', Fu, F'.
   split; [exact HF |]. split; [exact Sst |]. split; [exact TInv |]. split; [exact Ecap |].
-  split; [exact Hc |]. split; [lia |].
+  split; [exact Hc |]. split; [lia |]. split; [lia |].
   split.
   { rewrite Sg.
     apply (heap_inside B (fun x => x = (u32 r, c) \/ L x) F' A (cmem s') (u32 (gA gl)) (u32 r, c) Inv1
