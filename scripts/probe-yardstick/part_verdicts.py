@@ -32,6 +32,12 @@ ROW = re.compile(r"\((\d+),(?:\d+,)*(true|false)\)")      # the function first, 
 LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005, "rot": 1006, "say": 1007, "bal": 1008, "ins": 1009,
          "push8": 1010, "mset": 1011, "resv": 1012, "cmp": 1013, "hput": 1014, "hget": 1015, "chars": 1016,
          "cmpread": 1017, "shash": 1018, "mnew": 1019}
+# what the module starts with, changed (part_goals.py's `start_controls`): file suffix -> (name, what was changed)
+START_CHANGES = {"43": ("segment", "the first data segment's offset made 96"),
+                 "44": ("frontier99", "the frontier global's initial value made 99"),
+                 "45": ("frontier100", "that initial value made 100 (under a segment's end)"),
+                 "46": ("passive", "the first data segment made a passive one"),
+                 "47": ("startfn", "a start section put in")}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -161,6 +167,10 @@ def main():
             tot[("bodies", "read")] += held[1]
             if held[0] != held[1]:
                 tot[("bodies", "modules short")] += 1
+            # a module whose code section the kernel does not read holds 0 bodies and 0 trees: equal, and
+            # nothing read -- counted apart, so that `equal` is not taken for `read`
+            if held[0] == 0:
+                tot[("bodies", "modules empty")] += 1
         for (kind, _a), v in ans.items():
             if kind == "room":
                 if v[0] < 0:
@@ -241,7 +251,8 @@ def main():
           "holds, and the trees `module_trees` reads of them -- a body with no tree is passed by in every list; where "
           "the two counts are equal `all_bodies_read` says every function the module defines has a tree): "
           f"{tot[('bodies', 'read')]} tree(s) of {tot[('bodies', 'held')]} bodies in {tot[('bodies', 'modules')]} "
-          f"module(s); modules with a body not read: {tot[('bodies', 'modules short')]}")
+          f"module(s); modules with a body not read: {tot[('bodies', 'modules short')]}; modules of NO body (0 held, 0 read: "
+          f"a code section the kernel does not read counts so): {tot[('bodies', 'modules empty')]}")
     rooms.sort()
     print("   and the bytes from the frontier's start to the end of the memory a module starts with (proofs/"
           "GuardPartHeapStart.v, `rooms_at_start`: a number the kernel computes, no statement -- what the allocator "
@@ -329,23 +340,25 @@ def main():
                     else:
                         c[("roomask", "caller", "no answer")] += 1
                 continue
-            if j == "43":
-                # the first data segment's offset made 96: a row of the start list `true` as shipped must be
-                # `false` -- and every row of a heap list `true` as shipped still `true` (the refusal is the
-                # data segment's, not the allocator's body's)
+            if j in START_CHANGES:
+                # what the module starts with was changed (part_goals.py's `start_controls`): a row of the start
+                # list `true` as shipped must be `false` -- and every row of a heap list `true` as shipped still
+                # `true` (the refusal is the start's, not the allocator's body's: each of those rows asks the
+                # allocator's shape itself)
+                name = START_CHANGES[j][0]
                 was = base_true.get(base, set())
                 for _kind, al in sorted(kf for kf in was if kf[0] == "start"):
-                    c[("start", "segment", "made")] += 1
+                    c[("start", name, "made")] += 1
                     if rc != "0":
-                        c[("start", "segment", "no answer")] += 1
+                        c[("start", name, "no answer")] += 1
                     elif ans.get(("start", al)) is True:
-                        c[("start", "segment", "still")] += 1
+                        c[("start", name, "still")] += 1
                     elif ans.get(("start", al)) is False:
-                        c[("start", "segment", "refused")] += 1
+                        c[("start", name, "refused")] += 1
                         if all(ans.get(kf) is True for kf in was if kf[0] in HEAP_OF.values()):
-                            c[("start", "segment", "own")] += 1
+                            c[("start", name, "own")] += 1
                     else:
-                        c[("start", "segment", "no answer")] += 1
+                        c[("start", name, "no answer")] += 1
                 continue
             for _label, kind, f, _k, _acc in asked.get(base, []):
                 if not j.isdigit():
@@ -445,16 +458,19 @@ def main():
                   f"{c[('roomask', 'caller', 'still')]:>11} {c[('roomask', 'caller', 'no answer')]:>10} "
                   f"{c[('roomask', 'caller', 'own')]:>46}")
         bad += c[("roomask", "caller", "still")]
-        print("== and the module's first data segment: its offset made 96 (below the hundred the heap's invariant "
-              "keeps clear), every other byte as it shipped; asked of the rows of the start list the kernel answered "
-              "`true` for in the module as it shipped")
-        print(f"   {'made':>6} {'refused':>8} {'STILL TRUE':>11} {'no answer':>10} "
+        print("== and what the module STARTS with, changed, every other byte as it shipped; asked of the rows of the "
+              "start list the kernel answered `true` for in the module as it shipped")
+        print(f"   {'change':<58} {'made':>6} {'refused':>8} {'STILL TRUE':>11} {'no answer':>10} "
               f"{'refused with every heap list row still true':>46}")
-        if c[("start", "segment", "made")]:
-            print(f"   {c[('start', 'segment', 'made')]:>6} {c[('start', 'segment', 'refused')]:>8} "
-                  f"{c[('start', 'segment', 'still')]:>11} {c[('start', 'segment', 'no answer')]:>10} "
-                  f"{c[('start', 'segment', 'own')]:>46}")
-        bad += c[("start", "segment", "still")]
+        for _j, (name, said) in sorted(START_CHANGES.items()):
+            print(f"   {said:<58} {c[('start', name, 'made')]:>6} {c[('start', name, 'refused')]:>8} "
+                  f"{c[('start', name, 'still')]:>11} {c[('start', name, 'no answer')]:>10} "
+                  f"{c[('start', name, 'own')]:>46}")
+            bad += c[("start", name, "still")]
+            # a refusal that takes a heap list's row with it is not the start's alone
+            if c[("start", name, "own")] != c[("start", name, "refused")]:
+                print(f"      NOT EVERY REFUSAL of `{name}` left the heap lists' rows `true`")
+                bad += 1
         # A control the kernel did not answer is not a control that was refused: the run stops unless
         # every change made was refused.
         made = sum(n for (k, name, what), n in c.items() if what == "made")

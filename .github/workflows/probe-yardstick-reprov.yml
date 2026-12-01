@@ -117,6 +117,8 @@ jobs:
       - name: Ask which functions are the five routines proved on the reference run
         env:
           PART_MUTANTS: "10"
+          # the changes of what a module starts with (`_M43`..`_M47`): of every module, not every tenth
+          PART_START_ALL: "1"
         run: bash scripts/probe-parts.sh "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
       - name: Ask which functions are bodies of the release family, and for their layouts
         env:

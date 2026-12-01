@@ -20,8 +20,13 @@
                     tree reads first starts as a constant `H0` (GuardFunction
                     .v's `module_global`) with 100 <= H0 < 2^32, `H0` is
                     within the pages the module's memory starts with
-                    (`start_pages`), and every segment lies at or above 100
-                    and ends at or below `H0`.
+                    (`start_pages`), every segment lies at or above 100
+                    and ends at or below `H0`, and THE MODULE HAS NO START
+                    FUNCTION (`no_start`: no section 8) -- so instantiating
+                    it runs no code of its own before the first call from
+                    outside. (Its memory is its own: `start_pages` reads the
+                    memory section, which a module that imports its memory
+                    has not.)
      rooms_at_start a number and no statement: the bytes from `H0` to the
                     end of those pages -- what the allocator hands out
                     before it must grow memory.
@@ -54,9 +59,10 @@
    GuardPartHeapWorld.v goes from this start through calls of the routines
    and code of three kinds, each taken as a step given);
    that instantiating the module leaves this memory (the reference run has
-   no size of memory: that the segments lie within the starting pages is
-   computed here and used by no theorem); a module whose frontier global is
-   set by code and not by a constant. *)
+   no size of memory: that the segments lie within the starting pages, and
+   that there is no start function, are computed here and used by no
+   theorem -- they are what an engine's instantiation is trusted on); a
+   module whose frontier global is set by code and not by a constant. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -176,8 +182,17 @@ Definition start_pages (wasm : list Z) : option Z :=
   | None => None
   end.
 
+(* No start function: the module has no section 8 (a start section holds a
+   function's number, so its bytes are not empty). *)
+Definition no_start (wasm : list Z) : bool :=
+  match module_sections wasm with
+  | Some ss => match section_of 8 ss with [] => true | _ => false end
+  | None => false
+  end.
+
 Definition start_ok_mt (MT : list (Z * list node)) (wasm : list Z) (al : Z) : bool :=
   alloc_shape MT al
+  && no_start wasm
   && match tab MT al with
      | Some ta =>
          match first_gget ta with
@@ -237,6 +252,7 @@ Lemma start_ok_parts : forall wasm al, start_ok wasm al = true ->
        /\ exists pg, start_pages wasm = Some pg /\ H0 <= pg * 65536.
 Proof.
   intros wasm al H. unfold start_ok, start_ok_mt in H. apply andb_true_iff in H. destruct H as [Ha H].
+  apply andb_true_iff in Ha. destruct Ha as [Ha _].
   split; [exact Ha |].
   destruct (tab (module_trees wasm) al) as [ta |] eqn:Ta; [| discriminate H].
   destruct (first_gget ta) as [gl |] eqn:Hgl; [| discriminate H].
@@ -251,6 +267,22 @@ Proof.
   split; [split; [exact H1 | exact H2] |]. split; [exact Hc |].
   exists pg. split; [reflexivity | exact H3].
 Qed.
+
+Lemma start_ok_no_start : forall wasm al, start_ok wasm al = true -> no_start wasm = true.
+Proof.
+  intros wasm al H. unfold start_ok, start_ok_mt in H. apply andb_true_iff in H. destruct H as [Ha _].
+  apply andb_true_iff in Ha. exact (proj2 Ha).
+Qed.
+
+(* The example module of GuardPartInc.v's kind, with and without a start
+   section, as the kernel reads them: one function `(func)` of no
+   instruction, and `(start 0)`. *)
+Example ex_no_start : no_start [0; 97; 115; 109; 1; 0; 0; 0; 1; 4; 1; 96; 0; 0; 3; 2; 1; 0; 10; 4; 1; 2; 0; 11] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Example ex_has_start :
+  no_start [0; 97; 115; 109; 1; 0; 0; 0; 1; 4; 1; 96; 0; 0; 3; 2; 1; 0; 8; 1; 0; 10; 4; 1; 2; 0; 11] = false.
+Proof. vm_compute. reflexivity. Qed.
 
 Theorem module_heap_start : forall wasm al, start_ok wasm al = true ->
   exists ta gl H0 segs,
@@ -369,6 +401,9 @@ Qed.
 
 Print Assumptions lay_out.
 Print Assumptions starts_ok_sound.
+Print Assumptions start_ok_no_start.
+Print Assumptions ex_no_start.
+Print Assumptions ex_has_start.
 Print Assumptions module_heap_start.
 Print Assumptions module_start_new_heap.
 Print Assumptions module_start_puts_live.

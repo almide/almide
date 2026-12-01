@@ -111,6 +111,10 @@ for a_ in list(sys.argv):
         EVERY = int(a_.split("=", 1)[1]) if "=" in a_ else 1
         sys.argv.remove(a_)
 MUTANTS = EVERY > 0
+# `--start-all`: the changes of the module's START (`_M43`..`_M47`) of EVERY module, whatever <n> is
+START_ALL = "--start-all" in sys.argv
+if START_ALL:
+    sys.argv.remove("--start-all")
 sys.path.insert(0, sys.argv[1])
 import wasm_read as W
 
@@ -323,6 +327,139 @@ def first_segment_offset(b):
     return None
 
 
+def sleb_fixed(v, w):
+    """`v` (0 <= v < 2^(7w-1)) as a signed LEB128 of exactly `w` bytes."""
+    return bytes([((v >> (7 * i)) & 0x7F) | 0x80 for i in range(w - 1)] + [(v >> (7 * (w - 1))) & 0x7F])
+
+
+def global_init_span(b, k):
+    """(start, end) of the bytes of the constant in the initializer `i32.const z ; end` of the module's k-th
+    DEFINED global, when it is an i32 so started; None otherwise."""
+    p = 8
+    while p < len(b):
+        sid = b[p]
+        size, p = W.uleb(b, p + 1)
+        if sid == 6:
+            n, q = W.uleb(b, p)
+            if not 0 <= k < n:
+                return None
+            for i in range(n):
+                vt = b[q]
+                q += 2
+                op = b[q]
+                if op in (0x41, 0x42):
+                    lo = hi = q + 1
+                    while b[hi] & 0x80:
+                        hi += 1
+                    hi += 1
+                    if b[hi] != 0x0B:
+                        return None
+                    if i == k:
+                        return (lo, hi) if (op == 0x41 and vt == 0x7F) else None
+                    q = hi + 1
+                elif op in (0x43, 0x44):
+                    q += 1 + (4 if op == 0x43 else 8)
+                    if b[q] != 0x0B or i == k:
+                        return None
+                    q += 1
+                elif op == 0x23:
+                    _, q = W.uleb(b, q + 1)
+                    if b[q] != 0x0B or i == k:
+                        return None
+                    q += 1
+                else:
+                    return None
+            return None
+        p += size
+    return None
+
+
+def with_start_section(b, f):
+    """The module's bytes with a start section `(start f)` put in before its element or code section; None
+    when it has one already or has neither section."""
+    p = 8
+    while p < len(b):
+        sid = b[p]
+        size, q = W.uleb(b, p + 1)
+        if sid == 8:
+            return None
+        if sid in (9, 10):
+            idx = bytearray()
+            v = f
+            while True:
+                idx.append((v & 0x7F) | (0x80 if v > 0x7F else 0))
+                v >>= 7
+                if not v:
+                    break
+            return bytes(b[:p]) + bytes([8, len(idx)]) + bytes(idx) + bytes(b[p:])
+        p = q + size
+    return None
+
+
+def start_controls(out, goal, m, data, cs):
+    """Five changes of what the module STARTS with, every other byte as it shipped; each is asked the whole list
+    again (part_verdicts.py: a row of the start list `true` as shipped must be `false`, and every row of a heap
+    list `true` as shipped still `true` -- the refusal is the start's, not the allocator's body's).
+      _M43  the first data segment's offset made 96 (below the hundred the heap's invariant keeps clear)
+      _M44  the initial value of the global the allocator reads first made 99 (below that hundred)
+      _M45  that initial value made 100: under the end of the first data segment (written when it holds a byte)
+      _M46  the first data segment made a passive one (its flag 1): the kernel does not read the data section
+      _M47  a start section `(start <the allocator>)` put in: instantiating the module would run its code"""
+    als = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind in ("push8", "resv", "mset")}
+                 | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")})
+    if not als:
+        return
+    try:
+        at = first_segment_offset(data)
+    except IndexError:
+        at = None
+    if at is not None:
+        lo, hi = at
+        b = bytearray(data)
+        if hi - lo == 1:
+            b[lo] = 0x60          # one byte holds no 96: -32, which is far above the frontier
+        else:
+            b[lo] = 0xE0
+            for i in range(lo + 1, hi - 1):
+                b[i] = 0x80
+            b[hi - 1] = 0x00
+        if bytes(b) != data:
+            write(f"{out}/{goal}_M43.v", bytes(b), cs)
+        # the same segment made passive: its flag is two bytes before its offset's constant
+        if data[lo - 2] == 0x00:
+            b = bytearray(data)
+            b[lo - 2] = 0x01
+            write(f"{out}/{goal}_M46.v", bytes(b), cs)
+    # the global the (first) allocator's body reads first
+    gl = None
+    j = als[0] - m.nimp
+    if 0 <= j < len(m.bodies):
+        try:
+            gl = next((x.imm for x in W.instructions(m, j) if x.op == 0x23), None)
+        except Exception:
+            gl = None
+    span = global_init_span(data, gl - m.globals_imported) if gl is not None else None
+    if span is not None:
+        lo, hi = span
+        w = hi - lo
+        b = bytearray(data)
+        b[lo:hi] = bytes([0x63]) if w == 1 else sleb_fixed(99, w)
+        if bytes(b) != data:
+            write(f"{out}/{goal}_M44.v", bytes(b), cs)
+        try:
+            seg_len = W.uleb(data, at[1] + 1)[0] if at is not None else 0
+        except IndexError:
+            seg_len = 0
+        if w >= 2 and seg_len > 0:
+            b = bytearray(data)
+            b[lo:hi] = sleb_fixed(100, w)
+            if bytes(b) != data:
+                write(f"{out}/{goal}_M45.v", bytes(b), cs)
+    started = with_start_section(data, als[0])
+    if started is not None:
+        write(f"{out}/{goal}_M47.v", started, cs)
+
+
 def write(path, data, cs):
     chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
     pc = [(f, fd, park) for kind, _k, f, _i, fd, park in cs if kind == "print"]
@@ -507,27 +644,11 @@ def main():
                     changed += 1 if done else 0
                 if mns and changed == len(mns):
                     write(f"{out}/{goal}_M42.v", bytes(b), cs)
-                # the module's first data segment (`_M43`): its offset made 96 -- below the hundred the heap's
-                # invariant keeps clear (proofs/GuardPartHeapStart.v's `segs_clear`) -- in the bytes it had, every
-                # other byte as it shipped. Written only when that segment is an active one at a constant offset.
-                try:
-                    at = first_segment_offset(data)
-                except IndexError:
-                    at = None
-                if at is not None:
-                    lo, hi = at
-                    b = bytearray(data)
-                    if hi - lo == 1:
-                        b[lo] = 0x60          # one byte holds no 96: -32, which is far above the frontier
-                    else:
-                        b[lo] = 0xE0
-                        for i in range(lo + 1, hi - 1):
-                            b[i] = 0x80
-                        b[hi - 1] = 0x00
-                    if bytes(b) != data:
-                        write(f"{out}/{goal}_M43.v", bytes(b), cs)
+            if MUTANTS and (START_ALL or (n - 1) % EVERY == 0):
+                start_controls(out, goal, m, data, cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
-          + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
+          + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else "")
+          + ("; the five changes of the module's start (`_M43`..`_M47`) of EVERY module" if MUTANTS and START_ALL else ""))
 
 
 if __name__ == "__main__":
