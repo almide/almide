@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// file's `droplayouts` line. Offsets are from the block's address; a
 /// routine is its emitted function index.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DropItem {
+pub(crate) enum DropItem {
     /// The word at `offset`, to the release routine.
     Field(u32, u32),
     /// When the word at the tag's offset is the tag: each `(offset, routine)`.
@@ -319,7 +319,7 @@ pub(crate) fn release_fn(f: u32) {
 /// `(serial, from, to)`, the windows by the id an `m` event names, its
 /// signed runtime helpers `(emitted index, rc-sig record, events)`, and its
 /// release routines' layouts `(emitted index, what it hands on)`.
-pub type Taken = (
+pub(crate) type Taken = (
     Vec<(u64, String, String)>,
     BTreeSet<u32>,
     Vec<(u64, usize, usize)>,
@@ -330,7 +330,7 @@ pub type Taken = (
 );
 
 /// The shipped pass's RC record.
-pub fn take(pass: usize) -> Taken {
+pub(crate) fn take(pass: usize) -> Taken {
     let Some(mut s) = state().lock().expect("rc sink").take() else { return Default::default() };
     let frames = s.frames.into_iter().filter(|f| f.0 == pass).map(|(_, k, n, e)| (k, n, e)).collect();
     // `$dec_flat` is the runtime's own release, in every module whether or
