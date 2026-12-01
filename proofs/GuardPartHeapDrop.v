@@ -20,8 +20,10 @@
                        The heap is in the invariant with exactly those
                        blocks live (`list_gone`), their counts at least
                        one; every byte of every OTHER live block is as it
-                       was; and under the heap's base nothing is written
-                       but the thirteen heads.
+                       was; under the heap's base nothing is written but
+                       the thirteen heads; and THE FREE LISTS ARE NAMED:
+                       as they were, but that a block given up is put first
+                       on its class's list (the statement's last line).
 
    NOT SAID: that the caller held a reference to give up (the count is a
    number in the block's first word; who holds the block is no statement
@@ -64,7 +66,8 @@ Theorem module_dec_heap : forall wasm dc,
             /\ word (cmem s') (u32 (loc 0))
                = (if rv_below glo gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))
       /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x)
+      /\ F' = (if list_gone glo gd mem (loc 0) then fset F cl (u32 (loc 0) :: F cl) else F).
 Proof.
   intros wasm dc Hd.
   destruct (dec_shape_inj wasm dc Hd) as (D0 & rhod & gd & exd & fr & Td & Hid & F0 & Tf).
@@ -98,14 +101,15 @@ Proof.
                   /\ word (cmem sd) (u32 (loc 0))
                      = (if rv_below glo gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))
             /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem sd a = mem a)
-            /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem sd x = mem x)).
+            /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem sd x = mem x)
+            /\ F' = (if list_gone glo gd mem (loc 0) then fset F cl (u32 (loc 0) :: F cl) else F)).
   { rewrite Emd. unfold dec_end, list_gone.
     destruct (rv_below glo gd (loc 0)).
     - cbn [negb andb]. exists F.
       split; [apply heap_less with (L := L); [intros x Hx; exact (proj1 Hx) | exact Inv] |].
       split; [intros b Hb; exact (Hcn b (proj1 Hb)) |].
       split; [intros _; split; [intros a Ha; reflexivity | reflexivity] |].
-      split; [intros b a _ _ _; reflexivity | intros x _ _; reflexivity].
+      split; [intros b a _ _ _; reflexivity |]. split; [intros x _ _; reflexivity | reflexivity].
     - cbn [negb andb]. destruct (dc_last mem (loc 0)) eqn:Edl.
       + destruct (free_step_heap uo B L F _ p (loc 0) cl Hclz InvD Hl) as (Etiny & Inv3 & EcwD & _).
         rewrite Etiny.
@@ -127,6 +131,7 @@ Proof.
           unfold off, bend in O, Ha. cbn [fst snd] in O.
           rewrite Efm. unfold free_mem, hslot, dec_mem.
           rewrite stored_out by lia. rewrite stored_out by lia. apply stored_out. lia. }
+        split; [| reflexivity].
         intros x Hx Nh. rewrite Efm. unfold free_mem, hslot, dec_mem.
         rewrite stored_out by lia. rewrite stored_out by lia. apply stored_out. lia.
       + exists F.
@@ -147,11 +152,13 @@ Proof.
           destruct (Hib b (or_introl Hb)) as (Cb & Bb & Eb). pose proof (bsz_range (snd b) Cb) as Sb.
           destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
           unfold off, bend in O, Ha. cbn [fst snd] in O. unfold dec_mem. apply stored_out. lia. }
+        split; [| reflexivity].
         intros x Hx Nh. unfold dec_mem. apply stored_out. lia. }
-  destruct Hheap as (F' & InvF & CntF & Hstay & Hkeep & Hlow).
+  destruct Hheap as (F' & InvF & CntF & Hstay & Hkeep & Hlow & EF).
   exists 2%nat, trd, od, sd, Fu, F'.
   split; [exact HF |]. split; [exact (outst_ends od sd Outd) |]. split; [exact Egd |].
-  split; [exact InvF |]. split; [exact CntF |]. split; [exact Hstay |]. split; [exact Hkeep | exact Hlow].
+  split; [exact InvF |]. split; [exact CntF |]. split; [exact Hstay |]. split; [exact Hkeep |].
+  split; [exact Hlow | exact EF].
 Qed.
 
 Print Assumptions module_dec_heap.

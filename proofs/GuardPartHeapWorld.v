@@ -922,7 +922,7 @@ Proof.
     destruct (module_dec_heap wasm dc Hd) as (gd & _ & Dec).
     rewrite <- El in Hl0.
     destruct (Dec uo bo tbl Env Tgt Hclz B L1 F1 cq (u32 (glo1 gl)) path loc mem1 glo1 ev Inv Hcn Hl0)
-      as (d' & tr' & o' & s2 & Fu & F' & HF & Hend' & Eg' & Inv' & Hcn' & _ & Hkeep & Hlow).
+      as (d' & tr' & o' & s2 & Fu & F' & HF & Hend' & Eg' & Inv' & Hcn' & _ & Hkeep & Hlow & _).
     pose proof (ends_same uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
     exists (fun x => L1 x /\ (list_gone glo1 gd mem1 (loc 0) = true -> x <> (u32 (loc 0), cq))), F'.
     rewrite Eg'. rewrite <- El.
