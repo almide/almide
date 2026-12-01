@@ -157,38 +157,38 @@ Definition hgt4 (m : Z -> Z) (t i : Z) : Z := word m (u32 (slot' t (word m (u32 
 Definition height_of (m : Z -> Z) (t i : Z) : Z :=
   (u32 (taller (hgt3 m t i) (hgt4 m t i)) + u32 1) mod M32.
 
-Lemma segY_steps : forall a loc mem glo ev,
-  psteps uo bo (segY a) (mkC loc [] mem glo ev)
-  = Some (mkC (upd_loc loc 2 (word mem (u32 (slot (loc 0) (loc 1)) + a))) [] mem glo ev).
+Lemma segY_steps : forall a loc st mem glo ev,
+  psteps uo bo (segY a) (mkC loc st mem glo ev)
+  = Some (mkC (upd_loc loc 2 (word mem (u32 (slot (loc 0) (loc 1)) + a))) st mem glo ev).
 Proof. reflexivity. Qed.
 
-Lemma segS1_steps : forall a b loc mem glo ev,
-  psteps uo bo (segS1 a b) (mkC loc [] mem glo ev)
-  = Some (mkC loc []
+Lemma segS1_steps : forall a b loc st mem glo ev,
+  psteps uo bo (segS1 a b) (mkC loc st mem glo ev)
+  = Some (mkC loc st
               (mstore mem 4 (u32 (slot (loc 0) (loc 1)) + a) (word mem (u32 (slot (loc 0) (loc 2)) + b)))
               glo ev).
 Proof. reflexivity. Qed.
 
-Lemma segS2_steps : forall b loc mem glo ev,
-  psteps uo bo (segS2 b) (mkC loc [] mem glo ev)
-  = Some (mkC loc [] (mstore mem 4 (u32 (slot (loc 0) (loc 2)) + b) (loc 1)) glo ev).
+Lemma segS2_steps : forall b loc st mem glo ev,
+  psteps uo bo (segS2 b) (mkC loc st mem glo ev)
+  = Some (mkC loc st (mstore mem 4 (u32 (slot (loc 0) (loc 2)) + b) (loc 1)) glo ev).
 Proof. reflexivity. Qed.
 
 Ltac seg_norm sg :=
   cbv beta iota zeta delta [psteps pstep1 sg snd fst cstk cloc cmem cglo cev with_stk bsem GuardPath.bsem usem
     GuardPath.usem bop_of uop_of width mload Z.eqb Pos.eqb height_of hgt3 hgt4 taller word slot slot'].
 
-Lemma segH1_steps : forall loc mem glo ev,
-  psteps uo bo segH1 (mkC loc [] mem glo ev)
-  = Some (mkC (upd_loc (upd_loc loc 3 (hgt3 mem (loc 0) (loc 1))) 4 (hgt4 mem (loc 0) (loc 1))) []
+Lemma segH1_steps : forall loc st mem glo ev,
+  psteps uo bo segH1 (mkC loc st mem glo ev)
+  = Some (mkC (upd_loc (upd_loc loc 3 (hgt3 mem (loc 0) (loc 1))) 4 (hgt4 mem (loc 0) (loc 1))) st
               (mstore mem 4 (u32 (slot (loc 0) (loc 1)) + 48) (height_of mem (loc 0) (loc 1))) glo ev).
-Proof. intros loc mem glo ev. seg_norm segH1. reflexivity. Qed.
+Proof. intros loc st mem glo ev. seg_norm segH1. reflexivity. Qed.
 
-Lemma segH2_steps : forall loc mem glo ev,
-  psteps uo bo segH2 (mkC loc [] mem glo ev)
-  = Some (mkC (upd_loc (upd_loc loc 3 (hgt3 mem (loc 0) (loc 2))) 4 (hgt4 mem (loc 0) (loc 2))) []
+Lemma segH2_steps : forall loc st mem glo ev,
+  psteps uo bo segH2 (mkC loc st mem glo ev)
+  = Some (mkC (upd_loc (upd_loc loc 3 (hgt3 mem (loc 0) (loc 2))) 4 (hgt4 mem (loc 0) (loc 2))) st
               (mstore mem 4 (u32 (slot (loc 0) (loc 2)) + 48) (height_of mem (loc 0) (loc 2))) glo ev).
-Proof. intros loc mem glo ev. seg_norm segH2. reflexivity. Qed.
+Proof. intros loc st mem glo ev. seg_norm segH2. reflexivity. Qed.
 
 (* ── the six, one after another ── *)
 
@@ -222,22 +222,40 @@ Definition rot_loc (a b : Z) (loc mem : Z -> Z) : Z -> Z :=
     3 (hgt3 (rot_m3 a b mem (loc 0) (loc 1)) (loc 0) (rot_y a mem (loc 0) (loc 1))))
     4 (hgt4 (rot_m3 a b mem (loc 0) (loc 1)) (loc 0) (rot_y a mem (loc 0) (loc 1))).
 
-Lemma rot_steps : forall a b loc mem glo ev,
-  psteps uo bo (rot_seg a b) (mkC loc [] mem glo ev)
-  = Some (mkC (rot_loc a b loc mem) [rot_y a mem (loc 0) (loc 1)] (rot_mem a b mem (loc 0) (loc 1)) glo ev).
+(* On whatever the stack held: the routine's value goes on top of it. *)
+Lemma rot_steps : forall a b loc st mem glo ev,
+  psteps uo bo (rot_seg a b) (mkC loc st mem glo ev)
+  = Some (mkC (rot_loc a b loc mem) (rot_y a mem (loc 0) (loc 1) :: st) (rot_mem a b mem (loc 0) (loc 1)) glo ev).
 Proof.
-  intros a b loc mem glo ev. unfold rot_seg.
-  rewrite (psteps_app _ _ _ _ (segY_steps a loc mem glo ev)).
-  rewrite (psteps_app _ _ _ _ (segS1_steps a b _ mem glo ev)).
-  rewrite (psteps_app _ _ _ _ (segS2_steps b _ _ glo ev)).
-  rewrite (psteps_app _ _ _ _ (segH1_steps _ _ glo ev)).
-  rewrite (psteps_app _ _ _ _ (segH2_steps _ _ glo ev)).
+  intros a b loc st mem glo ev. unfold rot_seg.
+  rewrite (psteps_app _ _ _ _ (segY_steps a loc st mem glo ev)).
+  rewrite (psteps_app _ _ _ _ (segS1_steps a b _ st mem glo ev)).
+  rewrite (psteps_app _ _ _ _ (segS2_steps b _ st _ glo ev)).
+  rewrite (psteps_app _ _ _ _ (segH1_steps _ st _ glo ev)).
+  rewrite (psteps_app _ _ _ _ (segH2_steps _ st _ glo ev)).
   cbv beta iota zeta delta [psteps pstep1 segR snd fst cstk cloc cmem cglo cev with_stk upd_loc Z.eqb Pos.eqb
     rot_loc rot_y rot_mem rot_m3 rot_m2 rot_m1].
   reflexivity.
 Qed.
 
 (* ── every run that ends in a state ── *)
+
+(* Entered on any stack (as a function called from another is, in an
+   execution that follows its calls): the value goes on top of it. *)
+Theorem rot_ends_on : forall a b f s tr o,
+  run uo bo O f (rot_tree a b) s = (tr, o) ->
+  forall s', outst o s' ->
+    cstk s' = rot_y a (cmem s) (cloc s 0) (cloc s 1) :: cstk s
+    /\ cmem s' = rot_mem a b (cmem s) (cloc s 0) (cloc s 1)
+    /\ cglo s' = cglo s /\ cev s' = cev s.
+Proof.
+  intros a b f [loc stk mem glo ev] tr o E s' Hs'.
+  destruct (plains_end uo bo O (rot_seg a b) f _ tr o E) as [[-> | ->] | (s1 & Hp & ->)];
+    [destruct Hs' | destruct Hs' |].
+  rewrite rot_steps in Hp.
+  pose proof (f_equal (fun o => match o with Some z => z | None => s1 end) Hp) as Hq. cbv beta iota in Hq.
+  cbn [outst] in Hs'. subst s'. rewrite <- Hq. cbn [cstk cmem cglo cev cloc]. repeat split.
+Qed.
 
 Theorem rot_ends : forall a b f s tr o,
   run uo bo O f (rot_tree a b) s = (tr, o) -> cstk s = [] ->
@@ -246,12 +264,7 @@ Theorem rot_ends : forall a b f s tr o,
     /\ cmem s' = rot_mem a b (cmem s) (cloc s 0) (cloc s 1)
     /\ cglo s' = cglo s /\ cev s' = cev s.
 Proof.
-  intros a b f [loc stk mem glo ev] tr o E Hs s' Hs'. cbn [cstk] in Hs. subst stk.
-  destruct (plains_end uo bo O (rot_seg a b) f _ tr o E) as [[-> | ->] | (s1 & Hp & ->)];
-    [destruct Hs' | destruct Hs' |].
-  rewrite rot_steps in Hp.
-  pose proof (f_equal (fun o => match o with Some z => z | None => s1 end) Hp) as Hq. cbv beta iota in Hq.
-  cbn [outst] in Hs'. subst s'. rewrite <- Hq. cbn [cstk cmem cglo cev cloc]. repeat split.
+  intros a b f s tr o E Hs s' Hs'. pose proof (rot_ends_on a b f s tr o E s' Hs') as H. rewrite Hs in H. exact H.
 Qed.
 
 (* ── and it ends in one ── *)
@@ -273,7 +286,7 @@ Theorem rot_halts : forall a b s, cstk s = [] ->
   forall f, (103 < f)%nat -> exists tr s', run uo bo O f (rot_tree a b) s = (tr, ONext s').
 Proof.
   intros a b [loc stk mem glo ev] Hs f Hf. cbn [cstk] in Hs. subst stk.
-  destruct (psteps_run _ _ _ (rot_steps a b loc mem glo ev) f Hf) as (tr & E).
+  destruct (psteps_run _ _ _ (rot_steps a b loc [] mem glo ev) f Hf) as (tr & E).
   exists tr. eexists. exact E.
 Qed.
 
@@ -407,6 +420,7 @@ Qed.
 
 End Rot.
 
+Print Assumptions rot_ends_on.
 Print Assumptions rot_ends.
 Print Assumptions rot_halts.
 Print Assumptions rot_frame.

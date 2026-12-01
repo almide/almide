@@ -24,8 +24,8 @@
                  state (what is on the stack, the memory, the count of
                  calls), and exactly which calls were made -- at each, the
                  two values handed (the table, and the left child, the right
-                 child or the node), the memory and the count of calls as
-                 they stood there.
+                 child or the node), the memory, the globals and the count
+                 of calls as they stood there.
      bal_halts   with more fuel than it has instructions, the run ends in a
                  state.
 
@@ -109,7 +109,7 @@ Variable O : orc.
    leans the other way) on the table and that child, its answer stored in the
    node's field `off`; the second (at `q2`) on the table and the node, whose
    answer is returned. `q3` and `q4` are the other side's two calls. *)
-Definition turn (lean : bool) (off : Z) (q1 q2 q3 q4 : nat) (loc mem : Z -> Z) (ev : nat)
+Definition turn (lean : bool) (off : Z) (q1 q2 q3 q4 : nat) (loc mem glo : Z -> Z) (ev : nat)
     (tr : trace) (o : outcome) (s' : cst) : Prop :=
   let t := loc 0 in
   let x := loc 1 in
@@ -118,23 +118,26 @@ Definition turn (lean : bool) (off : Z) (q1 q2 q3 q4 : nat) (loc mem : Z -> Z) (
     /\ cev s' = S (S ev)
     /\ map cstk (calls_at tr q1) = [[kid off mem t x; t; slot t x]]
     /\ map cmem (calls_at tr q1) = [bal_m1 mem t x]
+    /\ map cglo (calls_at tr q1) = [glo]
     /\ map cev (calls_at tr q1) = [ev]
     /\ map cstk (calls_at tr q2) = [[x; t]]
     /\ map cmem (calls_at tr q2) = [mstore (omem O ev) 4 (u32 (slot t x) + off) (oval O ev 0%nat)]
+    /\ map cglo (calls_at tr q2) = [oglo O ev]
     /\ map cev (calls_at tr q2) = [S ev]
     /\ calls_at tr q3 = [] /\ calls_at tr q4 = []
   else
     o = ORet s' /\ cstk s' = [oval O ev 0%nat] /\ cmem s' = omem O ev /\ cglo s' = oglo O ev /\ cev s' = S ev
     /\ map cstk (calls_at tr q2) = [[x; t]]
     /\ map cmem (calls_at tr q2) = [bal_m1 mem t x]
+    /\ map cglo (calls_at tr q2) = [glo]
     /\ map cev (calls_at tr q2) = [ev]
     /\ calls_at tr q1 = [] /\ calls_at tr q3 = [] /\ calls_at tr q4 = [].
 
 Definition bal_post (loc mem glo : Z -> Z) (ev : nat) (tr : trace) (o : outcome) (s' : cst) : Prop :=
   let t := loc 0 in
   let x := loc 1 in
-  if heavy_l mem t x then turn (lean_l mem t x) 40 186 196 275 285 loc mem ev tr o s'
-  else if heavy_r mem t x then turn (lean_r mem t x) 44 275 285 186 196 loc mem ev tr o s'
+  if heavy_l mem t x then turn (lean_l mem t x) 40 186 196 275 285 loc mem glo ev tr o s'
+  else if heavy_r mem t x then turn (lean_r mem t x) 44 275 285 186 196 loc mem glo ev tr o s'
   else
     o = ONext s' /\ cstk s' = [x] /\ cmem s' = bal_m1 mem t x /\ cglo s' = glo /\ cev s' = ev
     /\ calls_at tr 186 = [] /\ calls_at tr 196 = [] /\ calls_at tr 275 = [] /\ calls_at tr 285 = [].
