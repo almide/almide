@@ -819,8 +819,10 @@ def main():
                       "eight, shifted), and is mixed once more, 32 bits of it returned -- and memory, globals and the count "
                       "of calls as they were; and every run that did not stop for want of fuel is that run. No premise. "
                       "The 64-bit exclusive or and shift right have NO MEANING in the reference run: the value is written "
-                      "with them as whatever functions they are. NOT SAID: that the argument is a string, that the words "
-                      "read lie inside it")
+                      "with them as whatever functions they are; with the meaning engines give the two (proofs/"
+                      "GuardPartSHashReal.v, `sh_val_real`, `module_shash_real`: GuardWasmRefDiff.v's, which is put against "
+                      "engines) each round is `(h xor w) * 2654435761` in 64 bits and the last word is the string's last "
+                      "bytes not yet taken. NOT SAID: that the argument is a string, that the words read lie inside it")
                 print("   1h, 1g  proofs/GuardPartHash.v (the same way as 1o: a loop followed forwards). The hash table's walk over "
                       "its places (pairs of a key word and a value word), from the place the key starts at, one on under the "
                       "mask each round, to the FIRST place that holds the key or 0. put: the routine HAS a run ending in its "

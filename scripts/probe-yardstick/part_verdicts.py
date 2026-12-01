@@ -67,7 +67,7 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "hput": "the routine that puts a key and a value in the hash table's places (proofs/GuardPartHash.v, `hput_runs`, `hput_ends`: followed forwards; under the premise that the walk comes to a place holding the key or 0)",
         "hget": "the routine that looks a key up in the hash table's places (proofs/GuardPartHash.v, `hget_runs`, `hget_ends`: the same way, the same premise)",
         "chars": "the routine that counts a string's characters (proofs/GuardPartChars.v, `chars_runs`, `chars_ends`: followed forwards, loop and all; no premise)",
-        "shash": "the routine that hashes a string's bytes (proofs/GuardPartSHash.v, `shash_runs`, `shash_ends`: followed forwards, loop and all; no premise; written with the two operations the reference run gives no meaning, whatever they are)"}
+        "shash": "the routine that hashes a string's bytes (proofs/GuardPartSHash.v, `shash_runs`, `shash_ends`: followed forwards, loop and all; no premise; written with the two operations the reference run gives no meaning, whatever they are; with the engines' meaning of them: proofs/GuardPartSHashReal.v, `sh_val_real`)"}
 
 
 def answers(d, goal):
