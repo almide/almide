@@ -180,6 +180,12 @@ Qed.
 
 End Eval.
 
+(* 32-bit arithmetic as the reference run computes it, under names. *)
+Definition add32 (a b : Z) : Z := (u32 a + u32 b) mod M32.
+Definition sub32 (a b : Z) : Z := (u32 a - u32 b) mod M32.
+Definition mul32 (a b : Z) : Z := (u32 a * u32 b) mod M32.
+Definition shl32 (a b : Z) : Z := (u32 a * 2 ^ (u32 b mod 32)) mod M32.
+
 (* The states that stand at the instruction at byte `q` in a trace, in order. *)
 Definition calls_at (tr : trace) (q : nat) : list cst :=
   map snd (filter (fun e => Nat.eqb (fst e) q) tr).

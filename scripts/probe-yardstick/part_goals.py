@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Statements for proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v,
-GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v and GuardPartIns.v, one file per module: which functions of the module are the routine that prints a
+GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v,
+GuardPartMSet.v and GuardPartResv.v, one file per module: which functions of the module are the routine that prints a
 line (crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies
 bytes, which are the routine that joins two strings, which are the routine that says whether two
 strings are equal, which are the routine that writes a number in decimal, which are one of the two
 rotations of the keyed table's tree, which are the routine a string is printed through, which are
-the routine that balances a node of that tree, and which are the routine that puts a key in it.
+the routine that balances a node of that tree, which are the routine that puts a key in it, which
+are the routine that adds an eight-byte value to a list, which are the routine that puts an entry's
+key in a keyed table, and which are the routine that makes room in a list.
 
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and NINE computations:
+holds the module's own bytes and TWELVE computations:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
   Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
@@ -30,6 +33,12 @@ holds the module's own bytes and NINE computations:
   Definition BV := Eval vm_compute in (bals_all wasm BCANDS).
   Definition NCANDS : list icand := [(<function>, <the comparison>, <the balancing routine>, <its two rotations>); ...].
   Definition NV := Eval vm_compute in (inss_all wasm NCANDS).
+  Definition P8CANDS : list pcand8 := [(<function>, <the allocator>, <the copying routine>, <the release>); ...].
+  Definition P8V := Eval vm_compute in (push8s_all wasm P8CANDS).
+  Definition MSCANDS : list mcand := [(<function>, <the allocator>, <the release>, <the insert routine>, <its four>); ...].
+  Definition MSV := Eval vm_compute in (msets_all wasm MSCANDS).
+  Definition RSCANDS : list rcand := [(<function>, <the allocator>, <the copying routine>, <the exit>, <the release>, <the floor's global>); ...].
+  Definition RSV := Eval vm_compute in (resvs_all wasm RSCANDS).
 
 `prints_all`, `copies_all`, `concats_all`, `streqs_all`, `itoas_all`, `rots_all` and `says_all` have the kernel read the
 module's trees from its bytes (GuardFunction.v's `module_tree`) and compare each candidate's tree,
@@ -42,10 +51,11 @@ the trees `print_hands`, `copy_ends`, `concat_ends`, `streq_ends` and `itoa_ends
 on the reference run. A `true` is, by the list's `_sound` theorem, `module_prints wasm f fd park`,
 `module_copies wasm f`, `module_concats wasm f c`, `module_streqs wasm f x`, `module_itoas wasm f`,
 `module_rots wasm f a`, `module_says wasm f c`, `module_bals wasm f ra rb` or
-`module_inss wasm f cmp bal ra rb`.
+`module_inss wasm f cmp bal ra rb`, `module_push8s wasm f al cp dc`,
+`module_msets wasm f al dc ins cmp bal ra rb` or `module_resvs wasm f al cp ex dc g`.
 
 Each list is printed under a number of its own (1001 print, 1002 copy, 1003 concat, 1004 streq,
-1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins):
+1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset, 1012 resv):
 that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
@@ -55,11 +65,12 @@ guess is answered `false`; a function not guessed is not counted.
 With `--mutants` each module (`--mutants=<n>`: every <n>th) is asked again with ONE byte of every candidate's body changed (its
 place kept), once per kind of change. Every candidate must then be answered `false`
 (part_verdicts.py checks that). The routines whose answer also looks at OTHER functions' bodies
-(bal: its two rotations; ins: its balancing routine) are changed ALONE, in files of their own
-(`_M5`..`_M9` bal, `_M10`..`_M14` ins), so that a `false` there is of their own body.
+(bal: its two rotations; ins: its balancing routine; push8 and resv: the copying routine; mset:
+the insert routine) are changed ALONE, in files of their own (`_M5`..`_M9` bal, `_M10`..`_M14` ins,
+`_M15`.. push8, `_M20`.. mset, `_M25`.. resv), so that a `false` there is of their own body.
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv  <function>  <position>  <loads and stores>
 """
 import sys
 
@@ -79,7 +90,7 @@ CHUNK = 4096
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
-  GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns.
+  GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -102,6 +113,12 @@ Open Scope Z_scope.
 #        104 the first `call`; 105 `i32.store offset=40` (the left field); 113 `i32.const -1`.
 # ins:   4 `i32.load offset=28` (the count); 37 `i32.const 1` (a new node's height); 44 `i32.const 12`
 #        (past the keys' header); 81 the `call` of itself on the left; 106 the `call` that balances.
+# push8: 9 `i32.const 8` (the room wanted); 16 `i64.store offset=12`; 35 `i32.const 32` (the least
+#        capacity); 45 `i32.const 12` (past the new block's header); 59 `i32.const 8` (the length's step).
+# mset:  1 `i32.load offset=28` (the count); 9 `i32.const 24` (before the nodes); 38 `i32.store offset=32`
+#        (the new room); 45 `i32.const 12` (past the keys' header); 60 `i32.load offset=24` (the root).
+# resv:  9 `local.get 1` (the room wanted); 26 `i32.const 2` (four times); 39 `i32.const 12`; 48
+#        `i32.store offset=4` (the length); 54 `i32.const 1` (a count of more than one).
 KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1), ("callee", 22, -1),
                    ("newline-offset", 42, -1)],
          "copy": [("threshold", 1, -1), ("eight", 11, -1), ("load-offset", 16, -1), ("branch", 51, -1),
@@ -118,9 +135,15 @@ KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1
          "bal": [("height-store", 37, -1), ("left-test", 63, -1), ("first-callee", 104, -1), ("child-store", 105, -1),
                  ("right-test", 113, -1)],
          "ins": [("count-offset", 4, -1), ("leaf-height", 37, -1), ("key-header", 44, -1), ("left-callee", 81, -1),
-                 ("bal-callee", 106, -1)]}
+                 ("bal-callee", 106, -1)],
+         "push8": [("room", 9, -1), ("value-offset", 16, -1), ("least", 35, -1), ("header", 45, -1),
+                   ("length-step", 59, -1)],
+         "mset": [("count-offset", 1, -1), ("before-nodes", 9, -1), ("room-store", 38, -1), ("key-header", 45, -1),
+                  ("root-offset", 60, -1)],
+         "resv": [("wanted", 9, -1), ("four-times", 26, -1), ("header", 39, -1), ("length-store", 48, -1),
+                  ("shared-test", 54, -1)]}
 # changed alone, in files of their own (their answer also looks at other functions' bodies)
-SOLO = ["bal", "ins"]
+SOLO = ["bal", "ins", "push8", "mset", "resv"]
 
 
 def lit(bs):
@@ -140,6 +163,16 @@ def candidates(m):
         if (len(ins) == 164 and m.nparams(k) == 2 and len(calls) == 4 and calls[0] == calls[3]
                 and calls[1] == calls[2] and all(isinstance(c, int) for c in calls)):
             bals[m.nimp + k] = (calls[0], calls[1])
+    inss = {}       # an insert routine guessed -> (its comparison, its balancing routine)
+    for k in range(len(m.bodies)):
+        try:
+            ins = W.instructions(m, k)
+        except (W.Unread, IndexError):
+            continue
+        calls = [x.imm for x in ins if x.op == 0x10]
+        if (len(ins) == 108 and m.nparams(k) == 7 and len(calls) == 4 and all(isinstance(c, int) for c in calls)
+                and calls[1] == calls[2] == m.nimp + k):
+            inss[m.nimp + k] = (calls[0], calls[3])
     for k in range(len(m.bodies)):
         try:
             ins = W.instructions(m, k)
@@ -172,11 +205,23 @@ def candidates(m):
             out.append(("say", k, m.nimp + k, ins, ins[5].imm, None))      # (.., the function it calls, -)
         elif (m.nimp + k) in bals:
             out.append(("bal", k, m.nimp + k, ins, bals[m.nimp + k][0], bals[m.nimp + k][1]))
-        elif len(ins) == 108 and np_ == 7:
+        elif (m.nimp + k) in inss:
+            # (.., (the comparison, the balancing routine), that routine's two rotations)
+            cmp_, bal_ = inss[m.nimp + k]
+            out.append(("ins", k, m.nimp + k, ins, (cmp_, bal_), bals.get(bal_, (0, 0))))
+        elif len(ins) == 66 and np_ == 2 and (ins[1].op, ins[1].imm) == (0x28, 4):
             calls = [x.imm for x in ins if x.op == 0x10]
-            if len(calls) == 4 and all(isinstance(c, int) for c in calls) and calls[1] == calls[2] == m.nimp + k:
-                # (.., (the comparison, the balancing routine), that routine's two rotations)
-                out.append(("ins", k, m.nimp + k, ins, (calls[0], calls[3]), bals.get(calls[3], (0, 0))))
+            globs = [x.imm for x in ins if x.op == 0x23]
+            if len(calls) == 3 and all(isinstance(c, int) for c in calls) and ins[16].op == 0x37:
+                out.append(("push8", k, m.nimp + k, ins, tuple(calls), None))      # (.., (alloc, copy, release), -)
+            elif len(calls) == 4 and len(globs) == 1 and all(isinstance(c, int) for c in calls + globs):
+                out.append(("resv", k, m.nimp + k, ins, tuple(calls), globs[0]))   # (.., (alloc, copy, exit, release), floor)
+        elif len(ins) == 70 and np_ == 5 and (ins[1].op, ins[1].imm) == (0x28, 28):
+            calls = [x.imm for x in ins if x.op == 0x10]
+            if len(calls) == 3 and all(isinstance(c, int) for c in calls):
+                cmp_, bal_ = inss.get(calls[2], (0, 0))
+                # (.., (alloc, release, insert), the insert routine's (comparison, balancing routine, its rotations))
+                out.append(("mset", k, m.nimp + k, ins, tuple(calls), (cmp_, bal_) + bals.get(bal_, (0, 0))))
     return out
 
 
@@ -191,6 +236,9 @@ def write(path, data, cs):
     sc = [(f, c) for kind, _k, f, _i, c, _park in cs if kind == "say"]
     bc = [(f, ra, rb) for kind, _k, f, _i, ra, rb in cs if kind == "bal"]
     nc_ = [(f, d1[0], d1[1], d2[0], d2[1]) for kind, _k, f, _i, d1, d2 in cs if kind == "ins"]
+    p8 = [(f,) + d1 for kind, _k, f, _i, d1, _d2 in cs if kind == "push8"]
+    ms = [(f,) + d1 + d2 for kind, _k, f, _i, d1, d2 in cs if kind == "mset"]
+    rs = [(f,) + d1 + (d2,) for kind, _k, f, _i, d1, d2 in cs if kind == "resv"]
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -238,18 +286,27 @@ def write(path, data, cs):
         o.write("Definition NV : list (icand * bool) := Eval vm_compute in (inss_all wasm NCANDS).\n")
         o.write("Example nv_ok : inss_all wasm NCANDS = NV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (icand * bool)) NV). Qed.\n")
+        for nm, ty, fn, rows in (("P8", "pcand8", "push8s_all", p8), ("MS", "mcand", "msets_all", ms),
+                                 ("RS", "rcand", "resvs_all", rs)):
+            o.write(f"Definition {nm}CANDS : list {ty} := "
+                    + ("[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]" if rows
+                       else f"(@nil {ty})") + ".\n")
+            o.write(f"Definition {nm}V : list ({ty} * bool) := Eval vm_compute in ({fn} wasm {nm}CANDS).\n")
+            o.write(f"Example {nm.lower()}v_ok : {fn} wasm {nm}CANDS = {nm}V.\n"
+                    f"Proof. vm_cast_no_check (@eq_refl (list ({ty} * bool)) {nm}V). Qed.\n")
         # each list under a number of its own: part_verdicts.py reads a row as of the list it stands in
         o.write("Eval vm_compute in (1001, PV).\nEval vm_compute in (1002, CV).\n"
                 "Eval vm_compute in (1003, JV).\nEval vm_compute in (1004, QV).\n"
                 "Eval vm_compute in (1005, IV).\nEval vm_compute in (1006, RV).\n"
                 "Eval vm_compute in (1007, SV).\nEval vm_compute in (1008, BV).\n"
-                "Eval vm_compute in (1009, NV).\n")
+                "Eval vm_compute in (1009, NV).\nEval vm_compute in (1010, P8V).\n"
+                "Eval vm_compute in (1011, MSV).\nEval vm_compute in (1012, RSV).\n")
 
 
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -292,7 +349,7 @@ def main():
                             x = ins[at]
                             b[x.at + which if which >= 0 else x.end + which] ^= 0x01
                         write(f"{out}/{goal}_M{5 + 5 * si + j}.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}"
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 
