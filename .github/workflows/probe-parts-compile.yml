@@ -43,4 +43,8 @@ jobs:
           grep -c 'Closed under the global context' "$RUNNER_TEMP"/GuardPart*.log | sed 's/^.*\///; s/^/   closed statements, /'
           echo "   in all, of the routine files: $(cat "$RUNNER_TEMP"/GuardPart*.log | grep -c 'Closed under the global context')"
           echo "   and of the free routine's and the allocator's files: $(cat "$RUNNER_TEMP"/GuardFreeRun.v.log "$RUNNER_TEMP"/GuardAllocRun.v.log | grep -c 'Closed under the global context')"
+          want="$(grep -o -- '-ne [0-9]* ]' ../scripts/probe-parts.sh | grep -o '[0-9]*' | head -n 1)"
+          have=$(( $(cat "$RUNNER_TEMP"/GuardPart*.log | grep -c 'Closed under the global context') + $(cat "$RUNNER_TEMP"/GuardFreeRun.v.log "$RUNNER_TEMP"/GuardAllocRun.v.log | grep -c 'Closed under the global context') ))
+          echo "   together: $have; the number the long run's script asks (scripts/probe-parts.sh): $want"
+          [ "$have" -eq "$want" ] || { echo "the two numbers differ: the script's count is not the one these files give"; exit 1; }
           if grep -q 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log "$RUNNER_TEMP"/GuardFreeRun.v.log "$RUNNER_TEMP"/GuardAllocRun.v.log; then echo "an assumption is printed"; grep -l 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log "$RUNNER_TEMP"/GuardFreeRun.v.log "$RUNNER_TEMP"/GuardAllocRun.v.log; exit 1; fi
