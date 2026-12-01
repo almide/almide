@@ -20,6 +20,9 @@
                         live list that holds `bs` and then the eight bytes
                         of the value pushed. The allocator's premises are
                         asked only when the list is full.
+     module_resv_live   the same of the routine that keeps room for more:
+                        from a live list that holds `bs` to a live list that
+                        holds `bs` -- the same list, or one of more room.
      pushes_from        the pushes the module's own execution makes one
                         after another: each an answer of `mfun` for the
                         routine -- at whatever fuel and depth -- that is a
@@ -37,8 +40,9 @@
    not followed here); a list whose count word is more than one and that is
    pushed to when full -- the old list then stays live with its count one
    less (`after_list`), which the statement keeps but does not follow
-   further; the routine that keeps room (`module_resv_room_heap`,
-   `module_resv_heap`), not bundled here; the allocator's premises at a full
+   further; that the list the routine that keeps room answers HAS the room
+   asked (said of the path with room in GuardPartHeapGrow.v, of the other
+   not); the allocator's premises at a full
    list (GuardPartHeapAlloc.v's `al_room`: room below the memory's end, or
    the environment's answer to `memory.grow`). *)
 
@@ -108,6 +112,7 @@ Theorem module_push8_live : forall wasm cs f al cp dc,
       /\ end_state o = Some s' /\ cstk s' = [r]
       /\ list_live B L' F' (cmem s') (u32 (cglo s' gl)) r cr (bs ++ le8 (loc 1))
       /\ (forall x, L' x -> x = (u32 r, cr) \/ L x)
+      /\ (forall x, L x -> x <> (u32 l, cl) -> L' x)
       /\ (forall b a, L b -> b <> (u32 l, cl) -> fst b <= a < bend b -> cmem s' a = mem a).
 Proof.
   intros wasm cs f al cp dc H.
@@ -145,7 +150,8 @@ Proof.
         injection E as E1 E2. lia. }
       rewrite len_push. split; [rewrite R3; rewrite Z.mod_small by lia; lia |]. split; [lia |].
       rewrite <- len_push with (v := loc 1). exact (holds_push (cmem s') mem (u32 r) (u32 (loc 0)) bs (loc 1) R1 R2 Hbs). }
-    split; [intros x Hx; exact (proj1 Hx) | exact Hkeep].
+    split; [intros x Hx; exact (proj1 Hx) |].
+    split; [intros x Hx Nx; unfold after_list; split; [right; exact Hx | intros _; exact Nx] | exact Hkeep].
   - (* into the room the list has *)
     destruct (module_push8_room_heap wasm _ f al cp dc Hw uo bo tbl Env Tgt B L F (u32 (glo gl)) cl path loc mem
                 glo ev Inv Hl ltac:(rewrite Ul; exact Hin) Hroom)
@@ -158,7 +164,81 @@ Proof.
       rewrite len_push. split; [rewrite R3; lia |]. split; [lia |].
       rewrite <- len_push with (v := loc 1).
       exact (holds_push (cmem s') mem (u32 (loc 0)) (u32 (loc 0)) bs (loc 1) R1 R2 Hbs). }
-    split; [intros x Hx; right; exact Hx | exact Hkeep].
+    split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx | exact Hkeep].
+Qed.
+
+(* ══ THE ROUTINE THAT KEEPS ROOM, WHICHEVER WAY IT GOES ════════════════ *)
+
+(* From a live list that holds `bs`, the module's own execution of the
+   routine that keeps room for more ends with a live list that holds `bs`:
+   the same list when it has the room, a list of more room (the old one
+   given up) when it has not. Asked only when it has not: the list's count
+   word one (the routine stops a shared list's growing in a trap), and the
+   allocator's premises. *)
+Theorem module_resv_live : forall wasm cs f al cp ex dc g,
+  In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) ->
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall B L F cl l bs mem path loc glo ev,
+    list_live B L F mem (u32 (glo gl)) l cl bs -> loc 0 = l ->
+    (rv_short mem l (loc 1) = true ->
+       rv_shared mem l = false
+       /\ al_over (rv_newcap mem l (loc 1)) = false /\ al_classed uo (al_sz (rv_newcap mem l (loc 1))) = true
+       /\ (al_head uo mem (al_sz (rv_newcap mem l (loc 1))) = 0 ->
+              al_wrap uo (glo gl) (al_sz (rv_newcap mem l (loc 1))) = false
+              /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz (rv_newcap mem l (loc 1))))) ->
+    exists d tr o s' Fu r cr (L' : blk -> Prop) F',
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev) = Some (tr, o))
+      /\ end_state o = Some s' /\ cstk s' = [r]
+      /\ list_live B L' F' (cmem s') (u32 (cglo s' gl)) r cr bs
+      /\ (forall x, L' x -> x = (u32 r, cr) \/ L x)
+      /\ (forall x, L x -> x <> (u32 l, cl) -> L' x)
+      /\ (forall b a, L b -> b <> (u32 l, cl) -> fst b <= a < bend b -> cmem s' a = mem a).
+Proof.
+  intros wasm cs f al cp ex dc g H.
+  destruct (module_resv_heap wasm cs f al cp ex dc g H) as (ta & gl & gd & Ta & Hgl & Full).
+  assert (Hw : In ((f, al, cp, ex, dc, g), true) (resvs_all wasm [(f, al, cp, ex, dc, g)])).
+  { pose proof H as H0. unfold resvs_heap in H0. apply in_map_iff in H0.
+    destruct H0 as ([[[[[f' al'] cp'] ex'] dc'] g'] & E & _). injection E as -> -> -> -> -> -> E.
+    apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. destruct E as [E1 _].
+    apply one_b_in; [eexists; reflexivity | exact E1]. }
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
+  intros uo bo tbl Env Tgt Hclz B L F cl l bs mem path loc glo ev (Inv & Hcn & Hl & Hlen & Hin & Hbs) Ht Hfull.
+  subst l.
+  assert (Ul : u32 (rv_len mem (loc 0)) = Z.of_nat (length bs)).
+  { unfold rv_len. rewrite word_u32. exact Hlen. }
+  destruct (rv_short mem (loc 0) (loc 1)) eqn:Hshort.
+  - (* short: a list with more room *)
+    destruct (Hfull eq_refl) as (Hsh & Hov & Hcl & Hrm).
+    destruct (Full uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl ltac:(rewrite Ul; exact Hin)
+                Hshort Hsh Hcn Hov Hcl Hrm)
+      as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & R1 & R3 & Hc2 & Hfit2 & _ & InvF & _ & Hlive & Hkeep & CntF).
+    rewrite Ul in R1, R3, Hfit2.
+    exists d, tr, (ONext s'), s', Fu, r, c2,
+      (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))), F'.
+    split; [exact HF |]. split; [reflexivity |]. split; [exact Sst |].
+    split.
+    { split; [exact InvF |]. split; [exact CntF |].
+      split.
+      { unfold after_list. split; [left; reflexivity |]. intros _ E.
+        pose proof (Hlive (u32 (loc 0), cl) Hl) as O. unfold off, bend in O. cbn [fst snd] in O.
+        pose proof Inv as (_ & _ & _ & Hib & _). destruct (Hib (u32 (loc 0), cl) (or_introl Hl)) as (Hct & _ & _).
+        cbn [snd] in Hct. pose proof (bsz_range cl Hct) as Bt. pose proof (bsz_range c2 Hc2) as B2.
+        injection E as E1 E2. lia. }
+      split; [exact R3 |]. split; [exact Hfit2 |].
+      intros i Hi. rewrite R1 by lia. apply Hbs. exact Hi. }
+    split; [intros x Hx; exact (proj1 Hx) |].
+    split; [intros x Hx Nx; unfold after_list; split; [right; exact Hx | intros _; exact Nx] | exact Hkeep].
+  - (* the list has the room *)
+    destruct (module_resv_room_heap wasm _ f al cp ex dc g Hw uo bo tbl Env Tgt path loc mem glo ev Hshort)
+      as (tr & s' & Fu & HF & Sst & Sg & Sm & _).
+    exists 1%nat, tr, (ORet s'), s', Fu, (loc 0), cl, L, F.
+    split; [exact HF |]. split; [reflexivity |]. split; [exact Sst |].
+    split; [rewrite Sg, Sm; split; [exact Inv |]; split; [exact Hcn |]; split; [exact Hl |];
+            split; [exact Hlen |]; split; [exact Hin | exact Hbs] |].
+    split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx |].
+    intros b a _ _ _. rewrite Sm. reflexivity.
 Qed.
 
 (* ══ ANY NUMBER OF PUSHES ══════════════════════════════════════════════ *)
@@ -225,4 +305,5 @@ Qed.
 Print Assumptions le8_nth.
 Print Assumptions holds_push.
 Print Assumptions module_push8_live.
+Print Assumptions module_resv_live.
 Print Assumptions module_pushes_live.

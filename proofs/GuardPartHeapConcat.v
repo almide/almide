@@ -18,8 +18,9 @@
                         answered -- the first string's bytes and then the
                         second's in it, a live block of a class that holds
                         them, apart from every block that was live -- no
-                        byte of a block that was live changed, and the heap
-                        in the invariant with the block live.
+                        byte of a block that was live changed, the heap
+                        in the invariant with the block live, and the
+                        block's length word the two lengths together.
 
    Each theorem names the frontier's global as the first one the allocator's
    tree reads (so two of them speak of one global: GuardPartHeapSeq.v),
@@ -32,8 +33,7 @@
    environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
    memory does not fail and hands back the memory it was come to with), and
    not otherwise; two strings whose joined length
-   has no size class (past 65524 bytes); the length word of the answer (the
-   allocator writes the length asked). *)
+   has no size class (past 65524 bytes). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -91,7 +91,8 @@ Theorem module_concat_heap : forall wasm fs f c,
       /\ heap_inv B (fun x => x = (u32 r0, c2) \/ L x) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b0, L b0 -> off (u32 r0, c2) b0)
       /\ (forall b0 y, L b0 -> fst b0 <= y < bend b0 -> cmem s' y = mem y)
-      /\ (counted L mem -> counted (fun x => x = (u32 r0, c2) \/ L x) (cmem s')).
+      /\ (counted L mem -> counted (fun x => x = (u32 r0, c2) \/ L x) (cmem s'))
+      /\ word (cmem s') (u32 r0 + 4) = u32 (len_a loc mem) + u32 (len_b loc mem).
 Proof.
   intros wasm fs f c H.
   destruct (concats_heap_strict wasm fs f c H) as (ta & Ta & Runs).
@@ -162,8 +163,10 @@ Proof.
     pose proof (Hlive b0 Hb0) as O0. unfold off, bend in O0. cbn [fst snd] in O0. unfold bend in Hy.
     apply R3; lia. }
   split; [exact Hkeep |].
-  intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r0) c2 Inv Hcn); [| exact Hkeep].
-  rewrite <- Hone. apply word_ext. intros x Hx. apply J3. lia.
+  split.
+  { intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r0) c2 Inv Hcn); [| exact Hkeep].
+    rewrite <- Hone. apply word_ext. intros x Hx. apply J3. lia. }
+  rewrite <- Uas, <- HlenA. apply word_ext. intros x Hx. apply J3. lia.
 Qed.
 
 Print Assumptions concat_glo.
