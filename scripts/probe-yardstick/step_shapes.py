@@ -140,6 +140,8 @@ def main():
     stores = collections.Counter()          # (offset class) of four-byte stores of code
     sigs = set()                            # the opcodes of the allocators the reader names
     later = []                              # modules without one: (opcode tuples of their bodies)
+    setters = collections.Counter()         # (instructions, what stands before the `global.set`) of a function
+                                            # other than the allocator that sets the frontier's global
     pending = []                            # per function of code: (module, its opcodes, its stores, what stands
                                             # before each four-byte store at offset 8)
     for spec in SPECS:
@@ -197,6 +199,14 @@ def main():
                 tot["frontier: n"] += 1
                 tot["frontier: set by the allocator alone"] += 1 if not others else 0
                 tot["frontier: other functions that set it"] += len(others)
+                for f in others:
+                    ins = bodies[f]
+                    i = next(i for i, x in enumerate(ins) if x.op == 0x24 and x.imm == gf)
+                    setters[(len(ins), " ".join(f"{y.op:02x}" + ("" if y.imm is None else f":{y.imm}")
+                                                for y in ins[max(0, i - 3):i]))] += 1
+                    tot["frontier: setters the reader names"] += 1 if f in routines else 0
+                    tot["frontier: setters that also read it"] += 1 if any(x.op == 0x23 and x.imm == gf for x in ins) else 0
+                    tot["frontier: setters that call the allocator"] += 1 if any(x.op == 0x10 and x.imm == al for x in ins) else 0
         # the routine that takes a reference
         incs = {f: is_inc(ins) for f, ins in bodies.items()}
         incs = {f: g for f, g in incs.items() if g is not None}
@@ -280,7 +290,12 @@ def main():
     print(f"the frontier: modules with an allocator named whose body reads a global first: {tot['frontier: n']}; no "
           f"OTHER function of the module holds a `global.set` of that global in "
           f"{tot['frontier: set by the allocator alone']} (the chain's steps of code are asked to leave it as it was); "
-          f"functions that do, in the rest: {tot['frontier: other functions that set it']}")
+          f"functions that do, in the rest: {tot['frontier: other functions that set it']} (named by the reader as a "
+          f"routine or a routine's callee: {tot['frontier: setters the reader names']}; "
+          f"that also read that global: {tot['frontier: setters that also read it']}; that call the allocator: "
+          f"{tot['frontier: setters that call the allocator']}); their length in instructions and the three "
+          f"instructions before the `global.set`, most frequent first: "
+          + ("; ".join(f"[{n} instr: {b}] x{k}" for (n, b), k in setters.most_common(10)) or "none"))
     print(f"the reference: functions that are the thirteen instructions of the routine that takes a reference "
           f"{tot['functions that are the routine that takes a reference']}; modules with one {tot['modules with one such function']}, "
           f"with more than one {tot['modules with more than one']}; calls of them "
