@@ -42,4 +42,5 @@ jobs:
           echo "== $n file(s) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
           grep -c 'Closed under the global context' "$RUNNER_TEMP"/GuardPart*.log | sed 's/^.*\///; s/^/   closed statements, /'
           echo "   in all, of the routine files: $(cat "$RUNNER_TEMP"/GuardPart*.log | grep -c 'Closed under the global context')"
-          if grep -q 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log; then echo "an assumption is printed"; grep -l 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log; exit 1; fi
+          echo "   and of the free routine's and the allocator's files: $(cat "$RUNNER_TEMP"/GuardFreeRun.v.log "$RUNNER_TEMP"/GuardAllocRun.v.log | grep -c 'Closed under the global context')"
+          if grep -q 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log "$RUNNER_TEMP"/GuardFreeRun.v.log "$RUNNER_TEMP"/GuardAllocRun.v.log; then echo "an assumption is printed"; grep -l 'Axioms:' "$RUNNER_TEMP"/GuardPart*.log "$RUNNER_TEMP"/GuardFreeRun.v.log "$RUNNER_TEMP"/GuardAllocRun.v.log; exit 1; fi
