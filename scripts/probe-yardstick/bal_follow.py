@@ -190,7 +190,10 @@ def goals(out, apath, xpath, gdir):
                         "count_way 3 WAYS; count_way 4 WAYS]).\n")
                 o.write("Eval vm_compute in (3004, [differ_on [0] WAYS GOT SWAPPED; "
                         "differ_on [1; 2; 3; 4] WAYS GOT SWAPPED]).\n")
-                o.write(f"Example the_followed_run_ends_as_the_engines : bal_is BODY {ra} {rb} && same GOT ENGINE = true.\n"
+                # The statement names the computation itself, not the list printed above: closing it, the
+                # kernel runs the routine from every state again and compares.
+                o.write(f"Example the_followed_run_ends_as_the_engines : bal_is BODY {ra} {rb} "
+                        f"&& same (followed_all {FUEL} IMG BODY {ra} {rb} CASES) ENGINE = true.\n"
                         "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
     print(f"statements written: {sum(1 for _ in open(f'{gdir}/index.tsv', encoding='utf-8'))}")
 

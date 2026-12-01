@@ -27,7 +27,9 @@ strings). One exported function a state calls the routine and returns ONE number
 slot it returns and every byte of the page.
 
 The statement put to the kernel (proofs/GuardPartInsDiff.v): the five bodies read as the five
-trees the theorems are about, and `ins_fun` from the same state folds to the same number.
+trees the theorems are about, and `ins_fun` from the same state folds to the same number. It is
+stated of the computation (`same (ins_all ...) ENGINE = true`), so the kernel computes it again
+when the statement is closed; the lists printed before it are for the totals.
 
 The control: the same test module with the two rotations' bodies EXCHANGED. Where the insertion
 rotates the engine should then leave another number.
@@ -243,8 +245,11 @@ def goals(out, apath, xpath, gdir):
                 o.write("Eval vm_compute in (3103, [count_way 0 DEPTHS; count_way 1 DEPTHS; count_way 2 DEPTHS; "
                         "count_from 3 DEPTHS]).\n")
                 o.write("Eval vm_compute in (3104, differ GOT SWAPPED).\n")
+                # The statement names the computation itself, not the list printed above: closing it, the
+                # kernel computes `ins_all` from the image and the states again and compares.
                 o.write("Example the_function_ends_as_the_engines : "
-                        f"parts_are IB CB BB RAB RBB {cmp_} {f} {bal_} {ra} {rb} && same GOT ENGINE = true.\n"
+                        f"parts_are IB CB BB RAB RBB {cmp_} {f} {bal_} {ra} {rb} "
+                        f"&& same (ins_all {FUEL} IMG CASES) ENGINE = true.\n"
                         "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
     print(f"statements written: {sum(1 for _ in open(f'{gdir}/index.tsv', encoding='utf-8'))}")
 
