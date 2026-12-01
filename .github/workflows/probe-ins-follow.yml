@@ -1,0 +1,81 @@
+name: Probe — the function the insertion is said to be, against engines
+# A one-off measurement on its own branch. Not a gate. The keyed table's insert routine of
+# kept modules is run by engines with the own bytes of every function it reaches (the
+# comparison, itself, the balancing routine, the two rotations), and the kernel computes
+# the function GuardPartInsState.v says every execution that follows its calls ends in
+# (proofs/GuardPartInsDiff.v); the two are compared state by state.
+on:
+  push:
+    branches: [probe/ins-follow]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The run whose kept corpus is read (the one the yardstick's later runs read).
+  CORPUS_RUN: "46545947462"
+
+jobs:
+  follow:
+    name: The insertion as a function of the state entered, against node and wasmtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Install wasmtime (the pin the nightly checked-allocator job uses)
+        run: |
+          VERSION=v50.0.1
+          TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
+          bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
+          tar -xf "$TARBALL"
+          sudo mv wasmtime-*/wasmtime /usr/local/bin/
+          wasmtime --version
+          node --version
+      - name: Download the kept corpus
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-corpus
+          path: ${{ runner.temp }}/keep
+          run-id: ${{ env.CORPUS_RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack it
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus"
+          tar -C "$RUNNER_TEMP/corpus" -xzf "$RUNNER_TEMP/keep/corpus.tar.gz"
+          echo "== the kept corpus of run $CORPUS_RUN: $(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | wc -l | tr -d ' ') module(s)"
+      - name: Compile the yardstick's chain
+        run: |
+          files="$(grep -oh 'coqc -Q \. AlmideTrust [A-Za-z0-9_]*\.v' scripts/probe-yardstick.sh | awk '{print $5}' | awk '!seen[$0]++')"
+          cd proofs
+          n=0
+          t0=$(date +%s)
+          for f in $files; do
+            coqc -Q . AlmideTrust "$f" > "$RUNNER_TEMP/$f.log" 2>&1 || { echo "$f does not compile (after $n file(s)):"; tail -n 40 "$RUNNER_TEMP/$f.log"; exit 1; }
+            n=$((n + 1))
+          done
+          echo "== $n file(s) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+      - name: The function against the engines
+        env:
+          INS_TESTS: "12"
+        run: bash scripts/probe-ins-follow.sh "$RUNNER_TEMP/ins" "$RUNNER_TEMP/corpus"
+      - name: Upload the tests, the engines' numbers and the kernel's answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ins-follow
+          path: ${{ runner.temp }}/ins/ins-follow.tgz
+          retention-days: 14
+          if-no-files-found: warn
