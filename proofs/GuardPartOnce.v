@@ -65,15 +65,19 @@
    `a_inc` is GuardPartInc.v's `inc_shape`, asked of the functions that are
    candidates for the routine that takes a reference.
 
-   `a_calls` is seven counts and no list (`calls_by`): the calls by index the
-   module's trees hold, each place once, by WHAT IS CALLED -- a function with
-   the allocator's body, with the body of the routine that gives a block up,
-   with that of the routine that takes a reference, one of the five routines
+   `a_calls` is nine counts and no list (`calls_by`): the calls the module's
+   trees hold, each place once, by WHAT IS CALLED -- a function with the
+   allocator's body, with the body of the routine that gives a block up, with
+   that of the routine that takes a reference, one of the five routines
    `true` in its heap list, a function that only reads, a function without a
-   tree, any other. The first five are the calls GuardPartHeapWorld.v's
-   chain has a step for; the last is a call the chain says nothing of (the
-   function called is code: its own stores and calls would each have to be
-   steps).
+   tree, any other function, a function with the FREE routine's body, and
+   (the ninth) a call THROUGH THE TABLE. The first five and the eighth are
+   the calls GuardPartHeapWorld.v's chain has a step for. The seventh and the
+   ninth are TRANSFERS: the function called is code of the module, and what
+   it does is its own body's stores and calls, each counted at its own place
+   (chains compose: GuardPartHeapWorld.v's `calls_trans`). The sixth is a
+   call the chain says nothing of (an import -- the host's function -- or a
+   body the kernel reads no tree for).
 
    `a_reads` is three counts and no list (GuardPartReadOnly.v's
    `call_counts`): the trees that ONLY READ -- no store, no `global.set`, no
@@ -102,7 +106,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
   GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
-  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapWorld GuardPartReadOnly.
+  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapFree GuardPartHeapWorld GuardPartReadOnly.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -335,10 +339,11 @@ Definition bump (k : nat) (l : list nat) : list nat :=
    that takes a reference (GuardPartInc.v's `inc_shape`); 3 one of the five
    routines over the allocator, `true` in its heap list; 4 a function that
    only reads (GuardPartReadOnly.v's `reads_only`); 5 a function without a
-   tree (an import, or a body not read); 6 any other function. A call through
-   the table (a callee under 0) is counted 6. *)
-Definition callee_kind (MT : list (Z * list node)) (als dcs ics five ro : list Z) (c : Z) : nat :=
-  if c <? 0 then 6%nat
+   tree (an import, or a body not read); 6 any other function; 7 a function
+   with the free routine's body (GuardPartHeapFree.v's `free_shape`); 8 a call
+   through the table (a callee under 0). *)
+Definition callee_kind (MT : list (Z * list node)) (als dcs ics five ro frs : list Z) (c : Z) : nat :=
+  if c <? 0 then 8%nat
   else match tab MT c with
        | None => 5%nat
        | Some _ =>
@@ -347,23 +352,26 @@ Definition callee_kind (MT : list (Z * list node)) (als dcs ics five ro : list Z
            else if existsb (Z.eqb c) ics then 2%nat
            else if existsb (Z.eqb c) five then 3%nat
            else if existsb (Z.eqb c) ro then 4%nat
+           else if existsb (Z.eqb c) frs then 7%nat
            else 6%nat
        end.
 
 (* The calls the module's trees hold (GuardCalleeExec.v's `calls`: each place
-   once), counted by kind: seven numbers. Each of the first five kinds is a
-   call GuardPartHeapWorld.v's chain has a step for (a step with premises of
-   its own; `calls_reads_only` for the fifth). *)
+   once), counted by kind: nine numbers. Each of the first five kinds and the
+   eighth is a call GuardPartHeapWorld.v's chain has a step for (a step with
+   premises of its own; `calls_reads_only` for the fifth, `CFFree` for the
+   eighth). *)
 Definition calls_by (MT : list (Z * list node)) (five : list Z) : list nat :=
   let fs := map fst MT in
   let als := filter (alloc_shape MT) fs in
   let dcs := filter (dec_shape MT) fs in
   let ics := filter (inc_shape MT) fs in
   let ro := reads_only_fns MT in
+  let frs := filter (free_shape MT) fs in
   fold_left (fun acc ft =>
-               fold_left (fun a c => bump (callee_kind MT als dcs ics five ro (snd (fst (fst c)))) a)
+               fold_left (fun a c => bump (callee_kind MT als dcs ics five ro frs (snd (fst (fst c)))) a)
                          (calls (snd ft)) acc)
-            MT [O; O; O; O; O; O; O].
+            MT [O; O; O; O; O; O; O; O; O].
 
 Lemma bump_len : forall k l, length (bump k l) = length l.
 Proof.
@@ -502,7 +510,7 @@ Proof. reflexivity. Qed.
 Theorem all_reads : forall wasm q, a_reads (all_of wasm q) = call_counts (module_trees wasm).
 Proof. reflexivity. Qed.
 
-(* Seven counts and no list: the calls by what is called. *)
+(* Nine counts and no list: the calls by what is called. *)
 Theorem all_calls : forall wasm q,
   a_calls (all_of wasm q)
   = calls_by (module_trees wasm)

@@ -733,6 +733,28 @@ def main():
                                 break
                     if fns and changed == len(fns):
                         write(f"{out}/{goal}_M{tag}.v", bytes(b), cs)
+                # the FREE routine's own body alone (`_M50`): the function a keyed table's put calls in the release's
+                # place IS the free routine (it reads no count) -- the offset of its first `i32.store` changed, every
+                # other byte as it shipped. Under it the count of the calls of a function with the free routine's
+                # body must fall (GuardPartOnce.v's `calls_by`, the eighth count).
+                frs = sorted({d1[1] for kind, _k, _f, _i, d1, _d2 in cs if kind == "mset"})
+                b = bytearray(data)
+                changed = 0
+                for g in frs:
+                    j = g - m.nimp
+                    if not 0 <= j < len(m.bodies):
+                        continue
+                    try:
+                        body = W.instructions(m, j)
+                    except Exception:
+                        continue
+                    for x in body:
+                        if x.op == 0x36:
+                            b[x.end - 1] ^= 0x01
+                            changed += 1
+                            break
+                if frs and changed == len(frs):
+                    write(f"{out}/{goal}_M50.v", bytes(b), cs)
                 # a caller of the routine that makes an empty keyed table (`_M42`): in ONE function that calls each
                 # candidate with the room `the count, or 16` (GuardPartRoomAsk.v's `ask_a`), the first `i32.const 16`
                 # made `i32.const 0`, every other byte as it shipped. Written only when every candidate has such a

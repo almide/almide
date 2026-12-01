@@ -923,6 +923,66 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
 
 End Calls.
 
+(* CHAINS COMPOSE: a chain from where a chain ends is a chain from where that
+   one began. So a call of a function of the module whose own execution is a
+   chain of steps is, where it is called, those steps: the unit the chain
+   speaks of is a store or a call of a routine, in whatever function it
+   stands. *)
+Theorem calls_trans : forall uo bo wasm tbl Env Tgt al gl B mem glo os m1 g1 o1 m2 g2 o2,
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os m1 g1 o1 ->
+  calls_from uo bo wasm tbl Env Tgt al gl B m1 g1 o1 m2 g2 o2 ->
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os m2 g2 o2.
+Proof.
+  intros uo bo wasm tbl Env Tgt al gl B mem glo os m1 g1 o1 m2 g2 o2 H1 H2.
+  induction H2 as
+    [ | mem1 glo1 os1 cs f path loc ev s' r rest Hc IH Hm He Est Hcap Hsz Hal
+      | mem1 glo1 os1 cs fs f dc ins cmp bal ra rb path loc ev s' r rest c Hc IH Hm Hcm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp dc path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp ex dc g path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hl16 Hbelow Hfull Hlc Hcap65 Hal
+      | mem1 glo1 os1 cs f cp ex dc g gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hl16 Hbelow Hbelowd Hshort
+          Hlc Hcap65 Hal
+      | mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys Hc IH Hm Hina Ea Hinb Eb He Est Hal
+      | mem1 glo1 os1 path e n s' r rest Hc IH Hsh He Est Hal
+      | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hout Hst
+      | mem1 glo1 os1 m' g' o Hc IH Eg Ek Hin Hv Hout Hst
+      | mem1 glo1 os1 m' g' o bs' Hc IH Eg Ek Hin Hv Hout Hst Hlen' Hfit' Hbs'
+      | mem1 glo1 os1 m' g' o Hc IH Eg Ek Hin Hv Hout Hst Hone
+      | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He
+      | mem1 glo1 os1 ic path loc ev s' o Hc IH Hi Hin Hv El Hmax He
+      | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He
+      | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
+      | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He
+      | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
+      | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
+      | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst ].
+  - exact H1.
+  - eapply CFNew; eauto.
+  - eapply CFPut with (c := c); eauto.
+  - eapply CFPush; eauto.
+  - eapply CFResv; eauto.
+  - eapply CFPushS; eauto.
+  - eapply CFResvS; eauto.
+  - eapply CFCat with (oa := oa) (ob := ob); eauto.
+  - eapply CFAlloc; eauto.
+  - eapply CFStat; eauto.
+  - eapply CFOff; eauto.
+  - eapply CFIn; eauto.
+  - eapply CFSet; eauto.
+  - eapply CFCount with (o := o); eauto.
+  - eapply CFDrop; eauto.
+  - eapply CFInc with (o := o); eauto.
+  - eapply CFIncS with (gi := gi); eauto.
+  - eapply CFPushKept; eauto.
+  - eapply CFDropKept with (gd := gd); eauto.
+  - eapply CFDropS with (gd := gd); eauto.
+  - eapply CFBump; eauto.
+  - eapply CFFree; eauto.
+  - eapply CFForget; eauto.
+Qed.
+
 (* An answer that is a state is the answer a theorem of the form "with fuel
    enough, `mfun` ends in ..." names (GuardPartModMono.v). *)
 Lemma ends_same : forall uo bo wasm tbl Env Tgt f loc mem glo s' path ev d' Fu tr' o' s2,
@@ -1536,6 +1596,7 @@ Print Assumptions holds_cat.
 Print Assumptions module_calls_world.
 Print Assumptions ends_keeps_global.
 Print Assumptions calls_keep_global.
+Print Assumptions calls_trans.
 Print Assumptions floor_same.
 Print Assumptions floor_at_start.
 Print Assumptions calls_push_static.

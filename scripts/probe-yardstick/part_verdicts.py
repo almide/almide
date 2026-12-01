@@ -42,14 +42,18 @@ START_CHANGES = {"43": ("segment", "the first data segment's offset made 96"),
 # (name, the list whose rows must turn `false`, the list whose rows must stay `true`, what was changed)
 FLOOR_CHANGES = {"48": ("incadd", "inc", "floor", "the reference-taking routine's `i32.add` made `i32.sub`"),
                  "49": ("floorset", "floor", "inc", "a `global.set` of some body made a set of the floor's global")}
-# the calls counted by what is called (GuardPartOnce.v's `calls_by`): the seven kinds, and the changes under which
+# the calls counted by what is called (GuardPartOnce.v's `calls_by`): the nine kinds, and the changes under which
 # the count of one kind must fall (file suffix -> (the kind's place, name, what was changed))
 CALL_KINDS = ["a function with the allocator's body", "with the body of the routine that gives a block up",
               "with that of the routine that takes a reference", "one of the five routines over the allocator",
-              "a function that only reads", "a function without a tree", "any other function"]
+              "a function that only reads", "a function without a tree", "any other function",
+              "a function with the free routine's body", "through the table"]
+STEPPED = (0, 1, 2, 3, 4, 7)       # the kinds proofs/GuardPartHeapWorld.v's chain has a step for
+TRANSFER = (6, 8)                  # a call of code of the module: its body's stores and calls are counted at their place
 CALL_CHANGES = {"40": (0, "alloc", "the allocator's body changed by one byte"),
                 "41": (1, "release", "the releasing routines' bodies changed by one byte"),
-                "48": (2, "reference", "the reference-taking routine's `i32.add` made `i32.sub`")}
+                "48": (2, "reference", "the reference-taking routine's `i32.add` made `i32.sub`"),
+                "50": (7, "free", "the free routine's body changed by one byte")}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -149,11 +153,11 @@ def answers(d, goal):
     if got:
         for m in re.finditer(r"\((-?\d+),(-?\d+),(true|false)\)", got.group(1)):
             out[("floor", (int(m.group(1)), int(m.group(2))))] = m.group(3) == "true"
-    # GuardPartOnce.v's `calls_by`: the calls by what is called, seven counts
+    # GuardPartOnce.v's `calls_by`: the calls by what is called, nine counts
     got = re.search(r"=\(1035,\[([^\]]*)\]\):", text)
     if got:
         ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
-        if len(ns) == 7:
+        if len(ns) == len(CALL_KINDS):
             out[("calls", 0)] = tuple(ns)
     # GuardPartReadOnly.v's counts: the trees that only read, the calls of one of them, the calls in all
     got = re.search(r"=\(1034,\((\d+)(?:%nat)?,\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)\):", text)
@@ -175,7 +179,7 @@ def main():
     tot = collections.Counter()
     rooms = []                                   # per module and allocator: the bytes before memory must grow
     base_true = {}                               # goal -> {(kind, function)} answered `true` as shipped
-    base_calls = {}                              # goal -> the seven counts of its calls as shipped
+    base_calls = {}                              # goal -> the nine counts of its calls as shipped
     outs = {k: open(f"{d}/bodies-{k}.tsv", "w", encoding="utf-8") for k in list(KINDS) + list(BOTH)}
     for goal in sorted(asked):
         rc, ans = answers(d, goal)
@@ -315,15 +319,21 @@ def main():
           f"rows `true` {tot[('floor', 'true')]} of {tot[('floor', 'asked')]}; modules with every row `true` "
           f"{tot[('floor', 'modules true')]}, with some row `true` {tot[('floor', 'modules some')]}, of "
           f"{tot[('floor', 'modules')]} module(s) with a row")
-    calls_all = sum(tot[("calls", i)] for i in range(7))
-    stepped = sum(tot[("calls", i)] for i in range(5))
+    calls_all = sum(tot[("calls", i)] for i in range(len(CALL_KINDS)))
+    stepped = sum(tot[("calls", i)] for i in STEPPED)
+    moved = sum(tot[("calls", i)] for i in TRANSFER)
     print("   and THE CALLS BY WHAT IS CALLED (proofs/GuardPartOnce.v, `calls_by`: every call by index the kernel's trees "
           f"hold, each place once, in {tot[('calls', 'modules')]} module(s)): {calls_all} call(s); "
-          + "; ".join(f"{CALL_KINDS[i]}: {tot[('calls', i)]}" for i in range(7))
-          + f" -- the first five kinds, {stepped} call(s)"
-          + (f" ({100.0 * stepped / calls_all:.1f}%)" if calls_all else "")
-          + ", are calls proofs/GuardPartHeapWorld.v's chain has a step for (each step with premises of its own); a "
-          "call of any other function is one the chain says nothing of")
+          + "; ".join(f"{CALL_KINDS[i]}: {tot[('calls', i)]}" for i in range(len(CALL_KINDS)))
+          + f" -- the first five kinds and the eighth, {stepped} call(s)"
+          + (f" ({100.0 * stepped / calls_all:.1f}% of all)" if calls_all else "")
+          + ", are calls proofs/GuardPartHeapWorld.v's chain has a step for (each step with premises of its own). A "
+          f"call of any other function and a call through the table, {moved} call(s), are TRANSFERS: the function "
+          "called is code of the module, and what it does is its own body's stores and calls, each counted at its own "
+          f"place (`calls_trans`: chains compose). Of the {calls_all - moved} call(s) that are no transfer, {stepped}"
+          + (f" ({100.0 * stepped / (calls_all - moved):.1f}%)" if calls_all - moved else "")
+          + " are calls the chain has a step for; the rest are calls of a function without a tree (an import -- the "
+          "host's function -- or a body the kernel reads no tree for: of those the chain says nothing)")
     print("   and the functions that ONLY READ (proofs/GuardPartReadOnly.v, `call_counts`: a tree with no store, no "
           "`global.set` and no call; then `calls_reads_only`: a call of one is a step of the chain that changes "
           "nothing): "
@@ -372,6 +382,8 @@ def main():
                         c[("calls", name, "refused")] += 1
                     else:
                         c[("calls", name, "still")] += 1
+            if j == "50":
+                continue                       # the free routine's body alone: asked of the count above only
             if j == "30":
                 # the comparison alone was changed (a load made a store): the insert routine and the routine that
                 # puts a key in a table, `true` as shipped, must be `false`; and the comparison still be read
