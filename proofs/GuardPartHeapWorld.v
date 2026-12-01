@@ -58,7 +58,10 @@
                         object not at the pointer the call was given.
                         And a step may be CODE THAT IS NONE OF THE ROUTINES,
                         said by what it leaves: (`CFOff`) the frontier's
-                        global, the thirteen heads and every byte from the
+                        global, every global NO BODY OF THE MODULE SETS
+                        (GuardPartGloModule.v's `never_sets`: of the module's
+                        own execution a theorem there, `module_keeps_global`),
+                        the thirteen heads and every byte from the
                         heap's base up as they were, and the word at address
                         12 and every static string of the list -- any other
                         global and any other byte under the base whatever;
@@ -106,6 +109,17 @@
                         (GuardPartHeap.v's `heap_frame`).
      module_calls_world from a world, after any such calls: a world, of the
                         objects the calls leave.
+     calls_keep_global  THE FLOOR IS ONE NUMBER: a global no body of the
+                        module sets is, after any such calls, what the chain
+                        started with.
+     calls_push_static, calls_resv_static, calls_inc_static,
+     calls_drop_static, calls_push_kept, calls_drop_kept
+                        the six steps that read a floor, THEIR FLOOR READ OF
+                        THE GLOBALS THE CHAIN STARTED WITH where no body sets
+                        that global: the step asks the pointer under (or the
+                        list not given up at) the floor's value at the start
+                        -- with `floor_at_start`, a comparison of the pointer
+                        with a constant of the module's bytes.
      module_start_calls_world
                         FROM THE MODULE'S START (GuardPartHeapStart.v: the
                         memory the data segments leave, the frontier global
@@ -121,7 +135,9 @@
    list has none, that the list's count word is one. Of a step given a
    static list: four bytes past its header under the heap's base, its length
    not more than its capacity word, that word not more than 65,524, and the
-   list under the floor's global as the step finds it. And `i32.clz`.
+   list under the floor's global as the step finds it -- or, where no body of
+   the module sets that global, as the chain started with it
+   (`calls_push_static` and its fellows). And `i32.clz`.
 
    NOT SAID: that the module's code between two calls IS a step of one of
    the four kinds (`calls_from` says what such a step leaves and takes it
@@ -157,7 +173,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut GuardPartStrictFull
   GuardPartDecEnd GuardPartStrictGrow GuardPartStrictConcat GuardPartHeap GuardPartHeapCount
   GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut GuardPartGloKept GuardPartHeapConcat GuardPartHeapGrow
-  GuardPartHeapDrop GuardPartInc GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart.
+  GuardPartHeapDrop GuardPartInc GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart GuardPartGloModule.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -667,12 +683,12 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       (forall i, (i < length bs)%nat -> mbyte mem1 (u32 l + 12 + Z.of_nat i) = nth i bs 0) ->
       calls_from mem glo os mem1 glo1 (OStat l bs :: os1)
   (* code that is none of the routines and keeps off the heap: the frontier
-     global as it was (any other global whatever), and the heads, the word at
-     address 12, every byte from the base up and the static strings of the
-     list as they were *)
+     global as it was, and every global NO BODY OF THE MODULE SETS (any other
+     global whatever), and the heads, the word at address 12, every byte from
+     the base up and the static strings of the list as they were *)
   | CFOff : forall mem1 glo1 os1 (m' g' : Z -> Z),
       calls_from mem glo os mem1 glo1 os1 ->
-      g' gl = glo1 gl ->
+      g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
       calls_from mem glo os m' g' os1
@@ -682,7 +698,7 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
      counted, and given up) *)
   | CFIn : forall mem1 glo1 os1 (m' g' : Z -> Z) o,
       calls_from mem glo os mem1 glo1 os1 ->
-      g' gl = glo1 gl ->
+      g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       In o os1 -> olive o = true ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
                  ~ (u32 (optr o) + 12 <= x < u32 (optr o) + 12 + word mem1 (u32 (optr o) + 8)) ->
@@ -694,7 +710,7 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
      word, and the bytes read from the memory left *)
   | CFSet : forall mem1 glo1 os1 (m' g' : Z -> Z) o bs',
       calls_from mem glo os mem1 glo1 os1 ->
-      g' gl = glo1 gl ->
+      g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       In o os1 -> olive o = true ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
                  ~ (u32 (optr o) + 12 <= x < u32 (optr o) + 12 + word mem1 (u32 (optr o) + 8)) -> m' x = mem1 x) ->
@@ -707,7 +723,7 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
      taken or given back -- and leaves it at least one: every object stays *)
   | CFCount : forall mem1 glo1 os1 (m' g' : Z -> Z) o,
       calls_from mem glo os mem1 glo1 os1 ->
-      g' gl = glo1 gl ->
+      g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       In o os1 -> olive o = true ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) <= x < u32 (optr o) + 4) ->
                  m' x = mem1 x) ->
@@ -810,10 +826,10 @@ Proof.
       | mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys Hc IH Hm Hina Ea Hinb Eb He Est Hal
       | mem1 glo1 os1 path e n s' r rest Hc IH Hsh He Est Hal
       | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
-      | mem1 glo1 os1 m' g' Hc IH Eg Hout Hst
-      | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst
-      | mem1 glo1 os1 m' g' o bs' Hc IH Eg Hin Hv Hout Hst Hlen' Hfit' Hbs'
-      | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst Hone
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hout Hst
+      | mem1 glo1 os1 m' g' o Hc IH Eg Ek Hin Hv Hout Hst
+      | mem1 glo1 os1 m' g' o bs' Hc IH Eg Ek Hin Hv Hout Hst Hlen' Hfit' Hbs'
+      | mem1 glo1 os1 m' g' o Hc IH Eg Ek Hin Hv Hout Hst Hone
       | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He
       | mem1 glo1 os1 ic path loc ev s' o Hc IH Hi Hin Hv El Hmax He
       | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He
@@ -1090,6 +1106,213 @@ Proof.
     exists L1, F1. rewrite Eg', Em'. exact W1.
 Qed.
 
+(* ══ THE FLOOR IS ONE NUMBER ════════════════════════════════════════════ *)
+
+(* A step that is the module's own execution keeps a global no body sets
+   (GuardPartGloModule.v). *)
+Lemma ends_keeps_global : forall uo bo wasm tbl Env Tgt g f loc m G s' path ev,
+  never_sets (module_trees wasm) g = true ->
+  ends uo bo wasm tbl Env Tgt f loc m G s' path ev -> cglo s' g = G g.
+Proof.
+  intros uo bo wasm tbl Env Tgt g f loc m G s' path ev Hn (d & fuel & tr & o & Em & Hend).
+  exact (module_keeps_global wasm g Hn uo bo tbl Env Tgt d fuel path f _ tr o s' Em Hend).
+Qed.
+
+(* After any chain of steps such a global is what the chain started with: a
+   routine's step is the module's own execution, a step of other code is
+   asked to keep it, and taking a static string into the list runs nothing. *)
+Theorem calls_keep_global : forall uo bo wasm tbl Env Tgt al gl B g,
+  never_sets (module_trees wasm) g = true ->
+  forall mem glo os mem' glo' os',
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem' glo' os' -> glo' g = glo g.
+Proof.
+  intros uo bo wasm tbl Env Tgt al gl B g Hn mem glo os mem' glo' os' Hc.
+  pose proof (ends_keeps_global uo bo wasm tbl Env Tgt g) as K.
+  induction Hc as
+    [ | mem1 glo1 os1 cs f path loc ev s' r rest Hc IH Hm He Est Hcap Hsz Hal
+      | mem1 glo1 os1 cs fs f dc ins cmp bal ra rb path loc ev s' r rest c Hc IH Hm Hcm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp dc path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp ex dc g0 path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
+      | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hl16 Hbelow Hfull Hlc Hcap65 Hal
+      | mem1 glo1 os1 cs f cp ex dc g0 gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hl16 Hbelow Hbelowd Hshort
+          Hlc Hcap65 Hal
+      | mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys Hc IH Hm Hina Ea Hinb Eb He Est Hal
+      | mem1 glo1 os1 path e n s' r rest Hc IH Hsh He Est Hal
+      | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hout Hst
+      | mem1 glo1 os1 m' g' o Hc IH Eg Ek Hin Hv Hout Hst
+      | mem1 glo1 os1 m' g' o bs' Hc IH Eg Ek Hin Hv Hout Hst Hlen' Hfit' Hbs'
+      | mem1 glo1 os1 m' g' o Hc IH Eg Ek Hin Hv Hout Hst Hone
+      | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He
+      | mem1 glo1 os1 ic path loc ev s' o Hc IH Hi Hin Hv El Hmax He
+      | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He
+      | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
+      | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He
+      | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He ].
+  - reflexivity.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - exact IH.
+  - rewrite (Ek g Hn). exact IH.
+  - rewrite (Ek g Hn). exact IH.
+  - rewrite (Ek g Hn). exact IH.
+  - rewrite (Ek g Hn). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+Qed.
+
+(* What a routine reads of its floor is of that one global. *)
+Lemma floor_same : forall (G G' : Z -> Z) g, G' g = G g ->
+  (forall l, rv_below G' g l = rv_below G g l) /\ (forall m l, list_gone G' g m l = list_gone G g m l).
+Proof.
+  intros G G' g E. split; intros; unfold list_gone, rv_below; rewrite E; reflexivity.
+Qed.
+
+(* The kernel's check of a floor (GuardPartGloModule.v's `floor_fixed`: no
+   body sets the global, and it starts as a constant between 0 and `top`)
+   makes the test of a pointer against it, in globals that hold that constant,
+   a comparison with the constant. *)
+Lemma floor_at_start : forall wasm gd top, floor_fixed wasm gd top = true ->
+  exists v, module_global wasm gd = Some v /\ 0 <= v <= top /\ never_sets (module_trees wasm) gd = true
+    /\ forall (glo : Z -> Z) l, glo gd = v -> rv_below glo gd l = (u32 l <? u32 v).
+Proof.
+  intros wasm gd top H. pose proof H as H'. unfold floor_fixed in H'. apply andb_true_iff in H'.
+  destruct H' as [Hn _].
+  destruct (proj1 (floor_fixed_keeps wasm gd top H)) as (v & Ev & Hv).
+  exists v. split; [exact Ev |]. split; [exact Hv |]. split; [exact Hn |].
+  intros glo l E. unfold rv_below. rewrite E. reflexivity.
+Qed.
+
+Section Floor.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable wasm : list Z.
+Variable tbl : list Z.
+Variable Env : list nat -> orc.
+Variable Tgt : list nat -> nat -> Z.
+Variable al gl : Z.
+Variable B : Z.
+Variable mem glo : Z -> Z.
+Variable os : list obj.
+
+(* The six steps that read a floor, the floor read OF THE GLOBALS THE CHAIN
+   STARTED WITH (`glo`), where no body of the module sets that global. *)
+
+Theorem calls_push_static : forall mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs,
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+  In ((f, al, cp, dc), true) (push8s_heap wasm cs) -> floor_of wasm dc gd ->
+  never_sets (module_trees wasm) gd = true ->
+  In (OStat (loc 0) bs) os1 ->
+  ends uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+  u32 (loc 0) + 16 <= B -> rv_below glo gd (loc 0) = true ->
+  p8_full mem1 (loc 0) = true ->
+  Z.of_nat (length bs) <= p8_cap mem1 (loc 0) -> p8_cap mem1 (loc 0) <= 65524 ->
+  al_ok uo Env gl path ev mem1 glo1 (p8_newcap mem1 (loc 0)) ->
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') (OBytes r (bs ++ le8 (loc 1)) :: os1).
+Proof.
+  intros mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc Hm Hfl Hn Hin He Est Hl16 Hbel Hfull Hlc Hcap Hal.
+  pose proof (calls_keep_global uo bo wasm tbl Env Tgt al gl B gd Hn mem glo os mem1 glo1 os1 Hc) as E.
+  refine (CFPushS uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs
+            Hc Hm Hfl Hin He Est Hl16 _ Hfull Hlc Hcap Hal).
+  rewrite (proj1 (floor_same glo glo1 gd E)). exact Hbel.
+Qed.
+
+Theorem calls_resv_static : forall mem1 glo1 os1 cs f cp ex dc g gd path loc ev s' r rest bs,
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+  In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) -> floor_of wasm dc gd ->
+  never_sets (module_trees wasm) g = true -> never_sets (module_trees wasm) gd = true ->
+  In (OStat (loc 0) bs) os1 ->
+  ends uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+  u32 (loc 0) + 16 <= B -> rv_below glo g (loc 0) = true -> rv_below glo gd (loc 0) = true ->
+  rv_short mem1 (loc 0) (loc 1) = true ->
+  Z.of_nat (length bs) <= rv_cap mem1 (loc 0) -> rv_cap mem1 (loc 0) <= 65524 ->
+  al_ok uo Env gl path ev mem1 glo1 (rv_newcap mem1 (loc 0) (loc 1)) ->
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') (OBytes r bs :: os1).
+Proof.
+  intros mem1 glo1 os1 cs f cp ex dc g gd path loc ev s' r rest bs Hc Hm Hfl Hng Hn Hin He Est Hl16 Hbelg Hbel
+         Hshort Hlc Hcap Hal.
+  pose proof (calls_keep_global uo bo wasm tbl Env Tgt al gl B gd Hn mem glo os mem1 glo1 os1 Hc) as E.
+  pose proof (calls_keep_global uo bo wasm tbl Env Tgt al gl B g Hng mem glo os mem1 glo1 os1 Hc) as Eg.
+  refine (CFResvS uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 cs f cp ex dc g gd path loc ev s' r rest
+            bs Hc Hm Hfl Hin He Est Hl16 _ _ Hshort Hlc Hcap Hal).
+  - rewrite (proj1 (floor_same glo glo1 g Eg)). exact Hbelg.
+  - rewrite (proj1 (floor_same glo glo1 gd E)). exact Hbel.
+Qed.
+
+Theorem calls_inc_static : forall mem1 glo1 os1 ic gi path loc ev s',
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+  inc_shape (module_trees wasm) ic = true -> floor_of wasm ic gi ->
+  never_sets (module_trees wasm) gi = true -> rv_below glo gi (loc 0) = true ->
+  ends uo bo wasm tbl Env Tgt ic loc mem1 glo1 s' path ev ->
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') os1.
+Proof.
+  intros mem1 glo1 os1 ic gi path loc ev s' Hc Hi Hfl Hn Hbel He.
+  pose proof (calls_keep_global uo bo wasm tbl Env Tgt al gl B gi Hn mem glo os mem1 glo1 os1 Hc) as E.
+  refine (CFIncS uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ic gi path loc ev s' Hc Hi Hfl _ He).
+  rewrite (proj1 (floor_same glo glo1 gi E)). exact Hbel.
+Qed.
+
+Theorem calls_drop_static : forall mem1 glo1 os1 dc gd path loc ev s',
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+  dec_shape (module_trees wasm) dc = true -> floor_of wasm dc gd ->
+  never_sets (module_trees wasm) gd = true -> rv_below glo gd (loc 0) = true ->
+  ends uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev ->
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') os1.
+Proof.
+  intros mem1 glo1 os1 dc gd path loc ev s' Hc Hd Hfl Hn Hbel He.
+  pose proof (calls_keep_global uo bo wasm tbl Env Tgt al gl B gd Hn mem glo os mem1 glo1 os1 Hc) as E.
+  refine (CFDropS uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 dc gd path loc ev s' Hc Hd Hfl _ He).
+  rewrite (proj1 (floor_same glo glo1 gd E)). exact Hbel.
+Qed.
+
+Theorem calls_push_kept : forall mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs,
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+  In ((f, al, cp, dc), true) (push8s_heap wasm cs) -> floor_of wasm dc gd ->
+  never_sets (module_trees wasm) gd = true ->
+  In (OBytes (loc 0) bs) os1 ->
+  ends uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
+  p8_full mem1 (loc 0) = true -> al_ok uo Env gl path ev mem1 glo1 (p8_newcap mem1 (loc 0)) ->
+  list_gone glo gd mem1 (loc 0) = false ->
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') (OBytes r (bs ++ le8 (loc 1)) :: os1).
+Proof.
+  intros mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc Hm Hfl Hn Hin He Est Hfull Hal Hkept.
+  pose proof (calls_keep_global uo bo wasm tbl Env Tgt al gl B gd Hn mem glo os mem1 glo1 os1 Hc) as E.
+  pose proof (ends_keeps_global uo bo wasm tbl Env Tgt gd f loc mem1 glo1 s' path ev Hn He) as E'.
+  rewrite E in E'.
+  refine (CFPushKept uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs
+            Hc Hm Hfl Hin He Est Hfull Hal _).
+  rewrite (proj2 (floor_same glo (cglo s') gd E')). exact Hkept.
+Qed.
+
+Theorem calls_drop_kept : forall mem1 glo1 os1 dc gd path loc ev s' o,
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+  dec_shape (module_trees wasm) dc = true -> floor_of wasm dc gd ->
+  never_sets (module_trees wasm) gd = true ->
+  In o os1 -> olive o = true -> loc 0 = optr o ->
+  list_gone glo gd mem1 (loc 0) = false ->
+  ends uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev ->
+  calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') os1.
+Proof.
+  intros mem1 glo1 os1 dc gd path loc ev s' o Hc Hd Hfl Hn Hin Hv El Hkept He.
+  pose proof (calls_keep_global uo bo wasm tbl Env Tgt al gl B gd Hn mem glo os mem1 glo1 os1 Hc) as E.
+  refine (CFDropKept uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 dc gd path loc ev s' o Hc Hd Hfl Hin Hv
+            El _ He).
+  rewrite (proj2 (floor_same glo glo1 gd E)). exact Hkept.
+Qed.
+
+End Floor.
+
 (* ══ FROM THE MODULE'S START ═══════════════════════════════════════════ *)
 
 Theorem module_start_calls_world : forall wasm al,
@@ -1126,4 +1349,14 @@ Print Assumptions world_add_past.
 Print Assumptions nth_map_seq.
 Print Assumptions holds_cat.
 Print Assumptions module_calls_world.
+Print Assumptions ends_keeps_global.
+Print Assumptions calls_keep_global.
+Print Assumptions floor_same.
+Print Assumptions floor_at_start.
+Print Assumptions calls_push_static.
+Print Assumptions calls_resv_static.
+Print Assumptions calls_inc_static.
+Print Assumptions calls_drop_static.
+Print Assumptions calls_push_kept.
+Print Assumptions calls_drop_kept.
 Print Assumptions module_start_calls_world.
