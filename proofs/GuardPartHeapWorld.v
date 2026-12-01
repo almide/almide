@@ -77,7 +77,14 @@
                         BLOCK UP on an object of the list (`CFDrop`: a
                         function `dec_shape` answers `true` for): the object
                         is no object after; its block is free or stays live
-                        as its count and the floor say.
+                        as its count and the floor say. Or a call of THE
+                        ROUTINE THAT TAKES A REFERENCE (a function
+                        `inc_shape` answers `true` for, GuardPartInc.v): on
+                        a live object of the list whose count is not the
+                        largest a word holds (`CFInc`: the count one more,
+                        every object staying), or on a pointer under the
+                        floor that routine tests (`CFIncS`: nothing is
+                        written).
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -137,7 +144,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut GuardPartStrictFull
   GuardPartDecEnd GuardPartStrictGrow GuardPartStrictConcat GuardPartHeap GuardPartHeapCount
   GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut GuardPartGloKept GuardPartHeapConcat GuardPartHeapGrow
-  GuardPartHeapDrop GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart.
+  GuardPartHeapDrop GuardPartInc GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -662,7 +669,25 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       dec_shape (module_trees wasm) dc = true ->
       In o os1 -> olive o = true -> loc 0 = optr o ->
       ends dc loc mem1 glo1 s' path ev ->
-      calls_from mem glo os (cmem s') (cglo s') (others (optr o) os1).
+      calls_from mem glo os (cmem s') (cglo s') (others (optr o) os1)
+  (* the routine that TAKES A REFERENCE, called on a live object of the
+     list: the count of its block one more (GuardPartInc.v); every object
+     stays *)
+  | CFInc : forall mem1 glo1 os1 ic path loc ev s' o,
+      calls_from mem glo os mem1 glo1 os1 ->
+      inc_shape (module_trees wasm) ic = true ->
+      In o os1 -> olive o = true -> loc 0 = optr o ->
+      word mem1 (u32 (optr o)) < 4294967295 ->
+      ends ic loc mem1 glo1 s' path ev ->
+      calls_from mem glo os (cmem s') (cglo s') os1
+  (* the same routine called on a pointer under the floor it tests (static
+     data): nothing is written *)
+  | CFIncS : forall mem1 glo1 os1 ic gi path loc ev s',
+      calls_from mem glo os mem1 glo1 os1 ->
+      inc_shape (module_trees wasm) ic = true -> floor_of wasm ic gi ->
+      rv_below glo1 gi (loc 0) = true ->
+      ends ic loc mem1 glo1 s' path ev ->
+      calls_from mem glo os (cmem s') (cglo s') os1.
 
 End Calls.
 
@@ -705,7 +730,9 @@ Proof.
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst
       | mem1 glo1 os1 m' g' l bs bs' Hc IH Eg Hin Hout Hst Hlen' Hfit' Hbs'
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst Hone
-      | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He ];
+      | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He
+      | mem1 glo1 os1 ic path loc ev s' o Hc IH Hi Hin Hv El Hmax He
+      | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -901,6 +928,30 @@ Proof.
     rewrite Eg'. rewrite <- El.
     refine (world_less B L1 _ F' mem1 _ _ os1 (loc 0) cq Hos H12 Inv' Hcn' _ Hkeep Hlow).
     intros x Hx Nx. split; [exact Hx | intros _; exact Nx].
+  - (* a reference taken *)
+    destruct (IH L F W) as (L1 & F1 & W1).
+    pose proof W1 as (Inv & Hcn & H12 & Hos).
+    destruct (obj_blk B L1 mem1 o (Hos o Hin) Hv) as (cq & Hl0).
+    destruct (module_inc_heap wasm ic Hi) as (gi & _ & Inc).
+    rewrite <- El in Hl0, Hmax.
+    destruct (Inc uo bo tbl Env Tgt B L1 F1 cq (u32 (glo1 gl)) path loc mem1 glo1 ev Inv Hcn Hl0 Hmax)
+      as (d' & tr' & o' & s2 & Fu & HF & Hend' & Eg' & _ & _ & Hfr & Hw).
+    pose proof (ends_same uo bo wasm tbl Env Tgt ic loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    exists L1, F1. rewrite Eg'.
+    refine (world_count B L1 F1 mem1 (cmem s') _ os1 (loc 0) cq W1 Hl0 _ _ _).
+    + intros x _ Nx. exact (Hfr x Nx).
+    + intros l bs x Hino Hx. apply Hfr.
+      pose proof (Hos (OStat l bs) Hino) as Hst. cbn [obj_ok] in Hst. destruct Hst as (_ & Hend & _).
+      pose proof Inv as (_ & _ & _ & Hib & _).
+      destruct (Hib (u32 (loc 0), cq) (or_introl Hl0)) as (_ & B0 & _). cbn [fst snd] in B0. lia.
+    + rewrite Hw. pose proof (Hcn _ Hl0) as H1. cbn [fst] in H1. destruct (rv_below glo1 gi (loc 0)); lia.
+  - (* the same, under the floor: nothing written *)
+    destruct (IH L F W) as (L1 & F1 & W1).
+    destruct (module_inc_runs wasm ic Hi) as (gi' & Fl' & Runs).
+    pose proof (floor_one wasm ic gi' gi Fl' Hfl) as ->.
+    destruct (Runs uo bo tbl Env Tgt path loc mem1 glo1 ev) as (d' & tr' & o' & s2 & Fu & HF & Hend' & Eg' & Em').
+    pose proof (ends_same uo bo wasm tbl Env Tgt ic loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    exists L1, F1. rewrite Eg', Em'. unfold inc_end. rewrite Hbel. exact W1.
 Qed.
 
 (* ══ FROM THE MODULE'S START ═══════════════════════════════════════════ *)

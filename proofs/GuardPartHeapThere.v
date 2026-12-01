@@ -10,11 +10,12 @@
    result the step names.
 
      there_new, there_put, there_push, there_resv, there_cat, there_alloc,
-     there_drop, there_push_static, there_resv_static
+     there_drop, there_push_static, there_resv_static, there_inc
                  of the empty table, the put, the push, the routine that
                  keeps room, the join, the allocator itself, the routine
-                 that gives a block up, and the two list routines given a
-                 static list.
+                 that gives a block up, the two list routines given a
+                 static list, and the routine that takes a reference (from
+                 ANY state: it asks nothing).
 
    So with `module_calls_world` (a world again after the step): from the
    module's start, a chain of such calls can be gone on with for as long as
@@ -42,7 +43,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartDecEnd GuardPartStrictGrow GuardPartStrictConcat GuardPartHeap GuardPartHeapCount
   GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut GuardPartGloKept GuardPartHeapConcat GuardPartHeapGrow
   GuardPartHeapDrop GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart
-  GuardPartHeapDrop GuardPartHeapWorld.
+  GuardPartHeapDrop GuardPartInc GuardPartHeapWorld.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -186,6 +187,16 @@ Proof using Hclz.
   exists s2. exists d', Fu, tr', o'. split; [exact (HF Fu (Nat.le_refl Fu)) | exact Hend'].
 Qed.
 
+Theorem there_inc : forall ic path loc mem glo ev,
+  inc_shape (module_trees wasm) ic = true ->
+  exists s', ends uo bo wasm tbl Env Tgt ic loc mem glo s' path ev.
+Proof.
+  intros ic path loc mem glo ev Hi.
+  destruct (module_inc_runs wasm ic Hi) as (gi & _ & Runs).
+  destruct (Runs uo bo tbl Env Tgt path loc mem glo ev) as (d' & tr' & o' & s2 & Fu & HF & Hend' & _).
+  exists s2. exists d', Fu, tr', o'. split; [exact (HF Fu (Nat.le_refl Fu)) | exact Hend'].
+Qed.
+
 Theorem there_push_static : forall cs f cp dc gd B L F mem glo os path loc ev bs,
   In ((f, al, cp, dc), true) (push8s_heap wasm cs) -> floor_of wasm dc gd ->
   world B L F mem (u32 (glo gl)) os -> In (OStat (loc 0) bs) os ->
@@ -243,3 +254,4 @@ Print Assumptions there_alloc.
 Print Assumptions there_drop.
 Print Assumptions there_push_static.
 Print Assumptions there_resv_static.
+Print Assumptions there_inc.
