@@ -757,13 +757,18 @@ def main():
                       "the state at the end and EXACTLY the calls made, with the values, memory and count of calls at "
                       "each; its two callees are, by the module's bytes, the two rotations of row 1t -- and in an execution "
                       "that FOLLOWS those two calls (GuardPartBalExec.v, `bal_turns`) the memory at the end is the "
-                      "rotations' own, no call's answer left in it. insert, ONE LEVEL of it: a node of 0 "
+                      "rotations' own, no call's answer left in it. insert, one level of it: a node of 0 "
                       "takes the next slot (count, entry, no children, height 1) and returns it; else one call of the "
                       "comparison, one of ITSELF on the left or right child by its sign, the answer stored in that "
                       "field, and the balancing routine's answer on (table, node) returned; its last callee is, by the "
                       "module's bytes, the routine of row 1b. Both end in a state with more fuel than they have "
-                      "instructions. NOT SAID: what a call does (on the reference run a call returns anything and "
-                      "leaves any memory): nothing about the tree after a whole insertion, or how deep it calls itself")
+                      "instructions. And THE WHOLE INSERTION (GuardPartInsWhole.v, `ins_keeps`), in an execution that "
+                      "follows its calls however deep -- itself by induction, the balancing routine and its rotations by "
+                      "their own runs, the comparison a function of the module that holds no store, no copy and no call: "
+                      "of the bytes of the slots' entry words it writes ONE slot's, the slot the count names once it is "
+                      "one more, with the entry it was called with; every other such byte is as it was. No premise on the "
+                      "table. NOT SAID: that the tree is balanced or ordered after, or the new slot reachable; the child, "
+                      "height and count words beyond one level; that an insertion ends")
                 print("   1a, 1m, 1v  proofs/GuardPartPush8.v, GuardPartMSet.v, GuardPartResv.v, the same way (no loop; the state "
                       "at the end and EXACTLY the calls made, with the values, memory and count of calls at each; a run with "
                       "more fuel than instructions does not stop for want of it). add: with eight bytes of room it stores the "
@@ -779,9 +784,14 @@ def main():
                       "when the block the allocator answered lies with the room asked in the address space and apart "
                       "from the old elements: the memory handed on holds in that block, from +12, the old block's "
                       "elements as the allocator's call left them, (add) after them the value's eight bytes, and at +4 "
-                      "the length, every other byte as the allocator's call left it. key is ONE LEVEL: its call of the "
-                      "insert routine answers anything. NOT SAID: that the allocator answers such a block; what it left "
-                      "of the old block; what the other calls do")
+                      "the length, every other byte as the allocator's call left it. For key, its call of the insert "
+                      "routine followed (`mset_keeps`): of the bytes of the entry words of the table it goes on with -- "
+                      "the one it was called with when there was room; else the block the allocator answered, in the "
+                      "memory the call that gives the old one up left -- it writes one slot's, with the entry. NOT SAID: "
+                      "that the allocator answers such a block; what it left of the old block; what the other calls do. For rows "
+                      "1b, 1i and 1m the kernel compares the module's tree with the proved one UP TO the bytes the "
+                      "instructions start at (GuardPartRepos.v: a call index of two bytes moves the later instructions; "
+                      "the reference run uses those bytes only to label the trace, `run_repos`)")
                 print("   1o      proofs/GuardPartCmp.v (through GuardPartFuel.v: more fuel changes nothing a run did not stop for, so "
                       "there is ONE run; a loop is followed forwards, round by round). order: from an empty stack the "
                       "routine HAS a run that ends in a state, with one value -- by the first index below the shorter "
@@ -840,9 +850,9 @@ def main():
                                 ("1t a rotation's body, on the reference run", turned),
                                 ("1s the body a string is printed through, on the reference run", said),
                                 ("1b the balancing routine's body, on the reference run", balanced),
-                                ("1i the insert routine's body, ONE LEVEL, on the reference run", inserted),
+                                ("1i the insert routine's body, on the reference run", inserted),
                                 ("1a the eight-byte add's body, on the reference run", pushed),
-                                ("1m the keyed table's put, ONE LEVEL, on the reference run", keyed),
+                                ("1m the keyed table's put, its body on the reference run", keyed),
                                 ("1v the list's make-room, its body on the reference run", roomed),
                                 ("1o the strings' order, its body on the reference run", ordered),
                                 ("1R a release routine, its layout the emitter's record", agreed),
@@ -875,11 +885,11 @@ def main():
                       f"handed on with the copying routine followed into its own run, under a premise on the allocator's "
                       f"answer): {len(six)} of {total} ({pct(len(six), total)}); parts {len(six & parts)} of {len(parts)} "
                       f"({pct(len(six & parts), len(parts))})")
-                steps = inserted | keyed
-                print(f"   rows 1i and 1m, APART and in neither line above (ONE LEVEL of the routine: what it writes and hands "
-                      f"on, every call answering anything -- not a statement of what an insertion leaves): {len(steps)} of "
-                      f"{total} ({pct(len(steps), total)}); parts {len(steps & parts)} of {len(parts)} "
-                      f"({pct(len(steps & parts), len(parts))})")
+                eight = six | inserted | keyed
+                print(f"   with rows 1i and 1m added too (the whole insertion, its calls followed however deep, stated of the "
+                      f"bytes of the slots' entry words: one slot's written, with the entry, every other as it was -- not of "
+                      f"the tree's shape): {len(eight)} of {total} ({pct(len(eight), total)}); parts {len(eight & parts)} of "
+                      f"{len(parts)} ({pct(len(eight & parts), len(parts))})")
                 with_r = bodies | agreed | laid
                 print(f"   with rows 1R and 1r added (a third kind: the family's theorem in the spine's kind of small language, the "
                       f"last reference specified by a layout read from the body itself): {len(with_r)} of {total} "

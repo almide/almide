@@ -18,7 +18,7 @@
    is answered, not followed), so what every run does is what
    GuardPartEval.v's `evals` computes of it:
 
-     ins_ends    of every run from an empty stack that ends in a state: the
+     ins_ends    of every run that ends in a state, from whatever stack: the
                  state, and exactly which calls were made -- at each the
                  values handed, the memory and the count of calls there.
      ins_halts   with more fuel than it has instructions, the run ends in a
@@ -32,7 +32,8 @@ From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
   GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec
-  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartBal.
+  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartRepos
+  GuardPartBal.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -89,7 +90,7 @@ Variable O : orc.
 (* One side: the call of itself at byte `q` (the other side's is at `q'`) on
    the node's child at `fld`, its answer stored in that field; then the
    balancing routine on the node. *)
-Definition ins_side (fld : Z) (q q' : nat) (loc : Z -> Z) (ev : nat) (tr : trace) (o : outcome) (s' : cst) : Prop :=
+Definition ins_side (st : list Z) (fld : Z) (q q' : nat) (loc : Z -> Z) (ev : nat) (tr : trace) (o : outcome) (s' : cst) : Prop :=
   let t := loc 0 in
   let x := loc 1 in
   map cstk (calls_at tr q)
@@ -97,25 +98,25 @@ Definition ins_side (fld : Z) (q q' : nat) (loc : Z -> Z) (ev : nat) (tr : trace
   /\ map cmem (calls_at tr q) = [omem O ev]
   /\ map cev (calls_at tr q) = [S ev]
   /\ calls_at tr q' = []
-  /\ map cstk (calls_at tr 194) = [[x; t]]
+  /\ map cstk (calls_at tr 194) = [x :: t :: st]
   /\ map cmem (calls_at tr 194) = [mstore (omem O (S ev)) 4 (u32 (slot t x) + fld) (oval O (S ev) 0%nat)]
   /\ map cev (calls_at tr 194) = [S (S ev)]
-  /\ o = ONext s' /\ cstk s' = [oval O (S (S ev)) 0%nat] /\ cmem s' = omem O (S (S ev))
+  /\ o = ONext s' /\ cstk s' = oval O (S (S ev)) 0%nat :: st /\ cmem s' = omem O (S (S ev))
   /\ cglo s' = oglo O (S (S ev)) /\ cev s' = S (S (S ev)).
 
-Definition ins_post (loc mem glo : Z -> Z) (ev : nat) (tr : trace) (o : outcome) (s' : cst) : Prop :=
+Definition ins_post (st : list Z) (loc mem glo : Z -> Z) (ev : nat) (tr : trace) (o : outcome) (s' : cst) : Prop :=
   let t := loc 0 in
   let x := loc 1 in
   if u32 x =? 0 then
     o = ORet s' /\ cstk s' = [ins_n mem t] /\ cmem s' = ins_leaf mem t (loc 5) /\ cglo s' = glo /\ cev s' = ev
     /\ calls_at tr 109 = [] /\ calls_at tr 147 = [] /\ calls_at tr 184 = [] /\ calls_at tr 194 = []
   else
-    map cstk (calls_at tr 109) = [[ins_key mem t x (loc 2) (loc 3) (loc 4); loc 6]]
+    map cstk (calls_at tr 109) = [ins_key mem t x (loc 2) (loc 3) (loc 4) :: loc 6 :: st]
     /\ map cmem (calls_at tr 109) = [mem]
     /\ map cev (calls_at tr 109) = [ev]
     /\ (if s32 (oval O ev 0%nat) <? s32 0
-        then ins_side 40 147 184 loc ev tr o s'
-        else ins_side 44 184 147 loc ev tr o s').
+        then ins_side st 40 147 184 loc ev tr o s'
+        else ins_side st 44 184 147 loc ev tr o s').
 
 Ltac ev_norm :=
   cbv beta iota zeta delta [evals eval1 ins_tree node_run no_body pstep1 snd fst cstk cloc cmem cglo cev with_stk
@@ -143,27 +144,27 @@ Ltac leaf :=
   ev_norm; repeat split.
 
 Theorem ins_ends : forall cmp self bal f s tr o,
-  run uo bo O f (ins_tree cmp self bal) s = (tr, o) -> cstk s = [] ->
-  forall s', outst o s' -> ins_post (cloc s) (cmem s) (cglo s) (cev s) tr o s'.
+  run uo bo O f (ins_tree cmp self bal) s = (tr, o) ->
+  forall s', outst o s' -> ins_post (cstk s) (cloc s) (cmem s) (cglo s) (cev s) tr o s'.
 Proof.
-  intros cmp self bal f [loc stk mem glo ev] tr o E Hs s' Hs'. cbn [cstk] in Hs. subst stk.
+  intros cmp self bal f [loc stk mem glo ev] tr o E s' Hs'.
   assert (Ho : o <> OFuel) by (intros ->; exact Hs').
   pose proof (run_evals uo bo O f (ins_tree cmp self bal) _ tr o
                 (eq_refl : loopfree (ins_tree cmp self bal) = true) E Ho) as Ev.
-  clear E Ho. cbn [cloc cmem cglo cev]. revert Ev. ev_norm.
+  clear E Ho. cbn [cstk cloc cmem cglo cev]. revert Ev. ev_norm.
   split_on (u32 (loc 1) =? 0).
   - leaf.
   - split_on (s32 (oval O ev 0%nat) <? s32 0); leaf.
 Qed.
 
-(* With more fuel than its 104 instructions, a run from an empty stack ends in
-   a state: at its end, or in its return. *)
-Theorem ins_halts : forall cmp self bal s, cstk s = [] ->
+(* With more fuel than the 104 its tree weighs, a run ends in a state: at its
+   end, or in its return. *)
+Theorem ins_halts : forall cmp self bal s,
   forall f, (104 < f)%nat ->
   exists tr s', run uo bo O f (ins_tree cmp self bal) s = (tr, ONext s')
                 \/ run uo bo O f (ins_tree cmp self bal) s = (tr, ORet s').
 Proof.
-  intros cmp self bal [loc stk mem glo ev] Hs f Hf. cbn [cstk] in Hs. subst stk.
+  intros cmp self bal [loc stk mem glo ev] f Hf.
   rewrite (evals_run uo bo O f (ins_tree cmp self bal) _ (eq_refl : loopfree (ins_tree cmp self bal) = true) Hf).
   ev_norm.
   split_on (u32 (loc 1) =? 0).
@@ -182,21 +183,27 @@ Print Assumptions ins_halts.
    child is `f` itself, and the one it calls last IS the balancing routine
    of GuardPartBal.v (whose two are the rotations of GuardPartRot.v). *)
 Definition module_inss (wasm : list Z) (f cmp bal ra rb : Z) : Prop :=
-  module_tree wasm f = Some (ins_tree cmp f bal) /\ module_bals wasm bal ra rb.
+  (exists rho, module_tree wasm f = Some (repos rho (ins_tree cmp f bal))) /\ module_bals wasm bal ra rb.
 
 Theorem module_ins_ends : forall wasm f cmp bal ra rb,
   module_inss wasm f cmp bal ra rb ->
   forall tree, module_tree wasm f = Some tree ->
   forall uo bo O fuel s,
-    cstk s = [] ->
     (forall tr o, run uo bo O fuel tree s = (tr, o) ->
-       forall s', outst o s' -> ins_post O (cloc s) (cmem s) (cglo s) (cev s) tr o s')
+       forall s', outst o s' ->
+       exists rho tr0, tr = map (rl rho) tr0
+                       /\ ins_post O (cstk s) (cloc s) (cmem s) (cglo s) (cev s) tr0 o s')
     /\ ((104 < fuel)%nat ->
         exists tr s', run uo bo O fuel tree s = (tr, ONext s') \/ run uo bo O fuel tree s = (tr, ORet s')).
 Proof.
-  intros wasm f cmp bal ra rb [Ht _] tree Ht' uo bo O fuel s Hs. rewrite Ht in Ht'. injection Ht' as <-. split.
-  - intros tr o E s' Hs'. exact (ins_ends uo bo O cmp f bal fuel s tr o E Hs s' Hs').
-  - intros Hf. exact (ins_halts uo bo O cmp f bal s Hs fuel Hf).
+  intros wasm f cmp bal ra rb [(rho & Ht) _] tree Ht' uo bo O fuel s.
+  assert (Et : tree = repos rho (ins_tree cmp f bal)) by (rewrite Ht in Ht'; congruence). subst tree. split.
+  - intros tr o E s' Hs'. rewrite run_repos in E.
+    destruct (run uo bo O fuel (ins_tree cmp f bal) s) as [tr0 o0] eqn:E0. injection E as <- <-.
+    exists rho, tr0. split; [reflexivity | exact (ins_ends uo bo O cmp f bal fuel s tr0 o0 E0 s' Hs')].
+  - intros Hf. rewrite run_repos.
+    destruct (ins_halts uo bo O cmp f bal s fuel Hf) as (tr0 & s0 & [E | E]); rewrite E; cbv beta iota;
+      eexists; eexists; [left | right]; reflexivity.
 Qed.
 
 (* A candidate: the function, the comparison it calls, the balancing routine,
@@ -209,7 +216,7 @@ Definition inss_all (wasm : list Z) (cs : list icand) : list (icand * bool) :=
               (0 <=? g) && match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => match c with
                 | (f, cmp, bal, ra, rb) =>
-                    (c, same (ins_tree cmp f bal) f && same (bal_tree ra rb) bal
+                    (c, same_upto MT (ins_tree cmp f bal) f && same_upto MT (bal_tree ra rb) bal
                         && same (rot_tree 44 40) ra && same (rot_tree 40 44) rb)
                 end) cs.
 
@@ -221,7 +228,7 @@ Proof.
   injection E as -> -> -> -> -> E.
   apply andb_true_iff in E. destruct E as [E E4]. apply andb_true_iff in E. destruct E as [E E3].
   apply andb_true_iff in E. destruct E as [E1 E2].
-  split; [exact (tab_is wasm f _ E1) |]. split; [exact (tab_is wasm bal _ E2) |]. split.
+  split; [exact (same_upto_is wasm _ f E1) |]. split; [exact (same_upto_is wasm _ bal E2) |]. split.
   - split; [left; reflexivity | exact (tab_is wasm ra _ E3)].
   - split; [right; reflexivity | exact (tab_is wasm rb _ E4)].
 Qed.

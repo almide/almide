@@ -30,8 +30,8 @@ From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
   GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec
-  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartBal
-  GuardPartIns.
+  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartRepos
+  GuardPartBal GuardPartIns.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -163,7 +163,7 @@ Print Assumptions mset_halts.
    IS the insert routine of GuardPartIns.v (with its comparison, its
    balancing routine, and that routine's two rotations). *)
 Definition module_msets (wasm : list Z) (f al dc ins cmp bal ra rb : Z) : Prop :=
-  module_tree wasm f = Some (mset_tree al dc ins) /\ module_inss wasm ins cmp bal ra rb.
+  (exists rho, module_tree wasm f = Some (repos rho (mset_tree al dc ins))) /\ module_inss wasm ins cmp bal ra rb.
 
 Theorem module_mset_ends : forall wasm f al dc ins cmp bal ra rb,
   module_msets wasm f al dc ins cmp bal ra rb ->
@@ -171,13 +171,18 @@ Theorem module_mset_ends : forall wasm f al dc ins cmp bal ra rb,
   forall uo bo O fuel s,
     cstk s = [] ->
     (forall tr o, run uo bo O fuel tree s = (tr, o) ->
-       forall s', outst o s' -> mset_post O (cloc s) (cmem s) (cglo s) (cev s) tr o s')
+       forall s', outst o s' ->
+       exists rho tr0, tr = map (rl rho) tr0 /\ mset_post O (cloc s) (cmem s) (cglo s) (cev s) tr0 o s')
     /\ ((68 < fuel)%nat -> exists tr s', run uo bo O fuel tree s = (tr, ONext s')).
 Proof.
-  intros wasm f al dc ins cmp bal ra rb [Ht _] tree Ht' uo bo O fuel s Hs. rewrite Ht in Ht'.
-  injection Ht' as <-. split.
-  - intros tr o E s' Hs'. exact (mset_ends uo bo O al dc ins fuel s tr o E Hs s' Hs').
-  - intros Hf. exact (mset_halts uo bo O al dc ins s Hs fuel Hf).
+  intros wasm f al dc ins cmp bal ra rb [(rho & Ht) _] tree Ht' uo bo O fuel s Hs.
+  assert (Et : tree = repos rho (mset_tree al dc ins)) by (rewrite Ht in Ht'; congruence). subst tree. split.
+  - intros tr o E s' Hs'. rewrite run_repos in E.
+    destruct (run uo bo O fuel (mset_tree al dc ins) s) as [tr0 o0] eqn:E0. injection E as <- <-.
+    exists rho, tr0. split; [reflexivity | exact (mset_ends uo bo O al dc ins fuel s tr0 o0 E0 Hs s' Hs')].
+  - intros Hf. rewrite run_repos.
+    destruct (mset_halts uo bo O al dc ins s Hs fuel Hf) as (tr0 & s0 & E). rewrite E. cbv beta iota.
+    eexists. eexists. reflexivity.
 Qed.
 
 (* A candidate: the function; the allocator, the routine that gives a block
@@ -191,7 +196,8 @@ Definition msets_all (wasm : list Z) (cs : list mcand) : list (mcand * bool) :=
               (0 <=? g) && match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => match c with
                 | (f, al, dc, ins, cmp, bal, ra, rb) =>
-                    (c, same (mset_tree al dc ins) f && same (ins_tree cmp ins bal) ins && same (bal_tree ra rb) bal
+                    (c, same_upto MT (mset_tree al dc ins) f && same_upto MT (ins_tree cmp ins bal) ins
+                        && same_upto MT (bal_tree ra rb) bal
                         && same (rot_tree 44 40) ra && same (rot_tree 40 44) rb)
                 end) cs.
 
@@ -203,8 +209,8 @@ Proof.
   injection E as -> -> -> -> -> -> -> -> E.
   apply andb_true_iff in E. destruct E as [E E5]. apply andb_true_iff in E. destruct E as [E E4].
   apply andb_true_iff in E. destruct E as [E E3]. apply andb_true_iff in E. destruct E as [E1 E2].
-  split; [exact (tab_is wasm f _ E1) |]. split; [exact (tab_is wasm ins _ E2) |].
-  split; [exact (tab_is wasm bal _ E3) |]. split.
+  split; [exact (same_upto_is wasm _ f E1) |]. split; [exact (same_upto_is wasm _ ins E2) |].
+  split; [exact (same_upto_is wasm _ bal E3) |]. split.
   - split; [left; reflexivity | exact (tab_is wasm ra _ E4)].
   - split; [right; reflexivity | exact (tab_is wasm rb _ E5)].
 Qed.

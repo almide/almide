@@ -11,7 +11,7 @@
    two rotations of GuardPartRot.v (their trees, and so their theorem
    `rot_ends_on`):
 
-     bal_turns    from an empty stack, a state it ends in holds a memory
+     bal_turns    from whatever stack, a state it ends in holds a memory
                   that no call's answer is left in: the node's height
                   written; and, when the node leans by more than one, the
                   one rotation applied to the child that leans the other way
@@ -28,7 +28,8 @@ From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
   GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec
-  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartBal.
+  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartRepos
+  GuardPartBal.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -75,11 +76,11 @@ Lemma call_rot : forall d a b Or c y n t rest,
   ((2 <= length (cstk y))%nat
    /\ ((0 <= c
         /\ exists O' fuel' s' tr' o' sf,
-             exec_r uo bo trees tbl (S d) c O' fuel' s' tr' o'
+             exec_r uo bo trees tbl d c O' fuel' s' tr' o'
              /\ entered 2 y s' /\ outst o' sf /\ handed_back Or 1 y sf)
        \/ (c < 0
            /\ exists t0 O' fuel' s' tr' o' sf,
-                In t0 tbl /\ exec_r uo bo trees tbl (S d) t0 O' fuel' s' tr' o'
+                In t0 tbl /\ exec_r uo bo trees tbl d t0 O' fuel' s' tr' o'
                 /\ cmem s' = cmem y /\ cglo s' = cglo y /\ outst o' sf
                 /\ omem Or (cev y) = cmem sf /\ oglo Or (cev y) = cglo sf)
        \/ (0 <= c /\ trees c = None /\ oglo Or (cev y) = cglo y))) ->
@@ -89,6 +90,7 @@ Lemma call_rot : forall d a b Or c y n t rest,
 Proof.
   intros d a b Or c y n t rest Hc Hc0 Hy [_ [H | [H | H]]].
   - destruct H as (_ & O' & fuel' & s' & tr' & o' & sf & He & Hent & Hsf & Hback).
+    destruct d as [|d]; [destruct He |].
     cbn [exec_r] in He. destruct He as (tree & Ht & Hrun & _). rewrite Hc in Ht. injection Ht as <-.
     destruct Hent as (Em & Eg & El). destruct Hback as (Bm & Bg & Bv).
     destruct (rot_ends_on uo bo O' a b fuel' s' tr' o' Hrun sf Hsf) as (Rs & Rm & Rg & _).
@@ -103,7 +105,7 @@ Proof.
 Qed.
 
 (* What an execution that follows the two rotations leaves. *)
-Definition bal_turned (loc mem glo : Z -> Z) (o : outcome) (s' : cst) : Prop :=
+Definition bal_turned (st : list Z) (loc mem glo : Z -> Z) (o : outcome) (s' : cst) : Prop :=
   let t := loc 0 in
   let x := loc 1 in
   let m1 := bal_m1 mem t x in
@@ -120,7 +122,7 @@ Definition bal_turned (loc mem glo : Z -> Z) (o : outcome) (s' : cst) : Prop :=
              else m1 in
     o = ORet s' /\ cstk s' = [rot_y 44 M t x] /\ cmem s' = rot_mem 44 40 M t x /\ cglo s' = glo
   else
-    o = ONext s' /\ cstk s' = [x] /\ cmem s' = m1 /\ cglo s' = glo.
+    o = ONext s' /\ cstk s' = x :: st /\ cmem s' = m1 /\ cglo s' = glo.
 
 (* One side, both ways: `c1` the rotation called on the child (bringing up
    the child's child at `a1`), `c2` the one called on the node. *)
@@ -129,11 +131,11 @@ Lemma turn_followed : forall d Or ra rb tr o s' lean off q1 q2 q3 q4 c1 c2 a1 lo
      (np <= length (cstk y))%nat
      /\ ((0 <= x
           /\ exists O' fuel' s'' tr' o' sf,
-               exec_r uo bo trees tbl (S d) x O' fuel' s'' tr' o'
+               exec_r uo bo trees tbl d x O' fuel' s'' tr' o'
                /\ entered np y s'' /\ outst o' sf /\ handed_back Or nr y sf)
          \/ (x < 0
              /\ exists t0 O' fuel' s'' tr' o' sf,
-                  In t0 tbl /\ exec_r uo bo trees tbl (S d) t0 O' fuel' s'' tr' o'
+                  In t0 tbl /\ exec_r uo bo trees tbl d t0 O' fuel' s'' tr' o'
                   /\ cmem s'' = cmem y /\ cglo s'' = cglo y /\ outst o' sf
                   /\ omem Or (cev y) = cmem sf /\ oglo Or (cev y) = cglo sf)
          \/ (0 <= x /\ trees x = None /\ oglo Or (cev y) = cglo y))) ->
@@ -169,22 +171,23 @@ Proof.
     rewrite Hg. exact B2.
 Qed.
 
-Theorem bal_turns : forall f ra rb d Or fuel s tr o,
-  trees f = Some (bal_tree ra rb) -> trees ra = Some (rot_tree 44 40) -> trees rb = Some (rot_tree 40 44) ->
+Theorem bal_turns : forall rho f ra rb d Or fuel s tr o,
+  trees f = Some (repos rho (bal_tree ra rb)) -> trees ra = Some (rot_tree 44 40) -> trees rb = Some (rot_tree 40 44) ->
   0 <= ra -> 0 <= rb ->
-  exec_r uo bo trees tbl (S (S d)) f Or fuel s tr o -> cstk s = [] ->
-  forall s', outst o s' -> bal_turned (cloc s) (cmem s) (cglo s) o s'.
+  exec_r uo bo trees tbl (S d) f Or fuel s tr o ->
+  forall s', outst o s' -> bal_turned (cstk s) (cloc s) (cmem s) (cglo s) o s'.
 Proof.
-  intros f ra rb d Or fuel s tr o Hf Ha Hb Ha0 Hb0 He Hs s' Hs'.
-  cbn [exec_r] in He. destruct He as (tree & Ht & Hrun & Hcalls). rewrite Hf in Ht. injection Ht as <-.
-  pose proof (bal_ends uo bo Or ra rb fuel s tr o Hrun Hs s' Hs') as P.
+  intros rho f ra rb d Or fuel s tr o Hf Ha Hb Ha0 Hb0 He s' Hs'.
+  destruct (exec_r_repos uo bo trees tbl rho (bal_tree ra rb) d f Or fuel s tr o Hf eq_refl He)
+    as (tr0 & Hrun & Hcalls).
+  pose proof (bal_ends uo bo Or ra rb fuel s tr0 o Hrun s' Hs') as P.
   unfold bal_post in P. unfold bal_turned. cbv zeta in P |- *.
   destruct (heavy_l (cmem s) (cloc s 0) (cloc s 1)).
-  - exact (turn_followed d Or ra rb tr o s' _ 40 186%nat 196%nat 275%nat 285%nat ra rb 44 _ _ _ _ Hcalls
+  - exact (turn_followed d Or ra rb tr0 o s' _ 40 186%nat 196%nat 275%nat 285%nat ra rb 44 _ _ _ _ Hcalls
              ltac:(rewrite bal_calls; cbn [In]; tauto) ltac:(rewrite bal_calls; cbn [In]; tauto)
              Ha Hb Ha0 Hb0 P).
   - destruct (heavy_r (cmem s) (cloc s 0) (cloc s 1)).
-    + exact (turn_followed d Or ra rb tr o s' _ 44 275%nat 285%nat 186%nat 196%nat rb ra 40 _ _ _ _ Hcalls
+    + exact (turn_followed d Or ra rb tr0 o s' _ 44 275%nat 285%nat 186%nat 196%nat rb ra 40 _ _ _ _ Hcalls
                ltac:(rewrite bal_calls; cbn [In]; tauto) ltac:(rewrite bal_calls; cbn [In]; tauto)
                Hb Ha Hb0 Ha0 P).
     + destruct P as (Ho & Hst & Hm & Hg & _). repeat split; assumption.
@@ -198,21 +201,21 @@ Print Assumptions bal_turns.
 
 (* Of a function the list `bals_all` answers `true` for: in an execution of
    the module -- its trees the ones the kernel reads from its bytes -- that
-   follows calls two deep. *)
+   follows its calls. *)
 Theorem bals_all_turns : forall wasm fs f ra rb,
   In (f, ra, rb, true) (bals_all wasm fs) ->
   forall uo bo tbl d Or fuel s tr o,
-    exec_r uo bo (tab (module_trees wasm)) tbl (S (S d)) f Or fuel s tr o -> cstk s = [] ->
-    forall s', outst o s' -> bal_turned (cloc s) (cmem s) (cglo s) o s'.
+    exec_r uo bo (tab (module_trees wasm)) tbl (S d) f Or fuel s tr o ->
+    forall s', outst o s' -> bal_turned (cstk s) (cloc s) (cmem s) (cglo s) o s'.
 Proof.
-  intros wasm fs f ra rb H uo bo tbl d Or fuel s tr o He Hs s' Hs'.
+  intros wasm fs f ra rb H uo bo tbl d Or fuel s tr o He s' Hs'.
   unfold bals_all in H. cbv zeta in H.
   apply in_map_iff in H. destruct H as ([[f' ra'] rb'] & E & _). cbn [fst snd] in E. injection E as -> -> -> E.
   apply andb_true_iff in E. destruct E as [E E3]. apply andb_true_iff in E. destruct E as [E1 E2].
-  destruct (tab_at wasm f _ E1) as [_ T1]. destruct (tab_at wasm ra _ E2) as [Ha0 T2].
+  destruct (same_upto_at wasm _ f E1) as (_ & rho & T1). destruct (tab_at wasm ra _ E2) as [Ha0 T2].
   destruct (tab_at wasm rb _ E3) as [Hb0 T3].
-  exact (bal_turns uo bo (tab (module_trees wasm)) tbl f ra rb d Or fuel s tr o
-           T1 T2 T3 Ha0 Hb0 He Hs s' Hs').
+  exact (bal_turns uo bo (tab (module_trees wasm)) tbl rho f ra rb d Or fuel s tr o
+           T1 T2 T3 Ha0 Hb0 He s' Hs').
 Qed.
 
 Print Assumptions bals_all_turns.

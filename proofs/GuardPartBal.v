@@ -20,7 +20,8 @@
    functions it calls. It holds no loop, so what every run of it does is what
    GuardPartEval.v's `evals` computes; here that is read off, case by case:
 
-     bal_ends    of every run from an empty stack that ends in a state: the
+     bal_ends    of every run that ends in a state, from whatever stack (a
+                 caller's call does not fix the callee's stack): the
                  state (what is on the stack, the memory, the count of
                  calls), and exactly which calls were made -- at each, the
                  two values handed (the table, and the left child, the right
@@ -36,7 +37,7 @@ From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic GuardRulesAdequate
   GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal GuardCalleeExec
-  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval.
+  GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartRepos.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -133,13 +134,13 @@ Definition turn (lean : bool) (off : Z) (q1 q2 q3 q4 : nat) (loc mem glo : Z -> 
     /\ map cev (calls_at tr q2) = [ev]
     /\ calls_at tr q1 = [] /\ calls_at tr q3 = [] /\ calls_at tr q4 = [].
 
-Definition bal_post (loc mem glo : Z -> Z) (ev : nat) (tr : trace) (o : outcome) (s' : cst) : Prop :=
+Definition bal_post (st : list Z) (loc mem glo : Z -> Z) (ev : nat) (tr : trace) (o : outcome) (s' : cst) : Prop :=
   let t := loc 0 in
   let x := loc 1 in
   if heavy_l mem t x then turn (lean_l mem t x) 40 186 196 275 285 loc mem glo ev tr o s'
   else if heavy_r mem t x then turn (lean_r mem t x) 44 275 285 186 196 loc mem glo ev tr o s'
   else
-    o = ONext s' /\ cstk s' = [x] /\ cmem s' = bal_m1 mem t x /\ cglo s' = glo /\ cev s' = ev
+    o = ONext s' /\ cstk s' = x :: st /\ cmem s' = bal_m1 mem t x /\ cglo s' = glo /\ cev s' = ev
     /\ calls_at tr 186 = [] /\ calls_at tr 196 = [] /\ calls_at tr 275 = [] /\ calls_at tr 285 = [].
 
 Ltac ev_norm :=
@@ -169,14 +170,14 @@ Ltac leaf :=
   ev_norm; repeat split.
 
 Theorem bal_ends : forall ra rb f s tr o,
-  run uo bo O f (bal_tree ra rb) s = (tr, o) -> cstk s = [] ->
-  forall s', outst o s' -> bal_post (cloc s) (cmem s) (cglo s) (cev s) tr o s'.
+  run uo bo O f (bal_tree ra rb) s = (tr, o) ->
+  forall s', outst o s' -> bal_post (cstk s) (cloc s) (cmem s) (cglo s) (cev s) tr o s'.
 Proof.
-  intros ra rb f [loc stk mem glo ev] tr o E Hs s' Hs'. cbn [cstk] in Hs. subst stk.
+  intros ra rb f [loc stk mem glo ev] tr o E s' Hs'.
   assert (Ho : o <> OFuel) by (intros ->; exact Hs').
   pose proof (run_evals uo bo O f (bal_tree ra rb) _ tr o (eq_refl : loopfree (bal_tree ra rb) = true) E Ho) as Ev.
   clear E Ho.
-  cbn [cloc cmem cglo cev]. revert Ev. ev_norm.
+  cbn [cstk cloc cmem cglo cev]. revert Ev. ev_norm.
   split_on (heavy_l mem (loc 0) (loc 1)).
   - split_on (lean_l mem (loc 0) (loc 1)); leaf.
   - split_on (heavy_r mem (loc 0) (loc 1)).
@@ -184,14 +185,14 @@ Proof.
     + leaf.
 Qed.
 
-(* With more fuel than its 159 instructions, a run from an empty stack ends in
-   a state: at its end, or in one of its two returns. *)
-Theorem bal_halts : forall ra rb s, cstk s = [] ->
+(* With more fuel than the 159 its tree weighs, a run ends in a state: at its
+   end, or in one of its two returns. *)
+Theorem bal_halts : forall ra rb s,
   forall f, (159 < f)%nat ->
   exists tr s', run uo bo O f (bal_tree ra rb) s = (tr, ONext s')
                 \/ run uo bo O f (bal_tree ra rb) s = (tr, ORet s').
 Proof.
-  intros ra rb [loc stk mem glo ev] Hs f Hf. cbn [cstk] in Hs. subst stk.
+  intros ra rb [loc stk mem glo ev] f Hf.
   rewrite (evals_run uo bo O f (bal_tree ra rb) _ (eq_refl : loopfree (bal_tree ra rb) = true) Hf).
   ev_norm.
   split_on (heavy_l mem (loc 0) (loc 1)).
@@ -213,21 +214,28 @@ Print Assumptions bal_halts.
    that brings up the child at +44, `rb` the one that brings up the child at
    +40. *)
 Definition module_bals (wasm : list Z) (f ra rb : Z) : Prop :=
-  module_tree wasm f = Some (bal_tree ra rb) /\ module_rots wasm ra 44 /\ module_rots wasm rb 40.
+  (exists rho, module_tree wasm f = Some (repos rho (bal_tree ra rb)))
+  /\ module_rots wasm ra 44 /\ module_rots wasm rb 40.
 
 Theorem module_bal_ends : forall wasm f ra rb,
   module_bals wasm f ra rb ->
   forall tree, module_tree wasm f = Some tree ->
   forall uo bo O fuel s,
-    cstk s = [] ->
     (forall tr o, run uo bo O fuel tree s = (tr, o) ->
-       forall s', outst o s' -> bal_post O (cloc s) (cmem s) (cglo s) (cev s) tr o s')
+       forall s', outst o s' ->
+       exists rho tr0, tr = map (rl rho) tr0
+                       /\ bal_post O (cstk s) (cloc s) (cmem s) (cglo s) (cev s) tr0 o s')
     /\ ((159 < fuel)%nat ->
         exists tr s', run uo bo O fuel tree s = (tr, ONext s') \/ run uo bo O fuel tree s = (tr, ORet s')).
 Proof.
-  intros wasm f ra rb [Ht _] tree Ht' uo bo O fuel s Hs. rewrite Ht in Ht'. injection Ht' as <-. split.
-  - intros tr o E s' Hs'. exact (bal_ends uo bo O ra rb fuel s tr o E Hs s' Hs').
-  - intros Hf. exact (bal_halts uo bo O ra rb s Hs fuel Hf).
+  intros wasm f ra rb [(rho & Ht) _] tree Ht' uo bo O fuel s.
+  assert (Et : tree = repos rho (bal_tree ra rb)) by (rewrite Ht in Ht'; congruence). subst tree. split.
+  - intros tr o E s' Hs'. rewrite run_repos in E.
+    destruct (run uo bo O fuel (bal_tree ra rb) s) as [tr0 o0] eqn:E0. injection E as <- <-.
+    exists rho, tr0. split; [reflexivity | exact (bal_ends uo bo O ra rb fuel s tr0 o0 E0 s' Hs')].
+  - intros Hf. rewrite run_repos.
+    destruct (bal_halts uo bo O ra rb s fuel Hf) as (tr0 & s0 & [E | E]); rewrite E; cbv beta iota;
+      eexists; eexists; [left | right]; reflexivity.
 Qed.
 
 (* Which of the listed functions of a module are the routine, each with the
@@ -239,7 +247,7 @@ Definition bals_all (wasm : list Z) (fs : list (Z * Z * Z)) : list (Z * Z * Z * 
   let same := fun (t0 : list node) (g : Z) =>
               (0 <=? g) && match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => (fst (fst c), snd (fst c), snd c,
-                 same (bal_tree (snd (fst c)) (snd c)) (fst (fst c))
+                 same_upto MT (bal_tree (snd (fst c)) (snd c)) (fst (fst c))
                  && same (rot_tree 44 40) (snd (fst c)) && same (rot_tree 40 44) (snd c))) fs.
 
 (* A function the list names: its index is not negative (a direct call's
@@ -268,7 +276,7 @@ Proof.
   intros wasm fs f ra rb H. unfold bals_all in H. cbv zeta in H.
   apply in_map_iff in H. destruct H as ([[f' ra'] rb'] & E & _). cbn [fst snd] in E. injection E as -> -> -> E.
   apply andb_true_iff in E. destruct E as [E E3]. apply andb_true_iff in E. destruct E as [E1 E2].
-  split; [exact (tab_is wasm f _ E1) |]. split.
+  split; [exact (same_upto_is wasm _ f E1) |]. split.
   - split; [left; reflexivity | exact (tab_is wasm ra _ E2)].
   - split; [right; reflexivity | exact (tab_is wasm rb _ E3)].
 Qed.

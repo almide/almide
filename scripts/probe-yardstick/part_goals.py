@@ -33,11 +33,11 @@ holds the module's own bytes and THIRTEEN computations:
   Definition BCANDS : list (Z * Z * Z) := [(<function>, <the rotation it calls first>, <the other>); ...].
   Definition BV := Eval vm_compute in (bals_all wasm BCANDS).
   Definition NCANDS : list icand := [(<function>, <the comparison>, <the balancing routine>, <its two rotations>); ...].
-  Definition NV := Eval vm_compute in (inss_all wasm NCANDS).
+  Definition NV := Eval vm_compute in (inss_whole wasm NCANDS).
   Definition P8CANDS : list pcand8 := [(<function>, <the allocator>, <the copying routine>, <the release>); ...].
   Definition P8V := Eval vm_compute in (push8s_all wasm P8CANDS).
   Definition MSCANDS : list mcand := [(<function>, <the allocator>, <the release>, <the insert routine>, <its four>); ...].
-  Definition MSV := Eval vm_compute in (msets_all wasm MSCANDS).
+  Definition MSV := Eval vm_compute in (msets_whole wasm MSCANDS).
   Definition RSCANDS : list rcand := [(<function>, <the allocator>, <the copying routine>, <the exit>, <the release>, <the floor's global>); ...].
   Definition RSV := Eval vm_compute in (resvs_all wasm RSCANDS).
   Definition OCANDS : list Z := [<function>; ...].
@@ -93,7 +93,8 @@ CHUNK = 4096
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
-  GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp.
+  GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp
+  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -295,10 +296,10 @@ def write(path, data, cs):
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * Z * bool)) BV). Qed.\n")
         o.write("Definition NCANDS : list icand := "
                 + ("[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in nc_) + "]" if nc_ else "(@nil icand)") + ".\n")
-        o.write("Definition NV : list (icand * bool) := Eval vm_compute in (inss_all wasm NCANDS).\n")
-        o.write("Example nv_ok : inss_all wasm NCANDS = NV.\n"
+        o.write("Definition NV : list (icand * bool) := Eval vm_compute in (inss_whole wasm NCANDS).\n")
+        o.write("Example nv_ok : inss_whole wasm NCANDS = NV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (icand * bool)) NV). Qed.\n")
-        for nm, ty, fn, rows in (("P8", "pcand8", "push8s_all", p8), ("MS", "mcand", "msets_all", ms),
+        for nm, ty, fn, rows in (("P8", "pcand8", "push8s_all", p8), ("MS", "mcand", "msets_whole", ms),
                                  ("RS", "rcand", "resvs_all", rs)):
             o.write(f"Definition {nm}CANDS : list {ty} := "
                     + ("[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]" if rows
