@@ -29,6 +29,11 @@
    (GuardPartHeapCount.v): at least one before, at least one after, the
    answered block's count one.
 
+   Each theorem also says what the run leaves UNDER the heap's base: no byte
+   there is written but the thirteen heads (addresses 48 to 99) -- so the
+   module's data, and the word at address 12 where the list of the blocks
+   past the thirteen classes starts, are as they were.
+
    NOT SAID: the path that grows memory is followed under a premise on the
    environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
    memory does not fail and hands back the memory it was come to with), and
@@ -92,7 +97,8 @@ Theorem module_concat_heap : forall wasm fs f c,
       /\ (forall b0, L b0 -> off (u32 r0, c2) b0)
       /\ (forall b0 y, L b0 -> fst b0 <= y < bend b0 -> cmem s' y = mem y)
       /\ (counted L mem -> counted (fun x => x = (u32 r0, c2) \/ L x) (cmem s'))
-      /\ word (cmem s') (u32 r0 + 4) = u32 (len_a loc mem) + u32 (len_b loc mem).
+      /\ word (cmem s') (u32 r0 + 4) = u32 (len_a loc mem) + u32 (len_b loc mem)
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm fs f c H.
   destruct (concats_heap_strict wasm fs f c H) as (ta & Ta & Runs).
@@ -166,7 +172,11 @@ Proof.
   split.
   { intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r0) c2 Inv Hcn); [| exact Hkeep].
     rewrite <- Hone. apply word_ext. intros x Hx. apply J3. lia. }
-  rewrite <- Uas, <- HlenA. apply word_ext. intros x Hx. apply J3. lia.
+  split; [rewrite <- Uas, <- HlenA; apply word_ext; intros x Hx; apply J3; lia |].
+  intros x Hx Nh.
+  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
+  destruct (Hib1 (u32 r0, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
+  apply R3; lia.
 Qed.
 
 Print Assumptions concat_glo.

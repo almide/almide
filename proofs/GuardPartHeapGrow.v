@@ -67,6 +67,11 @@
    The old list may be a block of any of the thirteen classes, the top one
    too (GuardPartFreeTop.v).
 
+   Each theorem also says what the run leaves UNDER the heap's base: no byte
+   there is written but the thirteen heads (addresses 48 to 99) -- so the
+   module's data, and the word at address 12 where the list of the blocks
+   past the thirteen classes starts, are as they were.
+
    NOT SAID: the path that grows memory is followed under a premise on the
    environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
    memory does not fail and hands back the memory it was come to with), and
@@ -162,7 +167,8 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
                = (if rv_below (cglo s') gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))
       /\ (forall b, L b -> off (u32 r, c2) b)
       /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) (cmem s').
+      /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) (cmem s')
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp dc H.
   destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & Runs).
@@ -298,12 +304,17 @@ Proof.
   split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
   split; [rewrite Sgg; exact InvF |].
   split; [rewrite Sgg; exact Hstay |]. split; [exact Hlive |].
-  split; [| rewrite Sgg; exact CntF].
-  intros b a Hb Nb Ha.
-  destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
-  pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
-  destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
-  unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha.
+  split.
+  { intros b a Hb Nb Ha.
+    destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
+    pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
+    destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
+    unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha.
+    apply R4; lia. }
+  split; [rewrite Sgg; exact CntF |].
+  intros x Hx Nh.
+  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
+  destruct (Hib1 (u32 r, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
   apply R4; lia.
 Qed.
 
@@ -352,7 +363,8 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
                = (if rv_below (cglo s') gd (loc 0) then word mem (u32 (loc 0)) else u32 (dc_left mem (loc 0))))
       /\ (forall b, L b -> off (u32 r, c2) b)
       /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) (cmem s').
+      /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) (cmem s')
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp ex dc g H.
   destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & Runs).
@@ -484,12 +496,17 @@ Proof.
   split; [exact Hc2 |]. split; [lia |]. split; [exact Hup |].
   split; [rewrite Sgg; exact InvF |].
   split; [rewrite Sgg; exact Hstay |]. split; [exact Hlive |].
-  split; [| rewrite Sgg; exact CntF].
-  intros b a Hb Nb Ha.
-  destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
-  pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
-  destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
-  unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha.
+  split.
+  { intros b a Hb Nb Ha.
+    destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
+    pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
+    destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
+    unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha.
+    apply R4; lia. }
+  split; [rewrite Sgg; exact CntF |].
+  intros x Hx Nh.
+  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
+  destruct (Hib1 (u32 r, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
   apply R4; lia.
 Qed.
 
@@ -536,7 +553,8 @@ Theorem module_push8_room_heap : forall wasm cs f al cp dc,
       /\ 12 + (u32 (p8_len mem (loc 0)) + 8) <= bsz cl
       /\ heap_inv B L F (cmem s') p
       /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ (counted L mem -> counted L (cmem s')).
+      /\ (counted L mem -> counted L (cmem s'))
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp dc H.
   assert (T1 : tab (module_trees wasm) f = Some (push8_tree al cp dc)).
@@ -603,15 +621,17 @@ Proof.
       destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
       unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha. apply Out; lia. }
     split; [exact Away |].
-    intros Hcn b Hb.
-    destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O].
-    + subst b. cbn [fst]. rewrite (word_ext (cmem s') mem (u32 (loc 0))); [exact (Hcn _ Hl) |].
-      intros x Hx. apply Out; lia.
-    + assert (Nb : b <> (u32 (loc 0), cl)).
-      { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
-      destruct (Hib b (or_introl Hb)) as (Cb & _ & _). pose proof (bsz_range (snd b) Cb) as Sb.
-      rewrite (word_ext (cmem s') mem (fst b)); [exact (Hcn b Hb) |].
-      intros x Hx. apply (Away b x Hb Nb). unfold bend. lia.
+    split.
+    { intros Hcn b Hb.
+      destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O].
+      + subst b. cbn [fst]. rewrite (word_ext (cmem s') mem (u32 (loc 0))); [exact (Hcn _ Hl) |].
+        intros x Hx. apply Out; lia.
+      + assert (Nb : b <> (u32 (loc 0), cl)).
+        { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
+        destruct (Hib b (or_introl Hb)) as (Cb & _ & _). pose proof (bsz_range (snd b) Cb) as Sb.
+        rewrite (word_ext (cmem s') mem (fst b)); [exact (Hcn b Hb) |].
+        intros x Hx. apply (Away b x Hb Nb). unfold bend. lia. }
+    intros x Hx Nh. apply Out; lia.
 Qed.
 
 (* The routine that keeps room for more, on a list that has it: it calls

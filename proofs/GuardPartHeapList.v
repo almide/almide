@@ -34,6 +34,9 @@
                         heap in the invariant, that holds `bs` and then the
                         bytes of every value pushed, in the order pushed.
 
+   The two bundled steps also carry what GuardPartHeapGrow.v says of the
+   bytes under the heap's base: none written but the heads.
+
    NOT SAID: that between two pushes the module's execution leaves the
    memory and the globals as they were (`pushes_from` takes each push FROM
    the state the one before ended with; what the code between them does is
@@ -113,7 +116,8 @@ Theorem module_push8_live : forall wasm cs f al cp dc,
       /\ list_live B L' F' (cmem s') (u32 (cglo s' gl)) r cr (bs ++ le8 (loc 1))
       /\ (forall x, L' x -> x = (u32 r, cr) \/ L x)
       /\ (forall x, L x -> x <> (u32 l, cl) -> L' x)
-      /\ (forall b a, L b -> b <> (u32 l, cl) -> fst b <= a < bend b -> cmem s' a = mem a).
+      /\ (forall b a, L b -> b <> (u32 l, cl) -> fst b <= a < bend b -> cmem s' a = mem a)
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp dc H.
   destruct (module_push8_heap wasm cs f al cp dc H) as (ta & gl & gd & Ta & Hgl & Full).
@@ -134,7 +138,7 @@ Proof.
     destruct (Full uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl ltac:(rewrite Ul; exact Hin)
                 Hroom Hcn Hov Hcl Hrm)
       as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & R1 & R2 & R3 & Hc2 & Hfit2 & _ & InvF & _ & Hlive & Hkeep
-          & CntF).
+          & CntF & Hlow).
     rewrite Ul in R1, R2, R3, Hfit2.
     pose proof (bsz_range c2 Hc2) as B2.
     exists d, tr, (ONext s'), s', Fu, r, c2,
@@ -151,11 +155,12 @@ Proof.
       rewrite len_push. split; [rewrite R3; rewrite Z.mod_small by lia; lia |]. split; [lia |].
       rewrite <- len_push with (v := loc 1). exact (holds_push (cmem s') mem (u32 r) (u32 (loc 0)) bs (loc 1) R1 R2 Hbs). }
     split; [intros x Hx; exact (proj1 Hx) |].
-    split; [intros x Hx Nx; unfold after_list; split; [right; exact Hx | intros _; exact Nx] | exact Hkeep].
+    split; [intros x Hx Nx; unfold after_list; split; [right; exact Hx | intros _; exact Nx] |].
+    split; [exact Hkeep | exact Hlow].
   - (* into the room the list has *)
     destruct (module_push8_room_heap wasm _ f al cp dc Hw uo bo tbl Env Tgt B L F (u32 (glo gl)) cl path loc mem
                 glo ev Inv Hl ltac:(rewrite Ul; exact Hin) Hroom)
-      as (tr & s' & Fu & HF & Sst & Sg & _ & R1 & R2 & R3 & Hfit2 & Inv' & Hkeep & Hcn').
+      as (tr & s' & Fu & HF & Sst & Sg & _ & R1 & R2 & R3 & Hfit2 & Inv' & Hkeep & Hcn' & Hlow).
     rewrite Ul in R1, R2, R3, Hfit2.
     exists 1%nat, tr, (ORet s'), s', Fu, (loc 0), cl, L, F.
     split; [exact HF |]. split; [reflexivity |]. split; [exact Sst |].
@@ -164,7 +169,7 @@ Proof.
       rewrite len_push. split; [rewrite R3; lia |]. split; [lia |].
       rewrite <- len_push with (v := loc 1).
       exact (holds_push (cmem s') mem (u32 (loc 0)) (u32 (loc 0)) bs (loc 1) R1 R2 Hbs). }
-    split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx | exact Hkeep].
+    split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx |]. split; [exact Hkeep | exact Hlow].
 Qed.
 
 (* ══ THE ROUTINE THAT KEEPS ROOM, WHICHEVER WAY IT GOES ════════════════ *)
@@ -194,7 +199,8 @@ Theorem module_resv_live : forall wasm cs f al cp ex dc g,
       /\ list_live B L' F' (cmem s') (u32 (cglo s' gl)) r cr bs
       /\ (forall x, L' x -> x = (u32 r, cr) \/ L x)
       /\ (forall x, L x -> x <> (u32 l, cl) -> L' x)
-      /\ (forall b a, L b -> b <> (u32 l, cl) -> fst b <= a < bend b -> cmem s' a = mem a).
+      /\ (forall b a, L b -> b <> (u32 l, cl) -> fst b <= a < bend b -> cmem s' a = mem a)
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp ex dc g H.
   destruct (module_resv_heap wasm cs f al cp ex dc g H) as (ta & gl & gd & Ta & Hgl & Full).
@@ -213,7 +219,8 @@ Proof.
     destruct (Hfull eq_refl) as (Hsh & Hov & Hcl & Hrm).
     destruct (Full uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl ltac:(rewrite Ul; exact Hin)
                 Hshort Hsh Hcn Hov Hcl Hrm)
-      as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & R1 & R3 & Hc2 & Hfit2 & _ & InvF & _ & Hlive & Hkeep & CntF).
+      as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & R1 & R3 & Hc2 & Hfit2 & _ & InvF & _ & Hlive & Hkeep & CntF
+          & Hlow).
     rewrite Ul in R1, R3, Hfit2.
     exists d, tr, (ONext s'), s', Fu, r, c2,
       (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))), F'.
@@ -229,7 +236,8 @@ Proof.
       split; [exact R3 |]. split; [exact Hfit2 |].
       intros i Hi. rewrite R1 by lia. apply Hbs. exact Hi. }
     split; [intros x Hx; exact (proj1 Hx) |].
-    split; [intros x Hx Nx; unfold after_list; split; [right; exact Hx | intros _; exact Nx] | exact Hkeep].
+    split; [intros x Hx Nx; unfold after_list; split; [right; exact Hx | intros _; exact Nx] |].
+    split; [exact Hkeep | exact Hlow].
   - (* the list has the room *)
     destruct (module_resv_room_heap wasm _ f al cp ex dc g Hw uo bo tbl Env Tgt path loc mem glo ev Hshort)
       as (tr & s' & Fu & HF & Sst & Sg & Sm & _).
@@ -238,7 +246,7 @@ Proof.
     split; [rewrite Sg, Sm; split; [exact Inv |]; split; [exact Hcn |]; split; [exact Hl |];
             split; [exact Hlen |]; split; [exact Hin | exact Hbs] |].
     split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx |].
-    intros b a _ _ _. rewrite Sm. reflexivity.
+    split; [intros b a _ _ _; rewrite Sm; reflexivity | intros x _ _; rewrite Sm; reflexivity].
 Qed.
 
 (* ══ ANY NUMBER OF PUSHES ══════════════════════════════════════════════ *)

@@ -303,7 +303,7 @@ Proof.
   rewrite <- Up in Inv at 2.
   destruct (New uo bo tbl Env Tgt H0 (fun _ => False) (fun _ => []) path loc (lay (fun _ => 0) segs) glo ev
               Hclz Inv Hcap Hsz Hov Hcl Hrm)
-    as (c & r & tr & s' & Fu & F' & HF & Sst & TInv & Ecap & Hc & _ & _ & Inv1 & _ & _ & Hcn1).
+    as (c & r & tr & s' & Fu & F' & HF & Sst & TInv & Ecap & Hc & _ & _ & Inv1 & _ & _ & Hcn1 & _).
   exists c, r, tr, s', Fu, F'.
   split; [exact HF |]. split; [exact Sst |]. split; [exact TInv |]. split; [exact Ecap |]. split; [exact Hc |].
   assert (Inv2 : heap_inv H0 (fun x => x = (u32 r, c)) F' (cmem s') (u32 (cglo s' gl))).
@@ -356,7 +356,7 @@ Proof.
   rewrite <- Up in Inv at 2.
   destruct (New uo bo tbl Env Tgt H0 (fun _ => False) (fun _ => []) path loc (lay (fun _ => 0) segs) glo ev
               Hclz Inv Hcap Hsz Hov Hcl Hrm)
-    as (c & r & tr & s' & Fu & F' & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & _ & _ & Hcn1).
+    as (c & r & tr & s' & Fu & F' & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & _ & _ & Hcn1 & _).
   exists r, tr, s', Fu. split; [exact HF |]. split; [exact Sst |].
   intros n mem' glo' t' Hp.
   replace (Z.of_nat n) with (0 + Z.of_nat n) by lia.

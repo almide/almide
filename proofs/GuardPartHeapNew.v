@@ -29,6 +29,11 @@
    (GuardPartHeapCount.v): at least one before, at least one after, the
    answered block's count one.
 
+   Each theorem also says what the run leaves UNDER the heap's base: no byte
+   there is written but the thirteen heads (addresses 48 to 99) -- so the
+   module's data, and the word at address 12 where the list of the blocks
+   past the thirteen classes starts, are as they were.
+
    NOT SAID: the path that grows memory is followed under a premise on the
    environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
    memory does not fail and hands back the memory it was come to with), and
@@ -94,7 +99,8 @@ Theorem module_mnew_heap : forall wasm cs f al,
       /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b, L b -> off (u32 r, c) b)
       /\ (forall b a, L b -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ (counted L mem -> counted (fun x => x = (u32 r, c) \/ L x) (cmem s')).
+      /\ (counted L mem -> counted (fun x => x = (u32 r, c) \/ L x) (cmem s'))
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al H.
   pose proof H as H0. unfold mnews_heap in H0.
@@ -141,8 +147,15 @@ Proof.
     pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob. unfold bend in Ha.
     apply Fr; [unfold inblock; lia | lia | lia]. }
   split; [exact Hkeep |].
-  intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r) c Inv Hcn); [| exact Hkeep].
-  rewrite <- Hone. apply word_ext. intros x Hx. rewrite Sm. unfold mn_mem.
+  split.
+  { intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r) c Inv Hcn); [| exact Hkeep].
+    rewrite <- Hone. apply word_ext. intros x Hx. rewrite Sm. unfold mn_mem.
+    rewrite stored_out by lia. rewrite stored_out by lia.
+    apply filled_out. rewrite (add32_small r 12) by lia. change (u32 40) with 40. lia. }
+  intros x Hx Nh.
+  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
+  destruct (Hib1 (u32 r, c) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
+  rewrite <- (HfrA x Nh ltac:(lia)). rewrite Sm. unfold mn_mem.
   rewrite stored_out by lia. rewrite stored_out by lia.
   apply filled_out. rewrite (add32_small r 12) by lia. change (u32 40) with 40. lia.
 Qed.

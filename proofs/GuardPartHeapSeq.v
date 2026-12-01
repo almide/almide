@@ -46,9 +46,13 @@
                               an answer of `mfun` that is a state is the one
                               the theorems speak of.)
 
-   NOT SAID: that a module's memory at its start is such a heap (the list
-   heads zero, the frontier's global at or above 100): that is of the data
-   segments and the globals' initial values, which no theorem here reads. *)
+   `module_put_live` also carries what GuardPartHeapPut.v says of the bytes
+   under the heap's base: none written but the heads.
+
+   NOT SAID HERE: that a module's memory at its start is such a heap -- said
+   in GuardPartHeapStart.v, from the module's data segments and the frontier
+   global's initial value; the other routines mixed in -- GuardPartHeapWorld
+   .v. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -120,7 +124,7 @@ Proof.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm.
   destruct (New uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hrm)
-    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & Hlive & Hkeep & Hcn1).
+    as (c & r & tr & s1 & Fu & F1 & HF & Sst & TInv & Ecap & Hc & Hin & _ & Inv1 & Hlive & Hkeep & Hcn1 & _).
   exists c, r, tr, s1, Fu, F1. split; [exact HF |]. split; [exact Sst |].
   intros path2 loc2 ev2 E0.
   pose proof (bsz_range c Hc) as Bc. pose proof (u32_in (loc 0)) as Rcap.
@@ -132,7 +136,7 @@ Proof.
               (fun x => x = (u32 r, c) \/ L x) F1 (u32 (cglo s1 gl)) c path2 (cmem s1) 0 loc2 (cglo s1) ev2
               Inv1 ltac:(left; rewrite E0; reflexivity) ltac:(rewrite E0, Ecap; exact Hin)
               ltac:(rewrite E0; exact TInv) Hroom)
-    as (d & tr2 & s2 & Fu2 & HF2 & Sst2 & Sg2 & TInv2 & _ & Inv2 & Hkeep2 & Hcn2).
+    as (d & tr2 & s2 & Fu2 & HF2 & Sst2 & Sg2 & TInv2 & _ & Inv2 & Hkeep2 & Hcn2 & _).
   exists d, tr2, s2, Fu2. split; [exact HF2 |]. split; [rewrite Sst2; rewrite E0; reflexivity |].
   split; [rewrite E0 in TInv2; exact TInv2 |].
   split; [rewrite Sg2; exact Inv2 |].
@@ -175,7 +179,8 @@ Theorem module_put_live : forall wasm cs fs f al dc ins cmp bal ra rb,
       /\ tab_live B L' F' (cmem s') (u32 (cglo s' gl)) (c + 1) r cr
       /\ (forall x, L' x -> x = (u32 r, cr) \/ L x)
       /\ (forall x, L x -> x <> (u32 t, ct) -> L' x)
-      /\ (forall b a, L b -> b <> (u32 t, ct) -> fst b <= a < bend b -> cmem s' a = mem a).
+      /\ (forall b a, L b -> b <> (u32 t, ct) -> fst b <= a < bend b -> cmem s' a = mem a)
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs fs f al dc ins cmp bal ra rb H Hcm.
   destruct (module_put_full_heap wasm cs fs f al dc ins cmp bal ra rb H Hcm) as (ta & gl & Ta & Hgl & Full).
@@ -193,17 +198,18 @@ Proof.
     subst t.
     destruct (module_put_room_heap wasm _ fs f al dc ins cmp bal ra rb Hw Hcm uo bo tbl Env Tgt B L F
                 (u32 (glo gl)) ct path mem c loc glo ev Inv Hl Hin TInv Hroom)
-      as (d & tr & s' & Fu & HF & Sst & Sg & TInv' & Ecap & Inv' & Hkeep & Hcn').
+      as (d & tr & s' & Fu & HF & Sst & Sg & TInv' & Ecap & Inv' & Hkeep & Hcn' & Hlow).
     exists d, tr, s', Fu, (loc 0), ct, L, F.
     split; [exact HF |]. split; [exact Sst |].
     split; [rewrite Sg; split; [exact Inv' |]; split; [exact (Hcn' Hcn) |]; split; [exact Hl |];
             split; [exact TInv' | rewrite Ecap; exact Hin] |].
-    split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx | exact Hkeep].
+    split; [intros x Hx; right; exact Hx |]. split; [intros x Hx _; exact Hx |]. split; [exact Hkeep | exact Hlow].
   - (* full: a table of twice the room *)
     destruct (Hfull eq_refl) as (Hov & Hcl & Hrm).
     destruct (full_count c t mem TInv Hroom) as [Ecap C1]. rewrite Ecap in Hin.
     destruct (Full uo bo tbl Env Tgt Hclz B L F ct t mem c path loc glo ev Inv Hl Hin TInv Ht Hroom Hov Hcl Hrm)
-      as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & TInv' & Ecap' & Hc2 & Hin' & _ & Inv' & Hoff & Hkeep & Hcn').
+      as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & TInv' & Ecap' & Hc2 & Hin' & _ & Inv' & Hoff & Hkeep & Hcn'
+          & Hlow).
     exists d, tr, s', Fu, r, c2, (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 t, ct)), F'.
     split; [exact HF |]. split; [exact Sst |].
     split.
@@ -216,7 +222,7 @@ Proof.
       cbn [snd] in Hct. pose proof (bsz_range ct Hct) as Bt.
       intros E. injection E as E1 E2. lia. }
     split; [intros x [Hx _]; exact Hx |].
-    split; [intros x Hx Nx; split; [right; exact Hx | exact Nx] | exact Hkeep].
+    split; [intros x Hx Nx; split; [right; exact Hx | exact Nx] |]. split; [exact Hkeep | exact Hlow].
 Qed.
 
 (* ══ ANY NUMBER OF PUTS ════════════════════════════════════════════════ *)

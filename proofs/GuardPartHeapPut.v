@@ -38,6 +38,11 @@
    was. That nobody else holds the old table -- its count one -- is the
    callers' to keep, and no theorem here says they do.
 
+   Each theorem also says what the run leaves UNDER the heap's base: no byte
+   there is written but the thirteen heads (addresses 48 to 99) -- so the
+   module's data, and the word at address 12 where the list of the blocks
+   past the thirteen classes starts, are as they were.
+
    NOT SAID: the path that grows memory is followed under a premise on the
    environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
    memory does not fail and hands back the memory it was come to with), and
@@ -74,7 +79,8 @@ Theorem module_put_room_heap : forall wasm cs fs f al dc ins cmp bal ra rb,
       /\ ms_cap (cmem s') (loc 0) = ms_cap mem (loc 0)
       /\ heap_inv B L F (cmem s') p
       /\ (forall b a, L b -> b <> (u32 (loc 0), ct) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ (counted L mem -> counted L (cmem s')).
+      /\ (counted L mem -> counted L (cmem s'))
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs fs f al dc ins cmp bal ra rb H Hcm uo bo tbl Env Tgt B L F p ct path mem c loc glo ev
          Inv Hl Hfits (HT & Hle & H1 & HB) Hr.
@@ -107,13 +113,15 @@ Proof.
       destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
       destruct (Hoff b (u32 (loc 0), ct) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
       unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha. apply Fr. unfold inblock. lia.
-    + intros Hcn b Hb.
-      destruct (Hib b (or_introl Hb)) as (Cb & Bb & _). pose proof (bsz_range (snd b) Cb) as Sb.
-      rewrite (word_ext (cmem s') mem (fst b)); [exact (Hcn b Hb) |].
-      intros x Hx. apply Fr. unfold inblock.
-      destruct (Hoff b (u32 (loc 0), ct) (or_introl Hb) (or_introl Hl)) as [E | O].
-      * subst b. cbn [fst] in Hx. lia.
-      * unfold off, bend in O. cbn [fst snd] in O. lia.
+    + split.
+      { intros Hcn b Hb.
+        destruct (Hib b (or_introl Hb)) as (Cb & Bb & _). pose proof (bsz_range (snd b) Cb) as Sb.
+        rewrite (word_ext (cmem s') mem (fst b)); [exact (Hcn b Hb) |].
+        intros x Hx. apply Fr. unfold inblock.
+        destruct (Hoff b (u32 (loc 0), ct) (or_introl Hb) (or_introl Hl)) as [E | O].
+        * subst b. cbn [fst] in Hx. lia.
+        * unfold off, bend in O. cbn [fst snd] in O. lia. }
+      intros x Hx Nh. apply Fr. unfold inblock. lia.
 Qed.
 
 Theorem module_put_full_heap : forall wasm cs fs f al dc ins cmp bal ra rb,
@@ -136,7 +144,8 @@ Theorem module_put_full_heap : forall wasm cs fs f al dc ins cmp bal ra rb,
       /\ heap_inv B (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 t, ct)) F' (cmem s') (u32 (cglo s' gl))
       /\ (forall b, L b -> off (u32 r, c2) b)
       /\ (forall b a, L b -> b <> (u32 t, ct) -> fst b <= a < bend b -> cmem s' a = mem a)
-      /\ (counted L mem -> counted (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 t, ct)) (cmem s')).
+      /\ (counted L mem -> counted (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 t, ct)) (cmem s'))
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs fs f al dc ins cmp bal ra rb H Hcm.
   destruct (msets_heap_full_strict wasm cs fs f al dc ins cmp bal ra rb H Hcm) as (ta & Ta & Full).
@@ -234,14 +243,19 @@ Proof.
     unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha.
     apply Fr; [unfold inblock; lia | lia | lia | lia]. }
   split; [exact Hkeep |].
-  intros Hcn b [[-> | Hb] Nb].
-  - cbn [fst].
-    assert (Ecw1 : word (cmem s') (u32 r) = word A (u32 r)).
-    { apply word_ext. intros x Hx.
-      rewrite Fr2 by (unfold inblock; lia). rewrite HFm by lia. apply HG. lia. }
-    rewrite Ecw1, Hone. lia.
-  - rewrite (kept_count B L F mem (u32 (glo gl)) (cmem s') b Inv Hb (fun a Ha => Hkeep b a Hb Nb Ha)).
-    exact (Hcn b Hb).
+  split.
+  { intros Hcn b [[-> | Hb] Nb].
+    - cbn [fst].
+      assert (Ecw1 : word (cmem s') (u32 r) = word A (u32 r)).
+      { apply word_ext. intros x Hx.
+        rewrite Fr2 by (unfold inblock; lia). rewrite HFm by lia. apply HG. lia. }
+      rewrite Ecw1, Hone. lia.
+    - rewrite (kept_count B L F mem (u32 (glo gl)) (cmem s') b Inv Hb (fun a Ha => Hkeep b a Hb Nb Ha)).
+      exact (Hcn b Hb). }
+  intros x Hx Nh.
+  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
+  destruct (Hib1 (u32 r, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
+  apply Fr; [unfold inblock; lia | lia | lia | lia].
 Qed.
 
 Print Assumptions module_put_room_heap.
