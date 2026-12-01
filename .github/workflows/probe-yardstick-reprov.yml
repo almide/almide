@@ -19,7 +19,7 @@ env:
   # emitter's own record of what each release routine hands on (`droplayouts`). Every module
   # of it must be, byte for byte, the module FROM_RUN kept (checked below): the answers of
   # FROM_RUN name instructions by their place in those bytes.
-  CORPUS_RUN: "46528411471"
+  CORPUS_RUN: "46545947462"
 
 jobs:
   reprov:
