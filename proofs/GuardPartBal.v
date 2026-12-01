@@ -16,7 +16,7 @@
                                              and the two rotations, swapped;
      neither                                 it returns `x`.
 
-   `bal_tree ra rb` is the routine's 160 instructions, `ra` and `rb` the two
+   `bal_tree ra rb` is the routine's 159 instructions, `ra` and `rb` the two
    functions it calls. It holds no loop, so what every run of it does is what
    GuardPartEval.v's `evals` computes; here that is read off, case by case:
 

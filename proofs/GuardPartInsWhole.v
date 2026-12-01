@@ -1,5 +1,9 @@
-(* Almide trust spine — THE WHOLE INSERTION into the keyed table's tree, and
-   the routine that puts an entry's key in a table.
+(* Almide trust spine — of the whole insertion into the keyed table's tree,
+   and of the routine that puts an entry's key in a table: THE ENTRY WORDS.
+
+   A part of a frame, not the insertion's specification: of the bytes named
+   below it says which are written and with what. It does not say what the
+   insertion returns, nor what it writes elsewhere.
 
    GuardPartIns.v says of the insert routine one level: what it writes and
    which calls it makes, each call answering anything. Here its calls are
@@ -11,8 +15,10 @@
 
    A slot of the table is its address and a multiple of sixteen (as 32 bits
    hold it); the slot's entry word is at +36, its children at +40 and +44,
-   its height at +48. `entc t a` says address `a` is a byte of SOME slot's
-   entry word: four to seven past a multiple of sixteen from the table.
+   its height at +48. `entc t a` says address `a` is four to seven past a
+   multiple of sixteen from the table (as 32 bits hold it): every slot's
+   entry word is such bytes -- and so are bytes that are no slot's, in the
+   table's own head and outside the table.
 
      ins_keeps     the whole insertion, however deep it calls itself and
                    whatever the comparisons answer, writes of those bytes the
@@ -28,10 +34,16 @@
    the tree (the statement is by the addresses' remainders, which the 32-bit
    arithmetic of the slots keeps).
 
-   NOT SAID: that the tree is balanced or ordered after, or that the new
-   slot is reachable from the root; what is written of the child and height
-   words and of the count (GuardPartIns.v says one level of it); that an
-   execution of a module is an `exec_r`; that an insertion ends. *)
+   NOT SAID: WHAT THE INSERTION RETURNS (the routine above it writes that
+   to the table's root); that its writes stay inside the table -- a child
+   word that names no slot of the table sends the next level's writes of the
+   child and height words wherever that number points, and nothing here
+   speaks of them; that the tree is balanced or ordered after, or that the
+   new slot is reachable from the root; what is written of the child and
+   height words and of the count (GuardPartIns.v says one level of it); that
+   an execution of a module is an `exec_r`; that an insertion ends, or that
+   there is such an execution at all (a tree that loops back on itself has
+   none). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

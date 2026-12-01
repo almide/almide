@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Statements for proofs/GuardPartPrint.v, GuardPartCopy.v, GuardPartConcat.v, GuardPartStrEq.v,
 GuardPartItoa.v, GuardPartRot.v, GuardPartSay.v, GuardPartBal.v, GuardPartIns.v, GuardPartPush8.v,
-GuardPartMSet.v, GuardPartResv.v and GuardPartCmp.v, one file per module: which functions of the module are the routine that prints a
+GuardPartMSet.v, GuardPartResv.v, GuardPartCmp.v, GuardPartInsWhole.v, GuardPartHash.v and GuardPartChars.v, one file per module: which functions of the module are the routine that prints a
 line (crates/almide-wasi/src/wasi_shims.rs, `shim_print`), which are the routine that copies
 bytes, which are the routine that joins two strings, which are the routine that says whether two
 strings are equal, which are the routine that writes a number in decimal, which are one of the two
 rotations of the keyed table's tree, which are the routine a string is printed through, which are
 the routine that balances a node of that tree, which are the routine that puts a key in it, which
 are the routine that adds an eight-byte value to a list, which are the routine that puts an entry's
-key in a keyed table, which are the routine that makes room in a list, and which are the routine
-that orders two strings.
+key in a keyed table, which are the routine that makes room in a list, which are the routine
+that orders two strings, which are the two routines of the hash table's places (put, look-up), and
+which are the routine that counts a string's characters.
 
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and THIRTEEN computations:
+holds the module's own bytes and SEVENTEEN computations:
 
   Definition PCANDS : list cand := [(<function>, <descriptor>, <area's address>); ...].
   Definition PV := Eval vm_compute in (prints_all wasm PCANDS).
@@ -42,8 +43,16 @@ holds the module's own bytes and THIRTEEN computations:
   Definition RSV := Eval vm_compute in (resvs_all wasm RSCANDS).
   Definition OCANDS : list Z := [<function>; ...].
   Definition OV := Eval vm_compute in (cmps_all wasm OCANDS).
+  Definition HPCANDS : list Z := [<function>; ...].
+  Definition HPV := Eval vm_compute in (hputs_all wasm HPCANDS).
+  Definition HGCANDS : list (Z * Z) := [(<function>, <the global that holds the table>); ...].
+  Definition HGV := Eval vm_compute in (hgets_all wasm HGCANDS).
+  Definition CHCANDS : list Z := [<function>; ...].
+  Definition CHV := Eval vm_compute in (chars_all wasm CHCANDS).
+  Definition KCANDS : list Z := [<the comparison of an insert candidate>; ...].
+  (and, under 1017, which of KCANDS the kernel reads a tree for at all)
 
-`prints_all`, `copies_all`, `concats_all`, `streqs_all`, `itoas_all`, `rots_all` and `says_all` have the kernel read the
+`prints_all`, `copies_all`, `concats_all`, `streqs_all`, `itoas_all`, `rots_all` and `says_print` have the kernel read the
 module's trees from its bytes (GuardFunction.v's `module_tree`) and compare each candidate's tree,
 instruction by instruction, with `print_tree <descriptor> <area's address>`, `copy_tree`,
 `concat_tree <the function it calls>`, `streq_tree <the function on its dead path>`, `itoa_tree`,
@@ -58,7 +67,8 @@ on the reference run. A `true` is, by the list's `_sound` theorem, `module_print
 `module_msets wasm f al dc ins cmp bal ra rb`, `module_resvs wasm f al cp ex dc g` or `module_cmps wasm f`.
 
 Each list is printed under a number of its own (1001 print, 1002 copy, 1003 concat, 1004 streq,
-1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset, 1012 resv, 1013 cmp):
+1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset, 1012 resv, 1013 cmp,
+1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read):
 that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
@@ -71,6 +81,10 @@ place kept), once per kind of change. Every candidate must then be answered `fal
 (bal: its two rotations; ins: its balancing routine; push8 and resv: the copying routine; mset:
 the insert routine) are changed ALONE, in files of their own (`_M5`..`_M9` bal, `_M10`..`_M14` ins,
 `_M15`.. push8, `_M20`.. mset, `_M25`.. resv), so that a `false` there is of their own body.
+`_M30` is the module with ONE load of each insert candidate's COMPARISON made the store of the same
+width (its place kept) and every other byte as it shipped: the insert routine and the routine that
+puts a key in a table must then be answered `false`, for the comparison is no longer a tree that
+writes nothing -- while the kernel still reads a tree for it (list 1017).
 
 Writes <out dir>/index.tsv:
   PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars  <function>  <position>  <loads and stores>
@@ -90,9 +104,10 @@ import wasm_read as W
 ACCESS = {0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
           0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E}
 CHUNK = 4096
+STORE_OF = {0x28: 0x36, 0x29: 0x37, 0x2D: 0x3A}      # a load -> the store of the same width
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
-  GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
+  GuardWasmFrame GuardModule GuardFunction GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp
   GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash GuardPartChars.
 Import ListNotations.
@@ -278,6 +293,7 @@ def write(path, data, cs):
     hp = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "hput"]
     hg = [(f, g) for kind, _k, f, _i, g, _d2 in cs if kind == "hget"]
     ch = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "chars"]
+    kc = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind == "ins"})
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -360,6 +376,9 @@ def write(path, data, cs):
                 "Eval vm_compute in (1011, MSV).\nEval vm_compute in (1012, RSV).\n"
                 "Eval vm_compute in (1013, OV).\nEval vm_compute in (1014, HPV).\nEval vm_compute in (1015, HGV).\n"
                 "Eval vm_compute in (1016, CHV).\n")
+        o.write("Definition KCANDS : list Z := " + lit(kc) + ".\n")
+        o.write("Eval vm_compute in (1017, let MT := module_trees wasm in map (fun f : Z => (f, match tab MT f with "
+                "Some _ => true | None => false end)) KCANDS).\n")
 
 
 def main():
@@ -408,6 +427,26 @@ def main():
                             x = ins[at]
                             b[x.at + which if which >= 0 else x.end + which] ^= 0x01
                         write(f"{out}/{goal}_M{5 + 5 * si + j}.v", bytes(b), cs)
+                # the comparison of each insert candidate: ONE load made the store of the same width. Written only
+                # when EVERY insert candidate's comparison has such a load (else one of them would be as it shipped).
+                b = bytearray(data)
+                cmps = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind == "ins"})
+                changed = 0
+                for cmp_ in cmps:
+                    j = cmp_ - m.nimp
+                    if not 0 <= j < len(m.bodies):
+                        continue
+                    try:
+                        body = W.instructions(m, j)
+                    except Exception:
+                        continue
+                    for x in body:
+                        if x.op in STORE_OF:      # i32.load -> i32.store; i64.load -> i64.store; i32.load8_u -> i32.store8
+                            b[x.at] = STORE_OF[x.op]
+                            changed += 1
+                            break
+                if cmps and changed == len(cmps):
+                    write(f"{out}/{goal}_M30.v", bytes(b), cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 

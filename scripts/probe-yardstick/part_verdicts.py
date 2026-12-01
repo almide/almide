@@ -30,7 +30,8 @@ import sys
 
 ROW = re.compile(r"\((\d+),(?:\d+,)*(true|false)\)")      # the function first, the answer last
 LABEL = {"print": 1001, "copy": 1002, "concat": 1003, "streq": 1004, "itoa": 1005, "rot": 1006, "say": 1007, "bal": 1008, "ins": 1009,
-         "push8": 1010, "mset": 1011, "resv": 1012, "cmp": 1013, "hput": 1014, "hget": 1015, "chars": 1016}
+         "push8": 1010, "mset": 1011, "resv": 1012, "cmp": 1013, "hput": 1014, "hget": 1015, "chars": 1016,
+         "cmpread": 1017}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -56,14 +57,14 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "itoa": "the routine that writes a number in decimal (proofs/GuardPartItoa.v, `itoa_ends`, `itoa_digits`)",
         "rot": "the two rotations of the keyed table's tree (proofs/GuardPartRot.v, `rot_ends`, `rot_halts`, `rot_frame`, `rot_words`)",
         "say": "the routine a string is printed through (proofs/GuardPartSay.v, `say_hands`, `say_halts`; AND the function it calls is, by the module's bytes, the print routine of GuardPartPrint.v: `says_print_sound`)",
-        "bal": "the routine that balances a node of the keyed table's tree (proofs/GuardPartBal.v, `bal_ends`, `bal_halts`; its two callees the two rotations; the tree is compared UP TO the bytes its instructions start at -- a call index of two bytes moves the later ones, and the run uses those bytes only to label the trace: proofs/GuardPartRepos.v, `run_repos`)",
+        "bal": "the routine that balances a node of the keyed table's tree (proofs/GuardPartBal.v, `bal_ends`, `bal_halts`; its two callees the two rotations; the tree is compared UP TO the bytes its instructions start at -- the same tree of instructions, wherever they start: a call index of two bytes moves the later ones, and the run uses those bytes only to label the trace: proofs/GuardPartRepos.v, `run_repos`; AND from any state the module's trees HAVE an execution of it that follows the two rotations into their own runs and ends as the theorem says: proofs/GuardPartBalRuns.v, `bals_all_run`)",
         "ins": "the routine that puts a key in the keyed table's tree (proofs/GuardPartIns.v, `ins_ends`, `ins_halts`; its last callee the balancing routine; and, its comparison a function of the module that holds no store, copy or call, the whole insertion: proofs/GuardPartInsWhole.v, `inss_whole_keeps`; the tree is compared UP TO the bytes its instructions start at -- a call index of two bytes moves the later ones, and the run uses those bytes only to label the trace: proofs/GuardPartRepos.v, `run_repos`)",
         "push8": "the routine that adds an eight-byte value to a list (proofs/GuardPartPush8.v, `push8_ends`, `push8_halts`; the routine it has copy the elements the copying routine, and that call followed into the copying routine's own run: proofs/GuardPartGrow.v, `push8s_all_grown`)",
         "mset": "the routine that puts an entry's key in a keyed table (proofs/GuardPartMSet.v, `mset_ends`, `mset_halts`; its last callee the insert routine, that call followed: proofs/GuardPartInsWhole.v, `msets_whole_keeps`; the tree is compared UP TO the bytes its instructions start at -- a call index of two bytes moves the later ones, and the run uses those bytes only to label the trace: proofs/GuardPartRepos.v, `run_repos`)",
         "resv": "the routine that makes room in a list (proofs/GuardPartResv.v, `resv_ends`, `resv_halts`; the routine it has copy the elements the copying routine, and that call followed into the copying routine's own run: proofs/GuardPartGrow.v, `resvs_all_grown`)",
         "cmp": "the routine that orders two strings (proofs/GuardPartCmp.v, `cmp_runs`, `cmp_ends`: followed forwards, loop and all)",
-        "hput": "the routine that puts a key and a value in the keyed table's places (proofs/GuardPartHash.v, `hput_runs`, `hput_ends`: followed forwards; under the premise that the walk comes to a place holding the key or 0)",
-        "hget": "the routine that looks a key up in the keyed table's places (proofs/GuardPartHash.v, `hget_runs`, `hget_ends`: the same way, the same premise)",
+        "hput": "the routine that puts a key and a value in the hash table's places (proofs/GuardPartHash.v, `hput_runs`, `hput_ends`: followed forwards; under the premise that the walk comes to a place holding the key or 0)",
+        "hget": "the routine that looks a key up in the hash table's places (proofs/GuardPartHash.v, `hget_runs`, `hget_ends`: the same way, the same premise)",
         "chars": "the routine that counts a string's characters (proofs/GuardPartChars.v, `chars_runs`, `chars_ends`: followed forwards, loop and all; no premise)"}
 
 
@@ -121,7 +122,7 @@ def main():
                 tot[(kind, "false accesses")] += acc
     for o in outs.values():
         o.close()
-    print(f"== runtime routines whose BODY is proved on the reference run: {len(asked)} module statement(s)")
+    print(f"== runtime routines whose body HAS A THEOREM on the reference run: {len(asked)} module statement(s)")
     print(f"   accepted {tot['accepted']}; not accepted {tot['not accepted']}; out of time {tot['out of time']}; "
           f"no answer {tot['no answer']}  (accepted: the lists below are the kernel's own computation on the "
           f"module's bytes); functions asked in a module whose statement has no answer: "
@@ -142,6 +143,24 @@ def main():
             goal = os.path.basename(p)[:-2]
             base, j = goal.rsplit("_M", 1)
             rc, ans = answers(d, goal)
+            if j == "30":
+                # the comparison alone was changed (a load made a store): the insert routine and the routine that
+                # puts a key in a table, `true` as shipped, must be `false`; and the comparison still be read
+                reads = [v for (kind, _f), v in ans.items() if kind == "cmpread"]
+                for _label, kind, f, _k, _acc in asked.get(base, []):
+                    if kind in ("ins", "mset") and (kind, f) in base_true.get(base, set()):
+                        c[(kind, "write", "made")] += 1
+                        if rc != "0":
+                            c[(kind, "write", "no answer")] += 1
+                        elif ans.get((kind, f)) is True:
+                            c[(kind, "write", "still")] += 1
+                        elif ans.get((kind, f)) is False:
+                            c[(kind, "write", "refused")] += 1
+                            if reads and all(reads):
+                                c[(kind, "write", "read")] += 1
+                        else:
+                            c[(kind, "write", "no answer")] += 1
+                continue
             for _label, kind, f, _k, _acc in asked.get(base, []):
                 if not j.isdigit():
                     continue
@@ -196,6 +215,21 @@ def main():
                       f"{c[(kind, 'callee', 'still')]:>18} {c[(kind, 'callee', 'no answer')]:>10}")
                 still += c[(kind, "callee", "still")]
         print(f"   still read as the routine though a routine it is compared with was changed: {still}")
+        bad += still
+        print("== and the insert routine's comparison: ONE load of it made the store of the same width (its place kept), "
+              "every other byte as it shipped; asked of the functions the kernel answered `true` for in the module as "
+              "it shipped (the check that the comparison is a tree that writes nothing)")
+        print(f"   {'routine':<8} {'made':>6} {'refused':>8} {'STILL THE ROUTINE':>18} {'no answer':>10} "
+              f"{'refused with the comparison still read as a tree':>50}")
+        wrote = 0
+        for kind in ("ins", "mset"):
+            if c[(kind, "write", "made")]:
+                print(f"   {kind:<8} {c[(kind, 'write', 'made')]:>6} {c[(kind, 'write', 'refused')]:>8} "
+                      f"{c[(kind, 'write', 'still')]:>18} {c[(kind, 'write', 'no answer')]:>10} "
+                      f"{c[(kind, 'write', 'read')]:>50}")
+                wrote += c[(kind, "write", "still")]
+        print(f"   still read as the routine though its comparison writes: {wrote}")
+        bad += wrote
     return 1 if bad else 0
 
 
