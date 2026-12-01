@@ -1,0 +1,112 @@
+(* Almide trust spine — a call of the allocator, and a call of the free
+   routine, in an execution that follows its calls: what the call leaves of
+   memory, from the routine's own theorem.
+
+   GuardCalleeExec.v's `exec_r` says, of every call a function's run comes
+   to, that it is an execution of the function called, entered with the
+   memory, the globals and the operands of the call, whose end the caller
+   goes on with. Here that is put together with what GuardAllocRun.v and
+   GuardFreeRun.v show of the two routines' own trees:
+
+     call_alloc   a call of a function whose tree `alloc_writes` holds of,
+                  followed, the size asked for on top of the stack -- when a
+                  run of that tree from the call's memory, globals and size
+                  comes to no call, no growing of memory and no loop: every
+                  byte the caller goes on with is the call's, except the
+                  twelve bytes at the value the call answers (the header of
+                  the block returned) and the list heads at 48..99.
+     call_free    a call of a function whose tree is the free routine's,
+                  followed, the block on top of the stack, the block's
+                  capacity word at most 65520, `i32.clz` the count of leading
+                  zeros: every byte the caller goes on with is the call's,
+                  except the block's first payload word and the list heads.
+
+   Each takes the call's line of `exec_r` as its last premise (as
+   GuardPartGrow.v's `call_copy` does), so it is used at a call of any
+   routine's tree.
+
+   NOT SAID: where the block the allocator answers lies, or that it is free;
+   that the allocator's run is one of those (a request past the size classes
+   walks the large list); anything of the globals (the allocator moves the
+   heap's frontier). *)
+
+From Stdlib Require Import ZArith List Bool Lia PeanoNat.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
+  GuardWasmFrame GuardFreeRun GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
+  GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
+  GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot.
+Import ListNotations.
+Open Scope Z_scope.
+
+Section HeapCalls.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable trees : Z -> option (list node).
+Variable tbl : list Z.
+
+(* `exec_r`'s line for one call: the function `c`, come to in the state `y`,
+   taking `np` operands and leaving `nr`, in an execution whose callees are
+   followed to the depth `d`. *)
+Definition call_line (d : nat) (Or : orc) (c : Z) (np nr : nat) (y : cst) : Prop :=
+  (np <= length (cstk y))%nat
+  /\ ((0 <= c
+       /\ exists O' fuel' s' tr' o' sf,
+            exec_r uo bo trees tbl d c O' fuel' s' tr' o'
+            /\ entered np y s' /\ outst o' sf /\ handed_back Or nr y sf)
+      \/ (c < 0
+          /\ exists t O' fuel' s' tr' o' sf,
+               In t tbl /\ exec_r uo bo trees tbl d t O' fuel' s' tr' o'
+               /\ cmem s' = cmem y /\ cglo s' = cglo y /\ outst o' sf
+               /\ omem Or (cev y) = cmem sf /\ oglo Or (cev y) = cglo sf)
+      \/ (0 <= c /\ trees c = None /\ oglo Or (cev y) = cglo y)).
+
+Lemma call_alloc : forall d Or al ta y n rest,
+  trees al = Some ta -> 0 <= al -> alloc_writes ta ->
+  cstk y = n :: rest ->
+  (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem y -> cglo s0 = cglo y ->
+     cloc s0 0 = n -> forall q z, In (q, z) tr0 -> ~ In q (wild ta)) ->
+  call_line d Or al 1 1 y ->
+  forall z, ~ (48 <= z < 100) -> ~ (u32 (oval Or (cev y) 0%nat) <= z < u32 (oval Or (cev y) 0%nat) + 12) ->
+    omem Or (cev y) z = cmem y z.
+Proof.
+  intros d Or al ta y n rest Hal Hal0 Haw Hy Htame [_ [H | [H | H]]].
+  - destruct H as (_ & O' & fuel' & s0 & tr0 & o0 & sf & He0 & (Em & Eg & El) & Hsf & (Bm & _ & Bv)).
+    destruct d as [| d']; [destruct He0 |].
+    cbn [exec_r] in He0. destruct He0 as (tree & Ht & Hrun0 & _). rewrite Hal in Ht. injection Ht as <-.
+    pose proof (El 0%nat ltac:(lia)) as L0. rewrite Hy in L0. cbn [nth Nat.sub] in L0.
+    change (Z.of_nat 0) with 0 in L0.
+    pose proof (Htame O' fuel' s0 tr0 o0 Hrun0 Em Eg L0) as Tm.
+    destruct (Haw uo bo O' fuel' s0 tr0 o0 Hrun0 Tm sf Hsf) as (r' & rest' & Sst & Fr).
+    destruct (Bv eq_refl) as (rest'' & Bs). rewrite Sst in Bs. injection Bs as Er _. subst r'.
+    intros z Hz1 Hz2. rewrite Bm. rewrite (Fr z Hz1 Hz2). rewrite Em. reflexivity.
+  - destruct H as (Hneg & _). lia.
+  - destruct H as (_ & Hn & _). rewrite Hal in Hn. discriminate Hn.
+Qed.
+
+Lemma call_free : forall d Or dc y t rest,
+  trees dc = Some free_tree -> 0 <= dc -> clz_means uo ->
+  cstk y = t :: rest -> word (cmem y) (u32 t + 8) <= 65520 ->
+  call_line d Or dc 1 0 y ->
+  forall z, ~ (u32 t + 12 <= z < u32 t + 16) -> ~ (48 <= z < 100) -> omem Or (cev y) z = cmem y z.
+Proof.
+  intros d Or dc y t rest Hdc Hdc0 Hclz Hy Hcap [_ [H | [H | H]]].
+  - destruct H as (_ & O' & fuel' & s0 & tr0 & o0 & sf & He0 & (Em & _ & El) & Hsf & (Bm & _ & _)).
+    destruct d as [| d']; [destruct He0 |].
+    cbn [exec_r] in He0. destruct He0 as (tree & Ht & Hrun0 & _). rewrite Hdc in Ht. injection Ht as <-.
+    pose proof (El 0%nat ltac:(lia)) as L0. rewrite Hy in L0. cbn [nth Nat.sub] in L0.
+    change (Z.of_nat 0) with 0 in L0.
+    assert (Hsm : forall y0, ~ In (free_large, y0) tr0).
+    { apply (free_small_block uo bo O' fuel' s0 tr0 o0 Hclz); [| exact Hrun0].
+      change (word (cmem s0) (u32 (cloc s0 0) + 8) <= 65520). rewrite L0, Em. exact Hcap. }
+    intros z Hz1 Hz2.
+    destruct (free_writes uo bo O' fuel' s0 tr0 o0 Hrun0 Hsm z ltac:(rewrite L0; exact Hz1) Hz2) as [_ Fz].
+    rewrite Bm. rewrite (Fz sf Hsf). rewrite Em. reflexivity.
+  - destruct H as (Hneg & _). lia.
+  - destruct H as (_ & Hn & _). rewrite Hdc in Hn. discriminate Hn.
+Qed.
+
+End HeapCalls.
+
+Print Assumptions call_alloc.
+Print Assumptions call_free.

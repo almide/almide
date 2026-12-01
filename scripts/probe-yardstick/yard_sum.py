@@ -163,17 +163,20 @@ def kernel_strung(d, group):
 
 
 def kernel_heaped(d, group):
-    """{(label, position)} from <dir>/part/bodies-msetheap.tsv (part_verdicts.py: the puts the kernel's list
-    `msets_heap` answered `true` for), or None when the run did not ask that list."""
-    path = f"{d}/part/bodies-msetheap.tsv"
-    if not os.path.exists(path):
-        return None
-    got = set()
-    for line in open(path, encoding="utf-8"):
-        t = line.rstrip("\n").split("\t")
-        if len(t) >= 4 and t[3].isdigit() and t[0] in group:
-            got.add((t[0], int(t[3])))
-    return got
+    """{routine: {(label, position)}} from <dir>/part/bodies-<routine>heap.tsv (part_verdicts.py: the functions
+    the kernel's heap lists answered `true` for), or None when the run did not ask those lists."""
+    out = {}
+    for routine in ("concat", "push8", "resv", "mnew", "mset"):
+        path = f"{d}/part/bodies-{routine}heap.tsv"
+        if not os.path.exists(path):
+            return None
+        got = set()
+        for line in open(path, encoding="utf-8"):
+            t = line.rstrip("\n").split("\t")
+            if len(t) >= 4 and t[3].isdigit() and t[0] in group:
+                got.add((t[0], int(t[3])))
+        out[routine] = got
+    return out
 
 
 def main():
@@ -1114,12 +1117,19 @@ def main():
                           f"{len(own_s)} added, row 1i alone: {len(ins_s)})")
                     heaped = kernel_heaped(d, set(labels))
                     if heaped is not None:
-                        h_all = heaped & part_fns["mset"]
-                        print(f"   of row 1m's {len(part_fns['mset'])} function(s), those whose allocator has the allocator's "
-                              f"body and whose release has the free routine's, by the kernel's own list "
-                              f"(proofs/GuardPartPutHeap.v, `msets_heap`: of such a put into a FULL table the two calls are "
-                              f"runs of their own trees, not premises about memory -- `msets_heap_grow`): {len(h_all)}; of "
-                              f"those, with the strings' order as comparison: {len(h_all & strung)}")
+                        print("   THE ROUTINES THAT CALL THE ALLOCATOR (rows 1j, 1a, 1v, 1n, 1m): the functions whose "
+                              "allocator has the allocator's body and -- where the routine gives a block up -- whose release "
+                              "has the free routine's (the put) or the body of the routine that takes one from a block's "
+                              "count, its last callee the free routine's (the list routines), by the kernel's own lists "
+                              "(proofs/GuardPartConcatHeap.v, GuardPartGrowHeap.v, GuardPartMNewHeap.v, GuardPartPutHeap.v, "
+                              "GuardPartDec.v: of such a function those "
+                              "calls are runs of their own trees, not premises about memory, and the theorem is about the "
+                              "memory ENTERED and the memory it ENDS with): "
+                              + "; ".join(f"{row} {len(heaped[r_] & part_fns[r_])} of {len(part_fns[r_])} function(s)"
+                                          for row, r_ in (("1j", "concat"), ("1a", "push8"), ("1v", "resv"),
+                                                          ("1n", "mnew"), ("1m", "mset")))
+                              + f"; of row 1m's, with the strings' order as comparison: "
+                              f"{len(heaped['mset'] & part_fns['mset'] & strung)}")
                 except Exception as e:      # a look: never a reason to lose the tables below
                     print(f"   (the comparison of rows 1i and 1m with row 1o did not run: {e!r})")
                 ten = nine_n | inserted | keyed

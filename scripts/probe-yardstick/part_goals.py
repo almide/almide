@@ -78,8 +78,10 @@ Each list is printed under a number of its own (1001 print, 1002 copy, 1003 conc
 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset, 1012 resv, 1013 cmp,
 1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read, 1018 shash, 1019 mnew, and -- asked of the
 insert routine's and the put's own candidates, proofs/GuardPartInsStr.v -- 1020 the insert routine whose
-comparison is the strings' order, 1021 the put whose insert routine's is; and, proofs/GuardPartPutHeap.v, 1022
-the put whose allocator has the allocator's body and whose release has the free routine's):
+comparison is the strings' order, 1021 the put whose insert routine's is; and the routines that call the
+allocator, each asked whether its allocator has the allocator's body (and, where it gives a block up, its release
+the free routine's): 1022 the put (proofs/GuardPartPutHeap.v), 1023 push8 and 1024 resv
+(proofs/GuardPartGrowHeap.v), 1025 mnew (proofs/GuardPartMNewHeap.v), 1026 concat (proofs/GuardPartConcatHeap.v)):
 that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
@@ -344,7 +346,8 @@ def write(path, data, cs):
                               (1010, "a_push8"), (1011, "a_mset"), (1012, "a_resv"), (1013, "a_cmp"),
                               (1014, "a_hput"), (1015, "a_hget"), (1016, "a_chars"), (1017, "a_kread"),
                               (1018, "a_shash"), (1019, "a_mnew"), (1020, "a_insstr"), (1021, "a_msetstr"),
-                              (1022, "a_msetheap")):
+                              (1022, "a_msetheap"), (1023, "a_push8heap"), (1024, "a_resvheap"),
+                              (1025, "a_mnewheap"), (1026, "a_concatheap")):
             o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 
@@ -423,6 +426,37 @@ def main():
                             break
                 if cmps and changed == len(cmps):
                     write(f"{out}/{goal}_M30.v", bytes(b), cs)
+                # the allocator's own body (`_M40`), the free routine's (`_M41`): the offset of ONE `i32.store` of
+                # every function the candidates call in the allocator's (the release's) place changed, every other
+                # byte as it shipped. Written only when every such function has a store.
+                als, dcs = set(), set()
+                for kind, _k, _f, _i, d1, _d2 in cs:
+                    if kind == "push8":
+                        als.add(d1[0]); dcs.add(d1[2])
+                    elif kind == "resv":
+                        als.add(d1[0]); dcs.add(d1[3])
+                    elif kind == "mset":
+                        als.add(d1[0]); dcs.add(d1[1])
+                    elif kind in ("mnew", "concat"):
+                        als.add(d1)
+                for tag, fns in (("40", sorted(als)), ("41", sorted(dcs))):
+                    b = bytearray(data)
+                    changed = 0
+                    for g in fns:
+                        j = g - m.nimp
+                        if not 0 <= j < len(m.bodies):
+                            continue
+                        try:
+                            body = W.instructions(m, j)
+                        except Exception:
+                            continue
+                        for x in body:
+                            if x.op == 0x36:
+                                b[x.end - 1] ^= 0x01
+                                changed += 1
+                                break
+                    if fns and changed == len(fns):
+                        write(f"{out}/{goal}_M{tag}.v", bytes(b), cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 

@@ -25,7 +25,16 @@
    `a_msetheap` is GuardPartPutHeap.v's list, asked of the put's own
    candidates: `true` when the put's list answers `true` AND the candidate's
    allocator has the allocator's body and its release the free routine's
-   (GuardPartAllocTree.v's `heap_parts`). *)
+   (GuardPartAllocTree.v's `heap_parts`).
+
+   `a_push8heap`, `a_resvheap`, `a_mnewheap` and `a_concatheap` are the same
+   of the routine that adds an eight-byte value to a list, the one that
+   makes room in a list (GuardPartGrowHeap.v), the one that makes an empty
+   keyed table (GuardPartMNewHeap.v) and the one that joins two strings
+   (GuardPartConcatHeap.v): the routine's own list AND the allocator's body
+   (for the first two, also: the function the old list is given up with is
+   the routine that takes one from a block's count, GuardPartDec.v, and the
+   function THAT calls last is the free routine). *)
 
 From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -34,7 +43,8 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
-  GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartPutHeap.
+  GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
+  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -60,7 +70,11 @@ Record answers : Type := mkA {
   a_mnew : list (ncand * bool);
   a_insstr : list (icand * bool);
   a_msetstr : list (mcand * bool);
-  a_msetheap : list (mcand * bool)
+  a_msetheap : list (mcand * bool);
+  a_push8heap : list (pcand8 * bool);
+  a_resvheap : list (rcand * bool);
+  a_mnewheap : list (ncand * bool);
+  a_concatheap : list (Z * Z * bool)
 }.
 
 Section Once.
@@ -174,6 +188,24 @@ Definition msets_heap_mt (cs : list mcand) : list (mcand * bool) :=
                 | (f, al, dc, ins, cmp, bal, ra, rb) => (c, one_b (msets_mt [c]) && heap_parts MT al dc)
                 end) cs.
 
+Definition push8s_heap_mt (cs : list pcand8) : list (pcand8 * bool) :=
+  map (fun c => match c with
+                | (f, al, cp, dc) => (c, one_b (push8s_mt [c]) && alloc_shape MT al && dec_shape MT dc)
+                end) cs.
+
+Definition resvs_heap_mt (cs : list rcand) : list (rcand * bool) :=
+  map (fun c => match c with
+                | (f, al, cp, ex, dc, g) => (c, one_b (resvs_mt [c]) && alloc_shape MT al && dec_shape MT dc)
+                end) cs.
+
+Definition mnews_heap_mt (cs : list ncand) : list (ncand * bool) :=
+  map (fun c => match c with
+                | (f, al) => (c, one_b (mnews_mt [c]) && alloc_shape MT al)
+                end) cs.
+
+Definition concats_heap_mt (fs : list (Z * Z)) : list (Z * Z * bool) :=
+  map (fun fc => (fst fc, snd fc, one_b (concats_mt [fc]) && alloc_shape MT (snd fc))) fs.
+
 End Once.
 
 (* What is asked of a module: each routine's candidates, and the functions
@@ -207,7 +239,9 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (inss_mt MT (q_ins q)) (push8s_mt MT (q_push8 q)) (msets_mt MT (q_mset q)) (resvs_mt MT (q_resv q))
       (cmps_mt MT (q_cmp q)) (hputs_mt MT (q_hput q)) (hgets_mt MT (q_hget q)) (chars_mt MT (q_chars q))
       (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q))
-      (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) (msets_heap_mt MT (q_mset q)).
+      (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) (msets_heap_mt MT (q_mset q))
+      (push8s_heap_mt MT (q_push8 q)) (resvs_heap_mt MT (q_resv q)) (mnews_heap_mt MT (q_mnew q))
+      (concats_heap_mt MT (q_concat q)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -255,6 +289,18 @@ Theorem all_msetstr : forall wasm q, a_msetstr (all_of wasm q) = msets_string wa
 Proof. reflexivity. Qed.
 
 Theorem all_msetheap : forall wasm q, a_msetheap (all_of wasm q) = msets_heap wasm (q_mset q).
+Proof. reflexivity. Qed.
+
+Theorem all_push8heap : forall wasm q, a_push8heap (all_of wasm q) = push8s_heap wasm (q_push8 q).
+Proof. reflexivity. Qed.
+
+Theorem all_resvheap : forall wasm q, a_resvheap (all_of wasm q) = resvs_heap wasm (q_resv q).
+Proof. reflexivity. Qed.
+
+Theorem all_mnewheap : forall wasm q, a_mnewheap (all_of wasm q) = mnews_heap wasm (q_mnew q).
+Proof. reflexivity. Qed.
+
+Theorem all_concatheap : forall wasm q, a_concatheap (all_of wasm q) = concats_heap wasm (q_concat q).
 Proof. reflexivity. Qed.
 
 Print Assumptions all_print.

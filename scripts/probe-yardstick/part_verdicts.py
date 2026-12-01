@@ -75,10 +75,16 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
 # Two lists asked of the insert routine's and the put's own candidates (proofs/GuardPartInsStr.v): `true`
 # when the routine's list answers `true` AND the comparison's list answers `true` for that candidate's
 # comparison. A function `true` in one is written to bodies-insstr.tsv / bodies-msetstr.tsv.
-# A third, of the put's candidates (proofs/GuardPartPutHeap.v): `true` when the put's list answers `true` AND
-# the candidate's allocator has the allocator's body, its release the free routine's (bodies-msetheap.tsv).
-BOTH = {"insstr": 1020, "msetstr": 1021, "msetheap": 1022}
-OF = {"ins": ("insstr",), "mset": ("msetstr", "msetheap")}
+# And five, of the candidates of the routines that call the allocator (proofs/GuardPartPutHeap.v,
+# GuardPartGrowHeap.v, GuardPartMNewHeap.v, GuardPartConcatHeap.v): `true` when the routine's list answers `true`
+# AND the candidate's allocator has the allocator's body (its release, where it has one, the free routine's):
+# bodies-msetheap.tsv, bodies-push8heap.tsv, ...
+BOTH = {"insstr": 1020, "msetstr": 1021, "msetheap": 1022, "push8heap": 1023, "resvheap": 1024, "mnewheap": 1025,
+        "concatheap": 1026}
+OF = {"ins": ("insstr",), "mset": ("msetstr", "msetheap"), "push8": ("push8heap",), "resv": ("resvheap",),
+      "mnew": ("mnewheap",), "concat": ("concatheap",)}
+HEAP_OF = {"concat": "concatheap", "push8": "push8heap", "resv": "resvheap", "mnew": "mnewheap", "mset": "msetheap"}
+USES_FREE = {"push8", "resv", "mset"}
 
 
 def answers(d, goal):
@@ -157,11 +163,16 @@ def main():
           f"module's bytes); functions asked in a module whose statement has no answer: "
           f"{tot['asked in a module with no answer']}")
     print(both_line)
-    print(f"   and the kernel's own list of 'the put AND its allocator's body the allocator's, its release's the free "
-          f"routine's' (proofs/GuardPartPutHeap.v, `msets_heap`; of such a put the calls of the two are runs of their "
-          f"own trees, `msets_heap_grow`): {tot[('msetheap', 'true')]} of {tot[('mset', 'true')]} function(s), "
-          f"{tot[('msetheap', 'true accesses')]} loads and stores; in both that list and the strings' order's: "
-          f"{tot[('msetstr+heap', 'true')]}, {tot[('msetstr+heap', 'true accesses')]}")
+    print("   and the kernel's own lists of 'the routine AND its allocator's body the allocator's AND, where it gives a "
+          "block up, the function it does that with: for the put the free routine's body; for the two list routines "
+          "the body of the routine that takes one from a block's count (proofs/GuardPartDec.v), the function THAT "
+          "calls last the free routine's' (proofs/GuardPartConcatHeap.v `concats_heap`, GuardPartGrowHeap.v "
+          "`push8s_heap` and `resvs_heap`, GuardPartMNewHeap.v `mnews_heap`, GuardPartPutHeap.v `msets_heap`: of such a "
+          "routine those calls are runs of their own trees, not premises about memory): "
+          + "; ".join(f"{kind} {tot[(hk, 'true')]} of {tot[(kind, 'true')]} function(s), "
+                      f"{tot[(hk, 'true accesses')]} loads and stores" for kind, hk in HEAP_OF.items())
+          + f"; the put in both its list and the strings' order's: {tot[('msetstr+heap', 'true')]}, "
+          f"{tot[('msetstr+heap', 'true accesses')]}")
     for kind in KINDS:
         print(f"   {WHAT[kind]}")
         print(f"      functions asked about: {tot[(kind, 'asked')]}, holding {tot[(kind, 'asked accesses')]} loads and stores")
@@ -195,6 +206,33 @@ def main():
                                 c[(kind, "write", "read")] += 1
                         else:
                             c[(kind, "write", "no answer")] += 1
+                continue
+            if j in ("40", "41"):
+                # the allocator's own body (40) or the free routine's (41) changed by one byte, every candidate's as
+                # it shipped: a row of a heap list `true` as shipped must be `false` -- and the routine's own list
+                # still `true` (the refusal is the allocator's, the release's). Under 41 the rows of a routine that
+                # gives no block up must stay `true`.
+                for _label, kind, f, _k, _acc in asked.get(base, []):
+                    hk = HEAP_OF.get(kind)
+                    if hk is None or (hk, f) not in base_true.get(base, set()):
+                        continue
+                    if j == "41" and kind not in USES_FREE:
+                        c[(hk, "free-kept", "asked")] += 1
+                        if rc == "0" and ans.get((hk, f)) is True:
+                            c[(hk, "free-kept", "kept")] += 1
+                        continue
+                    what = "alloc" if j == "40" else "free"
+                    c[(hk, what, "made")] += 1
+                    if rc != "0":
+                        c[(hk, what, "no answer")] += 1
+                    elif ans.get((hk, f)) is True:
+                        c[(hk, what, "still")] += 1
+                    elif ans.get((hk, f)) is False:
+                        c[(hk, what, "refused")] += 1
+                        if ans.get((kind, f)) is True:
+                            c[(hk, what, "own")] += 1
+                    else:
+                        c[(hk, what, "no answer")] += 1
                 continue
             for _label, kind, f, _k, _acc in asked.get(base, []):
                 if not j.isdigit():
@@ -265,11 +303,30 @@ def main():
                 wrote += c[(kind, "write", "still")]
         print(f"   still read as the routine though its comparison writes: {wrote}")
         bad += wrote
+        print("== and the allocator's own body, the free routine's: the offset of ONE `i32.store` changed in every "
+              "function the candidates call in the allocator's place (in the release's), every other byte as it "
+              "shipped; asked of the rows of the heap lists the kernel answered `true` for in the module as it shipped")
+        print(f"   {'list':<11} {'changed':<8} {'made':>6} {'refused':>8} {'STILL TRUE':>11} {'no answer':>10} "
+              f"{'refused with the routine own list still true':>46}")
+        heaped = 0
+        for hk in HEAP_OF.values():
+            for what in ("alloc", "free"):
+                if c[(hk, what, "made")]:
+                    print(f"   {hk:<11} {what:<8} {c[(hk, what, 'made')]:>6} {c[(hk, what, 'refused')]:>8} "
+                          f"{c[(hk, what, 'still')]:>11} {c[(hk, what, 'no answer')]:>10} {c[(hk, what, 'own')]:>46}")
+                    heaped += c[(hk, what, "still")]
+        kept_asked = sum(n for (k, name, what), n in c.items() if name == "free-kept" and what == "asked")
+        kept = sum(n for (k, name, what), n in c.items() if name == "free-kept" and what == "kept")
+        print(f"   still `true` though the allocator (the free routine) was changed: {heaped}; rows of a routine that "
+              f"gives no block up, the free routine changed: {kept_asked}, still `true` {kept}")
+        bad += heaped
+        if kept != kept_asked:
+            bad += 1
         # A control the kernel did not answer is not a control that was refused: the run stops unless
         # every change made was refused.
         made = sum(n for (k, name, what), n in c.items() if what == "made")
         refused = sum(n for (k, name, what), n in c.items() if what == "refused")
-        print(f"   the three controls together: {made} change(s) made, {refused} refused"
+        print(f"   the controls together: {made} change(s) made, {refused} refused"
               + ("" if made == refused else " -- NOT ALL REFUSED"))
         if made != refused:
             bad += 1
