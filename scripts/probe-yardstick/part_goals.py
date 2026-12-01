@@ -369,10 +369,13 @@ def main():
                 acc = sum(1 for x in ins if x.op in ACCESS)
                 # the functions called in the allocator's and the release's place (yard_sum.py puts the numbers
                 # against row 1's proven routines; nothing is asked of the kernel about them)
-                roles = {"push8": lambda c: f"alloc={c[0]},release={c[2]}",
-                         "resv": lambda c: f"alloc={c[0]},release={c[3]}",
-                         "mset": lambda c: f"alloc={c[0]},release={c[1]}",
-                         "mnew": lambda c: f"alloc={c}"}.get(kind, lambda c: "-")(d1)
+                # ... and, of the insert routine and the put, the function called in the comparison's place
+                # (yard_sum.py looks whether the kernel answered `true` for it in `cmps_all`).
+                roles = {"push8": lambda c, p: f"alloc={c[0]},release={c[2]}",
+                         "resv": lambda c, p: f"alloc={c[0]},release={c[3]}",
+                         "mset": lambda c, p: f"alloc={c[0]},release={c[1]},cmp={p[0]}",
+                         "ins": lambda c, p: f"cmp={c[0]}",
+                         "mnew": lambda c, p: f"alloc={c}"}.get(kind, lambda c, p: "-")(d1, _park)
                 idx.write(f"{goal}\t{label}\t{kind}\t{f}\t{k}\t{acc}\t{roles}\n")
             if MUTANTS and (n - 1) % EVERY == 0:
                 for j in range(5):

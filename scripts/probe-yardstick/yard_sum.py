@@ -125,6 +125,26 @@ def quantiles(xs):
             f"half under {q(0.50):.1f}%, three quarters under {q(0.75):.1f}%, most {xs[-1]:.1f}%")
 
 
+def string_keyed(part_roles, part_fns):
+    """Of the insert routine's and the put's functions the kernel answered `true` for, those whose listed
+    comparison -- a function number, turned into a position by the function's own number and position -- is a
+    position the kernel answered `true` for as the strings' order. Returns the (label, position) set and, per
+    routine, how many functions had a comparison listed and how many of those are so."""
+    strung, n_listed, n_str = set(), collections.Counter(), collections.Counter()
+    for (r_, label, k), (f, listed) in part_roles.items():
+        if r_ not in ("ins", "mset") or (label, k) not in part_fns[r_]:
+            continue
+        for part in listed.split(","):
+            role, _sep, num = part.partition("=")
+            if role != "cmp" or not num.isdigit():
+                continue
+            n_listed[r_] += 1
+            if (label, int(num) - (f - k)) in part_fns["cmp"]:
+                n_str[r_] += 1
+                strung.add((label, k))
+    return strung, n_listed, n_str
+
+
 def main():
     d = sys.argv[1]
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
@@ -924,7 +944,7 @@ def main():
                             n_fns += 1
                             for part in listed.split(","):
                                 role, _sep, num = part.partition("=")
-                                if not num.isdigit():
+                                if not num.isdigit() or role == "cmp":
                                     continue
                                 name = named.get((label, int(num) - (f - k)))
                                 tally[role + (": row 1's " + name if name else ": none of row 1's")] += 1
@@ -1017,6 +1037,31 @@ def main():
                       f"invariant: WHICH child word holds what, the heights, that the tree is balanced or ordered, are not "
                       f"said): {len(own)} of {total} ({pct(len(own), total)}); parts "
                       f"{len(own & parts)} of {len(parts)} ({pct(len(own & parts), len(parts))})")
+                # Of rows 1i and 1m, the functions whose comparison is the strings' order: the number the
+                # candidate calls in the comparison's place is that of a function the kernel answered `true` for
+                # in `cmps_all`. Both are the kernel's answers; this script puts the two numbers together.
+                try:
+                    strung, n_listed, n_str = string_keyed(part_roles, part_fns)
+                    own_s = {key for key in own if (key[0], key[1]) in strung}
+                    nine_s = nine_n | own_s
+                    print(f"   of rows 1i and 1m, the functions whose comparison is the strings' order (the function called "
+                          f"in the comparison's place is one the kernel answered `true` for in `cmps_all`; two answers of "
+                          f"the kernel's put together by this script): 1i {n_str['ins']} of {n_listed['ins']} function(s), "
+                          f"1m {n_str['mset']} of {n_listed['mset']}. Of THOSE the theorem says the WHOLE state the routine "
+                          f"ends in (GuardPartInsState.v, `ins_state_at`, `mset_state`: the memory and the slot returned are "
+                          f"`ins_fun` of the state entered -- for 1m of the table and memory it goes on with, which for a "
+                          f"full table are the allocator's answer and what the call that gives the old table up left -- in "
+                          f"EVERY execution that follows its calls, so two such end the same; GuardPartInsRuns.v, "
+                          f"GuardPartPutRuns.v: such an execution is there when the tree has no cycle, for 1m when there "
+                          f"is room): {len(own_s)} of {total} ({pct(len(own_s), total)}); parts {len(own_s & parts)} of "
+                          f"{len(parts)} ({pct(len(own_s & parts), len(parts))})")
+                    print(f"   the lines that say the whole state, with those added: {len(nine_s)} of {total} "
+                          f"({pct(len(nine_s), total)}), {len(nine_s) - len(nine_n)} more; parts {len(nine_s & parts)} of "
+                          f"{len(parts)} ({pct(len(nine_s & parts), len(parts))})")
+                    no_s = nine_s - said
+                    print(f"   (those lines without row 1s: {len(no_s)} of {total} ({pct(len(no_s), total)}))")
+                except Exception as e:      # a look: never a reason to lose the tables below
+                    print(f"   (the comparison of rows 1i and 1m with row 1o did not run: {e!r})")
                 ten = nine_n | inserted | keyed
                 print(f"   (the sum above with rows 1i and 1m: {len(ten)} of {total} ({pct(len(ten), total)}); parts "
                       f"{len(ten & parts)} of {len(parts)} ({pct(len(ten & parts), len(parts))}) -- two kinds of statement added)")
