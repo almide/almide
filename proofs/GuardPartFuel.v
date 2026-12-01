@@ -145,8 +145,112 @@ Proof.
     exists (S (S F)), tr, o'. split; [exact E | split; [exact Hp | exact Hnf]].
 Qed.
 
+(* ── a list followed forwards, piece by piece ── *)
+
+(* An instruction that holds no loop runs as `eval1` computes, given fuel
+   for it. *)
+Lemma eval1_run : forall f n s,
+  loopfree1 n = true -> (wt1 n <= f)%nat -> node_run uo bo O (run uo bo O f) n s = eval1 uo bo O n s.
+Proof.
+  intros f n s Hn Hw.
+  destruct n as [p i | p res body | p res body | p res he thn els | p l | p l | p ls d
+                 | p | p | p x np nr | p np nr wm]; try reflexivity.
+  - rewrite eval1_block. cbn [node_run]. cbn [wt1] in Hw.
+    change ((fix go (b : list node) : nat := match b with [] => 0%nat | x :: r0 => (wt1 x + go r0)%nat end) body)
+      with (wts body) in Hw.
+    rewrite (evals_run uo bo O f body _ Hn ltac:(lia)). reflexivity.
+  - discriminate Hn.
+  - rewrite eval1_if. cbn [node_run]. destruct (cstk s) as [|c st]; [reflexivity |].
+    cbn [loopfree1] in Hn. apply andb_true_iff in Hn. destruct Hn as [Ht He]. cbn [wt1] in Hw.
+    change ((fix go (b : list node) : nat := match b with [] => 0%nat | x :: r0 => (wt1 x + go r0)%nat end) thn)
+      with (wts thn) in Hw.
+    change ((fix go (b : list node) : nat := match b with [] => 0%nat | x :: r0 => (wt1 x + go r0)%nat end) els)
+      with (wts els) in Hw.
+    unfold is0. destruct (u32 c =? 0).
+    + rewrite (evals_run uo bo O f els _ He ltac:(lia)). reflexivity.
+    + rewrite (evals_run uo bo O f thn _ Ht ltac:(lia)). reflexivity.
+Qed.
+
+(* A piece that holds no loop and comes to its end, then the rest: the run of
+   the whole ends as the rest's run does. *)
+Theorem run_free_then : forall pre rest s t1 s1 f t2 o2,
+  loopfree pre = true -> evals uo bo O pre s = (t1, ONext s1) ->
+  run uo bo O f rest s1 = (t2, o2) -> o2 <> OFuel ->
+  exists F tr, run uo bo O F (pre ++ rest) s = (tr, o2).
+Proof.
+  induction pre as [|n r IH]; intros rest s t1 s1 f t2 o2 Hl Ev Er Ho.
+  - cbn [evals] in Ev. injection Ev as _ <-. exists f, t2. exact Er.
+  - cbn [loopfree] in Hl. apply andb_true_iff in Hl. destruct Hl as [Hn Hr].
+    cbn [evals] in Ev. destruct (eval1 uo bo O n s) as [ta oa] eqn:En.
+    destruct oa as [sa | l sa | sa | |]; try discriminate Ev.
+    destruct (evals uo bo O r sa) as [tb ob] eqn:Eb. injection Ev as _ ->.
+    destruct (IH rest sa tb s1 f t2 o2 Hr Eb Er Ho) as (F & tr & E).
+    pose (G := Nat.max F (wt1 n)).
+    exists (S G). eexists. cbn [app run].
+    rewrite (eval1_run G n s Hn ltac:(unfold G; lia)). rewrite En.
+    rewrite (run_le F G _ _ tr o2 E Ho ltac:(unfold G; lia)). reflexivity.
+Qed.
+
+(* A piece that holds no loop and ends before its end (a return, a branch out,
+   a trap): the run of the whole ends there. *)
+Theorem run_free_stop : forall pre rest s t1 o1,
+  loopfree pre = true -> evals uo bo O pre s = (t1, o1) ->
+  (forall s1, o1 <> ONext s1) -> o1 <> OFuel ->
+  exists F, run uo bo O F (pre ++ rest) s = (t1, o1).
+Proof.
+  induction pre as [|n r IH]; intros rest s t1 o1 Hl Ev Hn1 Ho.
+  - cbn [evals] in Ev. injection Ev as _ <-. exfalso. exact (Hn1 s eq_refl).
+  - cbn [loopfree] in Hl. apply andb_true_iff in Hl. destruct Hl as [Hn Hr].
+    cbn [evals] in Ev. destruct (eval1 uo bo O n s) as [ta oa] eqn:En.
+    destruct oa as [sa | l sa | sa | |].
+    + destruct (evals uo bo O r sa) as [tb ob] eqn:Eb. injection Ev as <- <-.
+      destruct (IH rest sa tb ob Hr Eb Hn1 Ho) as (F & E).
+      pose (G := Nat.max F (wt1 n)).
+      exists (S G). cbn [app run].
+      rewrite (eval1_run G n s Hn ltac:(unfold G; lia)). rewrite En.
+      rewrite (run_le F G _ _ tb ob E Ho ltac:(unfold G; lia)). reflexivity.
+    + injection Ev as <- <-. exists (S (wt1 n)). cbn [app run].
+      rewrite (eval1_run (wt1 n) n s Hn ltac:(lia)). rewrite En. reflexivity.
+    + injection Ev as <- <-. exists (S (wt1 n)). cbn [app run].
+      rewrite (eval1_run (wt1 n) n s Hn ltac:(lia)). rewrite En. reflexivity.
+    + injection Ev as <- <-. exists (S (wt1 n)). cbn [app run].
+      rewrite (eval1_run (wt1 n) n s Hn ltac:(lia)). rewrite En. reflexivity.
+    + injection Ev as <- <-. exfalso. exact (Ho eq_refl).
+Qed.
+
+(* A block whose body's run is known, then the rest. *)
+Theorem run_block_then : forall pos res body rest s f t o,
+  run uo bo O f body (with_stk s []) = (t, o) -> o <> OFuel ->
+  (forall s1, leave res (cstk s) o = ONext s1 ->
+     exists f' t2 o2, run uo bo O f' rest s1 = (t2, o2) /\ o2 <> OFuel) ->
+  exists F tr o', run uo bo O F (NBlock pos res body :: rest) s = (tr, o') /\ o' <> OFuel
+    /\ match leave res (cstk s) o with
+       | ONext s1 => exists f' t2, run uo bo O f' rest s1 = (t2, o')
+       | o1 => o' = o1
+       end.
+Proof.
+  intros pos res body rest s f t o Eb Ho Hrest.
+  assert (Hl : leave res (cstk s) o <> OFuel) by (intros Hc; apply leave_fuel in Hc; exact (Ho Hc)).
+  destruct (leave res (cstk s) o) as [s1 | l s1 | s1 | |] eqn:El.
+  - destruct (Hrest s1 eq_refl) as (f' & t2 & o2 & Er & Ho2).
+    pose (G := Nat.max f f').
+    exists (S G). eexists. exists o2. split; [| split; [exact Ho2 | exists f', t2; exact Er]].
+    cbn [run node_run]. rewrite (run_le f G _ _ t o Eb Ho ltac:(unfold G; lia)). rewrite El.
+    rewrite (run_le f' G _ _ t2 o2 Er Ho2 ltac:(unfold G; lia)). reflexivity.
+  - exists (S f). eexists. exists (OBr l s1). split; [| split; [discriminate | reflexivity]].
+    cbn [run node_run]. rewrite Eb, El. reflexivity.
+  - exists (S f). eexists. exists (ORet s1). split; [| split; [discriminate | reflexivity]].
+    cbn [run node_run]. rewrite Eb, El. reflexivity.
+  - exists (S f). eexists. exists OTrap. split; [| split; [discriminate | reflexivity]].
+    cbn [run node_run]. rewrite Eb, El. reflexivity.
+  - exfalso. exact (Hl eq_refl).
+Qed.
+
 End Fuel.
 
 Print Assumptions run_mono.
 Print Assumptions run_one.
 Print Assumptions loop_forward.
+Print Assumptions run_free_then.
+Print Assumptions run_free_stop.
+Print Assumptions run_block_then.
