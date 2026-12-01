@@ -37,7 +37,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartResv GuardPartFuel GuardPartCmp GuardPartCmpOn GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartMNew GuardPartTabRoom GuardPartFirstPut GuardPartInsRuns GuardPartPutRuns
   GuardPartInsState GuardPartPutSame GuardPartInsStr GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns
-  GuardPartFreeRuns GuardPartHeapCalls GuardPartDec GuardPartPutHeap GuardPartGrowHeap GuardPartPutFullRuns GuardPartGrowRuns GuardPartModExec GuardPartModBack GuardPartStrictNew
+  GuardPartFreeRuns GuardPartHeapCalls GuardPartDec GuardPartPutHeap GuardPartGrowHeap GuardPartPutFullRuns GuardPartGrowRuns GuardPartDecEnd GuardPartModExec GuardPartModBack GuardPartStrictNew
   GuardPartStrictBal GuardPartStrictFull.
 Import ListNotations.
 Open Scope Z_scope.
@@ -61,7 +61,8 @@ Theorem dec_exec_s : forall d path loc mem glo ev,
   rv_below glo g (loc 0) = true \/ dc_none mem (loc 0) = false ->
   word mem (u32 (loc 0) + 8) <= 65520 ->
   exists Od fuel tr o sf,
-    exec_s uo bo trees Env (S (S d)) path dc Od fuel (mkC loc [] mem glo ev) tr o /\ outst o sf.
+    exec_s uo bo trees Env (S (S d)) path dc Od fuel (mkC loc [] mem glo ev) tr o /\ outst o sf
+    /\ cmem sf = dec_end uo glo g mem (loc 0) /\ cglo sf = glo.
 Proof using Hdc Hid Hfr Hfr0 Hclz.
   intros d path loc mem glo ev Hlive Hcap.
   set (l := loc 0) in *.
@@ -72,12 +73,12 @@ Proof using Hdc Hid Hfr Hfr0 Hclz.
   { change (word Md (u32 l + 8) <= 65520). rewrite (word_ext Md mem (u32 l + 8)); [exact Hcap |].
     intros x Hx. unfold Md, dec_mem. apply stored_out. lia. }
   destruct (free_small_runs uo bo O0 loc_f [] Md glo 0%nat Hclz Hcapf (S (wts free_tree)) ltac:(lia))
-    as (trf & ofr & sf & Rf & Outf & _).
+    as (trf & ofr & sf & Rf & Outf & Mf & Gf & _).
   set (Od := mkO (fun _ : nat => cmem sf) (fun _ : nat => cglo sf) (fun (_ _ : nat) => 0)).
-  destruct (dec_runs uo bo Od g ex fr loc [] mem glo ev Hlive (S (wts (dec_tree g ex fr))) ltac:(lia))
-    as (tr0 & o & s' & Hrun & Outd & C28 & Cs).
+  destruct (dec_runs_end uo bo Od g ex fr loc [] mem glo ev Hlive (S (wts (dec_tree g ex fr))) ltac:(lia))
+    as (tr0 & o & s' & Hrun & Outd & C28 & Cs & Em & Eg).
   exists Od, (S (wts (dec_tree g ex fr))), (map (rl rho) tr0), o, s'.
-  split; [| exact Outd].
+  split; [| split; [exact Outd |]].
   apply (exec_s_back uo bo trees Env rho (dec_tree g ex fr) (S d) path dc Od _ _ tr0 o Hdc eq_refl eq_refl Hid).
   - intros q x np nr Hin. rewrite dec_calls in Hin. cbn [In] in Hin.
     destruct Hin as [E | [E | []]]; injection E as <- _ _ _; apply has_in; reflexivity.
@@ -99,6 +100,13 @@ Proof using Hdc Hid Hfr Hfr0 Hclz.
       split; [exact Outf |]. split; [lia |].
       cbn [omem oglo Od]. split; [reflexivity |]. split; [reflexivity |].
       intros H01. discriminate H01.
+  - change (loc 0) with l in Em, Eg. split.
+    + unfold dec_end. rewrite Em.
+      destruct (rv_below glo g l); [reflexivity |]. destruct (dc_last mem l); [| reflexivity].
+      exact Mf.
+    + rewrite Eg.
+      destruct (rv_below glo g l); [reflexivity |]. destruct (dc_last mem l); [| reflexivity].
+      exact Gf.
 Qed.
 
 End Dec.
@@ -142,7 +150,10 @@ Theorem push8_full_strict : forall f path loc mem glo ev r,
     exec_s uo bo trees Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
     /\ alloc_answer uo bo ta Or ev mem glo (p8_newcap mem l) /\ oval Or ev 0%nat = r
-    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (p8_newcap mem l).
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (p8_newcap mem l)
+    /\ good (omem Or ev) (u32 r + 12) (u32 l + 12) (u32 len) (omem Or (S ev))
+    /\ omem Or (S (S ev)) = dec_end uo (oglo Or ev) gd (p8_put (omem Or (S ev)) r len (loc 1)) l
+    /\ cmem s' = omem Or (S (S ev)) /\ cglo s' = oglo Or ev.
 Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   intros f path loc mem glo ev r Hf l len Hfull
          (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
@@ -184,7 +195,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
                     rewrite (word_ext M3 mem (u32 l + 0)) by (intros x Hx; apply HM3; lia); exact Hcnt)
               ltac:(change (word M3 (u32 l + 8) <= 65520);
                     rewrite (word_ext M3 mem (u32 l + 8)) by (intros x Hx; apply HM3; lia); exact Hcap))
-    as (Od & fd & trd & od & sd & Exd & Outd).
+    as (Od & fd & trd & od & sd & Exd & Outd & Emd & Egd).
   (* the answers: the ends of the three *)
   set (Or := mkO (pick3 ev A Cm (cmem sd)) (pick3 ev gA gA (cglo sd)) (fun e (_ : nat) => pick3 ev r 0 0 e)).
   assert (Om0 : omem Or ev = A) by apply pick3_0.
@@ -204,13 +215,16 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   pose proof (push8_ends uo bo Or al cp dc 64%nat _ tr0 _ Hrun eq_refl s' eq_refl) as P.
   cbn [cloc cmem cglo cev] in P. unfold push8_post in P. cbv zeta in P. fold l in P. rewrite Hfull in P.
   rewrite Om0, Ov0, Om1 in P.
-  destruct P as (S1 & M1 & E1 & S2 & M2 & E2 & S3 & M3' & E3 & _ & Sst & _ & _ & Sev).
+  destruct P as (S1 & M1 & E1 & S2 & M2 & E2 & S3 & M3' & E3 & _ & Sst & Smm & Sgg & Sev).
   destruct (push8_glos uo bo Or al cp dc 64%nat _ tr0 _ Hrun eq_refl ltac:(discriminate)
               ltac:(cbn [cmem cloc]; exact Hfull)) as (G1 & G2 & G3).
   cbn [cglo cev] in G1, G2, G3. rewrite Og0 in G2. rewrite Og1 in G3.
   exists 1%nat, Or, 64%nat, tr0, s'.
   split; [| split; [exact Sst | split; [exact Sev | split; [| split; [exact Ov0 |]]]]].
-  3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; [exact Om0 | exact Og0]. }
+  3: { split; [exists fa, tra, oa, sa; split; [exact Ra |]; split; [exact Outa |]; split; [exact Om0 | exact Og0] |].
+       split; [rewrite Om0, Om1; rewrite <- E12r, <- E12l; exact Hgood |].
+       split; [rewrite Om2, Om1, Og0; exact Emd |].
+       split; [exact Smm | rewrite Sgg, Og2, Egd, Og0; reflexivity]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
        split; [exact Tma |]. split; [exact Outa |].
@@ -321,7 +335,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
                     rewrite (word_ext M2 mem (u32 l + 0)) by (intros x Hx; apply HM2; lia); exact Hcnt)
               ltac:(change (word M2 (u32 l + 8) <= 65520);
                     rewrite (word_ext M2 mem (u32 l + 8)) by (intros x Hx; apply HM2; lia); exact Hcap))
-    as (Od & fd & trd & od & sd & Exd & Outd).
+    as (Od & fd & trd & od & sd & Exd & Outd & Emd & Egd).
   (* the answers: the ends of the three *)
   set (Or := mkO (pick3 ev A Cm (cmem sd)) (pick3 ev gA gA (cglo sd)) (fun e (_ : nat) => pick3 ev r 0 0 e)).
   assert (Om0 : omem Or ev = A) by apply pick3_0.
@@ -398,7 +412,7 @@ Print Assumptions resv_short_strict.
 
 Theorem push8s_heap_strict : forall wasm cs f al cp dc,
   In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
-  exists ta, tab (module_trees wasm) al = Some ta /\
+  exists ta gd, tab (module_trees wasm) al = Some ta /\
   forall uo bo Env, clz_means uo ->
   forall path loc mem glo ev r,
     let l := loc 0 in
@@ -412,7 +426,10 @@ Theorem push8s_heap_strict : forall wasm cs f al cp dc,
       exec_s uo bo (tab (module_trees wasm)) Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
       /\ alloc_answer uo bo ta Or ev mem glo (p8_newcap mem l) /\ oval Or ev 0%nat = r
-      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (p8_newcap mem l).
+      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (p8_newcap mem l)
+      /\ good (omem Or ev) (u32 r + 12) (u32 l + 12) (u32 len) (omem Or (S ev))
+      /\ omem Or (S (S ev)) = dec_end uo (oglo Or ev) gd (p8_put (omem Or (S ev)) r len (loc 1)) l
+      /\ cmem s' = omem Or (S (S ev)) /\ cglo s' = oglo Or ev.
 Proof.
   intros wasm cs f al cp dc H. unfold push8s_heap in H.
   apply in_map_iff in H. destruct H as ([[[f' al'] cp'] dc'] & E & _).
@@ -427,7 +444,7 @@ Proof.
   injection E as -> -> -> -> E.
   apply andb_true_iff in E. destruct E as [E3 E4].
   destruct (tab_at wasm f _ E3) as [_ T1]. destruct (tab_at wasm cp _ E4) as [Hc0 T2].
-  exists ta. split; [exact Ta |].
+  exists ta, gd. split; [exact Ta |].
   intros uo bo Env Hclz path loc mem glo ev r.
   exact (push8_full_strict uo bo (tab (module_trees wasm)) [] Env al cp dc gd exd fr rhod ta
            T2 Hc0 Ta A0 Aw Td D0 Hid Tf F0 Hclz f path loc mem glo ev r T1).
@@ -458,7 +475,7 @@ Theorem module_push8_runs : forall wasm cs f al cp dc,
             ~ (u32 l + 12 <= a < u32 l + 16) -> ~ (48 <= a < 100) -> cmem s' a = mem a).
 Proof.
   intros wasm cs f al cp dc H.
-  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & Ta & Runs).
+  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & Runs).
   destruct (push8s_heap_grown wasm cs f al cp dc H) as (ta' & Ta' & Grown).
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta. split; [exact Ta |].

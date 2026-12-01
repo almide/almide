@@ -1,0 +1,183 @@
+(* Almide trust spine — the routine that appends eight bytes to a full list,
+   on a heap in the invariant: the module's own execution is there, the new
+   list is a live block of its own, the old list stays live or goes to its
+   class's list as its count says, and the heap is left in the invariant.
+
+   GuardPartStrictGrow.v's `module_push8_runs` takes as premises the
+   geometry of the block the allocator answers and that the old list's
+   capacity word is small. Here the old list is a live block of a heap in
+   GuardPartHeap.v's invariant that it lies inside:
+
+     newcap_room        the capacity the routine asks for (twice the old, at
+                        least 32) holds the old list's bytes and eight more.
+     module_push8_heap  of a module's function the kernel's list answers
+                        `true` for: with fuel enough the module's own
+                        execution ends with the block the allocator
+                        answered -- the old list's bytes, the eight bytes
+                        and the new length in it, a live block of a class
+                        that holds them, apart from every block that was
+                        live -- every byte of every other block that was
+                        live as it was, and the heap in the invariant: the
+                        new block live, every other block that was live
+                        still live, the old list live or (its count come to
+                        zero) on its class's list.
+
+   NOT SAID: the path that grows memory; an old list whose block is of the
+   top class; that the count is the count of references (the old list's
+   count word is asked not to be zero); the routine that keeps room
+   (GuardPartStrictGrow.v's `module_resv_runs`), not yet on the heap. *)
+
+From Stdlib Require Import ZArith List Bool Lia PeanoNat.
+From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
+  GuardWasmFrame GuardFreeRun GuardAllocRun GuardPathAdequate GuardAcquire GuardHeader GuardTag GuardStatic
+  GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
+  GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval
+  GuardPartBal GuardPartRepos GuardPartBalExec GuardPartBalRuns GuardPartIns GuardPartPush8 GuardPartMSet
+  GuardPartResv GuardPartFuel GuardPartCmp GuardPartCmpOn GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
+  GuardPartInsFrame GuardPartMNew GuardPartTabRoom GuardPartFirstPut GuardPartInsRuns GuardPartPutRuns
+  GuardPartInsState GuardPartPutSame GuardPartInsStr GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns
+  GuardPartFreeRuns GuardPartHeapCalls GuardPartDec GuardPartPutHeap GuardPartGrowHeap GuardPartPutFullRuns
+  GuardPartGrowRuns GuardPartAsks GuardPartDecEnd GuardPartModExec GuardPartModBack GuardPartStrictNew
+  GuardPartStrictBal GuardPartStrictFull GuardPartStrictGrow GuardPartHeap GuardPartHeapAlloc GuardPartHeapNew.
+Import ListNotations.
+Open Scope Z_scope.
+
+Lemma newcap_room : forall m l cap, p8_cap m l = cap -> 0 <= cap <= 65524 ->
+  forall len, len <= cap -> len + 8 <= u32 (p8_newcap m l).
+Proof.
+  intros m l cap Ecap Hcap len Hlen.
+  pose proof (eq_refl : M32 = 4294967296) as EM.
+  pose proof (GuardPartAsks.twice_is cap ltac:(lia)) as T.
+  replace (cap <? H31) with true in T by (symmetry; apply Z.ltb_lt; unfold H31; lia).
+  assert (Tw : u32 (p8_twice m l) = 2 * cap) by (unfold p8_twice; rewrite Ecap; exact T).
+  unfold p8_newcap, p8_small. rewrite Tw. change (u32 32) with 32.
+  destruct (2 * cap <? 32) eqn:Es.
+  - apply Z.ltb_lt in Es. change (u32 32) with 32. lia.
+  - apply Z.ltb_ge in Es. rewrite Tw. lia.
+Qed.
+
+Theorem module_push8_heap : forall wasm cs f al cp dc,
+  In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
+  exists ta gl, tab (module_trees wasm) al = Some ta /\
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall B L F cl path loc mem glo ev,
+    heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) -> cl < 12 ->
+    12 + u32 (p8_len mem (loc 0)) <= bsz cl ->
+    p8_full mem (loc 0) = true -> dc_none mem (loc 0) = false ->
+    al_over (p8_newcap mem (loc 0)) = false -> al_classed uo (al_sz (p8_newcap mem (loc 0))) = true ->
+    (al_head uo mem (al_sz (p8_newcap mem (loc 0))) = 0 ->
+       al_wrap uo (glo gl) (al_sz (p8_newcap mem (loc 0))) = false
+       /\ al_short uo (oval (Env (ev :: path)) 0%nat 0%nat) (glo gl) (al_sz (p8_newcap mem (loc 0))) = false) ->
+    exists c2 r d tr s' Fu (L' : blk -> Prop) F',
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem glo ev)
+         = Some (tr, ONext s'))
+      /\ cstk s' = [r]
+      /\ (forall i, 0 <= i < u32 (p8_len mem (loc 0)) ->
+            mbyte (cmem s') (u32 r + 12 + i) = mbyte mem (u32 (loc 0) + 12 + i))
+      /\ (forall j, 0 <= j < 8 ->
+            mbyte (cmem s') (u32 r + 12 + u32 (p8_len mem (loc 0)) + j) = (loc 1 / 256 ^ j) mod 256)
+      /\ word (cmem s') (u32 r + 4) = (u32 (p8_len mem (loc 0)) + 8) mod M32
+      /\ 0 <= c2 < 13 /\ 12 + u32 (p8_len mem (loc 0)) + 8 <= bsz c2
+      /\ heap_inv B L' F' (cmem s') (u32 (cglo s' gl))
+      /\ L' (u32 r, c2) /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
+      /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)
+      /\ (forall b, L b -> off (u32 r, c2) b)
+      /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a).
+Proof.
+  intros wasm cs f al cp dc H.
+  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & Runs).
+  destruct (push8s_heap_grown wasm cs f al cp dc H) as (ta' & Ta' & Grown).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  assert (Ea : alloc_shape (module_trees wasm) al = true).
+  { pose proof H as H0. unfold push8s_heap in H0. apply in_map_iff in H0.
+    destruct H0 as ([[[f' al'] cp'] dc'] & E & _). injection E as -> -> -> -> E.
+    apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. exact (proj2 E). }
+  destruct (alloc_heap_run wasm al Ea) as (ta' & gl & Ta' & Hrun).
+  rewrite Ta in Ta'. injection Ta' as <-.
+  exists ta, gl. split; [exact Ta |].
+  intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hcl12 Hfits Hfull Hcnt Hov Hcl Hrm.
+  pose proof (eq_refl : M32 = 4294967296) as EM.
+  pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
+  destruct (Hib (u32 (loc 0), cl) (or_introl Hl)) as (Hcl0 & Bl & El).
+  unfold bend in El. cbn [fst snd] in Hcl0, Bl, El.
+  pose proof (bsz_range cl Hcl0) as Bcl. pose proof (bsz_small cl ltac:(lia)) as Scl.
+  pose proof (Hcapw (u32 (loc 0), cl) Hl) as Ecw. cbn [fst snd] in Ecw.
+  pose proof (u32_in (p8_len mem (loc 0))) as Rlen. pose proof (u32_in (loc 0)) as Rl.
+  assert (Ecap : p8_cap mem (loc 0) = bsz cl - 12) by exact Ecw.
+  pose proof (newcap_room mem (loc 0) (bsz cl - 12) Ecap ltac:(lia) (u32 (p8_len mem (loc 0))) ltac:(lia))
+    as Hnc.
+  destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (p8_newcap mem (loc 0)) Hclz Inv Hov Hcl Hrm)
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Inv1 & Hlive & H100 & Hfit).
+  pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
+  pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
+  assert (Hcap65 : p8_cap mem (loc 0) <= 65520) by (rewrite Ecap; lia).
+  destruct (Runs uo bo Env Hclz path loc mem glo ev r Hfull (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto)
+              ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65 Hcnt)
+    as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & Hend & Hgood & Edec & Smm & Sgg).
+  destruct (alloc_end_to _ _ _ _ _ _ _ _ _ _ _ _ Hend Hto) as [EA EgA].
+  rewrite EA in Hgood. rewrite EgA in Edec, Sgg.
+  pose proof (exec_s_exec_r uo bo (tab (module_trees wasm)) tbl Env _ _ _ _ _ _ _ _ He) as Her.
+  pose proof (Grown uo bo tbl Hclz d Or fuel (mkC loc [] mem glo ev) tr (ONext s') Her eq_refl s' eq_refl) as R.
+  cbv zeta in R. cbn [cloc cmem cglo cev] in R. rewrite Ov in R.
+  specialize (R Hfull Hans ltac:(lia) ltac:(lia) H100 ltac:(lia) ltac:(lia) Hcap65).
+  destruct R as (_ & _ & R1 & R2 & R3 & R4).
+  (* the heap after the allocator, after the routine's own writes, after the old list is given up *)
+  destruct Hgood as [_ Hout].
+  assert (Ual : u32 (add32 r (p8_len mem (loc 0))) = u32 r + u32 (p8_len mem (loc 0))).
+  { unfold add32. rewrite u32_id by (apply Z.mod_pos_bound; lia). apply Z.mod_small. lia. }
+  assert (HM3 : forall x, ~ (u32 r <= x < u32 r + 8) -> ~ (u32 r + 12 <= x < u32 r + bsz c2) ->
+                  p8_put (omem Or (S ev)) r (p8_len mem (loc 0)) (loc 1) x = A x).
+  { intros x X1 X2. unfold p8_put. rewrite stored_out by lia. rewrite stored_out by (rewrite Ual; lia).
+    apply Hout. lia. }
+  assert (Inv2 : heap_inv B (fun x => x = (u32 r, c2) \/ L x) F1
+                   (p8_put (omem Or (S ev)) r (p8_len mem (loc 0)) (loc 1)) (u32 (gA gl))).
+  { apply (heap_inside B (fun x => x = (u32 r, c2) \/ L x) F1 A _ (u32 (gA gl)) (u32 r, c2) Inv1
+             (or_introl eq_refl)).
+    intros x X1 X2. unfold bend in X2. cbn [fst snd] in X1, X2. apply HM3; lia. }
+  assert (Ll : (fun x => x = (u32 r, c2) \/ L x) (u32 (loc 0), cl)) by (right; exact Hl).
+  assert (InvD : heap_inv B (fun x => x = (u32 r, c2) \/ L x) F1
+                   (dec_mem (p8_put (omem Or (S ev)) r (p8_len mem (loc 0)) (loc 1)) (loc 0)) (u32 (gA gl))).
+  { apply (heap_inside B (fun x => x = (u32 r, c2) \/ L x) F1 _ _ (u32 (gA gl)) (u32 (loc 0), cl) Inv2 Ll).
+    intros x X1 X2. cbn [fst snd] in X1. unfold dec_mem. apply stored_out. lia. }
+  assert (Ne : (u32 r, c2) <> (u32 (loc 0), cl)) by (intros E; injection E as E1' E2'; lia).
+  assert (Efin : cmem s' = dec_end uo gA gd (p8_put (omem Or (S ev)) r (p8_len mem (loc 0)) (loc 1)) (loc 0))
+    by (rewrite Smm; exact Edec).
+  assert (Hheap : exists (L' : blk -> Prop) F',
+            heap_inv B L' F' (cmem s') (u32 (gA gl)) /\ L' (u32 r, c2)
+            /\ (forall x, L' x -> x = (u32 r, c2) \/ L x)
+            /\ (forall x, L x -> x <> (u32 (loc 0), cl) -> L' x)).
+  { unfold dec_end in Efin.
+    destruct (rv_below gA gd (loc 0)).
+    - exists (fun x => x = (u32 r, c2) \/ L x), F1. rewrite Efin.
+      split; [exact Inv2 |]. split; [left; reflexivity |]. split; [intros x Hx; exact Hx |].
+      intros x Hx _. right. exact Hx.
+    - destruct (dc_last (p8_put (omem Or (S ev)) r (p8_len mem (loc 0)) (loc 1)) (loc 0)).
+      + destruct (free_step_heap uo B (fun x => x = (u32 r, c2) \/ L x) F1 _ (u32 (gA gl)) (loc 0) cl
+                    Hclz InvD Ll) as (Etiny & Inv3 & _).
+        rewrite Etiny in Efin.
+        exists (fun x => (x = (u32 r, c2) \/ L x) /\ x <> (u32 (loc 0), cl)),
+               (fset F1 cl (u32 (loc 0) :: F1 cl)).
+        rewrite Efin. split; [exact Inv3 |]. split; [split; [left; reflexivity | exact Ne] |].
+        split; [intros x [Hx _]; exact Hx |]. intros x Hx Nx. split; [right; exact Hx | exact Nx].
+      + exists (fun x => x = (u32 r, c2) \/ L x), F1. rewrite Efin.
+        split; [exact InvD |]. split; [left; reflexivity |]. split; [intros x Hx; exact Hx |].
+        intros x Hx _. right. exact Hx. }
+  destruct Hheap as (L' & F' & InvF & Lr & Lsub & Lkeep).
+  destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path f Or fuel _ tr _ s' He eq_refl)
+    as (Fu & HF).
+  exists c2, r, (S (S d)), tr, s', Fu, L', F'.
+  split; [exact HF |]. split; [exact Sst |]. split; [exact R1 |]. split; [exact R2 |]. split; [exact R3 |].
+  split; [exact Hc2 |]. split; [lia |].
+  split; [rewrite Sgg; exact InvF |].
+  split; [exact Lr |]. split; [exact Lsub |]. split; [exact Lkeep |]. split; [exact Hlive |].
+  intros b a Hb Nb Ha.
+  destruct (Hib b (or_introl Hb)) as (_ & Bb & _).
+  pose proof (Hlive b Hb) as Ob. unfold off, bend in Ob. cbn [fst snd] in Ob.
+  destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
+  unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha.
+  apply R4; lia.
+Qed.
+
+Print Assumptions newcap_room.
+Print Assumptions module_push8_heap.
