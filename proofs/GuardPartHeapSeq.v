@@ -34,6 +34,17 @@
                               with a class; memory enough, or grown and
                               handed back as it was) only when the table is
                               full.
+     puts_from, module_puts_live
+                              said of EVERY such sequence, and not of one
+                              exhibited: `puts_from` is the puts the
+                              module's own execution makes one after
+                              another -- each an answer of `mfun`, at
+                              whatever fuel and depth, that is a state --
+                              and after any `n` of them from a live table
+                              with `c` keys the table answered last is a
+                              live table with `c + n`. (GuardPartModMono.v:
+                              an answer of `mfun` that is a state is the one
+                              the theorems speak of.)
 
    NOT SAID: that a module's memory at its start is such a heap (the list
    heads zero, the frontier's global at or above 100): that is of the data
@@ -50,7 +61,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartInsState GuardPartPutSame GuardPartInsStr GuardPartEvalTame GuardPartAllocTree GuardPartAllocRuns
   GuardPartFreeRuns GuardPartHeapCalls GuardPartPutHeap GuardPartMNewHeap GuardPartPutFullRuns GuardPartMNewRuns
   GuardPartTree GuardPartTreeBal GuardPartTreeIns GuardPartTreeTab GuardPartTreeGrow GuardPartTreeInv
-  GuardPartModExec GuardPartModBack GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut
+  GuardPartModExec GuardPartModBack GuardPartModMono GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut
   GuardPartStrictFull GuardPartHeap GuardPartHeapCount GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut.
 Import ListNotations.
 Open Scope Z_scope.
@@ -208,7 +219,71 @@ Proof.
     split; [intros x Hx Nx; split; [right; exact Hx | exact Nx] | exact Hkeep].
 Qed.
 
+(* ══ ANY NUMBER OF PUTS ════════════════════════════════════════════════ *)
+
+Section Puts.
+
+Variable uo : Z -> Z -> Z.
+Variable bo : Z -> Z -> Z -> Z.
+Variable wasm : list Z.
+Variable tbl : list Z.
+Variable Env : list nat -> orc.
+Variable Tgt : list nat -> nat -> Z.
+Variable f gl : Z.
+
+(* The puts the module's own execution makes one after another: each an
+   answer of `mfun` for the put -- at whatever fuel and depth -- that is a
+   state, from the memory and the globals the one before ended with, the
+   table the one before answered in local 0 (the other locals, the path of
+   calls and the count of answers whatever they are). At a step where the
+   table is full, the allocator's premises are asked of that step's state. *)
+Inductive puts_from (mem glo : Z -> Z) (t : Z) : nat -> (Z -> Z) -> (Z -> Z) -> Z -> Prop :=
+  | PF0 : puts_from mem glo t 0%nat mem glo t
+  | PFS : forall n mem1 glo1 t1 d fuel path loc ev tr s' r rest,
+      puts_from mem glo t n mem1 glo1 t1 ->
+      loc 0 = t1 ->
+      mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path f (mkC loc [] mem1 glo1 ev)
+        = Some (tr, ONext s') ->
+      cstk s' = r :: rest ->
+      (ms_room mem1 t1 = false ->
+         al_over (ms_size mem1 t1) = false /\ al_classed uo (al_sz (ms_size mem1 t1)) = true
+         /\ (al_head uo mem1 (al_sz (ms_size mem1 t1)) = 0 ->
+                al_wrap uo (glo1 gl) (al_sz (ms_size mem1 t1)) = false
+                /\ al_room uo (Env (ev :: path)) mem1 (glo1 gl) (al_sz (ms_size mem1 t1)))) ->
+      puts_from mem glo t (S n) (cmem s') (cglo s') r.
+
+End Puts.
+
+(* From a live table with `c` keys, after any `n` puts the module's own
+   execution makes one after another, the table answered last is a live
+   table with `c + n` keys, in a heap in the invariant. *)
+Theorem module_puts_live : forall wasm cs fs f al dc ins cmp bal ra rb,
+  In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_heap wasm cs) -> In (cmp, true) (cmps_all wasm fs) ->
+  exists ta gl, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
+  forall uo bo tbl Env Tgt, clz_means uo ->
+  forall mem glo t n mem' glo' t',
+    puts_from uo bo wasm tbl Env Tgt f gl mem glo t n mem' glo' t' ->
+    forall B L F ct c, tab_live B L F mem (u32 (glo gl)) c t ct ->
+    exists L' F' ct', tab_live B L' F' mem' (u32 (glo' gl)) (c + Z.of_nat n) t' ct'.
+Proof.
+  intros wasm cs fs f al dc ins cmp bal ra rb H Hcm.
+  destruct (module_put_live wasm cs fs f al dc ins cmp bal ra rb H Hcm) as (ta & gl & Ta & Hgl & Put).
+  exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
+  intros uo bo tbl Env Tgt Hclz mem glo t n mem' glo' t' Hp.
+  induction Hp as [| n mem1 glo1 t1 d fuel path loc ev tr s' r rest Hp IH E0 Em Est Hfull];
+    intros B L F ct c Live.
+  - exists L, F, ct. replace (c + Z.of_nat 0) with c by lia. exact Live.
+  - destruct (IH B L F ct c Live) as (L1 & F1 & ct1 & Live1).
+    destruct (Put uo bo tbl Env Tgt Hclz B L1 F1 ct1 t1 mem1 (c + Z.of_nat n) path loc glo1 ev Live1 E0 Hfull)
+      as (d' & tr' & s'' & Fu & r' & cr & L' & F' & HF & Sst & Live' & _).
+    destruct (mfun_ends uo bo (tab (module_trees wasm)) tbl Env Tgt d' Fu path f _ tr' s'' HF
+                d fuel tr (ONext s') Em ltac:(discriminate) ltac:(discriminate)) as [_ Eo].
+    injection Eo as ->. rewrite Sst in Est. injection Est as <- _.
+    exists L', F', cr. replace (c + Z.of_nat (S n)) with (c + Z.of_nat n + 1) by lia. exact Live'.
+Qed.
+
 Print Assumptions heap_empty.
 Print Assumptions one_frontier.
 Print Assumptions module_new_then_put_heap.
 Print Assumptions module_put_live.
+Print Assumptions module_puts_live.
