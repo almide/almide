@@ -33,6 +33,8 @@
    Both take the live blocks' count words at least one (GuardPartHeapCount.v)
    and leave them so: the old list is not refused for a count of zero, and
    it stays live only with a count still at least one.
+   Both name the frontier's global as the first one the allocator's tree
+   reads and bound the answered block's class from above.
 
    NOT SAID: the path that grows memory; an old list whose block is of the
    top class; that the count is the count of references. *)

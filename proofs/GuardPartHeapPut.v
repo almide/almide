@@ -22,6 +22,13 @@
                            invariant, and every byte of every other block
                            that was live as it was.
 
+   Each theorem names the frontier's global as the first one the allocator's
+   tree reads (so two of them speak of one global: GuardPartHeapSeq.v),
+   bounds the answered block's class from above (its block is at most twice
+   the size asked and fifteen), and carries the live blocks' counts
+   (GuardPartHeapCount.v): at least one before, at least one after, the
+   answered block's count one.
+
    NOT SAID: the path that grows memory; a table whose block is of the top
    class (the free routine's theorem asks the capacity word at most 65520);
    a new table past a size class (65536 bytes). *)

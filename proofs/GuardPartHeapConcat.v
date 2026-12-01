@@ -21,6 +21,13 @@
                         byte of a block that was live changed, and the heap
                         in the invariant with the block live.
 
+   Each theorem names the frontier's global as the first one the allocator's
+   tree reads (so two of them speak of one global: GuardPartHeapSeq.v),
+   bounds the answered block's class from above (its block is at most twice
+   the size asked and fifteen), and carries the live blocks' counts
+   (GuardPartHeapCount.v): at least one before, at least one after, the
+   answered block's count one.
+
    NOT SAID: the path that grows memory; two strings whose joined length
    has no size class (past 65524 bytes); the length word of the answer (the
    allocator writes the length asked). *)
