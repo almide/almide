@@ -95,6 +95,9 @@
                         block up, called on an object it does not free
                         (`CFDropKept`: the count one less, the object as it
                         was). The owner that is left can go on with it.
+                        And that routine called on an address UNDER ITS
+                        FLOOR (`CFDropS`: static data -- a string of the
+                        module's text let go) writes nothing.
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -760,6 +763,14 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       In o os1 -> olive o = true -> loc 0 = optr o ->
       list_gone glo1 gd mem1 (loc 0) = false ->
       ends dc loc mem1 glo1 s' path ev ->
+      calls_from mem glo os (cmem s') (cglo s') os1
+  (* the same routine called on an address under its floor -- static data,
+     whether an object of the list or not: nothing is written *)
+  | CFDropS : forall mem1 glo1 os1 dc gd path loc ev s',
+      calls_from mem glo os mem1 glo1 os1 ->
+      dec_shape (module_trees wasm) dc = true -> floor_of wasm dc gd ->
+      rv_below glo1 gd (loc 0) = true ->
+      ends dc loc mem1 glo1 s' path ev ->
       calls_from mem glo os (cmem s') (cglo s') os1.
 
 End Calls.
@@ -807,7 +818,8 @@ Proof.
       | mem1 glo1 os1 ic path loc ev s' o Hc IH Hi Hin Hv El Hmax He
       | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He
       | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
-      | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He ];
+      | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He
+      | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -1069,6 +1081,13 @@ Proof.
       * assert (Nb : b <> (u32 (loc 0), cq)).
         { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
         apply (Hkeep b a Hb Nb). lia.
+  - (* a block under the floor given up: nothing written *)
+    destruct (IH L F W) as (L1 & F1 & W1).
+    destruct (module_dec_below wasm dc Hd) as (gd' & Fl' & Runs).
+    pose proof (floor_one wasm dc gd' gd Fl' Hfl) as ->.
+    destruct (Runs uo bo tbl Env Tgt path loc mem1 glo1 ev Hbel) as (d' & tr' & o' & s2 & Fu & HF & Hend' & Eg' & Em').
+    pose proof (ends_same uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    exists L1, F1. rewrite Eg', Em'. exact W1.
 Qed.
 
 (* ══ FROM THE MODULE'S START ═══════════════════════════════════════════ *)

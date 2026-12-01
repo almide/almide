@@ -187,6 +187,17 @@ Proof using Hclz.
   exists s2. exists d', Fu, tr', o'. split; [exact (HF Fu (Nat.le_refl Fu)) | exact Hend'].
 Qed.
 
+Theorem there_drop_static : forall dc gd path loc mem glo ev,
+  dec_shape (module_trees wasm) dc = true -> floor_of wasm dc gd -> rv_below glo gd (loc 0) = true ->
+  exists s', ends uo bo wasm tbl Env Tgt dc loc mem glo s' path ev.
+Proof.
+  intros dc gd path loc mem glo ev Hd Hfl Hb.
+  destruct (module_dec_below wasm dc Hd) as (gd' & Fl' & Runs).
+  pose proof (floor_one wasm dc gd' gd Fl' Hfl) as ->.
+  destruct (Runs uo bo tbl Env Tgt path loc mem glo ev Hb) as (d' & tr' & o' & s2 & Fu & HF & Hend' & _).
+  exists s2. exists d', Fu, tr', o'. split; [exact (HF Fu (Nat.le_refl Fu)) | exact Hend'].
+Qed.
+
 Theorem there_inc : forall ic path loc mem glo ev,
   inc_shape (module_trees wasm) ic = true ->
   exists s', ends uo bo wasm tbl Env Tgt ic loc mem glo s' path ev.
@@ -255,3 +266,4 @@ Print Assumptions there_drop.
 Print Assumptions there_push_static.
 Print Assumptions there_resv_static.
 Print Assumptions there_inc.
+Print Assumptions there_drop_static.

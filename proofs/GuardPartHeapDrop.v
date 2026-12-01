@@ -25,6 +25,10 @@
                        as they were, but that a block given up is put first
                        on its class's list (the statement's last line).
 
+     module_dec_below  the same routine handed an address UNDER ITS FLOOR
+                       (static data), from any state: it ends in a state
+                       with memory and the globals as they were.
+
    NOT SAID: that the caller held a reference to give up (the count is a
    number in the block's first word; who holds the block is no statement
    here); a block past the thirteen classes; a block whose count word is
@@ -161,4 +165,45 @@ Proof.
   split; [exact Hlow | exact EF].
 Qed.
 
+(* The same routine handed an address UNDER ITS FLOOR -- static data: a
+   string of the module's text, a list of its data -- from ANY state: with
+   fuel enough the module's own execution ends in a state, and memory and
+   the globals are as they were. Nothing is asked of the heap, of the word
+   the address holds, or of `i32.clz`: the routine returns at its first
+   test. *)
+Theorem module_dec_below : forall wasm dc,
+  dec_shape (module_trees wasm) dc = true ->
+  exists gd, floor_of wasm dc gd /\
+  forall uo bo tbl Env Tgt path loc mem glo ev,
+    rv_below glo gd (loc 0) = true ->
+    exists d tr o s' Fu,
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel path dc (mkC loc [] mem glo ev) = Some (tr, o))
+      /\ end_state o = Some s' /\ cglo s' = glo /\ cmem s' = mem.
+Proof.
+  intros wasm dc Hd.
+  destruct (dec_shape_inj wasm dc Hd) as (D0 & rhod & gd & exd & fr & Td & Hid & F0 & Tf).
+  exists gd. split; [exists (repos rhod (dec_tree gd exd fr)); split; [exact Td | reflexivity] |].
+  intros uo bo tbl Env Tgt path loc mem glo ev Hb.
+  set (O0 := mkO (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0)).
+  destruct (dec_runs_end uo bo O0 gd exd fr loc [] mem glo ev (or_introl Hb) (S (wts (dec_tree gd exd fr)))
+              ltac:(lia)) as (tr0 & o & s' & Hrun & Outd & C28 & Cs & Em & Eg).
+  rewrite Hb in Cs, Em, Eg.
+  assert (Ex : exec_s uo bo (tab (module_trees wasm)) Env 1%nat path dc O0 (S (wts (dec_tree gd exd fr)))
+                 (mkC loc [] mem glo ev) (map (rl rhod) tr0) o).
+  { apply (exec_s_back uo bo (tab (module_trees wasm)) Env rhod (dec_tree gd exd fr) 0%nat path dc O0 _ _ tr0 o Td
+             eq_refl eq_refl Hid).
+    - intros q x np nr Hin. rewrite dec_calls in Hin. cbn [In] in Hin.
+      destruct Hin as [E | [E | []]]; injection E as <- _ _ _; apply has_in; reflexivity.
+    - exact Hrun.
+    - intros q x np nr y' Hin Hy. rewrite dec_calls in Hin. cbn [In] in Hin. exfalso.
+      destruct Hin as [E | [E | []]]; injection E as <- _ _ _.
+      + pose proof (in_calls_at tr0 28%nat y' Hy) as I. rewrite C28 in I. destruct I.
+      + pose proof (in_calls_at tr0 46%nat y' Hy) as I. rewrite Cs in I. destruct I. }
+  destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path dc O0 _ _ _ o s' Ex Outd) as (Fu & HF).
+  exists 1%nat, (map (rl rhod) tr0), o, s', Fu.
+  split; [exact HF |]. split; [exact (outst_ends o s' Outd) |]. split; [exact Eg | exact Em].
+Qed.
+
 Print Assumptions module_dec_heap.
+Print Assumptions module_dec_below.
