@@ -1,5 +1,6 @@
-(* Almide trust spine — of the whole insertion into the keyed table's tree:
-   WHERE IT WRITES, under a premise on the table's child words.
+(* Almide trust spine — of the whole insertion into the keyed table's tree,
+   and of the routine that puts an entry's key in a table: WHERE THEY WRITE,
+   under a premise on the table's child words.
 
    GuardPartInsWhole.v's `ins_keeps` says of the slots' entry words which
    one is written and with what, with no premise -- and nothing of the child
@@ -28,6 +29,28 @@
                      is c + 1 or less (the premise (2), of the new count);
                    - the value it returns is c + 1 or less.
 
+     mset_frame    the routine that puts an entry's key in a table, its call
+                   of the insert routine followed. `tab_ok c t m`: the count
+                   word of `t` holds c, the child words of slots 0 .. c hold
+                   numbers c or less, and so does the root word (at +24).
+                   Of the table `T` it goes on with, in the memory `M` it
+                   calls the insert routine in (`t` and the memory it was
+                   called in when there was room; else the block the
+                   allocator answered, in the memory the call that gives `t`
+                   up left): from `tab_ok c T M` and slots 0 .. c + 1 in the
+                   address space, it ends with `tab_ok (c + 1) T`, every byte
+                   that is neither in the root word, nor in the count word,
+                   nor in slots 0 .. c + 1 as it was in `M`, and `T` returned.
+                   So the premise is one the routine keeps: a table it is
+                   called on again meets it again.
+     grown_tab_ok  when the table was full (its room its count): if the
+                   allocator left the bytes of the old table as they were,
+                   and the call that gives the old table up left the bytes
+                   of the new one, then the new table's words -- all but its
+                   room -- are the old table's, word for word, and
+                   `tab_ok c` of the old table in the memory the routine was
+                   called in is `tab_ok c` of the new one in `M`.
+
    Slot 0 is among the slots that may be written: the compiler keeps it as
    the node that stands for "no child", and that a rotation never brings it
    up rests on the heights (a node that leans has a child of height one or
@@ -36,9 +59,14 @@
    NOT SAID: which child word holds what after (GuardPartIns.v says one
    level of it); that the tree is balanced or ordered after, or that the new
    slot is reachable from the root; that slot 0 is left as it was; that the
-   premise holds of a table the compiler's code built (it is a premise);
-   that an execution of a module is an `exec_r`; that an insertion ends, or
-   that there is such an execution at all. *)
+   premise holds of a table the compiler's code built (it is a premise:
+   `mset_frame` says the routine keeps it, not that an empty table meets
+   it); that slots 0 .. c + 1 lie in the block the allocator was asked for
+   (they do when the old room was one or more: the block asked for holds
+   twice the room and one); that the allocator and the call that gives the
+   old table up leave those bytes (premises of `grown_tab_ok`); that an
+   execution of a module is an `exec_r`; that an insertion ends, or that
+   there is such an execution at all. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -252,6 +280,89 @@ Proof.
   - rewrite !wout by lia. rewrite wat. apply Z.mod_small. lia.
 Qed.
 
+(* ── the table: its count, its child words, its root ── *)
+
+Definition tab_ok (c t : Z) (m : Z -> Z) : Prop :=
+  word m (u32 t + 28) = c /\ kids_ok c t m /\ word m (u32 t + 24) <= c.
+
+(* Anything stored in the root word. *)
+Lemma root_store : forall N t m v, kids_ok N t m -> kids_ok N t (mstore m 4 (u32 t + 24) v).
+Proof.
+  intros N t m v K j Hj. destruct (K j Hj) as [K1 K2]. rewrite !wout by lia. split; assumption.
+Qed.
+
+(* Words whose four bytes are the same, each at its place, are the same. *)
+Lemma word_moved : forall m m' a b, (forall j, 0 <= j < 4 -> m (a + j) = m' (b + j)) -> word m a = word m' b.
+Proof.
+  intros m m' a b H. unfold word. cbn [mle]. unfold mbyte.
+  pose proof (H 0 ltac:(lia)) as H0. rewrite !Z.add_0_r in H0.
+  pose proof (H 1 ltac:(lia)) as H1.
+  pose proof (H 2 ltac:(lia)) as H2.
+  replace (a + 2) with (a + 1 + 1) in H2 by lia. replace (b + 2) with (b + 1 + 1) in H2 by lia.
+  pose proof (H 3 ltac:(lia)) as H3.
+  replace (a + 3) with (a + 1 + 1 + 1) in H3 by lia. replace (b + 3) with (b + 1 + 1 + 1) in H3 by lia.
+  rewrite H0, H1, H2, H3. reflexivity.
+Qed.
+
+(* The grown table, when the old one was full (`c` its room): byte for byte
+   the old one, but for its room word, wherever the allocator left the old
+   table's bytes as they were. *)
+Lemma grown_bytes : forall mem A t r c,
+  ms_cap mem t = c -> arr_fits c t -> arr_fits c r ->
+  (forall x, u32 t + 12 <= x < u32 t + 36 + 16 * (c + 1) -> A x = mem x) ->
+  forall x, u32 r + 12 <= x < u32 r + 36 + 16 * (c + 1) -> ~ (u32 r + 32 <= x < u32 r + 36) ->
+  ms_grown A mem t r x = mem (u32 t + (x - u32 r)).
+Proof.
+  intros mem A t r c Ecap Ft Fr HA x Hx Hn.
+  pose proof (u32_range t) as Bt. pose proof (u32_range r) as Br.
+  pose proof (word_range mem (u32 t + 32)) as Rc. fold (ms_cap mem t) in Rc. rewrite Ecap in Rc.
+  unfold arr_fits in Ft, Fr.
+  assert (E1 : u32 (add32 r 12) = u32 r + 12) by (apply add32_small; lia).
+  assert (E2 : u32 (add32 t 12) = u32 t + 12) by (apply add32_small; lia).
+  assert (E3 : u32 (ms_copied mem t) = 24 + 16 * (c + 1)).
+  { unfold ms_copied. rewrite Ecap. unfold add32, shl32.
+    change (u32 1) with 1. change (u32 24) with 24. change (2 ^ (u32 4 mod 32)) with 16.
+    assert (Uc : u32 c = c) by (unfold u32; apply Z.mod_small; lia). rewrite Uc.
+    rewrite (Z.mod_small (c + 1) M32) by lia.
+    assert (U1 : u32 (c + 1) = c + 1) by (unfold u32; apply Z.mod_small; lia). rewrite U1.
+    rewrite (Z.mod_small ((c + 1) * 16) M32) by lia.
+    assert (U2 : u32 ((c + 1) * 16) = (c + 1) * 16) by (unfold u32; apply Z.mod_small; lia). rewrite U2.
+    rewrite (Z.mod_small (24 + (c + 1) * 16) M32) by lia.
+    unfold u32. rewrite Z.mod_small by lia. lia. }
+  unfold ms_grown. rewrite stored_out by lia. rewrite E1, E2, E3. unfold mcopy.
+  replace ((u32 r + 12 <=? x) && (x <? u32 r + 12 + (24 + 16 * (c + 1)))) with true
+    by (symmetry; apply andb_true_intro; split; [apply Z.leb_le | apply Z.ltb_lt]; lia).
+  rewrite HA by lia. f_equal. lia.
+Qed.
+
+Theorem grown_tab_ok : forall mem A M t r c,
+  tab_ok c t mem -> ms_cap mem t = c -> arr_fits c t -> arr_fits c r ->
+  (forall x, u32 t + 12 <= x < u32 t + 36 + 16 * (c + 1) -> A x = mem x) ->
+  (forall x, u32 r + 12 <= x < u32 r + 36 + 16 * (c + 1) -> M x = ms_grown A mem t r x) ->
+  (forall off, 12 <= off -> off + 4 <= 36 + 16 * (c + 1) -> off + 4 <= 32 \/ 36 <= off ->
+     word M (u32 r + off) = word mem (u32 t + off))
+  /\ tab_ok c r M.
+Proof.
+  intros mem A M t r c HT Ecap Ft Fr HA HM.
+  assert (W : forall off, 12 <= off -> off + 4 <= 36 + 16 * (c + 1) -> off + 4 <= 32 \/ 36 <= off ->
+            word M (u32 r + off) = word mem (u32 t + off)).
+  { intros off H1 H2 H3. apply word_moved. intros j Hj. rewrite HM by lia.
+    rewrite (grown_bytes mem A t r c Ecap Ft Fr HA) by lia. f_equal. lia. }
+  split; [exact W |].
+  destruct HT as (Ec & K & Hr).
+  pose proof (word_range mem (u32 t + 28)) as Rc. rewrite Ec in Rc.
+  split; [rewrite (W 28) by lia; exact Ec |]. split; [| rewrite (W 24) by lia; exact Hr].
+  intros i Hi. destruct (K i Hi) as [K1 K2].
+  replace (u32 r + 16 * i + 40) with (u32 r + (16 * i + 40)) by lia.
+  replace (u32 r + 16 * i + 44) with (u32 r + (16 * i + 44)) by lia.
+  rewrite !W by lia.
+  replace (u32 t + (16 * i + 40)) with (u32 t + 16 * i + 40) by lia.
+  replace (u32 t + (16 * i + 44)) with (u32 t + 16 * i + 44) by lia.
+  split; assumption.
+Qed.
+
+Print Assumptions grown_tab_ok.
+
 Section Frame.
 
 Variable uo : Z -> Z -> Z.
@@ -412,9 +523,61 @@ Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0.
   split; [exact B |]. split; [exact C |]. split; [exact A | exact D].
 Qed.
 
+(* The routine that puts an entry's key in a table, its call of the insert
+   routine followed: `T` the table it goes on with, `M` the memory it calls
+   the insert routine in. *)
+Theorem mset_frame : forall rhom fm al dc d Or fuel s tr o,
+  trees fm = Some (repos rhom (mset_tree al dc f)) ->
+  exec_r uo bo trees tbl (S d) fm Or fuel s tr o -> cstk s = [] ->
+  forall s', outst o s' ->
+  let T := if ms_room (cmem s) (cloc s 0) then cloc s 0 else oval Or (cev s) 0%nat in
+  let M := if ms_room (cmem s) (cloc s 0) then cmem s else omem Or (S (cev s)) in
+  forall c, tab_ok c T M -> arr_fits (c + 1) T ->
+  tab_ok (c + 1) T (cmem s')
+  /\ (forall a, ~ inarr (c + 1) T a -> ~ (u32 T + 24 <= a < u32 T + 32) -> cmem s' a = M a)
+  /\ cstk s' = [T].
+Proof using Hf Hb Hra Hrb Hc Hq Hf0 Hb0 Hra0 Hrb0 Hc0.
+  intros rhom fm al dc d Or fuel s tr1 o Hm He Hs s' Hs' T M c HT HB.
+  destruct (exec_r_repos uo bo trees tbl rhom (mset_tree al dc f) d fm Or fuel s tr1 o Hm eq_refl He)
+    as (tr & Hrun & Hcalls).
+  pose proof (mset_ends uo bo Or al dc f fuel s tr o Hrun Hs s' Hs') as P.
+  unfold mset_post in P. cbv zeta in P.
+  assert (Tail : forall k, ms_tail Or T M k (cloc s) tr o s' ->
+            tab_ok (c + 1) T (cmem s')
+            /\ (forall a, ~ inarr (c + 1) T a -> ~ (u32 T + 24 <= a < u32 T + 32) -> cmem s' a = M a)
+            /\ cstk s' = [T]).
+  { intros k PT. unfold ms_tail in PT. destruct PT as (S1 & M1 & E1 & _ & Hstk & Hmem & _).
+    destruct (calls_at_one3 tr 123 _ _ _ S1 M1 E1) as (y & Iy & Ys & Ym & Ye).
+    destruct HT as (Ec & K & Hroot).
+    destruct (Hcalls 123%nat f 7%nat 1%nat y ltac:(cbn [calls flat_map calls1 mset_tree app In]; tauto) Iy)
+      as [_ [H | [H | H]]].
+    - destruct H as (_ & O' & fuel' & s'' & tr' & o' & sf & He' & (Em & _ & El) & Hsf & (Bm & _ & Bv)).
+      pose proof (El 0%nat ltac:(lia)) as L0. pose proof (El 1%nat ltac:(lia)) as L1.
+      rewrite Ys in L0, L1. cbn [nth Nat.sub] in L0, L1.
+      change (Z.of_nat 0) with 0 in L0. change (Z.of_nat 1) with 1 in L1.
+      assert (Em' : cmem s'' = M) by (rewrite Em; exact Ym).
+      destruct (ins_frame_at d O' fuel' s'' tr' o' He' sf Hsf T c L0 ltac:(rewrite Em'; exact Ec) HB
+                  ltac:(rewrite Em'; exact K) ltac:(rewrite L1, word_u32; exact Hroot))
+        as (K' & O'' & C' & r & rest' & Hr & Hru).
+      destruct (Bv eq_refl) as (rest'' & Bs). rewrite Bs in Hr. injection Hr as Hr _.
+      rewrite Ye in Bm, Hr.
+      rewrite Hmem, Bm. split; [| split; [| exact Hstk]].
+      + split; [| split].
+        * rewrite wout by lia. exact C'.
+        * apply root_store. exact K'.
+        * rewrite wat. rewrite Hr. exact Hru.
+      + intros a Ha Hca. rewrite stored_out by lia. rewrite (O'' a Ha ltac:(lia)). rewrite Em'. reflexivity.
+    - destruct H as (Hneg & _). lia.
+    - destruct H as (_ & Hn & _). rewrite Hf in Hn. discriminate Hn. }
+  subst T M. destruct (ms_room (cmem s) (cloc s 0)).
+  - destruct P as (_ & _ & PT). exact (Tail _ PT).
+  - destruct P as (_ & _ & _ & _ & _ & _ & PT). exact (Tail _ PT).
+Qed.
+
 End Frame.
 
 Print Assumptions ins_frame.
+Print Assumptions mset_frame.
 
 (* ══ OF A MODULE'S OWN FUNCTIONS ═══════════════════════════════════════ *)
 
@@ -449,3 +612,34 @@ Proof.
 Qed.
 
 Print Assumptions inss_whole_frame.
+
+(* The same of the routine that puts an entry's key in a table: of a function
+   `msets_whole` answers `true` for. *)
+Theorem msets_whole_frame : forall wasm cs f al dc ins cmp bal ra rb,
+  In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_whole wasm cs) ->
+  forall uo bo tbl d Or fuel s tr o,
+    exec_r uo bo (tab (module_trees wasm)) tbl (S d) f Or fuel s tr o -> cstk s = [] ->
+    forall s', outst o s' ->
+    let T := if ms_room (cmem s) (cloc s 0) then cloc s 0 else oval Or (cev s) 0%nat in
+    let M := if ms_room (cmem s) (cloc s 0) then cmem s else omem Or (S (cev s)) in
+    forall c, tab_ok c T M -> arr_fits (c + 1) T ->
+    tab_ok (c + 1) T (cmem s')
+    /\ (forall a, ~ inarr (c + 1) T a -> ~ (u32 T + 24 <= a < u32 T + 32) -> cmem s' a = M a)
+    /\ cstk s' = [T].
+Proof.
+  intros wasm cs f al dc ins cmp bal ra rb H uo bo tbl d Or fuel s tr o He Hs s' Hs'.
+  unfold msets_whole in H. cbv zeta in H.
+  apply in_map_iff in H. destruct H as ([[[[[[[f' al'] dc'] ins'] cmp'] bal'] ra'] rb'] & E & _).
+  injection E as -> -> -> -> -> -> -> -> E.
+  apply andb_true_iff in E. destruct E as [E E6].
+  apply andb_true_iff in E. destruct E as [E E5]. apply andb_true_iff in E. destruct E as [E E4].
+  apply andb_true_iff in E. destruct E as [E E3]. apply andb_true_iff in E. destruct E as [E1 E2].
+  destruct (same_upto_at wasm _ f E1) as (_ & rhom & T1). destruct (same_upto_at wasm _ ins E2) as (I0 & rhof & T2).
+  destruct (same_upto_at wasm _ bal E3) as (B0 & rhob & T3).
+  destruct (tab_at wasm ra _ E4) as [Ra0 T4]. destruct (tab_at wasm rb _ E5) as [Rb0 T5].
+  destruct (quiet_at wasm cmp E6) as (C0 & tc & T6 & Q).
+  exact (mset_frame uo bo (tab (module_trees wasm)) tbl ins cmp bal ra rb tc rhof rhob T2 T3 T4 T5 T6 Q I0 B0 Ra0 Rb0 C0
+           rhom f al dc d Or fuel s tr o T1 He Hs s' Hs').
+Qed.
+
+Print Assumptions msets_whole_frame.
