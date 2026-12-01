@@ -205,12 +205,12 @@ Definition icand : Type := (Z * Z * Z * Z * Z)%type.
 
 Definition inss_all (wasm : list Z) (cs : list icand) : list (icand * bool) :=
   let MT := module_trees wasm in
-  let is := fun (t0 : list node) (g : Z) =>
+  let same := fun (t0 : list node) (g : Z) =>
               match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => match c with
                 | (f, cmp, bal, ra, rb) =>
-                    (c, is (ins_tree cmp f bal) f && is (bal_tree ra rb) bal
-                        && is (rot_tree 44 40) ra && is (rot_tree 40 44) rb)
+                    (c, same (ins_tree cmp f bal) f && same (bal_tree ra rb) bal
+                        && same (rot_tree 44 40) ra && same (rot_tree 40 44) rb)
                 end) cs.
 
 Theorem inss_all_sound : forall wasm cs f cmp bal ra rb,

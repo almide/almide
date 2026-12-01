@@ -188,10 +188,10 @@ Definition pcand8 : Type := (Z * Z * Z * Z)%type.
 
 Definition push8s_all (wasm : list Z) (cs : list pcand8) : list (pcand8 * bool) :=
   let MT := module_trees wasm in
-  let is := fun (t0 : list node) (g : Z) =>
+  let same := fun (t0 : list node) (g : Z) =>
               match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => match c with
-                | (f, al, cp, dc) => (c, is (push8_tree al cp dc) f && is copy_tree cp)
+                | (f, al, cp, dc) => (c, same (push8_tree al cp dc) f && same copy_tree cp)
                 end) cs.
 
 Theorem push8s_all_sound : forall wasm cs f al cp dc,

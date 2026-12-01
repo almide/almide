@@ -187,12 +187,12 @@ Definition mcand : Type := (Z * Z * Z * Z * Z * Z * Z * Z)%type.
 
 Definition msets_all (wasm : list Z) (cs : list mcand) : list (mcand * bool) :=
   let MT := module_trees wasm in
-  let is := fun (t0 : list node) (g : Z) =>
+  let same := fun (t0 : list node) (g : Z) =>
               match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => match c with
                 | (f, al, dc, ins, cmp, bal, ra, rb) =>
-                    (c, is (mset_tree al dc ins) f && is (ins_tree cmp ins bal) ins && is (bal_tree ra rb) bal
-                        && is (rot_tree 44 40) ra && is (rot_tree 40 44) rb)
+                    (c, same (mset_tree al dc ins) f && same (ins_tree cmp ins bal) ins && same (bal_tree ra rb) bal
+                        && same (rot_tree 44 40) ra && same (rot_tree 40 44) rb)
                 end) cs.
 
 Theorem msets_all_sound : forall wasm cs f al dc ins cmp bal ra rb,

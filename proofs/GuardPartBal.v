@@ -236,11 +236,11 @@ Qed.
    with the two rotations' trees. *)
 Definition bals_all (wasm : list Z) (fs : list (Z * Z * Z)) : list (Z * Z * Z * bool) :=
   let MT := module_trees wasm in
-  let is := fun (t0 : list node) (g : Z) =>
+  let same := fun (t0 : list node) (g : Z) =>
               match tab MT g with Some t => tree_eqb t t0 | None => false end in
   map (fun c => (fst (fst c), snd (fst c), snd c,
-                 is (bal_tree (snd (fst c)) (snd c)) (fst (fst c))
-                 && is (rot_tree 44 40) (snd (fst c)) && is (rot_tree 40 44) (snd c))) fs.
+                 same (bal_tree (snd (fst c)) (snd c)) (fst (fst c))
+                 && same (rot_tree 44 40) (snd (fst c)) && same (rot_tree 40 44) (snd c))) fs.
 
 Lemma tab_is : forall wasm g t0,
   match tab (module_trees wasm) g with Some t => tree_eqb t t0 | None => false end = true ->
