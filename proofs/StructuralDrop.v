@@ -394,7 +394,7 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
       | 11 :: r => Some (TEnd, rev acc, stk, r, ro)
       | 12 :: 0 :: 11 :: 11 :: r => Some (TBr0, rev acc, stk, r, ro)
       | 13 :: 1 :: r => Some (TBrIf1, rev acc, stk, r, ro)
-      | 15 :: r => ddecode_go f r stk (DRet :: acc) ro
+      | 15 :: r => (match stk with [] => ddecode_go f r stk (DRet :: acc) ro | _ :: _ => None end)
       | 32 :: i :: r =>
           if i =? 0 then ddecode_go f r (XBlk :: stk) acc ro
           else if i =? 1 then ddecode_go f r (XTmp :: stk) acc ro
@@ -404,15 +404,15 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
       | 33 :: i :: r =>
           match stk with
           | v :: stk' =>
-              if i =? 1 then ddecode_go f r stk' (DSetTmp v :: acc) ro
-              else if i =? 2 then ddecode_go f r stk' (DSetCur v :: acc) ro
-              else if i =? 3 then ddecode_go f r stk' (DSetEnd v :: acc) ro
+              if i =? 1 then (match stk' with [] => ddecode_go f r stk' (DSetTmp v :: acc) ro | _ :: _ => None end)
+              else if i =? 2 then (match stk' with [] => ddecode_go f r stk' (DSetCur v :: acc) ro | _ :: _ => None end)
+              else if i =? 3 then (match stk' with [] => ddecode_go f r stk' (DSetEnd v :: acc) ro | _ :: _ => None end)
               else None
           | [] => None
           end
       | 35 :: g :: 4 :: 64 :: 32 :: 0 :: 65 :: 0 :: 16 :: k :: 26 :: 11 :: r =>
           (* global.get g; if; local.get 0; i32.const 0; call k; drop; end *)
-          ddecode_go f r stk (DSide g k :: acc) (mkDR (d_floor ro) (d_exit ro) ((g, k) :: d_side ro))
+          (match stk with [] => ddecode_go f r stk (DSide g k :: acc) (mkDR (d_floor ro) (d_exit ro) ((g, k) :: d_side ro)) | _ :: _ => None end)
       | 35 :: g :: r => ddecode_go f r (XFloor :: stk) acc (mkDR (g :: d_floor ro) (d_exit ro) (d_side ro))
       | 40 :: 2 :: off :: r =>
           if off <? 128 then
@@ -424,13 +424,13 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
       | 54 :: 2 :: off :: r =>
           if off <? 128 then
             match stk with
-            | v :: a :: stk' => ddecode_go f r stk' (DStore a off v :: acc) ro
+            | v :: a :: stk' => (match stk' with [] => ddecode_go f r stk' (DStore a off v :: acc) ro | _ :: _ => None end)
             | _ => None
             end
           else None
       | 65 :: 1 :: 16 :: x :: 0 :: r =>
           (* i32.const 1; call x; unreachable: the trap as it ships *)
-          ddecode_go f r stk (DTrap :: acc) (mkDR (d_floor ro) (x :: d_exit ro) (d_side ro))
+          (match stk with [] => ddecode_go f r stk (DTrap :: acc) (mkDR (d_floor ro) (x :: d_exit ro) (d_side ro)) | _ :: _ => None end)
       | 65 :: b :: r =>
           if b <? 128 then ddecode_go f r (XC (StructuralDecode.sleb1 b) :: stk) acc ro else None
       | 69 :: r =>
@@ -463,18 +463,18 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
           | b :: a :: stk' => ddecode_go f r (XSub a b :: stk') acc ro
           | _ => None
           end
-      | 0 :: r => ddecode_go f r stk (DTrap :: acc) ro
+      | 0 :: r => (match stk with [] => ddecode_go f r stk (DTrap :: acc) ro | _ :: _ => None end)
       | 16 :: x :: r =>
           match stk with
-          | XBlk :: stk' => ddecode_go f r stk' (DFree x :: acc) ro
-          | a :: stk' => ddecode_go f r stk' (DCall x a :: acc) ro
+          | XBlk :: stk' => (match stk' with [] => ddecode_go f r stk' (DFree x :: acc) ro | _ :: _ => None end)
+          | a :: stk' => (match stk' with [] => ddecode_go f r stk' (DCall x a :: acc) ro | _ :: _ => None end)
           | [] => None
           end
       | 4 :: 64 :: r =>
           match stk with
           | c :: stk' =>
               match ddecode_go f r [] [] ro with
-              | Some (TEnd, b, [], rest, ro') => ddecode_go f rest stk' (DIf c b :: acc) ro'
+              | Some (TEnd, b, [], rest, ro') => (match stk' with [] => ddecode_go f rest stk' (DIf c b :: acc) ro' | _ :: _ => None end)
               | _ => None
               end
           | [] => None
@@ -483,7 +483,7 @@ Fixpoint ddecode_go (fuel : nat) (bs : list Z) (stk : list dexpr) (acc : list ds
           match ddecode_go f r [] [] ro with
           | Some (TBrIf1, [], [c], r1, ro1) =>
               match ddecode_go f r1 [] [] ro1 with
-              | Some (TBr0, b, [], rest, ro2) => ddecode_go f rest stk (DWhile c b :: acc) ro2
+              | Some (TBr0, b, [], rest, ro2) => (match stk with [] => ddecode_go f rest stk (DWhile c b :: acc) ro2 | _ :: _ => None end)
               | _ => None
               end
           | _ => None
@@ -832,3 +832,34 @@ Proof. reflexivity. Qed.
 Print Assumptions release_ok_sound.
 Print Assumptions release_unique_quiet.
 Print Assumptions release_shared_realizes_rt_dec.
+
+(* REFUSED: two fields loaded and left on the stack, then handed on by two
+   calls. The second call's word was read BEFORE the first call ran; read as
+   two statements it would be read after it (the reader keeps expressions on
+   its stack and reads them when a statement is made: a statement is made only
+   when nothing is left below its operands -- StructuralShipped.v, at its end). *)
+Definition two_fields_pushed_early : list Z :=
+  [32;0; 35;3; 73; 4;64; 15; 11;
+   32;0; 40;2;0; 65;1; 107; 33;1;
+   32;1; 65;127; 70; 4;64; 65;1; 16;1; 0; 11;
+   32;0; 32;1; 54;2;0;
+   32;1; 69; 4;64; 32;0; 40;2;12; 32;0; 40;2;16; 16;18; 16;18; 32;0; 16;9; 11;
+   11].
+
+Example fields_pushed_before_an_earlier_call_are_no_release :
+  release_verdict 9 1 two_fields_pushed_early = None.
+Proof. reflexivity. Qed.
+
+(* the same two fields, each loaded right before its call, are one *)
+Definition two_fields : list Z :=
+  [32;0; 35;3; 73; 4;64; 15; 11;
+   32;0; 40;2;0; 65;1; 107; 33;1;
+   32;1; 65;127; 70; 4;64; 65;1; 16;1; 0; 11;
+   32;0; 32;1; 54;2;0;
+   32;1; 69; 4;64; 32;0; 40;2;16; 16;18; 32;0; 40;2;12; 16;18; 32;0; 16;9; 11;
+   11].
+
+Example two_fields_are_a_release :
+  release_verdict 9 1 two_fields
+  = Some ([DCall 18 (XLoad XBlk 16); DCall 18 (XLoad XBlk 12)], [3], true).
+Proof. reflexivity. Qed.
