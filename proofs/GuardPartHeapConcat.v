@@ -4,9 +4,17 @@
 
    GuardPartStrictConcat.v's `module_concat_runs` takes as premises that the
    allocator's run from its frame is a quiet one and that the block it
-   answers lies apart from the two strings, in the address space. Here the
-   two strings are live blocks of a heap in GuardPartHeap.v's invariant
-   that they lie inside, and those premises come from the invariant:
+   answers lies apart from the two strings, in the address space. Here each
+   of the two strings is `readable` on a heap in GuardPartHeap.v's invariant
+   -- a live block that holds its length, OR BYTES UNDER THE HEAP'S BASE (a
+   static string of the module's data, at or above address 100) -- and
+   those premises come from the invariant:
+
+     readable, readable_at
+                        the two kinds of string, and what either gives: it
+                        lies at or above 100, ends at or under the frontier,
+                        and a block apart from every live block and at or
+                        above the base lies apart from it.
 
      concat_glo         every run of the routine's tree that ends in a state
                         ends with the globals its one call left (after the
@@ -20,7 +28,10 @@
                         them, apart from every block that was live -- no
                         byte of a block that was live changed, the heap
                         in the invariant with the block live, and the
-                        block's length word the two lengths together.
+                        block's length word the two lengths together. (That
+                        the two lengths together do not wrap is no premise:
+                        the size asked would then be all ones, which the
+                        premise "the size has a class" refuses.)
 
    Each theorem names the frontier's global as the first one the allocator's
    tree reads (so two of them speak of one global: GuardPartHeapSeq.v),
@@ -70,14 +81,31 @@ Proof.
   pose proof (fun Hq => glo_kept uo bo O fH _ _ t1 o Hq E1 s' Hs') as K. exact (K eq_refl).
 Qed.
 
+(* A string the routine may be given: a live block that holds its length,
+   or bytes UNDER the heap's base (the module's static data). *)
+Definition readable (B : Z) (L : blk -> Prop) (m : Z -> Z) (l : Z) : Prop :=
+  (exists c, L (u32 l, c) /\ 12 + word m (u32 l + 4) <= bsz c)
+  \/ (100 <= u32 l /\ u32 l + 12 + word m (u32 l + 4) <= B).
+
+Lemma readable_at : forall B L F m p l, heap_inv B L F m p -> readable B L m l ->
+  100 <= u32 l /\ u32 l + 12 + word m (u32 l + 4) <= p
+  /\ forall r c, (forall b, L b -> off (r, c) b) -> B <= r ->
+       r + bsz c <= u32 l \/ u32 l + 12 + word m (u32 l + 4) <= r.
+Proof.
+  intros B L F m p l (HB & Hp1 & _ & Hib & _) [(c0 & Hl & Hfit) | [H100 Hend]].
+  - destruct (Hib (u32 l, c0) (or_introl Hl)) as (_ & Bl & El). unfold bend in El. cbn [fst snd] in Bl, El.
+    split; [lia |]. split; [lia |].
+    intros r c Hoff _. pose proof (Hoff _ Hl) as O. unfold off, bend in O. cbn [fst snd] in O. lia.
+  - split; [exact H100 |]. split; [lia |]. intros r c _ Hr. right. lia.
+Qed.
+
 Theorem module_concat_heap : forall wasm fs f c,
   In (f, c, true) (concats_heap wasm fs) ->
   exists ta gl, tab (module_trees wasm) c = Some ta /\ first_gget ta = Some gl /\
   forall uo bo tbl Env Tgt, clz_means uo ->
-  forall B L F ca cb path loc mem glo ev,
+  forall B L F path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) ->
-    L (u32 (loc 0), ca) -> L (u32 (loc 1), cb) ->
-    12 + u32 (len_a loc mem) <= bsz ca -> 12 + u32 (len_b loc mem) <= bsz cb ->
+    readable B L mem (loc 0) -> readable B L mem (loc 1) ->
     al_over (asked loc mem) = false -> al_classed uo (al_sz (asked loc mem)) = true ->
     (al_head uo mem (al_sz (asked loc mem)) = 0 ->
        al_wrap uo (glo gl) (al_sz (asked loc mem)) = false
@@ -114,14 +142,30 @@ Proof.
   destruct (alloc_heap_run wasm c E2) as (ta' & gl & Ta' & Hgl & Hrun).
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
-  intros uo bo tbl Env Tgt Hclz B L F ca cb path loc mem glo ev Inv Hla Hlb Hfa Hfb Hov Hcl Hrm.
+  intros uo bo tbl Env Tgt Hclz B L F path loc mem glo ev Inv Ra Rb Hov Hcl Hrm.
   pose proof (u32_in (len_a loc mem)) as Rla. pose proof (u32_in (len_b loc mem)) as Rlb.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & _).
-  destruct (Hib (u32 (loc 0), ca) (or_introl Hla)) as (Hca & Ba & Ea).
-  destruct (Hib (u32 (loc 1), cb) (or_introl Hlb)) as (Hcb & Bb & Eb).
-  unfold bend in Ea, Eb. cbn [fst snd] in Hca, Ba, Ea, Hcb, Bb, Eb.
-  pose proof (bsz_range ca Hca) as Bca. pose proof (bsz_range cb Hcb) as Bcb.
+  assert (Ua : word mem (u32 (loc 0) + 4) = u32 (len_a loc mem))
+    by (symmetry; exact (word_u32 mem (u32 (loc 0) + 4))).
+  assert (Ub : word mem (u32 (loc 1) + 4) = u32 (len_b loc mem))
+    by (symmetry; exact (word_u32 mem (u32 (loc 1) + 4))).
+  destruct (readable_at B L F mem _ (loc 0) Inv Ra) as (Ha100 & Hap & Hda).
+  destruct (readable_at B L F mem _ (loc 1) Inv Rb) as (Hb100 & Hbp & Hdb).
+  rewrite Ua in Hap, Hda. rewrite Ub in Hbp, Hdb.
+  (* the two lengths together do not wrap: the size asked would be all ones, past every class *)
+  assert (Hsum : u32 (len_a loc mem) + u32 (len_b loc mem) < M32).
+  { destruct (Z.ltb_spec (u32 (len_a loc mem) + u32 (len_b loc mem)) M32) as [Hlt | Hge]; [exact Hlt | exfalso].
+    assert (Et : (u32 (len_a loc mem) + u32 (len_b loc mem)) mod M32
+                 = u32 (len_a loc mem) + u32 (len_b loc mem) - M32).
+    { symmetry. apply (Z.mod_unique_pos _ M32 1); lia. }
+    assert (E : asked loc mem = 4294967295).
+    { unfold asked. cbv zeta. rewrite Et.
+      rewrite (u32_id (u32 (len_a loc mem) + u32 (len_b loc mem) - M32)) by lia.
+      replace (u32 (len_a loc mem) + u32 (len_b loc mem) - M32 <? u32 (len_a loc mem)) with true
+        by (symmetry; apply Z.ltb_lt; lia).
+      reflexivity. }
+    rewrite E in Hov. vm_compute in Hov. discriminate Hov. }
   assert (Eas : asked loc mem = u32 (len_a loc mem) + u32 (len_b loc mem)).
   { unfold asked. cbv zeta.
     rewrite (Z.mod_small (u32 (len_a loc mem) + u32 (len_b loc mem)) M32) by lia.
@@ -133,8 +177,9 @@ Proof.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (asked loc mem) Hclz Inv Hov Hcl Hrm)
     as (c2 & r0 & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r0) as Rr.
-  pose proof (Hlive (u32 (loc 0), ca) Hla) as Oa. pose proof (Hlive (u32 (loc 1), cb) Hlb) as Ob.
-  unfold off, bend in Oa, Ob. cbn [fst snd] in Oa, Ob.
+  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
+  destruct (Hib1 (u32 r0, c2) (or_introl (or_introl eq_refl))) as (_ & Br0 & _). cbn [fst] in Br0.
+  pose proof (Hda (u32 r0) c2 Hlive Br0) as Oa. pose proof (Hdb (u32 r0) c2 Hlive Br0) as Ob.
   destruct (Runs uo bo Env path loc mem glo ev r0 (alloc_to_quiet _ _ _ _ _ _ _ _ _ _ Hto))
     as (Or & fuel & tr & o & s' & He & Hs' & Hans & Ov & Hend).
   destruct (alloc_end_to _ _ _ _ _ _ _ _ _ _ _ _ Hend Hto) as [EA EgA].
@@ -173,11 +218,9 @@ Proof.
   { intros Hcn. apply (counted_new B L F mem (u32 (glo gl)) (cmem s') (u32 r0) c2 Inv Hcn); [| exact Hkeep].
     rewrite <- Hone. apply word_ext. intros x Hx. apply J3. lia. }
   split; [rewrite <- Uas, <- HlenA; apply word_ext; intros x Hx; apply J3; lia |].
-  intros x Hx Nh.
-  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
-  destruct (Hib1 (u32 r0, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
-  apply R3; lia.
+  intros x Hx Nh. apply R3; lia.
 Qed.
 
 Print Assumptions concat_glo.
+Print Assumptions readable_at.
 Print Assumptions module_concat_heap.

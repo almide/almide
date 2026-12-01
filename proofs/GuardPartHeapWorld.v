@@ -6,16 +6,19 @@
    puts and one list through its pushes. Here every object at once, and the
    routines mixed:
 
-     obj                an object the routines made: a table at a pointer
-                        with a number of keys (`OTab`), or bytes at a
+     obj                an object: a table the routines made, at a pointer
+                        with a number of keys (`OTab`); bytes they made at a
                         pointer -- a list or a string -- with the bytes it
-                        holds (`OBytes`).
+                        holds (`OBytes`); or a STATIC string, bytes of the
+                        module's data under the heap's base (`OStat`).
      obj_ok             the object is what it was made, in a live block:
                         a table -- its block live, GuardPartTreeInv.v's
                         `tab_inv` with that many keys, the table inside its
                         block; bytes -- the block live, its length word the
                         number of the bytes, the bytes inside the block, and
-                        the block's bytes past its header those bytes.
+                        the block's bytes past its header those bytes; a
+                        static string -- at or above 100 and ending at or
+                        under the base, its length word and its bytes.
      world              the heap's invariant, the live blocks' counts at
                         least one, the word at address 12 zero -- THE LIST OF
                         THE BLOCKS PAST THE THIRTEEN CLASSES IS EMPTY, so no
@@ -34,7 +37,12 @@
                         allocator: the empty table; the put, on a table of
                         the list; the push and the routine that keeps room,
                         on bytes of the list; the join of two strings of the
-                        list. Each step says what the list of objects
+                        list, EACH A LIVE BLOCK OR A STATIC STRING
+                        (GuardPartHeapConcat.v's `readable`). A step may also
+                        take a static string into the list (`CFStat`: it
+                        lies under the base and its length word and bytes
+                        are read from the memory; nothing is run). Each
+                        step says what the list of objects
                         becomes: the object answered, and (but for the join
                         and the empty table, which change no object) every
                         object not at the pointer the call was given.
@@ -42,8 +50,9 @@
                         said by what it leaves: (`CFOff`) the frontier's
                         global, the thirteen heads and every byte from the
                         heap's base up as they were, and the word at address
-                        12 -- any other global and any other byte under the
-                        base whatever; or (`CFIn`) that,
+                        12 and every static string of the list -- any other
+                        global and any other byte under the base whatever;
+                        or (`CFIn`) that,
                         but for the bytes of ONE object's block that are its
                         length word and its bytes up to its capacity word --
                         the object then no object; or (`CFSet`) the same of
@@ -78,8 +87,8 @@
    writes no head, no count word, no capacity word, no byte of a free block
    and no byte of a second object is no theorem here -- it is what a rule on
    every store of the module would have to say); a
-   pointer the routines did not answer -- a static string or list, under the
-   heap's base -- is no object here, and a call given one is no step; after
+   push, or the routine that keeps room, GIVEN a static list (under the
+   heap's base) is no step here -- only the join takes static strings; after
    a call that answered another pointer for an object, the old pointer is no
    object (its block may still be live, when its count was more than one);
    a write through one pointer when a second names the same block is seen by
@@ -112,20 +121,31 @@ Open Scope Z_scope.
 
 Inductive obj : Type :=
   | OTab (t c : Z)
-  | OBytes (l : Z) (bs : list Z).
+  | OBytes (l : Z) (bs : list Z)
+  | OStat (l : Z) (bs : list Z).
 
-Definition optr (o : obj) : Z := match o with OTab t _ => t | OBytes l _ => l end.
+Definition optr (o : obj) : Z := match o with OTab t _ => t | OBytes l _ => l | OStat l _ => l end.
 
-Definition obj_ok (L : blk -> Prop) (m : Z -> Z) (o : obj) : Prop :=
+(* In a block the allocator handed out. *)
+Definition olive (o : obj) : bool := match o with OStat _ _ => false | _ => true end.
+
+(* The pointer and the bytes of a list or a string, wherever it lies. *)
+Definition obytes (o : obj) : option (Z * list Z) :=
+  match o with OTab _ _ => None | OBytes l bs => Some (l, bs) | OStat l bs => Some (l, bs) end.
+
+Definition obj_ok (B : Z) (L : blk -> Prop) (m : Z -> Z) (o : obj) : Prop :=
   match o with
   | OTab t c => exists ct, L (u32 t, ct) /\ tab_inv c t m /\ 36 + 16 * (ms_cap m t + 1) <= bsz ct
   | OBytes l bs => exists cl, L (u32 l, cl) /\ word m (u32 l + 4) = Z.of_nat (length bs)
                      /\ 12 + Z.of_nat (length bs) <= bsz cl
                      /\ (forall i, (i < length bs)%nat -> mbyte m (u32 l + 12 + Z.of_nat i) = nth i bs 0)
+  | OStat l bs => 100 <= u32 l /\ u32 l + 12 + Z.of_nat (length bs) <= B
+                  /\ word m (u32 l + 4) = Z.of_nat (length bs)
+                  /\ (forall i, (i < length bs)%nat -> mbyte m (u32 l + 12 + Z.of_nat i) = nth i bs 0)
   end.
 
 Definition world (B : Z) (L : blk -> Prop) (F : Z -> list Z) (m : Z -> Z) (p : Z) (os : list obj) : Prop :=
-  heap_inv B L F m p /\ counted L m /\ word m 12 = 0 /\ forall o, In o os -> obj_ok L m o.
+  heap_inv B L F m p /\ counted L m /\ word m 12 = 0 /\ forall o, In o os -> obj_ok B L m o.
 
 (* The objects not at pointer `q`. *)
 Definition others (q : Z) (os : list obj) : list obj := filter (fun o => negb (u32 (optr o) =? u32 q)) os.
@@ -165,13 +185,16 @@ Proof.
   - rewrite Ecap. split; [exact Hc |]. split; [exact H1 | exact Hfit].
 Qed.
 
-Lemma obj_ext : forall (L L' : blk -> Prop) m m' o,
-  obj_ok L m o ->
+(* A table or bytes in a block read the block; a static string reads its
+   length word and its bytes. *)
+Lemma obj_ext : forall B (L L' : blk -> Prop) m m' o,
+  obj_ok B L m o ->
   (forall c, L (u32 (optr o), c) ->
      L' (u32 (optr o), c) /\ forall a, u32 (optr o) <= a < u32 (optr o) + bsz c -> m' a = m a) ->
-  obj_ok L' m' o.
+  (forall l bs, o = OStat l bs -> forall a, u32 l + 4 <= a < u32 l + 12 + Z.of_nat (length bs) -> m' a = m a) ->
+  obj_ok B L' m' o.
 Proof.
-  intros L L' m m' [t c | l bs] Hok Hk; cbn [obj_ok optr] in *.
+  intros B L L' m m' [t c | l bs | l bs] Hok Hk Hs; cbn [obj_ok optr] in *.
   - destruct Hok as (ct & Hl & TInv & Hin). destruct (Hk ct Hl) as [Hl' Hsame].
     destruct (tab_inv_ext c t ct m m' TInv Hin Hsame) as [TInv' Ecap].
     exists ct. split; [exact Hl' |]. split; [exact TInv' |]. rewrite Ecap. exact Hin.
@@ -179,21 +202,47 @@ Proof.
     exists cl. split; [exact Hl' |].
     split; [rewrite <- Hlen; apply word_ext; intros x Hx; apply Hsame; lia |]. split; [exact Hfit |].
     intros i Hi. rewrite <- (Hbs i Hi). unfold mbyte. rewrite Hsame by lia. reflexivity.
+  - destruct Hok as (H100 & Hend & Hlen & Hbs). pose proof (Hs l bs eq_refl) as Hsame.
+    split; [exact H100 |]. split; [exact Hend |].
+    split; [rewrite <- Hlen; apply word_ext; intros x Hx; apply Hsame; lia |].
+    intros i Hi. rewrite <- (Hbs i Hi). unfold mbyte. rewrite Hsame by lia. reflexivity.
+Qed.
+
+(* A static string lies under the base and off the heads: a step that
+   writes no byte there but the heads leaves it. *)
+Lemma stat_low : forall B (L : blk -> Prop) m m' o, obj_ok B L m o ->
+  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) ->
+  forall l bs, o = OStat l bs -> forall a, u32 l + 4 <= a < u32 l + 12 + Z.of_nat (length bs) -> m' a = m a.
+Proof.
+  intros B L m m' o Hok Hlow l bs -> a Ha. cbn [obj_ok] in Hok. destruct Hok as (H100 & Hend & _).
+  apply Hlow; lia.
+Qed.
+
+(* The word the list of the blocks past the thirteen classes starts at
+   (address 12), after a step that writes no byte under the base but the
+   heads. *)
+Lemma low12 : forall B (m m' : Z -> Z), 100 <= B -> word m 12 = 0 ->
+  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) -> word m' 12 = 0.
+Proof.
+  intros B m m' HB H12 Hlow. rewrite (word_ext m' m 12); [exact H12 |].
+  intros x Hx. apply Hlow; lia.
 Qed.
 
 (* A step that answers an object in place of those at pointer `q`. *)
 Lemma world_step : forall B (L L' : blk -> Prop) F' m m' p' os q cq (onew : obj),
-  (forall o, In o os -> obj_ok L m o) ->
-  heap_inv B L' F' m' p' -> counted L' m' -> word m' 12 = 0 -> obj_ok L' m' onew ->
+  (forall o, In o os -> obj_ok B L m o) -> word m 12 = 0 ->
+  heap_inv B L' F' m' p' -> counted L' m' -> obj_ok B L' m' onew ->
   (forall x, L x -> x <> (u32 q, cq) -> L' x) ->
   (forall b a, L b -> b <> (u32 q, cq) -> fst b <= a < bend b -> m' a = m a) ->
+  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) ->
   world B L' F' m' p' (onew :: others q os).
 Proof.
-  intros B L L' F' m m' p' os q cq onew Hos Inv' Hcn' H12' Hnew Hstay Hkeep.
-  split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' |].
+  intros B L L' F' m m' p' os q cq onew Hos H12 Inv' Hcn' Hnew Hstay Hkeep Hlow.
+  split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact (low12 B m m' (proj1 Inv') H12 Hlow) |].
   intros o [<- | Ho]; [exact Hnew |].
   destruct (others_in q os o Ho) as [Hin Hne].
-  apply (obj_ext L L' m m' o (Hos o Hin)). intros c Hl.
+  apply (obj_ext B L L' m m' o (Hos o Hin)); [| exact (stat_low B L m m' o (Hos o Hin) Hlow)].
+  intros c Hl.
   assert (Nb : (u32 (optr o), c) <> (u32 q, cq)) by (intros E; injection E as E1 _; contradiction).
   split; [exact (Hstay _ Hl Nb) |].
   intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl Nb). unfold bend. cbn [fst snd]. exact Ha.
@@ -201,46 +250,53 @@ Qed.
 
 (* A step that answers an object and changes none. *)
 Lemma world_add : forall B (L L' : blk -> Prop) F' m m' p' os (onew : obj),
-  (forall o, In o os -> obj_ok L m o) ->
-  heap_inv B L' F' m' p' -> counted L' m' -> word m' 12 = 0 -> obj_ok L' m' onew ->
+  (forall o, In o os -> obj_ok B L m o) -> word m 12 = 0 ->
+  heap_inv B L' F' m' p' -> counted L' m' -> obj_ok B L' m' onew ->
   (forall x, L x -> L' x) ->
   (forall b a, L b -> fst b <= a < bend b -> m' a = m a) ->
+  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) ->
   world B L' F' m' p' (onew :: os).
 Proof.
-  intros B L L' F' m m' p' os onew Hos Inv' Hcn' H12' Hnew Hsub Hkeep.
-  split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' |].
+  intros B L L' F' m m' p' os onew Hos H12 Inv' Hcn' Hnew Hsub Hkeep Hlow.
+  split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact (low12 B m m' (proj1 Inv') H12 Hlow) |].
   intros o [<- | Ho]; [exact Hnew |].
-  apply (obj_ext L L' m m' o (Hos o Ho)). intros c Hl.
-  split; [exact (Hsub _ Hl) |].
+  apply (obj_ext B L L' m m' o (Hos o Ho)); [| exact (stat_low B L m m' o (Hos o Ho) Hlow)].
+  intros c Hl. split; [exact (Hsub _ Hl) |].
   intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. exact Ha.
 Qed.
 
-(* The word the list of the blocks past the thirteen classes starts at
-   (address 12), after a step that writes no byte under the base but the
-   heads. *)
-Lemma low12 : forall B L F m p m', heap_inv B L F m p -> word m 12 = 0 ->
-  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) -> word m' 12 = 0.
+(* A list or a string of the list is one the join may be given. *)
+Lemma obytes_readable : forall B (L : blk -> Prop) m o l bs,
+  obj_ok B L m o -> obytes o = Some (l, bs) ->
+  readable B L m l /\ word m (u32 l + 4) = Z.of_nat (length bs)
+  /\ (forall i, (i < length bs)%nat -> mbyte m (u32 l + 12 + Z.of_nat i) = nth i bs 0).
 Proof.
-  intros B L F m p m' (HB & _) H12 Hlow. rewrite (word_ext m' m 12); [exact H12 |].
-  intros x Hx. apply Hlow; lia.
+  intros B L m [t c | l0 bs0 | l0 bs0] l bs Hok E; cbn [obj_ok obytes] in *; [discriminate E | |];
+    injection E as -> ->.
+  - destruct Hok as (cl & Hl & Hlen & Hfit & Hbs).
+    split; [left; exists cl; split; [exact Hl | rewrite Hlen; exact Hfit] |]. split; [exact Hlen | exact Hbs].
+  - destruct Hok as (H100 & Hend & Hlen & Hbs).
+    split; [right; split; [exact H100 | rewrite Hlen; exact Hend] |]. split; [exact Hlen | exact Hbs].
 Qed.
 
 (* ── code that is none of the routines ── *)
 
-Lemma obj_blk : forall (L : blk -> Prop) m o, obj_ok L m o -> exists c, L (u32 (optr o), c).
+Lemma obj_blk : forall B (L : blk -> Prop) m o, obj_ok B L m o -> olive o = true -> exists c, L (u32 (optr o), c).
 Proof.
-  intros L m [t c | l bs] H; cbn [obj_ok optr] in *.
+  intros B L m [t c | l bs | l bs] H Hv; cbn [obj_ok optr olive] in *; [| | discriminate Hv].
   - destruct H as (ct & Hl & _). exists ct. exact Hl.
   - destruct H as (cl & Hl & _). exists cl. exact Hl.
 Qed.
 
-(* A memory that differs only under the heap's base, the heads apart: the
-   same world. *)
+(* A memory that differs only under the heap's base -- the heads, the word
+   at address 12 and the static strings of the list apart: the same world. *)
 Lemma world_off : forall B L F m m' p os,
-  world B L F m p os -> (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> m' x = m x) ->
+  world B L F m p os ->
+  (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> m' x = m x) ->
+  (forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x) ->
   world B L F m' p os.
 Proof.
-  intros B L F m m' p os (Inv & Hcn & H12 & Hos) Hout.
+  intros B L F m m' p os (Inv & Hcn & H12 & Hos) Hout Hst.
   pose proof Inv as (HB & Hp1 & Hp2 & Hin & Hoff & Hlf & Hch & Hcap).
   split.
   { apply (heap_frame B L F m m' p Inv).
@@ -251,8 +307,8 @@ Proof.
   { intros b Hb. destruct (Hin b (or_introl Hb)) as (_ & Bb & _).
     rewrite (word_ext m' m (fst b)); [exact (Hcn b Hb) |]. intros x Hx. apply Hout. lia. }
   split; [rewrite (word_ext m' m 12); [exact H12 | intros x Hx; apply Hout; lia] |].
-  intros o Ho. apply (obj_ext L L m m' o (Hos o Ho)). intros c Hl.
-  split; [exact Hl |]. intros a Ha. destruct (Hin _ (or_introl Hl)) as (_ & Bb & _). cbn [fst] in Bb.
+  intros o Ho. apply (obj_ext B L L m m' o (Hos o Ho)); [| intros l bs -> a Ha; exact (Hst l bs a Ho Ha)].
+  intros c Hl. split; [exact Hl |]. intros a Ha. destruct (Hin _ (or_introl Hl)) as (_ & Bb & _). cbn [fst] in Bb.
   apply Hout. lia.
 Qed.
 
@@ -264,10 +320,11 @@ Lemma world_code : forall B L F m m' p os q cq,
   world B L F m p os -> L (u32 q, cq) ->
   (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 q + 4 <= x < u32 q + 8) ->
              ~ (u32 q + 12 <= x < u32 q + 12 + word m (u32 q + 8)) -> m' x = m x) ->
-  heap_inv B L F m' p /\ counted L m' /\ word m' 12 = 0 /\ (forall o, In o (others q os) -> obj_ok L m' o)
+  (forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x) ->
+  heap_inv B L F m' p /\ counted L m' /\ word m' 12 = 0 /\ (forall o, In o (others q os) -> obj_ok B L m' o)
   /\ word m (u32 q + 8) = bsz cq - 12.
 Proof.
-  intros B L F m m' p os q cq (Inv & Hcn & H12 & Hos) Hl0 Hout.
+  intros B L F m m' p os q cq (Inv & Hcn & H12 & Hos) Hl0 Hout Hst.
   pose proof Inv as (HB & Hp1 & Hp2 & Hin & Hoff & Hlf & Hch & Hcap).
   destruct (Hin (u32 q, cq) (or_introl Hl0)) as (C0 & B0 & E0). unfold bend in E0. cbn [fst snd] in C0, B0, E0.
   pose proof (bsz_range cq C0) as S0.
@@ -299,8 +356,8 @@ Proof.
   split; [rewrite (word_ext m' m 12); [exact H12 | intros x Hx; apply Hout; lia] |].
   split; [| exact Ecap].
   intros o Ho. destruct (others_in q os o Ho) as [Hino Hne].
-  apply (obj_ext L L m m' o (Hos o Hino)). intros c Hl.
-  split; [exact Hl |]. intros a Ha.
+  apply (obj_ext B L L m m' o (Hos o Hino)); [| intros l bs -> a Ha; exact (Hst l bs a Hino Ha)].
+  intros c Hl. split; [exact Hl |]. intros a Ha.
   apply (Far (u32 (optr o), c) a (or_introl Hl));
     [intros E; injection E as E1 _; contradiction | unfold bend; cbn [fst snd]; exact Ha].
 Qed.
@@ -352,6 +409,10 @@ Definition al_ok (path : list nat) (ev : nat) (mem glo : Z -> Z) (n : Z) : Prop 
   /\ (al_head uo mem (al_sz n) = 0 ->
         al_wrap uo (glo gl) (al_sz n) = false /\ al_room uo (Env (ev :: path)) mem (glo gl) (al_sz n)).
 
+(* The bytes of every static string of a list, as they were. *)
+Definition stats_kept (os : list obj) (m m' : Z -> Z) : Prop :=
+  forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x.
+
 Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -> list obj -> Prop :=
   | CF0 : calls_from mem glo os mem glo os
   | CFNew : forall mem1 glo1 os1 cs f path loc ev s' r rest,
@@ -383,39 +444,52 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       (rv_short mem1 (loc 0) (loc 1) = true ->
          rv_shared mem1 (loc 0) = false /\ al_ok path ev mem1 glo1 (rv_newcap mem1 (loc 0) (loc 1))) ->
       calls_from mem glo os (cmem s') (cglo s') (OBytes r bs :: others (loc 0) os1)
-  | CFCat : forall mem1 glo1 os1 fs f path loc ev s' r rest xs ys,
+  (* the join: each string an object of the list that is bytes -- in a live
+     block or static *)
+  | CFCat : forall mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys,
       calls_from mem glo os mem1 glo1 os1 ->
       In (f, al, true) (concats_heap wasm fs) ->
-      In (OBytes (loc 0) xs) os1 -> In (OBytes (loc 1) ys) os1 ->
+      In oa os1 -> obytes oa = Some (loc 0, xs) -> In ob os1 -> obytes ob = Some (loc 1, ys) ->
       ends f loc mem1 glo1 s' path ev -> cstk s' = r :: rest ->
       al_ok path ev mem1 glo1 (asked loc mem1) ->
       calls_from mem glo os (cmem s') (cglo s') (OBytes r (xs ++ ys) :: os1)
+  (* a static string is taken into the list: nothing is run *)
+  | CFStat : forall mem1 glo1 os1 l bs,
+      calls_from mem glo os mem1 glo1 os1 ->
+      100 <= u32 l -> u32 l + 12 + Z.of_nat (length bs) <= B ->
+      word mem1 (u32 l + 4) = Z.of_nat (length bs) ->
+      (forall i, (i < length bs)%nat -> mbyte mem1 (u32 l + 12 + Z.of_nat i) = nth i bs 0) ->
+      calls_from mem glo os mem1 glo1 (OStat l bs :: os1)
   (* code that is none of the routines and keeps off the heap: the frontier
-     global as it was (any other global whatever), the heads and every byte
-     from the base up as they were *)
+     global as it was (any other global whatever), and the heads, the word at
+     address 12, every byte from the base up and the static strings of the
+     list as they were *)
   | CFOff : forall mem1 glo1 os1 (m' g' : Z -> Z),
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> m' x = mem1 x) ->
+      stats_kept os1 mem1 m' ->
       calls_from mem glo os m' g' os1
   (* code that also writes inside ONE object's block -- its length word and
      its bytes up to its capacity word: that object is no object after *)
   | CFIn : forall mem1 glo1 os1 (m' g' : Z -> Z) o,
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl ->
-      In o os1 ->
+      In o os1 -> olive o = true ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
                  ~ (u32 (optr o) + 12 <= x < u32 (optr o) + 12 + word mem1 (u32 (optr o) + 8)) ->
                  m' x = mem1 x) ->
+      stats_kept os1 mem1 m' ->
       calls_from mem glo os m' g' (others (optr o) os1)
-  (* the same, of bytes, and the bytes they are after: a length within the
-     capacity word, and the bytes read from the memory left *)
+  (* the same, of bytes in a block, and the bytes they are after: a length
+     within the capacity word, and the bytes read from the memory left *)
   | CFSet : forall mem1 glo1 os1 (m' g' : Z -> Z) l bs bs',
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl ->
       In (OBytes l bs) os1 ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 l + 4 <= x < u32 l + 8) ->
                  ~ (u32 l + 12 <= x < u32 l + 12 + word mem1 (u32 l + 8)) -> m' x = mem1 x) ->
+      stats_kept os1 mem1 m' ->
       word m' (u32 l + 4) = Z.of_nat (length bs') -> Z.of_nat (length bs') <= word mem1 (u32 l + 8) ->
       (forall i, (i < length bs')%nat -> mbyte m' (u32 l + 12 + Z.of_nat i) = nth i bs' 0) ->
       calls_from mem glo os m' g' (OBytes l bs' :: others l os1).
@@ -451,10 +525,11 @@ Proof.
       | mem1 glo1 os1 cs fs f dc ins cmp bal ra rb path loc ev s' r rest c Hc IH Hm Hcm Hin He Est Hal
       | mem1 glo1 os1 cs f cp dc path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
       | mem1 glo1 os1 cs f cp ex dc g path loc ev s' r rest bs Hc IH Hm Hin He Est Hal
-      | mem1 glo1 os1 fs f path loc ev s' r rest xs ys Hc IH Hm Hina Hinb He Est Hal
-      | mem1 glo1 os1 m' g' Hc IH Eg Hout
-      | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hout
-      | mem1 glo1 os1 m' g' l bs bs' Hc IH Eg Hin Hout Hlen' Hfit' Hbs' ];
+      | mem1 glo1 os1 fs f path loc ev s' r rest oa ob xs ys Hc IH Hm Hina Ea Hinb Eb He Est Hal
+      | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
+      | mem1 glo1 os1 m' g' Hc IH Eg Hout Hst
+      | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst
+      | mem1 glo1 os1 m' g' l bs bs' Hc IH Eg Hin Hout Hst Hlen' Hfit' Hbs' ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -467,8 +542,8 @@ Proof.
     pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
     rewrite Sst in Est. injection Est as <- _.
     exists (fun x => x = (u32 r', c) \/ L1 x), F'.
-    refine (world_add B L1 _ F' mem1 _ _ os1 (OTab r' 0) Hos Inv' (Hcn' Hcn) (low12 B L1 F1 mem1 _ _ Inv H12 Hlow) _
-              (fun x Hx => or_intror Hx) Hkeep).
+    refine (world_add B L1 _ F' mem1 _ _ os1 (OTab r' 0) Hos H12 Inv' (Hcn' Hcn) _ (fun x Hx => or_intror Hx)
+              Hkeep Hlow).
     cbn [obj_ok]. exists c. split; [left; reflexivity |]. split; [exact TInv |]. rewrite Ecap. exact Hfit.
   - (* the put *)
     destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
@@ -482,8 +557,7 @@ Proof.
     pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
     rewrite Sst in Est. injection Est as <- _.
     exists L', F'.
-    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) ct (OTab r' (c + 1)) Hos Inv' Hcn'
-              (low12 B L1 F1 mem1 _ _ Inv H12 Hlow) _ Hstay Hkeep).
+    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) ct (OTab r' (c + 1)) Hos H12 Inv' Hcn' _ Hstay Hkeep Hlow).
     cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact TInv' | exact Hfit'].
   - (* the push *)
     destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
@@ -497,8 +571,8 @@ Proof.
     pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
     rewrite Sst in Est. injection Est as <- _.
     exists L', F'.
-    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) cl (OBytes r' (bs ++ le8 (loc 1))) Hos Inv' Hcn'
-              (low12 B L1 F1 mem1 _ _ Inv H12 Hlow) _ Hstay Hkeep).
+    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) cl (OBytes r' (bs ++ le8 (loc 1))) Hos H12 Inv' Hcn' _ Hstay
+              Hkeep Hlow).
     cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact Hlen' |]. split; [exact Hfit' | exact Hbs'].
   - (* the routine that keeps room *)
     destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
@@ -512,46 +586,49 @@ Proof.
     pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
     rewrite Sst in Est. injection Est as <- _.
     exists L', F'.
-    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) cl (OBytes r' bs) Hos Inv' Hcn'
-              (low12 B L1 F1 mem1 _ _ Inv H12 Hlow) _ Hstay Hkeep).
+    refine (world_step B L1 L' F' mem1 _ _ os1 (loc 0) cl (OBytes r' bs) Hos H12 Inv' Hcn' _ Hstay Hkeep Hlow).
     cbn [obj_ok]. exists cr. split; [exact Hl' |]. split; [exact Hlen' |]. split; [exact Hfit' | exact Hbs'].
   - (* the join *)
     destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
     destruct (module_concat_heap wasm fs f al Hm) as (ta' & gl' & Ta' & Hgl' & Cat).
     pose proof (one_frontier (module_trees wasm) al ta ta' gl gl' Ta Hgl Ta' Hgl') as <-.
-    destruct (Hos _ Hina) as (ca & Hla & Hlena & Hfa & Hbsa).
-    destruct (Hos _ Hinb) as (cb & Hlb & Hlenb & Hfb & Hbsb).
+    destruct (obytes_readable B L1 mem1 oa (loc 0) xs (Hos _ Hina) Ea) as (Ra & Hlena & Hbsa).
+    destruct (obytes_readable B L1 mem1 ob (loc 1) ys (Hos _ Hinb) Eb) as (Rb & Hlenb & Hbsb).
     assert (Ua : u32 (len_a loc mem1) = Z.of_nat (length xs))
       by (rewrite <- Hlena; exact (word_u32 mem1 (u32 (loc 0) + 4))).
     assert (Ub : u32 (len_b loc mem1) = Z.of_nat (length ys))
       by (rewrite <- Hlenb; exact (word_u32 mem1 (u32 (loc 1) + 4))).
     destruct Hal as (Hov & Hcl & Hrm).
-    destruct (Cat uo bo tbl Env Tgt Hclz B L1 F1 ca cb path loc mem1 glo1 ev Inv Hla Hlb
-                ltac:(rewrite Ua; exact Hfa) ltac:(rewrite Ub; exact Hfb) Hov Hcl Hrm)
+    destruct (Cat uo bo tbl Env Tgt Hclz B L1 F1 path loc mem1 glo1 ev Inv Ra Rb Hov Hcl Hrm)
       as (c2 & r' & tr' & s2 & Fu & F' & HF & Sst & R1 & R2 & Hc2 & Hfit2 & _ & Inv' & _ & Hkeep & Hcn' & Hlenw
           & Hlow).
     rewrite Ua in R1, R2, Hfit2, Hlenw. rewrite Ub in R2, Hfit2, Hlenw.
     pose proof (ends_same uo bo wasm tbl Env Tgt f loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF eq_refl) as <-.
     rewrite Sst in Est. injection Est as <- _.
     exists (fun x => x = (u32 r', c2) \/ L1 x), F'.
-    refine (world_add B L1 _ F' mem1 _ _ os1 (OBytes r' (xs ++ ys)) Hos Inv' (Hcn' Hcn)
-              (low12 B L1 F1 mem1 _ _ Inv H12 Hlow) _ (fun x Hx => or_intror Hx) Hkeep).
+    refine (world_add B L1 _ F' mem1 _ _ os1 (OBytes r' (xs ++ ys)) Hos H12 Inv' (Hcn' Hcn) _
+              (fun x Hx => or_intror Hx) Hkeep Hlow).
     cbn [obj_ok]. exists c2. split; [left; reflexivity |]. rewrite len_cat, Nat2Z.inj_add.
     split; [exact Hlenw |]. split; [lia |].
     rewrite <- len_cat.
     exact (holds_cat (cmem s') mem1 (u32 r') (u32 (loc 0)) (u32 (loc 1)) xs ys R1 R2 Hbsa Hbsb).
+  - (* a static string taken into the list *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    exists L1, F1. split; [exact Inv |]. split; [exact Hcn |]. split; [exact H12 |].
+    intros o [<- | Ho]; [| exact (Hos o Ho)].
+    cbn [obj_ok]. split; [exact H100 |]. split; [exact Hend |]. split; [exact Hlen | exact Hbs].
   - (* code that keeps off the heap *)
     destruct (IH L F W) as (L1 & F1 & W1).
-    exists L1, F1. rewrite Eg. exact (world_off B L1 F1 mem1 m' _ os1 W1 Hout).
+    exists L1, F1. rewrite Eg. exact (world_off B L1 F1 mem1 m' _ os1 W1 Hout Hst).
   - (* code that writes inside one object *)
     destruct (IH L F W) as (L1 & F1 & W1).
-    destruct (obj_blk L1 mem1 o (proj2 (proj2 (proj2 W1)) o Hin)) as (cq & Hl0).
-    destruct (world_code B L1 F1 mem1 m' _ os1 (optr o) cq W1 Hl0 Hout) as (Inv' & Hcn' & H12' & Hos' & _).
+    destruct (obj_blk B L1 mem1 o (proj2 (proj2 (proj2 W1)) o Hin) Hv) as (cq & Hl0).
+    destruct (world_code B L1 F1 mem1 m' _ os1 (optr o) cq W1 Hl0 Hout Hst) as (Inv' & Hcn' & H12' & Hos' & _).
     exists L1, F1. rewrite Eg. split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' | exact Hos'].
   - (* the same, of bytes, and what they are after *)
     destruct (IH L F W) as (L1 & F1 & W1).
     destruct (proj2 (proj2 (proj2 W1)) _ Hin) as (cl & Hl0 & _).
-    destruct (world_code B L1 F1 mem1 m' _ os1 l cl W1 Hl0 Hout) as (Inv' & Hcn' & H12' & Hos' & Ecap).
+    destruct (world_code B L1 F1 mem1 m' _ os1 l cl W1 Hl0 Hout Hst) as (Inv' & Hcn' & H12' & Hos' & Ecap).
     exists L1, F1. rewrite Eg. split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' |].
     intros o [<- | Ho]; [| exact (Hos' o Ho)].
     cbn [obj_ok]. exists cl. split; [exact Hl0 |]. split; [exact Hlen' |]. split; [lia | exact Hbs'].
