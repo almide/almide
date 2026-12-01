@@ -40,14 +40,16 @@ Theorem concat_quiet_strict : forall uo bo (trees : Z -> option (list node)) Env
   quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r ->
   exists Or fuel tr o s',
     exec_s uo bo trees Env 2 path fm Or fuel (mkC loc [] mem glo ev) tr o /\ outst o s'
-    /\ alloc_answer uo bo ta Or ev mem glo (asked loc mem) /\ oval Or ev 0%nat = r.
+    /\ alloc_answer uo bo ta Or ev mem glo (asked loc mem) /\ oval Or ev 0%nat = r
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (asked loc mem).
 Proof.
   intros uo bo trees Env fm c ta path loc mem glo ev r Hf Hal Hc0
          (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa).
   set (Or := mkO (fun _ : nat => cmem sa) (fun _ : nat => cglo sa) (fun (_ _ : nat) => r)).
   destruct (concat_halts uo bo Or c loc mem glo ev) as (f & tr & s' & Hrun).
   exists Or, f, tr, (ONext s'), s'.
-  split; [| split; [reflexivity | split; [| reflexivity]]].
+  split; [| split; [reflexivity | split; [| split; [reflexivity |]]]].
+  3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; reflexivity. }
   2: { exists (Env (ev :: path)), fa, (mkC (floc 1 [asked loc mem]) [] mem glo 0%nat), tra, oa, sa.
        split; [exact Ra |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
        split; [exact Tma |]. split; [exact Outa |].
@@ -77,7 +79,8 @@ Theorem concats_heap_strict : forall wasm fs f c,
     quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r ->
     exists Or fuel tr o s',
       exec_s uo bo (tab (module_trees wasm)) Env 2 path f Or fuel (mkC loc [] mem glo ev) tr o /\ outst o s'
-      /\ alloc_answer uo bo ta Or ev mem glo (asked loc mem) /\ oval Or ev 0%nat = r.
+      /\ alloc_answer uo bo ta Or ev mem glo (asked loc mem) /\ oval Or ev 0%nat = r
+      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (asked loc mem).
 Proof.
   intros wasm fs f c H. unfold concats_heap in H.
   apply in_map_iff in H. destruct H as ([f' c'] & E & _). cbn [fst snd] in E. injection E as -> -> E.
@@ -120,7 +123,7 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta. split; [exact Ta |].
   intros uo bo tbl Env Tgt path loc mem glo ev r0 a b la lb r Hq Ha Hb Hr Ha100 Hb100 HapA HapB.
-  destruct (Runs uo bo Env path loc mem glo ev r0 Hq) as (Or & fuel & tr & o & s' & He & Hs' & Hans & Ov).
+  destruct (Runs uo bo Env path loc mem glo ev r0 Hq) as (Or & fuel & tr & o & s' & He & Hs' & Hans & Ov & _).
   pose proof (exec_s_exec_r uo bo (tab (module_trees wasm)) tbl Env _ _ _ _ _ _ _ _ He) as Her.
   pose proof (Joined uo bo tbl 1%nat Or fuel (mkC loc [] mem glo ev) tr o Her eq_refl) as R.
   cbv zeta in R. cbn [cloc cmem cglo cev] in R. rewrite Ov in R.

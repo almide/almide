@@ -64,6 +64,15 @@ Proof.
   split; [exact Tm |]. split; [exact Out | exact Sa].
 Qed.
 
+(* The answer at a call of the allocator is the end of THE run of its tree
+   from its frame under the table of answers `O1`: the memory and the
+   globals the caller goes on with are that run's. *)
+Definition alloc_end (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) (ta : list node) (O1 Or : orc) (e : nat)
+  (mem glo : Z -> Z) (n : Z) : Prop :=
+  exists fuel tra oa sa,
+    run uo bo O1 fuel ta (mkC (floc 1 [n]) [] mem glo 0%nat) = (tra, oa)
+    /\ outst oa sa /\ omem Or e = cmem sa /\ oglo Or e = cglo sa.
+
 Section Strict.
 
 Variable uo : Z -> Z -> Z.
@@ -134,7 +143,9 @@ Theorem mnew_runs_strict : forall path loc mem glo ev r,
     /\ cstk s' = [r] /\ cev s' = S ev
     /\ tab_inv 0 r (cmem s') /\ ms_cap (cmem s') r = u32 (loc 0)
     /\ (forall a, ~ inblock (u32 (loc 0)) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (48 <= a < 100) ->
-          cmem s' a = mem a).
+          cmem s' a = mem a)
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (mn_size (loc 0))
+    /\ cmem s' = mn_mem (omem Or ev) r (loc 0) /\ cglo s' = oglo Or ev.
 Proof using Hm Him Hal Hal0 Haw.
   intros path loc mem glo ev r (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa) Hcap HB.
   set (cap := loc 0) in *.
@@ -148,7 +159,7 @@ Proof using Hm Him Hal Hal0 Haw.
   destruct (mnew_halts uo bo Or al (mkC loc [] mem glo ev) eq_refl 23%nat ltac:(lia)) as (tr0 & s' & Hrun).
   pose proof (mnew_ends uo bo Or al 23%nat _ tr0 _ Hrun eq_refl s' eq_refl) as P.
   cbn [cloc cmem cglo cev] in P. unfold mnew_post in P. cbv zeta in P. cbn [omem oglo oval Or] in P.
-  destruct P as (S1 & M1 & E1 & _ & Sst & Sm & _ & Sev).
+  destruct P as (S1 & M1 & E1 & _ & Sst & Sm & Sg & Sev).
   pose proof (mnew_glo uo bo Or al 23%nat _ tr0 _ Hrun eq_refl ltac:(discriminate)) as G1. cbn [cglo] in G1.
   destruct (new_tab_room A r cap Hcap HB) as (TR & Ecap & Fr).
   pose proof (u32_range r) as Br. pose proof HB as HB'. unfold arr_fits in HB'.
@@ -170,9 +181,11 @@ Proof using Hm Him Hal Hal0 Haw.
       * cbn [omem oglo oval Or]. split; [reflexivity |]. split; [reflexivity |].
         intros _. rewrite Sa. reflexivity.
   - assert (Sm' : cmem s' = mn_mem A r cap) by exact Sm.
-    rewrite Sm'. split; [| split; [exact Ecap |]].
+    rewrite Sm'. split; [| split; [exact Ecap | split]].
     + split; [apply tree_new; lia |]. rewrite Ecap. split; [lia | split; [exact Hcap | exact HB]].
     + intros a Ha H1 H2. rewrite (Fr a Ha). apply HA; assumption.
+    + split; [| split; [reflexivity | exact Sg]].
+      exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; reflexivity.
 Qed.
 
 End Strict.
@@ -209,7 +222,7 @@ Proof.
   exists ta. split; [exact Ta |].
   intros uo bo tbl Env Tgt path loc mem glo ev r Hq Hcap HB.
   destruct (mnew_runs_strict uo bo (tab (module_trees wasm)) Env f al rho T1 Him ta Ta A0 Aw
-              path loc mem glo ev r Hq Hcap HB) as (Or & fuel & tr & s' & He & Sst & _ & Inv & Ecap & Fr).
+              path loc mem glo ev r Hq Hcap HB) as (Or & fuel & tr & s' & He & Sst & _ & Inv & Ecap & Fr & _).
   destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 2 path f Or fuel _ tr _ s' He eq_refl)
     as (F & HF).
   exists tr, s', F. split; [exact HF |]. split; [exact Sst |]. split; [exact Inv |]. split; [exact Ecap | exact Fr].

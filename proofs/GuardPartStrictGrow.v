@@ -141,7 +141,8 @@ Theorem push8_full_strict : forall f path loc mem glo ev r,
   exists d Or fuel tr s',
     exec_s uo bo trees Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
-    /\ alloc_answer uo bo ta Or ev mem glo (p8_newcap mem l) /\ oval Or ev 0%nat = r.
+    /\ alloc_answer uo bo ta Or ev mem glo (p8_newcap mem l) /\ oval Or ev 0%nat = r
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (p8_newcap mem l).
 Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   intros f path loc mem glo ev r Hf l len Hfull
          (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
@@ -208,7 +209,8 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
               ltac:(cbn [cmem cloc]; exact Hfull)) as (G1 & G2 & G3).
   cbn [cglo cev] in G1, G2, G3. rewrite Og0 in G2. rewrite Og1 in G3.
   exists 1%nat, Or, 64%nat, tr0, s'.
-  split; [| split; [exact Sst | split; [exact Sev | split; [| exact Ov0]]]].
+  split; [| split; [exact Sst | split; [exact Sev | split; [| split; [exact Ov0 |]]]]].
+  3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; [exact Om0 | exact Og0]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
        split; [exact Tma |]. split; [exact Outa |].
@@ -262,7 +264,8 @@ Theorem resv_short_strict : forall f ex g path loc mem glo ev r,
   exists d Or fuel tr s',
     exec_s uo bo trees Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
-    /\ alloc_answer uo bo ta Or ev mem glo (rv_newcap mem l n) /\ oval Or ev 0%nat = r.
+    /\ alloc_answer uo bo ta Or ev mem glo (rv_newcap mem l n) /\ oval Or ev 0%nat = r
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (rv_newcap mem l n).
 Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   intros f ex g path loc mem glo ev r Hf l n len Hshort
          (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
@@ -342,7 +345,8 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
               ltac:(cbn [cmem cloc]; exact Hshort)) as (G1 & G2 & G3).
   cbn [cglo cev] in G1, G2, G3. rewrite Og0 in G2. rewrite Og1 in G3.
   exists 1%nat, Or, 63%nat, tr0, s'.
-  split; [| split; [exact Sst | split; [exact Sev | split; [| exact Ov0]]]].
+  split; [| split; [exact Sst | split; [exact Sev | split; [| split; [exact Ov0 |]]]]].
+  3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; [exact Om0 | exact Og0]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
        split; [exact Tma |]. split; [exact Outa |].
@@ -407,7 +411,8 @@ Theorem push8s_heap_strict : forall wasm cs f al cp dc,
     exists d Or fuel tr s',
       exec_s uo bo (tab (module_trees wasm)) Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
-      /\ alloc_answer uo bo ta Or ev mem glo (p8_newcap mem l) /\ oval Or ev 0%nat = r.
+      /\ alloc_answer uo bo ta Or ev mem glo (p8_newcap mem l) /\ oval Or ev 0%nat = r
+      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (p8_newcap mem l).
 Proof.
   intros wasm cs f al cp dc H. unfold push8s_heap in H.
   apply in_map_iff in H. destruct H as ([[[f' al'] cp'] dc'] & E & _).
@@ -459,7 +464,7 @@ Proof.
   exists ta. split; [exact Ta |].
   intros uo bo tbl Env Tgt Hclz path loc mem glo ev r l v len Hfull Hq Hfit Hsrc Hr100 Hl100 Hdis Hcap Hcnt.
   destruct (Runs uo bo Env Hclz path loc mem glo ev r Hfull Hq Hfit Hsrc Hr100 Hl100 Hdis Hcap Hcnt)
-    as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov).
+    as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & _).
   pose proof (exec_s_exec_r uo bo (tab (module_trees wasm)) tbl Env _ _ _ _ _ _ _ _ He) as Her.
   pose proof (Grown uo bo tbl Hclz d Or fuel (mkC loc [] mem glo ev) tr (ONext s') Her eq_refl s' eq_refl) as R.
   cbv zeta in R. cbn [cloc cmem cglo cev] in R. rewrite Ov in R.
@@ -487,7 +492,8 @@ Theorem resvs_heap_strict : forall wasm cs f al cp ex dc g,
     exists d Or fuel tr s',
       exec_s uo bo (tab (module_trees wasm)) Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
-      /\ alloc_answer uo bo ta Or ev mem glo (rv_newcap mem l n) /\ oval Or ev 0%nat = r.
+      /\ alloc_answer uo bo ta Or ev mem glo (rv_newcap mem l n) /\ oval Or ev 0%nat = r
+      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (rv_newcap mem l n).
 Proof.
   intros wasm cs f al cp ex dc g H. unfold resvs_heap in H.
   apply in_map_iff in H. destruct H as ([[[[[f' al'] cp'] ex'] dc'] g'] & E & _).
@@ -538,7 +544,7 @@ Proof.
   exists ta. split; [exact Ta |].
   intros uo bo tbl Env Tgt Hclz path loc mem glo ev r l n len Hshort Hq Hfit Hsrc Hr100 Hl100 Hdis Hcap Hsh Hcnt.
   destruct (Runs uo bo Env Hclz path loc mem glo ev r Hshort Hq Hfit Hsrc Hr100 Hl100 Hdis Hcap Hsh Hcnt)
-    as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov).
+    as (d & Or & fuel & tr & s' & He & Sst & Sev & Hans & Ov & _).
   pose proof (exec_s_exec_r uo bo (tab (module_trees wasm)) tbl Env _ _ _ _ _ _ _ _ He) as Her.
   pose proof (Grown uo bo tbl Hclz d Or fuel (mkC loc [] mem glo ev) tr (ONext s') Her eq_refl s' eq_refl) as R.
   cbv zeta in R. cbn [cloc cmem cglo cev] in R. rewrite Ov in R.

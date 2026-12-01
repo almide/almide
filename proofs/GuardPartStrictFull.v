@@ -107,7 +107,8 @@ Theorem put_full_strict : forall t mem c (rk : Z -> nat) path loc glo ev r,
   exists d Or fuel tr s',
     exec_s uo bo trees Env d path fm Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
-    /\ alloc_answer uo bo ta Or ev mem glo n /\ oval Or ev 0%nat = r.
+    /\ alloc_answer uo bo ta Or ev mem glo n /\ oval Or ev 0%nat = r
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo n.
 Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Hal0 Haw Hdc Hdc0 Hclz.
   intros t mem c rk path loc glo ev r n HT Ecap Ft Hrk Ht Hroom
          (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
@@ -190,7 +191,8 @@ Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hi
               ltac:(cbn [cmem cloc]; rewrite Ht; exact Hroom)) as (G1 & G2' & G3).
   cbn [cglo cev] in G1, G2', G3. rewrite Og0 in G2'. rewrite Og1 in G3.
   exists (S (S (S k))), Or, 69%nat, (map (rl rhom) tr0), s'.
-  split; [| split; [exact Sst | split; [exact Sev | split; [| exact Ov0]]]].
+  split; [| split; [exact Sst | split; [exact Sev | split; [| split; [exact Ov0 |]]]]].
+  3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; [exact Om0 | exact Og0]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
        split; [exact Tma |]. split; [exact Outa |].
@@ -258,7 +260,8 @@ Theorem msets_heap_full_strict : forall wasm cs fs f al dc ins cmp bal ra rb,
     exists d Or fuel tr s',
       exec_s uo bo (tab (module_trees wasm)) Env d path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
-      /\ alloc_answer uo bo ta Or ev mem glo (ms_size mem t) /\ oval Or ev 0%nat = r.
+      /\ alloc_answer uo bo ta Or ev mem glo (ms_size mem t) /\ oval Or ev 0%nat = r
+      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (ms_size mem t).
 Proof.
   intros wasm cs fs f al dc ins cmp bal ra rb H Hcm. unfold msets_heap in H.
   apply in_map_iff in H. destruct H as ([[[[[[[f' al'] dc'] ins'] cmp'] bal'] ra'] rb'] & E & _).
@@ -318,7 +321,7 @@ Proof.
   destruct (tree_tab_ok c t HB c mem ltac:(lia) HT) as [Tok Rk].
   destruct (Full uo bo Env Hclz t mem c (fun j => Z.to_nat (fld mem t j 48)) path loc glo ev r
               Tok Ecap HB Rk Ht Hroom Hq Fp Hp100 Ht100 Hab Hcap)
-    as (d & Or & fuel & tr & s' & He & Sst & _ & Hans & Ov).
+    as (d & Or & fuel & tr & s' & He & Sst & _ & Hans & Ov & _).
   pose proof (exec_s_exec_r uo bo (tab (module_trees wasm)) tbl Env _ _ _ _ _ _ _ _ He) as Her.
   destruct d as [| d]; [destruct Her |].
   pose proof (Grow uo bo tbl Hclz d Or fuel (mkC loc [] mem glo ev) tr (ONext s') Her eq_refl s' eq_refl c) as R.
