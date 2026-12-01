@@ -85,7 +85,8 @@ def an_image(seed):
 
 
 def reach(m, W, D, roots):
-    """Every function reached from the roots: {index: (parameters, results, locals declared, body bytes)}.
+    """Every function reached from the roots: {index: (parameters, results, locals declared, body bytes,
+    the globals it names, the first it reads)}.
     None when a body is not read, calls through a table, or names no function."""
     got, todo = {}, list(roots)
     while todo:
@@ -94,7 +95,7 @@ def reach(m, W, D, roots):
             continue
         ps, rs = m.sig(g)
         if g < m.nimp:
-            got[g] = (tuple(ps), tuple(rs), (), b"\x00\x0B", ())       # an import: a function that traps
+            got[g] = (tuple(ps), tuple(rs), (), b"\x00\x0B", (), None)     # an import: a function that traps
             continue
         j = g - m.nimp
         if not 0 <= j < len(m.bodies):
@@ -110,7 +111,8 @@ def reach(m, W, D, roots):
             return None
         globs = tuple(x.imm for x in ins if x.op in (0x23, 0x24))
         types = D.local_types(m, j)
-        got[g] = (tuple(ps), tuple(rs), tuple(types[len(ps):]), bytes(m.bytes[ins[0].at:ins[-1].end]), globs)
+        first = next((x.imm for x in ins if x.op == 0x23), None)       # the first global it reads
+        got[g] = (tuple(ps), tuple(rs), tuple(types[len(ps):]), bytes(m.bytes[ins[0].at:ins[-1].end]), globs, first)
         todo.extend(calls)
     return got
 
@@ -343,7 +345,7 @@ def gen(out, cap, specs):
             left["a global that is not a 32-bit integer"] += 1
             continue
         ng = max(used) + 1 if used else 0
-        gl = next((g for g in parts[al][4]), None)
+        gl = parts[al][5]
         if gl is None:
             left["an allocator that reads no global"] += 1
             continue
