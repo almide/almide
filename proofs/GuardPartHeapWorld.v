@@ -65,7 +65,9 @@
                         or (`CFIn`) that,
                         but for the bytes of ONE object's block that are its
                         length word and its bytes up to its capacity word --
-                        the object then no object; or (`CFSet`) the same of
+                        the object then a live block of which nothing more
+                        is said (`OBlk`), still there to be written in,
+                        counted and given up; or (`CFSet`) the same of
                         bytes, with the bytes they are after (a length
                         within the capacity word, read from the memory
                         left); or (`CFCount`) the COUNT word of one object's
@@ -161,16 +163,17 @@ Open Scope Z_scope.
 Inductive obj : Type :=
   | OTab (t c : Z)
   | OBytes (l : Z) (bs : list Z)
-  | OStat (l : Z) (bs : list Z).
+  | OStat (l : Z) (bs : list Z)
+  | OBlk (p : Z).
 
-Definition optr (o : obj) : Z := match o with OTab t _ => t | OBytes l _ => l | OStat l _ => l end.
+Definition optr (o : obj) : Z := match o with OTab t _ => t | OBytes l _ => l | OStat l _ => l | OBlk q => q end.
 
 (* In a block the allocator handed out. *)
 Definition olive (o : obj) : bool := match o with OStat _ _ => false | _ => true end.
 
 (* The pointer and the bytes of a list or a string, wherever it lies. *)
 Definition obytes (o : obj) : option (Z * list Z) :=
-  match o with OTab _ _ => None | OBytes l bs => Some (l, bs) | OStat l bs => Some (l, bs) end.
+  match o with OTab _ _ => None | OBytes l bs => Some (l, bs) | OStat l bs => Some (l, bs) | OBlk _ => None end.
 
 Definition obj_ok (B : Z) (L : blk -> Prop) (m : Z -> Z) (o : obj) : Prop :=
   match o with
@@ -181,6 +184,7 @@ Definition obj_ok (B : Z) (L : blk -> Prop) (m : Z -> Z) (o : obj) : Prop :=
   | OStat l bs => 100 <= u32 l /\ u32 l + 12 + Z.of_nat (length bs) <= B
                   /\ word m (u32 l + 4) = Z.of_nat (length bs)
                   /\ (forall i, (i < length bs)%nat -> mbyte m (u32 l + 12 + Z.of_nat i) = nth i bs 0)
+  | OBlk q => exists cq, L (u32 q, cq)
   end.
 
 Definition world (B : Z) (L : blk -> Prop) (F : Z -> list Z) (m : Z -> Z) (p : Z) (os : list obj) : Prop :=
@@ -234,7 +238,7 @@ Lemma obj_ext : forall B (L L' : blk -> Prop) m m' o,
   (forall l bs, o = OStat l bs -> forall a, u32 l + 4 <= a < u32 l + 12 + Z.of_nat (length bs) -> m' a = m a) ->
   obj_ok B L' m' o.
 Proof.
-  intros B L L' m m' [t c | l bs | l bs] Hok Hk Hs; cbn [obj_ok optr] in *.
+  intros B L L' m m' [t c | l bs | l bs | q] Hok Hk Hs; cbn [obj_ok optr] in *.
   - destruct Hok as (ct & Hl & TInv & Hin). destruct (Hk ct Hl) as [Hl' Hsame].
     destruct (tab_inv_ext c t ct m m' TInv Hin Hsame) as [TInv' Ecap].
     exists ct. split; [exact Hl' |]. split; [exact TInv' |]. rewrite Ecap. exact Hin.
@@ -246,6 +250,7 @@ Proof.
     split; [exact H100 |]. split; [exact Hend |].
     split; [rewrite <- Hlen; apply word_ext; intros x Hx; apply Hsame; lia |].
     intros i Hi. rewrite <- (Hbs i Hi). unfold mbyte. rewrite Hsame by lia. reflexivity.
+  - destruct Hok as (cq & Hl). exists cq. exact (proj1 (Hk cq Hl)).
 Qed.
 
 (* A static string lies under the base and off the heads: a step that
@@ -365,7 +370,7 @@ Lemma obytes_readable : forall B (L : blk -> Prop) m o l bs,
   readable B L m l /\ word m (u32 l + 4) = Z.of_nat (length bs)
   /\ (forall i, (i < length bs)%nat -> mbyte m (u32 l + 12 + Z.of_nat i) = nth i bs 0).
 Proof.
-  intros B L m [t c | l0 bs0 | l0 bs0] l bs Hok E; cbn [obj_ok obytes] in *; [discriminate E | |];
+  intros B L m [t c | l0 bs0 | l0 bs0 | q] l bs Hok E; cbn [obj_ok obytes] in *; [discriminate E | | | discriminate E];
     injection E as -> ->.
   - destruct Hok as (cl & Hl & Hlen & Hfit & Hbs).
     split; [left; exists cl; split; [exact Hl | rewrite Hlen; exact Hfit] |]. split; [exact Hlen | exact Hbs].
@@ -377,9 +382,10 @@ Qed.
 
 Lemma obj_blk : forall B (L : blk -> Prop) m o, obj_ok B L m o -> olive o = true -> exists c, L (u32 (optr o), c).
 Proof.
-  intros B L m [t c | l bs | l bs] H Hv; cbn [obj_ok optr olive] in *; [| | discriminate Hv].
+  intros B L m [t c | l bs | l bs | q] H Hv; cbn [obj_ok optr olive] in *; [| | discriminate Hv |].
   - destruct H as (ct & Hl & _). exists ct. exact Hl.
   - destruct H as (cl & Hl & _). exists cl. exact Hl.
+  - exact H.
 Qed.
 
 (* A memory that differs only under the heap's base -- the heads, the word
@@ -668,7 +674,9 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       stats_kept os1 mem1 m' ->
       calls_from mem glo os m' g' os1
   (* code that also writes inside ONE object's block -- its length word and
-     its bytes up to its capacity word: that object is no object after *)
+     its bytes up to its capacity word: that object is after A LIVE BLOCK OF
+     WHICH NOTHING IS SAID BUT THAT (`OBlk`: it can still be written in,
+     counted, and given up) *)
   | CFIn : forall mem1 glo1 os1 (m' g' : Z -> Z) o,
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl ->
@@ -677,19 +685,21 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
                  ~ (u32 (optr o) + 12 <= x < u32 (optr o) + 12 + word mem1 (u32 (optr o) + 8)) ->
                  m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
-      calls_from mem glo os m' g' (others (optr o) os1)
-  (* the same, of bytes in a block, and the bytes they are after: a length
-     within the capacity word, and the bytes read from the memory left *)
-  | CFSet : forall mem1 glo1 os1 (m' g' : Z -> Z) l bs bs',
+      calls_from mem glo os m' g' (OBlk (optr o) :: others (optr o) os1)
+  (* the same of ANY live object (bytes, a table, a block of which nothing
+     was said), and the bytes it holds after: a length within the capacity
+     word, and the bytes read from the memory left *)
+  | CFSet : forall mem1 glo1 os1 (m' g' : Z -> Z) o bs',
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl ->
-      In (OBytes l bs) os1 ->
-      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 l + 4 <= x < u32 l + 8) ->
-                 ~ (u32 l + 12 <= x < u32 l + 12 + word mem1 (u32 l + 8)) -> m' x = mem1 x) ->
+      In o os1 -> olive o = true ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> ~ (u32 (optr o) + 4 <= x < u32 (optr o) + 8) ->
+                 ~ (u32 (optr o) + 12 <= x < u32 (optr o) + 12 + word mem1 (u32 (optr o) + 8)) -> m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
-      word m' (u32 l + 4) = Z.of_nat (length bs') -> Z.of_nat (length bs') <= word mem1 (u32 l + 8) ->
-      (forall i, (i < length bs')%nat -> mbyte m' (u32 l + 12 + Z.of_nat i) = nth i bs' 0) ->
-      calls_from mem glo os m' g' (OBytes l bs' :: others l os1)
+      word m' (u32 (optr o) + 4) = Z.of_nat (length bs') ->
+      Z.of_nat (length bs') <= word mem1 (u32 (optr o) + 8) ->
+      (forall i, (i < length bs')%nat -> mbyte m' (u32 (optr o) + 12 + Z.of_nat i) = nth i bs' 0) ->
+      calls_from mem glo os m' g' (OBytes (optr o) bs' :: others (optr o) os1)
   (* code that changes the COUNT word of one object's block -- a reference
      taken or given back -- and leaves it at least one: every object stays *)
   | CFCount : forall mem1 glo1 os1 (m' g' : Z -> Z) o,
@@ -791,7 +801,7 @@ Proof.
       | mem1 glo1 os1 l bs Hc IH H100 Hend Hlen Hbs
       | mem1 glo1 os1 m' g' Hc IH Eg Hout Hst
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst
-      | mem1 glo1 os1 m' g' l bs bs' Hc IH Eg Hin Hout Hst Hlen' Hfit' Hbs'
+      | mem1 glo1 os1 m' g' o bs' Hc IH Eg Hin Hv Hout Hst Hlen' Hfit' Hbs'
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst Hone
       | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He
       | mem1 glo1 os1 ic path loc ev s' o Hc IH Hi Hin Hv El Hmax He
@@ -969,13 +979,14 @@ Proof.
     destruct (IH L F W) as (L1 & F1 & W1).
     destruct (obj_blk B L1 mem1 o (proj2 (proj2 (proj2 W1)) o Hin) Hv) as (cq & Hl0).
     destruct (world_code B L1 F1 mem1 m' _ os1 (optr o) cq W1 Hl0 Hout Hst) as (Inv' & Hcn' & H12' & Hos' & _).
-    exists L1, F1. rewrite Eg. split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' | exact Hos'].
+    exists L1, F1. rewrite Eg. split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' |].
+    intros o' [<- | Ho']; [cbn [obj_ok optr]; exists cq; exact Hl0 | exact (Hos' o' Ho')].
   - (* the same, of bytes, and what they are after *)
     destruct (IH L F W) as (L1 & F1 & W1).
-    destruct (proj2 (proj2 (proj2 W1)) _ Hin) as (cl & Hl0 & _).
-    destruct (world_code B L1 F1 mem1 m' _ os1 l cl W1 Hl0 Hout Hst) as (Inv' & Hcn' & H12' & Hos' & Ecap).
+    destruct (obj_blk B L1 mem1 o (proj2 (proj2 (proj2 W1)) o Hin) Hv) as (cl & Hl0).
+    destruct (world_code B L1 F1 mem1 m' _ os1 (optr o) cl W1 Hl0 Hout Hst) as (Inv' & Hcn' & H12' & Hos' & Ecap).
     exists L1, F1. rewrite Eg. split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact H12' |].
-    intros o [<- | Ho]; [| exact (Hos' o Ho)].
+    intros o' [<- | Ho]; [| exact (Hos' o' Ho)].
     cbn [obj_ok]. exists cl. split; [exact Hl0 |]. split; [exact Hlen' |]. split; [lia | exact Hbs'].
   - (* code that changes one object's count word *)
     destruct (IH L F W) as (L1 & F1 & W1).
