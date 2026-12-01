@@ -270,3 +270,30 @@ Qed.
 
 Print Assumptions module_chars_ends.
 Print Assumptions chars_all_sound.
+
+(* ══ WHAT THE COUNT IS DECIDED BY ══════════════════════════════════════ *)
+
+(* The number the routine returns is decided by the string's length word and
+   its bytes below that length: two memories that agree there give the same
+   count -- whatever else they hold, the string's other header words among
+   it. *)
+Lemma leads_ext : forall m m' s n,
+  (forall j, (j < n)%nat -> cbyte m s (Z.of_nat j) = cbyte m' s (Z.of_nat j)) ->
+  leads m s n = leads m' s n.
+Proof.
+  intros m m' s. induction n as [|n IH]; intros H; cbn [leads]; [reflexivity |].
+  rewrite IH by (intros j Hj; apply H; lia).
+  unfold cont. rewrite (H n ltac:(lia)). reflexivity.
+Qed.
+
+Theorem chars_val_ext : forall m m' s,
+  clen m s = clen m' s ->
+  (forall j, (j < chars_n m s)%nat -> cbyte m s (Z.of_nat j) = cbyte m' s (Z.of_nat j)) ->
+  leads m s (chars_n m s) = leads m' s (chars_n m' s).
+Proof.
+  intros m m' s Hl H.
+  assert (E : chars_n m' s = chars_n m s) by (unfold chars_n; rewrite Hl; reflexivity).
+  rewrite E. apply leads_ext. exact H.
+Qed.
+
+Print Assumptions chars_val_ext.
