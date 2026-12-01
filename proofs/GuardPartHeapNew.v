@@ -111,7 +111,7 @@ Proof.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo tbl Env Tgt B L F path loc mem glo ev Hclz Inv Hcap Hsz Hov Hcl Hroom.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (mn_size (loc 0)) Hclz Inv Hov Hcl Hroom)
-    as (c & r & A & gA & F' & Hto & Hc & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c & r & A & gA & F' & Hto & Hc & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA).
   pose proof (bsz_range c Hc) as Bc. pose proof (u32_in r) as Rr.
   assert (Usz : u32 (mn_size (loc 0)) = 24 + 16 * (u32 (loc 0) + 1))
     by (unfold mn_size; apply size_is; exact Hsz).

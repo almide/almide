@@ -168,7 +168,7 @@ Proof.
   pose proof (newcap_room mem (loc 0) (bsz cl - 12) Ecap ltac:(lia) (u32 (p8_len mem (loc 0))) ltac:(lia))
     as Hnc.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (p8_newcap mem (loc 0)) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
   assert (Hcap65 : p8_cap mem (loc 0) <= 65524) by (rewrite Ecap; lia).
@@ -357,7 +357,7 @@ Proof.
   assert (Ecap : rv_cap mem (loc 0) = bsz cl - 12) by exact Ecw.
   pose proof (rv_newcap_room mem (loc 0) (loc 1) (bsz cl - 12) Ecap ltac:(lia)) as Hnc.
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (rv_newcap mem (loc 0) (loc 1)) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr.
   pose proof (Hlive (u32 (loc 0), cl) Hl) as Ol. unfold off, bend in Ol. cbn [fst snd] in Ol.
   assert (Hcap65 : rv_cap mem (loc 0) <= 65524) by (rewrite Ecap; lia).

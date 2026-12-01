@@ -124,7 +124,7 @@ Proof.
   assert (Uas : u32 (asked loc mem) = u32 (len_a loc mem) + u32 (len_b loc mem))
     by (rewrite Eas; apply u32_id; lia).
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (asked loc mem) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r0 & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r0 & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r0) as Rr.
   pose proof (Hlive (u32 (loc 0), ca) Hla) as Oa. pose proof (Hlive (u32 (loc 1), cb) Hlb) as Ob.
   unfold off, bend in Oa, Ob. cbn [fst snd] in Oa, Ob.

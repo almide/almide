@@ -39,6 +39,10 @@
                        no call, with the block, the memory and the globals
                        it ends in, every byte as it was but the block's
                        header and the list heads.
+     (alloc_heap_run says of the block answered, besides: its count word is
+     one, its length word the length asked, its capacity word its class's
+     size less twelve, and every byte of memory but its twelve header bytes
+     and the list heads is as it was.)
      al_room           memory, as the run is told its size, reaches the
                        block's end -- or the growing of memory does not fail
                        and hands the run back the memory it had
@@ -267,13 +271,18 @@ Theorem alloc_step_heap : forall uo B L F m (glo : Z -> Z) (gl : Z) n,
                          (u32 (al_end uo (glo gl) (al_sz n)))
                 /\ (forall b, L b -> off (u32 (glo gl), c) b)
                 /\ 100 <= u32 (glo gl) /\ u32 (glo gl) + bsz c < M32
-                /\ word (al_mem uo m (glo gl) n (al_sz n)) (u32 (glo gl)) = 1))
+                /\ word (al_mem uo m (glo gl) n (al_sz n)) (u32 (glo gl)) = 1
+                /\ word (al_mem uo m (glo gl) n (al_sz n)) (u32 (glo gl) + 4) = u32 n
+                /\ (forall z, ~ (u32 (glo gl) <= z < u32 (glo gl) + 12) ->
+                      al_mem uo m (glo gl) n (al_sz n) z = m z)))
     /\ (forall a rest, F c = a :: rest ->
           al_head uo m (al_sz n) = a /\ is0 a = false /\ u32 a = a
           /\ heap_inv B (fun x => x = (a, c) \/ L x) (fset F c rest) (al_pop_mem uo m n (al_sz n))
                       (u32 (glo gl))
           /\ (forall b, L b -> off (a, c) b) /\ 100 <= a /\ a + bsz c < M32
-          /\ word (al_pop_mem uo m n (al_sz n)) a = 1).
+          /\ word (al_pop_mem uo m n (al_sz n)) a = 1
+          /\ word (al_pop_mem uo m n (al_sz n)) (a + 4) = u32 n
+          /\ (forall z, ~ (48 <= z < 100) -> ~ (a <= z < a + 12) -> al_pop_mem uo m n (al_sz n) z = m z)).
 Proof.
   intros uo B L F m glo gl n Hclz Inv Hov Hcl.
   destruct (round_fits n Hov) as (Hn & H16 & Hup).
@@ -288,7 +297,9 @@ Proof.
     rewrite (al_mem_is uo m (glo gl) n (al_sz n) c Ec Hc), Ee.
     split; [exact Inv' |]. split; [intros b Hb; right; exact (Hold b Hb) |].
     split; [lia |]. split; [lia |].
-    unfold bump_mem. rewrite word_keep by lia. rewrite word_keep by lia. apply word_set. unfold M32. lia.
+    split; [unfold bump_mem; rewrite word_keep by lia; rewrite word_keep by lia; apply word_set; unfold M32; lia |].
+    split; [unfold bump_mem; rewrite word_keep by lia; apply word_set_u32 |].
+    intros z Hz. unfold bump_mem. rewrite !stored_out by lia. reflexivity.
   - intros a rest EF.
     destruct (heap_pop B L F m (u32 (glo gl)) n c a rest Inv Hc EF) as (Inv' & Eh & Hlive & Ha1 & Ha2).
     assert (Ua : u32 a = a) by (apply u32_id; pose proof (bsz_range c Hc); lia).
@@ -297,7 +308,9 @@ Proof.
     split; [exact Ua |].
     rewrite (al_pop_mem_is uo m n (al_sz n) c Ec Hc), Eh.
     split; [exact Inv' |]. split; [exact Hlive |]. split; [exact Ha1 |]. split; [lia |].
-    unfold pop_mem. rewrite word_keep by lia. rewrite word_keep by lia. apply word_set. unfold M32. lia.
+    split; [unfold pop_mem; rewrite word_keep by lia; rewrite word_keep by lia; apply word_set; unfold M32; lia |].
+    split; [unfold pop_mem; rewrite word_keep by lia; apply word_set_u32 |].
+    intros z H1 H2. unfold pop_mem, hslot. rewrite !stored_out by lia. reflexivity.
 Qed.
 
 Theorem free_step_heap : forall uo B L F m p l c,
@@ -354,7 +367,9 @@ Theorem alloc_heap_run : forall wasm al,
       /\ 0 <= c < 13 /\ u32 n + 12 <= bsz c /\ bsz c <= 2 * (u32 n + 15)
       /\ heap_inv B (fun x => x = (u32 r, c) \/ L x) F' A (u32 (gA gl))
       /\ (forall b, L b -> off (u32 r, c) b) /\ 100 <= u32 r /\ u32 r + bsz c < M32
-      /\ word A (u32 r) = 1.
+      /\ word A (u32 r) = 1
+      /\ word A (u32 r + 4) = u32 n /\ word A (u32 r + 8) = bsz c - 12
+      /\ (forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> A z = mem z).
 Proof.
   intros wasm al Ea.
   destruct (alloc_shape_bump_gl wasm al Ea) as (ta & gl & Fb & Ta & Hgl & Hbump).
@@ -369,7 +384,7 @@ Proof.
   exists c.
   destruct (F c) as [| a rest] eqn:EF.
   - destruct (Hemp eq_refl) as [Eh Step]. destruct (Hroom Eh) as [Hw Hrm].
-    destruct (Step Hw) as (Inv' & Hlive & H100 & Hfit & Hone).
+    destruct (Step Hw) as (Inv' & Hlive & H100 & Hfit & Hone & Hlen & Hfr).
     exists (glo gl), (al_mem uo mem (glo gl) n (al_sz n)), (upd_loc glo gl (al_end uo (glo gl) (al_sz n))), F.
     split.
     { destruct (al_short uo (oval O1 0%nat 0%nat) (glo gl) (al_sz n)) eqn:Hs.
@@ -390,8 +405,11 @@ Proof.
       intros z H1 H2. exact (eq_trans (f_equal (fun m => m z) (eq_sym Sm)) (Fr z H1 H2)). }
     split; [exact Hc |]. split; [exact Hn |]. split; [exact Hup |].
     split; [unfold upd_loc; rewrite Z.eqb_refl; exact Inv' |].
-    split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit | exact Hone].
-  - destruct (Hne a rest eq_refl) as (Eh & Hz & Ua & Inv' & Hlive & H100 & Hfit & Hone).
+    split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit |].
+    split; [exact Hone |]. split; [exact Hlen |].
+    split; [destruct Inv' as (_ & _ & _ & _ & _ & _ & _ & I8); exact (I8 (u32 (glo gl), c) (or_introl eq_refl)) |].
+    intros z _ H2. exact (Hfr z H2).
+  - destruct (Hne a rest eq_refl) as (Eh & Hz & Ua & Inv' & Hlive & H100 & Hfit & Hone & Hlen & Hfr).
     assert (Hz' : is0 (al_head uo mem (al_sz n)) = false) by (rewrite Eh; exact Hz).
     destruct (Hpop uo bo O1 (floc 1 [n]) [] mem glo 0%nat Hov Hcl Hz' (S Fp) ltac:(lia))
       as (tr & s' & Hrun & Tm & Sst & Sm & Sg & _).
@@ -405,7 +423,9 @@ Proof.
       split; [exact Sm |]. split; [exact Sg |].
       intros z H1 H2. rewrite <- Eh in H2. exact (eq_trans (f_equal (fun m => m z) (eq_sym Sm)) (Fr z H1 H2)). }
     split; [exact Hc |]. split; [exact Hn |]. split; [exact Hup |].
-    rewrite Ua. split; [exact Inv' |]. split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit | exact Hone].
+    rewrite Ua. split; [exact Inv' |]. split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit |].
+    split; [exact Hone |]. split; [exact Hlen |].
+    split; [destruct Inv' as (_ & _ & _ & _ & _ & _ & _ & I8); exact (I8 (a, c) (or_introl eq_refl)) | exact Hfr].
 Qed.
 
 Print Assumptions round_fits.

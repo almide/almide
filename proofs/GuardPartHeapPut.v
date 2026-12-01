@@ -32,6 +32,12 @@
    The old table may be a block of any of the thirteen classes, the top one
    too (GuardPartFreeTop.v).
 
+   The put that grows the table gives the old table's block back WITHOUT
+   READING ITS COUNT WORD (the tree calls the free routine on it outright):
+   the statement names it no longer live, and is true whatever the count
+   was. That nobody else holds the old table -- its count one -- is the
+   callers' to keep, and no theorem here says they do.
+
    NOT SAID: the path that grows memory is followed under a premise on the
    environment's answers (`al_room`, GuardPartHeapAlloc.v: the growing of
    memory does not fail and hands back the memory it was come to with), and
@@ -162,7 +168,7 @@ Proof.
   assert (Usz : u32 (ms_size mem t) = 24 + 16 * (2 * c + 1)).
   { apply (ms_size_block mem t 0 c Ecap ltac:(lia)). unfold arr_fits. change (u32 0) with 0. lia. }
   destruct (Hrun uo bo (Env (ev :: path)) B L F mem glo (ms_size mem t) Hclz Inv Hov Hcl Hrm)
-    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone).
+    as (c2 & r & A & gA & F1 & Hto & Hc2 & Hn & Hup & Inv1 & Hlive & H100 & Hfit & Hone & HlenA & HcapA & HfrA).
   pose proof (bsz_range c2 Hc2) as Bc2. pose proof (u32_in r) as Rr. pose proof (u32_in t) as Rt.
   assert (Fp : arr_fits (2 * c) r) by (unfold arr_fits; lia).
   pose proof (Hlive (u32 t, ct) Hl) as Ot. unfold off, bend in Ot. cbn [fst snd] in Ot.
