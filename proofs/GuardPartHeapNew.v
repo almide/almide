@@ -67,7 +67,7 @@ Lemma alloc_end_to : forall uo bo ta O1 Or e mem glo n r A gA,
   omem Or e = A /\ oglo Or e = gA.
 Proof.
   intros uo bo ta O1 Or e mem glo n r A gA (f1 & tr1 & o1 & s1 & R1 & Out1 & Em & Eg)
-         (f2 & tr2 & o2 & s2 & rest & R2 & _ & Out2 & _ & EA & EgA).
+         (f2 & tr2 & o2 & s2 & rest & R2 & _ & Out2 & _ & EA & EgA & _).
   pose proof (run_same_end uo bo O1 ta _ f1 tr1 o1 s1 f2 tr2 o2 s2 R1 Out1 R2 Out2) as E. subst s2.
   rewrite Em, Eg. split; [exact EA | exact EgA].
 Qed.

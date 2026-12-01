@@ -413,7 +413,7 @@ Proof using Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   split; [| split; [exact Sst | split; [exact Sev | split; [| exact Ov0]]]].
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [rewrite <- Em0; exact (Haw uo bo O1 fa s0 tra oa Ra Tma sa Outa) |]. split; [exact Outa |].
        split; [exact Om0 |]. split; [exact Og0 |].
        exists resta. rewrite Ov0. exact Sa. }
   cbn [exec_r]. exists (push8_tree al cp dc). split; [exact Hf |]. split; [exact Hrun |].
@@ -556,7 +556,7 @@ Proof using Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   split; [| split; [exact Sst | split; [exact Sev | split; [| exact Ov0]]]].
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [rewrite <- Em0; exact (Haw uo bo O1 fa s0 tra oa Ra Tma sa Outa) |]. split; [exact Outa |].
        split; [exact Om0 |]. split; [exact Og0 |].
        exists resta. rewrite Ov0. exact Sa. }
   cbn [exec_r]. exists (resv_tree al cp ex dc g). split; [exact Hf |]. split; [exact Hrun |].

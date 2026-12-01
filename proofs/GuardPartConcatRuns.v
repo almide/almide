@@ -330,13 +330,13 @@ Print Assumptions concat_call_only.
 (* ══ THE EXECUTION ═════════════════════════════════════════════════════ *)
 
 Theorem concat_quiet_runs : forall uo bo (trees : Z -> option (list node)) (tbl : list Z) fm c ta loc mem glo ev r,
-  trees fm = Some (concat_tree c) -> trees c = Some ta -> 0 <= c ->
+  trees fm = Some (concat_tree c) -> trees c = Some ta -> 0 <= c -> alloc_writes ta ->
   quiet_alloc uo bo ta mem glo (asked loc mem) r ->
   exists d Or fuel tr o s',
     exec_r uo bo trees tbl (S d) fm Or fuel (mkC loc [] mem glo ev) tr o /\ outst o s'
     /\ alloc_answer uo bo ta Or ev mem glo (asked loc mem) /\ oval Or ev 0%nat = r.
 Proof.
-  intros uo bo trees tbl fm c ta loc mem glo ev r Hf Hal Hc0
+  intros uo bo trees tbl fm c ta loc mem glo ev r Hf Hal Hc0 Haw
          (O1 & fa & s0 & tra & oa & sa & resta & Ra & Em0 & Eg0 & El0 & Tma & Outa & Sa).
   set (Or := mkO (fun _ : nat => cmem sa) (fun _ : nat => cglo sa) (fun (_ _ : nat) => r)).
   destruct (concat_halts uo bo Or c loc mem glo ev) as (f & tr & s' & Hrun).
@@ -344,7 +344,7 @@ Proof.
   split; [| split; [reflexivity | split; [| reflexivity]]].
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [rewrite <- Em0; exact (Haw uo bo O1 fa s0 tra oa Ra Tma sa Outa) |]. split; [exact Outa |].
        split; [reflexivity |]. split; [reflexivity |].
        exists resta. exact Sa. }
   cbn [exec_r]. exists (concat_tree c). split; [exact Hf |]. split; [exact Hrun |].
@@ -390,7 +390,7 @@ Proof.
     apply tree_eqb_eq in E1. subst t. reflexivity. }
   exists ta. split; [exact Ta |].
   intros uo bo tbl loc mem glo ev r.
-  exact (concat_quiet_runs uo bo (tab (module_trees wasm)) tbl f c ta loc mem glo ev r T1 Ta A0).
+  exact (concat_quiet_runs uo bo (tab (module_trees wasm)) tbl f c ta loc mem glo ev r T1 Ta A0 Aw).
 Qed.
 
 Print Assumptions concats_heap_runs.

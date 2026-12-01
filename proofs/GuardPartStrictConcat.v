@@ -37,14 +37,14 @@ Open Scope Z_scope.
 
 Theorem concat_quiet_strict : forall uo bo (trees : Z -> option (list node)) Env fm c ta path loc mem glo ev r,
   trees fm = Some (concat_tree c) -> trees c = Some ta -> 0 <= c ->
-  quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r ->
+  alloc_run_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r ->
   exists Or fuel tr o s',
     exec_s uo bo trees Env 2 path fm Or fuel (mkC loc [] mem glo ev) tr o /\ outst o s'
     /\ alloc_answer uo bo ta Or ev mem glo (asked loc mem) /\ oval Or ev 0%nat = r
     /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (asked loc mem).
 Proof.
   intros uo bo trees Env fm c ta path loc mem glo ev r Hf Hal Hc0
-         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa).
+         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa & Fra).
   set (Or := mkO (fun _ : nat => cmem sa) (fun _ : nat => cglo sa) (fun (_ _ : nat) => r)).
   destruct (concat_halts uo bo Or c loc mem glo ev) as (f & tr & s' & Hrun).
   exists Or, f, tr, (ONext s'), s'.
@@ -52,7 +52,7 @@ Proof.
   3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; reflexivity. }
   2: { exists (Env (ev :: path)), fa, (mkC (floc 1 [asked loc mem]) [] mem glo 0%nat), tra, oa, sa.
        split; [exact Ra |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [exists r, resta; split; [exact Sa | exact Fra] |]. split; [exact Outa |].
        split; [reflexivity |]. split; [reflexivity |].
        exists resta. exact Sa. }
   cbn [exec_s]. exists (concat_tree c). split; [exact Hf |]. split; [exact Hrun |].
@@ -76,7 +76,7 @@ Theorem concats_heap_strict : forall wasm fs f c,
   In (f, c, true) (concats_heap wasm fs) ->
   exists ta, tab (module_trees wasm) c = Some ta /\
   forall uo bo Env path loc mem glo ev r,
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r ->
     exists Or fuel tr o s',
       exec_s uo bo (tab (module_trees wasm)) Env 2 path f Or fuel (mkC loc [] mem glo ev) tr o /\ outst o s'
       /\ alloc_answer uo bo ta Or ev mem glo (asked loc mem) /\ oval Or ev 0%nat = r
@@ -104,7 +104,7 @@ Theorem module_concat_runs : forall wasm fs f c,
     let la := u32 (len_a loc mem) in
     let lb := u32 (len_b loc mem) in
     let r := u32 r0 in
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r0 ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (asked loc mem) r0 ->
     a + 12 + la < M32 -> b + 12 + lb < M32 -> r + 12 + la + lb < M32 -> 100 <= a -> 100 <= b ->
     (r + 12 + la + lb <= a + 12 \/ a + 12 + la <= r) ->
     (r + 12 + la + lb <= b + 12 \/ b + 12 + lb <= r) ->

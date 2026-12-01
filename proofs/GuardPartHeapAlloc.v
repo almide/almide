@@ -313,14 +313,16 @@ Definition alloc_to (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) (ta : list node) 
   (mem glo : Z -> Z) (n r : Z) (A gA : Z -> Z) : Prop :=
   exists fuel tra oa sa rest,
     run uo bo O1 fuel ta (mkC (floc 1 [n]) [] mem glo 0%nat) = (tra, oa)
-    /\ (forall q y, In (q, y) tra -> ~ In q (wild ta)) /\ outst oa sa /\ cstk sa = r :: rest
-    /\ cmem sa = A /\ cglo sa = gA.
+    /\ (forall q x np nr y, In (q, x, np, nr) (calls ta) -> ~ In (q, y) tra) /\ outst oa sa /\ cstk sa = r :: rest
+    /\ cmem sa = A /\ cglo sa = gA
+    /\ (forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> A z = mem z).
 
 Lemma alloc_to_quiet : forall uo bo ta O1 mem glo n r A gA,
-  alloc_to uo bo ta O1 mem glo n r A gA -> quiet_alloc_s uo bo ta O1 mem glo n r.
+  alloc_to uo bo ta O1 mem glo n r A gA -> alloc_run_s uo bo ta O1 mem glo n r.
 Proof.
-  intros uo bo ta O1 mem glo n r A gA (fuel & tra & oa & sa & rest & Ra & Tm & Out & Sa & _ & _).
-  exists fuel, tra, oa, sa, rest. split; [exact Ra |]. split; [exact Tm |]. split; [exact Out | exact Sa].
+  intros uo bo ta O1 mem glo n r A gA (fuel & tra & oa & sa & rest & Ra & Tm & Out & Sa & EA & _ & Fr).
+  exists fuel, tra, oa, sa, rest. split; [exact Ra |]. split; [exact Tm |]. split; [exact Out |].
+  split; [exact Sa |]. rewrite EA. exact Fr.
 Qed.
 
 Theorem alloc_heap_run : forall wasm al,
@@ -342,6 +344,7 @@ Proof.
   destruct (alloc_shape_bump_gl wasm al Ea) as (ta & gl & Fb & Ta & Hgl & Hbump).
   destruct (alloc_shape_pop wasm al Ea) as (ta' & Fp & Ta' & Hpop).
   rewrite Ta in Ta'. injection Ta' as <-.
+  destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw). rewrite Ta in Ta'. injection Ta' as <-.
   exists ta, gl. split; [exact Ta |]. split; [exact Hgl |].
   intros uo bo O1 B L F mem glo n Hclz Inv Hov Hcl Hroom.
   destruct (alloc_step_heap uo B L F mem glo gl n Hclz Inv Hov Hcl) as (c & Hc & Hn & Hup & Hemp & Hne).
@@ -353,8 +356,12 @@ Proof.
       as (tr & s' & Hrun & Tm & Sst & Sm & Sg & _).
     exists (glo gl), (al_mem uo mem (glo gl) n (al_sz n)), (upd_loc glo gl (al_end uo (glo gl) (al_sz n))), F.
     split.
-    { exists (S Fb), tr, (ONext s'), s', []. split; [exact Hrun |]. split; [exact Tm |].
-      split; [reflexivity |]. split; [exact Sst |]. split; [exact Sm | exact Sg]. }
+    { destruct (Aw uo bo O1 (S Fb) _ tr (ONext s') Hrun Tm s' eq_refl) as (r' & rest' & Sst' & Fr).
+      rewrite Sst in Sst'. injection Sst' as Er _. subst r'.
+      exists (S Fb), tr, (ONext s'), s', []. split; [exact Hrun |].
+      split; [intros q x np nr y Hcq Hy; exact (Tm q y Hy (calls_wild ta q x np nr Hcq)) |].
+      split; [reflexivity |]. split; [exact Sst |]. split; [exact Sm |]. split; [exact Sg |].
+      intros z H1 H2. exact (eq_trans (f_equal (fun m => m z) (eq_sym Sm)) (Fr z H1 H2)). }
     split; [exact Hc |]. split; [exact Hn |]. split; [exact Hup |].
     split; [unfold upd_loc; rewrite Z.eqb_refl; exact Inv' |].
     split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit | exact Hone].
@@ -364,9 +371,13 @@ Proof.
       as (tr & s' & Hrun & Tm & Sst & Sm & Sg & _).
     exists a, (al_pop_mem uo mem n (al_sz n)), glo, (fset F c rest).
     split.
-    { exists (S Fp), tr, (ORet s'), s', []. split; [exact Hrun |]. split; [exact Tm |].
+    { destruct (Aw uo bo O1 (S Fp) _ tr (ORet s') Hrun Tm s' eq_refl) as (r' & rest' & Sst' & Fr).
+      rewrite Sst in Sst'. injection Sst' as Er _. subst r'.
+      exists (S Fp), tr, (ORet s'), s', []. split; [exact Hrun |].
+      split; [intros q x np nr y Hcq Hy; exact (Tm q y Hy (calls_wild ta q x np nr Hcq)) |].
       split; [reflexivity |]. split; [exact (eq_trans Sst (f_equal (fun h => [h]) Eh)) |].
-      split; [exact Sm | exact Sg]. }
+      split; [exact Sm |]. split; [exact Sg |].
+      intros z H1 H2. rewrite <- Eh in H2. exact (eq_trans (f_equal (fun m => m z) (eq_sym Sm)) (Fr z H1 H2)). }
     split; [exact Hc |]. split; [exact Hn |]. split; [exact Hup |].
     rewrite Ua. split; [exact Inv' |]. split; [exact Hlive |]. split; [exact H100 |]. split; [exact Hfit | exact Hone].
 Qed.

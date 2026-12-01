@@ -12,8 +12,13 @@
                   the allocator (the memory, the globals and the value the
                   caller goes on with): it is THE END OF A RUN of the
                   allocator's tree, from the memory and the globals the call
-                  was come to with the size asked, that comes to no call, no
-                  growing of memory and no loop.
+                  was come to with the size asked, that returns a block and
+                  leaves every byte as the call found it but the block's
+                  twelve header bytes and the list heads at 48..99
+                  (GuardAllocRun.v's `returned`). A run that comes to no
+                  call, no growing of memory and no loop is such a run
+                  (`alloc_writes`); so is one that grows memory, when the
+                  growing leaves memory as it was (GuardPartAllocGrow.v).
      answer_frame of such an answer, the tree one `alloc_writes` holds of:
                   every byte the caller goes on with is the call's, except
                   the twelve bytes at the value answered (the header of the
@@ -79,7 +84,7 @@ Definition call_line (d : nat) (Or : orc) (c : Z) (np nr : nat) (y : cst) : Prop
 Definition alloc_answer (ta : list node) (Or : orc) (e : nat) (mem glo : Z -> Z) (n : Z) : Prop :=
   exists O' fuel' s0 tr0 o0 sf,
     run uo bo O' fuel' ta s0 = (tr0, o0) /\ cmem s0 = mem /\ cglo s0 = glo /\ cloc s0 0 = n
-    /\ (forall q y, In (q, y) tr0 -> ~ In q (wild ta))
+    /\ returned mem sf
     /\ outst o0 sf /\ omem Or e = cmem sf /\ oglo Or e = cglo sf
     /\ exists rest, cstk sf = oval Or e 0%nat :: rest.
 
@@ -88,22 +93,21 @@ Lemma answer_frame : forall ta Or e mem glo n,
   forall z, ~ (48 <= z < 100) -> ~ (u32 (oval Or e 0%nat) <= z < u32 (oval Or e 0%nat) + 12) ->
     omem Or e z = mem z.
 Proof.
-  intros ta Or e mem glo n Haw (O' & fuel' & s0 & tr0 & o0 & sf & Hrun & Em & _ & _ & Tm & Hsf & Bm & _ & rest & Bs)
-         z H1 H2.
-  destruct (Haw uo bo O' fuel' s0 tr0 o0 Hrun Tm sf Hsf) as (r' & rest' & Sst & Fr).
+  intros ta Or e mem glo n _ (O' & fuel' & s0 & tr0 & o0 & sf & Hrun & Em & _ & _ & (r' & rest' & Sst & Fr) & Hsf & Bm
+                              & _ & rest & Bs) z H1 H2.
   rewrite Sst in Bs. injection Bs as Er _. subst r'.
-  rewrite Bm, (Fr z H1 H2), Em. reflexivity.
+  rewrite Bm, (Fr z H1 H2). reflexivity.
 Qed.
 
 Lemma call_alloc_answer : forall d Or al ta y n rest,
-  trees al = Some ta -> 0 <= al ->
+  trees al = Some ta -> 0 <= al -> alloc_writes ta ->
   cstk y = n :: rest ->
   (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem y -> cglo s0 = cglo y ->
      cloc s0 0 = n -> forall q z, In (q, z) tr0 -> ~ In q (wild ta)) ->
   call_line d Or al 1 1 y ->
   alloc_answer ta Or (cev y) (cmem y) (cglo y) n.
 Proof.
-  intros d Or al ta y n rest Hal Hal0 Hy Htame [_ [H | [H | H]]].
+  intros d Or al ta y n rest Hal Hal0 Haw Hy Htame [_ [H | [H | H]]].
   - destruct H as (_ & O' & fuel' & s0 & tr0 & o0 & sf & He0 & (Em & Eg & El) & Hsf & (Bm & Bg & Bv)).
     destruct d as [| d']; [destruct He0 |].
     cbn [exec_r] in He0. destruct He0 as (tree & Ht & Hrun0 & _). rewrite Hal in Ht. injection Ht as <-.
@@ -111,7 +115,7 @@ Proof.
     change (Z.of_nat 0) with 0 in L0.
     exists O', fuel', s0, tr0, o0, sf.
     split; [exact Hrun0 |]. split; [exact Em |]. split; [exact Eg |]. split; [exact L0 |].
-    split; [exact (Htame O' fuel' s0 tr0 o0 Hrun0 Em Eg L0) |].
+    split; [rewrite <- Em; exact (Haw uo bo O' fuel' s0 tr0 o0 Hrun0 (Htame O' fuel' s0 tr0 o0 Hrun0 Em Eg L0) sf Hsf) |].
     split; [exact Hsf |]. split; [exact Bm |]. split; [exact Bg | exact (Bv eq_refl)].
   - destruct H as (Hneg & _). lia.
   - destruct H as (_ & Hn & _). rewrite Hal in Hn. discriminate Hn.

@@ -142,7 +142,7 @@ Theorem push8_full_strict : forall f path loc mem glo ev r,
   let l := loc 0 in
   let len := p8_len mem l in
   p8_full mem l = true ->
-  quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
+  alloc_run_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
   u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
   p8_cap mem l <= 65524 -> dc_none mem l = false ->
@@ -156,7 +156,7 @@ Theorem push8_full_strict : forall f path loc mem glo ev r,
     /\ cmem s' = omem Or (S (S ev)) /\ cglo s' = oglo Or ev.
 Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   intros f path loc mem glo ev r Hf l len Hfull
-         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
+         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa & Fra)
          Hfit Hsrc Hr100 Hl100 Hdis Hcap Hcnt.
   set (O1 := Env (ev :: path)) in *.
   set (s0 := mkC (floc 1 [p8_newcap mem l]) [] mem glo 0%nat) in *.
@@ -168,9 +168,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   set (A := cmem sa).
   set (gA := cglo sa).
   assert (HA : forall x, ~ (48 <= x < 100) -> ~ (u32 r <= x < u32 r + 12) -> A x = mem x).
-  { destruct (Haw uo bo O1 fa s0 tra oa Ra Tma sa Outa) as (r' & rest' & Sst' & Fr).
-    rewrite Sa in Sst'. injection Sst' as <- _.
-    intros x H1 H2. unfold A. rewrite (Fr x H1 H2). rewrite Em0. reflexivity. }
+  { intros x H1 H2. unfold A. exact (Fra x H1 H2). }
   (* the copy *)
   set (O0 := mkO (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0)).
   set (loc_c := floc 3 [len; add32 l 12; add32 r 12]).
@@ -227,7 +225,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
        split; [exact Smm | rewrite Sgg, Og2, Egd, Og0; reflexivity]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [exists r, resta; split; [exact Sa | exact Fra] |]. split; [exact Outa |].
        split; [exact Om0 |]. split; [exact Og0 |].
        exists resta. rewrite Ov0. exact Sa. }
   cbn [exec_s]. exists (push8_tree al cp dc). split; [exact Hf |]. split; [exact Hrun |].
@@ -271,7 +269,7 @@ Theorem resv_short_strict : forall f ex g path loc mem glo ev r,
   let n := loc 1 in
   let len := rv_len mem l in
   rv_short mem l n = true ->
-  quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
+  alloc_run_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
   u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
   (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
   rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
@@ -285,7 +283,7 @@ Theorem resv_short_strict : forall f ex g path loc mem glo ev r,
     /\ cmem s' = omem Or (S (S ev)) /\ cglo s' = oglo Or ev.
 Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   intros f ex g path loc mem glo ev r Hf l n len Hshort
-         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
+         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa & Fra)
          Hfit Hsrc Hr100 Hl100 Hdis Hcap Hsh Hcnt.
   set (O1 := Env (ev :: path)) in *.
   set (s0 := mkC (floc 1 [rv_newcap mem l n]) [] mem glo 0%nat) in *.
@@ -296,9 +294,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   set (A := cmem sa).
   set (gA := cglo sa).
   assert (HA : forall x, ~ (48 <= x < 100) -> ~ (u32 r <= x < u32 r + 12) -> A x = mem x).
-  { destruct (Haw uo bo O1 fa s0 tra oa Ra Tma sa Outa) as (r' & rest' & Sst' & Fr).
-    rewrite Sa in Sst'. injection Sst' as <- _.
-    intros x H1 H2. unfold A. rewrite (Fr x H1 H2). rewrite Em0. reflexivity. }
+  { intros x H1 H2. unfold A. exact (Fra x H1 H2). }
   (* the copy *)
   set (O0 := mkO (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0)).
   set (loc_c := floc 3 [len; add32 l 12; add32 r 12]).
@@ -369,7 +365,7 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
        split; [exact Smm | rewrite Sgg, Og2, Egd, Og0; reflexivity]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [exists r, resta; split; [exact Sa | exact Fra] |]. split; [exact Outa |].
        split; [exact Om0 |]. split; [exact Og0 |].
        exists resta. rewrite Ov0. exact Sa. }
   cbn [exec_s]. exists (resv_tree al cp ex dc g). split; [exact Hf |]. split; [exact Hrun |].
@@ -424,7 +420,7 @@ Theorem push8s_heap_strict : forall wasm cs f al cp dc,
     let l := loc 0 in
     let len := p8_len mem l in
     p8_full mem l = true ->
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
     p8_cap mem l <= 65524 -> dc_none mem l = false ->
@@ -465,7 +461,7 @@ Theorem module_push8_runs : forall wasm cs f al cp dc,
     let v := loc 1 in
     let len := p8_len mem l in
     p8_full mem l = true ->
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (p8_newcap mem l) r ->
     u32 r + 12 + u32 len + 8 <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len + 8 <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
     p8_cap mem l <= 65524 -> dc_none mem l = false ->
@@ -508,7 +504,7 @@ Theorem resvs_heap_strict : forall wasm cs f al cp ex dc g,
     let n := loc 1 in
     let len := rv_len mem l in
     rv_short mem l n = true ->
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
     rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->
@@ -549,7 +545,7 @@ Theorem module_resv_runs : forall wasm cs f al cp ex dc g,
     let n := loc 1 in
     let len := rv_len mem l in
     rv_short mem l n = true ->
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (rv_newcap mem l n) r ->
     u32 r + 12 + u32 len <= M32 -> u32 l + 12 + u32 len < M32 -> 100 <= u32 r -> 100 <= u32 l ->
     (u32 r + 12 + u32 len <= u32 l \/ (u32 l + 12 + u32 len <= u32 r /\ u32 l + 16 <= u32 r)) ->
     rv_cap mem l <= 65524 -> rv_shared mem l = false -> dc_none mem l = false ->

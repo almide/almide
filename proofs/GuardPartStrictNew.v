@@ -6,11 +6,14 @@
    module's own when every function is entered in its frame (its operands,
    zeros, an empty stack). Here the execution exhibited IS so entered:
 
-     quiet_alloc_s   the allocator's tree, run FROM ITS FRAME (the size
+     alloc_run_s     the allocator's tree, run FROM ITS FRAME (the size
                      asked in local 0, every other local 0, an empty stack)
-                     under a table of answers `O1`, comes to no call, no
-                     `memory.grow` and no loop, and ends with `r` on its
-                     stack.
+                     under a table of answers `O1`, comes to no call and
+                     ends with `r` on its stack, every byte as it was but
+                     the twelve at `r` and the list heads at 48..99. (A run
+                     that grows memory may be such a run: GuardPartAllocGrow
+                     .v. One that comes to no `memory.grow` and no loop is:
+                     `bump_quiet_s`, `pop_quiet_s`.)
      exec_s_repos_back
                      a run of a tree whose calls are each followed from the
                      callee's frame is an `exec_s` of the function whose
@@ -50,20 +53,13 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
 Import ListNotations.
 Open Scope Z_scope.
 
-Definition quiet_alloc_s (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) (ta : list node) (O1 : orc)
+Definition alloc_run_s (uo : Z -> Z -> Z) (bo : Z -> Z -> Z -> Z) (ta : list node) (O1 : orc)
   (mem glo : Z -> Z) (n r : Z) : Prop :=
   exists fuel tra oa sa rest,
     run uo bo O1 fuel ta (mkC (floc 1 [n]) [] mem glo 0%nat) = (tra, oa)
-    /\ (forall q y, In (q, y) tra -> ~ In q (wild ta)) /\ outst oa sa /\ cstk sa = r :: rest.
-
-Lemma quiet_alloc_s_quiet : forall uo bo ta O1 mem glo n r,
-  quiet_alloc_s uo bo ta O1 mem glo n r -> quiet_alloc uo bo ta mem glo n r.
-Proof.
-  intros uo bo ta O1 mem glo n r (fuel & tra & oa & sa & rest & Ra & Tm & Out & Sa).
-  exists O1, fuel, (mkC (floc 1 [n]) [] mem glo 0%nat), tra, oa, sa, rest.
-  split; [exact Ra |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
-  split; [exact Tm |]. split; [exact Out | exact Sa].
-Qed.
+    /\ (forall q x np nr y, In (q, x, np, nr) (calls ta) -> ~ In (q, y) tra)
+    /\ outst oa sa /\ cstk sa = r :: rest
+    /\ (forall z, ~ (48 <= z < 100) -> ~ (u32 r <= z < u32 r + 12) -> cmem sa z = mem z).
 
 (* The answer at a call of the allocator is the end of THE run of its tree
    from its frame under the table of answers `O1`: the memory and the
@@ -117,13 +113,13 @@ Qed.
 Lemma quiet_exec_s : forall al ta apath fuel s tra oa,
   trees al = Some ta ->
   run uo bo (Env apath) fuel ta s = (tra, oa) ->
-  (forall q y, In (q, y) tra -> ~ In q (wild ta)) ->
+  (forall q x np nr y, In (q, x, np, nr) (calls ta) -> ~ In (q, y) tra) ->
   exec_s uo bo trees Env 1 apath al (Env apath) fuel s tra oa.
 Proof.
   intros al ta apath fuel s tra oa Hal Ra Tm.
   cbn [exec_s]. exists ta. split; [exact Hal |]. split; [exact Ra |].
   split; [intros q y _ _; apply agree_refl |].
-  intros q x np nr y Hc Hy. exfalso. exact (Tm q y Hy (calls_wild ta q x np nr Hc)).
+  intros q x np nr y Hc Hy. exfalso. exact (Tm q x np nr y Hc Hy).
 Qed.
 
 Variable fm al : Z.
@@ -137,7 +133,7 @@ Hypothesis Hal0 : 0 <= al.
 Hypothesis Haw : alloc_writes ta.
 
 Theorem mnew_runs_strict : forall path loc mem glo ev r,
-  quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (mn_size (loc 0)) r ->
+  alloc_run_s uo bo ta (Env (ev :: path)) mem glo (mn_size (loc 0)) r ->
   1 <= u32 (loc 0) -> arr_fits (u32 (loc 0)) r ->
   exists Or fuel tr s',
     exec_s uo bo trees Env 2 path fm Or fuel (mkC loc [] mem glo ev) tr (ONext s')
@@ -148,14 +144,12 @@ Theorem mnew_runs_strict : forall path loc mem glo ev r,
     /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (mn_size (loc 0))
     /\ cmem s' = mn_mem (omem Or ev) r (loc 0) /\ cglo s' = oglo Or ev.
 Proof using Hm Him Hal Hal0 Haw.
-  intros path loc mem glo ev r (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa) Hcap HB.
+  intros path loc mem glo ev r (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa & Fra) Hcap HB.
   set (cap := loc 0) in *.
   set (A := cmem sa).
   set (gA := cglo sa).
   assert (HA : forall x, ~ (48 <= x < 100) -> ~ (u32 r <= x < u32 r + 12) -> A x = mem x).
-  { destruct (Haw uo bo (Env (ev :: path)) fa _ tra oa Ra Tma sa Outa) as (r' & rest' & Sst' & Fr).
-    rewrite Sa in Sst'. injection Sst' as <- _.
-    intros x H1 H2. unfold A. rewrite (Fr x H1 H2). reflexivity. }
+  { intros x H1 H2. unfold A. exact (Fra x H1 H2). }
   set (Or := mkO (fun _ : nat => A) (fun _ : nat => gA) (fun (_ _ : nat) => r)).
   destruct (mnew_halts uo bo Or al (mkC loc [] mem glo ev) eq_refl 23%nat ltac:(lia)) as (tr0 & s' & Hrun).
   pose proof (mnew_ends uo bo Or al 23%nat _ tr0 _ Hrun eq_refl s' eq_refl) as P.
@@ -201,7 +195,7 @@ Theorem module_mnew_runs : forall wasm cs f al,
   exists ta,
   tab (module_trees wasm) al = Some ta /\
   forall uo bo tbl Env Tgt path loc mem glo ev r,
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (mn_size (loc 0)) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (mn_size (loc 0)) r ->
     1 <= u32 (loc 0) -> arr_fits (u32 (loc 0)) r ->
     exists tr s' F,
       (forall fuel, (F <= fuel)%nat ->
@@ -237,16 +231,21 @@ Lemma bump_quiet_s : forall wasm al,
   forall uo bo (O1 : orc) mem (glo : Z -> Z) n,
     al_over n = false -> al_classed uo (al_sz n) = true -> al_head uo mem (al_sz n) = 0 ->
     al_wrap uo (glo gl) (al_sz n) = false -> al_short uo (oval O1 0%nat 0%nat) (glo gl) (al_sz n) = false ->
-    quiet_alloc_s uo bo ta O1 mem glo n (glo gl).
+    alloc_run_s uo bo ta O1 mem glo n (glo gl).
 Proof.
   intros wasm al Ea.
   destruct (alloc_shape_bump wasm al Ea) as (ta & gl & Fa & Ta & Hbump).
+  destruct (alloc_shape_at wasm al Ea) as (_ & ta0 & Ta0 & Aw). rewrite Ta in Ta0. injection Ta0 as <-.
   exists ta, gl. split; [exact Ta |].
   intros uo bo O1 mem glo n Hov Hcl Hh Hwr Hsh.
   destruct (Hbump uo bo O1 (floc 1 [n]) [] mem glo 0%nat Hov Hcl Hh Hwr Hsh (S Fa) ltac:(lia))
     as (tra & sa & Ra & Tma & Sa & _).
   exists (S Fa), tra, (ONext sa), sa, [].
-  split; [exact Ra |]. split; [exact Tma |]. split; [reflexivity | exact Sa].
+  split; [exact Ra |].
+  split; [intros q x np nr y Hc Hy; exact (Tma q y Hy (calls_wild ta q x np nr Hc)) |].
+  split; [reflexivity |]. split; [exact Sa |].
+  destruct (Aw uo bo O1 (S Fa) _ tra (ONext sa) Ra Tma sa eq_refl) as (r' & rest' & Sst' & Fr).
+  rewrite Sa in Sst'. injection Sst' as <- _. exact Fr.
 Qed.
 
 Lemma pop_quiet_s : forall wasm al,
@@ -255,16 +254,21 @@ Lemma pop_quiet_s : forall wasm al,
   tab (module_trees wasm) al = Some ta /\
   forall uo bo (O1 : orc) mem (glo : Z -> Z) n,
     al_over n = false -> al_classed uo (al_sz n) = true -> is0 (al_head uo mem (al_sz n)) = false ->
-    quiet_alloc_s uo bo ta O1 mem glo n (al_head uo mem (al_sz n)).
+    alloc_run_s uo bo ta O1 mem glo n (al_head uo mem (al_sz n)).
 Proof.
   intros wasm al Ea.
   destruct (alloc_shape_pop wasm al Ea) as (ta & Fa & Ta & Hpop).
+  destruct (alloc_shape_at wasm al Ea) as (_ & ta0 & Ta0 & Aw). rewrite Ta in Ta0. injection Ta0 as <-.
   exists ta. split; [exact Ta |].
   intros uo bo O1 mem glo n Hov Hcl Hh.
   destruct (Hpop uo bo O1 (floc 1 [n]) [] mem glo 0%nat Hov Hcl Hh (S Fa) ltac:(lia))
     as (tra & sa & Ra & Tma & Sa & _).
   exists (S Fa), tra, (ORet sa), sa, [].
-  split; [exact Ra |]. split; [exact Tma |]. split; [reflexivity | exact Sa].
+  split; [exact Ra |].
+  split; [intros q x np nr y Hc Hy; exact (Tma q y Hy (calls_wild ta q x np nr Hc)) |].
+  split; [reflexivity |]. split; [exact Sa |].
+  destruct (Aw uo bo O1 (S Fa) _ tra (ORet sa) Ra Tma sa eq_refl) as (r' & rest' & Sst' & Fr).
+  rewrite Sa in Sst'. injection Sst' as <- _. exact Fr.
 Qed.
 
 Print Assumptions module_mnew_runs.

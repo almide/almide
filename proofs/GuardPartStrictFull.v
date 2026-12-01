@@ -86,13 +86,13 @@ Hypothesis Hclz : clz_means uo.
 Lemma quiet_exec_at : forall d g tg apath fuel s tra oa,
   trees g = Some tg ->
   run uo bo (Env apath) fuel tg s = (tra, oa) ->
-  (forall q y, In (q, y) tra -> ~ In q (wild tg)) ->
+  (forall q x np nr y, In (q, x, np, nr) (calls tg) -> ~ In (q, y) tra) ->
   exec_s uo bo trees Env (S d) apath g (Env apath) fuel s tra oa.
 Proof using.
   intros d g tg apath fuel s tra oa Hg Ra Tm.
   cbn [exec_s]. exists tg. split; [exact Hg |]. split; [exact Ra |].
   split; [intros q y _ _; apply agree_refl |].
-  intros q x np nr y Hc0' Hy. exfalso. exact (Tm q y Hy (calls_wild tg q x np nr Hc0')).
+  intros q x np nr y Hc0' Hy. exfalso. exact (Tm q x np nr y Hc0' Hy).
 Qed.
 
 Theorem put_full_strict : forall t mem c (rk : Z -> nat) path loc glo ev r,
@@ -101,7 +101,7 @@ Theorem put_full_strict : forall t mem c (rk : Z -> nat) path loc glo ev r,
   (forall i, 1 <= i <= c ->
      (rk (word mem (u32 t + 16 * i + 40)) < rk i)%nat /\ (rk (word mem (u32 t + 16 * i + 44)) < rk i)%nat) ->
   loc 0 = t -> ms_room mem t = false ->
-  quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo n r ->
+  alloc_run_s uo bo ta (Env (ev :: path)) mem glo n r ->
   arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
   (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
   word mem (u32 t + 8) <= 65524 ->
@@ -115,7 +115,7 @@ Theorem put_full_strict : forall t mem c (rk : Z -> nat) path loc glo ev r,
     /\ cglo s' = oglo Or ev.
 Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Hal0 Haw Hdc Hdc0 Hclz.
   intros t mem c rk path loc glo ev r n HT Ecap Ft Hrk Ht Hroom
-         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
+         (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa & Fra)
          Fp Hp100 Ht100 Hab Hcap.
   set (O1 := Env (ev :: path)) in *.
   set (s0 := mkC (floc 1 [n]) [] mem glo 0%nat) in *.
@@ -129,9 +129,7 @@ Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hi
   set (A := cmem sa).
   set (gA := cglo sa).
   assert (HA : forall x, ~ (48 <= x < 100) -> ~ (u32 r <= x < u32 r + 12) -> A x = mem x).
-  { destruct (Haw uo bo O1 fa s0 tra oa Ra Tma sa Outa) as (r' & rest' & Sst' & Fr).
-    rewrite Sa in Sst'. injection Sst' as <- _.
-    intros x H1 H2. unfold A. rewrite (Fr x H1 H2). rewrite Em0. reflexivity. }
+  { intros x H1 H2. unfold A. exact (Fra x H1 H2). }
   (* 2. the memory handed to the free routine, and the free routine's run *)
   set (G := ms_grown A mem t r).
   assert (HG : forall x, ~ (u32 r + 12 <= x < u32 r + 36 + 16 * (c + 1)) -> G x = A x)
@@ -200,7 +198,7 @@ Proof using tbl Hm Hf Hb Hra Hrb Hc Hcc Hco Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hi
        split; [rewrite Om0; exact Om1 | rewrite Sgl, Og2, Og0; reflexivity]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [exists r, resta; split; [exact Sa | exact Fra] |]. split; [exact Outa |].
        split; [exact Om0 |]. split; [exact Og0 |].
        exists resta. rewrite Ov0. exact Sa. }
   apply (exec_s_back uo bo trees Env rhom (mset_tree al dc f) (S (S k)) path fm Or 69%nat _ tr0
@@ -258,7 +256,7 @@ Theorem msets_heap_full_strict : forall wasm cs fs f al dc ins cmp bal ra rb,
     (forall i, 1 <= i <= c ->
        (rk (word mem (u32 t + 16 * i + 40)) < rk i)%nat /\ (rk (word mem (u32 t + 16 * i + 44)) < rk i)%nat) ->
     loc 0 = t -> ms_room mem t = false ->
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (ms_size mem t) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (ms_size mem t) r ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
     word mem (u32 t + 8) <= 65524 ->
@@ -305,7 +303,7 @@ Theorem module_put_full_runs : forall wasm cs fs f al dc ins cmp bal ra rb,
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall t mem c path loc glo ev r,
     tab_inv c t mem -> loc 0 = t -> ms_room mem t = false ->
-    quiet_alloc_s uo bo ta (Env (ev :: path)) mem glo (ms_size mem t) r ->
+    alloc_run_s uo bo ta (Env (ev :: path)) mem glo (ms_size mem t) r ->
     arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
     (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
     word mem (u32 t + 8) <= 65524 ->

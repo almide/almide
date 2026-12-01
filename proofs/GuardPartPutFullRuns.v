@@ -360,7 +360,7 @@ Proof using Hm Hf Hb Hra Hrb Hc Hcc Hcr Hf0 Hb0 Hra0 Hrb0 Hc0 Him Hif Hib Hal Ha
   split; [| split; [exact Sst | split; [exact Sev | split; [| exact Ov0]]]].
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
-       split; [exact Tma |]. split; [exact Outa |].
+       split; [rewrite <- Em0; exact (Haw uo bo O1 fa s0 tra oa Ra Tma sa Outa) |]. split; [exact Outa |].
        split; [exact Om0 |]. split; [exact Og0 |].
        exists resta. rewrite Ov0. exact Sa. }
   apply (exec_r_repos_back uo bo trees tbl rhom (mset_tree al dc f) (S (S k)) fm Or 69%nat _ tr0
