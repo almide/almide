@@ -114,3 +114,28 @@ fn novel_a_loop_back_release_is_held_to_the_rebind_that_performs_it() {
     // The epilogue's release unrecorded: the loop-back does not cover it.
     assert!(run("o1 D1").unwrap_err().contains("calls with no recorded event [d@"));
 }
+
+/// The `droplayouts` line (what each release routine hands on at its last
+/// reference, as the emitter built it) is no input of this check: with it
+/// at the end of the file, or in front of the rc block whose lines are read
+/// by their place, every other line reads as it did.
+#[test]
+fn novel_a_droplayouts_line_changes_no_other_reading() {
+    let wasm = module("(local i32 i32)", BODY);
+    let f = novel::ident("certified");
+    let plain = anchors("1|d0", Some(&format!("1:{f}")), true);
+    let want = almide_anchor_check::check(&wasm, &bundle(&[&f], &[]), &plain).expect("the plain file holds");
+    let at_end = format!("{plain}droplayouts 3:1,12,2 4:-\n");
+    let in_front = plain.replacen("rcfns ", "droplayouts 3:3,4,1,0,2\nrcfns ", 1);
+    assert_ne!(in_front, plain);
+    for a in [at_end, in_front] {
+        let got = almide_anchor_check::check(&wasm, &bundle(&[&f], &[]), &a).expect("a `droplayouts` line is skipped");
+        assert_eq!(got.rc.as_ref().map(|r| r.frames), want.rc.as_ref().map(|r| r.frames));
+        assert_eq!(got.rc.as_ref().map(|r| r.calls), want.rc.as_ref().map(|r| r.calls));
+        assert_eq!(got.rc_unshipped, want.rc_unshipped);
+    }
+    // The same frame, refused for the same reason, with the line there.
+    let bad = format!("{}droplayouts 3:-\n", anchors("", Some(&format!("1:{f}")), true));
+    let e = almide_anchor_check::check(&wasm, &bundle(&[&f], &[]), &bad).unwrap_err();
+    assert!(e.contains("has no `rc` frame"), "{e}");
+}
