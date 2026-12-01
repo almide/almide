@@ -42,6 +42,14 @@ START_CHANGES = {"43": ("segment", "the first data segment's offset made 96"),
 # (name, the list whose rows must turn `false`, the list whose rows must stay `true`, what was changed)
 FLOOR_CHANGES = {"48": ("incadd", "inc", "floor", "the reference-taking routine's `i32.add` made `i32.sub`"),
                  "49": ("floorset", "floor", "inc", "a `global.set` of some body made a set of the floor's global")}
+# the calls counted by what is called (GuardPartOnce.v's `calls_by`): the seven kinds, and the changes under which
+# the count of one kind must fall (file suffix -> (the kind's place, name, what was changed))
+CALL_KINDS = ["a function with the allocator's body", "with the body of the routine that gives a block up",
+              "with that of the routine that takes a reference", "one of the five routines over the allocator",
+              "a function that only reads", "a function without a tree", "any other function"]
+CALL_CHANGES = {"40": (0, "alloc", "the allocator's body changed by one byte"),
+                "41": (1, "release", "the releasing routines' bodies changed by one byte"),
+                "48": (2, "reference", "the reference-taking routine's `i32.add` made `i32.sub`")}
 SOLO = ["bal", "ins", "push8", "mset", "resv"]      # changed alone, in files `_M5`.. of their own (part_goals.py)
 OUT_OF_TIME = {"124", "137", "142"}
 KINDS = {"print": ["chunk", "length-offset", "branch", "callee", "newline-offset"],
@@ -141,6 +149,12 @@ def answers(d, goal):
     if got:
         for m in re.finditer(r"\((-?\d+),(-?\d+),(true|false)\)", got.group(1)):
             out[("floor", (int(m.group(1)), int(m.group(2))))] = m.group(3) == "true"
+    # GuardPartOnce.v's `calls_by`: the calls by what is called, seven counts
+    got = re.search(r"=\(1035,\[([^\]]*)\]\):", text)
+    if got:
+        ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
+        if len(ns) == 7:
+            out[("calls", 0)] = tuple(ns)
     # GuardPartReadOnly.v's counts: the trees that only read, the calls of one of them, the calls in all
     got = re.search(r"=\(1034,\((\d+)(?:%nat)?,\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)\):", text)
     if got:
@@ -161,6 +175,7 @@ def main():
     tot = collections.Counter()
     rooms = []                                   # per module and allocator: the bytes before memory must grow
     base_true = {}                               # goal -> {(kind, function)} answered `true` as shipped
+    base_calls = {}                              # goal -> the seven counts of its calls as shipped
     outs = {k: open(f"{d}/bodies-{k}.tsv", "w", encoding="utf-8") for k in list(KINDS) + list(BOTH)}
     for goal in sorted(asked):
         rc, ans = answers(d, goal)
@@ -186,6 +201,12 @@ def main():
                 tot[(lk, "true")] += sum(1 for v in rows if v is True)
                 tot[(lk, "modules some")] += 1 if any(v is True for v in rows) else 0
                 tot[(lk, "modules true")] += 1 if all(v is True for v in rows) else 0
+        by = ans.get(("calls", 0))
+        if by:
+            base_calls[goal] = by
+            tot[("calls", "modules")] += 1
+            for i, v in enumerate(by):
+                tot[("calls", i)] += v
         reads = ans.get(("reads", 0))
         if reads:
             tot[("reads", "modules")] += 1
@@ -294,6 +315,15 @@ def main():
           f"rows `true` {tot[('floor', 'true')]} of {tot[('floor', 'asked')]}; modules with every row `true` "
           f"{tot[('floor', 'modules true')]}, with some row `true` {tot[('floor', 'modules some')]}, of "
           f"{tot[('floor', 'modules')]} module(s) with a row")
+    calls_all = sum(tot[("calls", i)] for i in range(7))
+    stepped = sum(tot[("calls", i)] for i in range(5))
+    print("   and THE CALLS BY WHAT IS CALLED (proofs/GuardPartOnce.v, `calls_by`: every call by index the kernel's trees "
+          f"hold, each place once, in {tot[('calls', 'modules')]} module(s)): {calls_all} call(s); "
+          + "; ".join(f"{CALL_KINDS[i]}: {tot[('calls', i)]}" for i in range(7))
+          + f" -- the first five kinds, {stepped} call(s)"
+          + (f" ({100.0 * stepped / calls_all:.1f}%)" if calls_all else "")
+          + ", are calls proofs/GuardPartHeapWorld.v's chain has a step for (each step with premises of its own); a "
+          "call of any other function is one the chain says nothing of")
     print("   and the functions that ONLY READ (proofs/GuardPartReadOnly.v, `call_counts`: a tree with no store, no "
           "`global.set` and no call; then `calls_reads_only`: a call of one is a step of the chain that changes "
           "nothing): "
@@ -329,6 +359,19 @@ def main():
             goal = os.path.basename(p)[:-2]
             base, j = goal.rsplit("_M", 1)
             rc, ans = answers(d, goal)
+            if j in CALL_CHANGES:
+                # the count of the calls of one kind must fall: the kernel's check of that body no longer holds
+                k, name, _said = CALL_CHANGES[j]
+                was = base_calls.get(base)
+                if was and was[k] > 0:
+                    c[("calls", name, "made")] += 1
+                    now = ans.get(("calls", 0))
+                    if rc != "0" or not now:
+                        c[("calls", name, "no answer")] += 1
+                    elif now[k] < was[k]:
+                        c[("calls", name, "refused")] += 1
+                    else:
+                        c[("calls", name, "still")] += 1
             if j == "30":
                 # the comparison alone was changed (a load made a store): the insert routine and the routine that
                 # puts a key in a table, `true` as shipped, must be `false`; and the comparison still be read
@@ -554,6 +597,13 @@ def main():
             if c[(lk, name, "own")] != c[(lk, name, "refused")]:
                 print(f"      NOT EVERY REFUSAL of `{name}` left the other list's rows `true`")
                 bad += 1
+        print("== and the count of the calls of one kind, under a change of the body the kernel's check of that kind "
+              "reads (asked of the modules whose count of that kind is not 0 as shipped: the count must fall)")
+        print(f"   {'change':<62} {'made':>6} {'fell':>8} {'DID NOT FALL':>13} {'no answer':>10}")
+        for _j, (_k, name, said) in sorted(CALL_CHANGES.items()):
+            print(f"   {said:<62} {c[('calls', name, 'made')]:>6} {c[('calls', name, 'refused')]:>8} "
+                  f"{c[('calls', name, 'still')]:>13} {c[('calls', name, 'no answer')]:>10}")
+            bad += c[("calls", name, "still")]
         # A control the kernel did not answer is not a control that was refused: the run stops unless
         # every change made was refused.
         made = sum(n for (k, name, what), n in c.items() if what == "made")

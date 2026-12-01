@@ -65,6 +65,16 @@
    `a_inc` is GuardPartInc.v's `inc_shape`, asked of the functions that are
    candidates for the routine that takes a reference.
 
+   `a_calls` is seven counts and no list (`calls_by`): the calls by index the
+   module's trees hold, each place once, by WHAT IS CALLED -- a function with
+   the allocator's body, with the body of the routine that gives a block up,
+   with that of the routine that takes a reference, one of the five routines
+   `true` in its heap list, a function that only reads, a function without a
+   tree, any other. The first five are the calls GuardPartHeapWorld.v's
+   chain has a step for; the last is a call the chain says nothing of (the
+   function called is code: its own stores and calls would each have to be
+   steps).
+
    `a_reads` is three counts and no list (GuardPartReadOnly.v's
    `call_counts`): the trees that ONLY READ -- no store, no `global.set`, no
    call -- and, of all the calls by index the module's trees hold, those of
@@ -130,7 +140,8 @@ Record answers : Type := mkA {
   a_room : list (Z * Z);
   a_inc : list (Z * bool);
   a_floor : list (Z * Z * bool);
-  a_reads : nat * (nat * nat)
+  a_reads : nat * (nat * nat);
+  a_calls : list nat
 }.
 
 Section Once.
@@ -301,6 +312,66 @@ Definition floor_ok_mt (MT : list (Z * list node)) (wasm : list Z) (f al : Z) : 
 Definition floors_of (MT : list (Z * list node)) (wasm : list Z) (cs : list (Z * Z)) : list (Z * Z * bool) :=
   map (fun c => (fst c, snd c, floor_ok_mt MT wasm (fst c) (snd c))) cs.
 
+(* ── the calls, by what is called ── *)
+
+(* The functions a heap list answers `true` for. *)
+Definition trues_m (l : list (mcand * bool)) : list Z :=
+  flat_map (fun r : mcand * bool => if snd r then [match fst r with (f, _, _, _, _, _, _, _) => f end] else []) l.
+Definition trues_p (l : list (pcand8 * bool)) : list Z :=
+  flat_map (fun r : pcand8 * bool => if snd r then [match fst r with (f, _, _, _) => f end] else []) l.
+Definition trues_r (l : list (rcand * bool)) : list Z :=
+  flat_map (fun r : rcand * bool => if snd r then [match fst r with (f, _, _, _, _, _) => f end] else []) l.
+Definition trues_n (l : list (ncand * bool)) : list Z :=
+  flat_map (fun r : ncand * bool => if snd r then [fst (fst r)] else []) l.
+Definition trues_c (l : list (Z * Z * bool)) : list Z :=
+  flat_map (fun r : Z * Z * bool => if snd r then [fst (fst r)] else []) l.
+
+Definition bump (k : nat) (l : list nat) : list nat :=
+  firstn k l ++ match skipn k l with x :: r => S x :: r | [] => [] end.
+
+(* What a call by index calls: 0 a function with the allocator's body
+   (GuardPartAllocTree.v's `alloc_shape`); 1 with the body of the routine that
+   gives a block up (GuardPartDec.v's `dec_shape`); 2 with that of the routine
+   that takes a reference (GuardPartInc.v's `inc_shape`); 3 one of the five
+   routines over the allocator, `true` in its heap list; 4 a function that
+   only reads (GuardPartReadOnly.v's `reads_only`); 5 a function without a
+   tree (an import, or a body not read); 6 any other function. A call through
+   the table (a callee under 0) is counted 6. *)
+Definition callee_kind (MT : list (Z * list node)) (als dcs ics five ro : list Z) (c : Z) : nat :=
+  if c <? 0 then 6%nat
+  else match tab MT c with
+       | None => 5%nat
+       | Some _ =>
+           if existsb (Z.eqb c) als then 0%nat
+           else if existsb (Z.eqb c) dcs then 1%nat
+           else if existsb (Z.eqb c) ics then 2%nat
+           else if existsb (Z.eqb c) five then 3%nat
+           else if existsb (Z.eqb c) ro then 4%nat
+           else 6%nat
+       end.
+
+(* The calls the module's trees hold (GuardCalleeExec.v's `calls`: each place
+   once), counted by kind: seven numbers. Each of the first five kinds is a
+   call GuardPartHeapWorld.v's chain has a step for (a step with premises of
+   its own; `calls_reads_only` for the fifth). *)
+Definition calls_by (MT : list (Z * list node)) (five : list Z) : list nat :=
+  let fs := map fst MT in
+  let als := filter (alloc_shape MT) fs in
+  let dcs := filter (dec_shape MT) fs in
+  let ics := filter (inc_shape MT) fs in
+  let ro := reads_only_fns MT in
+  fold_left (fun acc ft =>
+               fold_left (fun a c => bump (callee_kind MT als dcs ics five ro (snd (fst (fst c)))) a)
+                         (calls (snd ft)) acc)
+            MT [O; O; O; O; O; O; O].
+
+Lemma bump_len : forall k l, length (bump k l) = length l.
+Proof.
+  intros k l. unfold bump. rewrite length_app.
+  rewrite <- (firstn_skipn k l) at 3. rewrite length_app.
+  destruct (skipn k l); reflexivity.
+Qed.
+
 (* What is asked of a module: each routine's candidates, and the functions
    to say "read" or "not read" of. *)
 Record asked : Type := mkQ {
@@ -337,16 +408,22 @@ Definition bodies_of (wasm : list Z) : nat :=
 
 Definition all_of (wasm : list Z) (q : asked) : answers :=
   let MT := module_trees wasm in
+  let hm := msets_heap_mt MT (q_mset q) in
+  let hp := push8s_heap_mt MT (q_push8 q) in
+  let hr := resvs_heap_mt MT (q_resv q) in
+  let hn := mnews_heap_mt MT (q_mnew q) in
+  let hc := concats_heap_mt MT (q_concat q) in
   mkA (prints_mt MT (q_print q)) (copies_mt MT (q_copy q)) (concats_mt MT (q_concat q)) (streqs_mt MT (q_streq q))
       (itoas_mt MT (q_itoa q)) (rots_mt MT (q_rot q)) (says_mt MT (q_say q)) (bals_mt MT (q_bal q))
       (inss_mt MT (q_ins q)) (push8s_mt MT (q_push8 q)) (msets_mt MT (q_mset q)) (resvs_mt MT (q_resv q))
       (cmps_mt MT (q_cmp q)) (hputs_mt MT (q_hput q)) (hgets_mt MT (q_hget q)) (chars_mt MT (q_chars q))
       (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q))
-      (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) (msets_heap_mt MT (q_mset q))
-      (push8s_heap_mt MT (q_push8 q)) (resvs_heap_mt MT (q_resv q)) (mnews_heap_mt MT (q_mnew q))
-      (concats_heap_mt MT (q_concat q)) (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q)))
+      (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) hm
+      hp hr hn
+      hc (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q)))
       (starts_of MT wasm (q_alloc q)) (bodies_of wasm, length MT) (rooms_at_start MT wasm (q_alloc q))
-      (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)) (call_counts MT).
+      (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)) (call_counts MT)
+      (calls_by MT (trues_m hm ++ trues_p hp ++ trues_r hr ++ trues_n hn ++ trues_c hc)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -423,6 +500,15 @@ Proof. reflexivity. Qed.
 (* Three counts and no list: the trees that only read, the calls of one of
    them, and the calls in all (GuardPartReadOnly.v). *)
 Theorem all_reads : forall wasm q, a_reads (all_of wasm q) = call_counts (module_trees wasm).
+Proof. reflexivity. Qed.
+
+(* Seven counts and no list: the calls by what is called. *)
+Theorem all_calls : forall wasm q,
+  a_calls (all_of wasm q)
+  = calls_by (module_trees wasm)
+      (trues_m (msets_heap wasm (q_mset q)) ++ trues_p (push8s_heap wasm (q_push8 q))
+       ++ trues_r (resvs_heap wasm (q_resv q)) ++ trues_n (mnews_heap wasm (q_mnew q))
+       ++ trues_c (concats_heap wasm (q_concat q))).
 Proof. reflexivity. Qed.
 
 Theorem all_inc : forall wasm q,
@@ -629,6 +715,8 @@ Print Assumptions all_roomask.
 Print Assumptions all_start.
 Print Assumptions all_inc.
 Print Assumptions all_reads.
+Print Assumptions all_calls.
+Print Assumptions bump_len.
 Print Assumptions all_floor.
 Print Assumptions floor_row_drop.
 Print Assumptions floor_row_inc.
