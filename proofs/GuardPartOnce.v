@@ -72,7 +72,10 @@
    the allocator's frontier global starts as. A row `true` gives
    GuardPartGloModule.v's `floor_fixed` of that global (`all_floor`), which
    is what GuardPartHeapWorld.v's `calls_push_static` and its fellows ask of
-   a floor to read it of the globals a chain started with. *)
+   a floor to read it of the globals a chain started with. `floor_row_drop`
+   and `floor_row_inc` say it of the two routines that test a floor and do
+   nothing under it: with such a row, the call on an address under the
+   floor's CONSTANT is a step of the chain. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -83,7 +86,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
   GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
-  GuardPartStrictGrow GuardPartGloModule.
+  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapWorld.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -439,6 +442,52 @@ Proof.
   unfold floor_fixed. rewrite Hn, Ev. exact E.
 Qed.
 
+(* What a row `true` is for: in a chain of steps (GuardPartHeapWorld.v's
+   `calls_from`) that started with the floor's global as the module starts it,
+   the routine that gives a block up, called on an address UNDER THAT CONSTANT,
+   is a step -- and so is the routine that takes a reference. The test of the
+   address is a comparison of two numbers; nothing is asked of the globals the
+   step finds. *)
+Theorem floor_row_drop : forall wasm q dc al0,
+  In (dc, al0, true) (a_floor (all_of wasm q)) -> dec_shape (module_trees wasm) dc = true ->
+  exists gd v, floor_of wasm dc gd /\ module_global wasm gd = Some v /\
+  forall uo bo tbl Env Tgt al gl B mem glo os mem1 glo1 os1 path loc ev s',
+    glo gd = v ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+    u32 (loc 0) < u32 v ->
+    ends uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') os1.
+Proof.
+  intros wasm q dc al0 H Hd.
+  destruct (all_floor wasm q dc al0 H) as (gd & gl0 & H0 & ta & Hfl & _ & _ & _ & Hfix).
+  destruct (floor_at_start wasm gd H0 Hfix) as (v & Ev & _ & Hn & Hcmp).
+  exists gd, v. split; [exact Hfl |]. split; [exact Ev |].
+  intros uo bo tbl Env Tgt al gl B mem glo os mem1 glo1 os1 path loc ev s' Eg Hc Hlt He.
+  refine (calls_drop_static uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 dc gd path loc ev s' Hc Hd Hfl Hn
+            _ He).
+  rewrite (Hcmp glo (loc 0) Eg). apply Z.ltb_lt. exact Hlt.
+Qed.
+
+Theorem floor_row_inc : forall wasm q ic al0,
+  In (ic, al0, true) (a_floor (all_of wasm q)) -> inc_shape (module_trees wasm) ic = true ->
+  exists gi v, floor_of wasm ic gi /\ module_global wasm gi = Some v /\
+  forall uo bo tbl Env Tgt al gl B mem glo os mem1 glo1 os1 path loc ev s',
+    glo gi = v ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ->
+    u32 (loc 0) < u32 v ->
+    ends uo bo wasm tbl Env Tgt ic loc mem1 glo1 s' path ev ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') os1.
+Proof.
+  intros wasm q ic al0 H Hi.
+  destruct (all_floor wasm q ic al0 H) as (gi & gl0 & H0 & ta & Hfl & _ & _ & _ & Hfix).
+  destruct (floor_at_start wasm gi H0 Hfix) as (v & Ev & _ & Hn & Hcmp).
+  exists gi, v. split; [exact Hfl |]. split; [exact Ev |].
+  intros uo bo tbl Env Tgt al gl B mem glo os mem1 glo1 os1 path loc ev s' Eg Hc Hlt He.
+  refine (calls_inc_static uo bo wasm tbl Env Tgt al gl B mem glo os mem1 glo1 os1 ic gi path loc ev s' Hc Hi Hfl Hn
+            _ He).
+  rewrite (Hcmp glo (loc 0) Eg). apply Z.ltb_lt. exact Hlt.
+Qed.
+
 (* A module of three functions and three globals: function 0 reads global 0
    first, function 1 global 1, function 2 global 2; each then sets global 2,
    and no body sets another. Global 0 starts as 5, global 1 as 9, global 2
@@ -568,6 +617,8 @@ Print Assumptions all_roomask.
 Print Assumptions all_start.
 Print Assumptions all_inc.
 Print Assumptions all_floor.
+Print Assumptions floor_row_drop.
+Print Assumptions floor_row_inc.
 Print Assumptions ex_floor_rows.
 Print Assumptions bodies_read.
 Print Assumptions all_bodies_read.
