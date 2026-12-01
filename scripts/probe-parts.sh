@@ -114,8 +114,11 @@ export -f one
 t0=$(date +%s)
 find "$OUT/part" -maxdepth 1 -name 'PT_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 echo "== the kernel answered in $(( $(date +%s) - t0 )) s"
-# The answers are packed whatever the verdicts say; a control that was not refused stops the run after.
+# The answers are packed whatever the verdicts say. A control that was not refused is written to
+# <dir>/part-verdicts.rc and does NOT stop this script: the run that calls it sums first and fails at its
+# last step (.github/workflows/probe-yardstick-reprov.yml), so that the tables are not lost with it.
 python3 -I "$YARD/part_verdicts.py" "$OUT/part"; vrc=$?
 ( cd "$OUT" && tar -czf part-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' part ) || exit 1
 echo "   part-answers.tgz: $(du -k "$OUT/part-answers.tgz" | cut -f1) KB"
-[ "$vrc" -eq 0 ] || { echo "the verdicts stopped the run ($vrc)"; exit 1; }
+echo "$vrc" > "$OUT/part-verdicts.rc"
+[ "$vrc" -eq 0 ] || echo "!! NOT EVERY CONTROL CHANGE WAS REFUSED (part_verdicts.py answered $vrc): the run fails at its last step"

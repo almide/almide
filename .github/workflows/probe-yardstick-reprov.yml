@@ -126,6 +126,11 @@ jobs:
         run: |
           echo "== every answer below is run $FROM_RUN's, but the module statements', the release family's and the five routines': those were written and asked here at $(cat "$RUNNER_TEMP/yard/revision-reprov.txt")"
           bash scripts/probe-yardstick.sh sum "$RUNNER_TEMP/yard"
+      - name: Every control change of the routine statements was refused
+        run: |
+          rc="$(cat "$RUNNER_TEMP/yard/part-verdicts.rc" 2>/dev/null || echo missing)"
+          echo "== the routine statements' controls (scripts/probe-yardstick/part_verdicts.py): $rc"
+          [ "$rc" = "0" ] || { echo "a control change was not refused, or was not answered: the sums above are printed, the run is failed"; exit 1; }
       - name: Upload the module statements' answers
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
