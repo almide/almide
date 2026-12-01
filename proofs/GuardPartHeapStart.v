@@ -50,7 +50,9 @@
                     `memory.grow`), and `i32.clz`.
 
    NOT SAID: that a run of the module comes to the routine with the heap
-   still so (the code between the start and the routine is no theorem's);
+   still so (the code between the start and the routine is no theorem's:
+   GuardPartHeapWorld.v goes from this start through calls of the routines
+   and code of three kinds, each taken as a step given);
    that instantiating the module leaves this memory (the reference run has
    no size of memory: that the segments lie within the starting pages is
    computed here and used by no theorem); a module whose frontier global is

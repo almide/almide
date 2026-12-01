@@ -238,7 +238,8 @@ def main():
           f"{tot[('start', 'modules true')]} of {tot[('start', 'modules')]} module(s) with every row `true`; rows "
           f"`true` {tot[('start', 'true')]} of {tot[('start', 'asked')]}")
     print("   and the bodies the kernel reads (proofs/GuardPartOnce.v, `a_bodies`: the bodies a module's code section "
-          "holds, and the trees `module_trees` reads of them -- a body with no tree is passed by in every list): "
+          "holds, and the trees `module_trees` reads of them -- a body with no tree is passed by in every list; where "
+          "the two counts are equal `all_bodies_read` says every function the module defines has a tree): "
           f"{tot[('bodies', 'read')]} tree(s) of {tot[('bodies', 'held')]} bodies in {tot[('bodies', 'modules')]} "
           f"module(s); modules with a body not read: {tot[('bodies', 'modules short')]}")
     rooms.sort()

@@ -34,7 +34,10 @@
      room_counts wasm fs how many functions call it with each head, and how
                          many otherwise.
      rooms_asked_sound   from one row `true`: in any run, from an empty stack,
-                         of any function of the module, every event at a call
+                         of any function of the module the kernel reads a tree
+                         of (GuardPartOnce.v's `rooms_asked_all`: of EVERY
+                         function the module defines, when the kernel's two
+                         counts `a_bodies` are equal), every event at a call
                          of `f` has one value on the stack -- at least 16, or
                          half of the mask word and one -- with memory, the
                          globals and the count of answers as the run began.
@@ -47,7 +50,8 @@
 
    NOT SAID: a function whose body the kernel reads no tree of (the lists go
    over the module's trees; GuardPartOnce.v's `a_bodies` counts the bodies
-   with none); that the mask word is at least 1 and not all ones (the compiler's
+   with none, and where it counts none `rooms_asked_all` says the list's
+   statement of every function the module defines); that the mask word is at least 1 and not all ones (the compiler's
    source says a hash index's mask is its capacity less one, at least 31: the
    routines that make and grow a hash index have no theorem here); a call of
    `f` through the table (`call_indirect`); that `f` is the routine (the row
