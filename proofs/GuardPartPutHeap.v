@@ -44,6 +44,19 @@
      msets_whole_grow_heap
                       of a module's function `msets_whole` answers `true`
                       for.
+     msets_heap wasm cs
+                      ONE LIST the kernel computes, per candidate (the put,
+                      the allocator, the function that gives a block up, the
+                      insert routine and its four): `true` when `msets_whole`
+                      answers `true` for the candidate AND
+                      GuardPartAllocTree.v's `heap_parts` answers `true` for
+                      its allocator and its release -- the allocator's body
+                      is the allocator's tree (up to four things read off it
+                      and the bytes its instructions start at), the
+                      release's is the free routine's.
+     msets_heap_grow  `mset_grow_heap` from one row `true` of that list:
+                      nothing is asked of the allocator's tree but what the
+                      kernel checked.
 
    NOT SAID: that the allocator answers a block that lies so (that it is
    apart from every live block is the heap's invariant, of which nothing is
@@ -60,8 +73,9 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardRulesAdequate GuardModule GuardWrites GuardFunction GuardCalleeFirst GuardReturnsFirst GuardGlobalLocal
   GuardCalleeExec GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval
   GuardPartBal GuardPartRepos GuardPartBalExec GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv
-  GuardPartFuel GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartInsFrame GuardPartMNew GuardPartTabRoom
-  GuardPartFirstPut.
+  GuardPartFuel GuardPartCmp GuardPartCmpOn GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartInsFrame
+  GuardPartMNew GuardPartTabRoom GuardPartFirstPut GuardPartInsRuns GuardPartPutRuns GuardPartInsState
+  GuardPartPutSame GuardPartInsStr GuardPartAllocTree.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -281,3 +295,47 @@ Proof.
 Qed.
 
 Print Assumptions msets_whole_grow_heap.
+
+(* ══ ONE LIST ══════════════════════════════════════════════════════════ *)
+
+Definition msets_heap (wasm : list Z) (cs : list mcand) : list (mcand * bool) :=
+  map (fun c => match c with
+                | (f, al, dc, ins, cmp, bal, ra, rb) =>
+                    (c, one_b (msets_whole wasm [c]) && heap_parts (module_trees wasm) al dc)
+                end) cs.
+
+Theorem msets_heap_grow : forall wasm cs f al dc ins cmp bal ra rb,
+  In ((f, al, dc, ins, cmp, bal, ra, rb), true) (msets_heap wasm cs) ->
+  exists ta, tab (module_trees wasm) al = Some ta /\
+  forall uo bo tbl, clz_means uo ->
+  forall d Or fuel s tr o,
+    exec_r uo bo (tab (module_trees wasm)) tbl (S d) f Or fuel s tr o -> cstk s = [] ->
+    forall s', outst o s' ->
+    forall c, tab_room c (cloc s 0) (cmem s) -> arr_fits (ms_cap (cmem s) (cloc s 0)) (cloc s 0) ->
+    ms_room (cmem s) (cloc s 0) = false ->
+    let t := cloc s 0 in
+    let r := oval Or (cev s) 0%nat in
+    (forall O' fuel' s0 tr0 o0, run uo bo O' fuel' ta s0 = (tr0, o0) -> cmem s0 = cmem s -> cglo s0 = cglo s ->
+       cloc s0 0 = ms_size (cmem s) t -> forall q y, In (q, y) tr0 -> ~ In q (wild ta)) ->
+    arr_fits (2 * c) r -> 100 <= u32 r -> 100 <= u32 t ->
+    (u32 r + 36 + 16 * (2 * c + 1) <= u32 t \/ u32 t + 36 + 16 * (c + 1) <= u32 r) ->
+    word (cmem s) (u32 t + 8) <= 65520 ->
+    tab_room (c + 1) r (cmem s') /\ cstk s' = [r] /\ ms_cap (cmem s') r = 2 * c
+    /\ (forall a, ~ inblock (2 * c) r a -> ~ (u32 r <= a < u32 r + 12) -> ~ (u32 t + 12 <= a < u32 t + 16) ->
+          ~ (48 <= a < 100) -> cmem s' a = cmem s a).
+Proof.
+  intros wasm cs f al dc ins cmp bal ra rb H. unfold msets_heap in H.
+  apply in_map_iff in H. destruct H as ([[[[[[[f' al'] dc'] ins'] cmp'] bal'] ra'] rb'] & E & _).
+  injection E as -> -> -> -> -> -> -> -> E.
+  apply andb_true_iff in E. destruct E as [E1 E2].
+  destruct (heap_parts_at wasm al dc E2) as (A0 & D0 & Td & ta & Ta & Aw).
+  assert (Hw : In ((f, al, dc, ins, cmp, bal, ra, rb), true)
+                  (msets_whole wasm [(f, al, dc, ins, cmp, bal, ra, rb)]))
+    by (apply one_b_in; [eexists; reflexivity | exact E1]).
+  exists ta. split; [exact Ta |].
+  intros uo bo tbl Hclz.
+  exact (msets_whole_grow_heap wasm [(f, al, dc, ins, cmp, bal, ra, rb)] f al dc ins cmp bal ra rb Hw
+           ta Ta A0 Aw Td D0 uo bo tbl Hclz).
+Qed.
+
+Print Assumptions msets_heap_grow.

@@ -20,7 +20,12 @@
    `a_insstr` and `a_msetstr` are GuardPartInsStr.v's lists, asked of the
    insert routine's and the put's own candidates: `true` when the routine's
    list answers `true` AND the comparison's list answers `true` for that
-   candidate's comparison. *)
+   candidate's comparison.
+
+   `a_msetheap` is GuardPartPutHeap.v's list, asked of the put's own
+   candidates: `true` when the put's list answers `true` AND the candidate's
+   allocator has the allocator's body and its release the free routine's
+   (GuardPartAllocTree.v's `heap_parts`). *)
 
 From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -29,7 +34,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
-  GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr.
+  GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartPutHeap.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -54,7 +59,8 @@ Record answers : Type := mkA {
   a_kread : list (Z * bool);
   a_mnew : list (ncand * bool);
   a_insstr : list (icand * bool);
-  a_msetstr : list (mcand * bool)
+  a_msetstr : list (mcand * bool);
+  a_msetheap : list (mcand * bool)
 }.
 
 Section Once.
@@ -163,6 +169,11 @@ Definition msets_str_mt (cs : list mcand) : list (mcand * bool) :=
                 | (f, al, dc, ins, cmp, bal, ra, rb) => (c, one_b (msets_mt [c]) && one_b (cmps_mt [cmp]))
                 end) cs.
 
+Definition msets_heap_mt (cs : list mcand) : list (mcand * bool) :=
+  map (fun c => match c with
+                | (f, al, dc, ins, cmp, bal, ra, rb) => (c, one_b (msets_mt [c]) && heap_parts MT al dc)
+                end) cs.
+
 End Once.
 
 (* What is asked of a module: each routine's candidates, and the functions
@@ -196,7 +207,7 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (inss_mt MT (q_ins q)) (push8s_mt MT (q_push8 q)) (msets_mt MT (q_mset q)) (resvs_mt MT (q_resv q))
       (cmps_mt MT (q_cmp q)) (hputs_mt MT (q_hput q)) (hgets_mt MT (q_hget q)) (chars_mt MT (q_chars q))
       (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q))
-      (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)).
+      (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) (msets_heap_mt MT (q_mset q)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -241,6 +252,9 @@ Theorem all_insstr : forall wasm q, a_insstr (all_of wasm q) = inss_string wasm 
 Proof. reflexivity. Qed.
 
 Theorem all_msetstr : forall wasm q, a_msetstr (all_of wasm q) = msets_string wasm (q_mset q).
+Proof. reflexivity. Qed.
+
+Theorem all_msetheap : forall wasm q, a_msetheap (all_of wasm q) = msets_heap wasm (q_mset q).
 Proof. reflexivity. Qed.
 
 Print Assumptions all_print.

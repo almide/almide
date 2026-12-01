@@ -75,8 +75,10 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
 # Two lists asked of the insert routine's and the put's own candidates (proofs/GuardPartInsStr.v): `true`
 # when the routine's list answers `true` AND the comparison's list answers `true` for that candidate's
 # comparison. A function `true` in one is written to bodies-insstr.tsv / bodies-msetstr.tsv.
-BOTH = {"insstr": 1020, "msetstr": 1021}
-OF = {"ins": "insstr", "mset": "msetstr"}
+# A third, of the put's candidates (proofs/GuardPartPutHeap.v): `true` when the put's list answers `true` AND
+# the candidate's allocator has the allocator's body, its release the free routine's (bodies-msetheap.tsv).
+BOTH = {"insstr": 1020, "msetstr": 1021, "msetheap": 1022}
+OF = {"ins": ("insstr",), "mset": ("msetstr", "msetheap")}
 
 
 def answers(d, goal):
@@ -131,10 +133,14 @@ def main():
                 tot[(kind, "true")] += 1
                 tot[(kind, "true accesses")] += acc
                 outs[kind].write(f"{label}\t{f}\t{acc}\t{k}\t{roles.get((goal, kind, f), '-')}\n")
-                if kind in OF and ans.get((OF[kind], f)) is True:
-                    tot[(OF[kind], "true")] += 1
-                    tot[(OF[kind], "true accesses")] += acc
-                    outs[OF[kind]].write(f"{label}\t{f}\t{acc}\t{k}\t{roles.get((goal, kind, f), '-')}\n")
+                for more in OF.get(kind, ()):
+                    if ans.get((more, f)) is True:
+                        tot[(more, "true")] += 1
+                        tot[(more, "true accesses")] += acc
+                        outs[more].write(f"{label}\t{f}\t{acc}\t{k}\t{roles.get((goal, kind, f), '-')}\n")
+                if kind == "mset" and ans.get(("msetstr", f)) is True and ans.get(("msetheap", f)) is True:
+                    tot[("msetstr+heap", "true")] += 1
+                    tot[("msetstr+heap", "true accesses")] += acc
             else:
                 tot[(kind, "false")] += 1
                 tot[(kind, "false accesses")] += acc
@@ -151,6 +157,11 @@ def main():
           f"module's bytes); functions asked in a module whose statement has no answer: "
           f"{tot['asked in a module with no answer']}")
     print(both_line)
+    print(f"   and the kernel's own list of 'the put AND its allocator's body the allocator's, its release's the free "
+          f"routine's' (proofs/GuardPartPutHeap.v, `msets_heap`; of such a put the calls of the two are runs of their "
+          f"own trees, `msets_heap_grow`): {tot[('msetheap', 'true')]} of {tot[('mset', 'true')]} function(s), "
+          f"{tot[('msetheap', 'true accesses')]} loads and stores; in both that list and the strings' order's: "
+          f"{tot[('msetstr+heap', 'true')]}, {tot[('msetstr+heap', 'true accesses')]}")
     for kind in KINDS:
         print(f"   {WHAT[kind]}")
         print(f"      functions asked about: {tot[(kind, 'asked')]}, holding {tot[(kind, 'asked accesses')]} loads and stores")

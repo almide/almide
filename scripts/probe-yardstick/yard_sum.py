@@ -162,6 +162,20 @@ def kernel_strung(d, group):
     return out
 
 
+def kernel_heaped(d, group):
+    """{(label, position)} from <dir>/part/bodies-msetheap.tsv (part_verdicts.py: the puts the kernel's list
+    `msets_heap` answered `true` for), or None when the run did not ask that list."""
+    path = f"{d}/part/bodies-msetheap.tsv"
+    if not os.path.exists(path):
+        return None
+    got = set()
+    for line in open(path, encoding="utf-8"):
+        t = line.rstrip("\n").split("\t")
+        if len(t) >= 4 and t[3].isdigit() and t[0] in group:
+            got.add((t[0], int(t[3])))
+    return got
+
+
 def main():
     d = sys.argv[1]
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
@@ -1098,6 +1112,14 @@ def main():
                     print(f"   (without rows 1s, 1w and 1n: {len(no_3)} of {total} ({pct(len(no_3), total)}); and without "
                           f"row 1m's functions too: {len(no_3 - keyed)} ({pct(len(no_3 - keyed), total)}); of the "
                           f"{len(own_s)} added, row 1i alone: {len(ins_s)})")
+                    heaped = kernel_heaped(d, set(labels))
+                    if heaped is not None:
+                        h_all = heaped & part_fns["mset"]
+                        print(f"   of row 1m's {len(part_fns['mset'])} function(s), those whose allocator has the allocator's "
+                              f"body and whose release has the free routine's, by the kernel's own list "
+                              f"(proofs/GuardPartPutHeap.v, `msets_heap`: of such a put into a FULL table the two calls are "
+                              f"runs of their own trees, not premises about memory -- `msets_heap_grow`): {len(h_all)}; of "
+                              f"those, with the strings' order as comparison: {len(h_all & strung)}")
                 except Exception as e:      # a look: never a reason to lose the tables below
                     print(f"   (the comparison of rows 1i and 1m with row 1o did not run: {e!r})")
                 ten = nine_n | inserted | keyed
