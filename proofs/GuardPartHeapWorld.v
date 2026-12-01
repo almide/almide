@@ -73,6 +73,11 @@
                         taken or given back -- every object staying what it
                         was (`world_count`: the invariant reads no count
                         word, and no table or bytes read their block's).
+                        And a step may be a call of THE ROUTINE THAT GIVES A
+                        BLOCK UP on an object of the list (`CFDrop`: a
+                        function `dec_shape` answers `true` for): the object
+                        is no object after; its block is free or stays live
+                        as its count and the floor say.
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -132,7 +137,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut GuardPartStrictFull
   GuardPartDecEnd GuardPartStrictGrow GuardPartStrictConcat GuardPartHeap GuardPartHeapCount
   GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut GuardPartGloKept GuardPartHeapConcat GuardPartHeapGrow
-  GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart.
+  GuardPartHeapDrop GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -283,6 +288,27 @@ Proof.
   apply (obj_ext B L L' m m' o (Hos o Ho)); [| exact (stat_low B L m m' o (Hos o Ho) Hlow)].
   intros c Hl. split; [exact (Hsub _ Hl) |].
   intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl). unfold bend. cbn [fst snd]. lia.
+Qed.
+
+(* A step that answers nothing and may take one block away: the objects at
+   other pointers stay. *)
+Lemma world_less : forall B (L L' : blk -> Prop) F' m m' p' os q cq,
+  (forall o, In o os -> obj_ok B L m o) -> word m 12 = 0 ->
+  heap_inv B L' F' m' p' -> counted L' m' ->
+  (forall x, L x -> x <> (u32 q, cq) -> L' x) ->
+  (forall b a, L b -> b <> (u32 q, cq) -> fst b <= a < bend b -> m' a = m a) ->
+  (forall x, x < B -> ~ (48 <= x < 100) -> m' x = m x) ->
+  world B L' F' m' p' (others q os).
+Proof.
+  intros B L L' F' m m' p' os q cq Hos H12 Inv' Hcn' Hstay Hkeep Hlow.
+  split; [exact Inv' |]. split; [exact Hcn' |]. split; [exact (low12 B m m' (proj1 Inv') H12 Hlow) |].
+  intros o Ho.
+  destruct (others_in q os o Ho) as [Hin Hne].
+  apply (obj_ext B L L' m m' o (Hos o Hin)); [| exact (stat_low B L m m' o (Hos o Hin) Hlow)].
+  intros c Hl.
+  assert (Nb : (u32 (optr o), c) <> (u32 q, cq)) by (intros E; injection E as E1 _; contradiction).
+  split; [exact (Hstay _ Hl Nb) |].
+  intros a Ha. apply (Hkeep (u32 (optr o), c) a Hl Nb). unfold bend. cbn [fst snd]. lia.
 Qed.
 
 (* A list or a string of the list is one the join may be given. *)
@@ -626,7 +652,17 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
                  m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
       1 <= word m' (u32 (optr o)) ->
-      calls_from mem glo os m' g' os1.
+      calls_from mem glo os m' g' os1
+  (* the routine that GIVES A BLOCK UP, called on an object of the list (a
+     reference given back): the object is no object after. Its block is
+     free when it lay at or above the floor and its count was one, and else
+     stays live with its count one less (GuardPartHeapDrop.v) *)
+  | CFDrop : forall mem1 glo1 os1 dc path loc ev s' o,
+      calls_from mem glo os mem1 glo1 os1 ->
+      dec_shape (module_trees wasm) dc = true ->
+      In o os1 -> olive o = true -> loc 0 = optr o ->
+      ends dc loc mem1 glo1 s' path ev ->
+      calls_from mem glo os (cmem s') (cglo s') (others (optr o) os1).
 
 End Calls.
 
@@ -668,7 +704,8 @@ Proof.
       | mem1 glo1 os1 m' g' Hc IH Eg Hout Hst
       | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst
       | mem1 glo1 os1 m' g' l bs bs' Hc IH Eg Hin Hout Hst Hlen' Hfit' Hbs'
-      | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst Hone ];
+      | mem1 glo1 os1 m' g' o Hc IH Eg Hin Hv Hout Hst Hone
+      | mem1 glo1 os1 dc path loc ev s' o Hc IH Hd Hin Hv El He ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -852,6 +889,18 @@ Proof.
     destruct (IH L F W) as (L1 & F1 & W1).
     destruct (obj_blk B L1 mem1 o (proj2 (proj2 (proj2 W1)) o Hin) Hv) as (cq & Hl0).
     exists L1, F1. rewrite Eg. exact (world_count B L1 F1 mem1 m' _ os1 (optr o) cq W1 Hl0 Hout Hst Hone).
+  - (* a block given up *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    destruct (obj_blk B L1 mem1 o (Hos o Hin) Hv) as (cq & Hl0).
+    destruct (module_dec_heap wasm dc Hd) as (gd & _ & Dec).
+    rewrite <- El in Hl0.
+    destruct (Dec uo bo tbl Env Tgt Hclz B L1 F1 cq (u32 (glo1 gl)) path loc mem1 glo1 ev Inv Hcn Hl0)
+      as (d' & tr' & o' & s2 & Fu & F' & HF & Hend' & Eg' & Inv' & Hcn' & _ & Hkeep & Hlow).
+    pose proof (ends_same uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    exists (fun x => L1 x /\ (list_gone glo1 gd mem1 (loc 0) = true -> x <> (u32 (loc 0), cq))), F'.
+    rewrite Eg'. rewrite <- El.
+    refine (world_less B L1 _ F' mem1 _ _ os1 (loc 0) cq Hos H12 Inv' Hcn' _ Hkeep Hlow).
+    intros x Hx Nx. split; [exact Hx | intros _; exact Nx].
 Qed.
 
 (* ══ FROM THE MODULE'S START ═══════════════════════════════════════════ *)
