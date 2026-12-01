@@ -4,10 +4,10 @@
    Each routine file's list (`prints_all`, `copies_all`, ..., `shashes_all`)
    has the kernel read the module's trees from its bytes
    (`module_trees wasm`) and compare candidates' trees with the tree its
-   theorem is about. Asked one after another, the nineteen lists read the
-   same module nineteen times -- nearly all of what a statement costs.
+   theorem is about. Asked one after another, the twenty-one lists read the
+   same module twenty-one times -- nearly all of what a statement costs.
 
-   `all_of` is the nineteen in one record, the trees read once and handed to
+   `all_of` is the twenty-one in one record, the trees read once and handed to
    each. The projections of it ARE the lists (`all_print`, ..., `all_shash`:
    by unfolding, no computation), so a row `true` in a field is a row `true`
    in that file's list and that file's `_sound` theorem applies as before.
@@ -15,7 +15,12 @@
    `a_kread` is not a list of a routine file: per function given, whether
    the kernel reads a tree for it at all (the control that gives an insert
    candidate's comparison a store prints it, to show the refusal is not for
-   an unread body). *)
+   an unread body).
+
+   `a_insstr` and `a_msetstr` are GuardPartInsStr.v's lists, asked of the
+   insert routine's and the put's own candidates: `true` when the routine's
+   list answers `true` AND the comparison's list answers `true` for that
+   candidate's comparison. *)
 
 From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -24,7 +29,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardFrameExec GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
-  GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew.
+  GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -47,7 +52,9 @@ Record answers : Type := mkA {
   a_chars : list (Z * bool);
   a_shash : list (Z * bool);
   a_kread : list (Z * bool);
-  a_mnew : list (ncand * bool)
+  a_mnew : list (ncand * bool);
+  a_insstr : list (icand * bool);
+  a_msetstr : list (mcand * bool)
 }.
 
 Section Once.
@@ -146,6 +153,16 @@ Definition kreads_mt (fs : list Z) : list (Z * bool) :=
 Definition mnews_mt (cs : list ncand) : list (ncand * bool) :=
   map (fun c => match c with (f, al) => (c, same_upto MT (mnew_tree al) f) end) cs.
 
+Definition inss_str_mt (cs : list icand) : list (icand * bool) :=
+  map (fun c => match c with
+                | (f, cmp, bal, ra, rb) => (c, one_b (inss_mt [c]) && one_b (cmps_mt [cmp]))
+                end) cs.
+
+Definition msets_str_mt (cs : list mcand) : list (mcand * bool) :=
+  map (fun c => match c with
+                | (f, al, dc, ins, cmp, bal, ra, rb) => (c, one_b (msets_mt [c]) && one_b (cmps_mt [cmp]))
+                end) cs.
+
 End Once.
 
 (* What is asked of a module: each routine's candidates, and the functions
@@ -178,7 +195,8 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (itoas_mt MT (q_itoa q)) (rots_mt MT (q_rot q)) (says_mt MT (q_say q)) (bals_mt MT (q_bal q))
       (inss_mt MT (q_ins q)) (push8s_mt MT (q_push8 q)) (msets_mt MT (q_mset q)) (resvs_mt MT (q_resv q))
       (cmps_mt MT (q_cmp q)) (hputs_mt MT (q_hput q)) (hgets_mt MT (q_hget q)) (chars_mt MT (q_chars q))
-      (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q)).
+      (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q))
+      (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -219,8 +237,15 @@ Proof. reflexivity. Qed.
 Theorem all_mnew : forall wasm q, a_mnew (all_of wasm q) = mnews_all wasm (q_mnew q).
 Proof. reflexivity. Qed.
 
+Theorem all_insstr : forall wasm q, a_insstr (all_of wasm q) = inss_string wasm (q_ins q).
+Proof. reflexivity. Qed.
+
+Theorem all_msetstr : forall wasm q, a_msetstr (all_of wasm q) = msets_string wasm (q_mset q).
+Proof. reflexivity. Qed.
+
 Print Assumptions all_print.
 Print Assumptions all_bal.
 Print Assumptions all_ins.
 Print Assumptions all_shash.
 Print Assumptions all_mnew.
+Print Assumptions all_insstr.

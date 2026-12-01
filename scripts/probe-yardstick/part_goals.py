@@ -16,7 +16,7 @@ string's bytes, and which are the routine that makes an empty keyed table's tree
   part_goals.py <tools dir> <out dir> [--mutants[=<n>]] <label>=<module.wasm> ...
 
 Per module with a candidate, <out dir>/PT_<number>.v (the modules in the order given, from 0)
-holds the module's own bytes and ONE computation of nineteen lists, the module's trees read once
+holds the module's own bytes and ONE computation of twenty-one lists, the module's trees read once
 (proofs/GuardPartOnce.v: `Definition ANS := Eval vm_compute in (all_of wasm ASKED)`; each field of the
 answer is, by that file's `all_print` .. `all_mnew`, the routine file's own list). Before, each list
 was a computation of its own and read the module again; what each list is has not changed:
@@ -76,7 +76,9 @@ on the reference run. A `true` is, by the list's `_sound` theorem, `module_print
 
 Each list is printed under a number of its own (1001 print, 1002 copy, 1003 concat, 1004 streq,
 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset, 1012 resv, 1013 cmp,
-1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read, 1018 shash, 1019 mnew):
+1014 hput, 1015 hget, 1016 chars, 1017 the comparisons read, 1018 shash, 1019 mnew, and -- asked of the
+insert routine's and the put's own candidates, proofs/GuardPartInsStr.v -- 1020 the insert routine whose
+comparison is the strings' order, 1021 the put whose insert routine's is):
 that is how part_verdicts.py knows which list a row is of.
 
 What this script chooses is which functions to ask about (and, for the first, with which two
@@ -340,7 +342,7 @@ def write(path, data, cs):
                               (1005, "a_itoa"), (1006, "a_rot"), (1007, "a_say"), (1008, "a_bal"), (1009, "a_ins"),
                               (1010, "a_push8"), (1011, "a_mset"), (1012, "a_resv"), (1013, "a_cmp"),
                               (1014, "a_hput"), (1015, "a_hget"), (1016, "a_chars"), (1017, "a_kread"),
-                              (1018, "a_shash"), (1019, "a_mnew")):
+                              (1018, "a_shash"), (1019, "a_mnew"), (1020, "a_insstr"), (1021, "a_msetstr")):
             o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 

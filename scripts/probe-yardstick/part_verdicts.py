@@ -5,7 +5,7 @@
 
 Reads <dir>/index.tsv (PT_<number>, label, print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars|shash|mnew, function, position, loads
 and stores in it), and per module <dir>/PT_<number>.rc (the compiler's exit code) and
-<dir>/PT_<number>.log (what it printed: nineteen lists of candidates, each under a number of its own -- 1001 print,
+<dir>/PT_<number>.log (what it printed: twenty-one lists of candidates, each under a number of its own -- 1001 print,
 1002 copy, 1003 concat, 1004 streq, 1005 itoa, 1006 rot, 1007 say, 1008 bal, 1009 ins, 1010 push8, 1011 mset,
 1012 resv, 1013 cmp, 1014 hput, 1015 hget, 1016 chars, 1018 shash, 1019 mnew -- of rows `(function, ..., true|false)`). A function counts
 when its module's file compiled to the end and its routine's list has it with `true`: then, by
@@ -72,6 +72,13 @@ WHAT = {"print": "the routine that prints a line (proofs/GuardPartPrint.v, `prin
         "mnew": "the routine that makes an empty tree for a keyed table (proofs/GuardPartMNew.v, `mnew_ends`, `mnew_halts`: the state it ends in -- forty bytes of the block the allocator answered made zero, the mark and the room written, the block returned -- and the one call made; the allocator answers anything; and that table meets the premise the insertion's frame is under: `new_tab_ok`; the tree is compared UP TO the bytes its instructions start at)"}
 
 
+# Two lists asked of the insert routine's and the put's own candidates (proofs/GuardPartInsStr.v): `true`
+# when the routine's list answers `true` AND the comparison's list answers `true` for that candidate's
+# comparison. A function `true` in one is written to bodies-insstr.tsv / bodies-msetstr.tsv.
+BOTH = {"insstr": 1020, "msetstr": 1021}
+OF = {"ins": "insstr", "mset": "msetstr"}
+
+
 def answers(d, goal):
     """(exit code, {(kind, function): bool}) of one statement file."""
     try:
@@ -85,7 +92,7 @@ def answers(d, goal):
     except OSError:
         text = ""
     out = {}
-    for kind, number in LABEL.items():
+    for kind, number in list(LABEL.items()) + list(BOTH.items()):
         # `= (<number>, [<rows>]) : <type>` with the blanks taken out; a row holds no `]`
         got = re.search(r"=\(%d,\[(.*?)\]\):" % number, text)
         if got:
@@ -105,7 +112,7 @@ def main():
                 roles[(t[0], t[2], int(t[3]))] = t[6]
     tot = collections.Counter()
     base_true = {}                               # goal -> {(kind, function)} answered `true` as shipped
-    outs = {k: open(f"{d}/bodies-{k}.tsv", "w", encoding="utf-8") for k in KINDS}
+    outs = {k: open(f"{d}/bodies-{k}.tsv", "w", encoding="utf-8") for k in list(KINDS) + list(BOTH)}
     for goal in sorted(asked):
         rc, ans = answers(d, goal)
         if rc != "0":
@@ -124,16 +131,26 @@ def main():
                 tot[(kind, "true")] += 1
                 tot[(kind, "true accesses")] += acc
                 outs[kind].write(f"{label}\t{f}\t{acc}\t{k}\t{roles.get((goal, kind, f), '-')}\n")
+                if kind in OF and ans.get((OF[kind], f)) is True:
+                    tot[(OF[kind], "true")] += 1
+                    tot[(OF[kind], "true accesses")] += acc
+                    outs[OF[kind]].write(f"{label}\t{f}\t{acc}\t{k}\t{roles.get((goal, kind, f), '-')}\n")
             else:
                 tot[(kind, "false")] += 1
                 tot[(kind, "false accesses")] += acc
     for o in outs.values():
         o.close()
+    both_line = (f"   of those, the kernel's own list of 'the routine AND its comparison the strings' order' "
+                 f"(proofs/GuardPartInsStr.v, `inss_string`, `msets_string`): the insert routine "
+                 f"{tot[('insstr', 'true')]} of {tot[('ins', 'true')]} function(s), {tot[('insstr', 'true accesses')]} "
+                 f"loads and stores; the put {tot[('msetstr', 'true')]} of {tot[('mset', 'true')]}, "
+                 f"{tot[('msetstr', 'true accesses')]}")
     print(f"== runtime routines whose body HAS A THEOREM on the reference run: {len(asked)} module statement(s)")
     print(f"   accepted {tot['accepted']}; not accepted {tot['not accepted']}; out of time {tot['out of time']}; "
           f"no answer {tot['no answer']}  (accepted: the lists below are the kernel's own computation on the "
           f"module's bytes); functions asked in a module whose statement has no answer: "
           f"{tot['asked in a module with no answer']}")
+    print(both_line)
     for kind in KINDS:
         print(f"   {WHAT[kind]}")
         print(f"      functions asked about: {tot[(kind, 'asked')]}, holding {tot[(kind, 'asked accesses')]} loads and stores")

@@ -145,6 +145,23 @@ def string_keyed(part_roles, part_fns):
     return strung, n_listed, n_str
 
 
+def kernel_strung(d, group):
+    """{routine: {(label, position)}} from <dir>/part/bodies-insstr.tsv and bodies-msetstr.tsv (part_verdicts.py:
+    the functions the kernel's own list answered `true` for), or None when the run did not ask those lists."""
+    out = {}
+    for routine, name in (("ins", "insstr"), ("mset", "msetstr")):
+        path = f"{d}/part/bodies-{name}.tsv"
+        if not os.path.exists(path):
+            return None
+        got = set()
+        for line in open(path, encoding="utf-8"):
+            t = line.rstrip("\n").split("\t")
+            if len(t) >= 4 and t[3].isdigit() and t[0] in group:
+                got.add((t[0], int(t[3])))
+        out[routine] = got
+    return out
+
+
 def main():
     d = sys.argv[1]
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
@@ -1043,11 +1060,26 @@ def main():
                 # in `cmps_all`. Both are the kernel's answers; this script puts the two numbers together.
                 try:
                     strung, n_listed, n_str = string_keyed(part_roles, part_fns)
+                    # The kernel's own list of the same (proofs/GuardPartInsStr.v), when this run asked it: the
+                    # count below is then the kernel's, and the script's joining is printed beside it.
+                    kern = kernel_strung(d, set(labels))
+                    if kern is not None:
+                        joined_ = set(strung)
+                        strung = {key for r_ in ("ins", "mset") for key in kern[r_] if key in part_fns[r_]}
+                        n_str = collections.Counter({r_: len(kern[r_] & part_fns[r_]) for r_ in ("ins", "mset")})
+                        n_listed = collections.Counter({r_: len(part_fns[r_]) for r_ in ("ins", "mset")})
+                        print(f"   THE KERNEL'S OWN LIST of an insert routine (a put) whose comparison is the strings' "
+                              f"order (proofs/GuardPartInsStr.v, `inss_string`, `msets_string`: one row of it gives both "
+                              f"premises of the theorems) is what the next lines count; the script's joining of the two "
+                              f"lists by function number names {len(joined_)} function(s), the kernel's list "
+                              f"{len(strung)}, the same ones: {'yes' if joined_ == strung else 'NO'}")
                     own_s = {key for key in own if (key[0], key[1]) in strung}
                     nine_s = nine_n | own_s
                     print(f"   of rows 1i and 1m, the functions whose comparison is the strings' order (the function called "
-                          f"in the comparison's place is one the kernel answered `true` for in `cmps_all`; two answers of "
-                          f"the kernel's put together by this script): 1i {n_str['ins']} of {n_listed['ins']} function(s), "
+                          f"in the comparison's place is one the kernel answered `true` for in `cmps_all`"
+                          + ("; the kernel's own list, above" if kern is not None else
+                             "; two answers of the kernel's put together by this script")
+                          + f"): 1i {n_str['ins']} of {n_listed['ins']} function(s), "
                           f"1m {n_str['mset']} of {n_listed['mset']}. Of THOSE the theorem says the WHOLE state the routine "
                           f"ends in (GuardPartInsState.v, `ins_state_at`, `mset_state`: the memory and the slot returned are "
                           f"`ins_fun` of the state entered -- for 1m of the table and memory it goes on with, which for a "
