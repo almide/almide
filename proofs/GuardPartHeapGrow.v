@@ -34,6 +34,26 @@
                         list's count asked to be one, as the routine itself
                         asks before it gives the list up).
 
+     module_push8_room_heap
+                        the path the routine takes when the list HAS room
+                        for the eight bytes (it calls nothing): the module's
+                        own execution returns the list, the value written
+                        past its last element and its length eight more,
+                        both inside the list's block; the heap in the
+                        invariant with the same blocks live, every other
+                        live block's bytes as they were, the counts kept.
+                        No premise on the allocator, on `i32.clz` or on the
+                        environment: only the heap's invariant, the list a
+                        live block and its length inside it.
+
+     module_resv_room_heap
+                        the same of the routine that keeps room, when the
+                        list has it: the module's own execution returns the
+                        list and leaves the memory and the globals as they
+                        were (no premise on the heap at all); and on a heap
+                        in the invariant the bytes asked for lie past the
+                        list's last element inside its block.
+
    Both take the live blocks' count words at least one (GuardPartHeapCount.v)
    and leave them so: the old list is not refused for a count of zero, and
    it stays live only with a count still at least one. The floor's global
@@ -471,7 +491,167 @@ Proof.
   apply R4; lia.
 Qed.
 
+(* ══ THE PATH WITH ROOM ════════════════════════════════════════════════ *)
+
+Lemma no_calls_at : forall (tr : trace) q y, calls_at tr q = [] -> ~ In (q, y) tr.
+Proof.
+  intros tr q y H Hin. assert (X : In y (calls_at tr q)).
+  { unfold calls_at. apply in_map_iff. exists (q, y). split; [reflexivity |]. apply filter_In.
+    split; [exact Hin | cbn [fst]; apply Nat.eqb_refl]. }
+  rewrite H in X. destruct X.
+Qed.
+
+(* The routine that appends eight bytes, on a list that has room for them:
+   it calls nothing, writes the value past the last element and the new
+   length, and returns the list. On a heap in the invariant, the list a
+   live block that holds its length: the module's own execution is that,
+   both writes lie inside the list's block, and the heap is in the
+   invariant as it was -- the same blocks live, the lists the same. *)
+Theorem module_push8_room_heap : forall wasm cs f al cp dc,
+  In ((f, al, cp, dc), true) (push8s_all wasm cs) ->
+  forall uo bo tbl Env Tgt B L F p cl path loc mem glo ev,
+    heap_inv B L F mem p -> L (u32 (loc 0), cl) -> 12 + u32 (p8_len mem (loc 0)) <= bsz cl ->
+    p8_full mem (loc 0) = false ->
+    exists tr s' Fu,
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 1 fuel path f (mkC loc [] mem glo ev)
+         = Some (tr, ORet s'))
+      /\ cstk s' = [loc 0] /\ cglo s' = glo
+      /\ cmem s' = p8_put mem (loc 0) (p8_len mem (loc 0)) (loc 1)
+      /\ word (cmem s') (u32 (loc 0) + 4) = u32 (p8_len mem (loc 0)) + 8
+      /\ 12 + (u32 (p8_len mem (loc 0)) + 8) <= bsz cl
+      /\ heap_inv B L F (cmem s') p
+      /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
+      /\ (counted L mem -> counted L (cmem s')).
+Proof.
+  intros wasm cs f al cp dc H.
+  assert (T1 : tab (module_trees wasm) f = Some (push8_tree al cp dc)).
+  { unfold push8s_all in H. cbv zeta in H. apply in_map_iff in H.
+    destruct H as ([[[f' al'] cp'] dc'] & E & _). injection E as -> -> -> -> E.
+    apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. destruct E as [_ E].
+    destruct (tab (module_trees wasm) f) as [t|]; [| discriminate E].
+    apply tree_eqb_eq in E. subst t. reflexivity. }
+  intros uo bo tbl Env Tgt B L F p cl path loc mem glo ev Inv Hl Hfits Hroom.
+  destruct (push8_halts uo bo (Env path) al cp dc (mkC loc [] mem glo ev) eq_refl 64%nat ltac:(lia))
+    as (tr & s' & [Hrun | Hrun]).
+  - pose proof (push8_ends uo bo (Env path) al cp dc 64%nat _ tr _ Hrun eq_refl s' eq_refl) as P.
+    unfold push8_post in P. cbv zeta in P. cbn [cloc cmem cglo cev] in P. rewrite Hroom in P.
+    destruct P as (Eo & _). discriminate Eo.
+  - pose proof (push8_ends uo bo (Env path) al cp dc 64%nat _ tr _ Hrun eq_refl s' eq_refl) as P.
+    unfold push8_post in P. cbv zeta in P. cbn [cloc cmem cglo cev] in P. rewrite Hroom in P.
+    destruct P as (_ & Sst & Sm & Sg & _ & C1 & C2 & C3).
+    assert (He : exec_s uo bo (tab (module_trees wasm)) Env 1 path f (Env path) 64%nat (mkC loc [] mem glo ev)
+                   tr (ORet s')).
+    { cbn [exec_s]. exists (push8_tree al cp dc). split; [exact T1 |]. split; [exact Hrun |].
+      split; [intros q y _ _; apply agree_refl |].
+      intros q x np nr y Hc Hy. exfalso. rewrite push8_calls in Hc. cbn [In] in Hc.
+      destruct Hc as [E | [E | [E | []]]]; injection E as <- _ _ _;
+        [exact (no_calls_at tr _ y C1 Hy) | exact (no_calls_at tr _ y C2 Hy) | exact (no_calls_at tr _ y C3 Hy)]. }
+    destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path f (Env path) 64%nat _ tr _ s' He
+                eq_refl) as (Fu & HF).
+    exists tr, s', Fu. split; [exact HF |]. split; [exact Sst |]. split; [exact Sg |]. split; [exact Sm |].
+    pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
+    destruct (Hib (u32 (loc 0), cl) (or_introl Hl)) as (Hcl0 & Bl & El).
+    unfold bend in El. cbn [fst snd] in Hcl0, Bl, El.
+    pose proof (bsz_range cl Hcl0) as Bcl.
+    pose proof (Hcapw (u32 (loc 0), cl) Hl) as Ecw. cbn [fst snd] in Ecw.
+    pose proof (u32_in (p8_len mem (loc 0))) as Rlen. pose proof (u32_in (loc 0)) as Rl.
+    pose proof (eq_refl : M32 = 4294967296) as EM.
+    assert (Esub : u32 (sub32 (bsz cl - 12) (p8_len mem (loc 0))) = bsz cl - 12 - u32 (p8_len mem (loc 0))).
+    { unfold sub32. rewrite (u32_id (bsz cl - 12)) by lia.
+      rewrite (Z.mod_small (bsz cl - 12 - u32 (p8_len mem (loc 0)))) by lia. apply u32_id. lia. }
+    assert (Hlen8 : u32 (p8_len mem (loc 0)) + 8 <= bsz cl - 12).
+    { unfold p8_full, p8_cap in Hroom. rewrite Ecw, Esub in Hroom. apply Z.ltb_ge in Hroom.
+      change (u32 8) with 8 in Hroom. lia. }
+    assert (Ual : u32 (add32 (loc 0) (p8_len mem (loc 0))) = u32 (loc 0) + u32 (p8_len mem (loc 0))).
+    { unfold add32. rewrite u32_id by (apply Z.mod_pos_bound; lia). apply Z.mod_small. lia. }
+    assert (Out : forall x, ~ (u32 (loc 0) + 4 <= x < u32 (loc 0) + 8) ->
+                    ~ (u32 (loc 0) + 12 <= x < u32 (loc 0) + bsz cl) -> cmem s' x = mem x).
+    { intros x X1 X2. rewrite Sm. unfold p8_put. rewrite stored_out by lia.
+      rewrite stored_out by (rewrite Ual; lia). reflexivity. }
+    split.
+    { rewrite Sm. unfold p8_put. rewrite word_set_u32. unfold add32. change (u32 8) with 8.
+      rewrite u32_id by (apply Z.mod_pos_bound; lia). apply Z.mod_small. lia. }
+    split; [lia |].
+    split.
+    { apply (heap_inside B L F mem _ p (u32 (loc 0), cl) Inv Hl).
+      intros x X1 X2. unfold bend in X2. cbn [fst snd] in X1, X2. apply Out; lia. }
+    assert (Away : forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a).
+    { intros b a Hb Nb Ha.
+      destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O]; [contradiction |].
+      unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha. apply Out; lia. }
+    split; [exact Away |].
+    intros Hcn b Hb.
+    destruct (Hoff b (u32 (loc 0), cl) (or_introl Hb) (or_introl Hl)) as [E | O].
+    + subst b. cbn [fst]. rewrite (word_ext (cmem s') mem (u32 (loc 0))); [exact (Hcn _ Hl) |].
+      intros x Hx. apply Out; lia.
+    + assert (Nb : b <> (u32 (loc 0), cl)).
+      { intros E. subst b. unfold off, bend in O. cbn [fst snd] in O. lia. }
+      destruct (Hib b (or_introl Hb)) as (Cb & _ & _). pose proof (bsz_range (snd b) Cb) as Sb.
+      rewrite (word_ext (cmem s') mem (fst b)); [exact (Hcn b Hb) |].
+      intros x Hx. apply (Away b x Hb Nb). unfold bend. lia.
+Qed.
+
+(* The routine that keeps room for more, on a list that has it: it calls
+   nothing and writes nothing, and returns the list. So the module's own
+   execution is that from ANY state -- no premise on the heap -- and on a
+   heap in the invariant, the list a live block that holds its length, the
+   bytes asked for lie past its last element inside its block. *)
+Theorem module_resv_room_heap : forall wasm cs f al cp ex dc g,
+  In ((f, al, cp, ex, dc, g), true) (resvs_all wasm cs) ->
+  forall uo bo tbl Env Tgt path loc mem glo ev,
+    rv_short mem (loc 0) (loc 1) = false ->
+    exists tr s' Fu,
+      (forall fuel, (Fu <= fuel)%nat ->
+         mfun uo bo (tab (module_trees wasm)) tbl Env Tgt 1 fuel path f (mkC loc [] mem glo ev)
+         = Some (tr, ORet s'))
+      /\ cstk s' = [loc 0] /\ cglo s' = glo /\ cmem s' = mem
+      /\ (forall B L F p cl, heap_inv B L F mem p -> L (u32 (loc 0), cl) ->
+            12 + u32 (rv_len mem (loc 0)) <= bsz cl ->
+            12 + u32 (rv_len mem (loc 0)) + u32 (loc 1) <= bsz cl).
+Proof.
+  intros wasm cs f al cp ex dc g H.
+  assert (T1 : tab (module_trees wasm) f = Some (resv_tree al cp ex dc g)).
+  { unfold resvs_all in H. cbv zeta in H. apply in_map_iff in H.
+    destruct H as ([[[[[f' al'] cp'] ex'] dc'] g'] & E & _). injection E as -> -> -> -> -> -> E.
+    apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. destruct E as [_ E].
+    destruct (tab (module_trees wasm) f) as [t|]; [| discriminate E].
+    apply tree_eqb_eq in E. subst t. reflexivity. }
+  intros uo bo tbl Env Tgt path loc mem glo ev Hroom.
+  destruct (resv_halts uo bo (Env path) al cp ex dc g (mkC loc [] mem glo ev) eq_refl 63%nat ltac:(lia))
+    as (tr & o & Hrun & Ho).
+  pose proof (resv_ends uo bo (Env path) al cp ex dc g 63%nat _ tr o Hrun eq_refl Ho) as P.
+  unfold resv_post in P. cbv zeta in P. cbn [cloc cmem cglo cev] in P. rewrite Hroom in P.
+  destruct P as (C1 & C2 & C3 & C4 & s' & -> & Sst & Sm & Sg & _).
+  assert (He : exec_s uo bo (tab (module_trees wasm)) Env 1 path f (Env path) 63%nat (mkC loc [] mem glo ev)
+                 tr (ORet s')).
+  { cbn [exec_s]. exists (resv_tree al cp ex dc g). split; [exact T1 |]. split; [exact Hrun |].
+    split; [intros q y _ _; apply agree_refl |].
+    intros q x np nr y Hc Hy. exfalso. rewrite resv_calls in Hc. cbn [In] in Hc.
+    destruct Hc as [E | [E | [E | [E | []]]]]; injection E as <- _ _ _;
+      [exact (no_calls_at tr _ y C1 Hy) | exact (no_calls_at tr _ y C2 Hy) | exact (no_calls_at tr _ y C3 Hy)
+      | exact (no_calls_at tr _ y C4 Hy)]. }
+  destruct (exec_s_mfun uo bo (tab (module_trees wasm)) tbl Env Tgt _ path f (Env path) 63%nat _ tr _ s' He
+              eq_refl) as (Fu & HF).
+  exists tr, s', Fu. split; [exact HF |]. split; [exact Sst |]. split; [exact Sg |]. split; [exact Sm |].
+  intros B L F p cl Inv Hl Hfits.
+  pose proof Inv as (HB0 & Hp1 & Hp2 & Hib & Hoff & Hlf & Hch & Hcapw).
+  destruct (Hib (u32 (loc 0), cl) (or_introl Hl)) as (Hcl0 & Bl & El).
+  unfold bend in El. cbn [fst snd] in Hcl0, Bl, El.
+  pose proof (bsz_range cl Hcl0) as Bcl.
+  pose proof (Hcapw (u32 (loc 0), cl) Hl) as Ecw. cbn [fst snd] in Ecw.
+  pose proof (u32_in (rv_len mem (loc 0))) as Rlen. pose proof (u32_in (loc 0)) as Rl.
+  pose proof (u32_in (loc 1)) as Rn.
+  pose proof (eq_refl : M32 = 4294967296) as EM.
+  assert (Esub : u32 (sub32 (bsz cl - 12) (rv_len mem (loc 0))) = bsz cl - 12 - u32 (rv_len mem (loc 0))).
+  { unfold sub32. rewrite (u32_id (bsz cl - 12)) by lia.
+    rewrite (Z.mod_small (bsz cl - 12 - u32 (rv_len mem (loc 0)))) by lia. apply u32_id. lia. }
+  unfold rv_short, rv_cap in Hroom. rewrite Ecw, Esub in Hroom. apply Z.ltb_ge in Hroom. lia.
+Qed.
+
 Print Assumptions newcap_room.
 Print Assumptions module_push8_heap.
 Print Assumptions rv_newcap_room.
 Print Assumptions module_resv_heap.
+Print Assumptions module_push8_room_heap.
+Print Assumptions module_resv_room_heap.
