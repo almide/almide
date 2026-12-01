@@ -347,7 +347,8 @@ def write(path, data, cs):
                               (1014, "a_hput"), (1015, "a_hget"), (1016, "a_chars"), (1017, "a_kread"),
                               (1018, "a_shash"), (1019, "a_mnew"), (1020, "a_insstr"), (1021, "a_msetstr"),
                               (1022, "a_msetheap"), (1023, "a_push8heap"), (1024, "a_resvheap"),
-                              (1025, "a_mnewheap"), (1026, "a_concatheap")):
+                              (1025, "a_mnewheap"), (1026, "a_concatheap"), (1027, "a_roomask"),
+                              (1028, "a_roomcount")):
             o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 
@@ -457,6 +458,32 @@ def main():
                                 break
                     if fns and changed == len(fns):
                         write(f"{out}/{goal}_M{tag}.v", bytes(b), cs)
+                # a caller of the routine that makes an empty keyed table (`_M42`): in ONE function that calls each
+                # candidate with the room `the count, or 16` (GuardPartRoomAsk.v's `ask_a`), the first `i32.const 16`
+                # made `i32.const 0`, every other byte as it shipped. Written only when every candidate has such a
+                # caller.
+                mns = sorted({f for kind, _k, f, _i, _d1, _d2 in cs if kind == "mnew"})
+                b = bytearray(data)
+                changed = 0
+                for g in mns:
+                    done = False
+                    for j in range(len(m.bodies)):
+                        try:
+                            body = W.instructions(m, j)
+                        except Exception:
+                            continue
+                        for i, x in enumerate(body):
+                            if (x.op == 0x10 and x.imm == g and i >= 5 and body[i - 1].op == 0x1B
+                                    and (body[i - 5].op, body[i - 5].imm) == (0x41, 16)
+                                    and body[i - 5].end - body[i - 5].at == 2):
+                                b[body[i - 5].end - 1] = 0x00
+                                done = True
+                                break
+                        if done:
+                            break
+                    changed += 1 if done else 0
+                if mns and changed == len(mns):
+                    write(f"{out}/{goal}_M42.v", bytes(b), cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 

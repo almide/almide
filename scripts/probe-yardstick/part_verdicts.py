@@ -100,11 +100,17 @@ def answers(d, goal):
     except OSError:
         text = ""
     out = {}
-    for kind, number in list(LABEL.items()) + list(BOTH.items()):
+    for kind, number in list(LABEL.items()) + list(BOTH.items()) + [("roomask", 1027)]:
         # `= (<number>, [<rows>]) : <type>` with the blanks taken out; a row holds no `]`
         got = re.search(r"=\(%d,\[(.*?)\]\):" % number, text)
         if got:
             out.update({(kind, int(m.group(1))): m.group(2) == "true" for m in ROW.finditer(got.group(1))})
+    # GuardPartRoomAsk.v's count, per candidate for the routine that makes an empty keyed table: the functions
+    # that call it with the room `the count, or 16`, with `half of the hash index's capacity`, and otherwise
+    got = re.search(r"=\(1028,\[(.*?)\]\):", text)
+    if got:
+        for m in re.finditer(r"\((\d+),\((\d+)(?:%nat)?,(\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)", got.group(1)):
+            out[("roomcount", int(m.group(1)))] = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
     return rc, out
 
 
@@ -130,6 +136,17 @@ def main():
             continue
         tot["accepted"] += 1
         base_true[goal] = {kf for kf, v in ans.items() if v is True}
+        for label, kind, f, k, acc in asked[goal]:
+            if kind == "mnew":
+                tot[("roomask", "asked")] += 1
+                if ans.get(("roomask", f)) is True:
+                    tot[("roomask", "true")] += 1
+                elif ans.get(("roomask", f)) is False:
+                    tot[("roomask", "false")] += 1
+                a_, b_, c_ = ans.get(("roomcount", f), (0, 0, 0))
+                tot[("roomask", "callers a")] += a_
+                tot[("roomask", "callers b")] += b_
+                tot[("roomask", "callers other")] += c_
         for label, kind, f, k, acc in asked[goal]:
             tot[(kind, "asked")] += 1
             tot[(kind, "asked accesses")] += acc
@@ -173,6 +190,15 @@ def main():
                       f"{tot[(hk, 'true accesses')]} loads and stores" for kind, hk in HEAP_OF.items())
           + f"; the put in both its list and the strings' order's: {tot[('msetstr+heap', 'true')]}, "
           f"{tot[('msetstr+heap', 'true accesses')]}")
+    print("   and what is passed to the routine that makes an empty keyed table (proofs/GuardPartRoomAsk.v, "
+          "`rooms_asked`: `true` when every function of the module that calls the candidate does so right after one of "
+          "two heads -- `the count of entries, or 16 when that is at most 16`, or `half of the word at +16 of a hash "
+          "index, and one` -- and nowhere else; then `rooms_asked_sound`: at every such call the room passed is at "
+          "least 16, or that half): "
+          f"{tot[('roomask', 'true')]} of {tot[('roomask', 'asked')]} candidate(s) `true`, "
+          f"{tot[('roomask', 'false')]} `false`; functions that call one with the first head "
+          f"{tot[('roomask', 'callers a')]}, with the second {tot[('roomask', 'callers b')]}, "
+          f"otherwise {tot[('roomask', 'callers other')]}")
     for kind in KINDS:
         print(f"   {WHAT[kind]}")
         print(f"      functions asked about: {tot[(kind, 'asked')]}, holding {tot[(kind, 'asked accesses')]} loads and stores")
@@ -233,6 +259,25 @@ def main():
                             c[(hk, what, "own")] += 1
                     else:
                         c[(hk, what, "no answer")] += 1
+                continue
+            if j == "42":
+                # a caller of the routine that makes an empty keyed table passes `the count, or 0` in place of
+                # `the count, or 16`: the room list, `true` as shipped, must be `false` -- and the routine's own
+                # list still `true` (the refusal is the caller's)
+                for _label, kind, f, _k, _acc in asked.get(base, []):
+                    if kind != "mnew" or ("roomask", f) not in base_true.get(base, set()):
+                        continue
+                    c[("roomask", "caller", "made")] += 1
+                    if rc != "0":
+                        c[("roomask", "caller", "no answer")] += 1
+                    elif ans.get(("roomask", f)) is True:
+                        c[("roomask", "caller", "still")] += 1
+                    elif ans.get(("roomask", f)) is False:
+                        c[("roomask", "caller", "refused")] += 1
+                        if ans.get(("mnew", f)) is True:
+                            c[("roomask", "caller", "own")] += 1
+                    else:
+                        c[("roomask", "caller", "no answer")] += 1
                 continue
             for _label, kind, f, _k, _acc in asked.get(base, []):
                 if not j.isdigit():
@@ -322,6 +367,16 @@ def main():
         bad += heaped
         if kept != kept_asked:
             bad += 1
+        print("== and a caller of the routine that makes an empty keyed table: in ONE function that calls each candidate "
+              "with the room `the count, or 16`, the first 16 made 0, every other byte as it shipped; asked of the rows "
+              "of the room list the kernel answered `true` for in the module as it shipped")
+        print(f"   {'made':>6} {'refused':>8} {'STILL TRUE':>11} {'no answer':>10} "
+              f"{'refused with the routine own list still true':>46}")
+        if c[("roomask", "caller", "made")]:
+            print(f"   {c[('roomask', 'caller', 'made')]:>6} {c[('roomask', 'caller', 'refused')]:>8} "
+                  f"{c[('roomask', 'caller', 'still')]:>11} {c[('roomask', 'caller', 'no answer')]:>10} "
+                  f"{c[('roomask', 'caller', 'own')]:>46}")
+        bad += c[("roomask", "caller", "still")]
         # A control the kernel did not answer is not a control that was refused: the run stops unless
         # every change made was refused.
         made = sum(n for (k, name, what), n in c.items() if what == "made")

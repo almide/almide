@@ -34,7 +34,13 @@
    (GuardPartConcatHeap.v): the routine's own list AND the allocator's body
    (for the first two, also: the function the old list is given up with is
    the routine that takes one from a block's count, GuardPartDec.v, and the
-   function THAT calls last is the free routine). *)
+   function THAT calls last is the free routine).
+
+   `a_roomask` and `a_roomcount` are GuardPartRoomAsk.v's lists, asked of the
+   functions that are candidates for the routine that makes an empty keyed
+   table: whether every function of the module that calls the candidate
+   passes it the room one of the two known heads computes, and how many
+   functions call it with each head (and how many otherwise). *)
 
 From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -44,7 +50,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
-  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap.
+  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -74,7 +80,9 @@ Record answers : Type := mkA {
   a_push8heap : list (pcand8 * bool);
   a_resvheap : list (rcand * bool);
   a_mnewheap : list (ncand * bool);
-  a_concatheap : list (Z * Z * bool)
+  a_concatheap : list (Z * Z * bool);
+  a_roomask : list (Z * bool);
+  a_roomcount : list (Z * (nat * nat * nat))
 }.
 
 Section Once.
@@ -241,7 +249,7 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q))
       (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) (msets_heap_mt MT (q_mset q))
       (push8s_heap_mt MT (q_push8 q)) (resvs_heap_mt MT (q_resv q)) (mnews_heap_mt MT (q_mnew q))
-      (concats_heap_mt MT (q_concat q)).
+      (concats_heap_mt MT (q_concat q)) (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q))).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -303,9 +311,16 @@ Proof. reflexivity. Qed.
 Theorem all_concatheap : forall wasm q, a_concatheap (all_of wasm q) = concats_heap wasm (q_concat q).
 Proof. reflexivity. Qed.
 
+Theorem all_roomask : forall wasm q, a_roomask (all_of wasm q) = rooms_asked wasm (map fst (q_mnew q)).
+Proof. reflexivity. Qed.
+
+Theorem all_roomcount : forall wasm q, a_roomcount (all_of wasm q) = room_counts wasm (map fst (q_mnew q)).
+Proof. reflexivity. Qed.
+
 Print Assumptions all_print.
 Print Assumptions all_bal.
 Print Assumptions all_ins.
 Print Assumptions all_shash.
 Print Assumptions all_mnew.
 Print Assumptions all_insstr.
+Print Assumptions all_roomask.
