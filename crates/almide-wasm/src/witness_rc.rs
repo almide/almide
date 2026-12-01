@@ -33,9 +33,9 @@ pub enum DropItem {
     /// At every place from the payload, `stride` apart, below the payload's
     /// length: each `(offset from the place, routine)`.
     Elems(u32, Vec<(u32, u32)>),
-    /// Under the index side table's flag: the block's entry cleared by the
-    /// routine.
-    Side(u32),
+    /// Under the index side table's flag (that global, as emitted): the
+    /// block's entry cleared by the routine.
+    Side(u32, u32),
 }
 
 #[derive(Default)]
@@ -261,13 +261,17 @@ pub(crate) fn drop_layout(f: u32, items: Vec<DropItem>) {
 /// 1,<offset>,<routine>                         the word at block+offset, to the routine
 /// 2,<tag offset>,<tag>,<n>,(<offset>,<routine>)*   under `word at block+tag offset == tag`
 /// 3,<stride>,<n>,(<offset>,<routine>)*         at every place of the payload, stride apart
-/// 4,<routine>                                  the index side table's entry, cleared
+/// 4,<global>,<routine>                         under that global, the index side table's entry cleared
 /// ```
 ///
 /// `-` is a routine that hands nothing on. Routines are shipped function
-/// indices; a routine that did not ship, or that names one that did not, has
-/// no token.
-pub(crate) fn drop_layouts(layouts: &[(u32, Vec<DropItem>)], ship: impl Fn(u32) -> Option<u32>) -> String {
+/// indices and the global its shipped index; a routine that did not ship, or
+/// that names a routine or a global with no shipped index, has no token.
+pub(crate) fn drop_layouts(
+    layouts: &[(u32, Vec<DropItem>)],
+    ship: impl Fn(u32) -> Option<u32>,
+    ship_global: impl Fn(u32) -> Option<u32>,
+) -> String {
     let pairs = |fs: &[(u32, u32)]| -> Option<Vec<String>> {
         let mut out = vec![fs.len().to_string()];
         for &(off, dec) in fs {
@@ -290,7 +294,9 @@ pub(crate) fn drop_layouts(layouts: &[(u32, Vec<DropItem>)], ship: impl Fn(u32) 
                     acc.extend(["3".to_string(), stride.to_string()]);
                     acc.extend(pairs(fs)?);
                 }
-                DropItem::Side(clear) => acc.extend(["4".to_string(), ship(*clear)?.to_string()]),
+                DropItem::Side(flag, clear) => {
+                    acc.extend(["4".to_string(), ship_global(*flag)?.to_string(), ship(*clear)?.to_string()])
+                }
             }
             Some(acc)
         });

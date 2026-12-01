@@ -219,7 +219,25 @@ fn records_inner(
                     .and_then(|d| fmap.get(d as usize).copied().flatten())
                     .map(|j| j + si)
             };
-            format!("droplayouts {}\n", super::rc::drop_layouts(&rc_layouts, ship))
+            // A side item's flag global as it ships (the prune renumbers
+            // globals): its emitted index through the renumbering read off
+            // the paired bodies -- the located ones, and each recorded
+            // routine's own.
+            let mut globals = locate.globals.clone();
+            let (em, sh) = (bodies(emitted)?, bodies(shipped)?);
+            for (f, items) in &rc_layouts {
+                if !items.iter().any(|it| matches!(it, super::rc::DropItem::Side(..))) {
+                    continue;
+                }
+                let paired = post_declare(*f, &decls.stubs, ei).checked_sub(ei).and_then(|i| {
+                    let j = fmap.get(i as usize).copied().flatten()?;
+                    Some((em.get(i as usize)?, sh.get(j as usize)?))
+                });
+                if let Some(((eraw, _), (sraw, _))) = paired {
+                    let _ = align(eraw, sraw, &mut globals);
+                }
+            }
+            format!("droplayouts {}\n", super::rc::drop_layouts(&rc_layouts, ship, |g| globals.get(&g).copied()))
         }
         }
     };

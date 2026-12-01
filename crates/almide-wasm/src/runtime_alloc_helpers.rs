@@ -82,9 +82,12 @@ pub(crate) fn drop_layout_of(h: &Helper) -> Option<Vec<crate::witness::rc::DropI
     use crate::witness::rc::DropItem;
     Some(match h {
         Helper::DropList { elem_dec } => vec![DropItem::Elems(4, vec![(0, *elem_dec)])],
-        Helper::DropMapSpine { side_clear } => vec![DropItem::Side(*side_clear)],
+        Helper::DropMapSpine { side_clear } => vec![DropItem::Side(crate::G_MAPIDX, *side_clear)],
         Helper::DropEntries { stride, slots, side_clear } => {
-            vec![DropItem::Elems(*stride, slots.iter().flatten().copied().collect()), DropItem::Side(*side_clear)]
+            vec![
+                DropItem::Elems(*stride, slots.iter().flatten().copied().collect()),
+                DropItem::Side(crate::G_MAPIDX, *side_clear),
+            ]
         }
         Helper::DropEnv { slots } => drop_shape_items(slots, None),
         Helper::DropCell { elem_dec } => {
