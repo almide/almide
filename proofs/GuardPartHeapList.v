@@ -120,7 +120,7 @@ Theorem module_push8_live : forall wasm cs f al cp dc,
       /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp dc H.
-  destruct (module_push8_heap wasm cs f al cp dc H) as (ta & gl & gd & Ta & Hgl & Full).
+  destruct (module_push8_heap wasm cs f al cp dc H) as (ta & gl & gd & Ta & Hgl & _ & Full).
   assert (Hw : In ((f, al, cp, dc), true) (push8s_all wasm [(f, al, cp, dc)])).
   { pose proof H as H0. unfold push8s_heap in H0. apply in_map_iff in H0.
     destruct H0 as ([[[f' al'] cp'] dc'] & E & _). injection E as -> -> -> -> E.
@@ -203,7 +203,7 @@ Theorem module_resv_live : forall wasm cs f al cp ex dc g,
       /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp ex dc g H.
-  destruct (module_resv_heap wasm cs f al cp ex dc g H) as (ta & gl & gd & Ta & Hgl & Full).
+  destruct (module_resv_heap wasm cs f al cp ex dc g H) as (ta & gl & gd & Ta & Hgl & _ & Full).
   assert (Hw : In ((f, al, cp, ex, dc, g), true) (resvs_all wasm [(f, al, cp, ex, dc, g)])).
   { pose proof H as H0. unfold resvs_heap in H0. apply in_map_iff in H0.
     destruct H0 as ([[[[[f' al'] cp'] ex'] dc'] g'] & E & _). injection E as -> -> -> -> -> -> E.
@@ -220,7 +220,7 @@ Proof.
     destruct (Full uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl ltac:(rewrite Ul; exact Hin)
                 Hshort Hsh Hcn Hov Hcl Hrm)
       as (c2 & r & d & tr & s' & Fu & F' & HF & Sst & R1 & R3 & Hc2 & Hfit2 & _ & InvF & _ & Hlive & Hkeep & CntF
-          & Hlow).
+          & Hlow & _).
     rewrite Ul in R1, R3, Hfit2.
     exists d, tr, (ONext s'), s', Fu, r, c2,
       (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))), F'.

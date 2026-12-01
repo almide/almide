@@ -26,6 +26,11 @@
                         word is as it was, and its count word is as it was
                         (under the floor) or one less.
 
+     rv_newcap_fits     asked for fewer than 2^30 bytes of room, the capacity
+                        it asks the allocator for holds the list and that
+                        room (`module_resv_heap`'s last line: the block
+                        answered has the room asked for). From 2^30 on the
+                        routine's shift wraps and NOTHING IS SAID of the room.
      rv_newcap_room     the capacity the routine that keeps room asks for
                         (four times the bytes wanted, at least twice the
                         old) holds the old list's bytes.
@@ -155,7 +160,7 @@ Qed.
 
 Theorem module_push8_heap : forall wasm cs f al cp dc,
   In ((f, al, cp, dc), true) (push8s_heap wasm cs) ->
-  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
+  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\ floor_of wasm dc gd /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) ->
@@ -189,7 +194,7 @@ Theorem module_push8_heap : forall wasm cs f al cp dc,
       /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
 Proof.
   intros wasm cs f al cp dc H.
-  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & _ & Runs).
+  destruct (push8s_heap_strict wasm cs f al cp dc H) as (ta & gd & Ta & Fl & Runs).
   destruct (push8s_heap_grown wasm cs f al cp dc H) as (ta' & Ta' & Grown).
   rewrite Ta in Ta'. injection Ta' as <-.
   assert (Ea : alloc_shape (module_trees wasm) al = true).
@@ -200,7 +205,7 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |].
+  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |]. split; [exact Fl |].
   intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hfits Hfull Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].
@@ -473,9 +478,30 @@ Proof.
   - rewrite Tw. lia.
 Qed.
 
+(* And it holds what was asked for, when that is below 2^30 (the routine
+   shifts the number asked two bits left in 32: from 2^30 on that wraps, and
+   the capacity it asks the allocator for can be less than the room asked). *)
+Lemma rv_newcap_fits : forall m l n cap, rv_cap m l = cap -> 0 <= cap <= 65524 ->
+  u32 (rv_len m l) <= cap -> u32 n < 1073741824 ->
+  u32 (rv_len m l) + u32 n <= u32 (rv_newcap m l n).
+Proof.
+  intros m l n cap Ecap Hcap Hlen Hn.
+  pose proof (eq_refl : M32 = 4294967296) as EM.
+  pose proof (GuardPartAsks.twice_is cap ltac:(lia)) as T.
+  replace (cap <? H31) with true in T by (symmetry; apply Z.ltb_lt; unfold H31; lia).
+  assert (Tw : u32 (rv_twice m l) = 2 * cap) by (unfold rv_twice; rewrite Ecap; exact T).
+  assert (S4 : u32 (shl32 n 2) = 4 * u32 n).
+  { unfold shl32. change (2 ^ (u32 2 mod 32)) with 4. pose proof (u32_in n) as Rn.
+    unfold u32 at 1. rewrite Z.mod_mod by (rewrite EM; lia). rewrite Z.mod_small by lia. lia. }
+  unfold rv_newcap, rv_small. rewrite Tw, S4.
+  destruct (2 * cap <? 4 * u32 n) eqn:Es.
+  - apply Z.ltb_lt in Es. rewrite S4. lia.
+  - apply Z.ltb_ge in Es. rewrite Tw. lia.
+Qed.
+
 Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
   In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) ->
-  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\
+  exists ta gl gd, tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\ floor_of wasm dc gd /\
   forall uo bo tbl Env Tgt, clz_means uo ->
   forall B L F cl path loc mem glo ev,
     heap_inv B L F mem (u32 (glo gl)) -> L (u32 (loc 0), cl) ->
@@ -505,10 +531,11 @@ Theorem module_resv_heap : forall wasm cs f al cp ex dc g,
       /\ (forall b, L b -> off (u32 r, c2) b)
       /\ (forall b a, L b -> b <> (u32 (loc 0), cl) -> fst b <= a < bend b -> cmem s' a = mem a)
       /\ counted (after_list L (u32 r, c2) (u32 (loc 0), cl) (list_gone (cglo s') gd mem (loc 0))) (cmem s')
-      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x).
+      /\ (forall x, x < B -> ~ (48 <= x < 100) -> cmem s' x = mem x)
+      /\ (u32 (loc 1) < 1073741824 -> 12 + u32 (rv_len mem (loc 0)) + u32 (loc 1) <= bsz c2).
 Proof.
   intros wasm cs f al cp ex dc g H.
-  destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & _ & Runs).
+  destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & Fl & Runs).
   destruct (resvs_heap_grown wasm cs f al cp ex dc g H) as (ta' & Ta' & Grown).
   rewrite Ta in Ta'. injection Ta' as <-.
   assert (Ea : alloc_shape (module_trees wasm) al = true).
@@ -519,7 +546,7 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-.
   destruct (alloc_shape_at wasm al Ea) as (_ & ta' & Ta' & Aw).
   rewrite Ta in Ta'. injection Ta' as <-.
-  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |].
+  exists ta, gl, gd. split; [exact Ta |]. split; [exact Hgl |]. split; [exact Fl |].
   intros uo bo tbl Env Tgt Hclz B L F cl path loc mem glo ev Inv Hl Hfits Hshort Hsh Hcn Hov Hcl Hrm.
   pose proof (eq_refl : M32 = 4294967296) as EM.
   destruct (counted_dec mem (loc 0) (Hcn (u32 (loc 0), cl) Hl)) as [Hcnt _].
@@ -645,10 +672,14 @@ Proof.
     unfold off, bend in O. cbn [fst snd] in O. unfold bend in Ha.
     apply R4; lia. }
   split; [rewrite Sgg; exact CntF |].
-  intros x Hx Nh.
-  pose proof Inv1 as (_ & _ & _ & Hib1 & _).
-  destruct (Hib1 (u32 r, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
-  apply R4; lia.
+  split.
+  { intros x Hx Nh.
+    pose proof Inv1 as (_ & _ & _ & Hib1 & _).
+    destruct (Hib1 (u32 r, c2) (or_introl (or_introl eq_refl))) as (_ & Br & _). cbn [fst] in Br.
+    apply R4; lia. }
+  intros Hasked.
+  pose proof (rv_newcap_fits mem (loc 0) (loc 1) (bsz cl - 12) Ecap ltac:(lia) ltac:(lia) Hasked) as Hf.
+  lia.
 Qed.
 
 (* ══ THE PATH WITH ROOM ════════════════════════════════════════════════ *)
@@ -951,6 +982,7 @@ Print Assumptions newcap_room.
 Print Assumptions module_push8_heap.
 Print Assumptions module_push8_static_heap.
 Print Assumptions rv_newcap_room.
+Print Assumptions rv_newcap_fits.
 Print Assumptions module_resv_heap.
 Print Assumptions module_resv_static_heap.
 Print Assumptions mbyte_stored.
