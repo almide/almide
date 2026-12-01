@@ -50,6 +50,31 @@
        one page more ends in a state where the engine, at the end of its
        memory, traps (`mod_whys` under `pages (n + 1)`).
 
+   WHY THERE IS NO STATE (`why_deep`, `mod_deep`). Inside `mfun` a call
+   whose callee has no state -- it trapped, ran out of fuel, was out of
+   depth -- is a TRAP of the caller: so "no state where the engine trapped"
+   would count a callee out of fuel as agreement. `why_deep` follows the
+   failed calls DOWN to the function they end in: 1 when that function's own
+   run ends in a trap at an instruction that is no call, 2 when fuel ran out
+   there, 3 when depth did or the function has no tree, 4 otherwise (a call
+   that failed though its callee ended; a call through the table). A test's
+   statement asks every case to be a state or 1 (`deep_clean`), and the STEP
+   at which each case has no state to be the step the engine trapped at
+   (`deep_steps`, against what the script reads off the engine's runs of
+   every shorter list of the same steps).
+
+   A MEMORY THAT GROWS (`grows`, `run_gsteps`, `mod_all_g`). The tests above
+   run in a memory that may not grow, so the allocator's `memory.grow` only
+   ever fails in them. Here the module's memory may grow, and a call's
+   environment answers that it does: `memory.size` is the pages there are,
+   `memory.grow` answers that size (it did not fail) and hands back THE
+   MEMORY THE CALL WAS ENTERED WITH -- GuardPartHeapAlloc.v's premise
+   `al_room`, second half, for a call that has written nothing before its
+   allocator grows. How many pages there are is not the model's to know: the
+   script says it after a step (`GPages`), the kernel folds what it was told
+   and the engine folds its own `memory.size` at that place, so a told
+   number the engine's memory does not have is a disagreement.
+
    NOT A THEOREM about engines: a test, over the modules and the steps the
    script chose. *)
 
@@ -218,6 +243,162 @@ Definition count_why (w : Z) (p : list Z) : Z := Z.of_nat (length (filter (fun v
 Definition all_none (a : list (option Z)) : bool :=
   forallb (fun x => match x with None => true | Some _ => false end) a.
 
+(* ── why there is no state, followed down the calls ── *)
+
+Definition last_ev (tr : trace) : option (nat * cst) :=
+  match rev tr with e :: _ => Some e | [] => None end.
+
+Fixpoint why_deep (E : orc) (trees : Z -> option (list node)) (d fuel : nat) (path : list nat) (f : Z)
+                  (s0 : cst) : Z :=
+  match d with
+  | O => 3
+  | S d' =>
+      match mfun uo_real bo_real trees [] (fun _ => E) (fun _ _ => 0) (S d') fuel path f s0 with
+      | None => 3
+      | Some (_, OFuel) => 2
+      | Some (tr, OTrap) =>
+          match last_ev tr, trees f with
+          | Some (pos, y), Some tree =>
+              match List.find (fun c => Nat.eqb (fst (fst (fst c))) pos) (calls tree) with
+              | Some (_, x, np, _) =>
+                  if 0 <=? x then
+                    match trees x with
+                    | Some _ =>
+                        let w := why_deep E trees d' fuel (cev y :: path) x (frame np y) in
+                        if w =? 0 then 4 else w
+                    | None => 4
+                    end
+                  else 4
+              | None => 1
+              end
+          | _, _ => 4
+          end
+      | Some _ => 0
+      end
+  end.
+
+(* How a list of steps ends: (0, -1) in a state; else the reason of the step
+   that has none, followed down, and that step's number. *)
+Fixpoint steps_deep (E : orc) (trees : Z -> option (list node)) (d fuel : nat) (steps : list sstep) (k : Z)
+                    (res : list Z) (m g : Z -> Z) : Z * Z :=
+  match steps with
+  | [] => (0, -1)
+  | SCall f args nres :: r =>
+      let s0 := mkC (args_loc (map (sval res) args)) [] m g 0%nat in
+      match mfun uo_real bo_real trees [] (fun _ => E) (fun _ _ => 0) d fuel [] f s0 with
+      | Some (_, o) =>
+          match end_state o with
+          | Some sf => steps_deep E trees d fuel r (k + 1) (res ++ firstn nres (cstk sf)) (cmem sf) (cglo sf)
+          | None => (why_deep E trees d fuel [] f s0, k)
+          end
+      | None => (3, k)
+      end
+  | SStore a off v :: r =>
+      steps_deep E trees d fuel r (k + 1) res (mstore m 4 (u32 (sval res a) + off) (sval res v)) g
+  | SGlo x v :: r => steps_deep E trees d fuel r (k + 1) res m (set_glo g x (sval res v))
+  end.
+
+Definition mod_deep (told : Z) (d fuel : nat) (wasm img : list Z) (glos : list (Z * Z))
+                    (cases : list (list sstep)) : list (Z * Z) :=
+  let T := module_trees wasm in
+  let im := image_of img in
+  map (fun steps => steps_deep (pages told) (tab T) d fuel steps 0 [] (rbyte im) (rlook glos)) cases.
+
+(* Every case a state, or a trap at an instruction that is no call. *)
+Definition deep_clean (l : list (Z * Z)) : bool := forallb (fun p => (fst p =? 0) || (fst p =? 1)) l.
+
+Definition deep_steps (l : list (Z * Z)) : list Z := map snd l.
+
+Definition count_deep (w : Z) (l : list (Z * Z)) : Z := Z.of_nat (length (filter (fun p => fst p =? w) l)).
+
+(* The places at which two lists of numbers differ. *)
+Fixpoint differ_z (a b : list Z) : Z :=
+  match a, b with
+  | x :: a', y :: b' => (if x =? y then 0 else 1) + differ_z a' b'
+  | [], [] => 0
+  | _, _ => 1000000
+  end.
+
+(* What a test's statement asks of the reasons and the steps, computed once:
+   no case out of fuel or depth anywhere down its calls, and no state at the
+   step the engine trapped at (`es`: that step a case, -1 where it did not
+   trap). *)
+Definition deep_ok (l : list (Z * Z)) (es : list Z) : bool := deep_clean l && list_eqb (deep_steps l) es.
+
+(* What the control's statement asks of the exchanged module's numbers `x`:
+   they are the engine's for that module (`swapped`), and not all the numbers
+   of the module as it shipped (`engine`). *)
+Definition ctl_ok (x swapped engine : list (option Z)) : bool := same_t x swapped && (0 <? differ_t x engine).
+
+
+(* ── a memory that grows ── *)
+
+Definition grows (pg : Z) (m : Z -> Z) : orc := mkO (fun _ => m) (fun _ _ => 0) (fun _ _ => pg).
+
+Inductive gstep : Type :=
+  | GDo (s : sstep)
+  | GPages (told : Z).
+
+Fixpoint run_gsteps (trees : Z -> option (list node)) (d fuel : nat) (steps : list gstep) (k : nat) (pg : Z)
+                    (res : list Z) (m g : Z -> Z) : send :=
+  match steps with
+  | [] => SEnd res m g
+  | GPages told :: r => run_gsteps trees d fuel r (S k) told (res ++ [told]) m g
+  | GDo (SCall f args nres) :: r =>
+      match mfun uo_real bo_real trees [] (fun _ => grows pg m) (fun _ _ => 0) d fuel [] f
+                 (mkC (args_loc (map (sval res) args)) [] m g 0%nat) with
+      | Some (_, OTrap) => STrap k
+      | Some (_, OFuel) => SFuel k
+      | Some (_, o) =>
+          match end_state o with
+          | Some sf => run_gsteps trees d fuel r (S k) pg (res ++ firstn nres (cstk sf)) (cmem sf) (cglo sf)
+          | None => SNone k
+          end
+      | None => SNone k
+      end
+  | GDo (SStore a off v) :: r =>
+      run_gsteps trees d fuel r (S k) pg res (mstore m 4 (u32 (sval res a) + off) (sval res v)) g
+  | GDo (SGlo x v) :: r => run_gsteps trees d fuel r (S k) pg res m (set_glo g x (sval res v))
+  end.
+
+(* A case: its steps, and the pages its memory has at the end (how far the
+   bytes are folded). The memory starts as `pg0` pages. *)
+Definition mod_ends_g (d fuel : nat) (pg0 : Z) (wasm img : list Z) (glos : list (Z * Z))
+                      (cases : list (list gstep * Z)) : list send :=
+  let T := module_trees wasm in
+  let im := image_of img in
+  map (fun c => run_gsteps (tab T) d fuel (fst c) 0%nat pg0 [] (rbyte im) (rlook glos)) cases.
+
+Fixpoint sums_g (ng : nat) (cases : list (list gstep * Z)) (es : list send) : list (option Z) :=
+  match cases, es with
+  | c :: cs, e :: r => steps_sum (snd c) ng e :: sums_g ng cs r
+  | _, _ => []
+  end.
+
+Definition mod_all_g (d fuel : nat) (pg0 : Z) (ng : nat) (wasm img : list Z) (glos : list (Z * Z))
+                     (cases : list (list gstep * Z)) : list (option Z) :=
+  sums_g ng cases (mod_ends_g d fuel pg0 wasm img glos cases).
+
+Definition mod_whys_g (d fuel : nat) (pg0 : Z) (wasm img : list Z) (glos : list (Z * Z))
+                      (cases : list (list gstep * Z)) : list Z :=
+  map steps_why (mod_ends_g d fuel pg0 wasm img glos cases).
+
+(* The memory section: one memory, of `pg` pages at the least and `mx` at the
+   most. *)
+Definition mem_grows (bs : list Z) (pg mx : Z) : bool :=
+  (0 <? pg) && (pg <=? mx) && (mx <? 128) && list_eqb bs [1; 1; pg; mx].
+
+Definition mod_reads_g (wasm img : list Z) (glos : list (Z * Z)) (fs : list Z) (pg mx : Z) : bool :=
+  match module_sections wasm with
+  | Some ss =>
+      let T := module_trees wasm in
+      forallb (fun f => match tab T f with Some _ => true | None => false end) fs
+      && forallb (fun gv => match module_global wasm (fst gv) with Some v => v =? snd gv | None => false end) glos
+      && data_is (section_of 11 ss) img
+      && mem_grows (section_of 5 ss) pg mx
+  | None => false
+  end.
+
 (* ── an example the kernel computes here ── *)
 
 (* A module of one function, `(func (param i32) (result i32) local.get 0
@@ -250,7 +431,25 @@ Proof. vm_compute. reflexivity. Qed.
 Example ex_reads_not : mod_reads ex_mod [7; 8; 9] [] [0] 2 = false.
 Proof. vm_compute. reflexivity. Qed.
 
+(* The example's function called on a module that has no function 3: no tree,
+   reason 3 at step 0; and its own call, a state. *)
+Example ex_deep :
+  mod_deep 1 4 100 ex_mod [7; 8; 9] [] [[SCall 0 [AConst 5] 1]; [SCall 3 [AConst 5] 1]] = [(0, -1); (3, 0)].
+Proof. vm_compute. reflexivity. Qed.
+
+(* The same bytes are a memory of one page that may not grow to two. *)
+Example ex_reads_g : mod_reads_g ex_mod [7; 8; 9] [] [0] 1 1 = true /\ mod_reads_g ex_mod [7; 8; 9] [] [0] 1 2 = false.
+Proof. split; vm_compute; reflexivity. Qed.
+
+(* A page count told is folded where it is told. *)
+Example ex_pages :
+  mod_whys_g 4 100 1 ex_mod [7; 8; 9] [] [([GDo (SCall 0 [AConst 5] 1); GPages 2; GDo (SCall 0 [ARes 1] 1)], 2)] = [0].
+Proof. vm_compute. reflexivity. Qed.
+
 Print Assumptions ex_reads.
+Print Assumptions ex_deep.
+Print Assumptions ex_reads_g.
+Print Assumptions ex_pages.
 Print Assumptions ex_reads_not.
 Print Assumptions ex_runs.
 (* `ex_number`, and every statement the script writes, stands on the
