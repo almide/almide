@@ -279,7 +279,10 @@ Theorem resv_short_strict : forall f ex g path loc mem glo ev r,
     exec_s uo bo trees Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
     /\ cstk s' = [r] /\ cev s' = S (S (S ev))
     /\ alloc_answer uo bo ta Or ev mem glo (rv_newcap mem l n) /\ oval Or ev 0%nat = r
-    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (rv_newcap mem l n).
+    /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (rv_newcap mem l n)
+    /\ good (omem Or ev) (u32 (add32 r 12)) (u32 (add32 l 12)) (u32 len) (omem Or (S ev))
+    /\ omem Or (S (S ev)) = dec_end uo (oglo Or ev) gd (mstore (omem Or (S ev)) 4 (u32 r + 4) len) l
+    /\ cmem s' = omem Or (S (S ev)) /\ cglo s' = oglo Or ev.
 Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   intros f ex g path loc mem glo ev r Hf l n len Hshort
          (fa & tra & oa & sa & resta & Ra & Tma & Outa & Sa)
@@ -354,13 +357,16 @@ Proof using tbl Hcp Hcp0 Hal Hal0 Haw Hdc Hdc0 Hid Hfr Hfr0 Hclz.
   destruct P as (S1 & M1 & E1 & S2 & M2' & E2 & Rest).
   assert (Give : rv_giveup Or l r M2 ev tr0 o).
   { destruct (rv_below gA g l); [exact Rest |]. rewrite Hns in Rest. exact Rest. }
-  destruct Give as (C106 & S4 & M4 & E4 & s' & Eo & Sst & _ & _ & Sev). subst o.
+  destruct Give as (C106 & S4 & M4 & E4 & s' & Eo & Sst & Smm & Sgg & Sev). subst o.
   destruct (resv_glos uo bo Or al cp ex dc g 63%nat _ tr0 _ Hrun eq_refl ltac:(discriminate)
               ltac:(cbn [cmem cloc]; exact Hshort)) as (G1 & G2 & G3).
   cbn [cglo cev] in G1, G2, G3. rewrite Og0 in G2. rewrite Og1 in G3.
   exists 1%nat, Or, 63%nat, tr0, s'.
   split; [| split; [exact Sst | split; [exact Sev | split; [| split; [exact Ov0 |]]]]].
-  3: { exists fa, tra, oa, sa. split; [exact Ra |]. split; [exact Outa |]. split; [exact Om0 | exact Og0]. }
+  3: { split; [exists fa, tra, oa, sa; split; [exact Ra |]; split; [exact Outa |]; split; [exact Om0 | exact Og0] |].
+       split; [rewrite Om0, Om1; exact Hgood |].
+       split; [rewrite Om2, Om1, Og0; exact Emd |].
+       split; [exact Smm | rewrite Sgg, Og2, Egd, Og0; reflexivity]. }
   2: { exists O1, fa, s0, tra, oa, sa.
        split; [exact Ra |]. split; [exact Em0 |]. split; [exact Eg0 |]. split; [exact El0 |].
        split; [exact Tma |]. split; [exact Outa |].
@@ -495,7 +501,7 @@ Qed.
 
 Theorem resvs_heap_strict : forall wasm cs f al cp ex dc g,
   In ((f, al, cp, ex, dc, g), true) (resvs_heap wasm cs) ->
-  exists ta, tab (module_trees wasm) al = Some ta /\
+  exists ta gd, tab (module_trees wasm) al = Some ta /\
   forall uo bo Env, clz_means uo ->
   forall path loc mem glo ev r,
     let l := loc 0 in
@@ -510,7 +516,10 @@ Theorem resvs_heap_strict : forall wasm cs f al cp ex dc g,
       exec_s uo bo (tab (module_trees wasm)) Env (S (S d)) path f Or fuel (mkC loc [] mem glo ev) tr (ONext s')
       /\ cstk s' = [r] /\ cev s' = S (S (S ev))
       /\ alloc_answer uo bo ta Or ev mem glo (rv_newcap mem l n) /\ oval Or ev 0%nat = r
-      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (rv_newcap mem l n).
+      /\ alloc_end uo bo ta (Env (ev :: path)) Or ev mem glo (rv_newcap mem l n)
+      /\ good (omem Or ev) (u32 (add32 r 12)) (u32 (add32 l 12)) (u32 len) (omem Or (S ev))
+      /\ omem Or (S (S ev)) = dec_end uo (oglo Or ev) gd (mstore (omem Or (S ev)) 4 (u32 r + 4) len) l
+      /\ cmem s' = omem Or (S (S ev)) /\ cglo s' = oglo Or ev.
 Proof.
   intros wasm cs f al cp ex dc g H. unfold resvs_heap in H.
   apply in_map_iff in H. destruct H as ([[[[[f' al'] cp'] ex'] dc'] g'] & E & _).
@@ -525,7 +534,7 @@ Proof.
   injection E as -> -> -> -> -> -> E.
   apply andb_true_iff in E. destruct E as [E3 E4].
   destruct (tab_at wasm f _ E3) as [_ T1]. destruct (tab_at wasm cp _ E4) as [Hc0 T2].
-  exists ta. split; [exact Ta |].
+  exists ta, gd. split; [exact Ta |].
   intros uo bo Env Hclz path loc mem glo ev r.
   exact (resv_short_strict uo bo (tab (module_trees wasm)) [] Env al cp dc gd exd fr rhod ta
            T2 Hc0 Ta A0 Aw Td D0 Hid Tf F0 Hclz f ex g path loc mem glo ev r T1).
@@ -555,7 +564,7 @@ Theorem module_resv_runs : forall wasm cs f al cp ex dc g,
             ~ (u32 l + 12 <= a < u32 l + 16) -> ~ (48 <= a < 100) -> cmem s' a = mem a).
 Proof.
   intros wasm cs f al cp ex dc g H.
-  destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & Ta & Runs).
+  destruct (resvs_heap_strict wasm cs f al cp ex dc g H) as (ta & gd & Ta & Runs).
   destruct (resvs_heap_grown wasm cs f al cp ex dc g H) as (ta' & Ta' & Grown).
   rewrite Ta in Ta'. injection Ta' as <-.
   exists ta. split; [exact Ta |].
