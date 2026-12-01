@@ -12,17 +12,26 @@
                     memory index, an offset that is not a constant): the
                     section is not read.
      lay            the memory the segments leave, laid in order on zeroes.
+     starts_ok      the list the kernel is asked, one row a function named
+                    as an allocator; `starts_ok_sound`: a row `true` is
+                    `start_ok` of that function.
      start_ok       what the kernel computes of a module and its allocator:
                     the allocator's tree is the proven one, the global its
                     tree reads first starts as a constant `H0` (GuardFunction
-                    .v's `module_global`) with 100 <= H0 < 2^32, and every
-                    segment lies at or above 100 and ends at or below `H0`.
+                    .v's `module_global`) with 100 <= H0 < 2^32, `H0` is
+                    within the pages the module's memory starts with
+                    (`start_pages`), and every segment lies at or above 100
+                    and ends at or below `H0`.
+     rooms_at_start a number and no statement: the bytes from `H0` to the
+                    end of those pages -- what the allocator hands out
+                    before it must grow memory.
 
      module_heap_start
                     of such a module: the memory its segments leave is a
                     heap in the invariant with base and frontier `H0`, no
                     block live and every list empty; no segment has a byte
-                    at or above `H0` or under 100.
+                    at or above `H0` or under 100; `H0`, and so every
+                    segment, lies within the pages the memory starts with.
      module_start_new_heap
                     so the routine that makes an empty table runs from that
                     memory with the globals as the module starts them
@@ -31,9 +40,10 @@
 
    NOT SAID: that a run of the module comes to the routine with the heap
    still so (the code between the start and the routine is no theorem's);
-   that instantiating the module leaves this memory (a segment past the
-   memory's size traps: there is then no start); a module whose frontier
-   global is set by code and not by a constant. *)
+   that instantiating the module leaves this memory (the reference run has
+   no size of memory: that the segments lie within the starting pages is
+   computed here and used by no theorem); a module whose frontier global is
+   set by code and not by a constant. *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat Permutation.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -137,39 +147,96 @@ Qed.
 
 (* ══ THE MODULE'S START ════════════════════════════════════════════════ *)
 
-Definition start_ok (wasm : list Z) (al : Z) : bool :=
-  alloc_shape (module_trees wasm) al
-  && match tab (module_trees wasm) al with
+(* The pages the module's one memory starts with: the first limits of the
+   memory section (one memory, its flag 0 or 1: GuardFunction.v's
+   `declared_memory`). *)
+Definition start_pages (wasm : list Z) : option Z :=
+  match module_sections wasm with
+  | Some ss =>
+      match section_of 5 ss with
+      | 1 :: flag :: r =>
+          if (flag =? 0) || (flag =? 1)
+          then match uleb 5 r with Some (mn, _) => Some mn | None => None end
+          else None
+      | _ => None
+      end
+  | None => None
+  end.
+
+Definition start_ok_mt (MT : list (Z * list node)) (wasm : list Z) (al : Z) : bool :=
+  alloc_shape MT al
+  && match tab MT al with
      | Some ta =>
          match first_gget ta with
          | Some gl =>
-             match module_global wasm gl, module_segs wasm with
-             | Some H0, Some segs => (100 <=? H0) && (H0 <? M32) && segs_clear H0 segs
-             | _, _ => false
+             match module_global wasm gl, module_segs wasm, start_pages wasm with
+             | Some H0, Some segs, Some pg =>
+                 (100 <=? H0) && (H0 <? M32) && (H0 <=? pg * 65536) && segs_clear H0 segs
+             | _, _, _ => false
              end
          | None => false
          end
      | None => false
      end.
 
+Definition start_ok (wasm : list Z) (al : Z) : bool := start_ok_mt (module_trees wasm) wasm al.
+
+(* The list the kernel is asked: each function named as an allocator, with
+   the answer. The module's trees are handed in (GuardPartOnce.v reads them
+   once for every list). *)
+Definition starts_of (MT : list (Z * list node)) (wasm : list Z) (als : list Z) : list (Z * bool) :=
+  map (fun al => (al, start_ok_mt MT wasm al)) als.
+
+Definition starts_ok (wasm : list Z) (als : list Z) : list (Z * bool) := starts_of (module_trees wasm) wasm als.
+
+(* The bytes from the frontier's start to the end of the memory the module
+   starts with: what the allocator hands out before it must grow memory
+   (and the theorems of the grown heap begin). -1: not read. *)
+Definition start_room_mt (MT : list (Z * list node)) (wasm : list Z) (al : Z) : Z :=
+  match tab MT al with
+  | Some ta =>
+      match first_gget ta with
+      | Some gl =>
+          match module_global wasm gl, start_pages wasm with
+          | Some H0, Some pg => pg * 65536 - H0
+          | _, _ => -1
+          end
+      | None => -1
+      end
+  | None => -1
+  end.
+
+Definition rooms_at_start (MT : list (Z * list node)) (wasm : list Z) (als : list Z) : list (Z * Z) :=
+  map (fun al => (al, start_room_mt MT wasm al)) als.
+
+Lemma starts_ok_sound : forall wasm als al, In (al, true) (starts_ok wasm als) -> start_ok wasm al = true.
+Proof.
+  intros wasm als al H. unfold starts_ok, starts_of in H. apply in_map_iff in H.
+  destruct H as (al' & E & _). injection E as -> E. exact E.
+Qed.
+
 Lemma start_ok_parts : forall wasm al, start_ok wasm al = true ->
   alloc_shape (module_trees wasm) al = true
   /\ exists ta gl H0 segs,
        tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl
        /\ module_global wasm gl = Some H0 /\ module_segs wasm = Some segs
-       /\ 100 <= H0 < M32 /\ segs_clear H0 segs = true.
+       /\ 100 <= H0 < M32 /\ segs_clear H0 segs = true
+       /\ exists pg, start_pages wasm = Some pg /\ H0 <= pg * 65536.
 Proof.
-  intros wasm al H. unfold start_ok in H. apply andb_true_iff in H. destruct H as [Ha H].
+  intros wasm al H. unfold start_ok, start_ok_mt in H. apply andb_true_iff in H. destruct H as [Ha H].
   split; [exact Ha |].
   destruct (tab (module_trees wasm) al) as [ta |] eqn:Ta; [| discriminate H].
   destruct (first_gget ta) as [gl |] eqn:Hgl; [| discriminate H].
   destruct (module_global wasm gl) as [H0 |] eqn:Hg; [| discriminate H].
   destruct (module_segs wasm) as [segs |] eqn:Hs; [| discriminate H].
-  apply andb_true_iff in H. destruct H as [H Hc]. apply andb_true_iff in H. destruct H as [H1 H2].
-  apply Z.leb_le in H1. apply Z.ltb_lt in H2.
+  destruct (start_pages wasm) as [pg |] eqn:Hp; [| discriminate H].
+  apply andb_true_iff in H. destruct H as [H Hc]. apply andb_true_iff in H. destruct H as [H H3].
+  apply andb_true_iff in H. destruct H as [H1 H2].
+  apply Z.leb_le in H1. apply Z.ltb_lt in H2. apply Z.leb_le in H3.
   exists ta, gl, H0, segs.
   split; [reflexivity |]. split; [exact Hgl |]. split; [exact Hg |]. split; [reflexivity |].
-  split; [split; [exact H1 | exact H2] | exact Hc].
+  split; [split; [exact H1 | exact H2] |]. split; [exact Hc |].
+  exists pg. split; [reflexivity | exact H3].
 Qed.
 
 Theorem module_heap_start : forall wasm al, start_ok wasm al = true ->
@@ -178,13 +245,14 @@ Theorem module_heap_start : forall wasm al, start_ok wasm al = true ->
     /\ module_global wasm gl = Some H0 /\ module_segs wasm = Some segs
     /\ heap_inv H0 (fun _ => False) (fun _ => []) (lay (fun _ => 0) segs) H0
     /\ counted (fun _ => False) (lay (fun _ => 0) segs)
-    /\ (forall x, x < 100 \/ H0 <= x -> lay (fun _ => 0) segs x = 0).
+    /\ (forall x, x < 100 \/ H0 <= x -> lay (fun _ => 0) segs x = 0)
+    /\ (exists pg, start_pages wasm = Some pg /\ H0 <= pg * 65536).
 Proof.
   intros wasm al H.
-  destruct (start_ok_parts wasm al H) as (_ & ta & gl & H0 & segs & Ta & Hgl & Hg & Hs & HH & Hc).
+  destruct (start_ok_parts wasm al H) as (_ & ta & gl & H0 & segs & Ta & Hgl & Hg & Hs & HH & Hc & Hpg).
   exists ta, gl, H0, segs.
   split; [exact Ta |]. split; [exact Hgl |]. split; [exact Hg |]. split; [exact Hs |].
-  split; [| split; [intros b [] | exact (fun x Hx => segs_clear_out H0 segs x Hc Hx)]].
+  split; [| split; [intros b [] | split; [exact (fun x Hx => segs_clear_out H0 segs x Hc Hx) | exact Hpg]]].
   apply heap_empty; [lia | lia |].
   intros c Hcl.
   rewrite (word_ext (lay (fun _ => 0) segs) (fun _ => 0) (hslot c)); [reflexivity |].
@@ -243,5 +311,6 @@ Proof.
 Qed.
 
 Print Assumptions lay_out.
+Print Assumptions starts_ok_sound.
 Print Assumptions module_heap_start.
 Print Assumptions module_start_new_heap.

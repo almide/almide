@@ -303,6 +303,26 @@ def candidates(m):
     return out
 
 
+def first_segment_offset(b):
+    """(start, end) of the bytes of the constant offset of the module's first data segment, when that segment is
+    an active one of memory 0 (`0x00 ; i32.const z ; end`); None otherwise."""
+    p = 8
+    while p < len(b):
+        sid = b[p]
+        size, p = W.uleb(b, p + 1)
+        if sid == 11:
+            n, q = W.uleb(b, p)
+            if n == 0 or b[q] != 0x00 or b[q + 1] != 0x41:
+                return None
+            lo = hi = q + 2
+            while b[hi] & 0x80:
+                hi += 1
+            hi += 1
+            return (lo, hi) if b[hi] == 0x0B else None
+        p += size
+    return None
+
+
 def write(path, data, cs):
     chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
     pc = [(f, fd, park) for kind, _k, f, _i, fd, park in cs if kind == "print"]
@@ -325,6 +345,9 @@ def write(path, data, cs):
     kc = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind == "ins"})
     sh = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "shash"]
     mn = [(f, al) for kind, _k, f, _i, al, _d2 in cs if kind == "mnew"]
+    # the functions the candidates name as their allocator: proofs/GuardPartHeapStart.v's `starts_ok` is asked of each
+    al_ = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind in ("push8", "resv", "mset")}
+                 | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")})
     def tups(rows):
         return "[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]"
 
@@ -336,7 +359,7 @@ def write(path, data, cs):
         # answer IS that routine file's own list: `all_print`, ..., `all_shash`)
         o.write("Definition ASKED : asked := mkQ\n  " + "\n  ".join(
             [tups(pc), lit(cc), tups(jc), tups(qc), lit(ic), tups(rc), tups(sc), tups(bc), tups(nc_), tups(p8), tups(ms),
-             tups(rs), lit(oc), lit(hp), tups(hg), lit(ch), lit(sh), lit(kc), tups(mn)]) + ".\n")
+             tups(rs), lit(oc), lit(hp), tups(hg), lit(ch), lit(sh), lit(kc), tups(mn), lit(al_)]) + ".\n")
         o.write("Definition ANS : answers := Eval vm_compute in (all_of wasm ASKED).\n")
         o.write("Example ans_ok : all_of wasm ASKED = ANS.\n"
                 "Proof. vm_cast_no_check (@eq_refl answers ANS). Qed.\n")
@@ -348,7 +371,7 @@ def write(path, data, cs):
                               (1018, "a_shash"), (1019, "a_mnew"), (1020, "a_insstr"), (1021, "a_msetstr"),
                               (1022, "a_msetheap"), (1023, "a_push8heap"), (1024, "a_resvheap"),
                               (1025, "a_mnewheap"), (1026, "a_concatheap"), (1027, "a_roomask"),
-                              (1028, "a_roomcount")):
+                              (1028, "a_roomcount"), (1029, "a_start"), (1030, "a_bodies"), (1031, "a_room")):
             o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 
@@ -484,6 +507,25 @@ def main():
                     changed += 1 if done else 0
                 if mns and changed == len(mns):
                     write(f"{out}/{goal}_M42.v", bytes(b), cs)
+                # the module's first data segment (`_M43`): its offset made 96 -- below the hundred the heap's
+                # invariant keeps clear (proofs/GuardPartHeapStart.v's `segs_clear`) -- in the bytes it had, every
+                # other byte as it shipped. Written only when that segment is an active one at a constant offset.
+                try:
+                    at = first_segment_offset(data)
+                except IndexError:
+                    at = None
+                if at is not None:
+                    lo, hi = at
+                    b = bytearray(data)
+                    if hi - lo == 1:
+                        b[lo] = 0x60          # one byte holds no 96: -32, which is far above the frontier
+                    else:
+                        b[lo] = 0xE0
+                        for i in range(lo + 1, hi - 1):
+                            b[i] = 0x80
+                        b[hi - 1] = 0x00
+                    if bytes(b) != data:
+                        write(f"{out}/{goal}_M43.v", bytes(b), cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 

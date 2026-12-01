@@ -40,7 +40,20 @@
    functions that are candidates for the routine that makes an empty keyed
    table: whether every function of the module that calls the candidate
    passes it the room one of the two known heads computes, and how many
-   functions call it with each head (and how many otherwise). *)
+   functions call it with each head (and how many otherwise).
+
+   `a_start` is GuardPartHeapStart.v's list, asked of the functions the
+   candidates name as their allocator: whether the memory the module starts
+   with is a heap in the invariant (`starts_ok`).
+
+   `a_bodies` is two counts and no list: the bodies the code section holds,
+   and the trees the kernel reads of them. Where the second is less, a body
+   was not read -- and `module_trees` holds no tree for it, so every list
+   here and every statement about "a function with a tree" passes it by.
+
+   `a_room` is a number per function named as an allocator, and no
+   statement: the bytes from the frontier's start to the end of the memory
+   the module starts with (GuardPartHeapStart.v's `rooms_at_start`). *)
 
 From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
@@ -50,7 +63,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartRot GuardPartSay GuardPartEval GuardPartRepos GuardPartBal GuardPartBalExec GuardPartIns GuardPartPush8
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
-  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk.
+  GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -82,7 +95,10 @@ Record answers : Type := mkA {
   a_mnewheap : list (ncand * bool);
   a_concatheap : list (Z * Z * bool);
   a_roomask : list (Z * bool);
-  a_roomcount : list (Z * (nat * nat * nat))
+  a_roomcount : list (Z * (nat * nat * nat));
+  a_start : list (Z * bool);
+  a_bodies : nat * nat;
+  a_room : list (Z * Z)
 }.
 
 Section Once.
@@ -237,8 +253,16 @@ Record asked : Type := mkQ {
   q_chars : list Z;
   q_shash : list Z;
   q_kread : list Z;
-  q_mnew : list ncand
+  q_mnew : list ncand;
+  q_alloc : list Z
 }.
+
+(* The bodies the module's code section holds: how many. *)
+Definition bodies_of (wasm : list Z) : nat :=
+  match module_sections wasm with
+  | Some ss => match code_of ss with Some (_, es) => length es | None => O end
+  | None => O
+  end.
 
 Definition all_of (wasm : list Z) (q : asked) : answers :=
   let MT := module_trees wasm in
@@ -249,7 +273,8 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (shashes_mt MT (q_shash q)) (kreads_mt MT (q_kread q)) (mnews_mt MT (q_mnew q))
       (inss_str_mt MT (q_ins q)) (msets_str_mt MT (q_mset q)) (msets_heap_mt MT (q_mset q))
       (push8s_heap_mt MT (q_push8 q)) (resvs_heap_mt MT (q_resv q)) (mnews_heap_mt MT (q_mnew q))
-      (concats_heap_mt MT (q_concat q)) (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q))).
+      (concats_heap_mt MT (q_concat q)) (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q)))
+      (starts_of MT wasm (q_alloc q)) (bodies_of wasm, length MT) (rooms_at_start MT wasm (q_alloc q)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -317,6 +342,12 @@ Proof. reflexivity. Qed.
 Theorem all_roomcount : forall wasm q, a_roomcount (all_of wasm q) = room_counts wasm (map fst (q_mnew q)).
 Proof. reflexivity. Qed.
 
+Theorem all_start : forall wasm q, a_start (all_of wasm q) = starts_ok wasm (q_alloc q).
+Proof. reflexivity. Qed.
+
+Theorem all_bodies : forall wasm q, a_bodies (all_of wasm q) = (bodies_of wasm, length (module_trees wasm)).
+Proof. reflexivity. Qed.
+
 Print Assumptions all_print.
 Print Assumptions all_bal.
 Print Assumptions all_ins.
@@ -324,3 +355,4 @@ Print Assumptions all_shash.
 Print Assumptions all_mnew.
 Print Assumptions all_insstr.
 Print Assumptions all_roomask.
+Print Assumptions all_start.

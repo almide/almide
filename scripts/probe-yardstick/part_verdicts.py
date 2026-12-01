@@ -100,7 +100,7 @@ def answers(d, goal):
     except OSError:
         text = ""
     out = {}
-    for kind, number in list(LABEL.items()) + list(BOTH.items()) + [("roomask", 1027)]:
+    for kind, number in list(LABEL.items()) + list(BOTH.items()) + [("roomask", 1027), ("start", 1029)]:
         # `= (<number>, [<rows>]) : <type>` with the blanks taken out; a row holds no `]`
         got = re.search(r"=\(%d,\[(.*?)\]\):" % number, text)
         if got:
@@ -111,6 +111,16 @@ def answers(d, goal):
     if got:
         for m in re.finditer(r"\((\d+),\((\d+)(?:%nat)?,(\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)", got.group(1)):
             out[("roomcount", int(m.group(1)))] = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
+    # GuardPartOnce.v's two counts: the bodies the code section holds, the trees the kernel reads of them
+    got = re.search(r"=\(1030,\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\):", text)
+    if got:
+        out[("bodies", 0)] = (int(got.group(1)), int(got.group(2)))
+    # GuardPartHeapStart.v's count, per function named as an allocator: the bytes from the frontier's start to the
+    # end of the memory the module starts with (-1: not read)
+    got = re.search(r"=\(1031,\[(.*?)\]\):", text)
+    if got:
+        for m in re.finditer(r"\((\d+),(-?\d+)\)", got.group(1)):
+            out[("room", int(m.group(1)))] = (int(m.group(2)),)
     return rc, out
 
 
@@ -125,6 +135,7 @@ def main():
             if len(t) == 7:
                 roles[(t[0], t[2], int(t[3]))] = t[6]
     tot = collections.Counter()
+    rooms = []                                   # per module and allocator: the bytes before memory must grow
     base_true = {}                               # goal -> {(kind, function)} answered `true` as shipped
     outs = {k: open(f"{d}/bodies-{k}.tsv", "w", encoding="utf-8") for k in list(KINDS) + list(BOTH)}
     for goal in sorted(asked):
@@ -136,6 +147,26 @@ def main():
             continue
         tot["accepted"] += 1
         base_true[goal] = {kf for kf, v in ans.items() if v is True}
+        starts = [v for (kind, _a), v in ans.items() if kind == "start"]
+        if starts:
+            tot[("start", "modules")] += 1
+            tot[("start", "asked")] += len(starts)
+            tot[("start", "true")] += sum(1 for v in starts if v is True)
+            if all(v is True for v in starts):
+                tot[("start", "modules true")] += 1
+        held = ans.get(("bodies", 0))
+        if held:
+            tot[("bodies", "modules")] += 1
+            tot[("bodies", "held")] += held[0]
+            tot[("bodies", "read")] += held[1]
+            if held[0] != held[1]:
+                tot[("bodies", "modules short")] += 1
+        for (kind, _a), v in ans.items():
+            if kind == "room":
+                if v[0] < 0:
+                    tot[("room", "not read")] += 1
+                else:
+                    rooms.append(v[0])
         for label, kind, f, k, acc in asked[goal]:
             if kind == "mnew":
                 tot[("roomask", "asked")] += 1
@@ -199,6 +230,24 @@ def main():
           f"{tot[('roomask', 'false')]} `false`; functions that call one with the first head "
           f"{tot[('roomask', 'callers a')]}, with the second {tot[('roomask', 'callers b')]}, "
           f"otherwise {tot[('roomask', 'callers other')]}")
+    print("   and the heap a module starts with (proofs/GuardPartHeapStart.v, `starts_ok`, asked of the functions the "
+          "candidates name as their allocator: `true` when that function has the allocator's body, the global its tree "
+          "reads first starts as a constant of at least 100, and every entry of the data section is an active segment "
+          "at a constant offset of at least 100 that ends at or below that constant; then `module_heap_start`: the "
+          "memory the segments leave is a heap in the invariant with no block live): "
+          f"{tot[('start', 'modules true')]} of {tot[('start', 'modules')]} module(s) with every row `true`; rows "
+          f"`true` {tot[('start', 'true')]} of {tot[('start', 'asked')]}")
+    print("   and the bodies the kernel reads (proofs/GuardPartOnce.v, `a_bodies`: the bodies a module's code section "
+          "holds, and the trees `module_trees` reads of them -- a body with no tree is passed by in every list): "
+          f"{tot[('bodies', 'read')]} tree(s) of {tot[('bodies', 'held')]} bodies in {tot[('bodies', 'modules')]} "
+          f"module(s); modules with a body not read: {tot[('bodies', 'modules short')]}")
+    rooms.sort()
+    print("   and the bytes from the frontier's start to the end of the memory a module starts with (proofs/"
+          "GuardPartHeapStart.v, `rooms_at_start`: a number the kernel computes, no statement -- what the allocator "
+          "hands out before it must grow memory, where the theorems of the heap's invariant stop): "
+          + (f"over {len(rooms)} allocator(s), least {rooms[0]}, median {rooms[len(rooms) // 2]}, most {rooms[-1]}; "
+             f"under 65536: {sum(1 for r in rooms if r < 65536)}" if rooms else "none read")
+          + f"; not read: {tot[('room', 'not read')]}")
     for kind in KINDS:
         print(f"   {WHAT[kind]}")
         print(f"      functions asked about: {tot[(kind, 'asked')]}, holding {tot[(kind, 'asked accesses')]} loads and stores")
@@ -278,6 +327,24 @@ def main():
                             c[("roomask", "caller", "own")] += 1
                     else:
                         c[("roomask", "caller", "no answer")] += 1
+                continue
+            if j == "43":
+                # the first data segment's offset made 96: a row of the start list `true` as shipped must be
+                # `false` -- and every row of a heap list `true` as shipped still `true` (the refusal is the
+                # data segment's, not the allocator's body's)
+                was = base_true.get(base, set())
+                for _kind, al in sorted(kf for kf in was if kf[0] == "start"):
+                    c[("start", "segment", "made")] += 1
+                    if rc != "0":
+                        c[("start", "segment", "no answer")] += 1
+                    elif ans.get(("start", al)) is True:
+                        c[("start", "segment", "still")] += 1
+                    elif ans.get(("start", al)) is False:
+                        c[("start", "segment", "refused")] += 1
+                        if all(ans.get(kf) is True for kf in was if kf[0] in HEAP_OF.values()):
+                            c[("start", "segment", "own")] += 1
+                    else:
+                        c[("start", "segment", "no answer")] += 1
                 continue
             for _label, kind, f, _k, _acc in asked.get(base, []):
                 if not j.isdigit():
@@ -377,6 +444,16 @@ def main():
                   f"{c[('roomask', 'caller', 'still')]:>11} {c[('roomask', 'caller', 'no answer')]:>10} "
                   f"{c[('roomask', 'caller', 'own')]:>46}")
         bad += c[("roomask", "caller", "still")]
+        print("== and the module's first data segment: its offset made 96 (below the hundred the heap's invariant "
+              "keeps clear), every other byte as it shipped; asked of the rows of the start list the kernel answered "
+              "`true` for in the module as it shipped")
+        print(f"   {'made':>6} {'refused':>8} {'STILL TRUE':>11} {'no answer':>10} "
+              f"{'refused with every heap list row still true':>46}")
+        if c[("start", "segment", "made")]:
+            print(f"   {c[('start', 'segment', 'made')]:>6} {c[('start', 'segment', 'refused')]:>8} "
+                  f"{c[('start', 'segment', 'still')]:>11} {c[('start', 'segment', 'no answer')]:>10} "
+                  f"{c[('start', 'segment', 'own')]:>46}")
+        bad += c[("start", "segment", "still")]
         # A control the kernel did not answer is not a control that was refused: the run stops unless
         # every change made was refused.
         made = sum(n for (k, name, what), n in c.items() if what == "made")
