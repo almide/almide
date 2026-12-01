@@ -687,7 +687,7 @@ def main():
             # the theorem is about GuardWasmRef.v's run of that tree. Rows of their own (1p, 1c).
             part_fns = {"print": set(), "copy": set(), "concat": set(), "streq": set(), "itoa": set(),
                         "rot": set(), "say": set(), "bal": set(), "ins": set(),
-                        "push8": set(), "mset": set(), "resv": set(), "cmp": set(), "hput": set(), "hget": set()}
+                        "push8": set(), "mset": set(), "resv": set(), "cmp": set(), "hput": set(), "hget": set(), "chars": set()}
             for routine in part_fns:      # (not `kind`: that is the table of load|store, read below)
                 if os.path.exists(f"{d}/part/bodies-{routine}.tsv"):
                     group = set(labels)
@@ -717,7 +717,9 @@ def main():
                           - pushed - keyed - roomed - ordered)
                 found = ({k for k in cls if (k[0], k[1]) in part_fns["hget"]} - five - turned - said - balanced - inserted
                          - pushed - keyed - roomed - ordered - placed)
-                later = turned | said | balanced | inserted | pushed | keyed | roomed | ordered | placed | found
+                counted = ({k for k in cls if (k[0], k[1]) in part_fns["chars"]} - five - turned - said - balanced - inserted
+                           - pushed - keyed - roomed - ordered - placed - found)
+                later = turned | said | balanced | inserted | pushed | keyed | roomed | ordered | placed | found | counted
                 agreed = {k for k in cls if (k[0], k[1]) in rec_fns} - five - later
                 laid = {k for k in cls if (k[0], k[1]) in lay_fns} - five - later - agreed
                 family = {k for k in cls if (k[0], k[1]) in fam_fns} - five - later - agreed - laid
@@ -803,6 +805,11 @@ def main():
                       "length at which the two byte sequences differ, -1 or 1; else 0 for equal lengths, else -1 or 1 by "
                       "the lengths -- and memory, globals and the count of calls as they were; and every run that did not "
                       "stop for want of fuel is that run. No premise. NOT SAID: that the arguments are strings")
+                print("   1u      proofs/GuardPartChars.v (the same way as 1o). count: from an empty stack the routine HAS a run "
+                      "that ends in a state, with one value -- the number of indices below the string's length word whose "
+                      "byte is not one whose top two bits are 1 0 (a continuation byte of UTF-8) -- and memory, globals and "
+                      "the count of calls as they were; and every run that did not stop for want of fuel is that run. No "
+                      "premise. NOT SAID: that the argument is a string, or that its bytes are UTF-8")
                 print("   1h, 1g  proofs/GuardPartHash.v (the same way as 1o: a loop followed forwards). The keyed table's walk over "
                       "its places (pairs of a key word and a value word), from the place the key starts at, one on under the "
                       "mask each round, to the FIRST place that holds the key or 0. put: the routine HAS a run ending in its "
@@ -843,6 +850,7 @@ def main():
                                         ("1o the routine that orders two strings", part_fns["cmp"], ordered),
                                         ("1h the routine that puts a pair in the table's places", part_fns["hput"], placed),
                                         ("1g the routine that looks a key up in the table's places", part_fns["hget"], found),
+                                        ("1u the routine that counts a string's characters", part_fns["chars"], counted),
                                         ("1R a release routine, its layout the emitter's record", rec_fns, agreed),
                                         ("1r a release routine with its layout", lay_fns - rec_fns, laid),
                                         ("1' a release routine read back by shape", fam_fns - lay_fns, family)):
@@ -873,6 +881,7 @@ def main():
                                 ("1o the strings' order, its body on the reference run", ordered),
                                 ("1h the table's put over its places, on the reference run", placed),
                                 ("1g the table's look-up over its places, on the reference run", found),
+                                ("1u the count of a string's characters, on the reference run", counted),
                                 ("1R a release routine, its layout the emitter's record", agreed),
                                 ("1r a release routine with its layout", laid),
                                 ("1' a release routine read back by shape", family),
@@ -898,8 +907,8 @@ def main():
                       f"is printed through hands on; what the balancing routine leaves with its two rotations followed into "
                       f"their own runs): {len(three)} of {total} ({pct(len(three), total)}); parts {len(three & parts)} of "
                       f"{len(parts)} ({pct(len(three & parts), len(parts))})")
-                six = three | ordered | pushed | roomed
-                print(f"   with rows 1o, 1a and 1v added too (1o: the routine has one run and what it returns; 1a, 1v: what is "
+                six = three | ordered | counted | pushed | roomed
+                print(f"   with rows 1o, 1u, 1a and 1v added too (1o, 1u: the routine has one run and what it returns; 1a, 1v: what is "
                       f"handed on with the copying routine followed into its own run, under a premise on the allocator's "
                       f"answer): {len(six)} of {total} ({pct(len(six), total)}); parts {len(six & parts)} of {len(parts)} "
                       f"({pct(len(six & parts), len(parts))})")
@@ -921,7 +930,7 @@ def main():
                 print(f"   with row 1' added too (a shape read back, not a proven body): {len(both11)} of {total} "
                       f"({pct(len(both11), total)}); parts {len(both11 & parts)} of {len(parts)} ({pct(len(both11 & parts), len(parts))})")
                 every = both11 | later | t2b | t3b | tv_alloc
-                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1o, 1h, 1g, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
+                print(f"   rows 1, 1p, 1c, 1j, 1q, 1d, 1t, 1s, 1b, 1i, 1a, 1m, 1v, 1o, 1h, 1g, 1u, 1R, 1r, 1', 2, 3 and E added: {len(every)} of {total} ({pct(len(every), total)}); parts "
                       f"{len(every & parts)} of {len(parts)} ({pct(len(every & parts), len(parts))}); recorded "
                       f"{len(every & recorded)} of {len(recorded)} ({pct(len(every & recorded), len(recorded))})")
                 whole_functions(every)

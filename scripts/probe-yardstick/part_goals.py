@@ -73,7 +73,7 @@ the insert routine) are changed ALONE, in files of their own (`_M5`..`_M9` bal, 
 `_M15`.. push8, `_M20`.. mset, `_M25`.. resv), so that a `false` there is of their own body.
 
 Writes <out dir>/index.tsv:
-  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp  <function>  <position>  <loads and stores>
+  PT_<number>  <label>  print|copy|concat|streq|itoa|rot|say|bal|ins|push8|mset|resv|cmp|hput|hget|chars  <function>  <position>  <loads and stores>
 """
 import sys
 
@@ -94,7 +94,7 @@ HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef
   GuardWasmFrame GuardModule GuardFunction GuardPartPrint GuardPartCopy GuardPartConcat GuardPartStrEq GuardPartItoa
   GuardPartRot GuardPartSay GuardPartEval GuardPartBal GuardPartIns GuardPartPush8 GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp
-  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash.
+  GuardPartCopyRuns GuardPartGrow GuardPartInsWhole GuardPartHash GuardPartChars.
 Import ListNotations.
 Open Scope Z_scope.
 """
@@ -157,7 +157,11 @@ KINDS = {"print": [("chunk", 14, 1), ("length-offset", 17, -1), ("branch", 6, -1
          # hget: 8 the mask; 26 `i32.const 3`; 30 the key word; 42 `i32.load offset=24` (the value); 46 `i32.const 1`
          #       (the walk's step).
          "hget": [("mask-offset", 8, -1), ("pair-shift", 26, -1), ("key-offset", 30, -1), ("value-offset", 42, -1),
-                  ("step", 46, -1)]}
+                  ("step", 46, -1)],
+         # chars: 1 `i32.load offset=4` (the length); 16 `i32.load8_u offset=12` (a byte); 17 `i32.const 192` (the top
+         #        two bits); 19 `i32.const 128` (a continuation byte's); 28 `i32.const 1` (the walk's step).
+         "chars": [("length-offset", 1, -1), ("byte-offset", 16, -1), ("top-bits", 17, -1), ("continuation", 19, -1),
+                   ("step", 28, -1)]}
 # changed alone, in files of their own (their answer also looks at other functions' bodies)
 SOLO = ["bal", "ins", "push8", "mset", "resv"]
 
@@ -242,6 +246,10 @@ def candidates(m):
         elif (len(ins) == 55 and np_ == 1 and ins[0].op == 0x23 and isinstance(ins[0].imm, int)
               and (ins[13].op, ins[13].imm) == (0x41, 2654435761) and not any(x.op in (0x10, 0x11) for x in ins)):
             out.append(("hget", k, m.nimp + k, ins, ins[0].imm, None))      # (.., the global that holds the table, -)
+        elif (len(ins) == 36 and np_ == 1 and (ins[1].op, ins[1].imm) == (0x28, 4) and (ins[16].op, ins[16].imm) == (0x2D, 12)
+              and (ins[17].op, ins[17].imm) == (0x41, 192) and (ins[19].op, ins[19].imm) == (0x41, 128)
+              and sum(1 for x in ins if x.op == 0x03) == 1 and not any(x.op in (0x10, 0x11) for x in ins)):
+            out.append(("chars", k, m.nimp + k, ins, None, None))
         elif len(ins) == 70 and np_ == 5 and (ins[1].op, ins[1].imm) == (0x28, 28):
             calls = [x.imm for x in ins if x.op == 0x10]
             if len(calls) == 3 and all(isinstance(c, int) for c in calls):
@@ -269,6 +277,7 @@ def write(path, data, cs):
     oc = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "cmp"]
     hp = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "hput"]
     hg = [(f, g) for kind, _k, f, _i, g, _d2 in cs if kind == "hget"]
+    ch = [f for kind, _k, f, _i, _d1, _d2 in cs if kind == "chars"]
     with open(path, "w", encoding="utf-8") as o:
         o.write(HEAD)
         o.write("".join(f"Definition wasm_{i} : list Z := {lit(c)}.\n" for i, c in enumerate(chunks)))
@@ -338,6 +347,10 @@ def write(path, data, cs):
         o.write("Definition HGV : list (Z * Z * bool) := Eval vm_compute in (hgets_all wasm HGCANDS).\n")
         o.write("Example hgv_ok : hgets_all wasm HGCANDS = HGV.\n"
                 "Proof. vm_cast_no_check (@eq_refl (list (Z * Z * bool)) HGV). Qed.\n")
+        o.write("Definition CHCANDS : list Z := " + lit(ch) + ".\n")
+        o.write("Definition CHV : list (Z * bool) := Eval vm_compute in (chars_all wasm CHCANDS).\n")
+        o.write("Example chv_ok : chars_all wasm CHCANDS = CHV.\n"
+                "Proof. vm_cast_no_check (@eq_refl (list (Z * bool)) CHV). Qed.\n")
         # each list under a number of its own: part_verdicts.py reads a row as of the list it stands in
         o.write("Eval vm_compute in (1001, PV).\nEval vm_compute in (1002, CV).\n"
                 "Eval vm_compute in (1003, JV).\nEval vm_compute in (1004, QV).\n"
@@ -345,13 +358,14 @@ def write(path, data, cs):
                 "Eval vm_compute in (1007, SV).\nEval vm_compute in (1008, BV).\n"
                 "Eval vm_compute in (1009, NV).\nEval vm_compute in (1010, P8V).\n"
                 "Eval vm_compute in (1011, MSV).\nEval vm_compute in (1012, RSV).\n"
-                "Eval vm_compute in (1013, OV).\nEval vm_compute in (1014, HPV).\nEval vm_compute in (1015, HGV).\n")
+                "Eval vm_compute in (1013, OV).\nEval vm_compute in (1014, HPV).\nEval vm_compute in (1015, HGV).\n"
+                "Eval vm_compute in (1016, CHV).\n")
 
 
 def main():
     out = sys.argv[2]
     n, written = 0, 0
-    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0}
+    nc = {"print": 0, "copy": 0, "concat": 0, "streq": 0, "itoa": 0, "rot": 0, "say": 0, "bal": 0, "ins": 0, "push8": 0, "mset": 0, "resv": 0, "cmp": 0, "hput": 0, "hget": 0, "chars": 0}
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for spec in sys.argv[3:]:
             label, wasm = spec.split("=", 1)
@@ -394,7 +408,7 @@ def main():
                             x = ins[at]
                             b[x.at + which if which >= 0 else x.end + which] ^= 0x01
                         write(f"{out}/{goal}_M{5 + 5 * si + j}.v", bytes(b), cs)
-    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}"
+    print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else ""))
 
 
