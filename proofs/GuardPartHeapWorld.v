@@ -112,6 +112,25 @@
                         frontier, and the frontier past a block of a class):
                         the block is a live block of which nothing more is
                         said (GuardPartHeap.v's `heap_bump`).
+                        THE FREE ROUTINE CALLED BY ITSELF on a live object
+                        (`CFFree`, GuardPartHeapFree.v: no count is read; the
+                        block is free, the object no object after).
+                        THE FREE LISTS FORGOTTEN (`CFForget`: the thirteen
+                        heads set to zero; the live blocks stay, and no block
+                        is free).
+                        With these A WINDOW OF THE COMPILER'S REGIONS, as the
+                        compiler's source writes it, is steps in two ways.
+                        FROM ITS OPENING TO JUST BEFORE ITS CLOSING: the
+                        allocator called for a block (`CFAlloc`), the frontier
+                        and the heads written into that block (`CFIn`), the
+                        heads zeroed (`CFForget`), and then whatever the
+                        window runs -- so every call of a routine inside the
+                        window is a call on a heap in the invariant. AND THE
+                        WHOLE WINDOW, by what it leaves: `CFAlloc`, then ONE
+                        step `CFIn` for all between (the block written; the
+                        heads zeroed and put back, the frontier raised and
+                        rewound, the memory at or above the frontier left as
+                        it will), then `CFFree` of the block.
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -150,15 +169,17 @@
    the module sets that global, as the chain started with it
    (`calls_push_static` and its fellows). And `i32.clz`.
 
-   NOT SAID: that any code of a module IS a step of `CFBump` (no tree is read
-   for it: the step says what the compiler's inlined allocation leaves, as
-   the source of the compiler has it); A WINDOW OF THE COMPILER'S REGIONS
-   (the frontier and the heads saved in a block of its own, the heads zeroed,
-   blocks taken at the frontier, then the heads put back, the frontier
-   rewound and the block given to the free routine) -- no step is that
-   block's release by the free routine called directly, and that the
-   window's producer writes nothing under the frontier is the compiler's own
-   reasoning;
+   NOT SAID: that any code of a module IS a step of `CFBump` or `CFForget`,
+   or a window (no tree is read for them: the steps say what the compiler's
+   inlined allocation and its window leave, as the source of the compiler has
+   them); of a window, that what it runs writes nothing under the frontier it
+   was opened at but the block it keeps its state in -- that it frees,
+   counts and writes no block of before the window (the compiler's own
+   reasoning: it opens a window only over functions it finds touch nothing
+   but what they build) -- which is what the ONE step for the whole window
+   asks; and the two ways are joined by no theorem: NO STEP is the heads put
+   back with the frontier rewound, so the chain that goes through the
+   window's inside ends before its closing;
    that the module's code between two calls IS a step of one of
    the four kinds (`calls_from` says what such a step leaves and takes it
    as given: that the code a module has between two calls sets no frontier,
@@ -193,7 +214,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartStrictNew GuardPartStrictBal GuardPartStrictIns GuardPartStrictPut GuardPartStrictFull
   GuardPartDecEnd GuardPartStrictGrow GuardPartStrictConcat GuardPartHeap GuardPartHeapCount
   GuardPartHeapAlloc GuardPartHeapNew GuardPartHeapPut GuardPartGloKept GuardPartHeapConcat GuardPartHeapGrow
-  GuardPartHeapDrop GuardPartInc GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart GuardPartGloModule.
+  GuardPartHeapDrop GuardPartHeapFree GuardPartInc GuardPartHeapList GuardPartHeapSeq GuardPartHeapStart GuardPartGloModule.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -449,6 +470,30 @@ Proof.
   intros o Ho. apply (obj_ext B L L m m' o (Hos o Ho)); [| intros l bs -> a Ha; exact (Hst l bs a Ho Ha)].
   intros c Hl. split; [exact Hl |]. intros a Ha. destruct (Hin _ (or_introl Hl)) as (_ & Bb & _). cbn [fst] in Bb.
   apply Hout. lia.
+Qed.
+
+(* The free lists forgotten (GuardPartHeapFree.v's `heap_forget`): the same
+   objects, in a world of no free block. *)
+Lemma world_forget : forall B L F m m' p os,
+  world B L F m p os ->
+  (forall c, 0 <= c < 13 -> word m' (hslot c) = 0) ->
+  (forall x, 12 <= x < 16 \/ B <= x < p -> m' x = m x) ->
+  (forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x) ->
+  world B L (fun _ => []) m' p os.
+Proof.
+  intros B L F m m' p os (Inv & Hcn & H12 & Hos) Hz Hout Hst.
+  pose proof Inv as (HB & Hp1 & Hp2 & Hin & Hoff & Hlf & Hch & Hcap).
+  assert (Hblk : forall b, L b -> forall x, fst b <= x < fst b + 16 -> m' x = m x).
+  { intros b Ho x Hx. destruct (Hin b (or_introl Ho)) as (Hc & Bb & Eb). pose proof (bsz_range _ Hc) as Bc.
+    unfold bend in Eb. apply Hout. lia. }
+  split; [apply (heap_forget B L F m m' p Inv Hz); intros x Hx; apply Hout; lia |].
+  split.
+  { intros b Hb. rewrite (word_ext m' m (fst b)); [exact (Hcn b Hb) |].
+    intros x Hx. apply (Hblk b Hb). lia. }
+  split; [rewrite (word_ext m' m 12); [exact H12 | intros x Hx; apply Hout; lia] |].
+  intros o Ho. apply (obj_ext B L L m m' o (Hos o Ho)); [| intros l bs -> a Ha; exact (Hst l bs a Ho Ha)].
+  intros c Hl. split; [exact Hl |]. intros a Ha. destruct (Hin _ (or_introl Hl)) as (_ & Bb & Eb).
+  unfold bend in Eb. cbn [fst snd] in Bb, Eb. apply Hout. lia.
 Qed.
 
 (* The same when the memory differs AT OR ABOVE THE FRONTIER too: a world
@@ -850,7 +895,31 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       0 <= c < 13 -> u32 (glo1 gl) + bsz c < M32 ->
       g' gl = u32 (glo1 gl) + bsz c ->
       (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
-      calls_from mem glo os (bump_mem mem1 (u32 (glo1 gl)) n c) g' (OBlk (u32 (glo1 gl)) :: os1).
+      calls_from mem glo os (bump_mem mem1 (u32 (glo1 gl)) n c) g' (OBlk (u32 (glo1 gl)) :: os1)
+  (* THE FREE ROUTINE CALLED BY ITSELF on a live object of the list
+     (GuardPartHeapFree.v): no count is read. The block is free, first on its
+     class's list, and the object is no object after. What a window of the
+     compiler's regions does, when it closes, with the block it kept its
+     state in. *)
+  | CFFree : forall mem1 glo1 os1 fr path loc ev s' o,
+      calls_from mem glo os mem1 glo1 os1 ->
+      free_shape (module_trees wasm) fr = true ->
+      In o os1 -> olive o = true -> loc 0 = optr o ->
+      ends fr loc mem1 glo1 s' path ev ->
+      calls_from mem glo os (cmem s') (cglo s') (others (optr o) os1)
+  (* THE FREE LISTS FORGOTTEN: code that sets the thirteen heads to zero and
+     leaves the frontier global, every global no body sets, the word at
+     address 12, every byte from the base up to the frontier and the static
+     strings as they were. Every object stays; no block is free after (the
+     blocks that were are handed out no more). What a window of the
+     compiler's regions does when it opens. *)
+  | CFForget : forall mem1 glo1 os1 (m' g' : Z -> Z),
+      calls_from mem glo os mem1 glo1 os1 ->
+      g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
+      (forall c, 0 <= c < 13 -> word m' (hslot c) = 0) ->
+      (forall x, 12 <= x < 16 \/ B <= x < u32 (glo1 gl) -> m' x = mem1 x) ->
+      stats_kept os1 mem1 m' ->
+      calls_from mem glo os m' g' os1.
 
 End Calls.
 
@@ -899,7 +968,9 @@ Proof.
       | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
       | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He
       | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
-      | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek ];
+      | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
+      | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -1190,6 +1261,27 @@ Proof.
     + intros x Hx. right. exact Hx.
     + intros b a Hb Ha. apply Hout. pose proof (Hbelow b Hb). lia.
     + intros x Hx _. apply Hout. lia.
+  - (* a block freed by a direct call of the free routine *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    destruct (obj_blk B L1 mem1 o (Hos o Hin) Hv) as (cq & Hl0).
+    rewrite <- El in Hl0.
+    destruct (module_free_heap wasm fr Hfr uo bo tbl Env Tgt Hclz B L1 F1 cq (u32 (glo1 gl)) path loc mem1 glo1 ev
+                Inv Hl0) as (tr' & o' & s2 & Fu & HF & Hend' & Eg' & Em' & Inv').
+    pose proof (ends_same uo bo wasm tbl Env Tgt fr loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
+    destruct (module_free_frame B L1 F1 mem1 (u32 (glo1 gl)) (loc 0) cq Inv Hl0) as (Hkeep & Hlow & _).
+    pose proof Inv as (_ & _ & _ & Hib & _).
+    exists (fun x => L1 x /\ x <> (u32 (loc 0), cq)), (fset F1 cq (u32 (loc 0) :: F1 cq)).
+    rewrite Eg'. rewrite <- El.
+    refine (world_less B L1 _ _ mem1 _ _ os1 (loc 0) cq Hos H12 Inv' _ _ _ _).
+    + intros b [Hb Nb]. rewrite Em'. rewrite (word_ext _ mem1 (fst b)); [exact (Hcn b Hb) |].
+      intros x Hx. apply (Hkeep b x Hb Nb).
+      destruct (Hib b (or_introl Hb)) as (Cb & _ & _). pose proof (bsz_range _ Cb) as Sb. unfold bend. lia.
+    + intros x Hx Nx. split; [exact Hx | exact Nx].
+    + intros b a Hb Nb Ha. rewrite Em'. exact (Hkeep b a Hb Nb Ha).
+    + intros x Hx Nh. rewrite Em'. exact (Hlow x Hx Nh).
+  - (* the free lists forgotten *)
+    destruct (IH L F W) as (L1 & F1 & W1).
+    exists L1, (fun _ => []). rewrite Eg. exact (world_forget B L1 F1 mem1 m' _ os1 W1 Hz Hout Hst).
 Qed.
 
 (* ══ THE FLOOR IS ONE NUMBER ════════════════════════════════════════════ *)
@@ -1235,7 +1327,9 @@ Proof.
       | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
       | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He
       | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
-      | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek ].
+      | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
+      | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst ].
   - reflexivity.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
@@ -1255,6 +1349,8 @@ Proof.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (Ek g Hn). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (Ek g Hn). exact IH.
 Qed.
