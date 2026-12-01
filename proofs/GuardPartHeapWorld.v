@@ -62,9 +62,12 @@
                         (GuardPartGloModule.v's `never_sets`: of the module's
                         own execution a theorem there, `module_keeps_global`),
                         the thirteen heads and every byte from the
-                        heap's base up as they were, and the word at address
-                        12 and every static string of the list -- any other
-                        global and any other byte under the base whatever;
+                        heap's base up TO THE FRONTIER as they were, and the
+                        word at address 12 and every static string of the
+                        list -- any other global, any other byte under the
+                        base and EVERY BYTE AT OR ABOVE THE FRONTIER whatever
+                        (`world_under`: a world reads its blocks, and they end
+                        at or under the frontier);
                         or (`CFIn`) that,
                         but for the bytes of ONE object's block that are its
                         length word and its bytes up to its capacity word --
@@ -101,6 +104,12 @@
                         And that routine called on an address UNDER ITS
                         FLOOR (`CFDropS`: static data -- a string of the
                         module's text let go) writes nothing.
+                        And A BLOCK TAKEN AT THE FRONTIER BY CODE (`CFBump`:
+                        what the compiler's allocation written into its
+                        caller leaves -- GuardPartHeap.v's `bump_mem` at the
+                        frontier, and the frontier past a block of a class):
+                        the block is a live block of which nothing more is
+                        said (GuardPartHeap.v's `heap_bump`).
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -139,7 +148,17 @@
    the module sets that global, as the chain started with it
    (`calls_push_static` and its fellows). And `i32.clz`.
 
-   NOT SAID: that the module's code between two calls IS a step of one of
+   NOT SAID: that any code of a module IS a step of `CFBump` (no tree is read
+   for it: the step says what the compiler's inlined allocation leaves, as
+   the source of the compiler has it); A WINDOW OF THE COMPILER'S REGIONS
+   (the frontier and the heads saved in a block of its own, the heads zeroed,
+   blocks taken at the frontier, then the heads put back, the frontier
+   rewound and the block given to the free routine) -- no step is that
+   block's release by the free routine called directly, the steps of code
+   that write inside an object ask every byte from the base up as it was
+   (above the frontier too), and that the window's producer writes nothing
+   under the frontier is the compiler's own reasoning;
+   that the module's code between two calls IS a step of one of
    the four kinds (`calls_from` says what such a step leaves and takes it
    as given: that the code a module has between two calls sets no frontier,
    writes no head, no count word, no capacity word, no byte of a free block
@@ -431,6 +450,33 @@ Proof.
   apply Hout. lia.
 Qed.
 
+(* The same when the memory differs AT OR ABOVE THE FRONTIER too: a world
+   reads its blocks, and every block ends at or under the frontier. *)
+Lemma world_under : forall B L F m m' p os,
+  world B L F m p os ->
+  (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < p -> m' x = m x) ->
+  (forall l bs x, In (OStat l bs) os -> u32 l + 4 <= x < u32 l + 12 + Z.of_nat (length bs) -> m' x = m x) ->
+  world B L F m' p os.
+Proof.
+  intros B L F m m' p os (Inv & Hcn & H12 & Hos) Hout Hst.
+  pose proof Inv as (HB & Hp1 & Hp2 & Hin & Hoff & Hlf & Hch & Hcap).
+  assert (Hblk : forall b, occ L F b -> forall x, fst b <= x < fst b + 16 -> m' x = m x).
+  { intros b Ho x Hx. destruct (Hin b Ho) as (Hc & Bb & Eb). pose proof (bsz_range _ Hc) as Bc.
+    unfold bend in Eb. apply Hout. lia. }
+  split.
+  { apply (heap_frame B L F m m' p Inv).
+    - intros c Hc. apply word_ext. intros x Hx. unfold hslot in Hx. apply Hout. lia.
+    - intros b Hf. apply word_ext. intros x Hx. apply (Hblk b (or_intror Hf)). lia.
+    - intros b Hl. apply word_ext. intros x Hx. apply (Hblk b (or_introl Hl)). lia. }
+  split.
+  { intros b Hb. rewrite (word_ext m' m (fst b)); [exact (Hcn b Hb) |].
+    intros x Hx. apply (Hblk b (or_introl Hb)). lia. }
+  split; [rewrite (word_ext m' m 12); [exact H12 | intros x Hx; apply Hout; lia] |].
+  intros o Ho. apply (obj_ext B L L m m' o (Hos o Ho)); [| intros l bs -> a Ha; exact (Hst l bs a Ho Ha)].
+  intros c Hl. split; [exact Hl |]. intros a Ha. destruct (Hin _ (or_introl Hl)) as (_ & Bb & Eb).
+  unfold bend in Eb. cbn [fst snd] in Bb, Eb. apply Hout. lia.
+Qed.
+
 (* A memory that differs, at the heads and from the base up, only inside one
    live block -- its length word and its bytes up to its capacity word: the
    heap in the invariant, the counts as they were, and every object at
@@ -685,11 +731,14 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
   (* code that is none of the routines and keeps off the heap: the frontier
      global as it was, and every global NO BODY OF THE MODULE SETS (any other
      global whatever), and the heads, the word at address 12, every byte from
-     the base up and the static strings of the list as they were *)
+     the base up TO THE FRONTIER and the static strings of the list as they
+     were. A byte at or above the frontier may be anything: code that used
+     the memory there and left the frontier, the heads and everything under
+     the frontier as they were is such a step. *)
   | CFOff : forall mem1 glo1 os1 (m' g' : Z -> Z),
       calls_from mem glo os mem1 glo1 os1 ->
       g' gl = glo1 gl -> (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
-      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x -> m' x = mem1 x) ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (glo1 gl) -> m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
       calls_from mem glo os m' g' os1
   (* code that also writes inside ONE object's block -- its length word and
@@ -787,7 +836,18 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       dec_shape (module_trees wasm) dc = true -> floor_of wasm dc gd ->
       rv_below glo1 gd (loc 0) = true ->
       ends dc loc mem1 glo1 s' path ev ->
-      calls_from mem glo os (cmem s') (cglo s') os1.
+      calls_from mem glo os (cmem s') (cglo s') os1
+  (* A BLOCK TAKEN AT THE FRONTIER by code that is not the allocator -- what
+     the compiler's allocation written into its caller leaves (GuardPartHeap
+     .v's `bump_mem`: the three words of a block's header at the frontier,
+     count one, a length, the capacity of class `c`) with the frontier past
+     the block. The block is a live block of which nothing more is said. *)
+  | CFBump : forall mem1 glo1 os1 (g' : Z -> Z) n c,
+      calls_from mem glo os mem1 glo1 os1 ->
+      0 <= c < 13 -> u32 (glo1 gl) + bsz c < M32 ->
+      g' gl = u32 (glo1 gl) + bsz c ->
+      (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
+      calls_from mem glo os (bump_mem mem1 (u32 (glo1 gl)) n c) g' (OBlk (u32 (glo1 gl)) :: os1).
 
 End Calls.
 
@@ -835,7 +895,8 @@ Proof.
       | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He
       | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
       | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He
-      | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He ];
+      | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
+      | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -1002,7 +1063,7 @@ Proof.
     cbn [obj_ok]. split; [exact H100 |]. split; [exact Hend |]. split; [exact Hlen | exact Hbs].
   - (* code that keeps off the heap *)
     destruct (IH L F W) as (L1 & F1 & W1).
-    exists L1, F1. rewrite Eg. exact (world_off B L1 F1 mem1 m' _ os1 W1 Hout Hst).
+    exists L1, F1. rewrite Eg. exact (world_under B L1 F1 mem1 m' _ os1 W1 Hout Hst).
   - (* code that writes inside one object *)
     destruct (IH L F W) as (L1 & F1 & W1).
     destruct (obj_blk B L1 mem1 o (proj2 (proj2 (proj2 W1)) o Hin) Hv) as (cq & Hl0).
@@ -1104,6 +1165,28 @@ Proof.
     destruct (Runs uo bo tbl Env Tgt path loc mem1 glo1 ev Hbel) as (d' & tr' & o' & s2 & Fu & HF & Hend' & Eg' & Em').
     pose proof (ends_same uo bo wasm tbl Env Tgt dc loc mem1 glo1 s' path ev _ Fu tr' _ s2 He HF Hend') as <-.
     exists L1, F1. rewrite Eg', Em'. exact W1.
+  - (* a block taken at the frontier by code *)
+    destruct (IH L F W) as (L1 & F1 & Inv & Hcn & H12 & Hos).
+    set (p := u32 (glo1 gl)) in *.
+    destruct (heap_bump B L1 F1 mem1 p n c Inv Hcls Hfit) as [Inv' Hbelow].
+    pose proof Inv as (HB & Hp1 & _ & Hin & _).
+    pose proof (bsz_range c Hcls) as Bc.
+    assert (Ep : u32 (g' gl) = p + bsz c) by (rewrite Eg'; apply u32_id; lia).
+    assert (Hout : forall x, ~ (p <= x < p + 12) -> bump_mem mem1 p n c x = mem1 x).
+    { intros x Hx. unfold bump_mem. rewrite !stored_out by lia. reflexivity. }
+    assert (Hfar : forall b, L1 b -> fst b + 16 <= p).
+    { intros b Hb. destruct (Hin b (or_introl Hb)) as (Hc' & _ & _). pose proof (bsz_range _ Hc') as Bb.
+      pose proof (Hbelow b Hb) as Eb. unfold bend in Eb. lia. }
+    exists (fun x => x = (p, c) \/ L1 x), F1. rewrite Ep.
+    refine (world_add B L1 _ F1 mem1 _ _ os1 (OBlk p) Hos H12 Inv' _ _ _ _ _).
+    + intros b [-> | Hb].
+      * cbn [fst]. unfold bump_mem. rewrite word_keep by lia. rewrite word_keep by lia.
+        rewrite word_set by (unfold M32; lia). lia.
+      * rewrite bump_word_out; [exact (Hcn b Hb) |]. left. pose proof (Hfar b Hb). lia.
+    + cbn [obj_ok]. exists c. left. unfold p. rewrite (u32_id _ (u32_in (glo1 gl))). reflexivity.
+    + intros x Hx. right. exact Hx.
+    + intros b a Hb Ha. apply Hout. pose proof (Hbelow b Hb). lia.
+    + intros x Hx _. apply Hout. lia.
 Qed.
 
 (* ══ THE FLOOR IS ONE NUMBER ════════════════════════════════════════════ *)
@@ -1148,7 +1231,8 @@ Proof.
       | mem1 glo1 os1 ic gi path loc ev s' Hc IH Hi Hfl Hbel He
       | mem1 glo1 os1 cs f cp dc gd path loc ev s' r rest bs Hc IH Hm Hfl Hin He Est Hfull Hal Hkept
       | mem1 glo1 os1 dc gd path loc ev s' o Hc IH Hd Hfl Hin Hv El Hkept He
-      | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He ].
+      | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
+      | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek ].
   - reflexivity.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
@@ -1169,6 +1253,7 @@ Proof.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (Ek g Hn). exact IH.
 Qed.
 
 (* What a routine reads of its floor is of that one global. *)
@@ -1342,6 +1427,7 @@ Print Assumptions tab_inv_ext.
 Print Assumptions obj_ext.
 Print Assumptions low12.
 Print Assumptions world_off.
+Print Assumptions world_under.
 Print Assumptions world_code.
 Print Assumptions world_count.
 Print Assumptions world_past.
