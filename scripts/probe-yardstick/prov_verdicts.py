@@ -139,7 +139,7 @@ def main():
                     tot["own unread"] += 1
                 mw = re.search(r"=\(7791,\[([^\]]*)\]\)", text)
                 why = [int(x.replace("%nat", "")) for x in mw.group(1).split(";") if x] if mw else []
-                if len(own) == 6 and len(why) == 32:
+                if len(own) == 6 and len(why) == 36:
                     tot["why modules"] += 1
                     for k_, v in enumerate(why):
                         tot[f"why {k_}"] += v
@@ -231,6 +231,15 @@ def main():
     print(f"      and THROUGH CALLS OF FUNCTIONS OF THE WIDER SHAPE, one call deep (`comp_upto`: a function may also "
           f"call functions of that shape, and store into what a call of the allocator inside one of them left) -- "
           f"A COUNT NO THEOREM IS ABOUT: {tot['why 30']}; exported {tot['why 31']}")
+    print(f"      THE DENOMINATORS, of the same modules: functions the kernel reads a tree for {tot['why 32']}; of them, "
+          f"functions that ONLY READ, to a depth of eight calls (`reads_upto`: an execution of one leaves memory and the "
+          f"globals as they were -- proofs/GuardPartLeaves.v's `tro_keeps`, through GuardPartTrailWide.v's "
+          f"`reads_in_tro`) {tot['why 33']}; functions the modules export that have a tree {tot['why 34']}; of them, "
+          f"that only read {tot['why 35']}, that hold a store {sum(tot[f'why {k_}'] for k_ in range(14, 28))} (above), "
+          f"neither (no store of their own, and a write or a call that is not of a function that only reads) "
+          f"{tot['why 34'] - tot['why 35'] - sum(tot[f'why {k_}'] for k_ in range(14, 28))} -- a function listed twice "
+          f"is counted twice among those that hold a store, and a function that holds a store and is not listed is "
+          f"among the last")
     print("      what is proved of a function of the wider shape (proofs/GuardPartTrailWide.v's `own_wide_chain`): "
           "what `own_fun_chain` says of the shape, under the same premises (and the allocator's tree the one the "
           "heap's theorems are about: computed in the statements of the routines, not here)")

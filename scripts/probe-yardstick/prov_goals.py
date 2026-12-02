@@ -257,7 +257,8 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
             # ... and WHERE THE SHAPE FAILS: of the listed functions that hold a store, the first thing that keeps
             # each outside the shape, asked in a fixed order (`own_why`: fourteen numbers, then the same of the
             # exported ones, then how many of each have the wider shape `own_wide`, and how many are reached
-            # through calls of functions of the same shape: a count no theorem is about)
+            # through calls of functions of the same shape: a count no theorem is about; then four denominators:
+            # the functions with a tree, those that only read, the exported ones, the exported ones that only read)
             o.write(f"Eval vm_compute in (7791, own_why wasm {alloc} ASKS).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => by_source (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => low_consts (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")

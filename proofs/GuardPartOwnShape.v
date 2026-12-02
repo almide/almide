@@ -352,7 +352,7 @@ Fixpoint comp_upto (MT : list (Z * list node)) (al gl : Z) (ta : list node) (ask
                        end) (map fst MT)
   end.
 
-(* THIRTY-TWO NUMBERS of a module, its allocator and the lists of a statement
+(* THIRTY-SIX NUMBERS of a module, its allocator and the lists of a statement
    of the fifth rule: the listed functions whose tree HOLDS A STORE, by
    `fn_why` (fourteen numbers: 0 to 13; the functions that only read are
    taken to a depth of eight calls); those of them the module exports, by
@@ -360,8 +360,11 @@ Fixpoint comp_upto (MT : list (Z * list node)) (al gl : Z) (ta : list node) (ask
    wider shape `own_wide` (two more); and how many of the first and of the
    second have it when the functions they may call are those of `comp_upto`
    at depth one -- the functions of the wider shape themselves, ONE CALL
-   DEEP (two more: a count no theorem is about). The first of each fourteen
-   is
+   DEEP (two more: a count no theorem is about). Then FOUR DENOMINATORS:
+   the functions the kernel reads a tree for; those of them that only read
+   (to a depth of eight calls); the functions the module exports that have
+   a tree (each once); and those of them that only read. The first of each
+   fourteen is
    `own_count`'s third and sixth number. A function listed twice is counted
    twice. A COUNT OF SHAPES: nothing is said here of the functions counted
    under 1 to 13, and what a wider theorem would need of them is not
@@ -394,6 +397,8 @@ Definition own_why (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
       ++ map (fun k => length (filter (fun w => Nat.eqb (fst (fst (fst w))) k && snd (fst (fst w))) ws)) (seq 0 14)
       ++ [length (filter (fun w => snd (fst w)) ws); length (filter (fun w => snd (fst w) && snd (fst (fst w))) ws);
           length (filter (fun w => snd w) ws); length (filter (fun w => snd w && snd (fst (fst w))) ws)]
+      ++ (let exd := filter (fun x => match tab MT x with Some _ => true | None => false end) (nodup Z.eq_dec ex) in
+          [length MT; length ro; length exd; length (filter (fun x => existsb (Z.eqb x) ro) exd)])
   | None => []
   end.
 
