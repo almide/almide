@@ -1,0 +1,44 @@
+// kv_wasm — the WASM lowering of kv (ADR-0020 §4, ADR-0040, #2699). Native
+// keeps its direct intrinsics (runtime/rs/src/kv.rs); this file only ever
+// links on the wasm legs through the self-host registry.
+//
+// Every leaf of stdlib/kv.almd is one host op (152..=157) taking the leaf's
+// own two texts and answering its own text, so nothing is re-encoded here.
+// The embedded host serves the ops with the SAME store native runs
+// (crates/almide-rt-core/src/kv_core.rs), one table per run, so a store
+// answers there what it answers natively by construction. That lane runs one
+// request at a time, so an update never waits on it.
+//
+// No stock artifact carries these ops: a build that reaches `kv` is refused
+// at check time (E081, proofs/target-availability.toml) until a stock host
+// keeps a store an update is atomic on (ADR-0020 §4.4).
+effect fn __kv_get(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_put(at: String, value: String) -> Result[String, String] = _
+
+effect fn __kv_delete(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_begin(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_commit(at: String, written: String) -> Result[String, String] = _
+
+// The test runner's per-block reset: the host starts the run's stores over.
+effect fn __kv_scope(unused: String, unused2: String) -> Result[String, String] = _
+
+@implements("kv.__get")
+effect fn __kv_get_impl(at: String, unused: String) -> Result[String, String] = __kv_get(at, unused)
+
+@implements("kv.__put")
+effect fn __kv_put_impl(at: String, value: String) -> Result[String, String] = __kv_put(at, value)
+
+@implements("kv.__delete")
+effect fn __kv_delete_impl(at: String, unused: String) -> Result[String, String] = __kv_delete(at, unused)
+
+@implements("kv.__begin")
+effect fn __kv_begin_impl(at: String, unused: String) -> Result[String, String] = __kv_begin(at, unused)
+
+@implements("kv.__commit")
+effect fn __kv_commit_impl(at: String, written: String) -> Result[String, String] = __kv_commit(at, written)
+
+@implements("kv.__scope")
+effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, String] = __kv_scope(unused, unused2)

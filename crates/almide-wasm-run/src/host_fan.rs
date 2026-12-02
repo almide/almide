@@ -648,6 +648,9 @@ fn instantiate(ctx: &ParCtx) -> anyhow::Result<Worker> {
         calls: Arc::default(),
         serve: Arc::default(),
         net: Arc::default(),
+        // A chunk never reaches `kv`: every kv function is `@ordered`, so a
+        // fan reaching one is not offered to a worker (ADR-0024 D3).
+        kv: Arc::default(),
         procs: Arc::default(),
         live_out: None,
         err_last: Arc::default(),

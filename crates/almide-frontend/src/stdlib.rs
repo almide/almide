@@ -93,6 +93,7 @@ const MODULE_DESCRIPTIONS: &[(&str, &str)] = &[
     ("hex", "hexadecimal encoding and decoding"),
     ("hash", "non-cryptographic digests and SHA-256"),
     ("html", "HTML escaping and construction"),
+    ("kv", "bounded key-value stores for state that outlives a request"),
     ("net", "TCP and UDP sockets, name lookup and IP addresses"),
     ("unix", "Unix-domain sockets and shared memory"),
     ("uuid", "RFC 9562 identifiers (v4 random, v7 time-ordered)"),

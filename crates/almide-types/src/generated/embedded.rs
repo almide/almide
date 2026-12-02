@@ -15430,6 +15430,333 @@ fn value_set_path_steps(v: Value, steps: List[(Bool, String, Int)], x: Value) ->
   x,
 )
 "#;
+pub const SRC_KV: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
+type KvLimits = {
+  max_keys: Int,
+  max_key_bytes: Int,
+  max_value_bytes: Int,
+  max_bytes: Int,
+  ttl_ms: Int,
+  max_update_ms: Int,
+}
+
+/// A named key-value store of String values; `kv.store(name)` makes the handle.
+mod type KvStore = { at: String }
+
+/// A named key-value store of Secret values; `kv.secrets(name)` makes the handle.
+mod type KvSecrets = { secret_at: String }
+
+/// The default bounds: 65536 keys, 1 KiB a key, 1 MiB a value, 64 MiB in all, no expiry, 30 s an update.
+fn limits() -> KvLimits = {
+  max_keys: 65536,
+  max_key_bytes: 1024,
+  max_value_bytes: 1048576,
+  max_bytes: 67108864,
+  ttl_ms: 0,
+  max_update_ms: 30000,
+}
+
+/// The calling package's store called name (a literal), under kv.limits(). Pure: a top-level `let` can hold it.
+@store_name(name)
+@caller_package("__store_of")
+fn store(name: String) -> KvStore = panic("kv.store: not lowered to kv.__store_of")
+
+/// The calling package's store called name (a literal), under limits.
+@store_name(name)
+@caller_package("__store_with_limits_of")
+fn store_with_limits(name: String, limits: KvLimits) -> KvStore = panic(
+  "kv.store_with_limits: not lowered to kv.__store_with_limits_of",
+)
+
+/// The calling package's secret store called name (a literal), under kv.limits(). Its values are Secrets, and it is not the kv.store of the same name.
+@store_name(name)
+@caller_package("__secrets_of")
+fn secrets(name: String) -> KvSecrets = panic("kv.secrets: not lowered to kv.__secrets_of")
+
+/// The calling package's secret store called name (a literal), under limits.
+@store_name(name)
+@caller_package("__secrets_with_limits_of")
+fn secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets = panic(
+  "kv.secrets_with_limits: not lowered to kv.__secrets_with_limits_of",
+)
+
+/// The value at key, or none: absent, or past the ttl_ms it was written under.
+@ordered
+@key_read(s, key)
+effect fn get(s: KvStore, key: String) -> String? = __read(kv.__get(s.at + key, "")!)
+
+/// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+@ordered
+@key_overwrite(s, key)
+effect fn set(s: KvStore, key: String, value: String) -> Unit = {
+  let _ = kv.__put(s.at + key, value)!
+  ()
+}
+
+/// Removes key; nothing happens if it is absent.
+@ordered
+@key_overwrite(s, key)
+effect fn delete(s: KvStore, key: String) -> Unit = {
+  let _ = kv.__delete(s.at + key, "")!
+  ()
+}
+
+/// Removes key and returns the value it held, or none. Atomic: of two callers, one gets the value.
+@ordered
+effect fn take(s: KvStore, key: String) -> String? = {
+  let at = s.at + key
+  let cur = __read(kv.__begin(at, "")!)
+  let _ = kv.__commit(at, "0")!
+  cur
+}
+
+/// Atomic per key: f gets the value (none if absent); its result is stored (none removes the key) and returned. Err, with the value as it was, when a limit refuses the result or the update ran past max_update_ms.
+@ordered
+effect fn update(s: KvStore, key: String, f: (String?) -> String?) -> String? = {
+  let at = s.at + key
+  let next = f(__read(kv.__begin(at, "")!))
+  let _ = kv.__commit(at, __written(next))!
+  next
+}
+
+/// Adds delta to the Int at key (absent counts as 0) and returns the sum; err, with the value as it was, when it is not an Int or the sum does not fit in one.
+@ordered
+effect fn incr(s: KvStore, key: String, delta: Int) -> Int = {
+  let at = s.at + key
+  let cur = __read(kv.__begin(at, "")!)
+  match __incr_sum(cur, delta) {
+    ok(n) => {
+      let _ = kv.__commit(at, "1" + int.to_string(n))!
+      n
+    },
+    err(e) => {
+      let _ = kv.__commit(at, "")!
+      err(e)!
+    },
+  }
+}
+
+/// The Secret at key, or none: absent, or past the ttl_ms it was written under.
+@ordered
+@key_read(s, key)
+effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv.__get(s.secret_at + key, "")!)
+  |> option.map((v) => secret.new(v))
+
+/// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+@ordered
+@key_overwrite(s, key)
+effect fn set_secret(s: KvSecrets, key: String, value: Secret[String]) -> Unit = {
+  let _ = kv.__put(s.secret_at + key, secret.reveal(value))!
+  ()
+}
+
+/// Removes key; nothing happens if it is absent.
+@ordered
+@key_overwrite(s, key)
+effect fn delete_secret(s: KvSecrets, key: String) -> Unit = {
+  let _ = kv.__delete(s.secret_at + key, "")!
+  ()
+}
+
+/// Removes key and returns the Secret it held, or none. Atomic: of two callers, one gets the value.
+@ordered
+effect fn take_secret(s: KvSecrets, key: String) -> Secret[String]? = {
+  let at = s.secret_at + key
+  let cur = __read(kv.__begin(at, "")!)
+  let _ = kv.__commit(at, "0")!
+  cur |> option.map((v) => secret.new(v))
+}
+
+/// Atomic per key, as kv.update: f gets the Secret (none if absent); its result is stored (none removes the key) and returned.
+@ordered
+effect fn update_secret(s: KvSecrets, key: String, f: (Secret[String]?) -> Secret[String]?) -> Secret[String]? = {
+  let at = s.secret_at + key
+  let next = f(__read(kv.__begin(at, "")!) |> option.map((v) => secret.new(v)))
+  let _ = kv.__commit(at, __written(next |> option.map((v) => secret.reveal(v))))!
+  next
+}
+
+
+
+
+
+local fn __store_of(owner: String, name: String) -> KvStore = { at: __at("s", owner, name, kv.limits()) }
+
+local fn __store_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvStore = {
+  at: __at("s", owner, name, limits),
+}
+
+local fn __secrets_of(owner: String, name: String) -> KvSecrets = {
+  secret_at: __at("x", owner, name, kv.limits()),
+}
+
+local fn __secrets_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvSecrets = {
+  secret_at: __at("x", owner, name, limits),
+}
+
+
+
+
+
+
+local fn __at(kind: String, owner: String, name: String, l: KvLimits) -> String = {
+  let id = "${kind}/${owner}/${name}"
+  let spec = "${l.max_keys},${l.max_key_bytes},${l.max_value_bytes},${l.max_bytes},${l.ttl_ms},${l.max_update_ms}"
+  "${spec};${string.len(id)}\n${id}"
+}
+
+
+
+local fn __read(answer: String) -> String? = if string.starts_with(answer, "1") then some(string.drop(answer, 1))
+else none
+
+
+
+local fn __written(next: String?) -> String = match next {
+  some(v) => "1" + v,
+  none => "0",
+}
+
+
+
+local fn __incr_sum(cur: String?, delta: Int) -> Result[Int, String] = match cur {
+  none => ok(delta),
+  some(t) => match int.parse(t) {
+    ok(n) => if __sum_fits(n, delta) then ok(n + delta) else err("kv.incr: the sum does not fit in an Int"),
+    err(_) => err("kv.incr: the stored value is not an Int"),
+  },
+}
+
+local fn __sum_fits(n: Int, delta: Int) -> Bool = if delta >= 0 then n <= 9223372036854775807 - delta
+else n >= -9223372036854775807 - 1 - delta
+
+@ordered
+@intrinsic("almide_rt_kv___get")
+local effect fn __get(at: String, unused: String) -> Result[String, String] = _
+
+@ordered
+@intrinsic("almide_rt_kv___put")
+local effect fn __put(at: String, value: String) -> Result[String, String] = _
+
+@ordered
+@intrinsic("almide_rt_kv___delete")
+local effect fn __delete(at: String, unused: String) -> Result[String, String] = _
+
+
+
+@ordered
+@intrinsic("almide_rt_kv___begin")
+local effect fn __begin(at: String, unused: String) -> Result[String, String] = _
+
+
+
+@ordered
+@intrinsic("almide_rt_kv___commit")
+local effect fn __commit(at: String, written: String) -> Result[String, String] = _
+
+
+
+
+
+
+
+@ordered
+local effect fn __almd_test_enter() -> Unit = {
+  let _ = kv.__scope("", "")!
+  ()
+}
+
+
+@ordered
+@intrinsic("almide_rt_kv___scope")
+local effect fn __scope(unused: String, unused2: String) -> Result[String, String] = _
+"#;
+pub const SRC_KV_WASM: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+effect fn __kv_get(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_put(at: String, value: String) -> Result[String, String] = _
+
+effect fn __kv_delete(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_begin(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_commit(at: String, written: String) -> Result[String, String] = _
+
+
+effect fn __kv_scope(unused: String, unused2: String) -> Result[String, String] = _
+
+@implements("kv.__get")
+effect fn __kv_get_impl(at: String, unused: String) -> Result[String, String] = __kv_get(at, unused)
+
+@implements("kv.__put")
+effect fn __kv_put_impl(at: String, value: String) -> Result[String, String] = __kv_put(at, value)
+
+@implements("kv.__delete")
+effect fn __kv_delete_impl(at: String, unused: String) -> Result[String, String] = __kv_delete(at, unused)
+
+@implements("kv.__begin")
+effect fn __kv_begin_impl(at: String, unused: String) -> Result[String, String] = __kv_begin(at, unused)
+
+@implements("kv.__commit")
+effect fn __kv_commit_impl(at: String, written: String) -> Result[String, String] = __kv_commit(at, written)
+
+@implements("kv.__scope")
+effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, String] = __kv_scope(unused, unused2)
+"#;
 pub const SRC_LIST: &str = r#"
 
 
@@ -45978,6 +46305,8 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "json_get_typed" => Some(SRC_JSON_GET_TYPED),
         "json_parse" => Some(SRC_JSON_PARSE),
         "json_path" => Some(SRC_JSON_PATH),
+        "kv" => Some(SRC_KV),
+        "kv_wasm" => Some(SRC_KV_WASM),
         "list" => Some(SRC_LIST),
         "list_anyall" => Some(SRC_LIST_ANYALL),
         "list_chunk" => Some(SRC_LIST_CHUNK),

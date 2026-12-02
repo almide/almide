@@ -141,8 +141,13 @@ mod category_agreement {
     //! capabilities (`host_ops::caps_of`) must be exactly what the checker's
     //! categories for `m.f` name. The wrappers and the leaves they call are
     //! read from the sources; no fn is listed here.
-    use super::leaf_op;
-    use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, NET, PROC, STDIN, STDOUT};
+    use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV, NET, PROC, STDIN, STDOUT};
+
+    /// A leaf's op, of any family whose wrappers live in a `*_wasm.almd`
+    /// file: this file's, then `kv`'s (kv_call.rs).
+    fn leaf_op(name: &str) -> Option<i32> {
+        super::leaf_op(name).or_else(|| crate::kv_call::leaf_op(name))
+    }
     use almide_ir::effect::{stdlib_call_effect, Effect};
     use std::collections::BTreeSet;
 
@@ -157,6 +162,7 @@ mod category_agreement {
             Effect::Proc => PROC,
             Effect::Time => CLOCK,
             Effect::Rand => ENTROPY,
+            Effect::Kv => KV,
             Effect::Fan | Effect::Abort => return None,
         })
     }
@@ -225,7 +231,7 @@ mod category_agreement {
     fn a_wrapper_whose_reach_drifts_from_its_categories_is_caught() {
         let rows = rows();
         for (i, (t, caps)) in rows.iter().enumerate() {
-            let extra = [STDOUT, ENTROPY, ENV, FS_READ, FS_WRITE, CLOCK, STDIN, NET, PROC].into_iter().find(|c| !caps.contains(c)).expect("a cap");
+            let extra = [STDOUT, ENTROPY, ENV, FS_READ, FS_WRITE, CLOCK, STDIN, NET, PROC, KV].into_iter().find(|c| !caps.contains(c)).expect("a cap");
             let mut added = rows.clone();
             added[i].1.insert(extra);
             assert!(disagreements(&added).iter().any(|l| l.starts_with(&format!("{t}:"))), "{t} + {extra} not caught");

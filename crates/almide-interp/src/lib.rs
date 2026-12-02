@@ -26,6 +26,7 @@ mod eval;
 mod f32_display;
 mod hofs;
 mod inplace;
+mod kv_bridge;
 mod protocol_order;
 mod stdlib_pool;
 mod surface;
@@ -569,6 +570,7 @@ fn index_record_decls(program: &IrProgram) -> HashMap<Sym, &[almide_ir::IrFieldD
 impl<'a> Interpreter<'a> {
     pub fn new(program: &'a IrProgram) -> Self {
         bridge::reset_env_overlay();
+        kv_bridge::reset();
         let mut fns = HashMap::new();
         for f in &program.functions {
             fns.insert(f.name, f);

@@ -87,6 +87,9 @@ pub mod cap {
     /// arguments can do. Never hidden: the report names it, and every bound
     /// admits it, since it is no authority of its own.
     pub const PARAMETRIC: u32 = 12;
+    /// The key-value stores of `kv` (ops 152..=157, ADR-0020 §4): state that
+    /// outlives a request. `almide_mir::Capability::Kv` has this id.
+    pub const KV: u32 = 13;
 }
 
 /// A host operation the projector cannot name: no function declares it, so
@@ -97,7 +100,7 @@ pub mod cap {
 pub const SENTINEL: u32 = 9;
 
 /// What an `effect fn` declares: every modeled capability.
-const EFFECT_BOUND: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, cap::PROC, cap::FOREIGN_EFFECT, cap::PARAMETRIC];
+const EFFECT_BOUND: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, cap::PROC, cap::FOREIGN_EFFECT, cap::PARAMETRIC, cap::KV];
 /// What a plain `fn` declares: the console output. `println` is admitted in
 /// any function (ADR-0022: a plain `fn` writes and aborts, never reads).
 /// Stdin, files, the clock, entropy, the environment, the network and an
@@ -467,6 +470,7 @@ pub fn manifest_bound(allow: &[String]) -> BTreeSet<u32> {
             Effect::Time => Some(CLOCK),
             Effect::Rand => Some(ENTROPY),
             Effect::NetFetch | Effect::NetListen => Some(NET),
+            Effect::Kv => Some(KV),
             Effect::IoStderr | Effect::EnvWrite | Effect::Fan | Effect::Abort => None,
         })
         .collect()

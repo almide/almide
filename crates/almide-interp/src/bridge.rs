@@ -58,8 +58,22 @@ pub(crate) fn dispatch(module: &str, func: &str, args: &[Value]) -> Option<Flow>
         // The env floor's writers: true `@intrinsic` stubs with no lowered body
         // (the readers go through `prim.env_get`).
         "env" => env_fn(func, args),
+        // `kv`'s leaves (ADR-0020 §4): true `@intrinsic` stubs with no
+        // lowered body; the public functions are Almide bodies over them.
+        "kv" => kv_fn(func, args),
         _ => None,
     }
+}
+
+/// `kv`'s leaves: two texts in, a Result of text out, answered by the
+/// interp's own restatement of the store (kv_bridge.rs).
+fn kv_fn(func: &str, args: &[Value]) -> Option<Flow> {
+    let [Value::Str(a), Value::Str(b)] = args else { return None };
+    let answer = crate::kv_bridge::call(func, a, b)?;
+    Some(Flow::val(Value::Result(match answer {
+        Ok(text) => Ok(Box::new(Value::str(text))),
+        Err(why) => Err(Box::new(Value::str(why))),
+    })))
 }
 
 thread_local! {

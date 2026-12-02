@@ -152,6 +152,7 @@ pub fn live_bundled<'a>(
         dormant: Vec::new(),
         host_dormant: Vec::new(),
         admit,
+        has_tests,
     };
     while reach.enter_modules() | reach.wake_dormant() | reach.enter_self_hosted() | reach.wake_self_hosted() {}
     let auto_modules = auto_modules()
@@ -192,6 +193,8 @@ struct Reach<'p> {
     host_dormant: Vec<(usize, &'static Decl)>,
     /// Which implementations the wasm leg can link (`live_bundled`'s doc).
     admit: &'p dyn Fn(&str) -> bool,
+    /// The program declares a `test`.
+    has_tests: bool,
 }
 
 impl<'p> Reach<'p> {
@@ -222,6 +225,11 @@ impl<'p> Reach<'p> {
             spell_unit(prog, rest.into_iter(), &mut self.spelled);
             let mut required = requirement_fns(name, prog);
             required.extend(COMPILER_INSERTED.iter().filter(|(m, _)| *m == name).map(|(_, f)| f.to_string()));
+            // A test build calls each loaded module's per-test entry, if it
+            // declares one (the runner synthesizes the call).
+            if self.has_tests {
+                required.insert(almide_lang::stdlib_info::MODULE_TEST_ENTER_FN.to_string());
+            }
             for d in fns {
                 if decl_name(d).is_some_and(|n| required.contains(n)) {
                     self.make_live(i, d);
@@ -254,10 +262,30 @@ impl<'p> Reach<'p> {
         fn_is_named(&self.spelled, m, d)
             || super::requirement_called(&self.spelled, m, d)
             || rewrite_triggered(m, d, self.live.get(m))
+            || self.lowered_from_live(i, d)
             || decl_name(d).and_then(|n| n.strip_prefix("__fallible_")).is_some_and(|h| {
                 almide_lang::fallible_hofs::is_fallible_hof(m, h)
                     && (self.live.get(m).is_some_and(|fs| fs.contains(h)) || hof_is_named(&self.spelled, m, h))
             })
+    }
+
+    /// Is `d` the sibling a live function of its module is lowered to
+    /// (`@caller_package("<d>")`, ADR-0040 D2)? No source spells that call:
+    /// the lowering writes it wherever the declaring function is called
+    /// (`lower/calls_caller_package.rs`). Read off the declaration, so a new
+    /// `@caller_package` function needs no row anywhere.
+    fn lowered_from_live(&self, i: usize, d: &Decl) -> bool {
+        let c = &self.cands[i];
+        let (Some(name), Some(prog), Some(live)) = (decl_name(d), c.prog, self.live.get(c.name)) else { return false };
+        prog.decls.iter().any(|t| match t {
+            Decl::Fn { name: declaring, attrs, .. } => {
+                live.contains(declaring.as_str())
+                    && attrs.iter().filter(|a| a.name.as_str() == "caller_package").any(|a| {
+                        a.args.iter().any(|x| matches!(&x.value, almide_lang::ast::AttrValue::String { value } if value == name))
+                    })
+            }
+            _ => false,
+        })
     }
 
     fn make_live(&mut self, i: usize, d: &'p Decl) {

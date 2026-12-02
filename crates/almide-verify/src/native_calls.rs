@@ -139,6 +139,12 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_io_read_line",
     "almide_rt_io_read_all",
     "almide_rt_io___read_stdin_bytes",
+    "almide_rt_kv___get",
+    "almide_rt_kv___put",
+    "almide_rt_kv___delete",
+    "almide_rt_kv___begin",
+    "almide_rt_kv___commit",
+    "almide_rt_kv___scope",
     "almide_rt_net___os_tcp_connect",
     "almide_rt_net___os_tcp_read",
     "almide_rt_net___os_tcp_write",
@@ -245,7 +251,7 @@ mod tests {
         assert!(c(b"||| 30 31\nid"));
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38 43 49\nid"));
-        assert!(c(b"||| 50 76 112\nid"));
-        assert!(!c(b"||| 113\nid"));
+        assert!(c(b"||| 50 76 118\nid"));
+        assert!(!c(b"||| 119\nid"));
     }
 }
