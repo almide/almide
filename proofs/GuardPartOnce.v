@@ -69,7 +69,9 @@
    trees hold, each place once, by WHAT IS CALLED -- a function with the
    allocator's body, with the body of the routine that gives a block up, with
    that of the routine that takes a reference, one of the five routines
-   `true` in its heap list, a function that only reads, a function without a
+   `true` in its heap list, a function that ONLY READS, ITS CALLS TOO
+   (GuardPartLeaves.v's `tro`, eight rounds: no writing instruction of its
+   own, and every call by index of such a function), a function without a
    tree, any other function, a function with the FREE routine's body, and
    (the ninth) a call THROUGH THE TABLE. The first five and the eighth are
    the calls GuardPartHeapWorld.v's chain has a step for. The seventh and the
@@ -106,7 +108,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
   GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
-  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapFree GuardPartHeapWorld GuardPartReadOnly.
+  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapFree GuardPartHeapWorld GuardPartReadOnly GuardPartLeaves.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -338,7 +340,8 @@ Definition bump (k : nat) (l : list nat) : list nat :=
    gives a block up (GuardPartDec.v's `dec_shape`); 2 with that of the routine
    that takes a reference (GuardPartInc.v's `inc_shape`); 3 one of the five
    routines over the allocator, `true` in its heap list; 4 a function that
-   only reads (GuardPartReadOnly.v's `reads_only`); 5 a function without a
+   only reads, its calls too (GuardPartLeaves.v's `tro`: GuardPartReadOnly.v's
+   `reads_only` trees are its first round); 5 a function without a
    tree (an import, or a body not read); 6 any other function; 7 a function
    with the free routine's body (GuardPartHeapFree.v's `free_shape`); 8 a call
    through the table (a callee under 0). *)
@@ -359,14 +362,14 @@ Definition callee_kind (MT : list (Z * list node)) (als dcs ics five ro frs : li
 (* The calls the module's trees hold (GuardCalleeExec.v's `calls`: each place
    once), counted by kind: nine numbers. Each of the first five kinds and the
    eighth is a call GuardPartHeapWorld.v's chain has a step for (a step with
-   premises of its own; `calls_reads_only` for the fifth, `CFFree` for the
-   eighth). *)
+   premises of its own; `calls_tro` for the fifth -- no premise --, `CFFree`
+   for the eighth). *)
 Definition calls_by (MT : list (Z * list node)) (five : list Z) : list nat :=
   let fs := map fst MT in
   let als := filter (alloc_shape MT) fs in
   let dcs := filter (dec_shape MT) fs in
   let ics := filter (inc_shape MT) fs in
-  let ro := reads_only_fns MT in
+  let ro := tro MT 8 in
   let frs := filter (free_shape MT) fs in
   fold_left (fun acc ft =>
                fold_left (fun a c => bump (callee_kind MT als dcs ics five ro frs (snd (fst (fst c)))) a)

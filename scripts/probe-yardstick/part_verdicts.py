@@ -46,7 +46,7 @@ FLOOR_CHANGES = {"48": ("incadd", "inc", "floor", "the reference-taking routine'
 # the count of one kind must fall (file suffix -> (the kind's place, name, what was changed))
 CALL_KINDS = ["a function with the allocator's body", "with the body of the routine that gives a block up",
               "with that of the routine that takes a reference", "one of the five routines over the allocator",
-              "a function that only reads", "a function without a tree", "any other function",
+              "a function that only reads, its calls too", "a function without a tree", "any other function",
               "a function with the free routine's body", "through the table"]
 STEPPED = (0, 1, 2, 3, 4, 7)       # the kinds proofs/GuardPartHeapWorld.v's chain has a step for
 TRANSFER = (6, 8)                  # a call of code of the module: its body's stores and calls are counted at their place
