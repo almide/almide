@@ -37,7 +37,9 @@ START_CHANGES = {"43": ("segment", "the first data segment's offset made 96"),
                  "44": ("frontier99", "the frontier global's initial value made 99"),
                  "45": ("frontier100", "that initial value made 100 (under a segment's end)"),
                  "46": ("passive", "the first data segment made a passive one"),
-                 "47": ("startfn", "a start section put in")}
+                 "47": ("startfn", "a start section put in"),
+                 "51": ("onepage", "the memory's first pages made 1 (the frontier starts past them)"),
+                 "52": ("memimport", "a memory import put in (memory 0 is the host's)")}
 # the routine that takes a reference and the floor, changed (part_goals.py's `floor_controls`): file suffix ->
 # (name, the list whose rows must turn `false`, the list whose rows must stay `true`, what was changed)
 FLOOR_CHANGES = {"48": ("incadd", "inc", "floor", "the reference-taking routine's `i32.add` made `i32.sub`"),
@@ -310,8 +312,9 @@ def main():
           f"otherwise {tot[('roomask', 'callers other')]}")
     print("   and the heap a module starts with (proofs/GuardPartHeapStart.v, `starts_ok`, asked of the functions the "
           "candidates name as their allocator and of every function with the instructions of one so named in some "
-          "module: `true` when that function has the allocator's body, the global its tree "
-          "reads first starts as a constant of at least 100, and every entry of the data section is an active segment "
+          "module: `true` when that function has the allocator's body, the module has no start section, ONE "
+          "memory and imports none, the pages that memory starts with hold the constant the global the function's tree "
+          "reads first starts as, that constant is at least 100, and every entry of the data section is an active segment "
           "at a constant offset of at least 100 that ends at or below that constant; then `module_heap_start`: the "
           "memory the segments leave is a heap in the invariant with no block live): "
           f"{tot[('start', 'modules true')]} of {tot[('start', 'modules')]} module(s) with every row `true`; rows "
@@ -323,11 +326,10 @@ def main():
           f"{tot[('inc', 'modules')]} module(s) with a candidate")
     print("   and THE FLOOR (proofs/GuardPartOnce.v, `a_floor`, asked of each function a candidate for the push or for "
           "the routine that keeps room names as the routine that gives a block up, with the allocator named beside "
-          "it, and of each candidate for the routine that takes a reference with every allocator: `true` when the first global the function's tree reads is set by NO body of the module and "
+          "it, and of each candidate for the routine that takes a reference with every allocator: `true` when the kernel read a tree of EVERY body the code section holds, the start list's row of that allocator is `true`, and the first global the function's tree reads is set by NO body of the module and "
           "starts as a constant between 0 and the constant the allocator's frontier starts as; then `all_floor`: "
           "proofs/GuardPartGloModule.v's `floor_fixed` -- the floor is one number through the module's own execution, "
-          "at or under what the named function's first global starts as; that this is the heap's base is the start "
-          "list's row of the same module, not this one's): "
+          "at or under the base of the heap the module starts with (`floor_row_start`, `floor_row_live`)): "
           f"rows `true` {tot[('floor', 'true')]} of {tot[('floor', 'asked')]}; modules with every row `true` "
           f"{tot[('floor', 'modules true')]}, with some row `true` {tot[('floor', 'modules some')]}, of "
           f"{tot[('floor', 'modules')]} module(s) with a row")

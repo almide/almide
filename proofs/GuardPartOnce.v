@@ -107,14 +107,18 @@
    changes nothing (`calls_reads_only`).
 
    `a_floor` is asked of pairs (a function that tests a floor, an allocator):
-   whether THE FLOOR IS ONE NUMBER, AT OR UNDER WHAT THE NAMED FUNCTION'S
-   FIRST GLOBAL STARTS AS (nothing asks that function to have the
-   allocator's body, nor the module's start to be the heap's: a row `true`
-   beside a row `true` of the start list says "at or under the heap's
-   base"; alone it does not) -- the first global the
-   function's tree reads is set by no body of the module (GuardPartGloModule
-   .v's `never_sets`) and starts as a constant between 0 and the constant
-   the allocator's frontier global starts as. A row `true` gives
+   whether THE FLOOR IS ONE NUMBER, AT OR UNDER THE BASE OF THE HEAP THE
+   MODULE STARTS WITH. A row `true` asks three things. The named function
+   is the allocator and the module's start is a heap in the invariant
+   (GuardPartHeapStart.v's `start_ok` of it: `floor_row_start`). EVERY BODY
+   THE CODE SECTION HOLDS WAS READ (the two counts of `a_bodies`, equal):
+   "no body sets the global" is then said of every function the module
+   defines, and not only of those the kernel has a tree for. And the first
+   global the function's tree reads is set by no body of the module
+   (GuardPartGloModule.v's `never_sets`) and starts as a constant between 0
+   and the constant the allocator's frontier global starts as -- the heap's
+   base, so every live block of a heap on that base is at or above the floor
+   (`floor_row_live`). A row `true` gives
    GuardPartGloModule.v's `floor_fixed` of that global (`all_floor`), which
    is what GuardPartHeapWorld.v's `calls_push_static` and its fellows ask of
    a floor to read it of the globals a chain started with. `floor_row_drop`
@@ -309,10 +313,17 @@ End Once.
 Definition incs_of (MT : list (Z * list node)) (fs : list Z) : list (Z * bool) :=
   map (fun f => (f, inc_shape MT f)) fs.
 
+(* The bodies the module's code section holds: how many. *)
+Definition bodies_of (wasm : list Z) : nat :=
+  match module_sections wasm with
+  | Some ss => match code_of ss with Some (_, es) => length es | None => O end
+  | None => O
+  end.
+
 (* The floor function `f` tests, against allocator `al`'s frontier: the first
    global `f`'s tree reads is set by no body, and starts as a constant between
    0 and the constant the first global `al`'s tree reads starts as. *)
-Definition floor_ok_mt (MT : list (Z * list node)) (wasm : list Z) (f al : Z) : bool :=
+Definition floor_under_mt (MT : list (Z * list node)) (wasm : list Z) (f al : Z) : bool :=
   match tab MT f with
   | Some tf =>
       match tab MT al with
@@ -339,8 +350,15 @@ Definition floor_ok_mt (MT : list (Z * list node)) (wasm : list Z) (f al : Z) : 
   | None => false
   end.
 
+(* A row of the floor list: every body was read (`rd`, computed once a
+   module), `al` is the allocator of a module that starts as a heap in the
+   invariant, and the floor `f` tests is fixed at or under that heap's base. *)
+Definition floor_ok_mt (MT : list (Z * list node)) (wasm : list Z) (rd : bool) (f al : Z) : bool :=
+  rd && start_ok_mt MT wasm al && floor_under_mt MT wasm f al.
+
 Definition floors_of (MT : list (Z * list node)) (wasm : list Z) (cs : list (Z * Z)) : list (Z * Z * bool) :=
-  map (fun c => (fst c, snd c, floor_ok_mt MT wasm (fst c) (snd c))) cs.
+  let rd := Nat.eqb (bodies_of wasm) (length MT) in
+  map (fun c => (fst c, snd c, floor_ok_mt MT wasm rd (fst c) (snd c))) cs.
 
 (* ── the calls, by what is called ── *)
 
@@ -502,13 +520,6 @@ Record asked : Type := mkQ {
   q_floor : list (Z * Z)
 }.
 
-(* The bodies the module's code section holds: how many. *)
-Definition bodies_of (wasm : list Z) : nat :=
-  match module_sections wasm with
-  | Some ss => match code_of ss with Some (_, es) => length es | None => O end
-  | None => O
-  end.
-
 Definition all_of (wasm : list Z) (q : asked) : answers :=
   let MT := module_trees wasm in
   let hm := msets_heap_mt MT (q_mset q) in
@@ -644,8 +655,9 @@ Theorem all_floor : forall wasm q f al,
 Proof.
   intros wasm q f al H.
   change (In (f, al, true) (floors_of (module_trees wasm) wasm (q_floor q))) in H.
-  unfold floors_of in H. apply in_map_iff in H. destruct H as (c & E & _).
+  unfold floors_of in H. cbv zeta in H. apply in_map_iff in H. destruct H as (c & E & _).
   injection E as <- <- E. unfold floor_ok_mt in E.
+  apply andb_true_iff in E. destruct E as [_ E]. unfold floor_under_mt in E.
   destruct (tab (module_trees wasm) (fst c)) as [tf |] eqn:Tf; [| discriminate E].
   destruct (tab (module_trees wasm) (snd c)) as [ta |] eqn:Ta; [| discriminate E].
   destruct (first_gget tf) as [gd |] eqn:Gd; [| discriminate E].
@@ -656,6 +668,43 @@ Proof.
   exists gd, gl, h0, ta. split; [exists tf; split; [exact Tf | exact Gd] |].
   split; [reflexivity |]. split; [exact Gl |]. split; [exact Eh |].
   unfold floor_fixed. rewrite Hn, Ev. exact E.
+Qed.
+
+(* What else a row `true` asked: the named function is the allocator of a
+   module whose start is a heap in the invariant, and the kernel read a tree
+   of every body the code section holds. *)
+Theorem floor_row_start : forall wasm q f al,
+  In (f, al, true) (a_floor (all_of wasm q)) ->
+  start_ok wasm al = true /\ bodies_of wasm = length (module_trees wasm).
+Proof.
+  intros wasm q f al H.
+  change (In (f, al, true) (floors_of (module_trees wasm) wasm (q_floor q))) in H.
+  unfold floors_of in H. cbv zeta in H. apply in_map_iff in H. destruct H as (c & E & _).
+  injection E as <- <- E. unfold floor_ok_mt in E.
+  apply andb_true_iff in E. destruct E as [E _]. apply andb_true_iff in E. destruct E as [Hr Hs].
+  split; [exact Hs | apply Nat.eqb_eq; exact Hr].
+Qed.
+
+(* So the floor is at or under the base of the heap the module starts with
+   (GuardPartHeapStart.v's `module_heap_start` names that base: what the
+   allocator's frontier global starts as), and EVERY LIVE BLOCK OF A HEAP IN
+   THE INVARIANT ON THAT BASE IS AT OR ABOVE THE FLOOR. *)
+Theorem floor_row_live : forall wasm q f al,
+  In (f, al, true) (a_floor (all_of wasm q)) ->
+  exists gd v gl H0 ta,
+    floor_of wasm f gd /\ module_global wasm gd = Some v
+    /\ tab (module_trees wasm) al = Some ta /\ first_gget ta = Some gl /\ module_global wasm gl = Some H0
+    /\ 0 <= v <= H0
+    /\ forall L F m p, GuardPartHeap.heap_inv H0 L F m p -> forall b, L b -> v <= fst b.
+Proof.
+  intros wasm q f al H.
+  destruct (all_floor wasm q f al H) as (gd & gl & H0 & ta & Hfl & Ta & Gl & Eh & Hfix).
+  destruct (floor_at_start wasm gd H0 Hfix) as (v & Ev & Hv & _ & _).
+  exists gd, v, gl, H0, ta.
+  split; [exact Hfl |]. split; [exact Ev |]. split; [exact Ta |]. split; [exact Gl |]. split; [exact Eh |].
+  split; [exact Hv |].
+  intros L F m p (_ & _ & _ & Hin & _) b Hb.
+  destruct (Hin b (or_introl Hb)) as (_ & Bb & _). lia.
 Qed.
 
 (* What a row `true` is for: in a chain of steps (GuardPartHeapWorld.v's
@@ -709,7 +758,8 @@ Qed.
    and no body sets another. Global 0 starts as 5, global 1 as 9, global 2
    as 0. The floor function 0 tests is fixed under function 1's start; the
    other way about it is not (9 is above 5); and the global function 2 tests
-   is set by a body. *)
+   is set by a body. (The module has no allocator and no memory: the example
+   is of `floor_under_mt`, the part of a row that reads the floor.) *)
 Definition ex_floor_mod : list Z :=
   [ 0; 97; 115; 109; 1; 0; 0; 0;
     1; 4; 1; 96; 0; 0;
@@ -718,9 +768,11 @@ Definition ex_floor_mod : list Z :=
     10; 22; 3; 6; 0; 35; 0; 36; 2; 11; 6; 0; 35; 1; 36; 2; 11; 6; 0; 35; 2; 36; 2; 11 ].
 
 Example ex_floor_rows :
-  floors_of (module_trees ex_floor_mod) ex_floor_mod [(0, 1); (1, 0); (2, 1)]
-  = [(0, 1, true); (1, 0, false); (2, 1, false)].
-Proof. vm_compute. reflexivity. Qed.
+  map (fun c => floor_under_mt (module_trees ex_floor_mod) ex_floor_mod (fst c) (snd c)) [(0, 1); (1, 0); (2, 1)]
+  = [true; false; false]
+  /\ floors_of (module_trees ex_floor_mod) ex_floor_mod [(0, 1); (1, 0); (2, 1)]
+     = [(0, 1, false); (1, 0, false); (2, 1, false)].
+Proof. split; vm_compute; reflexivity. Qed.
 
 (* ══ EVERY BODY READ ═══════════════════════════════════════════════════ *)
 
@@ -837,6 +889,8 @@ Print Assumptions all_calls.
 Print Assumptions all_leaves.
 Print Assumptions bump_len.
 Print Assumptions all_floor.
+Print Assumptions floor_row_start.
+Print Assumptions floor_row_live.
 Print Assumptions floor_row_drop.
 Print Assumptions floor_row_inc.
 Print Assumptions ex_floor_rows.

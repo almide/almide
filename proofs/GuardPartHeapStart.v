@@ -24,12 +24,12 @@
                     and ends at or below `H0`, and THE MODULE HAS NO START
                     FUNCTION (`no_start`: no section 8) -- so instantiating
                     it runs no code of its own before the first call from
-                    outside. (`start_pages` reads the memory section, which
-                    a module whose ONLY memory is imported has not. A module
-                    that imports a memory and defines one beside it is NOT
-                    refused here: its memory 0 is the host's. GuardFunction.v's
-                    `one_memory` is the check that refuses it; it is not
-                    asked here yet.)
+                    outside. And THE MODULE HAS ONE MEMORY AND IMPORTS
+                    NONE (GuardFunction.v's `one_memory`): a module that
+                    imports a memory and defines one beside it has the
+                    host's as its memory 0, the one its data segments are
+                    laid in and its routines read -- such a module is
+                    refused (`start_ok_one_memory`).
      rooms_at_start a number and no statement: the bytes from `H0` to the
                     end of those pages -- what the allocator hands out
                     before it must grow memory.
@@ -143,6 +143,7 @@ Definition no_start (wasm : list Z) : bool :=
 Definition start_ok_mt (MT : list (Z * list node)) (wasm : list Z) (al : Z) : bool :=
   alloc_shape MT al
   && no_start wasm
+  && one_memory wasm
   && match tab MT al with
      | Some ta =>
          match first_gget ta with
@@ -202,7 +203,7 @@ Lemma start_ok_parts : forall wasm al, start_ok wasm al = true ->
        /\ exists pg, start_pages wasm = Some pg /\ H0 <= pg * 65536.
 Proof.
   intros wasm al H. unfold start_ok, start_ok_mt in H. apply andb_true_iff in H. destruct H as [Ha H].
-  apply andb_true_iff in Ha. destruct Ha as [Ha _].
+  apply andb_true_iff in Ha. destruct Ha as [Ha _]. apply andb_true_iff in Ha. destruct Ha as [Ha _].
   split; [exact Ha |].
   destruct (tab (module_trees wasm) al) as [ta |] eqn:Ta; [| discriminate H].
   destruct (first_gget ta) as [gl |] eqn:Hgl; [| discriminate H].
@@ -219,6 +220,13 @@ Proof.
 Qed.
 
 Lemma start_ok_no_start : forall wasm al, start_ok wasm al = true -> no_start wasm = true.
+Proof.
+  intros wasm al H. unfold start_ok, start_ok_mt in H. apply andb_true_iff in H. destruct H as [Ha _].
+  apply andb_true_iff in Ha. destruct Ha as [Ha _]. apply andb_true_iff in Ha. exact (proj2 Ha).
+Qed.
+
+(* One memory, and none imported: memory 0 is the module's own. *)
+Lemma start_ok_one_memory : forall wasm al, start_ok wasm al = true -> one_memory wasm = true.
 Proof.
   intros wasm al H. unfold start_ok, start_ok_mt in H. apply andb_true_iff in H. destruct H as [Ha _].
   apply andb_true_iff in Ha. exact (proj2 Ha).
@@ -352,6 +360,7 @@ Qed.
 Print Assumptions lay_out.
 Print Assumptions starts_ok_sound.
 Print Assumptions start_ok_no_start.
+Print Assumptions start_ok_one_memory.
 Print Assumptions ex_no_start.
 Print Assumptions ex_has_start.
 Print Assumptions module_heap_start.

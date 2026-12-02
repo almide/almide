@@ -111,7 +111,7 @@ for a_ in list(sys.argv):
         EVERY = int(a_.split("=", 1)[1]) if "=" in a_ else 1
         sys.argv.remove(a_)
 MUTANTS = EVERY > 0
-# `--start-all`: the changes of the module's START (`_M43`..`_M47`) of EVERY module, whatever <n> is
+# `--start-all`: the changes of the module's START (`_M43`..`_M47`, `_M51`, `_M52`) of EVERY module, whatever <n> is
 START_ALL = "--start-all" in sys.argv
 if START_ALL:
     sys.argv.remove("--start-all")
@@ -396,15 +396,81 @@ def with_start_section(b, f):
     return None
 
 
+def uleb_enc(v):
+    """`v` (>= 0) as an unsigned LEB128."""
+    out = bytearray()
+    while True:
+        b7 = v & 0x7F
+        v >>= 7
+        out.append(b7 | (0x80 if v else 0))
+        if not v:
+            return bytes(out)
+
+
+def sleb_dec(b, p):
+    """The signed LEB128 at `p`."""
+    v = sh = 0
+    while True:
+        x = b[p]
+        p += 1
+        v |= (x & 0x7F) << sh
+        sh += 7
+        if not x & 0x80:
+            return v - (1 << sh) if x & 0x40 else v
+
+
+def with_one_page(b):
+    """The module's bytes with the pages its (first) memory starts with made 1; None when it has no memory
+    section, the entry's flag is not 0 or 1, or it starts with one page or none already."""
+    p = 8
+    while p < len(b):
+        sid = b[p]
+        size, q = W.uleb(b, p + 1)
+        if sid == 5:
+            n, r = W.uleb(b, q)
+            if n < 1 or b[r] not in (0, 1):
+                return None
+            mn, e = W.uleb(b, r + 1)
+            if mn <= 1:
+                return None
+            body = bytes(b[q:r + 1]) + b"\x01" + bytes(b[e:q + size])
+            return bytes(b[:p]) + bytes([5]) + uleb_enc(len(body)) + body + bytes(b[q + size:])
+        p = q + size
+    return None
+
+
+def with_memory_import(b):
+    """The module's bytes with `(import "m" "m" (memory 1))` put in after its other imports (in a new import
+    section when it has none): memory 0 is then the host's and the module's own is memory 1. No function's index
+    moves (a memory import takes none)."""
+    entry = bytes([1, 0x6D, 1, 0x6D, 2, 0, 1])
+    p = 8
+    while p < len(b):
+        sid = b[p]
+        size, q = W.uleb(b, p + 1)
+        if sid == 2:
+            n, r = W.uleb(b, q)
+            body = uleb_enc(n + 1) + bytes(b[r:q + size]) + entry
+            return bytes(b[:p]) + bytes([2]) + uleb_enc(len(body)) + body + bytes(b[q + size:])
+        if sid > 2:
+            body = uleb_enc(1) + entry
+            return bytes(b[:p]) + bytes([2]) + uleb_enc(len(body)) + body + bytes(b[p:])
+        p = q + size
+    return None
+
+
 def start_controls(out, goal, m, data, cs):
-    """Five changes of what the module STARTS with, every other byte as it shipped; each is asked the whole list
+    """Seven changes of what the module STARTS with, every other byte as it shipped; each is asked the whole list
     again (part_verdicts.py: a row of the start list `true` as shipped must be `false`, and every row of a heap
     list `true` as shipped still `true` -- the refusal is the start's, not the allocator's body's).
       _M43  the first data segment's offset made 96 (below the hundred the heap's invariant keeps clear)
       _M44  the initial value of the global the allocator reads first made 99 (below that hundred)
       _M45  that initial value made 100: under the end of the first data segment (written when it holds a byte)
       _M46  the first data segment made a passive one (its flag 1): the kernel does not read the data section
-      _M47  a start section `(start <the allocator>)` put in: instantiating the module would run its code"""
+      _M47  a start section `(start <the allocator>)` put in: instantiating the module would run its code
+      _M51  the pages the memory starts with made 1 (written when the frontier starts past one page: it then
+            starts past the end of the memory)
+      _M52  a memory import put in beside the module's own memory: memory 0 is then the host's"""
     als = sorted({d1[0] for kind, _k, _f, _i, d1, _d2 in cs if kind in ("push8", "resv", "mset")}
                  | {d1 for kind, _k, _f, _i, d1, _d2 in cs if kind in ("mnew", "concat")} | set(EXTRA_ALLOCS))
     if not als:
@@ -458,6 +524,13 @@ def start_controls(out, goal, m, data, cs):
     started = with_start_section(data, als[0])
     if started is not None:
         write(f"{out}/{goal}_M47.v", started, cs)
+    if span is not None and sleb_dec(data, span[0]) > 65536:
+        one = with_one_page(data)
+        if one is not None:
+            write(f"{out}/{goal}_M51.v", one, cs)
+    imported = with_memory_import(data)
+    if imported is not None:
+        write(f"{out}/{goal}_M52.v", imported, cs)
 
 
 # The functions of the module being written whose instructions are those of an allocator some module's
@@ -787,7 +860,7 @@ def main():
                 floor_controls(out, goal, m, data, cs)
     print(f"{written} module statement(s) written; candidates: print {nc['print']}, copy {nc['copy']}, concat {nc['concat']}, streq {nc['streq']}, itoa {nc['itoa']}, rot {nc['rot']}, say {nc['say']}, bal {nc['bal']}, ins {nc['ins']}, push8 {nc['push8']}, mset {nc['mset']}, resv {nc['resv']}, cmp {nc['cmp']}, hput {nc['hput']}, hget {nc['hget']}, chars {nc['chars']}, shash {nc['shash']}, mnew {nc['mnew']}"
           + (f"; every {EVERY}th module asked again under 5 one-byte change(s) of every candidate" if MUTANTS else "")
-          + ("; the five changes of the module's start (`_M43`..`_M47`) and the two of the routine that takes a "
+          + ("; the seven changes of the module's start (`_M43`..`_M47`, `_M51`, `_M52`) and the two of the routine that takes a "
              "reference and of the floor (`_M48`, `_M49`) of EVERY module" if MUTANTS and START_ALL else "")
           + f"; functions with the instructions of an allocator the routines name ({len(sigs)} sequence(s) of opcodes): "
           f"{shaped['functions']} in {shaped['modules']} module(s), {shaped['new modules']} of them module(s) whose own "
