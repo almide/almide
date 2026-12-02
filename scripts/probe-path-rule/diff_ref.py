@@ -628,6 +628,8 @@ def wasmtime(out, exe, jobs, answers, pool=None):
             i, new, s, _ = line.rstrip("\n").split("\t", 3)
             name[(i, int(new))] = int(s)
 
+    places = []
+
     def one(job):
         i, s = job
         try:
@@ -640,6 +642,11 @@ def wasmtime(out, exe, jobs, answers, pool=None):
             return (i, s, str(int(got) % (1 << 64)))
         err = " ".join(r.stderr.split())
         if "wasm trap" in err:
+            # where, of the engine's own report (written when TRAP_PLACES names a file): the reason, and the
+            # function of the first frame of its backtrace (`<wasm function N>`; -1 when none is read)
+            fn = re.search(r"<wasm function (\d+)>", err)
+            why = "unreachable" if "unreachable" in err else "bounds" if "out of bounds" in err else "other"
+            places.append((i, s, why, fn.group(1) if fn else "-1", err[-80:]))
             return (i, s, "trap")
         return (i, s, "error:" + err[-200:])
 
@@ -648,6 +655,10 @@ def wasmtime(out, exe, jobs, answers, pool=None):
     with open(answers, "w", encoding="utf-8") as f:
         for i, s, a in res:
             f.write(f"{i}\t{s}\t{a}\n")
+    if os.environ.get("TRAP_PLACES"):
+        with open(os.environ["TRAP_PLACES"], "w", encoding="utf-8") as f:
+            for row in places:
+                f.write("\t".join(str(v) for v in row) + "\n")
     c = collections.Counter("number" if a.isdigit() else a.split(":")[0] for _, _, a in res)
     print(f"{len(res)} run(s): " + ", ".join(f"{k} {n}" for k, n in sorted(c.items())))
 

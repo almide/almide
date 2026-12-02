@@ -465,7 +465,19 @@ def grow_cases(fs, gl):
     Rk = lambda k: ("r", k)
     s = lambda j: STRINGS + CELL * j
     cat, push, resv, al = (fs.get(k) for k in ("concat", "push8", "resv", "alloc"))
+    new, mset = fs.get("mnew"), fs.get("mset")
     cases, names, finals = [], [], []
+    if new is not None and mset is not None:
+        # the routines of a keyed table: an empty one made with the frontier at the page's end (its block makes
+        # memory grow: one page more), a put that has room, then the frontier set at the end of the second page
+        # and the put of the FULL table -- its block of twice the room makes memory grow again (two pages more:
+        # the pages there are)
+        put = lambda t, e: ("call", mset, [Rk(t), C(KEYS), C(STRIDE), C(OFF), C(e)], True)
+        cases.append([("glo", gl, C(65536)), ("call", new, [C(1)], True), ("pages", 2), put(0, 1), ("pages", 2),
+                      ("glo", gl, C(2 * 65536)), put(1, 2), ("pages", 4)])
+        names.append("a table made at the page's end and the put of a full table at the end of the second page: "
+                     "the block of each makes memory grow")
+        finals.append(4)
     if al is not None:
         # the block that ends at the page's end (no growing), then one past it (one page more: the allocator asks
         # for the pages it lacks or the pages there are, whichever is more), a store in the new page, a block
@@ -773,7 +785,14 @@ def gen(out, cap, specs):
         keys = []
         for ks, n in zip(gs, share):
             step = (len(ks) - 1) / (n - 1) if n > 1 else 0
-            keys += [ks[round(t * step)] for t in range(n)]
+            take = [ks[round(t * step)] for t in range(n)]
+            # a combination none of whose sets taken has a start that can be written as it shipped, though a set
+            # of it has one: that set, in place of the last taken
+            if take and not any(seen[k][8] is not None for k in take):
+                alt = next((k for k in ks if seen[k][8] is not None), None)
+                if alt is not None:
+                    take[-1] = alt
+            keys += take
     for d in (f"{out}/t", f"{out}/x/t"):
         os.makedirs(d, exist_ok=True)
     rows, ncases, nid, nrel, nprefix, nmain, nship, noship, nkept = [], 0, 0, 0, 0, {}, 0, 0, 0
@@ -809,7 +828,8 @@ def gen(out, cap, specs):
         if not big_done:
             bc = big_case(fs)
             if bc[0]:
-                sets.append(("agree", 1, 1, f"one page: A TABLE OF REAL CONTENTS, {BIG} puts", bc, {}, None, image, None))
+                # with its control: the module with the two rotations exchanged, where the set has both
+                sets.append(("agree", 1, 1, f"one page: A TABLE OF REAL CONTENTS, {BIG} puts", bc, swap, None, image, None))
                 big_done = True
         if kept is not None and group not in kept_groups:
             kept_groups.add(group)
@@ -884,6 +904,15 @@ def answers(path):
 def goals(out, apath, xpath, gdir):
     os.makedirs(gdir, exist_ok=True)
     ans, xans = answers(apath), answers(xpath)
+    # where the engine trapped, of its own report (the runners write it when asked: TRAP_PLACES): per (test, case)
+    # the reason (`unreachable`, `bounds`, `other`) and the function it stopped in (-1: not read)
+    places = {}
+    tpath = apath[:-4] + "-traps.tsv" if apath.endswith(".tsv") else ""
+    if tpath and os.path.exists(tpath):
+        for line in open(tpath, encoding="utf-8"):
+            t = line.rstrip("\n").split("\t")
+            if len(t) >= 4:
+                places[(t[0], int(t[1]))] = (t[2], int(t[3]) if re.fullmatch(r"-?\d+", t[3]) else -1)
     with open(f"{gdir}/index.tsv", "w", encoding="utf-8") as idx:
         for line in open(f"{out}/tests.tsv", encoding="utf-8"):
             t = line.rstrip("\n").split("\t")
@@ -898,9 +927,13 @@ def goals(out, apath, xpath, gdir):
             lens = [int(r[2]) for r in rows_]
             pre = [tuple(int(v) for v in l.split("\t")) for l in open(f"{out}/pre-{nid}.txt", encoding="utf-8") if l.strip()]
             eng, swp, left, tpos, esteps = [], [], collections.Counter(), [], []
+            efuns, ewhys, said = [], [], collections.Counter()
             for i in range(len(cases)):
                 a = ans.get((nid, i), "error:no answer")
                 x = xans.get((nid, i), "error:no answer")
+                if a != "trap":
+                    efuns.append("-1")
+                    ewhys.append("-1")
                 if a.isdigit():
                     eng.append(f"Some {a}")
                     esteps.append("-1")
@@ -908,6 +941,15 @@ def goals(out, apath, xpath, gdir):
                     eng.append("None")
                     left["trap"] += 1
                     tpos.append(str(i))
+                    # the engine's own report: 1 `unreachable` (the one instruction `mfun` traps at), 2 an address
+                    # out of bounds, 3 anything else or not read
+                    why, fn = places.get((nid, i), ("?", -1))
+                    code = {"unreachable": 1, "bounds": 2}.get(why, 3)
+                    said[why if code != 3 else "not read" if why == "?" else "other"] += 1
+                    if code == 3 or fn < 0:
+                        left["place not read"] += 1
+                    efuns.append(str(fn))
+                    ewhys.append(str(code))
                     # the step the engine trapped at: the first shorter list of this case's steps that traps is
                     # one step longer than the steps that went through; none traps: the last step
                     short = [(k, ans.get((nid, len(cases) + j), "error:no answer"))
@@ -926,8 +968,12 @@ def goals(out, apath, xpath, gdir):
             ctl = (kind == "agree" and swapped == "1"
                    and all(xans.get((nid, i), "error").isdigit() or xans.get((nid, i)) == "trap" for i in range(len(cases)))
                    and any(e != x for e, x in zip(eng, swp)))
+            # the place of the engine's traps is in the statement when every one of them was read
+            place = "-" if not left["trap"] or kind not in ("agree", "ship") else "0" if left["place not read"] else "1"
             idx.write(f"MF_{nid}\t{label}\t{t[9]}\t{len(cases)}\t{left['trap']}\t{left['error']}\t{swapped}\t{pg}\t{kind}"
-                      f"\t{','.join(tpos) or '-'}\t{mx}\t{1 if ctl else 0}\n")
+                      f"\t{','.join(tpos) or '-'}\t{mx}\t{1 if ctl else 0}\t{place}"
+                      f"\t{said['unreachable']},{said['bounds']},{said['other']},{said['not read']}\n")
+            alloc = next((kv.split("=")[1] for kv in _kinds.split() if kv.startswith("alloc=")), None)
 
             def lst(name, items):
                 if len(items) <= 16384:
@@ -941,7 +987,8 @@ def goals(out, apath, xpath, gdir):
             with open(f"{gdir}/MF_{nid}.v", "w", encoding="utf-8") as o:
                 o.write("From Stdlib Require Import ZArith List Bool.\n"
                         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardWasmRef GuardWasmRefDiff "
-                        "GuardPartModDiff.\nImport ListNotations.\nOpen Scope Z_scope.\n")
+                        + ("GuardPartHeapStart " if kind == "ship" else "")
+                        + "GuardPartModDiff.\nImport ListNotations.\nOpen Scope Z_scope.\n")
                 o.write(lst("WASM", [str(b) for b in wasm]))
                 o.write(lst("IMG", img))
                 o.write(lst("FS", fs.split()))
@@ -959,7 +1006,8 @@ def goals(out, apath, xpath, gdir):
                     o.write(f"Definition GOT : list (option Z) := Eval vm_compute in (mod_all_g {call} {pg} {ng} WASM IMG GLOS CASES).\n")
                     o.write("Eval vm_compute in (3202, differ_t GOT ENGINE).\n")
                     o.write("Example the_module_ends_as_the_engines_where_memory_grows : "
-                            f"mod_reads_g WASM IMG GLOS FS {pg} {mx} && same_t (mod_all_g {call} {pg} {ng} WASM IMG GLOS CASES) ENGINE = true.\n"
+                            f"mod_reads_g WASM IMG GLOS FS {pg} {mx} && same_t (mod_all_g {call} {pg} {ng} WASM IMG GLOS CASES) ENGINE\n"
+                            "  && all_some ENGINE = true.\n"
                             "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
                     continue
                 o.write("Definition CASES : list (list sstep) :=\n  [" + ";\n   ".join(cases) + "].\n")
@@ -990,7 +1038,14 @@ def goals(out, apath, xpath, gdir):
                     # the start is the shipped module's: its bytes, read by the kernel
                     o.write(lst("SHIPPED", open(f"{out}/shipped-{nid}.txt", encoding="utf-8").read().split()))
                     o.write(f"Eval vm_compute in (3213, ships_as SHIPPED IMG GLOS {pg}).\n")
-                    ships = f"ships_as SHIPPED IMG GLOS {pg} && "
+                    # ... the shipped module's start is a heap in the invariant (proofs/GuardPartHeapStart.v's
+                    # `start_ok` of its allocator: no start section, one memory and none imported among what it
+                    # asks), and every function reached that the shipped module defines has in the engine's module
+                    # the tree the kernel reads of it in the shipped one
+                    o.write(f"Eval vm_compute in (3215, start_ok SHIPPED {alloc}).\n")
+                    o.write("Eval vm_compute in (3216, bodies_as SHIPPED WASM FS).\n")
+                    ships = (f"ships_as SHIPPED IMG GLOS {pg} && start_ok SHIPPED {alloc} && bodies_as SHIPPED WASM FS\n"
+                             "  && ")
                 # how the cases end when the environment answers one page more than the memory has
                 # (3209: the reasons; 0 is a state)
                 o.write(f"Eval vm_compute in (3209, map fst (mod_deep {int(pg) + 1} {call} WASM IMG GLOS CASES)).\n")
@@ -1000,10 +1055,20 @@ def goals(out, apath, xpath, gdir):
                 # kernel reads the module's bytes and computes `mfun` through every case again. It says the
                 # engine's numbers; that no case ran out of fuel or depth anywhere down its calls; and that
                 # `mfun` has no state at the step the engine trapped at.
+                # Where every trap of the engine's was read of its own report, the statement asks its PLACE too:
+                # the function `mfun` has no state in is the function the engine stopped in, and the engine's
+                # reason is `unreachable` (`where_ok`; an address out of bounds does not compile).
+                if place == "1":
+                    o.write("Definition EFUNS : list Z := [" + "; ".join(efuns) + "].\n")
+                    o.write("Definition EWHYS : list Z := [" + "; ".join(ewhys) + "].\n")
+                    o.write(f"Eval vm_compute in (3214, map snd (mod_where {pg} {call} WASM IMG GLOS CASES)).\n")
+                    asks = f"where_ok (mod_where {pg} {call} WASM IMG GLOS CASES) ESTEPS EFUNS EWHYS"
+                else:
+                    asks = f"deep_ok (mod_deep {pg} {call} WASM IMG GLOS CASES) ESTEPS"
                 o.write(("Example the_module_ends_as_the_engines_from_the_start_it_ships_with : " if ships
                          else "Example the_module_ends_as_the_engines : ")
                         + f"{ships}mod_reads WASM IMG GLOS FS {pg} && same_t (mod_all {call} {pg} {ng} WASM IMG GLOS CASES) ENGINE\n"
-                        f"  && deep_ok (mod_deep {pg} {call} WASM IMG GLOS CASES) ESTEPS = true.\n"
+                        f"  && {asks} = true.\n"
                         "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
                 if ctl:
                     # the control, read by the kernel: the module with the rotations exchanged
@@ -1023,7 +1088,7 @@ def verdict(out, gdir, engine):
     tot = collections.Counter()
     bad = 0
     for line in open(f"{gdir}/index.tsv", encoding="utf-8"):
-        goal, label, kinds, n, traps, errors, swapped, pg, kind, tpos, mx, ctl = line.rstrip("\n").split("\t")
+        goal, label, kinds, n, traps, errors, swapped, pg, kind, tpos, mx, ctl, place, said = line.rstrip("\n").split("\t")
         try:
             rc = open(f"{gdir}/{goal}.rc", encoding="utf-8").read().split()[0]
         except (OSError, IndexError):
@@ -1042,6 +1107,9 @@ def verdict(out, gdir, engine):
         xsame = re.search(r"=\(3210,(-?\d+)\)", text)
         xother = re.search(r"=\(3211,(-?\d+)\)", text)
         shp = re.search(r"=\(3213,(true|false)\)", text)
+        kfun = re.search(r"=\(3214,\[([^\]]*)\]\)", text)
+        sok = re.search(r"=\(3215,(true|false)\)", text)
+        bok = re.search(r"=\(3216,(true|false)\)", text)
         w = [int(v) for v in whys.group(1).split(";")] if whys else []
         dp = [int(v) for v in deep.group(1).split(";")] if deep and deep.group(1) else []
         said = "the statement compiles" if rc == "0" else f"THE STATEMENT DOES NOT COMPILE (exit {rc})"
@@ -1105,7 +1173,8 @@ def verdict(out, gdir, engine):
               # no case out of fuel or depth anywhere down its calls, and the step the engine's
               and len(dp) == 5 and dp[2] == dp[3] == dp[4] == 0 and stepd and stepd.group(1) == "0"
               # a test as shipped: the kernel reads the image, the globals and the pages of the shipped module
-              and (not ship or (shp is not None and shp.group(1) == "true"))
+              and (not ship or (shp is not None and shp.group(1) == "true" and sok is not None
+                               and sok.group(1) == "true" and bok is not None and bok.group(1) == "true"))
               # the control, where it is stated: the exchanged module's numbers are the engine's for it, and others
               and (ctl != "1" or (xsame and xsame.group(1) == "0" and xother and int(xother.group(1)) > 0)))
         md = [int(v) for v in mdeep.group(1).split(";")] if mdeep and mdeep.group(1) else []
@@ -1120,13 +1189,29 @@ def verdict(out, gdir, engine):
               f"told one page more, `mfun` ends in a state in {goes} "
               f"of those {len(at)}; with the rotations exchanged the engine's number is another in "
               f"{swp.group(1) if swp else '?'}"
-              + (f"; THE KERNEL READS THAT START OF THE SHIPPED MODULE'S BYTES: {shp.group(1) if shp else '?'}"
+              + (f"; THE KERNEL READS THAT START OF THE SHIPPED MODULE'S BYTES: {shp.group(1) if shp else '?'}; that "
+                 f"start is a heap in the invariant (`start_ok` of the shipped module's allocator): "
+                 f"{sok.group(1) if sok else '?'}; every function reached that the shipped module defines has the tree "
+                 f"the kernel reads of it in the shipped module: {bok.group(1) if bok else '?'}"
                  if ship else "")
+              + ("" if place == "-" else
+                 f"; the engine's own report of its traps (`unreachable`, an address out of bounds, another reason, "
+                 f"not read): {said}; "
+                 + (f"THE STATEMENT ASKS THEIR PLACE (the function `mfun` has no state in is the one the engine "
+                    f"stopped in, and its reason is `unreachable`); the functions, a case (-1: a state): "
+                    f"[{kfun.group(1) if kfun else '?'}]" if place == "1"
+                    else "their place is NOT in the statement (a trap's report was not read)"))
               + (f"; the kernel reads the exchanged module: its numbers differ from the engine's for it in "
                  f"{xsame.group(1) if xsame else '?'}, from the shipped module's in {xother.group(1) if xother else '?'}"
                  if ctl == "1" else ""))
+        if place != "-":
+            tot["trap tests"] += 1
+            tot["place asked"] += place == "1"
+            for i, v in enumerate(int(x) for x in said.split(",")):
+                tot[("said", i)] += v
         if ok:
             tot["agree"] += 1
+            tot["place agree"] += place == "1"
             tot["wide agree"] += wide
             tot["ship agree"] += ship
             tot["imp agree"] += imp
@@ -1147,6 +1232,8 @@ def verdict(out, gdir, engine):
             if ctl == "1":
                 tot["ctl tests"] += 1
                 tot["ctl other"] += int(xother.group(1))
+                tot["big ctl"] += bigt
+                tot["big other"] += int(xother.group(1)) if bigt else 0
         else:
             bad += 1
             if reads and reads.group(1) == "false":
@@ -1171,13 +1258,20 @@ def verdict(out, gdir, engine):
           f"their own indices after them): tests {tot['imp tests']}; in agreement {tot['imp agree']}; cases "
           f"{tot['imp cases']}")
     print(f"   of those, A TABLE OF REAL CONTENTS ({BIG} puts from room 1, the keys strings written into blocks): tests "
-          f"{tot['big tests']}; in agreement {tot['big agree']}")
+          f"{tot['big tests']}; in agreement {tot['big agree']}; with its control read by the kernel (the rotations "
+          f"exchanged) {tot['big ctl']}, the exchanged module's numbers other than the shipped module's in "
+          f"{tot['big other']} case(s)")
     print(f"   how `mfun` ends the cases of the tests in agreement: in a state {tot[('why', 0)]}; in a trap "
           f"{tot[('why', 1)]}; out of fuel {tot[('why', 2)]}; with no answer {tot[('why', 3)]}")
     print(f"   why `mfun` has no state in a case, followed down the failed calls (tests in agreement): a trap at an "
           f"instruction that is no call {tot[('deep', 1)]}; out of fuel {tot[('deep', 2)]}; out of depth or a function "
           f"without a tree {tot[('deep', 3)]}; otherwise {tot[('deep', 4)]} -- each statement asks the last three to "
           f"be 0, and the step at which `mfun` has no state to be the step the engine trapped at")
+    print(f"   THE PLACE OF A TRAP, of the engine's own report: tests with a case the engine trapped in "
+          f"{tot['trap tests']}; whose statement asks the place (the function `mfun` has no state in is the function "
+          f"the engine stopped in, and the engine's reason is `unreachable`) {tot['place asked']}, in agreement "
+          f"{tot['place agree']}; the engine's reasons over those tests' traps: `unreachable` {tot[('said', 0)]}, an "
+          f"address out of bounds {tot[('said', 1)]}, another {tot[('said', 2)]}, not read {tot[('said', 3)]}")
     print(f"   in a memory that GROWS (one page that may grow to {GROWMAX}; the environment of a call answers that "
           f"`memory.grow` did not fail and hands back the memory the call was entered with; the pages told after a "
           f"step folded against the engine's own `memory.size`): tests {tot['g tests']}; in agreement {tot['g agree']}; "
@@ -1212,6 +1306,9 @@ def verdict(out, gdir, engine):
         bad += 1
     if tot["ship agree"] == 0:
         print("   NO TEST as shipped is in agreement")
+        bad += 1
+    if tot["big tests"] and tot["swapped"] and not tot["big ctl"]:
+        print("   THE TABLE OF REAL CONTENTS has no control read by the kernel")
         bad += 1
     if tot["swapped"] and tot["ctl tests"] == 0:
         print("   NO CONTROL was read by the kernel though there were tests with both rotations")

@@ -41,7 +41,8 @@
 #   scripts/probe-mod-follow.sh <out dir> <kept corpus dir (m/<name>.wasm)>
 #
 # The yardstick's chain (through proofs/GuardProvClosed.v) is compiled first
-# in proofs/. Engines: node (always; its V8), and wasmtime when it is on
+# in proofs/; this script compiles the routine files through
+# proofs/GuardPartHeapStart.v after it. Engines: node (always; its V8), and wasmtime when it is on
 # PATH. MOD_TESTS (12: how many distinct sets of bodies, spread over the
 # combinations of routines they hold; four to seven tests each), JOBS,
 # MOD_FILE_SECONDS (2400: a test's statement). Needs coqc.
@@ -61,16 +62,18 @@ export LIMIT="${MOD_FILE_SECONDS:-2400}"
 
 [ -f proofs/GuardProvClosed.vo ] || { echo "proofs/GuardProvClosed.vo is not there: the yardstick's chain is compiled first"; exit 1; }
 t0=$(date +%s)
-if ! (cd proofs && coqc -Q . AlmideTrust GuardPartPrint.v && coqc -Q . AlmideTrust GuardPartCopy.v \
-        && coqc -Q . AlmideTrust GuardPartRot.v && coqc -Q . AlmideTrust GuardPartEval.v \
-        && coqc -Q . AlmideTrust GuardPartRepos.v && coqc -Q . AlmideTrust GuardPartBal.v \
-        && coqc -Q . AlmideTrust GuardPartBalExec.v && coqc -Q . AlmideTrust GuardPartBalRuns.v \
-        && coqc -Q . AlmideTrust GuardPartFuel.v && coqc -Q . AlmideTrust GuardPartModExec.v \
-        && coqc -Q . AlmideTrust GuardWasmRefDiff.v && coqc -Q . AlmideTrust GuardPartSegs.v \
-        && coqc -Q . AlmideTrust GuardPartModDiff.v) > "$OUT/coqc-mod.log" 2>&1; then
-  echo "a file the module's own execution stands on does not compile:"; tail -n 60 "$OUT/coqc-mod.log"; exit 1
-fi
-echo "== proofs/GuardPartModExec.v and GuardPartModDiff.v (and what they stand on) compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+# The routine files in scripts/probe-parts.sh's order, THROUGH proofs/GuardPartHeapStart.v: a test as shipped asks
+# the kernel that file's `start_ok` of the shipped module (its start is a heap in the invariant). Then
+# proofs/GuardPartModDiff.v.
+CHAIN="$(grep -o 'coqc -Q \. AlmideTrust [A-Za-z0-9]*\.v' "$ROOT/scripts/probe-parts.sh" | sed 's/^coqc -Q \. AlmideTrust //' | awk '{print} $0 == "GuardPartHeapStart.v" {exit}')"
+[ "$(printf '%s\n' "$CHAIN" | tail -n 1)" = "GuardPartHeapStart.v" ] || { echo "the order of the routine files was not read of scripts/probe-parts.sh"; exit 1; }
+: > "$OUT/coqc-mod.log"
+for f in $CHAIN GuardPartModDiff.v; do
+  if ! (cd proofs && coqc -Q . AlmideTrust "$f") >> "$OUT/coqc-mod.log" 2>&1; then
+    echo "a file the module's own execution stands on does not compile: $f"; tail -n 60 "$OUT/coqc-mod.log"; exit 1
+  fi
+done
+echo "== the routine files through proofs/GuardPartHeapStart.v ($(printf '%s\n' "$CHAIN" | wc -l | tr -d ' ') file(s)) and proofs/GuardPartModDiff.v compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
 echo "   what the theorems and the examples stand on (\`Print Assumptions\`; the statements of the tests stand on the machine's 63-bit numbers besides, which fold the page):"
 grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-mod.log" | sed 's/^/   /' | tail -n 12
 if grep -q 'Axioms:' "$OUT/coqc-mod.log"; then echo "an assumption is printed"; exit 1; fi
@@ -106,7 +109,8 @@ judge() {
 
 NODE="node $(node --version) (V8 $(node -p process.versions.v8))"
 echo "== the engine: $NODE"
-node "$TOOLS/diff_ref_node.js" "$OUT/o" "$OUT/answers-node.tsv" 10 | sed 's/^/   /' || exit 1
+TRAP_PLACES="$OUT/answers-node-traps.tsv" node "$TOOLS/diff_ref_node.js" "$OUT/o" "$OUT/answers-node.tsv" 10 | sed 's/^/   /' || exit 1
+echo "   traps whose place the engine reported: $(wc -l < "$OUT/answers-node-traps.tsv" | tr -d ' ') ($(cut -f3 "$OUT/answers-node-traps.tsv" | sort | uniq -c | tr -s ' ' | tr '\n' ';'))"
 node "$TOOLS/diff_ref_node.js" "$OUT/o/x" "$OUT/answers-x-node.tsv" 10 | sed 's/^/   the control: /' || exit 1
 bad=0
 judge "$NODE" "$OUT/answers-node.tsv" "$OUT/answers-x-node.tsv" "$OUT/g-node" || bad=1
@@ -114,7 +118,8 @@ judge "$NODE" "$OUT/answers-node.tsv" "$OUT/answers-x-node.tsv" "$OUT/g-node" ||
 if command -v wasmtime > /dev/null 2>&1; then
   WT="$(wasmtime --version)"
   echo "== the engine: $WT"
-  python3 -I "$TOOLS/diff_ref.py" wasmtime "$OUT/o" "$(command -v wasmtime)" "${JOBS:-4}" "$OUT/answers-wasmtime.tsv" | sed 's/^/   /' || exit 1
+  TRAP_PLACES="$OUT/answers-wasmtime-traps.tsv" python3 -I "$TOOLS/diff_ref.py" wasmtime "$OUT/o" "$(command -v wasmtime)" "${JOBS:-4}" "$OUT/answers-wasmtime.tsv" | sed 's/^/   /' || exit 1
+  echo "   traps whose place the engine reported: $(wc -l < "$OUT/answers-wasmtime-traps.tsv" | tr -d ' ') ($(cut -f3 "$OUT/answers-wasmtime-traps.tsv" | sort | uniq -c | tr -s ' ' | tr '\n' ';'))"
   python3 -I "$TOOLS/diff_ref.py" wasmtime "$OUT/o/x" "$(command -v wasmtime)" "${JOBS:-4}" "$OUT/answers-x-wasmtime.tsv" | sed 's/^/   the control: /' || exit 1
   judge "$WT" "$OUT/answers-wasmtime.tsv" "$OUT/answers-x-wasmtime.tsv" "$OUT/g-wasmtime" || bad=1
 else

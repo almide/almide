@@ -255,6 +255,12 @@ Definition count_why (w : Z) (p : list Z) : Z := Z.of_nat (length (filter (fun v
 Definition all_none (a : list (option Z)) : bool :=
   forallb (fun x => match x with None => true | Some _ => false end) a.
 
+(* The engine answered a number in every case: what the statement of a test
+   in a memory that grows asks besides the numbers -- such a test follows no
+   trap down the calls, so it is stated of cases without one. *)
+Definition all_some (a : list (option Z)) : bool :=
+  forallb (fun x => match x with Some _ => true | None => false end) a.
+
 (* ── why there is no state, followed down the calls ── *)
 
 Definition last_ev (tr : trace) : option (nat * cst) :=
@@ -336,6 +342,79 @@ Fixpoint differ_z (a b : list Z) : Z :=
    step the engine trapped at (`es`: that step a case, -1 where it did not
    trap). *)
 Definition deep_ok (l : list (Z * Z)) (es : list Z) : bool := deep_clean l && list_eqb (deep_steps l) es.
+
+(* ── the function a trap is in ── *)
+
+(* `why_deep`, and beside the reason THE FUNCTION whose own instruction (no
+   call) has no state: (1, f) there; with every other reason, -1. *)
+Fixpoint where_deep (E : orc) (trees : Z -> option (list node)) (d fuel : nat) (path : list nat) (f : Z)
+                    (s0 : cst) : Z * Z :=
+  match d with
+  | O => (3, -1)
+  | S d' =>
+      match mfun uo_real bo_real trees [] (fun _ => E) (fun _ _ => 0) (S d') fuel path f s0 with
+      | None => (3, -1)
+      | Some (_, OFuel) => (2, -1)
+      | Some (tr, OTrap) =>
+          match last_ev tr, trees f with
+          | Some (pos, y), Some tree =>
+              match List.find (fun c => Nat.eqb (fst (fst (fst c))) pos) (calls tree) with
+              | Some (_, x, np, _) =>
+                  if 0 <=? x then
+                    match trees x with
+                    | Some _ =>
+                        let w := where_deep E trees d' fuel (cev y :: path) x (frame np y) in
+                        if fst w =? 0 then (4, -1) else w
+                    | None => (4, -1)
+                    end
+                  else (4, -1)
+              | None => (1, f)
+              end
+          | _, _ => (4, -1)
+          end
+      | Some _ => (0, -1)
+      end
+  end.
+
+(* How a list of steps ends: (0, -1, -1) in a state; else the reason of the
+   step that has none, that step's number, and the function. *)
+Fixpoint steps_where (E : orc) (trees : Z -> option (list node)) (d fuel : nat) (steps : list sstep) (k : Z)
+                     (res : list Z) (m g : Z -> Z) : Z * Z * Z :=
+  match steps with
+  | [] => (0, -1, -1)
+  | SCall f args nres :: r =>
+      let s0 := mkC (args_loc (map (sval res) args)) [] m g 0%nat in
+      match mfun uo_real bo_real trees [] (fun _ => E) (fun _ _ => 0) d fuel [] f s0 with
+      | Some (_, o) =>
+          match end_state o with
+          | Some sf => steps_where E trees d fuel r (k + 1) (res ++ firstn nres (cstk sf)) (cmem sf) (cglo sf)
+          | None => let w := where_deep E trees d fuel [] f s0 in (fst w, k, snd w)
+          end
+      | None => (3, k, -1)
+      end
+  | SStore a off v :: r =>
+      steps_where E trees d fuel r (k + 1) res (mstore m 4 (u32 (sval res a) + off) (sval res v)) g
+  | SGlo x v :: r => steps_where E trees d fuel r (k + 1) res m (set_glo g x (sval res v))
+  end.
+
+Definition mod_where (told : Z) (d fuel : nat) (wasm img : list Z) (glos : list (Z * Z))
+                     (cases : list (list sstep)) : list (Z * Z * Z) :=
+  let T := module_trees wasm in
+  let im := image_of img in
+  map (fun steps => steps_where (pages told) (tab T) d fuel steps 0 [] (rbyte im) (rlook glos)) cases.
+
+(* What a test's statement asks where THE ENGINE'S TRAP WAS READ (its reason
+   and the function it stopped in, of the engine's own report): what
+   `deep_ok` asks; that the function `mfun` has no state in is the function
+   the engine stopped in (`efs`: that function a case, -1 where it did not
+   trap); and that the engine's reason is the one instruction `mfun` traps at
+   (`ews`: 1 where the engine said `unreachable`, -1 where it did not trap --
+   another number, an address out of bounds among them, does not compile). *)
+Definition where_ok (l : list (Z * Z * Z)) (es efs ews : list Z) : bool :=
+  forallb (fun p => (fst (fst p) =? 0) || (fst (fst p) =? 1)) l
+  && list_eqb (map (fun p => snd (fst p)) l) es
+  && list_eqb (map snd l) efs
+  && list_eqb (map (fun p => if fst (fst p) =? 1 then 1 else -1) l) ews.
 
 (* What the control's statement asks of the exchanged module's numbers `x`:
    they are the engine's for that module (`swapped`), and not all the numbers
@@ -440,6 +519,28 @@ Definition ships_as (shipped img : list Z) (glos : list (Z * Z)) (pg : Z) : bool
   | _, _ => false
   end.
 
+(* THE BODIES ARE THE SHIPPED MODULE'S: every function of `fs` the shipped
+   module DEFINES (its index at or past the count of that module's function
+   imports) has in `wasm` the tree the kernel reads of it in the shipped
+   module. A function of `fs` under that count is an import of the shipped
+   module: nothing is asked of what stands at its index in `wasm`. *)
+Definition bodies_as (shipped wasm : list Z) (fs : list Z) : bool :=
+  match module_sections shipped with
+  | Some ss =>
+      match code_of ss with
+      | Some (nimp, _) =>
+          let Ts := module_trees shipped in
+          let Tw := module_trees wasm in
+          forallb (fun f => (f <? Z.of_nat nimp)
+                            || match tab Ts f, tab Tw f with
+                               | Some a, Some b => tree_eqb a b
+                               | _, _ => false
+                               end) fs
+      | None => false
+      end
+  | None => false
+  end.
+
 (* ── an example the kernel computes here ── *)
 
 (* A module of one function, `(func (param i32) (result i32) local.get 0
@@ -478,6 +579,28 @@ Example ex_deep :
   mod_deep 1 4 100 ex_mod [7; 8; 9] [] [[SCall 0 [AConst 5] 1]; [SCall 3 [AConst 5] 1]] = [(0, -1); (3, 0)].
 Proof. vm_compute. reflexivity. Qed.
 
+(* A module of one function, `(func unreachable)`: the function a trap is in,
+   and the step; a call of the example module's function is a state. And what
+   `where_ok` asks: the engine's step, function and reason -- not another
+   function, nor a trap the engine reports as an address out of bounds (2). *)
+Definition ex_trap_mod : list Z :=
+  [ 0; 97; 115; 109; 1; 0; 0; 0; 1; 4; 1; 96; 0; 0; 3; 2; 1; 0; 10; 5; 1; 3; 0; 0; 11 ].
+
+Example ex_where :
+  mod_where 1 4 100 ex_trap_mod [] [] [[SCall 0 [] 0]] = [(1, 0, 0)]
+  /\ mod_where 1 4 100 ex_mod [7; 8; 9] [] [[SCall 0 [AConst 5] 1]] = [(0, -1, -1)]
+  /\ where_ok [(1, 0, 0); (0, -1, -1)] [0; -1] [0; -1] [1; -1] = true
+  /\ where_ok [(1, 0, 0); (0, -1, -1)] [0; -1] [3; -1] [1; -1] = false
+  /\ where_ok [(1, 0, 0); (0, -1, -1)] [0; -1] [0; -1] [2; -1] = false.
+Proof. repeat split; vm_compute; reflexivity. Qed.
+
+(* The example module's own bodies: its function 0 is its function 0; not
+   the other module's. *)
+Example ex_bodies :
+  bodies_as ex_mod ex_mod [0] = true /\ bodies_as ex_trap_mod ex_mod [0] = false
+  /\ bodies_as ex_mod ex_mod [1] = false.
+Proof. repeat split; vm_compute; reflexivity. Qed.
+
 (* The same bytes are a memory of one page that may not grow to two. *)
 Example ex_reads_g : mod_reads_g ex_mod [7; 8; 9] [] [0] 1 1 = true /\ mod_reads_g ex_mod [7; 8; 9] [] [0] 1 2 = false.
 Proof. split; vm_compute; reflexivity. Qed.
@@ -498,6 +621,8 @@ Proof. repeat split; vm_compute; reflexivity. Qed.
 Print Assumptions ex_reads.
 Print Assumptions ex_ships.
 Print Assumptions ex_deep.
+Print Assumptions ex_where.
+Print Assumptions ex_bodies.
 Print Assumptions ex_reads_g.
 Print Assumptions ex_pages.
 Print Assumptions ex_reads_not.

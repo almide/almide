@@ -7,6 +7,10 @@
 // (the engine stopped the run: a RuntimeError), or `error:<text>` (the module was not accepted,
 // the state did not finish in time, or anything else).
 //
+// With TRAP_PLACES=<file> in the environment, a line a trap is written there too: id, state, the
+// reason of the engine's own message (`unreachable`, `bounds`, `other`), the function of the first
+// frame of its stack (`wasm-function[N]`; -1 when none is read), and the message.
+//
 // A body with a loop may not end from a state. The tests run in a worker; when a state takes
 // longer than the limit the worker is stopped, the state is written `error:out of time`, and a
 // new worker goes on from the next state. A worker is also replaced every 200 tests, so that the
@@ -38,6 +42,7 @@ if (!isMainThread) {
     }
     for (let s = t === t0 ? s0 : 0; s < states; s++) {
       let answer;
+      let place = null;
       if (!mod) {
         answer = `error:${why}`;
       } else {
@@ -57,9 +62,15 @@ if (!isMainThread) {
           answer = e instanceof WebAssembly.RuntimeError
             ? 'trap'
             : `error:${String(e && e.message).replace(/\s+/g, ' ').slice(0, 200)}`;
+          if (answer === 'trap') {
+            const text = String(e && e.message).replace(/\s+/g, ' ');
+            const frame = /wasm-function\[(\d+)\]/.exec(String(e && e.stack));
+            const why = /unreachable/.test(text) ? 'unreachable' : /out of bounds/.test(text) ? 'bounds' : 'other';
+            place = `${why}\t${frame ? frame[1] : -1}\t${text.slice(0, 80)}`;
+          }
         }
       }
-      parentPort.postMessage({ t, s, answer });
+      parentPort.postMessage({ t, s, answer, place });
     }
   }
   parentPort.postMessage({ done: true });
@@ -69,12 +80,15 @@ if (!isMainThread) {
   const tests = readTests(out);
   const lines = [];
   const count = { number: 0, trap: 0, error: 0 };
-  const put = (t, s, answer) => {
+  const places = [];
+  const put = (t, s, answer, place) => {
+    if (place) places.push(`${tests[t].id}\t${s}\t${place}`);
     lines.push(`${tests[t].id}\t${s}\t${answer}`);
     count[/^\d+$/.test(answer) ? 'number' : answer === 'trap' ? 'trap' : 'error']++;
   };
   const finish = () => {
     fs.writeFileSync(process.argv[3], lines.join('\n') + '\n');
+    if (process.env.TRAP_PLACES) fs.writeFileSync(process.env.TRAP_PLACES, places.map((l) => l + '\n').join(''));
     console.log(`${lines.length} run(s): error ${count.error}, number ${count.number}, trap ${count.trap}; ` +
                 `${process.version}, V8 ${process.versions.v8}`);
   };
@@ -115,7 +129,7 @@ if (!isMainThread) {
         return;
       }
       clearTimeout(timer);
-      put(m.t, m.s, m.answer);
+      put(m.t, m.s, m.answer, m.place);
       at = next(m.t, m.s);
     });
     w.on('error', (e) => {
