@@ -93,6 +93,13 @@ It is one test because the kernel's memory is a function a store wraps: reading 
 page back through some thousands of stores is minutes. A case of more than 64 steps has no shorter
 lists exported.
 
+And of the first sets with a test as shipped (at most MOD_RET_TESTS, 4 when not set), that test AGAIN WITH THE
+STAND-INS OF THE IMPORTS RETURNING. In every other test a function index under the count of the shipped
+module's imports is a function that traps, so where the shipped code calls an import and traps -- the
+allocator with no memory left prints and exits -- both sides stop IN THE STAND-IN, a body this script wrote.
+Here the stand-in returns (nothing, or a zero), and what traps is the shipped body's own instruction after
+the call: the place the statement asks of is then a function the shipped module defines.
+
 And tests of THE MODULE'S EXPORTED FUNCTIONS, as shipped (at most MOD_OWN_TESTS, 40 when not set; spread over
 the modules read, each set of bodies once): every other test calls the ROUTINES. These call functions the
 module exports -- code that is none of the routines -- each ONCE, WITH EVERY ARGUMENT 0, from the state the
@@ -146,6 +153,7 @@ BIG = 150                       # the puts of the table of real contents (eight 
 LONG = 64                       # a case of more steps has no shorter lists exported
 IMPCASES = 4                    # the cases of the test that keeps the module's imports
 OWNCASES = 6                    # the exported functions one test of them calls
+RETTESTS = int(os.environ.get("MOD_RET_TESTS", "4"))       # the tests whose stand-ins of the imports return, at most
 OWNTESTS = int(os.environ.get("MOD_OWN_TESTS", "40"))      # the tests of exported functions written at most
 STORES = set(range(0x36, 0x3F))
 STRIDE, OFF = 8, 4              # the keys block's stride and offset
@@ -578,6 +586,19 @@ def shipped_start(W, G, m, ng):
     return inits, bytes(img), pages
 
 
+def returning(parts, nimp, I32, I64):
+    """`parts` with the stand-in of each of the module's imports a function that RETURNS (nothing, or one zero)
+    where `reach` made it a function that traps: a call of an import comes back, and what traps after it is the
+    shipped body's own instruction (the `unreachable` the compiler puts after a call that does not return)."""
+    out = dict(parts)
+    for g, p_ in parts.items():
+        if g < nimp:
+            body = {(): b"\x0B", (I32,): b"\x41\x00\x0B", (I64,): b"\x42\x00\x0B"}.get(tuple(p_[1]))
+            if body is not None:
+                out[g] = (p_[0], p_[1], (), body, (), None)
+    return out
+
+
 def own_exports(W, m, al, I32, I64):
     """The exported functions a test of its own calls with every argument 0: those whose body, as THIS SCRIPT reads
     it, calls the allocator and otherwise only functions that write nothing (no store, no `global.set`, no copy,
@@ -823,7 +844,7 @@ def gen(out, cap, specs):
                     and all(mo == "wasi_snapshot_preview1" for mo, _nm in m.imports)
                     and only_function_imports(W, bytes(m.bytes))):
                 kept = [(mo, nm) + tuple(tuple(x) for x in m.sig(g)) for g, (mo, nm) in enumerate(m.imports)]
-            seen[key] = [0, label, parts, fs, ng, gl, rots, rel, shipped_start(W, G, m, ng), path, kept]
+            seen[key] = [0, label, parts, fs, ng, gl, rots, rel, shipped_start(W, G, m, ng), path, kept, m.nimp]
         seen[key][0] += 1
     keys = list(seen)
     keys.sort(key=lambda k: (-len(seen[k][3]), sum(len(b) for _f, b in k if isinstance(b, bytes)), seen[k][1]))
@@ -856,9 +877,9 @@ def gen(out, cap, specs):
     for d in (f"{out}/t", f"{out}/x/t"):
         os.makedirs(d, exist_ok=True)
     rows, ncases, nid, nrel, nprefix, nmain, nship, noship, nkept = [], 0, 0, 0, 0, {}, 0, 0, 0
-    shipped_groups, kept_groups, big_done = set(), set(), False
+    shipped_groups, kept_groups, big_done, nret = set(), set(), False, 0
     for kix, key in enumerate(keys):
-        occ, label, parts, fs, ng, gl, rots, rel, start, path, kept = seen[key]
+        occ, label, parts, fs, ng, gl, rots, rel, start, path, kept, nimp = seen[key]
         nrel += rel is not None
         image = an_image(1000 + kix)
         swap = {rots[0]: rots[1], rots[1]: rots[0]} if len(rots) == 2 and rots[0] in parts and rots[1] in parts else {}
@@ -883,6 +904,15 @@ def gen(out, cap, specs):
                          ship_cases(random.Random(9000 + kix), fs, gl, rel, floor, inits, simg, spages), {}, None,
                          simg, inits))
             nship += 1
+            # the same test with the stand-ins of the imports RETURNING: where the allocator has no memory left it
+            # prints and exits through imports, and the trap after them is then its own `unreachable`
+            if nret < RETTESTS and any(g < nimp for g in parts):
+                sets.append(("ship", spages, spages,
+                             f"AS SHIPPED, THE STAND-INS OF THE MODULE'S {nimp} IMPORT(S) RETURN: the module's own data "
+                             f"({len(simg)} bytes), globals and {spages} page(s)",
+                             ship_cases(random.Random(9000 + kix), fs, gl, rel, floor, inits, simg, spages), {}, None,
+                             simg, inits))
+                nret += 1
         elif start is None:
             noship += 1
         if not big_done:
@@ -907,11 +937,12 @@ def gen(out, cap, specs):
                    if kind in ("agree", "ship") else [])
             allc = cases + [cases[i][:k] for i, k in pre]
             nprefix += len(pre)
-            wasm = build(R, D, parts, ng, image, allc, pg, None, mx, finals, ginit, imports)
+            bp = returning(parts, nimp, I32, I64) if "IMPORT(S) RETURN" in what else parts
+            wasm = build(R, D, bp, ng, image, allc, pg, None, mx, finals, ginit, imports)
             with open(f"{out}/t/w{nid}.wasm", "wb") as o:
                 o.write(wasm)
             with open(f"{out}/x/t/w{nid}.wasm", "wb") as o:
-                o.write(build(R, D, parts, ng, image, allc, pg, sw, mx, finals, ginit, imports))
+                o.write(build(R, D, bp, ng, image, allc, pg, sw, mx, finals, ginit, imports))
             with open(f"{out}/image-{nid}.txt", "w", encoding="utf-8") as o:
                 o.write(" ".join(str(b) for b in image) + "\n")
             with open(f"{out}/cases-{nid}.txt", "w", encoding="utf-8") as o:
@@ -1009,7 +1040,8 @@ def gen(out, cap, specs):
           f"SHIPPED: {nship} (the first set of each combination of routines that has such a start; sets without "
           f"one: {noship} -- a global that starts as no constant under 2^31, a data section with another kind of "
           f"entry, or data past {SHIPMAX} bytes); sets with a test that keeps the module's imports: {nkept} (the "
-          f"first of each combination whose module imports only functions an engine has)")
+          f"first of each combination whose module imports only functions an engine has); tests as shipped in "
+          f"which the stand-ins of the imports RETURN: {nret} (at most {RETTESTS}: MOD_RET_TESTS)")
     for r in rows:
         print(f"   test {r[0]}: {r[2]} (routines: {r[9]}; {r[5]} function(s) reached, each its own bytes; the module "
               f"{r[8]} byte(s)); those bytes ship in {r[7]} module(s) of those read; {nmain[r[0]]} case(s)")
@@ -1170,8 +1202,11 @@ def goals(out, apath, xpath, gdir):
                     # the tree the kernel reads of it in the shipped one
                     o.write(f"Eval vm_compute in (3215, start_ok SHIPPED {alloc}).\n")
                     o.write("Eval vm_compute in (3216, bodies_as SHIPPED WASM FS).\n")
+                    # ... and the functions reached are closed under the calls of the shipped module's own trees
+                    # (none through the table): the execution comes to no function but those
+                    o.write("Eval vm_compute in (3219, fs_closed SHIPPED FS).\n")
                     ships = (f"ships_as SHIPPED IMG GLOS {pg} && start_ok SHIPPED {alloc} && bodies_as SHIPPED WASM FS\n"
-                             "  && ")
+                             "  && fs_closed SHIPPED FS && ")
                 # how the cases end when the environment answers one page more than the memory has
                 # (3209: the reasons; 0 is a state)
                 o.write(f"Eval vm_compute in (3209, map fst (mod_deep {int(pg) + 1} {call} WASM IMG GLOS CASES)).\n")
@@ -1252,6 +1287,7 @@ def verdict(out, gdir, engine):
         kfirst = re.search(r"=\(3218,\((\d+)%?n?a?t?,(\d+)%?n?a?t?\)\)", text)
         sok = re.search(r"=\(3215,(true|false)\)", text)
         bok = re.search(r"=\(3216,(true|false)\)", text)
+        cok = re.search(r"=\(3219,(true|false)\)", text)
         w = [int(v) for v in whys.group(1).split(";")] if whys else []
         dp = [int(v) for v in deep.group(1).split(";")] if deep and deep.group(1) else []
         said = "the statement compiles" if rc == "0" else f"THE STATEMENT DOES NOT COMPILE (exit {rc})"
@@ -1297,6 +1333,9 @@ def verdict(out, gdir, engine):
         ship = kind == "ship"
         imp = "IMPORT(S) KEPT" in label
         own = "THE EXPORTED FUNCTION(S)" in label
+        ret = re.search(r"THE STAND-INS OF THE MODULE'S (\d+) IMPORT\(S\) RETURN", label)
+        tot["ret tests"] += bool(ret)
+        tot["ret cases"] += int(n) if ret else 0
         bigt = "A TABLE OF REAL CONTENTS" in label
         tot["own tests"] += own
         tot["own cases"] += int(n) if own else 0
@@ -1320,7 +1359,8 @@ def verdict(out, gdir, engine):
               and len(dp) == 5 and dp[2] == dp[3] == dp[4] == 0 and stepd and stepd.group(1) == "0"
               # a test as shipped: the kernel reads the image, the globals and the pages of the shipped module
               and (not ship or (shp is not None and shp.group(1) == "true" and sok is not None
-                               and sok.group(1) == "true" and bok is not None and bok.group(1) == "true"))
+                               and sok.group(1) == "true" and bok is not None and bok.group(1) == "true"
+                               and cok is not None and cok.group(1) == "true"))
               # the control, where it is stated: the exchanged module's numbers are the engine's for it, and others
               and (ctl != "1" or (xsame and xsame.group(1) == "0" and xother and int(xother.group(1)) > 0)))
         md = [int(v) for v in mdeep.group(1).split(";")] if mdeep and mdeep.group(1) else []
@@ -1338,7 +1378,8 @@ def verdict(out, gdir, engine):
               + (f"; THE KERNEL READS THAT START OF THE SHIPPED MODULE'S BYTES: {shp.group(1) if shp else '?'}; that "
                  f"start is a heap in the invariant (`start_ok` of the shipped module's allocator): "
                  f"{sok.group(1) if sok else '?'}; every function reached that the shipped module defines has the tree "
-                 f"the kernel reads of it in the shipped module: {bok.group(1) if bok else '?'}"
+                 f"the kernel reads of it in the shipped module: {bok.group(1) if bok else '?'}; every call of those "
+                 f"trees is by index and of a function reached: {cok.group(1) if cok else '?'}"
                  if ship else "")
               + ("" if place == "-" else
                  f"; the engine's own report of its traps (`unreachable`, an address out of bounds, another reason, "
@@ -1382,6 +1423,14 @@ def verdict(out, gdir, engine):
             tot["big agree"] += bigt
             tot["ship state"] += w[0] if ship else 0
             tot["ship ktrap"] += w[1] if ship else 0
+            if ret:
+                # where the cases trapped: the functions the statement asked (the engine's, when it asked the place)
+                fns = [int(v) for v in kfun.group(1).split(";")] if kfun and kfun.group(1) else []
+                tot["ret agree"] += 1
+                tot["ret traps"] += sum(1 for v in fns if v >= 0)
+                tot["ret traps in a body"] += sum(1 for v in fns if v >= int(ret.group(1)))
+                tot["ret place asked"] += place == "1"
+                tot["ret place part"] += place == "2"
             tot["own agree"] += own
             tot["own agreed cases"] += int(n) if own else 0
             tot["own state"] += w[0] if own else 0
@@ -1428,6 +1477,14 @@ def verdict(out, gdir, engine):
           f"{tot['own tests']}; in agreement {tot['own agree']}; functions called {tot['own cases']}, in the tests in "
           f"agreement {tot['own agreed cases']} (`mfun` ends them: in a state {tot['own state']}, in a trap "
           f"{tot['own ktrap']}); the engine trapped in {tot['own trap']}")
+    print(f"   of the tests as shipped, THE STAND-INS OF THE MODULE'S IMPORTS RETURN (a call of an import comes back, with "
+          f"nothing or a zero: what traps after it is an instruction of a body): tests {tot['ret tests']}; in "
+          f"agreement {tot['ret agree']}; cases {tot['ret cases']}; of the tests in agreement, whose statement asks the "
+          f"place of every trap {tot['ret place asked']}, of those the engine calls `unreachable` only "
+          f"{tot['ret place part']}; cases `mfun` has no state in {tot['ret traps']}, of them IN A FUNCTION THE "
+          f"SHIPPED MODULE DEFINES (its index at or past the count of the module's imports; the kernel is asked that "
+          f"the engine's module has there the tree it reads of the shipped module: `bodies_as`) "
+          f"{tot['ret traps in a body']}")
     print(f"   of those, WITH THE MODULE'S IMPORTS KEPT (its function imports in the engine's module, the bodies at "
           f"their own indices after them): tests {tot['imp tests']}; in agreement {tot['imp agree']}; cases "
           f"{tot['imp cases']}")

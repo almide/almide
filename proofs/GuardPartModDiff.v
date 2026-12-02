@@ -681,6 +681,31 @@ Definition bodies_as (shipped wasm : list Z) (fs : list Z) : bool :=
   | None => false
   end.
 
+(* THE FUNCTIONS REACHED ARE ALL THERE: of every function of `fs` the shipped
+   module DEFINES, each call its tree holds is by index (none through the
+   table) and of a function of `fs`. With `bodies_as`: an execution of the
+   engine's module entered at a function of `fs` comes to no function but
+   those of `fs` -- each with the tree the kernel reads of it in the shipped
+   module, where the shipped module defines it (under the count of its
+   imports it is an import there, and in a module of no import a function
+   that traps). *)
+Definition fs_closed (shipped : list Z) (fs : list Z) : bool :=
+  match module_sections shipped with
+  | Some ss =>
+      match code_of ss with
+      | Some (nimp, _) =>
+          let Ts := module_trees shipped in
+          forallb (fun f => (f <? Z.of_nat nimp)
+                            || match tab Ts f with
+                               | Some t => forallb (fun c => (0 <=? snd (fst (fst c)))
+                                                             && existsb (Z.eqb (snd (fst (fst c)))) fs) (calls t)
+                               | None => false
+                               end) fs
+      | None => false
+      end
+  | None => false
+  end.
+
 (* ── an example the kernel computes here ── *)
 
 (* A module of one function, `(func (param i32) (result i32) local.get 0
@@ -766,6 +791,16 @@ Example ex_bodies :
   /\ bodies_as ex_mod ex_mod [1] = false.
 Proof. repeat split; vm_compute; reflexivity. Qed.
 
+(* A module of two functions, `(func call 1)` and `(func)`: the two are
+   closed under its calls, the second alone too; the first alone is not. *)
+Definition ex_call_mod : list Z :=
+  [ 0; 97; 115; 109; 1; 0; 0; 0; 1; 4; 1; 96; 0; 0; 3; 3; 2; 0; 0; 10; 9; 2; 4; 0; 16; 1; 11; 2; 0; 11 ].
+
+Example ex_closed :
+  fs_closed ex_call_mod [0; 1] = true /\ fs_closed ex_call_mod [1] = true /\ fs_closed ex_call_mod [0] = false
+  /\ fs_closed ex_call_mod [0; 2] = false.
+Proof. repeat split; vm_compute; reflexivity. Qed.
+
 (* The same bytes are a memory of one page that may not grow to two. *)
 Example ex_reads_g : mod_reads_g ex_mod [7; 8; 9] [] [0] 1 1 = true /\ mod_reads_g ex_mod [7; 8; 9] [] [0] 1 2 = false.
 Proof. split; vm_compute; reflexivity. Qed.
@@ -790,6 +825,7 @@ Print Assumptions ex_where.
 Print Assumptions ex_where_part.
 Print Assumptions ex_oob.
 Print Assumptions ex_bodies.
+Print Assumptions ex_closed.
 Print Assumptions ex_reads_g.
 Print Assumptions ex_pages.
 Print Assumptions ex_reads_not.
