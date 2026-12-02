@@ -475,25 +475,31 @@ Variable L0 : blk -> Prop.
 Variable F0 : Z -> list Z.
 Hypothesis W0 : world B L0 F0 mem (u32 (glo gl)) os.
 
-(* The table of answers of the run. *)
+(* The table of answers of the run, and the objects the function was entered
+   with. *)
 Variable Or : orc.
+Variable osA : list obj.
 
 (* WHAT IS CARRIED ALONG THE EVENTS. Memory and the globals are a state of
    the chain from `mem`, `glo`, `os`; and for every event before that is a
    call of the allocator by `tf` (with `n0` on top of the stack): what the
    table of answers gives for that call is the pointer of a LIVE OBJECT of
-   the chain's list, whose capacity word is `n0` or more. *)
+   the chain's list, whose capacity word is `n0` or more. And every live
+   object the function was entered with (`osA`) is, at its pointer, a live
+   object of the list still: nothing is given up. *)
 Definition owned (pre : trace) (a : mg) : Prop :=
   exists os1,
     calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (fst a) (snd a) os1
-    /\ forall q np y n0 rest, In (q, al, np, 1%nat) (calls tf) -> In (q, y) pre -> cstk y = n0 :: rest ->
+    /\ (forall q np y n0 rest, In (q, al, np, 1%nat) (calls tf) -> In (q, y) pre -> cstk y = n0 :: rest ->
          exists o, In o os1 /\ olive o = true /\ u32 (optr o) = u32 (oval Or (cev y) 0%nat)
-                   /\ u32 n0 <= word (fst a) (u32 (optr o) + 8).
+                   /\ u32 n0 <= word (fst a) (u32 (optr o) + 8))
+    /\ forall o, In o osA -> olive o = true ->
+         exists o', In o' os1 /\ olive o' = true /\ u32 (optr o') = u32 (optr o).
 
 (* One event more, at an instruction that is no call. *)
 Lemma owned_stay : forall pre q y a, In q (ncalls tf) -> owned pre a -> owned (pre ++ [(q, y)]) a.
 Proof.
-  intros pre q y a Hq (os1 & Hc & Hall). exists os1. split; [exact Hc |].
+  intros pre q y a Hq (os1 & Hc & Hall & Hkeep). exists os1. split; [exact Hc |]. split; [| exact Hkeep].
   intros q' np y' n0 rest Hcl Hin Est. apply in_app_or in Hin. destruct Hin as [Hin | [E | []]].
   - exact (Hall q' np y' n0 rest Hcl Hin Est).
   - injection E as <- <-. exfalso. exact (ncalls_apart tf NDf q al np 1%nat Hq Hcl).
@@ -546,7 +552,7 @@ Lemma owned_alloc : forall pre q y n rest sf r rest' path,
   oval Or (cev y) 0%nat = r ->
   owned (pre ++ [(q, y)]) (cmem sf, cglo sf).
 Proof.
-  intros pre q y n rest sf r rest' path (os1 & Hc & Hall) Ey He Esf Hal Er.
+  intros pre q y n rest sf r rest' path (os1 & Hc & Hall & Hkeep) Ey He Esf Hal Er.
   unfold mg_of in Hc, Hall. cbn [fst snd] in Hc, Hall.
   destruct (module_calls_world wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os _ _ _ Hc L0 F0 W0)
     as (L1 & F1 & Inv & _ & _ & Hos).
@@ -554,6 +560,9 @@ Proof.
     as (c & Hc13 & Hn & Hoff & H100 & Hcap & Hfr).
   exists (OBytes r (bytes_at (cmem sf) r (Z.to_nat (u32 n))) :: os1). cbn [fst snd].
   split; [eapply CFAlloc; [exact Hc | exact Hsh | exact He | exact Esf | exact Hal] |].
+  split.
+  2:{ intros o0 Ho0 Hv0. destruct (Hkeep o0 Ho0 Hv0) as (o' & Ho' & Hv' & Hp').
+      exists o'. split; [right; exact Ho' |]. split; [exact Hv' | exact Hp']. }
   intros q' np y' n0 rest0 Hcl Hin Est. apply in_app_or in Hin. destruct Hin as [Hin | [E | []]].
   - destruct (Hall q' np y' n0 rest0 Hcl Hin Est) as (o & Ho & Hv & Hp & Hw).
     exists o. split; [right; exact Ho |]. split; [exact Hv |]. split; [exact Hp |].
@@ -581,7 +590,8 @@ Lemma owned_store : forall pre q y s' op ofs w v a rest n0 q0 np0 y0 rest0,
   In (q0, al, np0, 1%nat) (calls tf) -> In (q0, y0) pre -> cstk y0 = n0 :: rest0 -> a = oval Or (cev y0) 0%nat ->
   owned (pre ++ [(q, y)]) (mg_of s').
 Proof.
-  intros pre q y s' op ofs w v a rest n0 q0 np0 y0 rest0 (os1 & Hc & Hall) Hq Hp Ew Ey H12 Hn0 Hfit Hcl0 Hin0 Ey0 Ea.
+  intros pre q y s' op ofs w v a rest n0 q0 np0 y0 rest0 (os1 & Hc & Hall & Hkeep) Hq Hp Ew Ey H12 Hn0 Hfit Hcl0 Hin0 Ey0
+         Ea.
   unfold mg_of in Hc, Hall. cbn [fst snd] in Hc, Hall.
   destruct (Hall q0 np0 y0 n0 rest0 Hcl0 Hin0 Ey0) as (o & Ho & Hv & Hpo & Hwo).
   assert (Un : u32 n0 = n0) by (apply u32_id; unfold M32; lia).
@@ -599,6 +609,13 @@ Proof.
     as (L1 & F1 & Inv & _ & _ & Hos).
   exists (OBlk (optr o) :: others (optr o) os1). unfold mg_of. cbn [fst snd].
   split; [exact Kstep |].
+  split.
+  2:{ intros o0 Ho0 Hv0. destruct (Hkeep o0 Ho0 Hv0) as (o' & Ho' & Hv' & Hp').
+      destruct (Z.eq_dec (u32 (optr o')) (u32 (optr o))) as [Eq | Ne].
+      - exists (OBlk (optr o)). split; [left; reflexivity |]. split; [reflexivity |]. cbn [optr].
+        rewrite <- Eq. exact Hp'.
+      - exists o'. split; [| split; [exact Hv' | exact Hp']].
+        right. unfold others. apply filter_In. split; [exact Ho' |]. apply negb_true_iff. apply Z.eqb_neq. exact Ne. }
   intros q' np y' n1 rest1 Hcl Hin Est. apply in_app_or in Hin. destruct Hin as [Hin | [E | []]].
   2:{ injection E as <- _. exfalso. exact (ncalls_apart tf NDf q al np 1%nat Hq Hcl). }
   destruct (Hall q' np y' n1 rest1 Hcl Hin Est) as (o1 & Ho1 & Hv1 & Hp1 & Hw1).
@@ -635,7 +652,9 @@ End Own.
    memory, globals and objects of the heap's invariant) and ended in a state,
    under the allocator's premises at each of its calls, ENDS AT A STATE OF
    THE CHAIN: every call was a `CFAlloc`, every store a step of
-   GuardPartLeafSteps.v's `write_step`.
+   GuardPartLeafSteps.v's `write_step`. AND NOTHING IS GIVEN UP: every live
+   object of the list it was entered with is, at its pointer, a live object
+   of the list it ends with.
 
    NOT SAID. Anything of a function that calls anything else, sets a global,
    copies, fills, or stores into what it was handed (a parameter) or into a
@@ -644,8 +663,9 @@ End Own.
    wrap and there is room, or the environment's `memory.grow` gives it) are
    taken at each call, as `CFAlloc` takes them; that the execution ends
    (one that traps or runs out of fuel is not spoken of); what the objects of
-   the list are after (the theorem gives a list, and says of it only that the
-   chain has come to it). *)
+   the list hold after (an object written in is after a live block of which
+   nothing more is said, and the blocks the function allocated are objects
+   the theorem does not name). *)
 Theorem own_fun_chain : forall wasm al K hp Sm asks,
   module_prov wasm al K hp Sm asks ->
   forall f n want, In (f, n, want) asks ->
@@ -660,7 +680,9 @@ Theorem own_fun_chain : forall wasm al K hp Sm asks,
     mfun uo bo (tab (module_trees wasm)) tbl Env Tgt (S d) fuel path f s = Some (tr, o) -> outst o sf ->
     (forall q np y n0 rest, In (q, al, np, 1%nat) (calls tf) -> In (q, y) tr -> cstk y = n0 :: rest ->
        al_ok uo Env gl path (cev y) (cmem y) (cglo y) n0) ->
-    exists os2, calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem sf) (cglo sf) os2.
+    exists os2, calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem sf) (cglo sf) os2
+      /\ forall o0, In o0 os1 -> olive o0 = true ->
+           exists o', In o' os2 /\ olive o' = true /\ u32 (optr o') = u32 (optr o0).
 Proof.
   intros wasm al K hp Sm asks Hm f n want Hin ta gl tf Ta Hgl Hsh Tf Hown uo bo tbl Env Tgt Hclz B mem glo os L F W
          d fuel path s tr o sf os1 Hc Em Hsf Hroom.
@@ -736,14 +758,15 @@ Proof.
   { intros p k l t1 x t2 v Hl Etr Hv. destruct (Hw p k l Hl) as (_ & Hfrom).
     exact (Hfrom uo bo tbl d Or fuel s t1 x (Hupto t1 p x t2 Etr) v Hv). }
   (* along the events *)
-  set (J := owned wasm al gl tf uo bo tbl Env Tgt B mem glo os Or).
+  set (J := owned wasm al gl tf uo bo tbl Env Tgt B mem glo os Or os1).
   assert (J0 : J [] (mg_of s)).
-  { exists os1. unfold mg_of. cbn [fst snd]. split; [exact Hc |]. intros q np y n0 rest _ []. }
+  { exists os1. unfold mg_of. cbn [fst snd]. split; [exact Hc |]. split; [intros q np y n0 rest _ [] |].
+    intros o0 Ho0 Hv0. exists o0. split; [exact Ho0 |]. split; [exact Hv0 | reflexivity]. }
   assert (Hst : steps_ok uo bo Or J [] (ncalls tf) (plains tf) (calls tf) tr).
   { split; [| split].
     - (* an instruction that is no call and writes nothing *)
       intros t1 q y t2 Et Hq Hj. cbn [app] in Hj |- *.
-      exact (owned_stay wasm al gl tf NDf uo bo tbl Env Tgt B mem glo os Or t1 q y _ Hq Hj).
+      exact (owned_stay wasm al gl tf NDf uo bo tbl Env Tgt B mem glo os Or os1 t1 q y _ Hq Hj).
     - (* a writing instruction: a store into what the allocator answered before *)
       intros t1 q i y t2 s' Et Hqi Hwq Hp Hj. cbn [app] in Hj |- *.
       destruct (own_store_writes want q i (Hstores _ Hqi) Hwq) as (op & ofs & w & l & Ei & Ew & H12 & Hl & Hsz).
@@ -757,7 +780,7 @@ Proof.
       destruct (Hsz r Hr) as (n0 & Er & Hn0 & Hfit). subst r. cbn [is_src] in Hsrc.
       destruct Hsrc as [Hsrc | Hsrc].
       + destruct Hsrc as (q0 & np0 & y0 & rest0 & Hq0 & Hy0 & _ & Ea & Ey0).
-        exact (owned_store wasm al gl ta tf Ta Hgl NDf uo bo tbl Env Tgt Hclz B mem glo os L F W Or t1 q y s' op ofs w
+        exact (owned_store wasm al gl ta tf Ta Hgl NDf uo bo tbl Env Tgt Hclz B mem glo os L F W Or os1 t1 q y s' op ofs w
                  v a rest n0 q0 np0 y0 rest0 Hj (plains_ncalls tf q _ Hqi) Hp Ew Ey H12 Hn0 Hfit Hq0 Hy0 Ey0 Ea).
       + (* nothing a call inside the allocator's run left: its tree holds no call that leaves one result *)
         exfalso.
@@ -780,15 +803,15 @@ Proof.
       destruct (cstk y) as [|n00 rest00] eqn:Ey; [cbn [length] in Hnp; lia |].
       destruct (cstk sf') as [|r rest'] eqn:Esf; [cbn [length] in Hlen; lia |].
       rewrite B1, B2.
-      apply (owned_alloc wasm al gl ta tf Ta Hgl Hsh uo bo tbl Env Tgt Hclz B mem glo os L F W Or t1 q y n00 rest00 sf'
+      apply (owned_alloc wasm al gl ta tf Ta Hgl Hsh uo bo tbl Env Tgt Hclz B mem glo os L F W Or os1 t1 q y n00 rest00 sf'
                r rest' path Hj Ey).
       + exists d, fuel, tr', o'. split; [| exact Ee].
         unfold GuardPartModExec.frame in Ef. rewrite Ey in Ef. exact Ef.
       + exact Esf.
       + exact (Hroom q 1%nat y n00 rest00 Hq Hy Ey).
       + rewrite B3. reflexivity. }
-  destruct (walk uo bo Or J fuel tf s tr o [] Rr Hgrow J0 Hst sf Hsf) as (os2 & Hc2 & _).
-  exists os2. exact Hc2.
+  destruct (walk uo bo Or J fuel tf s tr o [] Rr Hgrow J0 Hst sf Hsf) as (os2 & Hc2 & _ & Hkeep).
+  exists os2. split; [exact Hc2 | exact Hkeep].
 Qed.
 
 Print Assumptions ncalls_apart.
