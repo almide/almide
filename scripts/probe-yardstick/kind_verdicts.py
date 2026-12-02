@@ -50,7 +50,7 @@ def main():
     kind, prov = sys.argv[1], sys.argv[2]
     part = sys.argv[3] if len(sys.argv) > 3 else None
     tot = collections.Counter()
-    k = [0] * 29
+    k = [0] * 31
     cl = [0] * 5
     odd = []
     secs = 0
@@ -63,13 +63,17 @@ def main():
             tot["not answered"] += 1
             continue
         secs += int(s)
-        v = nums(read(f"{kind}/{goal}.log"), 1039, 29)
+        ktext = read(f"{kind}/{goal}.log")
+        v = nums(ktext, 1039, 31)
         if rc != "0" or v is None:
             tot["not answered"] += 1
             tot[f"exit {rc}"] += 1
             continue
         tot["answered"] += 1
         tot[{"given": "given", "-": "lone"}.get(how, "both")] += 1
+        so = re.search(r"=\(1041,(true|false)\)", ktext)
+        tot["start asked"] += so is not None
+        tot["start ok"] += so is not None and so.group(1) == "true"
         for i, x in enumerate(v):
             k[i] += x
         why = nums(read(f"{prov}/{pv}.log"), 7791, 36)
@@ -141,6 +145,11 @@ def main():
           f"are of the wider shape when calls of the three bodies are allowed too {k[25]} (exported {k[27]}); with "
           f"the five routines too {k[26]} (exported {k[28]}) -- beside {k[19]} (exported {k[22]}) without")
     print(f"   functions that only read, to a depth of eight calls: {k[23]} by `reads_upto`, {k[24]} by `tro`")
+    print(f"   THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES is the function the heap's start is said of (the module's "
+          f"start is a heap in the invariant with that function as its allocator: `start_ok`, computed here of the "
+          f"same bytes and the same index): {tot['start ok']} of the {tot['start asked']} module(s) that printed it")
+    print(f"   THE EXPORT SECTIONS: entries that name a function {k[29]}; the functions they name, each once {k[30]} "
+          f"(entries that name a function another entry of the module names: {k[29] - k[30]})")
     return 1 if odd else 0
 
 

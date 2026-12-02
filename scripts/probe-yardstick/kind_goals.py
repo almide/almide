@@ -28,7 +28,8 @@ import re
 import sys
 
 HEAD = """From Stdlib Require Import ZArith List Bool.
-From AlmideTrust Require Import GuardWasmRef GuardProv GuardProvClosed GuardPartOwnShape GuardPartOnce.
+From AlmideTrust Require Import GuardWasmRef GuardProv GuardProvClosed GuardPartHeapStart GuardPartOwnShape
+  GuardPartOnce.
 """
 TAIL = """Import ListNotations.
 Open Scope Z_scope.
@@ -115,6 +116,9 @@ def main():
                 body += TAIL + f"Eval vm_compute in (1039, own_kinds_given {g}.wasm [] [] {al} {g}.ASKS).\n"
                 how = "-"
                 lone += 1
+            # THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES IS THE ONE THE HEAP'S START IS SAID OF: the module's start
+            # is a heap in the invariant with THAT function as its allocator (proofs/GuardPartHeapStart.v's `start_ok`)
+            body += f"Eval vm_compute in (1041, start_ok {g}.wasm {al}).\n"
             with open(f"{out}/{goal}.v", "w", encoding="utf-8") as o:
                 o.write(body)
             idx.write(f"{goal}\t{label}\t{g}\t{how}\n")

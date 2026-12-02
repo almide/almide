@@ -609,7 +609,7 @@ Definition store_cls (listed : bool) (want : list (Z * nat * list src)) (qi : na
   | _ => if listed then 7%nat else 8%nat
   end.
 
-(* TWENTY-NINE NUMBERS of a module's trees, the kinds `sh` (`shapes`), the
+(* THIRTY-ONE NUMBERS of a module's trees, the kinds `sh` (`shapes`), the
    five routines `five` and the routines' parts `parts`, the exports `ex`, and
    the allocator `al` and the lists `asks` of a statement of the fifth rule.
    "The code": the trees that are no routine's (`leaves_with`'s reading).
@@ -641,7 +641,10 @@ Definition store_cls (listed : bool) (want : list (Z * nat * list src)) (qi : na
      25  those that hold a store and are of the wider shape when the functions
          it may call are `ro` AND the functions of the kinds 1, 2 and 7;
      26  the same with the five routines too;
-     27-28  the same two, of the exported.
+     27-28  the same two, of the exported;
+     29  the entries of the export section that name a function;
+     30  the functions they name, each once (29 less 30: entries that name
+         a function another entry names).
    Numbers 25 to 28 are AN UPPER BOUND of what a theorem that follows such
    calls could speak of: nothing is asked of WHAT the routines are handed.
    NO THEOREM IS ABOUT THE FUNCTIONS COUNTED UNDER 0 TO 5 AND 25 TO 28 (but
@@ -705,7 +708,8 @@ Definition own_kinds_with (MT : list (Z * list node)) (sh : list Z * list Z * li
           length (filter (fun x => snd (fst x)) cst); length (filter w0 cst);
           length cex; length cxs; length (filter w0 cxs);
           length ro; length ro0;
-          length (filter w1 cst); length (filter w2 cst); length (filter w1 cxs); length (filter w2 cxs)]
+          length (filter w1 cst); length (filter w2 cst); length (filter w1 cxs); length (filter w2 cxs);
+          length ex; length exd]
   | _, _ => []
   end.
 
@@ -728,7 +732,7 @@ Example ex_own_kinds :
      (10, th ++ [NPlain 6 (QGet 0); NPlain 8 (QConst 7); NPlain 10 (QStore 54 12)]); (11, th)]
     ([5], [20], [21], [], [22]) [23] [23; 5] [7; 7; 10; 30] 5
     [(6, 0%nat, w); (7, 0%nat, w); (8, 0%nat, w); (9, 0%nat, w); (10, 1%nat, [(4, 1%nat, [SParam 0])])]
-  = [1; 1; 1; 1; 0; 0; 4; 0; 1; 0; 0; 0; 0; 1; 1; 7; 6; 5; 1; 1; 3; 2; 0; 0; 0; 2; 3; 1; 1]%nat.
+  = [1; 1; 1; 1; 0; 0; 4; 0; 1; 0; 0; 0; 0; 1; 1; 7; 6; 5; 1; 1; 3; 2; 0; 0; 0; 2; 3; 1; 1; 4; 3]%nat.
 Proof. vm_compute. reflexivity. Qed.
 
 Lemma bump_len : forall k l, length (bump k l) = length l.
