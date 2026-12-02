@@ -118,6 +118,6 @@ effect fn main() -> Unit = {
   println("an update of an expired key starts from none: ${kv.update(
     brief,
     "b",
-    (cur) => some(cur ?? "fresh"),
+    (cur) => some(option.unwrap_or(cur, "fresh")),
   )!}")
 }

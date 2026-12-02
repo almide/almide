@@ -15633,7 +15633,8 @@ effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv._
 @ordered
 @key_overwrite(s, key)
 effect fn set_secret(s: KvSecrets, key: String, value: Secret[String]) -> Unit = {
-  let _ = kv.__put(s.secret_at + key, secret.reveal(value))!
+  let plain: String = secret.reveal(value)
+  let _ = kv.__put(s.secret_at + key, plain)!
   ()
 }
 
