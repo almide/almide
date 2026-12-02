@@ -6209,3 +6209,97 @@ status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/collection_key_total_equality.almd", class = "fixture" },
 ]
+
+# ── KV: STATE THAT OUTLIVES A REQUEST (ADR-0020 §4, ADR-0040) ───────────────
+[[contract]]
+id        = "C-467"
+spec      = "ALS-R10"
+title     = "A kv store is a named map from String keys to String values that answers the same on every leg, with update, incr and take atomic per key"
+statement = "ALS-R10 (almide/almide#2699, ADR-0020 §4): `kv.store(name)` names a store, a map from String keys to String values that lives as long as the process (on the embedded host, the run); two handles of one name in one package are the same store, two names are two stores, and two keys of one store are independent. Every reader and writer is an `effect fn` and answers the same on native, the embedded wasm host (`almide run --target wasm`) and the reference evaluator. `kv.get(s, key)` is `some(v)` for a key that holds a value and `none` for one that does not; the empty text is a value (`some(\"\")`) and a key. `kv.set(s, key, value)` stores a value, replacing any there. `kv.delete(s, key)` removes a key and does nothing to an absent one. `kv.take(s, key)` removes a key and answers the value it held, as `get` would have. `kv.update(s, key, f)` applies `f` exactly once to the value (`none` if absent), stores `v` when `f` answers `some(v)`, removes the key when it answers `none`, and answers `f`'s result. `kv.incr(s, key, delta)` reads the value as an Int (an absent key counts as 0), stores the sum in decimal and answers it; a value `int.parse` does not read is the err `kv.incr: the stored value is not an Int`, a sum that does not fit in an Int is the err `kv.incr: the sum does not fit in an Int`, and in both the value stays as it was. `update`, `incr` and `take` are atomic per key: between an update's read and its write no other write of that key takes place, so N concurrent `kv.incr(s, key, 1)` leave N; `get` does not wait and answers the value stored. A function that reads on one arm of a `match` and writes on another is not a read followed by a write."
+since     = "0.71.0"
+status    = "active"
+evidence  = [
+  { path = "spec/embedded_cross/kv_store.almd", class = "fixture" },
+  { path = "spec/stdlib/kv_test.almd", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/kv_core.rs", name = "sixty_four_writers_adding_one_leave_sixty_four", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/kv_core.rs", name = "a_read_during_an_update_answers_the_stored_value_and_a_write_waits_for_it", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-468"
+spec      = "ALS-R11"
+title     = "Every write to a kv store is held to its handle's limits, a refused write is a fixed err that changes nothing, and an entry past its ttl_ms is absent"
+statement = "ALS-R11 (ADR-0040 D1): a handle carries a `KvLimits` — `max_keys`, `max_key_bytes` and `max_value_bytes` (UTF-8 bytes), `max_bytes` (all keys and values together), `ttl_ms` and `max_update_ms` — and every write through it is held to them. `kv.limits()` is `{ max_keys: 65536, max_key_bytes: 1024, max_value_bytes: 1048576, max_bytes: 67108864, ttl_ms: 0, max_update_ms: 30000 }` and is what `kv.store(name)` carries; `kv.store_with_limits(name, limits)` carries `limits`. A write that would pass a limit is an err and changes nothing: the key keeps the value it had, or stays absent. The err texts are fixed and name no store, key or value, and the checks run in this order: a key longer than `max_key_bytes` is `kv: the key is longer than the store's max_key_bytes`; a value longer than `max_value_bytes` is `kv: the value is longer than the store's max_value_bytes`; more keys than `max_keys` after the write is `kv: the store is full (max_keys)`; more bytes than `max_bytes` after the write is `kv: the store is full (max_bytes)`. Replacing a key the store holds is not a new key. `set`, `update` and `incr` are held alike, and a refused `update` or `incr` leaves the value as it was. `update`, `incr` and `take` refuse a key longer than `max_key_bytes` before they read (the function of `update` is not called); `get` and `delete` are not held to the limits and answer for such a key as for any absent one. A negative limit is 0. The limits are the handle's: two handles of one store may carry different limits, and each write is judged by the handle it came through. A value written through a handle whose `ttl_ms` is 1 or more is absent once `ttl_ms` milliseconds have passed since that write: `get` answers `none`, `update`'s function receives `none`, and the entry counts toward neither `max_keys` nor `max_bytes`; writing the key again restarts its time; a value written through a handle whose `ttl_ms` is 0 or less does not expire. The answers are byte-identical on native, the embedded wasm host and the reference evaluator."
+since     = "0.71.0"
+status    = "active"
+evidence  = [
+  { path = "spec/embedded_cross/kv_limits.almd", class = "fixture" },
+  { path = "spec/stdlib/kv_test.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-469"
+spec      = "ALS-R12"
+title     = "A kv store's name is a string literal of a fixed shape (E123), the store belongs to the package whose source names it, and its handle is opaque"
+statement = "ALS-R12 (ADR-0040 D2): the name passed to `kv.store`, `kv.store_with_limits`, `kv.secrets` and `kv.secrets_with_limits` is a string literal of 1 to 64 of the characters a-z, A-Z, 0-9, `_`, `-` and `.`. A computed name is E123 (`the store's name must be a string literal`), a literal of another shape is E123 naming the literal and the characters, and one of these functions named as a value or piped into is E123 (`it is named as a value here`); the hint shows the store written where it is named and says a function working on another package's store takes the handle as a parameter. A program's stores are therefore the ones its source names. A store belongs to the package whose source holds the call: the same literal in two packages names two stores, and the application's own modules are one package. A handle (`KvStore`, `KvSecrets`) is opaque outside `kv`: reading its field or building it as a record is E033, so a package reaches another's store only when handed the handle."
+since     = "0.71.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/e123-store-name-computed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostics/e123-store-name-shape/broken.almd", class = "fixture" },
+  { path = "tests/diagnostics/e123-store-named-as-value/broken.almd", class = "fixture" },
+  { path = "tests/diagnostics/e033-store-handle-built-outside-kv/broken.almd", class = "fixture" },
+  { path = "tests/kv_store_ownership_test.rs", name = "the_same_store_name_in_a_dependency_is_another_store_on_native", class = "fixture" },
+  { path = "tests/kv_store_ownership_test.rs", name = "the_same_store_name_in_a_dependency_is_another_store_on_the_embedded_wasm_host", class = "fixture" },
+  { path = "tests/kv_store_ownership_test.rs", name = "a_dependency_cannot_name_the_applications_store", class = "fixture" },
+  { path = "tests/kv_store_rules_test.rs", name = "novel_a_store_name_that_is_not_a_literal_of_the_shape_is_refused", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-470"
+spec      = "ALS-R13"
+title     = "An overwrite of a kv key after a read of the same key whose value the function kept is refused at check time (E124)"
+statement = "ALS-R13 (ADR-0040 D3): `kv.set`, `kv.delete`, `kv.set_secret` and `kv.delete_secret` write a key without reading it. In one function body, after a `kv.get` or `kv.get_secret` of the same store and key, on a path that runs both, the write is E124 when the function kept what it read: the read is an argument of the write, its value is bound to a name (`let`, `var`, an assignment), or it is in a condition (`if`, `match`, `guard`, `while`). The message names the write, the read and the read's line (`` `kv.set` overwrites a key whose value this function read with `kv.get` on line 6 and kept ``), and the hint names `kv.update`, `kv.incr` and `kv.take`. A read whose value only goes out (printed, asserted, passed to a call) is not kept, so a write, an assert on a read and another write of the same key check; a read and a write on two arms of one `if` or `match` check. The store and the key are the same when the arguments are written the same way (a name, a literal, a field, an interpolation or a call over those); a method-style call (`s.get(k)`) and a piped one are read as `kv.get(s, k)`. `kv.update`, `kv.incr` and `kv.take` read for themselves and are never refused."
+since     = "0.71.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/e124-read-then-set/broken.almd", class = "fixture" },
+  { path = "tests/diagnostics/e124-read-then-delete/broken.almd", class = "fixture" },
+  { path = "tests/diagnostics/e124-read-in-condition-then-set/broken.almd", class = "fixture" },
+  { path = "spec/embedded_cross/kv_store.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-471"
+spec      = "ALS-R14"
+title     = "A kv secret store takes and answers Secrets, is a type of its own, and is not the store of the same name"
+statement = "ALS-R14 (ADR-0040 D5): `kv.secrets(name)` and `kv.secrets_with_limits(name, limits)` name a store whose values are `Secret[String]`. `kv.get_secret`, `kv.set_secret`, `kv.delete_secret`, `kv.take_secret` and `kv.update_secret` answer as the functions of ALS-R10 without the suffix do, with `Secret[String]` where those have `String`, under the limits and expiry of ALS-R11; there is no secret form of `incr`. What comes out is a Secret: it prints as `Secret(***)` and is read only by `secret.reveal`. `KvSecrets` is not `KvStore`: a `kv.get` given a `KvSecrets` does not type-check (E033), and neither does a `kv.set_secret` given a String (E005). `kv.secrets(\"tokens\")` and `kv.store(\"tokens\")` are two stores: a write to one is not seen through the other. The answers are byte-identical on native, the embedded wasm host and the reference evaluator."
+since     = "0.71.0"
+status    = "active"
+evidence  = [
+  { path = "spec/embedded_cross/kv_secrets.almd", class = "fixture" },
+  { path = "spec/stdlib/kv_test.almd", class = "fixture" },
+  { path = "tests/diagnostics/e033-secret-store-through-plain-get/broken.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-472"
+spec      = "ALS-R10"
+title     = "A test block starts with every kv store empty"
+statement = "ALS-R10 (ADR-0020 §4.4): every `test` block starts with every kv store empty, on the native leg and the wasm leg of `almide test`: a write made in one block is seen by no other block of the file, whatever order the blocks run in and whether they run one at a time or at once. A top-level `let` holding a handle is unaffected: the handle names the store, and the store is what starts empty."
+since     = "0.71.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/kv_test.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-473"
+spec      = "ALS-R10"
+title     = "A stock wasm build refuses a program that reads or writes a kv store (E081)"
+statement = "ALS-R10 (ADR-0020 §4.4): a program that reaches a kv read or write — `kv.get`, `kv.set`, `kv.delete`, `kv.take`, `kv.update`, `kv.incr` or one of the five `_secret` forms — is refused by `almide check --target wasm` and by `almide build --target wasm` with E081 naming the function (`` `kv.incr` is not available on --target wasm ``) and giving ADR-0020 §4.4 as the reason: no stock host keeps a store that passes the store's conformance (a concurrent first write, a compare-and-swap retry, values kept across requests), and an artifact whose counter starts again at every request or loses an update is what the refusal is for. Nothing is built. The same program runs natively and under `almide run --target wasm`, where C-467 holds."
+since     = "0.71.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/e081-kv-stock-wasm/broken.almd", class = "fixture" },
+]

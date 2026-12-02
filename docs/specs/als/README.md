@@ -112,7 +112,7 @@
 | [ALS-I4](./implementation.md#als-i4-コンパイルコストの予算) | コンパイルコストの予算 | C-440 |
 | [ALS-I5](./implementation.md#als-i5-不完全な証明書のビルドは既定で拒否される) | 不完全な証明書のビルドは既定で拒否される | C-462, C-463, C-464 |
 
-## runtime.md — 9 section(s)
+## runtime.md — 14 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -125,6 +125,11 @@
 | [ALS-R7](./runtime.md#als-r7-ストリーミング行走査の可謬コールバック) | ストリーミング行走査の可謬コールバック | C-274, C-335 |
 | [ALS-R8](./runtime.md#als-r8-http-レスポンスヘッダの規範) | HTTP レスポンスヘッダの規範 | C-275, C-368, C-406, C-432, C-436, C-465 |
 | [ALS-R9](./runtime.md#als-r9-プロセス終了コードの値域) | プロセス終了コードの値域 | C-350, C-351 |
+| [ALS-R10](./runtime.md#als-r10-キー・バリューの置き場（kv）) | キー・バリューの置き場（kv） | C-467, C-472, C-473 |
+| [ALS-R11](./runtime.md#als-r11-置き場の上限と期限) | 置き場の上限と期限 | C-468 |
+| [ALS-R12](./runtime.md#als-r12-置き場の名前と持ち主) | 置き場の名前と持ち主 | C-469 |
+| [ALS-R13](./runtime.md#als-r13-読んだキーの上書き) | 読んだキーの上書き | C-470 |
+| [ALS-R14](./runtime.md#als-r14-秘密の値の置き場) | 秘密の値の置き場 | C-471 |
 
 ## semantics.md — 15 section(s)
 
@@ -193,4 +198,4 @@
 | [ALS-T30](./text-and-numbers.md#als-t30-testingassert_aborts-—-子で走る-abort-表明) | testing.assert_aborts — 子で走る abort 表明 | C-384 |
 | [ALS-T31](./text-and-numbers.md#als-t31-hmac-と定数時間比較) | HMAC と定数時間比較 | C-422, C-423 |
 
-140 sections across 11 chapters.
+145 sections across 11 chapters.

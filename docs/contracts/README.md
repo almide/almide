@@ -502,4 +502,11 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-464 | The native build route refuses an @extern(rust) fn returning a Region (E090) and a Set whose element holds a nested Float (E081) before anything is rendered | 0.70.0 | active | fixture | 0 |
 | C-465 | http.typed takes only a media type from the stdlib's closed non-script table or one the application grants itself under [trust] media \"self\", a script-capable one only by its exact name; anything else is E117 | 0.70.0 | active | fixture | 0 |
 | C-466 | A Set element and a Map key compare with the collection key equality: every NaN is one key and -0.0 is the key 0.0, through every nested component, while == stays IEEE | 0.70.0 | active | fixture | 1 |
+| C-467 | A kv store is a named map from String keys to String values that answers the same on every leg, with update, incr and take atomic per key | 0.71.0 | active | fixture | 0 |
+| C-468 | Every write to a kv store is held to its handle's limits, a refused write is a fixed err that changes nothing, and an entry past its ttl_ms is absent | 0.71.0 | active | fixture | 0 |
+| C-469 | A kv store's name is a string literal of a fixed shape (E123), the store belongs to the package whose source names it, and its handle is opaque | 0.71.0 | active | fixture | 0 |
+| C-470 | An overwrite of a kv key after a read of the same key whose value the function kept is refused at check time (E124) | 0.71.0 | active | fixture | 0 |
+| C-471 | A kv secret store takes and answers Secrets, is a type of its own, and is not the store of the same name | 0.71.0 | active | fixture | 0 |
+| C-472 | A test block starts with every kv store empty | 0.71.0 | active | fixture | 0 |
+| C-473 | A stock wasm build refuses a program that reads or writes a kv store (E081) | 0.71.0 | active | fixture | 0 |
 

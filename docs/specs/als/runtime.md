@@ -1,6 +1,6 @@
 # ALS — 実行時規範（Runtime）
 
-> Last updated: 2026-10-26
+> Last updated: 2026-12-02
 
 プログラム実行の観測規範（エラー終了・文字列補間の表示形・並行コンビネータ）。
 参照方法は [strings.md](strings.md) 冒頭と同じ。
@@ -399,3 +399,243 @@ effect fn main() -> Unit = process.exit(256)
 `tests/diagnostics/e084-exit-code-domain/fixed.almd`,
 `tests/exit_literal_check_test.rs`。
 Contracts: C-350, C-351。
+
+## ALS-R10 キー・バリューの置き場（kv）
+
+`kv` は、1 件の要求より長く残る状態を置く場所である（ADR-0020 §4）。置き場は
+名前の付いた、String のキーから String の値への対応で、プロセス（埋め込み
+ホストでは 1 回の実行）が終わるまで残る。`import kv` が要る。
+
+```almide
+import kv
+
+let counts = kv.store("counts")
+
+effect fn main() -> Unit = {
+  println("${kv.incr(counts, "hits", 1)!}")
+}
+```
+
+`kv.store(name)` は置き場の handle を返す。副作用が無いので最上位の `let` に
+置ける。同じパッケージの中で同じ名前を渡した handle は同じ置き場を指す。名前が
+違えば別の置き場で、同じ置き場の違うキーは互いに影響しない。
+
+読み書きの関数はどれも `effect fn` で、native・埋め込みホスト
+（`almide run --target wasm`）・参照評価器で同じ値を返す。
+
+| 関数 | 返す値 |
+|---|---|
+| `kv.get(s, key)` | キーの値を `some(v)` で返す。値の無いキーは `none`。空文字列は値であり、`some("")` になる |
+| `kv.set(s, key, value)` | 値を置く。すでに値があれば置き換える |
+| `kv.delete(s, key)` | キーを消す。値の無いキーには何もしない |
+| `kv.take(s, key)` | キーを消し、消す前の値を `get` と同じ形で返す |
+| `kv.update(s, key, f)` | いまの値（無ければ `none`）に `f` を 1 回だけ適用する。`f` が `some(v)` を返せば `v` を置き、`none` を返せばキーを消す。返すのは `f` の結果 |
+| `kv.incr(s, key, delta)` | キーの値を Int として読み、`delta` を足した数を 10 進で置いて、その数を返す。値の無いキーは 0 として扱う |
+
+空文字列はキーとしても使える。
+
+`kv.incr` は、置いてある値が Int として読めないとき
+`kv.incr: the stored value is not an Int` の err、足した結果が Int に収まらない
+とき `kv.incr: the sum does not fit in an Int` の err を返す。どちらの場合も値は
+そのまま残る。Int として読めるかどうかは `int.parse` と同じである。
+
+`update`・`incr`・`take` は 1 つのキーについて不可分である。あるキーへの
+`update` が値を読んでから書くまでのあいだ、同じキーへのほかの書き込みは待つ。
+同じキーに `kv.incr(s, key, 1)` を N 回、同時に呼んでも、最後の値は N になる。
+`get` は待たずに、その時点で置いてある値を返す。`f` は副作用の無い関数で
+ある（`kv.update` の引数は `effect` でない関数の型を持つ）。
+
+`test` ブロックは、どの置き場も空の状態で始まる。あるブロックの書き込みは
+ほかのブロックから見えない。
+
+`almide build --target wasm` が作る stock の成果物では、置き場を読み書きする
+関数（上の 6 つと ALS-R14 の 5 つ）を使えない。その呼び出しに届くプログラムは
+`almide check --target wasm` と `almide build --target wasm` が **E081** で
+断る。メッセージは関数の名前を挙げ（`kv.incr` なら
+`` `kv.incr` is not available on --target wasm ``）、理由として
+ADR-0020 §4.4 を示す。成果物は作らない。
+
+要求をまたいで値を保ち、同時の書き込みを不可分に扱う置き場を持つ stock の
+ホストがまだ無い。要求のたびに 0 へ戻るカウンタや、更新を失う成果物を黙って
+作らないための拒否である。同じプログラムは native と
+`almide run --target wasm` で動く。
+
+テスト: `spec/embedded_cross/kv_store.almd`, `spec/stdlib/kv_test.almd`,
+`tests/diagnostics/e081-kv-stock-wasm/broken.almd`,
+`tests/diagnostics/e081-kv-stock-wasm/fixed.almd`。
+Contracts: C-467, C-472, C-473。
+
+## ALS-R11 置き場の上限と期限
+
+置き場への書き込みは、通ってきた handle が持つ上限を必ず受ける。上限は
+`KvLimits` の 6 つの Int である。
+
+| 項目 | 意味 | `kv.limits()` の値 |
+|---|---|---|
+| `max_keys` | 置き場が持てるキーの数 | 65536 |
+| `max_key_bytes` | 1 つのキーの長さ（UTF-8 のバイト数） | 1024 |
+| `max_value_bytes` | 1 つの値の長さ（UTF-8 のバイト数） | 1048576 |
+| `max_bytes` | すべてのキーと値のバイト数の合計 | 67108864 |
+| `ttl_ms` | 書き込んでから値が残る時間（ミリ秒）。0 は消すまで残る | 0 |
+| `max_update_ms` | 1 回の更新がキーを持っていられる時間（ミリ秒） | 30000 |
+
+`kv.store(name)` の handle は `kv.limits()` の上限を持つ。
+`kv.store_with_limits(name, limits)` は渡した上限を持つ handle を返す。
+
+```almide
+import kv
+
+let sessions = kv.store_with_limits("sessions", { ...kv.limits(), ttl_ms: 1800000 })
+```
+
+上限を超える書き込みは err を返し、**何も変えない**。キーは書き込みの前の値
+（値が無かったなら無いまま）を保つ。err の文面は次の 4 つに固定で、置き場の
+名前・キー・値を含まない。判定はこの順に行う。
+
+| 条件 | err の文面 |
+|---|---|
+| キーが `max_key_bytes` より長い | `kv: the key is longer than the store's max_key_bytes` |
+| 値が `max_value_bytes` より長い | `kv: the value is longer than the store's max_value_bytes` |
+| 書いたあとのキーの数が `max_keys` を超える | `kv: the store is full (max_keys)` |
+| 書いたあとのバイト数の合計が `max_bytes` を超える | `kv: the store is full (max_bytes)` |
+
+- すでに値のあるキーの置き換えは、キーの数を増やさない。バイト数は置き換えた
+  あとの値で数える。
+- `set`・`update`・`incr` は同じ上限を受ける。`update` と `incr` が上限で
+  断られたとき、キーの値は呼び出しの前のままである。
+- `update`・`incr`・`take` は、キーが `max_key_bytes` より長いとき、値を読む
+  前に 1 行目の err を返す（`update` の `f` は呼ばれない）。
+- `get` と `delete` は上限を受けない。どの書き込みも通らない長さのキーには、
+  値の無いキーと同じ答え（`none`、何もしない）を返す。
+- 負の上限は 0 として扱う。何も入らない置き場になる。
+- 上限は handle のものである。同じ置き場を指す 2 つの handle が違う上限を
+  持つとき、書き込みは通ってきた handle の上限で判定する。
+
+`ttl_ms` が 1 以上の handle を通して書いた値は、その書き込みから `ttl_ms`
+ミリ秒を過ぎると無いものになる。`get` は `none` を返し、`update` の `f` は
+`none` を受け取る。期限の切れた値はキーの数にもバイト数にも数えない。値を
+書き直すと期限は書き直した時点から数え直す。`ttl_ms` が 0 以下の handle を
+通して書いた値に期限は無い。
+
+テスト: `spec/embedded_cross/kv_limits.almd`。
+Contracts: C-468。
+
+## ALS-R12 置き場の名前と持ち主
+
+`kv.store`・`kv.store_with_limits`・`kv.secrets`・`kv.secrets_with_limits` の
+名前の引数は**文字列リテラル**でなければならない。使える文字は英数字と
+`_`・`-`・`.` で、長さは 1〜64 文字である。計算した名前、条件を満たさない
+リテラルは **E123** で拒否する。したがってプログラムが持つ置き場は、ソースに
+書いてある名前の分だけである。
+
+```almide check-fail=E123
+import kv
+effect fn open(name: String) -> Unit = {
+  let s = kv.store(name)
+  println("${kv.get(s, "k")!}")
+}
+effect fn main() -> Unit = {
+  open("counts")!
+}
+```
+
+これらの関数を値として名前で渡すこと、パイプの右辺に置くことも E123 である
+（名前のリテラルが呼び出しの場所に書かれないため）。
+
+置き場は、その名前を書いたパッケージのものである。同じリテラルを 2 つの
+パッケージが書くと、2 つの別の置き場になる。アプリケーション自身のモジュールは
+すべて 1 つのパッケージである。
+
+handle（`KvStore`・`KvSecrets`）は不透明である。`kv` モジュールの外では、
+フィールドを読むこともレコードとして組み立てることもできない（E033）。
+したがって、あるパッケージの置き場をほかのパッケージが使えるのは、handle を
+引数として渡されたときだけである。
+
+テスト: `tests/diagnostics/e123-store-name-computed/broken.almd`,
+`tests/diagnostics/e123-store-name-computed/fixed.almd`,
+`tests/diagnostics/e123-store-name-shape/broken.almd`,
+`tests/diagnostics/e123-store-name-shape/fixed.almd`,
+`tests/diagnostics/e123-store-named-as-value/broken.almd`,
+`tests/diagnostics/e123-store-named-as-value/fixed.almd`,
+`tests/diagnostics/e033-store-handle-built-outside-kv/broken.almd`,
+`tests/diagnostics/e033-store-handle-built-outside-kv/fixed.almd`。
+Contracts: C-469。
+
+## ALS-R13 読んだキーの上書き
+
+`kv.set`・`kv.delete`（と `kv.set_secret`・`kv.delete_secret`）は、値を読まずに
+キーを書く。1 つの関数の本体の中で、同じ置き場・同じキーへの `kv.get`
+（`kv.get_secret`）のあとにこれらを呼び、しかも読んだ値をプログラムが
+**手元に残している**とき、checker は書き込みを **E124** で拒否する。読んでから
+書くまでのあいだにほかの要求が値を変えていると、その変更が失われるからである。
+
+読んだ値を手元に残すとは、次のどれかである。
+
+- 読み取りが書き込みの引数の中にある（`kv.set(s, k, f(kv.get(s, k)!))`）。
+- 読んだ値を名前に束縛している（`let`・`var`・代入の右辺）。
+- 読み取りが条件の中にある（`if`・`match`・`guard`・`while`）。
+
+```almide check-fail=E124
+import kv
+let counts = kv.store("counts")
+effect fn main() -> Unit = {
+  let n = int.parse(kv.get(counts, "hits")! ?? "0") ?? 0
+  kv.set(counts, "hits", int.to_string(n + 1))!
+}
+```
+
+- 表示・assert・関数の引数として使うだけの読み取りは、手元に残した値では
+  ない。`kv.set` → `assert_eq(kv.get(…)!, …)` → `kv.set` と続くテストは通る。
+- 同じ `if` や `match` の別の腕にある読み取りと書き込みは、同じ実行では
+  続けて起こらない。E124 にならない。
+- 置き場とキーが同じかどうかは、引数の書かれ方で判定する（名前、リテラル、
+  フィールド、それらの文字列補間と関数呼び出し）。
+- メソッドの形（`s.get(k)`）とパイプの形（`s |> kv.get(k)`）も、`kv.get(s, k)`
+  と同じに読む。
+- `kv.update`・`kv.incr`・`kv.take` は自分で値を読むので、対象でない。
+
+拒否されるプログラムには、同時に呼ばれても正しい書き方がある。
+
+| したいこと | 書き方 |
+|---|---|
+| いまの値から次の値を決める | `kv.update(s, k, (cur) => …)` |
+| 数える | `kv.incr(s, k, n)` |
+| 読んで消す | `kv.take(s, k)` |
+| 無いときだけ置く | `kv.update(s, k, (cur) => some(cur ?? v))` |
+
+テスト: `tests/diagnostics/e124-read-then-set/broken.almd`,
+`tests/diagnostics/e124-read-then-set/fixed.almd`,
+`tests/diagnostics/e124-read-then-delete/broken.almd`,
+`tests/diagnostics/e124-read-then-delete/fixed.almd`,
+`tests/diagnostics/e124-read-in-condition-then-set/broken.almd`,
+`tests/diagnostics/e124-read-in-condition-then-set/fixed.almd`,
+`spec/embedded_cross/kv_store.almd`。
+Contracts: C-470。
+
+## ALS-R14 秘密の値の置き場
+
+`kv.secrets(name)` と `kv.secrets_with_limits(name, limits)` は、値が
+`Secret[String]` である置き場の handle（`KvSecrets`）を返す。
+
+| 関数 | 違い |
+|---|---|
+| `kv.get_secret(s, key)` | `Secret[String]?` を返す |
+| `kv.set_secret(s, key, value)` | `value` は `Secret[String]` |
+| `kv.delete_secret(s, key)` | — |
+| `kv.take_secret(s, key)` | `Secret[String]?` を返す |
+| `kv.update_secret(s, key, f)` | `f` は `Secret[String]?` を受けて `Secret[String]?` を返す |
+
+答えは ALS-R10 の同名の関数と同じで、上限と期限は ALS-R11 と同じである。
+`incr` に当たる関数は無い。
+
+- 取り出した値は `Secret` なので `Secret(***)` と表示され、中身は
+  `secret.reveal` でだけ読める。
+- `KvSecrets` は `KvStore` と別の型である。`kv.get` に `KvSecrets` を渡す
+  プログラムは型が合わない。
+- `kv.secrets("tokens")` と `kv.store("tokens")` は別の置き場である。片方への
+  書き込みはもう片方から見えない。
+
+テスト: `spec/embedded_cross/kv_secrets.almd`,
+`tests/diagnostics/e033-secret-store-through-plain-get/broken.almd`,
+`tests/diagnostics/e033-secret-store-through-plain-get/fixed.almd`。
+Contracts: C-471。
