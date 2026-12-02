@@ -571,6 +571,83 @@ reason-stock-p1 = "the artifact imports the private almide:process/spawn capabil
 issue = "#4308"
 
 [[unavailable]]
+fn = "kv.get"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.set"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.delete"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.take"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.update"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.incr"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.get_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.set_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.delete_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.take_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.update_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
 fn = "process.child_pid"
 legs = ["stock-p1"]
 class = "host-capability"
