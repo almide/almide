@@ -56,6 +56,7 @@ pub mod pass_slice_binders;
 pub mod pass_str_map_key;
 pub mod pass_box_take;
 pub mod pass_thread_share;
+pub mod pass_instance_factory;
 pub mod owned_source;
 pub mod pass_owned_source_hoist;
 pub mod pass_fan_lowering;
@@ -385,15 +386,28 @@ fn rust_runtime_prelude(for_crate: bool) -> String {
     // `eprintln` stays unbuffered on stderr, so the RELATIVE order of stdout
     // and stderr is not preserved when stdout is not a terminal — the same as
     // every C/Rust program; the bytes on each stream are unchanged.
-    // `ALMIDE_STDOUT_LIVE` says whether this thread's buffer exists yet without
-    // creating it: the stack-overflow handler (C-196, prelude_stack.rs) writes
-    // out a partial line still in the buffer, and must not allocate one.
-    s.push_str("thread_local! {\n");
-    s.push_str("    static ALMIDE_STDOUT_LIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };\n");
-    s.push_str(&format!("    {vis}static ALMIDE_STDOUT_BUF: std::cell::RefCell<std::io::BufWriter<std::io::Stdout>> =\n"));
-    s.push_str("        { ALMIDE_STDOUT_LIVE.with(|c| c.set(true)); std::cell::RefCell::new(std::io::BufWriter::with_capacity(65536, std::io::stdout())) };\n}\n");
+    // ONE buffer for the PROCESS (ADR-0020 §5.5, #2665, C-474): `http.serve`
+    // runs handlers on worker threads, and what they print must not stay in a
+    // buffer only its own thread could flush. So the buffer sits behind a
+    // `Mutex`: a print call appends its bytes under the lock — they reach the
+    // stream contiguously, whatever other threads print — and whoever flushes
+    // (a line end, the exit, a forced server stop) flushes every thread's
+    // output. It is made by the first write. The stack-overflow handler
+    // (C-196, prelude_stack.rs) and the forced stop read it with `try_lock`
+    // and never make one or wait for one. A thread that writes while it is
+    // writing (a value whose formatting prints) panics, as the `RefCell` this
+    // replaces did, instead of waiting on itself; a flush from inside a write
+    // (the panic hook) is skipped for the same reason.
+    s.push_str(&format!("{vis}static ALMIDE_STDOUT_BUF: std::sync::Mutex<Option<std::io::BufWriter<std::io::Stdout>>> = std::sync::Mutex::new(None);\n"));
+    s.push_str("thread_local! { static ALMIDE_STDOUT_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }\n");
+    s.push_str("struct AlmideStdoutHeld;\nimpl Drop for AlmideStdoutHeld { fn drop(&mut self) { let _ = ALMIDE_STDOUT_HELD.try_with(|h| h.set(false)); } }\n");
+    s.push_str(&format!("{vis}fn almide_stdout_with<R>(f: impl FnOnce(&mut std::io::BufWriter<std::io::Stdout>) -> R) -> R {{ if ALMIDE_STDOUT_HELD.with(|h| h.replace(true)) {{ panic!(\"stdout written while this thread is writing it\") }} let _held = AlmideStdoutHeld; let mut g = ALMIDE_STDOUT_BUF.lock().unwrap_or_else(std::sync::PoisonError::into_inner); f(g.get_or_insert_with(|| std::io::BufWriter::with_capacity(65536, std::io::stdout()))) }}\n"));
     s.push_str(&format!("{vis}fn almide_stdout_is_terminal() -> bool {{ static TTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *TTY.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdout())) }}\n"));
-    s.push_str(&format!("{vis}fn almide_stdout_flush() {{ ALMIDE_STDOUT_BUF.with(|buf| {{ let _ = std::io::Write::flush(&mut *buf.borrow_mut()); }}); }}\n"));
+    s.push_str(&format!("{vis}fn almide_stdout_flush() {{ if ALMIDE_STDOUT_HELD.with(|h| h.get()) {{ return; }} if let Some(w) = ALMIDE_STDOUT_BUF.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {{ let _ = std::io::Write::flush(w); }} }}\n"));
+    // The flush of a forced stop (ADR-0020 §5.6): it never waits. `false` when
+    // another thread holds the buffer (a print in progress) — the caller tries
+    // again on its next tick.
+    s.push_str(&format!("{vis}fn almide_stdout_try_flush() -> bool {{ let mut g = match ALMIDE_STDOUT_BUF.try_lock() {{ Ok(g) => g, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(std::sync::TryLockError::WouldBlock) => return false }}; if let Some(w) = g.as_mut() {{ let _ = std::io::Write::flush(w); }} true }}\n"));
     // The exit-time teardown a linked runtime module owns (#4214): `process`
     // sets it the first time a child starts, to stop every `process.start`
     // child neither waited on nor stopped, so no child outlives the program.
@@ -411,7 +425,7 @@ fn rust_runtime_prelude(for_crate: bool) -> String {
     // destructed at process exit) and the hook's box (`take_hook` restores
     // the default) — so the allocation ledger sees a process that frees what
     // it allocated, not a leak by design.
-    s.push_str(&format!("{vis}fn almide_stdout_finish() {{ almide_at_exit_run(); almide_stdout_flush(); ALMIDE_STDOUT_BUF.with(|buf| {{ let _ = std::mem::replace(&mut *buf.borrow_mut(), std::io::BufWriter::with_capacity(0, std::io::stdout())); }}); drop(std::panic::take_hook()); }}\n"));
+    s.push_str(&format!("{vis}fn almide_stdout_finish() {{ almide_at_exit_run(); almide_stdout_flush(); drop(ALMIDE_STDOUT_BUF.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()); drop(std::panic::take_hook()); }}\n"));
     // The ONE runtime abort (#3022): `Error: <msg>\n` on stderr, then exit 1
     // (the §13 termination convention). Every abort the runtime and the
     // prelude macros raise goes through here, behind a process-wide once-guard:
@@ -456,8 +470,8 @@ fn rust_runtime_prelude(for_crate: bool) -> String {
     // prelude may be compiled once, as a crate of its own, without `--test`.
     s.push_str(&format!("{vis}fn almide_panic_abort(msg: std::fmt::Arguments<'_>) -> ! {{ almide_contained_unwind(|| format!(\"PANIC: {{}}\", msg)); almide_fan_trap_wait(); static ALMIDE_PANICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); if ALMIDE_PANICKING.swap(true, std::sync::atomic::Ordering::SeqCst) {{ loop {{ std::thread::park(); }} }} almide_stdout_flush(); {{ let _ = std::io::Write::write_fmt(&mut std::io::stderr().lock(), format_args!(\"PANIC: {{}}\", msg)); }} std::process::exit(1) }}\n"));
     s.push_str(&format!("{macro_attr}macro_rules! almide_panic {{ ($($arg:tt)*) => {{ if cfg!(test) && std::env::var_os(\"ALMIDE_TEST_ABORT_PROBE\").is_none() {{ panic!($($arg)*) }} else {{ $crate::almide_panic_abort(format_args!($($arg)*)) }} }}; }}\n"));
-    s.push_str(&format!("{vis}fn almide_stdout_write_fmt(args: std::fmt::Arguments<'_>, newline: bool) {{ if almide_fan_active() {{ return almide_fan_write_fmt(false, args, newline); }} ALMIDE_STDOUT_BUF.with(|buf| {{ let mut w = buf.borrow_mut(); let _ = std::io::Write::write_fmt(&mut *w, args); if newline {{ let _ = std::io::Write::write_all(&mut *w, b\"\\n\"); }} if newline || almide_stdout_is_terminal() {{ let _ = std::io::Write::flush(&mut *w); }} }}); }}\n"));
-    s.push_str(&format!("{vis}fn almide_stdout_write_bytes(bytes: &[u8]) {{ if almide_fan_active() {{ return almide_out_write(false, bytes); }} ALMIDE_STDOUT_BUF.with(|buf| {{ let mut w = buf.borrow_mut(); let _ = std::io::Write::write_all(&mut *w, bytes); if bytes.contains(&b'\\n') || almide_stdout_is_terminal() {{ let _ = std::io::Write::flush(&mut *w); }} }}); }}\n"));
+    s.push_str(&format!("{vis}fn almide_stdout_write_fmt(args: std::fmt::Arguments<'_>, newline: bool) {{ if almide_fan_active() {{ return almide_fan_write_fmt(false, args, newline); }} almide_stdout_with(|w| {{ let _ = std::io::Write::write_fmt(w, args); if newline {{ let _ = std::io::Write::write_all(w, b\"\\n\"); }} if newline || almide_stdout_is_terminal() {{ let _ = std::io::Write::flush(w); }} }}); }}\n"));
+    s.push_str(&format!("{vis}fn almide_stdout_write_bytes(bytes: &[u8]) {{ if almide_fan_active() {{ return almide_out_write(false, bytes); }} almide_stdout_with(|w| {{ let _ = std::io::Write::write_all(w, bytes); if bytes.contains(&b'\\n') || almide_stdout_is_terminal() {{ let _ = std::io::Write::flush(w); }} }}); }}\n"));
     s.push_str(&format!("{vis}fn almide_stderr_write_bytes(bytes: &[u8]) {{ almide_stdout_flush(); almide_out_write(true, bytes); }}\n"));
     s.push_str(&format!("{macro_attr}macro_rules! almide_println {{ ($($arg:tt)*) => {{ $crate::almide_stdout_write_fmt(format_args!($($arg)*), true) }}; }}\n"));
     // `eprintln` (ADR-0024 D5): unbuffered on stderr as before, except inside a

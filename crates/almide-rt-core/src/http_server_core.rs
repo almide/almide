@@ -25,7 +25,24 @@ pub type HttpServerRequest = (String, String, String, std::vec::Vec<(String, Str
 /// stays; choosing the address is an explicit option that rides on
 /// `serve_with_limits` (ADR-0020 §5.7, #2826).
 pub fn http_server_bind(port: i64) -> Result<std::net::TcpListener, String> {
-    std::net::TcpListener::bind(format!("0.0.0.0:{}", port)).map_err(|e| format!("bind failed: {}", e))
+    http_server_bind_on(HTTP_SERVER_DEFAULT_HOST, port)
+}
+
+/// `http.serve`'s listening address: every IPv4 interface (C-367).
+pub const HTTP_SERVER_DEFAULT_HOST: &str = "0.0.0.0";
+
+/// Bind the listener of `http.serve_with_limits` (ADR-0020 §5.7, #2829,
+/// C-475): `host` is an IPv4 or IPv6 address literal. No name is resolved —
+/// which address a name means is the resolver's answer, not the program's —
+/// so anything else is refused as a bind failure, before a socket exists.
+pub fn http_server_bind_on(host: &str, port: i64) -> Result<std::net::TcpListener, String> {
+    let ip: std::net::IpAddr = host
+        .parse()
+        .map_err(|_| format!("bind failed: the host is not an IP address: {}", http_server_quote(host)))?;
+    // The text std gave a port outside 0..=65535 when the address was parsed
+    // from `0.0.0.0:<port>`.
+    let port = u16::try_from(port).map_err(|_| "bind failed: invalid port value".to_string())?;
+    std::net::TcpListener::bind(std::net::SocketAddr::new(ip, port)).map_err(|e| format!("bind failed: {}", e))
 }
 
 /// The server's limits (ADR-0020 §5.7). `http.serve` runs with
@@ -50,6 +67,21 @@ pub struct HttpServerLimits {
     /// `max_in_flight`). When that many are in flight the server stops
     /// accepting and new connections wait in the kernel's backlog.
     pub max_in_flight: usize,
+}
+
+impl HttpServerLimits {
+    /// The limits of a `ServeLimits` record (ADR-0020 §5.7, C-475): a
+    /// `max_in_flight` or `request_timeout_ms` below 1 is 1, a negative
+    /// `max_body_bytes` is 0, and the request head keeps its own 10 s
+    /// deadline (the shorter of the two governs it, [`HttpServerClock`]).
+    pub fn of(max_in_flight: i64, request_timeout_ms: i64, max_body_bytes: i64) -> HttpServerLimits {
+        HttpServerLimits {
+            max_body_bytes: usize::try_from(max_body_bytes.max(0)).unwrap_or(usize::MAX),
+            request_timeout_ms: u64::try_from(request_timeout_ms.max(1)).unwrap_or(1),
+            header_timeout_ms: HTTP_SERVER_HEADER_TIMEOUT_MS,
+            max_in_flight: usize::try_from(max_in_flight.max(1)).unwrap_or(1),
+        }
+    }
 }
 
 /// `http.serve`'s request-head deadline: 10 s from accept (#4021).
@@ -412,10 +444,11 @@ impl Drop for HttpServerWatch {
 /// first signal the watcher wakes the blocking `accept` with a loopback
 /// connection (a blocking accept restarts after a signal), so the serve loop
 /// sees [`http_server_stopping`]. On a second signal, or once the drain has
-/// run [`HTTP_SERVER_DRAIN_MS`], it calls `force`, every tick until the
-/// process ends: `force` flushes stdout and exits 1, or — natively, where the
-/// buffer belongs to the serving thread — makes that thread do so.
-pub fn http_server_watch(listener: &std::net::TcpListener, force: Box<dyn Fn() + Send>) -> HttpServerWatch {
+/// run `drain_ms` (the server's `request_timeout_ms`; [`HTTP_SERVER_DRAIN_MS`]
+/// for `http.serve`), it calls `force`, every tick until the process ends:
+/// `force` flushes stdout and exits 1, and returns when the buffer is held by
+/// a print in progress, to be called again on the next tick.
+pub fn http_server_watch(listener: &std::net::TcpListener, drain_ms: u64, force: Box<dyn Fn() + Send>) -> HttpServerWatch {
     HTTP_SERVER_SIGNALS.store(0, std::sync::atomic::Ordering::SeqCst);
     let port = listener.local_addr().map(|a| a.port()).ok();
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -433,7 +466,7 @@ pub fn http_server_watch(listener: &std::net::TcpListener, force: Box<dyn Fn() +
                         }
                         std::time::Instant::now()
                     });
-                    if http_server_forced() || from.elapsed() >= std::time::Duration::from_millis(HTTP_SERVER_DRAIN_MS) {
+                    if http_server_forced() || from.elapsed() >= std::time::Duration::from_millis(drain_ms) {
                         force();
                     }
                 }

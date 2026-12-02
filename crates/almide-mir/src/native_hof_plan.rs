@@ -63,7 +63,13 @@ fn declared_arg(
     (a, code, t): (&CallArg, &str, NTy),
 ) -> Option<String> {
     Some(match d {
-        DTy::Fn(dps, dret) => fn_arg(cx, env, (dps, dret), (a, t), side)?,
+        DTy::Fn(dps, dret) => {
+            let closure = fn_arg(cx, env, (dps, dret), (a, t), side)?;
+            if let Some((_, stem)) = hof.factory.as_ref().filter(|f| f.0 == k) {
+                side.prelude.push(app_factory(cx, stem, a, &closure)?);
+            }
+            closure
+        }
         DTy::Unit => "()".to_string(),
         // The render carries a Bool in its i64 lane; the runtime takes `bool`.
         DTy::Bool => format!("({code} != 0)"),

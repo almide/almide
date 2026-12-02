@@ -159,7 +159,7 @@ impl Checker {
     pub(super) fn reject_user_intrinsic(&mut self, fn_name: &str, attrs: &[Attribute], decl_span: Option<Span>) {
         let Some(attr) = attrs
             .iter()
-            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package"))
+            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record"))
         else {
             return;
         };
@@ -172,6 +172,12 @@ impl Checker {
                 "`@caller_package` is how the stdlib has the compiler write the calling package into a call \
                  (`kv.store`, ADR-0040); a declaration of your own would let a package read who calls it. Remove \
                  it, and take what the fn needs as a parameter"
+                    .to_string()
+            } else if matches!(attr.name.as_str(), "instance_factory" | "spread_record") {
+                "`@instance_factory` and `@spread_record` are how the stdlib has the compiler hand a server its app \
+                 once per worker and its limits as plain arguments (`http.serve`, `http.serve_with_limits`, ADR-0020); \
+                 a declaration of your own would name runtime hooks only the stdlib's runtime has. Remove it: a fn of \
+                 yours that passes its parameter on to `http.serve` already serves at once"
                     .to_string()
             } else if attr.name.as_str() == "sized_by" {
                 "`@sized_by` is the stdlib's declaration of which parameters bound a result's size, read by the \

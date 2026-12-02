@@ -163,7 +163,12 @@ pub(crate) fn var(v: ValueId) -> String {
 /// binary to binary, and the small-program perf check
 /// (scripts/check-native-v1-perf-small.sh) leaves it out of a program's work
 /// by toggling collection on this function.
-const STACK_GUARD_GLUE_SHIM: &str = "#[inline(never)]\nfn almide_stack_guard_install() {\n    #[cfg(all(any(target_os = \"linux\", target_os = \"macos\"), not(miri)))]\n    almide_stack_guard::install();\n}\n#[cfg(any(target_os = \"linux\", target_os = \"macos\"))]\nfn almide_stack_guard_stdout() {}";
+///
+/// It also names this render's worker rule for a host module's threads
+/// (`http.serve`'s handlers, ADR-0020 §5.5; the prelude's
+/// `ALMIDE_HOST_WORKER`): the main thread's stack size (#4617) and the
+/// overflow handler, as the standard codegen's fan workers get.
+const STACK_GUARD_GLUE_SHIM: &str = "#[inline(never)]\nfn almide_stack_guard_install() {\n    #[cfg(all(any(target_os = \"linux\", target_os = \"macos\"), not(miri)))]\n    almide_stack_guard::install();\n    let _ = ALMIDE_HOST_WORKER.set((almide_host_worker_builder, almide_host_worker_guard));\n}\nfn almide_host_worker_builder() -> std::thread::Builder {\n    let b = std::thread::Builder::new();\n    if std::env::var_os(\"RUST_MIN_STACK\").is_some() {\n        return b;\n    }\n    #[cfg(all(any(target_os = \"linux\", target_os = \"macos\"), not(miri)))]\n    {\n        let main = almide_stack_guard::main_stack_size();\n        if main > 0 {\n            return b.stack_size(main.min(1 << 30));\n        }\n    }\n    b\n}\nfn almide_host_worker_guard() {\n    #[cfg(all(any(target_os = \"linux\", target_os = \"macos\"), not(miri)))]\n    almide_stack_guard::register();\n}\n#[cfg(any(target_os = \"linux\", target_os = \"macos\"))]\nfn almide_stack_guard_stdout() {}";
 /// The out-of-bounds exit every rendered element check takes: one cold,
 /// out-of-line function, as the standard codegen's checks call
 /// `almide_abort`. Written at each check, the message's formatting made every

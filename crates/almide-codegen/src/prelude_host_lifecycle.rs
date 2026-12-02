@@ -8,6 +8,10 @@ pub(crate) static ALMIDE_REQUEST_HOOKS: std::sync::Mutex<std::vec::Vec<fn(u8)>> 
 pub(crate) fn almide_request_hook(f: fn(u8)) { ALMIDE_REQUEST_HOOKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(f) }
 pub(crate) fn almide_request_hooks(stage: u8) { let hs: std::vec::Vec<fn(u8)> = ALMIDE_REQUEST_HOOKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(); for f in hs { f(stage) } }
 pub(crate) fn almide_contained_unwind(text: impl FnOnce() -> String) { if ALMIDE_CONTAIN.with(|c| c.get()) { std::panic::resume_unwind(Box::new(AlmideContained(text()))) } }
+// A worker thread a host module starts (`http.serve`'s handlers, ADR-0020 §5.5): how to build it and what it runs first. Each render's `almide_stack_guard_install` sets the pair to its own worker rule — the main thread's stack size and the stack-overflow handler — so a handler recursing on a worker ends as it would on the main thread. Unset (a program with no rendered `main`), a worker is std's.
+pub(crate) static ALMIDE_HOST_WORKER: std::sync::OnceLock<(fn() -> std::thread::Builder, fn())> = std::sync::OnceLock::new();
+pub(crate) fn almide_host_worker_thread() -> std::thread::Builder { match ALMIDE_HOST_WORKER.get() { Some((builder, _)) => builder(), None => std::thread::Builder::new() } }
+pub(crate) fn almide_host_worker_enter() { if let Some((_, enter)) = ALMIDE_HOST_WORKER.get() { enter() } }
 // The `test` block running on this thread (ADR-0020 §4.4): 0 outside one, else a number no other block of the run has. A runtime module that keeps state per block (`kv`) reads it; the prelude names no module.
 pub(crate) static ALMIDE_TEST_SCOPES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 thread_local! { pub(crate) static ALMIDE_TEST_SCOPE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }

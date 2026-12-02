@@ -276,6 +276,11 @@ pub struct TypeEnv {
     /// resolved to, so a user module that shares a stdlib module's name is
     /// judged by its own; the attribute is the stdlib's alone (E085).
     pub caller_package_fns: std::collections::HashMap<Sym, Sym>,
+    /// Fns declared `@spread_record(<param>, "<sibling>")` (ADR-0020 §5.7),
+    /// keyed like `functions`: the record param's position and the sibling a
+    /// call is lowered to with that record's fields in its place
+    /// (`lower/calls_spread_record.rs`). The stdlib's alone (E085).
+    pub spread_record_fns: std::collections::HashMap<Sym, (usize, Sym)>,
     /// Some registered fn carries a store-rule attribute (`@store_name`,
     /// `@caller_package`, `@key_read`, `@key_overwrite`): `check/store_rules.rs`
     /// walks a program only then.
@@ -419,6 +424,7 @@ impl TypeEnv {
             stdlib_preregistered_types: std::collections::HashSet::new(),
             input_sinks: std::collections::HashMap::new(),
             caller_package_fns: std::collections::HashMap::new(),
+            spread_record_fns: std::collections::HashMap::new(),
             has_store_rule_fns: false,
             eq_types: std::collections::HashSet::new(),
             structural_bounds: std::collections::HashMap::new(),

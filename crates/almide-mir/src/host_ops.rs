@@ -251,6 +251,8 @@ pub const HOST_OPS: &[HostOp] = &[
     op("http", "cancel", "almide_http_call_cancel", NET),
     // The listener invokes an effect-typed callback; its own return is Unit.
     op("http", "serve", "almide_rt_http_serve", NET).by_value(&[1]),
+    // `http.serve_with_limits`, its `ServeLimits` as the record's fields (C-475).
+    op("http", "__serve_with", "almide_rt_http___serve_with", NET).by_value(&[1]),
     // ── process and sockets: borrowed inputs, freshly owned results ──
     op("process", "exec", "almide_rt_process_exec", PROCESS).result(),
     op("process", "kill", "almide_rt_process_kill", PROCESS).result(),

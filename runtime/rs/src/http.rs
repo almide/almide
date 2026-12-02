@@ -512,64 +512,189 @@ pub fn almide_http_call_cancel(c: &AlmideHttpCall) {
 // serve ops, so C-367's byte-identity holds by shared code.
 include!("../../../crates/almide-rt-core/src/http_server_core.rs");
 
+/// What `http.serve` runs a request through, as the generated program holds
+/// it. It is an `Rc`, so each thread that runs handlers builds its own.
+pub type AlmideHttpApp = std::rc::Rc<dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>>;
+
+/// Builds the served app again (ADR-0020 §5.5): a worker calls it once, on
+/// its own thread, for an instance of its own. It crosses threads; the app it
+/// answers does not.
+type AlmideHttpAppFactory = std::sync::Arc<dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync>;
+
+// The app factories of the serve calls this thread is making, innermost
+// last. The compiler writes the registrations at the call sites (the stdlib
+// declares the slot, `@instance_factory`), and a serve entry reads its own on
+// the same thread, so two servers started from two threads never see each
+// other's.
+//
+// `Here` is the factory of the serve call about to run: the served
+// expression sits at that call. `Offered` is the factory of an app handed to
+// a fn that may serve it through its own parameter (`serve_on(8080, app)`);
+// the entry holds that app, so while the entry lives no other app can have
+// its address, and a serve call finds the factory by the very app it was
+// handed and by nothing else.
+enum AlmideHttpAppEntry {
+    Here(Option<AlmideHttpAppFactory>),
+    Offered(AlmideHttpApp, AlmideHttpAppFactory),
+}
+
+thread_local! {
+    static ALMIDE_HTTP_APP_ENTRIES: std::cell::RefCell<std::vec::Vec<AlmideHttpAppEntry>> = const { std::cell::RefCell::new(std::vec::Vec::new()) };
+}
+
+/// The factory of the serve call running now, taken: the innermost entry when
+/// it is this call's own. A call that registered none finds none.
+fn almide_http_app_factory_take() -> Option<AlmideHttpAppFactory> {
+    ALMIDE_HTTP_APP_ENTRIES.with(|all| match all.borrow_mut().last_mut() {
+        Some(AlmideHttpAppEntry::Here(factory)) => factory.take(),
+        _ => None,
+    })
+}
+
+/// Held by a call site across its call. Dropping it forgets every entry the
+/// call's arguments registered, so a factory the call never took (an argument
+/// propagated an err first, the fn it was offered to did not serve) reaches
+/// no later serve call.
+pub struct AlmideHttpAppFactoryScope {
+    depth: usize,
+}
+
+impl Drop for AlmideHttpAppFactoryScope {
+    fn drop(&mut self) {
+        // The entries hold apps, whose drops may run arbitrary destructors:
+        // they leave the table first.
+        let gone = ALMIDE_HTTP_APP_ENTRIES.try_with(|all| {
+            let mut all = all.borrow_mut();
+            let at = self.depth.min(all.len());
+            all.split_off(at)
+        });
+        drop(gone);
+    }
+}
+
+/// The scope of one call: what its arguments register is forgotten when it
+/// returns.
+pub fn almide_http_app_factory_mark() -> AlmideHttpAppFactoryScope {
+    AlmideHttpAppFactoryScope { depth: ALMIDE_HTTP_APP_ENTRIES.with(|all| all.borrow().len()) }
+}
+
+fn almide_http_app_factory_enter(entry: AlmideHttpAppEntry) {
+    ALMIDE_HTTP_APP_ENTRIES.with(|all| all.borrow_mut().push(entry));
+}
+
+/// `@instance_factory`, the certified render's form: the scope of the serve
+/// call that follows, with `build` its factory. `build` evaluates the served
+/// expression; that reads top-level items only (the app is instance-closed,
+/// E095), so it holds nothing of the calling thread.
+pub fn almide_http_app_factory_scope(build: impl Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync + 'static) -> AlmideHttpAppFactoryScope {
+    let scope = almide_http_app_factory_mark();
+    almide_http_app_factory_enter(AlmideHttpAppEntry::Here(Some(std::sync::Arc::new(build))));
+    scope
+}
+
+/// `@instance_factory`, a served expression at a serve call: `app` is its
+/// value on this thread and `build` evaluates it again on a worker's.
+pub fn almide_http_app_here(app: AlmideHttpApp, build: impl Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync + 'static) -> AlmideHttpApp {
+    almide_http_app_factory_enter(AlmideHttpAppEntry::Here(Some(std::sync::Arc::new(build))));
+    app
+}
+
+/// `@instance_factory`, a served expression handed to a fn that serves its
+/// parameter: the factory waits under the app itself.
+pub fn almide_http_app_offered(app: AlmideHttpApp, build: impl Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync + 'static) -> AlmideHttpApp {
+    almide_http_app_factory_enter(AlmideHttpAppEntry::Offered(app.clone(), std::sync::Arc::new(build)));
+    app
+}
+
+/// An app as a call site spells it: held, or lent by the enclosing fn.
+pub trait AlmideHttpAppView {
+    fn almide_http_app(&self) -> &AlmideHttpApp;
+}
+
+impl AlmideHttpAppView for AlmideHttpApp {
+    fn almide_http_app(&self) -> &AlmideHttpApp {
+        self
+    }
+}
+
+impl<T: AlmideHttpAppView + ?Sized> AlmideHttpAppView for &T {
+    fn almide_http_app(&self) -> &AlmideHttpApp {
+        (**self).almide_http_app()
+    }
+}
+
+/// `@instance_factory`, a serve call whose app is a variable of the enclosing
+/// fn (its parameter, E095): the factory offered with that very app becomes
+/// this call's, and with none offered this call has none.
+pub fn almide_http_app_selected(app: impl AlmideHttpAppView) -> AlmideHttpApp {
+    let app = app.almide_http_app().clone();
+    let factory = ALMIDE_HTTP_APP_ENTRIES.with(|all| {
+        all.borrow().iter().rev().find_map(|entry| match entry {
+            AlmideHttpAppEntry::Offered(offered, factory) if std::rc::Rc::ptr_eq(offered, &app) => Some(factory.clone()),
+            _ => None,
+        })
+    });
+    almide_http_app_factory_enter(AlmideHttpAppEntry::Here(factory));
+    app
+}
+
 pub fn almide_http_serve(port: i64, handler: std::rc::Rc<dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>>) {
+    almide_http_serve_on(HTTP_SERVER_DEFAULT_HOST, port, HTTP_SERVER_DEFAULT_LIMITS, &*handler)
+}
+
+/// `http.serve_with_limits` (ADR-0020 §5.7, C-475): the limits record arrives
+/// as its fields.
+pub fn almide_http_serve_with(
+    port: i64,
+    handler: std::rc::Rc<dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>>,
+    max_in_flight: i64,
+    request_timeout_ms: i64,
+    max_body_bytes: i64,
+    host: &str,
+) {
+    almide_http_serve_on(host, port, HttpServerLimits::of(max_in_flight, request_timeout_ms, max_body_bytes), &*handler)
+}
+
+fn almide_http_serve_on(
+    host: &str,
+    port: i64,
+    limits: HttpServerLimits,
+    handler: &dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>,
+) {
+    // Taken before anything can fail, so it is this call's or nobody's.
+    let factory = almide_http_app_factory_take();
     // `http.serve` is typed never-err (`-> Unit`), so a caller's `!` is a
     // no-op (#1049) and a returned Err only surfaced when the call happened
     // to be a fn's tail — elsewhere the server silently never started. A
     // bind failure ABORTS instead, the same line and exit code in every
     // position and on the embedded wasm lane (C-367).
-    let listener = match http_server_bind(port) {
+    let listener = match http_server_bind_on(host, port) {
         Ok(l) => l,
         Err(m) => {
             almide_abort(m);
         }
     };
-    // Shutdown (ADR-0020 §5.6, #2692): a signal ends the loop below; the
-    // request in flight is answered first.
+    // Shutdown (ADR-0020 §5.6, #2692): a signal ends the serving below; the
+    // requests in flight are answered first, for at most the request timeout.
     let signals = almide_http_signals::almide_http_signals_arm();
-    let watch = http_server_watch(&listener, Box::new(almide_http_signals::almide_http_force_from_watcher));
-    // Connections are accepted, read and written by the pool's workers (64 in
-    // flight, a 10 s request-head deadline, #4021), so a slow client holds one
-    // worker and never this thread. The handler runs HERE, one request at a
-    // time in the order requests arrive whole: the app is an `Rc` built on
-    // this thread and stdout is this thread's buffer (ADR-0020 §5.5, #2665).
-    let pool = http_server_pool(listener, HTTP_SERVER_DEFAULT_LIMITS);
-    // A handler err is a fixed 500 body naming the request's id, and the error
-    // itself goes to stderr under it (C-409, #4150).
-    // A runtime abort inside the handler is contained to its request (#4203):
-    // ALMIDE_CONTAIN makes the abort unwind instead of exiting, and the same
-    // fixed 500 answers it, so one request reaching an out-of-bounds index or
-    // a division by zero no longer ends the server.
-    while let Some((conn, (method, path, body, headers))) = pool.next() {
-        let id = http_server_request_id(&method, &path, &body);
-        let req = AlmideHttpRequest { method: method.into(), path: path.into(), body: body.into(), headers: headers.into(), params: AlmideList::new(), body_raw: None };
-        almide_request_hooks(0);
-        almide_containment(true);
-        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(req)));
-        almide_containment(false);
-        // #4203: an abort closes the handles the handler opened and left open.
-        almide_request_hooks(if ran.is_err() { 2 } else { 1 });
-        let resp = match ran {
-            Ok(Ok(r)) => r,
-            Ok(Err(e)) => {
-                eprintln!("{}", http_server_handler_error_line(&id, &e));
-                AlmideHttpResponse::new(500, http_server_handler_error_body(&id))
+    let watch = http_server_watch(&listener, limits.request_timeout_ms, Box::new(almide_http_signals::almide_http_force_stop));
+    // Connections are accepted, read and written by the pool's own threads
+    // (`max_in_flight` in flight, a 10 s request-head deadline, #4021), so a
+    // slow client holds one of them and never a handler.
+    let pool = http_server_pool(listener, limits);
+    match factory {
+        // ADR-0020 §5.5 (#2665, C-474): the handler runs for the requests in
+        // flight at once, each worker thread with an app of its own.
+        Some(factory) => almide_http_serve_workers(&pool, limits.max_in_flight.max(1), &*factory),
+        // A call that came with no factory (the serve fn held as a value):
+        // the one app the caller built runs here, one request at a time.
+        None => {
+            while let Some((conn, req)) = pool.next() {
+                almide_http_answer(conn, req, handler);
             }
-            Err(payload) => {
-                let text = payload
-                    .downcast_ref::<AlmideContained>()
-                    .map(|c| c.0.clone())
-                    .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .or_else(|| payload.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "panic".to_string());
-                eprintln!("{}", http_server_handler_abort_line(&id, &text));
-                AlmideHttpResponse::new(500, http_server_handler_error_body(&id))
-            }
-        };
-        // A bytes body is sent as its bytes, never its lossy text (#4311).
-        let _ = http_server_write(conn, resp.status, &resp.headers, resp.body_raw.as_deref().unwrap_or(resp.body.as_bytes()));
+        }
     }
-    // The responses handed to workers are written before `serve` returns
+    // The responses handed to the pool are written before `serve` returns
     // (the listener closed when the accept thread stopped).
     drop(pool);
     drop(watch);
@@ -579,80 +704,224 @@ pub fn almide_http_serve(port: i64, handler: std::rc::Rc<dyn Fn(AlmideHttpReques
         almide_stdout_flush();
         std::process::exit(1);
     }
-    // The drained stop: stdout reaches its file/pipe now, and `http.serve`
-    // returns, so main's statements after it run and main's code is the
-    // exit code.
+    // The drained stop: stdout reaches its file/pipe now — one buffer for the
+    // process, so every worker's lines — and `http.serve` returns, so main's
+    // statements after it run and main's code is the exit code.
     almide_stdout_flush();
+}
+
+/// Run `handler` for one request and send its answer.
+///
+/// A handler err is a fixed 500 body naming the request's id, and the error
+/// itself goes to stderr under it (C-409, #4150). A runtime abort inside the
+/// handler is contained to its request (#4203): ALMIDE_CONTAIN, a flag of
+/// this thread, makes the abort unwind instead of exiting, and the same fixed
+/// 500 answers it, so one request reaching an out-of-bounds index or a
+/// division by zero does not end the server.
+fn almide_http_answer(
+    conn: HttpServerConn,
+    (method, path, body, headers): HttpServerRequest,
+    handler: &dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>,
+) {
+    let id = http_server_request_id(&method, &path, &body);
+    let req = AlmideHttpRequest { method: method.into(), path: path.into(), body: body.into(), headers: headers.into(), params: AlmideList::new(), body_raw: None };
+    almide_request_hooks(0);
+    almide_containment(true);
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(req)));
+    almide_containment(false);
+    // #4203: an abort closes the handles the handler opened and left open.
+    almide_request_hooks(if ran.is_err() { 2 } else { 1 });
+    let resp = match ran {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            eprintln!("{}", http_server_handler_error_line(&id, &e));
+            AlmideHttpResponse::new(500, http_server_handler_error_body(&id))
+        }
+        Err(payload) => {
+            let text = payload
+                .downcast_ref::<AlmideContained>()
+                .map(|c| c.0.clone())
+                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "panic".to_string());
+            eprintln!("{}", http_server_handler_abort_line(&id, &text));
+            AlmideHttpResponse::new(500, http_server_handler_error_body(&id))
+        }
+    };
+    // A bytes body is sent as its bytes, never its lossy text (#4311).
+    let _ = http_server_write(conn, resp.status, &resp.headers, resp.body_raw.as_deref().unwrap_or(resp.body.as_bytes()));
+}
+
+// ── Handlers on worker threads (ADR-0020 §5.5, #2665, C-474) ──
+//
+// The thread that called `serve` takes each request the pool read whole and
+// queues it; a worker thread runs the handler and hands the answer back to
+// the pool. A worker is started when a request finds none idle, up to
+// `max_in_flight`: the pool admits no more connections than that, so every
+// queued request finds a worker. Each worker builds its own app with the
+// call's factory, once, on its own thread — the app is instance-closed and
+// reaches no `var` (E095, E008), so how many there are is not observable.
+// What handlers share is the kv store (process-wide, `update` atomic) and
+// stdout (one buffer behind a lock, a print call's bytes contiguous). The
+// random stream is seeded per thread (random.rs), so no two workers share one.
+
+type AlmideHttpJob = (HttpServerConn, HttpServerRequest);
+
+struct AlmideHttpJobsState {
+    queue: std::collections::VecDeque<AlmideHttpJob>,
+    /// Workers waiting for a request.
+    idle: usize,
+    /// Workers started and not gone.
+    workers: usize,
+    /// No more requests will come: the server is stopping.
+    closed: bool,
+}
+
+struct AlmideHttpJobs {
+    state: std::sync::Mutex<AlmideHttpJobsState>,
+    wake: std::sync::Condvar,
+}
+
+impl AlmideHttpJobs {
+    fn lock(&self) -> std::sync::MutexGuard<'_, AlmideHttpJobsState> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The next request, waiting for one; `None` once the server is stopping
+    /// and every queued request has been taken.
+    fn take(&self) -> Option<AlmideHttpJob> {
+        let mut st = self.lock();
+        loop {
+            if let Some(job) = st.queue.pop_front() {
+                return Some(job);
+            }
+            if st.closed {
+                return None;
+            }
+            st.idle += 1;
+            st = self.wake.wait(st).unwrap_or_else(std::sync::PoisonError::into_inner);
+            st.idle -= 1;
+        }
+    }
+}
+
+fn almide_http_serve_workers(pool: &HttpServerPool, most: usize, factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync)) {
+    let jobs = AlmideHttpJobs {
+        state: std::sync::Mutex::new(AlmideHttpJobsState { queue: std::collections::VecDeque::new(), idle: 0, workers: 0, closed: false }),
+        wake: std::sync::Condvar::new(),
+    };
+    std::thread::scope(|scope| {
+        while let Some(job) = pool.next() {
+            let start = {
+                let mut st = jobs.lock();
+                st.queue.push_back(job);
+                let start = st.queue.len() > st.idle && st.workers < most;
+                if start {
+                    st.workers += 1;
+                }
+                start
+            };
+            jobs.wake.notify_one();
+            if start && almide_host_worker_thread().name("almide-serve-worker".into()).spawn_scoped(scope, || almide_http_worker(&jobs, factory)).is_err() {
+                // The OS gave no thread. With other workers running, the
+                // request waits for one of them; with none, it is answered
+                // here.
+                let alone = {
+                    let mut st = jobs.lock();
+                    st.workers -= 1;
+                    st.workers == 0
+                };
+                if alone {
+                    almide_http_run_queued(&jobs, factory);
+                }
+            }
+        }
+        // Stopping: the workers answer what is queued, then end; the scope
+        // waits for them (the watcher bounds the wait, ADR-0020 §5.6).
+        jobs.lock().closed = true;
+        jobs.wake.notify_all();
+    });
+}
+
+fn almide_http_worker(jobs: &AlmideHttpJobs, factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync)) {
+    // The render's worker-thread setup (the stack-overflow handler).
+    almide_host_worker_enter();
+    let mut app: Option<AlmideHttpApp> = None;
+    while let Some(job) = jobs.take() {
+        almide_http_run_job(job, &mut app, factory);
+    }
+}
+
+/// Answer what is queued now on the calling thread, with an app built here.
+fn almide_http_run_queued(jobs: &AlmideHttpJobs, factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync)) {
+    let mut app: Option<AlmideHttpApp> = None;
+    loop {
+        let job = jobs.lock().queue.pop_front();
+        match job {
+            Some(job) => almide_http_run_job(job, &mut app, factory),
+            None => return,
+        }
+    }
+}
+
+/// One request on this thread: build this thread's app if it has none, then
+/// run it. An app that does not build here answers the request as a handler
+/// err does, and the next request tries again.
+fn almide_http_run_job(
+    (conn, req): AlmideHttpJob,
+    app: &mut Option<AlmideHttpApp>,
+    factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync),
+) {
+    if app.is_none() {
+        match factory() {
+            Ok(built) => *app = Some(built),
+            Err(e) => return almide_http_answer(conn, req, &|_: AlmideHttpRequest| -> Result<AlmideHttpResponse, AlmideString> { Err(e.clone()) }),
+        }
+    }
+    if let Some(run) = app.as_ref() {
+        almide_http_answer(conn, req, &**run);
+    }
 }
 
 // ── Shutdown signals (native; the shared part is in http_server_core) ──
 //
-// stdout is today ONE thread-local 64 KiB buffer (ALMIDE_STDOUT_BUF), and the
-// serve loop runs on the thread that called `http.serve` — the only thread
-// that ever writes it while serving, because the loop is sequential. So
-// flushing THAT thread's buffer is enough, and the forced path makes the
-// serving thread do it: the watcher re-raises the signal at that thread, and
-// the handler, running there, flushes and `_exit(1)`s. It cannot flush while
-// the interrupted code holds the buffer (a print in progress), so it then
-// returns and the watcher raises again on its next tick. ADR-0020 §5.5 moves
-// stdout into one process-global buffer behind a lock (the worker pool's
-// threads all write it); the forced path then flushes that buffer from the
-// watcher itself and the re-raise goes away.
+// stdout is ONE buffer for the process (the prelude's ALMIDE_STDOUT_BUF, a
+// lock; std's own line-buffered stdout in the verified render), so any thread
+// can flush what every worker printed. The forced stop is therefore the
+// watcher's own act: it flushes and `_exit(1)`s. It never waits for the
+// buffer — a print in progress holds it — and returns instead, to be called
+// again on the watcher's next tick. A second signal after `http.serve`
+// returned (no watcher runs then) is acted on by the handler itself, the same
+// way: flush if the buffer is free, exit 1.
 //
 // Windows has no SIGTERM: Ctrl-C and Ctrl-Break start the drain, and the
-// console handler runs on a thread of its own. A forced stop there exits 1
-// from the watcher WITHOUT flushing, since no other thread can reach the
-// serving thread's buffer — until §5.5's shared buffer.
+// console handler runs on a thread of its own.
 
 // Keep all platform branches together; consumers carry this module whole.
 mod almide_http_signals {
     use super::*;
-// The C calls (signal / pthread_self / pthread_kill / _exit, and
-// SetConsoleCtrlHandler on Windows) are sys.rs's `almide_rt_sys_ffi`.
+// The C calls (signal / _exit, and SetConsoleCtrlHandler on Windows) are
+// sys.rs's `almide_rt_sys_ffi`.
 
-/// The thread serving (pthread_t), where the forced stop must run.
+/// Count the signal; from the second on, stop by force. `signal(2)`'s handler
+/// runs on whichever thread the kernel picks, and the buffer is the
+/// process's, so there is no thread to hand it to.
 #[cfg(unix)]
-static ALMIDE_HTTP_SERVE_THREAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// A signal is counted on the serving thread: one delivered to another
-/// thread (the watcher, a `fan` worker) is passed on to it, so the forced
-/// stop always runs where the buffer is.
-#[cfg(unix)]
-extern "C" fn almide_http_on_signal(sig: i32) {
-    use almide_rt_sys_ffi as ffi;
-    let serving = ALMIDE_HTTP_SERVE_THREAD.load(std::sync::atomic::Ordering::SeqCst);
-    if ffi::thread_self() != serving {
-        ffi::thread_kill(serving, sig);
-        return;
-    }
+extern "C" fn almide_http_on_signal(_sig: i32) {
     if http_server_signal() >= 2 {
-        almide_http_force_here();
+        almide_http_force_stop();
     }
 }
 
-/// The forced stop, from inside the signal handler on the serving thread.
-/// It cannot flush while the interrupted code holds the buffer (a print in
-/// progress): then it returns, and the watcher raises again.
-#[cfg(unix)]
-fn almide_http_force_here() {
-    let flushed = ALMIDE_STDOUT_BUF
-        .try_with(|buf| match buf.try_borrow_mut() {
-            Ok(mut w) => {
-                let _ = std::io::Write::flush(&mut *w);
-                true
-            }
-            Err(_) => false,
-        })
-        .unwrap_or(true);
-    if flushed {
-        almide_rt_sys_ffi::exit_now(1)
+/// The forced stop: flush stdout and exit 1, or return when a print in
+/// progress holds the buffer.
+pub fn almide_http_force_stop() {
+    if almide_stdout_try_flush() {
+        #[cfg(unix)]
+        almide_rt_sys_ffi::exit_now(1);
+        #[cfg(not(unix))]
+        std::process::exit(1);
     }
-}
-
-#[cfg(unix)]
-pub fn almide_http_force_from_watcher() {
-    let serving = ALMIDE_HTTP_SERVE_THREAD.load(std::sync::atomic::Ordering::SeqCst);
-    almide_rt_sys_ffi::thread_kill(serving, almide_rt_sys_ffi::SIGTERM);
 }
 
 /// Install the handler for SIGTERM and SIGINT; answers the dispositions to
@@ -661,9 +930,6 @@ pub fn almide_http_force_from_watcher() {
 #[cfg(unix)]
 pub fn almide_http_signals_arm() -> [(i32, almide_rt_sys_ffi::Disposition); 2] {
     use almide_rt_sys_ffi as ffi;
-    // Touch the buffer here, so the handler never runs its lazy init.
-    ALMIDE_STDOUT_BUF.with(|_| ());
-    ALMIDE_HTTP_SERVE_THREAD.store(ffi::thread_self(), std::sync::atomic::Ordering::SeqCst);
     let handler = ffi::Disposition::handler(almide_http_on_signal);
     [ffi::SIGTERM, ffi::SIGINT].map(|sig| {
         let prev = ffi::set_signal(sig, handler);
@@ -676,9 +942,8 @@ pub fn almide_http_signals_arm() -> [(i32, almide_rt_sys_ffi::Disposition); 2] {
 
 /// After `http.serve` returned, a signal still ends the run as a forced
 /// stop (flush, exit 1) while main goes on — the handler stays. A serve that
-/// ran on another thread (a `fan` arm) cannot keep it, since that thread
-/// ends and the handler passes signals to it: there the signals do again
-/// what they did before `serve`.
+/// ran on another thread (a `fan` arm) gives the signals back what they did
+/// before it: the program around it did not ask for a server's stop.
 #[cfg(unix)]
 pub fn almide_http_signals_disarm(prev: [(i32, almide_rt_sys_ffi::Disposition); 2]) {
     if std::thread::current().name() == Some("main") {
@@ -702,11 +967,6 @@ extern "system" fn almide_http_on_ctrl(event: u32) -> i32 {
 }
 
 #[cfg(windows)]
-pub fn almide_http_force_from_watcher() {
-    std::process::exit(1);
-}
-
-#[cfg(windows)]
 pub fn almide_http_signals_arm() {
     almide_rt_sys_ffi::set_console_ctrl_handler(almide_http_on_ctrl, true);
 }
@@ -715,9 +975,6 @@ pub fn almide_http_signals_arm() {
 pub fn almide_http_signals_disarm(_: ()) {
     almide_rt_sys_ffi::set_console_ctrl_handler(almide_http_on_ctrl, false);
 }
-
-#[cfg(not(any(unix, windows)))]
-pub fn almide_http_force_from_watcher() {}
 
 #[cfg(not(any(unix, windows)))]
 pub fn almide_http_signals_arm() {}
@@ -735,4 +992,17 @@ pub fn almide_rt_http_serve(
     handler: std::rc::Rc<dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>>,
 ) {
     almide_http_serve(port, handler)
+}
+
+/// `http.__serve_with`: what `http.serve_with_limits` is lowered to, its
+/// `ServeLimits` passed as the record's fields in declaration order.
+pub fn almide_rt_http___serve_with(
+    port: i64,
+    handler: std::rc::Rc<dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>>,
+    max_in_flight: i64,
+    request_timeout_ms: i64,
+    max_body_bytes: i64,
+    host: &str,
+) {
+    almide_http_serve_with(port, handler, max_in_flight, request_timeout_ms, max_body_bytes, host)
 }

@@ -10383,12 +10383,55 @@ pub const SRC_HTTP: &str = r#"
 import json
 import url
 
-/// Serves 0.0.0.0:port forever; handler err is a 500.
+/// Serves 0.0.0.0:port until a stop signal; handler err is a 500. Up to 64 requests run at once natively.
 @intrinsic("almide_rt_http_serve")
 @concurrent(handler)
 @instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
 @category("Net.listen")
 effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
+
+
+
+
+
+
+
+
+
+/// The bounds of a server: requests in flight, ms per request, body bytes, the address bound.
+type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
+
+/// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
+fn serve_limits() -> ServeLimits = { max_in_flight: 64, request_timeout_ms: 30000, max_body_bytes: 1048576, host: "0.0.0.0" }
+
+/// `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
+@concurrent(handler)
+@instance_closed(handler)
+@spread_record(limits, "__serve_with")
+@category("Net.listen")
+effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit = http.__serve_with(
+  port,
+  handler,
+  limits.max_in_flight,
+  limits.request_timeout_ms,
+  limits.max_body_bytes,
+  limits.host,
+)
+
+@intrinsic("almide_rt_http___serve_with")
+@concurrent(handler)
+@instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
+@category("Net.listen")
+local effect fn __serve_with(
+  port: Int,
+  handler: HttpHandler,
+  max_in_flight: Int,
+  request_timeout_ms: Int,
+  max_body_bytes: Int,
+  host: String,
+) -> Unit = _
 
 
 
@@ -11862,8 +11905,26 @@ fn __hs_request_id(raw: List[String]) -> String = string.pad_start(
 
 
 
-effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = {
-  match __http_serve_bind(int.to_string(port)) {
+effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = __hs_serve(int.to_string(port), f)!
+
+
+
+
+
+
+
+@implements("http.__serve_with")
+effect fn http_serve_with(
+  port: Int,
+  f: effect (List[String]) -> List[String],
+  max_in_flight: Int,
+  request_timeout_ms: Int,
+  max_body_bytes: Int,
+  host: String,
+) -> Unit = __hs_serve("${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}", f)!
+
+effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
+  match __http_serve_bind(bind) {
     ok(_) => (),
     err(e) => prim.die(prim.handle("Error: ${e}\n")),
   }

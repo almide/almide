@@ -102,9 +102,13 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
     }
 
     scope_to_caller_package(ctx, &mut target, &mut ir_args, span);
+    let spread = spread_record_param(ctx, &mut target, &mut ir_args, span);
     let ty = call_result_ty(&target, ty);
     let target = ctx.ir_call_target(target);
-    ctx.mk(IrExprKind::Call { target, args: ir_args, type_args: ta }, ty, span)
+    let Some(bound) = spread else {
+        return ctx.mk(IrExprKind::Call { target, args: ir_args, type_args: ta }, ty, span);
+    };
+    spread_call(ctx, IrExprKind::Call { target, args: ir_args, type_args: ta }, bound, ty, span)
 }
 
 /// Split resolved type arguments into the generic ones and the const VALUES.
@@ -789,3 +793,4 @@ include!("calls_testing_assert.rs");
 
 include!("calls_abort_site.rs");
 include!("calls_caller_package.rs");
+include!("calls_spread_record.rs");

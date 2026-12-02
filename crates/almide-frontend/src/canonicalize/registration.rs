@@ -568,6 +568,22 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
     if let Some(sibling) = sibling {
         env.caller_package_fns.insert(sym(&key), sibling);
     }
+    // `@spread_record(<param>, "<sibling>")` (ADR-0020 §5.7): a call is
+    // lowered to the sibling with that record param's fields in its place.
+    let spread = attrs.iter().find(|a| a.name.as_str() == "spread_record").and_then(|a| {
+        let at = a.args.iter().find_map(|x| match &x.value {
+            ast::AttrValue::Ident { name } => params.iter().position(|p| p.name == *name),
+            _ => None,
+        })?;
+        let sibling = a.args.iter().find_map(|x| match &x.value {
+            ast::AttrValue::String { value } => Some(sym(value)),
+            _ => None,
+        })?;
+        Some((at, sibling))
+    });
+    if let Some(spread) = spread {
+        env.spread_record_fns.insert(sym(&key), spread);
+    }
     // The store rules (E123, E124) read their attributes off the fns a
     // program loaded; a program that loaded none skips the walk.
     if attrs.iter().any(|a| crate::check::STORE_RULE_ATTRS.contains(&a.name.as_str())) {
