@@ -79,7 +79,16 @@ fn lower_for_interp(source: &str) -> Result<almide_ir::IrProgram, String> {
         //          gives, so the registry pool has no body for any of it.
         //   uuid — C-441: v7's bundled body uses the existing clock, entropy
         //          and per-run stamp floors; loading it supplies the third vote.
-        const INTERP_BUNDLED_MODULES: &[&str] = &["args", "bigint", "env", "hash", "html", "http", "path", "secret", "url", "uuid"];
+        //   kv   — C-467: the module is pure Almide over six `@intrinsic`
+        //          leaves, and `kv.store(name)` reaches its body only through
+        //          the lowering's caller-package rewrite, so the registry pool
+        //          has no body for it. Lowered as a module, its public fns run
+        //          as written and the leaves are the interp's own restatement
+        //          of the store (crates/almide-interp/src/kv_bridge.rs). Its
+        //          fixtures are on the embedded lane (spec/embedded_cross —
+        //          no stock artifact carries a store), read by
+        //          tests/embedded_cross_test.rs.
+        const INTERP_BUNDLED_MODULES: &[&str] = &["args", "bigint", "env", "hash", "html", "http", "kv", "path", "secret", "url", "uuid"];
         let mut bundled: Vec<(String, almide_lang::ast::Program)> = Vec::new();
         for imp in &prog.imports {
             let almide_lang::ast::Decl::Import { path, .. } = imp else { continue };
