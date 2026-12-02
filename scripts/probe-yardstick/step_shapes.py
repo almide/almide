@@ -144,6 +144,7 @@ def main():
     setsites = collections.Counter()        # every `global.set` of the frontier outside the allocator, by what stands before
     bumps = collections.Counter()           # the constant added, where the frontier is set to `something + a constant`
     setmods = collections.defaultdict(set)  # kind -> the modules with such a place
+    closing = []                            # each place the frontier is put back from a block's word at +12
                                             # other than the allocator that sets the frontier's global
     pending = []                            # per function of code: (module, its opcodes, its stores, what stands
                                             # before each four-byte store at offset 8)
@@ -222,6 +223,16 @@ def main():
                             bumps[ins[i - 2].imm] += 1
                         elif i >= 2 and ins[i - 1].op == 0x28 and ins[i - 1].imm == 12 and ins[i - 2].op == 0x20:
                             kind = "put back from a block's word at +12"
+                            # where: the module, the function, and what stands around the place (opcode:immediate)
+                            show = lambda ys: " ".join(f"{y.op:02x}" + ("" if y.imm is None else f":{y.imm}") for y in ys)
+                            closing.append(f"{_label}: function {f} ({len(ins)} instr), instruction {i}; the sixteen "
+                                           f"before: [{show(ins[max(0, i - 16):i])}]; the eight after: "
+                                           f"[{show(ins[i + 1:i + 9])}]; in the function: calls of the allocator "
+                                           f"{sum(1 for y in ins if y.op == 0x10 and y.imm == al)}, `memory.copy` "
+                                           f"{sum(1 for y in ins if y.op == 0xFC and y.sub == 10)}, `memory.fill` "
+                                           f"{sum(1 for y in ins if y.op == 0xFC and y.sub == 11)}, calls in all "
+                                           f"{sum(1 for y in ins if y.op == 0x10)}, stores "
+                                           f"{sum(1 for y in ins if 0x36 <= y.op <= 0x3E)}")
                         else:
                             kind = "another"
                         setsites[kind] += 1
@@ -319,6 +330,8 @@ def main():
           + ("; ".join(f"{k}: {n} place(s) in {len(setmods[k])} module(s)" for k, n in setsites.most_common()) or "none")
           + "; the constants moved on by: "
           + (", ".join(f"{k} x{n}" for k, n in sorted(bumps.items())) or "none"))
+    for line in closing:
+        print(f"   a place the frontier is put back from a block's word at +12 (the closing of a window): {line}")
     print(f"the reference: functions that are the thirteen instructions of the routine that takes a reference "
           f"{tot['functions that are the routine that takes a reference']}; modules with one {tot['modules with one such function']}, "
           f"with more than one {tot['modules with more than one']}; calls of them "
