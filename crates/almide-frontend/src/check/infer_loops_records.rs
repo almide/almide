@@ -578,17 +578,7 @@ impl Checker {
         // old module-equality rule wrongly rejected a same-project
         // cross-file `mod fn` call.
         let caller = self.current_module_prefix.clone();
-        let pkg_of = |m: Option<&str>| -> String {
-            let Some(m) = m else { return String::new() };
-            if let Some((root, _)) = m.split_once('.') {
-                return root.to_string();
-            }
-            if self.env.dep_root_modules.contains(&sym(m)) {
-                m.to_string()
-            } else {
-                String::new()
-            }
-        };
+        let pkg_of = |m: Option<&str>| self.env.package_of(m);
         match vis {
             ast::Visibility::Public => return,
             ast::Visibility::Local => {

@@ -101,6 +101,7 @@ pub(super) fn lower_call(ctx: &mut LowerCtx, callee: &ast::Expr, call: CallArgs<
         return desugared;
     }
 
+    scope_to_caller_package(ctx, &mut target, &mut ir_args, span);
     let ty = call_result_ty(&target, ty);
     let target = ctx.ir_call_target(target);
     ctx.mk(IrExprKind::Call { target, args: ir_args, type_args: ta }, ty, span)
@@ -787,3 +788,4 @@ include!("calls_time_compare.rs");
 include!("calls_testing_assert.rs");
 
 include!("calls_abort_site.rs");
+include!("calls_caller_package.rs");

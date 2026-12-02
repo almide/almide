@@ -125,6 +125,17 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "media_table",
     "media_owns",
     "script_capable",
+    // ADR-0040 (kv), read by crates/almide-frontend check/store_rules.rs: a
+    // parameter taken only as a literal store name (E123); a fn whose calls
+    // are lowered to the named sibling with the calling package first
+    // (lower/calls_caller_package.rs), so it is never named as a value
+    // (E123); a read of one key and a write of one key that does not read
+    // it, by the parameters holding the store and the key (E124). Read from
+    // the bundled stdlib only
+    "store_name",
+    "caller_package",
+    "key_read",
+    "key_overwrite",
     // Scheduling and placement
     "schedule",
     "location",

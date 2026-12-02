@@ -159,7 +159,7 @@ impl Checker {
     pub(super) fn reject_user_intrinsic(&mut self, fn_name: &str, attrs: &[Attribute], decl_span: Option<Span>) {
         let Some(attr) = attrs
             .iter()
-            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by"))
+            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package"))
         else {
             return;
         };
@@ -168,7 +168,12 @@ impl Checker {
         }
         let mut diagnostic = err(
             format!("@{} on fn '{}' outside the stdlib", attr.name, fn_name),
-            if attr.name.as_str() == "sized_by" {
+            if attr.name.as_str() == "caller_package" {
+                "`@caller_package` is how the stdlib has the compiler write the calling package into a call \
+                 (`kv.store`, ADR-0040); a declaration of your own would let a package read who calls it. Remove \
+                 it, and take what the fn needs as a parameter"
+                    .to_string()
+            } else if attr.name.as_str() == "sized_by" {
                 "`@sized_by` is the stdlib's declaration of which parameters bound a result's size, read by the \
                  @bounded shape rule (E075); a declaration of your own would be an unchecked claim. Remove it: a \
                  @bounded fn may call yours only when yours is @bounded too, and its body is then held to the same rules"
