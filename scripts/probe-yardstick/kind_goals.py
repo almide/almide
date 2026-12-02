@@ -122,6 +122,7 @@ def main():
                     body += TAIL
                     expr = (f"own_both_heap {g}.wasm {five5} {al} {g}.ASKS" if loop is None else
                             f"own_trio_heap {g}.wasm {five5} {al} {loop}%nat {g}.Sm {g}.ASKS")
+                    expr2 = f"own_reach2_heap {g}.wasm {five5} {al} {g}.ASKS"
                     how = "heap"
                 else:
                     five, parts = [], []
@@ -141,6 +142,7 @@ def main():
                     body += TAIL
                     expr = (f"own_both_given {g}.wasm {lit(five)} {lit(parts)} {al} {g}.ASKS" if loop is None else
                             f"own_trio_given {g}.wasm {lit(five)} {lit(parts)} {al} {loop}%nat {g}.Sm {g}.ASKS")
+                    expr2 = f"own_reach2_given {g}.wasm {lit(five)} {lit(parts)} {al} {g}.ASKS"
                     how = "given"
             elif label in pt:
                 t = pt[label]
@@ -149,12 +151,14 @@ def main():
                          + f"Proof. vm_cast_no_check (@eq_refl (list Z) {g}.wasm). Qed.\n")
                 expr = (f"own_both {g}.wasm {t}.ANS {al} {g}.ASKS" if loop is None else
                         f"own_trio {g}.wasm {t}.ANS {al} {loop}%nat {g}.Sm {g}.ASKS")
+                expr2 = f"own_reach2 {g}.wasm {t}.ANS {al} {g}.ASKS"
                 how = t
                 both += 1
             else:
                 body += TAIL
                 expr = (f"own_both_given {g}.wasm [] [] {al} {g}.ASKS" if loop is None else
                         f"own_trio_given {g}.wasm [] [] {al} {loop}%nat {g}.Sm {g}.ASKS")
+                expr2 = f"own_reach2_given {g}.wasm [] [] {al} {g}.ASKS"
                 how = "-"
                 lone += 1
             # THE TWO COLUMNS, the module's trees and their kinds read once (proofs/GuardPartOnce.v's `own_both`: its
@@ -171,6 +175,17 @@ def main():
                 body += (f"Definition ALL : list nat * list nat * list nat := Eval vm_compute in ({expr}).\n"
                          "Eval vm_compute in (1039, fst (fst ALL)).\nEval vm_compute in (1042, snd (fst ALL)).\n"
                          "Eval vm_compute in (1043, snd ALL).\n")
+            # THE NUMBERS AS EQUALITIES THE KERNEL CHECKS: `Definition X := Eval vm_compute in e` has the kernel check
+            # the VALUE's type, not that the value is `e`'s; the lemma has it compute `e` again and compare. And THE
+            # REACH COUNTED AGAIN (proofs/GuardPartOnce.v's `own_reach2`): at each level every tree of the set, the set
+            # when a call of a function that is not of the code is not asked about, and what is allowed with nothing
+            # followed; the wider shape without the runs that come to `unreachable`; the parameter stores by offset
+            name, typ = ("BOTH", "list nat * list nat") if loop is None else ("ALL", "list nat * list nat * list nat")
+            body += (f"Lemma {name}_is : ({expr}) = {name}.\nProof. vm_cast_no_check (@eq_refl ({typ}) {name}). Qed.\n"
+                     f"Print Assumptions {name}_is.\n"
+                     f"Definition R2 : list nat := Eval vm_compute in ({expr2}).\n"
+                     f"Lemma R2_is : ({expr2}) = R2.\nProof. vm_cast_no_check (@eq_refl (list nat) R2). Qed.\n"
+                     "Print Assumptions R2_is.\nEval vm_compute in (1044, R2).\n")
             # THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES IS THE ONE THE HEAP'S START IS SAID OF: the module's start
             # is a heap in the invariant with THAT function as its allocator (proofs/GuardPartHeapStart.v's `start_ok`)
             body += f"Eval vm_compute in (1041, start_ok {g}.wasm {al}).\n"

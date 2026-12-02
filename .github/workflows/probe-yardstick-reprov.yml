@@ -142,7 +142,9 @@ jobs:
         # answered an hour in. A statement not answered when the clock runs out is counted so, and the
         # families' own sums are of the modules answered (scripts/probe-kinds.sh).
         env:
-          KIND_GOAL_SECONDS: "1800"
+          # the statement of the kinds of the largest module takes the local kernel ten minutes or so, its columns
+          # being computed twice (the value, and the equality the kernel checks)
+          KIND_GOAL_SECONDS: "3000"
           RUN_GOAL_SECONDS: "1800"
         run: |
           left=$(( 350 * 60 - ( $(date +%s) - $(cat "$RUNNER_TEMP/began") ) - 120 ))

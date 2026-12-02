@@ -860,7 +860,14 @@ Fixpoint reach_gfp (C : list (Z * list nat * (bool * bool * bool) * list Z)) (fu
   end.
 
 (* THIRTY NUMBERS, of the trees of the code that hold a store (the readings
-   of `own_kinds_with`: its places 16 and 21 are the first two here):
+   of `own_kinds_with`: its places 16 and 21 are the first two here). AN UPPER
+   BOUND OF WHAT: of the trees THAT HOLD A STORE a rule could speak of that
+   follows calls into functions of the code and has, of where an address came
+   from, the fifth rule's lists alone (GuardProv.v's; another rule, or an
+   analysis beside it, is not counted). The bound itself is the last level's
+   set and the trees of place 28 (kept out only by calls of functions that are
+   not of the code): `own_reach2_with` counts that set at every level, and the
+   trees of each set that hold no store.
       0  those trees;   1  of them, the exported;
       2-17  at each level of `reach_levels`, the trees of the level's set
             that hold a store (a store outside the runs that come to
@@ -962,6 +969,136 @@ Example ex_own_reach :
      (15, 0%nat, w); (16, 0%nat, w); (17, 0%nat, w); (18, 0%nat, w); (19, 0%nat, w); (21, 0%nat, w); (22, 0%nat, w);
      (24, 0%nat, w); (26, 0%nat, w)]
   = [13; 6; 1; 1; 2; 2; 3; 2; 4; 3; 6; 4; 6; 4; 8; 4; 9; 4; 1; 1; 2; 2; 1; 1; 2; 0; 0; 2; 1; 1]%nat.
+Proof. vm_compute. reflexivity. Qed.
+
+(* ── the same reach, counted again ──
+
+   `own_reach_with` counts, of a level's set, the trees that hold a store; says
+   of the first two levels only what is allowed when no call is followed; and
+   leaves outside its last level the trees kept out only by calls of functions
+   that are not of the code. Here, AT EACH OF THE EIGHT LEVELS, twelve numbers:
+     0-3   the level's set: its trees, the exported of them, those that hold a
+           store (outside the runs that come to `unreachable`, at the levels
+           that leave those out), the exported of those;
+     4-7   the same four of THE SET WHEN A CALL OF A FUNCTION THAT IS NOT OF THE
+           CODE IS NOT ASKED ABOUT (a routine's part called on its own, another
+           function with the allocator's body). At the last level this is the
+           largest set of trees of the code a rule could speak of that follows
+           calls and has, of where an address came from, THE FIFTH RULE'S LISTS
+           ALONE (nothing is asked of what a function is handed; another rule,
+           or an analysis beside the fifth rule's, is not counted);
+     8-11  the same four of the trees the level allows that call no function of
+           the code but of `ok`: NOTHING FOLLOWED.
+   Then seven numbers:
+     96-97   the trees of the code the statement lists that hold a store and are
+             of the wider shape WHEN THE RUNS THAT COME TO `unreachable` ARE
+             LEFT OUT (`wide_pc` of `unexit`), and the exported of them;
+     98-102  the stores of the listed trees of the code whose listed sources
+             are all parameters, by offset: 0, 4, 8, twelve or more, another.
+   Numbers the kernel computes; NOTHING IS PROVED OF THEM. *)
+Definition wide_pc (al gl : Z) (ro : list Z) (ta tf : list node) (want : list (Z * nat * list src))
+  (pc : list (nat * plain) * list (nat * Z * nat * nat)) : bool :=
+  negb (lone_grow tf)
+  && forallb (fun qi => match snd qi with
+                        | QGSet g => negb (g =? gl)
+                        | _ => own_store want qi
+                        end) (fst pc)
+  && forallb (fun c => if snd (fst (fst c)) =? al
+                       then Nat.eqb (snd (fst c)) 1 && Nat.eqb (snd c) 1
+                       else (0 <=? snd (fst (fst c))) && existsb (Z.eqb (snd (fst (fst c)))) ro
+                            && negb (existsb (fun c' => Nat.eqb (fst (fst (fst c'))) (fst (fst (fst c)))
+                                                        && (snd (fst (fst c')) =? al)) (snd pc)))
+             (snd pc)
+  && forallb (fun c => negb (Nat.eqb (snd c) 1)) (calls ta)
+  && negb (existsb (Z.eqb al) ro).
+
+(* of a tree's own instructions and calls it is the wider shape *)
+Lemma wide_pc_own : forall al gl ro ta tf want,
+  wide_pc al gl ro ta tf want (plains tf, calls tf) = own_wide al gl ro ta tf want.
+Proof. reflexivity. Qed.
+
+Definition par_ofs (want : list (Z * nat * list src)) (ps : list (nat * plain)) : list nat :=
+  flat_map (fun qi => match snd qi with
+                      | QStore _ ofs =>
+                          if existsb (fun e => (fst (fst e) =? Z.of_nat (fst qi)) && Nat.eqb (snd (fst e)) 1
+                                               && match snd e with [] => false | _ :: _ => true end
+                                               && forallb src_par (snd e)) want
+                          then [if ofs =? 0 then 0%nat else if ofs =? 4 then 1%nat else if ofs =? 8 then 2%nat
+                                else if 12 <=? ofs then 3%nat else 4%nat]
+                          else []
+                      | _ => []
+                      end) ps.
+
+Definition own_reach2_with (MT : list (Z * list node)) (sh : list Z * list Z * list Z * list Z * list Z)
+  (five parts ex : list Z) (al : Z) (asks : list ask) : list nat :=
+  match sh, tab MT al with
+  | (als, dcs, ics, ro0, frs), Some ta =>
+      let ro := reads_upto MT 8 in
+      let ok := ro ++ dcs ++ ics ++ frs ++ five in
+      let rts := als ++ dcs ++ ics ++ frs ++ parts in
+      let exd := nodup Z.eq_dec ex in
+      let idf := fun p : Z * list nat * (bool * bool * bool) * list Z => fst (fst (fst p)) in
+      let is_ex := fun p : Z * list nat * (bool * bool * bool) * list Z => existsb (Z.eqb (idf p)) exd in
+      let holds := fun p : Z * list nat * (bool * bool * bool) * list Z =>
+                     match snd (fst (fst p)) with [] => false | _ :: _ => true end in
+      let cnt := fun s : list (Z * list nat * (bool * bool * bool) * list Z) =>
+                   [length s; length (filter is_ex s); length (filter holds s);
+                    length (filter (fun p => holds p && is_ex p) s)] in
+      let code := filter (fun ft => negb (existsb (Z.eqb (fst ft)) rts)) MT in
+      let ids := map fst code in
+      let pre0 := map (reach_one MT al ta ok asks false) code in
+      let pre1 := map (reach_one MT al ta ok asks true) code in
+      let per := fun lv : list nat * bool * bool * bool =>
+                   match lv with
+                   | (allowed, cfok, tbok, dd) =>
+                       let pre := if dd then pre1 else pre0 in
+                       let loc := filter (reach_local allowed cfok tbok) pre in
+                       cnt (reach_gfp loc (length pre))
+                       ++ cnt (reach_gfp (map (fun p => (fst p, filter (fun c => existsb (Z.eqb c) ids) (snd p))) loc)
+                                         (length pre))
+                       ++ cnt (filter (fun p => match snd p with [] => true | _ :: _ => false end) loc)
+                   end in
+      let listed := flat_map (fun a : ask =>
+                                let g := fst (fst a) in
+                                match tab MT g with
+                                | Some tf => if negb (Nat.eqb (stores_in tf) 0) && negb (existsb (Z.eqb g) rts)
+                                             then [(g, tf, snd a)] else []
+                                | None => []
+                                end) asks in
+      let wides := match lone_gget ta with
+                   | Some gl => filter (fun x => wide_pc al gl ro ta (snd (fst x)) (snd x) (unexit (snd (fst x)))) listed
+                   | None => []
+                   end in
+      let os := flat_map (fun x => par_ofs (snd x) (plains (snd (fst x)))) listed in
+      flat_map per reach_levels
+      ++ [length wides; length (filter (fun x => existsb (Z.eqb (fst (fst x))) exd) wides)]
+      ++ map (fun k => length (filter (Nat.eqb k) os)) (seq 0 5)
+  | _, _ => []
+  end.
+
+(* `ex_own_reach`'s module: at the last level the set is nine trees (four exported) and ten (five) when the call
+   of the part 25 is not asked about -- tree 26; without the runs that come to `unreachable` the trees 6 and 24
+   are of the wider shape; one store (tree 12's) is at what a parameter held, twelve bytes past. *)
+Example ex_own_reach2 :
+  let tf := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
+             NPlain 10 (QStore 54 12)] in
+  let w := [(10, 1%nat, [SSized 8])] in
+  own_reach2_with
+    [(5, [NPlain 0 (QGGet 0); NPlain 2 (QGSet 0)]); (20, [NPlain 0 (QGSet 3)]); (25, [NPlain 0 (QGSet 4)]); (6, tf);
+     (12, [NPlain 0 (QGet 0); NPlain 2 (QConst 7); NPlain 4 (QStore 54 12)]); (13, tf ++ [NCall 14 12 1 0]);
+     (14, [NPlain 0 (QConst 200); NPlain 2 (QConst 7); NPlain 4 (QStore 54 0)]);
+     (15, tf ++ [NCall 14 14 0 0; NCall 16 12 1 0]); (16, tf ++ [NPlain 14 QCopy]); (17, tf ++ [NCall 14 (-1) 1 0]);
+     (18, tf ++ [NCall 14 99 0 0]); (19, tf ++ [NPlain 14 (QGet 0); NPlain 16 (QConst 7); NPlain 18 (QStore 54 12)]);
+     (21, tf ++ [NPlain 14 (QGSet 0)]); (22, tf ++ [NCall 14 19 0 0]);
+     (24, tf ++ [NIf 14 false false [NPlain 16 (QConst 1); NCall 18 99 1 0; NUnreachable 20] []]);
+     (26, tf ++ [NCall 14 25 0 0])]
+    ([5], [20], [], [], []) [] [5; 25] [6; 13; 15; 22; 13; 24; 26] 5
+    [(6, 0%nat, w); (12, 1%nat, [(4, 1%nat, [SParam 0])]); (13, 0%nat, w); (14, 0%nat, [(4, 1%nat, [SConst 200])]);
+     (15, 0%nat, w); (16, 0%nat, w); (17, 0%nat, w); (18, 0%nat, w); (19, 0%nat, w); (21, 0%nat, w); (22, 0%nat, w);
+     (24, 0%nat, w); (26, 0%nat, w)]
+  = [1; 1; 1; 1; 2; 2; 2; 2; 1; 1; 1; 1;  2; 2; 2; 2; 3; 3; 3; 3; 2; 2; 2; 2;  3; 2; 3; 2; 4; 3; 4; 3; 3; 2; 3; 2;
+     4; 3; 4; 3; 5; 4; 5; 4; 3; 2; 3; 2;  6; 4; 6; 4; 7; 5; 7; 5; 4; 2; 4; 2;  6; 4; 6; 4; 7; 5; 7; 5; 4; 2; 4; 2;
+     8; 4; 8; 4; 9; 5; 9; 5; 6; 2; 6; 2;  9; 4; 9; 4; 10; 5; 10; 5; 7; 2; 7; 2;  2; 2;  0; 0; 0; 1; 0]%nat.
 Proof. vm_compute. reflexivity. Qed.
 
 (* ── what the routines are handed ──
@@ -1312,6 +1449,41 @@ Lemma own_both_heap_all : forall wasm q al asks,
   own_both_heap wasm (q_mset q) (q_push8 q) (q_resv q) (q_mnew q) (q_concat q) al asks
   = own_both wasm (all_of wasm q) al asks.
 Proof. reflexivity. Qed.
+
+(* `own_reach2_with` of a module, the three ways the other columns are asked. *)
+Definition own_reach2_given (wasm : list Z) (five parts : list Z) (al : Z) (asks : list ask) : list nat :=
+  let MT := module_trees wasm in
+  own_reach2_with MT (shapes MT) five parts (match exported_fns wasm with Some l => l | None => [] end) al asks.
+
+Definition own_reach2 (wasm : list Z) (a : answers) (al : Z) (asks : list ask) : list nat :=
+  own_reach2_given wasm (fives_of a) (parts_of a) al asks.
+
+Definition own_reach2_heap (wasm : list Z) (mc : list mcand) (pc : list pcand8) (rc : list rcand) (nc : list ncand)
+  (cc : list (Z * Z)) (al : Z) (asks : list ask) : list nat :=
+  let MT := module_trees wasm in
+  let hm := msets_heap_mt MT mc in
+  let hp := push8s_heap_mt MT pc in
+  let hr := resvs_heap_mt MT rc in
+  let hn := mnews_heap_mt MT nc in
+  let hc := concats_heap_mt MT cc in
+  let five := trues_m hm ++ trues_p hp ++ trues_r hr ++ trues_n hn ++ trues_c hc in
+  let parts := parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc in
+  own_reach2_with MT (shapes MT) five parts (match exported_fns wasm with Some l => l | None => [] end) al asks.
+
+Lemma own_reach2_heap_all : forall wasm q al asks,
+  own_reach2_heap wasm (q_mset q) (q_push8 q) (q_resv q) (q_mnew q) (q_concat q) al asks
+  = own_reach2 wasm (all_of wasm q) al asks.
+Proof. reflexivity. Qed.
+
+(* The first global the allocator's own list reads, as the counting columns
+   read it (GuardPartOwnShape.v's `lone_gget`) and as the function theorems do
+   (GuardPartAllocTree.v's `first_gget`): one reading, written twice. *)
+Lemma lone_gget_first : forall t, lone_gget t = first_gget t.
+Proof.
+  induction t as [| n r IH]; [reflexivity |].
+  destruct n as [q i | | | | | | | | | |]; cbn; try exact IH.
+  destruct i; cbn; try exact IH; reflexivity.
+Qed.
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -1723,3 +1895,5 @@ Print Assumptions bodies_read.
 Print Assumptions all_bodies_read.
 Print Assumptions rooms_asked_all.
 Print Assumptions ex_own_kinds.
+Print Assumptions lone_gget_first.
+Print Assumptions ex_own_reach2.

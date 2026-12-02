@@ -40,7 +40,7 @@ import sys
 NG, DEPTH, FUEL, K = 64, 48, 20000, 8
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWasmRef GuardProv GuardProvClosed GuardFunction GuardPartOwnShape
-  GuardPartOwnRun.
+  GuardPartOwnRun GuardPartWithinRun.
 """
 TAIL = """Import ListNotations.
 Open Scope Z_scope.
@@ -81,13 +81,20 @@ def main():
             args = f"{g}.wasm {al} {hp} {g}.ASKS {NG} {DEPTH} {FUEL} {K}"
             with open(f"{out}/{goal}.v", "w", encoding="utf-8") as o:
                 o.write(HEAD + f"Require {g}.\n" + TAIL
-                        + f"Definition FS : list (Z * (nat * nat)) := Eval vm_compute in\n"
-                          f"  (own_runs {args} (exports_once {g}.wasm)).\n"
-                        + f"Example runs : own_runs {args} (exports_once {g}.wasm) = FS.\n"
-                        + "Proof. vm_cast_no_check (@eq_refl (list (Z * (nat * nat))) FS). Qed.\n"
-                        + f"Definition closed :=\n  own_runs_closed {g}.wasm {al} {loop}%nat {hp} {g}.Sm {g}.ASKS {g}.stated "
+                        # `own_runs_e` (proofs/GuardPartWithinRun.v): `own_runs`'s computation with one more answer a
+                        # function -- whether the frontier its execution ends with is within the pages the module
+                        # starts with. `closed`: what `own_run_closed` says, of each function of the list; `within`:
+                        # of those with `true`, EVERY STORE OF THE FUNCTION'S OWN TREE WITHIN THOSE PAGES
+                        + f"Definition FS : list (Z * (nat * nat * bool)) := Eval vm_compute in\n"
+                          f"  (own_runs_e {args} (exports_once {g}.wasm)).\n"
+                        + f"Example runs : own_runs_e {args} (exports_once {g}.wasm) = FS.\n"
+                        + "Proof. vm_cast_no_check (@eq_refl (list (Z * (nat * nat * bool))) FS). Qed.\n"
+                        + f"Definition closed :=\n  own_runs_e_chain {g}.wasm {al} {loop}%nat {hp} {g}.Sm {g}.ASKS {g}.stated "
                           f"{NG}%nat {DEPTH}%nat {FUEL}%nat {K}%nat (exports_once {g}.wasm) FS runs.\n"
                         + "Check closed.\nPrint Assumptions closed.\n"
+                        + f"Definition within :=\n  own_runs_within {g}.wasm {al} {loop}%nat {hp} {g}.Sm {g}.ASKS {g}.stated "
+                          f"{NG}%nat {DEPTH}%nat {FUEL}%nat {K}%nat (exports_once {g}.wasm) FS runs.\n"
+                        + "Check within.\nPrint Assumptions within.\n"
                         + f"Eval vm_compute in (1040, FS, length (exports_once {g}.wasm)).\n")
             idx.write(f"{goal}\t{goals[g]}\t{g}\n")
     print(f"{n} statement(s) written; compiled statements of the fifth rule not stated as one proposition (no "

@@ -20,7 +20,7 @@ import re
 import sys
 
 LIST = re.compile(r"=\(1040,\[(.*?)\],(\d+)(?:%nat)?\):")
-ITEM = re.compile(r"\((\d+),\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)")
+ITEM = re.compile(r"\((\d+),\((\d+)(?:%nat)?,(\d+)(?:%nat)?,(true|false)\)\)")
 
 
 def ints(s):
@@ -49,7 +49,7 @@ def main():
             continue
         raw = open(f"{run}/{goal}.log", encoding="utf-8", errors="replace").read()
         got = LIST.search(re.sub(r"\s+", "", raw))
-        if "Axioms:" in raw or raw.count("Closed under the global context") != 1 or not got:
+        if "Axioms:" in raw or raw.count("Closed under the global context") != 2 or not got:
             bad.append((goal, label))
             continue
         items = ITEM.findall(got.group(1))
@@ -57,15 +57,19 @@ def main():
         if ITEM.sub("", got.group(1)).strip(";") != "":
             bad.append((goal, label))
             continue
-        fs = [int(a) for a, _c, _w in items]
-        calls = [int(c) for _a, c, _w in items]
-        stores = [int(w) for _a, _c, w in items]
+        fs = [int(a) for a, _c, _w, _b in items]
+        calls = [int(c) for _a, c, _w, _b in items]
+        stores = [int(w) for _a, _c, w, _b in items]
+        fits = [b == "true" for _a, _c, _w, b in items]
+        tot["within"] += sum(fits)
+        tot["stores of the trees within"] += sum(w for w, b in zip(stores, fits) if b)
         nexp = int(got.group(2))
         tot["answered"] += 1
         tot["exported"] += nexp
         tot["ran"] += len(fs)
         with_store = [i for i in range(len(fs)) if stores[i] > 0]
         tot["ran with a store"] += len(with_store)
+        tot["within, with a store"] += sum(1 for i in with_store if fits[i])
         tot["ran, a call met"] += sum(1 for c in calls if c > 0)
         tot["ran with a store, a call met"] += sum(1 for i in with_store if calls[i] > 0)
         tot["calls met"] += sum(calls)
@@ -84,7 +88,8 @@ def main():
           "run_verdicts.py)")
     print(f"   statements asked {tot['asked']} (one per module whose statement of the fifth rule counted an exported "
           f"function of the wider shape that holds a store); COUNTED {tot['answered']} (compiled, the list read, "
-          f"`Print Assumptions closed`: Closed under the global context); not answered {tot['not answered']}"
+          f"`Print Assumptions closed` and `Print Assumptions within`: Closed under the global context); not answered "
+          f"{tot['not answered']}"
           + "".join(f"; {n_}: {c}" for n_, c in sorted(tot.items()) if n_.startswith("exit "))
           + f"; compiled but NOT COUNTED (an assumption printed, or no list) {len(bad)}; kernel seconds {tot['seconds']}")
     for goal, label in bad[:12]:
@@ -106,6 +111,14 @@ def main():
     print(f"      the executions came to {tot['calls met']} call(s) of the allocator in all; {tot['ran, a call met']} "
           f"of the {tot['ran']} came to one or more ({tot['ran with a store, a call met']} of the "
           f"{tot['ran with a store']} that hold a store)")
+    print(f"      WHERE THE EXECUTION WRITES (proofs/GuardPartWithinRun.v's `own_runs_within`): the kernel computed that the "
+          f"frontier the execution ENDS with is within the pages the module's memory section starts with, for "
+          f"{tot['within']} of the {tot['ran']} ({tot['within, with a store']} of the {tot['ran with a store']} that "
+          f"hold a store). Of each of those, with no premise left: EVERY STORE OF THE FUNCTION'S OWN TREE, in that "
+          f"execution, writes its bytes from twelve past the heap's start to the end of those pages (the trees of "
+          f"those functions hold {tot['stores of the trees within']} store(s); how many of them the execution came "
+          f"to is not counted). Not said: anything of a load; of the stores inside the allocator's own run (what "
+          f"its run leaves changed is known, not where each store went); of an engine's memory")
     print("      NOT SAID: that an engine runs the function so (the execution is the model's, whose memory is every "
           "address; the tests of scripts/probe-mod-follow.sh are what put the model against the engines); anything "
           "of another execution of the function (other arguments, another state than the module's start); that a "

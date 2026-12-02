@@ -8,11 +8,18 @@
    module's own bytes, from the state the module starts in, and the theorem's
    premises are each a computation:
 
-     told        the environment of the run: memory is `pg` pages each time
-                 it is asked, and a `memory.grow` would fail
-                 (GuardPartModDiff.v's `pages`, the environment the tests put
-                 against the engines; written again here, that file is not
-                 of this chain).
+     told        the environment of the run: of the questions ONE FUNCTION'S OWN
+                 RUN asks of it, the first five are answered `pg` and every
+                 one after 2^32 - 1. The allocator's tree asks the size of
+                 memory no more than five times before it would grow it
+                 (GuardPartAllocGrow.v), so to the allocator memory is `pg`
+                 pages and a `memory.grow` would fail. A function of the
+                 shape whose own tree asks the size of memory a sixth time
+                 is told 2^32 - 1 there: the theorems hold of every
+                 environment, this one among them, but that answer is no
+                 size of a memory (GuardPartModDiff.v's `pages`, the
+                 environment the tests put against the engines; written
+                 again here, that file is not of this chain).
      al_ok_b, al_ok_b_ok
                  the allocator's premises at one call (GuardPartHeapWorld.v's
                  `al_ok`), as a computation of the state the call is made in:

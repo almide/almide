@@ -132,7 +132,9 @@ jobs:
         env:
           KIND_HEAP: ${{ runner.temp }}/corpus/m
           # a statement's own limit: the largest modules take the local kernel some minutes, and this one four times that
-          KIND_GOAL_SECONDS: "1800"
+          # the statement of the kinds of the largest module takes the local kernel ten minutes or so, its columns
+          # being computed twice (the value, and the equality the kernel checks)
+          KIND_GOAL_SECONDS: "3000"
           RUN_GOAL_SECONDS: "1800"
         run: |
           left=$(( 290 * 60 - ( $(date +%s) - $(cat "$RUNNER_TEMP/began") ) - 360 ))

@@ -13,8 +13,11 @@
 #     Per module whose statement of the fifth rule counted an exported function of the wider shape that
 #     holds a store: the kernel computes which of the functions the module exports run, from the state
 #     the module starts in and with every local 0, to a state with the allocator's premises holding at
-#     each call of it; and `own_runs_closed` says of each, with no premise left, that the state it ends in
-#     is one the chain comes to from the module's start and that the heap's invariant holds in it.
+#     each call of it; and `own_runs_e_chain` says of each, with no premise left, that the state it ends in
+#     is one the chain comes to from the module's start and that the heap's invariant holds in it. The kernel
+#     also compares the frontier each execution ends with with the pages the module starts with, and
+#     `own_runs_within` (proofs/GuardPartWithinRun.v) says of those within: every store of the function's own
+#     tree, in that execution, writes within those pages.
 #     scripts/probe-yardstick/run_verdicts.py sums.
 #
 # (2) THE FIFTH RULE'S LISTS AGAINST THE KINDS OF WHAT IS CALLED (kind_goals.py, KV_<n>.v;
@@ -58,6 +61,7 @@ export LIMIT_KIND="${KIND_GOAL_SECONDS:-120}"
 [ -f proofs/GuardPartOnce.vo ] || { echo "proofs/GuardPartOnce.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartOwnRun.vo ] || { echo "proofs/GuardPartOwnRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartRefRun.vo ] || { echo "proofs/GuardPartRefRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
+[ -f proofs/GuardPartWithinRun.vo ] || { echo "proofs/GuardPartWithinRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -s "$OUT/prov/index.tsv" ] || { echo "$OUT/prov/index.tsv is not there: no statement of the fifth rule was written in this job"; exit 1; }
 # KIND_HEAP=<the kept modules' directory>: a run WITHOUT statements of the routines. The statements of (2) then
 # hand the kernel the tool's candidates for the five routines and the kernel computes the five heap lists of

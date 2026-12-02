@@ -76,6 +76,7 @@ def main():
     rc_ = [0] * 30
     rk = [0] * 31                                         # `own_kinds`'s sums over the statements that answered `own_reach`
     ag = [0] * 32
+    r2s = [0] * 103
     odd = []
     secs = 0
     for line in open(f"{kind}/index.tsv", encoding="utf-8"):
@@ -137,6 +138,33 @@ def main():
                 bad.append("reach: kept out only by calls outside the code")
             tot["reach outside"] += sum(r[22:25])
             tot["reach outside exported"] += sum(r[25:28])
+        r2 = nums(ktext, 1044, 103)
+        if r2 is None:
+            tot["no reach2"] += 1
+        else:
+            tot["reach2"] += 1
+            for i, x in enumerate(r2):
+                r2s[i] += x
+            # the equalities: `ALL_is` (or `BOTH_is`) and `R2_is`, each closed under the global context
+            if ktext.count("Closedundertheglobalcontext") >= 2 and "Axioms:" not in ktext:
+                tot["equalities"] += 1
+            else:
+                bad.append("reach2: an equality of the columns is not closed")
+            if r is not None:
+                if any(r2[12 * i + 2] != r[2 + 2 * i] or r2[12 * i + 3] != r[3 + 2 * i] for i in range(8)):
+                    bad.append("reach2: a level's set holds other trees with a store than the first column's")
+                if r2[84 + 6] - r2[84 + 2] != r[28] or r2[84 + 7] - r2[84 + 3] != r[29]:
+                    bad.append("reach2: the trees kept out only by calls outside the code")
+                if r2[10] != r[18] or r2[11] != r[19] or r2[22] != r[20] or r2[23] != r[21]:
+                    bad.append("reach2: nothing followed, the first two levels")
+            # a set is within the one that does not ask about calls outside the code; nothing followed is within both
+            if any(r2[12 * i + j] > r2[12 * i + 4 + j] or r2[12 * i + 8 + j] > r2[12 * i + j]
+                   for i in range(8) for j in range(4)):
+                bad.append("reach2: a set that should hold another does not")
+            if r2[96] < v[19] or r2[97] < v[22]:
+                bad.append("reach2: the wider shape without the runs that come to `unreachable` holds fewer than with")
+            if sum(r2[98:103]) != v[8]:
+                bad.append("reach2: the parameter stores are not the stores listed with parameters alone")
         g_ = nums(ktext, 1043, 32)
         if g_ is None:
             tot["no args"] += 1
@@ -220,7 +248,8 @@ def main():
           f"allowed {rk[26]}, exported {rk[28]}) -- by what a tree of the set may hold:")
     for i, name in enumerate(LEVELS):
         a_, b_ = rc_[2 + 2 * i], rc_[3 + 2 * i]
-        pct = f" ({100.0 * b_ / rk[20]:.1f}% of the exported trees of the code)" if rk[20] else ""
+        pct = (f" ({100.0 * b_ / rk[20]:.1f}% of the exported trees of the code -- the numerator: those that hold a "
+               f"store)") if rk[20] else ""
         print(f"      {a_:>8}  exported {b_:>6}{pct}  {name}")
     print(f"      NOTHING FOLLOWED (a tree of the first two levels that calls no function of the code but the allocator, "
           f"the functions that only read and those routines): with the runs that come to `unreachable` "
@@ -232,6 +261,32 @@ def main():
           f"CALL OF A FUNCTION OUTSIDE THE SET: {rc_[24]} (exported {rc_[27]}); of those, kept out only by calls of "
           f"functions that are not of the code (a routine's part called on its own, another function with the "
           f"allocator's body) {rc_[28]} (exported {rc_[29]})")
+    if tot["reach2"]:
+        print(f"   THE SAME REACH, COUNTED AGAIN (`own_reach2`): answered by {tot['reach2']} of the {tot['answered']} "
+              f"statement(s) ({tot['no reach2']} did not). IN {tot['equalities']} OF THEM THE COLUMNS ARE EQUALITIES THE "
+              f"KERNEL CHECKED (`ALL_is`, `R2_is`: the expression computed again and compared, closed under the global "
+              f"context) -- not values it printed. At each level, three sets (trees; exported; of them holding a store; "
+              f"exported): THE SET | THE SET WHEN A CALL OF A FUNCTION THAT IS NOT OF THE CODE IS NOT ASKED ABOUT | "
+              f"NOTHING FOLLOWED")
+        for i, name in enumerate(LEVELS):
+            a_ = r2s[12 * i:12 * i + 12]
+            print(f"      {a_[0]:>6} {a_[1]:>5} {a_[2]:>6} {a_[3]:>5} | {a_[4]:>6} {a_[5]:>5} {a_[6]:>6} {a_[7]:>5} | "
+                  f"{a_[8]:>6} {a_[9]:>5} {a_[10]:>6} {a_[11]:>5}   {name}")
+        top = r2s[84:96]
+        den, den2 = k[20], k[21]
+        if den and den2:
+            print(f"      THE UPPER BOUND, of a rule that follows calls and has the fifth rule's lists ALONE for where an "
+                  f"address came from (the second set at the last level; NO THEOREM IS ABOUT THESE): exported trees "
+                  f"that hold a store {top[7]} -- {100.0 * top[7] / den:.1f}% of the {den} exported trees of the code, "
+                  f"{100.0 * top[7] / den2:.1f}% of the {den2} of them that hold a store; every exported tree of that "
+                  f"set, a store or none: {top[5]} ({100.0 * top[5] / den:.1f}% of the exported trees of the code). "
+                  f"The set that follows functions of the code only: {top[3]} ({100.0 * top[3] / den:.1f}%; "
+                  f"{100.0 * top[3] / den2:.1f}%), every exported tree of it {top[1]}. Beside the wider shape's "
+                  f"{k[22]} ({100.0 * k[22] / den:.1f}%; {100.0 * k[22] / den2:.1f}%)")
+        print(f"      THE WIDER SHAPE WITHOUT THE RUNS THAT COME TO `unreachable` (`wide_pc` of `unexit`; no theorem is "
+              f"about the shape so read): {r2s[96]} (exported {r2s[97]}) -- beside {k[19]} (exported {k[22]}) with them")
+        print(f"      THE STORES LISTED WITH PARAMETERS ALONE, by offset: 0: {r2s[98]}; 4: {r2s[99]}; 8: {r2s[100]}; "
+              f"twelve or more: {r2s[101]}; another: {r2s[102]}")
     print(f"   WHAT THE ROUTINES ARE HANDED (`own_args`: the fifth rule's own analysis, with the summaries and the loop "
           f"bound of the module's statement, run at the calls; NOTHING IS PROVED of these numbers): answered by "
           f"{tot['args']} of the {tot['answered']} statement(s) ({tot['no args']} did not: their statement of the "
