@@ -1,0 +1,4 @@
+# The probe of store.e124-kept-read-overwrite (ADR-0040 D3): a key read, its
+# value bound to a name, and the key overwritten. Every route that checks the
+# program refuses it with E124.
+expect = "overwrites a key whose value this function read"
