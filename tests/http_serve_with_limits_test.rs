@@ -133,7 +133,11 @@ fn host_is_the_address_bound_and_http_serve_stays_on_every_interface() {
 fn a_host_that_is_not_an_address_aborts_as_a_bind_failure_on_native_and_the_embedded_lane() {
     // A name is not resolved, and neither is text that only looks like an
     // address.
-    for (host, quoted) in [("localhost", "\"localhost\""), ("127.0.0.1:80", "\"127.0.0.1:80\""), ("a b", "\"a b\""), ("", "\"\"")] {
+    // The refused host is an error text's operand: a character that would
+    // reorder the line is written as its escape (C-418).
+    for (host, quoted) in
+        [("localhost", "\"localhost\""), ("127.0.0.1:80", "\"127.0.0.1:80\""), ("a b", "\"a b\""), ("", "\"\""), ("a\u{202e}b", "\"a\\u{202e}b\"")]
+    {
         let seen = on_both(&[host, "1024", "5000", "4"], |server| {
             let port = server.port;
             let (code, out, err) = server.stop();

@@ -34,11 +34,12 @@ pub const HTTP_SERVER_DEFAULT_HOST: &str = "0.0.0.0";
 /// Bind the listener of `http.serve_with_limits` (ADR-0020 §5.7, #2829,
 /// C-475): `host` is an IPv4 or IPv6 address literal. No name is resolved —
 /// which address a name means is the resolver's answer, not the program's —
-/// so anything else is refused as a bind failure, before a socket exists.
+/// so anything else is refused as a bind failure, before a socket exists. The
+/// refused `host` is quoted as every error text's operand is (C-418).
 pub fn http_server_bind_on(host: &str, port: i64) -> Result<std::net::TcpListener, String> {
     let ip: std::net::IpAddr = host
         .parse()
-        .map_err(|_| format!("bind failed: the host is not an IP address: {}", http_server_quote(host)))?;
+        .map_err(|_| format!("bind failed: the host is not an IP address: {}", almide_rt_errtext_quote(host)))?;
     // The text std gave a port outside 0..=65535 when the address was parsed
     // from `0.0.0.0:<port>`.
     let port = u16::try_from(port).map_err(|_| "bind failed: invalid port value".to_string())?;
