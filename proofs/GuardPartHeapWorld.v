@@ -118,6 +118,10 @@
                         THE FREE LISTS FORGOTTEN (`CFForget`: the thirteen
                         heads set to zero; the live blocks stay, and no block
                         is free).
+                        THE FRONTIER MOVED ON WITH NO BLOCK MADE (`CFRaise`:
+                        code that takes memory at the frontier for a use of
+                        its own and sets the frontier past it; what lies
+                        between is no block, and is never handed out).
                         With these A WINDOW OF THE COMPILER'S REGIONS, as the
                         compiler's source writes it, is steps in two ways.
                         FROM ITS OPENING TO JUST BEFORE ITS CLOSING: the
@@ -470,6 +474,17 @@ Proof.
   intros o Ho. apply (obj_ext B L L m m' o (Hos o Ho)); [| intros l bs -> a Ha; exact (Hst l bs a Ho Ha)].
   intros c Hl. split; [exact Hl |]. intros a Ha. destruct (Hin _ (or_introl Hl)) as (_ & Bb & _). cbn [fst] in Bb.
   apply Hout. lia.
+Qed.
+
+(* The frontier further on: every block ends at or under the frontier it had. *)
+Lemma world_raise : forall B L F m p p' os,
+  world B L F m p os -> p <= p' < M32 -> world B L F m p' os.
+Proof.
+  intros B L F m p p' os ((HB & Hp1 & Hp2 & Hin & Hoff & Hlf & Hch & Hcap) & Hcn & H12 & Hos) Hp.
+  split; [| split; [exact Hcn | split; [exact H12 | exact Hos]]].
+  split; [exact HB |]. split; [lia |]. split; [lia |].
+  split; [intros b Hb; destruct (Hin b Hb) as (Hc & Bb & Eb); split; [exact Hc | split; [exact Bb | lia]] |].
+  split; [exact Hoff |]. split; [exact Hlf |]. split; [exact Hch | exact Hcap].
 Qed.
 
 (* The free lists forgotten (GuardPartHeapFree.v's `heap_forget`): the same
@@ -919,6 +934,19 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       (forall c, 0 <= c < 13 -> word m' (hslot c) = 0) ->
       (forall x, 12 <= x < 16 \/ B <= x < u32 (glo1 gl) -> m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
+      calls_from mem glo os m' g' os1
+  (* THE FRONTIER MOVED ON, NO BLOCK MADE: code that sets the frontier global
+     to a number at or above what it was (under 2^32) and leaves every global
+     no body sets, the heads, the word at address 12, every byte from the
+     base up to the OLD frontier and the static strings as they were. What
+     lies between the two frontiers is no block: the allocator hands none of
+     it out, and what the code keeps there is no object of the list. *)
+  | CFRaise : forall mem1 glo1 os1 (m' g' : Z -> Z),
+      calls_from mem glo os mem1 glo1 os1 ->
+      u32 (glo1 gl) <= g' gl < M32 ->
+      (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (glo1 gl) -> m' x = mem1 x) ->
+      stats_kept os1 mem1 m' ->
       calls_from mem glo os m' g' os1.
 
 End Calls.
@@ -957,7 +985,8 @@ Proof.
       | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
       | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
       | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
-      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst ].
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst
+      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst ].
   - exact H1.
   - eapply CFNew; eauto.
   - eapply CFPut with (c := c); eauto.
@@ -981,6 +1010,7 @@ Proof.
   - eapply CFBump; eauto.
   - eapply CFFree; eauto.
   - eapply CFForget; eauto.
+  - eapply CFRaise; eauto.
 Qed.
 
 (* An answer that is a state is the answer a theorem of the form "with fuel
@@ -1030,7 +1060,8 @@ Proof.
       | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
       | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
       | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
-      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst ];
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst
+      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -1342,6 +1373,12 @@ Proof.
   - (* the free lists forgotten *)
     destruct (IH L F W) as (L1 & F1 & W1).
     exists L1, (fun _ => []). rewrite Eg. exact (world_forget B L1 F1 mem1 m' _ os1 W1 Hz Hout Hst).
+  - (* the frontier moved on, no block made *)
+    destruct (IH L F W) as (L1 & F1 & W1).
+    exists L1, F1.
+    rewrite (u32_id (g' gl)) by (pose proof (u32_in (glo1 gl)); lia).
+    apply (world_raise B L1 F1 m' (u32 (glo1 gl)) (g' gl) os1); [| exact Hup].
+    exact (world_under B L1 F1 mem1 m' _ os1 W1 Hout Hst).
 Qed.
 
 (* ══ THE FLOOR IS ONE NUMBER ════════════════════════════════════════════ *)
@@ -1389,7 +1426,8 @@ Proof.
       | mem1 glo1 os1 dc gd path loc ev s' Hc IH Hd Hfl Hbel He
       | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
       | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
-      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst ].
+      | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst
+      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst ].
   - reflexivity.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
@@ -1412,6 +1450,7 @@ Proof.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (Ek g Hn). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (Ek g Hn). exact IH.
   - rewrite (Ek g Hn). exact IH.
 Qed.
 
