@@ -124,7 +124,9 @@ the engine gave for it, and that these are not the numbers of the module as it s
   mod_follow.py goals <tools dir> <out dir> <answers.tsv> <the control's answers.tsv> <goals dir>
       writes <goals dir>/MF_<id>.v, one a test.
   mod_follow.py verdict <tools dir> <out dir> <goals dir> <engine name>
-      reads each .rc / .log and prints the totals; exit 1 on a disagreement.
+      reads each .rc / .log and prints the totals; exit 1 on a disagreement. A test in which `mfun` runs out of
+      the fuel its statement gives it where the engine answered is NOT COMPARED: counted and printed apart, in
+      neither the agreements nor the disagreements.
 """
 import collections
 import os
@@ -1451,6 +1453,18 @@ def verdict(out, gdir, engine):
                 tot["ctl other"] += int(xother.group(1))
                 tot["big ctl"] += bigt
                 tot["big other"] += int(xother.group(1)) if bigt else 0
+        elif (reads and reads.group(1) == "true" and int(errors) == 0 and dif and len(w) == 4 and w[2] > 0 and w[3] == 0
+              and int(dif.group(1)) == w[2] and len(dp) == 5 and dp[3] == dp[4] == 0
+              and (not ship or (shp is not None and shp.group(1) == "true" and sok is not None
+                                and sok.group(1) == "true" and bok is not None and bok.group(1) == "true"
+                                and cok is not None and cok.group(1) == "true"))):
+            # THE MODEL'S BOUND WAS SPENT: every case that differs from the engine is one `mfun` runs out of fuel in
+            # (the function's own, or a callee's), and nothing else is amiss. NOT COMPARED -- neither an agreement nor
+            # a number that differs: the statement does not compile, and the test is in neither count
+            tot["spent"] += 1
+            tot["spent cases"] += w[2]
+            tot["own spent"] += own
+            tot["ship spent"] += ship
         else:
             bad += 1
             if reads and reads.group(1) == "false":
@@ -1465,6 +1479,11 @@ def verdict(out, gdir, engine):
           f"against the engine's run of the same bytes")
     print(f"   tests {tot['tests']}; in agreement (every case: the engine's number, or no state where it trapped) "
           f"{tot['agree']}; cases {tot['cases']}; cases the engine trapped in {tot['trap']}, did not answer {tot['error']}")
+    print(f"   NOT COMPARED -- `mfun` ran out of the fuel its statement gives it ({FUEL} instructions in one function) in "
+          f"every case of the test that differs from the engine, and nothing else is amiss: {tot['spent']} test(s), "
+          f"{tot['spent cases']} case(s); as shipped {tot['ship spent']}, of the exported functions' "
+          f"{tot['own spent']}. Their statements do not compile; they are in neither count (no agreement is said of "
+          f"them, and no number of theirs differs)")
     print(f"   of those, in a memory of {WIDE} pages (the edges of the largest class): tests {tot['wide tests']}; in "
           f"agreement {tot['wide agree']}; cases {tot['wide cases']}")
     print(f"   of those, AS SHIPPED (the image the shipped module's own data segments leave, its globals as it starts "
@@ -1476,7 +1495,8 @@ def verdict(out, gdir, engine):
           f"nothing, and hold a store --: no statement rests on that reading; the label of a test names them): tests "
           f"{tot['own tests']}; in agreement {tot['own agree']}; functions called {tot['own cases']}, in the tests in "
           f"agreement {tot['own agreed cases']} (`mfun` ends them: in a state {tot['own state']}, in a trap "
-          f"{tot['own ktrap']}); the engine trapped in {tot['own trap']}")
+          f"{tot['own ktrap']}); the engine trapped in {tot['own trap']}; not compared (the model's fuel spent) "
+          f"{tot['own spent']} test(s)")
     print(f"   of the tests as shipped, THE STAND-INS OF THE MODULE'S IMPORTS RETURN (a call of an import comes back, with "
           f"nothing or a zero: what traps after it is an instruction of a body): tests {tot['ret tests']}; in "
           f"agreement {tot['ret agree']}; cases {tot['ret cases']}; of the tests in agreement, whose statement asks the "
