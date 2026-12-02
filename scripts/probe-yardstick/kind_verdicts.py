@@ -16,7 +16,9 @@ tool adds; it classifies nothing. It COMPARES, per module, numbers two statement
   - `own_reach`'s numbers (the last thing a statement asks) with `own_kinds`'s of the same statement: the trees
     of the code that hold a store, the exported ones, and that a tree of the wider shape is of the first
     level with nothing followed; and with themselves (a level that allows more holds no fewer; nothing
-    followed holds no more than the set).
+    followed holds no more than the set);
+  - `own_args`'s first two numbers with `own_kinds`'s (the trees of the wider shape with the three bodies
+    allowed, less those without).
 A module where two statements disagree is named and makes the exit code 1; so does a run in which statements
 were asked and none answered. A statement that answered
 `own_kinds` and not `own_reach` is counted in the first sums and not in the second: that is printed.
@@ -33,6 +35,10 @@ LEVELS = ("stores of the shape only (into a block the function allocated with a 
           "every store the statement lists with a source",
           "that, and a copy, a fill or a call of a function without a tree (an import)",
           "that, and a call through the table")
+
+ARG = ("a block the function allocated", "a parameter of the function", "a constant", "sources of more than one "
+       "of those kinds", "no source (the analysis never comes to the call)", "NOT KNOWN (read from memory, computed, a "
+       "global, another function's answer)", "no fact at the call")
 
 CLS = ("the shape's store (into a block the function allocated with a constant size, within it, twelve bytes or "
        "more past its address)",
@@ -69,6 +75,7 @@ def main():
     cl = [0] * 5
     rc_ = [0] * 30
     rk = [0] * 31                                         # `own_kinds`'s sums over the statements that answered `own_reach`
+    ag = [0] * 30
     odd = []
     secs = 0
     for line in open(f"{kind}/index.tsv", encoding="utf-8"):
@@ -130,6 +137,17 @@ def main():
                 bad.append("reach: kept out only by calls outside the code")
             tot["reach outside"] += sum(r[22:25])
             tot["reach outside exported"] += sum(r[25:28])
+        g_ = nums(ktext, 1043, 30)
+        if g_ is None:
+            tot["no args"] += 1
+        else:
+            tot["args"] += 1
+            for i, x in enumerate(g_):
+                ag[i] += x
+            if g_[0] != v[25] - v[19] or g_[1] != v[27] - v[22]:
+                bad.append("args: the trees of the wider shape but for the three bodies")
+            if g_[24] > g_[26] or g_[26] > g_[28] or g_[28] + g_[23] > g_[0]:
+                bad.append("args: the trees by what every operand is")
         if part and how not in ("given", "-"):
             pt = read(f"{part}/{how}.log")
             closed, leaves = nums(pt, 1037, 5), nums(pt, 1036, 17)
@@ -209,6 +227,20 @@ def main():
           f"CALL OF A FUNCTION OUTSIDE THE SET: {rc_[24]} (exported {rc_[27]}); of those, kept out only by calls of "
           f"functions that are not of the code (a routine's part called on its own, another function with the "
           f"allocator's body) {rc_[28]} (exported {rc_[29]})")
+    print(f"   WHAT THE ROUTINES ARE HANDED (`own_args`: the fifth rule's own analysis, with the summaries and the loop "
+          f"bound of the module's statement, run at the calls; NOTHING IS PROVED of these numbers): answered by "
+          f"{tot['args']} of the {tot['answered']} statement(s) ({tot['no args']} did not: their statement of the "
+          f"fifth rule states no proposition, or the answer was not read). The trees of the code that hold a store "
+          f"and are of the wider shape ONLY when the bodies that take a reference, give a block up or free may be "
+          f"called too: {ag[0]} (exported {ag[1]}); the analysis does not go through {ag[23]} of them. The operand "
+          f"on top at their calls of such a body:")
+    for j, nm in enumerate(("TAKES A REFERENCE", "GIVES A BLOCK UP", "the free routine's")):
+        row = ag[2 + 7 * j:9 + 7 * j]
+        print(f"      a body that {nm if j < 2 else 'is ' + nm}: {sum(row)} call(s) -- "
+              + "; ".join(f"{ARG[i]} {row[i]}" for i in range(7)))
+    print(f"      the trees whose every such operand is a block the function allocated: {ag[24]} (exported {ag[25]}); "
+          f"such a block or a constant: {ag[26]} (exported {ag[27]}); such a block, a constant or A PARAMETER: "
+          f"{ag[28]} (exported {ag[29]})")
     print(f"   THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES is the function the heap's start is said of (the module's "
           f"start is a heap in the invariant with that function as its allocator: `start_ok`, computed here of the "
           f"same bytes and the same index): {tot['start ok']} of the {tot['start asked']} module(s) that printed it")

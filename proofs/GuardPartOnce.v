@@ -964,6 +964,126 @@ Example ex_own_reach :
   = [13; 6; 1; 1; 2; 2; 3; 2; 4; 3; 6; 4; 6; 4; 8; 4; 9; 4; 1; 1; 2; 2; 1; 1; 2; 0; 0; 2; 1; 1]%nat.
 Proof. vm_compute. reflexivity. Qed.
 
+(* ── what the routines are handed ──
+
+   A tree that is of the wider shape only when the bodies of the routines that
+   take a reference, give a block up or free may be called too (the trees of
+   `own_kinds_with`'s place 25 that are not of its place 19): WHAT DOES IT HAND
+   THOSE BODIES? The fifth rule's own analysis (GuardProv.v's `an1`, with the
+   summaries `Sm` and the loop bound `K` of the module's statement) is run over
+   the tree once more, writing down at each call what it knows of the
+   operands (`note_args`); the operand on top at a call of such a body is then
+   one of seven classes (`arg_class`):
+     0  every source a call of the allocator (a block the function allocated);
+     1  every source a parameter of the function;
+     2  every source a constant;
+     3  sources of more than one of those kinds;
+     4  no source (the analysis never comes to the call);
+     5  NOT KNOWN (read from memory, computed, a global, another function's
+        answer);
+     6  no fact at that call (a call without an operand).
+   Numbers the kernel computes; NOTHING IS PROVED OF THEM (the analysis is the
+   fifth rule's, but no statement here says its facts hold at a call: the
+   rule's own statement is of loads and stores). *)
+Definition note_args (n : node) (a : ast) : option (list fact) :=
+  Some (match n with
+        | NCall q _ np _ => map (fun k => (q, k, nth k (astk a) None)) (seq 0 np)
+        | _ => []
+        end).
+
+Definition arg_class (v : aval) : nat :=
+  match v with
+  | None => 5%nat
+  | Some [] => 4%nat
+  | Some l => if forallb src_alc l then 0%nat
+              else if forallb src_par l then 1%nat
+              else if forallb src_con l then 2%nat
+              else 3%nat
+  end.
+
+(* THIRTY NUMBERS:
+      0  the trees of the code that hold a store and are of the wider shape
+         with the three bodies allowed and not without (`own_kinds_with`'s
+         place 25 less its place 19);   1  of them, the exported (27 less 22);
+      2-8   their calls of a body that TAKES A REFERENCE, by the class of the
+            operand on top;
+      9-15  their calls of a body that GIVES A BLOCK UP, the same;
+      16-22 their calls of a body of the free routine, the same;
+      23  the trees among them the analysis does not go through (their calls
+          are in none of the counts above);
+      24-25  the trees whose every such operand is of class 0 (a block the
+             function allocated), and the exported;
+      26-27  of class 0 or 2;   28-29  of class 0, 1 or 2. *)
+Definition own_args_with (MT : list (Z * list node)) (sh : list Z * list Z * list Z * list Z * list Z)
+  (parts ex : list Z) (al : Z) (K : nat) (Sm : list entry) (asks : list ask) : list nat :=
+  match sh, tab MT al with
+  | (als, dcs, ics, ro0, frs), Some ta =>
+      let ro := reads_upto MT 8 in
+      let r1 := ro ++ dcs ++ ics ++ frs in
+      let rts := als ++ dcs ++ ics ++ frs ++ parts in
+      let exd := nodup Z.eq_dec ex in
+      let body := fun c : Z => if existsb (Z.eqb c) ics then 0%nat
+                               else if existsb (Z.eqb c) dcs then 1%nat
+                               else if existsb (Z.eqb c) frs then 2%nat else 3%nat in
+      let rows := flat_map (fun ft =>
+                    let f := fst ft in
+                    let tf := snd ft in
+                    if Nat.eqb (stores_in tf) 0 then []
+                    else match lone_gget ta, List.find (fun a : ask => fst (fst a) =? f) asks with
+                         | Some g, Some a =>
+                             let b := wide_base al g ta tf (snd a) in
+                             let os := wide_others al tf in
+                             if wide_fast b os r1 al && negb (wide_fast b os ro al)
+                             then [(existsb (Z.eqb f) exd,
+                                    match seqa (an1 al (sm_of Sm) K note_args) tf (init (snd (fst a))) with
+                                    | Some (_, _, _, fs) =>
+                                        Some (flat_map (fun c =>
+                                                let k := body (snd (fst (fst c))) in
+                                                if Nat.eqb k 3 then []
+                                                else [(k, match List.find (fun x : fact =>
+                                                                             Nat.eqb (fst (fst x)) (fst (fst (fst c)))
+                                                                             && Nat.eqb (snd (fst x)) 0) fs with
+                                                          | Some x => arg_class (snd x)
+                                                          | None => 6%nat
+                                                          end)]) (calls tf))
+                                    | None => None
+                                    end)]
+                             else []
+                         | _, _ => []
+                         end) (filter (fun ft => negb (existsb (Z.eqb (fst ft)) rts)) MT) in
+      let good := flat_map (fun r => match snd r with Some l => [(fst r, l)] | None => [] end) rows in
+      let cs := flat_map snd good in
+      let allin := fun (okc : list nat) (x : bool * list (nat * nat)) =>
+                     forallb (fun kc => existsb (Nat.eqb (snd kc)) okc) (snd x) in
+      [length rows; length (filter fst rows)]
+      ++ flat_map (fun k => map (fun c => length (filter (fun kc => Nat.eqb (fst kc) k && Nat.eqb (snd kc) c) cs))
+                                (seq 0 7)) (seq 0 3)
+      ++ [(length rows - length good)%nat]
+      ++ flat_map (fun okc => [length (filter (allin okc) good); length (filter (fun x => fst x && allin okc x) good)])
+                  [[0]; [0; 2]; [0; 1; 2]]%nat
+  | _, _ => []
+  end.
+
+(* A module of an allocator (5), a body that gives a block up (20), one that
+   takes a reference (21), and four trees of the code, each with a store into
+   what the allocator left and a call more: of 21 on that block (6); of 20 on
+   its parameter (7); of 21 on a constant (8); of 20 on a global's value (9).
+   Exported: 7 and 9. *)
+Example ex_own_args :
+  let tf := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
+             NPlain 10 (QStore 54 12)] in
+  let tg := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 1); NPlain 6 (QGet 1); NPlain 8 (QConst 7);
+             NPlain 10 (QStore 54 12)] in
+  let w := [(10, 1%nat, [SSized 8])] in
+  own_args_with
+    [(5, [NPlain 0 (QGGet 0); NPlain 2 (QGSet 0)]); (20, [NPlain 0 (QGSet 3)]); (21, [NPlain 0 (QGSet 4)]);
+     (6, tf ++ [NPlain 14 (QGet 0); NCall 16 21 1 0]); (7, tg ++ [NPlain 14 (QGet 0); NCall 16 20 1 0]);
+     (8, tf ++ [NPlain 14 (QConst 300); NCall 16 21 1 0]); (9, tf ++ [NPlain 14 (QGGet 3); NCall 16 20 1 0])]
+    ([5], [20], [21], [], []) [5] [7; 9] 5 1 []
+    [(6, 0%nat, w); (7, 1%nat, w); (8, 0%nat, w); (9, 0%nat, w)]
+  = [4; 2; 1; 0; 1; 0; 0; 0; 0; 0; 1; 0; 0; 0; 1; 0; 0; 0; 0; 0; 0; 0; 0; 0; 1; 0; 2; 0; 3; 1]%nat.
+Proof. vm_compute. reflexivity. Qed.
+
 Lemma bump_len : forall k l, length (bump k l) = length l.
 Proof.
   intros k l. unfold bump. rewrite length_app.
@@ -1080,6 +1200,55 @@ Proof. reflexivity. Qed.
 
 Lemma own_both_given_reach : forall wasm five parts al asks,
   snd (own_both_given wasm five parts al asks) = own_reach_given wasm five parts al asks.
+Proof. reflexivity. Qed.
+
+(* `own_args_with` of a module, the two ways; and THE THREE COLUMNS, the
+   module's trees and their kinds read once (`own_trio`: what a statement asks
+   when the module's statement of the fifth rule gives the loop bound). Its
+   parts are the three columns (`own_trio_kinds`, `own_trio_reach`,
+   `own_trio_args`). *)
+Definition own_args_given (wasm : list Z) (parts : list Z) (al : Z) (K : nat) (Sm : list entry) (asks : list ask)
+  : list nat :=
+  let MT := module_trees wasm in
+  own_args_with MT (shapes MT) parts (match exported_fns wasm with Some l => l | None => [] end) al K Sm asks.
+
+Definition own_args (wasm : list Z) (a : answers) (al : Z) (K : nat) (Sm : list entry) (asks : list ask) : list nat :=
+  own_args_given wasm (parts_of a) al K Sm asks.
+
+Definition own_trio_given (wasm : list Z) (five parts : list Z) (al : Z) (K : nat) (Sm : list entry)
+  (asks : list ask) : list nat * list nat * list nat :=
+  let MT := module_trees wasm in
+  let sh := shapes MT in
+  let ex := match exported_fns wasm with Some l => l | None => [] end in
+  (own_kinds_with MT sh five parts ex al asks, own_reach_with MT sh five parts ex al asks,
+   own_args_with MT sh parts ex al K Sm asks).
+
+Definition own_trio (wasm : list Z) (a : answers) (al : Z) (K : nat) (Sm : list entry) (asks : list ask)
+  : list nat * list nat * list nat :=
+  own_trio_given wasm (fives_of a) (parts_of a) al K Sm asks.
+
+Lemma own_trio_kinds : forall wasm a al K Sm asks,
+  fst (fst (own_trio wasm a al K Sm asks)) = own_kinds wasm a al asks.
+Proof. reflexivity. Qed.
+
+Lemma own_trio_reach : forall wasm a al K Sm asks,
+  snd (fst (own_trio wasm a al K Sm asks)) = own_reach wasm a al asks.
+Proof. reflexivity. Qed.
+
+Lemma own_trio_args : forall wasm a al K Sm asks,
+  snd (own_trio wasm a al K Sm asks) = own_args wasm a al K Sm asks.
+Proof. reflexivity. Qed.
+
+Lemma own_trio_given_kinds : forall wasm five parts al K Sm asks,
+  fst (fst (own_trio_given wasm five parts al K Sm asks)) = own_kinds_given wasm five parts al asks.
+Proof. reflexivity. Qed.
+
+Lemma own_trio_given_reach : forall wasm five parts al K Sm asks,
+  snd (fst (own_trio_given wasm five parts al K Sm asks)) = own_reach_given wasm five parts al asks.
+Proof. reflexivity. Qed.
+
+Lemma own_trio_given_args : forall wasm five parts al K Sm asks,
+  snd (own_trio_given wasm five parts al K Sm asks) = own_args_given wasm parts al K Sm asks.
 Proof. reflexivity. Qed.
 
 (* Each field is the routine file's own list. *)

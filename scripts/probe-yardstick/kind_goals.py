@@ -20,7 +20,10 @@ said `true` of none.
 Each statement asks, with `own_kinds` (1039) and in the same computation (`own_both`: the module's trees and
 their kinds are read once), `own_reach` (1042): how far a rule that follows calls into functions of the code
 could reach, at eight levels of what a function may hold -- an upper bound, of the same lists and the same
-routines; and `start_ok` of the allocator the fifth rule's statement names (1041).
+routines; and `start_ok` of the allocator the fifth rule's statement names (1041). When the fifth rule's
+statement states its lists as one proposition, a third column in that computation (`own_trio`), `own_args`
+(1043): what the functions that are of the wider shape but for calls of the bodies that take a reference,
+give a block up or free HAND those bodies, by the fifth rule's own analysis run at the calls.
 
 `--given`: a PREVIEW without the routines' statements. The five routines and their parts are then THE
 TOOL'S CANDIDATES (part_goals.py's `candidates`, read from <corpus dir>/<label>.wasm), not a kernel's
@@ -54,9 +57,12 @@ def labels(d, prefix):
 
 
 def allocator(path):
-    """The allocator's index the statement of the fifth rule was written with."""
-    m = re.search(r"own_count wasm (\d+) ASKS", open(path, encoding="utf-8").read())
-    return int(m.group(1)) if m else None
+    """The allocator's index the statement of the fifth rule was written with; and the loop bound of the
+    proposition it states (None when it states none: its lists were not accepted as one proposition)."""
+    text = open(path, encoding="utf-8").read()
+    m = re.search(r"own_count wasm (\d+) ASKS", text)
+    k = re.search(r"Definition stated : module_prov wasm (\d+) (\d+) (\d+) Sm ASKS", text)
+    return (int(m.group(1)) if m else None), (int(k.group(2)) if k and m and k.group(1) == m.group(1) else None)
 
 
 def lit(xs):
@@ -81,7 +87,7 @@ def main():
     with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
         for label in sorted(pv):
             g = pv[label]
-            al = allocator(f"{prov}/{g}.v")
+            al, loop = allocator(f"{prov}/{g}.v")
             if al is None:
                 skipped += 1
                 continue
@@ -107,26 +113,38 @@ def main():
                         five.append(f)
                         parts += [f, d1]
                 body += TAIL
-                expr = f"own_both_given {g}.wasm {lit(five)} {lit(parts)} {al} {g}.ASKS"
+                expr = (f"own_both_given {g}.wasm {lit(five)} {lit(parts)} {al} {g}.ASKS" if loop is None else
+                        f"own_trio_given {g}.wasm {lit(five)} {lit(parts)} {al} {loop}%nat {g}.Sm {g}.ASKS")
                 how = "given"
             elif label in pt:
                 t = pt[label]
                 body += (f"Require {t}.\n" + TAIL
                          + f"Example same_module : {g}.wasm = {t}.wasm.\n"
                          + f"Proof. vm_cast_no_check (@eq_refl (list Z) {g}.wasm). Qed.\n")
-                expr = f"own_both {g}.wasm {t}.ANS {al} {g}.ASKS"
+                expr = (f"own_both {g}.wasm {t}.ANS {al} {g}.ASKS" if loop is None else
+                        f"own_trio {g}.wasm {t}.ANS {al} {loop}%nat {g}.Sm {g}.ASKS")
                 how = t
                 both += 1
             else:
                 body += TAIL
-                expr = f"own_both_given {g}.wasm [] [] {al} {g}.ASKS"
+                expr = (f"own_both_given {g}.wasm [] [] {al} {g}.ASKS" if loop is None else
+                        f"own_trio_given {g}.wasm [] [] {al} {loop}%nat {g}.Sm {g}.ASKS")
                 how = "-"
                 lone += 1
             # THE TWO COLUMNS, the module's trees and their kinds read once (proofs/GuardPartOnce.v's `own_both`: its
             # halves are `own_kinds` -- `own_both_kinds` -- and `own_reach` -- `own_both_reach`). The second is HOW FAR A
             # RULE THAT FOLLOWS CALLS COULD REACH: an upper bound, of the same lists and the same routines
-            body += (f"Definition BOTH : list nat * list nat := Eval vm_compute in ({expr}).\n"
-                     "Eval vm_compute in (1039, fst BOTH).\nEval vm_compute in (1042, snd BOTH).\n")
+            # With the loop bound of the proposition the fifth rule's statement states, a third column in the same
+            # computation (`own_trio`): WHAT THE ROUTINES ARE HANDED -- the fifth rule's own analysis, run with that
+            # statement's summaries and that bound, at the calls of the bodies that take a reference, give a block up
+            # or free (`own_args`). Without one (the lists were not stated as one proposition): the two columns
+            if loop is None:
+                body += (f"Definition BOTH : list nat * list nat := Eval vm_compute in ({expr}).\n"
+                         "Eval vm_compute in (1039, fst BOTH).\nEval vm_compute in (1042, snd BOTH).\n")
+            else:
+                body += (f"Definition ALL : list nat * list nat * list nat := Eval vm_compute in ({expr}).\n"
+                         "Eval vm_compute in (1039, fst (fst ALL)).\nEval vm_compute in (1042, snd (fst ALL)).\n"
+                         "Eval vm_compute in (1043, snd ALL).\n")
             # THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES IS THE ONE THE HEAP'S START IS SAID OF: the module's start
             # is a heap in the invariant with THAT function as its allocator (proofs/GuardPartHeapStart.v's `start_ok`)
             body += f"Eval vm_compute in (1041, start_ok {g}.wasm {al}).\n"
