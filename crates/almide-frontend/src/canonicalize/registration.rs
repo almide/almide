@@ -568,6 +568,11 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
     if let Some(sibling) = sibling {
         env.caller_package_fns.insert(sym(&key), sibling);
     }
+    // The store rules (E123, E124) read their attributes off the fns a
+    // program loaded; a program that loaded none skips the walk.
+    if attrs.iter().any(|a| crate::check::STORE_RULE_ATTRS.contains(&a.name.as_str())) {
+        env.has_store_rule_fns = true;
+    }
     env.functions.insert(sym(&key), FnSig { params: ptys, ret, is_effect, generics: gnames, structural_bounds: sb, protocol_bounds: pb, protocol_bound_args: pba, mut_params });
     match crate::deprecation::parse(attrs) {
         Ok(Some(dep)) => { env.deprecations.insert(sym(&key), dep); }

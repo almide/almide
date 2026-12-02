@@ -31,6 +31,10 @@ const CALLER_PACKAGE_ATTR: &str = "caller_package";
 const KEY_READ_ATTR: &str = "key_read";
 const KEY_OVERWRITE_ATTR: &str = "key_overwrite";
 
+/// The attributes these rules read. Registration notes whether any loaded fn
+/// carries one (`TypeEnv::has_store_rule_fns`).
+pub const STORE_RULE_ATTRS: [&str; 4] = [STORE_NAME_ATTR, CALLER_PACKAGE_ATTR, KEY_READ_ATTR, KEY_OVERWRITE_ATTR];
+
 /// Why a literal is not a store name, or none.
 fn store_name_refusal(value: &str) -> Option<String> {
     let label = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
@@ -168,6 +172,10 @@ struct KeyUse {
 
 impl Checker {
     pub(crate) fn check_store_rules(&mut self, program: &ast::Program) {
+        // No loaded fn declares a store rule: nothing to walk for.
+        if !self.env.has_store_rule_fns {
+            return;
+        }
         let mut found: Vec<Diagnostic> = Vec::new();
         self.check_store_names(program, &mut found);
         for body in each_body(program) {

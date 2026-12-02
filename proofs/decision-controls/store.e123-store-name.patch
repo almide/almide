@@ -1,12 +1,12 @@
 # Negative control of store.e123-store-name (proofs/decision-sites.toml): a store named by a computed text, by a literal outside the shape, or through kv.store named as a value is admitted
 # control_test: tests/kv_store_rules_test.rs::novel_a_store_name_that_is_not_a_literal_of_the_shape_is_refused
 diff --git a/crates/almide-frontend/src/check/store_rules.rs b/crates/almide-frontend/src/check/store_rules.rs
-index 9510f9a..f709848 100644
+index 5c764b9..aa0f6a4 100644
 --- a/crates/almide-frontend/src/check/store_rules.rs
 +++ b/crates/almide-frontend/src/check/store_rules.rs
-@@ -169,7 +169,7 @@ struct KeyUse {
- impl Checker {
-     pub(crate) fn check_store_rules(&mut self, program: &ast::Program) {
+@@ -177,7 +177,7 @@ impl Checker {
+             return;
+         }
          let mut found: Vec<Diagnostic> = Vec::new();
 -        self.check_store_names(program, &mut found);
 +        if false { self.check_store_names(program, &mut found); }

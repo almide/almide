@@ -276,6 +276,10 @@ pub struct TypeEnv {
     /// resolved to, so a user module that shares a stdlib module's name is
     /// judged by its own; the attribute is the stdlib's alone (E085).
     pub caller_package_fns: std::collections::HashMap<Sym, Sym>,
+    /// Some registered fn carries a store-rule attribute (`@store_name`,
+    /// `@caller_package`, `@key_read`, `@key_overwrite`): `check/store_rules.rs`
+    /// walks a program only then.
+    pub has_store_rule_fns: bool,
     /// Types that implement the Eq protocol (via `deriving Eq`)
     pub eq_types: std::collections::HashSet<Sym>,
     /// Structural bounds for generic type parameters: TypeVar name → OpenRecord constraint
@@ -415,6 +419,7 @@ impl TypeEnv {
             stdlib_preregistered_types: std::collections::HashSet::new(),
             input_sinks: std::collections::HashMap::new(),
             caller_package_fns: std::collections::HashMap::new(),
+            has_store_rule_fns: false,
             eq_types: std::collections::HashSet::new(),
             structural_bounds: std::collections::HashMap::new(),
             generic_protocol_bounds: std::collections::HashMap::new(),

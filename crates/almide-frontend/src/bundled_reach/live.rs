@@ -144,6 +144,7 @@ pub fn live_bundled<'a>(
     let mut reach = Reach {
         reached: cands.iter().map(|c| !c.auto).collect(),
         entered: vec![false; cands.len()],
+        lowered: vec![Vec::new(); cands.len()],
         host_entered: vec![false; rows.len()],
         cands,
         rows,
@@ -195,6 +196,26 @@ struct Reach<'p> {
     admit: &'p dyn Fn(&str) -> bool,
     /// The program declares a `test`.
     has_tests: bool,
+    /// Per candidate, once entered: its `@caller_package` functions with the
+    /// sibling each names (`(declaring, sibling)`); empty for nearly every
+    /// module, and read once, so the fixpoint asks in constant time.
+    lowered: Vec<Vec<(&'p str, &'p str)>>,
+}
+
+/// The `(declaring fn, sibling)` pairs of a module's `@caller_package("<sibling>")`
+/// declarations.
+fn caller_package_siblings(prog: &Program) -> Vec<(&str, &str)> {
+    prog.decls
+        .iter()
+        .filter_map(|d| {
+            let Decl::Fn { name, attrs, .. } = d else { return None };
+            let attr = attrs.iter().find(|a| a.name.as_str() == "caller_package")?;
+            attr.args.iter().find_map(|x| match &x.value {
+                almide_lang::ast::AttrValue::String { value } => Some((name.as_str(), value.as_str())),
+                _ => None,
+            })
+        })
+        .collect()
 }
 
 impl<'p> Reach<'p> {
@@ -219,6 +240,7 @@ impl<'p> Reach<'p> {
                 None => auto_program(name),
             };
             self.cands[i].prog = Some(prog);
+            self.lowered[i] = caller_package_siblings(prog);
             self.live.entry(name.to_string()).or_default();
             let (fns, rest): (Vec<&'p Decl>, Vec<&'p Decl>) =
                 prog.decls.iter().chain(prog.imports.iter()).partition(|d| matches!(d, Decl::Fn { .. }));
@@ -275,17 +297,12 @@ impl<'p> Reach<'p> {
     /// (`lower/calls_caller_package.rs`). Read off the declaration, so a new
     /// `@caller_package` function needs no row anywhere.
     fn lowered_from_live(&self, i: usize, d: &Decl) -> bool {
-        let c = &self.cands[i];
-        let (Some(name), Some(prog), Some(live)) = (decl_name(d), c.prog, self.live.get(c.name)) else { return false };
-        prog.decls.iter().any(|t| match t {
-            Decl::Fn { name: declaring, attrs, .. } => {
-                live.contains(declaring.as_str())
-                    && attrs.iter().filter(|a| a.name.as_str() == "caller_package").any(|a| {
-                        a.args.iter().any(|x| matches!(&x.value, almide_lang::ast::AttrValue::String { value } if value == name))
-                    })
-            }
-            _ => false,
-        })
+        let siblings = &self.lowered[i];
+        if siblings.is_empty() {
+            return false;
+        }
+        let (Some(name), Some(live)) = (decl_name(d), self.live.get(self.cands[i].name)) else { return false };
+        siblings.iter().any(|(declaring, sibling)| *sibling == name && live.contains(*declaring))
     }
 
     fn make_live(&mut self, i: usize, d: &'p Decl) {
