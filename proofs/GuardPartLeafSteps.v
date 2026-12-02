@@ -1,5 +1,6 @@
-(* Almide trust spine — THE LEAVES THAT ARE STEPS WITH NO PREMISE: a
-   `global.set` of a global that is not the frontier's.
+(* Almide trust spine — THE LEAVES THAT ARE STEPS: a `global.set` of a global
+   that is not the frontier's (no premise), and a write into the payload of a
+   live object of the list (the premise: where its bytes lie).
 
    GuardPartLeaves.v's `mfun_leaves` hands the question "is the code a
    sequence of steps of the chain" on to the code's leaves, one at a time: a
@@ -28,9 +29,21 @@
                      whatever state a chain has come to, is a step of the
                      chain -- by `mfun_leaves`, leaf by leaf.
 
-   NOT SAID: anything of a store, of `memory.copy` or `memory.fill` (where
-   they write is no reading of one instruction: it is what a rule on the path
-   to it would have to say), or of a `global.set` of the frontier's global
+     write_step      a store, a copy or a fill whose bytes lie in the
+                     PAYLOAD of an object of the list (twelve past its
+                     pointer, through its capacity), taken from wherever a
+                     chain that started in a world has come: a step of the
+                     chain (`CFIn`), the object after it a live block of
+                     which nothing more is said. What the instruction leaves
+                     alone is proved, not asked (GuardWrites.v's
+                     `pstep1_mem`, and the world: a live block is at or
+                     above the base, a static string under it).
+
+   NOT SAID: WHERE the bytes of a store, a copy or a fill of the code lie
+   (that is no reading of one instruction: it is what a rule on the path to
+   it would have to say, and `write_step` takes it as its premise); anything
+   of a write of a header word (the count, the length, the capacity); or of
+   a `global.set` of the frontier's global
    (GuardPartHeapWorld.v's `CFBump` and `CFRaise` say what such code may
    leave, and take it as given); that the global set is one the module
    declares (the reference run's globals are every index). *)
@@ -179,7 +192,70 @@ Example ex_gsets_only :
   map (fun ft => gsets_only 1 (snd ft)) (module_trees ex_gs_mod) = [true; false].
 Proof. vm_compute. reflexivity. Qed.
 
+(* ══ A WRITE INTO A LIVE OBJECT'S BLOCK, PAST ITS HEADER ══════════════════ *)
+
+(* A store, a copy or a fill whose bytes (GuardWrites.v's `wrange`: read of
+   the stack the instruction is come to with) lie in the PAYLOAD of an object
+   of the list -- from twelve past its pointer through the bytes its capacity
+   word counts -- is a step of the chain, from wherever a chain that started
+   in a world has come: the object is after a live block of which nothing more
+   is said (GuardPartHeapWorld.v's `CFIn`), and every other object is what it
+   was. No premise is left of what the instruction leaves alone: that is
+   GuardWrites.v's `pstep1_mem` and the world the chain has come to (a live
+   block lies at or above the heap's base, a static string under it).
+
+   WHAT IS ASKED IS WHERE THE BYTES LIE. That an address the code computes is
+   such an address is the premise here: the yardstick's fifth rule says of a
+   store "within twelve and n bytes past what the allocator answered in this
+   execution", and nothing here joins that statement to this one. And a write
+   of a header word (the count, the length, the capacity) is none of these. *)
+Theorem write_step : forall wasm al ta gl,
+  tab (module_trees wasm) al = Some ta -> GuardPartAllocTree.first_gget ta = Some gl ->
+  forall uo bo tbl Env Tgt, GuardFreeRun.clz_means uo ->
+  forall B mem glo os L F, world B L F mem (u32 (glo gl)) os ->
+  forall os1 i (s s' : cst) o lo n,
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 ->
+    pstep1 uo bo i s = Some s' -> wrange i (cstk s) = Some (lo, n) ->
+    In o os1 -> olive o = true ->
+    u32 (optr o) + 12 <= lo -> lo + n <= u32 (optr o) + 12 + word (cmem s) (u32 (optr o) + 8) ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') (OBlk (optr o) :: others (optr o) os1).
+Proof.
+  intros wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' o lo n Hc Hp Hw Hin Hlive Hlo Hhi.
+  destruct (module_calls_world wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os _ _ _ Hc L F W)
+    as (L1 & F1 & Inv & _ & _ & Hos).
+  destruct Inv as (_ & _ & _ & Hocc & _).
+  (* the object's block lies at or above the base *)
+  assert (HB : B <= u32 (optr o)).
+  { pose proof (Hos o Hin) as Ho. destruct o as [t c | l bs | l bs | q]; cbn [olive] in Hlive; try discriminate Hlive;
+      cbn [obj_ok optr] in Ho |- *.
+    - destruct Ho as (ct & Hl & _). destruct (Hocc _ (or_introl Hl)) as (_ & Bb & _). exact Bb.
+    - destruct Ho as (cl & Hl & _). destruct (Hocc _ (or_introl Hl)) as (_ & Bb & _). exact Bb.
+    - destruct Ho as (cq & Hl). destruct (Hocc _ (or_introl Hl)) as (_ & Bb & _). exact Bb. }
+  (* a byte outside the instruction's bytes is what it was *)
+  assert (Hout : forall x, ~ (lo <= x < lo + n) -> cmem s' x = cmem s x).
+  { intros x Hx. apply (pstep1_mem uo bo i s s' Hp). intros lo' n' E. rewrite Hw in E. injection E as <- <-. exact Hx. }
+  (* the globals are what they were *)
+  assert (Eg : cglo s' = cglo s).
+  { destruct i as [ | l0 | l0 | l0 | g0 | g0 | z | z | op | op | op off | op off | | | | ]; cbn [wrange] in Hw;
+      try discriminate Hw; cbn [pstep1] in Hp.
+    all: destruct (cstk s) as [|v1 st]; cbv beta iota in Hp; try discriminate Hp.
+    all: destruct st as [|v2 st]; cbv beta iota in Hp; try discriminate Hp.
+    - injection Hp as <-. reflexivity.
+    - destruct st as [|v3 st]; [discriminate Hp |]. injection Hp as <-. reflexivity.
+    - destruct st as [|v3 st]; [discriminate Hp |]. injection Hp as <-. reflexivity. }
+  rewrite Eg.
+  apply (CFIn uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 (cmem s') (cglo s) o Hc).
+  - reflexivity.
+  - intros g _. reflexivity.
+  - exact Hin.
+  - exact Hlive.
+  - intros x _ _ Hx. apply Hout. lia.
+  - intros l bs x Hs Hx. apply Hout.
+    pose proof (Hos _ Hs) as Ho. cbn [obj_ok] in Ho. destruct Ho as (_ & Hend & _). lia.
+Qed.
+
 Print Assumptions set_not_never.
 Print Assumptions gset_step.
+Print Assumptions write_step.
 Print Assumptions calls_gsets_only.
 Print Assumptions ex_gsets_only.
