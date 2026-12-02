@@ -1310,6 +1310,80 @@ def main():
     spread("the recorded column, with position only", by_access & recorded, per_rec, have)
     print(f"   ({len(have)} of the {len(labels)} program(s) have a recorded function with a load or store)")
 
+    # ── THE STORES, by the rule that accepts them (in no table above; no number above is changed) ──
+    # Every store of the corpus is put in ONE row (who holds it) and ONE column (the first rule of the list below
+    # that accepted a statement about it). The columns are named by WHERE the rule places the store, which is what
+    # a step of the chain of proofs/GuardPartHeapWorld.v would have to be for that store. That naming is this
+    # script's reading: no theorem says a store of a column IS such a step.
+    HOW = ["in a block the allocator answered in this execution, within its size (the fifth rule's S)",
+           "a header word of a block the allocator left (the fifth rule's F; a fresh block's header)",
+           "a header word of a block a local holds (the fifth rule's P or M; header words; a parameter's copy)",
+           "a constant address under the heap (constant addresses, through calls too; the fifth rule's C)",
+           "a block's payload, by a window, a fresh block, a loop or a path",
+           "a located field (position only)",
+           "the fifth rule, another kind of source (X, N)",
+           "NO RULE"]
+    SHAPE = ["a block of the list after `CFAlloc`: its contents `CFIn`/`CFSet`, its count word `CFCount`; its capacity word: no step",
+             "the same block: count word `CFCount`, length word `CFSet`; its capacity word: no step",
+             "a block of the list if the local holds one: `CFCount`, `CFSet`; its capacity word: no step",
+             "`CFOff`, when the address is no free list's head (48..99) and not the word at 12",
+             "`CFIn` / `CFSet` of the block, if it is of the list",
+             "`CFIn` of the block, if it is of the list",
+             "not read as a step",
+             "not read as a step"]
+    stores = sorted(k for k, v in kind.items() if v == "store")
+    pf = locals().get("part_fns") or {}
+    routine = set().union(*pf.values()) if pf else set()
+    fam = locals().get("fam_fns") or set()
+    sp = judged(TREE_PROV)
+    tf_, th_, ts_, tp_ = judged(TREE_FRESH), judged(TREE_HEADER), judged(TREE_STATIC), judged(TREE_PATH)
+
+    def who(k):
+        c = cls[k]
+        if c.startswith("proven:"):
+            return "a routine of the spine (its body proven)"
+        if (k[0], k[1]) in routine:
+            return "a routine with a theorem of its body"
+        if c == "release" or (k[0], k[1]) in fam:
+            return "a release function"
+        return f"code ({c})"
+
+    def how(k):
+        pk = prov_kind.get(k, "?") if k in sp else None
+        if pk == "S":
+            return 0
+        if pk == "F" or k in tf_ or (k in J["header words"] and header_base.get(k) == "alloc"):
+            return 1
+        if pk in ("P", "M") or k in th_ or k in J["header words"]:
+            return 2
+        if pk == "C" or k in J["constant addresses"] or k in ts_:
+            return 3
+        if k in J["windows"] or k in J["fresh blocks"] or k in J["loops"] or k in J["paths"] or k in tp_:
+            return 4
+        if k in J["fields"]:
+            return 5
+        if pk is not None:
+            return 6
+        return 7
+
+    tab = collections.Counter((who(k), how(k)) for k in stores)
+    whos = sorted({w for w, _h in tab}, key=lambda w: (not w.startswith("code"), w))
+    print(f"\n== THE STORES, by the first rule that accepts a statement about them (in no table above): "
+          f"{len(stores)} store(s)")
+    for i, (h, sh) in enumerate(zip(HOW, SHAPE)):
+        print(f"   column {i}: {h} -- as a step of the chain: {sh}")
+    print(f"   {'':<44} " + " ".join(f"{i:>7}" for i in range(len(HOW))) + f" {'all':>8}")
+    for w in whos:
+        row = [tab[(w, i)] for i in range(len(HOW))]
+        print(f"   {w:<44} " + " ".join(f"{v:>7}" for v in row) + f" {sum(row):>8}")
+    code = [sum(tab[(w, i)] for w in whos if w.startswith("code")) for i in range(len(HOW))]
+    print(f"   {'code, together':<44} " + " ".join(f"{v:>7}" for v in code) + f" {sum(code):>8}")
+    if sum(code):
+        print(f"   of the {sum(code)} store(s) of code: placed by a rule that names a block or a constant (columns 0 to 5) "
+              f"{sum(code[:6])} ({pct(sum(code[:6]), sum(code))}); by no rule {code[7]} ({pct(code[7], sum(code))}). "
+              f"A store placed is NOT thereby a step of the chain: the block must be of the list, and a capacity word "
+              f"is no step. This table bounds from above what the chain's code steps could reach.")
+
 
 if __name__ == "__main__":
     main()
