@@ -174,6 +174,13 @@ def answers(d, goal):
         ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
         if len(ns) == 5:
             out[("closed", 0)] = tuple(ns)
+    # GuardPartShareAsk.v's `guards_of`, three numbers for each of the room-keeping routines, the pushes, the puts:
+    # their calls, those under the question "is this mine alone" still standing, those handed the local asked about
+    got = re.search(r"=\(1038,\[([^\]]*)\]\):", text)
+    if got:
+        ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
+        if len(ns) == 9:
+            out[("guard", 0)] = tuple(ns)
     # GuardPartReadOnly.v's counts: the trees that only read, the calls of one of them, the calls in all
     got = re.search(r"=\(1034,\((\d+)(?:%nat)?,\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)\):", text)
     if got:
@@ -226,6 +233,11 @@ def main():
             tot[("calls", "modules")] += 1
             for i, v in enumerate(by):
                 tot[("calls", i)] += v
+        gz = ans.get(("guard", 0))
+        if gz:
+            tot[("guard", "modules")] += 1
+            for i, v in enumerate(gz):
+                tot[("guard", i)] += v
         cz = ans.get(("closed", 0))
         if cz:
             tot[("closed", "modules")] += 1
@@ -390,6 +402,18 @@ def main():
           f"{L[1]} store(s), {L[2]} `memory.copy`/`memory.fill` and {L[3]} `global.set`(s) of the frontier's global "
           "are steps the chain takes AS GIVEN (no theorem says a store of the code is a step: it is `mfun_leaves`' "
           f"premise), and {code_c[5]} call(s) are of a function without a tree")
+    GZ = [tot[("guard", i)] for i in range(9)]
+    print("   and IS A ROUTINE THAT WRITES IN PLACE CALLED UNDER THE QUESTION `IS THIS MINE ALONE` (proofs/GuardPartShareAsk.v, "
+          f"`guards_of`, in {tot[('guard', 'modules')]} module(s): the calls, in every tree, of the functions the heap "
+          "lists answer `true` for, that lie in the THEN arm of an `if` asked right after `local.get p; global.get g; "
+          "i32.ge_u; local.get p; i32.load 0; i32.const 1; i32.eq; i32.and` -- the address at or above a global and the "
+          "count word one -- with no store, copy, fill, `global.set`, call, `memory.grow` or set of `p` before the call "
+          "in the arm): "
+          f"the routine that keeps room, {GZ[1]} of {GZ[0]} call(s)" + (f" ({100.0 * GZ[1] / GZ[0]:.1f}%)" if GZ[0] else "")
+          + f", {GZ[2]} of them handed that local first; the push, {GZ[4]} of {GZ[3]} call(s); the put, {GZ[7]} of "
+          f"{GZ[6]} call(s). NUMBERS: no theorem says the run comes to such a call with the count one. The push's and "
+          "the put's own trees read neither the count nor a global (proofs/GuardPartShareRead.v), the room-keeping "
+          "routine's reads both")
     Z = [tot[("closed", i)] for i in range(5)]
     print("   and THE FUNCTIONS EVERY LEAF OF WHICH HAS A STEP (proofs/GuardPartOnce.v, `closed_by`, in "
           f"{tot[('closed', 'modules')]} module(s): a tree that is no routine's, asks no `memory.grow`, whose writing "

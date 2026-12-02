@@ -82,6 +82,11 @@
    call the chain says nothing of (an import -- the host's function -- or a
    body the kernel reads no tree for).
 
+   `a_guard` is nine counts (GuardPartShareAsk.v's `guards_of`): the calls of
+   the routines that keep room, of the pushes and of the puts, and how many
+   of them lie under the question "is the block in this local at or above a
+   global, and its count one" with nothing between that could undo it.
+
    `a_closed` is five counts (`closed_by`): the trees that are no routine's,
    those of them every leaf of which has a step (to a depth of eight calls:
    no store, copy, fill or frontier set of its own, no `memory.grow`, no call
@@ -145,7 +150,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
   GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
   GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapFree GuardPartHeapWorld GuardPartReadOnly GuardPartLeaves
-  GuardPartOwnShape.
+  GuardPartOwnShape GuardPartShareAsk.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -186,7 +191,8 @@ Record answers : Type := mkA {
   a_reads : nat * (nat * nat);
   a_calls : list nat;
   a_leaves : list nat;
-  a_closed : list nat
+  a_closed : list nat;
+  a_guard : list nat
 }.
 
 Section Once.
@@ -617,7 +623,8 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)) (call_counts MT)
       (calls_with MT sh five)
       (leaves_with MT sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc))
-      (closed_with MT wasm sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc)).
+      (closed_with MT wasm sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc))
+      (guards_of MT (trues_r hr) ++ guards_of MT (trues_p hp) ++ guards_of MT (trues_m hm)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -715,6 +722,19 @@ Theorem all_closed : forall wasm q,
       (parts_m (msets_heap wasm (q_mset q)) ++ parts_p (push8s_heap wasm (q_push8 q))
        ++ parts_r (resvs_heap wasm (q_resv q)) ++ parts_n (mnews_heap wasm (q_mnew q))
        ++ parts_c (concats_heap wasm (q_concat q))).
+Proof. reflexivity. Qed.
+
+(* Nine counts (GuardPartShareAsk.v's `guards_of`, three for each): of the
+   calls, in every tree of the module, of the routines that keep room, of the
+   pushes and of the puts -- the functions the heap lists answer `true` for --
+   how many there are, how many lie under the question "is this mine alone"
+   still standing, and how many of those are handed the local asked about.
+   Numbers; nothing is proved of them. *)
+Theorem all_guard : forall wasm q,
+  a_guard (all_of wasm q)
+  = guards_of (module_trees wasm) (trues_r (resvs_heap wasm (q_resv q)))
+    ++ guards_of (module_trees wasm) (trues_p (push8s_heap wasm (q_push8 q)))
+    ++ guards_of (module_trees wasm) (trues_m (msets_heap wasm (q_mset q))).
 Proof. reflexivity. Qed.
 
 (* A function of a round's list: its tree asks no `memory.grow`, writes only
@@ -1002,6 +1022,7 @@ Print Assumptions all_reads.
 Print Assumptions all_calls.
 Print Assumptions all_leaves.
 Print Assumptions all_closed.
+Print Assumptions all_guard.
 Print Assumptions clo_round_in.
 Print Assumptions ex_closed.
 Print Assumptions bump_len.

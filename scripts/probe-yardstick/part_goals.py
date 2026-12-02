@@ -665,7 +665,7 @@ def write(path, data, cs):
                               (1025, "a_mnewheap"), (1026, "a_concatheap"), (1027, "a_roomask"),
                               (1028, "a_roomcount"), (1029, "a_start"), (1030, "a_bodies"), (1031, "a_room"),
                               (1032, "a_inc"), (1033, "a_floor"), (1034, "a_reads"), (1035, "a_calls"),
-                              (1036, "a_leaves"), (1037, "a_closed")):
+                              (1036, "a_leaves"), (1037, "a_closed"), (1038, "a_guard")):
             o.write(f"Eval vm_compute in ({number}, {field} ANS).\n")
 
 
