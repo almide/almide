@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# THREE FAMILIES OF STATEMENTS THAT REQUIRE A MODULE'S OTHER COMPILED STATEMENTS.
+# FOUR FAMILIES OF STATEMENTS THAT REQUIRE A MODULE'S OTHER COMPILED STATEMENTS.
 #
 #   scripts/probe-kinds.sh <dir> [<seconds the kernel may take in all>]
 #
@@ -37,6 +37,14 @@
 #     reads which modules to ask from those answers) and asked with what is left of the clock.
 #     ref_verdicts.py sums.
 #
+# (4) A CALLER'S EXECUTION THROUGH ITS CALLEES, COMPUTED (call_goals.py, CW_<n>.v; proofs/GuardPartCallRun.v).
+#     Per module: of each listed function that calls functions of the shape of (3) or of the wider shape -- a
+#     first test of the tree alone picks which are asked --, the kernel computes the execution of (3) with the
+#     premises of proofs/GuardPartTrailCall.v's `own_call_chain`, those along each called function's own
+#     execution among them; `call_runs_closed` says of each that runs so to a state, with no premise left and
+#     NONE ASKED OF THE STATE A CALLED FUNCTION IS ENTERED IN, that the state is one of the chain. Asked last,
+#     with what is left of the clock. call_verdicts.py sums.
+#
 # A statement that stands on an assumption, or a module where two statements disagree, is written to
 # <dir>/kind-verdicts.rc and does NOT stop this script: the run that calls it sums first.
 #
@@ -62,12 +70,13 @@ export LIMIT_KIND="${KIND_GOAL_SECONDS:-120}"
 [ -f proofs/GuardPartOwnRun.vo ] || { echo "proofs/GuardPartOwnRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartRefRun.vo ] || { echo "proofs/GuardPartRefRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartWithinRun.vo ] || { echo "proofs/GuardPartWithinRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
+[ -f proofs/GuardPartCallRun.vo ] || { echo "proofs/GuardPartCallRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -s "$OUT/prov/index.tsv" ] || { echo "$OUT/prov/index.tsv is not there: no statement of the fifth rule was written in this job"; exit 1; }
 # KIND_HEAP=<the kept modules' directory>: a run WITHOUT statements of the routines. The statements of (2) then
 # hand the kernel the tool's candidates for the five routines and the kernel computes the five heap lists of
 # them itself (kind_goals.py --heap; proofs/GuardPartOnce.v's `own_trio_heap`), and no number is compared with
 # a statement of the routines (there is none).
-mkdir -p "$OUT/run" "$OUT/kind" "$OUT/ref" "$OUT/part"
+mkdir -p "$OUT/run" "$OUT/kind" "$OUT/ref" "$OUT/call" "$OUT/part"
 python3 -I "$YARD/run_goals.py" "$OUT/prov" "$OUT/run" | sed 's/^/   /' || exit 1
 if [ -n "${KIND_HEAP:-}" ]; then
   python3 -I "$YARD/kind_goals.py" "$OUT/prov" - "$OUT/kind" --heap "$ROOT/scripts/probe-path-rule" "$KIND_HEAP" | sed 's/^/   /' || exit 1
@@ -79,7 +88,7 @@ fi
 one() {
   local v="$1" c t1 rc limit
   c="${v%.v}"
-  case "$(basename "$v")" in RV_*|RW_*) limit="$LIMIT_RUN" ;; *) limit="$LIMIT_KIND" ;; esac
+  case "$(basename "$v")" in RV_*|RW_*|CW_*) limit="$LIMIT_RUN" ;; *) limit="$LIMIT_KIND" ;; esac
   t1=$(date +%s)
   # the two families' compiled statements are libraries without a prefix: their directories map to the empty one
   timeout "$limit" coqc -noglob -Q "$PROOFS" AlmideTrust -Q "$OUT/prov" "" -Q "$OUT/part" "" "$v" > "$c.log" 2>&1
@@ -93,7 +102,10 @@ every() {
 thirds() {
   find "$OUT/ref" -maxdepth 1 -name 'RW_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 }
-export -f one every thirds
+fourths() {
+  find "$OUT/call" -maxdepth 1 -name 'CW_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+}
+export -f one every thirds fourths
 
 t0=$(date +%s)
 timeout "$BUDGET" bash -c every; trc=$?
@@ -102,15 +114,22 @@ python3 -I "$YARD/ref_goals.py" "$OUT/kind" "$OUT/prov" "$OUT/ref" | sed 's/^/  
 left=$(( BUDGET - ( $(date +%s) - t0 ) ))
 trc3=0
 if [ "$left" -ge 30 ]; then timeout "$left" bash -c thirds; trc3=$?; else trc3=124; fi
-echo "== the kernel answered in $(( $(date +%s) - t0 )) s (the step's clock: $BUDGET s$([ "$trc" -eq 124 ] || [ "$trc3" -eq 124 ] && echo '; IT RAN OUT: the statements not answered are counted so below'))"
+# the fourth family: every module with a stated proposition, with what is left of the clock
+python3 -I "$YARD/call_goals.py" "$OUT/prov" "$OUT/call" | sed 's/^/   /' || exit 1
+left=$(( BUDGET - ( $(date +%s) - t0 ) ))
+trc4=0
+if [ "$left" -ge 30 ]; then timeout "$left" bash -c fourths; trc4=$?; else trc4=124; fi
+echo "== the kernel answered in $(( $(date +%s) - t0 )) s (the step's clock: $BUDGET s$([ "$trc" -eq 124 ] || [ "$trc3" -eq 124 ] || [ "$trc4" -eq 124 ] && echo '; IT RAN OUT: the statements not answered are counted so below'))"
 python3 -I "$YARD/run_verdicts.py" "$OUT/run" "$OUT/prov"; rrc=$?
 if [ -n "${KIND_HEAP:-}" ]; then python3 -I "$YARD/kind_verdicts.py" "$OUT/kind" "$OUT/prov"; krc=$?
 else python3 -I "$YARD/kind_verdicts.py" "$OUT/kind" "$OUT/prov" "$OUT/part"; krc=$?; fi
 python3 -I "$YARD/ref_verdicts.py" "$OUT/ref"; frc=$?
-( cd "$OUT" && tar -czf kind-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' run kind ref ) || exit 1
+python3 -I "$YARD/call_verdicts.py" "$OUT/call"; crc=$?
+( cd "$OUT" && tar -czf kind-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' run kind ref call ) || exit 1
 echo "   kind-answers.tgz: $(du -k "$OUT/kind-answers.tgz" | cut -f1) KB"
 vrc=$(( rrc > krc ? rrc : krc ))
 vrc=$(( vrc > frc ? vrc : frc ))
+vrc=$(( vrc > crc ? vrc : crc ))
 echo "$vrc" > "$OUT/kind-verdicts.rc"
-[ "$vrc" -eq 0 ] || echo "!! A STATEMENT STANDS ON AN ASSUMPTION, OR TWO STATEMENTS OF A MODULE DISAGREE (run_verdicts.py answered $rrc, kind_verdicts.py $krc, ref_verdicts.py $frc): the run fails at its last step"
+[ "$vrc" -eq 0 ] || echo "!! A STATEMENT STANDS ON AN ASSUMPTION, OR TWO STATEMENTS OF A MODULE DISAGREE (run_verdicts.py answered $rrc, kind_verdicts.py $krc, ref_verdicts.py $frc, call_verdicts.py $crc): the run fails at its last step"
 exit 0

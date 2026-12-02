@@ -3,7 +3,7 @@ name: Probe — the module statements asked again, then the computed executions 
 # without its two longest steps: the statements of the routines (some three hours of the kernel)
 # and of the release family are NOT written or asked here. The module statements (PV_) are written
 # again with THIS revision's rule and asked of the kept modules; the routine files are compiled; and
-# the three families of scripts/probe-kinds.sh are asked -- the second with the five heap lists
+# the four families of scripts/probe-kinds.sh are asked -- the second with the five heap lists
 # computed in each statement (`KIND_HEAP`), there being no statement of the routines to read them of.
 on:
   push:
@@ -148,7 +148,7 @@ jobs:
       - name: No computed execution stands on an assumption, and the statements of a module agree
         run: |
           rc="$(cat "$RUNNER_TEMP/yard/kind-verdicts.rc" 2>/dev/null || echo "not asked")"
-          echo "== the computed executions and the fifth rule's lists against the kinds (scripts/probe-yardstick/run_verdicts.py, kind_verdicts.py, ref_verdicts.py): $rc"
+          echo "== the computed executions and the fifth rule's lists against the kinds (scripts/probe-yardstick/run_verdicts.py, kind_verdicts.py, ref_verdicts.py, call_verdicts.py): $rc"
           [ "$rc" = "0" ] || [ "$rc" = "not asked" ] || { echo "a statement stands on an assumption or printed no list, or two statements of a module give different numbers for the same thing: the sums above are printed, the run is failed"; exit 1; }
       - name: Upload the kinds' answers
         if: always()

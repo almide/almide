@@ -159,7 +159,7 @@ jobs:
       - name: No computed execution stands on an assumption, and the statements of a module agree
         run: |
           rc="$(cat "$RUNNER_TEMP/yard/kind-verdicts.rc" 2>/dev/null || echo "not asked")"
-          echo "== the computed executions and the fifth rule's lists against the kinds (scripts/probe-yardstick/run_verdicts.py, kind_verdicts.py): $rc"
+          echo "== the computed executions and the fifth rule's lists against the kinds (scripts/probe-yardstick/run_verdicts.py, kind_verdicts.py, ref_verdicts.py, call_verdicts.py): $rc"
           [ "$rc" = "0" ] || [ "$rc" = "not asked" ] || { echo "a statement stands on an assumption or printed no list, or two statements of a module give different numbers for the same thing: the sums above are printed, the run is failed"; exit 1; }
       - name: Upload the routines' and the kinds' answers
         if: always()
