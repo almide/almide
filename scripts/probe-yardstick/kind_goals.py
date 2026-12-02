@@ -3,6 +3,7 @@
 
     kind_goals.py <prov dir> <part dir> <out dir>
     kind_goals.py <prov dir> - <out dir> --given <tools dir> <corpus dir>
+    kind_goals.py <prov dir> - <out dir> --heap <tools dir> <corpus dir>
 
 A module's statement of the fifth rule (<prov dir>/PV_<n>.v, compiled: prov_goals.py) holds the lists
 `ASKS` its kernel computed and accepted; its statement of the routines (<part dir>/PT_<m>.v, compiled:
@@ -24,6 +25,13 @@ routines; and `start_ok` of the allocator the fifth rule's statement names (1041
 statement states its lists as one proposition, a third column in that computation (`own_trio`), `own_args`
 (1043): what the functions that are of the wider shape but for calls of the bodies that take a reference,
 give a block up or free HAND those bodies, by the fifth rule's own analysis run at the calls.
+
+`--heap`: WITHOUT the routines' statements, and no preview. The statement hands the kernel the tool's
+candidates for the five routines (part_goals.py's `candidates`: what a statement of the routines would ask of
+them) and the kernel computes the five heap lists of them itself, in the computation of the columns
+(proofs/GuardPartOnce.v's `own_trio_heap`; `own_trio_heap_all`: the columns are those asked of the answers of
+a statement of the routines that asks the same candidates). For a run that writes no statement of the
+routines.
 
 `--given`: a PREVIEW without the routines' statements. The five routines and their parts are then THE
 TOOL'S CANDIDATES (part_goals.py's `candidates`, read from <corpus dir>/<label>.wasm), not a kernel's
@@ -72,9 +80,11 @@ def lit(xs):
 def main():
     prov, part, out = sys.argv[1], sys.argv[2], sys.argv[3]
     given = None
+    heap = False
     if len(sys.argv) > 4:
-        if sys.argv[4] != "--given" or len(sys.argv) != 7:
+        if sys.argv[4] not in ("--given", "--heap") or len(sys.argv) != 7:
             sys.exit(__doc__)
+        heap = sys.argv[4] == "--heap"
         tools, corpus = sys.argv[5], sys.argv[6]
         sys.argv[1:] = [tools]                        # part_goals.py reads its tools' directory from there
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -98,24 +108,40 @@ def main():
                 G, W, corpus = given
                 m = W.Module(f"{corpus}/{label.removesuffix('.almd')}.wasm") if os.path.exists(
                     f"{corpus}/{label.removesuffix('.almd')}.wasm") else W.Module(f"{corpus}/{label}.wasm")
-                five, parts = [], []
-                for kind, _k, f, _i, d1, d2 in G.candidates(m):
-                    if kind == "mset":
-                        five.append(f)
-                        parts += [f] + list(d1) + list(d2)      # (alloc, release, insert) + (cmp, bal, ra, rb)
-                    elif kind == "push8":
-                        five.append(f)
-                        parts += [f] + list(d1)                 # (alloc, copy, release)
-                    elif kind == "resv":
-                        five.append(f)
-                        parts += [f, d1[0], d1[1], d1[3]]       # (alloc, copy, exit, release): the exit is no part
-                    elif kind in ("mnew", "concat"):
-                        five.append(f)
-                        parts += [f, d1]
-                body += TAIL
-                expr = (f"own_both_given {g}.wasm {lit(five)} {lit(parts)} {al} {g}.ASKS" if loop is None else
-                        f"own_trio_given {g}.wasm {lit(five)} {lit(parts)} {al} {loop}%nat {g}.Sm {g}.ASKS")
-                how = "given"
+                cands = G.candidates(m)
+                if heap:
+                    def tups(rows):
+                        return "[" + "; ".join("(" + ", ".join(str(v) for v in c) + ")" for c in rows) + "]"
+                    # the five lists a statement of the routines asks its heap lists of (part_goals.py's `write`)
+                    ms = [(f,) + d1 + d2 for kd, _k, f, _i, d1, d2 in cands if kd == "mset"]
+                    p8 = [(f,) + d1 for kd, _k, f, _i, d1, _d2 in cands if kd == "push8"]
+                    rs = [(f,) + d1 + (d2,) for kd, _k, f, _i, d1, d2 in cands if kd == "resv"]
+                    mn = [(f, al_) for kd, _k, f, _i, al_, _d2 in cands if kd == "mnew"]
+                    jc = [(f, callee) for kd, _k, f, _i, callee, _park in cands if kd == "concat"]
+                    five5 = f"{tups(ms)} {tups(p8)} {tups(rs)} {tups(mn)} {tups(jc)}"
+                    body += TAIL
+                    expr = (f"own_both_heap {g}.wasm {five5} {al} {g}.ASKS" if loop is None else
+                            f"own_trio_heap {g}.wasm {five5} {al} {loop}%nat {g}.Sm {g}.ASKS")
+                    how = "heap"
+                else:
+                    five, parts = [], []
+                    for kind, _k, f, _i, d1, d2 in cands:
+                        if kind == "mset":
+                            five.append(f)
+                            parts += [f] + list(d1) + list(d2)      # (alloc, release, insert) + (cmp, bal, ra, rb)
+                        elif kind == "push8":
+                            five.append(f)
+                            parts += [f] + list(d1)                 # (alloc, copy, release)
+                        elif kind == "resv":
+                            five.append(f)
+                            parts += [f, d1[0], d1[1], d1[3]]       # (alloc, copy, exit, release): the exit is no part
+                        elif kind in ("mnew", "concat"):
+                            five.append(f)
+                            parts += [f, d1]
+                    body += TAIL
+                    expr = (f"own_both_given {g}.wasm {lit(five)} {lit(parts)} {al} {g}.ASKS" if loop is None else
+                            f"own_trio_given {g}.wasm {lit(five)} {lit(parts)} {al} {loop}%nat {g}.Sm {g}.ASKS")
+                    how = "given"
             elif label in pt:
                 t = pt[label]
                 body += (f"Require {t}.\n" + TAIL
@@ -152,7 +178,9 @@ def main():
                 o.write(body)
             idx.write(f"{goal}\t{label}\t{g}\t{how}\n")
     print(f"{n} statement(s) written: {both} of a module with both statements, {lone} of one with no statement of "
-          f"the routines" + (f", {n - both - lone} with the tool's candidates for the five routines (a preview)"
+          f"the routines" + (f", {n - both - lone} with the five heap lists computed in the statement of the tool's "
+                             f"candidates" if given and heap else
+                             f", {n - both - lone} with the tool's candidates for the five routines (a preview)"
                              if given else "")
           + f"; {skipped} compiled statement(s) of the fifth rule name no allocator and are not asked")
 

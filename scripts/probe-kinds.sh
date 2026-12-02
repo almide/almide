@@ -59,10 +59,18 @@ export LIMIT_KIND="${KIND_GOAL_SECONDS:-120}"
 [ -f proofs/GuardPartOwnRun.vo ] || { echo "proofs/GuardPartOwnRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartRefRun.vo ] || { echo "proofs/GuardPartRefRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -s "$OUT/prov/index.tsv" ] || { echo "$OUT/prov/index.tsv is not there: no statement of the fifth rule was written in this job"; exit 1; }
-[ -s "$OUT/part/index.tsv" ] || { echo "$OUT/part/index.tsv is not there: no statement of the routines was written in this job"; exit 1; }
-mkdir -p "$OUT/run" "$OUT/kind" "$OUT/ref"
+# KIND_HEAP=<the kept modules' directory>: a run WITHOUT statements of the routines. The statements of (2) then
+# hand the kernel the tool's candidates for the five routines and the kernel computes the five heap lists of
+# them itself (kind_goals.py --heap; proofs/GuardPartOnce.v's `own_trio_heap`), and no number is compared with
+# a statement of the routines (there is none).
+mkdir -p "$OUT/run" "$OUT/kind" "$OUT/ref" "$OUT/part"
 python3 -I "$YARD/run_goals.py" "$OUT/prov" "$OUT/run" | sed 's/^/   /' || exit 1
-python3 -I "$YARD/kind_goals.py" "$OUT/prov" "$OUT/part" "$OUT/kind" | sed 's/^/   /' || exit 1
+if [ -n "${KIND_HEAP:-}" ]; then
+  python3 -I "$YARD/kind_goals.py" "$OUT/prov" - "$OUT/kind" --heap "$ROOT/scripts/probe-path-rule" "$KIND_HEAP" | sed 's/^/   /' || exit 1
+else
+  [ -s "$OUT/part/index.tsv" ] || { echo "$OUT/part/index.tsv is not there: no statement of the routines was written in this job"; exit 1; }
+  python3 -I "$YARD/kind_goals.py" "$OUT/prov" "$OUT/part" "$OUT/kind" | sed 's/^/   /' || exit 1
+fi
 
 one() {
   local v="$1" c t1 rc limit
@@ -92,7 +100,8 @@ trc3=0
 if [ "$left" -ge 30 ]; then timeout "$left" bash -c thirds; trc3=$?; else trc3=124; fi
 echo "== the kernel answered in $(( $(date +%s) - t0 )) s (the step's clock: $BUDGET s$([ "$trc" -eq 124 ] || [ "$trc3" -eq 124 ] && echo '; IT RAN OUT: the statements not answered are counted so below'))"
 python3 -I "$YARD/run_verdicts.py" "$OUT/run" "$OUT/prov"; rrc=$?
-python3 -I "$YARD/kind_verdicts.py" "$OUT/kind" "$OUT/prov" "$OUT/part"; krc=$?
+if [ -n "${KIND_HEAP:-}" ]; then python3 -I "$YARD/kind_verdicts.py" "$OUT/kind" "$OUT/prov"; krc=$?
+else python3 -I "$YARD/kind_verdicts.py" "$OUT/kind" "$OUT/prov" "$OUT/part"; krc=$?; fi
 python3 -I "$YARD/ref_verdicts.py" "$OUT/ref"; frc=$?
 ( cd "$OUT" && tar -czf kind-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' run kind ref ) || exit 1
 echo "   kind-answers.tgz: $(du -k "$OUT/kind-answers.tgz" | cut -f1) KB"

@@ -94,7 +94,7 @@ def main():
             tot[f"exit {rc}"] += 1
             continue
         tot["answered"] += 1
-        tot[{"given": "given", "-": "lone"}.get(how, "both")] += 1
+        tot[{"given": "given", "-": "lone", "heap": "heap"}.get(how, "both")] += 1
         so = re.search(r"=\(1041,(true|false)\)", ktext)
         tot["start asked"] += so is not None
         tot["start ok"] += so is not None and so.group(1) == "true"
@@ -151,7 +151,7 @@ def main():
             # a tree of the theorem's shape hands the reference routine parameters, and calls no other of the bodies
             if g_[30] > g_[28] or g_[31] > g_[29] or g_[31] > g_[30]:
                 bad.append("args: the trees of the shape `own_ref`")
-        if part and how not in ("given", "-"):
+        if part and how not in ("given", "-", "heap"):
             pt = read(f"{part}/{how}.log")
             closed, leaves = nums(pt, 1037, 5), nums(pt, 1036, 17)
             if closed is None or leaves is None:
@@ -173,6 +173,8 @@ def main():
           "routines holds; scripts/probe-yardstick/kind_goals.py, kind_verdicts.py)")
     print(f"   statements asked {tot['asked']}; answered {tot['answered']} (of a module with both statements "
           f"{tot['both']}; with no statement of the routines, asked with no routine of the five {tot['lone']}; "
+          f"with no statement of the routines, THE FIVE HEAP LISTS COMPUTED IN THE STATEMENT of the tool's "
+          f"candidates -- the kernel's answers, as a statement of the routines computes them {tot['heap']}; "
           f"A PREVIEW with the tool's candidates for the five routines, not a kernel's answers {tot['given']}); not "
           f"answered {tot['not answered']}"
           + "".join(f"; {n_}: {c}" for n_, c in sorted(tot.items()) if n_.startswith("exit "))

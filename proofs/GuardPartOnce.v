@@ -1266,6 +1266,53 @@ Lemma own_trio_given_args : forall wasm five parts al K Sm asks,
   snd (own_trio_given wasm five parts al K Sm asks) = own_args_given wasm parts al K Sm asks.
 Proof. reflexivity. Qed.
 
+(* THE SAME COLUMNS WITHOUT A STATEMENT OF THE ROUTINES. The five routines
+   and their parts are those of the five heap lists; a statement of the
+   routines has the kernel compute those lists among twenty-one (`all_of`).
+   Here the five are computed alone, of the candidates handed in for each
+   (the module's trees read once for the lists and the columns), and
+   `own_trio_heap_all`: with the candidates a statement of the routines asks,
+   the columns are those asked of that statement's answers. A run that
+   writes no statement of the routines asks this. *)
+Definition own_trio_heap (wasm : list Z) (mc : list mcand) (pc : list pcand8) (rc : list rcand) (nc : list ncand)
+  (cc : list (Z * Z)) (al : Z) (K : nat) (Sm : list entry) (asks : list ask) : list nat * list nat * list nat :=
+  let MT := module_trees wasm in
+  let hm := msets_heap_mt MT mc in
+  let hp := push8s_heap_mt MT pc in
+  let hr := resvs_heap_mt MT rc in
+  let hn := mnews_heap_mt MT nc in
+  let hc := concats_heap_mt MT cc in
+  let five := trues_m hm ++ trues_p hp ++ trues_r hr ++ trues_n hn ++ trues_c hc in
+  let parts := parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc in
+  let sh := shapes MT in
+  let ex := match exported_fns wasm with Some l => l | None => [] end in
+  (own_kinds_with MT sh five parts ex al asks, own_reach_with MT sh five parts ex al asks,
+   own_args_with MT sh parts ex al K Sm asks).
+
+Definition own_both_heap (wasm : list Z) (mc : list mcand) (pc : list pcand8) (rc : list rcand) (nc : list ncand)
+  (cc : list (Z * Z)) (al : Z) (asks : list ask) : list nat * list nat :=
+  let MT := module_trees wasm in
+  let hm := msets_heap_mt MT mc in
+  let hp := push8s_heap_mt MT pc in
+  let hr := resvs_heap_mt MT rc in
+  let hn := mnews_heap_mt MT nc in
+  let hc := concats_heap_mt MT cc in
+  let five := trues_m hm ++ trues_p hp ++ trues_r hr ++ trues_n hn ++ trues_c hc in
+  let parts := parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc in
+  let sh := shapes MT in
+  let ex := match exported_fns wasm with Some l => l | None => [] end in
+  (own_kinds_with MT sh five parts ex al asks, own_reach_with MT sh five parts ex al asks).
+
+Lemma own_trio_heap_all : forall wasm q al K Sm asks,
+  own_trio_heap wasm (q_mset q) (q_push8 q) (q_resv q) (q_mnew q) (q_concat q) al K Sm asks
+  = own_trio wasm (all_of wasm q) al K Sm asks.
+Proof. reflexivity. Qed.
+
+Lemma own_both_heap_all : forall wasm q al asks,
+  own_both_heap wasm (q_mset q) (q_push8 q) (q_resv q) (q_mnew q) (q_concat q) al asks
+  = own_both wasm (all_of wasm q) al asks.
+Proof. reflexivity. Qed.
+
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
 Proof. reflexivity. Qed.

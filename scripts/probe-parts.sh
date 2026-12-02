@@ -99,6 +99,11 @@ grep -n 'Closed under the global context\|Axioms:' "$OUT/coqc-part.log" | sed 's
 if grep -q 'Axioms:' "$OUT/coqc-part.log" || [ "$(grep -c 'Closed under the global context' "$OUT/coqc-part.log")" -ne 508 ]; then
   echo "an assumption is printed, or a closing theorem is missing"; tail -n 20 "$OUT/coqc-part.log"; exit 1
 fi
+# PART_COMPILE_ONLY: a run that asks no statement of the routines (the files are compiled for the steps after)
+if [ -n "${PART_COMPILE_ONLY:-}" ]; then
+  echo "== compiled only (PART_COMPILE_ONLY): no statement of the routines is written or asked in this run"
+  exit 0
+fi
 
 SPECS=()
 while IFS= read -r w; do
