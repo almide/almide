@@ -322,12 +322,46 @@ Example ex_own_wide :
   /\ own_wide 5 0 [7] [] (tf ++ [NCall 2 7 0 0]) w = false.
 Proof. repeat split; vm_compute; reflexivity. Qed.
 
-(* THIRTY NUMBERS of a module, its allocator and the lists of a statement of
-   the fifth rule: the listed functions whose tree HOLDS A STORE, by
+(* The list a statement gives a function (the first, when it lists it more
+   than once; none when it does not list it: a function that holds no load
+   and no store). *)
+Fixpoint want_for (asks : list ask) (f : Z) : list (Z * nat * list src) :=
+  match asks with
+  | [] => []
+  | a :: r => if fst (fst a) =? f then snd a else want_for r f
+  end.
+
+(* THROUGH CALLS OF FUNCTIONS OF THE SAME SHAPE, to a depth of `j`: the
+   functions whose tree has the wider shape when the functions it may call
+   are, besides the allocator, those of the depth before (at depth 0: `ro`,
+   the functions that only read). A store of such a function may then be
+   into what the statement lists as left by a call of the allocator INSIDE
+   a function it called. A COUNT ONLY: NO THEOREM IS ABOUT THIS LIST
+   (`own_wide_chain` is of the wider shape with the functions that only
+   read; an execution through a function of this list that writes is not
+   spoken of). *)
+Fixpoint comp_upto (MT : list (Z * list node)) (al gl : Z) (ta : list node) (asks : list ask) (ro : list Z)
+  (j : nat) : list Z :=
+  match j with
+  | O => ro
+  | S j' =>
+      let G := comp_upto MT al gl ta asks ro j' in
+      filter (fun f => match tab MT f with
+                       | Some tf => own_wide al gl G ta tf (want_for asks f)
+                       | None => false
+                       end) (map fst MT)
+  end.
+
+(* THIRTY-TWO NUMBERS of a module, its allocator and the lists of a statement
+   of the fifth rule: the listed functions whose tree HOLDS A STORE, by
    `fn_why` (fourteen numbers: 0 to 13; the functions that only read are
    taken to a depth of eight calls); those of them the module exports, by
-   it (fourteen more); and how many of the first and of the second have the
-   wider shape `own_wide` (two more). The first of each fourteen is
+   it (fourteen more); how many of the first and of the second have the
+   wider shape `own_wide` (two more); and how many of the first and of the
+   second have it when the functions they may call are those of `comp_upto`
+   at depth one -- the functions of the wider shape themselves, ONE CALL
+   DEEP (two more: a count no theorem is about). The first of each fourteen
+   is
    `own_count`'s third and sixth number. A function listed twice is counted
    twice. A COUNT OF SHAPES: nothing is said here of the functions counted
    under 1 to 13, and what a wider theorem would need of them is not
@@ -338,6 +372,7 @@ Definition own_why (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
   | Some ta =>
       let ro := reads_upto MT 8 in
       let ex := match exported_fns wasm with Some l => l | None => [] end in
+      let cp := match lone_gget ta with Some gl => comp_upto MT al gl ta asks ro 1 | None => [] end in
       let ws := flat_map (fun a : ask =>
                             match tab MT (fst (fst a)) with
                             | Some tf =>
@@ -347,13 +382,18 @@ Definition own_why (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
                                        match lone_gget ta with
                                        | Some gl => own_wide al gl ro ta tf (snd a)
                                        | None => false
+                                       end,
+                                       match lone_gget ta with
+                                       | Some gl => own_wide al gl cp ta tf (snd a)
+                                       | None => false
                                        end)]
                                 else []
                             | None => []
                             end) asks in
-      map (fun k => length (filter (fun w => Nat.eqb (fst (fst w)) k) ws)) (seq 0 14)
-      ++ map (fun k => length (filter (fun w => Nat.eqb (fst (fst w)) k && snd (fst w)) ws)) (seq 0 14)
-      ++ [length (filter (fun w => snd w) ws); length (filter (fun w => snd w && snd (fst w)) ws)]
+      map (fun k => length (filter (fun w => Nat.eqb (fst (fst (fst w))) k) ws)) (seq 0 14)
+      ++ map (fun k => length (filter (fun w => Nat.eqb (fst (fst (fst w))) k && snd (fst (fst w))) ws)) (seq 0 14)
+      ++ [length (filter (fun w => snd (fst w)) ws); length (filter (fun w => snd (fst w) && snd (fst (fst w))) ws);
+          length (filter (fun w => snd w) ws); length (filter (fun w => snd w && snd (fst (fst w))) ws)]
   | None => []
   end.
 

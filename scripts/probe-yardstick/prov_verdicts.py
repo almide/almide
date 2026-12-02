@@ -139,7 +139,7 @@ def main():
                     tot["own unread"] += 1
                 mw = re.search(r"=\(7791,\[([^\]]*)\]\)", text)
                 why = [int(x.replace("%nat", "")) for x in mw.group(1).split(";") if x] if mw else []
-                if len(own) == 6 and len(why) == 30:
+                if len(own) == 6 and len(why) == 32:
                     tot["why modules"] += 1
                     for k_, v in enumerate(why):
                         tot[f"why {k_}"] += v
@@ -228,6 +228,9 @@ def main():
           f"{sum(tot[f'why {14 + k_}'] for k_ in (0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))}; and THE WIDER SHAPE "
           f"(`own_wide`, computed apart: the shape, or the shape but for calls of functions that only read and "
           f"`global.set`s of globals other than the frontier's): {tot['why 28']}; exported {tot['why 29']}")
+    print(f"      and THROUGH CALLS OF FUNCTIONS OF THE WIDER SHAPE, one call deep (`comp_upto`: a function may also "
+          f"call functions of that shape, and store into what a call of the allocator inside one of them left) -- "
+          f"A COUNT NO THEOREM IS ABOUT: {tot['why 30']}; exported {tot['why 31']}")
     print("      what is proved of a function of the wider shape (proofs/GuardPartTrailWide.v's `own_wide_chain`): "
           "what `own_fun_chain` says of the shape, under the same premises (and the allocator's tree the one the "
           "heap's theorems are about: computed in the statements of the routines, not here)")
