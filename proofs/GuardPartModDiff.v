@@ -438,6 +438,124 @@ Definition where_part (l : list (Z * Z * Z)) (es efs ews : list Z) : bool :=
 Definition oob_same (l : list (Z * Z * Z)) (efs ews : list Z) : nat :=
   length (filter (fun pe => (snd pe =? 2) && (snd (fst (fst pe)) =? snd (fst pe))) (combine (combine l efs) ews)).
 
+(* ── the first access past the end of memory ──
+
+   The reference run's memory is every address. THE FIRST LOAD, STORE, COPY OR
+   FILL OF THE MODULE'S OWN EXECUTION THAT REACHES PAST `lim` BYTES -- the
+   function's own instructions and, at each call it entered, the callee's, in
+   the order they ran -- is where an engine whose memory ends there stops:
+   up to that access the two run the same. `oob_fun`: the function that access
+   is in (`None`: there is none). It reads the execution `mfun` gives; a
+   number the kernel computes, of which NOTHING IS PROVED. *)
+
+(* Whether an instruction that is not control, come to with `stk`, reads or
+   writes a byte at or past `lim`. A copy or a fill of no byte reaches past
+   it when it starts past it. *)
+Definition past (lim : Z) (i : plain) (stk : list Z) : bool :=
+  match i with
+  | QLoad op ofs =>
+      match stk with
+      | a :: _ => lim <? u32 a + ofs + match width op with Some w => w | None => 0 end
+      | _ => false
+      end
+  | QStore op ofs =>
+      match stk with
+      | _ :: a :: _ => lim <? u32 a + ofs + match width op with Some w => w | None => 0 end
+      | _ => false
+      end
+  | QCopy =>
+      match stk with
+      | n :: sr :: d :: _ => (lim <? u32 d + u32 n) || (lim <? u32 sr + u32 n)
+      | _ => false
+      end
+  | QFill =>
+      match stk with
+      | n :: _ :: d :: _ => lim <? u32 d + u32 n
+      | _ => false
+      end
+  | _ => false
+  end.
+
+Fixpoint oob_fun (E : orc) (trees : Z -> option (list node)) (lim : Z) (d fuel : nat) (path : list nat) (f : Z)
+                 (s0 : cst) : option Z :=
+  match d with
+  | O => None
+  | S d' =>
+      match mfun uo_real bo_real trees [] (fun _ => E) (fun _ _ => 0) (S d') fuel path f s0, trees f with
+      | Some (tr, _), Some tree =>
+          (fix scan (t : trace) : option Z :=
+             match t with
+             | [] => None
+             | (pos, y) :: r =>
+                 match List.find (fun qi => Nat.eqb (fst qi) pos) (plains tree) with
+                 | Some (_, i) => if past lim i (cstk y) then Some f else scan r
+                 | None =>
+                     match List.find (fun c => Nat.eqb (fst (fst (fst c))) pos) (calls tree) with
+                     | Some (_, x, np, _) =>
+                         match (if 0 <=? x
+                                then match trees x with
+                                     | Some _ => oob_fun E trees lim d' fuel (cev y :: path) x (frame np y)
+                                     | None => None
+                                     end
+                                else None) with
+                         | Some g => Some g
+                         | None => scan r
+                         end
+                     | None => scan r
+                     end
+                 end
+             end) tr
+      | _, _ => None
+      end
+  end.
+
+(* Of a list of steps, the function of the first access past `lim` in THE
+   STEP NUMBER `k` (a call: the steps before it are run to their states);
+   -1 when there is none, when a step before has no state, or when step `k`
+   is no call. *)
+Fixpoint steps_oob (E : orc) (trees : Z -> option (list node)) (lim : Z) (d fuel : nat) (steps : list sstep)
+                   (i k : Z) (res : list Z) (m g : Z -> Z) : Z :=
+  match steps with
+  | [] => -1
+  | SCall f args nres :: r =>
+      let s0 := mkC (args_loc (map (sval res) args)) [] m g 0%nat in
+      if i =? k then match oob_fun E trees lim d fuel [] f s0 with Some g0 => g0 | None => -1 end
+      else
+        match mfun uo_real bo_real trees [] (fun _ => E) (fun _ _ => 0) d fuel [] f s0 with
+        | Some (_, o) =>
+            match end_state o with
+            | Some sf => steps_oob E trees lim d fuel r (i + 1) k (res ++ firstn nres (cstk sf)) (cmem sf) (cglo sf)
+            | None => -1
+            end
+        | None => -1
+        end
+  | SStore a ofs v :: r =>
+      if i =? k then -1
+      else steps_oob E trees lim d fuel r (i + 1) k res (mstore m 4 (u32 (sval res a) + ofs) (sval res v)) g
+  | SGlo x v :: r => if i =? k then -1 else steps_oob E trees lim d fuel r (i + 1) k res m (set_glo g x (sval res v))
+  end.
+
+(* A case of each: at the step the engine trapped at (`es`), where its reason
+   is an address out of bounds (`ews`: 2), the function of the first access
+   past the end of a memory of `told` pages; -1 for every other case. *)
+Definition mod_oob (told : Z) (d fuel : nat) (wasm img : list Z) (glos : list (Z * Z))
+                   (cases : list (list sstep)) (es ews : list Z) : list Z :=
+  let T := module_trees wasm in
+  let im := image_of img in
+  map (fun ce => if snd ce =? 2
+                 then steps_oob (pages told) (tab T) (told * 65536) d fuel (fst (fst ce)) 0 (snd (fst ce)) []
+                                (rbyte im) (rlook glos)
+                 else -1)
+      (combine (combine cases es) ews).
+
+(* In how many of the traps the engine reports at an address out of bounds
+   that function is the one the engine stopped in; and in how many the
+   execution has no access past the end at that step. *)
+Definition oob_first (l efs ews : list Z) : nat * nat :=
+  let rows := filter (fun pe => snd pe =? 2) (combine (combine l efs) ews) in
+  (length (filter (fun pe => fst (fst pe) =? snd (fst pe)) rows),
+   length (filter (fun pe => fst (fst pe) =? -1) rows)).
+
 (* What the control's statement asks of the exchanged module's numbers `x`:
    they are the engine's for that module (`swapped`), and not all the numbers
    of the module as it shipped (`engine`). *)
@@ -628,6 +746,19 @@ Example ex_where_part :
   /\ oob_same [(1, 0, 0); (0, -1, -1); (1, 2, 5)] [0; -1; 5] [1; -1; 2] = 1%nat.
 Proof. repeat split; vm_compute; reflexivity. Qed.
 
+(* A module of one function that stores a word at the address it is handed
+   (offset 0): past the end of a memory of one page from 65533 on, not at
+   65532; and the count beside an engine's report. *)
+Definition ex_store_mod : list Z :=
+  [ 0; 97; 115; 109; 1; 0; 0; 0; 1; 5; 1; 96; 1; 127; 0; 3; 2; 1; 0; 5; 3; 1; 0; 1;
+    10; 11; 1; 9; 0; 32; 0; 65; 7; 54; 2; 0; 11 ].
+
+Example ex_oob :
+  mod_oob 1 4 100 ex_store_mod [] [] [[SCall 0 [AConst 65533] 0]; [SCall 0 [AConst 65532] 0]] [0; 0] [2; 2] = [0; -1]
+  /\ mod_oob 1 4 100 ex_store_mod [] [] [[SCall 0 [AConst 65533] 0]] [0] [1] = [-1]
+  /\ oob_first [0; -1; 7] [0; 3; 7] [2; 2; 1] = (1%nat, 1%nat).
+Proof. repeat split; vm_compute; reflexivity. Qed.
+
 (* The example module's own bodies: its function 0 is its function 0; not
    the other module's. *)
 Example ex_bodies :
@@ -657,6 +788,7 @@ Print Assumptions ex_ships.
 Print Assumptions ex_deep.
 Print Assumptions ex_where.
 Print Assumptions ex_where_part.
+Print Assumptions ex_oob.
 Print Assumptions ex_bodies.
 Print Assumptions ex_reads_g.
 Print Assumptions ex_pages.
