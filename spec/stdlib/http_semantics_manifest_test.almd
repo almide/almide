@@ -41,3 +41,7 @@ test "http.status unit=status-code" {
 test "http.serve unit=port" {
   assert_eq("${1}", "1")
 }
+
+test "http.serve_with_limits unit=port" {
+  assert_eq("${1}", "1")
+}
