@@ -7,7 +7,8 @@
 //! with no category at all.
 //!
 //! Since #4155 the names are ADR-0026 D2's leaves and parents: `println` is
-//! `IO.stdout`, `io.read_line` `IO.stdin`, and ⊤ is all fourteen leaves.
+//! `IO.stdout`, `io.read_line` `IO.stdin`, and ⊤ is all fifteen leaves (`KV`,
+//! the store of ADR-0040, is the fifteenth).
 use std::path::Path;
 use std::process::Command;
 
@@ -74,16 +75,17 @@ fn datetime_calendar_math_is_not_the_clock() {
     assert!(ok, "{text}");
 }
 
-const EVERY: [&str; 9] = ["FS", "Net", "IO", "Env", "Proc", "Time", "Rand", "Fan", "Abort"];
+const EVERY: [&str; 10] = ["FS", "Net", "IO", "Env", "Proc", "Time", "Rand", "Fan", "Abort", "KV"];
 
 /// ⊤ is every leaf: granting all but one is still a violation, and the
 /// missing one is named.
 #[test]
 fn a_plain_fn_extern_is_every_category() {
-    let (ok, text) = check(&EVERY[..8], EXTERN, &[]);
-    assert!(!ok && text.contains("Abort is not in [permissions].allow"), "{text}");
-    let (ok, text) = check(&["FS", "Net", "IO", "Env", "Time", "Rand", "Fan", "Abort"], EXTERN, &[]);
-    assert!(!ok && text.contains("Proc is not in [permissions].allow"), "{text}");
+    for missing in ["Abort", "Proc", "KV"] {
+        let granted: Vec<&str> = EVERY.iter().copied().filter(|c| *c != missing).collect();
+        let (ok, text) = check(&granted, EXTERN, &[]);
+        assert!(!ok && text.contains(&format!("{missing} is not in [permissions].allow")), "{text}");
+    }
     // Every leaf granted: the only remark is the warning that `Proc` comes
     // with no command list.
     let (ok, text) = check(&EVERY, EXTERN, &[]);
@@ -93,7 +95,7 @@ fn a_plain_fn_extern_is_every_category() {
 #[test]
 fn check_effects_reports_the_extern_and_its_caller() {
     let (_, text) = check(&EVERY, EXTERN, &["--effects"]);
-    let top = "{FS.read, FS.write, Net.fetch, Net.listen, IO.stdin, IO.stdout, IO.stderr, Env.read, Env.write, Proc, Time, Rand, Fan, Abort}";
+    let top = "{FS.read, FS.write, Net.fetch, Net.listen, IO.stdin, IO.stdout, IO.stderr, Env.read, Env.write, Proc, Time, Rand, Fan, Abort, KV}";
     assert!(text.contains(&format!("push  → {top}")), "{text}");
     assert!(text.contains(&format!("main  → {top}")), "{text}");
 }
