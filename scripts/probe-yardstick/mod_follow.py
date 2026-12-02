@@ -93,6 +93,19 @@ It is one test because the kernel's memory is a function a store wraps: reading 
 page back through some thousands of stores is minutes. A case of more than 64 steps has no shorter
 lists exported.
 
+And tests of THE MODULE'S EXPORTED FUNCTIONS, as shipped (at most MOD_OWN_TESTS, 40 when not set; spread over
+the modules read, each set of bodies once): every other test calls the ROUTINES. These call functions the
+module exports -- code that is none of the routines -- each ONCE, WITH EVERY ARGUMENT 0, from the state the
+module starts in (its own data, globals and pages, read by the kernel of the shipped module's bytes as in
+the tests as shipped). The functions are those this script reads as calling the allocator and otherwise
+only functions that write nothing, and as holding a store (`own_exports`): the functions a theorem of an
+execution is about are close to these (proofs/GuardPartTrailWide.v, of the shape the KERNEL computes;
+proofs/GuardPartOwnRun.v computes the same execution in the model, from the same start). The script's
+reading chooses what is tested and no statement rests on it; the label of a test names the functions, so
+that a reader can put the two lists side by side. A function with a tail call is not taken (`reach`
+follows no tail call: the kernel would read another tree of the body than the shipped module's, and the
+statement asks that they are the same).
+
 The control is read by the kernel too: where the engine's numbers with the rotations exchanged are
 others, the statement also says that `mfun` over the EXCHANGED module's bytes folds to the numbers
 the engine gave for it, and that these are not the numbers of the module as it shipped.
@@ -132,6 +145,9 @@ SHIPMAX = 70000                 # the longest image of a shipped module a test i
 BIG = 150                       # the puts of the table of real contents (eight doublings: room 1 to 256)
 LONG = 64                       # a case of more steps has no shorter lists exported
 IMPCASES = 4                    # the cases of the test that keeps the module's imports
+OWNCASES = 6                    # the exported functions one test of them calls
+OWNTESTS = int(os.environ.get("MOD_OWN_TESTS", "40"))      # the tests of exported functions written at most
+STORES = set(range(0x36, 0x3F))
 STRIDE, OFF = 8, 4              # the keys block's stride and offset
 
 
@@ -562,6 +578,46 @@ def shipped_start(W, G, m, ng):
     return inits, bytes(img), pages
 
 
+def own_exports(W, m, al, I32, I64):
+    """The exported functions a test of its own calls with every argument 0: those whose body, as THIS SCRIPT reads
+    it, calls the allocator and otherwise only functions that write nothing (no store, no `global.set`, no copy,
+    fill or `memory.grow`, no call through the table, no tail call; their calls too, to a depth of eight), holds a
+    store and no copy, fill, `memory.grow`, call through the table or tail call, takes 32- and 64-bit integers and
+    leaves nothing or one 32-bit integer. THE READING CHOOSES WHAT IS TESTED; no statement rests on it (the shape a theorem is about is
+    the kernel's to compute: proofs/GuardPartOwnShape.v's `own_wide`)."""
+    ins = {}
+    for j in range(len(m.bodies)):
+        try:
+            ins[j] = W.instructions(m, j)
+        except (W.Unread, IndexError):
+            pass
+    # a tail call (`return_call`, `return_call_indirect`) is a call `reach` does not follow: no function with one
+    quiet = {j for j, body in ins.items()
+             if not any(x.op in STORES or x.op in (0x24, 0x40, 0x11, 0x12, 0x13, 0xFC) for x in body)}
+    ro = set()
+    for _ in range(8):
+        ro = {m.nimp + j for j in quiet
+              if all(isinstance(x.imm, int) and x.imm in ro for x in ins[j] if x.op == 0x10)}
+    out = []
+    for f in sorted(m.exports):
+        j = f - m.nimp
+        if j not in ins or f == al:
+            continue
+        body = ins[j]
+        if any(x.op in (0x40, 0x11, 0x12, 0x13, 0xFC) for x in body):
+            continue
+        calls = [x.imm for x in body if x.op == 0x10]
+        if not all(isinstance(c, int) and (c == al or c in ro) for c in calls):
+            continue
+        if al not in calls or not any(x.op in STORES for x in body):
+            continue
+        ps, rs = m.sig(f)
+        if any(t not in (I32, I64) for t in ps) or tuple(rs) not in ((), (I32,)):
+            continue
+        out.append(f)
+    return out
+
+
 def only_function_imports(W, b):
     """Whether every entry of the module's import section is a function (no table, memory, global or tag)."""
     p = 8
@@ -699,6 +755,7 @@ def gen(out, cap, specs):
     W, D = G.W, R.D
     I32, I64 = R.I32, R.I64
     seen = collections.OrderedDict()
+    owns = []       # (label, path, the allocator, the exported functions a test of its own calls)
     read, with_any, left = 0, 0, collections.Counter()
     for spec in specs:
         label, path = spec.split("=", 1)
@@ -729,6 +786,9 @@ def gen(out, cap, specs):
             left["no routine the tool's reader guesses"] += 1
             continue
         with_any += 1
+        mine = own_exports(W, m, al, I32, I64)
+        if mine:
+            owns.append((label, path, al, mine))
         parts = reach(m, W, D, sorted(set(fs.values())))
         if parts is None:
             left["a function reached is not read, or calls through a table"] += 1
@@ -874,6 +934,69 @@ def gen(out, cap, specs):
                         + [f"{names[i]} <{k}" for i, k in pre])
             nmain[str(nid)] = len(cases)
             nid += 1
+    # THE MODULE'S EXPORTED FUNCTIONS, each called once with every argument 0 from the state the module starts
+    # in: a test AS SHIPPED of its own per module (`own_exports` chooses the functions). The modules whose test
+    # can be written, each set of bodies once, spread over the modules read.
+    ready, done, noown = [], set(), collections.Counter()
+    for label, path, al, mine in owns:
+        m = W.Module(path)
+        mine = mine[:OWNCASES]
+        parts = reach(m, W, D, [al] + mine)
+        if parts is None:
+            noown["a function reached is not read, or calls through a table"] += 1
+            continue
+        gt = R.global_types(m.bytes)
+        used = sorted({g for p_ in parts.values() for g in p_[4]})
+        if any(not isinstance(g, int) or g >= len(gt) or gt[g] != I32 for g in used):
+            noown["a global that is not a 32-bit integer"] += 1
+            continue
+        ng = max(used) + 1 if used else 0
+        start = shipped_start(W, G, m, ng)
+        if start is None or parts[al][5] is None:
+            noown["no start that can be written as it shipped"] += 1
+            continue
+        key = tuple(parts[f][3] for f in mine)
+        if key in done:
+            noown["the same bodies as a module before"] += 1
+            continue
+        done.add(key)
+        ready.append((label, path, al, mine, parts, ng, start))
+    if OWNTESTS and len(ready) > OWNTESTS:
+        step = (len(ready) - 1) / (OWNTESTS - 1) if OWNTESTS > 1 else 0
+        ready = [ready[round(t * step)] for t in range(OWNTESTS)]
+    elif not OWNTESTS:
+        ready = []
+    nown, nownc = 0, 0
+    for label, path, al, mine, parts, ng, (inits, simg, spages) in ready:
+        cases = [[("call", f, [("c", 0)] * len(parts[f][0]), bool(parts[f][1]))] for f in mine]
+        names = [f"the exported function {f}, every argument 0" for f in mine]
+        what = (f"AS SHIPPED, THE EXPORTED FUNCTION(S) {' '.join(str(f) for f in mine)} each called once with every "
+                f"argument 0: the module's own data ({len(simg)} bytes), globals and {spages} page(s)")
+        wasm = build(R, D, parts, ng, simg, cases, spages, None, spages, None, inits, None)
+        for d in (f"{out}/t", f"{out}/x/t"):
+            with open(f"{d}/w{nid}.wasm", "wb") as o:
+                o.write(wasm)
+        with open(f"{out}/image-{nid}.txt", "w", encoding="utf-8") as o:
+            o.write(" ".join(str(b) for b in simg) + "\n")
+        with open(f"{out}/cases-{nid}.txt", "w", encoding="utf-8") as o:
+            o.write("".join(f"{n}\t{coq_steps(c)}\t{len(c)}\n" for n, c in zip(names, cases)))
+        open(f"{out}/pre-{nid}.txt", "w", encoding="utf-8").close()
+        with open(f"{out}/meta-{nid}.txt", "w", encoding="utf-8") as o:
+            o.write(f"{ng}\n{' '.join(str(f) for f in sorted(parts))}\nalloc={al}\n0\n{spages}\nship\n{spages}\n"
+                    + "ship " + " ".join(str(v) for v in inits) + "\n")
+        with open(f"{out}/shipped-{nid}.txt", "w", encoding="utf-8") as o:
+            o.write(" ".join(str(b) for b in open(path, "rb").read()) + "\n")
+        rows.append([str(nid), "mod", f"{label} [{what}]", "-", str(al), str(len(parts)), "1", "1", str(len(wasm)),
+                     "alloc"] + names)
+        nmain[str(nid)] = len(cases)
+        ncases += len(cases)
+        nown += 1
+        nownc += len(cases)
+        nid += 1
+    print(f"tests of THE MODULE'S EXPORTED FUNCTIONS (each called once with every argument 0, as shipped): modules "
+          f"with such a function by the tool's reading {len(owns)}; left out: "
+          + ("; ".join(f"{k} {v}" for k, v in sorted(noown.items())) or "none")
+          + f"; tests written {nown} (at most {OWNTESTS}: MOD_OWN_TESTS), {nownc} function(s) in all")
     for d in (out, f"{out}/x"):
         with open(f"{d}/tests.tsv", "w", encoding="utf-8") as o:
             o.write("".join("\t".join(r) + "\n" for r in rows))
@@ -1173,7 +1296,11 @@ def verdict(out, gdir, engine):
             continue
         ship = kind == "ship"
         imp = "IMPORT(S) KEPT" in label
+        own = "THE EXPORTED FUNCTION(S)" in label
         bigt = "A TABLE OF REAL CONTENTS" in label
+        tot["own tests"] += own
+        tot["own cases"] += int(n) if own else 0
+        tot["own trap"] += int(traps) if own else 0
         tot["big tests"] += bigt
         tot["imp tests"] += imp
         tot["imp cases"] += int(n) if imp else 0
@@ -1255,6 +1382,10 @@ def verdict(out, gdir, engine):
             tot["big agree"] += bigt
             tot["ship state"] += w[0] if ship else 0
             tot["ship ktrap"] += w[1] if ship else 0
+            tot["own agree"] += own
+            tot["own agreed cases"] += int(n) if own else 0
+            tot["own state"] += w[0] if own else 0
+            tot["own ktrap"] += w[1] if own else 0
             for i, v in enumerate(w):
                 tot[("why", i)] += v
             tot["swap"] += int(swp.group(1)) if swp and int(swapped) else 0
@@ -1291,6 +1422,12 @@ def verdict(out, gdir, engine):
           f"them, the pages its memory starts with -- each read by the kernel of the shipped module's bytes): tests "
           f"{tot['ship tests']}; in agreement {tot['ship agree']}; cases {tot['ship cases']} (`mfun` ends them: in a "
           f"state {tot['ship state']}, in a trap {tot['ship ktrap']}); the engine trapped in {tot['ship trap']}")
+    print(f"   of the tests as shipped, THE MODULE'S EXPORTED FUNCTIONS, each called once with every argument 0 (the "
+          f"functions are chosen by the tool's reading -- they call the allocator and otherwise functions that write "
+          f"nothing, and hold a store --: no statement rests on that reading; the label of a test names them): tests "
+          f"{tot['own tests']}; in agreement {tot['own agree']}; functions called {tot['own cases']}, in the tests in "
+          f"agreement {tot['own agreed cases']} (`mfun` ends them: in a state {tot['own state']}, in a trap "
+          f"{tot['own ktrap']}); the engine trapped in {tot['own trap']}")
     print(f"   of those, WITH THE MODULE'S IMPORTS KEPT (its function imports in the engine's module, the bodies at "
           f"their own indices after them): tests {tot['imp tests']}; in agreement {tot['imp agree']}; cases "
           f"{tot['imp cases']}")
