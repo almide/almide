@@ -46,7 +46,12 @@ effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
 
 /// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
-fn serve_limits() -> ServeLimits = { max_in_flight: 64, request_timeout_ms: 30000, max_body_bytes: 1048576, host: "0.0.0.0" }
+fn serve_limits() -> ServeLimits = {
+  max_in_flight: 64,
+  request_timeout_ms: 30000,
+  max_body_bytes: 1048576,
+  host: "0.0.0.0",
+}
 
 /// `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
 @concurrent(handler)
@@ -67,14 +72,7 @@ effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits
 @instance_closed(handler)
 @instance_factory(handler, "almide_http_app")
 @category("Net.listen")
-local effect fn __serve_with(
-  port: Int,
-  handler: HttpHandler,
-  max_in_flight: Int,
-  request_timeout_ms: Int,
-  max_body_bytes: Int,
-  host: String,
-) -> Unit = _
+local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = _
 
 // ── Response builders ──
 //

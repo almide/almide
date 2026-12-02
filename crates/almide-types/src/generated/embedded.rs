@@ -10403,7 +10403,12 @@ effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
 type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
 
 /// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
-fn serve_limits() -> ServeLimits = { max_in_flight: 64, request_timeout_ms: 30000, max_body_bytes: 1048576, host: "0.0.0.0" }
+fn serve_limits() -> ServeLimits = {
+  max_in_flight: 64,
+  request_timeout_ms: 30000,
+  max_body_bytes: 1048576,
+  host: "0.0.0.0",
+}
 
 /// `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
 @concurrent(handler)
@@ -10424,14 +10429,7 @@ effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits
 @instance_closed(handler)
 @instance_factory(handler, "almide_http_app")
 @category("Net.listen")
-local effect fn __serve_with(
-  port: Int,
-  handler: HttpHandler,
-  max_in_flight: Int,
-  request_timeout_ms: Int,
-  max_body_bytes: Int,
-  host: String,
-) -> Unit = _
+local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = _
 
 
 
@@ -11905,7 +11903,10 @@ fn __hs_request_id(raw: List[String]) -> String = string.pad_start(
 
 
 
-effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = __hs_serve(int.to_string(port), f)!
+effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = __hs_serve(
+  int.to_string(port),
+  f,
+)!
 
 
 
@@ -11914,14 +11915,10 @@ effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Uni
 
 
 @implements("http.__serve_with")
-effect fn http_serve_with(
-  port: Int,
-  f: effect (List[String]) -> List[String],
-  max_in_flight: Int,
-  request_timeout_ms: Int,
-  max_body_bytes: Int,
-  host: String,
-) -> Unit = __hs_serve("${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}", f)!
+effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = __hs_serve(
+  "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
+  f,
+)!
 
 effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
   match __http_serve_bind(bind) {
@@ -15533,14 +15530,7 @@ pub const SRC_KV: &str = r#"
 
 
 /// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
-type KvLimits = {
-  max_keys: Int,
-  max_key_bytes: Int,
-  max_value_bytes: Int,
-  max_bytes: Int,
-  ttl_ms: Int,
-  max_update_ms: Int,
-}
+type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
 
 /// A named key-value store of String values; `kv.store(name)` makes the handle.
 mod type KvStore = { at: String }
@@ -15566,9 +15556,7 @@ fn store(name: String) -> KvStore = panic("kv.store: not lowered to kv.__store_o
 /// The calling package's store called name (a literal), under limits.
 @store_name(name)
 @caller_package("__store_with_limits_of")
-fn store_with_limits(name: String, limits: KvLimits) -> KvStore = panic(
-  "kv.store_with_limits: not lowered to kv.__store_with_limits_of",
-)
+fn store_with_limits(name: String, limits: KvLimits) -> KvStore = panic("kv.store_with_limits: not lowered to kv.__store_with_limits_of")
 
 /// The calling package's secret store called name (a literal), under kv.limits(). Its values are Secrets, and it is not the kv.store of the same name.
 @store_name(name)
@@ -15578,9 +15566,7 @@ fn secrets(name: String) -> KvSecrets = panic("kv.secrets: not lowered to kv.__s
 /// The calling package's secret store called name (a literal), under limits.
 @store_name(name)
 @caller_package("__secrets_with_limits_of")
-fn secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets = panic(
-  "kv.secrets_with_limits: not lowered to kv.__secrets_with_limits_of",
-)
+fn secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets = panic("kv.secrets_with_limits: not lowered to kv.__secrets_with_limits_of")
 
 /// The value at key, or none: absent, or past the ttl_ms it was written under.
 @ordered
@@ -15641,8 +15627,7 @@ effect fn incr(s: KvStore, key: String, delta: Int) -> Int = {
 /// The Secret at key, or none: absent, or past the ttl_ms it was written under.
 @ordered
 @key_read(s, key)
-effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv.__get(s.secret_at + key, "")!)
-  |> option.map((v) => secret.new(v))
+effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv.__get(s.secret_at + key, "")!) |> option.map((v) => secret.new(v))
 
 /// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
 @ordered
@@ -15684,17 +15669,11 @@ effect fn update_secret(s: KvSecrets, key: String, f: (Secret[String]?) -> Secre
 
 local fn __store_of(owner: String, name: String) -> KvStore = { at: __at("s", owner, name, kv.limits()) }
 
-local fn __store_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvStore = {
-  at: __at("s", owner, name, limits),
-}
+local fn __store_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvStore = { at: __at("s", owner, name, limits) }
 
-local fn __secrets_of(owner: String, name: String) -> KvSecrets = {
-  secret_at: __at("x", owner, name, kv.limits()),
-}
+local fn __secrets_of(owner: String, name: String) -> KvSecrets = { secret_at: __at("x", owner, name, kv.limits()) }
 
-local fn __secrets_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvSecrets = {
-  secret_at: __at("x", owner, name, limits),
-}
+local fn __secrets_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvSecrets = { secret_at: __at("x", owner, name, limits) }
 
 
 
@@ -15709,8 +15688,9 @@ local fn __at(kind: String, owner: String, name: String, l: KvLimits) -> String 
 
 
 
-local fn __read(answer: String) -> String? = if string.starts_with(answer, "1") then some(string.drop(answer, 1))
-else none
+local fn __read(answer: String) -> String? =
+  if string.starts_with(answer, "1") then some(string.drop(answer, 1))
+  else none
 
 
 
@@ -15729,8 +15709,9 @@ local fn __incr_sum(cur: String?, delta: Int) -> Result[Int, String] = match cur
   },
 }
 
-local fn __sum_fits(n: Int, delta: Int) -> Bool = if delta >= 0 then n <= 9223372036854775807 - delta
-else n >= -9223372036854775807 - 1 - delta
+local fn __sum_fits(n: Int, delta: Int) -> Bool =
+  if delta >= 0 then n <= 9223372036854775807 - delta
+  else n >= -9223372036854775807 - 1 - delta
 
 @ordered
 @intrinsic("almide_rt_kv___get")
@@ -15807,16 +15788,28 @@ effect fn __kv_get_impl(at: String, unused: String) -> Result[String, String] = 
 effect fn __kv_put_impl(at: String, value: String) -> Result[String, String] = __kv_put(at, value)
 
 @implements("kv.__delete")
-effect fn __kv_delete_impl(at: String, unused: String) -> Result[String, String] = __kv_delete(at, unused)
+effect fn __kv_delete_impl(at: String, unused: String) -> Result[String, String] = __kv_delete(
+  at,
+  unused,
+)
 
 @implements("kv.__begin")
-effect fn __kv_begin_impl(at: String, unused: String) -> Result[String, String] = __kv_begin(at, unused)
+effect fn __kv_begin_impl(at: String, unused: String) -> Result[String, String] = __kv_begin(
+  at,
+  unused,
+)
 
 @implements("kv.__commit")
-effect fn __kv_commit_impl(at: String, written: String) -> Result[String, String] = __kv_commit(at, written)
+effect fn __kv_commit_impl(at: String, written: String) -> Result[String, String] = __kv_commit(
+  at,
+  written,
+)
 
 @implements("kv.__scope")
-effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, String] = __kv_scope(unused, unused2)
+effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, String] = __kv_scope(
+  unused,
+  unused2,
+)
 "#;
 pub const SRC_LIST: &str = r#"
 

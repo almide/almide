@@ -58,7 +58,6 @@ effect fn main() -> Unit = {
   // deleting an absent key does nothing
   kv.delete(counts, "name")!
   kv.delete(counts, "never written")!
-
   // incr: 1
   println("incr: ${kv.incr(counts, "hits", 1)!}")
   // incr: 42
@@ -82,7 +81,6 @@ effect fn main() -> Unit = {
   println("past the smallest Int: ${shown(kv.incr(counts, "small", -1))}")
   // up from the smallest Int: ok -9223372036854775807
   println("up from the smallest Int: ${shown(kv.incr(counts, "small", 1))}")
-
   // update of an absent key: some("a")
   println("update of an absent key: ${kv.update(counts, "u", (cur) => some((cur ?? "") + "a"))!}")
   // update of a present key: some("ab")
@@ -95,7 +93,6 @@ effect fn main() -> Unit = {
   println("removed: ${kv.get(counts, "u")!}")
   // update answering none on an absent key: none
   println("update answering none on an absent key: ${kv.update(counts, "u", (cur) => cur)!}")
-
   kv.set(counts, "once", "token")!
   // take: some("token")
   println("take: ${kv.take(counts, "once")!}")
@@ -103,7 +100,6 @@ effect fn main() -> Unit = {
   println("take again: ${kv.take(counts, "once")!}")
   // taken: none
   println("taken: ${kv.get(counts, "once")!}")
-
   // PUT: stored
   println("PUT: ${handle("PUT", "1", "first note")!}")
   // GET: first note
@@ -112,7 +108,6 @@ effect fn main() -> Unit = {
   println("DELETE: ${handle("DELETE", "1", "")!}")
   // GET: (none)
   println("GET: ${handle("GET", "1", "")!}")
-
   // A second handle of the same name is the same store.
   let again = kv.store("counts")
   // the same store by another handle: some("40")

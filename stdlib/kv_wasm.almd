@@ -32,13 +32,25 @@ effect fn __kv_get_impl(at: String, unused: String) -> Result[String, String] = 
 effect fn __kv_put_impl(at: String, value: String) -> Result[String, String] = __kv_put(at, value)
 
 @implements("kv.__delete")
-effect fn __kv_delete_impl(at: String, unused: String) -> Result[String, String] = __kv_delete(at, unused)
+effect fn __kv_delete_impl(at: String, unused: String) -> Result[String, String] = __kv_delete(
+  at,
+  unused,
+)
 
 @implements("kv.__begin")
-effect fn __kv_begin_impl(at: String, unused: String) -> Result[String, String] = __kv_begin(at, unused)
+effect fn __kv_begin_impl(at: String, unused: String) -> Result[String, String] = __kv_begin(
+  at,
+  unused,
+)
 
 @implements("kv.__commit")
-effect fn __kv_commit_impl(at: String, written: String) -> Result[String, String] = __kv_commit(at, written)
+effect fn __kv_commit_impl(at: String, written: String) -> Result[String, String] = __kv_commit(
+  at,
+  written,
+)
 
 @implements("kv.__scope")
-effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, String] = __kv_scope(unused, unused2)
+effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, String] = __kv_scope(
+  unused,
+  unused2,
+)

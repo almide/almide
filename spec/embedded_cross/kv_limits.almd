@@ -43,7 +43,6 @@ effect fn main() -> Unit = {
   let d = kv.limits()
   // the default limits: 65536 1024 1048576 67108864 0 30000
   println("the default limits: ${d.max_keys} ${d.max_key_bytes} ${d.max_value_bytes} ${d.max_bytes} ${d.ttl_ms} ${d.max_update_ms}")
-
   // a key of 5 bytes: err kv: the key is longer than the store's max_key_bytes
   println("a key of 5 bytes: ${shown(kv.set(small, "12345", "v"))}")
   // a value of 9 bytes: err kv: the value is longer than the store's max_value_bytes
@@ -69,7 +68,6 @@ effect fn main() -> Unit = {
   println("21 bytes in all: ${shown(kv.set(small, "long", "12345678"))}")
   // 20 bytes in all: ok
   println("20 bytes in all: ${shown(kv.set(small, "long", "1234567"))}")
-
   // An update, an incr and a take are held to the same limits, and a
   // refused one leaves the value as it was.
   // an update past max_value_bytes: err kv: the value is longer than the store's max_value_bytes
@@ -88,7 +86,6 @@ effect fn main() -> Unit = {
   println("the refused key is absent: ${kv.get(small, "new")!}")
   // reading and deleting a key no write admits answers as for any absent key: none ok
   println("reading and deleting a key no write admits answers as for any absent key: ${kv.get(small, "12345")!} ${shown(kv.delete(small, "12345"))}")
-
   // The limits are the handle's: the same store through another handle.
   // a third key through the roomier handle: ok
   println("a third key through the roomier handle: ${shown(kv.set(roomy, "c", "3"))}")
@@ -96,13 +93,11 @@ effect fn main() -> Unit = {
   println("read through the first handle: ${kv.get(small, "c")!}")
   // the first handle still sees a full store: err kv: the store is full (max_keys)
   println("the first handle still sees a full store: ${shown(kv.set(small, "d", "4"))}")
-
   // A negative limit is zero: nothing fits.
   // a store whose limits are negative: err kv: the store is full (max_keys)
   println("a store whose limits are negative: ${shown(kv.set(closed, "", ""))}")
   // a key in it: err kv: the key is longer than the store's max_key_bytes
   println("a key in it: ${shown(kv.set(closed, "k", ""))}")
-
   // An entry lives ttl_ms after the write that stored it.
   kv.set(lasting, "k", "v")!
   // within its time: some("v")
@@ -120,5 +115,9 @@ effect fn main() -> Unit = {
   kv.set(brief, "b", "3")!
   env.sleep_ms(120)
   // an update of an expired key starts from none: some("fresh")
-  println("an update of an expired key starts from none: ${kv.update(brief, "b", (cur) => some(cur ?? "fresh"))!}")
+  println("an update of an expired key starts from none: ${kv.update(
+    brief,
+    "b",
+    (cur) => some(cur ?? "fresh"),
+  )!}")
 }

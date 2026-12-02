@@ -7,7 +7,10 @@ import secret
 
 let counts = kv.store("counts")
 
-let small = kv.store_with_limits("small", { ...kv.limits(), max_keys: 2, max_key_bytes: 4, max_value_bytes: 8 })
+let small = kv.store_with_limits(
+  "small",
+  { ...kv.limits(), max_keys: 2, max_key_bytes: 4, max_value_bytes: 8 },
+)
 
 let tokens = kv.secrets("tokens")
 
@@ -76,8 +79,14 @@ test "kv.incr counts from zero and refuses what is not an Int" {
 }
 
 test "kv.store_with_limits holds every write to its limits" {
-  assert_eq(kv.set(small, "12345", "v"), err("kv: the key is longer than the store's max_key_bytes"))
-  assert_eq(kv.set(small, "k", "123456789"), err("kv: the value is longer than the store's max_value_bytes"))
+  assert_eq(
+    kv.set(small, "12345", "v"),
+    err("kv: the key is longer than the store's max_key_bytes"),
+  )
+  assert_eq(
+    kv.set(small, "k", "123456789"),
+    err("kv: the value is longer than the store's max_value_bytes"),
+  )
   kv.set(small, "a", "1")!
   kv.set(small, "b", "2")!
   assert_eq(kv.set(small, "c", "3"), err("kv: the store is full (max_keys)"))
@@ -102,10 +111,14 @@ test "kv.delete_secret and kv.take_secret" {
 
 test "kv.update_secret applies its function to the Secret" {
   kv.set_secret(tokens, "r", secret.new("old"))!
-  let next = kv.update_secret(tokens, "r", (cur) => match cur {
-    some(v) => some(secret.new(secret.reveal(v) + "!")),
-    none => none,
-  })!
+  let next = kv.update_secret(
+    tokens,
+    "r",
+    (cur) => match cur {
+      some(v) => some(secret.new(secret.reveal(v) + "!")),
+      none => none,
+    },
+  )!
   assert_eq(revealed(next), "old!")
   assert_eq(revealed(kv.get_secret(tokens, "r")!), "old!")
 }

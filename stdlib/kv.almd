@@ -40,14 +40,7 @@
 // No stock wasm host keeps a store an update is atomic on yet, so `kv` is
 // refused there at check time (E081, proofs/target-availability.toml).
 /// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
-type KvLimits = {
-  max_keys: Int,
-  max_key_bytes: Int,
-  max_value_bytes: Int,
-  max_bytes: Int,
-  ttl_ms: Int,
-  max_update_ms: Int,
-}
+type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
 
 /// A named key-value store of String values; `kv.store(name)` makes the handle.
 mod type KvStore = { at: String }
@@ -73,9 +66,7 @@ fn store(name: String) -> KvStore = panic("kv.store: not lowered to kv.__store_o
 /// The calling package's store called name (a literal), under limits.
 @store_name(name)
 @caller_package("__store_with_limits_of")
-fn store_with_limits(name: String, limits: KvLimits) -> KvStore = panic(
-  "kv.store_with_limits: not lowered to kv.__store_with_limits_of",
-)
+fn store_with_limits(name: String, limits: KvLimits) -> KvStore = panic("kv.store_with_limits: not lowered to kv.__store_with_limits_of")
 
 /// The calling package's secret store called name (a literal), under kv.limits(). Its values are Secrets, and it is not the kv.store of the same name.
 @store_name(name)
@@ -85,9 +76,7 @@ fn secrets(name: String) -> KvSecrets = panic("kv.secrets: not lowered to kv.__s
 /// The calling package's secret store called name (a literal), under limits.
 @store_name(name)
 @caller_package("__secrets_with_limits_of")
-fn secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets = panic(
-  "kv.secrets_with_limits: not lowered to kv.__secrets_with_limits_of",
-)
+fn secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets = panic("kv.secrets_with_limits: not lowered to kv.__secrets_with_limits_of")
 
 /// The value at key, or none: absent, or past the ttl_ms it was written under.
 @ordered
@@ -148,8 +137,7 @@ effect fn incr(s: KvStore, key: String, delta: Int) -> Int = {
 /// The Secret at key, or none: absent, or past the ttl_ms it was written under.
 @ordered
 @key_read(s, key)
-effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv.__get(s.secret_at + key, "")!)
-  |> option.map((v) => secret.new(v))
+effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv.__get(s.secret_at + key, "")!) |> option.map((v) => secret.new(v))
 
 /// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
 @ordered
@@ -191,17 +179,11 @@ effect fn update_secret(s: KvSecrets, key: String, f: (Secret[String]?) -> Secre
 // cannot name a package other than the one whose source holds the call.
 local fn __store_of(owner: String, name: String) -> KvStore = { at: __at("s", owner, name, kv.limits()) }
 
-local fn __store_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvStore = {
-  at: __at("s", owner, name, limits),
-}
+local fn __store_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvStore = { at: __at("s", owner, name, limits) }
 
-local fn __secrets_of(owner: String, name: String) -> KvSecrets = {
-  secret_at: __at("x", owner, name, kv.limits()),
-}
+local fn __secrets_of(owner: String, name: String) -> KvSecrets = { secret_at: __at("x", owner, name, kv.limits()) }
 
-local fn __secrets_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvSecrets = {
-  secret_at: __at("x", owner, name, limits),
-}
+local fn __secrets_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvSecrets = { secret_at: __at("x", owner, name, limits) }
 
 // A handle as the leaves' first operand, less the key: the limits, the
 // length of the store's id in characters, a newline, the id. The id is the
@@ -216,8 +198,9 @@ local fn __at(kind: String, owner: String, name: String, l: KvLimits) -> String 
 
 // A read's answer: `1` then the value for a key that holds one, `0` for an
 // absent key.
-local fn __read(answer: String) -> String? = if string.starts_with(answer, "1") then some(string.drop(answer, 1))
-else none
+local fn __read(answer: String) -> String? =
+  if string.starts_with(answer, "1") then some(string.drop(answer, 1))
+  else none
 
 // What an update commits: `1` then the value to store, or `0` to remove the
 // key.
@@ -236,8 +219,9 @@ local fn __incr_sum(cur: String?, delta: Int) -> Result[Int, String] = match cur
   },
 }
 
-local fn __sum_fits(n: Int, delta: Int) -> Bool = if delta >= 0 then n <= 9223372036854775807 - delta
-else n >= -9223372036854775807 - 1 - delta
+local fn __sum_fits(n: Int, delta: Int) -> Bool =
+  if delta >= 0 then n <= 9223372036854775807 - delta
+  else n >= -9223372036854775807 - 1 - delta
 
 @ordered
 @intrinsic("almide_rt_kv___get")
