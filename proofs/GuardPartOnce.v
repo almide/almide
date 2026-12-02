@@ -82,6 +82,15 @@
    call the chain says nothing of (an import -- the host's function -- or a
    body the kernel reads no tree for).
 
+   `a_closed` is five counts (`closed_by`): the trees that are no routine's,
+   those of them every leaf of which has a step (to a depth of eight calls:
+   no store, copy, fill or frontier set of its own, no `memory.grow`, no call
+   of a function without a tree or through the table, and each call of a kind
+   the chain has a step for or of such a function again), the functions the
+   module exports, those of them that are such trees, and those of them that
+   are closed. The routines' steps have premises nothing here reads: the
+   counts bound from above what the chain could follow leaf by leaf.
+
    `a_leaves` is seventeen counts and no list (`leaves_by`): THE LEAVES OF THE
    CODE. A tree is a routine's when one of the kernel's checks of a routine's
    body answers `true` for it (the allocator's, the free routine's, the two
@@ -175,7 +184,8 @@ Record answers : Type := mkA {
   a_floor : list (Z * Z * bool);
   a_reads : nat * (nat * nat);
   a_calls : list nat;
-  a_leaves : list nat
+  a_leaves : list nat;
+  a_closed : list nat
 }.
 
 Section Once.
@@ -486,6 +496,105 @@ Definition leaves_with (MT : list (Z * list node)) (sh : list Z * list Z * list 
 Definition leaves_by (MT : list (Z * list node)) (five parts : list Z) : list nat :=
   leaves_with MT (shapes MT) five parts.
 
+(* ── the functions every leaf of which has a step ── *)
+
+(* What a tree asks of the functions it calls, when every OTHER leaf of it has
+   a step: `Some l` when the tree asks no `memory.grow`, each of its writing
+   instructions is a `global.set` of a global that is no frontier's
+   (GuardPartLeafSteps.v's `gset_step`: a step without a premise), and each of
+   its calls is of a kind the chain has a step for (kinds 0 to 4 and 7 of
+   `callee_kind`) or of another function of the module (kind 6) -- `l` holds
+   those. `None` otherwise: a store, a copy, a fill, a frontier set, a call of
+   a function without a tree or through the table. *)
+Definition clo_pre (MT : list (Z * list node)) (als dcs ics five ro frs fgs : list Z) (t : list node)
+  : option (list Z) :=
+  if negb (may_grow t) && forallb (fun i => Nat.eqb (wkind fgs i) 0) (writes t)
+  then fold_left (fun acc c =>
+                    match acc with
+                    | None => None
+                    | Some l =>
+                        let x := snd (fst (fst c)) in
+                        match callee_kind MT als dcs ics five ro frs x with
+                        | 5%nat | 8%nat => None
+                        | 6%nat => Some (x :: l)
+                        | _ => Some l
+                        end
+                    end) (calls t) (Some [])
+  else None.
+
+(* One round: the functions whose other functions called are all of `C`. *)
+Definition clo_round (pre : list (Z * option (list Z))) (C : list Z) : list Z :=
+  flat_map (fun fp => match snd fp with
+                      | Some l => if forallb (fun x => existsb (Z.eqb x) C) l then [fst fp] else []
+                      | None => []
+                      end) pre.
+
+Fixpoint clo_upto (pre : list (Z * option (list Z))) (k : nat) : list Z :=
+  match k with
+  | O => []
+  | S k' => clo_round pre (clo_upto pre k')
+  end.
+
+(* The function indices a module exports (its export section's entries of
+   kind 0); `None` when the section is not read. *)
+Fixpoint fn_exports (n : nat) (bs : list Z) : option (list Z) :=
+  match n with
+  | O => Some []
+  | S k =>
+      match name bs with
+      | Some (kd :: r) =>
+          match uleb 5 r with
+          | Some (x, r') =>
+              match fn_exports k r' with
+              | Some l => Some (if kd =? 0 then x :: l else l)
+              | None => None
+              end
+          | None => None
+          end
+      | _ => None
+      end
+  end.
+
+Definition exported_fns (wasm : list Z) : option (list Z) :=
+  match module_sections wasm with
+  | Some ss =>
+      match section_of 7 ss with
+      | [] => Some []
+      | bs =>
+          match uleb 5 bs with
+          | Some (n, r) => match sized n r with Some k => fn_exports k r | None => None end
+          | None => None
+          end
+      end
+  | None => None
+  end.
+
+(* FIVE NUMBERS: the trees that are no routine's (the code: `leaves_with`'s
+   reading); those of them EVERY LEAF OF WHICH HAS A STEP, to a depth of eight
+   calls ("closed"); the functions the module exports; those of them that have
+   a tree and are no routine; and those of them that are closed. THE STEPS OF
+   THE ROUTINES HAVE PREMISES OF THEIR OWN (what a routine is handed is an
+   object of the list, a block is live): nothing here reads them. So this
+   counts the functions whose runs the chain could follow leaf by leaf with
+   the steps it has -- an upper bound of what a theorem of that shape could
+   say, under the depth; not functions whose runs are proved chains. *)
+Definition closed_with (MT : list (Z * list node)) (wasm : list Z)
+  (sh : list Z * list Z * list Z * list Z * list Z) (five parts : list Z) : list nat :=
+  match sh with
+  | (als, dcs, ics, ro, frs) =>
+      let rts := als ++ dcs ++ ics ++ frs ++ parts in
+      let fgs := frontiers MT als in
+      let code := filter (fun ft => negb (existsb (Z.eqb (fst ft)) rts)) MT in
+      let pre := map (fun ft => (fst ft, clo_pre MT als dcs ics five ro frs fgs (snd ft))) code in
+      let C := clo_upto pre 8 in
+      let ex := match exported_fns wasm with Some l => l | None => [] end in
+      let exc := filter (fun x => existsb (fun ft => fst ft =? x) code) ex in
+      [length code; length C; length ex; length exc; length (filter (fun x => existsb (Z.eqb x) C) exc)]
+  end.
+
+Definition closed_by (MT : list (Z * list node)) (wasm : list Z) (five parts : list Z) : list nat :=
+  closed_with MT wasm (shapes MT) five parts.
+
 Lemma bump_len : forall k l, length (bump k l) = length l.
 Proof.
   intros k l. unfold bump. rewrite length_app.
@@ -540,7 +649,8 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (starts_of MT wasm (q_alloc q)) (bodies_of wasm, length MT) (rooms_at_start MT wasm (q_alloc q))
       (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)) (call_counts MT)
       (calls_with MT sh five)
-      (leaves_with MT sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc)).
+      (leaves_with MT sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc))
+      (closed_with MT wasm sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -627,6 +737,43 @@ Theorem all_calls : forall wasm q,
        ++ trues_r (resvs_heap wasm (q_resv q)) ++ trues_n (mnews_heap wasm (q_mnew q))
        ++ trues_c (concats_heap wasm (q_concat q))).
 Proof. reflexivity. Qed.
+
+(* Five counts: the code, the closed functions of it, the exports. *)
+Theorem all_closed : forall wasm q,
+  a_closed (all_of wasm q)
+  = closed_by (module_trees wasm) wasm
+      (trues_m (msets_heap wasm (q_mset q)) ++ trues_p (push8s_heap wasm (q_push8 q))
+       ++ trues_r (resvs_heap wasm (q_resv q)) ++ trues_n (mnews_heap wasm (q_mnew q))
+       ++ trues_c (concats_heap wasm (q_concat q)))
+      (parts_m (msets_heap wasm (q_mset q)) ++ parts_p (push8s_heap wasm (q_push8 q))
+       ++ parts_r (resvs_heap wasm (q_resv q)) ++ parts_n (mnews_heap wasm (q_mnew q))
+       ++ parts_c (concats_heap wasm (q_concat q))).
+Proof. reflexivity. Qed.
+
+(* A function of a round's list: its tree asks no `memory.grow`, writes only
+   globals that are no frontier's, calls nothing without a tree and nothing
+   through the table, and every other function it calls is of the round
+   before. *)
+Lemma clo_round_in : forall pre C f,
+  In f (clo_round pre C) ->
+  exists l, In (f, Some l) pre /\ forall x, In x l -> In x C.
+Proof.
+  intros pre C f H. unfold clo_round in H. apply in_flat_map in H. destruct H as ([g o] & Hin & H).
+  cbn [fst snd] in H. destruct o as [l |]; [| destruct H].
+  destruct (forallb (fun x => existsb (Z.eqb x) C) l) eqn:E; [| destruct H].
+  destruct H as [<- | []]. exists l. split; [exact Hin |].
+  intros x Hx. rewrite forallb_forall in E. specialize (E x Hx). apply existsb_exists in E.
+  destruct E as (y & Hy & Ey). apply Z.eqb_eq in Ey. subst y. exact Hy.
+Qed.
+
+(* The module `(func) (func call 0) (export "f" (func 1))`: both functions
+   are code, both closed (the second at the second round), and the one
+   exported is closed. *)
+Example ex_closed :
+  let m := [0; 97; 115; 109; 1; 0; 0; 0; 1; 4; 1; 96; 0; 0; 3; 3; 2; 0; 0; 7; 5; 1; 1; 102; 0; 1;
+            10; 9; 2; 2; 0; 11; 4; 0; 16; 0; 11] in
+  closed_by (module_trees m) m [] [] = [2; 2; 1; 1; 1]%nat /\ exported_fns m = Some [1].
+Proof. split; vm_compute; reflexivity. Qed.
 
 (* Seventeen counts and no list: the leaves of the code. *)
 Theorem all_leaves : forall wasm q,
@@ -887,6 +1034,9 @@ Print Assumptions all_inc.
 Print Assumptions all_reads.
 Print Assumptions all_calls.
 Print Assumptions all_leaves.
+Print Assumptions all_closed.
+Print Assumptions clo_round_in.
+Print Assumptions ex_closed.
 Print Assumptions bump_len.
 Print Assumptions all_floor.
 Print Assumptions floor_row_start.

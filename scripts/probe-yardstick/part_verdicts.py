@@ -167,6 +167,13 @@ def answers(d, goal):
         ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
         if len(ns) == 8 + len(CALL_KINDS):
             out[("leaves", 0)] = tuple(ns)
+    # GuardPartOnce.v's `closed_by`: the code's trees, the closed of them, the exports, the exported code, the
+    # exported closed
+    got = re.search(r"=\(1037,\[([^\]]*)\]\):", text)
+    if got:
+        ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
+        if len(ns) == 5:
+            out[("closed", 0)] = tuple(ns)
     # GuardPartReadOnly.v's counts: the trees that only read, the calls of one of them, the calls in all
     got = re.search(r"=\(1034,\((\d+)(?:%nat)?,\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)\):", text)
     if got:
@@ -219,6 +226,13 @@ def main():
             tot[("calls", "modules")] += 1
             for i, v in enumerate(by):
                 tot[("calls", i)] += v
+        cz = ans.get(("closed", 0))
+        if cz:
+            tot[("closed", "modules")] += 1
+            for i, v in enumerate(cz):
+                tot[("closed", i)] += v
+            tot[("closed", "modules with a closed export")] += cz[4] > 0
+            tot[("closed", "modules every export closed")] += cz[3] > 0 and cz[4] == cz[3]
         lv = ans.get(("leaves", 0))
         if lv:
             tot[("leaves", "modules")] += 1
@@ -376,6 +390,20 @@ def main():
           f"{L[1]} store(s), {L[2]} `memory.copy`/`memory.fill` and {L[3]} `global.set`(s) of the frontier's global "
           "are steps the chain takes AS GIVEN (no theorem says a store of the code is a step: it is `mfun_leaves`' "
           f"premise), and {code_c[5]} call(s) are of a function without a tree")
+    Z = [tot[("closed", i)] for i in range(5)]
+    print("   and THE FUNCTIONS EVERY LEAF OF WHICH HAS A STEP (proofs/GuardPartOnce.v, `closed_by`, in "
+          f"{tot[('closed', 'modules')]} module(s): a tree that is no routine's, asks no `memory.grow`, whose writing "
+          "instructions are all `global.set`s of a global that is not the frontier's, and whose calls are each of a "
+          "kind the chain has a step for or of such a function again, to a depth of eight calls -- no store, copy or "
+          "fill of its own, no call of a function without a tree or through the table): "
+          f"{Z[1]} of the {Z[0]} tree(s) of the code" + (f" ({100.0 * Z[1] / Z[0]:.1f}%)" if Z[0] else "")
+          + f"; THE EXPORTED FUNCTIONS: {Z[2]}, of which {Z[3]} are trees of the code, of which {Z[4]} are such "
+          "functions" + (f" ({100.0 * Z[4] / Z[3]:.1f}% of the exported code)" if Z[3] else "")
+          + f"; modules with one such exported function {tot[('closed', 'modules with a closed export')]}, with every "
+          f"exported function of the code such {tot[('closed', 'modules every export closed')]}. THE ROUTINES' STEPS "
+          "HAVE PREMISES NOTHING HERE READS (what a routine is handed is an object of the list): this counts what the "
+          "chain could follow leaf by leaf with the steps it has, an upper bound under the depth -- not functions "
+          "whose runs are proved chains")
     print("   and the functions that ONLY READ (proofs/GuardPartReadOnly.v, `call_counts`: a tree with no store, no "
           "`global.set` and no call; then `calls_reads_only`: a call of one is a step of the chain that changes "
           "nothing): "
