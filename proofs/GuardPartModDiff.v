@@ -416,6 +416,28 @@ Definition where_ok (l : list (Z * Z * Z)) (es efs ews : list Z) : bool :=
   && list_eqb (map snd l) efs
   && list_eqb (map (fun p => if fst (fst p) =? 1 then 1 else -1) l) ews.
 
+(* Where the engine's reason for a trap is AN ADDRESS OUT OF BOUNDS (`ews`: 2)
+   the reference run has nothing to say of the place: its memory is every
+   address, a load or a store past the end of the engine's memory goes on in
+   it, and the instruction it then has no state at is another one. Of such a
+   case this asks only what `deep_ok` asks (`mfun` has no state at the step
+   the engine trapped at, by a trap) -- NEITHER THE FUNCTION NOR THE REASON;
+   of every other case, what `where_ok` asks. *)
+Definition where_part (l : list (Z * Z * Z)) (es efs ews : list Z) : bool :=
+  forallb (fun p => (fst (fst p) =? 0) || (fst (fst p) =? 1)) l
+  && list_eqb (map (fun p => snd (fst p)) l) es
+  && Nat.eqb (length l) (length efs) && Nat.eqb (length l) (length ews)
+  && forallb (fun pe => let p := fst (fst pe) in
+                        if snd pe =? 2 then fst (fst p) =? 1
+                        else (snd p =? snd (fst pe)) && ((if fst (fst p) =? 1 then 1 else -1) =? snd pe))
+             (combine (combine l efs) ews).
+
+(* Of the traps the engine reports at an address out of bounds: in how many
+   the function `mfun` has no state in is the function the engine stopped in.
+   A number, and no statement. *)
+Definition oob_same (l : list (Z * Z * Z)) (efs ews : list Z) : nat :=
+  length (filter (fun pe => (snd pe =? 2) && (snd (fst (fst pe)) =? snd (fst pe))) (combine (combine l efs) ews)).
+
 (* What the control's statement asks of the exchanged module's numbers `x`:
    they are the engine's for that module (`swapped`), and not all the numbers
    of the module as it shipped (`engine`). *)
@@ -594,6 +616,18 @@ Example ex_where :
   /\ where_ok [(1, 0, 0); (0, -1, -1)] [0; -1] [0; -1] [2; -1] = false.
 Proof. repeat split; vm_compute; reflexivity. Qed.
 
+(* A trap the engine reports at an address out of bounds: the function is
+   not asked (5 and 9 here), that `mfun` has no state there is; the other
+   cases are asked as before. *)
+Example ex_where_part :
+  where_part [(1, 0, 0); (0, -1, -1); (1, 2, 5)] [0; -1; 2] [0; -1; 9] [1; -1; 2] = true
+  /\ where_part [(1, 0, 0); (0, -1, -1); (0, -1, -1)] [0; -1; -1] [0; -1; 9] [1; -1; 2] = false
+  /\ where_part [(1, 0, 0); (0, -1, -1); (1, 2, 5)] [0; -1; 2] [3; -1; 9] [1; -1; 2] = false
+  /\ where_part [(1, 0, 0)] [0] [0; 1] [1; 1] = false
+  /\ oob_same [(1, 0, 0); (0, -1, -1); (1, 2, 5)] [0; -1; 9] [1; -1; 2] = 0%nat
+  /\ oob_same [(1, 0, 0); (0, -1, -1); (1, 2, 5)] [0; -1; 5] [1; -1; 2] = 1%nat.
+Proof. repeat split; vm_compute; reflexivity. Qed.
+
 (* The example module's own bodies: its function 0 is its function 0; not
    the other module's. *)
 Example ex_bodies :
@@ -622,6 +656,7 @@ Print Assumptions ex_reads.
 Print Assumptions ex_ships.
 Print Assumptions ex_deep.
 Print Assumptions ex_where.
+Print Assumptions ex_where_part.
 Print Assumptions ex_bodies.
 Print Assumptions ex_reads_g.
 Print Assumptions ex_pages.

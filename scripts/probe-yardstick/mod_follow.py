@@ -968,8 +968,11 @@ def goals(out, apath, xpath, gdir):
             ctl = (kind == "agree" and swapped == "1"
                    and all(xans.get((nid, i), "error").isdigit() or xans.get((nid, i)) == "trap" for i in range(len(cases)))
                    and any(e != x for e, x in zip(eng, swp)))
-            # the place of the engine's traps is in the statement when every one of them was read
-            place = "-" if not left["trap"] or kind not in ("agree", "ship") else "0" if left["place not read"] else "1"
+            # the place of the engine's traps is in the statement when every one of them was read: "1" all of them
+            # (each `unreachable`); "2" those the engine does not report at an address out of bounds (the reference
+            # run has no end of memory: of a trap so reported the statement asks no place)
+            place = ("-" if not left["trap"] or kind not in ("agree", "ship") else "0" if left["place not read"]
+                     else "2" if said["bounds"] else "1")
             idx.write(f"MF_{nid}\t{label}\t{t[9]}\t{len(cases)}\t{left['trap']}\t{left['error']}\t{swapped}\t{pg}\t{kind}"
                       f"\t{','.join(tpos) or '-'}\t{mx}\t{1 if ctl else 0}\t{place}"
                       f"\t{said['unreachable']},{said['bounds']},{said['other']},{said['not read']}\n")
@@ -1058,11 +1061,14 @@ def goals(out, apath, xpath, gdir):
                 # Where every trap of the engine's was read of its own report, the statement asks its PLACE too:
                 # the function `mfun` has no state in is the function the engine stopped in, and the engine's
                 # reason is `unreachable` (`where_ok`; an address out of bounds does not compile).
-                if place == "1":
+                if place in ("1", "2"):
                     o.write("Definition EFUNS : list Z := [" + "; ".join(efuns) + "].\n")
                     o.write("Definition EWHYS : list Z := [" + "; ".join(ewhys) + "].\n")
                     o.write(f"Eval vm_compute in (3214, map snd (mod_where {pg} {call} WASM IMG GLOS CASES)).\n")
-                    asks = f"where_ok (mod_where {pg} {call} WASM IMG GLOS CASES) ESTEPS EFUNS EWHYS"
+                    # of the traps the engine reports at an address out of bounds: in how many the function is the same
+                    o.write(f"Eval vm_compute in (3217, oob_same (mod_where {pg} {call} WASM IMG GLOS CASES) EFUNS EWHYS).\n")
+                    asks = (f"{'where_ok' if place == '1' else 'where_part'} "
+                            f"(mod_where {pg} {call} WASM IMG GLOS CASES) ESTEPS EFUNS EWHYS")
                 else:
                     asks = f"deep_ok (mod_deep {pg} {call} WASM IMG GLOS CASES) ESTEPS"
                 o.write(("Example the_module_ends_as_the_engines_from_the_start_it_ships_with : " if ships
@@ -1108,6 +1114,7 @@ def verdict(out, gdir, engine):
         xother = re.search(r"=\(3211,(-?\d+)\)", text)
         shp = re.search(r"=\(3213,(true|false)\)", text)
         kfun = re.search(r"=\(3214,\[([^\]]*)\]\)", text)
+        ksame = re.search(r"=\(3217,(\d+)%?n?a?t?\)", text)
         sok = re.search(r"=\(3215,(true|false)\)", text)
         bok = re.search(r"=\(3216,(true|false)\)", text)
         w = [int(v) for v in whys.group(1).split(";")] if whys else []
@@ -1200,6 +1207,12 @@ def verdict(out, gdir, engine):
                  + (f"THE STATEMENT ASKS THEIR PLACE (the function `mfun` has no state in is the one the engine "
                     f"stopped in, and its reason is `unreachable`); the functions, a case (-1: a state): "
                     f"[{kfun.group(1) if kfun else '?'}]" if place == "1"
+                    else f"THE STATEMENT ASKS THE PLACE OF THOSE THE ENGINE CALLS `unreachable` ONLY; of those it "
+                    f"reports at an address out of bounds it asks no place (the reference run's memory has no end: a "
+                    f"store past the engine's memory goes on in it, and `mfun` has no state at a later instruction "
+                    f"of the same step) -- in {ksame.group(1) if ksame else '?'} of them the function is the engine's "
+                    f"all the same; the functions, a case (-1: a state): [{kfun.group(1) if kfun else '?'}]"
+                    if place == "2"
                     else "their place is NOT in the statement (a trap's report was not read)"))
               + (f"; the kernel reads the exchanged module: its numbers differ from the engine's for it in "
                  f"{xsame.group(1) if xsame else '?'}, from the shipped module's in {xother.group(1) if xother else '?'}"
@@ -1207,11 +1220,16 @@ def verdict(out, gdir, engine):
         if place != "-":
             tot["trap tests"] += 1
             tot["place asked"] += place == "1"
+            tot["place part"] += place == "2"
+            if place == "2":
+                tot["oob same"] += int(ksame.group(1)) if ksame else 0
+                tot["oob same unread"] += 0 if ksame else 1
             for i, v in enumerate(int(x) for x in esaid.split(",")):
                 tot[("said", i)] += v
         if ok:
             tot["agree"] += 1
             tot["place agree"] += place == "1"
+            tot["place part agree"] += place == "2"
             tot["wide agree"] += wide
             tot["ship agree"] += ship
             tot["imp agree"] += imp
@@ -1268,10 +1286,16 @@ def verdict(out, gdir, engine):
           f"without a tree {tot[('deep', 3)]}; otherwise {tot[('deep', 4)]} -- each statement asks the last three to "
           f"be 0, and the step at which `mfun` has no state to be the step the engine trapped at")
     print(f"   THE PLACE OF A TRAP, of the engine's own report: tests with a case the engine trapped in "
-          f"{tot['trap tests']}; whose statement asks the place (the function `mfun` has no state in is the function "
-          f"the engine stopped in, and the engine's reason is `unreachable`) {tot['place asked']}, in agreement "
-          f"{tot['place agree']}; the engine's reasons over those tests' traps: `unreachable` {tot[('said', 0)]}, an "
-          f"address out of bounds {tot[('said', 1)]}, another {tot[('said', 2)]}, not read {tot[('said', 3)]}")
+          f"{tot['trap tests']}; whose statement asks the place of every one (the function `mfun` has no state in is "
+          f"the function the engine stopped in, and the engine's reason is `unreachable`) {tot['place asked']}, in "
+          f"agreement {tot['place agree']}; whose statement asks it of the traps the engine calls `unreachable` and "
+          f"asks NO PLACE of those it reports at an address out of bounds {tot['place part']}, in agreement "
+          f"{tot['place part agree']}; the engine's reasons over those tests' traps: `unreachable` {tot[('said', 0)]}, "
+          f"an address out of bounds {tot[('said', 1)]}, another {tot[('said', 2)]}, not read {tot[('said', 3)]}")
+    print(f"      WHERE THE ENGINE STOPS AT AN ADDRESS OUT OF BOUNDS THE MODEL DOES NOT: the reference run's memory has "
+          f"no end. `mfun` has no state at the same STEP (each statement asks that), at a later instruction; the "
+          f"function it has no state in is the engine's all the same in {tot['oob same']} of those traps"
+          + (f" ({tot['oob same unread']} test(s) whose number was not read)" if tot["oob same unread"] else ""))
     print(f"   in a memory that GROWS (one page that may grow to {GROWMAX}; the environment of a call answers that "
           f"`memory.grow` did not fail and hands back the memory the call was entered with; the pages told after a "
           f"step folded against the engine's own `memory.size`): tests {tot['g tests']}; in agreement {tot['g agree']}; "
