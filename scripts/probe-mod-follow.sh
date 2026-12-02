@@ -21,7 +21,7 @@
 #
 # The control: the engine's module with the two rotations' bodies exchanged.
 #
-# Three tests a set of bodies: one page; FOUR pages, for the edges of the
+# Three tests of every set of bodies (and up to four more, below): one page; FOUR pages, for the edges of the
 # largest size class (blocks of 65,523 / 65,524 / 65,525 bytes, a class's
 # free list empty, of one and of two, tables whose put asks for a block at
 # and past the last class); and, KEPT APART, calls handed an address past
@@ -33,16 +33,17 @@
 # Besides: a memory that grows; a test AS SHIPPED (the image, the globals and
 # the pages the shipped module starts with, read by the kernel of the shipped
 # module's bytes: GuardPartModDiff.v's `ships_as`); a test that KEEPS THE
-# MODULE'S IMPORTS (the bodies at their indices after them); and, in the test
-# of four pages, a table of real contents through 100 puts. The last three
-# are written of the first set of each combination of routines.
+# MODULE'S IMPORTS (the bodies at their indices after them); and ONE test in
+# all, of one page, of a table of real contents through 150 puts. The test as
+# shipped and the test that keeps the imports are written of the first set of
+# each combination of routines that has such a start (such imports).
 #
 #   scripts/probe-mod-follow.sh <out dir> <kept corpus dir (m/<name>.wasm)>
 #
 # The yardstick's chain (through proofs/GuardProvClosed.v) is compiled first
 # in proofs/. Engines: node (always; its V8), and wasmtime when it is on
 # PATH. MOD_TESTS (12: how many distinct sets of bodies, spread over the
-# combinations of routines they hold; three tests each), JOBS,
+# combinations of routines they hold; four to seven tests each), JOBS,
 # MOD_FILE_SECONDS (2400: a test's statement). Needs coqc.
 set -uo pipefail
 export LC_ALL=C

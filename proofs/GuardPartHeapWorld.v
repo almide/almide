@@ -1,6 +1,8 @@
 (* Almide trust spine — the routines in ANY order, any number of times, from
-   the module's start: the heap stays in the invariant and every table,
-   list and string made stays what it was made.
+   the module's start: the heap stays in the invariant, and every object
+   still in the list is what the last step that touched it said of it (a
+   step may take an object out of the list, or leave it a block of which
+   nothing more is said).
 
    GuardPartHeapSeq.v and GuardPartHeapList.v follow one table through its
    puts and one list through its pushes. Here every object at once, and the
@@ -185,7 +187,8 @@
    back with the frontier rewound, so the chain that goes through the
    window's inside ends before its closing;
    that the module's code between two calls IS a step of one of
-   the four kinds (`calls_from` says what such a step leaves and takes it
+   the code's kinds -- `CFOff`, `CFIn`, `CFSet`, `CFCount`, `CFBump`,
+   `CFForget`, `CFRaise` -- (`calls_from` says what such a step leaves and takes it
    as given: that the code a module has between two calls sets no frontier,
    writes no head, no count word, no capacity word, no byte of a free block
    and no byte of a second object is no theorem here -- it is what a rule on
@@ -194,8 +197,10 @@
    list full, which a list literal is when its capacity word is its
    length); that the floor the releasing routine tests is the heap's base
    (the step asks the static list under it); after
-   a call that answered another pointer for an object, the old pointer is no
-   object (its block may still be live, when its count was more than one);
+   a put or a call of the routine that keeps room that answered another
+   pointer for an object, the old pointer is no object (its block may still
+   be live, when its count was more than one: only the push has a step that
+   keeps the old list, `CFPushKept`);
    a write through one pointer when a second names the same block is seen by
    every object at that pointer and by no other (objects are told apart by
    pointer, and the step drops every object at the pointer it was given);
@@ -904,7 +909,10 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
      the compiler's allocation written into its caller leaves (GuardPartHeap
      .v's `bump_mem`: the three words of a block's header at the frontier,
      count one, a length, the capacity of class `c`) with the frontier past
-     the block. The block is a live block of which nothing more is said. *)
+     the block. The block is a live block of which nothing more is said.
+     NOTHING HERE ASKS THE BLOCK TO LIE INSIDE THE MEMORY: the reference run's
+     memory is every address (the allocator's own step asks room, or the
+     environment's answer to `memory.grow`: `al_ok`). *)
   | CFBump : forall mem1 glo1 os1 (g' : Z -> Z) n c,
       calls_from mem glo os mem1 glo1 os1 ->
       0 <= c < 13 -> u32 (glo1 gl) + bsz c < M32 ->
@@ -952,10 +960,10 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
 End Calls.
 
 (* CHAINS COMPOSE: a chain from where a chain ends is a chain from where that
-   one began. So a call of a function of the module whose own execution is a
-   chain of steps is, where it is called, those steps: the unit the chain
-   speaks of is a store or a call of a routine, in whatever function it
-   stands. *)
+   one began. That is all this says. That a FUNCTION's execution is made of
+   what its own writing instructions and its calls do is another statement
+   (GuardPartLeaves.v's `mfun_leaves`), and that a writing instruction is a
+   step of the chain is its premise. *)
 Theorem calls_trans : forall uo bo wasm tbl Env Tgt al gl B mem glo os m1 g1 o1 m2 g2 o2,
   calls_from uo bo wasm tbl Env Tgt al gl B mem glo os m1 g1 o1 ->
   calls_from uo bo wasm tbl Env Tgt al gl B m1 g1 o1 m2 g2 o2 ->

@@ -57,8 +57,9 @@
    failed calls DOWN to the function they end in: 1 when that function's own
    run ends in a trap at an instruction that is no call, 2 when fuel ran out
    there, 3 when depth did or the function has no tree, 4 otherwise (a call
-   that failed though its callee ended; a call through the table). A test's
-   statement asks every case to be a state or 1 (`deep_clean`), and the STEP
+   that failed though its callee ended; a call through the table). The
+   statement of a test in a memory that cannot grow asks every case to be a
+   state or 1 (`deep_clean`), and the STEP
    at which each case has no state to be the step the engine trapped at
    (`deep_steps`, against what the script reads off the engine's runs of
    every shorter list of the same steps).

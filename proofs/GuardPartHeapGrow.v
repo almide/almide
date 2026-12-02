@@ -69,8 +69,11 @@
    Both name the frontier's global as the first one the allocator's tree
    reads and bound the answered block's class from above.
 
-   The old list may be a block of any of the thirteen classes, the top one
-   too (GuardPartFreeTop.v).
+   The old list may be a block of any of the thirteen classes. (Of the top
+   class the two theorems here say nothing that can happen: a full list
+   whose capacity word is 65,524 asks a block past the classes, and the
+   allocator's premise fails. GuardPartFreeTop.v's wider bound is used by
+   GuardPartHeapDrop.v's `module_dec_heap`.)
 
      module_push8_static_heap, module_resv_static_heap
                         the two routines handed a STATIC list -- one in the

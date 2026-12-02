@@ -31,7 +31,7 @@ statement is closed.
 The control: the same module with the two rotations' bodies EXCHANGED. Where a put rotates, the
 engine should then leave another number.
 
-Three tests a set of bodies:
+Three tests of every set of bodies (and up to four more, told after them):
   - one page: tables from their first room through their puts, joins, pushes, room kept, the
     allocator at the edges of its first classes, and the end of memory (the engine traps: the
     allocator's `memory.grow` fails, and so it does for `mfun`, whose environment answers one page);

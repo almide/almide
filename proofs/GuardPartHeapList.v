@@ -43,9 +43,9 @@
    not followed here); a list whose count word is more than one and that is
    pushed to when full -- the old list then stays live with its count one
    less (`after_list`), which the statement keeps but does not follow
-   further; that the list the routine that keeps room answers HAS the room
-   asked (said of the path with room in GuardPartHeapGrow.v, of the other
-   not); the allocator's premises at a full
+   further; that the list the routine that keeps room answers has the room
+   asked WHEN THE NUMBER ASKED IS 2^30 OR MORE (under it, it has:
+   GuardPartHeapGrow.v's `module_resv_heap` and `rv_newcap_fits`); the allocator's premises at a full
    list (GuardPartHeapAlloc.v's `al_room`: room below the memory's end, or
    the environment's answer to `memory.grow`). *)
 

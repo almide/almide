@@ -24,9 +24,12 @@
                     and ends at or below `H0`, and THE MODULE HAS NO START
                     FUNCTION (`no_start`: no section 8) -- so instantiating
                     it runs no code of its own before the first call from
-                    outside. (Its memory is its own: `start_pages` reads the
-                    memory section, which a module that imports its memory
-                    has not.)
+                    outside. (`start_pages` reads the memory section, which
+                    a module whose ONLY memory is imported has not. A module
+                    that imports a memory and defines one beside it is NOT
+                    refused here: its memory 0 is the host's. GuardFunction.v's
+                    `one_memory` is the check that refuses it; it is not
+                    asked here yet.)
      rooms_at_start a number and no statement: the bytes from `H0` to the
                     end of those pages -- what the allocator hands out
                     before it must grow memory.

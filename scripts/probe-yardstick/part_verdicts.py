@@ -326,7 +326,8 @@ def main():
           "it, and of each candidate for the routine that takes a reference with every allocator: `true` when the first global the function's tree reads is set by NO body of the module and "
           "starts as a constant between 0 and the constant the allocator's frontier starts as; then `all_floor`: "
           "proofs/GuardPartGloModule.v's `floor_fixed` -- the floor is one number through the module's own execution, "
-          "at or under the heap's base): "
+          "at or under what the named function's first global starts as; that this is the heap's base is the start "
+          "list's row of the same module, not this one's): "
           f"rows `true` {tot[('floor', 'true')]} of {tot[('floor', 'asked')]}; modules with every row `true` "
           f"{tot[('floor', 'modules true')]}, with some row `true` {tot[('floor', 'modules some')]}, of "
           f"{tot[('floor', 'modules')]} module(s) with a row")
@@ -341,10 +342,12 @@ def main():
           + ", are calls proofs/GuardPartHeapWorld.v's chain has a step for (each step with premises of its own). A "
           f"call of any other function and a call through the table, {moved} call(s), are TRANSFERS: the function "
           "called is code of the module, and what it does is its own body's stores and calls, each counted at its own "
-          f"place (`calls_trans`: chains compose). Of the {calls_all - moved} call(s) that are no transfer, {stepped}"
-          + (f" ({100.0 * stepped / (calls_all - moved):.1f}%)" if calls_all - moved else "")
-          + " are calls the chain has a step for; the rest are calls of a function without a tree (an import -- the "
-          "host's function -- or a body the kernel reads no tree for: of those the chain says nothing)")
+          f"place (proofs/GuardPartLeaves.v's `mfun_leaves`; that the function called is made of steps is no "
+          f"statement here). {calls_all - moved - stepped} call(s) are of a function without a tree (an import -- the "
+          "host's function -- or a body the kernel reads no tree for: of those the chain says nothing). NO SHARE IS "
+          "PRINTED OF THE CALLS THAT ARE NO TRANSFER: the transfers are the calls of which nothing is known, and a "
+          "share that leaves them out measures only how few calls go to the host. How far the chain reaches is "
+          "counted below, over THE LEAVES OF THE CODE")
     L = [tot[("leaves", i)] for i in range(8 + len(CALL_KINDS))]
     code_w, rout_w, code_c = sum(L[0:4]), sum(L[4:8]), L[8:]
     c_moved = sum(code_c[i] for i in TRANSFER)

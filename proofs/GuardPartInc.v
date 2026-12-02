@@ -6,7 +6,8 @@
    count. Code that keeps a second reference to a block calls its mirror: a
    function of thirteen instructions that returns at once for a block below
    the floor (static data) and else writes the count word one more. It calls
-   nothing and cannot trap.
+   nothing, and its reference run has no trap (the reference run's memory is
+   every address: an engine traps where the address lies past its memory).
 
      inc_tree g        the tree, as the kernel reads it from a module: the
                        number of the floor's global.
@@ -18,7 +19,7 @@
                        is read off its tree, and the tree is `inc_tree` of it
                        up to the bytes its instructions start at.
      module_inc_runs   of a module's function `inc_shape` answers `true`
-                       for, FROM ANY STATE: with fuel enough the module's own
+                       for, FROM ANY STATE OF THE REFERENCE RUN: with fuel enough the module's own
                        execution ends in a state, the globals as they were
                        and the memory `inc_end`.
      inc_heap          `inc_end` on a heap in GuardPartHeap.v's invariant

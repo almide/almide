@@ -4,8 +4,9 @@
    Each routine file's list (`prints_all`, `copies_all`, ..., `shashes_all`)
    has the kernel read the module's trees from its bytes
    (`module_trees wasm`) and compare candidates' trees with the tree its
-   theorem is about. Asked one after another, the twenty-one lists read the
-   same module twenty-one times -- nearly all of what a statement costs.
+   theorem is about. Asked one after another, the lists (there are more than
+   thirty answers now) read the same module once each -- nearly all of what
+   a statement costs.
 
    `all_of` is the twenty-one in one record, the trees read once and handed to
    each. The projections of it ARE the lists (`all_print`, ..., `all_shash`:
@@ -106,7 +107,11 @@
    changes nothing (`calls_reads_only`).
 
    `a_floor` is asked of pairs (a function that tests a floor, an allocator):
-   whether THE FLOOR IS ONE NUMBER UNDER THE HEAP -- the first global the
+   whether THE FLOOR IS ONE NUMBER, AT OR UNDER WHAT THE NAMED FUNCTION'S
+   FIRST GLOBAL STARTS AS (nothing asks that function to have the
+   allocator's body, nor the module's start to be the heap's: a row `true`
+   beside a row `true` of the start list says "at or under the heap's
+   base"; alone it does not) -- the first global the
    function's tree reads is set by no body of the module (GuardPartGloModule
    .v's `never_sets`) and starts as a constant between 0 and the constant
    the allocator's frontier global starts as. A row `true` gives
