@@ -70,6 +70,9 @@ jobs:
       - name: The module's own execution against the engines
         env:
           MOD_TESTS: "24"
+          # a statement's seconds: the table of real contents is stated with its control now (a third more of
+          # the kernel's work than the run before, which had 2400)
+          MOD_FILE_SECONDS: "3600"
         run: bash scripts/probe-mod-follow.sh "$RUNNER_TEMP/mod" "$RUNNER_TEMP/corpus"
       - name: Upload the tests, the engines' numbers and the kernel's answers
         if: always()
