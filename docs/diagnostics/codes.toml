@@ -553,6 +553,16 @@ severity = "error"
 since = "0.70.0"
 decision = "access"
 
+[E123]
+severity = "error"
+since = "0.71.0"
+decision = "store"
+
+[E124]
+severity = "error"
+since = "0.71.0"
+decision = "store"
+
 [E420]
 severity = "error"
 since = "0.13.3"
