@@ -544,13 +544,17 @@ Fixpoint clo_upto (pre : list (Z * option (list Z))) (k : nat) : list Z :=
 
 (* FIVE NUMBERS: the trees that are no routine's (the code: `leaves_with`'s
    reading); those of them EVERY LEAF OF WHICH HAS A STEP, to a depth of eight
-   calls ("closed"); the functions the module exports; those of them that have
+   calls ("closed"); the functions the module exports, EACH ONCE (a function
+   exported under two names is one); those of them that have
    a tree and are no routine; and those of them that are closed. THE STEPS OF
    THE ROUTINES HAVE PREMISES OF THEIR OWN (what a routine is handed is an
    object of the list, a block is live): nothing here reads them. So this
    counts the functions whose runs the chain could follow leaf by leaf with
-   the steps it has -- an upper bound of what a theorem of that shape could
-   say, under the depth; not functions whose runs are proved chains. *)
+   the steps it has -- an upper bound, under the depth, of the functions
+   WITHOUT A STORE of which a theorem of that shape could speak; not functions
+   whose runs are proved chains, and no bound on the functions that hold a
+   store (`own_kinds` below counts those of GuardPartTrailWide.v's shape,
+   at its place 19, of the same trees). *)
 Definition closed_with (MT : list (Z * list node)) (wasm : list Z)
   (sh : list Z * list Z * list Z * list Z * list Z) (five parts : list Z) : list nat :=
   match sh with
@@ -560,13 +564,172 @@ Definition closed_with (MT : list (Z * list node)) (wasm : list Z)
       let code := filter (fun ft => negb (existsb (Z.eqb (fst ft)) rts)) MT in
       let pre := map (fun ft => (fst ft, clo_pre MT als dcs ics five ro frs fgs (snd ft))) code in
       let C := clo_upto pre 8 in
-      let ex := match exported_fns wasm with Some l => l | None => [] end in
+      let ex := nodup Z.eq_dec (match exported_fns wasm with Some l => l | None => [] end) in
       let exc := filter (fun x => existsb (fun ft => fst ft =? x) code) ex in
       [length code; length C; length ex; length exc; length (filter (fun x => existsb (Z.eqb x) C) exc)]
   end.
 
 Definition closed_by (MT : list (Z * list node)) (wasm : list Z) (five parts : list Z) : list nat :=
   closed_with MT wasm (shapes MT) five parts.
+
+(* ── the fifth rule's lists against the kinds of what is called ── *)
+
+Definition src_par (r : src) : bool := match r with SParam _ => true | _ => false end.
+Definition src_alc (r : src) : bool := match r with SFresh | SSized _ => true | _ => false end.
+Definition src_con (r : src) : bool := match r with SConst _ => true | _ => false end.
+
+(* ONE STORE, by what a statement of the fifth rule says of its address
+   (`want`: the list the statement gives the function; `listed`: whether it
+   lists the function at all). GuardPartOwnShape.v's `store_class`, its third
+   class by the sources and its fourth by `listed`:
+     0  the shape's store: sources that are all calls of the allocator with a
+        constant size the store ends within, twelve bytes or more past;
+     1  such sources, but LESS than twelve bytes past (a word of the head);
+     2  listed, every source a parameter of the function;
+     3  listed, every source a call of the allocator, but one of no constant
+        size, or the store past the size asked;
+     4  listed, every source a constant address;
+     5  listed, sources of more than one of those kinds;
+     6  listed WITHOUT a source (the model's run never comes to it);
+     7  NOT LISTED, in a function the statement lists;
+     8  in a function the statement does not list. *)
+Definition store_cls (listed : bool) (want : list (Z * nat * list src)) (qi : nat * plain) : nat :=
+  match store_class want qi with
+  | 0%nat => 0%nat
+  | 1%nat => 1%nat
+  | 2%nat =>
+      match flat_map (fun e => if (fst (fst e) =? Z.of_nat (fst qi)) && Nat.eqb (snd (fst e)) 1 then snd e else [])
+                     want with
+      | [] => 6%nat
+      | srcs => if forallb src_par srcs then 2%nat
+                else if forallb src_alc srcs then 3%nat
+                else if forallb src_con srcs then 4%nat
+                else 5%nat
+      end
+  | _ => if listed then 7%nat else 8%nat
+  end.
+
+(* TWENTY-NINE NUMBERS of a module's trees, the kinds `sh` (`shapes`), the
+   five routines `five` and the routines' parts `parts`, the exports `ex`, and
+   the allocator `al` and the lists `asks` of a statement of the fifth rule.
+   "The code": the trees that are no routine's (`leaves_with`'s reading).
+   `ro`: the functions that only read, to a depth of eight calls
+   (GuardPartOwnShape.v's `reads_upto`).
+
+   OF THE LISTED FUNCTIONS THAT HOLD A STORE (GuardPartOwnShape.v's
+   `own_why`'s reading: the routines' own trees among them):
+     0-2  those `fn_why` answers 9 for (a call of another function that is
+          not of `ro`), by what those other functions are: all of them of the
+          kinds 1, 2 and 7 of `callee_kind` (the bodies of the routine that
+          gives a block up, of the one that takes a reference, of the free
+          routine); all of those kinds or one of the five routines, one of
+          the five among them; any other (a function of the code, or another
+          function with the allocator's body);
+     3-5  the same, of those the module exports.
+   OF THE CODE:
+     6-14  its stores, by `store_cls` (nine classes; their sum is the stores
+           `leaves_with` counts at its place 1);
+     15  its trees (`closed_with`'s first number);
+     16  those that hold a store;   17  of them, the listed;
+     18  of them, those of the shape `own_only`;   19  of the wider `own_wide`
+         (with `ro`: the functions GuardPartTrailWide.v's theorem is about);
+     20  the exported (each once: `closed_with`'s fourth number);
+     21  of them, those that hold a store;   22  of those, the wider shape;
+     23  `ro`;   24  the functions that only read by `sh` (GuardPartLeaves.v's
+         `tro`: the two are written to agree; no lemma says so, the tools
+         compare);
+     25  those that hold a store and are of the wider shape when the functions
+         it may call are `ro` AND the functions of the kinds 1, 2 and 7;
+     26  the same with the five routines too;
+     27-28  the same two, of the exported.
+   Numbers 25 to 28 are AN UPPER BOUND of what a theorem that follows such
+   calls could speak of: nothing is asked of WHAT the routines are handed.
+   NO THEOREM IS ABOUT THE FUNCTIONS COUNTED UNDER 0 TO 5 AND 25 TO 28 (but
+   those of 19). The wider shape is computed as GuardPartOwnShape.v's
+   `wide_fast` (`own_wide_fast`: the same answer). A function listed twice is
+   counted twice in 0 to 5. *)
+Definition own_kinds_with (MT : list (Z * list node)) (sh : list Z * list Z * list Z * list Z * list Z)
+  (five parts ex : list Z) (al : Z) (asks : list ask) : list nat :=
+  match sh, tab MT al with
+  | (als, dcs, ics, ro0, frs), Some ta =>
+      let ro := reads_upto MT 8 in
+      let rts := als ++ dcs ++ ics ++ frs ++ parts in
+      let exd := nodup Z.eq_dec ex in
+      let is_ex := fun f : Z => existsb (Z.eqb f) exd in
+      let r1 := ro ++ dcs ++ ics ++ frs in
+      let r2 := r1 ++ five in
+      let in3 := fun k : nat => Nat.eqb k 1 || Nat.eqb k 2 || Nat.eqb k 7 in
+      let ws := flat_map (fun a : ask =>
+                            let f := fst (fst a) in
+                            match tab MT f with
+                            | Some tf =>
+                                if negb (Nat.eqb (stores_in tf) 0) && Nat.eqb (fn_why MT ro al ta tf (snd a)) 9
+                                then let ks := map (callee_kind MT als dcs ics five ro frs)
+                                                   (filter (fun c => negb (existsb (Z.eqb c) ro)) (wide_others al tf)) in
+                                     [(f, if forallb in3 ks then 0%nat
+                                          else if forallb (fun k => in3 k || Nat.eqb k 3) ks then 1%nat
+                                          else 2%nat)]
+                                else []
+                            | None => []
+                            end) asks in
+      let code := filter (fun ft => negb (existsb (Z.eqb (fst ft)) rts)) MT in
+      let listed := fun f : Z => existsb (fun a : ask => fst (fst a) =? f) asks in
+      let cls := flat_map (fun ft =>
+                             let l := listed (fst ft) in
+                             let want := want_for asks (fst ft) in
+                             flat_map (fun qi => match snd qi with
+                                                 | QStore _ _ => [store_cls l want qi]
+                                                 | _ => []
+                                                 end) (plains (snd ft))) code in
+      (* a tree of the code that holds a store: (function, listed, the shape, the wider shape with `ro`,
+         with `r1`, with `r2`) *)
+      let cst := flat_map (fun ft =>
+                             if Nat.eqb (stores_in (snd ft)) 0 then []
+                             else let want := want_for asks (fst ft) in
+                                  let b := match lone_gget ta with
+                                           | Some g => wide_base al g ta (snd ft) want
+                                           | None => false
+                                           end in
+                                  let os := wide_others al (snd ft) in
+                                  [(fst ft, listed (fst ft), own_only al ta (snd ft) want,
+                                    (wide_fast b os ro al, wide_fast b os r1 al, wide_fast b os r2 al))]) code in
+      let cex := filter (fun ft => is_ex (fst ft)) code in
+      let cxs := filter (fun x => is_ex (fst (fst (fst x)))) cst in
+      let w0 := fun x : Z * bool * bool * (bool * bool * bool) => fst (fst (snd x)) in
+      let w1 := fun x : Z * bool * bool * (bool * bool * bool) => snd (fst (snd x)) in
+      let w2 := fun x : Z * bool * bool * (bool * bool * bool) => snd (snd x) in
+      map (fun k => length (filter (fun w => Nat.eqb (snd w) k) ws)) (seq 0 3)
+      ++ map (fun k => length (filter (fun w => Nat.eqb (snd w) k && is_ex (fst w)) ws)) (seq 0 3)
+      ++ map (fun k => length (filter (Nat.eqb k) cls)) (seq 0 9)
+      ++ [length code; length cst; length (filter (fun x => snd (fst (fst x))) cst);
+          length (filter (fun x => snd (fst x)) cst); length (filter w0 cst);
+          length cex; length cxs; length (filter w0 cxs);
+          length ro; length ro0;
+          length (filter w1 cst); length (filter w2 cst); length (filter w1 cxs); length (filter w2 cxs)]
+  | _, _ => []
+  end.
+
+(* A module of an allocator (5), a routine that gives a block up (20), one of
+   the five routines (23), a function of the code that sets a global (30),
+   and six more of the code: GuardPartOwnShape.v's `ex_own_only`'s tree (6);
+   it with a call of 20 (7), of 23 (8), of 30 (9) after its store; one that
+   stores twice into what it was handed, the statement listing the first
+   store only (10); and one the statement does not list (11). Exported: 7
+   (twice), 10 and 30. *)
+Example ex_own_kinds :
+  let tf := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
+             NPlain 10 (QStore 54 12)] in
+  let th := [NPlain 0 (QGet 0); NPlain 2 (QConst 7); NPlain 4 (QStore 54 12)] in
+  let w := [(10, 1%nat, [SSized 8])] in
+  own_kinds_with
+    [(5, [NPlain 0 (QGGet 0); NPlain 2 (QGSet 0)]); (20, [NPlain 0 (QGSet 3)]); (23, [NPlain 0 (QGSet 4)]);
+     (30, [NPlain 0 (QGSet 5)]); (6, tf); (7, tf ++ [NCall 14 20 0 0]); (8, tf ++ [NCall 14 23 0 0]);
+     (9, tf ++ [NCall 14 30 0 0]);
+     (10, th ++ [NPlain 6 (QGet 0); NPlain 8 (QConst 7); NPlain 10 (QStore 54 12)]); (11, th)]
+    ([5], [20], [21], [], [22]) [23] [23; 5] [7; 7; 10; 30] 5
+    [(6, 0%nat, w); (7, 0%nat, w); (8, 0%nat, w); (9, 0%nat, w); (10, 1%nat, [(4, 1%nat, [SParam 0])])]
+  = [1; 1; 1; 1; 0; 0; 4; 0; 1; 0; 0; 0; 0; 1; 1; 7; 6; 5; 1; 1; 3; 2; 0; 0; 0; 2; 3; 1; 1]%nat.
+Proof. vm_compute. reflexivity. Qed.
 
 Lemma bump_len : forall k l, length (bump k l) = length l.
 Proof.
@@ -625,6 +788,29 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       (leaves_with MT sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc))
       (closed_with MT wasm sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc))
       (guards_of MT (trues_r hr) ++ guards_of MT (trues_p hp) ++ guards_of MT (trues_m hm)).
+
+(* The five routines the answers say `true` of and their parts: `all_of`'s
+   own `five` and `parts`. *)
+Definition fives_of (a : answers) : list Z :=
+  trues_m (a_msetheap a) ++ trues_p (a_push8heap a) ++ trues_r (a_resvheap a) ++ trues_n (a_mnewheap a)
+  ++ trues_c (a_concatheap a).
+Definition parts_of (a : answers) : list Z :=
+  parts_m (a_msetheap a) ++ parts_p (a_push8heap a) ++ parts_r (a_resvheap a) ++ parts_n (a_mnewheap a)
+  ++ parts_c (a_concatheap a).
+
+(* `own_kinds_with` of a module, with the kinds the kernel reads from its
+   trees and the five routines of the answers `a` (those of `all_of`: the
+   statement that asks this asks it of its own answers). *)
+Definition own_kinds (wasm : list Z) (a : answers) (al : Z) (asks : list ask) : list nat :=
+  let MT := module_trees wasm in
+  own_kinds_with MT (shapes MT) (fives_of a) (parts_of a)
+                 (match exported_fns wasm with Some l => l | None => [] end) al asks.
+
+(* The same with the five routines and their parts HANDED IN (a tool's
+   candidates, not the kernel's answers: for a preview). *)
+Definition own_kinds_given (wasm : list Z) (five parts : list Z) (al : Z) (asks : list ask) : list nat :=
+  let MT := module_trees wasm in
+  own_kinds_with MT (shapes MT) five parts (match exported_fns wasm with Some l => l | None => [] end) al asks.
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -1035,3 +1221,4 @@ Print Assumptions ex_floor_rows.
 Print Assumptions bodies_read.
 Print Assumptions all_bodies_read.
 Print Assumptions rooms_asked_all.
+Print Assumptions ex_own_kinds.

@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""THE FIFTH RULE'S LISTS AGAINST THE KINDS OF WHAT IS CALLED: one statement per module.
+
+    kind_goals.py <prov dir> <part dir> <out dir>
+    kind_goals.py <prov dir> - <out dir> --given <tools dir> <corpus dir>
+
+A module's statement of the fifth rule (<prov dir>/PV_<n>.v, compiled: prov_goals.py) holds the lists
+`ASKS` its kernel computed and accepted; its statement of the routines (<part dir>/PT_<m>.v, compiled:
+part_goals.py) holds the answers `ANS` its kernel computed -- which functions are the five routines, and
+which their parts. Neither statement has both. The statement written here REQUIRES THE TWO COMPILED
+STATEMENTS and asks proofs/GuardPartOnce.v's `own_kinds` of the lists of the one and the answers of the
+other: nothing is copied by a tool but the allocator's index (read from the text of the first statement,
+where every column of that statement uses it), and the kernel is asked first that the two statements are
+of the same bytes (`same_module`).
+
+A module with a statement of the fifth rule and none of the routines (no candidate for a routine was
+found in it) is asked with no routine of the five (`own_kinds_given ... [] []`): the answers would have
+said `true` of none.
+
+`--given`: a PREVIEW without the routines' statements. The five routines and their parts are then THE
+TOOL'S CANDIDATES (part_goals.py's `candidates`, read from <corpus dir>/<label>.wasm), not a kernel's
+answers: more functions than the kernel says `true` of, so fewer trees counted as the code.
+
+Writes <out dir>/KV_<n>.v and <out dir>/index.tsv:  KV_<n>  <label>  PV_<n>  PT_<m> | - | given
+"""
+import os
+import re
+import sys
+
+HEAD = """From Stdlib Require Import ZArith List Bool.
+From AlmideTrust Require Import GuardWasmRef GuardProv GuardProvClosed GuardPartOwnShape GuardPartOnce.
+"""
+TAIL = """Import ListNotations.
+Open Scope Z_scope.
+"""
+
+
+def labels(d, prefix):
+    """label -> goal, of the goals of <d>/index.tsv that are a module's own statement and are compiled."""
+    out = {}
+    for line in open(f"{d}/index.tsv", encoding="utf-8"):
+        f = line.rstrip("\n").split("\t")
+        if len(f) < 2 or not re.fullmatch(prefix + r"_\d+", f[0]):
+            continue
+        if os.path.exists(f"{d}/{f[0]}.vo"):
+            out.setdefault(f[1], f[0])
+    return out
+
+
+def allocator(path):
+    """The allocator's index the statement of the fifth rule was written with."""
+    m = re.search(r"own_count wasm (\d+) ASKS", open(path, encoding="utf-8").read())
+    return int(m.group(1)) if m else None
+
+
+def lit(xs):
+    return "[" + "; ".join(str(x) for x in xs) + "]"
+
+
+def main():
+    prov, part, out = sys.argv[1], sys.argv[2], sys.argv[3]
+    given = None
+    if len(sys.argv) > 4:
+        if sys.argv[4] != "--given" or len(sys.argv) != 7:
+            sys.exit(__doc__)
+        tools, corpus = sys.argv[5], sys.argv[6]
+        sys.argv[1:] = [tools]                        # part_goals.py reads its tools' directory from there
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import part_goals as G
+        import wasm_read as W
+        given = (G, W, corpus)
+    pv = labels(prov, "PV")
+    pt = labels(part, "PT") if part != "-" else {}
+    n = both = lone = skipped = 0
+    with open(f"{out}/index.tsv", "w", encoding="utf-8") as idx:
+        for label in sorted(pv):
+            g = pv[label]
+            al = allocator(f"{prov}/{g}.v")
+            if al is None:
+                skipped += 1
+                continue
+            goal = f"KV_{n:05d}"
+            n += 1
+            body = HEAD + f"Require {g}.\n"
+            if given:
+                G, W, corpus = given
+                m = W.Module(f"{corpus}/{label.removesuffix('.almd')}.wasm") if os.path.exists(
+                    f"{corpus}/{label.removesuffix('.almd')}.wasm") else W.Module(f"{corpus}/{label}.wasm")
+                five, parts = [], []
+                for kind, _k, f, _i, d1, d2 in G.candidates(m):
+                    if kind == "mset":
+                        five.append(f)
+                        parts += [f] + list(d1) + list(d2)      # (alloc, release, insert) + (cmp, bal, ra, rb)
+                    elif kind == "push8":
+                        five.append(f)
+                        parts += [f] + list(d1)                 # (alloc, copy, release)
+                    elif kind == "resv":
+                        five.append(f)
+                        parts += [f, d1[0], d1[1], d1[3]]       # (alloc, copy, exit, release): the exit is no part
+                    elif kind in ("mnew", "concat"):
+                        five.append(f)
+                        parts += [f, d1]
+                body += TAIL + (f"Eval vm_compute in (1039, own_kinds_given {g}.wasm {lit(five)} {lit(parts)} {al} "
+                                f"{g}.ASKS).\n")
+                how = "given"
+            elif label in pt:
+                t = pt[label]
+                body += (f"Require {t}.\n" + TAIL
+                         + f"Example same_module : {g}.wasm = {t}.wasm.\n"
+                         + f"Proof. vm_cast_no_check (@eq_refl (list Z) {g}.wasm). Qed.\n"
+                         + f"Eval vm_compute in (1039, own_kinds {g}.wasm {t}.ANS {al} {g}.ASKS).\n")
+                how = t
+                both += 1
+            else:
+                body += TAIL + f"Eval vm_compute in (1039, own_kinds_given {g}.wasm [] [] {al} {g}.ASKS).\n"
+                how = "-"
+                lone += 1
+            with open(f"{out}/{goal}.v", "w", encoding="utf-8") as o:
+                o.write(body)
+            idx.write(f"{goal}\t{label}\t{g}\t{how}\n")
+    print(f"{n} statement(s) written: {both} of a module with both statements, {lone} of one with no statement of "
+          f"the routines" + (f", {n - both - lone} with the tool's candidates for the five routines (a preview)"
+                             if given else "")
+          + f"; {skipped} compiled statement(s) of the fifth rule name no allocator and are not asked")
+
+
+if __name__ == "__main__":
+    main()
