@@ -44,6 +44,13 @@
                      holds (no word of memory asked): so of a write within
                      the n bytes of a block `alloc(n)` answered earlier in
                      the chain, while that block is of the list.
+     mfun_access_from
+                     the yardstick's fifth rule, said of the module's own
+                     execution: in a run of `mfun` that ended in a state, the
+                     address operand of a load or a store the rule's
+                     statement lists is one of its listed sources (a local
+                     as the function was entered, a constant, what a call of
+                     the allocator left before).
      len_step, count_word_step
                      the same of a write of the object's LENGTH word (the
                      object after it a live block of which nothing more is
@@ -392,9 +399,56 @@ Proof.
   - exact H1.
 Qed.
 
+(* ══ WHERE AN ADDRESS COMES FROM, IN THE MODULE'S OWN EXECUTION ═══════════ *)
+
+(* The yardstick's fifth rule (GuardProvClosed.v's `module_prov_upto`) is
+   said of an execution through the calls that has come to an access
+   (GuardProv.v's `exec_r_upto`). The module's own execution that ended in a
+   state IS an execution through the calls (GuardPartModExec.v's
+   `mfun_exec`), and every state of it is one it has come to
+   (`exec_r_is_upto`). So, of a module the kernel accepted that rule's
+   statement for, and of a load or a store the statement lists: IN THE
+   MODULE'S OWN EXECUTION of the function, where it ended in a state, the
+   address operand at that access IS one of the listed sources -- what a
+   local held when the function was entered, a constant, or what a call of
+   the allocator left before the run came there (with the size it was asked,
+   for a source that says one).
+
+   This is the rule's own statement, said of `mfun`. NOT SAID: that the block
+   the allocator left is an object of a chain's list at that state, or still
+   live there -- what `write_bytes_step` asks before it calls the store a
+   step. That is the next theorem, and it is not here. *)
+Theorem mfun_access_from : forall wasm alloc K hp Sm asks,
+  module_prov wasm alloc K hp Sm asks ->
+  forall f n want, In (f, n, want) asks ->
+  exists tree, module_tree wasm f = Some tree /\
+  forall p k l, In (Z.of_nat p, k, l) want ->
+  forall uo bo tbl Env Tgt d fuel path s tr o sf t1 x t2,
+    mfun uo bo (tab (module_trees wasm)) tbl Env Tgt (S d) fuel path f s = Some (tr, o) -> outst o sf ->
+    tr = t1 ++ (p, x) :: t2 ->
+    forall v, nth_error (cstk x) k = Some v ->
+    exists Or,
+      from (cloc s)
+           (alloc_before uo bo (tab (module_trees wasm)) tbl alloc d tree Or t1 x)
+           (alloc_before_sz uo bo (tab (module_trees wasm)) tbl alloc d tree Or t1 x) l v.
+Proof.
+  intros wasm alloc K hp Sm asks Hm f n want Hin.
+  pose proof (proj2 (proj2 (module_prov_upto wasm alloc K hp Sm asks Hm))) as Hall.
+  destruct (Hall f n want Hin) as [_ [tree [Ht Hw]]].
+  exists tree. split; [exact Ht |].
+  intros p k l Hl uo bo tbl Env Tgt d fuel path s tr o sf t1 x t2 Em Hsf Etr v Hv.
+  destruct (Hw p k l Hl) as (_ & Hfrom).
+  destruct (mfun_exec uo bo (tab (module_trees wasm)) tbl Env Tgt (module_trees_nodup wasm) (S d) fuel path f s tr o sf
+              Em Hsf) as (Or & He).
+  exists Or.
+  apply (Hfrom uo bo tbl d Or fuel s t1 x); [| exact Hv].
+  eapply exec_r_is_upto; [exact He | exact Etr].
+Qed.
+
 Print Assumptions set_not_never.
 Print Assumptions gset_step.
 Print Assumptions write_step.
+Print Assumptions mfun_access_from.
 Print Assumptions write_bytes_step.
 Print Assumptions write_facts.
 Print Assumptions len_step.
