@@ -126,6 +126,25 @@ def segments_end(b):
     return None
 
 
+def exported_globals(b):
+    """The indices of the globals the module's export section names."""
+    out, p = set(), 8
+    while p < len(b):
+        sid = b[p]
+        size, q = W.uleb(b, p + 1)
+        if sid == 7:
+            n, r = W.uleb(b, q)
+            for _ in range(n):
+                ln, r = W.uleb(b, r)
+                r += ln
+                kind = b[r]
+                idx, r = W.uleb(b, r + 1)
+                if kind == 3:
+                    out.add(idx)
+        p = q + size
+    return out
+
+
 def first_global(ins):
     return next((x.imm for x in ins if x.op == 0x23), None)
 
@@ -195,10 +214,14 @@ def main():
             al = None
             tot["no allocator named (or more than one)"] += 1
             later.append(list(ops.values()))
+        # the globals the module EXPORTS: a host may write one that is mutable between two calls
+        eg = exported_globals(m.bytes)
+        tot["modules that export a global"] += 1 if eg else 0
         # the frontier: is the allocator the only function that sets the global its body reads first?
         if al is not None and al in bodies:
             gf = first_global(bodies[al])
             if gf is not None:
+                tot["frontier: exported"] += 1 if gf in eg else 0
                 others = [f for f, ins in bodies.items() if f != al and any(x.op == 0x24 and x.imm == gf for x in ins)]
                 tot["frontier: n"] += 1
                 tot["frontier: set by the allocator alone"] += 1 if not others else 0
@@ -254,6 +277,7 @@ def main():
             gl, gd = first_global(bodies[al]), first_global(bodies[dc])
             if gl is not None and gd is not None:
                 tot["floor: n"] += 1
+                tot["floor: exported"] += 1 if gd in eg else 0
                 tot["floor: same global"] += 1 if gl == gd else 0
                 a, d = global_init(m, gl), global_init(m, gd)
                 tot["floor: constants"] += 1 if a is not None and d is not None else 0
@@ -332,6 +356,10 @@ def main():
           + (", ".join(f"{k} x{n}" for k, n in sorted(bumps.items())) or "none"))
     for line in closing:
         print(f"   a place the frontier is put back from a block's word at +12 (the closing of a window): {line}")
+    print(f"the globals a host could write: modules that export a global {tot['modules that export a global']}; "
+          f"modules whose frontier's global (the one the allocator named reads first) is exported "
+          f"{tot['frontier: exported']} of {tot['frontier: n']}; whose floor's global is exported "
+          f"{tot['floor: exported']} of {tot['floor: n']}")
     print(f"the reference: functions that are the thirteen instructions of the routine that takes a reference "
           f"{tot['functions that are the routine that takes a reference']}; modules with one {tot['modules with one such function']}, "
           f"with more than one {tot['modules with more than one']}; calls of them "
