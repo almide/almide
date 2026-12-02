@@ -27,10 +27,14 @@
                           B + 12 <= u32 a + ofs
                           u32 a + ofs + w <= E      (every store of the tree)
      own_wide_pages   the same with `E` the bytes of `pg` pages and the
-                      premise at each such call the allocator's own:
-                      `al_short uo pg ... = false`, of the pages the
-                      environment told it there. EVERY STORE OF THE
-                      FUNCTION'S OWN TREE WRITES WITHIN `pg` PAGES.
+                      premise at each such call the allocator's own test,
+                      `al_short uo pg ... = false`, OF THAT `pg`: every store
+                      of the function's own tree writes within `pg` pages.
+                      `pg` is any number the test holds of at each such call;
+                      the theorem does not ask that the environment answered
+                      it. When the environment answers `pg` at each of those
+                      calls, the premise is the allocator's own (`al_room`'s
+                      first case).
      own_ref_end, own_ref_pages
                       the two of GuardPartTrailRef.v's shape with a condition
                       on the entry state (`own_ref`), under `own_ref_chain`'s
@@ -38,9 +42,10 @@
                       globals as they were (`inc_keeps_glo`).
 
    NOT SAID. That an engine's memory has `pg` pages (the model has no size of
-   memory: `pg` is what the environment answers `memory.size`; an engine's
-   answer is its memory's size, and the tests of scripts/probe-mod-follow.sh
-   are what put the two side by side); anything of an execution where the
+   memory: `pg` is a number the premise is asked of -- what the environment
+   answers `memory.size`, in the case the premise is the allocator's own; an
+   engine's answer is its memory's size, and the tests of
+   scripts/probe-mod-follow.sh are what put the two side by side); anything of an execution where the
    allocator GROWS memory (`al_room`'s second case: the premise here is the
    first case at every call that takes a block at the frontier); anything of
    a LOAD; of a store by a called function (the shape's callees only read);

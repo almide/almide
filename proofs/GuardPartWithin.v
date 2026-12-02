@@ -43,8 +43,10 @@
      state holds. With that number at most the bytes of the engine's memory
      -- GuardPartOwnRun.v's computed executions can be asked it, the kernel
      comparing the two numbers -- no store of the function's own tree is
-     past the end of that memory. No theorem here says the allocator keeps
-     the frontier within what the environment tells it of memory's size.
+     past the end of that memory. That the allocator keeps the frontier
+     within the pages the environment tells it of is not this file's:
+     GuardPartEnd.v's `own_wide_pages` and `own_ref_pages` say it, under the
+     allocator's own premise at each call that takes a block at the frontier.
    - anything of a LOAD: the shape asks nothing of the addresses read, and a
      load past the end of an engine's memory traps there and goes on here.
    - anything of the stores INSIDE a call (the allocator's own, into the
