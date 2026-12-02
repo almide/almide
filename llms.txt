@@ -484,6 +484,74 @@ effect fn signup(req: HttpRequest) -> HttpResponse = match http.decode_json[Sign
 type Account: Codec = { name: String, @skip_decode is_admin: Bool = false }
 ```
 
+### A server keeps its state in a `kv` store
+
+`http.serve(port, app)` runs the handler for many requests at once (natively
+up to 64, each worker with its own instance of `app`; one at a time on
+`almide run --target wasm`, same answers). The app reads top-level items only
+(a local of `main` is E095) and a handler reaches no top-level `var` (E008).
+What outlives a request lives in a store: `let s = kv.store("name")` at top
+level (a literal name, E123); every read and write is an effect call.
+
+```almide check
+import http
+import kv
+
+let counts = kv.store("counts")
+
+effect fn hit(req: HttpRequest) -> HttpResponse = {
+  let n = kv.incr(counts, "hits", 1)!
+  http.response(200, "n=${n}")
+}
+
+let app = http.router([http.route("GET /hit", hit)])
+
+effect fn main() -> Unit = http.serve(8080, app!)!
+
+test "two hits count to two" {
+  let h = app!
+  let _ = h(http.new_request("GET", "/hit", "", []))!
+  let r = h(http.new_request("GET", "/hit", "", []))!
+  assert_eq(http.body(r), "n=2")
+}
+```
+
+| To do this | Write |
+|---|---|
+| read | `kv.get(s, k)!` → `String?` |
+| write, whatever is there | `kv.set(s, k, v)!` |
+| count | `kv.incr(s, k, 1)!` → the new count |
+| change a value by what it holds | `kv.update(s, k, (cur) => some(...))!` — `cur` is `String?`; returning `none` removes the key |
+| store only if absent | `kv.update(s, k, (cur) => some(cur ?? v))!` |
+| read once and remove | `kv.take(s, k)!` |
+| remove | `kv.delete(s, k)!` |
+
+Never `kv.get` then `kv.set` the same key (E124): `update`, `incr` and `take`
+are one step, so 64 requests each calling `kv.incr(s, k, 1)` end at exactly
+64. Values are `String`s; a store is bounded (65536 keys, 64 MiB;
+`kv.store_with_limits(name, { ...kv.limits(), max_keys: 1000, ttl_ms: 60000 })`
+sets others) and a write past a limit is an `err`. Tokens go in
+`kv.secrets(name)` (`kv.set_secret` / `kv.get_secret`, values are
+`Secret[String]`). Each `test` block starts with every store empty.
+`almide build --target wasm` refuses a program that uses a store (E081); it
+runs natively and with `almide run --target wasm`.
+
+`http.serve` listens on `0.0.0.0`, reads at most 1 MiB of body (`413`),
+answers `503` at 30 s and runs up to 64 handlers at once;
+`http.serve_with_limits` changes those. `host` is an IP address
+(`"127.0.0.1"`: this machine only), never a name.
+
+```almide check
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, "hello ${http.path(req)}")
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), host: "127.0.0.1", max_body_bytes: 65536 }
+  http.serve_with_limits(8080, hello, limits)!
+}
+```
+
 ## Diagnostic code index
 
 This is a navigation index, not the complete diagnostic guide. Read the
@@ -606,6 +674,8 @@ context-specific rules in [E022](docs/diagnostics/E022.md) and
 | [E120](docs/diagnostics/E120.md) | a `??` whose grouping changed at dialect 16 |
 | [E121](docs/diagnostics/E121.md) | an import name that is both a local module and a dependency |
 | [E122](docs/diagnostics/E122.md) | a spread of a type parameter without a record shape |
+| [E123](docs/diagnostics/E123.md) | a `kv` store name that is not a string literal, or `kv.store` named as a value |
+| [E124](docs/diagnostics/E124.md) | a `kv.set` / `kv.delete` after a `kv.get` of the same key whose value was kept |
 | [E420](docs/diagnostics/E420.md) | Function visibility violation |
 
 Retired codes: **E039** (`result.collect` / `collect_map`) and **E040**

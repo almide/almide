@@ -1347,6 +1347,82 @@ effect fn main() -> Unit = {
 }
 ```
 
+## A server and its state: `http.serve` + `kv`
+
+`http.serve(port, app)` runs the handler for many requests **at once**:
+natively up to 64, each on its own worker with its own instance of `app`; on
+`almide run --target wasm` one at a time, with the same answers. So requests
+share nothing in memory:
+
+- the app reads top-level items only — a local of `main` is E095;
+- a handler reaches no top-level `var` — E008;
+- what outlives a request lives in a **`kv` store**: `let s = kv.store("name")`
+  at top level (the name is a string literal, E123), and every read and write
+  is an effect call that takes `!`.
+
+```almide check
+import http
+import kv
+
+let counts = kv.store("counts")
+
+effect fn hit(req: HttpRequest) -> HttpResponse = {
+  let n = kv.incr(counts, "hits", 1)!
+  http.response(200, "n=${n}")
+}
+
+let app = http.router([http.route("GET /hit", hit)])
+
+effect fn main() -> Unit = http.serve(8080, app!)!
+
+test "two hits count to two" {
+  let h = app!
+  let _ = h(http.new_request("GET", "/hit", "", []))!
+  let r = h(http.new_request("GET", "/hit", "", []))!
+  assert_eq(http.body(r), "n=2")
+}
+```
+
+| To do this | Write |
+|---|---|
+| read | `kv.get(s, k)!` → `String?` |
+| write, whatever is there | `kv.set(s, k, v)!` |
+| count | `kv.incr(s, k, 1)!` → the new count |
+| change a value by what it holds | `kv.update(s, k, (cur) => some(...))!` — `cur` is `String?`; returning `none` removes the key |
+| store only if absent | `kv.update(s, k, (cur) => some(cur ?? v))!` |
+| read once and remove | `kv.take(s, k)!` |
+| remove | `kv.delete(s, k)!` |
+
+**Never `kv.get` then `kv.set` the same key** (E124): another request writes in
+between. `update`, `incr` and `take` are one step, so 64 requests each calling
+`kv.incr(s, k, 1)` end at exactly 64. Values are `String`s. A store holds up to
+65536 keys and 64 MiB unless `kv.store_with_limits(name, { ...kv.limits(),
+max_keys: 1000, ttl_ms: 60000 })` says otherwise, and a write past a limit is
+an `err` that changes nothing. Tokens go in `kv.secrets(name)`
+(`kv.set_secret` / `kv.get_secret`; the values are `Secret[String]`). Each
+`test` block starts with every store empty. A store lives as long as the
+process; `almide build --target wasm` refuses a program that uses one (E081) —
+run it natively or with `almide run --target wasm`.
+
+`http.serve` listens on every interface (`0.0.0.0`), reads at most 1 MiB of
+body (`413` beyond it), answers `503` at 30 s and runs up to 64 handlers at
+once. `http.serve_with_limits` changes those:
+
+```almide check
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, "hello ${http.path(req)}")
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), host: "127.0.0.1", max_body_bytes: 65536 }
+  http.serve_with_limits(8080, hello, limits)!
+}
+```
+
+`host` is an IP address (`"127.0.0.1"`: this machine only), never a name: a
+`host` such as `"localhost"` stops the program before it serves. The other two
+fields are `max_in_flight` and `request_timeout_ms`.
+
 ## Verifying a webhook signature (HMAC)
 
 `import hash` and `import secret`. The key and the tag are `Secret[Bytes]`;
