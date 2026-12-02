@@ -648,6 +648,13 @@ reason-stock-p1 = "no stock host keeps a kv store that passes its conformance â€
 issue = "#2702"
 
 [[unavailable]]
+fn = "http.serve_with_limits"
+legs = ["stock-p1"]
+class = "pending-self-host"
+reason-stock-p1 = "the stock wasm artifact of a server is a wasi:http handler whose host owns the address, the admission and the timeout, and the build takes that shape from `http.serve(port, app)` alone (C-375): it does not carry a `ServeLimits` yet â€” write `http.serve(port, app)` for the stock build, or run natively or with `almide run --target wasm`, where the limits hold (C-475)"
+issue = "#4997"
+
+[[unavailable]]
 fn = "process.child_pid"
 legs = ["stock-p1"]
 class = "host-capability"
