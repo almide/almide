@@ -137,6 +137,20 @@
                         heads zeroed and put back, the frontier raised and
                         rewound, the memory at or above the frontier left as
                         it will), then `CFFree` of the block.
+                        BACK TO AN EARLIER STATE OF THE CHAIN (`CFBack`): code
+                        that leaves the frontier's global what it was at an
+                        earlier state the chain came to, and the heads, the
+                        word at address 12 and every byte from the base up to
+                        THAT frontier as they were then. The objects are that
+                        earlier state's; what was taken at or above that
+                        frontier since is no block any more. THE CLOSING OF A
+                        WINDOW is such a step (the heads, the word at 12 and
+                        the frontier put back from the block they were kept
+                        in) when nothing under that frontier is other than it
+                        was at the opening -- so the first way goes on
+                        through the closing: `CFAlloc`, `CFIn`, `CFForget`,
+                        the window's inside, `CFBack` to the state after the
+                        `CFIn`, `CFFree`.
      world_off, world_code
                         such code keeps the heap's invariant, the counts,
                         and every object at another pointer: the invariant
@@ -183,12 +197,13 @@
    counts and writes no block of before the window (the compiler's own
    reasoning: it opens a window only over functions it finds touch nothing
    but what they build) -- which is what the ONE step for the whole window
-   asks; and the two ways are joined by no theorem: NO STEP is the heads put
-   back with the frontier rewound, so the chain that goes through the
-   window's inside ends before its closing;
+   asks, and what `CFBack` asks of the closing as bytes: every byte from
+   the base up to the frontier of the opening as it was then (a window that
+   writes a block of before it, or counts one, and does not put it back is no
+   such step, and the chain through its inside ends before its closing);
    that the module's code between two calls IS a step of one of
    the code's kinds -- `CFOff`, `CFIn`, `CFSet`, `CFCount`, `CFBump`,
-   `CFForget`, `CFRaise` -- (`calls_from` says what such a step leaves and takes it
+   `CFForget`, `CFRaise`, `CFBack` -- (`calls_from` says what such a step leaves and takes it
    as given: that the code a module has between two calls sets no frontier,
    writes no head, no count word, no capacity word, no byte of a free block
    and no byte of a second object is no theorem here -- it is what a rule on
@@ -955,7 +970,26 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (glo1 gl) -> m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
-      calls_from mem glo os m' g' os1.
+      calls_from mem glo os m' g' os1
+  (* BACK TO AN EARLIER STATE OF THE CHAIN: code that leaves the frontier's
+     global what it was at an EARLIER state the chain came to (`m0`, `g0`,
+     `os0`), and the heads, the word at address 12, every byte from the base
+     up to THAT frontier and that state's static strings as they were THEN;
+     every global no body sets as the state the code started from has it.
+     The objects are the earlier state's: what was taken at or above that
+     frontier since is no block any more. What the closing of a window of
+     the compiler's regions leaves -- the heads, the word at 12 and the
+     frontier put back from the block they were kept in -- when no byte
+     under that frontier is other than it was at the opening. THAT is asked
+     here, as bytes, and read of no tree. *)
+  | CFBack : forall m0 g0 os0 mem1 glo1 os1 (m' g' : Z -> Z),
+      calls_from mem glo os m0 g0 os0 ->
+      calls_from mem glo os mem1 glo1 os1 ->
+      g' gl = g0 gl ->
+      (forall g, never_sets (module_trees wasm) g = true -> g' g = glo1 g) ->
+      (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (g0 gl) -> m' x = m0 x) ->
+      stats_kept os0 m0 m' ->
+      calls_from mem glo os m' g' os0.
 
 End Calls.
 
@@ -994,7 +1028,8 @@ Proof.
       | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
       | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
       | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst
-      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst ].
+      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst
+      | m0 g0 os0 mem1 glo1 os1 m' g' Hc0 IH0 Hc IH Eg Ek Hout Hst ].
   - exact H1.
   - eapply CFNew; eauto.
   - eapply CFPut with (c := c); eauto.
@@ -1019,6 +1054,7 @@ Proof.
   - eapply CFFree; eauto.
   - eapply CFForget; eauto.
   - eapply CFRaise; eauto.
+  - eapply CFBack; [exact IH0 | exact IH | exact Eg | exact Ek | exact Hout | exact Hst].
 Qed.
 
 (* An answer that is a state is the answer a theorem of the form "with fuel
@@ -1069,7 +1105,8 @@ Proof.
       | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
       | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
       | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst
-      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst ];
+      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst
+      | m0 g0 os0 mem1 glo1 os1 m' g' Hc0 IH0 Hc IH Eg Ek Hout Hst ];
     intros L F W.
   - exists L, F. exact W.
   - (* the empty table *)
@@ -1387,6 +1424,9 @@ Proof.
     rewrite (u32_id (g' gl)) by (pose proof (u32_in (glo1 gl)); lia).
     apply (world_raise B L1 F1 m' (u32 (glo1 gl)) (g' gl) os1); [| exact Hup].
     exact (world_under B L1 F1 mem1 m' _ os1 W1 Hout Hst).
+  - (* back to an earlier state of the chain: that state's world, read of the memory left *)
+    destruct (IH0 L F W) as (L0 & F0 & W0).
+    exists L0, F0. rewrite Eg. exact (world_under B L0 F0 m0 m' _ os0 W0 Hout Hst).
 Qed.
 
 (* ══ THE FLOOR IS ONE NUMBER ════════════════════════════════════════════ *)
@@ -1435,7 +1475,8 @@ Proof.
       | mem1 glo1 os1 g' n c Hc IH Hcls Hfit Eg' Ek
       | mem1 glo1 os1 fr path loc ev s' o Hc IH Hfr Hin Hv El He
       | mem1 glo1 os1 m' g' Hc IH Eg Ek Hz Hout Hst
-      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst ].
+      | mem1 glo1 os1 m' g' Hc IH Hup Ek Hout Hst
+      | m0 g0 os0 mem1 glo1 os1 m' g' Hc0 IH0 Hc IH Eg Ek Hout Hst ].
   - reflexivity.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
@@ -1458,6 +1499,7 @@ Proof.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
   - rewrite (Ek g Hn). exact IH.
   - rewrite (K _ _ _ _ _ _ _ Hn He). exact IH.
+  - rewrite (Ek g Hn). exact IH.
   - rewrite (Ek g Hn). exact IH.
   - rewrite (Ek g Hn). exact IH.
 Qed.
