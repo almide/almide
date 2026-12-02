@@ -116,6 +116,10 @@ jobs:
           echo "== the kept corpus of run $CORPUS_RUN (the same modules as run $FROM_RUN's, checked above): $(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | wc -l | tr -d ' ') module(s)"
       - name: Write the module statements again and ask the kernel
         run: bash scripts/probe-yardstick.sh reprov "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
+      - name: The fifth rule's own numbers, printed now (the sums print them again)
+        # what the statements above answered, before the long steps: a job cut at its limit keeps these lines
+        run: |
+          python3 -I scripts/probe-yardstick/prov_verdicts.py "$RUNNER_TEMP/yard/prov" || echo "(the tool answered $?: the sums print the numbers again)"
       - name: Ask which functions are the five routines proved on the reference run
         env:
           # every control change, those of what a module starts with (`_M43`..`_M47`) among them, of every
@@ -127,19 +131,24 @@ jobs:
         env:
           DROP_MUTANTS: "1"
         run: bash scripts/probe-drop-family.sh "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
-      - name: Ask for the executions the kernel computes, and the fifth rule's lists against the kinds of what is called
-        # Two families of statements that require a module's other compiled statements, under ONE CLOCK:
-        # what the job's limit leaves, less what the sums need. A statement not answered when it runs out
-        # is counted so, and the sums are of the modules answered (scripts/probe-kinds.sh).
-        run: |
-          left=$(( 350 * 60 - ( $(date +%s) - $(cat "$RUNNER_TEMP/began") ) - 360 ))
-          echo "== seconds the kernel may take in this step (the job's limit, less what has passed and what the sums need): $left"
-          if [ "$left" -lt 120 ]; then echo "no time is left for this step: nothing is asked"; exit 0; fi
-          bash scripts/probe-kinds.sh "$RUNNER_TEMP/yard" "$left"
       - name: Sum
         run: |
           echo "== every answer below is run $FROM_RUN's, but the module statements', the release family's and the five routines': those were written and asked here at $(cat "$RUNNER_TEMP/yard/revision-reprov.txt")"
           bash scripts/probe-yardstick.sh sum "$RUNNER_TEMP/yard"
+      - name: Ask for the executions the kernel computes, and the fifth rule's lists against the kinds of what is called
+        # Three families of statements that require a module's other compiled statements, under ONE CLOCK:
+        # what the job's limit leaves. They are asked AFTER the sums: run 46843661537 was cut at its limit
+        # in the routines' step and so printed none of the numbers its statements of the fifth rule had
+        # answered an hour in. A statement not answered when the clock runs out is counted so, and the
+        # families' own sums are of the modules answered (scripts/probe-kinds.sh).
+        env:
+          KIND_GOAL_SECONDS: "1800"
+          RUN_GOAL_SECONDS: "1800"
+        run: |
+          left=$(( 350 * 60 - ( $(date +%s) - $(cat "$RUNNER_TEMP/began") ) - 120 ))
+          echo "== seconds the kernel may take in this step (the job's limit, less what has passed): $left"
+          if [ "$left" -lt 120 ]; then echo "no time is left for this step: nothing is asked"; exit 0; fi
+          bash scripts/probe-kinds.sh "$RUNNER_TEMP/yard" "$left"
       - name: Every control change of the routine statements was refused
         run: |
           rc="$(cat "$RUNNER_TEMP/yard/part-verdicts.rc" 2>/dev/null || echo missing)"
