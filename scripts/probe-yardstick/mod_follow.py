@@ -1064,9 +1064,13 @@ def goals(out, apath, xpath, gdir):
                 if place in ("1", "2"):
                     o.write("Definition EFUNS : list Z := [" + "; ".join(efuns) + "].\n")
                     o.write("Definition EWHYS : list Z := [" + "; ".join(ewhys) + "].\n")
-                    o.write(f"Eval vm_compute in (3214, map snd (mod_where {pg} {call} WASM IMG GLOS CASES)).\n")
+                    # computed once for the two prints (the statement below names the computation itself and makes
+                    # the kernel go through it again)
+                    o.write(f"Definition WHERE_ : list (Z * Z * Z) := Eval vm_compute in "
+                            f"(mod_where {pg} {call} WASM IMG GLOS CASES).\n")
+                    o.write("Eval vm_compute in (3214, map snd WHERE_).\n")
                     # of the traps the engine reports at an address out of bounds: in how many the function is the same
-                    o.write(f"Eval vm_compute in (3217, oob_same (mod_where {pg} {call} WASM IMG GLOS CASES) EFUNS EWHYS).\n")
+                    o.write("Eval vm_compute in (3217, oob_same WHERE_ EFUNS EWHYS).\n")
                     if place == "2":
                         # ... and, of those traps: the function of the FIRST ACCESS PAST THE END OF MEMORY in the
                         # module's own execution of that step (the reference run's memory has no end; an engine
