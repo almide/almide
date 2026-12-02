@@ -39,10 +39,16 @@
                      `pstep1_mem`, and the world: a live block is at or
                      above the base, a static string under it).
 
+     len_step, count_word_step
+                     the same of a write of the object's LENGTH word (the
+                     object after it a live block of which nothing more is
+                     said), and of a write of its COUNT word that leaves it
+                     at least one (every object what it was: `CFCount`).
+
    NOT SAID: WHERE the bytes of a store, a copy or a fill of the code lie
    (that is no reading of one instruction: it is what a rule on the path to
-   it would have to say, and `write_step` takes it as its premise); anything
-   of a write of a header word (the count, the length, the capacity); or of
+   it would have to say, and these theorems take it as their premise);
+   anything of a write of the CAPACITY word, or of a count left at zero; or of
    a `global.set` of the frontier's global
    (GuardPartHeapWorld.v's `CFBump` and `CFRaise` say what such code may
    leave, and take it as given); that the global set is one the module
@@ -254,8 +260,108 @@ Proof.
     pose proof (Hos _ Hs) as Ho. cbn [obj_ok] in Ho. destruct Ho as (_ & Hend & _). lia.
 Qed.
 
+(* What the three theorems of a write share: the block of a live object of
+   the list lies at or above the base; the instruction leaves every byte
+   outside its own and the globals as they were; a static string of the list
+   ends at or under the base. *)
+Lemma write_facts : forall wasm al ta gl,
+  tab (module_trees wasm) al = Some ta -> GuardPartAllocTree.first_gget ta = Some gl ->
+  forall uo bo tbl Env Tgt, GuardFreeRun.clz_means uo ->
+  forall B mem glo os L F, world B L F mem (u32 (glo gl)) os ->
+  forall os1 i (s s' : cst) o lo n,
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 ->
+    pstep1 uo bo i s = Some s' -> wrange i (cstk s) = Some (lo, n) ->
+    In o os1 -> olive o = true ->
+    B <= u32 (optr o) /\ cglo s' = cglo s
+    /\ (forall x, ~ (lo <= x < lo + n) -> cmem s' x = cmem s x)
+    /\ (forall l bs, In (OStat l bs) os1 -> u32 l + 12 + Z.of_nat (length bs) <= B).
+Proof.
+  intros wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' o lo n Hc Hp Hw Hin Hlive.
+  destruct (module_calls_world wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os _ _ _ Hc L F W)
+    as (L1 & F1 & Inv & _ & _ & Hos).
+  destruct Inv as (_ & _ & _ & Hocc & _).
+  split.
+  { pose proof (Hos o Hin) as Ho. destruct o as [t c | l bs | l bs | q]; cbn [olive] in Hlive; try discriminate Hlive;
+      cbn [obj_ok optr] in Ho |- *.
+    - destruct Ho as (ct & Hl & _). destruct (Hocc _ (or_introl Hl)) as (_ & Bb & _). exact Bb.
+    - destruct Ho as (cl & Hl & _). destruct (Hocc _ (or_introl Hl)) as (_ & Bb & _). exact Bb.
+    - destruct Ho as (cq & Hl). destruct (Hocc _ (or_introl Hl)) as (_ & Bb & _). exact Bb. }
+  split.
+  { destruct i as [ | l0 | l0 | l0 | g0 | g0 | z | z | op | op | op off | op off | | | | ]; cbn [wrange] in Hw;
+      try discriminate Hw; cbn [pstep1] in Hp.
+    all: destruct (cstk s) as [|v1 st]; cbv beta iota in Hp; try discriminate Hp.
+    all: destruct st as [|v2 st]; cbv beta iota in Hp; try discriminate Hp.
+    - injection Hp as <-. reflexivity.
+    - destruct st as [|v3 st]; [discriminate Hp |]. injection Hp as <-. reflexivity.
+    - destruct st as [|v3 st]; [discriminate Hp |]. injection Hp as <-. reflexivity. }
+  split.
+  { intros x Hx. apply (pstep1_mem uo bo i s s' Hp). intros lo' n' E. rewrite Hw in E. injection E as <- <-. exact Hx. }
+  intros l bs Hs. pose proof (Hos _ Hs) as Ho. cbn [obj_ok] in Ho. destruct Ho as (_ & Hend & _). exact Hend.
+Qed.
+
+(* A WRITE OF A LIVE OBJECT'S LENGTH WORD (the four bytes four past its
+   pointer): a step of the chain as a write into its payload is -- the object
+   is after a live block of which nothing more is said. *)
+Theorem len_step : forall wasm al ta gl,
+  tab (module_trees wasm) al = Some ta -> GuardPartAllocTree.first_gget ta = Some gl ->
+  forall uo bo tbl Env Tgt, GuardFreeRun.clz_means uo ->
+  forall B mem glo os L F, world B L F mem (u32 (glo gl)) os ->
+  forall os1 i (s s' : cst) o lo n,
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 ->
+    pstep1 uo bo i s = Some s' -> wrange i (cstk s) = Some (lo, n) ->
+    In o os1 -> olive o = true ->
+    u32 (optr o) + 4 <= lo -> lo + n <= u32 (optr o) + 8 ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') (OBlk (optr o) :: others (optr o) os1).
+Proof.
+  intros wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' o lo n Hc Hp Hw Hin Hlive Hlo Hhi.
+  destruct (write_facts wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' o lo n Hc Hp Hw Hin
+              Hlive) as (HB & Eg & Hout & Hst).
+  rewrite Eg.
+  apply (CFIn uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 (cmem s') (cglo s) o Hc).
+  - reflexivity.
+  - intros g _. reflexivity.
+  - exact Hin.
+  - exact Hlive.
+  - intros x _ Hx _. apply Hout. lia.
+  - intros l bs x Hs Hx. apply Hout. pose proof (Hst l bs Hs). lia.
+Qed.
+
+(* A WRITE OF A LIVE OBJECT'S COUNT WORD (the four bytes at its pointer) THAT
+   LEAVES IT AT LEAST ONE -- a reference taken, or given back while another
+   holds the object, by code that is not the routines: a step of the chain,
+   every object what it was (`CFCount`). A write that leaves the count at
+   zero is none: the block is then given up, which is the routines' step. *)
+Theorem count_word_step : forall wasm al ta gl,
+  tab (module_trees wasm) al = Some ta -> GuardPartAllocTree.first_gget ta = Some gl ->
+  forall uo bo tbl Env Tgt, GuardFreeRun.clz_means uo ->
+  forall B mem glo os L F, world B L F mem (u32 (glo gl)) os ->
+  forall os1 i (s s' : cst) o lo n,
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 ->
+    pstep1 uo bo i s = Some s' -> wrange i (cstk s) = Some (lo, n) ->
+    In o os1 -> olive o = true ->
+    u32 (optr o) <= lo -> lo + n <= u32 (optr o) + 4 ->
+    1 <= word (cmem s') (u32 (optr o)) ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') os1.
+Proof.
+  intros wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' o lo n Hc Hp Hw Hin Hlive Hlo Hhi H1.
+  destruct (write_facts wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' o lo n Hc Hp Hw Hin
+              Hlive) as (HB & Eg & Hout & Hst).
+  rewrite Eg.
+  apply (CFCount uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 (cmem s') (cglo s) o Hc).
+  - reflexivity.
+  - intros g _. reflexivity.
+  - exact Hin.
+  - exact Hlive.
+  - intros x _ Hx. apply Hout. lia.
+  - intros l bs x Hs Hx. apply Hout. pose proof (Hst l bs Hs). lia.
+  - exact H1.
+Qed.
+
 Print Assumptions set_not_never.
 Print Assumptions gset_step.
 Print Assumptions write_step.
+Print Assumptions write_facts.
+Print Assumptions len_step.
+Print Assumptions count_word_step.
 Print Assumptions calls_gsets_only.
 Print Assumptions ex_gsets_only.
