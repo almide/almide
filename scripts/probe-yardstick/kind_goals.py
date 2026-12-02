@@ -17,6 +17,11 @@ A module with a statement of the fifth rule and none of the routines (no candida
 found in it) is asked with no routine of the five (`own_kinds_given ... [] []`): the answers would have
 said `true` of none.
 
+Each statement asks, with `own_kinds` (1039) and in the same computation (`own_both`: the module's trees and
+their kinds are read once), `own_reach` (1042): how far a rule that follows calls into functions of the code
+could reach, at eight levels of what a function may hold -- an upper bound, of the same lists and the same
+routines; and `start_ok` of the allocator the fifth rule's statement names (1041).
+
 `--given`: a PREVIEW without the routines' statements. The five routines and their parts are then THE
 TOOL'S CANDIDATES (part_goals.py's `candidates`, read from <corpus dir>/<label>.wasm), not a kernel's
 answers: more functions than the kernel says `true` of, so fewer trees counted as the code.
@@ -101,21 +106,27 @@ def main():
                     elif kind in ("mnew", "concat"):
                         five.append(f)
                         parts += [f, d1]
-                body += TAIL + (f"Eval vm_compute in (1039, own_kinds_given {g}.wasm {lit(five)} {lit(parts)} {al} "
-                                f"{g}.ASKS).\n")
+                body += TAIL
+                expr = f"own_both_given {g}.wasm {lit(five)} {lit(parts)} {al} {g}.ASKS"
                 how = "given"
             elif label in pt:
                 t = pt[label]
                 body += (f"Require {t}.\n" + TAIL
                          + f"Example same_module : {g}.wasm = {t}.wasm.\n"
-                         + f"Proof. vm_cast_no_check (@eq_refl (list Z) {g}.wasm). Qed.\n"
-                         + f"Eval vm_compute in (1039, own_kinds {g}.wasm {t}.ANS {al} {g}.ASKS).\n")
+                         + f"Proof. vm_cast_no_check (@eq_refl (list Z) {g}.wasm). Qed.\n")
+                expr = f"own_both {g}.wasm {t}.ANS {al} {g}.ASKS"
                 how = t
                 both += 1
             else:
-                body += TAIL + f"Eval vm_compute in (1039, own_kinds_given {g}.wasm [] [] {al} {g}.ASKS).\n"
+                body += TAIL
+                expr = f"own_both_given {g}.wasm [] [] {al} {g}.ASKS"
                 how = "-"
                 lone += 1
+            # THE TWO COLUMNS, the module's trees and their kinds read once (proofs/GuardPartOnce.v's `own_both`: its
+            # halves are `own_kinds` -- `own_both_kinds` -- and `own_reach` -- `own_both_reach`). The second is HOW FAR A
+            # RULE THAT FOLLOWS CALLS COULD REACH: an upper bound, of the same lists and the same routines
+            body += (f"Definition BOTH : list nat * list nat := Eval vm_compute in ({expr}).\n"
+                     "Eval vm_compute in (1039, fst BOTH).\nEval vm_compute in (1042, snd BOTH).\n")
             # THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES IS THE ONE THE HEAP'S START IS SAID OF: the module's start
             # is a heap in the invariant with THAT function as its allocator (proofs/GuardPartHeapStart.v's `start_ok`)
             body += f"Eval vm_compute in (1041, start_ok {g}.wasm {al}).\n"

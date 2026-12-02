@@ -12,7 +12,8 @@ list was read. Every number below is a sum over those statements of what the ker
 adds; it runs nothing and classifies nothing.
 
 Exit 1: a statement that compiled stands on an assumption or printed no list; or more functions of a
-module ran than its statement of the fifth rule counted of the shape (two statements at odds).
+module ran than its statement of the fifth rule counted of the shape (two statements at odds); or statements
+were asked and none answered.
 """
 import collections
 import re
@@ -112,7 +113,10 @@ def main():
           "the bounds, or a call of the allocator asked for more memory than the module starts with)")
     slow.sort(reverse=True)
     print("   slowest: " + "; ".join(f"{g} {s} s (exit {rc})" for s, g, rc in slow[:5]))
-    return 1 if bad or odd else 0
+    none = tot["asked"] > 0 and tot["answered"] == 0
+    if none:
+        print("   !! NO STATEMENT WAS ANSWERED: the sums above are of nothing")
+    return 1 if bad or odd or none else 0
 
 
 if __name__ == "__main__":

@@ -21,7 +21,9 @@
 #     proofs/GuardPartOnce.v's `own_kinds`). Per module: the stores of the code, each store once, by what
 #     the fifth rule's statement says of its address; the trees of the code that hold a store, and those a
 #     theorem is about; the functions kept outside the shape by a call of another function, by what that
-#     function is. kind_verdicts.py sums the answers and compares, per module, the numbers two statements
+#     function is. Last, `own_reach`: how far a rule that follows calls into functions of the code could
+#     reach, at eight levels of what a function may hold (an upper bound; no theorem is about those
+#     functions). kind_verdicts.py sums the answers and compares, per module, the numbers two statements
 #     both give.
 #
 # A statement that stands on an assumption, or a module where two statements disagree, is written to

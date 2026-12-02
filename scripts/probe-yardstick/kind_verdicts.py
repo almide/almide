@@ -13,11 +13,26 @@ tool adds; it classifies nothing. It COMPARES, per module, numbers two statement
     (`own_why`, proofs/GuardPartOwnShape.v);
   - the trees of the code, the exported trees of the code and the stores of the code, with the routines'
     statement (`closed_with`, `leaves_with`), when there is one.
-A module where two statements disagree is named and makes the exit code 1.
+  - `own_reach`'s numbers (the last thing a statement asks) with `own_kinds`'s of the same statement: the trees
+    of the code that hold a store, the exported ones, and that a tree of the wider shape is of the first
+    level with nothing followed; and with themselves (a level that allows more holds no fewer; nothing
+    followed holds no more than the set).
+A module where two statements disagree is named and makes the exit code 1; so does a run in which statements
+were asked and none answered. A statement that answered
+`own_kinds` and not `own_reach` is counted in the first sums and not in the second: that is printed.
 """
 import collections
 import re
 import sys
+
+LEVELS = ("stores of the shape only (into a block the function allocated with a constant size)",
+          "THE SAME, WITHOUT THE RUNS THAT COME TO `unreachable` (left out at every level below too)",
+          "those, and stores at constant addresses",
+          "the shape's, and stores into what a parameter holds",
+          "the shape's, at constant addresses and into what a parameter holds",
+          "every store the statement lists with a source",
+          "that, and a copy, a fill or a call of a function without a tree (an import)",
+          "that, and a call through the table")
 
 CLS = ("the shape's store (into a block the function allocated with a constant size, within it, twelve bytes or "
        "more past its address)",
@@ -52,6 +67,8 @@ def main():
     tot = collections.Counter()
     k = [0] * 31
     cl = [0] * 5
+    rc_ = [0] * 30
+    rk = [0] * 31                                         # `own_kinds`'s sums over the statements that answered `own_reach`
     odd = []
     secs = 0
     for line in open(f"{kind}/index.tsv", encoding="utf-8"):
@@ -88,6 +105,31 @@ def main():
                 bad.append("readers")
         if v[23] != v[24]:
             bad.append("the two readers' lists")
+        r = nums(ktext, 1042, 30)
+        if r is None:
+            tot["no reach"] += 1
+        else:
+            tot["reach"] += 1
+            for i, x in enumerate(r):
+                rc_[i] += x
+            for i, x in enumerate(v):
+                rk[i] += x
+            lv = [(r[2 + 2 * i], r[3 + 2 * i]) for i in range(8)]
+            if r[0] != v[16] or r[1] != v[21]:
+                bad.append("reach: the trees that hold a store")
+            # a tree of the wider shape (the routines' calls allowed) calls no function of the code but those
+            if r[18] < v[26] or r[19] < v[28]:
+                bad.append("reach: a tree of the wider shape that is not of the first level, nothing followed")
+            if r[18] > lv[0][0] or r[19] > lv[0][1] or r[20] > lv[1][0] or r[21] > lv[1][1]:
+                bad.append("reach: nothing followed holds more than the set")
+            # more allowed, no fewer: 0 <= 1 <= 2 <= 4, 1 <= 3 <= 4 <= 5 <= 6 <= 7
+            if any(lv[a_][j] > lv[b_][j] for a_, b_ in ((0, 1), (1, 2), (2, 4), (1, 3), (3, 4), (4, 5), (5, 6), (6, 7))
+                   for j in (0, 1)):
+                bad.append("reach: a level that allows more holds fewer")
+            if r[28] > r[24] or r[29] > r[27]:
+                bad.append("reach: kept out only by calls outside the code")
+            tot["reach outside"] += sum(r[22:25])
+            tot["reach outside exported"] += sum(r[25:28])
         if part and how not in ("given", "-"):
             pt = read(f"{part}/{how}.log")
             closed, leaves = nums(pt, 1037, 5), nums(pt, 1036, 17)
@@ -145,12 +187,37 @@ def main():
           f"are of the wider shape when calls of the three bodies are allowed too {k[25]} (exported {k[27]}); with "
           f"the five routines too {k[26]} (exported {k[28]}) -- beside {k[19]} (exported {k[22]}) without")
     print(f"   functions that only read, to a depth of eight calls: {k[23]} by `reads_upto`, {k[24]} by `tro`")
+    print(f"   HOW FAR A RULE THAT FOLLOWS CALLS INTO FUNCTIONS OF THE CODE COULD REACH (`own_reach`: the largest set of "
+          f"trees of the code in which every call is of the allocator, of a function that only reads, of a routine "
+          f"the chain has a step for, or of a tree of the set -- AN UPPER BOUND; nothing is asked of what a function "
+          f"is handed, NO THEOREM IS ABOUT THESE but those of the wider shape): answered by {tot['reach']} of the "
+          f"{tot['answered']} statement(s) ({tot['no reach']} answered the numbers above and not this). Of their "
+          f"{rc_[0]} tree(s) of the code that hold a store, {rc_[1]} exported (the exported trees of the code of "
+          f"those modules: {rk[20]}; of the wider shape {rk[19]}, exported {rk[22]}; with the routines' calls "
+          f"allowed {rk[26]}, exported {rk[28]}) -- by what a tree of the set may hold:")
+    for i, name in enumerate(LEVELS):
+        a_, b_ = rc_[2 + 2 * i], rc_[3 + 2 * i]
+        pct = f" ({100.0 * b_ / rk[20]:.1f}% of the exported trees of the code)" if rk[20] else ""
+        print(f"      {a_:>8}  exported {b_:>6}{pct}  {name}")
+    print(f"      NOTHING FOLLOWED (a tree of the first two levels that calls no function of the code but the allocator, "
+          f"the functions that only read and those routines): with the runs that come to `unreachable` "
+          f"{rc_[18]} (exported {rc_[19]}); without them {rc_[20]} (exported {rc_[21]})")
+    print(f"      OUTSIDE THE LAST (of the trees that hold a store outside such runs): {tot['reach outside']} (exported "
+          f"{tot['reach outside exported']}). A store of its own that the statement does not list, or lists "
+          f"without a source: {rc_[22]} (exported {rc_[25]}). No such store, but a `memory.grow`, a `global.set` of "
+          f"the allocator's global or the allocator called another way: {rc_[23]} (exported {rc_[26]}). Neither -- A "
+          f"CALL OF A FUNCTION OUTSIDE THE SET: {rc_[24]} (exported {rc_[27]}); of those, kept out only by calls of "
+          f"functions that are not of the code (a routine's part called on its own, another function with the "
+          f"allocator's body) {rc_[28]} (exported {rc_[29]})")
     print(f"   THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES is the function the heap's start is said of (the module's "
           f"start is a heap in the invariant with that function as its allocator: `start_ok`, computed here of the "
           f"same bytes and the same index): {tot['start ok']} of the {tot['start asked']} module(s) that printed it")
     print(f"   THE EXPORT SECTIONS: entries that name a function {k[29]}; the functions they name, each once {k[30]} "
           f"(entries that name a function another entry of the module names: {k[29] - k[30]})")
-    return 1 if odd else 0
+    none = tot["asked"] > 0 and tot["answered"] == 0
+    if none:
+        print("   !! NO STATEMENT WAS ANSWERED: the sums above are of nothing")
+    return 1 if odd or none else 0
 
 
 if __name__ == "__main__":
