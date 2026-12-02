@@ -1,0 +1,10 @@
+// E085: `@instance_factory` names runtime hooks only the stdlib's runtime
+// has; a fn of the program's own cannot declare one.
+import http
+
+@instance_factory(h, "almide_http_app")
+effect fn serve_on(port: Int, h: HttpHandler) -> Unit = http.serve(port, h)!
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, http.path(req))
+
+effect fn main() -> Unit = serve_on(8080, hello)!

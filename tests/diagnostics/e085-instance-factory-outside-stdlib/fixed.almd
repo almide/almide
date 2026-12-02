@@ -1,0 +1,9 @@
+// E085: a fn that passes its parameter on to `http.serve` needs no
+// declaration — the app handed to it is served at once all the same.
+import http
+
+effect fn serve_on(port: Int, h: HttpHandler) -> Unit = http.serve(port, h)!
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, http.path(req))
+
+effect fn main() -> Unit = serve_on(8080, hello)!
