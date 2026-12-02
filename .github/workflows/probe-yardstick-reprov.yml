@@ -25,8 +25,10 @@ jobs:
   reprov:
     name: The module statements again, then the two columns
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 355
     steps:
+      - name: Note when the job began
+        run: date +%s > "$RUNNER_TEMP/began"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
       - name: Restore opam root (OCaml + Rocq)
@@ -116,14 +118,24 @@ jobs:
         run: bash scripts/probe-yardstick.sh reprov "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
       - name: Ask which functions are the five routines proved on the reference run
         env:
+          # every control change, those of what a module starts with (`_M43`..`_M47`) among them, of every
+          # tenth module: the start's changes OF EVERY MODULE are what runs 46808310586 and 46843661537 asked
+          # (`PART_START_ALL`), and the time they took is given here to the step after the next
           PART_MUTANTS: "10"
-          # the changes of what a module starts with (`_M43`..`_M47`): of every module, not every tenth
-          PART_START_ALL: "1"
         run: bash scripts/probe-parts.sh "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
       - name: Ask which functions are bodies of the release family, and for their layouts
         env:
           DROP_MUTANTS: "1"
         run: bash scripts/probe-drop-family.sh "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
+      - name: Ask for the executions the kernel computes, and the fifth rule's lists against the kinds of what is called
+        # Two families of statements that require a module's other compiled statements, under ONE CLOCK:
+        # what the job's limit leaves, less what the sums need. A statement not answered when it runs out
+        # is counted so, and the sums are of the modules answered (scripts/probe-kinds.sh).
+        run: |
+          left=$(( 350 * 60 - ( $(date +%s) - $(cat "$RUNNER_TEMP/began") ) - 360 ))
+          echo "== seconds the kernel may take in this step (the job's limit, less what has passed and what the sums need): $left"
+          if [ "$left" -lt 120 ]; then echo "no time is left for this step: nothing is asked"; exit 0; fi
+          bash scripts/probe-kinds.sh "$RUNNER_TEMP/yard" "$left"
       - name: Sum
         run: |
           echo "== every answer below is run $FROM_RUN's, but the module statements', the release family's and the five routines': those were written and asked here at $(cat "$RUNNER_TEMP/yard/revision-reprov.txt")"
@@ -133,6 +145,21 @@ jobs:
           rc="$(cat "$RUNNER_TEMP/yard/part-verdicts.rc" 2>/dev/null || echo missing)"
           echo "== the routine statements' controls (scripts/probe-yardstick/part_verdicts.py): $rc"
           [ "$rc" = "0" ] || { echo "a control change was not refused, or was not answered: the sums above are printed, the run is failed"; exit 1; }
+      - name: No computed execution stands on an assumption, and the statements of a module agree
+        run: |
+          rc="$(cat "$RUNNER_TEMP/yard/kind-verdicts.rc" 2>/dev/null || echo "not asked")"
+          echo "== the computed executions and the fifth rule's lists against the kinds (scripts/probe-yardstick/run_verdicts.py, kind_verdicts.py): $rc"
+          [ "$rc" = "0" ] || [ "$rc" = "not asked" ] || { echo "a statement stands on an assumption or printed no list, or two statements of a module give different numbers for the same thing: the sums above are printed, the run is failed"; exit 1; }
+      - name: Upload the routines' and the kinds' answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-kind-answers
+          path: |
+            ${{ runner.temp }}/yard/part-answers.tgz
+            ${{ runner.temp }}/yard/kind-answers.tgz
+          retention-days: 14
+          if-no-files-found: warn
       - name: Upload the module statements' answers
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

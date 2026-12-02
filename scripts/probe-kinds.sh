@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# TWO FAMILIES OF STATEMENTS THAT REQUIRE A MODULE'S OTHER COMPILED STATEMENTS.
+#
+#   scripts/probe-kinds.sh <dir> [<seconds the kernel may take in all>]
+#
+# <dir> is the directory scripts/probe-yardstick.sh (judge or reprov) and scripts/probe-parts.sh wrote
+# their statements in, in THIS job: <dir>/prov holds a module's statement of the fifth rule (PV_<n>.v,
+# compiled: its kernel computed and accepted the lists `ASKS`, and `stated` is the proposition it
+# accepted), <dir>/part its statement of the routines (PT_<m>.v, compiled: its kernel computed the answers
+# `ANS`).
+#
+# (1) AN EXECUTION, COMPUTED (scripts/probe-yardstick/run_goals.py, RV_<n>.v; proofs/GuardPartOwnRun.v).
+#     Per module whose statement of the fifth rule counted an exported function of the wider shape that
+#     holds a store: the kernel computes which of the functions the module exports run, from the state
+#     the module starts in and with every local 0, to a state with the allocator's premises holding at
+#     each call of it; and `own_runs_closed` says of each, with no premise left, that the state it ends in
+#     is one the chain comes to from the module's start and that the heap's invariant holds in it.
+#     scripts/probe-yardstick/run_verdicts.py sums.
+#
+# (2) THE FIFTH RULE'S LISTS AGAINST THE KINDS OF WHAT IS CALLED (kind_goals.py, KV_<n>.v;
+#     proofs/GuardPartOnce.v's `own_kinds`). Per module: the stores of the code, each store once, by what
+#     the fifth rule's statement says of its address; the trees of the code that hold a store, and those a
+#     theorem is about; the functions kept outside the shape by a call of another function, by what that
+#     function is. kind_verdicts.py sums the answers and compares, per module, the numbers two statements
+#     both give.
+#
+# A statement that stands on an assumption, or a module where two statements disagree, is written to
+# <dir>/kind-verdicts.rc and does NOT stop this script: the run that calls it sums first.
+#
+# The step has ONE CLOCK (the second argument, 1800 s when not given), the first family asked first: a
+# statement the kernel has not answered when it runs out is counted "not answered", and the sums are of
+# the modules answered. That is printed. Within a family the statements are asked in the order of their
+# numbers.
+#
+# Needs coqc, and the proof files compiled where the two steps before left them.
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+OUT="${1:?usage: scripts/probe-kinds.sh <dir> [<seconds>]}"
+OUT="$(cd "$OUT" && pwd)"
+BUDGET="${2:-1800}"
+YARD="$ROOT/scripts/probe-yardstick"
+PROOFS="$ROOT/proofs"
+export OUT PROOFS
+export LIMIT_RUN="${RUN_GOAL_SECONDS:-600}"
+export LIMIT_KIND="${KIND_GOAL_SECONDS:-120}"
+
+[ -f proofs/GuardPartOnce.vo ] || { echo "proofs/GuardPartOnce.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
+[ -f proofs/GuardPartOwnRun.vo ] || { echo "proofs/GuardPartOwnRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
+[ -s "$OUT/prov/index.tsv" ] || { echo "$OUT/prov/index.tsv is not there: no statement of the fifth rule was written in this job"; exit 1; }
+[ -s "$OUT/part/index.tsv" ] || { echo "$OUT/part/index.tsv is not there: no statement of the routines was written in this job"; exit 1; }
+mkdir -p "$OUT/run" "$OUT/kind"
+python3 -I "$YARD/run_goals.py" "$OUT/prov" "$OUT/run" | sed 's/^/   /' || exit 1
+python3 -I "$YARD/kind_goals.py" "$OUT/prov" "$OUT/part" "$OUT/kind" | sed 's/^/   /' || exit 1
+
+one() {
+  local v="$1" c t1 rc limit
+  c="${v%.v}"
+  case "$(basename "$v")" in RV_*) limit="$LIMIT_RUN" ;; *) limit="$LIMIT_KIND" ;; esac
+  t1=$(date +%s)
+  # the two families' compiled statements are libraries without a prefix: their directories map to the empty one
+  timeout "$limit" coqc -noglob -Q "$PROOFS" AlmideTrust -Q "$OUT/prov" "" -Q "$OUT/part" "" "$v" > "$c.log" 2>&1
+  rc=$?
+  echo "$rc $(( $(date +%s) - t1 ))" > "$c.rc"
+}
+every() {
+  { find "$OUT/run" -maxdepth 1 -name 'RV_*.v' | sort; find "$OUT/kind" -maxdepth 1 -name 'KV_*.v' | sort; } \
+    | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+}
+export -f one every
+
+t0=$(date +%s)
+timeout "$BUDGET" bash -c every; trc=$?
+echo "== the kernel answered in $(( $(date +%s) - t0 )) s (the step's clock: $BUDGET s$([ "$trc" -eq 124 ] && echo '; IT RAN OUT: the statements not answered are counted so below'))"
+python3 -I "$YARD/run_verdicts.py" "$OUT/run" "$OUT/prov"; rrc=$?
+python3 -I "$YARD/kind_verdicts.py" "$OUT/kind" "$OUT/prov" "$OUT/part"; krc=$?
+( cd "$OUT" && tar -czf kind-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' run kind ) || exit 1
+echo "   kind-answers.tgz: $(du -k "$OUT/kind-answers.tgz" | cut -f1) KB"
+vrc=$(( rrc > krc ? rrc : krc ))
+echo "$vrc" > "$OUT/kind-verdicts.rc"
+[ "$vrc" -eq 0 ] || echo "!! A STATEMENT STANDS ON AN ASSUMPTION, OR TWO STATEMENTS OF A MODULE DISAGREE (run_verdicts.py answered $rrc, kind_verdicts.py $krc): the run fails at its last step"
+exit 0
