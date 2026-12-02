@@ -39,6 +39,11 @@
                      `pstep1_mem`, and the world: a live block is at or
                      above the base, a static string under it).
 
+     write_bytes_step
+                     the same of the bytes the LIST says a list or a string
+                     holds (no word of memory asked): so of a write within
+                     the n bytes of a block `alloc(n)` answered earlier in
+                     the chain, while that block is of the list.
      len_step, count_word_step
                      the same of a write of the object's LENGTH word (the
                      object after it a live block of which nothing more is
@@ -260,6 +265,36 @@ Proof.
     pose proof (Hos _ Hs) as Ho. cbn [obj_ok] in Ho. destruct Ho as (_ & Hend & _). lia.
 Qed.
 
+(* THE SAME OF THE BYTES THE LIST SAYS AN OBJECT HOLDS: a write within the
+   bytes of a list or a string of the list (`OBytes r bs`: from twelve past
+   `r`, `length bs` bytes) is a step -- no word of memory is asked, for the
+   world says the block's capacity holds those bytes. The object the
+   allocator's step puts in the list (GuardPartHeapWorld.v's `CFAlloc`: the
+   block it answered, of the bytes asked for) is such an object: so A WRITE
+   WITHIN THE n BYTES OF A BLOCK `alloc(n)` ANSWERED EARLIER IN THE CHAIN,
+   while the block is still of the list, is a step of the chain. *)
+Theorem write_bytes_step : forall wasm al ta gl,
+  tab (module_trees wasm) al = Some ta -> GuardPartAllocTree.first_gget ta = Some gl ->
+  forall uo bo tbl Env Tgt, GuardFreeRun.clz_means uo ->
+  forall B mem glo os L F, world B L F mem (u32 (glo gl)) os ->
+  forall os1 i (s s' : cst) r bs lo n,
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s) (cglo s) os1 ->
+    pstep1 uo bo i s = Some s' -> wrange i (cstk s) = Some (lo, n) ->
+    In (OBytes r bs) os1 ->
+    u32 r + 12 <= lo -> lo + n <= u32 r + 12 + Z.of_nat (length bs) ->
+    calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem s') (cglo s') (OBlk r :: others r os1).
+Proof.
+  intros wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' r bs lo n Hc Hp Hw Hin Hlo Hhi.
+  destruct (module_calls_world wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os _ _ _ Hc L F W)
+    as (L1 & F1 & Inv & _ & _ & Hos).
+  destruct Inv as (_ & _ & _ & _ & _ & _ & _ & Hcap).
+  pose proof (Hos _ Hin) as Ho. cbn [obj_ok] in Ho. destruct Ho as (cl & Hl & _ & Hfit & _).
+  pose proof (Hcap _ Hl) as Ec. cbn [fst snd] in Ec.
+  apply (write_step wasm al ta gl Ta Hgl uo bo tbl Env Tgt Hclz B mem glo os L F W os1 i s s' (OBytes r bs) lo n Hc Hp Hw
+           Hin eq_refl); cbn [optr]; [exact Hlo |].
+  rewrite Ec. lia.
+Qed.
+
 (* What the three theorems of a write share: the block of a live object of
    the list lies at or above the base; the instruction leaves every byte
    outside its own and the globals as they were; a static string of the list
@@ -360,6 +395,7 @@ Qed.
 Print Assumptions set_not_never.
 Print Assumptions gset_step.
 Print Assumptions write_step.
+Print Assumptions write_bytes_step.
 Print Assumptions write_facts.
 Print Assumptions len_step.
 Print Assumptions count_word_step.
