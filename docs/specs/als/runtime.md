@@ -144,9 +144,13 @@ dialect epoch 14 でパッケージ almide/llm に移った（C-270）。
 テスト: `spec/stdlib/http_call_test.almd`、`spec/embedded_cross/http_call_handle_errs.almd`
 
 `http.serve(port, handler)` は埋め込み wasm レーン（`almide run --target wasm`）でも
-native と同じ意味で動く。1 回の実行のすべての要求を 1 つのインスタンスが、受理順に
-1 件ずつ処理する。main は 1 回だけ走り、native と同じく `http.serve` を呼ぶ。
-ホストは `0.0.0.0:<port>` に bind し、解析済みの要求を 1 件ずつゲストに渡す。
+native と同じ答えを返す。埋め込みレーンでは、1 回の実行のすべての要求を 1 つの
+インスタンスが、受理順に 1 件ずつ処理し、ホストは解析済みの要求を 1 件ずつゲストに
+渡す。native では、ハンドラは最大 `max_in_flight` 件の要求について同時に走り、
+ワーカーのスレッドごとにアプリのインスタンスを 1 つ持つ（下の「同時に処理する要求と
+出力」、C-474）。1 件の要求への答えはどちらでも同じで、同時に処理中の要求が
+答えられる順序と時間は規定しない。main は 1 回だけ走り、どちらのレーンでも
+`http.serve` を呼ぶ。ホストは `0.0.0.0:<port>` に bind する。
 `serve` の前の main の効果は 1 回だけ起こる。`serve` に渡すアプリはインスタンスに
 閉じている（main の局所変数を読まない。almide/almide#2698）。したがって main が
 `serve` の前に計算した値については何も規定せず、アプリを評価するインスタンスの数は
@@ -179,17 +183,18 @@ err を返さない型なので、呼び出し側の `!` は何もしない（�
 記録に含まない）。stdout は端末なら書き込みごとに、それ以外は行を終える書き込みごとに flush する（C-162）。
 ソケットホストでは、シグナルはサーバーの出力を失わせずに止める（almide/almide#2692）。`http.serve` が
 動いている間に最初の SIGTERM か SIGINT（Windows では Ctrl-C か Ctrl-Break）が届くと、
-ホストは受理をやめ（まだ受理していない接続は答えずに閉じる）、処理中の要求を最後まで
-処理して答え、stdout を flush し、`http.serve` から戻る。したがって後続の文が走り、
-終了コードは main のものになる。二つ目のシグナル（この後始末の間でも、`serve` が
-戻った後でもよい）、または要求タイムアウト（30 秒）を過ぎても後始末が待っている
+ホストは受理をやめ（まだ受理していない接続は答えずに閉じる）、処理中の要求をすべて
+最後まで処理して答え、stdout を flush し、`http.serve` から戻る。したがって後続の
+文が走り、終了コードは main のものになる。二つ目のシグナル（この後始末の間でも、
+`serve` が戻った後でもよい）、または要求タイムアウト（`http.serve` は 30 秒、
+`http.serve_with_limits` は `request_timeout_ms`）を過ぎても後始末が待っている
 ことは、stdout を flush して終了コード 1 で終わらせ、処理中の要求には答えない。
+stdout はプロセス全体で 1 つのバッファなので、どのワーカーが書いた行もこの flush で
+ストリームに出る。
 ここで述べた serve の停止は 128+シグナル番号では終わらない。
 一般の `process.exit` の範囲と preview-1 の制限は ALS-R9 / C-350 を参照。
 対象外: HTTP のフレーミングと接続の再利用（ホストが決める）。その他のシグナル。
-native の Windows では、強制停止は stdout を flush せずに終了コード 1 で終わる。
-stdout のバッファには serve しているスレッドしか触れず、stdout がプロセス全体で
-一つのバッファになる（almide/almide の ADR-0020 §5.5）まではそうなる。標準の成果物（`almide build --target wasm`）は待ち受けソケットを持たない。
+標準の成果物（`almide build --target wasm`）は待ち受けソケットを持たない。
 serve 形のプログラムは `wasi:http/handler@0.3.0` を export するコンポーネントになり、
 その形は次の段落（C-375）が記述する。それ以外の `http.serve` に届くプログラムは、
 標準の成果物では check 時にもビルド時にも拒否される（E081。どちらも
@@ -203,6 +208,90 @@ stderr の記録を比べ、使用中のポートで起動して中断を比べ�
 SIGTERM を 1 回送ると、その要求に答え、`http.serve` の後に main が書く行まで
 すべての行をファイルに残し、終了コード 0 で終わる。止まった要求の最中に SIGTERM を
 2 回送ると、停止前に書いたすべての行を残して終了コード 1 で終わる）
+
+**同時に処理する要求と出力**（C-474、almide/almide#2665）。native では、
+`http.serve` と `http.serve_with_limits` はハンドラを最大 `max_in_flight` 件
+（`http.serve` は 64 件）の要求について同時に走らせる。ワーカーのスレッドは
+それぞれ、`serve` に渡した式を自分で 1 回評価して、アプリのインスタンスを持つ。
+そのため、眠っているハンドラや計算中のハンドラは、そのあいだに届いた要求を
+待たせない。`/slow` で 2 秒眠るサーバーに `/slow` を送り、0.3 秒後に `/fast` を
+送ると、`/fast` の答えが先に返る。埋め込みレーンではハンドラは 1 件ずつ走るので、
+後から来た要求は前の要求を待つ。答えは同じで、違うのは時間だけである。
+
+アプリはインスタンスに閉じていて `var` に届かない（E095、E008）ので、インスタンスが
+いくつあるかは観測できない。要求どうしが共有できるのは `kv` の置き場に置いた値で、
+その `update`・`incr`・`take` は不可分である（ALS-R10）。同時に処理中の 64 件の
+要求がそれぞれ `kv.incr(s, k, 1)` を呼ぶと、どちらのレーンでも値は 64 になる。
+
+出力には次の規則がある。
+
+- `print`・`println`・`eprint`・`eprintln` の 1 回の呼び出しが書くバイト列は、
+  途切れずにストリームへ届く。ほかの要求の出力が 1 行の途中に割り込むことはない。
+- 1 件の要求が書く行は、プログラムの順序を保つ。
+- 同時に処理中の別々の要求が書く行どうしの順序は規定しない。
+- stdout はプロセス全体で 1 つのバッファである。どのワーカーが書いた行も、
+  `http.serve` が戻るまでに、また実行が終わるまでに（強制停止を含む）ストリームへ出る。
+
+ハンドラの中の `random.*` は、ワーカーごとに違う種から始まる。2 つのワーカーが
+同じ乱数列を引くことはない（乱数は再現性を約束しない）。
+
+対象外: どのワーカーがどの要求を処理するか、同時に処理中の要求が答えられる順序、
+上の `/slow` と `/fast` の例より細かい時間、export ホスト（並行度はホストの設定。
+C-375）。
+テスト: `spec/serve_cross/http_serve_concurrent.almd`（終了しないサーバー fixture
+で、汎用ランナーは実行しない。実装側のドライバ `tests/http_serve_concurrent_test.rs`
+が native と埋め込みレーンで起動し、要求を同時に送る。native で `/slow` の最中に
+送った `/fast` が先に返ること、同時の 64 件の `/hit` のあとカウンタが 64 であること、
+同時の `/log/<tag>` が書いた行がどれも途中で切れず、tag ごとに順序を保つこと、
+同時の 2 件の `/rand` が違う数を返すことを確かめる）
+
+**上限と待ち受けアドレス**（C-475、almide/almide#2829）。
+`http.serve_with_limits(port, app, limits)` は、`ServeLimits` の値のもとで
+`http.serve(port, app)` と同じように serve する。
+
+```almide
+import http
+
+effect fn handle(req: HttpRequest) -> HttpResponse = http.response(200, "ok")
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), host: "127.0.0.1", max_body_bytes: 65536 }
+  http.serve_with_limits(8080, (req) => handle(req)!, limits)!
+}
+```
+
+| 項目 | 意味 | `http.serve_limits()` の値 |
+|---|---|---|
+| `max_in_flight` | 受理してまだ閉じていない接続の上限。native では同時に走るハンドラの上限でもある。それを超える接続は待ち受けソケットのバックログで待つ | 64 |
+| `request_timeout_ms` | 受理から数える。そのあいだに読み終わらない要求は `503`。ハンドラがそれより遅く答えると、その答えは `503` に置き換わる | 30000 |
+| `max_body_bytes` | 本文がこれより長い要求（`Content-Length` の宣言でも chunked でも）は `413`。ハンドラは呼ばれない | 1048576 |
+| `host` | 待ち受けるアドレス。IPv4 か IPv6 のアドレスをそのまま書く | `"0.0.0.0"` |
+
+- `http.serve(port, app)` は `http.serve_with_limits(port, app, http.serve_limits())`
+  と同じである。待ち受けは `0.0.0.0:<port>` のままである。
+- `host` が `"127.0.0.1"` なら、同じ機械からしか届かない。名前の解決はしない。
+  アドレスでない `host` は bind の失敗と同じ扱いで、何も serve する前に、stderr に
+  `Error: bind failed: the host is not an IP address: <引用した host>` を書いて
+  終了コード 1 で終わる。
+- `max_in_flight` と `request_timeout_ms` は 1 未満なら 1、`max_body_bytes` は
+  負なら 0 として扱う。
+- 要求の頭部の締め切りは、10 秒と `request_timeout_ms` の短いほうである（C-389）。
+  停止のシグナルのあとの後始末も `request_timeout_ms` まで待つ。
+- `serve` に渡すアプリは `http.serve` と同じくインスタンスに閉じている（E095、
+  E008）。`limits` は main が 1 回計算するふつうの値である。
+- native と埋め込みレーンは同じ答えを返す。埋め込みレーンではハンドラは 1 件ずつ
+  走る。
+
+対象外: `503` が出る正確な瞬間（スケジューラのゆとりの範囲）、
+`http.serve_with_limits` を呼ぶプログラムの標準 wasm ビルド、export ホスト
+（アドレス・受理・タイムアウトはホストの設定）。
+テスト: `spec/serve_cross/http_serve_with_limits.almd`（終了しないサーバー fixture
+で、汎用ランナーは実行しない。実装側のドライバ
+`tests/http_serve_with_limits_test.rs` が上限を引数で渡して native と埋め込み
+レーンで起動する。`max_body_bytes` が 16 のとき 17 バイトの本文が `413` で
+ハンドラの行が出ないこと、`request_timeout_ms` が 500 のとき 1.5 秒眠る `/nap` が
+`503` になること、`host` が `127.0.0.1` のとき loopback 以外のアドレスからは
+届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）
 
 serve の形のプログラム（`main` の本体がちょうど 1 つの `http.serve(port, app)`
 呼び出しで、その前には `port` だけが読む `let` しか置かない）を

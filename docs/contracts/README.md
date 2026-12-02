@@ -402,7 +402,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-364 | A shape outside the scoped fragment is refused at check time, identically on both targets | 0.64.0 | active | fixture | 0 |
 | C-365 | A generic protocol with explicit conformance dispatches to the one declared implementation, identically on both targets | 0.64.0 | active | fixture | 1 |
 | C-366 | http call handle: per-call limits name themselves when they fire, cancel closes the connection, poll never blocks | 0.64.0 | active | fixture | 0 |
-| C-367 | http.serve runs on the embedded wasm lane with native's one-instance, sequential semantics and the same status, header set and body | 0.64.0 | active | fixture | 0 |
+| C-367 | http.serve answers every request with the same status, header set and body on native and the embedded wasm lane | 0.64.0 | active | fixture | 0 |
 | C-368 | http router: a handler is a function, the most specific route answers, a broken table is refused, 404/405/400 come from the router, identically on both targets | 0.64.0 | active | fixture | 0 |
 | C-369 | a lambda's failure channel carries the error type its ! operands agree on; a String channel carries a typed error as its interpolation text, identically on both targets | 0.65.0 | active | fixture | 1 |
 | C-370 | An http header that would split the request, or that the client manages, is refused with the same err on every lane | 0.66.0 | active | fixture | 0 |
@@ -509,4 +509,6 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-471 | A kv secret store takes and answers Secrets, is a type of its own, and is not the store of the same name | 0.71.0 | active | fixture | 0 |
 | C-472 | A test block starts with every kv store empty | 0.71.0 | active | fixture | 0 |
 | C-473 | A stock wasm build refuses a program that reads or writes a kv store (E081) | 0.71.0 | active | fixture | 0 |
+| C-474 | Native http.serve runs handlers for requests in flight at once, one app instance per worker, and one print call's bytes are never split | 0.71.0 | active | fixture | 0 |
+| C-475 | http.serve_with_limits serves under a ServeLimits: a body over max_body_bytes is 413 without the handler, a late answer is 503, and host is the address bound | 0.71.0 | active | fixture | 0 |
 
