@@ -41,13 +41,27 @@ effect fn main() -> Unit = {
 }
 ```
 
-The server listens on `0.0.0.0:port` (every interface; ADR-0020 §5.7). It
-accepts and reads up to 64 connections at once, and calls the handler for one
-request at a time, in the order the requests arrive whole. At 64 connections in
-flight it stops accepting until one closes; new connections wait in the
-operating system's backlog. A client that sends its request slowly holds only
-its own connection, so other clients are still answered (#4021). The server
-reads each request within limits before the handler sees it:
+The server listens on `0.0.0.0:port` (every interface; ADR-0020 §5.7) until a
+stop signal (SIGTERM, SIGINT): it then answers the requests in flight, flushes
+stdout and `http.serve` returns. It accepts and reads up to 64 connections at
+once. At 64 connections in flight it stops accepting until one closes; new
+connections wait in the operating system's backlog. A client that sends its
+request slowly holds only its own connection, so other clients are still
+answered (#4021).
+
+**Handlers run at once** (C-474). Natively the handler runs for up to 64
+requests at the same time, each on a worker thread: a request that sleeps or
+computes does not delay the one that arrives during it. Each worker builds its
+own instance of the app, so the app passed to `http.serve` reads top-level
+items only (E095) and its handler reaches no top-level `var` (E008). What
+requests share is what they keep in a [`kv`](./kv.md) store. Each `println`
+reaches stdout whole — another request's output never splits a line — and one
+request's lines keep their order; the order of lines from different requests is
+not promised. `random.*` in a handler draws a different stream on each worker.
+`http.serve_with_limits` sets the number of handlers and the other limits
+below.
+
+The server reads each request within limits before the handler sees it:
 
 | Limit | Value | Answer |
 |---|---|---|
@@ -79,7 +93,9 @@ or whose value holds a control character other than HTAB, and a status
 outside `200..=599` (a 1xx included) are refused: the answer is a `500` whose
 body is `Internal Server Error`, and the reason goes to stderr as one line
 (`http.serve: refused the response: response status 42 is not a final status
-code`). A response later than 30 s is replaced by `503`.
+code`). At 30 s from accept the client is answered `503` and the connection
+closes, whatever the handler is doing; the handler's own answer, when it comes,
+is dropped.
 
 A handler `err(m)` never reaches the client (C-409, #4150): `m` can carry a
 path, an operand or errno text (`fs.read_text(p)!` in a handler puts the
@@ -105,14 +121,92 @@ and exit code 1 (C-197), and that request gets no answer, since what the
 handler was building is left half made.
 
 **On wasm** (C-367): `almide run app.almd --target wasm` serves the same
-program on the embedded host. One instance handles every request, one at a
-time, exactly as the native process does: `main` runs once. The host reads
-connections through the same server code as native, with the same limits (64
-connections, the 10 s request-head deadline and its `408`), so a slow client
-does not hold up the others there either. The status line, headers and body
-are byte-identical to native. A stock artifact from
-`almide build --target wasm` has no listening socket, so `almide build` and
-`almide check --target wasm` still refuse `http.serve` (E081, #2659).
+program on the embedded host, and `main` runs once. There one instance handles
+every request, one at a time, in the order the requests arrive whole: a slow
+handler delays the next request, which natively it does not. The answers are
+the same either way — the status, headers and body of every response, and what
+a `kv` store holds afterwards. The host reads connections through the same
+server code as native, with the same limits (64 connections, the 10 s
+request-head deadline and its `408`), so a slow client does not hold up the
+others there either. A stock artifact from `almide build --target wasm` has no
+listening socket: a program whose `main` is exactly one `http.serve(port, app)`
+call builds as a `wasi:http` handler for `wasmtime serve` (C-375), and any
+other program that reaches `http.serve` or `http.serve_with_limits` is refused
+by `almide build` and `almide check --target wasm`.
+
+### `http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit`
+
+`http.serve` under limits you choose (C-475). `http.serve_limits()` is what
+`http.serve` runs under; change the fields you need.
+
+```almd check
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, "hello ${http.path(req)}")
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), host: "127.0.0.1", max_body_bytes: 65536 }
+  http.serve_with_limits(8080, hello, limits)!
+}
+```
+
+| Field | `http.serve_limits()` | What it bounds |
+|---|---|---|
+| `max_in_flight` | `64` | connections accepted and not yet closed, and natively the handlers running at once; further connections wait in the backlog |
+| `request_timeout_ms` | `30000` | a request not read whole by then, or not answered by then, is `503`; a stop signal waits this long for the requests in flight |
+| `max_body_bytes` | `1048576` | a longer body, declared or chunked, is `413` and the handler is not called |
+| `host` | `"0.0.0.0"` | the address the server binds: `"127.0.0.1"` is reached from this machine only, `"0.0.0.0"` on every IPv4 interface, `"::1"` and `"::"` likewise for IPv6 |
+
+`host` is an IP address, not a name: nothing is looked up, and
+`"localhost"` stops the program before anything is served, with
+`Error: bind failed: the host is not an IP address: "localhost"` and exit code
+1. A `max_in_flight` or `request_timeout_ms` below 1 is 1, and a negative
+`max_body_bytes` is 0. Bind `"127.0.0.1"` when the server sits behind a proxy
+on the same machine or serves a tool of your own; keep `"0.0.0.0"` in a
+container, whose port is reached from outside it.
+
+### `http.serve_limits() -> ServeLimits`
+
+The limits `http.serve` runs under, as a record to change fields of.
+
+```almd check
+import http
+
+fn main() -> Unit = {
+  let d = http.serve_limits()
+  println("${d.max_in_flight} at once, ${d.request_timeout_ms} ms, ${d.max_body_bytes} bytes, on ${d.host}")
+}
+```
+
+## A server that keeps a count
+
+Requests share nothing but what a `kv` store keeps, so a counter is one
+`kv.incr`: the add is atomic, and N requests in flight together end at exactly
+N. A router held in a top-level `let` is an app like any other, and a `test`
+block calls it without a socket — each block starts with every store empty.
+
+```almd check
+import http
+import kv
+
+let counts = kv.store("counts")
+
+effect fn hit(req: HttpRequest) -> HttpResponse = {
+  let n = kv.incr(counts, "hits", 1)!
+  http.response(200, "n=${n}")
+}
+
+let app = http.router([http.route("GET /hit", hit)])
+
+effect fn main() -> Unit = http.serve(8080, app!)!
+
+test "two hits count to two" {
+  let h = app!
+  let _ = h(http.new_request("GET", "/hit", "", []))!
+  let r = h(http.new_request("GET", "/hit", "", []))!
+  assert_eq(http.body(r), "n=2")
+}
+```
 
 ## Routing and middleware
 
@@ -1159,12 +1253,20 @@ the two on different hosts (E081 names both).
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (36 functions)
+## Signature index (38 functions)
 
 ```
-// Serves 0.0.0.0:port forever; handler err is a 500.
+// Serves 0.0.0.0:port until a stop signal; handler err is a 500. Up to 64 requests run at once natively.
 // @since 0.5.0 or earlier
 effect http.serve(port: Int, handler: HttpHandler) -> Unit
+
+// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
+// @since unreleased
+http.serve_limits() -> ServeLimits
+
+// `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
+// @since unreleased
+effect http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit
 
 // Reply with body; its type gives the Content-Type (String: text/plain; charset=utf-8).
 // @since 0.5.0 or earlier
@@ -1308,9 +1410,13 @@ http.wrap(handler: HttpHandler, middleware: List[HttpMiddleware]) -> HttpHandler
 http.decode_json(req: HttpRequest) -> Result[T, HttpResponse]
 ```
 
-## Type index (4 types)
+## Type index (5 types)
 
 ```
+// The bounds of a server: requests in flight, ms per request, body bytes, the address bound.
+// @since unreleased
+type http.ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
+
 // Per-call limits in ms; 0 = no limit.
 // @since unreleased
 type http.HttpLimits = { total_ms: Int, idle_ms: Int }
