@@ -1,0 +1,8 @@
+import kv
+
+let counts = kv.store("counts")
+
+effect fn main() -> Unit = {
+  let n = int.parse(kv.get(counts, "hits")! ?? "0") ?? 0
+  kv.set(counts, "hits", int.to_string(n + 1))!
+}

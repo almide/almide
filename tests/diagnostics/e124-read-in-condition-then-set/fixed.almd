@@ -1,0 +1,9 @@
+import kv
+
+let seen = kv.store("seen")
+
+effect fn first(id: String) -> Bool = kv.incr(seen, id, 1)! == 1
+
+effect fn main() -> Unit = {
+  println("${first("a")!}")
+}

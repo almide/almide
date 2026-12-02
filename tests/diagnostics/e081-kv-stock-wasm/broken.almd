@@ -1,0 +1,12 @@
+// A kv store on `--target wasm`: no stock host keeps a store that passes the
+// conformance of ADR-0020 §4.4 (a concurrent first write, a compare-and-swap
+// retry, values kept across requests), so the stock build route refuses the
+// reachable write at check time (E081) instead of building an artifact whose
+// counter starts again at every request or loses an update.
+import kv
+
+let counts = kv.store("counts")
+
+effect fn main() -> Unit = {
+  println("${kv.incr(counts, "hits", 1)!}")
+}

@@ -1,0 +1,7 @@
+import kv
+
+let tokens = kv.secrets("tokens")
+
+effect fn main() -> Unit = {
+  println("${kv.get(tokens, "t")!}")
+}

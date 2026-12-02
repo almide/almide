@@ -1,0 +1,124 @@
+// @contract: C-468
+// ALS-R11: every write to a `kv` store is held to the limits of the handle it
+// comes through — how many keys, how long a key and a value (UTF-8 bytes),
+// the bytes of all keys and values together, and how long an entry lives. A
+// write that would pass one is an err with a fixed text and changes nothing.
+// An entry past its `ttl_ms` is absent and gives its room back.
+// Each comment gives the line the println under it prints.
+import env
+import kv
+
+// 2 keys, 4-byte keys, 8-byte values, 20 bytes in all.
+let small = kv.store_with_limits(
+  "small",
+  { ...kv.limits(), max_keys: 2, max_key_bytes: 4, max_value_bytes: 8, max_bytes: 20 },
+)
+
+// The same store through a handle that admits more keys.
+let roomy = kv.store_with_limits(
+  "small",
+  { ...kv.limits(), max_keys: 3, max_key_bytes: 4, max_value_bytes: 8, max_bytes: 64 },
+)
+
+// One key that lives 40 ms, and the same store through a handle whose
+// entries stay.
+let brief = kv.store_with_limits("brief", { ...kv.limits(), max_keys: 1, ttl_ms: 40 })
+
+let kept = kv.store_with_limits("brief", { ...kv.limits(), max_keys: 1 })
+
+// One key that lives an hour.
+let lasting = kv.store_with_limits("lasting", { ...kv.limits(), max_keys: 1, ttl_ms: 3600000 })
+
+let closed = kv.store_with_limits(
+  "closed",
+  { ...kv.limits(), max_keys: -1, max_key_bytes: -1, max_value_bytes: -1, max_bytes: -1 },
+)
+
+fn shown[T](r: Result[T, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => "err ${e}",
+}
+
+effect fn main() -> Unit = {
+  let d = kv.limits()
+  // the default limits: 65536 1024 1048576 67108864 0 30000
+  println("the default limits: ${d.max_keys} ${d.max_key_bytes} ${d.max_value_bytes} ${d.max_bytes} ${d.ttl_ms} ${d.max_update_ms}")
+
+  // a key of 5 bytes: err kv: the key is longer than the store's max_key_bytes
+  println("a key of 5 bytes: ${shown(kv.set(small, "12345", "v"))}")
+  // a value of 9 bytes: err kv: the value is longer than the store's max_value_bytes
+  println("a value of 9 bytes: ${shown(kv.set(small, "k", "123456789"))}")
+  // a key of 2 characters and 6 bytes: err kv: the key is longer than the store's max_key_bytes
+  println("a key of 2 characters and 6 bytes: ${shown(kv.set(small, "猫犬", "v"))}")
+  // nothing was stored: none none
+  println("nothing was stored: ${kv.get(small, "12345")!} ${kv.get(small, "k")!}")
+  // the first key: ok
+  println("the first key: ${shown(kv.set(small, "a", "1"))}")
+  // the second key: ok
+  println("the second key: ${shown(kv.set(small, "b", "2"))}")
+  // a third key: err kv: the store is full (max_keys)
+  println("a third key: ${shown(kv.set(small, "c", "3"))}")
+  // the refused key is absent: none
+  println("the refused key is absent: ${kv.get(small, "c")!}")
+  // replacing a key is not a new key: ok
+  println("replacing a key is not a new key: ${shown(kv.set(small, "a", "12345678"))}")
+  // 18 bytes in all: ok
+  println("18 bytes in all: ${shown(kv.set(small, "b", "12345678"))}")
+  kv.delete(small, "b")!
+  // 21 bytes in all: err kv: the store is full (max_bytes)
+  println("21 bytes in all: ${shown(kv.set(small, "long", "12345678"))}")
+  // 20 bytes in all: ok
+  println("20 bytes in all: ${shown(kv.set(small, "long", "1234567"))}")
+
+  // An update, an incr and a take are held to the same limits, and a
+  // refused one leaves the value as it was.
+  // an update past max_value_bytes: err kv: the value is longer than the store's max_value_bytes
+  println("an update past max_value_bytes: ${shown(kv.update(small, "a", (_) => some("123456789")))}")
+  // the value is left: some("12345678")
+  println("the value is left: ${kv.get(small, "a")!}")
+  // an update of a key of 5 bytes: err kv: the key is longer than the store's max_key_bytes
+  println("an update of a key of 5 bytes: ${shown(kv.update(small, "12345", (_) => some("v")))}")
+  // an incr of a key of 5 bytes: err kv: the key is longer than the store's max_key_bytes
+  println("an incr of a key of 5 bytes: ${shown(kv.incr(small, "12345", 1))}")
+  // a take of a key of 5 bytes: err kv: the key is longer than the store's max_key_bytes
+  println("a take of a key of 5 bytes: ${shown(kv.take(small, "12345"))}")
+  // an update making a third key: err kv: the store is full (max_keys)
+  println("an update making a third key: ${shown(kv.update(small, "new", (_) => some("v")))}")
+  // the refused key is absent: none
+  println("the refused key is absent: ${kv.get(small, "new")!}")
+  // reading and deleting a key no write admits answers as for any absent key: none ok
+  println("reading and deleting a key no write admits answers as for any absent key: ${kv.get(small, "12345")!} ${shown(kv.delete(small, "12345"))}")
+
+  // The limits are the handle's: the same store through another handle.
+  // a third key through the roomier handle: ok
+  println("a third key through the roomier handle: ${shown(kv.set(roomy, "c", "3"))}")
+  // read through the first handle: some("3")
+  println("read through the first handle: ${kv.get(small, "c")!}")
+  // the first handle still sees a full store: err kv: the store is full (max_keys)
+  println("the first handle still sees a full store: ${shown(kv.set(small, "d", "4"))}")
+
+  // A negative limit is zero: nothing fits.
+  // a store whose limits are negative: err kv: the store is full (max_keys)
+  println("a store whose limits are negative: ${shown(kv.set(closed, "", ""))}")
+  // a key in it: err kv: the key is longer than the store's max_key_bytes
+  println("a key in it: ${shown(kv.set(closed, "k", ""))}")
+
+  // An entry lives ttl_ms after the write that stored it.
+  kv.set(lasting, "k", "v")!
+  // within its time: some("v")
+  println("within its time: ${kv.get(lasting, "k")!}")
+  // the store is full while the entry lives: err kv: the store is full (max_keys)
+  println("the store is full while the entry lives: ${shown(kv.set(lasting, "k2", "v"))}")
+  kv.set(brief, "a", "1")!
+  env.sleep_ms(120)
+  // past its time: none
+  println("past its time: ${kv.get(brief, "a")!}")
+  // the expired entry gave its room back: ok
+  println("the expired entry gave its room back: ${shown(kv.set(kept, "b", "2"))}")
+  // written without a time, it stays: some("2")
+  println("written without a time, it stays: ${kv.get(brief, "b")!}")
+  kv.set(brief, "b", "3")!
+  env.sleep_ms(120)
+  // an update of an expired key starts from none: some("fresh")
+  println("an update of an expired key starts from none: ${kv.update(brief, "b", (cur) => some(cur ?? "fresh"))!}")
+}

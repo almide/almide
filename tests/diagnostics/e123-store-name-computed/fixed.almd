@@ -1,0 +1,11 @@
+import kv
+
+let counts = kv.store("counts")
+
+effect fn open(s: KvStore) -> Unit = {
+  println("${kv.get(s, "k")!}")
+}
+
+effect fn main() -> Unit = {
+  open(counts)!
+}

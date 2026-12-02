@@ -1,0 +1,120 @@
+// @contract: C-467, C-470
+// ALS-R10: a `kv` store is a named map from String keys to String values that
+// answers the same on every leg. A key that holds no value reads `none`, and
+// the empty text is a value. `update` applies its function to the value and
+// stores what it returns (none removes the key); `take` removes a key and
+// answers what it held; `incr` adds to the Int at a key and refuses, with the
+// value left as it was, a value that is not an Int and a sum that does not
+// fit in one. Two stores are independent, and so are two keys of one store.
+// ALS-R13 (C-470): the program checks although it reads keys and then
+// overwrites them — every read below only goes out to a println, and `handle`
+// reads and writes on two arms of one match.
+// Each comment gives the line the println under it prints.
+import kv
+
+let counts = kv.store("counts")
+
+let notes = kv.store("notes")
+
+fn shown(r: Result[Int, String]) -> String = match r {
+  ok(n) => "ok ${n}",
+  err(e) => "err ${e}",
+}
+
+// One function that reads on one arm and writes on another is not a read
+// followed by a write: the arms are two paths.
+effect fn handle(method: String, id: String, body: String) -> String = match method {
+  "GET" => kv.get(notes, id)! ?? "(none)",
+  "PUT" => {
+    kv.set(notes, id, body)!
+    "stored"
+  },
+  "DELETE" => {
+    kv.delete(notes, id)!
+    "deleted"
+  },
+  _ => "?",
+}
+
+effect fn main() -> Unit = {
+  // absent: none
+  println("absent: ${kv.get(counts, "hits")!}")
+  kv.set(counts, "name", "almide")!
+  // set: some("almide")
+  println("set: ${kv.get(counts, "name")!}")
+  kv.set(counts, "name", "")!
+  // the empty text is a value: some("")
+  println("the empty text is a value: ${kv.get(counts, "name")!}")
+  // the same key of another store: none
+  println("the same key of another store: ${kv.get(notes, "name")!}")
+  // another key: none
+  println("another key: ${kv.get(counts, "nam")!}")
+  kv.set(counts, "", "the empty key")!
+  // the empty text is a key: some("the empty key")
+  println("the empty text is a key: ${kv.get(counts, "")!}")
+  kv.delete(counts, "name")!
+  // deleted: none
+  println("deleted: ${kv.get(counts, "name")!}")
+  // deleting an absent key does nothing
+  kv.delete(counts, "name")!
+  kv.delete(counts, "never written")!
+
+  // incr: 1
+  println("incr: ${kv.incr(counts, "hits", 1)!}")
+  // incr: 42
+  println("incr: ${kv.incr(counts, "hits", 41)!}")
+  // incr down: 40
+  println("incr down: ${kv.incr(counts, "hits", -2)!}")
+  // the counter is text: some("40")
+  println("the counter is text: ${kv.get(counts, "hits")!}")
+  kv.set(counts, "word", "abc")!
+  // not an Int: err kv.incr: the stored value is not an Int
+  println("not an Int: ${shown(kv.incr(counts, "word", 1))}")
+  // the value is left: some("abc")
+  println("the value is left: ${kv.get(counts, "word")!}")
+  kv.set(counts, "big", "9223372036854775807")!
+  // past the largest Int: err kv.incr: the sum does not fit in an Int
+  println("past the largest Int: ${shown(kv.incr(counts, "big", 1))}")
+  // the value is left: some("9223372036854775807")
+  println("the value is left: ${kv.get(counts, "big")!}")
+  kv.set(counts, "small", "-9223372036854775808")!
+  // past the smallest Int: err kv.incr: the sum does not fit in an Int
+  println("past the smallest Int: ${shown(kv.incr(counts, "small", -1))}")
+  // up from the smallest Int: ok -9223372036854775807
+  println("up from the smallest Int: ${shown(kv.incr(counts, "small", 1))}")
+
+  // update of an absent key: some("a")
+  println("update of an absent key: ${kv.update(counts, "u", (cur) => some((cur ?? "") + "a"))!}")
+  // update of a present key: some("ab")
+  println("update of a present key: ${kv.update(counts, "u", (cur) => some((cur ?? "") + "b"))!}")
+  // stored: some("ab")
+  println("stored: ${kv.get(counts, "u")!}")
+  // update answering none: none
+  println("update answering none: ${kv.update(counts, "u", (_) => none)!}")
+  // removed: none
+  println("removed: ${kv.get(counts, "u")!}")
+  // update answering none on an absent key: none
+  println("update answering none on an absent key: ${kv.update(counts, "u", (cur) => cur)!}")
+
+  kv.set(counts, "once", "token")!
+  // take: some("token")
+  println("take: ${kv.take(counts, "once")!}")
+  // take again: none
+  println("take again: ${kv.take(counts, "once")!}")
+  // taken: none
+  println("taken: ${kv.get(counts, "once")!}")
+
+  // PUT: stored
+  println("PUT: ${handle("PUT", "1", "first note")!}")
+  // GET: first note
+  println("GET: ${handle("GET", "1", "")!}")
+  // DELETE: deleted
+  println("DELETE: ${handle("DELETE", "1", "")!}")
+  // GET: (none)
+  println("GET: ${handle("GET", "1", "")!}")
+
+  // A second handle of the same name is the same store.
+  let again = kv.store("counts")
+  // the same store by another handle: some("40")
+  println("the same store by another handle: ${kv.get(again, "hits")!}")
+}

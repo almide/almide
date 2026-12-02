@@ -1,0 +1,121 @@
+// kv (ALS-R10, ALS-R11, ALS-R14): every function, on both legs of
+// `almide test`. A `test` block starts with every store empty (C-472), so
+// each block below writes what it reads, and the blocks named "starts empty"
+// would see the others' writes if a store outlived its block.
+import kv
+import secret
+
+let counts = kv.store("counts")
+
+let small = kv.store_with_limits("small", { ...kv.limits(), max_keys: 2, max_key_bytes: 4, max_value_bytes: 8 })
+
+let tokens = kv.secrets("tokens")
+
+let tiny = kv.secrets_with_limits("tiny", { ...kv.limits(), max_keys: 1 })
+
+fn revealed(s: Secret[String]?) -> String = match s {
+  some(v) => secret.reveal(v),
+  none => "(none)",
+}
+
+test "kv.limits is the default bounds" {
+  let d = kv.limits()
+  assert_eq(d.max_keys, 65536)
+  assert_eq(d.max_key_bytes, 1024)
+  assert_eq(d.max_value_bytes, 1048576)
+  assert_eq(d.max_bytes, 67108864)
+  assert_eq(d.ttl_ms, 0)
+  assert_eq(d.max_update_ms, 30000)
+}
+
+test "kv.get and kv.set: an absent key is none and the empty text is a value" {
+  assert_eq(kv.get(counts, "k")!, none)
+  kv.set(counts, "k", "a")!
+  assert_eq(kv.get(counts, "k")!, some("a"))
+  kv.set(counts, "k", "")!
+  assert_eq(kv.get(counts, "k")!, some(""))
+}
+
+test "a block starts empty: the write above is gone" {
+  assert_eq(kv.get(counts, "k")!, none)
+  assert_eq(kv.incr(counts, "hits", 1)!, 1)
+}
+
+test "a block starts empty: the counter above is gone" {
+  assert_eq(kv.get(counts, "hits")!, none)
+  assert_eq(kv.incr(counts, "hits", 5)!, 5)
+}
+
+test "kv.delete removes a key and does nothing to an absent one" {
+  kv.set(counts, "k", "a")!
+  kv.delete(counts, "k")!
+  assert_eq(kv.get(counts, "k")!, none)
+  kv.delete(counts, "k")!
+}
+
+test "kv.take removes a key and answers what it held" {
+  kv.set(counts, "once", "token")!
+  assert_eq(kv.take(counts, "once")!, some("token"))
+  assert_eq(kv.take(counts, "once")!, none)
+}
+
+test "kv.update stores what its function returns and none removes the key" {
+  assert_eq(kv.update(counts, "u", (cur) => some((cur ?? "") + "a"))!, some("a"))
+  assert_eq(kv.update(counts, "u", (cur) => some((cur ?? "") + "b"))!, some("ab"))
+  assert_eq(kv.update(counts, "u", (_) => none)!, none)
+  assert_eq(kv.get(counts, "u")!, none)
+}
+
+test "kv.incr counts from zero and refuses what is not an Int" {
+  assert_eq(kv.incr(counts, "n", 2)!, 2)
+  assert_eq(kv.incr(counts, "n", -5)!, -3)
+  kv.set(counts, "word", "abc")!
+  assert_eq(kv.incr(counts, "word", 1), err("kv.incr: the stored value is not an Int"))
+  kv.set(counts, "big", "9223372036854775807")!
+  assert_eq(kv.incr(counts, "big", 1), err("kv.incr: the sum does not fit in an Int"))
+}
+
+test "kv.store_with_limits holds every write to its limits" {
+  assert_eq(kv.set(small, "12345", "v"), err("kv: the key is longer than the store's max_key_bytes"))
+  assert_eq(kv.set(small, "k", "123456789"), err("kv: the value is longer than the store's max_value_bytes"))
+  kv.set(small, "a", "1")!
+  kv.set(small, "b", "2")!
+  assert_eq(kv.set(small, "c", "3"), err("kv: the store is full (max_keys)"))
+  assert_eq(kv.get(small, "c")!, none)
+}
+
+test "kv.secrets and kv.set_secret, kv.get_secret: a Secret goes in and comes out" {
+  assert_eq(revealed(kv.get_secret(tokens, "t")!), "(none)")
+  kv.set_secret(tokens, "t", secret.new("hunter2"))!
+  assert_eq(revealed(kv.get_secret(tokens, "t")!), "hunter2")
+  assert_eq("${kv.get_secret(tokens, "t")!}", "some(Secret(***))")
+}
+
+test "kv.delete_secret and kv.take_secret" {
+  kv.set_secret(tokens, "a", secret.new("1"))!
+  kv.delete_secret(tokens, "a")!
+  assert_eq(revealed(kv.get_secret(tokens, "a")!), "(none)")
+  kv.set_secret(tokens, "b", secret.new("2"))!
+  assert_eq(revealed(kv.take_secret(tokens, "b")!), "2")
+  assert_eq(revealed(kv.take_secret(tokens, "b")!), "(none)")
+}
+
+test "kv.update_secret applies its function to the Secret" {
+  kv.set_secret(tokens, "r", secret.new("old"))!
+  let next = kv.update_secret(tokens, "r", (cur) => match cur {
+    some(v) => some(secret.new(secret.reveal(v) + "!")),
+    none => none,
+  })!
+  assert_eq(revealed(next), "old!")
+  assert_eq(revealed(kv.get_secret(tokens, "r")!), "old!")
+}
+
+test "kv.secrets_with_limits holds every write to its limits" {
+  kv.set_secret(tiny, "a", secret.new("1"))!
+  assert_eq(kv.set_secret(tiny, "b", secret.new("2")), err("kv: the store is full (max_keys)"))
+}
+
+test "a secret store is not the store of the same name" {
+  kv.set_secret(tokens, "t", secret.new("hunter2"))!
+  assert_eq(kv.get(kv.store("tokens"), "t")!, none)
+}
