@@ -141,6 +141,9 @@ def main():
     sigs = set()                            # the opcodes of the allocators the reader names
     later = []                              # modules without one: (opcode tuples of their bodies)
     setters = collections.Counter()         # (instructions, what stands before the `global.set`) of a function
+    setsites = collections.Counter()        # every `global.set` of the frontier outside the allocator, by what stands before
+    bumps = collections.Counter()           # the constant added, where the frontier is set to `something + a constant`
+    setmods = collections.defaultdict(set)  # kind -> the modules with such a place
                                             # other than the allocator that sets the frontier's global
     pending = []                            # per function of code: (module, its opcodes, its stores, what stands
                                             # before each four-byte store at offset 8)
@@ -207,6 +210,22 @@ def main():
                     tot["frontier: setters the reader names"] += 1 if f in routines else 0
                     tot["frontier: setters that also read it"] += 1 if any(x.op == 0x23 and x.imm == gf for x in ins) else 0
                     tot["frontier: setters that call the allocator"] += 1 if any(x.op == 0x10 and x.imm == al for x in ins) else 0
+                    # every place: `x; i32.const K; i32.add; global.set` (the frontier moved on by a constant: what
+                    # an allocation written into its caller does), `local.get; i32.load offset=12; global.set` (the
+                    # frontier put back from the word a block keeps at +12: what the closing of a window of a
+                    # region does), or another
+                    for i, x in enumerate(ins):
+                        if x.op != 0x24 or x.imm != gf:
+                            continue
+                        if i >= 3 and ins[i - 1].op == 0x6A and ins[i - 2].op == 0x41 and ins[i - 3].op in (0x20, 0x22, 0x23):
+                            kind = "moved on by a constant"
+                            bumps[ins[i - 2].imm] += 1
+                        elif i >= 2 and ins[i - 1].op == 0x28 and ins[i - 1].imm == 12 and ins[i - 2].op == 0x20:
+                            kind = "put back from a block's word at +12"
+                        else:
+                            kind = "another"
+                        setsites[kind] += 1
+                        setmods[kind].add(path)
         # the routine that takes a reference
         incs = {f: is_inc(ins) for f, ins in bodies.items()}
         incs = {f: g for f, g in incs.items() if g is not None}
@@ -295,7 +314,11 @@ def main():
           f"that also read that global: {tot['frontier: setters that also read it']}; that call the allocator: "
           f"{tot['frontier: setters that call the allocator']}); their length in instructions and the three "
           f"instructions before the `global.set`, most frequent first: "
-          + ("; ".join(f"[{n} instr: {b}] x{k}" for (n, b), k in setters.most_common(10)) or "none"))
+          + ("; ".join(f"[{n} instr: {b}] x{k}" for (n, b), k in setters.most_common(10)) or "none")
+          + "; EVERY PLACE such a function sets it, by what stands before the `global.set`: "
+          + ("; ".join(f"{k}: {n} place(s) in {len(setmods[k])} module(s)" for k, n in setsites.most_common()) or "none")
+          + "; the constants moved on by: "
+          + (", ".join(f"{k} x{n}" for k, n in sorted(bumps.items())) or "none"))
     print(f"the reference: functions that are the thirteen instructions of the routine that takes a reference "
           f"{tot['functions that are the routine that takes a reference']}; modules with one {tot['modules with one such function']}, "
           f"with more than one {tot['modules with more than one']}; calls of them "
