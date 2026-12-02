@@ -38,6 +38,12 @@
 # process.* rows left — the subprocess family builds over almide:process/spawn,
 # ADR-0025, and process.env / process.sleep over host ops 26 / 36):
 #
+# 2026-12-03 (#2699, #2829, owner ruling 2026-12-03): +12 rows, NEW surface.
+# The eleven `kv` readers and writers are HOST_CAPABILITY on the sweep's stock
+# build (E081 until a stock host keeps a conforming store, #2702; native and
+# the embedded host serve them), and `http.serve_with_limits` is UNPROBEABLE
+# as `http.serve` is (its handler parameter is outside the synthesizer).
+#
 # UNPROBEABLE — the sweep's OWN coverage hole, not a compiler
 # verdict: the argument synthesizer has no literal for these parameter types
 # (for example opaque handles, generic carriers, or closures). Shrinking this list widens what
@@ -57,11 +63,23 @@ http.read_new :: UNPROBEABLE :: parameter type outside the synthesizer
 http.route :: UNPROBEABLE :: parameter type outside the synthesizer
 http.router :: UNPROBEABLE :: parameter type outside the synthesizer
 http.serve :: UNPROBEABLE :: parameter type outside the synthesizer
+http.serve_with_limits :: UNPROBEABLE :: parameter type outside the synthesizer
 http.start :: UNPROBEABLE :: parameter type outside the synthesizer
 http.wait :: UNPROBEABLE :: parameter type outside the synthesizer
 http.wrap :: UNPROBEABLE :: parameter type outside the synthesizer
 json.stringify :: UNPROBEABLE :: no candidate shape builds natively
 json.stringify_pretty :: UNPROBEABLE :: no candidate shape builds natively
+kv.delete :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.delete_secret :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.get :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.get_secret :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.incr :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.set :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.set_secret :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.take :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.take_secret :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.update :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
+kv.update_secret :: HOST_CAPABILITY :: the stock build refuses the call (E081, proofs/target-availability.toml): no stock host keeps a kv store that passes the conformance of ADR-0020 §4.4; the embedded host serves it (ops 152..=157), #2702
 net.tcp_accept :: HOST_CAPABILITY :: main is outside the MIR-lowering subset: effectful/impure stdlib Module call net.tcp_accept needs a declared capability not in this brick
 net.tcp_available :: HOST_CAPABILITY :: main is outside the MIR-lowering subset: effectful/impure stdlib Module call net.tcp_available needs a declared capability not in this brick
 net.tcp_is_open :: HOST_CAPABILITY :: main is outside the MIR-lowering subset: scalar binding outside the value subset cannot be faithfully computed in this brick (the permissive caps-counting path 
