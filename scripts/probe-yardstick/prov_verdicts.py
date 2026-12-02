@@ -137,6 +137,19 @@ def main():
                     tot["own modules with an exported one"] += own[5] > 0
                 else:
                     tot["own unread"] += 1
+                mw = re.search(r"=\(7791,\[([^\]]*)\]\)", text)
+                why = [int(x.replace("%nat", "")) for x in mw.group(1).split(";") if x] if mw else []
+                if len(own) == 6 and len(why) == 30:
+                    tot["why modules"] += 1
+                    for k_, v in enumerate(why):
+                        tot[f"why {k_}"] += v
+                    # the two columns must tell the same of the shape: a statement where they do not is named
+                    if (why[0] != own[2] or why[14] != own[5]
+                            or why[28] != why[0] + why[11] + why[12] + why[13]
+                            or why[29] != why[14] + why[25] + why[26] + why[27]):
+                        tot["why at odds"] += 1
+                elif len(own) == 6:
+                    tot["why unread"] += 1
             else:
                 tot["own unread"] += 1
             mt_ = TREES.search(text)
@@ -194,6 +207,32 @@ def main():
           f"{tot['own exported']}, EXPORTED AND WITH A STORE {tot['own exported store']}; modules with one that has a "
           f"store {tot['own modules with one']}, with an exported one that has a store "
           f"{tot['own modules with an exported one']}")
+    WHY = ("THE SHAPE", "a store the statement does not list", "a store listed with another source, or past the "
+           "size asked", "a store into the head of a block allocated there", "a copy or a fill",
+           "a `global.set` of the frontier's global", "a `memory.grow`", "a call through the table",
+           "a call of a function without a tree (an import)",
+           "a call of another function that does not only read (to a depth of eight calls)",
+           "anything else the shape asks", "THE SHAPE BUT FOR calls of functions that only read",
+           "THE SHAPE BUT FOR `global.set`s of globals other than the frontier's", "the shape but for both")
+    print(f"   WHERE THE SHAPE FAILS (proofs/GuardPartOwnShape.v's `own_why`, computed on the same lists; of the "
+          f"{tot['own modules']} module(s) that printed the counts above, {tot['why modules']} printed this, "
+          f"{tot['why unread']} did not; statements where the two columns tell the shape differently: "
+          f"{tot['why at odds']}): the listed functions that HOLD A STORE "
+          f"{sum(tot[f'why {k_}'] for k_ in range(14))}, of them exported "
+          f"{sum(tot[f'why {k_}'] for k_ in range(14, 28))}. By the FIRST thing that keeps each outside the shape, "
+          "asked in this order (functions; exported ones): "
+          + "; ".join(f"{WHY[k_]}: {tot[f'why {k_}']}; {tot[f'why {14 + k_}']}"
+                      for k_ in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0)))
+    print(f"      of them, EVERY STORE INTO WHAT THE FUNCTION ALLOCATED (the first three questions pass): "
+          f"{sum(tot[f'why {k_}'] for k_ in (0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))}; exported "
+          f"{sum(tot[f'why {14 + k_}'] for k_ in (0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))}; and THE WIDER SHAPE "
+          f"(`own_wide`, computed apart: the shape, or the shape but for calls of functions that only read and "
+          f"`global.set`s of globals other than the frontier's): {tot['why 28']}; exported {tot['why 29']}")
+    print("      what is proved of a function of the wider shape (proofs/GuardPartTrailWide.v's `own_wide_chain`): "
+          "what `own_fun_chain` says of the shape, under the same premises (and the allocator's tree the one the "
+          "heap's theorems are about: computed in the statements of the routines, not here)")
+    print("      a count of shapes: the order of the questions is the tool's, and what a wider theorem would need of "
+          "the functions under each is not measured by it")
     print(f"      what is proved of such a function (proofs/GuardPartTrail.v's `own_fun_chain`): the module's own "
           f"execution of it, entered at a state of the chain and ended in a state, under the allocator's premises at "
           f"each call, ends at a state of the chain. The theorem asks besides that the allocator's tree is the one the "

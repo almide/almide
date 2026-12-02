@@ -20,6 +20,20 @@
                              those, how many hold a store, how many a call of
                              the allocator, how many the module exports, and
                              how many it exports that hold a store.
+     store_class, fn_why     WHERE THE SHAPE FAILS: what the statement's list
+                             says of one store; and of a tree that holds a
+                             store, the first thing that keeps it outside the
+                             shape, asked in a fixed order (the last three:
+                             the shape but for calls of functions that only
+                             read, `reads_upto`, and for `global.set`s of
+                             globals other than the frontier's, `lone_gget`).
+     own_why                 of a module: its listed functions that hold a
+                             store, by that first thing; and the exported
+                             ones of them, by it.
+     own_wide                THE WIDER SHAPE: the shape, or the shape but for
+                             those calls and `global.set`s
+                             (GuardPartTrailWide.v's `own_wide_chain` is
+                             about it).
 
    NOT SAID HERE: anything of the functions counted. `own_fun_chain` asks,
    besides the shape, that the kernel accepted the statement
@@ -158,6 +172,218 @@ Definition own_count (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
   | None => []
   end.
 
+(* ── where the shape fails ── *)
+
+(* What the statement's list `want` says of one instruction that is no
+   control, when it is a store:
+     0  the shape's store (`own_store`): listed, with sources that are all
+        calls of the allocator with a constant size the store ends within,
+        and twelve bytes or more past its address;
+     1  listed so, but LESS than twelve bytes past its address (a word of the
+        head of a block allocated there);
+     2  listed, but with another source among them (a constant address, a
+        parameter, a call whose size is no constant) or past the size asked;
+     3  NOT LISTED: the fifth rule's statement says nothing of its address.
+   An instruction that is no store: 0. *)
+Definition store_class (want : list (Z * nat * list src)) (qi : nat * plain) : nat :=
+  match snd qi with
+  | QStore op ofs =>
+      match width op with
+      | Some w =>
+          match filter (fun e => (fst (fst e) =? Z.of_nat (fst qi)) && Nat.eqb (snd (fst e)) 1) want with
+          | [] => 3%nat
+          | es => if existsb (fun e => sized_all ofs w (snd e)) es
+                  then (if 12 <=? ofs then 0%nat else 1%nat)
+                  else 2%nat
+          end
+      | None => 3%nat
+      end
+  | _ => 0%nat
+  end.
+
+(* THE FUNCTIONS THAT ONLY READ, to a depth of `k` calls: a tree that holds no
+   store, no `global.set`, no copy, no fill and no `memory.grow`, and calls
+   by index only, functions that only read to a depth of `k - 1`
+   (GuardPartLeaves.v's `tro`, written again here so as not to need that
+   file). *)
+Definition reads_ok (MT : list (Z * list node)) (ro : list Z) (f : Z) : bool :=
+  match tab MT f with
+  | Some t =>
+      forallb (fun qi => lone_plain (snd qi)) (plains t) && negb (lone_grow t)
+      && forallb (fun c => (0 <=? snd (fst (fst c))) && existsb (Z.eqb (snd (fst (fst c)))) ro) (calls t)
+  | None => false
+  end.
+
+Fixpoint reads_upto (MT : list (Z * list node)) (k : nat) : list Z :=
+  match k with
+  | O => []
+  | S k' => filter (reads_ok MT (reads_upto MT k')) (map fst MT)
+  end.
+
+(* The number of the first global a tree's own list reads: of the allocator's
+   tree, the frontier's global (GuardPartAllocTree.v's `first_gget`, written
+   again here). *)
+Fixpoint lone_gget (t : list node) : option Z :=
+  match t with
+  | [] => None
+  | NPlain _ (QGGet g) :: _ => Some g
+  | _ :: r => lone_gget r
+  end.
+
+(* THE FIRST THING THAT KEEPS A TREE OUTSIDE THE SHAPE, asked in this order
+   (`ro`: the functions that only read; "another function": one that is not
+   the allocator):
+     1  a store the statement does not list;
+     2  a store listed with another source, or past the size asked;
+     3  a store into the head of a block allocated there;
+     4  a copy or a fill;
+     5  a `global.set` of the first global the allocator's own list reads
+        (the frontier's), or any `global.set` when it reads none;
+     6  a `memory.grow`;
+     7  a call through the table;
+     8  a call of a function the module has no tree for (an import);
+     9  a call of another function that is not of `ro`;
+    10  anything else the shape asks (the allocator called with other than
+        one operand and one result; a call that leaves one result in the
+        allocator's own tree; the allocator among the functions that only
+        read);
+   and, when none of those:
+    11  the shape BUT FOR calls of functions of `ro`;
+    12  the shape BUT FOR `global.set`s of other globals than that one;
+    13  the shape but for both;
+     0  the shape. *)
+Definition fn_why (MT : list (Z * list node)) (ro : list Z) (al : Z) (ta tf : list node)
+  (want : list (Z * nat * list src)) : nat :=
+  let cls := map (store_class want) (plains tf) in
+  let other := filter (fun c => negb (snd (fst (fst c)) =? al)) (calls tf) in
+  let gs := flat_map (fun qi => match snd qi with QGSet g => [g] | _ => [] end) (plains tf) in
+  if existsb (Nat.eqb 3) cls then 1%nat
+  else if existsb (Nat.eqb 2) cls then 2%nat
+  else if existsb (Nat.eqb 1) cls then 3%nat
+  else if existsb (fun qi => match snd qi with QCopy | QFill => true | _ => false end) (plains tf) then 4%nat
+  else if match lone_gget ta with
+          | Some gl => existsb (Z.eqb gl) gs
+          | None => match gs with [] => false | _ => true end
+          end then 5%nat
+  else if lone_grow tf then 6%nat
+  else if existsb (fun c => snd (fst (fst c)) <? 0) other then 7%nat
+  else if existsb (fun c => match tab MT (snd (fst (fst c))) with None => true | Some _ => false end) other
+       then 8%nat
+  else if existsb (fun c => negb (existsb (Z.eqb (snd (fst (fst c)))) ro)) other then 9%nat
+  else if negb (forallb (fun c => negb (snd (fst (fst c)) =? al) || (Nat.eqb (snd (fst c)) 1 && Nat.eqb (snd c) 1))
+                        (calls tf)
+                && forallb (fun c => negb (Nat.eqb (snd c) 1)) (calls ta)
+                && negb (existsb (Z.eqb al) ro))
+       then 10%nat
+  else match other, gs with
+       | [], [] => 0%nat
+       | _ :: _, [] => 11%nat
+       | [], _ :: _ => 12%nat
+       | _ :: _, _ :: _ => 13%nat
+       end.
+
+(* THE WIDER SHAPE: `own_only`, but the tree may also hold `global.set`s of
+   globals other than `gl`, and calls, by index, of functions of `ro` (none
+   of them at the position of a call of the allocator); and the allocator is
+   not of `ro`. With `gl` the first global the allocator's list reads and
+   `ro` the functions that only read, a tree that holds a store has it when
+   `fn_why` answers 0, 11, 12 or 13 and no two calls of it share a position
+   (the tools compare the two counts; no lemma here says so). What is PROVED
+   of a function of this shape is GuardPartTrailWide.v's `own_wide_chain`. *)
+Definition own_wide (al gl : Z) (ro : list Z) (ta tf : list node) (want : list (Z * nat * list src)) : bool :=
+  negb (lone_grow tf)
+  && forallb (fun qi => match snd qi with
+                        | QGSet g => negb (g =? gl)
+                        | _ => own_store want qi
+                        end) (plains tf)
+  && forallb (fun c => if snd (fst (fst c)) =? al
+                       then Nat.eqb (snd (fst c)) 1 && Nat.eqb (snd c) 1
+                       else (0 <=? snd (fst (fst c))) && existsb (Z.eqb (snd (fst (fst c)))) ro
+                            && negb (existsb (fun c' => Nat.eqb (fst (fst (fst c'))) (fst (fst (fst c)))
+                                                        && (snd (fst (fst c')) =? al)) (calls tf)))
+             (calls tf)
+  && forallb (fun c => negb (Nat.eqb (snd c) 1)) (calls ta)
+  && negb (existsb (Z.eqb al) ro).
+
+(* The tree of `ex_own_only` below, with a `global.set` of global 1 and a
+   call of function 7 after its store: the wider shape, when the frontier's
+   global is 0 and function 7 only reads; not when the global set is the
+   frontier's, when the function called is not among those that only read,
+   when the allocator is among them, or when the call stands at the
+   position of the call of the allocator. *)
+Example ex_own_wide :
+  let tf := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
+             NPlain 10 (QStore 54 12)] in
+  let w := [(10, 1%nat, [SSized 8])] in
+  own_wide 5 0 [7] [] (tf ++ [NPlain 12 (QGSet 1); NCall 14 7 0 0]) w = true
+  /\ own_wide 5 0 [7] [] (tf ++ [NPlain 12 (QGSet 0)]) w = false
+  /\ own_wide 5 0 [7] [] (tf ++ [NCall 14 8 0 0]) w = false
+  /\ own_wide 5 0 [5; 7] [] tf w = false
+  /\ own_wide 5 0 [7] [] (tf ++ [NCall 2 7 0 0]) w = false.
+Proof. repeat split; vm_compute; reflexivity. Qed.
+
+(* THIRTY NUMBERS of a module, its allocator and the lists of a statement of
+   the fifth rule: the listed functions whose tree HOLDS A STORE, by
+   `fn_why` (fourteen numbers: 0 to 13; the functions that only read are
+   taken to a depth of eight calls); those of them the module exports, by
+   it (fourteen more); and how many of the first and of the second have the
+   wider shape `own_wide` (two more). The first of each fourteen is
+   `own_count`'s third and sixth number. A function listed twice is counted
+   twice. A COUNT OF SHAPES: nothing is said here of the functions counted
+   under 1 to 13, and what a wider theorem would need of them is not
+   measured by the order of the questions. *)
+Definition own_why (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
+  let MT := module_trees wasm in
+  match tab MT al with
+  | Some ta =>
+      let ro := reads_upto MT 8 in
+      let ex := match exported_fns wasm with Some l => l | None => [] end in
+      let ws := flat_map (fun a : ask =>
+                            match tab MT (fst (fst a)) with
+                            | Some tf =>
+                                if existsb (fun qi => match snd qi with QStore _ _ => true | _ => false end)
+                                           (plains tf)
+                                then [(fn_why MT ro al ta tf (snd a), existsb (Z.eqb (fst (fst a))) ex,
+                                       match lone_gget ta with
+                                       | Some gl => own_wide al gl ro ta tf (snd a)
+                                       | None => false
+                                       end)]
+                                else []
+                            | None => []
+                            end) asks in
+      map (fun k => length (filter (fun w => Nat.eqb (fst (fst w)) k) ws)) (seq 0 14)
+      ++ map (fun k => length (filter (fun w => Nat.eqb (fst (fst w)) k && snd (fst w)) ws)) (seq 0 14)
+      ++ [length (filter (fun w => snd w) ws); length (filter (fun w => snd w && snd (fst w)) ws)]
+  | None => []
+  end.
+
+(* The tree of `ex_own_only` below, by what keeps it outside the shape: the
+   shape (0); a store the statement does not list (1); a store listed with
+   an unsized source, or past the size asked (2, twice); a store four bytes
+   past its address (3); a copy after it (4); a `global.set` of the global
+   the allocator's list reads first (5), of another (12); a call of a function
+   without a tree (8), of one that sets a global (9), of one that only
+   reads (11); a call that leaves one result in the allocator's tree, and
+   an allocator that itself only reads (10, twice). The module's own tree of
+   the allocator is one that sets a global, but in the last. *)
+Example ex_fn_why :
+  let tf o := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
+               NPlain 10 (QStore 54 o)] in
+  let w := [(10, 1%nat, [SSized 8])] in
+  let wr := [NPlain 0 (QGSet 9)] in
+  map (fun x => let MT := snd (fst x) in
+                fn_why MT (reads_upto MT 8) (fst (fst (fst x))) (snd (fst (fst x))) (fst (snd x)) (snd (snd x)))
+      [(5, [], [(5, wr)], (tf 12, w)); (5, [], [(5, wr)], (tf 12, []));
+       (5, [], [(5, wr)], (tf 12, [(10, 1%nat, [SFresh])])); (5, [], [(5, wr)], (tf 17, w));
+       (5, [], [(5, wr)], (tf 4, w)); (5, [], [(5, wr)], (tf 12 ++ [NPlain 12 QCopy], w));
+       (5, [NPlain 0 (QGGet 0)], [(5, wr)], (tf 12 ++ [NPlain 12 (QGSet 0)], w));
+       (5, [NPlain 0 (QGGet 1)], [(5, wr)], (tf 12 ++ [NPlain 12 (QGSet 0)], w));
+       (6, [], [(6, wr)], (tf 12, w)); (6, [], [(5, wr); (6, wr)], (tf 12, w));
+       (6, [], [(5, []); (6, wr)], (tf 12, w));
+       (5, [NCall 1 9 0 1], [(5, wr)], (tf 12, w)); (5, [], [(5, [])], (tf 12, w))]
+  = [0; 1; 2; 2; 3; 4; 5; 12; 8; 9; 11; 10; 10]%nat.
+Proof. vm_compute. reflexivity. Qed.
+
 (* A tree that calls function 5 with 8, keeps what it answers in local 0 and
    stores a word twelve bytes past it: the shape, when the statement lists
    that store's address as what a call with 8 left; not when the store is
@@ -176,3 +402,5 @@ Example ex_own_only :
 Proof. repeat split; vm_compute; reflexivity. Qed.
 
 Print Assumptions ex_own_only.
+Print Assumptions ex_fn_why.
+Print Assumptions ex_own_wide.
