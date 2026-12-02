@@ -8,31 +8,34 @@
 import env
 import kv
 
+// The default limits with the four sizes given.
+fn sized(keys: Int, key_bytes: Int, value_bytes: Int, all_bytes: Int) -> KvLimits = {
+  let d = kv.limits()
+  { ...d, max_keys: keys, max_key_bytes: key_bytes, max_value_bytes: value_bytes, max_bytes: all_bytes }
+}
+
+// The default limits with one key that lives `ttl_ms` (0: it stays).
+fn one_key(ttl_ms: Int) -> KvLimits = {
+  let d = kv.limits()
+  { ...d, max_keys: 1, ttl_ms: ttl_ms }
+}
+
 // 2 keys, 4-byte keys, 8-byte values, 20 bytes in all.
-let small = kv.store_with_limits(
-  "small",
-  { ...kv.limits(), max_keys: 2, max_key_bytes: 4, max_value_bytes: 8, max_bytes: 20 },
-)
+let small = kv.store_with_limits("small", sized(2, 4, 8, 20))
 
 // The same store through a handle that admits more keys.
-let roomy = kv.store_with_limits(
-  "small",
-  { ...kv.limits(), max_keys: 3, max_key_bytes: 4, max_value_bytes: 8, max_bytes: 64 },
-)
+let roomy = kv.store_with_limits("small", sized(3, 4, 8, 64))
 
 // One key that lives 40 ms, and the same store through a handle whose
 // entries stay.
-let brief = kv.store_with_limits("brief", { ...kv.limits(), max_keys: 1, ttl_ms: 40 })
+let brief = kv.store_with_limits("brief", one_key(40))
 
-let kept = kv.store_with_limits("brief", { ...kv.limits(), max_keys: 1 })
+let kept = kv.store_with_limits("brief", one_key(0))
 
 // One key that lives an hour.
-let lasting = kv.store_with_limits("lasting", { ...kv.limits(), max_keys: 1, ttl_ms: 3600000 })
+let lasting = kv.store_with_limits("lasting", one_key(3600000))
 
-let closed = kv.store_with_limits(
-  "closed",
-  { ...kv.limits(), max_keys: -1, max_key_bytes: -1, max_value_bytes: -1, max_bytes: -1 },
-)
+let closed = kv.store_with_limits("closed", sized(-1, -1, -1, -1))
 
 fn shown[T](r: Result[T, String]) -> String = match r {
   ok(_) => "ok",

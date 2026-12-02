@@ -7,14 +7,22 @@ import secret
 
 let counts = kv.store("counts")
 
-let small = kv.store_with_limits(
-  "small",
-  { ...kv.limits(), max_keys: 2, max_key_bytes: 4, max_value_bytes: 8 },
-)
+// 2 keys, 4-byte keys, 8-byte values.
+fn two_short() -> KvLimits = {
+  let d = kv.limits()
+  { ...d, max_keys: 2, max_key_bytes: 4, max_value_bytes: 8 }
+}
+
+fn one_key() -> KvLimits = {
+  let d = kv.limits()
+  { ...d, max_keys: 1 }
+}
+
+let small = kv.store_with_limits("small", two_short())
 
 let tokens = kv.secrets("tokens")
 
-let tiny = kv.secrets_with_limits("tiny", { ...kv.limits(), max_keys: 1 })
+let tiny = kv.secrets_with_limits("tiny", one_key())
 
 fn revealed(s: Secret[String]?) -> String = match s {
   some(v) => secret.reveal(v),
