@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TWO FAMILIES OF STATEMENTS THAT REQUIRE A MODULE'S OTHER COMPILED STATEMENTS.
+# THREE FAMILIES OF STATEMENTS THAT REQUIRE A MODULE'S OTHER COMPILED STATEMENTS.
 #
 #   scripts/probe-kinds.sh <dir> [<seconds the kernel may take in all>]
 #
@@ -26,10 +26,18 @@
 #     functions). kind_verdicts.py sums the answers and compares, per module, the numbers two statements
 #     both give.
 #
+# (3) AN EXECUTION THAT MEETS THE ENTRY CONDITION, COMPUTED (ref_goals.py, RW_<n>.v; proofs/GuardPartRefRun.v).
+#     Per module whose statement of (2) counted a tree of proofs/GuardPartTrailRef.v's shape `own_ref`: from
+#     the state the module starts in the module's own allocator is run for a block, and each such function
+#     entered with the pointer it answered in every parameter; `ref_runs_closed` says of each that runs so to
+#     a state, with no premise left, that the state is one of the chain. Written AFTER (2) is answered (it
+#     reads which modules to ask from those answers) and asked with what is left of the clock.
+#     ref_verdicts.py sums.
+#
 # A statement that stands on an assumption, or a module where two statements disagree, is written to
 # <dir>/kind-verdicts.rc and does NOT stop this script: the run that calls it sums first.
 #
-# The step has ONE CLOCK (the second argument, 1800 s when not given), the first family asked first: a
+# The step has ONE CLOCK (the second argument, 1800 s when not given), the families asked in that order: a
 # statement the kernel has not answered when it runs out is counted "not answered", and the sums are of
 # the modules answered. That is printed. Within a family the statements are asked in the order of their
 # numbers.
@@ -49,16 +57,17 @@ export LIMIT_KIND="${KIND_GOAL_SECONDS:-120}"
 
 [ -f proofs/GuardPartOnce.vo ] || { echo "proofs/GuardPartOnce.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartOwnRun.vo ] || { echo "proofs/GuardPartOwnRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
+[ -f proofs/GuardPartRefRun.vo ] || { echo "proofs/GuardPartRefRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -s "$OUT/prov/index.tsv" ] || { echo "$OUT/prov/index.tsv is not there: no statement of the fifth rule was written in this job"; exit 1; }
 [ -s "$OUT/part/index.tsv" ] || { echo "$OUT/part/index.tsv is not there: no statement of the routines was written in this job"; exit 1; }
-mkdir -p "$OUT/run" "$OUT/kind"
+mkdir -p "$OUT/run" "$OUT/kind" "$OUT/ref"
 python3 -I "$YARD/run_goals.py" "$OUT/prov" "$OUT/run" | sed 's/^/   /' || exit 1
 python3 -I "$YARD/kind_goals.py" "$OUT/prov" "$OUT/part" "$OUT/kind" | sed 's/^/   /' || exit 1
 
 one() {
   local v="$1" c t1 rc limit
   c="${v%.v}"
-  case "$(basename "$v")" in RV_*) limit="$LIMIT_RUN" ;; *) limit="$LIMIT_KIND" ;; esac
+  case "$(basename "$v")" in RV_*|RW_*) limit="$LIMIT_RUN" ;; *) limit="$LIMIT_KIND" ;; esac
   t1=$(date +%s)
   # the two families' compiled statements are libraries without a prefix: their directories map to the empty one
   timeout "$limit" coqc -noglob -Q "$PROOFS" AlmideTrust -Q "$OUT/prov" "" -Q "$OUT/part" "" "$v" > "$c.log" 2>&1
@@ -69,16 +78,26 @@ every() {
   { find "$OUT/run" -maxdepth 1 -name 'RV_*.v' | sort; find "$OUT/kind" -maxdepth 1 -name 'KV_*.v' | sort; } \
     | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 }
-export -f one every
+thirds() {
+  find "$OUT/ref" -maxdepth 1 -name 'RW_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+}
+export -f one every thirds
 
 t0=$(date +%s)
 timeout "$BUDGET" bash -c every; trc=$?
-echo "== the kernel answered in $(( $(date +%s) - t0 )) s (the step's clock: $BUDGET s$([ "$trc" -eq 124 ] && echo '; IT RAN OUT: the statements not answered are counted so below'))"
+# the third family: which modules to ask is read from what the second answered
+python3 -I "$YARD/ref_goals.py" "$OUT/kind" "$OUT/prov" "$OUT/ref" | sed 's/^/   /' || exit 1
+left=$(( BUDGET - ( $(date +%s) - t0 ) ))
+trc3=0
+if [ "$left" -ge 30 ]; then timeout "$left" bash -c thirds; trc3=$?; else trc3=124; fi
+echo "== the kernel answered in $(( $(date +%s) - t0 )) s (the step's clock: $BUDGET s$([ "$trc" -eq 124 ] || [ "$trc3" -eq 124 ] && echo '; IT RAN OUT: the statements not answered are counted so below'))"
 python3 -I "$YARD/run_verdicts.py" "$OUT/run" "$OUT/prov"; rrc=$?
 python3 -I "$YARD/kind_verdicts.py" "$OUT/kind" "$OUT/prov" "$OUT/part"; krc=$?
-( cd "$OUT" && tar -czf kind-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' run kind ) || exit 1
+python3 -I "$YARD/ref_verdicts.py" "$OUT/ref"; frc=$?
+( cd "$OUT" && tar -czf kind-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' run kind ref ) || exit 1
 echo "   kind-answers.tgz: $(du -k "$OUT/kind-answers.tgz" | cut -f1) KB"
 vrc=$(( rrc > krc ? rrc : krc ))
+vrc=$(( vrc > frc ? vrc : frc ))
 echo "$vrc" > "$OUT/kind-verdicts.rc"
-[ "$vrc" -eq 0 ] || echo "!! A STATEMENT STANDS ON AN ASSUMPTION, OR TWO STATEMENTS OF A MODULE DISAGREE (run_verdicts.py answered $rrc, kind_verdicts.py $krc): the run fails at its last step"
+[ "$vrc" -eq 0 ] || echo "!! A STATEMENT STANDS ON AN ASSUMPTION, OR TWO STATEMENTS OF A MODULE DISAGREE (run_verdicts.py answered $rrc, kind_verdicts.py $krc, ref_verdicts.py $frc): the run fails at its last step"
 exit 0
