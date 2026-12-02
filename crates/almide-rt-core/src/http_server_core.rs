@@ -364,11 +364,30 @@ fn http_server_worker(
                 return;
             }
             drop(tx);
-            // No bytes: the server stopped before handling it, or dropped
-            // the connection — it closes unanswered.
-            if let Ok(bytes) = answer.recv() {
-                let _ = http_server_put(stream, &bytes);
-                gate.update(|c| c.1 -= 1);
+            // The answer, or the request timeout (ADR-0020 §5.7, C-475): at
+            // the deadline the client is answered `503` and the connection
+            // closes, whatever the handler is still doing — a handler that
+            // never returns holds no client.
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match answer.recv_timeout(left) {
+                Ok(bytes) => {
+                    let _ = http_server_put(stream, &bytes);
+                    gate.update(|c| c.1 -= 1);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let plain = [("Content-Type".to_string(), "text/plain".to_string())];
+                    let _ = http_server_put(stream, &http_server_response_bytes_for(head, 503, &plain, http_server_reason(503)));
+                    // The late answer is dropped, but it is still waited for:
+                    // this connection's slot stays taken until its handler
+                    // has ended, so the handlers running never outnumber
+                    // `max_in_flight`, and the write it counted is uncounted.
+                    if answer.recv().is_ok() {
+                        gate.update(|c| c.1 -= 1);
+                    }
+                }
+                // No bytes: the server stopped before handling it, or dropped
+                // the connection — it closes unanswered.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
             }
         }
         Err(HttpServerReject::Drop) => {}
