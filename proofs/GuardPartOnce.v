@@ -81,7 +81,7 @@
    call the chain says nothing of (an import -- the host's function -- or a
    body the kernel reads no tree for).
 
-   `a_leaves` is fifteen counts and no list (`leaves_by`): THE LEAVES OF THE
+   `a_leaves` is seventeen counts and no list (`leaves_by`): THE LEAVES OF THE
    CODE. A tree is a routine's when one of the kernel's checks of a routine's
    body answers `true` for it (the allocator's, the free routine's, the two
    that give a block up and take a reference) or a heap list answers `true`
@@ -89,11 +89,15 @@
    its allocator, its copy, its release, its insert, comparison, balancing
    and rotations: the calls of those are runs the routine's theorem follows).
    Of the trees that are NOT a routine's: the writing instructions
-   (GuardPartLeaves.v's `writes`) by kind -- `global.set`, a store,
-   `memory.copy` or `memory.fill` -- and the calls by what is called (the
-   nine kinds of `a_calls`). Of the trees that are a routine's: the writing
-   instructions by kind. GuardPartLeaves.v's `mfun_leaves` says a function
-   does to memory and the globals what these leaves do, one after another.
+   (GuardPartLeaves.v's `writes`) by kind -- a `global.set` of a global that
+   is not the frontier's (a step of the chain with no premise:
+   GuardPartLeafSteps.v's `gset_step`), a store, `memory.copy` or
+   `memory.fill`, a `global.set` of the frontier's global (the global a
+   function with the allocator's body reads first) -- and the calls by what
+   is called (the nine kinds of `a_calls`). Of the trees that are a
+   routine's: the writing instructions by kind. GuardPartLeaves.v's
+   `mfun_leaves` says a function does to memory and the globals what these
+   leaves do, one after another.
 
    `a_reads` is three counts and no list (GuardPartReadOnly.v's
    `call_counts`): the trees that ONLY READ -- no store, no `global.set`, no
@@ -416,34 +420,44 @@ Definition parts_n (l : list (ncand * bool)) : list Z :=
 Definition parts_c (l : list (Z * Z * bool)) : list Z :=
   flat_map (fun r : Z * Z * bool => if snd r then [fst (fst r); snd (fst r)] else []) l.
 
-(* A writing instruction's kind: 0 `global.set`, 1 a store, 2 `memory.copy`
-   or `memory.fill`. *)
-Definition wkind (i : plain) : nat :=
+(* The globals the functions with the allocator's body read first: the
+   frontier's. *)
+Definition frontiers (MT : list (Z * list node)) (als : list Z) : list Z :=
+  flat_map (fun al => match tab MT al with
+                      | Some ta => match first_gget ta with Some g => [g] | None => [] end
+                      | None => []
+                      end) als.
+
+(* A writing instruction's kind: 0 a `global.set` of a global that is not a
+   frontier's, 1 a store, 2 `memory.copy` or `memory.fill`, 3 a `global.set`
+   of a frontier's global. *)
+Definition wkind (fgs : list Z) (i : plain) : nat :=
   match i with
-  | QGSet _ => 0%nat
+  | QGSet g => if existsb (Z.eqb g) fgs then 3%nat else 0%nat
   | QStore _ _ => 1%nat
   | _ => 2%nat
   end.
 
-(* THE LEAVES OF THE CODE: fifteen numbers. Of the trees that are no
+(* THE LEAVES OF THE CODE: seventeen numbers. Of the trees that are no
    routine's (`parts`: the routines and their parts; and the trees with the
    allocator's, the free routine's, the releasing and the reference-taking
-   routine's body): the writing instructions by kind (places 0 to 2) and the
-   calls by what is called (places 6 to 14: the nine kinds of `calls_by`). Of
-   the trees that are a routine's: the writing instructions by kind (places 3
-   to 5). *)
+   routine's body): the writing instructions by kind (places 0 to 3) and the
+   calls by what is called (places 8 to 16: the nine kinds of `calls_by`). Of
+   the trees that are a routine's: the writing instructions by kind (places 4
+   to 7). *)
 Definition leaves_with (MT : list (Z * list node)) (sh : list Z * list Z * list Z * list Z * list Z)
   (five parts : list Z) : list nat :=
   match sh with
   | (als, dcs, ics, ro, frs) =>
       let rts := als ++ dcs ++ ics ++ frs ++ parts in
+      let fgs := frontiers MT als in
       fold_left (fun acc ft =>
                    if existsb (Z.eqb (fst ft)) rts
-                   then fold_left (fun a i => bump (3 + wkind i) a) (writes (snd ft)) acc
-                   else fold_left (fun a c => bump (6 + callee_kind MT als dcs ics five ro frs (snd (fst (fst c)))) a)
+                   then fold_left (fun a i => bump (4 + wkind fgs i) a) (writes (snd ft)) acc
+                   else fold_left (fun a c => bump (8 + callee_kind MT als dcs ics five ro frs (snd (fst (fst c)))) a)
                                   (calls (snd ft))
-                                  (fold_left (fun a i => bump (wkind i) a) (writes (snd ft)) acc))
-                MT [O; O; O; O; O; O; O; O; O; O; O; O; O; O; O]
+                                  (fold_left (fun a i => bump (wkind fgs i) a) (writes (snd ft)) acc))
+                MT [O; O; O; O; O; O; O; O; O; O; O; O; O; O; O; O; O]
   end.
 
 Definition leaves_by (MT : list (Z * list node)) (five parts : list Z) : list nat :=
@@ -598,7 +612,7 @@ Theorem all_calls : forall wasm q,
        ++ trues_c (concats_heap wasm (q_concat q))).
 Proof. reflexivity. Qed.
 
-(* Fifteen counts and no list: the leaves of the code. *)
+(* Seventeen counts and no list: the leaves of the code. *)
 Theorem all_leaves : forall wasm q,
   a_leaves (all_of wasm q)
   = leaves_by (module_trees wasm)
