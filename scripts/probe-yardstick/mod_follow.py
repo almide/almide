@@ -1454,12 +1454,16 @@ def verdict(out, gdir, engine):
                 tot["big ctl"] += bigt
                 tot["big other"] += int(xother.group(1)) if bigt else 0
         elif (reads and reads.group(1) == "true" and int(errors) == 0 and dif and len(w) == 4 and w[2] > 0 and w[3] == 0
-              and int(dif.group(1)) == w[2] and len(dp) == 5 and dp[3] == dp[4] == 0
+              and int(dif.group(1)) == w[2] and int(traps) == 0 and len(dp) == 5 and dp[3] == dp[4] == 0
               and (not ship or (shp is not None and shp.group(1) == "true" and sok is not None
                                 and sok.group(1) == "true" and bok is not None and bok.group(1) == "true"
                                 and cok is not None and cok.group(1) == "true"))):
             # THE MODEL'S BOUND WAS SPENT: every case that differs from the engine is one `mfun` runs out of fuel in
-            # (the function's own, or a callee's), and nothing else is amiss. NOT COMPARED -- neither an agreement nor
+            # (the function's own, or a callee's), and nothing else is amiss. That is what the condition says ONLY
+            # because the engine trapped in no case of the test (`traps` 0): a case out of fuel then differs (the
+            # engine left a state, the model none), so as many differing as out of fuel are the same cases. With a
+            # trap of the engine's in the test a case out of fuel need not differ, and another case could -- such a
+            # test is a disagreement, as before. NOT COMPARED -- neither an agreement nor
             # a number that differs: the statement does not compile, and the test is in neither count
             tot["spent"] += 1
             tot["spent cases"] += w[2]
