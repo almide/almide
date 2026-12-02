@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 51 stdlib modules, 1320 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 52 stdlib modules, 1336 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -35,6 +35,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [int8](#int8) | 37 | 0 |
 | [io](#io) | 12 | 0 |
 | [json](#json) | 3 | 0 |
+| [kv](#kv) | 16 | 1 |
 | [list](#list) | 74 | 0 |
 | [map](#map) | 37 | 0 |
 | [math](#math) | 27 | 0 |
@@ -908,6 +909,27 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `json.parse(text: String) -> Result[Value, String]` — Strict JSON Value or err; trailing non-whitespace text and nesting over 1000 are errors.
 - `json.stringify(v: Value) -> String` — Compact JSON; a Float 1.0 prints as 1, NaN/inf as null.
 - `json.stringify_pretty(v: Value) -> String` — JSON with 2-space indent; [] and {} inline, NaN/inf null.
+
+## kv
+
+[kv.md](kv.md)
+
+- `kv.limits() -> KvLimits` — The default bounds: 65536 keys, 1 KiB a key, 1 MiB a value, 64 MiB in all, no expiry, 30 s an update.
+- `kv.store(name: String) -> KvStore` — The calling package's store called name (a literal), under kv.limits().
+- `kv.store_with_limits(name: String, limits: KvLimits) -> KvStore` — The calling package's store called name (a literal), under limits.
+- `kv.secrets(name: String) -> KvSecrets` — The calling package's secret store called name (a literal), under kv.limits().
+- `kv.secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets` — The calling package's secret store called name (a literal), under limits.
+- `effect kv.get(s: KvStore, key: String) -> Option[String]` — The value at key, or none: absent, or past the ttl_ms it was written under.
+- `effect kv.set(s: KvStore, key: String, value: String) -> Unit` — Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+- `effect kv.delete(s: KvStore, key: String) -> Unit` — Removes key; nothing happens if it is absent.
+- `effect kv.take(s: KvStore, key: String) -> Option[String]` — Removes key and returns the value it held, or none.
+- `effect kv.update(s: KvStore, key: String, f: (Option[String]) -> Option[String]) -> Option[String]` — Atomic per key: f gets the value (none if absent); its result is stored (none removes the key) and returned.
+- `effect kv.incr(s: KvStore, key: String, delta: Int) -> Int` — Adds delta to the Int at key (absent counts as 0) and returns the sum; err, with the value as it was, when it is not an Int or the sum does not fit in one.
+- `effect kv.get_secret(s: KvSecrets, key: String) -> Option[Secret[String]]` — The Secret at key, or none: absent, or past the ttl_ms it was written under.
+- `effect kv.set_secret(s: KvSecrets, key: String, value: Secret[String]) -> Unit` — Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+- `effect kv.delete_secret(s: KvSecrets, key: String) -> Unit` — Removes key; nothing happens if it is absent.
+- `effect kv.take_secret(s: KvSecrets, key: String) -> Option[Secret[String]]` — Removes key and returns the Secret it held, or none.
+- `effect kv.update_secret(s: KvSecrets, key: String, f: (Option[Secret[String]]) -> Option[Secret[String]]) -> Option[Secret[String]]` — Atomic per key, as kv.update: f gets the Secret (none if absent); its result is stored (none removes the key) and returned.
 
 ## list
 
