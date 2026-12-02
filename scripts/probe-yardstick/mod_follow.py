@@ -1088,7 +1088,7 @@ def verdict(out, gdir, engine):
     tot = collections.Counter()
     bad = 0
     for line in open(f"{gdir}/index.tsv", encoding="utf-8"):
-        goal, label, kinds, n, traps, errors, swapped, pg, kind, tpos, mx, ctl, place, said = line.rstrip("\n").split("\t")
+        goal, label, kinds, n, traps, errors, swapped, pg, kind, tpos, mx, ctl, place, esaid = line.rstrip("\n").split("\t")
         try:
             rc = open(f"{gdir}/{goal}.rc", encoding="utf-8").read().split()[0]
         except (OSError, IndexError):
@@ -1196,7 +1196,7 @@ def verdict(out, gdir, engine):
                  if ship else "")
               + ("" if place == "-" else
                  f"; the engine's own report of its traps (`unreachable`, an address out of bounds, another reason, "
-                 f"not read): {said}; "
+                 f"not read): {esaid}; "
                  + (f"THE STATEMENT ASKS THEIR PLACE (the function `mfun` has no state in is the one the engine "
                     f"stopped in, and its reason is `unreachable`); the functions, a case (-1: a state): "
                     f"[{kfun.group(1) if kfun else '?'}]" if place == "1"
@@ -1207,7 +1207,7 @@ def verdict(out, gdir, engine):
         if place != "-":
             tot["trap tests"] += 1
             tot["place asked"] += place == "1"
-            for i, v in enumerate(int(x) for x in said.split(",")):
+            for i, v in enumerate(int(x) for x in esaid.split(",")):
                 tot[("said", i)] += v
         if ok:
             tot["agree"] += 1
