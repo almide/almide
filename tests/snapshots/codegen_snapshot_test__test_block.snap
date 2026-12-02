@@ -25,6 +25,7 @@ mod tests {
     #[test]
     fn __test_almd_0000_addition() {
         let _almd_done = AlmdTestDone("__test_almd_0000_addition");
+        almide_test_scope_enter();
         {
             let __assert_0: i64 = add(1i64, 2i64);
             assert!(almide_eq!(__assert_0, 3i64), "{} (at line 5)", AlmideString::from_fmt(format_args!("assert_eq\n  expected: {}\n  found: {}", almide_rt_string___err_text(&*AlmideString::from_fmt(format_args!("{}", 3i64))), almide_rt_string___err_text(&*AlmideString::from_fmt(format_args!("{}", __assert_0))))));
