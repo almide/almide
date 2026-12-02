@@ -43,6 +43,16 @@
                       changes nothing. GuardPartReadOnly.v's functions (no
                       call at all) are the first round.
 
+   Beside GuardPartRunInv.v: `run_keeps` there is the same of the REFERENCE
+   run of one tree (a call answered by a table of answers) and of a property
+   of one state, its premise asked AT THE EVENTS the run comes to; here the
+   run is the module's own -- a call is the execution of the function called
+   -- the statement is of two states, and the premise is asked of an
+   instruction in EVERY state (so it can be met only by an instruction that
+   is a step wherever it stands: GuardPartLeafSteps.v's `global.set`. A store
+   is a step only where a rule says where it writes: that needs the premise
+   at the events, which is not here).
+
    NOT SAID: that any writing instruction of a module IS a step of the chain
    (`mfun_leaves` hands the question on, one instruction at a time: it is the
    premise); that a function ENDS; anything of the locals or of what a
