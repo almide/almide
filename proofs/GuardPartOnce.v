@@ -144,7 +144,8 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartMSet GuardPartResv GuardPartFuel GuardPartCmp GuardPartCopyRuns GuardPartGrow GuardPartInsWhole
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
   GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
-  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapFree GuardPartHeapWorld GuardPartReadOnly GuardPartLeaves.
+  GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapFree GuardPartHeapWorld GuardPartReadOnly GuardPartLeaves
+  GuardPartOwnShape.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -533,40 +534,6 @@ Fixpoint clo_upto (pre : list (Z * option (list Z))) (k : nat) : list Z :=
   match k with
   | O => []
   | S k' => clo_round pre (clo_upto pre k')
-  end.
-
-(* The function indices a module exports (its export section's entries of
-   kind 0); `None` when the section is not read. *)
-Fixpoint fn_exports (n : nat) (bs : list Z) : option (list Z) :=
-  match n with
-  | O => Some []
-  | S k =>
-      match name bs with
-      | Some (kd :: r) =>
-          match uleb 5 r with
-          | Some (x, r') =>
-              match fn_exports k r' with
-              | Some l => Some (if kd =? 0 then x :: l else l)
-              | None => None
-              end
-          | None => None
-          end
-      | _ => None
-      end
-  end.
-
-Definition exported_fns (wasm : list Z) : option (list Z) :=
-  match module_sections wasm with
-  | Some ss =>
-      match section_of 7 ss with
-      | [] => Some []
-      | bs =>
-          match uleb 5 bs with
-          | Some (n, r) => match sized n r with Some k => fn_exports k r | None => None end
-          | None => None
-          end
-      end
-  | None => None
   end.
 
 (* FIVE NUMBERS: the trees that are no routine's (the code: `leaves_with`'s

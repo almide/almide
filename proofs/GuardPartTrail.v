@@ -36,7 +36,8 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardProv GuardProvClosed GuardPartPrint GuardPartCopy GuardPartRot GuardPartEval GuardPartBal GuardPartRepos
   GuardPartBalExec GuardPartBalRuns GuardPartFuel GuardPartModExec GuardPartModPut GuardPartGloModule
   GuardPartInsFrame GuardFreeRun GuardAllocRun GuardPartAllocTree GuardPartModBack GuardPartModMono GuardPartHeap
-  GuardPartHeapAlloc GuardPartHeapSeq GuardPartHeapWorld GuardPartReadOnly GuardPartLeaves GuardPartLeafSteps.
+  GuardPartHeapAlloc GuardPartHeapSeq GuardPartHeapWorld GuardPartReadOnly GuardPartLeaves GuardPartLeafSteps
+  GuardPartOwnShape.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -400,42 +401,33 @@ End Along.
 
 (* ══ A FUNCTION THAT STORES ONLY INTO WHAT IT ALLOCATED ═════════════════ *)
 
-(* Every source is a call of the allocator with a constant size `n` below
-   2^31 on top, and `w` bytes from offset `ofs` end within twelve and `n`. *)
-Definition sized_all (ofs w : Z) (l : list src) : bool :=
-  forallb (fun r => match r with
-                    | SSized n => (0 <=? n) && (n <? 2147483648) && (ofs + w <=? 12 + n)
-                    | _ => false
-                    end) l.
+(* The shape is GuardPartOwnShape.v's `own_only` (a file that needs develop's
+   files only, so that the fifth rule's statements can compute it). Its two
+   readings of a tree are GuardPartLeaves.v's. *)
+Lemma lone_plain_is : forall i, lone_plain i = qplain i.
+Proof. intros i. destruct i; reflexivity. Qed.
 
-(* An instruction that is no control: one that writes neither memory nor a
-   global; or a store, twelve bytes or more past its address, that the fifth
-   rule's statement lists (its address operand: the second from the top) with
-   sources that are all such calls. No `global.set`, no copy, no fill. *)
-Definition own_store (want : list (Z * nat * list src)) (qi : nat * plain) : bool :=
-  match snd qi with
-  | QStore op ofs =>
-      match width op with
-      | Some w =>
-          (12 <=? ofs)
-          && existsb (fun e => (fst (fst e) =? Z.of_nat (fst qi)) && Nat.eqb (snd (fst e)) 1
-                               && sized_all ofs w (snd e)) want
-      | None => false
-      end
-  | i => qplain i
-  end.
+Lemma lone_grow_all : forall b,
+  Forall (fun n => lone_grow1 n = may_grow1 n) b -> existsb lone_grow1 b = existsb may_grow1 b.
+Proof.
+  induction b as [|n r IH]; intros Hall; [reflexivity |].
+  inversion Hall as [| n' r' Hn Hr]; subst. cbn [existsb]. rewrite Hn, (IH Hr). reflexivity.
+Qed.
 
-(* A tree `tf` that asks no `memory.grow`, whose writing instructions are all
-   such stores, and whose calls are all of the allocator, one operand and one
-   result; and the allocator's own tree `ta` holds no call that leaves one
-   result (so that what "a call of the allocator left" in the fifth rule's
-   statement is what a call OF `tf` left, and nothing a call inside the
-   allocator's run did). *)
-Definition own_only (al : Z) (ta tf : list node) (want : list (Z * nat * list src)) : bool :=
-  negb (may_grow tf)
-  && forallb (own_store want) (plains tf)
-  && forallb (fun c => (snd (fst (fst c)) =? al) && Nat.eqb (snd (fst c)) 1 && Nat.eqb (snd c) 1) (calls tf)
-  && forallb (fun c => negb (Nat.eqb (snd c) 1)) (calls ta).
+Lemma lone_grow1_is : forall n, lone_grow1 n = may_grow1 n.
+Proof.
+  apply (each_node (fun n => lone_grow1 n = may_grow1 n)).
+  - intros p res body Hb. cbn [lone_grow1 may_grow1]. exact (lone_grow_all body Hb).
+  - intros p res body Hb. cbn [lone_grow1 may_grow1]. exact (lone_grow_all body Hb).
+  - intros p res he thn els Ht He. cbn [lone_grow1 may_grow1].
+    rewrite (lone_grow_all thn Ht), (lone_grow_all els He). reflexivity.
+  - intros n. destruct n; try exact I; reflexivity.
+Qed.
+
+Lemma lone_grow_is : forall ns, lone_grow ns = may_grow ns.
+Proof.
+  intros ns. unfold lone_grow, may_grow. apply lone_grow_all. apply Forall_forall. intros n _. exact (lone_grow1_is n).
+Qed.
 
 Lemma own_store_writes : forall want q i,
   own_store want (q, i) = true -> qplain i = false ->
@@ -445,7 +437,7 @@ Lemma own_store_writes : forall want q i,
 Proof.
   intros want q i H Hq. unfold own_store in H. cbn [fst snd] in H.
   destruct i as [ | l0 | l0 | l0 | g0 | g0 | z | z | op | op | op ofs | op ofs | | | | ];
-    cbn [qplain] in Hq, H; try discriminate Hq; try discriminate H.
+    cbn [qplain lone_plain] in Hq, H; try discriminate Hq; try discriminate H.
   destruct (width op) as [w|] eqn:Ew; [| discriminate H].
   apply andb_prop in H. destruct H as [H12 Hex]. apply Z.leb_le in H12.
   apply existsb_exists in Hex. destruct Hex as ([[p k] l] & Hin & Hc). cbn [fst snd] in Hc.
@@ -675,7 +667,8 @@ Proof.
   (* the class *)
   unfold own_only in Hown. apply andb_prop in Hown. destruct Hown as [Hown Hta].
   apply andb_prop in Hown. destruct Hown as [Hown Hcalls]. apply andb_prop in Hown. destruct Hown as [Hgrow Hstores].
-  apply negb_true_iff in Hgrow. rewrite forallb_forall in Hstores. rewrite forallb_forall in Hcalls.
+  apply negb_true_iff in Hgrow. rewrite lone_grow_is in Hgrow.
+  rewrite forallb_forall in Hstores. rewrite forallb_forall in Hcalls.
   rewrite forallb_forall in Hta.
   (* the fifth rule's statement, of this function *)
   pose proof (proj2 (proj2 (module_prov_upto wasm al K hp Sm asks Hm))) as Hall.
@@ -800,6 +793,8 @@ Qed.
 
 Print Assumptions ncalls_apart.
 Print Assumptions walk.
+Print Assumptions lone_plain_is.
+Print Assumptions lone_grow_is.
 Print Assumptions own_store_writes.
 Print Assumptions alloc_left.
 Print Assumptions owned_alloc.

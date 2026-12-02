@@ -193,7 +193,8 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
             # The trees are the ones the kernel reads from the module's own bytes
             # (GuardFunction.v's `module_tree`): nothing this script cut is in the statement
             # but the bytes of the file and the numbers of the functions.
-            o.write(HEAD.replace("GuardFrameExec GuardProv.", "GuardFrameExec GuardProv GuardModule GuardFunction GuardProvClosed.\n"
+            o.write(HEAD.replace("GuardFrameExec GuardProv.", "GuardFrameExec GuardProv GuardModule GuardFunction GuardProvClosed\n"
+                                 "  GuardPartOwnShape.\n"
                                  "From AlmideTrust Require StructuralAlloc StructuralShipped."))
             # in pieces: one list literal of a whole module overflows the reader's stack
             chunks = [m.bytes[i:i + CHUNK] for i in range(0, len(m.bytes), CHUNK)]
@@ -247,6 +248,12 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
                         f"Definition claim_upto := module_prov_upto wasm {alloc} {LOOP} {hp} Sm ASKS stated.\n"
                         "Check stated.\n")
             o.write(f"Eval vm_compute in ({len(single)}%nat, length Sm).\n")
+            # Of the functions the lists are of: how many have the shape proofs/GuardPartTrail.v's `own_fun_chain`
+            # is about (they call the allocator only, and every store of theirs is listed here as into the bytes
+            # asked of a call of it with a constant size) -- computed by the kernel of the module's bytes and of
+            # THESE lists (proofs/GuardPartOwnShape.v's `own_count`: listed, of the shape, of those with a store,
+            # with a call, exported, exported with a store)
+            o.write(f"Eval vm_compute in (7790, own_count wasm {alloc} ASKS).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => by_source (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => low_consts (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
             # How many of the module's bodies the kernel reads a tree for (`module_trees`), of how

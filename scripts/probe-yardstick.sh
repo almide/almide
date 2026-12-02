@@ -281,7 +281,8 @@ judge)
   if (cd proofs && coqc -Q . AlmideTrust GuardCalleeFirst.v && coqc -Q . AlmideTrust GuardReturnsFirst.v \
         && coqc -Q . AlmideTrust GuardGlobalLocal.v && coqc -Q . AlmideTrust GuardCalleeExec.v \
         && coqc -Q . AlmideTrust GuardFrameExec.v && coqc -Q . AlmideTrust GuardProv.v \
-        && coqc -Q . AlmideTrust GuardProvExample.v && coqc -Q . AlmideTrust GuardProvClosed.v) > "$OUT/coqc-prov.log" 2>&1; then
+        && coqc -Q . AlmideTrust GuardProvExample.v && coqc -Q . AlmideTrust GuardProvClosed.v \
+        && coqc -Q . AlmideTrust GuardPartOwnShape.v) > "$OUT/coqc-prov.log" 2>&1; then
     echo "== the rule about where a value came from compiles in $(( $(date +%s) - t0 )) s"
     grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc-prov.log" | tail -n 12
   else
@@ -499,6 +500,9 @@ control)
   EVERY="${4:-8}"
   bash "$ROOT/scripts/probe-yardstick.sh" judge "$OUT" compile 1 || { echo "the rules do not compile"; exit 1; }
   [ -f "$PROOFS/GuardProvClosed.vo" ] || { echo "the rule about where a value came from did not compile"; tail -n 30 "$OUT/coqc-prov.log"; exit 1; }
+  # the module statements import it too (the shape they count beside the lists): without it none compiles, and a
+  # control would read "refused" of a statement that was never asked
+  [ -f "$PROOFS/GuardPartOwnShape.vo" ] || { echo "the shape the module statements count did not compile"; tail -n 30 "$OUT/coqc-prov.log"; exit 1; }
   # What no control below can show refused, because nothing in the rule looks: whether the block
   # is still allocated when the access comes. Stated as examples the kernel computes.
   if (cd "$PROOFS" && coqc -Q . AlmideTrust GuardProvLimit.v) > "$OUT/coqc-limit.log" 2>&1; then

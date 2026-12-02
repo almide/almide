@@ -125,6 +125,20 @@ def main():
                 tot["no lemma"] += 1
                 tot["rows asked"] += len({k for k, _byte in where[goal]})
                 continue
+            mo = re.search(r"=\(7790,\[([^\]]*)\]\)", text)
+            if mo:
+                own = [int(x.replace("%nat", "")) for x in mo.group(1).split(";") if x]
+                if len(own) == 6:
+                    tot["own modules"] += 1
+                    for name_, v in zip(("own listed", "own shape", "own store", "own call", "own exported",
+                                         "own exported store"), own):
+                        tot[name_] += v
+                    tot["own modules with one"] += own[2] > 0
+                    tot["own modules with an exported one"] += own[5] > 0
+                else:
+                    tot["own unread"] += 1
+            else:
+                tot["own unread"] += 1
             mt_ = TREES.search(text)
             if mt_:
                 tot["trees"] += int(mt_.group(1))
@@ -172,6 +186,19 @@ def main():
           f"body it reads no tree for: {tot['modules with a body unread']} (a function with no tree is, to an "
           f"execution through the calls, a function not accounted for: a call of it is asked only to leave the "
           f"globals as they were)")
+    print(f"   THE FUNCTIONS THAT STORE ONLY INTO WHAT THEY ALLOCATED (proofs/GuardPartOwnShape.v's `own_only`, computed "
+          f"by the kernel of each module's bytes and of the lists its statement passed; in the {tot['one proposition']} "
+          f"module(s) stated as one proposition, {tot['own modules']} printed it, {tot['own unread']} did not): functions "
+          f"the lists are of {tot['own listed']}; of the shape {tot['own shape']}; of those, with a store "
+          f"{tot['own store']}, with a call of the allocator {tot['own call']}, exported by their module "
+          f"{tot['own exported']}, EXPORTED AND WITH A STORE {tot['own exported store']}; modules with one that has a "
+          f"store {tot['own modules with one']}, with an exported one that has a store "
+          f"{tot['own modules with an exported one']}")
+    print(f"      what is proved of such a function (proofs/GuardPartTrail.v's `own_fun_chain`): the module's own "
+          f"execution of it, entered at a state of the chain and ended in a state, under the allocator's premises at "
+          f"each call, ends at a state of the chain. The theorem asks besides that the allocator's tree is the one the "
+          f"heap's theorems are about (`alloc_shape`: computed in the statements of the routines, not here). The "
+          f"lists are of the functions that hold a load or a store; a function without one is in no list")
     named = tot["N"] + tot["P"] + tot["F"] + tot["M"] + tot["S"] + tot["C"] + tot["X"]
     print(f"   loads and stores with a constant offset, as the script lists them: {listed}; "
           f"of those the accepted statements name {named}:")
