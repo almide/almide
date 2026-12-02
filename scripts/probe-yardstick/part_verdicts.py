@@ -159,6 +159,12 @@ def answers(d, goal):
         ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
         if len(ns) == len(CALL_KINDS):
             out[("calls", 0)] = tuple(ns)
+    # GuardPartOnce.v's `leaves_by`: the leaves of the code, fifteen counts
+    got = re.search(r"=\(1036,\[([^\]]*)\]\):", text)
+    if got:
+        ns = [int(v.replace("%nat", "")) for v in got.group(1).split(";") if v]
+        if len(ns) == 6 + len(CALL_KINDS):
+            out[("leaves", 0)] = tuple(ns)
     # GuardPartReadOnly.v's counts: the trees that only read, the calls of one of them, the calls in all
     got = re.search(r"=\(1034,\((\d+)(?:%nat)?,\((\d+)(?:%nat)?,(\d+)(?:%nat)?\)\)\):", text)
     if got:
@@ -211,6 +217,11 @@ def main():
             tot[("calls", "modules")] += 1
             for i, v in enumerate(by):
                 tot[("calls", i)] += v
+        lv = ans.get(("leaves", 0))
+        if lv:
+            tot[("leaves", "modules")] += 1
+            for i, v in enumerate(lv):
+                tot[("leaves", i)] += v
         reads = ans.get(("reads", 0))
         if reads:
             tot[("reads", "modules")] += 1
@@ -334,6 +345,28 @@ def main():
           + (f" ({100.0 * stepped / (calls_all - moved):.1f}%)" if calls_all - moved else "")
           + " are calls the chain has a step for; the rest are calls of a function without a tree (an import -- the "
           "host's function -- or a body the kernel reads no tree for: of those the chain says nothing)")
+    L = [tot[("leaves", i)] for i in range(6 + len(CALL_KINDS))]
+    code_w, rout_w, code_c = sum(L[0:3]), sum(L[3:6]), L[6:]
+    c_moved = sum(code_c[i] for i in TRANSFER)
+    c_step = sum(code_c[i] for i in STEPPED)
+    c_leaf = sum(code_c) - c_moved
+    leaves = code_w + c_leaf
+    print("   and THE LEAVES OF THE CODE (proofs/GuardPartOnce.v, `leaves_by`, in "
+          f"{tot[('leaves', 'modules')]} module(s): of the trees that are no routine's -- none the kernel's checks of "
+          "a routine's body answer `true` for, none a heap list's `true` row names as the routine or a part of it -- "
+          f"the WRITING INSTRUCTIONS: `global.set` {L[0]}, stores {L[1]}, `memory.copy` and `memory.fill` {L[2]} "
+          f"({code_w} in all); and the CALLS, by what is called: "
+          + "; ".join(f"{CALL_KINDS[i]}: {code_c[i]}" for i in range(len(CALL_KINDS)))
+          + f" ({sum(code_c)} in all, {c_moved} of them transfers). The routines' own trees hold `global.set` {L[3]}, "
+          f"stores {L[4]}, `memory.copy` and `memory.fill` {L[5]} ({rout_w} writing instruction(s): what they do is "
+          "the routines' theorems). proofs/GuardPartLeaves.v's `mfun_leaves`: a function does to memory and the "
+          f"globals what its leaves do, one after another. THE CODE'S LEAVES: {leaves} = {code_w} writing "
+          f"instruction(s) + {c_leaf} call(s) that are no transfer. Of them, calls the chain has a step for (a "
+          f"theorem of the routine called, with premises of its own): {c_step}"
+          + (f" ({100.0 * c_step / leaves:.1f}%)" if leaves else "")
+          + f"; calls of a function without a tree: {code_c[5]}; and the {code_w} writing instruction(s) are steps "
+          "the chain takes AS GIVEN (that a store of the code is a step of the chain is `mfun_leaves`' premise: no "
+          "theorem)")
     print("   and the functions that ONLY READ (proofs/GuardPartReadOnly.v, `call_counts`: a tree with no store, no "
           "`global.set` and no call; then `calls_reads_only`: a call of one is a step of the chain that changes "
           "nothing): "

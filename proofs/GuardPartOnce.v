@@ -81,6 +81,20 @@
    call the chain says nothing of (an import -- the host's function -- or a
    body the kernel reads no tree for).
 
+   `a_leaves` is fifteen counts and no list (`leaves_by`): THE LEAVES OF THE
+   CODE. A tree is a routine's when one of the kernel's checks of a routine's
+   body answers `true` for it (the allocator's, the free routine's, the two
+   that give a block up and take a reference) or a heap list answers `true`
+   for a row that names it (the routine, and the functions the row names as
+   its allocator, its copy, its release, its insert, comparison, balancing
+   and rotations: the calls of those are runs the routine's theorem follows).
+   Of the trees that are NOT a routine's: the writing instructions
+   (GuardPartLeaves.v's `writes`) by kind -- `global.set`, a store,
+   `memory.copy` or `memory.fill` -- and the calls by what is called (the
+   nine kinds of `a_calls`). Of the trees that are a routine's: the writing
+   instructions by kind. GuardPartLeaves.v's `mfun_leaves` says a function
+   does to memory and the globals what these leaves do, one after another.
+
    `a_reads` is three counts and no list (GuardPartReadOnly.v's
    `call_counts`): the trees that ONLY READ -- no store, no `global.set`, no
    call -- and, of all the calls by index the module's trees hold, those of
@@ -147,7 +161,8 @@ Record answers : Type := mkA {
   a_inc : list (Z * bool);
   a_floor : list (Z * Z * bool);
   a_reads : nat * (nat * nat);
-  a_calls : list nat
+  a_calls : list nat;
+  a_leaves : list nat
 }.
 
 Section Once.
@@ -364,17 +379,75 @@ Definition callee_kind (MT : list (Z * list node)) (als dcs ics five ro frs : li
    eighth is a call GuardPartHeapWorld.v's chain has a step for (a step with
    premises of its own; `calls_tro` for the fifth -- no premise --, `CFFree`
    for the eighth). *)
-Definition calls_by (MT : list (Z * list node)) (five : list Z) : list nat :=
+Definition shapes (MT : list (Z * list node)) : list Z * list Z * list Z * list Z * list Z :=
   let fs := map fst MT in
-  let als := filter (alloc_shape MT) fs in
-  let dcs := filter (dec_shape MT) fs in
-  let ics := filter (inc_shape MT) fs in
-  let ro := tro MT 8 in
-  let frs := filter (free_shape MT) fs in
-  fold_left (fun acc ft =>
-               fold_left (fun a c => bump (callee_kind MT als dcs ics five ro frs (snd (fst (fst c)))) a)
-                         (calls (snd ft)) acc)
-            MT [O; O; O; O; O; O; O; O; O].
+  (filter (alloc_shape MT) fs, filter (dec_shape MT) fs, filter (inc_shape MT) fs, tro MT 8,
+   filter (free_shape MT) fs).
+
+Definition calls_with (MT : list (Z * list node)) (sh : list Z * list Z * list Z * list Z * list Z)
+  (five : list Z) : list nat :=
+  match sh with
+  | (als, dcs, ics, ro, frs) =>
+      fold_left (fun acc ft =>
+                   fold_left (fun a c => bump (callee_kind MT als dcs ics five ro frs (snd (fst (fst c)))) a)
+                             (calls (snd ft)) acc)
+                MT [O; O; O; O; O; O; O; O; O]
+  end.
+
+Definition calls_by (MT : list (Z * list node)) (five : list Z) : list nat :=
+  calls_with MT (shapes MT) five.
+
+(* The functions a heap list answers `true` for and the functions its row
+   names as the routine's parts (its allocator, copy, release, insert,
+   comparison, balancing, rotations). *)
+Definition parts_m (l : list (mcand * bool)) : list Z :=
+  flat_map (fun r : mcand * bool =>
+              if snd r
+              then match fst r with (f, al, dc, ins, cmp, bal, ra, rb) => [f; al; dc; ins; cmp; bal; ra; rb] end
+              else []) l.
+Definition parts_p (l : list (pcand8 * bool)) : list Z :=
+  flat_map (fun r : pcand8 * bool =>
+              if snd r then match fst r with (f, al, cp, dc) => [f; al; cp; dc] end else []) l.
+Definition parts_r (l : list (rcand * bool)) : list Z :=
+  flat_map (fun r : rcand * bool =>
+              if snd r then match fst r with (f, al, cp, _, dc, _) => [f; al; cp; dc] end else []) l.
+Definition parts_n (l : list (ncand * bool)) : list Z :=
+  flat_map (fun r : ncand * bool => if snd r then [fst (fst r); snd (fst r)] else []) l.
+Definition parts_c (l : list (Z * Z * bool)) : list Z :=
+  flat_map (fun r : Z * Z * bool => if snd r then [fst (fst r); snd (fst r)] else []) l.
+
+(* A writing instruction's kind: 0 `global.set`, 1 a store, 2 `memory.copy`
+   or `memory.fill`. *)
+Definition wkind (i : plain) : nat :=
+  match i with
+  | QGSet _ => 0%nat
+  | QStore _ _ => 1%nat
+  | _ => 2%nat
+  end.
+
+(* THE LEAVES OF THE CODE: fifteen numbers. Of the trees that are no
+   routine's (`parts`: the routines and their parts; and the trees with the
+   allocator's, the free routine's, the releasing and the reference-taking
+   routine's body): the writing instructions by kind (places 0 to 2) and the
+   calls by what is called (places 6 to 14: the nine kinds of `calls_by`). Of
+   the trees that are a routine's: the writing instructions by kind (places 3
+   to 5). *)
+Definition leaves_with (MT : list (Z * list node)) (sh : list Z * list Z * list Z * list Z * list Z)
+  (five parts : list Z) : list nat :=
+  match sh with
+  | (als, dcs, ics, ro, frs) =>
+      let rts := als ++ dcs ++ ics ++ frs ++ parts in
+      fold_left (fun acc ft =>
+                   if existsb (Z.eqb (fst ft)) rts
+                   then fold_left (fun a i => bump (3 + wkind i) a) (writes (snd ft)) acc
+                   else fold_left (fun a c => bump (6 + callee_kind MT als dcs ics five ro frs (snd (fst (fst c)))) a)
+                                  (calls (snd ft))
+                                  (fold_left (fun a i => bump (wkind i) a) (writes (snd ft)) acc))
+                MT [O; O; O; O; O; O; O; O; O; O; O; O; O; O; O]
+  end.
+
+Definition leaves_by (MT : list (Z * list node)) (five parts : list Z) : list nat :=
+  leaves_with MT (shapes MT) five parts.
 
 Lemma bump_len : forall k l, length (bump k l) = length l.
 Proof.
@@ -424,6 +497,8 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
   let hr := resvs_heap_mt MT (q_resv q) in
   let hn := mnews_heap_mt MT (q_mnew q) in
   let hc := concats_heap_mt MT (q_concat q) in
+  let sh := shapes MT in
+  let five := trues_m hm ++ trues_p hp ++ trues_r hr ++ trues_n hn ++ trues_c hc in
   mkA (prints_mt MT (q_print q)) (copies_mt MT (q_copy q)) (concats_mt MT (q_concat q)) (streqs_mt MT (q_streq q))
       (itoas_mt MT (q_itoa q)) (rots_mt MT (q_rot q)) (says_mt MT (q_say q)) (bals_mt MT (q_bal q))
       (inss_mt MT (q_ins q)) (push8s_mt MT (q_push8 q)) (msets_mt MT (q_mset q)) (resvs_mt MT (q_resv q))
@@ -434,7 +509,8 @@ Definition all_of (wasm : list Z) (q : asked) : answers :=
       hc (rooms_of MT (map fst (q_mnew q))) (counts_of MT (map fst (q_mnew q)))
       (starts_of MT wasm (q_alloc q)) (bodies_of wasm, length MT) (rooms_at_start MT wasm (q_alloc q))
       (incs_of MT (q_inc q)) (floors_of MT wasm (q_floor q)) (call_counts MT)
-      (calls_by MT (trues_m hm ++ trues_p hp ++ trues_r hr ++ trues_n hn ++ trues_c hc)).
+      (calls_with MT sh five)
+      (leaves_with MT sh five (parts_m hm ++ parts_p hp ++ parts_r hr ++ parts_n hn ++ parts_c hc)).
 
 (* Each field is the routine file's own list. *)
 Theorem all_print : forall wasm q, a_print (all_of wasm q) = prints_all wasm (q_print q).
@@ -520,6 +596,18 @@ Theorem all_calls : forall wasm q,
       (trues_m (msets_heap wasm (q_mset q)) ++ trues_p (push8s_heap wasm (q_push8 q))
        ++ trues_r (resvs_heap wasm (q_resv q)) ++ trues_n (mnews_heap wasm (q_mnew q))
        ++ trues_c (concats_heap wasm (q_concat q))).
+Proof. reflexivity. Qed.
+
+(* Fifteen counts and no list: the leaves of the code. *)
+Theorem all_leaves : forall wasm q,
+  a_leaves (all_of wasm q)
+  = leaves_by (module_trees wasm)
+      (trues_m (msets_heap wasm (q_mset q)) ++ trues_p (push8s_heap wasm (q_push8 q))
+       ++ trues_r (resvs_heap wasm (q_resv q)) ++ trues_n (mnews_heap wasm (q_mnew q))
+       ++ trues_c (concats_heap wasm (q_concat q)))
+      (parts_m (msets_heap wasm (q_mset q)) ++ parts_p (push8s_heap wasm (q_push8 q))
+       ++ parts_r (resvs_heap wasm (q_resv q)) ++ parts_n (mnews_heap wasm (q_mnew q))
+       ++ parts_c (concats_heap wasm (q_concat q))).
 Proof. reflexivity. Qed.
 
 Theorem all_inc : forall wasm q,
@@ -727,6 +815,7 @@ Print Assumptions all_start.
 Print Assumptions all_inc.
 Print Assumptions all_reads.
 Print Assumptions all_calls.
+Print Assumptions all_leaves.
 Print Assumptions bump_len.
 Print Assumptions all_floor.
 Print Assumptions floor_row_drop.
