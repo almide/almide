@@ -1235,11 +1235,17 @@ def goals(out, apath, xpath, gdir):
                         # ... and, of those traps: the function of the FIRST ACCESS PAST THE END OF MEMORY in the
                         # module's own execution of that step (the reference run's memory has no end; an engine
                         # stops there) -- in how many it is the function the engine stopped in, in how many the
-                        # execution has no such access (a number the kernel computes, no statement)
+                        # execution has no such access (printed here; the statement below asks the first of the two)
                         o.write(f"Eval vm_compute in (3218, oob_first (mod_oob {pg} {call} WASM IMG GLOS CASES ESTEPS EWHYS) "
                                 f"EFUNS EWHYS).\n")
                     asks = (f"{'where_ok' if place == '1' else 'where_part'} "
                             f"(mod_where {pg} {call} WASM IMG GLOS CASES) ESTEPS EFUNS EWHYS")
+                    if place == "2":
+                        # ... and THE STATEMENT ASKS IT of every trap the engine reports at an address out of bounds:
+                        # the first access past the end of memory, in the module's own execution of that step, is in
+                        # the function the engine stopped in (the count `oob_first` gives is the count of such traps)
+                        asks += (f"\n  && Nat.eqb (fst (oob_first (mod_oob {pg} {call} WASM IMG GLOS CASES ESTEPS EWHYS) "
+                                 f"EFUNS EWHYS)) (length (filter (fun w : Z => w =? 2) EWHYS))")
                 else:
                     asks = f"deep_ok (mod_deep {pg} {call} WASM IMG GLOS CASES) ESTEPS"
                 o.write(("Example the_module_ends_as_the_engines_from_the_start_it_ships_with : " if ships
@@ -1390,12 +1396,13 @@ def verdict(out, gdir, engine):
                     f"stopped in, and its reason is `unreachable`); the functions, a case (-1: a state): "
                     f"[{kfun.group(1) if kfun else '?'}]" if place == "1"
                     else f"THE STATEMENT ASKS THE PLACE OF THOSE THE ENGINE CALLS `unreachable` ONLY; of those it "
-                    f"reports at an address out of bounds it asks no place (the reference run's memory has no end: a "
-                    f"store past the engine's memory goes on in it, and `mfun` has no state at a later instruction "
-                    f"of the same step) -- in {ksame.group(1) if ksame else '?'} of them the function is the engine's "
-                    f"all the same; THE FIRST ACCESS PAST THE END OF MEMORY in the module's own execution of that "
-                    f"step is in the function the engine stopped in for {kfirst.group(1) if kfirst else '?'} of them "
-                    f"(no such access: {kfirst.group(2) if kfirst else '?'}); "
+                    f"reports at an address out of bounds it asks no place of where `mfun` has no state (the reference "
+                    f"run's memory has no end: a store past the engine's memory goes on in it, and `mfun` has no state "
+                    f"at a later instruction of the same step) -- in {ksame.group(1) if ksame else '?'} of them the "
+                    f"function is the engine's all the same; of each of them THE STATEMENT ASKS that THE FIRST ACCESS "
+                    f"PAST THE END OF MEMORY in the module's own execution of that step is in the function the engine "
+                    f"stopped in (the kernel's count: {kfirst.group(1) if kfirst else '?'}; no such access: "
+                    f"{kfirst.group(2) if kfirst else '?'}); "
                     f"the functions, a case (-1: a state): [{kfun.group(1) if kfun else '?'}]"
                     if place == "2"
                     else "their place is NOT in the statement (a trap's report was not read)"))
@@ -1534,8 +1541,9 @@ def verdict(out, gdir, engine):
           f"function it has no state in is the engine's all the same in {tot['oob same']} of those traps"
           + (f" ({tot['oob same unread']} test(s) whose number was not read)" if tot["oob same unread"] else ""))
     print(f"      THE FIRST ACCESS PAST THE END OF MEMORY in the module's own execution of the step (computed by the "
-          f"kernel over `mfun`'s events and those of the calls it entered, in the order they ran; a number, no "
-          f"statement): of the {tot['oob traps']} trap(s) the engine reports at an address out of bounds in those tests, "
+          f"kernel over `mfun`'s events and those of the calls it entered, in the order they ran; each test's "
+          f"statement asks it of every such trap, so a test in agreement has it for all of its own): of the "
+          f"{tot['oob traps']} trap(s) the engine reports at an address out of bounds in those tests, "
           f"it is in the function the engine stopped in for {tot['oob first']}; the execution has no such access for "
           f"{tot['oob none']}"
           + (f" ({tot['oob first unread']} test(s) whose numbers were not read)" if tot["oob first unread"] else ""))

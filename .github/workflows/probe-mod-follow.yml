@@ -20,7 +20,7 @@ jobs:
   follow:
     name: The module's own execution through calls one after another, against node and wasmtime
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
@@ -70,6 +70,7 @@ jobs:
       - name: The module's own execution against the engines
         env:
           MOD_TESTS: "24"
+          MOD_OWN_TESTS: "130"
           # a statement's seconds: the table of real contents is stated with its control now (a third more of
           # the kernel's work than the run before, which had 2400)
           MOD_FILE_SECONDS: "3600"
