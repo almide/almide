@@ -67,6 +67,11 @@
 | 0.69 | **structural witness ラダー** — call 引数・分岐 frame・loop frame・closure / effect fn・call-modes・name totality・capability の各 witness、receipt の再生成と各 `.wasm` の SHA-256 pin、incumbent 専用 CI gate の移設 | [#2755](https://github.com/almide/almide/issues/2755), [#2756](https://github.com/almide/almide/issues/2756), [#2757](https://github.com/almide/almide/issues/2757), [#2758](https://github.com/almide/almide/issues/2758), [#2759](https://github.com/almide/almide/issues/2759), [#2760](https://github.com/almide/almide/issues/2760), [#2753](https://github.com/almide/almide/issues/2753) |
 | 0.70 | **ゲートリリース — incumbent wasm emitter を削除**(one-leg router、`ALMIDE_WASM_INCUMBENT` 撤去、`render_wasm*` 削除) | [#2761](https://github.com/almide/almide/issues/2761), [#2739](https://github.com/almide/almide/issues/2739), [#1696](https://github.com/almide/almide/issues/1696), [#1584](https://github.com/almide/almide/issues/1584) |
 
+**ADR-0020 の残り（2026-12-02、0.70 のあと）**: 0.66 の行の `kv` モジュール(step 3、[#2699](https://github.com/almide/almide/issues/2699))と
+native の並行 serve・`http.serve_with_limits`(step 4、[#2665](https://github.com/almide/almide/issues/2665)、[#2829](https://github.com/almide/almide/issues/2829))、
+0.67 の行の LLM 向け docs(step 8、[#2701](https://github.com/almide/almide/issues/2701))は 0.71 に入り、[#2705](https://github.com/almide/almide/issues/2705) を閉じた。
+契約は C-467〜C-475。残るのは step 9(stock の `kv`、[#2702](https://github.com/almide/almide/issues/2702))。
+
 **Gate 0.70**: wasm leg が 1 本 / C-SAFE・C-PROVEN receipt が既定 leg の build から出る / certified wasm_cross が
 grow-only ラチェットで全数に届く / ADR-0020 の serving 契約が両 leg で成立。
 
