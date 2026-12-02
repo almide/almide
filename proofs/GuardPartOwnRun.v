@@ -51,7 +51,10 @@
                  `own_runs` computes): that execution ends in a state,
                  THE STATE IS ONE THE CHAIN COMES TO FROM THE MODULE'S START,
                  AND THE HEAP'S INVARIANT HOLDS IN IT with the objects of
-                 the chain's list. Nothing is assumed of the execution.
+                 the chain's list -- its base the heap's start `hp` the
+                 statement of the fifth rule was written with, which the
+                 frontier's global starts as (the computation asks that).
+                 Nothing is assumed of the execution.
 
    NOT SAID:
    - that an engine runs the function so. The execution is `mfun`'s, whose
@@ -140,16 +143,20 @@ Definition glos_of (wasm : list Z) (ng : nat) : list (Z * Z) :=
 (* What does not depend on the function: the module's trees, the allocator's
    tree, the frontier's global, the data segments, the pages, the globals,
    and the functions that only read. `None` when the module's start is not
-   the heap's, or the frontier's global is not in the list as the module
-   starts it. *)
-Definition own_run_pre (wasm : list Z) (al : Z) (ng k : nat)
+   the heap's, the frontier's global is not in the list as the module
+   starts it, or it does not start as `hp` (the heap's start the statement of
+   the fifth rule was written with). *)
+Definition own_run_pre (wasm : list Z) (al hp : Z) (ng k : nat)
   : option (list (Z * list node) * list node * Z * list (Z * list Z) * Z * list (Z * Z) * list Z) :=
   if start_ok wasm al then
     match tab (module_trees wasm) al, module_segs wasm, start_pages wasm with
     | Some ta, Some segs, Some pg =>
         match first_gget ta with
         | Some gl =>
-            if match module_global wasm gl with Some H0 => rlook (glos_of wasm ng) gl =? H0 | None => false end
+            if match module_global wasm gl with
+               | Some H0 => (rlook (glos_of wasm ng) gl =? H0) && (H0 =? hp)
+               | None => false
+               end
             then Some (module_trees wasm, ta, gl, segs, pg, glos_of wasm ng, reads_upto (module_trees wasm) k)
             else None
         | None => None
@@ -185,17 +192,17 @@ Definition own_run_at (pre : list (Z * list node) * list node * Z * list (Z * li
   (al : Z) (asks : list ask) (d fuel : nat) (f : Z) : bool :=
   match own_run_n pre al asks d fuel f with Some _ => true | None => false end.
 
-Definition own_run_b (wasm : list Z) (al : Z) (asks : list ask) (ng d fuel k : nat) (f : Z) : bool :=
-  match own_run_pre wasm al ng k with
+Definition own_run_b (wasm : list Z) (al hp : Z) (asks : list ask) (ng d fuel k : nat) (f : Z) : bool :=
+  match own_run_pre wasm al hp ng k with
   | Some pre => own_run_at pre al asks d fuel f
   | None => false
   end.
 
 (* The functions of `fs` the computation says `true` of, each with its two
    numbers. *)
-Definition own_runs (wasm : list Z) (al : Z) (asks : list ask) (ng d fuel k : nat) (fs : list Z)
+Definition own_runs (wasm : list Z) (al hp : Z) (asks : list ask) (ng d fuel k : nat) (fs : list Z)
   : list (Z * (nat * nat)) :=
-  match own_run_pre wasm al ng k with
+  match own_run_pre wasm al hp ng k with
   | Some pre => flat_map (fun f => match own_run_n pre al asks d fuel f with
                                    | Some cw => [(f, cw)]
                                    | None => []
@@ -212,15 +219,15 @@ Definition exports_once (wasm : list Z) : list Z :=
 Theorem own_run_closed : forall wasm al K hp Sm asks,
   module_prov wasm al K hp Sm asks ->
   forall ng d fuel k f,
-  own_run_b wasm al asks ng d fuel k f = true ->
-  exists gl H0 segs pg tr o sf os2 L F,
-    module_global wasm gl = Some H0 /\ module_segs wasm = Some segs /\ start_pages wasm = Some pg
+  own_run_b wasm al hp asks ng d fuel k f = true ->
+  exists gl segs pg tr o sf os2 L F,
+    module_global wasm gl = Some hp /\ module_segs wasm = Some segs /\ start_pages wasm = Some pg
     /\ mfun uo_real bo_real (tab (module_trees wasm)) [] (fun _ => told pg) (fun _ _ => 0) (S d) fuel [] f
             (mkC (fun _ => 0) [] (lay (fun _ => 0) segs) (rlook (glos_of wasm ng)) 0%nat) = Some (tr, o)
     /\ end_state o = Some sf
-    /\ calls_from uo_real bo_real wasm [] (fun _ => told pg) (fun _ _ => 0) al gl H0
+    /\ calls_from uo_real bo_real wasm [] (fun _ => told pg) (fun _ _ => 0) al gl hp
                   (lay (fun _ => 0) segs) (rlook (glos_of wasm ng)) [] (cmem sf) (cglo sf) os2
-    /\ world H0 L F (cmem sf) (u32 (cglo sf gl)) os2.
+    /\ world hp L F (cmem sf) (u32 (cglo sf gl)) os2.
 Proof.
   intros wasm al K hp Sm asks Hm ng d fuel k f H.
   unfold own_run_b, own_run_pre in H.
@@ -232,6 +239,8 @@ Proof.
   set (glos := glos_of wasm ng) in *.
   destruct (module_global wasm gl) as [H0|] eqn:Hg; [| discriminate H].
   destruct (rlook glos gl =? H0) eqn:Hg0; [| discriminate H]. apply Z.eqb_eq in Hg0.
+  destruct (H0 =? hp) eqn:Ehp; [| discriminate H]. apply Z.eqb_eq in Ehp. cbn [andb] in H.
+  rewrite Ehp in Hg, Hg0. clear Ehp H0.
   unfold own_run_at, own_run_n in H.
   destruct (tab (module_trees wasm) f) as [tf|] eqn:Tf; [| discriminate H].
   destruct (List.find (fun a : ask => fst (fst a) =? f) asks) as [a|] eqn:Fa; [| discriminate H].
@@ -250,8 +259,8 @@ Proof.
   rewrite Ta in Ta'. injection Ta' as <-. rewrite Hgl in Hgl'. injection Hgl' as <-.
   rewrite Hg in Hg'. injection Hg' as <-. rewrite Sg in Hsg'. injection Hsg' as <-.
   pose proof Inv as (HB0 & _ & HM & _).
-  assert (Up : u32 (rlook glos gl) = H0) by (rewrite Hg0; apply u32_id; lia).
-  assert (W0 : world H0 (fun _ => False) (fun _ => []) (lay (fun _ => 0) segs) (u32 (rlook glos gl)) []).
+  assert (Up : u32 (rlook glos gl) = hp) by (rewrite Hg0; apply u32_id; lia).
+  assert (W0 : world hp (fun _ => False) (fun _ => []) (lay (fun _ => 0) segs) (u32 (rlook glos gl)) []).
   { rewrite Up. split; [exact Inv |]. split; [exact Hcn |].
     split; [rewrite (word_ext _ (fun _ => 0) 12); [reflexivity | intros x Hx; apply Hz; lia] |].
     intros o0 []. }
@@ -270,15 +279,15 @@ Proof.
   (* the theorem of the shape, of this execution *)
   destruct (own_wide_chain wasm al K hp Sm asks Hm f n want Hin ta gl tf k Ta Hgl Hsh Tf Hown
               uo_real bo_real [] (fun _ => told pg) (fun _ _ => 0) clz_real
-              H0 (lay (fun _ => 0) segs) (rlook glos) [] (fun _ => False) (fun _ => []) W0
+              hp (lay (fun _ => 0) segs) (rlook glos) [] (fun _ => False) (fun _ => []) W0
               d fuel [] (mkC (fun _ => 0) [] (lay (fun _ => 0) segs) (rlook glos) 0%nat) tr o sf []
-              (CF0 uo_real bo_real wasm [] (fun _ => told pg) (fun _ _ => 0) al gl H0 (lay (fun _ => 0) segs)
+              (CF0 uo_real bo_real wasm [] (fun _ => told pg) (fun _ _ => 0) al gl hp (lay (fun _ => 0) segs)
                    (rlook glos) [])
               Em (end_outst o sf Ee) Hroom) as (os2 & Hc2 & _).
   destruct (module_calls_world wasm al ta gl Ta Hgl uo_real bo_real [] (fun _ => told pg) (fun _ _ => 0) clz_real
-              H0 (lay (fun _ => 0) segs) (rlook glos) [] (cmem sf) (cglo sf) os2 Hc2
+              hp (lay (fun _ => 0) segs) (rlook glos) [] (cmem sf) (cglo sf) os2 Hc2
               (fun _ => False) (fun _ => []) W0) as (L' & F' & W').
-  exists gl, H0, segs, pg, tr, o, sf, os2, L', F'.
+  exists gl, segs, pg, tr, o, sf, os2, L', F'.
   split; [exact Hg |]. split; [reflexivity |]. split; [reflexivity |]. split; [exact Em |].
   split; [exact Ee |]. split; [exact Hc2 | exact W'].
 Qed.
@@ -290,21 +299,21 @@ Qed.
 Theorem own_runs_closed : forall wasm al K hp Sm asks,
   module_prov wasm al K hp Sm asks ->
   forall ng d fuel k fs FS,
-  own_runs wasm al asks ng d fuel k fs = FS ->
+  own_runs wasm al hp asks ng d fuel k fs = FS ->
   forall f cw, In (f, cw) FS ->
-  exists gl H0 segs pg tr o sf os2 L F,
-    module_global wasm gl = Some H0 /\ module_segs wasm = Some segs /\ start_pages wasm = Some pg
+  exists gl segs pg tr o sf os2 L F,
+    module_global wasm gl = Some hp /\ module_segs wasm = Some segs /\ start_pages wasm = Some pg
     /\ mfun uo_real bo_real (tab (module_trees wasm)) [] (fun _ => told pg) (fun _ _ => 0) (S d) fuel [] f
             (mkC (fun _ => 0) [] (lay (fun _ => 0) segs) (rlook (glos_of wasm ng)) 0%nat) = Some (tr, o)
     /\ end_state o = Some sf
-    /\ calls_from uo_real bo_real wasm [] (fun _ => told pg) (fun _ _ => 0) al gl H0
+    /\ calls_from uo_real bo_real wasm [] (fun _ => told pg) (fun _ _ => 0) al gl hp
                   (lay (fun _ => 0) segs) (rlook (glos_of wasm ng)) [] (cmem sf) (cglo sf) os2
-    /\ world H0 L F (cmem sf) (u32 (cglo sf gl)) os2.
+    /\ world hp L F (cmem sf) (u32 (cglo sf gl)) os2.
 Proof.
   intros wasm al K hp Sm asks Hm ng d fuel k fs FS E f cw Hf. subst FS.
   apply (own_run_closed wasm al K hp Sm asks Hm ng d fuel k f).
   unfold own_runs in Hf. unfold own_run_b.
-  destruct (own_run_pre wasm al ng k) as [pre|]; [| destruct Hf].
+  destruct (own_run_pre wasm al hp ng k) as [pre|]; [| destruct Hf].
   apply in_flat_map in Hf. destruct Hf as (f0 & _ & Hf).
   unfold own_run_at.
   destruct (own_run_n pre al asks d fuel f0) as [cw0|] eqn:E0; [| destruct Hf].

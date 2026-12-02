@@ -78,7 +78,7 @@ def main():
                     continue
             goal = f"RV_{n:05d}"
             n += 1
-            args = f"{g}.wasm {al} {g}.ASKS {NG} {DEPTH} {FUEL} {K}"
+            args = f"{g}.wasm {al} {hp} {g}.ASKS {NG} {DEPTH} {FUEL} {K}"
             with open(f"{out}/{goal}.v", "w", encoding="utf-8") as o:
                 o.write(HEAD + f"Require {g}.\n" + TAIL
                         + f"Definition FS : list (Z * (nat * nat)) := Eval vm_compute in\n"
