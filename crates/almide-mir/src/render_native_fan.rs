@@ -122,6 +122,7 @@ pub(crate) fn fan_glue() -> String {
          // and the glue this render's header needs.\n\
          use std::process::exit as almide_process_exit;\n\
          fn almide_stdout_try_flush() -> bool { let _ = std::io::Write::flush(&mut std::io::stdout()); true }\n\
+         fn almide_stdout_with<R>(f: impl FnOnce(&mut std::io::StdoutLock<'static>) -> R) -> R { f(&mut std::io::stdout().lock()) }\n\
          fn almide_stdout_flush() { let _ = std::io::Write::flush(&mut std::io::stdout()); }\n\
          fn almide_stdout_write_bytes(bytes: &[u8]) { almide_out_write(false, bytes); }\n\
          fn almide_stderr_write_bytes(bytes: &[u8]) { almide_stdout_flush(); almide_out_write(true, bytes); }\n\
