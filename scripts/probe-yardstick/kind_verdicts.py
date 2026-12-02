@@ -75,7 +75,7 @@ def main():
     cl = [0] * 5
     rc_ = [0] * 30
     rk = [0] * 31                                         # `own_kinds`'s sums over the statements that answered `own_reach`
-    ag = [0] * 30
+    ag = [0] * 32
     odd = []
     secs = 0
     for line in open(f"{kind}/index.tsv", encoding="utf-8"):
@@ -137,7 +137,7 @@ def main():
                 bad.append("reach: kept out only by calls outside the code")
             tot["reach outside"] += sum(r[22:25])
             tot["reach outside exported"] += sum(r[25:28])
-        g_ = nums(ktext, 1043, 30)
+        g_ = nums(ktext, 1043, 32)
         if g_ is None:
             tot["no args"] += 1
         else:
@@ -148,6 +148,9 @@ def main():
                 bad.append("args: the trees of the wider shape but for the three bodies")
             if g_[24] > g_[26] or g_[26] > g_[28] or g_[28] + g_[23] > g_[0]:
                 bad.append("args: the trees by what every operand is")
+            # a tree of the theorem's shape hands the reference routine parameters, and calls no other of the bodies
+            if g_[30] > g_[28] or g_[31] > g_[29] or g_[31] > g_[30]:
+                bad.append("args: the trees of the shape `own_ref`")
         if part and how not in ("given", "-"):
             pt = read(f"{part}/{how}.log")
             closed, leaves = nums(pt, 1037, 5), nums(pt, 1036, 17)
@@ -241,6 +244,11 @@ def main():
     print(f"      the trees whose every such operand is a block the function allocated: {ag[24]} (exported {ag[25]}); "
           f"such a block or a constant: {ag[26]} (exported {ag[27]}); such a block, a constant or A PARAMETER: "
           f"{ag[28]} (exported {ag[29]})")
+    print(f"      OF THE SHAPE A THEOREM IS ABOUT (proofs/GuardPartTrailRef.v's `own_ref`: the wider shape and calls of the "
+          f"body that takes a reference, handed what a parameter held at entry -- the list of those operands read off "
+          f"the analysis and checked by it, `targs_ok`): {ag[30]} (exported {ag[31]}). `own_ref_chain` speaks of "
+          f"these UNDER A CONDITION ON THE STATE THEY ARE ENTERED IN (each such parameter the pointer of a live "
+          f"object of the list); no caller is shown to meet it")
     print(f"   THE ALLOCATOR THE FIFTH RULE'S STATEMENT NAMES is the function the heap's start is said of (the module's "
           f"start is a heap in the invariant with that function as its allocator: `start_ok`, computed here of the "
           f"same bytes and the same index): {tot['start ok']} of the {tot['start asked']} module(s) that printed it")

@@ -150,7 +150,7 @@ From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs Guard
   GuardPartInsFrame GuardPartHash GuardPartChars GuardPartSHash GuardPartMNew GuardPartInsStr GuardPartAllocTree GuardPartDec GuardPartPutHeap
   GuardPartGrowHeap GuardPartMNewHeap GuardPartConcatHeap GuardPartRoomAsk GuardPartHeapStart GuardPartInc
   GuardPartStrictGrow GuardPartGloModule GuardPartHeapDrop GuardPartHeapFree GuardPartHeapWorld GuardPartReadOnly GuardPartLeaves
-  GuardPartOwnShape GuardPartShareAsk.
+  GuardPartOwnShape GuardPartShareAsk GuardPartTrailRef.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -1001,7 +1001,7 @@ Definition arg_class (v : aval) : nat :=
               else 3%nat
   end.
 
-(* THIRTY NUMBERS:
+(* THIRTY-TWO NUMBERS:
       0  the trees of the code that hold a store and are of the wider shape
          with the three bodies allowed and not without (`own_kinds_with`'s
          place 25 less its place 19);   1  of them, the exported (27 less 22);
@@ -1013,7 +1013,14 @@ Definition arg_class (v : aval) : nat :=
           are in none of the counts above);
       24-25  the trees whose every such operand is of class 0 (a block the
              function allocated), and the exported;
-      26-27  of class 0 or 2;   28-29  of class 0, 1 or 2. *)
+      26-27  of class 0 or 2;   28-29  of class 0, 1 or 2;
+      30-31  the trees among them of THE SHAPE A THEOREM IS ABOUT
+             (GuardPartTrailRef.v's `own_ref`, with the functions that have
+             the body that takes a reference, and the list `ref_args` reads
+             off the analysis -- which the analysis is then asked to go
+             through with, `targs_ok`): the functions `own_ref_chain` speaks
+             of, under its condition on the state they are entered in; and
+             the exported. *)
 Definition own_args_with (MT : list (Z * list node)) (sh : list Z * list Z * list Z * list Z * list Z)
   (parts ex : list Z) (al : Z) (K : nat) (Sm : list entry) (asks : list ask) : list nat :=
   match sh, tab MT al with
@@ -1037,7 +1044,10 @@ Definition own_args_with (MT : list (Z * list node)) (sh : list Z * list Z * lis
                              then [(existsb (Z.eqb f) exd,
                                     match seqa (an1 al (sm_of Sm) K note_args) tf (init (snd (fst a))) with
                                     | Some (_, _, _, fs) =>
-                                        Some (flat_map (fun c =>
+                                        let argw := ref_args ics tf fs in
+                                        Some (own_ref al g ro ics ta tf (snd a) argw
+                                              && targs_ok (tab MT) al K Sm f (snd (fst a)) argw,
+                                              flat_map (fun c =>
                                                 let k := body (snd (fst (fst c))) in
                                                 if Nat.eqb k 3 then []
                                                 else [(k, match List.find (fun x : fact =>
@@ -1051,7 +1061,10 @@ Definition own_args_with (MT : list (Z * list node)) (sh : list Z * list Z * lis
                              else []
                          | _, _ => []
                          end) (filter (fun ft => negb (existsb (Z.eqb (fst ft)) rts)) MT) in
-      let good := flat_map (fun r => match snd r with Some l => [(fst r, l)] | None => [] end) rows in
+      let good := flat_map (fun r : bool * option (bool * list (nat * nat)) =>
+                              match snd r with Some l => [(fst r, snd l)] | None => [] end) rows in
+      let refs := flat_map (fun r : bool * option (bool * list (nat * nat)) =>
+                              match snd r with Some l => if fst l then [fst r] else [] | None => [] end) rows in
       let cs := flat_map snd good in
       let allin := fun (okc : list nat) (x : bool * list (nat * nat)) =>
                      forallb (fun kc => existsb (Nat.eqb (snd kc)) okc) (snd x) in
@@ -1061,14 +1074,15 @@ Definition own_args_with (MT : list (Z * list node)) (sh : list Z * list Z * lis
       ++ [(length rows - length good)%nat]
       ++ flat_map (fun okc => [length (filter (allin okc) good); length (filter (fun x => fst x && allin okc x) good)])
                   [[0]; [0; 2]; [0; 1; 2]]%nat
+      ++ [length refs; length (filter (fun x : bool => x) refs)]
   | _, _ => []
   end.
 
 (* A module of an allocator (5), a body that gives a block up (20), one that
-   takes a reference (21), and four trees of the code, each with a store into
+   takes a reference (21), and five trees of the code, each with a store into
    what the allocator left and a call more: of 21 on that block (6); of 20 on
-   its parameter (7); of 21 on a constant (8); of 20 on a global's value (9).
-   Exported: 7 and 9. *)
+   its parameter (7); of 21 on a constant (8); of 20 on a global's value (9);
+   of 21 on its parameter (10: the shape `own_ref`). Exported: 7, 9 and 10. *)
 Example ex_own_args :
   let tf := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
              NPlain 10 (QStore 54 12)] in
@@ -1078,10 +1092,11 @@ Example ex_own_args :
   own_args_with
     [(5, [NPlain 0 (QGGet 0); NPlain 2 (QGSet 0)]); (20, [NPlain 0 (QGSet 3)]); (21, [NPlain 0 (QGSet 4)]);
      (6, tf ++ [NPlain 14 (QGet 0); NCall 16 21 1 0]); (7, tg ++ [NPlain 14 (QGet 0); NCall 16 20 1 0]);
-     (8, tf ++ [NPlain 14 (QConst 300); NCall 16 21 1 0]); (9, tf ++ [NPlain 14 (QGGet 3); NCall 16 20 1 0])]
-    ([5], [20], [21], [], []) [5] [7; 9] 5 1 []
-    [(6, 0%nat, w); (7, 1%nat, w); (8, 0%nat, w); (9, 0%nat, w)]
-  = [4; 2; 1; 0; 1; 0; 0; 0; 0; 0; 1; 0; 0; 0; 1; 0; 0; 0; 0; 0; 0; 0; 0; 0; 1; 0; 2; 0; 3; 1]%nat.
+     (8, tf ++ [NPlain 14 (QConst 300); NCall 16 21 1 0]); (9, tf ++ [NPlain 14 (QGGet 3); NCall 16 20 1 0]);
+     (10, tg ++ [NPlain 14 (QGet 0); NCall 16 21 1 0])]
+    ([5], [20], [21], [], []) [5] [7; 9; 10] 5 1 []
+    [(6, 0%nat, w); (7, 1%nat, w); (8, 0%nat, w); (9, 0%nat, w); (10, 1%nat, w)]
+  = [5; 3; 1; 1; 1; 0; 0; 0; 0; 0; 1; 0; 0; 0; 1; 0; 0; 0; 0; 0; 0; 0; 0; 0; 1; 0; 2; 0; 4; 2; 1; 1]%nat.
 Proof. vm_compute. reflexivity. Qed.
 
 Lemma bump_len : forall k l, length (bump k l) = length l.
