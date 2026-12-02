@@ -150,6 +150,20 @@ def main():
                         tot["why at odds"] += 1
                 elif len(own) == 6:
                     tot["why unread"] += 1
+                mm = re.search(r"=\(7792,\[([^\]]*)\]\)", text)
+                more = [int(x.replace("%nat", "")) for x in mm.group(1).split(";") if x] if mm else []
+                if len(own) == 6 and len(more) == 11:
+                    tot["more modules"] += 1
+                    for k_ in (0, 1, 2, 3, 4, 5, 6, 10):
+                        tot[f"more {k_}"] += more[k_]
+                    for k_ in (7, 8, 9):
+                        tot[f"more {k_}"] = max(tot[f"more {k_}"], more[k_])
+                    # a function listed twice would be counted twice by the other columns
+                    tot["more listed twice"] += more[0] != own[0]
+                    # every function of the shape that holds a store has every list with a source, or is named
+                    tot["more without a source"] += more[10] != own[2]
+                elif len(own) == 6:
+                    tot["more unread"] += 1
             else:
                 tot["own unread"] += 1
             mt_ = TREES.search(text)
@@ -240,6 +254,17 @@ def main():
           f"{tot['why 34'] - tot['why 35'] - sum(tot[f'why {k_}'] for k_ in range(14, 28))} -- a function listed twice "
           f"is counted twice among those that hold a store, and a function that holds a store and is not listed is "
           f"among the last")
+    print(f"      WHAT THE COUNTED FUNCTIONS ARE (`own_more`; {tot['more modules']} module(s) printed it, "
+          f"{tot['more unread']} did not): the functions the lists are of, EACH ONCE: {tot['more 0']} (modules where "
+          f"that is not the number the other columns count from, a function being listed twice: "
+          f"{tot['more listed twice']}); THE STORES the trees of the listed functions hold {tot['more 1']}; of them, in "
+          f"the functions of the shape {tot['more 2']}, in those of the wider shape {tot['more 3']}. Of the "
+          f"{tot['own store']} function(s) of the shape that hold a store: a tree without a block, a loop or a branch "
+          f"{tot['more 4']}; one call of the allocator {tot['more 5']}, two {tot['more 6']}, more "
+          f"{tot['own store'] - tot['more 5'] - tot['more 6']}; the most stores in one {tot['more 7']}, the most "
+          f"calls of the allocator in one {tot['more 8']}, the largest size asked {tot['more 9']} bytes (a size above "
+          f"100000 prints as 100000); every list of the statement with a source {tot['more 10']} (modules where one "
+          f"of them has a list without a source: {tot['more without a source']})")
     print("      what is proved of a function of the wider shape (proofs/GuardPartTrailWide.v's `own_wide_chain`): "
           "what `own_fun_chain` says of the shape, under the same premises (and the allocator's tree the one the "
           "heap's theorems are about: computed in the statements of the routines, not here)")

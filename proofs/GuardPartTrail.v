@@ -444,7 +444,8 @@ Proof.
   apply andb_prop in Hc. destruct Hc as [Hc Hall]. apply andb_prop in Hc. destruct Hc as [Hp Hk].
   apply Z.eqb_eq in Hp. apply Nat.eqb_eq in Hk. subst p k.
   exists op, ofs, w, l. split; [reflexivity |]. split; [exact Ew |]. split; [exact H12 |]. split; [exact Hin |].
-  intros r Hr. unfold sized_all in Hall. rewrite forallb_forall in Hall. specialize (Hall r Hr).
+  intros r Hr. unfold sized_all in Hall. apply andb_prop in Hall. destruct Hall as [_ Hall].
+  rewrite forallb_forall in Hall. specialize (Hall r Hr).
   destruct r as [| j | c | n]; try discriminate Hall.
   exists n. split; [reflexivity |].
   apply andb_prop in Hall. destruct Hall as [Hall H3]. apply andb_prop in Hall. destruct Hall as [H1 H2].

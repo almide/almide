@@ -70,13 +70,18 @@ Fixpoint lone_grow1 (n : node) : bool :=
 
 Definition lone_grow (ns : list node) : bool := existsb lone_grow1 ns.
 
-(* Every source is a call of the allocator with a constant size `n` below
-   2^31 on top, and `w` bytes from offset `ofs` end within twelve and `n`. *)
+(* There is a source, and every source is a call of the allocator with a
+   constant size `n` below 2^31 on top, and `w` bytes from offset `ofs` end
+   within twelve and `n`. (A list WITHOUT a source says the model's run never
+   comes to the access: the theorem would hold of it, for nothing; the shape
+   refuses it, so that a function counted as of the shape is one whose stores
+   each have a source.) *)
 Definition sized_all (ofs w : Z) (l : list src) : bool :=
-  forallb (fun r => match r with
-                    | SSized n => (0 <=? n) && (n <? 2147483648) && (ofs + w <=? 12 + n)
-                    | _ => false
-                    end) l.
+  match l with [] => false | _ :: _ => true end
+  && forallb (fun r => match r with
+                       | SSized n => (0 <=? n) && (n <? 2147483648) && (ofs + w <=? 12 + n)
+                       | _ => false
+                       end) l.
 
 (* An instruction that is no control: one that writes neither memory nor a
    global; or a store, twelve bytes or more past its address, that the fifth
@@ -182,7 +187,8 @@ Definition own_count (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
      1  listed so, but LESS than twelve bytes past its address (a word of the
         head of a block allocated there);
      2  listed, but with another source among them (a constant address, a
-        parameter, a call whose size is no constant) or past the size asked;
+        parameter, a call whose size is no constant), past the size asked,
+        or with no source at all;
      3  NOT LISTED: the fifth rule's statement says nothing of its address.
    An instruction that is no store: 0. *)
 Definition store_class (want : list (Z * nat * list src)) (qi : nat * plain) : nat :=
@@ -251,7 +257,13 @@ Fixpoint lone_gget (t : list node) : option Z :=
     11  the shape BUT FOR calls of functions of `ro`;
     12  the shape BUT FOR `global.set`s of other globals than that one;
     13  the shape but for both;
-     0  the shape. *)
+     0  the shape.
+   The questions are asked in that order and the first that holds answers:
+   a tree counted under one of 1 to 10 has NONE of the things asked before
+   it (one under 9 holds no store that fails the first three, no copy, no
+   fill, no `global.set` of the frontier's global, no `memory.grow`, no call
+   through the table or of a function without a tree), and may have any of
+   those asked after it. *)
 Definition fn_why (MT : list (Z * list node)) (ro : list Z) (al : Z) (ta tf : list node)
   (want : list (Z * nat * list src)) : nat :=
   let cls := map (store_class want) (plains tf) in
@@ -305,6 +317,86 @@ Definition own_wide (al gl : Z) (ro : list Z) (ta tf : list node) (want : list (
   && forallb (fun c => negb (Nat.eqb (snd c) 1)) (calls ta)
   && negb (existsb (Z.eqb al) ro).
 
+(* THE WIDER SHAPE, ITS CALLS READ ONCE: what of `own_wide` does not depend
+   on the functions that may be called (`wide_base`), the functions the tree
+   calls besides the allocator (`wide_others`), and the two put together
+   (`wide_fast`). `own_wide_fast`: the same answer as `own_wide`. The columns
+   below compute this one (a tree's calls are read once, not once per call),
+   so that what they count is what `own_wide` says. *)
+Definition wide_base (al gl : Z) (ta tf : list node) (want : list (Z * nat * list src)) : bool :=
+  let cs := calls tf in
+  let ap := flat_map (fun c' => if snd (fst (fst c')) =? al then [fst (fst (fst c'))] else []) cs in
+  negb (lone_grow tf)
+  && forallb (fun qi => match snd qi with
+                        | QGSet g => negb (g =? gl)
+                        | _ => own_store want qi
+                        end) (plains tf)
+  && forallb (fun c => if snd (fst (fst c)) =? al
+                       then Nat.eqb (snd (fst c)) 1 && Nat.eqb (snd c) 1
+                       else (0 <=? snd (fst (fst c))) && negb (existsb (Nat.eqb (fst (fst (fst c)))) ap))
+             cs
+  && forallb (fun c => negb (Nat.eqb (snd c) 1)) (calls ta).
+
+Definition wide_others (al : Z) (tf : list node) : list Z :=
+  flat_map (fun c => if snd (fst (fst c)) =? al then [] else [snd (fst (fst c))]) (calls tf).
+
+Definition wide_fast (base : bool) (others ro : list Z) (al : Z) : bool :=
+  base && forallb (fun x => existsb (Z.eqb x) ro) others && negb (existsb (Z.eqb al) ro).
+
+Lemma wide_pos : forall (al : Z) (p : nat) (cs : list (nat * Z * nat * nat)),
+  existsb (fun c' => Nat.eqb (fst (fst (fst c'))) p && (snd (fst (fst c')) =? al)) cs
+  = existsb (Nat.eqb p) (flat_map (fun c' => if snd (fst (fst c')) =? al then [fst (fst (fst c'))] else []) cs).
+Proof.
+  intros al p cs. induction cs as [|c r IH]; [reflexivity |].
+  cbn [existsb flat_map]. rewrite IH. destruct (snd (fst (fst c)) =? al).
+  - cbn [app existsb]. rewrite andb_true_r. rewrite (Nat.eqb_sym p). reflexivity.
+  - cbn [app]. rewrite andb_false_r. reflexivity.
+Qed.
+
+Lemma wide_calls : forall (al : Z) (ro : list Z) (cs0 cs : list (nat * Z * nat * nat)),
+  forallb (fun c => if snd (fst (fst c)) =? al
+                    then Nat.eqb (snd (fst c)) 1 && Nat.eqb (snd c) 1
+                    else (0 <=? snd (fst (fst c))) && existsb (Z.eqb (snd (fst (fst c)))) ro
+                         && negb (existsb (fun c' => Nat.eqb (fst (fst (fst c'))) (fst (fst (fst c)))
+                                                     && (snd (fst (fst c')) =? al)) cs0))
+          cs
+  = forallb (fun c => if snd (fst (fst c)) =? al
+                      then Nat.eqb (snd (fst c)) 1 && Nat.eqb (snd c) 1
+                      else (0 <=? snd (fst (fst c)))
+                           && negb (existsb (Nat.eqb (fst (fst (fst c))))
+                                            (flat_map (fun c' => if snd (fst (fst c')) =? al
+                                                                 then [fst (fst (fst c'))] else []) cs0)))
+            cs
+    && forallb (fun x => existsb (Z.eqb x) ro)
+               (flat_map (fun c => if snd (fst (fst c)) =? al then [] else [snd (fst (fst c))]) cs).
+Proof.
+  intros al ro cs0 cs. induction cs as [|c r IH]; [reflexivity |].
+  cbn [forallb flat_map]. rewrite IH. rewrite (wide_pos al (fst (fst (fst c))) cs0).
+  destruct (snd (fst (fst c)) =? al).
+  - cbn [app]. rewrite andb_assoc. reflexivity.
+  - cbn [app forallb].
+    destruct (0 <=? snd (fst (fst c))); destruct (existsb (Z.eqb (snd (fst (fst c)))) ro);
+      destruct (negb (existsb (Nat.eqb (fst (fst (fst c))))
+                              (flat_map (fun c' => if snd (fst (fst c')) =? al then [fst (fst (fst c'))] else [])
+                                        cs0)));
+      cbn [andb]; try reflexivity; rewrite andb_false_r; reflexivity.
+Qed.
+
+Lemma own_wide_fast : forall al gl ro ta tf want,
+  own_wide al gl ro ta tf want = wide_fast (wide_base al gl ta tf want) (wide_others al tf) ro al.
+Proof.
+  intros al gl ro ta tf want. unfold own_wide, wide_fast, wide_base, wide_others. cbv zeta.
+  rewrite (wide_calls al ro (calls tf) (calls tf)).
+  destruct (negb (lone_grow tf)); [| reflexivity]. cbn [andb].
+  destruct (forallb (fun qi => match snd qi with
+                               | QGSet g => negb (g =? gl)
+                               | _ => own_store want qi
+                               end) (plains tf)); [| reflexivity]. cbn [andb].
+  destruct (forallb (fun c => negb (Nat.eqb (snd c) 1)) (calls ta)).
+  - rewrite !andb_true_r. reflexivity.
+  - rewrite !andb_false_r. cbn [andb]. reflexivity.
+Qed.
+
 (* The tree of `ex_own_only` below, with a `global.set` of global 1 and a
    call of function 7 after its store: the wider shape, when the frontier's
    global is 0 and function 7 only reads; not when the global set is the
@@ -332,7 +424,8 @@ Fixpoint want_for (asks : list ask) (f : Z) : list (Z * nat * list src) :=
   end.
 
 (* THROUGH CALLS OF FUNCTIONS OF THE SAME SHAPE, to a depth of `j`: the
-   functions whose tree has the wider shape when the functions it may call
+   functions whose tree has the wider shape (computed as `wide_fast`:
+   `own_wide_fast`) when the functions it may call
    are, besides the allocator, those of the depth before (at depth 0: `ro`,
    the functions that only read). A store of such a function may then be
    into what the statement lists as left by a call of the allocator INSIDE
@@ -347,7 +440,7 @@ Fixpoint comp_upto (MT : list (Z * list node)) (al gl : Z) (ta : list node) (ask
   | S j' =>
       let G := comp_upto MT al gl ta asks ro j' in
       filter (fun f => match tab MT f with
-                       | Some tf => own_wide al gl G ta tf (want_for asks f)
+                       | Some tf => wide_fast (wide_base al gl ta tf (want_for asks f)) (wide_others al tf) G al
                        | None => false
                        end) (map fst MT)
   end.
@@ -381,15 +474,13 @@ Definition own_why (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
                             | Some tf =>
                                 if existsb (fun qi => match snd qi with QStore _ _ => true | _ => false end)
                                            (plains tf)
-                                then [(fn_why MT ro al ta tf (snd a), existsb (Z.eqb (fst (fst a))) ex,
-                                       match lone_gget ta with
-                                       | Some gl => own_wide al gl ro ta tf (snd a)
-                                       | None => false
-                                       end,
-                                       match lone_gget ta with
-                                       | Some gl => own_wide al gl cp ta tf (snd a)
-                                       | None => false
-                                       end)]
+                                then let b := match lone_gget ta with
+                                              | Some gl => wide_base al gl ta tf (snd a)
+                                              | None => false
+                                              end in
+                                     let os := wide_others al tf in
+                                     [(fn_why MT ro al ta tf (snd a), existsb (Z.eqb (fst (fst a))) ex,
+                                       wide_fast b os ro al, wide_fast b os cp al)]
                                 else []
                             | None => []
                             end) asks in
@@ -401,6 +492,89 @@ Definition own_why (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
           [length MT; length ro; length exd; length (filter (fun x => existsb (Z.eqb x) ro) exd)])
   | None => []
   end.
+
+(* A tree without a block, a loop, a branch or a return: instructions that
+   are no control, and calls, one after the other. *)
+Definition straight (t : list node) : bool :=
+  forallb (fun n => match n with NPlain _ _ | NCall _ _ _ _ => true | _ => false end) t.
+
+Definition stores_in (t : list node) : nat :=
+  length (filter (fun qi => match snd qi with QStore _ _ => true | _ => false end) (plains t)).
+
+(* The largest constant size among the sources a statement's list gives. *)
+Definition size_max (want : list (Z * nat * list src)) : Z :=
+  fold_left (fun m e => fold_left (fun m' r => match r with SSized n => Z.max m' n | _ => m' end) (snd e) m) want 0.
+
+(* ELEVEN NUMBERS of a module, its allocator and the lists of a statement of
+   the fifth rule:
+     0  the functions the statement lists, EACH ONCE (the other columns count
+        a function listed twice twice: they count what this one counts when
+        this number is `own_count`'s first);
+     1  the stores the trees of the listed functions hold;
+     2  the stores the trees of the functions of the shape `own_only` hold;
+     3  the stores the trees of the functions of the wider shape `own_wide`
+        hold (the functions that only read: to a depth of eight calls);
+   and, of the functions of the shape `own_only` that hold a store
+   (`own_count`'s third number):
+     4  those whose tree is straight (`straight`);
+     5  those that call the allocator once;   6  twice;
+     7  the most stores one of them holds;
+     8  the most calls of the allocator one of them holds;
+     9  the largest constant size its statement's lists give one of them
+        (100,000 when it is larger);
+    10  those every list of whose statement has a source (all of them, by
+        `sized_all`, for the lists of their stores; the lists of their loads
+        are asked here too). *)
+Definition own_more_of (MT : list (Z * list node)) (al : Z) (asks : list ask) : list nat :=
+  match tab MT al with
+  | Some ta =>
+      let ro := reads_upto MT 8 in
+      let withs := flat_map (fun a : ask => match tab MT (fst (fst a)) with
+                                            | Some tf => [(tf, snd a)]
+                                            | None => []
+                                            end) asks in
+      let owns := filter (fun x => own_only al ta (fst x) (snd x)) withs in
+      let wides := match lone_gget ta with
+                   | Some gl => filter (fun x => wide_fast (wide_base al gl ta (fst x) (snd x))
+                                                           (wide_others al (fst x)) ro al) withs
+                   | None => []
+                   end in
+      let sum := fun l : list (list node * list (Z * nat * list src)) =>
+                   fold_left (fun n x => (n + stores_in (fst x))%nat) l 0%nat in
+      let st := filter (fun x => negb (Nat.eqb (stores_in (fst x)) 0)) owns in
+      let nal := fun x : list node * list (Z * nat * list src) =>
+                   length (filter (fun c => snd (fst (fst c)) =? al) (calls (fst x))) in
+      [length (nodup Z.eq_dec (map (fun a : ask => fst (fst a)) asks)); sum withs; sum owns; sum wides;
+       length (filter (fun x => straight (fst x)) st);
+       length (filter (fun x => Nat.eqb (nal x) 1) st); length (filter (fun x => Nat.eqb (nal x) 2) st);
+       fold_left (fun m x => Nat.max m (stores_in (fst x))) st 0%nat;
+       fold_left (fun m x => Nat.max m (nal x)) st 0%nat;
+       Z.to_nat (Z.min 100000 (fold_left (fun m x => Z.max m (size_max (snd x))) st 0));
+       length (filter (fun x => forallb (fun e => match snd e with [] => false | _ :: _ => true end) (snd x)) st)]
+  | None => []
+  end.
+
+Definition own_more (wasm : list Z) (al : Z) (asks : list ask) : list nat :=
+  own_more_of (module_trees wasm) al asks.
+
+(* The tree of `ex_own_only` below as function 6, the same with a second
+   store sixteen bytes past a second block as function 7, and function 8
+   that stores into what it was handed: three functions listed, each once;
+   four stores, three of them in the two functions of the shape (and of the
+   wider one); of those two functions, both straight, one that calls the
+   allocator once and one twice, at most two stores and two calls, the
+   largest size 24, and one with a list of a load that has no source. *)
+Example ex_own_more :
+  let tf := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
+             NPlain 10 (QStore 54 12)] in
+  let tg := tf ++ [NPlain 12 (QConst 24); NCall 14 5 1 1; NPlain 16 (QConst 7); NPlain 18 (QStore 54 16)] in
+  let th := [NPlain 0 (QGet 0); NPlain 2 (QConst 7); NPlain 4 (QStore 54 12)] in
+  own_more_of [(5, [NPlain 0 (QGGet 0); NPlain 2 (QGSet 0)]); (6, tf); (7, tg); (8, th)] 5
+    [(6, 0%nat, [(10, 1%nat, [SSized 8])]);
+     (7, 0%nat, [(10, 1%nat, [SSized 8]); (18, 1%nat, [SSized 24]); (30, 0%nat, [])]);
+     (8, 1%nat, [(4, 1%nat, [SParam 0])])]
+  = [3; 4; 3; 3; 2; 1; 1; 2; 2; 24; 1]%nat.
+Proof. vm_compute. reflexivity. Qed.
 
 (* The tree of `ex_own_only` below, by what keeps it outside the shape: the
    shape (0); a store the statement does not list (1); a store listed with
@@ -432,8 +606,9 @@ Proof. vm_compute. reflexivity. Qed.
 (* A tree that calls function 5 with 8, keeps what it answers in local 0 and
    stores a word twelve bytes past it: the shape, when the statement lists
    that store's address as what a call with 8 left; not when the store is
-   four bytes past it (a header word), not when the tree sets a global, and
-   not when the statement lists another source. *)
+   four bytes past it (a header word), not when the tree sets a global,
+   not when the statement lists another source, and not when it lists the
+   store WITHOUT a source. *)
 Example ex_own_only :
   let tf o := [NPlain 0 (QConst 8); NCall 2 5 1 1; NPlain 4 (QSet 0); NPlain 6 (QGet 0); NPlain 8 (QConst 7);
                NPlain 10 (QStore 54 o)] in
@@ -443,9 +618,12 @@ Example ex_own_only :
   /\ own_only 5 [] (tf 12) [(10, 1%nat, [SFresh])] = false
   /\ own_only 5 [] (tf 12 ++ [NPlain 12 (QGSet 0)]) [(10, 1%nat, [SSized 8])] = false
   /\ own_only 5 [NCall 1 9 0 1] (tf 12) [(10, 1%nat, [SSized 8])] = false
-  /\ own_only 6 [] (tf 12) [(10, 1%nat, [SSized 8])] = false.
+  /\ own_only 6 [] (tf 12) [(10, 1%nat, [SSized 8])] = false
+  /\ own_only 5 [] (tf 12) [(10, 1%nat, [])] = false.
 Proof. repeat split; vm_compute; reflexivity. Qed.
 
 Print Assumptions ex_own_only.
 Print Assumptions ex_fn_why.
 Print Assumptions ex_own_wide.
+Print Assumptions ex_own_more.
+Print Assumptions own_wide_fast.

@@ -260,6 +260,12 @@ def module(out, goal, label, wasm, anchors, index, static_cut=None):
             # through calls of functions of the same shape: a count no theorem is about; then four denominators:
             # the functions with a tree, those that only read, the exported ones, the exported ones that only read)
             o.write(f"Eval vm_compute in (7791, own_why wasm {alloc} ASKS).\n")
+            # ... and WHAT THE COUNTED FUNCTIONS ARE (`own_more`: eleven numbers -- the listed functions each once;
+            # the stores of the listed functions, of those of the shape, of those of the wider shape; and of the
+            # functions of the shape that hold a store: the straight ones, those with one and with two calls of
+            # the allocator, the most stores, the most calls, the largest size asked, those every list of whose
+            # statement has a source)
+            o.write(f"Eval vm_compute in (7792, own_more wasm {alloc} ASKS).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => by_source (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
             o.write(f"Eval vm_compute in (map (fun a : ask => low_consts (fst (fst a) - {m.nimp}) (snd a)) ASKS).\n")
             # How many of the module's bodies the kernel reads a tree for (`module_trees`), of how
