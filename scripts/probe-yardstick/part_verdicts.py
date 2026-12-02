@@ -426,8 +426,10 @@ def main():
           + f"; modules with one such exported function {tot[('closed', 'modules with a closed export')]}, with every "
           f"exported function of the code such {tot[('closed', 'modules every export closed')]}. THE ROUTINES' STEPS "
           "HAVE PREMISES NOTHING HERE READS (what a routine is handed is an object of the list): this counts what the "
-          "chain could follow leaf by leaf with the steps it has, an upper bound under the depth -- not functions "
-          "whose runs are proved chains")
+          "chain could follow leaf by leaf with the steps it has: AN UPPER BOUND, under the depth, OF THE FUNCTIONS "
+          "WITHOUT A STORE of which a theorem of that shape could speak -- not functions whose runs are proved "
+          "chains, and no bound on the functions that hold a store (those of the shape a theorem is about are "
+          "counted of the same trees by kind_verdicts.py). The exported functions are counted each once")
     print("   and the functions that ONLY READ (proofs/GuardPartReadOnly.v, `call_counts`: a tree with no store, no "
           "`global.set` and no call; then `calls_reads_only`: a call of one is a step of the chain that changes "
           "nothing): "

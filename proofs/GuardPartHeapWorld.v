@@ -137,13 +137,21 @@
                         heads zeroed and put back, the frontier raised and
                         rewound, the memory at or above the frontier left as
                         it will), then `CFFree` of the block.
-                        BACK TO AN EARLIER STATE OF THE CHAIN (`CFBack`): code
-                        that leaves the frontier's global what it was at an
-                        earlier state the chain came to, and the heads, the
-                        word at address 12 and every byte from the base up to
-                        THAT frontier as they were then. The objects are that
-                        earlier state's; what was taken at or above that
-                        frontier since is no block any more. THE CLOSING OF A
+                        BACK TO A STATE A CHAIN COMES TO (`CFBack`): code
+                        that leaves the frontier's global what it is at a
+                        state a chain from the same start comes to, and the
+                        heads, the word at address 12 and every byte from the
+                        base up to THAT frontier as they are there. ANY such
+                        state: the constructor does not ask that it lies on
+                        the way to the state the code started from (the
+                        closing of a window goes back to one that does). The
+                        objects are that state's; what was taken at or above
+                        its frontier since is no block any more -- and an
+                        object of that state given up since is in the list
+                        again: the premise asks that every byte under that
+                        frontier is what it was there, and nothing else
+                        tells a block given up since from one still held.
+                        THE CLOSING OF A
                         WINDOW is such a step (the heads, the word at 12 and
                         the frontier put back from the block they were kept
                         in) when nothing under that frontier is other than it
@@ -971,13 +979,15 @@ Inductive calls_from (mem glo : Z -> Z) (os : list obj) : (Z -> Z) -> (Z -> Z) -
       (forall x, 12 <= x < 16 \/ 48 <= x < 100 \/ B <= x < u32 (glo1 gl) -> m' x = mem1 x) ->
       stats_kept os1 mem1 m' ->
       calls_from mem glo os m' g' os1
-  (* BACK TO AN EARLIER STATE OF THE CHAIN: code that leaves the frontier's
-     global what it was at an EARLIER state the chain came to (`m0`, `g0`,
-     `os0`), and the heads, the word at address 12, every byte from the base
-     up to THAT frontier and that state's static strings as they were THEN;
-     every global no body sets as the state the code started from has it.
-     The objects are the earlier state's: what was taken at or above that
-     frontier since is no block any more. What the closing of a window of
+  (* BACK TO A STATE A CHAIN COMES TO: code that leaves the frontier's
+     global what it is at A STATE A CHAIN FROM THE SAME START COMES TO (`m0`,
+     `g0`, `os0`: any such state -- nothing asks that the chain to the state
+     the code started from, `mem1`, went through it), and the heads, the word
+     at address 12, every byte from the base up to THAT frontier and that
+     state's static strings as they are THERE; every global no body sets as
+     the state the code started from has it. The objects are that state's:
+     what was taken at or above that frontier since is no block any more.
+     What the closing of a window of
      the compiler's regions leaves -- the heads, the word at 12 and the
      frontier put back from the block they were kept in -- when no byte
      under that frontier is other than it was at the opening. THAT is asked
@@ -1424,7 +1434,7 @@ Proof.
     rewrite (u32_id (g' gl)) by (pose proof (u32_in (glo1 gl)); lia).
     apply (world_raise B L1 F1 m' (u32 (glo1 gl)) (g' gl) os1); [| exact Hup].
     exact (world_under B L1 F1 mem1 m' _ os1 W1 Hout Hst).
-  - (* back to an earlier state of the chain: that state's world, read of the memory left *)
+  - (* back to a state a chain comes to: that state's world, read of the memory left *)
     destruct (IH0 L F W) as (L0 & F0 & W0).
     exists L0, F0. rewrite Eg. exact (world_under B L0 F0 m0 m' _ os0 W0 Hout Hst).
 Qed.
