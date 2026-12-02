@@ -214,8 +214,11 @@ Qed.
 
    THE MODULE'S OWN EXECUTION OF `f`, entered at a state of the chain and
    ended in a state, under the allocator's premises at each of its calls,
-   ENDS AT A STATE OF THE CHAIN; and every live object of the list it was
-   entered with is, at its pointer, a live object of the list it ends with.
+   ENDS AT A STATE OF THE CHAIN; every live object of the list it was
+   entered with is, at its pointer, a live object of the list it ends with;
+   and what the allocator's own execution answered at each call of it by
+   this tree is the pointer of a live object of the list at the end, whose
+   capacity word is the size asked or more.
 
    NOT SAID: see the head of this file, and `own_fun_chain`'s. *)
 Theorem own_wide_chain : forall wasm al K hp Sm asks,
@@ -234,8 +237,15 @@ Theorem own_wide_chain : forall wasm al K hp Sm asks,
     (forall q np y n0 rest, In (q, al, np, 1%nat) (calls tf) -> In (q, y) tr -> cstk y = n0 :: rest ->
        al_ok uo Env gl path (cev y) (cmem y) (cglo y) n0) ->
     exists os2, calls_from uo bo wasm tbl Env Tgt al gl B mem glo os (cmem sf) (cglo sf) os2
-      /\ forall o0, In o0 os1 -> olive o0 = true ->
-           exists o', In o' os2 /\ olive o' = true /\ u32 (optr o') = u32 (optr o0).
+      /\ (forall o0, In o0 os1 -> olive o0 = true ->
+            exists o', In o' os2 /\ olive o' = true /\ u32 (optr o') = u32 (optr o0))
+      /\ forall q np y n0 rest tr' o' sf' r rest',
+           In (q, al, np, 1%nat) (calls tf) -> In (q, y) tr -> cstk y = n0 :: rest ->
+           mfun uo bo (tab (module_trees wasm)) tbl Env Tgt d fuel (cev y :: path) al (GuardPartModExec.frame 1 y)
+             = Some (tr', o') ->
+           end_state o' = Some sf' -> cstk sf' = r :: rest' ->
+           exists o1, In o1 os2 /\ olive o1 = true /\ u32 (optr o1) = u32 r
+                      /\ u32 n0 <= word (cmem sf) (u32 (optr o1) + 8).
 Proof.
   intros wasm al K hp Sm asks Hm f n want Hin ta gl tf k Ta Hgl Hsh Tf Hown uo bo tbl Env Tgt Hclz B mem glo os L F W
          d fuel path s tr o sf os1 Hc Em Hsf Hroom.
@@ -406,8 +416,18 @@ Proof.
         unfold mg_of, GuardPartModExec.frame in Ek. cbn [cmem cglo] in Ek. injection Ek as Em' Eg'.
         rewrite B1, B2, Em', Eg'.
         exact (owned_more wasm al gl tf uo bo tbl Env Tgt B mem glo os Or os1 t1 q y _ Hno Hj). }
-  destruct (walk uo bo Or J fuel tf s tr o [] Rr Hgrow J0 Hst sf Hsf) as (os2 & Hc2 & _ & Hkeep).
-  exists os2. split; [exact Hc2 | exact Hkeep].
+  destruct (walk uo bo Or J fuel tf s tr o [] Rr Hgrow J0 Hst sf Hsf) as (os2 & Hc2 & Hall2 & Hkeep).
+  exists os2. split; [exact Hc2 |]. split; [exact Hkeep |].
+  (* what the allocator answered at a call of this tree: a live object of the list at the end *)
+  intros q np y n0 rest tr' o' sf' r rest' Hq Hy Ey Ef Ee Esf.
+  destruct (Hall2 q np y n0 rest Hq Hy Ey) as (o1 & Ho1 & Hv1 & Hp1 & Hw1).
+  exists o1. split; [exact Ho1 |]. split; [exact Hv1 |]. split; [| exact Hw1].
+  rewrite Hp1.
+  destruct (Hkind q al np 1%nat Hq) as [(_ & Enp & _) | (Hne & _)]; [| exfalso; apply Hne; reflexivity].
+  subst np.
+  destruct (Hcall q al 1%nat 1%nat y Hq Hy) as (_ & _ & tr'' & o'' & sf'' & Ef' & Ee' & _ & _ & _ & B3).
+  rewrite Ef in Ef'. injection Ef' as <- <-. rewrite Ee in Ee'. injection Ee' as <-.
+  rewrite B3, Esf. reflexivity.
 Qed.
 
 Print Assumptions reads_in_tro.
