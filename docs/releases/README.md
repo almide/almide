@@ -6,6 +6,14 @@ from it, and refuses to build a tag whose file is missing or malformed. Write
 the file and land it on `develop` → `main` **before** pushing the tag; the tag
 must point at a commit that contains it.
 
+`before-v0.70.0.md` is the one file that is not a tag. It holds the release
+notes that were listed in the Meta section of `llms.txt`, from v0.70.0-rc2 back
+to v0.23.14. `llms.txt` names the current stable release and the earlier
+releases of the same minor series, nothing older: a model reads that file in
+full, and a note about an old release teaches it spellings that no longer
+compile. When a release opens a new minor series, drop the previous series'
+lines from `llms.txt`; their notes stay here, one file per tag.
+
 Check it before tagging:
 
 ```bash
