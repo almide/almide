@@ -68,7 +68,12 @@ t0=$(date +%s)
 CHAIN="$(grep -o 'coqc -Q \. AlmideTrust [A-Za-z0-9]*\.v' "$ROOT/scripts/probe-parts.sh" | sed 's/^coqc -Q \. AlmideTrust //' | awk '{print} $0 == "GuardPartHeapStart.v" {exit}')"
 [ "$(printf '%s\n' "$CHAIN" | tail -n 1)" = "GuardPartHeapStart.v" ] || { echo "the order of the routine files was not read of scripts/probe-parts.sh"; exit 1; }
 : > "$OUT/coqc-mod.log"
-for f in $CHAIN GuardPartModDiff.v; do
+# MOD_BOUNDED (`also`, `only`): the same tests in a memory that ends too, or those alone -- statements of their
+# own (MB_<id>; scripts/probe-yardstick/mod_follow.py's `goals` and `bverdict`) over proofs/GuardPartBounded.v's
+# `mfunb` and proofs/GuardPartModDiffB.v's instruments. Not set: as before, nothing of it is compiled or asked.
+BFILES=""
+[ -z "${MOD_BOUNDED:-}" ] || BFILES="GuardPartBounded.v GuardPartModDiffB.v"
+for f in $CHAIN GuardPartModDiff.v $BFILES; do
   if ! (cd proofs && coqc -Q . AlmideTrust "$f") >> "$OUT/coqc-mod.log" 2>&1; then
     echo "a file the module's own execution stands on does not compile: $f"; tail -n 60 "$OUT/coqc-mod.log"; exit 1
   fi
@@ -100,11 +105,23 @@ export -f one
 # judge <engine name> <answers.tsv> <the control's answers.tsv> <goals dir>
 judge() {
   local t1
+  local rc=0
   python3 -I "$YARD/mod_follow.py" goals "$TOOLS" "$OUT/o" "$2" "$3" "$4" | sed 's/^/   /' || return 1
-  t1=$(date +%s)
-  find "$4" -name 'MF_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
-  echo "   the kernel answered $(find "$4" -name '*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t1 )) s"
-  python3 -I "$YARD/mod_follow.py" verdict "$TOOLS" "$OUT/o" "$4" "$1"
+  if [ "${MOD_BOUNDED:-}" != "only" ]; then
+    t1=$(date +%s)
+    find "$4" -name 'MF_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    echo "   the kernel answered $(find "$4" -name 'MF_*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t1 )) s"
+    python3 -I "$YARD/mod_follow.py" verdict "$TOOLS" "$OUT/o" "$4" "$1" || rc=1
+  else
+    echo "   MOD_BOUNDED=only: the statements over \`mfun\` (MF_<id>) are written and NOT asked in this run"
+  fi
+  if [ -n "${MOD_BOUNDED:-}" ]; then
+    t1=$(date +%s)
+    find "$4" -name 'MB_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+    echo "   in a memory that ends: the kernel answered $(find "$4" -name 'MB_*.rc' | wc -l | tr -d ' ') statement(s) in $(( $(date +%s) - t1 )) s"
+    python3 -I "$YARD/mod_follow.py" bverdict "$TOOLS" "$OUT/o" "$4" "$1" || rc=1
+  fi
+  return "$rc"
 }
 
 NODE="node $(node --version) (V8 $(node -p process.versions.v8))"
