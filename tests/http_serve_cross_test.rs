@@ -1350,24 +1350,52 @@ fn a_bytes_body_is_served_byte_for_byte_on_native_and_the_embedded_lane() {
 
 // ── An app kept in a top-level `let` (#5004) ──
 //
-// `spec/serve_cross/http_serve_router.almd` serves the table `http.router`
-// answers, a Result kept in a top-level `let` and unwrapped where it is
-// served (`app!`): the spelling ADR-0020 §4.3 teaches. Every other server
-// fixture hands `http.serve` a lambda or a fn, so this is the one that runs
-// that spelling on the embedded lane, which refused it until #5004 (the
-// structural witness could not name the carrier of a `!` over a top-level
-// `let`, so the module's certificate was incomplete).
+// The program below serves the table `http.router` answers, a Result kept in
+// a top-level `let` and unwrapped where it is served (`app!`): the spelling
+// ADR-0020 §4.3 teaches. Every server fixture hands `http.serve` a lambda or
+// a fn, so this is the one program that runs that spelling on the embedded
+// lane, which refused it until #5004 (the structural witness could not name
+// the carrier of a `!` over a top-level `let`, so the module's certificate
+// was incomplete).
 //
 // Natively the certified renderer still refuses `main` (#5005: the `!` is a
 // match over a subject it does not track, and the ok arm calls), so the
-// standard codegen builds this one fixture. The refusal's reason is pinned.
+// standard codegen builds it and the refusal's reason is pinned here. That
+// is why the program is written in this file and is not a fixture under
+// `spec/serve_cross/`: the corpus under `spec/` holds no program the
+// certified native renderer walls (proofs/native-walls.txt takes no new
+// row). It moves there with #5005.
 
-/// Why the certified native renderer refuses the router fixture (#5005).
+/// Why the certified native renderer refuses the router program (#5005).
 const ROUTER_NATIVE_WALL: &str = "match over an UNTRACKED subject with a call- or assignment-bearing arm";
 
-fn router_fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_router.almd")
+/// `GET /hit` adds one to a counter kept in a kv store and answers
+/// `n=<count>`; `GET /users/{id}` answers `user <id>`; anything else is the
+/// router's own 404, or its 405 with `Allow`.
+const ROUTER_PROGRAM: &str = r#"import env
+import http
+import kv
+
+let counts = kv.store("counts")
+
+effect fn hit(req: HttpRequest) -> HttpResponse = {
+  let n = kv.incr(counts, "hits", 1)!
+  http.response(200, "n=${n}")
 }
+
+effect fn user(req: HttpRequest) -> HttpResponse = http.response(
+  200,
+  "user ${http.param(req, "id") ?? "-"}",
+)
+
+let app = http.router([http.route("GET /hit", hit), http.route("GET /users/{id}", user)])
+
+effect fn main() -> Unit = {
+  let port = env.args() |> list.get(0) ?? "0"
+  eprintln("ready")
+  http.serve(int.parse(port) ?? 0, app!)!
+}
+"#;
 
 #[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
 #[test]
@@ -1380,8 +1408,11 @@ fn a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_
         b"POST /hit HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n",
         b"GET /hit HTTP/1.1\r\nHost: a\r\n\r\n",
     ];
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let file = dir.path().join("serve_router.almd");
+    std::fs::write(&file, ROUTER_PROGRAM).expect("write the program");
     let answers = |wasm: bool| -> Vec<Vec<u8>> {
-        let leg = boot_as(&router_fixture(), wasm, &[], NativeRender::Walled(ROUTER_NATIVE_WALL));
+        let leg = boot_as(&file, wasm, &[], NativeRender::Walled(ROUTER_NATIVE_WALL));
         let got = SCRIPT.iter().map(|raw| ask(leg.port, raw)).collect();
         leg.stop();
         got
