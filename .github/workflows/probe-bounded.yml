@@ -1,7 +1,7 @@
 name: Probe — the bounded-memory execution's file, with the files it needs
 # A quick check on its own branch. Not a gate. proofs/GuardPartBounded.v needs
 # nineteen files of the chain and none of the long ones: they are compiled in
-# order, then the file. When a proof of it fails, the helper prints the
+# order, then the file, then proofs/GuardPartBoundedFirst.v, which needs it. When a proof of it fails, the helper prints the
 # kernel's message, gives that proof up in a copy and reads on, so that one
 # run shows every failing proof; the job fails unless the file compiles as it
 # is and every statement it prints is closed.
@@ -44,11 +44,20 @@ jobs:
             echo "   $f.v: $(( $(date +%s) - t1 )) s"
           done
           echo "== the nineteen files compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
-          t1=$(date +%s)
-          mkdir -p "$RUNNER_TEMP/b"
-          python3 -I ../scripts/probe-yardstick/admit_failing.py GuardPartBounded.v "$RUNNER_TEMP/b" -Q "$PWD" AlmideTrust | tee "$RUNNER_TEMP/bounded.log"
-          rc=${PIPESTATUS[0]}
-          echo "== proofs/GuardPartBounded.v: $(( $(date +%s) - t1 )) s; closed statements printed: $(grep -c 'Closed under the global context' "$RUNNER_TEMP/bounded.log")"
-          [ "$rc" -eq 0 ] || exit 1
-          if grep -q 'Axioms:' "$RUNNER_TEMP/bounded.log"; then echo "an assumption is printed"; exit 1; fi
-          [ "$(grep -c 'Closed under the global context' "$RUNNER_TEMP/bounded.log")" -eq 6 ] || { echo "not six closed statements"; exit 1; }
+          fail=0
+          for f in GuardPartBounded:6 GuardPartBoundedFirst:1; do
+            name="${f%%:*}"; want="${f##*:}"
+            t1=$(date +%s)
+            mkdir -p "$RUNNER_TEMP/b-$name"
+            python3 -I ../scripts/probe-yardstick/admit_failing.py "$name.v" "$RUNNER_TEMP/b-$name" -Q "$PWD" AlmideTrust | tee "$RUNNER_TEMP/$name.out"
+            rc=${PIPESTATUS[0]}
+            n="$(grep -c 'Closed under the global context' "$RUNNER_TEMP/$name.out" || true)"
+            echo "== proofs/$name.v: $(( $(date +%s) - t1 )) s; closed statements printed: $n (asked: $want)"
+            [ "$rc" -eq 0 ] || { fail=1; echo "   $name.v does not compile as it is"; }
+            if grep -q 'Axioms:' "$RUNNER_TEMP/$name.out"; then fail=1; echo "   an assumption is printed"; fi
+            [ "$n" -eq "$want" ] || { fail=1; echo "   not $want closed statements"; }
+            # the files after it need it compiled where the others are (a file that does not compile as it
+            # is leaves nothing there: what needs it is then not read)
+            coqc -Q . AlmideTrust "$name.v" > /dev/null 2>&1 || { echo "   (not compiled in place: the files after it are not read)"; break; }
+          done
+          exit "$fail"
