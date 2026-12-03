@@ -47,7 +47,8 @@ jobs:
               if m in seen:
                   return
               seen.add(m)
-              for blk in re.findall(r"From AlmideTrust Require Import ([^.]*)\.", open(m + ".v", encoding="utf-8").read()):
+              src = re.sub(r"\(\*.*?\*\)", " ", open(m + ".v", encoding="utf-8").read(), flags=re.S)
+              for blk in re.findall(r"From AlmideTrust Require (?:Import |Export )?([^.]*)\.", src):
                   for d in blk.split():
                       visit(d)
               order.append(m)

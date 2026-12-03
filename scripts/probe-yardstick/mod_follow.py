@@ -1070,6 +1070,7 @@ def goals(out, apath, xpath, gdir):
             t = line.rstrip("\n").split("\t")
             if len(t) >= 4:
                 places[(t[0], int(t[1]))] = (t[2], int(t[3]) if re.fullmatch(r"-?\d+", t[3]) else -1)
+    open(f"{gdir}/bindex.tsv", "w", encoding="utf-8").close()
     with open(f"{gdir}/index.tsv", "w", encoding="utf-8") as idx:
         for line in open(f"{out}/tests.tsv", encoding="utf-8"):
             t = line.rstrip("\n").split("\t")
@@ -1144,6 +1145,50 @@ def goals(out, apath, xpath, gdir):
                         + f"Definition {name} : list Z := " + " ++ ".join(f"{name}_{i}" for i in range(len(parts_))) + ".\n")
             glos = "; ".join(f"({g}, {gstart[g] if gstart is not None else BASE})" for g in range(int(ng)))
             call = f"{DEPTH} (Z.to_nat {FUEL})"
+            if kind in ("agree", "ship", "beyond"):
+                # THE SAME TEST IN A MEMORY THAT ENDS (proofs/GuardPartModDiffB.v over proofs/GuardPartBounded.v's
+                # `mfunb`: an access past the end of the test's pages traps), a statement of its own (MB_<id>): the
+                # engine's numbers; and, of every case, the step with no state, the function and the reason are the
+                # engine's -- of a trap the engine reports at an address out of bounds too, which the statement over
+                # `mfun` (MF_<id>) cannot ask. The tests whose memory grows are not asked here (the size is one
+                # number). Where a trap's place was not read of the engine's report, the steps alone are asked.
+                place_b = "-" if not left["trap"] else "0" if left["place not read"] else "1"
+                with open(f"{gdir}/MB_{nid}.v", "w", encoding="utf-8") as o:
+                    o.write("From Stdlib Require Import ZArith List Bool.\n"
+                            "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardWasmRef GuardWasmRefDiff "
+                            "GuardPartModDiff GuardPartBounded GuardPartModDiffB.\nImport ListNotations.\nOpen Scope Z_scope.\n")
+                    o.write(lst("WASM", [str(b) for b in wasm]))
+                    o.write(lst("IMG", img))
+                    o.write(lst("FS", fs.split()))
+                    o.write(f"Definition GLOS : list (Z * Z) := [{glos}].\n" if glos
+                            else "Definition GLOS : list (Z * Z) := [].\n")
+                    o.write("Definition ENGINE : list (option Z) := [" + "; ".join(eng) + "].\n")
+                    o.write("Definition CASES : list (list sstep) :=\n  [" + ";\n   ".join(cases) + "].\n")
+                    o.write("Definition ESTEPS : list Z := [" + "; ".join(esteps) + "].\n")
+                    o.write("Definition EFUNS : list Z := [" + "; ".join(efuns) + "].\n")
+                    o.write("Definition EWHYS : list Z := [" + "; ".join(ewhys) + "].\n")
+                    o.write(f"Eval vm_compute in (3231, mod_reads WASM IMG GLOS FS {pg}).\n")
+                    o.write(f"Definition WHEREB : list (Z * Z * Z) := Eval vm_compute in "
+                            f"(mod_where_b {pg} {call} WASM IMG GLOS CASES).\n")
+                    # a state; a trap at an instruction that is no call; AN ACCESS PAST THE END; out of fuel; out of
+                    # depth or no tree; otherwise
+                    o.write("Eval vm_compute in (3232, [count_where 0 WHEREB; count_where 1 WHEREB; count_where 5 WHEREB; "
+                            "count_where 2 WHEREB; count_where 3 WHEREB; count_where 4 WHEREB]).\n")
+                    o.write("Eval vm_compute in (3233, where_differ_b WHEREB ESTEPS EFUNS EWHYS).\n")
+                    o.write(f"Definition GOTB : list (option Z) := Eval vm_compute in "
+                            f"(mod_all_b {call} {pg} {ng} WASM IMG GLOS CASES).\n")
+                    o.write("Eval vm_compute in (3234, differ_t GOTB ENGINE).\n")
+                    # the statement names the computations themselves: closing it, the kernel goes through them again
+                    asks_b = (f"where_ok_b (mod_where_b {pg} {call} WASM IMG GLOS CASES) ESTEPS EFUNS EWHYS"
+                              if place_b != "0" else
+                              f"steps_ok_b (mod_where_b {pg} {call} WASM IMG GLOS CASES) ESTEPS")
+                    o.write("Example in_a_memory_that_ends_the_module_ends_as_the_engines : "
+                            f"mod_reads WASM IMG GLOS FS {pg} && same_t (mod_all_b {call} {pg} {ng} WASM IMG GLOS CASES) ENGINE\n"
+                            f"  && {asks_b} = true.\n"
+                            "Proof. vm_cast_no_check (@eq_refl bool true). Qed.\n")
+                with open(f"{gdir}/bindex.tsv", "a", encoding="utf-8") as bidx:
+                    bidx.write(f"MB_{nid}\t{label}\t{kind}\t{len(cases)}\t{left['trap']}\t{left['error']}\t{pg}\t{place_b}"
+                               f"\t{said['unreachable']},{said['bounds']},{said['other']},{said['not read']}\n")
             with open(f"{gdir}/MF_{nid}.v", "w", encoding="utf-8") as o:
                 o.write("From Stdlib Require Import ZArith List Bool.\n"
                         "From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardWasmRef GuardWasmRefDiff "
@@ -1601,6 +1646,94 @@ def verdict(out, gdir, engine):
     return 0
 
 
+def bverdict(out, gdir, engine):
+    """The statements in a memory that ends (MB_<id>, of `goals`): what each says, and the totals."""
+    tot = collections.Counter()
+    bad = 0
+    for line in open(f"{gdir}/bindex.tsv", encoding="utf-8"):
+        goal, label, kind, n, traps, errors, pg, place, esaid = line.rstrip("\n").split("\t")
+        try:
+            rc = open(f"{gdir}/{goal}.rc", encoding="utf-8").read().split()[0]
+        except (OSError, IndexError):
+            rc = "98"
+        try:
+            text = "".join(open(f"{gdir}/{goal}.log", encoding="utf-8", errors="replace").read().split())
+        except OSError:
+            text = ""
+        reads = re.search(r"=\(3231,(true|false)\)", text)
+        ws = re.search(r"=\(3232,\[([^\]]*)\]\)", text)
+        df = re.search(r"=\(3233,\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)\)", text)
+        dif = re.search(r"=\(3234,(-?\d+)\)", text)
+        w = [int(v) for v in ws.group(1).split(";")] if ws and ws.group(1) else []
+        d4 = [int(v) for v in df.groups()] if df else []
+        eu, eb, eo, en = (int(v) for v in esaid.split(","))
+        tot["tests"] += 1
+        tot["cases"] += int(n)
+        tot["trap"] += int(traps)
+        tot[("tests", kind)] += 1
+        tot[("cases", kind)] += int(n)
+        tot["e unreachable"] += eu
+        tot["e bounds"] += eb
+        tot["e other"] += eo
+        tot["e not read"] += en
+        # the statement compiles (the kernel computed the two lists again and they are what it asks); and the
+        # numbers printed beside it say the same
+        ok = (rc == "0" and reads and reads.group(1) == "true" and dif and dif.group(1) == "0" and int(n) > 0
+              and int(errors) == 0 and len(w) == 6 and w[3] == w[4] == w[5] == 0 and len(d4) == 4 and d4[0] == 0
+              and (place == "0" or (d4[1] == 0 and d4[2] == 0)))
+        print(f"   {goal}: {label} [{kind}; a memory of {pg} page(s) that ends]: "
+              + ("the statement compiles" if rc == "0" else f"THE STATEMENT DOES NOT COMPILE (exit {rc})")
+              + f"; the kernel reads the engine's module: {reads.group(1) if reads else '?'}; cases {n}, differing from "
+              f"the engine {dif.group(1) if dif else '?'}; how the bounded execution ends them (a state, a trap at an "
+              f"instruction that is no call, AN ACCESS PAST THE END, out of fuel, out of depth or no tree, otherwise): "
+              f"{w}; the engine trapped in {traps} (`unreachable`, an address out of bounds, another reason, not read: "
+              f"{esaid}), did not answer {errors}; cases whose step / function / reason is not the engine's, and cases "
+              f"that end at a store step of their own past the end (no function asked): {d4}"
+              + ("" if place != "0" else "; A TRAP'S PLACE WAS NOT READ: the statement asks the steps alone"))
+        if ok:
+            tot["agree"] += 1
+            tot[("agree", kind)] += 1
+            tot["agree cases"] += int(n)
+            tot["agree trap"] += int(traps)
+            tot["agree state"] += w[0]
+            tot["agree unreachable"] += w[1]
+            tot["agree past"] += w[2]
+            tot["agree own store"] += d4[3]
+            tot["agree e bounds"] += eb
+            tot["agree e unreachable"] += eu
+            tot["agree placed"] += place != "0"
+        else:
+            bad += 1
+            tot["not read" if not (reads and reads.group(1) == "true") else "no answer" if rc != "0" and not dif
+                else "differs"] += 1
+    print(f"== THE MODULE'S OWN EXECUTION IN A MEMORY THAT ENDS (proofs/GuardPartBounded.v's `mfunb`: an access past the "
+          f"end of the test's pages traps; proofs/GuardPartModDiffB.v) AGAINST {engine}")
+    print(f"   tests {tot['tests']} (one page or more, as written: {tot[('tests', 'agree')]}; as shipped: "
+          f"{tot[('tests', 'ship')]}; handed an address past the end: {tot[('tests', 'beyond')]}; the tests of a memory "
+          f"that grows are not asked here); cases {tot['cases']}; the engine trapped in {tot['trap']} (its own report: "
+          f"`unreachable` {tot['e unreachable']}, an address out of bounds {tot['e bounds']}, another reason "
+          f"{tot['e other']}, not read {tot['e not read']})")
+    print(f"   IN AGREEMENT: {tot['agree']} test(s) ({tot[('agree', 'agree')]} / {tot[('agree', 'ship')]} / "
+          f"{tot[('agree', 'beyond')]}), {tot['agree cases']} case(s): the bounded execution folds to the engine's "
+          f"number in every case the engine answered ({tot['agree state']}), and has no state at the step the engine "
+          f"trapped at in the others ({tot['agree trap']}); of those, in the tests where every trap's place was read "
+          f"({tot['agree placed']} test(s)), THE FUNCTION IS THE ONE THE ENGINE STOPPED IN AND THE REASON IS THE "
+          f"ENGINE'S: a trap at an instruction that is no call where the engine says `unreachable` "
+          f"({tot['agree unreachable']} case(s); the engine's count there {tot['agree e unreachable']}), AN ACCESS PAST "
+          f"THE END OF MEMORY where the engine says an address out of bounds ({tot['agree past']} case(s); the "
+          f"engine's count there {tot['agree e bounds']}) -- {tot['agree own store']} of them a store step of the "
+          f"case's own exported function, of which no function is asked")
+    print("   NOT SAID: that the bounded execution is what an engine does elsewhere (these are the cases run); anything of "
+          "a memory that grows; that the size told is the engine's beyond the module's own declaration, which the kernel "
+          "reads (`mod_reads`)")
+    if bad or tot["tests"] == 0:
+        print(f"   NOT IN AGREEMENT: {bad} test(s) -- the kernel does not read the engine's module: {tot['not read']}; the "
+              f"statement has no answer: {tot['no answer']}; a number, a step, a function or a reason is not the "
+              f"engine's: {tot['differs']}")
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
     if CMD == "gen":
         gen(ARGS[0], int(ARGS[1]), ARGS[2:])
@@ -1608,5 +1741,7 @@ if __name__ == "__main__":
         goals(ARGS[0], ARGS[1], ARGS[2], ARGS[3])
     elif CMD == "verdict":
         sys.exit(verdict(ARGS[0], ARGS[1], ARGS[2]))
+    elif CMD == "bverdict":
+        sys.exit(bverdict(ARGS[0], ARGS[1], ARGS[2]))
     else:
         sys.exit(__doc__)

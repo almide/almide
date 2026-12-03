@@ -188,6 +188,16 @@ Definition why_b (p : Z * Z * Z) : Z :=
 Definition clean_b (l : list (Z * Z * Z)) : bool :=
   forallb (fun p => (fst (fst p) =? 0) || (fst (fst p) =? 1) || (fst (fst p) =? 5)) l.
 
+(* The functions are the engine's -- but where the step with no state is a
+   STORE STEP of the case itself (-2: the test's own exported function, whose
+   index is not this file's to know), no function is asked. *)
+Fixpoint funs_ok_b (l : list (Z * Z * Z)) (efs : list Z) : bool :=
+  match l, efs with
+  | p :: l', e :: efs' => ((snd p =? -2) || (snd p =? e)) && funs_ok_b l' efs'
+  | [], [] => true
+  | _, _ => false
+  end.
+
 (* What a test's statement asks where every trap of the engine's was read of
    its own report: every case a state, a trap at an instruction that is no
    call, or an access past the end; the step it has no state at is the step
@@ -196,7 +206,7 @@ Definition clean_b (l : list (Z * Z * Z)) : bool :=
 Definition where_ok_b (l : list (Z * Z * Z)) (es efs ews : list Z) : bool :=
   clean_b l
   && list_eqb (map (fun p => snd (fst p)) l) es
-  && list_eqb (map snd l) efs
+  && funs_ok_b l efs
   && list_eqb (map why_b l) ews.
 
 (* ... and where a trap's place was not read: the steps alone. *)
@@ -206,10 +216,14 @@ Definition steps_ok_b (l : list (Z * Z * Z)) (es : list Z) : bool :=
 Definition count_where (w : Z) (l : list (Z * Z * Z)) : Z :=
   Z.of_nat (length (filter (fun p => fst (fst p) =? w) l)).
 
-(* In how many cases the step, the function and the reason are not the
-   engine's (numbers beside the statement). *)
-Definition where_differ_b (l : list (Z * Z * Z)) (es efs ews : list Z) : Z * Z * Z :=
-  (differ_z (map (fun p => snd (fst p)) l) es, differ_z (map snd l) efs, differ_z (map why_b l) ews).
+(* In how many cases the step, the function (a store step of the case itself
+   apart) and the reason are not the engine's; and how many cases end at a
+   store step of their own past the end (numbers beside the statement). *)
+Definition where_differ_b (l : list (Z * Z * Z)) (es efs ews : list Z) : Z * Z * Z * Z :=
+  (differ_z (map (fun p => snd (fst p)) l) es,
+   differ_z (map (fun pe => if snd (fst pe) =? -2 then snd pe else snd (fst pe)) (combine l efs)) efs,
+   differ_z (map why_b l) ews,
+   Z.of_nat (length (filter (fun p => snd p =? -2) l))).
 
 (* ── examples the kernel computes here ── *)
 
@@ -233,7 +247,11 @@ Example ex_where_ok_b :
   /\ where_ok_b [(5, 0, 0); (0, -1, -1)] [0; -1] [0; -1] [1; -1] = false
   /\ where_ok_b [(5, 0, 0); (0, -1, -1)] [1; -1] [0; -1] [2; -1] = false
   /\ where_ok_b [(2, 0, -1)] [0] [-1] [-1] = false
-  /\ where_differ_b [(5, 0, 0); (0, -1, -1)] [0; -1] [3; -1] [1; -1] = (0, 1, 1).
+  /\ where_ok_b [(5, 1, -2)] [1] [9] [2] = true
+  /\ where_ok_b [(5, 1, -2)] [1] [9] [1] = false
+  /\ where_ok_b [(5, 0, 0)] [0] [0; 0] [2] = false
+  /\ where_differ_b [(5, 0, 0); (0, -1, -1)] [0; -1] [3; -1] [1; -1] = (0, 1, 1, 0)
+  /\ where_differ_b [(5, 1, -2)] [1] [9] [2] = (0, 0, 0, 1).
 Proof. repeat split; vm_compute; reflexivity. Qed.
 
 (* A store step of a case past the end: reason 5, the function -2. *)
