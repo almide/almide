@@ -12,6 +12,12 @@ name: Probe — the other forms of five re-injected bugs (the record dropped, re
 # forms and prints what the path, acquire, view and release rules say of each,
 # so that "the acquire rule tells five of the twelve apart" can be read next
 # to what it says when the record is gone too.
+#
+# And of every form, the gate's among them: what THE COMPILER'S OWN BYTE-LEVEL
+# CHECK says of the same two modules (crates/almide-anchor-check: Rust, not
+# verified, written before the kernel's rules; it holds the record's events to
+# the shipped bytes). The acquire rule makes that comparison by a statement the
+# kernel checks; this prints whether the comparison itself was already made.
 on:
   push:
     branches: [probe/replay-record-forms]
@@ -36,9 +42,13 @@ jobs:
           - 2398-list-update-borrowed-result.record-dropped
           - 2398-list-update-borrowed-result.record-owned
           - 2613-cell-occupant-stored-without-share.record-dropped
-          # The gate's own form of one of them, in the same run, as the line to
-          # read the others against.
+          # The gate's own form of each of the five (the record kept), in the
+          # same run, as the lines to read the others against.
           - 2397-fused-fold-borrowed-result
+          - 2133-variant-case-payload-without-share
+          - 1786-closure-call-borrowed-arg.record-kept
+          - 2398-list-update-borrowed-result
+          - 2613-cell-occupant-stored-without-share.record-kept
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
@@ -91,3 +101,29 @@ jobs:
           # so that an empty log is not read as "no rule tells it apart".
           [ "$rc" -eq 0 ] || { echo "the replay itself failed"; exit 1; }
           [ "$n" -ge 4 ] || { echo "fewer than four verdict lines: the replay did not run to its verdicts"; exit 1; }
+      - name: What the compiler's own byte-level check says of the same two modules
+        if: always()
+        run: |
+          set -uo pipefail
+          # crates/almide-anchor-check links none of the compiler: it reads the module's bytes, the bundle and
+          # the record. Built from the tree with no patch applied (the replay takes its patch back).
+          git diff --quiet || { echo "the tree is not as checked out: a patch is still applied"; exit 1; }
+          cargo build -q -p almide-anchor-check || { echo "the byte-level check does not build"; exit 1; }
+          B="${CARGO_TARGET_DIR:-$PWD/target}/debug/almide-anchor-check"
+          n=0
+          for d in "$RUNNER_TEMP"/replay/*.bug; do
+            [ -d "$d" ] || continue
+            name="$(basename "${d%.bug}")"
+            base="${d%.bug}.base"
+            for side in "$base" "$d"; do
+              "$B" "$side/a.anchors.wasm" "$side/a.bundle" "$side/a.anchors" > "$side/anchor-check.out" 2>&1
+              echo "$?" > "$side/anchor-check.rc"
+            done
+            echo "== BYTE-LEVEL CHECK $name: unpatched exit $(cat "$base/anchor-check.rc"); the defect put back exit $(cat "$d/anchor-check.rc") (0: accepted; 1: refused)"
+            echo "   unpatched, its last lines: $(tail -n 2 "$base/anchor-check.out" | cut -c1-300 | tr '\n' ' ')"
+            echo "   the defect put back, its lines that name a refusal: $(grep -m3 -i -E 'recorded events|no recorded event|reject|refus|error' "$d/anchor-check.out" | cut -c1-500 | tr '\n' ' ')"
+            echo "   the defect put back, its last lines: $(tail -n 2 "$d/anchor-check.out" | cut -c1-300 | tr '\n' ' ')"
+            n=$((n + 1))
+          done
+          echo "== modules the byte-level check was asked of: $n pair(s)"
+          [ "$n" -ge 1 ] || { echo "no replayed module was found"; exit 1; }
