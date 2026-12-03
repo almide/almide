@@ -104,6 +104,9 @@ jobs:
       - name: What the compiler's own byte-level check says of the same two modules
         if: always()
         run: |
+          # (the runner's shell stops at a command that answers other than 0: the check's refusal is such an
+          # answer, and it is what this step is here to read)
+          set +e
           set -uo pipefail
           # crates/almide-anchor-check links none of the compiler: it reads the module's bytes, the bundle and
           # the record. Built from the tree with no patch applied (the replay takes its patch back).
@@ -121,7 +124,7 @@ jobs:
             done
             echo "== BYTE-LEVEL CHECK $name: unpatched exit $(cat "$base/anchor-check.rc"); the defect put back exit $(cat "$d/anchor-check.rc") (0: accepted; 1: refused)"
             echo "   unpatched, its last lines: $(tail -n 2 "$base/anchor-check.out" | cut -c1-300 | tr '\n' ' ')"
-            echo "   the defect put back, its lines that name a refusal: $(grep -m3 -i -E 'recorded events|no recorded event|reject|refus|error' "$d/anchor-check.out" | cut -c1-500 | tr '\n' ' ')"
+            echo "   the defect put back, its lines that name a refusal: $(grep -m3 -i -E 'recorded events|no recorded event|reject|refus|error' "$d/anchor-check.out" | cut -c1-700 | tr '\n' ' ')"
             echo "   the defect put back, its last lines: $(tail -n 2 "$d/anchor-check.out" | cut -c1-300 | tr '\n' ' ')"
             n=$((n + 1))
           done
