@@ -1,0 +1,54 @@
+name: Probe — the bounded-memory execution's file, with the files it needs
+# A quick check on its own branch. Not a gate. proofs/GuardPartBounded.v needs
+# nineteen files of the chain and none of the long ones: they are compiled in
+# order, then the file. When a proof of it fails, the helper prints the
+# kernel's message, gives that proof up in a copy and reads on, so that one
+# run shows every failing proof; the job fails unless the file compiles as it
+# is and every statement it prints is closed.
+on:
+  push:
+    branches: [probe/bounded]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: The files the bounded execution needs, and it
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Compile the files it needs, then it
+        run: |
+          set -uo pipefail
+          cd proofs
+          t0=$(date +%s)
+          for f in GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef GuardWasmFrame GuardPathAdequate \
+                   GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardWrites GuardCalleeFirst \
+                   GuardReturnsFirst GuardGlobalLocal GuardCalleeExec GuardPartModExec; do
+            t1=$(date +%s)
+            coqc -Q . AlmideTrust "$f.v" > "$RUNNER_TEMP/$f.log" 2>&1 || { echo "$f.v does not compile:"; tail -n 60 "$RUNNER_TEMP/$f.log"; exit 1; }
+            echo "   $f.v: $(( $(date +%s) - t1 )) s"
+          done
+          echo "== the nineteen files compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+          t1=$(date +%s)
+          mkdir -p "$RUNNER_TEMP/b"
+          python3 -I ../scripts/probe-yardstick/admit_failing.py GuardPartBounded.v "$RUNNER_TEMP/b" -Q "$PWD" AlmideTrust | tee "$RUNNER_TEMP/bounded.log"
+          rc=${PIPESTATUS[0]}
+          echo "== proofs/GuardPartBounded.v: $(( $(date +%s) - t1 )) s; closed statements printed: $(grep -c 'Closed under the global context' "$RUNNER_TEMP/bounded.log")"
+          [ "$rc" -eq 0 ] || exit 1
+          if grep -q 'Axioms:' "$RUNNER_TEMP/bounded.log"; then echo "an assumption is printed"; exit 1; fi
+          [ "$(grep -c 'Closed under the global context' "$RUNNER_TEMP/bounded.log")" -eq 6 ] || { echo "not six closed statements"; exit 1; }
