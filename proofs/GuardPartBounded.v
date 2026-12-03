@@ -63,18 +63,20 @@ Open Scope Z_scope.
 (* ══ WHAT AN INSTRUCTION TOUCHES ═══════════════════════════════════════ *)
 
 (* The bytes `i` reads or writes in `s` are among the first `e`. With too few
-   operands the instruction touches nothing (the step itself then fails). *)
+   operands the instruction touches nothing (the step itself then fails); so
+   does an opcode GuardWindow.v's `width` gives no width (no load and no store
+   an engine has: the reference step reads or writes no byte for it). *)
 Definition in_mem (e : Z) (i : plain) (s : cst) : bool :=
   match i with
   | QLoad op off =>
-      match cstk s with
-      | a :: _ => u32 a + off + (match width op with Some w => w | None => 0 end) <=? e
-      | [] => true
+      match cstk s, width op with
+      | a :: _, Some w => u32 a + off + w <=? e
+      | _, _ => true
       end
   | QStore op off =>
-      match cstk s with
-      | _ :: a :: _ => u32 a + off + (match width op with Some w => w | None => 0 end) <=? e
-      | _ => true
+      match cstk s, width op with
+      | _ :: a :: _, Some w => u32 a + off + w <=? e
+      | _, _ => true
       end
   | QCopy =>
       match cstk s with
