@@ -49,6 +49,17 @@ jobs:
           - 1786-closure-call-borrowed-arg.record-kept
           - 2398-list-update-borrowed-result
           - 2613-cell-occupant-stored-without-share.record-kept
+          # The other seven of the gate's twelve (four the path rule tells apart with
+          # the twin, one a computed value of a global does, two no rule does): no
+          # record of an acquire is in question in them, and the byte-level check is
+          # asked of them all the same, so that its column has no blank.
+          - 1909-from-bytes-additive-fit-test
+          - 2474-copy-within-additive-fit-test
+          - 2475-slice-rows-without-start-floor
+          - 2685-list-take-drop-insert-byte-product
+          - 4476-call-rebinds-global-read-earlier
+          - 2395-value-keys-without-tag-test
+          - 3538-payload-copy-without-credit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/root-tmpdir
