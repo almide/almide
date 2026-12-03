@@ -103,15 +103,19 @@ fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
 /// `<port> <max_in_flight> <request_timeout_ms> <max_body_bytes> <host>` for
 /// `http.serve_with_limits` (C-475) — the host is last, so whatever text it
 /// holds is taken whole and refused by the bind if it is not an address.
-fn bind_operand(a: &str) -> (i64, HttpServerLimits, &str) {
+///
+/// The one-cell form is read as it was before the limits existed: the whole
+/// operand trimmed, so a port with blanks around it is still that port. An
+/// operand that is not the five-cell form is the one-cell form.
+pub(crate) fn bind_operand(a: &str) -> (i64, HttpServerLimits, &str) {
     let mut cells = a.splitn(5, ' ');
-    let port: i64 = cells.next().unwrap_or("").trim().parse().unwrap_or(0);
+    let port = cells.next().unwrap_or("");
     let mut int = || cells.next().and_then(|c| c.parse::<i64>().ok());
-    match (int(), int(), int()) {
-        (Some(in_flight), Some(timeout_ms), Some(body)) => {
+    match (port.parse::<i64>(), int(), int(), int()) {
+        (Ok(port), Some(in_flight), Some(timeout_ms), Some(body)) => {
             (port, HttpServerLimits::of(in_flight, timeout_ms, body), cells.next().unwrap_or(""))
         }
-        _ => (port, HTTP_SERVER_DEFAULT_LIMITS, HTTP_SERVER_DEFAULT_HOST),
+        _ => (a.trim().parse().unwrap_or(0), HTTP_SERVER_DEFAULT_LIMITS, HTTP_SERVER_DEFAULT_HOST),
     }
 }
 

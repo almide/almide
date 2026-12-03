@@ -241,6 +241,36 @@ fn serve_ops_refuse_out_of_order_calls_and_a_bad_port() {
     assert!(m.starts_with("bind failed: "), "{m}");
 }
 
+/// The bind operand as (port, max_in_flight, request_timeout_ms,
+/// max_body_bytes, host).
+fn bound(a: &str) -> (i64, usize, u64, usize, &str) {
+    let (port, limits, host) = host_serve::bind_operand(a);
+    (port, limits.max_in_flight, limits.request_timeout_ms, limits.max_body_bytes, host)
+}
+
+/// The bind op reads two forms: `http.serve`'s port alone, with whatever
+/// blanks surround it, and `http.serve_with_limits`'s five cells (C-475). A
+/// port read as 0 would bind a port the caller did not name, and the server
+/// would wait on it for a request nobody can send.
+#[test]
+fn the_bind_operand_is_a_port_alone_or_a_port_three_limits_and_a_host() {
+    let default = (64, 30_000, 1 << 20, "0.0.0.0");
+    for (a, port) in [("8080", 8080), (" 8080 ", 8080), ("8080\n", 8080), ("", 0), ("x", 0), ("99999", 99999)] {
+        assert_eq!(bound(a), (port, default.0, default.1, default.2, default.3), "{a:?}");
+    }
+    assert_eq!(bound("8080 2 500 16 127.0.0.1"), (8080, 2, 500, 16, "127.0.0.1"));
+    // The limits' floors are the native server's: 1, 1 and 0.
+    assert_eq!(bound("8080 0 -5 -1 ::1"), (8080, 1, 1, 0, "::1"));
+    // The host is the rest of the operand, blanks and all; the bind refuses it.
+    assert_eq!(bound("8080 2 500 16 a b "), (8080, 2, 500, 16, "a b "));
+    assert_eq!(bound("8080 2 500 16 "), (8080, 2, 500, 16, ""));
+    // Fewer cells than five, or a limit that is not a number: not the five-cell
+    // form, so no port is read out of it.
+    for a in ["8080 2 500", "8080 2 x 16 127.0.0.1", " 8080 2 500 16 127.0.0.1"] {
+        assert_eq!(bound(a), (0, default.0, default.1, default.2, default.3), "{a:?}");
+    }
+}
+
 /// A PUT whose answer is read to the close, then a GET left unanswered
 /// (its reply carries unparsable cells).
 fn put_then_get(port: u16) -> std::io::Result<Vec<u8>> {
