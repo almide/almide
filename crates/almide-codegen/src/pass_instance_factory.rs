@@ -47,7 +47,7 @@ use almide_lang::types::Ty;
 use super::pass::{NanoPass, PassResult, Target};
 
 #[derive(Debug)]
-pub struct InstanceFactoryPass;
+pub(crate) struct InstanceFactoryPass;
 
 impl NanoPass for InstanceFactoryPass {
     fn name(&self) -> &str { "InstanceFactory" }
