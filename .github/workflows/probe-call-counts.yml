@@ -133,7 +133,7 @@ jobs:
         env:
           CALL_ONLY: "1"
           # the modules probe-call-runs.yml's run listed a function of (and the one a preview listed)
-          CALL_LABELS: "examples_raytracer|spec_wasm_cross_assign_nested_call_release|spec_wasm_cross_deep_eq_nested_distinct"
+          CALL_LABELS: "examples_raytracer|spec_wasm_cross_assign_nested_call_release|spec_wasm_cross_deep_eq_nested_distinct|spec_wasm_cross_result_option_call_payload_return|spec_wasm_cross_list_cross_module_variant"
           # a statement's own limit: the slowest of the 233 answered before took the kernel 1,037 s
           RUN_GOAL_SECONDS: "2400"
         run: |
