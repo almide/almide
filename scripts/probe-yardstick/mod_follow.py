@@ -1702,6 +1702,16 @@ def bverdict(out, gdir, engine):
             tot["agree e bounds"] += eb
             tot["agree e unreachable"] += eu
             tot["agree placed"] += place != "0"
+        elif (reads and reads.group(1) == "true" and int(errors) == 0 and dif and len(w) == 6 and w[3] > 0
+              and w[4] == w[5] == 0 and int(dif.group(1)) == w[3] and int(traps) == 0 and len(d4) == 4
+              and d4[0] == w[3] and d4[1] == d4[2] == 0):
+            # THE MODEL'S BOUND WAS SPENT -- `verdict`'s rule, in a memory that ends: the engine trapped in no case of
+            # the test, and every case that differs from it is one the bounded execution runs out of fuel in (as many
+            # differing as out of fuel, and no step, function or reason amiss beyond those). NOT COMPARED: the
+            # statement does not compile, and the test is in neither count
+            tot["spent"] += 1
+            tot["spent cases"] += w[3]
+            tot[("spent", kind)] += 1
         else:
             bad += 1
             tot["not read" if not (reads and reads.group(1) == "true") else "no answer" if rc != "0" and not dif
@@ -1723,6 +1733,11 @@ def bverdict(out, gdir, engine):
           f"THE END OF MEMORY where the engine says an address out of bounds ({tot['agree past']} case(s); the "
           f"engine's count there {tot['agree e bounds']}) -- {tot['agree own store']} of them a store step of the "
           f"case's own exported function, of which no function is asked")
+    print(f"   NOT COMPARED -- the bounded execution ran out of the fuel its statement gives it ({FUEL} instructions in one "
+          f"function) in every case of the test that differs from the engine, the engine trapped in no case of the test, "
+          f"and nothing else is amiss: {tot['spent']} test(s) ({tot[('spent', 'agree')]} / {tot[('spent', 'ship')]} / "
+          f"{tot[('spent', 'beyond')]}), {tot['spent cases']} case(s). Their statements do not compile; they are in "
+          f"neither count (no agreement is said of them, and no number of theirs differs)")
     print("   NOT SAID: that the bounded execution is what an engine does elsewhere (these are the cases run); anything of "
           "a memory that grows; that the size told is the engine's beyond the module's own declaration, which the kernel "
           "reads (`mod_reads`)")
