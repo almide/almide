@@ -74,6 +74,25 @@ pub(crate) fn build_globals(
     (global_map, global_decls, init_lets)
 }
 
+/// The globals no statement ever writes again: every top-level `let` (never
+/// a `var`), under its declaration and under each use-site alias. Main's
+/// prelude stores one once and nothing releases it while the program runs
+/// (the live-heap measurement's release at the end of `main` aside), so the
+/// block it holds, and every block that one holds, outlives any frame that
+/// reads it (#5004: the witness reads a `!` over one as a view).
+pub(crate) fn frozen_globals(ir: &IrProgram) -> HashSet<GVar> {
+    let mut frozen: HashSet<GVar> = HashSet::new();
+    for (space, lets) in
+        std::iter::once((0, &ir.top_lets)).chain(ir.modules.iter().enumerate().map(|(i, m)| (i as u32 + 1, &m.top_lets)))
+    {
+        frozen.extend(lets.iter().filter(|tl| !tl.mutable).map(|tl| (space, tl.var)));
+    }
+    let (_info, alias, _off) = almide_ir::top_let_storage::build_global_tables_spaced(ir);
+    let uses: Vec<GVar> = alias.iter().filter(|(_, decl)| frozen.contains(decl)).map(|(&use_g, _)| use_g).collect();
+    frozen.extend(uses);
+    frozen
+}
+
 /// The callable-fn flattening (entry fns + module fns under qualified
 /// names, Hole-bodied surfaces excluded) — split from emit_program. The
 /// third field is the fn's variable SPACE (0 = entry program, i+1 =
