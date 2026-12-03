@@ -276,7 +276,7 @@ names = 38
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::MODULE_DESCRIPTIONS::table"
 class = "legacy"
-names = 49
+names = 50
 
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::comparison_operator_of::or-pattern"
@@ -381,7 +381,7 @@ names = 5
 [[site]]
 id = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS::table"
 class = "legacy"
-names = 49
+names = 50
 
 [[site]]
 id = "crates/almide-ir/src/fusion.rs::TOTAL_MODULES::table"
@@ -416,7 +416,7 @@ names = 6
 [[site]]
 id = "crates/almide-mir/src/host_ops.rs::CAP_MODULES::table"
 class = "legacy"
-names = 14
+names = 15
 
 [[site]]
 id = "crates/almide-mir/src/lower/binds_p2_c.rs::seed_call_module_heap_read_shape::or-pattern"
@@ -721,7 +721,7 @@ names = 25
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::BUNDLED_MODULES::table"
 class = "legacy"
-names = 49
+names = 50
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::RUNTIME_BACKED_TYPES::table"
@@ -731,7 +731,7 @@ names = 1
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::STDLIB_MODULES::table"
 class = "legacy"
-names = 43
+names = 44
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::TIER1_ALWAYS_ACCESSIBLE::table"
@@ -1008,7 +1008,7 @@ names = 5
 [[site]]
 id = "crates/almide-wasm/src/whitelist.rs::HTTP_SERVE_SUM::table"
 class = "legacy"
-names = 5
+names = 6
 
 [[site]]
 id = "crates/almide-wasm/src/whitelist.rs::MATH_VERIFIED::table"
