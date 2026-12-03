@@ -95,6 +95,13 @@ jobs:
           save-if: false
           workspaces: "."
           prefix-key: "trust-spine"
+      - name: Build the compiler's own byte-level check, from the tree as checked out
+        # crates/almide-anchor-check links none of the compiler: it reads a module's bytes, its bundle and its
+        # record. Built before any replay puts a patch in the tree, and kept.
+        run: |
+          cargo build -q -p almide-anchor-check
+          cp "${CARGO_TARGET_DIR:-$PWD/target}/debug/almide-anchor-check" "$RUNNER_TEMP/anchor-check"
+          git status --short | head -5
       - name: Replay this form and print what the four rules say
         env:
           VARIANT: ${{ matrix.variant }}
@@ -119,11 +126,10 @@ jobs:
           # answer, and it is what this step is here to read)
           set +e
           set -uo pipefail
-          # crates/almide-anchor-check links none of the compiler: it reads the module's bytes, the bundle and
-          # the record. Built from the tree with no patch applied (the replay takes its patch back).
-          git diff --quiet || { echo "the tree is not as checked out: a patch is still applied"; exit 1; }
-          cargo build -q -p almide-anchor-check || { echo "the byte-level check does not build"; exit 1; }
-          B="${CARGO_TARGET_DIR:-$PWD/target}/debug/almide-anchor-check"
+          # the check built before the replay (the step above), asked of the two modules the replay emitted
+          B="$RUNNER_TEMP/anchor-check"
+          [ -x "$B" ] || { echo "the byte-level check was not built"; exit 1; }
+          echo "   tracked files that differ from the checkout after the replay (none is read here): $(git diff --name-only | tr '\n' ' ')"
           n=0
           for d in "$RUNNER_TEMP"/replay/*.bug; do
             [ -d "$d" ] || continue
