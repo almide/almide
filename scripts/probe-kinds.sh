@@ -53,6 +53,11 @@
 # the modules answered. That is printed. Within a family the statements are asked in the order of their
 # numbers.
 #
+# CALL_ONLY=1: only family (4) is written and asked, with the whole clock (a run that spreads it over
+# several jobs: the family alone takes the kernel some forty hours over the kept modules). CALL_SHARD=<i>/<n>:
+# of its statements, only those whose number leaves i when divided by n are asked here; the sums then say
+# how many statements were another job's.
+#
 # Needs coqc, and the proof files compiled where the two steps before left them.
 set -u
 cd "$(dirname "$0")/.."
@@ -77,10 +82,13 @@ export LIMIT_KIND="${KIND_GOAL_SECONDS:-120}"
 # them itself (kind_goals.py --heap; proofs/GuardPartOnce.v's `own_trio_heap`), and no number is compared with
 # a statement of the routines (there is none).
 mkdir -p "$OUT/run" "$OUT/kind" "$OUT/ref" "$OUT/call" "$OUT/part"
-python3 -I "$YARD/run_goals.py" "$OUT/prov" "$OUT/run" | sed 's/^/   /' || exit 1
-if [ -n "${KIND_HEAP:-}" ]; then
+if [ -n "${CALL_ONLY:-}" ]; then
+  : # the first two families are neither written nor asked
+elif [ -n "${KIND_HEAP:-}" ]; then
+  python3 -I "$YARD/run_goals.py" "$OUT/prov" "$OUT/run" | sed 's/^/   /' || exit 1
   python3 -I "$YARD/kind_goals.py" "$OUT/prov" - "$OUT/kind" --heap "$ROOT/scripts/probe-path-rule" "$KIND_HEAP" | sed 's/^/   /' || exit 1
 else
+  python3 -I "$YARD/run_goals.py" "$OUT/prov" "$OUT/run" | sed 's/^/   /' || exit 1
   [ -s "$OUT/part/index.tsv" ] || { echo "$OUT/part/index.tsv is not there: no statement of the routines was written in this job"; exit 1; }
   python3 -I "$YARD/kind_goals.py" "$OUT/prov" "$OUT/part" "$OUT/kind" | sed 's/^/   /' || exit 1
 fi
@@ -103,9 +111,23 @@ thirds() {
   find "$OUT/ref" -maxdepth 1 -name 'RW_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 }
 fourths() {
-  find "$OUT/call" -maxdepth 1 -name 'CW_*.v' | sort | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
+  find "$OUT/call" -maxdepth 1 -name 'CW_*.v' | sort \
+    | awk -v s="${CALL_SHARD:-0/1}" 'BEGIN { split(s, a, "/") } { n = $0; sub(/.*CW_0*/, "", n); sub(/\.v$/, "", n); if ((n + 0) % a[2] == a[1] + 0) print }' \
+    | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 }
 export -f one every thirds fourths
+
+if [ -n "${CALL_ONLY:-}" ]; then
+  python3 -I "$YARD/call_goals.py" "$OUT/prov" "$OUT/call" | sed 's/^/   /' || exit 1
+  t0=$(date +%s)
+  timeout "$BUDGET" bash -c fourths; trc4=$?
+  echo "== the kernel answered in $(( $(date +%s) - t0 )) s (the step's clock: $BUDGET s$([ "$trc4" -eq 124 ] && echo '; IT RAN OUT: the statements not answered are counted so below'); only the fourth family was asked, of its statements those of job ${CALL_SHARD:-0/1})"
+  python3 -I "$YARD/call_verdicts.py" "$OUT/call"; crc=$?
+  ( cd "$OUT" && tar -czf call-answers.tgz --exclude='*.v' --exclude='*.vo' --exclude='*.vok' --exclude='*.vos' --exclude='*.glob' --exclude='.*.aux' call ) || exit 1
+  echo "   call-answers.tgz: $(du -k "$OUT/call-answers.tgz" | cut -f1) KB"
+  echo "$crc" > "$OUT/kind-verdicts.rc"
+  exit 0
+fi
 
 t0=$(date +%s)
 timeout "$BUDGET" bash -c every; trc=$?

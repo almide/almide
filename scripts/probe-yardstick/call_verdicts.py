@@ -11,11 +11,15 @@ was read. Every number below is a sum over those statements of what the kernel p
 runs nothing and classifies nothing (it reads, of each function of the list, whether the module exports it:
 the list of the exports is the kernel's own print).
 
+CALL_SHARD=<i>/<n> in the environment: the statements whose number does not leave i when divided by n were
+another job's; they are counted so and are in no sum (scripts/probe-kinds.sh asked this job's alone).
+
 Exit 1: a statement that compiled stands on an assumption or printed no list; more functions of a module ran
 than its first test let through (two numbers of one statement at odds); or statements were asked and none
 answered.
 """
 import collections
+import os
 import re
 import sys
 
@@ -31,7 +35,12 @@ def main():
         rows = [line.rstrip("\n").split("\t") for line in open(f"{call}/index.tsv", encoding="utf-8")]
     except OSError:
         rows = []
+    part = os.environ.get("CALL_SHARD", "")
+    this, parts = (int(x) for x in part.split("/")) if part else (0, 1)
     for goal, label, _pv in rows:
+        if int(goal.split("_")[1]) % parts != this:
+            tot["another job's"] += 1
+            continue
         tot["asked"] += 1
         try:
             rc, secs = open(f"{call}/{goal}.rc", encoding="utf-8").read().split()
@@ -74,6 +83,9 @@ def main():
     print("== A CALLER'S EXECUTION THROUGH ITS CALLEES, COMPUTED (proofs/GuardPartCallRun.v's `call_runs` and "
           "`call_runs_closed`, of proofs/GuardPartTrailCall.v's `own_call_chain`; scripts/probe-yardstick/call_goals.py, "
           "call_verdicts.py)")
+    if parts > 1:
+        others = tot["another job's"]
+        print(f"   THIS IS JOB {this} OF {parts}: {others} statement(s) were another job's and are in no sum below")
     print(f"   statements asked {tot['asked']} (one per module whose statement of the fifth rule states a proposition); "
           f"COUNTED {tot['answered']} (compiled, the list read, `Print Assumptions closed`: Closed under the global "
           f"context); not answered {tot['not answered']}"
