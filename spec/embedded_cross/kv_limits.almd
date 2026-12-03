@@ -117,10 +117,14 @@ effect fn main() -> Unit = {
   println("written without a time, it stays: ${kv.get(brief, "b")!}")
   kv.set(brief, "b", "3")!
   env.sleep_ms(120)
-  // an update of an expired key starts from none: some("fresh")
-  println("an update of an expired key starts from none: ${kv.update(
+  let renewed = kv.update(
     brief,
     "b",
-    (cur) => some(option.unwrap_or(cur, "fresh")),
-  )!}")
+    (cur) => match cur {
+      some(v) => some(v),
+      none => some("fresh"),
+    },
+  )!
+  // an update of an expired key starts from none: some("fresh")
+  println("an update of an expired key starts from none: ${renewed}")
 }
