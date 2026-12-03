@@ -134,13 +134,22 @@ struct HttpServerClock {
 impl HttpServerClock {
     /// The head's clock and the body's, both counted from `accepted`.
     fn for_request(accepted: std::time::Instant, limits: &HttpServerLimits) -> (HttpServerClock, HttpServerClock) {
-        let total = accepted + std::time::Duration::from_millis(limits.request_timeout_ms);
-        let head = accepted + std::time::Duration::from_millis(limits.header_timeout_ms);
+        let total = http_server_after(accepted, limits.request_timeout_ms);
+        let head = http_server_after(accepted, limits.header_timeout_ms);
         let body = HttpServerClock { at: total, late: 503 };
         // A request timeout shorter than the header deadline governs the head too.
         let head = if head < total { HttpServerClock { at: head, late: 408 } } else { body };
         (head, body)
     }
+}
+
+/// `ms` milliseconds after `from`, as a deadline. A `ServeLimits` carries any
+/// Int, and an `Instant` plus a span the clock cannot name panics (a clock
+/// counted in nanoseconds holds some 580 years): such a deadline is a year
+/// away instead, which no request outlives.
+pub fn http_server_after(from: std::time::Instant, ms: u64) -> std::time::Instant {
+    let far = std::time::Duration::from_secs(60 * 60 * 24 * 365);
+    from.checked_add(std::time::Duration::from_millis(ms)).or_else(|| from.checked_add(far)).unwrap_or(from)
 }
 
 /// Why a request was not handed to the handler: a connection closed or
@@ -720,6 +729,11 @@ fn http_server_read_headers(
     }
 }
 
+/// What a declared body is given before its first byte: 64 KiB. The rest
+/// grows with the bytes received, so a connection that declares the largest
+/// body the limits admit and sends none of it holds no more than this.
+const HTTP_SERVER_BODY_ROOM: usize = 64 * 1024;
+
 /// The body the framing declares, bounded by `max_body`.
 fn http_server_read_body(
     reader: &mut std::io::BufReader<std::net::TcpStream>,
@@ -738,7 +752,10 @@ fn http_server_read_body(
     if n > max_body as u64 {
         return Err(HttpServerReject::Status(413));
     }
-    let mut body = std::vec::Vec::with_capacity(n as usize);
+    // Room for what the client sent, not for what it declared: `max_body` is
+    // whatever a program wrote in `ServeLimits.max_body_bytes`, and a length
+    // is only the client's word until its bytes arrive.
+    let mut body = std::vec::Vec::with_capacity((n as usize).min(HTTP_SERVER_BODY_ROOM));
     http_server_exact(reader, clock, n as usize, &mut body)?;
     Ok(body)
 }

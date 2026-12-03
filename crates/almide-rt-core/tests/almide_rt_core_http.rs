@@ -703,6 +703,36 @@ fn a_short_body_is_400_and_a_stalled_one_is_503() {
     assert_eq!(status_line(&stalled), "HTTP/1.1 503 Service Unavailable");
 }
 
+/// A declared length is the client's word until its bytes arrive. With the
+/// largest `max_body_bytes` a program may write (`ServeLimits`, any Int), a
+/// request that declares 2^62 bytes and sends none of them is given a small
+/// buffer and the request timeout's 503. Room for the whole declared length,
+/// asked for before the first byte, is an allocation no machine grants: it
+/// ended the process, and one request head was enough.
+#[test]
+fn a_declared_body_that_never_arrives_is_given_no_room_for_its_length() {
+    let limits = server::HttpServerLimits { max_body_bytes: usize::MAX, request_timeout_ms: 300, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let stalled = exchange(
+        b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 4611686018427387904\r\n\r\n",
+        false,
+        limits,
+        |_, r| panic!("the handler saw {r:?}"),
+    );
+    assert_eq!(status_line(&stalled), "HTTP/1.1 503 Service Unavailable");
+    // A body past the first room still arrives whole: 200 KiB over a 64 KiB start.
+    let big = exchange(BIG_BODY_REQUEST.as_slice(), false, limits, |conn, (_, _, body, _)| {
+        server::http_server_write(conn, 200, &[], body.len().to_string()).expect("written")
+    });
+    assert!(big.ends_with("\r\n\r\n204800"), "{:?}", &big[..big.len().min(200)]);
+}
+
+/// A POST of 200 KiB of `x`.
+static BIG_BODY_REQUEST: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+    let mut raw = b"POST /big HTTP/1.1\r\nHost: a\r\nContent-Length: 204800\r\n\r\n".to_vec();
+    raw.extend(std::iter::repeat_n(b'x', 204_800));
+    raw
+});
+
 #[test]
 fn a_response_after_the_request_timeout_is_503() {
     let limits = server::HttpServerLimits { max_body_bytes: 1 << 20, request_timeout_ms: 200, ..server::HTTP_SERVER_DEFAULT_LIMITS };
