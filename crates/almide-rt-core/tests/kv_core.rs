@@ -177,6 +177,62 @@ fn the_thread_holding_a_key_takes_it_again() {
     assert_eq!(t.size("s"), (0, 0), "nothing is left counted");
 }
 
+/// An update of an absent key that never comes back (its function aborted
+/// under a contained handler) keeps a cell no limit counts: not a stored key,
+/// so `size` is (0, 0). A request that names a new key each time would leave
+/// one behind each time. A store holds at most `max_keys` of them; past
+/// that, the ones whose hold ran out are dropped and their late commit is
+/// refused.
+#[test]
+fn updates_of_absent_keys_that_never_come_back_are_bounded_by_max_keys() {
+    let t = AlmideKvTables::new();
+    // 4 keys at most, and a hold of 80 ms.
+    let l = limits("4,16,16,1024,0,80");
+    for key in ["a", "b", "c", "d"] {
+        assert_eq!(t.begin("s", key, &l).expect("taken"), None);
+    }
+    assert_eq!((t.held("s"), t.size("s")), (4, (0, 0)), "four cells, none of them a stored key");
+    // A fifth absent key while the four are within their hold: refused, and
+    // nothing is added.
+    assert_eq!(t.begin("s", "e", &l), Err(ALMIDE_KV_ERR_KEYS.to_string()));
+    assert_eq!(t.held("s"), 4);
+    // A key one of them holds is taken again by its holder, and a write of a
+    // key is a write as before: neither is one more held cell.
+    assert_eq!(t.begin("s", "a", &l).expect("taken again"), None);
+    t.put("s", "z", "1", &l).expect("a stored key within max_keys");
+    assert_eq!((t.held("s"), t.size("s")), (4, (1, 2)));
+    // Past the hold the four are dropped to make room for the one that asks.
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(t.begin("s", "e", &l).expect("taken"), None);
+    assert_eq!(t.held("s"), 1);
+    // The update that held `b` comes back late: its key is no longer held.
+    assert_eq!(t.commit("s", "b", Some("late"), &l), Err(ALMIDE_KV_ERR_HOLD.to_string()));
+    assert_eq!(t.get("s", "b"), None);
+    t.commit("s", "e", Some("1"), &l).expect("the update kept its key");
+    assert_eq!((t.held("s"), t.size("s")), (0, (2, 4)));
+}
+
+/// The bound is on held cells with no value only: a store full of stored
+/// keys still answers `take` and a no-op `update` of an absent key, and an
+/// update of a stored key holds no extra cell.
+#[test]
+fn a_full_store_still_takes_and_updates_an_absent_key() {
+    let t = AlmideKvTables::new();
+    let l = limits("2,4,8,64,0,30000");
+    t.put("s", "a", "1", &l).expect("the first key");
+    t.put("s", "b", "2", &l).expect("the second key");
+    assert_eq!(t.begin("s", "c", &l).expect("taken"), None);
+    assert_eq!(t.held("s"), 1);
+    t.commit("s", "c", None, &l).expect("the update kept its key");
+    assert_eq!(t.begin("s", "a", &l).expect("taken").as_deref(), Some("1"));
+    assert_eq!(t.held("s"), 0, "a stored key under update is no held cell");
+    t.abandon("s", "a");
+    assert_eq!((t.held("s"), t.size("s")), (0, (2, 4)));
+    // A store that admits no key admits no update of one.
+    let closed = limits("0,4,8,64,0,30000");
+    assert_eq!(t.begin("none", "k", &closed), Err(ALMIDE_KV_ERR_KEYS.to_string()));
+}
+
 // ── ADR-0040 D1: every write is held to its handle's limits ──
 
 #[test]

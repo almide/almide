@@ -29,6 +29,15 @@
 // waits. That makes an update linearizable per key with its function called
 // exactly once: N threads each adding 1 leave N.
 //
+// AN UPDATE THAT NEVER COMES BACK IS BOUNDED TOO. An update of an absent key
+// holds a cell with no value until it commits, and one whose function aborted
+// under a contained handler never does. Such a cell is no stored key, so
+// `max_keys` and `max_bytes` do not see it; left alone, a request that names a
+// new key and aborts its update would leave one behind each time. So a store
+// holds at most `max_keys` of them: at that number the ones whose hold ran out
+// are dropped (their update is over, as far as the store can tell), and an
+// update of one more absent key is refused if none did.
+//
 // THE WAIT IS BOUNDED (ADR-0040 D4). A key is held for at most the taker's
 // `max_update_ms`. Past that, the next writer takes it over, and the late
 // `commit` of the thread that held it is refused: its update never happened,
@@ -225,6 +234,19 @@ impl AlmideKvKeys {
         }
     }
 
+    /// How many cells hold no value: absent keys an update took and has not
+    /// given back.
+    fn held(&self) -> usize {
+        self.cells.len() - self.stored
+    }
+
+    /// Drops every cell with no value whose hold ran out at `now`: updates
+    /// of absent keys that never came back. A commit that arrives after this
+    /// finds the key no longer held and is refused.
+    fn sweep_holds(&mut self, now: std::time::Instant) {
+        self.cells.retain(|_, c| c.value.is_some() || c.updating.is_some_and(|(_, until)| until > now));
+    }
+
     /// Whether `me` still holds `key`: false once another writer took it
     /// over.
     fn holds(&self, key: &str, me: std::thread::ThreadId) -> bool {
@@ -356,7 +378,10 @@ impl AlmideKvTables {
     /// Takes `key` for an update and answers the value stored (none = absent
     /// or past its time). Waits, within the holder's hold, while another
     /// thread updates the key. Refused for a key longer than `limits` admit:
-    /// the update could never store at it.
+    /// the update could never store at it. Refused for an absent key when
+    /// `max_keys` absent keys are already held by updates still within their
+    /// hold: a held key with no value is a cell the limits do not count, and
+    /// an update that never comes back keeps it.
     pub fn begin(&self, id: &str, key: &str, limits: &AlmideKvLimits) -> Result<Option<String>, String> {
         if key.len() > limits.max_key_bytes {
             return Err(ALMIDE_KV_ERR_KEY.to_string());
@@ -377,6 +402,12 @@ impl AlmideKvTables {
                 Ok(cell.value.clone())
             }
             None => {
+                if keys.held() >= limits.max_keys {
+                    keys.sweep_holds(now);
+                }
+                if keys.held() >= limits.max_keys {
+                    return Err(ALMIDE_KV_ERR_KEYS.to_string());
+                }
                 keys.cells.insert(key.to_string(), AlmideKvCell { value: None, expires: None, updating: Some((me, until)) });
                 Ok(None)
             }
@@ -427,6 +458,12 @@ impl AlmideKvTables {
         keys.release(key, false);
         drop(keys);
         store.freed.notify_all();
+    }
+
+    /// How many absent keys of store `id` an update holds: cells with no
+    /// value, which `max_keys` bounds on their own count.
+    pub fn held(&self, id: &str) -> usize {
+        self.existing(id).map_or(0, |store| store.lock().held())
     }
 
     /// How many keys of store `id` hold a value, and the bytes of those keys
