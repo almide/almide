@@ -62,8 +62,8 @@ use crate::ast::{Attribute, Decl, ExternAttr, Span};
 use almide_base::intern::Sym;
 
 /// What a fn declaration reaches of the runtime boundary (E085 outside the
-/// stdlib): an attribute only the stdlib declares, or a wasm import from the
-/// embedded host's own module (`extern_abi::HOST_IMPORT_MODULE` — the entry
+/// stdlib): an attribute only the stdlib declares, or a wasm import from one
+/// of the hosts' own modules (`extern_abi::is_host_import_module` — the entry
 /// points the compiler's own calls go through).
 enum RuntimeReach<'a> {
     Attr(&'a Attribute),
@@ -77,7 +77,7 @@ impl<'a> RuntimeReach<'a> {
             .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record"));
         let host_import = extern_attrs
             .iter()
-            .find(|a| a.target.as_str() == "wasm" && a.module.as_str() == almide_lang::types::extern_abi::HOST_IMPORT_MODULE);
+            .find(|a| a.target.as_str() == "wasm" && almide_lang::types::extern_abi::is_host_import_module(a.module.as_str()));
         attr.map(RuntimeReach::Attr).or(host_import.map(RuntimeReach::HostImport))
     }
 
@@ -85,7 +85,7 @@ impl<'a> RuntimeReach<'a> {
         match self {
             RuntimeReach::Attr(attr) => format!("@{} on fn '{}' outside the stdlib", attr.name, fn_name),
             RuntimeReach::HostImport(import) => format!(
-                "@extern(wasm) on fn '{fn_name}' imports `{}.{}`, an entry point of the embedded host, outside the stdlib",
+                "@extern(wasm) on fn '{fn_name}' imports `{}.{}`, an entry point of the host, outside the stdlib",
                 import.module, import.function
             ),
         }
@@ -95,10 +95,10 @@ impl<'a> RuntimeReach<'a> {
         let attr = match self {
             RuntimeReach::Attr(attr) => attr,
             RuntimeReach::HostImport(_) => {
-                return "the `almide` import module is where the embedded host serves the compiler's own calls (every fs, net, \
-                        process and kv operation goes through it), so a declaration of your own would call the host with \
-                        operands no checked call wrote. Call the stdlib module that owns the operation instead; an import \
-                        from a host of your own takes another module name"
+                return "`almide` and the interfaces of its namespace (`almide:…`) are where the hosts serve the compiler's own \
+                        calls (every fs, net, process and kv operation goes through them), so a declaration of your own \
+                        would call the host with operands no checked call wrote. Call the stdlib module that owns the \
+                        operation instead; an import from a host of your own takes another module name"
                     .to_string();
             }
         };

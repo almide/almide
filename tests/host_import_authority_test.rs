@@ -2,7 +2,9 @@
 //!
 //! The embedded host (`almide run --target wasm`) serves the compiler's own
 //! calls on the import module `almide`: `almide.fs_call` carries every fs,
-//! net, process and kv operation as an op number and two texts. A program
+//! net, process and kv operation as an op number and two texts. Beside it the
+//! hosts serve interfaces of the same namespace (`almide:process/spawn`, the
+//! subprocess entry a stock artifact carries). A program
 //! that declared that import itself would call the host with operands no
 //! checked call wrote. For `kv` the operand is the handle as a text, so the
 //! opaque `KvStore` and `KvSecrets` (E033, ADR-0040 D2) would not stand
@@ -46,6 +48,13 @@ fn a_program_cannot_import_the_embedded_hosts_own_entry_points() {
         ("fs_call", format!("{FS_CALL}\nfn main() -> Unit = println(\"x\")\n"), "almide.fs_call"),
         ("println", "@extern(wasm, \"almide\", \"println\")\nfn out(s: String, n: Bool) -> Unit\n\nfn main() -> Unit = println(\"x\")\n".to_string(), "almide.println"),
         ("exit", "@extern(wasm, \"almide\", \"exit\")\nfn leave(code: Bool) -> Unit\n\nfn main() -> Unit = println(\"x\")\n".to_string(), "almide.exit"),
+        // The subprocess entry a stock artifact carries, an interface of the same namespace.
+        (
+            "process_spawn",
+            "@extern(wasm, \"almide:process/spawn\", \"call\")\nfn spawn(op: Bool, a: Region, b: Region, ret: String) -> Unit\n\nfn main() -> Unit = println(\"x\")\n".to_string(),
+            "almide:process/spawn.call",
+        ),
+        ("fan_interface", "@extern(wasm, \"almide:fan\", \"par\")\nfn par(n: Int) -> Int\n\nfn main() -> Unit = println(\"x\")\n".to_string(), "almide:fan.par"),
         // A name the host does not serve is refused too: the module is the host's.
         ("unknown_name", "@extern(wasm, \"almide\", \"anything\")\nfn other(n: Int) -> Int\n\nfn main() -> Unit = println(\"x\")\n".to_string(), "almide.anything"),
         // A fn bound on both legs, with a body for the legs that have no import.
@@ -60,7 +69,7 @@ fn a_program_cannot_import_the_embedded_hosts_own_entry_points() {
             let (ok, out) = check_single(name, &src, target);
             assert!(!ok, "{name} {target:?}: the import checked:\n{out}");
             assert!(out.contains("E085"), "{name} {target:?}: expected E085, got:\n{out}");
-            assert!(out.contains(&format!("imports `{import}`, an entry point of the embedded host, outside the stdlib")), "{name} {target:?}:\n{out}");
+            assert!(out.contains(&format!("imports `{import}`, an entry point of the host, outside the stdlib")), "{name} {target:?}:\n{out}");
         }
     }
 }
@@ -84,7 +93,7 @@ fn a_dependency_cannot_import_them_either() {
 /// is for, and checks as before.
 #[test]
 fn an_import_from_another_module_checks() {
-    for module in ["sys", "env", "js", "almide_host", "Almide"] {
+    for module in ["sys", "env", "js", "almide_host", "almidex:process/spawn", "Almide", "my:almide/spawn"] {
         let src = format!("@extern(wasm, \"{module}\", \"log\")\nfn log(n: Int) -> Unit\n\nfn main() -> Unit = println(\"x\")\n");
         let (ok, out) = check_single(&format!("other_{module}"), &src, &[]);
         assert!(ok, "an import from `{module}` must check:\n{out}");
