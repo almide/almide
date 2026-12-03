@@ -110,8 +110,10 @@ test "kv.secrets and kv.set_secret, kv.get_secret: a Secret goes in and comes ou
 
 test "kv.delete_secret and kv.take_secret" {
   kv.set_secret(tokens, "a", secret.new("1"))!
-  kv.delete_secret(tokens, "a")!
+  assert_eq(kv.delete_secret(tokens, "a"), ok(()))
   assert_eq(revealed(kv.get_secret(tokens, "a")!), "(none)")
+  // An absent key: nothing happens, and that is ok.
+  assert_eq(kv.delete_secret(tokens, "a"), ok(()))
   kv.set_secret(tokens, "b", secret.new("2"))!
   assert_eq(revealed(kv.take_secret(tokens, "b")!), "2")
   assert_eq(revealed(kv.take_secret(tokens, "b")!), "(none)")
