@@ -650,6 +650,8 @@ fn log(buf: Region) -> Unit = _
 
 `@extern(wasm)` と `@extern(rust)` を両方持つ束縛（#4353）では、どちらのホストも同じ位置に同じ二つの値を受け取る。wasm では Region 引数が `(base, len)` の import に分けられ、ネイティブ側の束縛は wasm には無関係。
 
+import のモジュール名 `almide` は、埋め込みホスト（`almide run --target wasm`）がコンパイラ自身の呼び出しを受ける名前である（`almide.fs_call` が fs・net・process・kv のすべての操作を運ぶ）。stdlib の外で `@extern(wasm, "almide", …)` と書くと E085 で断られる。検査を通った呼び出しが書いていない引数でホストを呼べてしまうためで、アプリケーションでも依存パッケージでも同じである。ほかのモジュール名（`sys`、`env`、`js` など）は自由に使える。テスト: `tests/host_import_authority_test.rs`。
+
 ### 11.2 `@extern(c, …)` の型
 
 `@extern(c, "lib", "f")` は `extern "C"` ブロックと安全なラッパを生成する。C を渡れる型は閉じた表（`almide_lang::types::extern_abi`）で、チェッカとレンダラが同じ表を読む。
