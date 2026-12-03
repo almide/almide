@@ -45,6 +45,7 @@ type KvLimits = {
 - An entry past its `ttl_ms` is absent to every read, and a store drops what has expired before it calls itself full. The time is that of the handle the entry was written through; a write restarts it.
 - The limits belong to the handle, not to the store. Only the owning package makes handles (D2), so it decides them, and there is no "first registration wins" for two modules to race on.
 - A negative bound is 0 (nothing fits). It never wraps into a large one.
+- An update of an absent key holds that key, with no value, until it commits; one whose function aborted under a contained handler never does. A held key with no value is no stored key, so `max_keys` and `max_bytes` do not count it, and a request that names a new key and aborts its update would leave one behind each time. So a store holds at most `max_keys` of them: at that number the ones past their `max_update_ms` (D4) are dropped, their late commit refused, and if none is past it an `update`, `incr` or `take` of one more absent key is `kv: the store is full (max_keys)` before it reads. What a store keeps is therefore bounded by its limits whatever its updates do.
 - `kv.incr` refuses a sum that does not fit in an Int (`kv.incr: the sum does not fit in an Int`) and leaves the value as it was. A counter does not wrap.
 
 There is no eviction. A full store refuses; it does not drop a live entry to make room, because which entry a program can afford to lose is not something the store can know. A cache sets `ttl_ms`.
@@ -55,7 +56,7 @@ There is no eviction. A full store refuses; it does not drop a live entry to mak
 - The compiler writes the calling package into the call. `kv.store("sessions")` is lowered to an internal function with the package's name first, and the store's id is `<kind>/<package>/<name>`. The same literal in two packages names two stores.
 - The package is visibility's project identity (#870): a dependency's root name for any of its modules, and the empty text for the application's own modules. No bundled stdlib module names a store (gated), so the empty owner is the application's alone.
 - `@caller_package` is the stdlib's declaration: outside the stdlib it is E085, so a package cannot have the compiler tell it who calls it.
-- A handle (`KvStore`, `KvSecrets`) is opaque: its field is not readable and it cannot be built outside `kv`. The internal functions are `local`. So the only way a package reaches another's store is to be handed the handle, which is the capability.
+- A handle (`KvStore`, `KvSecrets`) is opaque: its field is neither readable nor assignable and it cannot be built outside `kv` (E033). The assignment matters as much as the rest: a handle whose text a program could replace would be a handle to any store, under any limits, and a secret store read as a plain one. The internal functions are `local`. So the only way a package reaches another's store is to be handed the handle, which is the capability.
 - Naming `kv.store` as a value, or piping into it, is E123 too: the call would not be the one the lowering rewrites.
 
 What this does not do: it does not let a manifest grant a dependency a store. Passing the handle is the grant, and it is visible in the call that makes it.

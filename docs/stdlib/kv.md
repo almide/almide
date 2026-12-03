@@ -150,6 +150,13 @@ its key longer than `max_update_ms` is abandoned
 (`kv: the update ran past the store's max_update_ms and was abandoned`), so one
 slow update cannot stop every other writer of that key.
 
+An update of a key that holds no value keeps that key until it ends. A store
+keeps at most `max_keys` keys this way: past that, the ones whose
+`max_update_ms` has passed are dropped, and if none has, `kv.update`,
+`kv.incr` and `kv.take` of one more absent key answer
+`kv: the store is full (max_keys)`. An update that never ends leaves nothing
+behind that the limits do not count.
+
 ## Secret stores
 
 ```almd check
@@ -178,7 +185,7 @@ effect fn main() -> Unit = {
 |---|---|
 | E123 | the store's name is not a string literal of 1 to 64 of `a-z A-Z 0-9 _ - .`, or `kv.store` is named as a value or piped into |
 | E124 | `kv.set` / `kv.delete` after a `kv.get` of the same key whose value the function kept |
-| E033 | a handle's field is read, or a handle is built as a record, outside `kv`; a `KvSecrets` is passed to `kv.get` |
+| E033 | a handle's field is read or assigned, or a handle is built as a record, outside `kv`; a `KvSecrets` is passed to `kv.get` |
 | E081 | `almide build --target wasm` of a program that reads or writes a store |
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
