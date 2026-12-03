@@ -1,0 +1,9 @@
+// `http.serve(port, app)` as main's only call is the shape the stock build
+// takes: the artifact is a wasi:http handler, and its host sets the address
+// and the limits. The limits of `http.serve_with_limits` hold natively and
+// with `almide run --target wasm`.
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, http.path(req))
+
+effect fn main() -> Unit = http.serve(8080, hello)!

@@ -270,6 +270,21 @@ pub struct TypeEnv {
     /// with the type parameters whose bound includes `Decode`: each call must
     /// bind those to an input type (E110, `check/input_sink.rs`).
     pub input_sinks: std::collections::HashMap<Sym, Vec<Sym>>,
+    /// Fns declared `@caller_package("<sibling>")` (ADR-0040 D2), keyed like
+    /// `functions`, with the sibling a call is lowered to
+    /// (`lower/calls_caller_package.rs`). Read off the declaration the call
+    /// resolved to, so a user module that shares a stdlib module's name is
+    /// judged by its own; the attribute is the stdlib's alone (E085).
+    pub caller_package_fns: std::collections::HashMap<Sym, Sym>,
+    /// Fns declared `@spread_record(<param>, "<sibling>")` (ADR-0020 §5.7),
+    /// keyed like `functions`: the record param's position and the sibling a
+    /// call is lowered to with that record's fields in its place
+    /// (`lower/calls_spread_record.rs`). The stdlib's alone (E085).
+    pub spread_record_fns: std::collections::HashMap<Sym, (usize, Sym)>,
+    /// Some registered fn carries a store-rule attribute (`@store_name`,
+    /// `@caller_package`, `@key_read`, `@key_overwrite`): `check/store_rules.rs`
+    /// walks a program only then.
+    pub has_store_rule_fns: bool,
     /// Types that implement the Eq protocol (via `deriving Eq`)
     pub eq_types: std::collections::HashSet<Sym>,
     /// Structural bounds for generic type parameters: TypeVar name → OpenRecord constraint
@@ -408,6 +423,9 @@ impl TypeEnv {
             prefixed_bare_aliases: std::collections::HashSet::new(),
             stdlib_preregistered_types: std::collections::HashSet::new(),
             input_sinks: std::collections::HashMap::new(),
+            caller_package_fns: std::collections::HashMap::new(),
+            spread_record_fns: std::collections::HashMap::new(),
+            has_store_rule_fns: false,
             eq_types: std::collections::HashSet::new(),
             structural_bounds: std::collections::HashMap::new(),
             generic_protocol_bounds: std::collections::HashMap::new(),
@@ -907,6 +925,19 @@ impl TypeEnv {
 
     pub fn var_decl_loc(&self, name: &str) -> Option<(usize, usize)> {
         self.var_decl_locs.get(&sym(name)).copied()
+    }
+
+    /// The package `module` belongs to — visibility's project identity
+    /// (#870) and the owner of a key-value store named there (ADR-0040 D2):
+    /// a dotted module's first segment, a bare module that is a dependency's
+    /// root (`dep_root_modules`), and the empty text for the program's own
+    /// modules and its entry (None).
+    pub fn package_of(&self, module: Option<&str>) -> String {
+        let Some(m) = module else { return String::new() };
+        if let Some((root, _)) = m.split_once('.') {
+            return root.to_string();
+        }
+        if self.dep_root_modules.contains(&sym(m)) { m.to_string() } else { String::new() }
     }
 
     pub fn lookup_var(&self, name: &str) -> Option<&Ty> {

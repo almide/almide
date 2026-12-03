@@ -1,0 +1,3 @@
+expects_code = "E085"
+expects_error = "@instance_factory on fn 'serve_on' outside the stdlib"
+hint_substring = "already serves at once"

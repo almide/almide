@@ -354,6 +354,9 @@ impl Checker {
             None => (self.assign_target_ty(target)?, path),
         };
         for step in path {
+            // A write that goes through a field uses the record's shape, as a
+            // read of the field does: an opaque record's is its module's (E033).
+            self.reject_foreign_opaque_record(&resolve_ty(&ty, &self.uf), &format!("write through field '{}' of", step));
             let next = self.resolve_field_type(&ty, step.as_str());
             if matches!(resolve_ty(&next, &self.uf), Ty::Unknown) {
                 self.report_assign_missing_field(&ty, step);
@@ -409,6 +412,11 @@ impl Checker {
         }
         self.check_place_root_mutable(target, path, shape);
         let Some(obj_ty) = self.place_ty(target, path) else { return };
+        // An opaque record's field is its module's to write, as it is to read
+        // (E033, #4107). Without this a handle could be rewritten in place:
+        // `s.at = "…"` on a `KvStore` made a handle `kv` never issued, to
+        // another package's store or to a secret store read as a plain one.
+        self.reject_foreign_opaque_record(&resolve_ty(&obj_ty, &self.uf), &format!("assign field '{}' of", field));
         let field_ty = self.resolve_field_type(&obj_ty, field.as_str());
         if matches!(resolve_ty(&field_ty, &self.uf), Ty::Unknown) {
             self.report_assign_missing_field(&obj_ty, field);

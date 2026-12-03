@@ -1223,7 +1223,7 @@ almide deps
 #   native code: none
 # nat = path ../nat
 #   version: 0.1.0
-#   capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, Net.fetch, Net.listen, Proc, Rand, Time
+#   capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, KV, Net.fetch, Net.listen, Proc, Rand, Time
 #   native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (granted by [permissions].native)
 # ceangal = https://github.com/almide-graphics/ceangal2 (v0.1.0) subdir ceangal
 #   ...

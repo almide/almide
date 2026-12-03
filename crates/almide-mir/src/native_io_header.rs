@@ -1,5 +1,10 @@
-// Signal shutdown probes the same stdout handle without blocking on a borrow.
-thread_local! { static ALMIDE_STDOUT_BUF: std::cell::RefCell<std::io::Stdout> = std::cell::RefCell::new(std::io::stdout()); }
+// A forced server stop flushes through this (ADR-0020 §5.6). std's stdout is
+// one line-buffered handle for the process, so what any thread printed is in
+// it; the flush waits only for a write in progress.
+fn almide_stdout_try_flush() -> bool {
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    true
+}
 // The native floor shares std's line-buffered stdout with its println shims.
 // A threaded fan substitutes its timeline sink for these three functions.
 fn almide_stdout_flush() {

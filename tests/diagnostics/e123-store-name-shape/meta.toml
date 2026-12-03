@@ -1,0 +1,3 @@
+expects_code = "E123"
+expects_error = "`tenant/a` is not a store name: write 1 to 64 of the characters a-z, A-Z, 0-9, `_`, `-` and `.`"
+hint_substring = "write the store where it is named"

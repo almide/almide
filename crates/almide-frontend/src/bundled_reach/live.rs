@@ -144,6 +144,7 @@ pub fn live_bundled<'a>(
     let mut reach = Reach {
         reached: cands.iter().map(|c| !c.auto).collect(),
         entered: vec![false; cands.len()],
+        lowered: vec![Vec::new(); cands.len()],
         host_entered: vec![false; rows.len()],
         cands,
         rows,
@@ -152,6 +153,7 @@ pub fn live_bundled<'a>(
         dormant: Vec::new(),
         host_dormant: Vec::new(),
         admit,
+        has_tests,
     };
     while reach.enter_modules() | reach.wake_dormant() | reach.enter_self_hosted() | reach.wake_self_hosted() {}
     let auto_modules = auto_modules()
@@ -192,6 +194,28 @@ struct Reach<'p> {
     host_dormant: Vec<(usize, &'static Decl)>,
     /// Which implementations the wasm leg can link (`live_bundled`'s doc).
     admit: &'p dyn Fn(&str) -> bool,
+    /// The program declares a `test`.
+    has_tests: bool,
+    /// Per candidate, once entered: its `@caller_package` functions with the
+    /// sibling each names (`(declaring, sibling)`); empty for nearly every
+    /// module, and read once, so the fixpoint asks in constant time.
+    lowered: Vec<Vec<(&'p str, &'p str)>>,
+}
+
+/// The `(declaring fn, sibling)` pairs of a module's `@caller_package("<sibling>")`
+/// declarations.
+fn caller_package_siblings(prog: &Program) -> Vec<(&str, &str)> {
+    prog.decls
+        .iter()
+        .filter_map(|d| {
+            let Decl::Fn { name, attrs, .. } = d else { return None };
+            let attr = attrs.iter().find(|a| a.name.as_str() == "caller_package")?;
+            attr.args.iter().find_map(|x| match &x.value {
+                almide_lang::ast::AttrValue::String { value } => Some((name.as_str(), value.as_str())),
+                _ => None,
+            })
+        })
+        .collect()
 }
 
 impl<'p> Reach<'p> {
@@ -216,12 +240,18 @@ impl<'p> Reach<'p> {
                 None => auto_program(name),
             };
             self.cands[i].prog = Some(prog);
+            self.lowered[i] = caller_package_siblings(prog);
             self.live.entry(name.to_string()).or_default();
             let (fns, rest): (Vec<&'p Decl>, Vec<&'p Decl>) =
                 prog.decls.iter().chain(prog.imports.iter()).partition(|d| matches!(d, Decl::Fn { .. }));
             spell_unit(prog, rest.into_iter(), &mut self.spelled);
             let mut required = requirement_fns(name, prog);
             required.extend(COMPILER_INSERTED.iter().filter(|(m, _)| *m == name).map(|(_, f)| f.to_string()));
+            // A test build calls each loaded module's per-test entry, if it
+            // declares one (the runner synthesizes the call).
+            if self.has_tests {
+                required.insert(almide_lang::stdlib_info::MODULE_TEST_ENTER_FN.to_string());
+            }
             for d in fns {
                 if decl_name(d).is_some_and(|n| required.contains(n)) {
                     self.make_live(i, d);
@@ -254,10 +284,25 @@ impl<'p> Reach<'p> {
         fn_is_named(&self.spelled, m, d)
             || super::requirement_called(&self.spelled, m, d)
             || rewrite_triggered(m, d, self.live.get(m))
+            || self.lowered_from_live(i, d)
             || decl_name(d).and_then(|n| n.strip_prefix("__fallible_")).is_some_and(|h| {
                 almide_lang::fallible_hofs::is_fallible_hof(m, h)
                     && (self.live.get(m).is_some_and(|fs| fs.contains(h)) || hof_is_named(&self.spelled, m, h))
             })
+    }
+
+    /// Is `d` the sibling a live function of its module is lowered to
+    /// (`@caller_package("<d>")`, ADR-0040 D2)? No source spells that call:
+    /// the lowering writes it wherever the declaring function is called
+    /// (`lower/calls_caller_package.rs`). Read off the declaration, so a new
+    /// `@caller_package` function needs no row anywhere.
+    fn lowered_from_live(&self, i: usize, d: &Decl) -> bool {
+        let siblings = &self.lowered[i];
+        if siblings.is_empty() {
+            return false;
+        }
+        let (Some(name), Some(live)) = (decl_name(d), self.live.get(self.cands[i].name)) else { return false };
+        siblings.iter().any(|(declaring, sibling)| *sibling == name && live.contains(*declaring))
     }
 
     fn make_live(&mut self, i: usize, d: &'p Decl) {

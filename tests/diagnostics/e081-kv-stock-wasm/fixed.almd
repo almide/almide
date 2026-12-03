@@ -1,0 +1,8 @@
+// The count lives in the run and nothing outlives it, so the stock build
+// takes the program. A count that outlives a request needs a store: run the
+// program natively or with `almide run --target wasm`.
+effect fn main() -> Unit = {
+  var hits = 0
+  hits = hits + 1
+  println("${hits}")
+}

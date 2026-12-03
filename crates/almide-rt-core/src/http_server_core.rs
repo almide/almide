@@ -25,7 +25,25 @@ pub type HttpServerRequest = (String, String, String, std::vec::Vec<(String, Str
 /// stays; choosing the address is an explicit option that rides on
 /// `serve_with_limits` (ADR-0020 §5.7, #2826).
 pub fn http_server_bind(port: i64) -> Result<std::net::TcpListener, String> {
-    std::net::TcpListener::bind(format!("0.0.0.0:{}", port)).map_err(|e| format!("bind failed: {}", e))
+    http_server_bind_on(HTTP_SERVER_DEFAULT_HOST, port)
+}
+
+/// `http.serve`'s listening address: every IPv4 interface (C-367).
+pub const HTTP_SERVER_DEFAULT_HOST: &str = "0.0.0.0";
+
+/// Bind the listener of `http.serve_with_limits` (ADR-0020 §5.7, #2829,
+/// C-475): `host` is an IPv4 or IPv6 address literal. No name is resolved —
+/// which address a name means is the resolver's answer, not the program's —
+/// so anything else is refused as a bind failure, before a socket exists. The
+/// refused `host` is quoted as every error text's operand is (C-418).
+pub fn http_server_bind_on(host: &str, port: i64) -> Result<std::net::TcpListener, String> {
+    let ip: std::net::IpAddr = host
+        .parse()
+        .map_err(|_| format!("bind failed: the host is not an IP address: {}", almide_rt_errtext_quote(host)))?;
+    // The text std gave a port outside 0..=65535 when the address was parsed
+    // from `0.0.0.0:<port>`.
+    let port = u16::try_from(port).map_err(|_| "bind failed: invalid port value".to_string())?;
+    std::net::TcpListener::bind(std::net::SocketAddr::new(ip, port)).map_err(|e| format!("bind failed: {}", e))
 }
 
 /// The server's limits (ADR-0020 §5.7). `http.serve` runs with
@@ -50,6 +68,21 @@ pub struct HttpServerLimits {
     /// `max_in_flight`). When that many are in flight the server stops
     /// accepting and new connections wait in the kernel's backlog.
     pub max_in_flight: usize,
+}
+
+impl HttpServerLimits {
+    /// The limits of a `ServeLimits` record (ADR-0020 §5.7, C-475): a
+    /// `max_in_flight` or `request_timeout_ms` below 1 is 1, a negative
+    /// `max_body_bytes` is 0, and the request head keeps its own 10 s
+    /// deadline (the shorter of the two governs it, [`HttpServerClock`]).
+    pub fn of(max_in_flight: i64, request_timeout_ms: i64, max_body_bytes: i64) -> HttpServerLimits {
+        HttpServerLimits {
+            max_body_bytes: usize::try_from(max_body_bytes.max(0)).unwrap_or(usize::MAX),
+            request_timeout_ms: u64::try_from(request_timeout_ms.max(1)).unwrap_or(1),
+            header_timeout_ms: HTTP_SERVER_HEADER_TIMEOUT_MS,
+            max_in_flight: usize::try_from(max_in_flight.max(1)).unwrap_or(1),
+        }
+    }
 }
 
 /// `http.serve`'s request-head deadline: 10 s from accept (#4021).
@@ -101,13 +134,22 @@ struct HttpServerClock {
 impl HttpServerClock {
     /// The head's clock and the body's, both counted from `accepted`.
     fn for_request(accepted: std::time::Instant, limits: &HttpServerLimits) -> (HttpServerClock, HttpServerClock) {
-        let total = accepted + std::time::Duration::from_millis(limits.request_timeout_ms);
-        let head = accepted + std::time::Duration::from_millis(limits.header_timeout_ms);
+        let total = http_server_after(accepted, limits.request_timeout_ms);
+        let head = http_server_after(accepted, limits.header_timeout_ms);
         let body = HttpServerClock { at: total, late: 503 };
         // A request timeout shorter than the header deadline governs the head too.
         let head = if head < total { HttpServerClock { at: head, late: 408 } } else { body };
         (head, body)
     }
+}
+
+/// `ms` milliseconds after `from`, as a deadline. A `ServeLimits` carries any
+/// Int, and an `Instant` plus a span the clock cannot name panics (a clock
+/// counted in nanoseconds holds some 580 years): such a deadline is a year
+/// away instead, which no request outlives.
+pub fn http_server_after(from: std::time::Instant, ms: u64) -> std::time::Instant {
+    let far = std::time::Duration::from_secs(60 * 60 * 24 * 365);
+    from.checked_add(std::time::Duration::from_millis(ms)).or_else(|| from.checked_add(far)).unwrap_or(from)
 }
 
 /// Why a request was not handed to the handler: a connection closed or
@@ -332,11 +374,30 @@ fn http_server_worker(
                 return;
             }
             drop(tx);
-            // No bytes: the server stopped before handling it, or dropped
-            // the connection — it closes unanswered.
-            if let Ok(bytes) = answer.recv() {
-                let _ = http_server_put(stream, &bytes);
-                gate.update(|c| c.1 -= 1);
+            // The answer, or the request timeout (ADR-0020 §5.7, C-475): at
+            // the deadline the client is answered `503` and the connection
+            // closes, whatever the handler is still doing — a handler that
+            // never returns holds no client.
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match answer.recv_timeout(left) {
+                Ok(bytes) => {
+                    let _ = http_server_put(stream, &bytes);
+                    gate.update(|c| c.1 -= 1);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let plain = [("Content-Type".to_string(), "text/plain".to_string())];
+                    let _ = http_server_put(stream, &http_server_response_bytes_for(head, 503, &plain, http_server_reason(503)));
+                    // The late answer is dropped, but it is still waited for:
+                    // this connection's slot stays taken until its handler
+                    // has ended, so the handlers running never outnumber
+                    // `max_in_flight`, and the write it counted is uncounted.
+                    if answer.recv().is_ok() {
+                        gate.update(|c| c.1 -= 1);
+                    }
+                }
+                // No bytes: the server stopped before handling it, or dropped
+                // the connection — it closes unanswered.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
             }
         }
         Err(HttpServerReject::Drop) => {}
@@ -412,10 +473,11 @@ impl Drop for HttpServerWatch {
 /// first signal the watcher wakes the blocking `accept` with a loopback
 /// connection (a blocking accept restarts after a signal), so the serve loop
 /// sees [`http_server_stopping`]. On a second signal, or once the drain has
-/// run [`HTTP_SERVER_DRAIN_MS`], it calls `force`, every tick until the
-/// process ends: `force` flushes stdout and exits 1, or — natively, where the
-/// buffer belongs to the serving thread — makes that thread do so.
-pub fn http_server_watch(listener: &std::net::TcpListener, force: Box<dyn Fn() + Send>) -> HttpServerWatch {
+/// run `drain_ms` (the server's `request_timeout_ms`; [`HTTP_SERVER_DRAIN_MS`]
+/// for `http.serve`), it calls `force`, every tick until the process ends:
+/// `force` flushes stdout and exits 1, and returns when the buffer is held by
+/// a print in progress, to be called again on the next tick.
+pub fn http_server_watch(listener: &std::net::TcpListener, drain_ms: u64, force: Box<dyn Fn() + Send>) -> HttpServerWatch {
     HTTP_SERVER_SIGNALS.store(0, std::sync::atomic::Ordering::SeqCst);
     let port = listener.local_addr().map(|a| a.port()).ok();
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -433,7 +495,7 @@ pub fn http_server_watch(listener: &std::net::TcpListener, force: Box<dyn Fn() +
                         }
                         std::time::Instant::now()
                     });
-                    if http_server_forced() || from.elapsed() >= std::time::Duration::from_millis(HTTP_SERVER_DRAIN_MS) {
+                    if http_server_forced() || from.elapsed() >= std::time::Duration::from_millis(drain_ms) {
                         force();
                     }
                 }
@@ -667,6 +729,11 @@ fn http_server_read_headers(
     }
 }
 
+/// What a declared body is given before its first byte: 64 KiB. The rest
+/// grows with the bytes received, so a connection that declares the largest
+/// body the limits admit and sends none of it holds no more than this.
+const HTTP_SERVER_BODY_ROOM: usize = 64 * 1024;
+
 /// The body the framing declares, bounded by `max_body`.
 fn http_server_read_body(
     reader: &mut std::io::BufReader<std::net::TcpStream>,
@@ -685,7 +752,10 @@ fn http_server_read_body(
     if n > max_body as u64 {
         return Err(HttpServerReject::Status(413));
     }
-    let mut body = std::vec::Vec::with_capacity(n as usize);
+    // Room for what the client sent, not for what it declared: `max_body` is
+    // whatever a program wrote in `ServeLimits.max_body_bytes`, and a length
+    // is only the client's word until its bytes arrive.
+    let mut body = std::vec::Vec::with_capacity((n as usize).min(HTTP_SERVER_BODY_ROOM));
     http_server_exact(reader, clock, n as usize, &mut body)?;
     Ok(body)
 }

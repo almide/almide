@@ -505,6 +505,7 @@ pub fn manifest_caps(allow: &[String]) -> Vec<Capability> {
             Effect::Time => Some(Capability::Clock),
             Effect::Rand => Some(Capability::Entropy),
             Effect::NetFetch | Effect::NetListen => Some(Capability::Net),
+            Effect::Kv => Some(Capability::Kv),
             Effect::IoStderr | Effect::EnvWrite | Effect::Fan | Effect::Abort => None,
         };
         if let Some(c) = cap.filter(|c| !caps.contains(c)) {

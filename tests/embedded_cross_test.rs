@@ -7,6 +7,15 @@
 //! and must be byte-identical — stdout AND exit code. Deterministic by
 //! construction: the fixtures probe closed ports and invalid names, no
 //! live network.
+//!
+//! The reference interpreter is the third vote where it can evaluate a
+//! fixture (`embedded_lane_fixtures_the_interpreter_evaluates_match_native`):
+//! it runs the linked IR before any target lowering, so an answer both
+//! targets share through a common pass does not pass it.
+
+// interp_leg.rs also serves the wasm_cross oracle and its ledger; this net
+// reads the single-fixture entry only.
+#![allow(dead_code)]
 
 use std::path::Path;
 use std::process::Command;
@@ -14,6 +23,8 @@ use std::time::Duration;
 
 #[path = "support/capped_run.rs"]
 mod capped_run;
+
+include!("wasm_runtime_test_parts/interp_leg.rs");
 
 fn almide_bin() -> String {
     if let Ok(bin) = std::env::var("ALMIDE_BIN") {
@@ -126,6 +137,125 @@ fn embedded_lane_fixtures_match_native_byte_for_byte() {
         "{} embedded-lane fixture(s) diverge from native:\n{}",
         diverged.len(),
         diverged.join("\n")
+    );
+}
+
+/// The interpreter's answer for one fixture, or a skip when it is still
+/// running at the cap: an in-process evaluation cannot be killed, so the wait
+/// is what ends.
+fn interp_capped(source: &str, cap: Duration) -> InterpLeg {
+    let (done, answer) = std::sync::mpsc::channel();
+    let source = source.to_string();
+    std::thread::spawn(move || {
+        let _ = done.send(run_interp_capture(&source));
+    });
+    answer
+        .recv_timeout(cap)
+        .unwrap_or_else(|_| InterpLeg::Skip(format!("the interpreter was still running after {}s", cap.as_secs())))
+}
+
+/// The fixtures on which the interpreter is known to dissent from native,
+/// each with the open issue that tracks it. Held both ways: a dissent that is
+/// not listed fails, and so does a listed fixture once the interpreter
+/// agrees — delete its row then.
+///
+/// - `fs_stat_glob_structural.almd` (#4996): the interpreter answers a failed
+///   `fs.stat` from the unlinked registry body (`stat failed: <path>`); native
+///   and wasm name the call and its operand.
+const KNOWN_DISSENT: &[(&str, &str)] = &[("fs_stat_glob_structural.almd", "#4996")];
+
+/// The modules a fixture imports, read from its `import` lines.
+fn imports(source: &str) -> Vec<&str> {
+    source.lines().filter_map(|l| l.trim().strip_prefix("import ")).map(|m| m.split_whitespace().next().unwrap_or("")).collect()
+}
+
+/// The third vote on the embedded lane. The test above holds the embedded
+/// host to native; here the reference interpreter, which evaluates the linked
+/// IR before any target lowering, must print what native prints and exit as
+/// it exits wherever it evaluates the fixture at all. Most of this corpus
+/// reaches sockets, subprocesses or http, which the interpreter does not
+/// serve: it abstains there, by its own report, and each abstain is listed.
+///
+/// A fixture that imports `kv` may not abstain (C-467, C-468, C-471): the
+/// interpreter restates the store (crates/almide-interp/src/kv_bridge.rs)
+/// apart from the one native and the embedded host share, and that second
+/// implementation is the vote those contracts cite.
+#[cfg_attr(debug_assertions, ignore = "embedded-cross sweep is release-only (CI: release-shape job)")]
+#[test]
+fn embedded_lane_fixtures_the_interpreter_evaluates_match_native() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/embedded_cross");
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .expect("spec/embedded_cross exists")
+        .map(|e| e.expect("dir entry").path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("almd"))
+        .collect();
+    paths.sort();
+    let mut voted: Vec<String> = Vec::new();
+    let mut abstained: Vec<String> = Vec::new();
+    let mut dissent: Vec<String> = Vec::new();
+    let mut healed: Vec<String> = Vec::new();
+    let mut vote_owed: Vec<String> = Vec::new();
+    for path in &paths {
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if declares_check_error(&source) {
+            continue;
+        }
+        let name = path.file_name().expect("name").to_string_lossy().to_string();
+        let (code, out) = match interp_capped(&source, Duration::from_secs(120)) {
+            InterpLeg::Ran(code, out, _) => (code, out),
+            InterpLeg::Skip(reason) => {
+                if imports(&source).contains(&"kv") {
+                    vote_owed.push(format!("{name}: {reason}"));
+                }
+                abstained.push(format!("{name}: {reason}"));
+                continue;
+            }
+        };
+        let mut run = Command::new(almide_bin());
+        run.arg("run").arg(path);
+        let native = capped_run::output_capped(run, Duration::from_secs(120)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let native_out = String::from_utf8_lossy(&native.stdout).trim().to_string();
+        let known = KNOWN_DISSENT.iter().find(|(fixture, _)| *fixture == name).map(|(_, issue)| *issue);
+        let agrees = native.status.code() == Some(code) && native_out == out;
+        match (agrees, known) {
+            (true, None) => {}
+            (true, Some(issue)) => healed.push(format!("{name}: listed under {issue}, and the interpreter now agrees with native — delete its KNOWN_DISSENT row")),
+            (false, Some(issue)) => eprintln!("  ~ {name}: known dissent, {issue}"),
+            (false, None) => {
+                let (a, b) = first_difference(out.as_bytes(), native_out.as_bytes());
+                dissent.push(format!("{name}: interp exit={code} vs native exit={:?}\n  interp: {a}\n  native: {b}", native.status.code()));
+            }
+        }
+        voted.push(name);
+    }
+    let unseen: Vec<&str> = KNOWN_DISSENT.iter().map(|(fixture, _)| *fixture).filter(|f| !voted.iter().any(|v| v == f)).collect();
+    eprintln!(
+        "embedded lane, third vote: {} fixtures | {} the interpreter evaluated ({}) | {} abstained",
+        paths.len(),
+        voted.len(),
+        voted.join(", "),
+        abstained.len()
+    );
+    for a in &abstained {
+        eprintln!("  - {a}");
+    }
+    assert!(!voted.is_empty(), "the interpreter evaluated no embedded-lane fixture — the third vote went blind");
+    assert!(
+        vote_owed.is_empty(),
+        "{} kv fixture(s) the interpreter did not evaluate — the kv contracts cite its vote:\n{}",
+        vote_owed.len(),
+        vote_owed.join("\n")
+    );
+    assert!(healed.is_empty(), "{} stale known-dissent row(s):\n{}", healed.len(), healed.join("\n"));
+    assert!(
+        unseen.is_empty(),
+        "known-dissent row(s) for fixture(s) the interpreter did not evaluate (renamed, removed, or abstaining now) — delete them: {unseen:?}"
+    );
+    assert!(
+        dissent.is_empty(),
+        "{} embedded-lane fixture(s) where the interpreter dissents from native (the embedded host agrees with native by the test above, so either the interpreter is wrong or both targets are):\n{}",
+        dissent.len(),
+        dissent.join("\n")
     );
 }
 

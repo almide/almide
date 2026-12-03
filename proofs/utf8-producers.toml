@@ -855,6 +855,16 @@ how = "host"
 ops = [70, 71, 72, 75]
 
 [[fn]]
+id = "http.serve_limits"
+how = "construction"
+evidence = "spec/stdlib/utf8_http_producers_test.almd::serve limits hold a valid host, the default and one built from invalid bytes"
+
+[[fn]]
+id = "http.serve_with_limits"
+how = "host"
+ops = [70, 71, 72, 75]
+
+[[fn]]
 id = "http.set_body"
 how = "construction"
 evidence = "spec/stdlib/utf8_http_producers_test.almd::http messages built from invalid bytes read back valid"
@@ -1061,6 +1071,56 @@ evidence = "spec/stdlib/utf8_text_producers_test.almd::json.parse refuses escape
 id = "json.stringify_pretty"
 how = "construction"
 evidence = "spec/stdlib/utf8_text_producers_test.almd::json.parse refuses escapes of unpaired surrogates and passes valid text"
+
+[[fn]]
+id = "kv.get"
+how = "host"
+ops = [152]
+
+[[fn]]
+id = "kv.get_secret"
+how = "host"
+ops = [152]
+
+[[fn]]
+id = "kv.secrets"
+how = "construction"
+evidence = "spec/stdlib/utf8_kv_producers_test.almd::keys and values built from invalid bytes go through every kind of handle and come back valid"
+
+[[fn]]
+id = "kv.secrets_with_limits"
+how = "construction"
+evidence = "spec/stdlib/utf8_kv_producers_test.almd::keys and values built from invalid bytes go through every kind of handle and come back valid"
+
+[[fn]]
+id = "kv.store"
+how = "construction"
+evidence = "spec/stdlib/utf8_kv_producers_test.almd::keys and values built from invalid bytes go through every kind of handle and come back valid"
+
+[[fn]]
+id = "kv.store_with_limits"
+how = "construction"
+evidence = "spec/stdlib/utf8_kv_producers_test.almd::keys and values built from invalid bytes go through every kind of handle and come back valid"
+
+[[fn]]
+id = "kv.take"
+how = "host"
+ops = [155, 156]
+
+[[fn]]
+id = "kv.take_secret"
+how = "host"
+ops = [155, 156]
+
+[[fn]]
+id = "kv.update"
+how = "host"
+ops = [155, 156]
+
+[[fn]]
+id = "kv.update_secret"
+how = "host"
+ops = [155, 156]
 
 [[fn]]
 id = "list.join"
@@ -3086,6 +3146,56 @@ embedded = "message"
 p1 = "typed"
 component = "unserved"
 why = "the process.start child (#4308): answers the pid as decimal digits (-1 for an unknown handle) (embedded, host_process.rs); the p1 module forwards to the private almide:process/spawn import, whose result<string, string> only the almide host serves (a stock runtime refuses the import at load); no component world declares that interface (P3_EXCLUDED_P1_OPS)"
+
+[[op]]
+id = 152
+name = "kv get"
+embedded = "validates"
+p1 = "unserved"
+component = "unserved"
+why = "the kv store (ADR-0020 §4, ADR-0040; embedded, kv_host.rs over almide_rt_core::kv_core, the store native runs): answers `1` and the value the key holds, or `0`. A value enters the store only through put (153) or commit (156), which refuse bytes that are not UTF-8 (std::str::from_utf8, answered with the core's fixed operand err) before the store, a table of Rust Strings, keeps them; err texts are the core's fixed ASCII; no stock shim serves a kv op: a stock build refuses the program at check time (E081, C-473)"
+evidence = ["crates/almide-wasm-run/src/kv_host.rs::a_refused_op_answers_the_cores_fixed_text"]
+
+[[op]]
+id = 153
+name = "kv put"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the kv store (ADR-0020 §4, ADR-0040; embedded, kv_host.rs over almide_rt_core::kv_core, the store native runs): answers the empty text, or one of the core's fixed ASCII err texts (a limit, the operand, an abandoned update); no stock shim serves a kv op: a stock build refuses the program at check time (E081, C-473)"
+
+[[op]]
+id = 154
+name = "kv delete"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the kv store (ADR-0020 §4, ADR-0040; embedded, kv_host.rs over almide_rt_core::kv_core, the store native runs): answers the empty text, or one of the core's fixed ASCII err texts (a limit, the operand, an abandoned update); no stock shim serves a kv op: a stock build refuses the program at check time (E081, C-473)"
+
+[[op]]
+id = 155
+name = "kv begin (the read of an update, a take or an incr)"
+embedded = "validates"
+p1 = "unserved"
+component = "unserved"
+why = "the kv store (ADR-0020 §4, ADR-0040; embedded, kv_host.rs over almide_rt_core::kv_core, the store native runs): answers `1` and the value the key holds, or `0`. A value enters the store only through put (153) or commit (156), which refuse bytes that are not UTF-8 (std::str::from_utf8, answered with the core's fixed operand err) before the store, a table of Rust Strings, keeps them; err texts are the core's fixed ASCII; no stock shim serves a kv op: a stock build refuses the program at check time (E081, C-473)"
+evidence = ["crates/almide-wasm-run/src/kv_host.rs::a_refused_op_answers_the_cores_fixed_text"]
+
+[[op]]
+id = 156
+name = "kv commit (the write of an update, a take or an incr)"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the kv store (ADR-0020 §4, ADR-0040; embedded, kv_host.rs over almide_rt_core::kv_core, the store native runs): answers the empty text, or one of the core's fixed ASCII err texts (a limit, the operand, an abandoned update); no stock shim serves a kv op: a stock build refuses the program at check time (E081, C-473)"
+
+[[op]]
+id = 157
+name = "kv scope (a test block's empty stores)"
+embedded = "none"
+p1 = "unserved"
+component = "unserved"
+why = "the kv store (ADR-0020 §4, ADR-0040; embedded, kv_host.rs over almide_rt_core::kv_core, the store native runs): empties the run's stores and answers the empty text; no stock shim serves a kv op: a stock build refuses the program at check time (E081, C-473)"
 
 # ── prim rows: every prim.* the self-hosted stdlib calls ──
 

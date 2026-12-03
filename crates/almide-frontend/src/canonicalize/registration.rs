@@ -557,6 +557,38 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
         tvs.sort_by_key(|t| t.as_str());
         env.input_sinks.insert(sym(&key), tvs);
     }
+    // `@caller_package("<sibling>")` (ADR-0040 D2): a call is lowered to the
+    // sibling with the calling package first.
+    let sibling = attrs.iter().find(|a| a.name.as_str() == "caller_package").and_then(|a| {
+        a.args.iter().find_map(|x| match &x.value {
+            ast::AttrValue::String { value } => Some(sym(value)),
+            _ => None,
+        })
+    });
+    if let Some(sibling) = sibling {
+        env.caller_package_fns.insert(sym(&key), sibling);
+    }
+    // `@spread_record(<param>, "<sibling>")` (ADR-0020 §5.7): a call is
+    // lowered to the sibling with that record param's fields in its place.
+    let spread = attrs.iter().find(|a| a.name.as_str() == "spread_record").and_then(|a| {
+        let at = a.args.iter().find_map(|x| match &x.value {
+            ast::AttrValue::Ident { name } => params.iter().position(|p| p.name == *name),
+            _ => None,
+        })?;
+        let sibling = a.args.iter().find_map(|x| match &x.value {
+            ast::AttrValue::String { value } => Some(sym(value)),
+            _ => None,
+        })?;
+        Some((at, sibling))
+    });
+    if let Some(spread) = spread {
+        env.spread_record_fns.insert(sym(&key), spread);
+    }
+    // The store rules (E123, E124) read their attributes off the fns a
+    // program loaded; a program that loaded none skips the walk.
+    if attrs.iter().any(|a| crate::check::STORE_RULE_ATTRS.contains(&a.name.as_str())) {
+        env.has_store_rule_fns = true;
+    }
     env.functions.insert(sym(&key), FnSig { params: ptys, ret, is_effect, generics: gnames, structural_bounds: sb, protocol_bounds: pb, protocol_bound_args: pba, mut_params });
     match crate::deprecation::parse(attrs) {
         Ok(Some(dep)) => { env.deprecations.insert(sym(&key), dep); }

@@ -9,7 +9,7 @@
 
 ## Implemented baseline and remaining design
 
-`crates/almide-ir/src/effect.rs` defines 14 leaves and four parents (`FS`,
+`crates/almide-ir/src/effect.rs` defines 15 leaves and four parents (`FS`,
 `Net`, `IO`, `Env`). `IO` contains only stdin/stdout/stderr, not filesystem
 access; `Abort` is a leaf. This replaces the original 13-category sketch.
 `src/cli/check.rs` and `src/cli/mod.rs` enforce project permissions against
@@ -42,7 +42,7 @@ trust boundary, not a catch-all proof of safety.
    - Stored as a static table in `almide-frontend`
 
 2. Parse `[permissions]` from almide.toml
-   - `allow = ["FS.read", "IO.stdout"]` → the planned `CapabilitySet` representation (current registry has 14 leaves)
+   - `allow = ["FS.read", "IO.stdout"]` → the planned `CapabilitySet` representation (current registry has 15 leaves)
    - Default when `[permissions]` absent: all capabilities allowed (backward compat)
 
 3. Capability checking pass in the type checker

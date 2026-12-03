@@ -403,7 +403,7 @@ template = "// use {module};"
 template = "mod tests {{\n    use super::*;\n\n    #[allow(dead_code)]\n    struct AlmdTestDone(&'static str);\n    impl Drop for AlmdTestDone {{\n        fn drop(&mut self) {{\n            if std::thread::panicking() {{ return; }}\n            let Some(path) = std::env::var_os(\"ALMIDE_TEST_LEDGER\") else {{ return }};\n            use std::io::Write as _;\n            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {{\n                let _ = writeln!(f, \"{{}}\", self.0);\n            }}\n        }}\n    }}\n\n{tests}\n}}"
 
 [test_block]
-template = "#[test]\nfn {name}() {{\n    let _almd_done = AlmdTestDone(\"{name}\");\n{body}\n}}"
+template = "#[test]\nfn {name}() {{\n    let _almd_done = AlmdTestDone(\"{name}\");\n    almide_test_scope_enter();\n{body}\n}}"
 
 # testing.assert_aborts (ADR-0029): the child entry. The ordinary run skips it
 # (ignored); a call re-executes the binary with `--ignored --exact

@@ -169,6 +169,60 @@ pub const CAPABILITY_GRANTS: &[(&str, &[&str])] = &[
     ("Process", &["process"]),
 ];
 
+/// The effect categories a registry module is declared to reach when neither
+/// table above decides it: the module's row of the effect table
+/// (`almide_ir::effect`). A module added with an effect row is then denied by
+/// that declaration, and granted by its category's name, with no row here
+/// (`kv` is `KV`).
+fn declared_effects(m: &str) -> &'static [almide_ir::effect::Effect] {
+    use almide_ir::effect::ModuleEffects;
+    if m == "io" || BOUNDED_PURE_MODULES.contains(&m) || BOUNDED_DENIED_MODULES.contains(&m) {
+        return &[];
+    }
+    match almide_ir::effect::module_effects(m) {
+        Some(ModuleEffects::All(es) | ModuleEffects::EffectFns(es)) => es,
+        Some(ModuleEffects::Pure) | None => &[],
+    }
+}
+
+/// Does the profile deny `m` outright (ALS-B9, E076): a listed module, or one
+/// the effect table declares host-reaching?
+fn is_denied_module(m: &str) -> bool {
+    BOUNDED_DENIED_MODULES.contains(&m) || !declared_effects(m).is_empty()
+}
+
+/// The modules `--allow <cap>` un-denies: the table's row, or, for a name the
+/// table does not list, every registry module whose declared effect
+/// categories that name grants (ADR-0026's `[permissions].allow` names).
+/// None when the name grants nothing.
+pub fn granted_modules(cap: &str) -> Option<Vec<&'static str>> {
+    if let Some((_, mods)) = CAPABILITY_GRANTS.iter().find(|(c, _)| *c == cap) {
+        return Some(mods.to_vec());
+    }
+    let grants = almide_ir::effect::Effect::granted_by(cap)?;
+    // A module may be in both registry lists; it is granted once.
+    let mut mods: Vec<&'static str> = Vec::new();
+    for m in almide_lang::stdlib_info::STDLIB_MODULES.iter().chain(almide_lang::stdlib_info::BUNDLED_MODULES).copied() {
+        let es = declared_effects(m);
+        if !es.is_empty() && es.iter().all(|e| grants.contains(e)) && !mods.contains(&m) {
+            mods.push(m);
+        }
+    }
+    (!mods.is_empty()).then_some(mods)
+}
+
+/// Every name `--allow` takes: the table's, then each effect category that
+/// grants a module by declaration.
+pub fn capability_names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = CAPABILITY_GRANTS.iter().map(|(c, _)| *c).collect();
+    for e in almide_ir::effect::Effect::ALL {
+        if !names.contains(&e.name()) && granted_modules(e.name()).is_some() {
+            names.push(e.name());
+        }
+    }
+    names
+}
+
 #[cfg(test)]
 mod bounded_tables_tests {
     use super::{BOUNDED_DENIED_MODULES, BOUNDED_PURE_MODULES, CAPABILITY_GRANTS};
@@ -225,11 +279,27 @@ mod bounded_tables_tests {
             .filter(|m| {
                 *m != "io"
                     && !BOUNDED_PURE_MODULES.contains(m)
-                    && !BOUNDED_DENIED_MODULES.contains(m)
+                    && !super::is_denied_module(m)
                     && almide_ir::effect::module_effects(m) != Some(almide_ir::effect::ModuleEffects::Pure)
             })
             .collect();
         assert!(unclassified.is_empty(), "registry modules the profile does not classify: {unclassified:?}");
+        // A module denied by its effect row alone is granted by its
+        // category's name, so denying it never strands a program that is
+        // entitled to it.
+        let ungrantable: Vec<&str> = STDLIB_MODULES
+            .iter()
+            .chain(BUNDLED_MODULES)
+            .copied()
+            .filter(|m| {
+                let es = super::declared_effects(m);
+                !es.is_empty() && !es.iter().any(|e| super::granted_modules(e.name()).is_some_and(|ms| ms.contains(m)))
+            })
+            .collect();
+        assert!(ungrantable.is_empty(), "modules denied by declaration that no --allow name grants: {ungrantable:?}");
+        assert_eq!(super::granted_modules("KV"), Some(vec!["kv"]));
+        assert!(super::capability_names().contains(&"KV"));
+        assert_eq!(super::granted_modules("NoSuchCapability"), None);
         let both: Vec<&&str> = BOUNDED_PURE_MODULES
             .iter()
             .filter(|m| BOUNDED_DENIED_MODULES.contains(m))
@@ -1170,7 +1240,7 @@ impl BoundedCx<'_, '_> {
             }
             return true;
         }
-        if BOUNDED_DENIED_MODULES.contains(&m) {
+        if is_denied_module(m) {
             // #567: a granted capability un-denies its module wholesale
             // (the module is not in the pure set, so return — its calls
             // are the capability's own surface, not profile callees)

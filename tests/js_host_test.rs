@@ -415,14 +415,18 @@ fn a_fan_over_async_hooks_overlaps_its_waits_on_the_js_host() {
     assert!(fan_imports(&std::fs::read(dir.path().join("plain.wasm")).unwrap()).is_empty());
 }
 
-/// #3383: the protocol's import module belongs to the glue; an extern that
-/// names it is refused by name.
+/// #3383: the protocol's import module belongs to the glue. It is in the
+/// namespace the hosts keep for the compiler's own calls (`almide:…`), so an
+/// extern that names it is refused when the program is checked (E085,
+/// `tests/host_import_authority_test.rs`) and no module is written. The
+/// glue's own refusal (`js_host_fan::object_js`) stays behind the checker's.
 #[test]
 fn an_extern_on_the_fan_protocol_module_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let src = "@extern(wasm, \"almide:fan\", \"wait\")\nfn wait() -> Unit\n\nfn main() -> Unit = wait()\n";
     let (ok, stderr) = build(dir.path(), src, &["--target", "wasm", "--host", "js", "-o", "app.wasm"]);
-    assert!(!ok && stderr.contains("reserves the import module \"almide:fan\""), "{stderr}");
+    assert!(!ok && stderr.contains("error[E085]") && stderr.contains("imports `almide:fan.wait`"), "{stderr}");
+    assert!(!dir.path().join("app.wasm").exists() && !dir.path().join("app.js").exists(), "a refused program left an artifact");
 }
 
 /// #4943: a pub fn named like a binding of the glue (`process`, `view`,

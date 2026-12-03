@@ -1,0 +1,6 @@
+import kv
+
+effect fn main() -> Unit = {
+  let s: KvStore = { name: "counts" }
+  println("${kv.get(s, "hits")!}")
+}

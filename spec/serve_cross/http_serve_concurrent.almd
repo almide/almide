@@ -1,0 +1,74 @@
+// @contract: C-474
+// A SERVER fixture for requests in flight at once (almide/almide#2665,
+// ADR-0020 §5.5): no generic runner executes it. The driver
+// (tests/http_serve_concurrent_test.rs in almide/almide) starts it natively
+// and on the embedded lane, waits for the "ready" line on stderr and sends
+// requests, several at once.
+//   /slow       sleeps 2 s, then answers "slow"
+//   /fast       answers "fast" at once
+//   /hit        sleeps 50 ms, adds one to a counter kept in a kv store, and
+//               answers the count
+//   /count      answers the counter
+//   /log/<tag>  prints 40 lines "<tag> <i> <tag repeated 64 times>" and
+//               answers "logged"
+//   /rand       sleeps 300 ms, then answers eight random Ints
+// Natively a /fast sent while a /slow sleeps is answered first; 64 /hit in
+// flight together leave 64 on both lanes; no /log line is split by another
+// request's, and each tag's lines keep their order; two /rand in flight
+// together answer different numbers.
+// Usage: almide run http_serve_concurrent.almd [--target wasm] -- <port>
+import env
+import http
+import kv
+import random
+
+let hits = kv.store("hits")
+
+effect fn log_lines(tag: String) -> Unit = {
+  let filler = string.repeat(tag, 64)
+  for i in 0..<40 {
+    println("${tag} ${i} ${filler}")
+  }
+}
+
+effect fn draws() -> String = {
+  var out: List[String] = []
+  for _ in 0..<8 {
+    out = out + [
+      int.to_string(random.int(0, 1000000000)!)
+    ]
+  }
+  list.join(out, " ")
+}
+
+effect fn handle(req: HttpRequest) -> HttpResponse = {
+  let path = http.path(req)
+  if string.starts_with(path, "/log/") then {
+    log_lines(string.slice(path, 5))!
+    http.response(200, "logged")
+  } else {
+    match path {
+      "/slow" => {
+        env.sleep_ms(2000)
+        http.response(200, "slow")
+      },
+      "/fast" => http.response(200, "fast"),
+      "/hit" => {
+        env.sleep_ms(50)
+        http.response(200, int.to_string(kv.incr(hits, "n", 1)!))
+      },
+      "/count" => http.response(200, kv.get(hits, "n")! ?? "0"),
+      "/rand" => {
+        env.sleep_ms(300)
+        http.response(200, draws()!)
+      },
+      _ => http.response(404, "no such path"),
+    }
+  }
+}
+
+effect fn main() -> Unit = {
+  let port = env.args() |> list.get(0) ?? "0"
+  eprintln("ready")
+  http.serve(int.parse(port) ?? 0, (req) => handle(req)!)!
+}

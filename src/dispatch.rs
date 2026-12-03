@@ -259,16 +259,18 @@ fn collect_almd(dir: &std::path::Path, out: &mut Vec<String>) {
 
 /// `--allow` capability names → the effect-module names the bounded checker
 /// denies (E076). The table is `check::CAPABILITY_GRANTS`, held next to the
-/// denied set so the two are tested against each other and the registry.
+/// denied set so the two are tested against each other and the registry; a
+/// module denied by its effect row alone is granted by its category's name
+/// (`check::granted_modules`: `KV` grants `kv`).
 fn expand_capability_grants(allow: &[String]) -> Vec<String> {
     let mut modules: Vec<String> = Vec::new();
     for cap in allow {
-        let Some((_, granted)) = almide::check::CAPABILITY_GRANTS.iter().find(|(c, _)| c == cap) else {
-            let names: Vec<&str> = almide::check::CAPABILITY_GRANTS.iter().map(|(c, _)| *c).collect();
+        let Some(granted) = almide::check::granted_modules(cap) else {
+            let names = almide::check::capability_names();
             crate::err(&format!("error: {}", project::unknown_capability_message(cap, "--allow", &names)));
             std::process::exit(1);
         };
-        for m in *granted {
+        for m in &granted {
             if !modules.iter().any(|x| x == m) {
                 modules.push(m.to_string());
             }

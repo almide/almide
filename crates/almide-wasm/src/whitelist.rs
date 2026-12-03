@@ -241,7 +241,7 @@ pub(crate) const HTTP_CALL_SUM: &[&str] = &[
 /// op-70/71/72 host calls the emitter lowers itself (calls.rs). Result /
 /// Option returns build through language-level constructors.
 pub(crate) const HTTP_SERVE_SUM: &[&str] = &[
-    "http_serve", "http_req_method", "http_req_path", "http_req_body", "http_req_header",
+    "http_serve", "http_serve_with", "http_req_method", "http_req_path", "http_req_body", "http_req_header",
 ];
 
 /// The subprocess family (#2589, ADR-0025, audited 2026-10-03):

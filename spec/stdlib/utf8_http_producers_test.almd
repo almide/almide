@@ -174,3 +174,11 @@ test "http routes and middleware hand handlers valid requests" {
     err(e) => assert(utf8_ok(e)),
   }
 }
+
+test "serve limits hold a valid host, the default and one built from invalid bytes" {
+  assert(utf8_ok(http.serve_limits().host))
+  for s in adversary() {
+    let limits = { ...http.serve_limits(), host: s }
+    assert(utf8_ok(limits.host))
+  }
+}

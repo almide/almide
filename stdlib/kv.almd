@@ -1,0 +1,266 @@
+// kv — state that outlives one request (ADR-0020 §4, ADR-0040, #2699).
+// Requires `import kv`.
+//
+// A handler passed to `http.serve` cannot reach a `var` (E008): several run
+// at once, one per worker or per instance. What must outlive a request lives
+// in a store here instead — a named map from String keys to String values,
+// the same on every host that serves it.
+//
+// What a store cannot do is part of its type and its checks (ADR-0040):
+//
+// - It cannot grow without end. Every write is held to the `KvLimits` of the
+//   handle it comes through, and one that would pass a limit is an err that
+//   changes nothing. `kv.limits()` is what `kv.store` uses.
+// - It cannot be reached by name from another package. A store belongs to
+//   the package whose source names it: the compiler passes the calling
+//   package to `kv.store`, the name is a literal (E123), and a handle is
+//   opaque, so a dependency reaches an application's store only when handed
+//   the handle.
+// - A value kept in `kv.secrets` is a `Secret` going in and coming out, and
+//   no `kv.get` reads it: the two kinds of store have separate ids.
+// - A `kv.set` or `kv.delete` after a `kv.get` of the same key is refused at
+//   check time (E124): the value may have changed in between. `update` is
+//   the one read-modify-write.
+// - An update holds its key for at most `max_update_ms`; past that another
+//   writer takes the key over and the late update is an err.
+//
+// `update` takes the key with `__begin`, which answers its value, runs `f`
+// in this body exactly once, and `__commit`s the result, which gives the key
+// back. While the key is taken, any other writer of it waits and a reader
+// still gets the value stored. `f` is pure, so it cannot reach a store and
+// nothing waits on it in turn.
+//
+// Every function is `@ordered` (ADR-0024 D3): a read can observe a sibling
+// fan arm's write, so a fan reaching one runs its arms in order.
+//
+// The leaves are runtime intrinsics natively (runtime/rs/src/kv.rs) and host
+// ops on the embedded wasm lane (stdlib/kv_wasm.almd). Both take the same two
+// texts and hand them to one store (crates/almide-rt-core/src/kv_core.rs):
+// `at` is the handle (`__at`) followed by the key, and the other the value.
+// No stock wasm host keeps a store an update is atomic on yet, so `kv` is
+// refused there at check time (E081, proofs/target-availability.toml).
+/// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
+type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
+
+/// A named key-value store of String values; `kv.store(name)` makes the handle.
+mod type KvStore = { at: String }
+
+/// A named key-value store of Secret values; `kv.secrets(name)` makes the handle.
+mod type KvSecrets = { secret_at: String }
+
+/// The default bounds: 65536 keys, 1 KiB a key, 1 MiB a value, 64 MiB in all, no expiry, 30 s an update.
+fn limits() -> KvLimits = {
+  max_keys: 65536,
+  max_key_bytes: 1024,
+  max_value_bytes: 1048576,
+  max_bytes: 67108864,
+  ttl_ms: 0,
+  max_update_ms: 30000,
+}
+
+/// The calling package's store called name (a literal), under kv.limits(). Pure: a top-level `let` can hold it.
+@store_name(name)
+@caller_package("__store_of")
+fn store(name: String) -> KvStore = panic("kv.store: not lowered to kv.__store_of")
+
+/// The calling package's store called name (a literal), under limits.
+@store_name(name)
+@caller_package("__store_with_limits_of")
+fn store_with_limits(name: String, limits: KvLimits) -> KvStore = panic("kv.store_with_limits: not lowered to kv.__store_with_limits_of")
+
+/// The calling package's secret store called name (a literal), under kv.limits(). Its values are Secrets, and it is not the kv.store of the same name.
+@store_name(name)
+@caller_package("__secrets_of")
+fn secrets(name: String) -> KvSecrets = panic("kv.secrets: not lowered to kv.__secrets_of")
+
+/// The calling package's secret store called name (a literal), under limits.
+@store_name(name)
+@caller_package("__secrets_with_limits_of")
+fn secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets = panic("kv.secrets_with_limits: not lowered to kv.__secrets_with_limits_of")
+
+/// The value at key, or none: absent, or past the ttl_ms it was written under.
+@ordered
+@key_read(s, key)
+effect fn get(s: KvStore, key: String) -> String? = __read(kv.__get(s.at + key, "")!)
+
+/// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+@ordered
+@key_overwrite(s, key)
+effect fn set(s: KvStore, key: String, value: String) -> Unit = {
+  let _ = kv.__put(s.at + key, value)!
+  ()
+}
+
+/// Removes key; nothing happens if it is absent.
+@ordered
+@key_overwrite(s, key)
+effect fn delete(s: KvStore, key: String) -> Unit = {
+  let _ = kv.__delete(s.at + key, "")!
+  ()
+}
+
+/// Removes key and returns the value it held, or none. Atomic: of two callers, one gets the value.
+@ordered
+effect fn take(s: KvStore, key: String) -> String? = {
+  let at = s.at + key
+  let cur = __read(kv.__begin(at, "")!)
+  let _ = kv.__commit(at, "0")!
+  cur
+}
+
+/// Atomic per key: f gets the value (none if absent); its result is stored (none removes the key) and returned. Err, with the value as it was, when a limit refuses the result or the update ran past max_update_ms.
+@ordered
+effect fn update(s: KvStore, key: String, f: (String?) -> String?) -> String? = {
+  let at = s.at + key
+  let next = f(__read(kv.__begin(at, "")!))
+  let _ = kv.__commit(at, __written(next))!
+  next
+}
+
+/// Adds delta to the Int at key (absent counts as 0) and returns the sum; err, with the value as it was, when it is not an Int or the sum does not fit in one.
+@ordered
+effect fn incr(s: KvStore, key: String, delta: Int) -> Int = {
+  let at = s.at + key
+  let cur = __read(kv.__begin(at, "")!)
+  match __incr_sum(cur, delta) {
+    ok(n) => {
+      let _ = kv.__commit(at, "1" + int.to_string(n))!
+      n
+    },
+    err(e) => {
+      let _ = kv.__commit(at, "")!
+      err(e)!
+    },
+  }
+}
+
+/// The Secret at key, or none: absent, or past the ttl_ms it was written under.
+@ordered
+@key_read(s, key)
+effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv.__get(s.secret_at + key, "")!) |> option.map((v) => secret.new(v))
+
+/// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+@ordered
+@key_overwrite(s, key)
+effect fn set_secret(s: KvSecrets, key: String, value: Secret[String]) -> Unit = {
+  let plain: String = secret.reveal(value)
+  let _ = kv.__put(s.secret_at + key, plain)!
+  ()
+}
+
+/// Removes key; nothing happens if it is absent.
+@ordered
+@key_overwrite(s, key)
+effect fn delete_secret(s: KvSecrets, key: String) -> Unit = {
+  let _ = kv.__delete(s.secret_at + key, "")!
+  ()
+}
+
+/// Removes key and returns the Secret it held, or none. Atomic: of two callers, one gets the value.
+@ordered
+effect fn take_secret(s: KvSecrets, key: String) -> Secret[String]? = {
+  let at = s.secret_at + key
+  let cur = __read(kv.__begin(at, "")!)
+  let _ = kv.__commit(at, "0")!
+  cur |> option.map((v) => secret.new(v))
+}
+
+/// Atomic per key, as kv.update: f gets the Secret (none if absent); its result is stored (none removes the key) and returned.
+@ordered
+effect fn update_secret(s: KvSecrets, key: String, f: (Secret[String]?) -> Secret[String]?) -> Secret[String]? = {
+  let at = s.secret_at + key
+  let next = f(__read(kv.__begin(at, "")!) |> option.map((v) => secret.new(v)))
+  let _ = kv.__commit(at, __written(next |> option.map((v) => secret.reveal(v))))!
+  next
+}
+
+// What `kv.store` and its siblings are lowered to (`@caller_package`): the
+// same call with the calling package's name first — the empty text for the
+// application itself. Only the compiler writes these calls, so a store's id
+// cannot name a package other than the one whose source holds the call.
+local fn __store_of(owner: String, name: String) -> KvStore = { at: __at("s", owner, name, kv.limits()) }
+
+local fn __store_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvStore = { at: __at("s", owner, name, limits) }
+
+local fn __secrets_of(owner: String, name: String) -> KvSecrets = { secret_at: __at("x", owner, name, kv.limits()) }
+
+local fn __secrets_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvSecrets = { secret_at: __at("x", owner, name, limits) }
+
+// A handle as the leaves' first operand, less the key: the limits, the
+// length of the store's id in characters, a newline, the id. The id is the
+// kind (`s` a store, `x` a secret store), the owning package and the name;
+// the name has no `/` (E123), so two stores never share an id. The id's
+// length is written out, so no key can be read as part of an id.
+local fn __at(kind: String, owner: String, name: String, l: KvLimits) -> String = {
+  let id = "${kind}/${owner}/${name}"
+  let spec = "${l.max_keys},${l.max_key_bytes},${l.max_value_bytes},${l.max_bytes},${l.ttl_ms},${l.max_update_ms}"
+  "${spec};${string.len(id)}\n${id}"
+}
+
+// A read's answer: `1` then the value for a key that holds one, `0` for an
+// absent key.
+local fn __read(answer: String) -> String? =
+  if string.starts_with(answer, "1") then some(string.drop(answer, 1))
+  else none
+
+// What an update commits: `1` then the value to store, or `0` to remove the
+// key.
+local fn __written(next: String?) -> String = match next {
+  some(v) => "1" + v,
+  none => "0",
+}
+
+// One `incr`: the sum, or why there is none. The stored value is then left
+// as it is.
+local fn __incr_sum(cur: String?, delta: Int) -> Result[Int, String] = match cur {
+  none => ok(delta),
+  some(t) => match int.parse(t) {
+    ok(n) => if __sum_fits(n, delta) then ok(n + delta) else err("kv.incr: the sum does not fit in an Int"),
+    err(_) => err("kv.incr: the stored value is not an Int"),
+  },
+}
+
+local fn __sum_fits(n: Int, delta: Int) -> Bool =
+  if delta >= 0 then n <= 9223372036854775807 - delta
+  else n >= -9223372036854775807 - 1 - delta
+
+@ordered
+@intrinsic("almide_rt_kv___get")
+local effect fn __get(at: String, unused: String) -> Result[String, String] = _
+
+@ordered
+@intrinsic("almide_rt_kv___put")
+local effect fn __put(at: String, value: String) -> Result[String, String] = _
+
+@ordered
+@intrinsic("almide_rt_kv___delete")
+local effect fn __delete(at: String, unused: String) -> Result[String, String] = _
+
+// An update's first half: takes the key until this thread's `__commit` of
+// it, and answers the value stored.
+@ordered
+@intrinsic("almide_rt_kv___begin")
+local effect fn __begin(at: String, unused: String) -> Result[String, String] = _
+
+// An update's second half: `written` is `__written`'s text, or the empty
+// text to give the key back with its value as it was.
+@ordered
+@intrinsic("almide_rt_kv___commit")
+local effect fn __commit(at: String, written: String) -> Result[String, String] = _
+
+// A `test` block starts with every store empty (ADR-0020 §4.4). The wasm
+// test runner runs a file's blocks one after another in one instance, and
+// calls this before each (crates/almide-driver/src/test_runner.rs: a module
+// that declares `__almd_test_enter` gets it called). Natively a block already
+// has a table of its own, by the thread it runs on (runtime/rs/src/kv.rs).
+// `local`: only the runner's synthesized entry calls it.
+@ordered
+local effect fn __almd_test_enter() -> Unit = {
+  let _ = kv.__scope("", "")!
+  ()
+}
+
+// Empties every store of the running `test` block.
+@ordered
+@intrinsic("almide_rt_kv___scope")
+local effect fn __scope(unused: String, unused2: String) -> Result[String, String] = _

@@ -276,6 +276,12 @@
 #               branch counted from 10 fail-open / 70 skipped on its own; together: fail-open
 #               10 - 5 (verify) - 4 (front) = 1 (witness.native-verified-fallback, v0.71 known
 #               limit by owner ruling 2026-11-27); skipped 70 - 5 - 1 = 64.
+#   2026-12-02  kv (ADR-0040): two new rows, store.e123-store-name and
+#               store.e124-kept-read-overwrite, both STAMPED on entry (c1 declaration:
+#               the attributes on the bundled fns; c2 novel: fresh names, keys and
+#               bindings; c3 14 runs cells observed refusing inside and outside the
+#               project; c4 controls red on adr0020-1). 83 stamped, 80 not; skipped
+#               and fail-open unchanged.
 
 [detector]
 # S2: constructing one of these is a refusal that never becomes a diagnostic
@@ -4626,3 +4632,53 @@ unknown_note = "file metadata; mirrors the OS permission meaning"
 routes = { check = "runs: lock write", check_json = "n.a.: produces no code; lock writes only", check_effects = "n.a.: produces no code; lock writes only", run = "runs: lock write", build = "runs: lock write", test = "runs: lock write", bench = "runs: lock write", native = "n.a.: produces no code; lock writes only", wasm = "n.a.: produces no code; lock writes only", wasi = "n.a.: produces no code; lock writes only", component = "n.a.: produces no code; lock writes only", lsp = "n.a.: produces no code; lock writes only", mcp = "n.a.: produces no code; lock writes only", emit = "n.a.: produces no code; lock writes only" }
 issues = []
 note = "project.rs:1328-1353."
+
+[[site]]
+id = "store.e123-store-name"
+items = [
+  "crates/almide-frontend/src/check/store_rules.rs::Checker::e123",
+]
+keys = [
+  "crates/almide-frontend/src/check/store_rules.rs::Checker::e123::S1::E123",
+]
+decides = "a `@store_name` fn (kv.store and its three siblings) takes its name only as a string literal of 1 to 64 of the characters a-z, A-Z, 0-9, `_`, `-` and `.`, written in the call; a `@caller_package` fn is only ever called directly, so the lowering writes the calling package into the store's id"
+from = "declaration"
+unknown = "refuse"
+status = "STAMPED"
+reasons = []
+unknown_note = "ADR-0040 D2: the rule reads `@store_name(p)` and `@caller_package(\"<fn>\")` off the bundled declaration the call resolved to, never a function name. A name that is not a literal is E123 whatever it holds, a literal outside the shape is E123, and a declared fn named as a value or piped into is E123 (the call the lowering rewrites would be nowhere); a fresh identifier and fresh literals are refused (novel test). `@caller_package` outside the stdlib is E085 (reject_user_intrinsic), and the sibling the lowering calls is `local` (E420), so no source builds a store id."
+routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "runs", mcp = "runs", emit = "runs" }
+tests = ["tests/kv_store_rules_test.rs", "tests/kv_store_ownership_test.rs"]
+issues = []
+note = "store_rules.rs (check_store_names, store_name_refusal); the owner is written by lower/calls_caller_package.rs from TypeEnv::caller_package_fns and TypeEnv::package_of. Contract: C-469 (almide/als#282)."
+probe = "tests/decision-probes/store.e123-store-name"
+novel = "tests/kv_store_rules_test.rs::novel_a_store_name_that_is_not_a_literal_of_the_shape_is_refused"
+control_patch = "proofs/decision-controls/store.e123-store-name.patch"
+control_test = "tests/kv_store_rules_test.rs::novel_a_store_name_that_is_not_a_literal_of_the_shape_is_refused"
+control_seen = "5ada4b4879 2026-12-02 adr0020-1: base green, patched red (scripts/run-decision-controls.sh); probe observed refusing on all 14 columns inside and outside the project"
+stamp = "5ada4b4879 2026-12-02"
+
+[[site]]
+id = "store.e124-kept-read-overwrite"
+items = [
+  "crates/almide-frontend/src/check/store_rules.rs::Checker::e124",
+]
+keys = [
+  "crates/almide-frontend/src/check/store_rules.rs::Checker::e124::S1::E124",
+]
+decides = "a `@key_overwrite` fn (kv.set, kv.delete and their secret forms) is refused after a `@key_read` fn (kv.get, kv.get_secret) of the same store and key in one fn body, on one path, when the read's value was kept: an argument of the write, bound to a name, or in a condition"
+from = "declaration"
+unknown = "refuse"
+status = "STAMPED"
+reasons = []
+unknown_note = "ADR-0040 D3: the rule reads `@key_read(store, key)` and `@key_overwrite(store, key)` off the bundled declaration the call resolved to (a module call, a method-style call on a value of the module's type, or a pipe), never a function name; the store and the key are compared as written. A fresh store name, key and binding are refused in every kept form (novel test), and the forms that are not kept, another key, the two arms of one match, and the fns that read for themselves are admitted there as the controls of the refusal."
+routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "runs", mcp = "runs", emit = "runs" }
+tests = ["tests/kv_store_rules_test.rs"]
+issues = []
+note = "store_rules.rs (check_read_then_overwrite, kept_values, arm_paths, written_as). The rule reads one fn body: a read and a write split across fns are not seen (ADR-0040 D3 says so). Contract: C-470 (almide/als#282)."
+probe = "tests/decision-probes/store.e124-kept-read-overwrite"
+novel = "tests/kv_store_rules_test.rs::novel_an_overwrite_of_a_key_whose_read_was_kept_is_refused"
+control_patch = "proofs/decision-controls/store.e124-kept-read-overwrite.patch"
+control_test = "tests/kv_store_rules_test.rs::novel_an_overwrite_of_a_key_whose_read_was_kept_is_refused"
+control_seen = "5ada4b4879 2026-12-02 adr0020-1: base green, patched red (scripts/run-decision-controls.sh); probe observed refusing on all 14 columns inside and outside the project"
+stamp = "5ada4b4879 2026-12-02"

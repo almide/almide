@@ -33,13 +33,11 @@ mod almide_rt_sys_ffi {
         #[cfg(not(target_os = "macos"))]
         pub type ClockId = i32;
         // SAFETY: each declaration is the libc prototype on Linux and macOS
-        // (pthread_t, sighandler_t as pointer-width integers; pid_t, int i32;
+        // (sighandler_t as a pointer-width integer; pid_t, int i32;
         // clock_gettime with this target's clockid_t, declared only where
         // Timespec is the real 64-bit layout; getentropy as POSIX.1-2024).
         unsafe extern "C" {
             pub fn signal(sig: i32, handler: usize) -> usize;
-            pub fn pthread_self() -> usize;
-            pub fn pthread_kill(thread: usize, sig: i32) -> i32;
             pub fn _exit(code: i32) -> !;
             pub fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
             pub fn kill(pid: i32, sig: i32) -> i32;
@@ -76,23 +74,6 @@ mod almide_rt_sys_ffi {
         // SAFETY: `d` is SIG_DFL, SIG_IGN, an `extern "C" fn(i32)`, or a value
         // signal() itself returned for this process (see `Disposition`).
         Disposition(unsafe { c::signal(sig, d.0) })
-    }
-
-    /// The calling thread's `pthread_t`.
-    #[cfg(unix)]
-    pub fn thread_self() -> usize {
-        // SAFETY: no arguments; pthread_self cannot fail.
-        unsafe { c::pthread_self() }
-    }
-
-    /// `pthread_kill(thread, sig)`. `thread` must be a `thread_self()` of a
-    /// thread that has not been joined (the http serving thread, which is
-    /// inside `http.serve` while its handler is installed).
-    #[cfg(unix)]
-    pub fn thread_kill(thread: usize, sig: i32) -> i32 {
-        // SAFETY: the caller passes a live thread's id (above); the signal is
-        // one this process has a handler or a disposition for.
-        unsafe { c::pthread_kill(thread, sig) }
     }
 
     /// `_exit(code)`: ends the process now, without atexit handlers or

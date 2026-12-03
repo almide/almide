@@ -1,0 +1,8 @@
+import kv
+
+let counts = kv.store("counts")
+
+effect fn main() -> Unit = {
+  let n = kv.incr(counts, "hits", 1)!
+  println("${n}")
+}

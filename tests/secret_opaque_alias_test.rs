@@ -2,8 +2,10 @@
 //! the code calls it. An alias (any depth, any instantiation, in the entry
 //! program or a dependency module) is the opaque type itself, so building,
 //! updating, reading or destructuring one through the alias is E033 exactly
-//! as through `Secret`. And the converse: a program or module that declares
-//! its OWN type named `Secret` checks and runs as it would under a fresh name.
+//! as through `Secret`. Assigning a field is one more use of the shape, and
+//! is E033 too (`a_field_of_an_opaque_record_is_not_assigned_outside_its_module`).
+//! And the converse: a program or module that declares its OWN type named
+//! `Secret` checks and runs as it would under a fresh name.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -193,6 +195,64 @@ fn every_spread_of_a_secret_is_e033() {
     assert_refused("spread_on_a_later_fixed_param", "import secret\nfn main() -> Unit = {\n  let f = (x) => { ...x }\n  let t = f(secret.new(\"pw\"))\n  println(\"${t}\")\n}\n", "E033", msg);
 }
 
+/// A field of an opaque record is its module's to WRITE, as it is to read:
+/// assigned directly, at the end of a path, on a `mut` parameter, and through
+/// a path that crosses the opaque record on its way to an element or an inner
+/// field. The store handles of `kv` are the case that matters most: with its
+/// text replaced, a `KvStore` is a handle `kv` never issued — to another
+/// package's store, under limits of the writer's choosing, or to a secret
+/// store read as a plain one. Every other use of the shape was E033 already;
+/// the assignment passed check and ran.
+#[test]
+fn a_field_of_an_opaque_record_is_not_assigned_outside_its_module() {
+    let secret = |doing: &str| format!("cannot {doing} opaque type 'Secret' outside its module 'secret'");
+    assert_refused("assign_direct", "import secret\nfn main() -> Unit = {\n  var s = secret.new(\"pw\")\n  s.hidden = \"x\"\n  println(\"${s}\")\n}\n", "E033", &secret("assign field 'hidden' of"));
+    assert_refused("assign_alias", "import secret\ntype Mine = Secret[String]\nfn main() -> Unit = {\n  var s: Mine = secret.new(\"pw\")\n  s.hidden = \"x\"\n  println(\"${s}\")\n}\n", "E033", &secret("assign field 'hidden' of"));
+    assert_refused(
+        "assign_at_the_end_of_a_path",
+        "import secret\ntype Box = { s: Secret[String], n: Int }\nfn main() -> Unit = {\n  var b = Box { s: secret.new(\"pw\"), n: 1 }\n  b.s.hidden = \"x\"\n  println(\"${b.n}\")\n}\n",
+        "E033",
+        &secret("assign field 'hidden' of"),
+    );
+    assert_refused(
+        "assign_on_a_mut_param",
+        "import secret\nfn poke(mut s: Secret[String]) -> Unit = {\n  s.hidden = \"x\"\n}\nfn main() -> Unit = {\n  var s = secret.new(\"pw\")\n  poke(s)\n  println(\"${s}\")\n}\n",
+        "E033",
+        &secret("assign field 'hidden' of"),
+    );
+    assert_refused(
+        "element_through_the_field",
+        "import secret\nfn main() -> Unit = {\n  var s = secret.new([1, 2])\n  s.hidden[0] = 9\n  println(\"${s}\")\n}\n",
+        "E033",
+        &secret("write through field 'hidden' of"),
+    );
+    assert_refused(
+        "inner_field_through_the_field",
+        "import secret\ntype P = { n: Int }\nfn main() -> Unit = {\n  var s = secret.new(P { n: 1 })\n  s.hidden.n = 2\n  println(\"${s}\")\n}\n",
+        "E033",
+        &secret("write through field 'hidden' of"),
+    );
+    // The store handles of `kv`, by their own field names.
+    let store = "cannot assign field 'at' of opaque type 'KvStore' outside its module 'kv'";
+    assert_refused("kv_store", "import kv\neffect fn main() -> Unit = {\n  var s = kv.store(\"a\")\n  s.at = \"x\"\n  println(\"${kv.get(s, \"k\")!}\")\n}\n", "E033", store);
+    assert_refused(
+        "kv_store_in_a_record",
+        "import kv\ntype Held = { s: KvStore, n: Int }\neffect fn main() -> Unit = {\n  var h = Held { s: kv.store(\"a\"), n: 1 }\n  h.s.at = \"x\"\n  println(\"${kv.get(h.s, \"k\")!}\")\n}\n",
+        "E033",
+        store,
+    );
+    assert_refused(
+        "kv_secrets",
+        "import kv\neffect fn main() -> Unit = {\n  var t = kv.secrets(\"tokens\")\n  t.secret_at = \"x\"\n  println(\"${kv.get_secret(t, \"k\")!}\")\n}\n",
+        "E033",
+        "cannot assign field 'secret_at' of opaque type 'KvSecrets' outside its module 'kv'",
+    );
+    // Controls: the same statements on a plain record check, and so does a
+    // handle held in a `var` and replaced whole by another handle.
+    assert_checks("assign_plain", "type Plain = { hidden: String, xs: List[Int] }\nfn main() -> Unit = {\n  var p = Plain { hidden: \"a\", xs: [1] }\n  p.hidden = \"b\"\n  p.xs[0] = 2\n  println(p.hidden)\n}\n");
+    assert_checks("kv_handle_replaced_whole", "import kv\neffect fn main() -> Unit = {\n  var s = kv.store(\"a\")\n  s = kv.store(\"b\")\n  println(\"${kv.get(s, \"k\")!}\")\n}\n");
+}
+
 /// #4239: a generic `==` is structural, so no instantiation may hold a
 /// Secret — whatever it holds, directly or through a generic caller, and
 /// through a stdlib fn's equality bound.
@@ -239,6 +299,11 @@ fn a_user_mod_type_is_opaque_outside_its_project() {
         ("user_update_forge", "import vaultlib\neffect fn main() -> Unit = {\n  let v = { ...vaultlib.make(\"a\"), key: \"forged\" }\n  println(\"${vaultlib.key_len(v)}\")\n}\n", "cannot build a record update of opaque type 'Vault' outside its module 'vaultlib'"),
         ("user_spread_copy", "import vaultlib\neffect fn main() -> Unit = {\n  let v = { ...vaultlib.make(\"a\") }\n  println(\"${vaultlib.key_len(v)}\")\n}\n", "cannot build a record update of opaque type 'Vault' outside its module 'vaultlib'"),
         ("user_field_read", "import vaultlib\neffect fn main() -> Unit = println(vaultlib.make(\"a\").key)\n", "cannot read field 'key' of opaque type 'Vault' outside its module 'vaultlib'"),
+        (
+            "user_field_assign",
+            "import vaultlib\neffect fn main() -> Unit = {\n  var v = vaultlib.make(\"a\")\n  v.key = \"forged\"\n  println(\"${vaultlib.key_len(v)}\")\n}\n",
+            "cannot assign field 'key' of opaque type 'Vault' outside its module 'vaultlib'",
+        ),
         ("user_structural_param", "import vaultlib\nfn peek(r: { key: String }) -> String = r.key\neffect fn main() -> Unit = println(peek(vaultlib.make(\"a\")))\n", "cannot use opaque type 'Vault' as another record type outside its module 'vaultlib'"),
         ("user_structural_forge", "import vaultlib\neffect fn main() -> Unit = {\n  let r = { key: \"forged\" }\n  println(\"${vaultlib.key_len(r)}\")\n}\n", "outside its module 'vaultlib'"),
     ];
@@ -252,11 +317,11 @@ fn a_user_mod_type_is_opaque_outside_its_project() {
 }
 
 /// Inside its own project a `mod type` stays open: a sibling module of the
-/// declaring one reads, destructures and updates it.
+/// declaring one reads, destructures, updates and assigns it.
 #[test]
 fn a_user_mod_type_is_open_inside_its_project() {
     let notes = "mod type Note = { body: String }\n\nmod fn note(s: String) -> Note = { body: s }\n";
-    let main = "import self.notes\neffect fn main() -> Unit = {\n  let n = notes.note(\"a\")\n  let m = { ...n, body: \"b\" }\n  let { body } = m\n  println(n.body)\n  println(body)\n}\n";
+    let main = "import self.notes\neffect fn main() -> Unit = {\n  let n = notes.note(\"a\")\n  let m = { ...n, body: \"b\" }\n  let { body } = m\n  var k = notes.note(\"c\")\n  k.body = \"d\"\n  println(n.body)\n  println(body)\n  println(k.body)\n}\n";
     let (ok, out) = dep_project("same_project", main, Some(notes));
     assert!(ok, "a `mod type` is open to its own project:\n{out}");
 }

@@ -32,7 +32,7 @@
 //!     (tests/wasm_runtime_cross_target.rs) — a tracked divergence
 //!     (`// @xt-allow:`) counts on native only; likewise every
 //!     `spec/embedded_cross/*.almd` (tests/embedded_cross_test.rs) and the
-//!     `spec/serve_cross` fixtures tests/http_serve_cross_test.rs drives.
+//!     `spec/serve_cross` fixtures the server nets drive (`SERVE_NETS`).
 //!
 //! THE LEDGER. One row per function missing a leg: `module.fn :: legs :: why`,
 //! where `legs` is `native`, `wasm` or `both`. It is EQUALITY-PINNED: a missing
@@ -60,6 +60,14 @@ const INSPECTION: &str = "proofs/stdlib-inspection.toml";
 const FALLBACK: &str = "proofs/wasm-fallback-baseline.txt";
 const PARITY: &str = "proofs/output-parity-baseline.txt";
 const AVAILABILITY: &str = "proofs/target-availability.toml";
+
+/// The server nets: each starts the `spec/serve_cross` fixtures its source
+/// names on native and on the embedded lane (`almide run --target wasm`),
+/// sends them requests and holds the two lanes to the same answers. All are
+/// release-only and run in CI's release-shape job (the list
+/// scripts/check-release-only-tests.sh keeps).
+const SERVE_NETS: &[&str] =
+    &["tests/http_serve_cross_test.rs", "tests/http_serve_concurrent_test.rs", "tests/http_serve_with_limits_test.rs"];
 
 /// The ledger's row count. It may only fall: a row is removed when a test
 /// covers the leg it names.
@@ -567,14 +575,20 @@ fn programs(root: &Path) -> Vec<Program> {
             }
         }
     }
-    // The server net (tests/http_serve_cross_test.rs) drives the
-    // spec/serve_cross fixtures its source names, on both legs.
-    let serve = std::fs::read_to_string(root.join("tests/http_serve_cross_test.rs")).expect("serve net");
-    for rel in serve.split('"').filter(|s| s.starts_with("spec/serve_cross/") && s.ends_with(".almd")) {
-        compared.insert(rel.to_string());
-        let legs = out.entry(rel.to_string()).or_default();
-        legs.insert(Leg::Native);
-        legs.insert(Leg::Wasm);
+    // The server nets drive the spec/serve_cross fixtures their sources name,
+    // on both legs.
+    for net in SERVE_NETS {
+        let serve = std::fs::read_to_string(root.join(net)).unwrap_or_else(|e| panic!("{net}: {e}"));
+        let mut named = 0;
+        for rel in serve.split('"').filter(|s| s.starts_with("spec/serve_cross/") && s.ends_with(".almd")) {
+            assert!(root.join(rel).is_file(), "{net} names {rel}, which is not a file");
+            named += 1;
+            compared.insert(rel.to_string());
+            let legs = out.entry(rel.to_string()).or_default();
+            legs.insert(Leg::Native);
+            legs.insert(Leg::Wasm);
+        }
+        assert!(named > 0, "{net} names no spec/serve_cross fixture: it is not a server net");
     }
     let probe = std::env::var("ALMIDE_STDLIB_COVERAGE_PROBE").ok();
     out.into_iter()

@@ -1,0 +1,4 @@
+check_target = "wasm"
+expects_code = "E081"
+expects_error = "`http.serve_with_limits` is not available on --target wasm"
+hint_substring = "C-475"

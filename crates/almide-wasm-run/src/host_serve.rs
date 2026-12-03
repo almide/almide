@@ -10,7 +10,9 @@
 //! by shared code.
 //!
 //! Ops (fs_call, a/b buffers, the usual `status<<32 | len` answer):
-//!   70 bind   a = the port in decimal → ok / err("bind failed: …")
+//!   70 bind   a = the port in decimal, or the port, the three limits and
+//!             the host of `http.serve_with_limits` ([`bind_operand`], C-475)
+//!             → ok / err("bind failed: …")
 //!   71 next   → ok(frames [method, target, body, k1, v1, …]), blocking
 //!             until a request arrives; the connection is held for 72.
 //!             ok(no frames) once a shutdown signal arrived: the guest's
@@ -27,7 +29,8 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use almide_rt_core::http_server_core::{
-    HTTP_SERVER_DEFAULT_LIMITS, HttpServerConn, HttpServerPool, HttpServerWatch, http_server_pool, http_server_signal, http_server_watch,
+    HTTP_SERVER_DEFAULT_HOST, HTTP_SERVER_DEFAULT_LIMITS, HttpServerConn, HttpServerLimits, HttpServerPool, HttpServerWatch, http_server_pool,
+    http_server_signal, http_server_watch,
 };
 
 pub(crate) const OP_SERVE_BIND: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::SERVE, 0);
@@ -80,7 +83,7 @@ fn force_stop() {
 /// handler (installed once; `ctrlc` has no uninstall) counts the signal, and
 /// from the second on — during the drain or after `serve` returned — stops
 /// the run by force. The first one is the watcher's to act on.
-fn arm(listener: &TcpListener, out: LiveOut) -> HttpServerWatch {
+fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
     static INSTALLED: OnceLock<bool> = OnceLock::new();
     if let Ok(mut g) = FORCE_OUT.lock() {
         *g = Some(out);
@@ -93,7 +96,27 @@ fn arm(listener: &TcpListener, out: LiveOut) -> HttpServerWatch {
         })
         .is_ok()
     });
-    http_server_watch(listener, Box::new(force_stop))
+    http_server_watch(listener, drain_ms, Box::new(force_stop))
+}
+
+/// The bind op's operand: `<port>` for `http.serve`, or
+/// `<port> <max_in_flight> <request_timeout_ms> <max_body_bytes> <host>` for
+/// `http.serve_with_limits` (C-475) — the host is last, so whatever text it
+/// holds is taken whole and refused by the bind if it is not an address.
+///
+/// The one-cell form is read as it was before the limits existed: the whole
+/// operand trimmed, so a port with blanks around it is still that port. An
+/// operand that is not the five-cell form is the one-cell form.
+pub(crate) fn bind_operand(a: &str) -> (i64, HttpServerLimits, &str) {
+    let mut cells = a.splitn(5, ' ');
+    let port = cells.next().unwrap_or("");
+    let mut int = || cells.next().and_then(|c| c.parse::<i64>().ok());
+    match (port.parse::<i64>(), int(), int(), int()) {
+        (Ok(port), Some(in_flight), Some(timeout_ms), Some(body)) => {
+            (port, HttpServerLimits::of(in_flight, timeout_ms, body), cells.next().unwrap_or(""))
+        }
+        _ => (a.trim().parse().unwrap_or(0), HTTP_SERVER_DEFAULT_LIMITS, HTTP_SERVER_DEFAULT_HOST),
+    }
 }
 
 fn pack(status: i64, len: usize) -> i64 {
@@ -123,11 +146,11 @@ pub(crate) fn dispatch(
     let mut st = state.lock().expect("serve state");
     match op {
         OP_SERVE_BIND => {
-            let port: i64 = a.trim().parse().unwrap_or(0);
-            match almide_rt_core::http_server_core::http_server_bind(port) {
+            let (port, limits, host) = bind_operand(a);
+            match almide_rt_core::http_server_core::http_server_bind_on(host, port) {
                 Ok(l) => {
-                    st.watch = live.map(|out| arm(&l, out.clone()));
-                    st.pool = Some(http_server_pool(l, HTTP_SERVER_DEFAULT_LIMITS));
+                    st.watch = live.map(|out| arm(&l, limits.request_timeout_ms, out.clone()));
+                    st.pool = Some(http_server_pool(l, limits));
                     (pack(0, 0), Vec::new())
                 }
                 Err(m) => err_s(m),

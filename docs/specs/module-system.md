@@ -1,6 +1,6 @@
 # Module System Specification
 
-> Last updated: 2026-11-20. Verified by `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
+> Last updated: 2026-12-03. Verified by `tests/host_import_authority_test.rs`, `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
 
 ---
 
@@ -649,6 +649,8 @@ fn log(buf: Region) -> Unit = _
 ```
 
 `@extern(wasm)` と `@extern(rust)` を両方持つ束縛（#4353）では、どちらのホストも同じ位置に同じ二つの値を受け取る。wasm では Region 引数が `(base, len)` の import に分けられ、ネイティブ側の束縛は wasm には無関係。
+
+import のモジュール名 `almide` は、埋め込みホスト（`almide run --target wasm`）がコンパイラ自身の呼び出しを受ける名前である（`almide.fs_call` が fs・net・process・kv のすべての操作を運ぶ）。同じ名前空間のインターフェース（`almide:process/spawn` など、`almide:` で始まる名前）も同じ扱いである。stdlib の外で `@extern(wasm, "almide", …)` や `@extern(wasm, "almide:…", …)` と書くと E085 で断られる。検査を通った呼び出しが書いていない引数でホストを呼べてしまうためで、アプリケーションでも依存パッケージでも同じである。ほかのモジュール名（`sys`、`env`、`js` など）は自由に使える。テスト: `tests/host_import_authority_test.rs`。
 
 ### 11.2 `@extern(c, …)` の型
 

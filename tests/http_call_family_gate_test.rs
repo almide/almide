@@ -9,8 +9,12 @@
 //!    one way to build a request), and `wait` answers exactly what `send`
 //!    answers.
 //! 3. There are no callback streaming clients (R-http-01): a streamed body is
-//!    read with `read_new`, so no `_with_limits` twin exists, and the one-shot
-//!    clients get none either — `start` + `wait` is their limited form.
+//!    read with `read_new`, so no client `_with_limits` twin exists, and the
+//!    one-shot clients get none either — `start` + `wait` is their limited form.
+//! 4. The one `_with_limits` fn in http is the server's (ADR-0020 §5.7, #2829):
+//!    `serve_with_limits` is `serve`'s parameters plus `limits: ServeLimits`,
+//!    `serve_limits()` answers the record `serve` runs under, and both serve
+//!    forms answer the same type.
 
 use almide_frontend::bundled_sigs;
 use almide_lang::types::FnSig;
@@ -68,13 +72,16 @@ fn start_is_send_plus_limits_and_wait_answers_like_it() {
     assert_eq!(sig("wait").ret, send.ret, "http.wait answers the send record");
 }
 
+/// The `_with_limits` fns of http: the server's alone (rule 4).
+const WITH_LIMITS: &[&str] = &["serve_with_limits"];
+
 #[test]
 fn no_client_has_a_with_limits_twin() {
     let twins: Vec<&str> = bundled_sigs::module_fn_names("http")
         .into_iter()
         .filter(|f| f.ends_with("_with_limits"))
         .collect();
-    assert!(twins.is_empty(), "a _with_limits fn ({twins:?}) is outside the family rule — start + wait is the limited form");
+    assert_eq!(twins, WITH_LIMITS, "a client _with_limits fn is outside the family rule — start + wait is the limited form");
     for one_shot in ONE_SHOT {
         assert!(sig(one_shot).params.iter().all(|(n, _)| n.as_str() != "limits"), "http.{one_shot} takes no limits");
     }
@@ -82,4 +89,18 @@ fn no_client_has_a_with_limits_twin() {
     for gone in ["request_stream", "request_stream_with_limits"] {
         assert!(bundled_sigs::lookup("http", gone).is_none(), "http.{gone} is outside the family rule");
     }
+}
+
+#[test]
+fn serve_with_limits_is_serve_plus_limits() {
+    let serve = sig("serve");
+    let with = sig("serve_with_limits");
+    let mut want = params(&serve);
+    want.push(("limits".to_string(), "ServeLimits".to_string()));
+    assert_eq!(params(&with), want, "http.serve_with_limits = serve's parameters + limits");
+    assert_eq!(with.ret, serve.ret, "both serve forms answer the same type");
+    assert_eq!(with.is_effect, serve.is_effect);
+    let limits = sig("serve_limits");
+    assert!(limits.params.is_empty() && !limits.is_effect, "http.serve_limits() is a pure default");
+    assert_eq!(limits.ret.display(), "ServeLimits");
 }

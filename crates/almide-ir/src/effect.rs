@@ -20,6 +20,9 @@ pub enum Effect {
     Rand,
     Fan,
     Abort,
+    /// The key-value stores of `kv` (ADR-0020 §4): state that outlives a
+    /// request. A leaf with no parent, so no other grant implies it.
+    Kv,
 }
 
 impl std::fmt::Display for Effect {
@@ -44,11 +47,11 @@ impl Effect {
     /// A foreign body is opaque to inference and no bound can be declared on
     /// it yet (ADR-0027 §5), so `[permissions].allow` passes it only when it
     /// grants every leaf.
-    pub const ALL: [Effect; 14] = [
+    pub const ALL: [Effect; 15] = [
         Effect::FsRead, Effect::FsWrite, Effect::NetFetch, Effect::NetListen,
         Effect::IoStdin, Effect::IoStdout, Effect::IoStderr, Effect::EnvRead,
         Effect::EnvWrite, Effect::Proc, Effect::Time, Effect::Rand, Effect::Fan,
-        Effect::Abort,
+        Effect::Abort, Effect::Kv,
     ];
 
     /// The leaf's name as `[permissions].allow`, `--effects` and diagnostics
@@ -70,6 +73,7 @@ impl Effect {
             Effect::Rand => "Rand",
             Effect::Fan => "Fan",
             Effect::Abort => "Abort",
+            Effect::Kv => "KV",
         }
     }
 
@@ -200,6 +204,9 @@ pub const STDLIB_MODULE_EFFECTS: &[(&str, ModuleEffects)] = &[
     ("datetime", ModuleEffects::EffectFns(&[Effect::Time])),
     // Entropy.
     ("random", ModuleEffects::All(&[Effect::Rand])),
+    // The key-value stores: every `effect fn` reads or writes one. `kv.store`
+    // only names a store, so it is a plain fn and reaches nothing.
+    ("kv", ModuleEffects::EffectFns(&[Effect::Kv])),
     // `fan` is a language form, not a stdlib module; `fan.map` and friends
     // lower to Module calls on it.
     ("fan", ModuleEffects::All(&[Effect::Fan])),

@@ -349,6 +349,8 @@ fn scan_unavailable(
         serves: bool,
         derived: &'a BTreeMap<String, String>,
         derived_hits: BTreeMap<String, String>,
+        /// [`spread_siblings`]: the row of a lowered leaf is its declaring fn's.
+        spread: &'a BTreeMap<String, String>,
     }
     impl IrVisitor for Scan<'_> {
         fn visit_expr(&mut self, e: &almide::ir::IrExpr) {
@@ -357,6 +359,7 @@ fn scan_unavailable(
             } = &e.kind
             {
                 let key = format!("{}.{}", module.as_str(), func.as_str());
+                let key = self.spread.get(&key).cloned().unwrap_or(key);
                 self.serves |= key == "http.serve" && !self.own.contains(&key);
                 if let Some(row) = self.table.get(&key)
                     && row.walls(self.leg)
@@ -373,7 +376,8 @@ fn scan_unavailable(
             almide::ir::visit::walk_expr(self, e);
         }
     }
-    let mut scan = Scan { table, own: &own, leg, hits: BTreeMap::new(), serves: false, derived, derived_hits: BTreeMap::new() };
+    let spread = spread_siblings(ir_program);
+    let mut scan = Scan { table, own: &own, leg, hits: BTreeMap::new(), serves: false, derived, derived_hits: BTreeMap::new(), spread: &spread };
     // Only REACHABLE bodies are scanned — the same reachability the wasm
     // emitter prunes by (`reachability::reachable_fn_names`), so the
     // check-time diagnostic and the emit agree: a call the emitter never
@@ -394,6 +398,27 @@ fn scan_unavailable(
         }
     }
     (scan.hits, scan.serves, scan.derived_hits)
+}
+
+/// `module.<sibling>` -> `module.<fn>` for every `@spread_record(<param>,
+/// "<sibling>")` fn (`http.serve_with_limits`): lowering calls the sibling
+/// (lower/calls_spread_record.rs), and a row is keyed by what was written.
+fn spread_siblings(ir_program: &almide::ir::IrProgram) -> std::collections::BTreeMap<String, String> {
+    use almide::ast::AttrValue;
+    let mut out = std::collections::BTreeMap::new();
+    for m in &ir_program.modules {
+        for f in &m.functions {
+            let Some(attr) = f.attrs.iter().find(|a| a.name.as_str() == "spread_record") else { continue };
+            let sibling = attr.args.iter().find_map(|a| match &a.value {
+                AttrValue::String { value } => Some(value.as_str()),
+                _ => None,
+            });
+            if let Some(sibling) = sibling {
+                out.insert(format!("{}.{sibling}", m.name.as_str()), format!("{}.{}", m.name.as_str(), f.name.as_str()));
+            }
+        }
+    }
+    out
 }
 
 /// #1423 stage 3 — the check-time availability diagnostic. The declared

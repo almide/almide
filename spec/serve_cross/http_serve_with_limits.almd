@@ -1,0 +1,42 @@
+// @contract: C-475
+// A SERVER fixture for `http.serve_with_limits` (almide/almide#2829, ADR-0020
+// §5.7): no generic runner executes it. The driver
+// (tests/http_serve_with_limits_test.rs in almide/almide) starts it natively
+// and on the embedded lane with the limits given as arguments, waits for the
+// "ready" line on stderr and sends requests.
+//   any path    prints "hit <path>" and answers "ok <path> <bytes of body>"
+//   /nap        sleeps 1500 ms first
+// With max_body_bytes 16, a 17-byte body is 413 and prints no "hit" line,
+// and a 16-byte body is 200. With request_timeout_ms 500, /nap is 503. With
+// host 127.0.0.1 the server is reached through the loopback address only. A
+// host that is not an address aborts as a bind failure does.
+// Usage: almide run http_serve_with_limits.almd [--target wasm] --
+//          <port> <host> <max_body_bytes> <request_timeout_ms> <max_in_flight>
+import env
+import http
+
+effect fn handle(req: HttpRequest) -> HttpResponse = {
+  let path = http.path(req)
+  println("hit ${path}")
+  match path {
+    "/nap" => env.sleep_ms(1500),
+    _ => (),
+  }
+  http.response(200, "ok ${path} ${string.len(http.body(req))}")
+}
+
+fn arg(args: List[String], i: Int, otherwise: Int) -> Int = int.parse(list.get(args, i) ?? "") ?? otherwise
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  let d = http.serve_limits()
+  let host = list.get(args, 1) ?? d.host
+  let body = arg(args, 2, d.max_body_bytes)
+  let wait = arg(args, 3, d.request_timeout_ms)
+  let most = arg(args, 4, d.max_in_flight)
+  let limits = { ...d, host: host, max_body_bytes: body, request_timeout_ms: wait, max_in_flight: most }
+  println("listening")
+  eprintln("ready")
+  http.serve_with_limits(arg(args, 0, 0), (req) => handle(req)!, limits)!
+  println("stopped")
+}

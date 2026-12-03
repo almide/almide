@@ -1,0 +1,7 @@
+import kv
+
+effect fn main() -> Unit = {
+  let name = "counts"
+  let s = kv.store(name)
+  println("${kv.get(s, "k")!}")
+}

@@ -553,6 +553,12 @@ fn lower_expr_variant(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: Option
             if !is_container {
                 return Some(inner);
             }
+            // `ok(v)!` is `v`: the form a spread call's leaf takes
+            // (`spread_call`, calls_spread_record.rs).
+            let inner = match unwrapped_ok(inner) {
+                Ok(value) => return Some(value),
+                Err(inner) => inner,
+            };
             ctx.mk(IrExprKind::Unwrap { expr: Box::new(inner) }, ty, span)
         }
         // expr ?? fallback — lower to match: ok(v)/some(v) → v, else → fallback
@@ -773,3 +779,18 @@ include!("expressions_requirement_ops.rs");
 include!("expressions_fan.rs");
 
 include!("expressions_fan_arms.rs");
+
+/// The value of `ok(v)!`, or of `{ stmts; ok(v) }!` as `{ stmts; v }`; any
+/// other expression is handed back as it came. A `!` on a literal `ok`
+/// propagates nothing, so no carrier is built for it to take apart.
+fn unwrapped_ok(e: IrExpr) -> Result<IrExpr, IrExpr> {
+    match e.kind {
+        IrExprKind::ResultOk { expr } => Ok(*expr),
+        IrExprKind::Block { stmts, expr: Some(tail) } if matches!(tail.kind, IrExprKind::ResultOk { .. }) => {
+            let IrExprKind::ResultOk { expr: value } = tail.kind else { unreachable!("matched above") };
+            let ty = value.ty.clone();
+            Ok(IrExpr { kind: IrExprKind::Block { stmts, expr: Some(value) }, ty, span: e.span, def_id: e.def_id })
+        }
+        kind => Err(IrExpr { kind, ty: e.ty, span: e.span, def_id: e.def_id }),
+    }
+}

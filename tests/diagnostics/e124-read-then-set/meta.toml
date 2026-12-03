@@ -1,0 +1,3 @@
+expects_code = "E124"
+expects_error = "`kv.set` overwrites a key whose value this function read with `kv.get` on line 6 and kept"
+hint_substring = "decide inside one `kv.update(store, key, (cur) => ...)`"

@@ -252,6 +252,7 @@ Definition native_row_host_calls : list string :=
    "almide_http_call_wait";
    "almide_http_call_cancel";
    "almide_rt_http_serve";
+   "almide_rt_http___serve_with";
    "almide_rt_io_print";
    "almide_rt_io_eprint";
    "almide_rt_io___write_stdout";
@@ -259,6 +260,12 @@ Definition native_row_host_calls : list string :=
    "almide_rt_io_read_line";
    "almide_rt_io_read_all";
    "almide_rt_io___read_stdin_bytes";
+   "almide_rt_kv___get";
+   "almide_rt_kv___put";
+   "almide_rt_kv___delete";
+   "almide_rt_kv___begin";
+   "almide_rt_kv___commit";
+   "almide_rt_kv___scope";
    "almide_rt_net___os_tcp_connect";
    "almide_rt_net___os_tcp_read";
    "almide_rt_net___os_tcp_write";
@@ -530,16 +537,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 50 (`almide_rt_datetime_now`)
-   through 112 (`almide_rt_uuid___v7_stamp`) — ACCEPTED. *)
+   through 119 (`almide_rt_uuid___v7_stamp`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 50 76 112
+  check_native_calls_cert "||| 50 76 119
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 113) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 120) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 113
+  check_native_calls_cert "||| 120
 id" = false.
 Proof. reflexivity. Qed.
 

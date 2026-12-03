@@ -1,0 +1,7 @@
+import kv
+
+test "probe" {
+  let name = "counts"
+  let s = kv.store(name)
+  assert_eq(kv.get(s, "k")!, none)
+}

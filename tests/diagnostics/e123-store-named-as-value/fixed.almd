@@ -1,0 +1,9 @@
+import kv
+
+let a = kv.store("a")
+
+let b = kv.store("b")
+
+effect fn main() -> Unit = {
+  println("${kv.get(a, "k")!} ${kv.get(b, "k")!}")
+}

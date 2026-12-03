@@ -26,12 +26,53 @@
 import json
 import url
 
-/// Serves 0.0.0.0:port forever; handler err is a 500.
+/// Serves 0.0.0.0:port until a stop signal; handler err is a 500. Up to 64 requests run at once natively.
 @intrinsic("almide_rt_http_serve")
 @concurrent(handler)
 @instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
 @category("Net.listen")
 effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
+
+// ── Limits (ADR-0020 §5.7, C-475) ──
+//
+// `serve_with_limits` is `serve` under a `ServeLimits`. A call of it is
+// lowered at the caller's own site to `__serve_with`, the record's fields in
+// its place (`@spread_record`): the native backends hand the runtime a way to
+// build the app once per worker at the call that names the served expression
+// (`@instance_factory`), and a wrapper's parameter is not that expression.
+// The body below is the same call, for a use of the fn as a value.
+/// The bounds of a server: requests in flight, ms per request, body bytes, the address bound.
+type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
+
+/// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
+fn serve_limits() -> ServeLimits = {
+  max_in_flight: 64,
+  request_timeout_ms: 30000,
+  max_body_bytes: 1048576,
+  host: "0.0.0.0",
+}
+
+/// `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
+@concurrent(handler)
+@instance_closed(handler)
+@spread_record(limits, "__serve_with")
+@category("Net.listen")
+effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit = http.__serve_with(
+  port,
+  handler,
+  limits.max_in_flight,
+  limits.request_timeout_ms,
+  limits.max_body_bytes,
+  limits.host,
+)
+
+@intrinsic("almide_rt_http___serve_with")
+@concurrent(handler)
+@instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
+@category("Net.listen")
+local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = _
 
 // ── Response builders ──
 //
