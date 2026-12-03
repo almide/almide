@@ -16,7 +16,9 @@
 #   scripts/probe-mutants.sh <out-dir> <corpus dir (list.tsv and m/)>
 #
 # PER_KIND (mutants of each kind a program, default 4), SEED, ONLY_FIRST (the
-# first that many programs), JOBS, MUTANT_SECONDS. Needs coqc.
+# first that many programs), JOBS, MUTANT_SECONDS, MUTANT_KINDS (only these
+# kinds, comma-separated: mutants.py says what that keeps of a run of every
+# kind). Needs coqc.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."

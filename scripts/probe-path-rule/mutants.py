@@ -25,6 +25,20 @@ record's positions still mean what they meant):
                     The release rule matches by the local's name, so it is not expected to see
                     this; counted apart, in no total of the other kinds (when the third local
                     holds the same value at the call, the mutant is a `rel-same-value` control).
+  inc-record-dropped  an `inc-dropped` mutant made AGAIN IN ANOTHER FORM: the same call becomes
+                    `drop`, and the named acquire(s) the record's certificates gave that call are
+                    taken out of the RECORD too (the module is judged with that record). Every
+                    other kind above breaks an instruction and KEEPS the record: a code that
+                    disagrees with its record. This one is the code and the record agreeing on
+                    the defect -- what a compiler that forgot the share would emit. Made only of
+                    the `inc-dropped` mutants whose call the unchanged frame's certificates gave a
+                    named acquire (of the others there is nothing of the record to drop), each
+                    paired with that mutant; counted apart, in no total of the other kinds. A
+                    frame left with no named acquire is NOT ASKED by the acquire rule at all.
+
+MUTANT_KINDS (a comma-separated list; default: every kind) makes only those kinds. The sites of
+`inc-dropped` are then the sites a run of every kind makes with the same seed (it is the first
+kind shuffled and draws nothing else); the sites of the kinds after it are not.
 
   mutants.py make <module.wasm> <anchors> <work dir> <label> <per kind> <seed>
       writes <work>/<label>.m<n>.wasm, <work>/sites.tsv (mutant, kind, position, instruction,
@@ -65,6 +79,8 @@ statements) gave the same two answers (`<rule>: unchanged same, changed same`), 
 import collections
 import os
 import random
+import re
+import shutil
 import subprocess
 import sys
 
@@ -77,8 +93,9 @@ import cut_releases as CR
 import diff_windows as DW
 
 I32 = 0x7F
+RECORD = "inc-record-dropped"
 KINDS = ("inc-dropped", "inc-other-local", "rel-other-local", "rel-dropped", "inc-same-value", "rel-same-value",
-         "rel-other-value")
+         "rel-other-value", RECORD)
 HARM = ("inc-dropped", "inc-other-local", "rel-other-local")
 SAME = ("inc-same-value", "rel-same-value")
 # Kept out of HARM, and so out of the headline: the release rule matches a call to an event by the
@@ -149,6 +166,38 @@ def sites(m, anchors):
                                     out.append((VALUE, pos, j, third, i - 1))
                             break
     return out
+
+
+def record_without(anchors, pos, drop, path):
+    """Write to `path` the record `anchors` with the named acquires numbered `drop` (their places
+    among the frame's named acquires, in the record's order: the order of the cutter's
+    certificates) taken out of the frame at `pos`; every other line, every other frame and every
+    other event as they were. Returns how many named acquires the frame is left with."""
+    left, lines = 0, []
+    for line in open(anchors, encoding="utf-8"):
+        t = line.rstrip("\n").split(" ", 1)
+        if t[0] == "rc" and len(t) > 1:
+            parts = []
+            for part in t[1].split(";"):
+                head = part.split("|", 1)[0].strip()
+                if "|" in part and head.isdigit() and int(head) == pos:
+                    kept, k = [], 0
+                    for tok in part.split("|", 1)[1].split():
+                        # as cut_acquires.py's `acquires_in` reads a named acquire
+                        if not tok.startswith(("(", "|")) and tok != ")" and tok[0] == "a" and len(tok) > 1 \
+                                and tok[1:].split("@")[0].isdigit():
+                            k += 1
+                            if k - 1 in drop:
+                                continue
+                            left += 1
+                        kept.append(tok)
+                    part = part.split("|", 1)[0] + "|" + " ".join(kept) + " "
+                parts.append(part)
+            line = "rc " + ";".join(parts) + "\n"
+        lines.append(line)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("".join(lines))
+    return left
 
 
 def run(args):
@@ -269,10 +318,18 @@ def make(wasm, anchors, work, label, per, seed):
     by_kind = collections.defaultdict(list)
     for s in sites(m, anchors):
         by_kind[s[0]].append(s)
+    want = [k for k in os.environ.get("MUTANT_KINDS", "").split(",") if k] or list(KINDS)
+    unknown = [k for k in want if k not in KINDS]
+    if unknown:
+        sys.exit(f"MUTANT_KINDS names no kind: {unknown}")
+    if RECORD in want and "inc-dropped" not in want:
+        want.append("inc-dropped")          # the other form of the same mutants: made of them
     rows, positions = [], set()
     for kind in KINDS:
         cand = by_kind[kind]
         rng.shuffle(cand)
+        if kind not in want:
+            continue
         for site in cand[:per]:
             kind_, pos, j, others = site[:4]
             src = site[4] if len(site) > 4 else None
@@ -309,10 +366,8 @@ def make(wasm, anchors, work, label, per, seed):
                     text += " (which holds the same value there)"
             rows.append((name, made, str(pos), str(j), text, nth_call(ins, j, inc, rel)))
             positions.add(pos)
-    with open(f"{work}/sites.tsv", "w", encoding="utf-8") as f:
-        for r in rows:
-            f.write("\t".join(r) + "\n")
     if not rows:
+        open(f"{work}/sites.tsv", "w").close()
         print(f"{label}: no place for a mutant")
         return
     acq, rel = [], []
@@ -320,11 +375,41 @@ def make(wasm, anchors, work, label, per, seed):
         acq.append(f"{label}.base={work}/acq/{label}.base.cut")
     if cut("cut_releases.py", wasm, anchors, "RELEASE", positions, f"{work}/rel/{label}.base.cut"):
         rel.append(f"{label}.base={work}/rel/{label}.base.cut")
-    for name, kind, pos, j, text, _nth in rows:
-        if cut("cut_acquires.py", f"{work}/{name}.wasm", anchors, "FRAME", {int(pos)}, f"{work}/acq/{name}.cut"):
+    # THE OTHER FORM of each `inc-dropped` mutant whose call the unchanged frame's certificates
+    # gave a named acquire: the same bytes, and a record without that acquire.
+    record = {}
+    if RECORD in want:
+        _, _, frames = CA.read_anchors(anchors)
+        for name, kind, pos, j, text, nth in list(rows):
+            if kind != "inc-dropped":
+                continue
+            was = frame_certs(f"{work}/acq/{label}.base.cut", "FRAME", pos)
+            n = nth.partition(":")[2]
+            mine = [i for i, c in enumerate(was or []) if acq_call(c) == n]
+            if not mine:
+                continue
+            names = CA.acquires(frames[int(pos)])
+            twin = f"{label}.m{len(rows)}"
+            left = record_without(anchors, int(pos), set(mine), f"{work}/{twin}.anchors")
+            if len(names) - left != len(mine) or len(was) != len(names):
+                sys.exit(f"{label}: the record of frame {pos} was not rewritten as meant "
+                         f"({len(names)} named acquire(s), {len(was)} certificate(s), {len(mine)} to drop, {left} left)")
+            shutil.copyfile(f"{work}/{name}.wasm", f"{work}/{twin}.wasm")
+            record[twin] = f"{work}/{twin}.anchors"
+            rows.append((twin, RECORD, pos, j,
+                         text + ", and the record's named acquire(s) " + " ".join(f"a{names[i]}" for i in mine)
+                         + " given that call are dropped from the record with it", nth,
+                         f"{len(names)}>{left}", name))
+    for row in rows:
+        name, pos = row[0], row[2]
+        mine = record.get(name, anchors)
+        if cut("cut_acquires.py", f"{work}/{name}.wasm", mine, "FRAME", {int(pos)}, f"{work}/acq/{name}.cut"):
             acq.append(f"{name}={work}/acq/{name}.cut")
-        if cut("cut_releases.py", f"{work}/{name}.wasm", anchors, "RELEASE", {int(pos)}, f"{work}/rel/{name}.cut"):
+        if cut("cut_releases.py", f"{work}/{name}.wasm", mine, "RELEASE", {int(pos)}, f"{work}/rel/{name}.cut"):
             rel.append(f"{name}={work}/rel/{name}.cut")
+    with open(f"{work}/sites.tsv", "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write("\t".join(r) + "\n")
     for tool, gdir, args in (("acquire_goals.py", "acqgoals", acq), ("release_goals.py", "relgoals", rel)):
         if not args:
             open(f"{work}/{gdir}/index.tsv", "w").close()
@@ -404,12 +489,23 @@ def verdict(work, timeout_code):
         name, kind, pos, j, text, *more = line.rstrip("\n").split("\t")
         label = name.rsplit(".m", 1)[0]
         detail = changed(work, name, label, pos, more[0], kind) if more else "-"
+        left = None
+        if kind == RECORD and len(more) > 2:
+            before, left = (int(x) for x in more[1].split(">"))
+            detail = (f"the frame's named acquires {before} -> {left}: the acquire rule is "
+                      + ("NOT ASKED of this frame any more" if left == 0 else "asked of the acquires left")
+                      + f"; the record-kept form: {more[2]}")
         said = []
         for rule, ans in (("acquire", acq), ("release", rel)):
             base = ans.get((f"{label}.base", pos))
             now = ans.get((name, pos))
             if base != "accepted":
                 continue                    # the rule did not accept this frame to begin with
+            if rule == "acquire" and left == 0 and now is None:
+                # the record names no acquire in this frame now: the rule has no statement about
+                # it, and a gate that wants every frame WITH a named acquire accepted passes it
+                said.append((rule, "not asked"))
+                continue
             said.append((rule, now or "no frame"))
         if not said:
             out = "not in a rule's reach"
@@ -445,14 +541,20 @@ def total(path):
     how = collections.defaultdict(collections.Counter)
     kept = collections.defaultdict(list)
     on_tree = collections.defaultdict(collections.Counter)
+    outs_of, twins = {}, []
     for line in open(path, encoding="utf-8"):
         if not line.startswith("MUTANT "):
             continue
         head, out, said, text, *more = [x.strip() for x in line.split("|", 5)]
         kind = head.split()[2]
+        outs_of[head.split()[1]] = out
+        if kind == RECORD:
+            sib = re.search(r"the record-kept form: (\S+)", more[0] if more else "")
+            twins.append((sib.group(1) if sib else "?", out, "acquire: not asked" in said))
         t[kind][out] += 1
         why[kind][said] += 1
-        how[(kind, out)][more[0] if more else "-"] += 1
+        # (a pair's line names its other form: not part of what is counted here)
+        how[(kind, out)][(more[0] if more else "-").split("; the record-kept form: ")[0]] += 1
         if len(more) > 1 and more[1] != "-":
             for part in more[1].split("; "):
                 rule, _, what = part.partition(": ")
@@ -484,7 +586,7 @@ def total(path):
     for kind in KINDS:
         outs = ("accepted", "out of time") if kind in HARM else (
             "refused, kernel", "refused, not proposed") if kind in SAME else (
-            "accepted", "refused, kernel", "refused, not proposed", "out of time") if kind == VALUE else ()
+            "accepted", "refused, kernel", "refused, not proposed", "out of time") if kind in (VALUE, RECORD) else ()
         for out in outs:
             c = how[(kind, out)]
             if c:
@@ -523,6 +625,48 @@ def total(path):
               f"{v['refused, kernel'] + v['refused, not proposed']} refused, {v['accepted']} accepted, "
               f"{v['out of time']} out of time. The release rule matches a call to an event by the local's NAME: "
               "an acceptance here is the rule's stated limit, and this count is in no total above")
+    two_forms(t, outs_of, twins)
+
+
+def refused(out):
+    return out in ("refused, kernel", "refused, not proposed")
+
+
+def two_forms(t, outs_of, twins):
+    """The `inc-dropped` mutants and their other form, pair by pair."""
+    if not twins:
+        return
+    pairs = collections.Counter()
+    silent = collections.Counter()
+    for sib, out, not_asked in twins:
+        kept = outs_of.get(sib, "its record-kept form is in no line")
+        pairs[(kept, out)] += 1
+        if not_asked:
+            silent[(kept, out)] += 1
+    made = sum(t["inc-dropped"].values())
+    print("== THE SAME MUTANTS IN TWO FORMS (a share not taken: the call of the rc_inc routine made a `drop`): the "
+          "record KEPT (`inc-dropped`: the code disagrees with its record) and the record's acquire DROPPED WITH THE "
+          "CALL (`inc-record-dropped`: the code and the record agree on the defect), pair by pair")
+    print(f"   `inc-dropped` mutants {made}; pairs {len(twins)} (the mutants whose call the unchanged frame's certificates "
+          f"gave a named acquire); with no pair {made - len(twins)} (the record's certificates gave the call to no "
+          f"named acquire, or the frame has none: there is nothing of the record to drop, and the two forms are one)")
+    for (kept, out), n in sorted(pairs.items(), key=lambda kv: -kv[1]):
+        print(f"   record kept: {kept} / record dropped: {out}: {n}"
+              + (f" (in {silent[(kept, out)]} of them the frame is left with no named acquire and the acquire rule is "
+                 f"NOT ASKED of it)" if silent[(kept, out)] else ""))
+    reach = {ko: n for ko, n in pairs.items() if "not in a rule's reach" not in ko}
+    n_reach = sum(reach.values())
+    kept_ref = sum(n for (k, _o), n in reach.items() if refused(k))
+    drop_ref = sum(n for (_k, o), n in reach.items() if refused(o))
+    drop_acc = sum(n for (_k, o), n in reach.items() if o == "accepted")
+    n_silent = sum(silent[ko] for ko in reach)
+    timed = sum(n for ko, n in reach.items() if "out of time" in ko)
+    pct = (lambda a: f"{100.0 * a / n_reach:.1f}%") if n_reach else (lambda a: "-")
+    print(f"VERDICT two forms: of {n_reach} pair(s) in a frame the rules accept unchanged, THE RECORD KEPT: {kept_ref} "
+          f"refused ({pct(kept_ref)}); THE RECORD'S ACQUIRE DROPPED WITH THE CALL: {drop_ref} refused ({pct(drop_ref)}), "
+          f"{drop_acc} accepted ({pct(drop_acc)}) -- in {n_silent} of the {n_reach} the frame is left with no named "
+          f"acquire and the acquire rule is not asked of it; pairs with a form out of time {timed}. Each mutant is "
+          f"judged alone, with no healthy twin. In no total of the other kinds")
 
 
 if __name__ == "__main__":
