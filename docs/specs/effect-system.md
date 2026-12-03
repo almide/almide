@@ -1,4 +1,4 @@
-> Last updated: 2026-10-25
+> Last updated: 2026-12-03
 
 # Effect System
 
@@ -510,6 +510,7 @@ parent on its own.
 | — | `Rand` | `random` |
 | — | `Fan` | `fan` |
 | — | `Abort` | `panic`, a failing `assert*`, `process.exit` (`panic` and a failing assert also write `IO.stderr`) |
+| — | `KV` | `kv`: every operation on a store (`get`, `set`, `delete`, `take`, `update`, `incr` and their `_secret` twins). Naming a store (`kv.store`, `kv.secrets`, the `_with_limits` forms, `kv.limits`) carries none. No parent grants it: a store outlives the request that wrote it (ADR-0040) |
 
 A module's row in `STDLIB_MODULE_EFFECTS` (`crates/almide-ir/src/effect.rs`)
 is its default; a function whose operation differs declares its own leaves on
@@ -520,7 +521,7 @@ and an `effect fn` of a classified module with no category.
 
 `path`, `url`, `json`, `regex`, `zlib`, the collections and numerics carry
 none. A call to an **`@extern` fn is every leaf** (⊤, #3245): its body is
-foreign, so it passes `[permissions]` only when `allow` grants all fourteen.
+foreign, so it passes `[permissions]` only when `allow` grants all fifteen.
 An **`@inline_rust` fn outside the stdlib is every leaf too** (#4100): the
 native build splices its Rust template in place of the Almide body, so the
 body inference reads is not the code that runs. The stdlib's own templates
@@ -540,12 +541,12 @@ table's gate is the `classification_gate` module in `crates/almide-ir/src/effect
 
 ### Unknown names
 
-`allow` accepts exactly the four parents and the fourteen leaves. Any other
+`allow` accepts exactly the four parents and the fifteen leaves. Any other
 name, including a different case (`io`), is an error on the manifest line that
 writes it, before any command runs (#3247):
 
 ```
-error: almide.toml:6: unknown capability `Fil` in [permissions].allow — grantable capabilities are FS, Net, IO, Env, FS.read, FS.write, Net.fetch, Net.listen, IO.stdin, IO.stdout, IO.stderr, Env.read, Env.write, Proc, Time, Rand, Fan, Abort
+error: almide.toml:6: unknown capability `Fil` in [permissions].allow — grantable capabilities are FS, Net, IO, Env, FS.read, FS.write, Net.fetch, Net.listen, IO.stdin, IO.stdout, IO.stderr, Env.read, Env.write, Proc, Time, Rand, Fan, Abort, KV
   hint: did you mean `FS`?
 ```
 
