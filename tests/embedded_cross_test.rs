@@ -157,12 +157,8 @@ fn interp_capped(source: &str, cap: Duration) -> InterpLeg {
 /// The fixtures on which the interpreter is known to dissent from native,
 /// each with the open issue that tracks it. Held both ways: a dissent that is
 /// not listed fails, and so does a listed fixture once the interpreter
-/// agrees — delete its row then.
-///
-/// - `fs_stat_glob_structural.almd` (#4996): the interpreter answers a failed
-///   `fs.stat` from the unlinked registry body (`stat failed: <path>`); native
-///   and wasm name the call and its operand.
-const KNOWN_DISSENT: &[(&str, &str)] = &[("fs_stat_glob_structural.almd", "#4996")];
+/// agrees — delete its row then. No fixture is listed today.
+const KNOWN_DISSENT: &[(&str, &str)] = &[];
 
 /// The modules a fixture imports, read from its `import` lines.
 fn imports(source: &str) -> Vec<&str> {
