@@ -510,7 +510,7 @@ parent on its own.
 | — | `Rand` | `random` |
 | — | `Fan` | `fan` |
 | — | `Abort` | `panic`, a failing `assert*`, `process.exit` (`panic` and a failing assert also write `IO.stderr`) |
-| — | `KV` | `kv`: every operation on a store (`get`, `set`, `delete`, `take`, `update`, `incr` and their `_secret` twins). Naming a store (`kv.store`, `kv.secrets`, the `_with_limits` forms, `kv.limits`) carries none. No parent grants it: a store outlives the request that wrote it (ADR-0040) |
+| — | `KV` | `kv`: every operation on a store (`get`, `set`, `delete`, `take`, `update` and their `_secret` twins, and `incr`). Naming a store (`kv.store`, `kv.secrets`, the `_with_limits` forms, `kv.limits`) carries none. No parent grants it: a store outlives the request that wrote it (ADR-0040) |
 
 A module's row in `STDLIB_MODULE_EFFECTS` (`crates/almide-ir/src/effect.rs`)
 is its default; a function whose operation differs declares its own leaves on
