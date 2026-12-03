@@ -1,0 +1,93 @@
+name: Probe — the other forms of five re-injected bugs (the record dropped, rewritten or moved)
+# A one-off measurement on its own branch. Not a gate: it judges nothing and
+# opens no issue.
+#
+# The history replay gate (history-replay-nightly.yml) puts each of five
+# sharing bugs back in ONE form: the instruction that takes the share is
+# removed and the call that RECORDS the share stays. The fixtures hold other
+# forms of the same five bugs, in which the record goes with the instruction
+# (`record-dropped`), or is rewritten to what the wrong emitter believed
+# (`record-owned`, `record-moved`). The gate's table does not list them. This
+# workflow runs the same replay (scripts/probe-replay-path-rule.sh) on those
+# forms and prints what the path, acquire, view and release rules say of each,
+# so that "the acquire rule tells five of the twelve apart" can be read next
+# to what it says when the record is gone too.
+on:
+  push:
+    branches: [probe/replay-record-forms]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Replay ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - 1786-closure-call-borrowed-arg.record-dropped
+          - 2133-variant-case-payload-without-share.record-dropped
+          - 2133-variant-case-payload-without-share.record-moved
+          - 2397-fused-fold-borrowed-result.record-dropped
+          - 2397-fused-fold-borrowed-result.record-owned
+          - 2398-list-update-borrowed-result.record-dropped
+          - 2398-list-update-borrowed-result.record-owned
+          - 2613-cell-occupant-stored-without-share.record-dropped
+          # The gate's own form of one of them, in the same run, as the line to
+          # read the others against.
+          - 2397-fused-fold-borrowed-result
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: The Trust Spine's opam cache key
+        id: opam
+        run: |
+          set -euo pipefail
+          v() { sed -n "s/^  $1: *\"\{0,1\}\([^\"# ]*\)\"\{0,1\}.*/\1/p" .github/workflows/trust-spine.yml | head -n 1; }
+          ocaml="$(v OCAML_VERSION)"; rocq="$(v ROCQ_CORE_VERSION)"; cache="$(v OPAM_CACHE_VERSION)"; repo="$(v OPAM_REPO_SHA)"
+          for x in "$ocaml" "$rocq" "$cache" "$repo"; do
+            [ -n "$x" ] || { echo "trust-spine.yml no longer names its opam cache key the way this step reads it" >&2; exit 1; }
+          done
+          echo "key=opam-${RUNNER_OS}-ocaml${ocaml}-rocq${rocq}-${cache}-${repo}" >> "$GITHUB_OUTPUT"
+          echo "ocaml=${ocaml}" >> "$GITHUB_OUTPUT"
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: ${{ steps.opam.outputs.key }}
+      - name: Rocq on PATH
+        env:
+          OCAML: ${{ steps.opam.outputs.ocaml }}
+        run: |
+          BIN="$HOME/.opam/$OCAML/bin"
+          ls "$BIN" 2>/dev/null | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root (a cache miss): the Trust Spine run on develop rebuilds it" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.97.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          workspaces: "."
+          prefix-key: "trust-spine"
+      - name: Replay this form and print what the four rules say
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/replay"
+          ONLY="$VARIANT" bash scripts/probe-replay-path-rule.sh "$RUNNER_TEMP/replay" 2>&1 | tee "$RUNNER_TEMP/replay/replay.log"
+          rc=${PIPESTATUS[0]}
+          echo "== the replay's exit: $rc"
+          echo "== the lines to read (verdicts, modules, refutations):"
+          grep -E '^== |VERDICT|REFUTATIONS|UNPATCHED|module: ' "$RUNNER_TEMP/replay/replay.log" | cut -c1-400 || true
+          n="$(grep -c 'VERDICT' "$RUNNER_TEMP/replay/replay.log" || true)"
+          echo "== verdict lines: $n"
+          # A replay that did not run to its verdicts measured nothing: fail,
+          # so that an empty log is not read as "no rule tells it apart".
+          [ "$rc" -eq 0 ] || { echo "the replay itself failed"; exit 1; }
+          [ "$n" -ge 4 ] || { echo "fewer than four verdict lines: the replay did not run to its verdicts"; exit 1; }
