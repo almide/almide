@@ -1,4 +1,4 @@
-name: Probe — the bounded-memory execution's file, with the files it needs
+name: Probe — the bounded-memory execution's files, with the files they need
 # A quick check on its own branch. Not a gate. proofs/GuardPartBounded.v needs
 # nineteen files of the chain and none of the long ones: they are compiled in
 # order, then the file, then proofs/GuardPartBoundedFirst.v, which needs it. When a proof of it fails, the helper prints the
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   compile:
-    name: The files the bounded execution needs, and it
+    name: The files the bounded execution needs, and its own
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -31,21 +31,42 @@ jobs:
           ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
           if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
           echo "$BIN" >> "$GITHUB_PATH"
-      - name: Compile the files it needs, then it
+      - name: Compile the files they need, then them
+        env:
+          # each with the closed statements it prints
+          TARGETS: "GuardPartBounded:6 GuardPartBoundedFirst:1 GuardPartModDiffB:4"
         run: |
           set -uo pipefail
           cd proofs
+          # the files the targets need, in an order in which each stands after what it needs
+          NEED="$(python3 -I - $TARGETS <<'PY'
+          import re, sys
+          targets = [t.split(":")[0] for t in sys.argv[1:]]
+          seen, order = set(), []
+          def visit(m):
+              if m in seen:
+                  return
+              seen.add(m)
+              for blk in re.findall(r"From AlmideTrust Require Import ([^.]*)\.", open(m + ".v", encoding="utf-8").read()):
+                  for d in blk.split():
+                      visit(d)
+              order.append(m)
+          for t in targets:
+              visit(t)
+          print(" ".join(m for m in order if m not in targets))
+          PY
+          )"
           t0=$(date +%s)
-          for f in GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef GuardWasmFrame GuardPathAdequate \
-                   GuardAcquire GuardTag GuardStatic GuardHeader GuardRulesAdequate GuardWrites GuardCalleeFirst \
-                   GuardReturnsFirst GuardGlobalLocal GuardCalleeExec GuardPartModExec; do
+          n=0
+          for f in $NEED; do
             t1=$(date +%s)
             coqc -Q . AlmideTrust "$f.v" > "$RUNNER_TEMP/$f.log" 2>&1 || { echo "$f.v does not compile:"; tail -n 60 "$RUNNER_TEMP/$f.log"; exit 1; }
-            echo "   $f.v: $(( $(date +%s) - t1 )) s"
+            n=$((n + 1))
+            [ $(( $(date +%s) - t1 )) -lt 20 ] || echo "   $f.v: $(( $(date +%s) - t1 )) s"
           done
-          echo "== the nineteen files compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
+          echo "== the $n file(s) the targets need compile in $(( $(date +%s) - t0 )) s; $(coqc --version | head -1)"
           fail=0
-          for f in GuardPartBounded:6 GuardPartBoundedFirst:1; do
+          for f in $TARGETS; do
             name="${f%%:*}"; want="${f##*:}"
             t1=$(date +%s)
             mkdir -p "$RUNNER_TEMP/b-$name"
@@ -58,6 +79,6 @@ jobs:
             [ "$n" -eq "$want" ] || { fail=1; echo "   not $want closed statements"; }
             # the files after it need it compiled where the others are (a file that does not compile as it
             # is leaves nothing there: what needs it is then not read)
-            coqc -Q . AlmideTrust "$name.v" > /dev/null 2>&1 || { echo "   (not compiled in place: the files after it are not read)"; break; }
+            coqc -Q . AlmideTrust "$name.v" > /dev/null 2>&1 || { echo "   (not compiled in place: a target that needs it is not read)"; }
           done
           exit "$fail"
