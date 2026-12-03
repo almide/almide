@@ -530,13 +530,19 @@ End Ref.
    THE MODULE'S OWN EXECUTION OF `f`, entered at a state of the chain and
    ended in a state, under the allocator's premises at each of its calls,
    under THE ENTRY CONDITION -- every parameter `argw` names held, at entry,
-   the pointer of a live object of the list the function was entered with --
-   and with the count word below the largest at each call of a function of
-   `ics`, ENDS AT A STATE OF THE CHAIN; every live object of the list it was
-   entered with has, at its own pointer, a live object of the list it ends
-   with; and what the allocator answered at each call of it by this tree is
-   the pointer of a live object of the list at the end, whose capacity word is
-   the size asked or more. *)
+   the pointer of a live object of the list the function was entered with, OR
+   a value under the floor of every routine of `ics` (a static object: each
+   floor a global no body of the module sets, the routine writes nothing
+   there) -- and with the count word below the largest at each call of a
+   function of `ics` THAT IS HANDED THE POINTER OF A LIVE OBJECT of that list,
+   ENDS AT A STATE OF THE CHAIN; every live object of the list it was entered
+   with has, at its own pointer, a live object of the list it ends with, ITS
+   CAPACITY WORD (at +8) AS IT WAS AT ENTRY; and what the allocator answered
+   at each call of it by this tree is the pointer of a live object of the
+   list at the end, whose capacity word is the size asked or more, AND IS THE
+   POINTER OF NO LIVE OBJECT OF THE LIST THE FUNCTION WAS ENTERED WITH.
+   (`own_ref_chain`, the statement before these were added, is its
+   corollary.) *)
 Theorem own_ref_chain_more : forall wasm al K hp Sm asks,
   module_prov wasm al K hp Sm asks ->
   forall f n want, In (f, n, want) asks ->

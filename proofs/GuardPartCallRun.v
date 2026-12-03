@@ -32,7 +32,12 @@
    NOT SAID. That a caller of the module hands `g` such a pointer (the
    execution is one this file builds); anything of another execution of `g`;
    that an engine runs it so; everything GuardPartTrailCall.v and
-   GuardPartRefRun.v do not say. *)
+   GuardPartRefRun.v do not say. AND NOT THAT THE THEOREM'S DERIVATION AT A
+   CALL HAD ANYTHING TO DERIVE: a called function of the shape that holds no
+   call of a reference routine names NO parameter in its entry condition,
+   and at a call of such a function the condition is empty. Whether an
+   execution listed here came to a call whose callee's condition names a
+   parameter is counted by GuardPartCallCount.v (numbers, nothing proved). *)
 
 From Stdlib Require Import ZArith List Bool Lia PeanoNat.
 From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardSigs GuardPathHist GuardWasmRef

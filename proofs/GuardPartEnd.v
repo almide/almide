@@ -26,8 +26,11 @@
                           u32 (cglo sf gl) <= E                    (the end)
                           B + 12 <= u32 a + ofs
                           u32 a + ofs + w <= E      (every store of the tree)
-     own_wide_pages   the same with `E` the bytes of `pg` pages and the
-                      premise at each such call the allocator's own test,
+     own_wide_pages   the same with `E` the bytes of `pg` pages -- SO UNDER
+                      THE SAME PREMISE ON THE ENTRY STATE, the frontier at or
+                      under the bytes of `pg` pages when the function is
+                      entered (`u32 (cglo s gl) <= u32 (shl32 pg 16)`) -- and
+                      the premise at each such call the allocator's own test,
                       `al_short uo pg ... = false`, OF THAT `pg`: every store
                       of the function's own tree writes within `pg` pages.
                       `pg` is any number the test holds of at each such call;
