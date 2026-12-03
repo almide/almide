@@ -337,8 +337,13 @@ fn boot_at(fixture: &Path, wasm: bool) -> Leg {
 
 /// [`boot_at`] with program arguments after the port.
 fn boot_with(fixture: &Path, wasm: bool, extra: &[String]) -> Leg {
+    boot_as(fixture, wasm, extra, NativeRender::Certified)
+}
+
+/// [`boot_with`] for a fixture whose native build is held to `render`.
+fn boot_as(fixture: &Path, wasm: bool, extra: &[String], render: NativeRender) -> Leg {
     let port = free_port();
-    let (mut c, dir) = server_command(fixture, wasm);
+    let (mut c, dir) = server_command_as(fixture, wasm, render);
     c.arg(port.to_string()).args(extra);
     c.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = spawn_server(c, dir);
@@ -1340,5 +1345,69 @@ fn a_bytes_body_is_served_byte_for_byte_on_native_and_the_embedded_lane() {
             assert_eq!(after_head(&resp), want.as_slice(), "wasm={wasm} {path}: the body was rewritten");
         }
         leg.stop();
+    }
+}
+
+// ── An app kept in a top-level `let` (#5004) ──
+//
+// `spec/serve_cross/http_serve_router.almd` serves the table `http.router`
+// answers, a Result kept in a top-level `let` and unwrapped where it is
+// served (`app!`): the spelling ADR-0020 §4.3 teaches. Every other server
+// fixture hands `http.serve` a lambda or a fn, so this is the one that runs
+// that spelling on the embedded lane, which refused it until #5004 (the
+// structural witness could not name the carrier of a `!` over a top-level
+// `let`, so the module's certificate was incomplete).
+//
+// Natively the certified renderer still refuses `main` (#5005: the `!` is a
+// match over a subject it does not track, and the ok arm calls), so the
+// standard codegen builds this one fixture. The refusal's reason is pinned.
+
+/// Why the certified native renderer refuses the router fixture (#5005).
+const ROUTER_NATIVE_WALL: &str = "match over an UNTRACKED subject with a call- or assignment-bearing arm";
+
+fn router_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_router.almd")
+}
+
+#[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
+#[test]
+fn a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_lane() {
+    const SCRIPT: &[&[u8]] = &[
+        b"GET /hit HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /hit HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /users/42 HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /nowhere HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"POST /hit HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n",
+        b"GET /hit HTTP/1.1\r\nHost: a\r\n\r\n",
+    ];
+    let answers = |wasm: bool| -> Vec<Vec<u8>> {
+        let leg = boot_as(&router_fixture(), wasm, &[], NativeRender::Walled(ROUTER_NATIVE_WALL));
+        let got = SCRIPT.iter().map(|raw| ask(leg.port, raw)).collect();
+        leg.stop();
+        got
+    };
+    let (native, lane) = (answers(false), answers(true));
+    for (leg, got) in [("native", &native), ("wasm", &lane)] {
+        let seen: Vec<(u16, String)> = got
+            .iter()
+            .map(|raw| {
+                let o = observe(raw).unwrap_or_else(|e| panic!("{leg}: {e}: {:?}", String::from_utf8_lossy(raw)));
+                (o.status, String::from_utf8_lossy(&o.body).into_owned())
+            })
+            .collect();
+        // The store outlives a request, and the router answers what no route does.
+        assert_eq!(seen[0], (200, "n=1".to_string()), "{leg}");
+        assert_eq!(seen[1], (200, "n=2".to_string()), "{leg}");
+        assert_eq!(seen[2], (200, "user 42".to_string()), "{leg}");
+        assert_eq!(seen[3].0, 404, "{leg}: {:?}", seen[3]);
+        assert_eq!(seen[4].0, 405, "{leg}: {:?}", seen[4]);
+        assert_eq!(observe(&got[4]).expect("parsed above").headers.get("allow"), Some(&vec!["GET, HEAD".to_string()]), "{leg}");
+        // The refused POST did not reach the handler.
+        assert_eq!(seen[5], (200, "n=3".to_string()), "{leg}");
+    }
+    for (i, (a, b)) in native.iter().zip(&lane).enumerate() {
+        if let Err(diff) = same_answer(a, b) {
+            panic!("answer {i} differs across the legs:\n{diff}");
+        }
     }
 }

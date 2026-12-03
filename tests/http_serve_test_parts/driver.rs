@@ -86,9 +86,26 @@ fn ephemeral_floor() -> u32 {
     }
 }
 
+/// What a fixture's native build must say about its renderer.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+enum NativeRender {
+    /// The certified renderer: every fixture but the ones named below.
+    Certified,
+    /// The certified renderer refuses the fixture with this reason and the
+    /// standard codegen builds it. The reason is pinned, so the day the
+    /// refusal goes the fixture has to move back to `Certified`.
+    Walled(&'static str),
+}
+
 // Keep compilation diagnostics out of the runtime transcript, and require
 // the native leg to exercise the certified renderer for every fixture.
 fn server_command(fixture: &Path, wasm: bool) -> (Command, Option<tempfile::TempDir>) {
+    server_command_as(fixture, wasm, NativeRender::Certified)
+}
+
+/// [`server_command`] for a fixture whose native build is held to `render`.
+fn server_command_as(fixture: &Path, wasm: bool, render: NativeRender) -> (Command, Option<tempfile::TempDir>) {
     if wasm {
         let mut cmd = Command::new(almide_bin());
         cmd.arg("run").arg(fixture).args(["--target", "wasm", "--"]);
@@ -98,9 +115,15 @@ fn server_command(fixture: &Path, wasm: bool) -> (Command, Option<tempfile::Temp
         let app = dir.path().join("server");
         let built = Command::new(almide_bin()).arg("build").arg(fixture).arg("-o").arg(&app)
             .env("ALMIDE_VERIFIED_DEBUG", "1").output().unwrap();
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        assert!(String::from_utf8_lossy(&built.stderr).contains("native: v1 trust-spine render"),
-            "HTTP listener must use v1: {}", String::from_utf8_lossy(&built.stderr));
+        let said = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{said}");
+        match render {
+            NativeRender::Certified => assert!(said.contains("native: v1 trust-spine render"), "HTTP listener must use v1: {said}"),
+            NativeRender::Walled(reason) => assert!(
+                said.contains("verified native render walled") && said.contains(reason),
+                "the certified renderer no longer refuses this fixture for {reason:?}: hold it to NativeRender::Certified\n{said}"
+            ),
+        }
         (Command::new(app), Some(dir))
     }
 }
