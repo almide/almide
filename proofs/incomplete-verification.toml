@@ -80,8 +80,17 @@
 #               needed 129..256 whole paths); a borrowed `if` whose arm is
 #               itself one records the nested select, which the RC check
 #               pairs leaf by leaf (annotated_result_branch_value).
+#   2026-12-03  5 -> 4 (#5004): a `!` over a top-level `let` is read as a view
+#               of the block the global holds for the program's life
+#               (witness_unwrap.rs, `WCarrier::Frozen`): the err arm's share
+#               leaves on a line of its own and the exit releases nothing for
+#               the carrier. spec/stdlib/http_router_test.almd certifies (its
+#               test blocks unwrap `let app = http.router(…)`); the row said
+#               `!poison` because the propagating route found no carrier to
+#               share. A module-level `var` under `!` still declines, and now
+#               says so instead of poisoning.
 #
-# ceiling = "5"
+# ceiling = "4"
 
 [[program]]
 entry = "test spec/lang/effect_fn_value_test.almd"
@@ -102,8 +111,3 @@ reasons = ["bind:view-result"]
 entry = "test spec/lang/unwrap_operators_test.almd"
 uncertified = 1
 reasons = ["tail:view-result"]
-
-[[program]]
-entry = "test spec/stdlib/http_router_test.almd"
-uncertified = 1
-reasons = ["!poison"]

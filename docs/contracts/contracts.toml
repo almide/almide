@@ -4967,6 +4967,7 @@ evidence  = [
   { path = "tests/http_serve_cross_test.rs", name = "head_has_no_body_429_and_503_carry_their_reasons_and_a_pipelined_request_meets_connection_close_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_response_header_holding_crlf_is_refused_with_500_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_bad_status_or_field_is_refused_and_the_handlers_framing_fields_are_dropped_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "tests/http_serve_cross_test.rs", name = "a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_lane", class = "fixture" },
 ]
 [[contract]]
 id        = "C-368"
@@ -4977,6 +4978,7 @@ since     = "0.64.0"
 status    = "active"
 evidence  = [
   { path = "spec/stdlib/http_router_test.almd", class = "fixture" },
+  { path = "tests/http_serve_cross_test.rs", name = "a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_lane", class = "fixture" },
 ]
 [[contract]]
 id        = "C-369"

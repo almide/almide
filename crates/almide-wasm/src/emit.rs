@@ -290,7 +290,12 @@ fn emit_program_pass(
     // Function-VALUE work shared by every lowering below (funcref table,
     // call_indirect types, lifted lambdas).
     let reach = crate::global_reach::global_reach(&program_fns, &table, &global_map);
-    let work = FnWork { region_pure: std::cell::RefCell::new(region_pure), global_reach: reach.into(), ..FnWork::default() };
+    let work = FnWork {
+        region_pure: std::cell::RefCell::new(region_pure),
+        global_reach: reach.into(),
+        frozen_globals: crate::program_tables::frozen_globals(ir),
+        ..FnWork::default()
+    };
     work.deep_global_base.set(crate::deep_walk::global_base(global_decls.len()));
     work.bounded_lines.set(bounded_lines);
     work.split_search_linked.set(crate::string_ext::needs_split_search(
