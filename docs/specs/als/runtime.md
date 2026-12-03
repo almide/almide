@@ -596,6 +596,11 @@ let sessions = kv.store_with_limits("sessions", { ...kv.limits(), ttl_ms: 180000
   前に 1 行目の err を返す（`update` の `f` は呼ばれない）。
 - `get` と `delete` は上限を受けない。どの書き込みも通らない長さのキーには、
   値の無いキーと同じ答え（`none`、何もしない）を返す。
+- 値の無いキーへの `update`・`incr`・`take` は、終わるまでそのキーを持つ。
+  置き場がこの形で持てるキーは `max_keys` 個までである。その数だけ持たれていて、
+  どれも `max_update_ms` を過ぎていないとき、もう 1 つは値を読む前に 3 行目の
+  err を返す。`max_update_ms` を過ぎたものは、場所を空けるために捨てる。
+  終わらない `update` が、上限の数えないものを置き場に残すことはない。
 - 負の上限は 0 として扱う。何も入らない置き場になる。
 - 上限は handle のものである。同じ置き場を指す 2 つの handle が違う上限を
   持つとき、書き込みは通ってきた handle の上限で判定する。
@@ -636,9 +641,10 @@ effect fn main() -> Unit = {
 すべて 1 つのパッケージである。
 
 handle（`KvStore`・`KvSecrets`）は不透明である。`kv` モジュールの外では、
-フィールドを読むこともレコードとして組み立てることもできない（E033）。
+フィールドを読むことも、フィールドに代入することも（直接でも、`mut` の引数でも、
+長いパスの先でも）、レコードとして組み立てることもできない（E033）。
 したがって、あるパッケージの置き場をほかのパッケージが使えるのは、handle を
-引数として渡されたときだけである。
+引数として渡されたときだけである。`kv` が作っていない handle は存在しない。
 
 テスト: `tests/diagnostics/e123-store-name-computed/broken.almd`,
 `tests/diagnostics/e123-store-name-computed/fixed.almd`,
@@ -647,7 +653,9 @@ handle（`KvStore`・`KvSecrets`）は不透明である。`kv` モジュール�
 `tests/diagnostics/e123-store-named-as-value/broken.almd`,
 `tests/diagnostics/e123-store-named-as-value/fixed.almd`,
 `tests/diagnostics/e033-store-handle-built-outside-kv/broken.almd`,
-`tests/diagnostics/e033-store-handle-built-outside-kv/fixed.almd`。
+`tests/diagnostics/e033-store-handle-built-outside-kv/fixed.almd`,
+`tests/diagnostics/e033-store-handle-field-assigned-outside-kv/broken.almd`,
+`tests/diagnostics/e033-store-handle-field-assigned-outside-kv/fixed.almd`。
 Contracts: C-469。
 
 ## ALS-R13 読んだキーの上書き
