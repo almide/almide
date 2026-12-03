@@ -25,21 +25,28 @@ import sys
 
 LIST = re.compile(r"=\(1046,\[(.*?)\],\((\d+),(\d+)\),\[([0-9;]*)\]\):")
 ITEM = re.compile(r"\((\d+),\((\d+),(\d+),(\d+)\)\)")
+# proofs/GuardPartCallCount.v's `call_counts_of`: of each function that ran, five numbers
+COUNTS = re.compile(r"=\(1047,\[(.*?)\]\):")
+COUNT = re.compile(r"\((\d+),\((\d+),(\d+),(\d+),(\d+),(\d+)\)\)")
 
 
 def main():
     call = sys.argv[1]
     tot = collections.Counter()
-    bad, odd, slow, some = [], [], [], []
+    bad, odd, slow, some, named_fns = [], [], [], [], []
     try:
         rows = [line.rstrip("\n").split("\t") for line in open(f"{call}/index.tsv", encoding="utf-8")]
     except OSError:
         rows = []
     part = os.environ.get("CALL_SHARD", "")
     this, parts = (int(x) for x in part.split("/")) if part else (0, 1)
+    only = os.environ.get("CALL_LABELS", "")
     for goal, label, _pv in rows:
         if int(goal.split("_")[1]) % parts != this:
             tot["another job's"] += 1
+            continue
+        if only and not re.search(only, label):
+            tot["not chosen"] += 1
             continue
         tot["asked"] += 1
         try:
@@ -76,6 +83,20 @@ def main():
         tot["reference calls met"] += sum(int(i) for _f, _c, i, _a in items)
         tot["allocator calls met"] += sum(int(a) for _f, _c, _i, a in items)
         tot["modules one ran"] += len(items) > 0
+        cnt = COUNTS.search(re.sub(r"\s+|%nat", "", raw))
+        if cnt:
+            rows5 = COUNT.findall(cnt.group(1))
+            tot["counted"] += len(rows5)
+            for f, c, named, pars, low, inner in rows5:
+                tot["count calls"] += int(c)
+                tot["count calls named"] += int(named)
+                tot["count fns named"] += int(named) > 0
+                tot["count pars"] += int(pars)
+                tot["count pars low"] += int(low)
+                tot["count inner incs"] += int(inner)
+                tot["count fns inner incs"] += int(inner) > 0
+                if int(named) > 0:
+                    named_fns.append((goal, label, f, c, named, pars, low, inner))
         if items:
             some.append((len(items), goal, label))
         if len(items) > let:
@@ -83,6 +104,9 @@ def main():
     print("== A CALLER'S EXECUTION THROUGH ITS CALLEES, COMPUTED (proofs/GuardPartCallRun.v's `call_runs` and "
           "`call_runs_closed`, of proofs/GuardPartTrailCall.v's `own_call_chain`; scripts/probe-yardstick/call_goals.py, "
           "call_verdicts.py)")
+    if only:
+        print(f"   ONLY THE MODULES WHOSE NAME MATCHES /{only}/ WERE ASKED: {tot['not chosen']} statement(s) were not, and "
+              f"are in no sum below")
     if parts > 1:
         others = tot["another job's"]
         print(f"   THIS IS JOB {this} OF {parts}: {others} statement(s) were another job's and are in no sum below")
@@ -123,8 +147,21 @@ def main():
           "too); anything of another execution of the function; that an engine runs it so (the execution is the "
           "model's); anything of a called function that itself calls a function of the shape (two levels, not more); "
           "that a function that did not run so has no such execution")
+    if tot["counted"] or tot["ran"]:
+        print(f"      WHAT THOSE EXECUTIONS CAME TO (proofs/GuardPartCallCount.v's `call_counts_of`: NUMBERS, nothing is "
+              f"proved of them), of {tot['counted']} of the {tot['ran']} function(s): calls of a function of the list "
+              f"{tot['count calls']}; OF THOSE, CALLS WHOSE CALLED FUNCTION'S ENTRY CONDITION NAMES ONE PARAMETER OR MORE "
+              f"{tot['count calls named']} (functions with one such call or more: {tot['count fns named']}) -- at the "
+              f"others the condition names nothing and the derivation at the call derives nothing; the parameters so "
+              f"named, over those calls: {tot['count pars']}, of them handed a pointer UNDER EVERY FLOOR "
+              f"{tot['count pars low']} (the others: by the theorem's conclusion the pointers of live objects of the "
+              f"caller's list); calls of a reference routine INSIDE the called functions' own executions "
+              f"{tot['count inner incs']} (functions with one or more: {tot['count fns inner incs']})")
+        for goal, label, f, c, named, pars, low, inner in named_fns[:40]:
+            print(f"         {goal} ({label}) function {f}: calls {c}, with a named parameter {named}, parameters {pars} "
+                  f"(under the floors {low}), reference calls inside {inner}")
     some.sort(reverse=True)
-    print("   modules with the most such functions: " + "; ".join(f"{g} ({lab}) {k}" for k, g, lab in some[:5]))
+    print("   modules with such a function (the most first): " + "; ".join(f"{g} ({lab}) {k}" for k, g, lab in some[:60]))
     slow.sort(reverse=True)
     print("   slowest: " + "; ".join(f"{g} {s} s (exit {rc})" for s, g, rc in slow[:5]))
     none = tot["asked"] > 0 and tot["answered"] == 0

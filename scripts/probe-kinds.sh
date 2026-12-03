@@ -56,7 +56,8 @@
 # CALL_ONLY=1: only family (4) is written and asked, with the whole clock (a run that spreads it over
 # several jobs: the family alone takes the kernel some forty hours over the kept modules). CALL_SHARD=<i>/<n>:
 # of its statements, only those whose number leaves i when divided by n are asked here; the sums then say
-# how many statements were another job's.
+# how many statements were another job's. CALL_LABELS=<regular expression>: only the statements of the modules whose
+# name (the second column of <dir>/call/index.tsv) matches are asked -- a choice of what to ask, as every proposal is.
 #
 # Needs coqc, and the proof files compiled where the two steps before left them.
 set -u
@@ -76,6 +77,7 @@ export LIMIT_KIND="${KIND_GOAL_SECONDS:-120}"
 [ -f proofs/GuardPartRefRun.vo ] || { echo "proofs/GuardPartRefRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartWithinRun.vo ] || { echo "proofs/GuardPartWithinRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -f proofs/GuardPartCallRun.vo ] || { echo "proofs/GuardPartCallRun.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
+[ -f proofs/GuardPartCallCount.vo ] || { echo "proofs/GuardPartCallCount.vo is not there: scripts/probe-parts.sh compiles it first"; exit 1; }
 [ -s "$OUT/prov/index.tsv" ] || { echo "$OUT/prov/index.tsv is not there: no statement of the fifth rule was written in this job"; exit 1; }
 # KIND_HEAP=<the kept modules' directory>: a run WITHOUT statements of the routines. The statements of (2) then
 # hand the kernel the tool's candidates for the five routines and the kernel computes the five heap lists of
@@ -113,6 +115,11 @@ thirds() {
 fourths() {
   find "$OUT/call" -maxdepth 1 -name 'CW_*.v' | sort \
     | awk -v s="${CALL_SHARD:-0/1}" 'BEGIN { split(s, a, "/") } { n = $0; sub(/.*CW_0*/, "", n); sub(/\.v$/, "", n); if ((n + 0) % a[2] == a[1] + 0) print }' \
+    | while IFS= read -r v; do
+        if [ -z "${CALL_LABELS:-}" ]; then echo "$v"; continue; fi
+        g="$(basename "$v" .v)"
+        [ "$(awk -F'\t' -v g="$g" '$1 == g { print $2 }' "$OUT/call/index.tsv" | grep -c -E "$CALL_LABELS")" -gt 0 ] && echo "$v"
+      done \
     | xargs -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {}
 }
 export -f one every thirds fourths

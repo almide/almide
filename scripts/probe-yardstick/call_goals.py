@@ -42,7 +42,7 @@ import sys
 N0, NG, DEPTH, FUEL, K = 16, 64, 48, 20000, 8
 HEAD = """From Stdlib Require Import ZArith List Bool.
 From AlmideTrust Require Import GuardWasmRef GuardProv GuardProvClosed GuardFunction GuardPartOwnShape
-  GuardPartOwnRun GuardPartRefRun GuardPartCallRun.
+  GuardPartOwnRun GuardPartRefRun GuardPartCallRun GuardPartCallCount.
 """
 TAIL = """Import ListNotations.
 Open Scope Z_scope.
@@ -82,7 +82,10 @@ def main():
                           f"{pv}.stated {N0} {NG}%nat {DEPTH}%nat {FUEL}%nat {K}%nat {fs} GS runs.\n"
                         + "Check closed.\nPrint Assumptions closed.\n"
                         + f"Eval vm_compute in (1046, GS, call_asked {pv}.wasm {al} {hp} {pv}.ASKS {NG} {K} {fs}, "
-                          f"exports_once {pv}.wasm).\n")
+                          f"exports_once {pv}.wasm).\n"
+                        # numbers beside the list (proofs/GuardPartCallCount.v; nothing is proved of them):
+                        # of each function that ran, what its execution came to at the calls of the theorem
+                        + f"Eval vm_compute in (1047, call_counts_of {args} (map fst GS)).\n")
             idx.write(f"{g}\t{label}\t{pv}\n")
     print(f"{n} statement(s) written; statements of the fifth rule that state no proposition (not asked) {unstated}")
 
