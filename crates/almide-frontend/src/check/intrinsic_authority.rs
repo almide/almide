@@ -58,8 +58,78 @@ pub fn grant_stdlib_authority(dir: &std::path::Path) -> Result<(), String> {
 fn under_granted_dir(path: &std::path::Path) -> bool {
     STDLIB_AUTHORITY_DIRS.read().unwrap_or_else(|p| p.into_inner()).iter().any(|d| path.starts_with(d))
 }
-use crate::ast::{Attribute, Decl, Span};
+use crate::ast::{Attribute, Decl, ExternAttr, Span};
 use almide_base::intern::Sym;
+
+/// What a fn declaration reaches of the runtime boundary (E085 outside the
+/// stdlib): an attribute only the stdlib declares, or a wasm import from the
+/// embedded host's own module (`extern_abi::HOST_IMPORT_MODULE` — the entry
+/// points the compiler's own calls go through).
+enum RuntimeReach<'a> {
+    Attr(&'a Attribute),
+    HostImport(&'a ExternAttr),
+}
+
+impl<'a> RuntimeReach<'a> {
+    fn of(attrs: &'a [Attribute], extern_attrs: &'a [ExternAttr]) -> Option<Self> {
+        let attr = attrs
+            .iter()
+            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record"));
+        let host_import = extern_attrs
+            .iter()
+            .find(|a| a.target.as_str() == "wasm" && a.module.as_str() == almide_lang::types::extern_abi::HOST_IMPORT_MODULE);
+        attr.map(RuntimeReach::Attr).or(host_import.map(RuntimeReach::HostImport))
+    }
+
+    fn message(&self, fn_name: &str) -> String {
+        match self {
+            RuntimeReach::Attr(attr) => format!("@{} on fn '{}' outside the stdlib", attr.name, fn_name),
+            RuntimeReach::HostImport(import) => format!(
+                "@extern(wasm) on fn '{fn_name}' imports `{}.{}`, an entry point of the embedded host, outside the stdlib",
+                import.module, import.function
+            ),
+        }
+    }
+
+    fn hint(&self) -> String {
+        let attr = match self {
+            RuntimeReach::Attr(attr) => attr,
+            RuntimeReach::HostImport(_) => {
+                return "the `almide` import module is where the embedded host serves the compiler's own calls (every fs, net, \
+                        process and kv operation goes through it), so a declaration of your own would call the host with \
+                        operands no checked call wrote. Call the stdlib module that owns the operation instead; an import \
+                        from a host of your own takes another module name"
+                    .to_string();
+            }
+        };
+        if attr.name.as_str() == "caller_package" {
+            "`@caller_package` is how the stdlib has the compiler write the calling package into a call \
+             (`kv.store`, ADR-0040); a declaration of your own would let a package read who calls it. Remove \
+             it, and take what the fn needs as a parameter"
+                .to_string()
+        } else if matches!(attr.name.as_str(), "instance_factory" | "spread_record") {
+            "`@instance_factory` and `@spread_record` are how the stdlib has the compiler hand a server its app \
+             once per worker and its limits as plain arguments (`http.serve`, `http.serve_with_limits`, ADR-0020); \
+             a declaration of your own would name runtime hooks only the stdlib's runtime has. Remove it: a fn of \
+             yours that passes its parameter on to `http.serve` already serves at once"
+                .to_string()
+        } else if attr.name.as_str() == "sized_by" {
+            "`@sized_by` is the stdlib's declaration of which parameters bound a result's size, read by the \
+             @bounded shape rule (E075); a declaration of your own would be an unchecked claim. Remove it: a \
+             @bounded fn may call yours only when yours is @bounded too, and its body is then held to the same rules"
+                .to_string()
+        } else {
+            HINT_INTRINSIC.to_string()
+        }
+    }
+
+    fn span(&self) -> Option<Span> {
+        match self {
+            RuntimeReach::Attr(attr) => attr.span,
+            RuntimeReach::HostImport(_) => None,
+        }
+    }
+}
 
 impl Checker {
     /// `Some(true)` when the source under inference is the stdlib's own,
@@ -156,10 +226,8 @@ impl Checker {
         }
     }
 
-    pub(super) fn reject_user_intrinsic(&mut self, fn_name: &str, attrs: &[Attribute], decl_span: Option<Span>) {
-        let Some(attr) = attrs
-            .iter()
-            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record"))
+    pub(super) fn reject_user_intrinsic(&mut self, fn_name: &str, attrs: &[Attribute], extern_attrs: &[ExternAttr], decl_span: Option<Span>) {
+        let Some(reach) = RuntimeReach::of(attrs, extern_attrs)
         else {
             return;
         };
@@ -167,30 +235,12 @@ impl Checker {
             return;
         }
         let mut diagnostic = err(
-            format!("@{} on fn '{}' outside the stdlib", attr.name, fn_name),
-            if attr.name.as_str() == "caller_package" {
-                "`@caller_package` is how the stdlib has the compiler write the calling package into a call \
-                 (`kv.store`, ADR-0040); a declaration of your own would let a package read who calls it. Remove \
-                 it, and take what the fn needs as a parameter"
-                    .to_string()
-            } else if matches!(attr.name.as_str(), "instance_factory" | "spread_record") {
-                "`@instance_factory` and `@spread_record` are how the stdlib has the compiler hand a server its app \
-                 once per worker and its limits as plain arguments (`http.serve`, `http.serve_with_limits`, ADR-0020); \
-                 a declaration of your own would name runtime hooks only the stdlib's runtime has. Remove it: a fn of \
-                 yours that passes its parameter on to `http.serve` already serves at once"
-                    .to_string()
-            } else if attr.name.as_str() == "sized_by" {
-                "`@sized_by` is the stdlib's declaration of which parameters bound a result's size, read by the \
-                 @bounded shape rule (E075); a declaration of your own would be an unchecked claim. Remove it: a \
-                 @bounded fn may call yours only when yours is @bounded too, and its body is then held to the same rules"
-                    .to_string()
-            } else {
-                HINT_INTRINSIC.to_string()
-            },
+            reach.message(fn_name),
+            reach.hint(),
             format!("fn {fn_name}"),
         )
         .with_code("E085");
-        if let Some(span) = attr.span.or(decl_span) {
+        if let Some(span) = reach.span().or(decl_span) {
             diagnostic.file = self.source_file.clone();
             diagnostic.line = Some(span.line);
             diagnostic.col = Some(span.col);

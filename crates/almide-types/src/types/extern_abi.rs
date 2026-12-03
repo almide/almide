@@ -160,3 +160,13 @@ pub fn native_extern_kind(target: &str) -> Option<NativeExtern> {
         _ => None,
     }
 }
+
+/// The wasm import module the embedded host serves the COMPILER's own calls
+/// on (`almide.fs_call` carries every fs, net, process and kv operation,
+/// `almide.println` a line). An `@extern(wasm, "almide", …)` written outside
+/// the stdlib would be a second import of one of those entry points, called
+/// with operands no checked call wrote — a kv handle is a text there, so the
+/// opaque `KvStore` (E033) would not stand between a package and a store. The
+/// checker refuses the declaration (E085); every other module name is a
+/// program's to import.
+pub const HOST_IMPORT_MODULE: &str = "almide";
