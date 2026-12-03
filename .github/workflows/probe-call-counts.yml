@@ -1,0 +1,157 @@
+name: Probe — what the computed callers' executions came to, counted (the modules that hold one)
+# A one-off measurement on its own branch. Not a gate: it judges nothing and opens no issue.
+#
+# .github/workflows/probe-call-runs.yml asks the caller-through-callee family of every kept module and
+# says for how many functions the kernel computed an execution that meets every premise of the
+# theorem. It does not say whether the theorem's step at a call had anything to derive. Here the same
+# statements are asked again OF THE MODULES THAT RUN LISTED A FUNCTION OF (CALL_LABELS: their names),
+# each with the counts of proofs/GuardPartCallCount.v printed beside its list: of each function that
+# ran, the calls whose callee's entry condition names a parameter, the parameters so named, how many
+# of the values handed there lie under every floor, and the reference routine's calls inside the
+# callees. Numbers; nothing is proved of them (scripts/probe-yardstick/call_goals.py, call_verdicts.py).
+on:
+  push:
+    branches: [probe/call-counts]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  FROM_RUN: "46350789273"
+  # The run whose kept corpus is read for the module statements, the five routines and the
+  # release family: the same programs kept by a later compiler, whose anchor files carry the
+  # emitter's own record of what each release routine hands on (`droplayouts`). Every module
+  # of it must be, byte for byte, the module FROM_RUN kept (checked below): the answers of
+  # FROM_RUN name instructions by their place in those bytes.
+  CORPUS_RUN: "46545947462"
+
+jobs:
+  calls:
+    name: The computed callers' executions, counted
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Note when the job began
+        run: date +%s > "$RUNNER_TEMP/began"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/root-tmpdir
+      - name: Restore opam root (OCaml + Rocq)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml5.4.1-rocq9.3.0-v1-a04b045f1534714416da6b4f8e8e67d2defbb750
+      - name: Rocq on PATH
+        run: |
+          BIN="$HOME/.opam/5.4.1/bin"
+          ls "$BIN" | grep -E '^(rocq|coqc)$' || { echo "no Rocq in the restored opam root" >&2; exit 1; }
+          if [ ! -x "$BIN/coqc" ]; then printf '#!/bin/sh\nexec rocq compile "$@"\n' > "$BIN/coqc"; chmod +x "$BIN/coqc"; fi
+          echo "$BIN" >> "$GITHUB_PATH"
+      - name: Download the statements
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: yard-goals
+          path: ${{ runner.temp }}/yard
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download the four checks' verdicts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gates
+          path: ${{ runner.temp }}/yard
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+        continue-on-error: true
+      - name: Download every shard's answers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rc-*
+          path: ${{ runner.temp }}/rc
+          merge-multiple: true
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download the kept corpus of the earlier run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-corpus
+          path: ${{ runner.temp }}/keep-before
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download the kept corpus with the emitter's records
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-corpus
+          path: ${{ runner.temp }}/keep
+          run-id: ${{ env.CORPUS_RUN }}
+          github-token: ${{ github.token }}
+      - name: The two corpora hold the same modules, byte for byte
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus-before"
+          tar -C "$RUNNER_TEMP/corpus-before" -xzf "$RUNNER_TEMP/keep-before/corpus.tar.gz"
+          mkdir -p "$RUNNER_TEMP/corpus-after"
+          tar -C "$RUNNER_TEMP/corpus-after" -xzf "$RUNNER_TEMP/keep/corpus.tar.gz"
+          same=0; other=0; gone=0; lines=0; rest=0
+          for w in "$RUNNER_TEMP"/corpus-before/m/*.wasm; do
+            n="$(basename "$w")"
+            a="$RUNNER_TEMP/corpus-after/m/$n"
+            if [ ! -f "$a" ]; then gone=$((gone + 1)); continue; fi
+            if cmp -s "$w" "$a"; then same=$((same + 1)); else other=$((other + 1)); echo "   differs: $n"; fi
+            if grep -q '^droplayouts' "${a%.wasm}.anchors" 2>/dev/null; then lines=$((lines + 1)); fi
+            if ! diff -q <(grep -v '^droplayouts' "${a%.wasm}.anchors") "${w%.wasm}.anchors" > /dev/null 2>&1; then rest=$((rest + 1)); fi
+          done
+          more=$(( $(find "$RUNNER_TEMP/corpus-after/m" -name '*.wasm' | wc -l | tr -d ' ') - same - other ))
+          echo "== run $CORPUS_RUN's kept corpus against run $FROM_RUN's: the same bytes $same; other bytes $other; not kept there $gone; kept there only $more"
+          echo "   anchor files with a \`droplayouts\` line: $lines; anchor files that differ in another line: $rest"
+          if [ "$other" -ne 0 ] || [ "$gone" -ne 0 ] || [ "$more" -ne 0 ] || [ "$same" -eq 0 ]; then
+            echo "THE CORPORA ARE NOT THE SAME MODULES: the earlier run's answers name places in other bytes"; exit 1
+          fi
+      - name: Unpack the earlier run
+        run: |
+          tar -C "$RUNNER_TEMP/yard" -xzf "$RUNNER_TEMP/yard/yard-goals.tgz"
+          [ ! -f "$RUNNER_TEMP/yard/gates.tgz" ] || tar -C "$RUNNER_TEMP/yard" -xzf "$RUNNER_TEMP/yard/gates.tgz"
+          n=0
+          for t in "$RUNNER_TEMP"/rc/rc-*.tgz; do
+            [ -e "$t" ] || continue
+            tar -C "$RUNNER_TEMP/yard" -xzf "$t"
+            n=$((n + 1))
+          done
+          echo "== answers from $n of 20 shard(s) of run $FROM_RUN (its revision: $(cat "$RUNNER_TEMP/yard/revision.txt"))"
+          mkdir -p "$RUNNER_TEMP/corpus"
+          tar -C "$RUNNER_TEMP/corpus" -xzf "$RUNNER_TEMP/keep/corpus.tar.gz"
+          echo "== the kept corpus of run $CORPUS_RUN (the same modules as run $FROM_RUN's, checked above): $(find "$RUNNER_TEMP/corpus/m" -name '*.wasm' | wc -l | tr -d ' ') module(s)"
+      - name: Write the module statements again and ask the kernel
+        run: bash scripts/probe-yardstick.sh reprov "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
+      - name: The fifth rule's own numbers, printed now (the sums print them again)
+        # what the statements above answered, before the long steps: a job cut at its limit keeps these lines
+        run: |
+          python3 -I scripts/probe-yardstick/prov_verdicts.py "$RUNNER_TEMP/yard/prov" || echo "(the tool answered $?: the sums print the numbers again)"
+      - name: Compile the routine files (no statement of the routines is asked)
+        env:
+          PART_COMPILE_ONLY: "1"
+        run: bash scripts/probe-parts.sh "$RUNNER_TEMP/yard" "$RUNNER_TEMP/corpus"
+      - name: Ask the fourth family of the modules named
+        env:
+          CALL_ONLY: "1"
+          # the modules probe-call-runs.yml's run listed a function of (and the one a preview listed)
+          CALL_LABELS: "examples_raytracer|spec_wasm_cross_assign_nested_call_release|spec_wasm_cross_deep_eq_nested_distinct"
+          # a statement's own limit: the slowest of the 233 answered before took the kernel 1,037 s
+          RUN_GOAL_SECONDS: "2400"
+        run: |
+          left=$(( 290 * 60 - ( $(date +%s) - $(cat "$RUNNER_TEMP/began") ) - 240 ))
+          echo "== seconds the kernel may take in this step (the job's limit, less what has passed): $left"
+          if [ "$left" -lt 120 ]; then echo "no time is left for this step: nothing is asked"; exit 1; fi
+          bash scripts/probe-kinds.sh "$RUNNER_TEMP/yard" "$left"
+      - name: No computed execution stands on an assumption
+        run: |
+          rc="$(cat "$RUNNER_TEMP/yard/kind-verdicts.rc" 2>/dev/null || echo "not asked")"
+          echo "== this job's statements (scripts/probe-yardstick/call_verdicts.py): $rc"
+          [ "$rc" = "0" ] || { echo "a statement stands on an assumption or printed no list, more functions ran than the first test let through, or none was answered"; exit 1; }
+      - name: Upload this job's answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: call-counts
+          path: ${{ runner.temp }}/yard/call-answers.tgz
+          retention-days: 14
+          if-no-files-found: warn
+
