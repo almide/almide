@@ -255,6 +255,31 @@ fn embedded_lane_fixtures_the_interpreter_evaluates_match_native() {
     );
 }
 
+/// #4996: the interpreter answers `fs.stat` itself, with the lines native
+/// prints. The sweep above passes on a fixture the interpreter abstains on,
+/// so this holds the fixture that was its one known dissent to a vote: it
+/// must run to the end, and its `fs.stat` lines are read here. In-process,
+/// so it runs in a debug build too; the errno text is the unix one.
+#[cfg(unix)]
+#[test]
+fn the_interpreter_votes_on_the_fs_stat_fixture_with_the_lines_native_prints() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/embedded_cross/fs_stat_glob_structural.almd");
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let (code, out) = match interp_capped(&source, Duration::from_secs(120)) {
+        InterpLeg::Ran(code, out, _) => (code, out),
+        InterpLeg::Skip(reason) => panic!("the interpreter abstained on the fs.stat fixture: {reason}"),
+    };
+    assert_eq!(code, 0, "the fixture did not run to the end:\n{out}");
+    for line in [
+        "stat.file ok size=6 dir=false file=true recent=true",
+        "stat.dir ok size=-1 dir=true file=false recent=true",
+        "stat.missing err fs.stat(\"<tmp>/nope.txt\"): No such file or directory (os error 2)",
+        "stat.gone err fs.stat(\"<tmp>\"): No such file or directory (os error 2)",
+    ] {
+        assert!(out.lines().any(|l| l == line), "the interpreter did not print `{line}`:\n{out}");
+    }
+}
+
 /// The first line on which two outputs differ (a missing line reads as
 /// `<end>`), so a divergence past line 1 names itself.
 fn first_difference(a: &[u8], b: &[u8]) -> (String, String) {
