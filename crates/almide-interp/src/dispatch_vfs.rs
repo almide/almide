@@ -314,13 +314,53 @@ impl<'a> Interpreter<'a> {
     /// The program-module `@intrinsic` stubs whose answer is INTERPRETER
     /// state, the same tier as the prim floors above: `fs.append_bytes`
     /// appends inside the overlay (#4382), `uuid.__v7_stamp` advances this
-    /// run's v7 stamp (#4307). Both backends call a runtime fn behind each.
+    /// run's v7 stamp (#4307), `fs.stat` reads the overlay (#4996). Both
+    /// backends call a runtime fn behind each.
     fn state_stub_floor(&mut self, module: &str, func: &str, args: &[Value]) -> Option<Flow> {
         match (module, func) {
             ("fs", "append_bytes") => Some(self.fs_append_bytes(args)),
+            ("fs", "stat") => Some(self.fs_stat(args)),
             ("uuid", "__v7_stamp") => Some(self.uuid_v7_stamp(args)),
             _ => None,
         }
+    }
+
+    /// `fs.stat` (#4996): both backends answer it from one host call, which
+    /// names the call and its operand on a failure (#2090), so the third vote
+    /// is cast here over the overlay and not from a stdlib body no backend
+    /// links. The record is the one a `{ size, is_dir, is_file, modified }`
+    /// literal evaluates to (`eval_record_literal`): the declared type of that
+    /// shape in declaration order, or an anonymous record with sorted fields.
+    fn fs_stat(&mut self, args: &[Value]) -> Flow {
+        let path = match self.vfs_path_arg("stat", args.first()) {
+            Ok(p) => p,
+            Err(f) => return f,
+        };
+        let Some((ftype, size, mtime_ns)) = crate::vfs::stat(&self.vfs, &path) else {
+            let q = almide_base::err_text::almide_rt_errtext_quote;
+            let e = crate::vfs::stat_err(&self.vfs, &path);
+            return Flow::val(Value::Result(Err(Box::new(Value::str(format!("fs.stat({}): {e}", q(&path)))))));
+        };
+        let sym = almide_base::intern::sym;
+        let shape = [(sym("size"), Ty::Int), (sym("is_dir"), Ty::Bool), (sym("is_file"), Ty::Bool), (sym("modified"), Ty::Int)];
+        let mut fields = vec![
+            (shape[0].0, Value::Int(size as i64)),
+            (shape[1].0, Value::Bool(ftype == 3)),
+            (shape[2].0, Value::Bool(ftype == 4)),
+            (shape[3].0, Value::Int(mtime_ns / 1_000_000_000)),
+        ];
+        let declared = self.named_records.lookup(&shape).map(|(decl, _)| (decl.name, decl.fields.iter().map(|(f, _)| *f).collect::<Vec<Sym>>()));
+        let name = match declared {
+            Some((name, order)) => {
+                fields.sort_by_key(|(k, _)| order.iter().position(|f| f == k));
+                Some(name)
+            }
+            None => {
+                fields.sort_by_key(|(k, _)| *k);
+                None
+            }
+        };
+        Flow::val(Value::Result(Ok(Box::new(Value::Record { name, fields: Rc::new(fields) }))))
     }
 
     fn fs_append_bytes(&mut self, args: &[Value]) -> Flow {

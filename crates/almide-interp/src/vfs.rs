@@ -249,6 +249,20 @@ pub(crate) fn stat_nofollow(vfs: &Vfs, path: &str) -> Option<(u8, u64, i64)> {
     stat_with(vfs, path, false)
 }
 
+/// Why [`stat`] answered `None`, in the text the native leg's `fs.stat`
+/// prints after its call head (#4996): ENOTDIR for a path under a FILE the
+/// overlay holds (the host never saw that file, so its own answer would be
+/// ENOENT), the host's classified error otherwise.
+pub(crate) fn stat_err(vfs: &Vfs, path: &str) -> String {
+    if ancestor_is_file(vfs, &normalize(path)) {
+        return ENOTDIR.to_string();
+    }
+    match std::fs::metadata(path) {
+        Err(e) => host_err(e),
+        Ok(_) => ENOENT.to_string(),
+    }
+}
+
 fn stat_with(vfs: &Vfs, path: &str, follow: bool) -> Option<(u8, u64, i64)> {
     let norm = normalize(path);
     let now_ns = || {

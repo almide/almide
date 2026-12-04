@@ -398,8 +398,10 @@ impl<'a> Observe<'a> {
                 self.expr(cond, s);
             }
             // `expr!`: a `Unit` value behind it has nothing to read, and its err
-            // fails the test or ends the run.
-            IrExprKind::Try { expr } => {
+            // fails the test or ends the run. A written `!` lowers to `Unwrap`
+            // (crates/almide-frontend/src/lower/expressions.rs); `Try` is the
+            // node `auto_try` inserts (#5001).
+            IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } => {
                 let o = obs || e.ty == almide::types::Ty::Unit;
                 self.expr(expr, o);
             }
@@ -823,4 +825,32 @@ fn every_public_stdlib_fn_is_tested_on_both_legs() {
         listed.len()
     );
     assert_eq!(listed.len(), MAX_ROWS, "{LEDGER} shrank to {} rows — lower MAX_ROWS to match", listed.len());
+}
+
+/// The stdlib calls the tests of `source` observe, read by `Observe` alone
+/// (no token half), as a program that is byte-compared on no leg.
+fn observed_in(source: &str) -> BTreeSet<String> {
+    let root = root();
+    let stdlib = public_functions(&root);
+    let path = root.join("spec/stdlib/observe_control_test.almd").to_string_lossy().to_string();
+    let ir = almide::wasm_leg::lower_entry_unlinked(&path, source).unwrap_or_else(|e| panic!("the control program does not lower: {e}"));
+    observed_calls(&ir, &stdlib, false).0
+}
+
+/// #5001: the header's rule "a call that has no value to read counts" holds
+/// behind a `!` the program wrote, which is how a test calls a `Unit` effect
+/// fn. The control beside it: a value unwrapped and dropped is still no test.
+#[test]
+fn a_unit_call_behind_a_written_bang_is_observed_and_a_dropped_value_is_not() {
+    let observed = observed_in(
+        r#"import fs
+
+test "a Unit call in statement position, and a value that is dropped" {
+  fs.mkdir_p("d")!
+  let _ = fs.read_text("d/x")!
+}
+"#,
+    );
+    assert!(observed.contains("fs.mkdir_p"), "a `Unit` call behind a written `!` was not counted: {observed:?}");
+    assert!(!observed.contains("fs.read_text"), "a call whose value is unwrapped and dropped was counted: {observed:?}");
 }
