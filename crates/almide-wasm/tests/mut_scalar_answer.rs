@@ -350,7 +350,7 @@ fn main() -> Unit = ()
         let f = inst.get_func(&mut store, name).unwrap_or_else(|| panic!("no export `{name}`"));
         let mut out = [Val::I64(0)];
         f.call(&mut store, args, &mut out).unwrap_or_else(|e| panic!("`{name}` trapped: {e}"));
-        out[0].clone()
+        out[0]
     };
     assert_eq!(call("drive", &[Val::I64(5)]).unwrap_i64(), 10);
     assert_eq!(call("drive_hidden", &[Val::I64(6)]).unwrap_i64(), 607);
