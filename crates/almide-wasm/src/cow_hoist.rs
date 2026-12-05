@@ -71,12 +71,12 @@
 //!   scalar arithmetic), so nothing stores between the buffer's read and the
 //!   call either. This is the checked writer's out-of-range arm.
 //!
-//! - the WINDOW stores (`bytes.copy_from` into its destination,
-//!   `bytes.copy_within`, `bytes.fill`; `bytes_rw::is_window_store`) write the
+//! - the WINDOW stores (a fn declared `@writes_within` its receiver: a copy
+//!   into it, a copy inside it, a fill; `bytes_rw::is_window_store`) write the
 //!   block their receiver holds once the judge made it unique, exactly as a
-//!   scalar store does, and a `copy_from`'s source is only borrowed
-//!   (`bytes_rw::borrows_buffer`). A decoder's loop is these two and nothing
-//!   else.
+//!   scalar store does, and a buffer a fn is declared to `@reads_only` (a
+//!   window copy's source) is only borrowed (`bytes_rw::borrows_buffer`). A
+//!   decoder's loop is these two and nothing else.
 //!
 //! Lists keep their own scan, unchanged, so no list loop's bytes move.
 //!
