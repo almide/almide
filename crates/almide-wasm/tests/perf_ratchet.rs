@@ -42,6 +42,9 @@
 //!      the first length handed to `memory.copy`, a call into the engine's
 //!      runtime that costs the same for 4 bytes as for 64. One arm for both
 //!      lengths predicts ~1.
+//!  R10 byte-buffer store/read parity (#3345 on `Bytes`): R6 for a `Bytes`
+//!      written through a typed writer. Judged once per loop entry a store
+//!      costs what a read costs; judged per store it does not.
 //!
 //! Anti-vacuous floor: the small-size measurement must be slow enough
 //! to mean something — if an optimizer ever elides the loop, the gate
@@ -237,6 +240,58 @@ fn a_short_copy_does_not_pay_for_memory_copy() {
 /// 0.67, 0.66 with the inline tiers. One arm for both lengths reads ~1; the
 /// line sits between.
 const SHORT_COPY_CEILING: f64 = 0.85;
+
+/// `rounds` passes over a `Bytes` of `n` bytes, each pass either storing
+/// every byte through a typed writer (`bytes.put_u8(b, i, 7)`) or only
+/// reading it (`acc = acc + b[i]`) — a compressor's output loop, isolated.
+fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
+    let (decl, step, out) = if store {
+        ("", "bytes.put_u8(b, i, 7)", "b[0]")
+    } else {
+        ("  var acc = 0\n", "acc = acc + b[i]", "acc")
+    };
+    format!(
+        r#"fn main() -> Unit = {{
+  var b = bytes.zeros({n})
+{decl}  var r = 0
+  while r < {rounds} {{
+    for i in 0..<{n} {{
+      {step}
+    }}
+    r = r + 1
+  }}
+  println(int.to_string({out}))
+}}
+"#
+    )
+}
+
+/// R10 (#3345 on `Bytes`): R6's relation for a byte buffer. A loop that
+/// reaches the buffer only through its in-place stores and borrowing reads
+/// judges copy-on-write once per loop entry, so a store costs what a read
+/// costs; judged per store it pays a call, a global compare and a
+/// reference-count load for every byte.
+#[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
+#[test]
+fn a_byte_store_in_a_loop_costs_like_a_read() {
+    const N: usize = 50_000;
+    const ROUNDS: usize = 600;
+    let ts = measure(&byte_kernel(N, ROUNDS, true));
+    let tr = measure(&byte_kernel(N, ROUNDS, false));
+    assert!(tr >= 5.0, "byte read: measured {tr:.1}ms — too fast to gate on, re-size the kernel");
+    let parity = ts / tr;
+    println!("RATCHET byte store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}");
+    assert!(
+        parity <= BYTE_STORE_READ_CEILING,
+        "byte store/read = {parity:.2} > {BYTE_STORE_READ_CEILING} — the store-only loop is judging \
+         copy-on-write per store again (cow_hoist.rs, #3345)"
+    );
+}
+
+/// A/B on a GCE n2-standard-8, 2026-12-05, same kernel (the harness's
+/// wasmtime): 0.92, 0.93, 0.93 with the judge hoisted per loop entry; 2.09,
+/// 2.08, 2.07 with it run per store. The line sits between.
+const BYTE_STORE_READ_CEILING: f64 = 1.5;
 
 /// mandelbrot's escape-time inner loop over an `n`×`n` grid: a tight float
 /// loop with a tiny body, where a per-back-edge check is a large fraction.
