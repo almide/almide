@@ -44,6 +44,14 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // appended as one element, so a loop that only appends to a list it holds
     // keeps the length local (crates/almide-mir `render_native_appends`)
     "appends",
+    // What an `@intrinsic` stdlib fn does with a `Bytes` parameter (#5013):
+    // `@writes_within(b)` writes bytes of its `mut b` inside the length it
+    // has and leaves that length alone, so a loop of such calls judges
+    // copy-on-write once; `@reads_only(p, …)` only reads `p`, so a caller's
+    // block may be lent to it. Read from the bundled stdlib only
+    // (crates/almide-wasm bytes_decl.rs)
+    "writes_within",
+    "reads_only",
     // A self-hosted body names the stdlib fn it implements (crates/almide-types: `implements`)
     "implements",
     // A representation-specialized self-hosted body (`map.set_skv`) names the

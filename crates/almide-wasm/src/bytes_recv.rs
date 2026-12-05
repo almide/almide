@@ -62,6 +62,15 @@ impl Emitter<'_> {
         b: &IrExpr,
     ) -> Result<(), EmitError> {
         match recv {
+            // #3345: a judge the loop or the frame already ran (cow_hoist.rs)
+            // is not run again — the flag form, or the block as it stands.
+            BytesRecv::Var { id, global: false, .. } if self.cow_hoisted(*id) => {
+                let scr = self.scr_i32_local;
+                self.emit_local_cow(*id, F_COW, scr);
+                self.witness_mut_rebind(*id, false);
+                self.f.instructions().local_get(scr);
+                Ok(())
+            }
             BytesRecv::Var { id, idx, ty, global } => {
                 self.emit_read_mut_var_cow(id, *idx, *ty, *global)
             }

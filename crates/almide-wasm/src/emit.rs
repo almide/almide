@@ -85,6 +85,16 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     // arms inline (eta.rs) — one HOF lowering, never a second call path.
     let expanded = eta::eta_expand_callbacks(ir);
     let ir = expanded.as_ref().unwrap_or(ir);
+    // #5013: a `mut` fn called from a loop runs in the loop (mut_inline.rs);
+    // elsewhere its scalar answer rides a module-level register, not a heap
+    // tuple (scalar_answer.rs) — both before arg_temps names the tuple.
+    let spliced = crate::mut_inline::inline_mut_loop_sites(ir);
+    let ir = spliced.as_ref().unwrap_or(ir);
+    let answered = crate::scalar_answer::answer_scalars_by_register(ir);
+    let ir = answered.as_ref().unwrap_or(ir);
+    // #5021: a loop over two byte windows while they agree takes 8 steps at once.
+    let run = crate::equal_run::prefix_equal_runs(ir);
+    let ir = run.as_ref().unwrap_or(ir);
     // #2004: a call result consumed by a module op's argument gets an
     // owner — bound first, released by the frame's exit plan.
     let bound = crate::arg_temps::bind_native_temporaries(ir);

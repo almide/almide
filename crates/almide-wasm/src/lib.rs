@@ -114,7 +114,11 @@ pub mod decline_site;
 mod imports;
 mod param_borrow;
 mod bytes_rw;
+mod bytes_decl;
+mod equal_run;
 mod bytes_in_place;
+/// #5014: the exact short copy of the Bytes window movers.
+mod bytes_copy;
 mod bytes_recv;
 mod bytes_split;
 pub mod alloc_count;
@@ -171,6 +175,9 @@ mod runtime_large;
 mod runtime_line;
 mod line_bounded;
 mod runtime_str;
+mod mut_inline;
+pub use mut_inline::{emit_keeping_mut_calls, mut_loop_sites};
+mod scalar_answer;
 mod scalar_ext;
 mod data;
 mod assembly;
@@ -774,6 +781,9 @@ pub(crate) struct InitLet {
 
 #[cfg(test)]
 mod copy_helper_tests;
+
+#[cfg(test)]
+mod bytes_copy_tests;
 
 #[cfg(test)]
 mod key_helper_tests;

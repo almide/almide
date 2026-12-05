@@ -350,8 +350,15 @@ impl Scan<'_> {
             CallTarget::Computed { .. } => return,
             _ => Resolved::Unknown,
         };
+        // #5013: a position the op only borrows and reads (a byte buffer's
+        // scalar reads, its length, a window copy's source) takes no fast
+        // path and keeps nothing — a read, like `p[i]`.
+        let lent = |k2: usize| matches!(target, CallTarget::Module { module, func, .. } if crate::bytes_rw::borrows_buffer(module.as_str(), func.as_str(), k2));
         for (k2, a) in args.iter().enumerate() {
             let Some(k) = self.param_of(a) else { continue };
+            if lent(k2) {
+                continue;
+            }
             let owned = match resolved {
                 Resolved::Ctor => false,
                 Resolved::Unknown => true,
