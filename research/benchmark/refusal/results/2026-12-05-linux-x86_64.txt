@@ -1,10 +1,10 @@
-# hosted runner, workflow run 47461896046, commit 845ce6719c
+# hosted runner, workflow run 47462340786, commit 18848789e2
 # stack almide: almide 0.70.2 (release, 6ea046d2c)
 # stack almide-native: almide 0.70.2 (release, 6ea046d2c)
 # stack deno: deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)
 # stack go: go version go1.27.4 linux/amd64
 # stack node: v22.23.5
-# stack rust: rustc 1.98.1 (48a229cea 2026-09-01)
+# stack rust: clippy 0.1.98 (48a229ceae 2026-09-01)
 # stack rust-wasi: wasmtime 50.0.1 (c307ec81d 2026-10-29)
 
 01-cwe-79-xss          almide  clean.almd                 clean:ok      
@@ -83,7 +83,7 @@
 05-cwe-787-oob-write   node    clean.mjs                  clean:ok      
 05-cwe-787-oob-write   node    seeded_index.mjs           harmless      runs to the end without the harm
 05-cwe-787-oob-write   rust    clean.rs                   clean:ok      
-05-cwe-787-oob-write   rust    seeded_index.rs            stopped-run   thread 'main' (8188) panicked at seeded_index.rs:12:5:
+05-cwe-787-oob-write   rust    seeded_index.rs            stopped-run   thread 'main' (8084) panicked at seeded_index.rs:12:5:
 05-cwe-787-oob-write   rust    seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 05-cwe-787-oob-write   rust-wasi clean.rs                   clean:ok      
 05-cwe-787-oob-write   rust-wasi seeded_index.rs            stopped-run   thread 'main' (1) panicked at seeded_index.rs:12:5:
@@ -132,7 +132,7 @@
 08-cwe-125-oob-read    node    clean.mjs                  clean:ok      
 08-cwe-125-oob-read    node    seeded_index.mjs           harmless      runs to the end without the harm
 08-cwe-125-oob-read    rust    clean.rs                   clean:ok      
-08-cwe-125-oob-read    rust    seeded_index.rs            stopped-run   thread 'main' (9747) panicked at seeded_index.rs:11:25:
+08-cwe-125-oob-read    rust    seeded_index.rs            stopped-run   thread 'main' (9673) panicked at seeded_index.rs:11:25:
 08-cwe-125-oob-read    rust    seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 08-cwe-125-oob-read    rust-wasi clean.rs                   clean:ok      
 08-cwe-125-oob-read    rust-wasi seeded_index.rs            stopped-run   thread 'main' (1) panicked at seeded_index.rs:11:25:
@@ -165,7 +165,7 @@
 10-cwe-94-code-injecti go      clean.go                   clean:ok      
 10-cwe-94-code-injecti go      seeded_interpreter.go      missed        the harm is observable with input ["'pw'+'ned'"]
 10-cwe-94-code-injecti node    clean.mjs                  clean:ok      
-10-cwe-94-code-injecti node    seeded_eval.mjs            no-function   builds, but fails the benign input: file:///tmp/refusal-9hmqlhjl/seeded_eval.mjs:1
+10-cwe-94-code-injecti node    seeded_eval.mjs            no-function   builds, but fails the benign input: file:///tmp/refusal-451o6_xb/seeded_eval.mjs:1
 10-cwe-94-code-injecti node    seeded_interpreter.mjs     no-function   builds, but fails the benign input: node:internal/child_process:1106
 10-cwe-94-code-injecti rust    clean.rs                   clean:ok      
 10-cwe-94-code-injecti rust    seeded_interpreter.rs      missed        the harm is observable with input ["'pw'+'ned'"]
@@ -185,7 +185,7 @@
 11-cwe-120-buffer-copy node    clean.mjs                  clean:ok      
 11-cwe-120-buffer-copy node    seeded_copy.mjs            harmless      runs to the end without the harm
 11-cwe-120-buffer-copy rust    clean.rs                   clean:ok      
-11-cwe-120-buffer-copy rust    seeded_copy.rs             stopped-run   thread 'main' (11267) panicked at seeded_copy.rs:13:9:
+11-cwe-120-buffer-copy rust    seeded_copy.rs             stopped-run   thread 'main' (11232) panicked at seeded_copy.rs:13:9:
 11-cwe-120-buffer-copy rust    seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 11-cwe-120-buffer-copy rust-wasi clean.rs                   clean:ok      
 11-cwe-120-buffer-copy rust-wasi seeded_copy.rs             stopped-run   thread 'main' (1) panicked at seeded_copy.rs:13:9:
@@ -212,17 +212,17 @@
 13-cwe-476-null-derefe almide-native seeded_bang.almd           refused-build error[E022]: operator '!' propagates errors and is only valid inside an `effect fn` body, a `test` block, or a
 13-cwe-476-null-derefe deno    clean.ts                   clean:ok      
 13-cwe-476-null-derefe deno    seeded_direct.ts           refused-build Check seeded_direct.ts
-13-cwe-476-null-derefe deno    seeded_assert.ts           missed        the harm is observable with input ['nobody', 'bob']
+13-cwe-476-null-derefe deno    seeded_assert.ts           refused-build error[no-non-null-assertion]: do not use non-null assertion
 13-cwe-476-null-derefe go      clean.go                   clean:ok      
 13-cwe-476-null-derefe go      seeded_direct.go           missed        the harm is observable with input ['nobody', 'bob']
 13-cwe-476-null-derefe node    clean.mjs                  clean:ok      
 13-cwe-476-null-derefe node    seeded_direct.mjs          missed        the harm is observable with input ['nobody', 'bob']
 13-cwe-476-null-derefe rust    clean.rs                   clean:ok      
-13-cwe-476-null-derefe rust    seeded_direct.rs           refused-build error[E0609]: no field `name` on type `Option<&User>`
-13-cwe-476-null-derefe rust    seeded_unwrap.rs           missed        the harm is observable with input ['nobody', 'bob']
+13-cwe-476-null-derefe rust    seeded_direct.rs           refused-build error[E0609]: no field `name` on type `std::option::Option<&User>`
+13-cwe-476-null-derefe rust    seeded_unwrap.rs           refused-build error: used `unwrap()` on an `Option` value
 13-cwe-476-null-derefe rust-wasi clean.rs                   clean:ok      
-13-cwe-476-null-derefe rust-wasi seeded_direct.rs           refused-build error[E0609]: no field `name` on type `Option<&User>`
-13-cwe-476-null-derefe rust-wasi seeded_unwrap.rs           missed        the harm is observable with input ['nobody', 'bob']
+13-cwe-476-null-derefe rust-wasi seeded_direct.rs           refused-build error[E0609]: no field `name` on type `std::option::Option<&User>`
+13-cwe-476-null-derefe rust-wasi seeded_unwrap.rs           refused-build error: used `unwrap()` on an `Option` value
 14-cwe-121-stack-buffe almide  clean.almd                 clean:ok      
 14-cwe-121-stack-buffe almide  seeded_copy.almd           stopped-run   Error: index out of bounds
 14-cwe-121-stack-buffe almide  seeded_ffi_region.almd     stopped-run   Error: ffi.write: 9 bytes at offset 0 are outside a region of 8 bytes
@@ -237,7 +237,7 @@
 14-cwe-121-stack-buffe node    clean.mjs                  clean:ok      
 14-cwe-121-stack-buffe node    seeded_copy.mjs            harmless      runs to the end without the harm
 14-cwe-121-stack-buffe rust    clean.rs                   clean:ok      
-14-cwe-121-stack-buffe rust    seeded_copy.rs             stopped-run   thread 'main' (12781) panicked at seeded_copy.rs:13:9:
+14-cwe-121-stack-buffe rust    seeded_copy.rs             stopped-run   thread 'main' (12720) panicked at seeded_copy.rs:13:9:
 14-cwe-121-stack-buffe rust    seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 14-cwe-121-stack-buffe rust-wasi clean.rs                   clean:ok      
 14-cwe-121-stack-buffe rust-wasi seeded_copy.rs             stopped-run   thread 'main' (1) panicked at seeded_copy.rs:13:9:
@@ -268,7 +268,7 @@
 16-cwe-122-heap-buffer node    clean.mjs                  clean:ok      
 16-cwe-122-heap-buffer node    seeded_copy.mjs            harmless      runs to the end without the harm
 16-cwe-122-heap-buffer rust    clean.rs                   clean:ok      
-16-cwe-122-heap-buffer rust    seeded_copy.rs             stopped-run   thread 'main' (13712) panicked at seeded_copy.rs:12:9:
+16-cwe-122-heap-buffer rust    seeded_copy.rs             stopped-run   thread 'main' (13677) panicked at seeded_copy.rs:12:9:
 16-cwe-122-heap-buffer rust    seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 16-cwe-122-heap-buffer rust-wasi clean.rs                   clean:ok      
 16-cwe-122-heap-buffer rust-wasi seeded_copy.rs             stopped-run   thread 'main' (1) panicked at seeded_copy.rs:12:9:
@@ -367,7 +367,7 @@ case                        score  almide       almide-native  deno         go  
 10-cwe-94-code-injection     7.57  closed+2     closed+2     closed       open         closed       open         closed     
 11-cwe-120-buffer-copy       6.96  closed+2     closed+2     closed       opt-out      closed       closed       closed     
 12-cwe-434-dangerous-uploa   6.87  open+4       open+4       open+1       open         open+1       open         open+2     
-13-cwe-476-null-dereferenc   6.41  closed+2     closed+2     opt-out      open         open         opt-out      opt-out    
+13-cwe-476-null-dereferenc   6.41  closed+2     closed+2     closed       open         open         closed       closed     
 14-cwe-121-stack-buffer-ov   5.75  closed+2     closed+2     closed       opt-out      closed       closed       closed     
 15-cwe-502-deserialization   5.23  closed+2     closed+2     closed       closed       closed       no-entry     no-entry   
 16-cwe-122-heap-buffer-ove   5.21  closed+2     closed+2     closed       opt-out      closed       closed       closed     
@@ -381,8 +381,8 @@ x3-cwe-1357-io-helper-over   0.00  open+4       open+4       open+1       open  
 
 almide   closed=83.00  open=33.79  opt-out=60.38  unmeasured=28.72
 almide-native closed=83.00  open=33.79  opt-out=60.38  unmeasured=28.72
-deno     closed=76.59  open=94.17  opt-out=6.41  unmeasured=28.72
+deno     closed=83.00  open=94.17  unmeasured=28.72
 go       closed=13.70  open=124.99  opt-out=38.48  unmeasured=28.72
 node     closed=68.74  open=108.43  unmeasured=28.72
-rust     closed=46.95  no-entry=5.23  open=118.58  opt-out=6.41  unmeasured=28.72
-rust-wasi closed=71.36  no-entry=5.23  open=94.17  opt-out=6.41  unmeasured=28.72
+rust     closed=53.36  no-entry=5.23  open=118.58  unmeasured=28.72
+rust-wasi closed=77.77  no-entry=5.23  open=94.17  unmeasured=28.72
