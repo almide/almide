@@ -1,0 +1,203 @@
+//! Value semantics of a BYTE BUFFER under the per-loop-entry copy-on-write
+//! judge (#3345 on `Bytes`, src/cow_hoist.rs). A loop that reaches a buffer
+//! only through its in-place scalar stores (`b[i] = v`, the typed `put_*`
+//! writers) and the reads that borrow it judges it once per loop entry — by
+//! a flag, or before the loop when its first iteration certainly stores.
+//! Each case below is a way that could let a store land in a block someone
+//! else still holds. Every case runs on the wasm leg and on the interpreter
+//! and pins the expected text as well, as tests/cow_hoist.rs does for lists.
+
+mod harness;
+use harness::run_wasm;
+
+fn check(name: &str, src: &str, expected: &str) {
+    let file = format!("{name}.almd");
+    let ir = almide_spine::s5::lower_to_ir(&file, src).expect("lowers");
+    let bytes = almide_wasm::emit_program(&ir).expect("emits");
+    let run = run_wasm(&bytes).expect("runs");
+    assert_eq!(run.exit, 0, "{name}: wasm exited {}: {}", run.exit, run.stderr);
+    let interp = almide_spine::s5::run_file(&file, src).expect("interp runs");
+    assert_eq!(interp.exit, 0, "{name}: oracle run failed: {}", interp.stderr);
+    assert_eq!(run.stdout, interp.stdout, "{name}: wasm and the interpreter disagree");
+    assert_eq!(run.stdout, expected, "{name}: both legs agree on the wrong text");
+}
+
+/// A buffer shared BEFORE the loop, written by a typed writer that is the
+/// loop's first statement (the pre-judge): the judge before the loop copies,
+/// the alias keeps the old bytes, every store goes to the copy.
+#[test]
+fn an_alias_taken_before_a_writer_loop_keeps_its_bytes() {
+    check(
+        "bytes_alias_before",
+        r#"fn main() -> Unit = {
+  var a = bytes.zeros(8)
+  let b = a
+  var i = 0
+  while i < 4 {
+    bytes.put_u16_le(a, i * 2, 257 * (i + 1))
+    i = i + 1
+  }
+  println("${bytes.to_list(b)}")
+  println("${bytes.to_list(a)}")
+}
+"#,
+        "[0, 0, 0, 0, 0, 0, 0, 0]\n[1, 1, 2, 2, 3, 3, 4, 4]\n",
+    );
+}
+
+/// The same with the store behind a condition, so it is the FLAG that
+/// judges, at the first store that runs — and with an index store and a
+/// typed writer sharing that flag.
+#[test]
+fn a_conditional_store_judges_at_its_first_run() {
+    check(
+        "bytes_flag",
+        r#"fn main() -> Unit = {
+  var a = bytes.zeros(6)
+  let b = a
+  for i in 0..<6 {
+    if i % 2 == 1 then {
+      bytes.put_u8(a, i, 10 + i)
+    } else {
+      a[i] = 100 + i
+    }
+  }
+  println("${bytes.to_list(b)}")
+  println("${bytes.to_list(a)}")
+}
+"#,
+        "[0, 0, 0, 0, 0, 0]\n[100, 11, 102, 13, 104, 15]\n",
+    );
+}
+
+/// An alias taken INSIDE the loop, between stores: the scan must refuse the
+/// buffer (it is read as a value there), so every store judges again.
+#[test]
+fn an_alias_taken_inside_the_loop_is_not_written_through() {
+    check(
+        "bytes_alias_inside",
+        r#"fn main() -> Unit = {
+  var a = bytes.zeros(3)
+  var snaps: List[Bytes] = []
+  for i in 0..<3 {
+    bytes.put_u8(a, i, 10 + i)
+    list.push(snaps, a)
+  }
+  for s in snaps {
+    println("${bytes.to_list(s)}")
+  }
+}
+"#,
+        "[10, 0, 0]\n[10, 11, 0]\n[10, 11, 12]\n",
+    );
+}
+
+/// The inner loop re-enters after the outer loop shared the buffer again:
+/// its judge must run on EVERY entry, or the second entry's first store
+/// would write through the snapshot.
+#[test]
+fn a_nested_loop_re_judges_on_every_entry() {
+    check(
+        "bytes_nested_reentry",
+        r#"fn main() -> Unit = {
+  var a = bytes.zeros(4)
+  var snaps: List[Bytes] = []
+  for r in 0..<3 {
+    var i = 0
+    while i < 4 {
+      bytes.put_u8(a, i, r * 10 + i)
+      i = i + 1
+    }
+    list.push(snaps, a)
+  }
+  for s in snaps {
+    println("${bytes.to_list(s)}")
+  }
+}
+"#,
+        "[0, 1, 2, 3]\n[10, 11, 12, 13]\n[20, 21, 22, 23]\n",
+    );
+}
+
+/// The buffer handed to a fn control does not come back from, on a path the
+/// run does not take: the loop stays hoisted (nothing stores after that
+/// call), and the alias taken before it still keeps its bytes.
+#[test]
+fn a_never_returning_call_on_a_cold_path_keeps_the_hoist_sound() {
+    check(
+        "bytes_cold_abort",
+        r#"fn refuse(b: Bytes, at: Int) -> Unit = panic("no room at ${at} of ${bytes.len(b)}")
+
+fn main() -> Unit = {
+  var a = bytes.zeros(5)
+  let b = a
+  for i in 0..<5 {
+    if i >= 5 then refuse(a, i) else bytes.put_u8(a, i, i + 1)
+  }
+  println("${bytes.to_list(b)}")
+  println("${bytes.to_list(a)}")
+}
+"#,
+        "[0, 0, 0, 0, 0]\n[1, 2, 3, 4, 5]\n",
+    );
+}
+
+/// Reads through the borrowing accessors between the stores (a length, a
+/// checked read with a fallback, an index read) do not un-hoist the loop
+/// and see the stores made so far.
+#[test]
+fn borrowing_reads_between_stores_see_the_stores() {
+    check(
+        "bytes_reads_between",
+        r#"fn main() -> Unit = {
+  var a = bytes.zeros(8)
+  let b = a
+  var acc = 0
+  for i in 0..<4 {
+    bytes.put_u16_le(a, i * 2, 1000 + i)
+    acc = acc + (bytes.get_u16_le(a, i * 2) ?? 0) + a[i * 2] + bytes.len(a)
+  }
+  println("${acc}")
+  println("${bytes.to_list(b)}")
+}
+"#,
+        // (1000 + i) + its low byte (232 + i) + the length 8, for i in 0..4
+        "4972\n[0, 0, 0, 0, 0, 0, 0, 0]\n",
+    );
+}
+
+/// A loop that never stores does not copy a shared buffer: the flag form
+/// judges at a store, and this loop's store is behind a condition that
+/// never holds. The same program without the alias is the measure: one
+/// 600 KB buffer is above the free-list ceiling, so a copy shows in the
+/// watermark and is never reused.
+#[test]
+fn a_loop_that_never_stores_does_not_copy() {
+    let src = |alias: &str, other: &str| {
+        format!(
+            r#"fn main() -> Unit = {{
+  var a = bytes.zeros(600000)
+  {alias}
+  var acc = 0
+  for i in 0..<1000 {{
+    if i < 0 then bytes.put_u8(a, 0, 1) else ()
+    acc = acc + a[i] + bytes.len({other})
+  }}
+  println("${{acc}}")
+}}
+"#
+        )
+    };
+    let heap = |src: String| {
+        let ir = almide_spine::s5::lower_to_ir("bytes_no_store.almd", &src).expect("lowers");
+        let bytes = almide_wasm::emit_program(&ir).expect("emits");
+        let run = run_wasm(&bytes).expect("runs");
+        assert_eq!((run.exit, run.stdout.as_str()), (0, "600000000\n"), "{}", run.stderr);
+        run.heap_end.expect("the module exports __heap")
+    };
+    let (shared, alone) = (heap(src("let b = a", "b")), heap(src("", "a")));
+    assert!(
+        shared < alone + 300_000,
+        "the loop copied the shared buffer it never wrote: heap {shared} against {alone} without the alias"
+    );
+}
