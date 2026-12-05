@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::error::{LoadError, Trap};
-use crate::ir::{widen, Call, Instr, LOADS, STORES};
+use crate::ir::{widen, Call, Instr, LOADS, STORES, VECTOR_BYTES};
 use crate::module::{Module, MAX_PAGES, PAGE};
 use crate::types::FuncType;
 use crate::wasi::{self, Io, Stop};
@@ -257,6 +257,14 @@ impl<'m> Instance<'m> {
                     sp -= 2;
                     self.store(op, offset, sp)?;
                 }
+                Instr::V128Load { offset } => {
+                    self.load_vector(offset, sp)?;
+                    sp += 1;
+                }
+                Instr::V128Store { offset } => {
+                    sp -= 3;
+                    self.store_vector(offset, sp)?;
+                }
                 Instr::GlobalGet(i) => {
                     self.stack[sp] = self.globals[i as usize];
                     sp += 1;
@@ -317,6 +325,29 @@ impl<'m> Instance<'m> {
         let (addr, value) = (self.stack[sp], self.stack[sp + 1]);
         let at = self.memory_range(addr, offset, n as u64)?;
         self.memory[at..at + n].copy_from_slice(&value.to_le_bytes()[..n]);
+        Ok(())
+    }
+
+    /// `v128.load`: the address is the top cell. The vector's low half
+    /// replaces it and the high half takes the cell above, which the
+    /// validator counted into the body's maximum height.
+    fn load_vector(&mut self, offset: u32, sp: usize) -> Result<(), Trap> {
+        let at = self.memory_range(self.stack[sp - 1], offset, u64::from(VECTOR_BYTES))?;
+        let mut raw = [0u8; VECTOR_BYTES as usize];
+        raw.copy_from_slice(&self.memory[at..at + raw.len()]);
+        let vector = u128::from_le_bytes(raw);
+        self.stack[sp - 1] = vector as u64;
+        self.stack[sp] = (vector >> 64) as u64;
+        Ok(())
+    }
+
+    /// `v128.store`: the address and the vector's two halves are the three
+    /// cells at `sp`, already popped.
+    fn store_vector(&mut self, offset: u32, sp: usize) -> Result<(), Trap> {
+        let (addr, low, high) = (self.stack[sp], self.stack[sp + 1], self.stack[sp + 2]);
+        let at = self.memory_range(addr, offset, u64::from(VECTOR_BYTES))?;
+        let raw = (u128::from(low) | (u128::from(high) << 64)).to_le_bytes();
+        self.memory[at..at + raw.len()].copy_from_slice(&raw);
         Ok(())
     }
 

@@ -36,6 +36,11 @@ pub enum Instr {
     Load { op: u8, offset: u32 },
     /// `op` indexes `STORES`.
     Store { op: u8, offset: u32 },
+    /// `v128.load`: the address cell becomes the vector's low half and the
+    /// high half is pushed above it.
+    V128Load { offset: u32 },
+    /// `v128.store`: pops the vector's two cells and the address under them.
+    V128Store { offset: u32 },
     MemorySize,
     MemoryGrow,
     MemoryCopy,
@@ -125,10 +130,21 @@ pub fn widen(op: &LoadOp, raw: u64) -> u64 {
     }
 }
 
+/// The vector instructions of the closed set, both under the 0xFD prefix:
+/// a 16-byte load and a 16-byte store, and nothing that computes on a vector.
+pub const VECTOR: &[&str] = &["v128.load", "v128.store"];
+
+/// The sub-opcodes of `VECTOR`, in its order.
+pub const V128_LOAD: u32 = 0;
+pub const V128_STORE: u32 = 11;
+
+/// A vector's width in bytes.
+pub const VECTOR_BYTES: u8 = 16;
+
 /// How many instructions of each kind the closed set holds: the control and
 /// variable instructions the validator handles by name, the memory rows
-/// above, the three constants, and the numeric table. The allowlist test pins
-/// the sum against the emitter's instruction inventory.
+/// above, the two vector rows, the three constants, and the numeric table.
+/// The allowlist test pins the sum against the emitter's instruction inventory.
 pub const CONTROL_AND_VARIABLE: &[&str] = &[
     "unreachable", "block", "loop", "if", "else", "end", "br", "br_if", "return", "call",
     "call_indirect", "return_call", "return_call_indirect", "drop", "select", "local.get",

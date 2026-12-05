@@ -5,7 +5,7 @@
 //! `LoadError`: nothing this VM cannot justify reaches the interpreter.
 
 use crate::error::LoadError;
-use crate::ir::{Call, Instr, LOADS, STORES};
+use crate::ir::{Call, Instr, LOADS, STORES, V128_LOAD, V128_STORE, VECTOR_BYTES};
 use crate::numeric::{self, Semantics};
 use crate::reader::Reader;
 use crate::types::{FuncType, ValType};
@@ -248,7 +248,8 @@ impl Tr<'_, '_> {
         match op {
             0x00..=0x13 => self.control(op, r),
             0x1A => {
-                self.pop(r)?;
+                let dropped = self.pop(r)?;
+                self.not_half_a_vector(dropped, "drop", r)?;
                 self.emit(Instr::Drop);
                 Ok(())
             }
@@ -257,6 +258,7 @@ impl Tr<'_, '_> {
             0x3F | 0x40 => self.memory_size_or_grow(op, r),
             0x41 | 0x42 | 0x44 => self.constant(op, r),
             0xFC => self.prefixed(r),
+            0xFD => self.vector(r),
             _ => self.memory_or_numeric(op, r),
         }
     }
@@ -317,6 +319,8 @@ impl Tr<'_, '_> {
     fn select(&mut self, r: &Reader) -> R<()> {
         self.pop_expect(ValType::I32, r)?;
         let (a, b) = (self.pop(r)?, self.pop(r)?);
+        self.not_half_a_vector(a, "select", r)?;
+        self.not_half_a_vector(b, "select", r)?;
         if let (Some(a), Some(b)) = (a, b)
             && a != b
         {
@@ -541,6 +545,44 @@ impl Tr<'_, '_> {
             _ if sub <= 0xFF => self.numeric(0xFC00 | sub as u16, r),
             _ => r.fail(format!("opcode 0xfc {sub} is outside the instruction set this VM accepts")),
         }
+    }
+
+    /// The two vector instructions (REQ-VM-2). A vector is two cells, pushed
+    /// together and popped together: every other pop names the type it
+    /// takes, and the two that do not (`drop`, `select`) refuse a vector's
+    /// half, so `v128.store` is the only instruction that consumes one. A
+    /// vector's halves therefore never part, and no block or branch height
+    /// falls between them.
+    fn vector(&mut self, r: &mut Reader) -> R<()> {
+        let sub = r.u32()?;
+        match sub {
+            V128_LOAD => {
+                let offset = self.memarg(VECTOR_BYTES, r)?;
+                self.pop_expect(ValType::I32, r)?;
+                self.push(Some(ValType::V128));
+                self.push(Some(ValType::V128));
+                self.emit(Instr::V128Load { offset });
+                Ok(())
+            }
+            V128_STORE => {
+                let offset = self.memarg(VECTOR_BYTES, r)?;
+                self.pop_expect(ValType::V128, r)?;
+                self.pop_expect(ValType::V128, r)?;
+                self.pop_expect(ValType::I32, r)?;
+                self.emit(Instr::V128Store { offset });
+                Ok(())
+            }
+            _ => r.fail(format!("opcode 0xfd {sub} is outside the instruction set this VM accepts")),
+        }
+    }
+
+    /// `what` pops a value whatever its type: it may not take one cell of a
+    /// two-cell vector.
+    fn not_half_a_vector(&self, popped: Option<ValType>, what: &str, r: &Reader) -> R<()> {
+        if popped == Some(ValType::V128) {
+            return r.fail(format!("{what} takes a vector, which only v128.store consumes"));
+        }
+        Ok(())
     }
 
     fn memarg(&mut self, bytes: u8, r: &mut Reader) -> R<u32> {
