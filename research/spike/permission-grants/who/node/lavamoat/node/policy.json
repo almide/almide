@@ -1,0 +1,10 @@
+{
+  "resources": {
+    "shouty": {
+      "globals": {
+        "__dirname": true,
+        "console.log": true
+      }
+    }
+  }
+}

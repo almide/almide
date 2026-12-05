@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "default": {
+      "read": ["./data"],
+      "write": ["./out"],
+      "net": ["127.0.0.1:18081"],
+      "env": ["PROBE_OK"],
+      "run": ["git"]
+    }
+  }
+}

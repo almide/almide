@@ -1,0 +1,167 @@
+# Permission grants: who, what and where
+
+Programs behind [ADR-0041](../../../docs/adr/0041-a-dependency-with-no-grant-reaches-nothing.md).
+Each question is written once as a small program and run on every tool that
+could be installed, so that a cell in the tables below is something a run
+printed. A cell marked "docs" was read, not run.
+
+Run on macOS 26.3 (arm64), 2026-12-05.
+
+## `who/`: a dependency that does more than it was asked
+
+An application asks a dependency to upper-case a string. The dependency also
+writes a file, or reads the application's own data.
+
+| Tool | What happened |
+|---|---|
+| Almide 0.70.0 (`almide/`) | With `allow = ["IO"]` the build is refused, and it is refused for a dependency function the application never calls (`capability violation in shouty.unused_fetch`). With `allow = ["IO", "FS.read", "FS.write"]`, written for the application's own file, the dependency's write passes: `No errors found`. |
+| Python 3.14 (`python/`) | The dependency read the application's module dictionary and rewrote it. |
+| Go 1.27rc2 (`go-visibility/`, `go-capslock/`) | An unexported variable is out of reach: `undefined: app.sessions`, a compile error. The file write compiles and runs; capslock 0.3.4 reports `FILES: 1 references` and refuses nothing. |
+| Node 22.23.1 `--permission` (`node/`) | The grant is for the process: a write allowed for the application is allowed for the dependency. |
+| Deno 2.9.8 (`deno/`) | The same. The default `Deno.openKv()` opens with no permission flag, and the dependency read the application's key. In a Worker started with `permissions: "none"` the dependency's file read was refused and it saw `null` for the key. |
+| Erlang/OTP 28 (`erlang/`) | An ETS table belongs to a process. Another process read a `protected` table and could not write it or read a `private` one. A library function the owner calls read the `private` table and wrote to it. |
+| LavaMoat 11.1.8 (`node/`, with `lavamoat/node/policy.json`) | The generated policy lists, per package, what it uses (`shouty`: `fs.writeFileSync`, `__dirname`, `console.log`). With the `fs` entry removed only the dependency stops, at run time, after the application had written its own file: `required node builtin package not in allowlist: package "shouty" requested "fs"`. |
+| Spin (docs) | A dependency component gets no configuration of its parent unless `dependencies_inherit_configuration` is set. |
+| cargo-acl (docs) | Per-crate `allow_apis` in `cackle.toml`, refused at build time; Linux only. |
+
+### The dependency has a second dependency do it
+
+The same request, but the dependency calls no file function itself: it calls
+a second dependency, which writes (`who/almide-chain/`, `who/node-chain/`).
+
+| Tool | What is charged to the first dependency |
+|---|---|
+| Almide 0.70.2 | Everything it reaches. With `allow = ["IO"]`, `textkit.shout` is a violation of its own, with the path `textkit.shout → fileutils.save → fs.write_text`, beside `fileutils.save` and `main`. |
+| LavaMoat 11.1.8 | What its own source uses, and which packages it may load. The generated policy gives `fileutils` the entry `fs.writeFileSync` and `shouty` only `packages: { fileutils: true }`; under it `shouty` writes its file through `fileutils`. With that one edge removed the run stops at `package "shouty" requested "fileutils"`. |
+
+```sh
+cd who/almide-chain/app && almide check src/main.almd
+cd who/node-chain/app && npm i --install-links && npx lavamoat app.js   # the committed policy is the generated one
+```
+
+Where the second package's entry is written, when only the first one depends
+on it: in the root's policy, under the path from the root
+(`"shouty>fileutils"`, in `lavamoat/node/policy.nested.json`). Neither
+package's own manifest says anything. To reproduce, drop `fileutils` from
+`app/package.json` and give `shouty_src/package.json` an absolute `file:` path
+to it (a relative one does not resolve under `--install-links`). Almide names
+a package reached through another one in the root manifest too, by its origin,
+in the one grant that exists per dependency today (`[permissions] native`).
+
+An update that widens a dependency's reach, on the same tool: with the
+dependency changed to read an environment variable and open a connection, the
+old policy stops it at run time (`package "shouty" requested "https"`), and
+the regenerated policy differs by `"https.get": true` and
+`"process.env.PROBE_SECRET": true`.
+
+## `sentences/`: nine things a permission might say
+
+Ten lines of output, one per attempt, the same in every program:
+
+```
+S1 read  data/a.txt      S1 read  secret.txt
+S2 write out/o.txt       S2 write data/a.txt
+S3 fetch :18081          S3 fetch :18082
+S4 env   PROBE_OK        S4 env   PROBE_SECRET
+S5 run   git             S5 run   ls
+```
+
+`fixtures/with_servers.sh <command>` keeps two local HTTP servers up for the
+`S3` lines. `PROBE_OK` and `PROBE_SECRET` are set in the environment.
+
+| | Sentence | Almide 0.70.2 | Deno 2.9.8 | Node 26.13.1 | wasmtime 50.0.1 |
+|---|---|---|---|---|---|
+| S1 | Read only under `./data` | yes, at run time | yes | yes | yes |
+| S2 | Read `./data`, write only `./out` | no: `fs` is one list for both, and `data/a.txt` was overwritten | yes | yes | no: `--dir` has no read-only form |
+| S3 | Fetch from this host only | no: `net` is refused as an unknown key | yes | no: `--allow-net=<host>` is accepted and does not narrow | no |
+| S4 | Read this environment variable only | no: `env` is refused as an unknown key | yes | no | yes: `--env NAME` |
+| S5 | Start this command only | yes, at build time: `ls` is refused by `almide check` | yes | no: all or none | not offered |
+| S6 | Allow all of a kind except this | no: `deny` is refused as an unknown key | yes: `--deny-*` | no | no |
+| S7 | The application may write, this dependency may not | no | no (a Worker only) | no | not run |
+| S8 | A different grant for one test | no | yes: `Deno.test({ permissions })` | no | not run |
+| S9 | Give a permission up after start-up | no | yes: `Deno.permissions.revoke` | yes: `process.permission.drop` | no |
+| | Said | 2 | 8 | 3 | 2 |
+
+What Almide has that the other three do not: a refusal before the program
+runs (the fifteen kinds, and `proc`), a refusal that names the path of calls
+that reached it, a bound on one function (`@pure`: it reaches nothing), and a
+manifest whose unknown keys are refused instead of ignored.
+
+Not run: capslock's comparison of two reports (the question "an update
+widened a dependency's reach").
+
+### A kind granted with no place
+
+What a grant means when it names the kind of operation and says nothing of
+where (`sentences/almide/no-place/`, and the two runtimes' flags with no value):
+
+| Tool | A kind with no place |
+|---|---|
+| Almide 0.70.2 | `allow = ["FS.read", "Net.fetch", "Env.read"]` with no `fs` key reads every path, and nothing is printed. `Proc` with no `proc` list is a warning: `the program may start any command`. |
+| Deno 2.9.8 | A flag with no value is every place: `--allow-read` read `secret.txt`. |
+| Node 26.13.1 | `--allow-fs-read` takes a value; every path is spelled `--allow-fs-read=*`. Written with no value, the flag takes the next argument (the script) as its value. |
+| wasmtime 50.0.1 | Each directory is passed by `--dir`; there is no flag for all of them. |
+| Spin (docs) | With no `allowed_outbound_hosts` a component reaches no host; every host is spelled `"*://*:*"`. |
+
+### Commands
+
+```sh
+# Almide. The release binary runs the program on its embedded wasm host.
+cd sentences/almide/scoped      && ../../fixtures/with_servers.sh almide run src/main.almd --target wasm
+cd sentences/almide/proc-outside && almide check src/main.almd     # `ls` is not in [permissions] proc
+cd sentences/almide/key-net     && almide check src/main.almd      # unknown key `net`; key-env, key-deny alike
+cd sentences/almide/pure-bound  && almide check src/main.almd      # E092
+cd sentences/almide/no-place    && almide check src/main.almd      # a warning for Proc, nothing for the rest
+
+# The same program as a stock wasm artifact: the host's grants are the only bound.
+cd sentences/almide/stock-wasm  && almide build src/main.almd --target wasm -o app.wasm \
+  && wasmtime run --dir ./data::data --dir ./out::out --env PROBE_OK app.wasm
+
+cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt --allow-read=./data --allow-write=./out \
+  --allow-net=127.0.0.1:18081 --allow-env=PROBE_OK --allow-run=git app.ts
+cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt -P app.ts   # the same grants from deno.json
+cd sentences/deno && deno test --no-prompt --allow-read perm_test.ts              # S8
+cd sentences/deno && deno run --no-prompt --allow-read revoke.ts                  # S9
+
+cd sentences/node && ../fixtures/with_servers.sh node --permission --allow-fs-read=./app.mjs \
+  --allow-fs-read=./data --allow-fs-write=./out --allow-net --allow-child-process app.mjs
+```
+
+Each program writes `out/o.txt`, and one that is not held to S2 overwrites
+`data/a.txt`; restore it (`printf 'inside\n' > data/a.txt`) before the next run.
+
+## `in-use/`: what the organisation's dependencies would be granted
+
+The question is what writing these grants costs. Of the 44 repositories of the
+two organisations, 30 have a root `almide.toml`, 9 of those declare a
+dependency, and the dependencies are nine packages. Each was copied, given
+`[permissions] allow = []`, and every source file checked as an entry with the
+0.70.2 release (`in-use/sweep.sh <almide> <package-dir>`); a violation names a
+function and the categories it reaches. Test blocks are left out of the counts.
+
+| Package | Functions that reach a category | What its grant would list |
+|---|---|---|
+| `almide-bindgen`, `almide-wasm-bindgen`, `dfa` | 0 | nothing: no line |
+| `almide-grammar` | 1, its own `main` | `IO.stdout`, `Env.read` |
+| `lumen` | 1 | `Abort`, `IO.stderr` (a function that can panic) |
+| `nn` | 1 | `FS.read`, and a directory; it also brings native code |
+| `almai` | 47 | `Net.fetch`, `FS.read`, `FS.write`, `Env.read`, `Time`, `Proc`, and a place list for four of them |
+| `snaidhm` | 216 | every category: 148 `@extern` declarations |
+| `porta_sandbox` | not swept | every category: 13 `@extern` declarations |
+
+What the counts show about writing a grant by hand:
+
+- The long line is one a consumer cannot write without reading the dependency.
+  `almai`'s source writes its places as literals: eight provider hosts, two
+  commands, two variable names. A consumer that uses one provider would list
+  all eight hosts if every function is judged.
+- Two of the three short lines are not about what the consumer uses: a `main`
+  no consumer calls, and a function that can panic.
+- A package with native code has no short spelling: fifteen categories, and
+  under ADR-0041 D2 a `"*"` for each place.
+- Today's refusal prints one block per function. For `snaidhm` under
+  `allow = []` one check prints 72 blocks, 2090 lines.
+
+Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
+some files, so their counts are lower bounds; `snaidhm`'s manifest has a
+`[targets]` table this release refuses, which was removed in the copy.
