@@ -24,6 +24,21 @@ writes a file, or reads the application's own data.
 | Spin (docs) | A dependency component gets no configuration of its parent unless `dependencies_inherit_configuration` is set. |
 | cargo-acl (docs) | Per-crate `allow_apis` in `cackle.toml`, refused at build time; Linux only. |
 
+### The dependency has a second dependency do it
+
+The same request, but the dependency calls no file function itself: it calls
+a second dependency, which writes (`who/almide-chain/`, `who/node-chain/`).
+
+| Tool | What is charged to the first dependency |
+|---|---|
+| Almide 0.70.2 | Everything it reaches. With `allow = ["IO"]`, `textkit.shout` is a violation of its own, with the path `textkit.shout → fileutils.save → fs.write_text`, beside `fileutils.save` and `main`. |
+| LavaMoat 11.1.8 | What its own source uses, and which packages it may load. The generated policy gives `fileutils` the entry `fs.writeFileSync` and `shouty` only `packages: { fileutils: true }`; under it `shouty` writes its file through `fileutils`. With that one edge removed the run stops at `package "shouty" requested "fileutils"`. |
+
+```sh
+cd who/almide-chain/app && almide check src/main.almd
+cd who/node-chain/app && npm i --install-links && npx lavamoat app.js   # the committed policy is the generated one
+```
+
 ## `sentences/`: nine things a permission might say
 
 Ten lines of output, one per attempt, the same in every program:
@@ -60,6 +75,19 @@ manifest whose unknown keys are refused instead of ignored.
 Not run: capslock's comparison of two reports (the question "an update
 widened a dependency's reach").
 
+### A kind granted with no place
+
+What a grant means when it names the kind of operation and says nothing of
+where (`sentences/almide/no-place/`, and the two runtimes' flags with no value):
+
+| Tool | A kind with no place |
+|---|---|
+| Almide 0.70.2 | `allow = ["FS.read", "Net.fetch", "Env.read"]` with no `fs` key reads every path, and nothing is printed. `Proc` with no `proc` list is a warning: `the program may start any command`. |
+| Deno 2.9.8 | A flag with no value is every place: `--allow-read` read `secret.txt`. |
+| Node 26.13.1 | `--allow-fs-read` takes a value; every path is spelled `--allow-fs-read=*`. Written with no value, the flag takes the next argument (the script) as its value. |
+| wasmtime 50.0.1 | Each directory is passed by `--dir`; there is no flag for all of them. |
+| Spin (docs) | With no `allowed_outbound_hosts` a component reaches no host; every host is spelled `"*://*:*"`. |
+
 ### Commands
 
 ```sh
@@ -68,6 +96,7 @@ cd sentences/almide/scoped      && ../../fixtures/with_servers.sh almide run src
 cd sentences/almide/proc-outside && almide check src/main.almd     # `ls` is not in [permissions] proc
 cd sentences/almide/key-net     && almide check src/main.almd      # unknown key `net`; key-env, key-deny alike
 cd sentences/almide/pure-bound  && almide check src/main.almd      # E092
+cd sentences/almide/no-place    && almide check src/main.almd      # a warning for Proc, nothing for the rest
 
 # The same program as a stock wasm artifact: the host's grants are the only bound.
 cd sentences/almide/stock-wasm  && almide build src/main.almd --target wasm -o app.wasm \
