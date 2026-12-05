@@ -44,8 +44,9 @@ STACKS = {
         "inherits": "almide",
         "inherit_grants": True,
         "version": ["{tool}", "--version"],
-        "build": [["{tool}", "check", "{src}"]],
-        "run": ["{tool}", "run", "{src}", "--"],
+        # Built ahead of the run, so a cold first build is not counted against the run limit.
+        "build": [["{tool}", "check", "{src}"], ["{tool}", "build", "{src}", "-o", "app"]],
+        "run": ["./app"],
     },
     "go": {
         "tool": "go",
