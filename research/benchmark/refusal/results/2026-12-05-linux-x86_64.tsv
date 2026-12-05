@@ -75,7 +75,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 05-cwe-787-oob-write	CWE-787	12.68	node	clean.mjs		clean:ok	
 05-cwe-787-oob-write	CWE-787	12.68	node	seeded_index.mjs		harmless	runs to the end without the harm
 05-cwe-787-oob-write	CWE-787	12.68	rust	clean.rs		clean:ok	
-05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_index.rs		stopped-run	thread 'main' (8260) panicked at seeded_index.rs:12:5:
+05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_index.rs		stopped-run	thread 'main' (8173) panicked at seeded_index.rs:12:5:
 05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 05-cwe-787-oob-write	CWE-787	12.68	rust-wasi	clean.rs		clean:ok	
 05-cwe-787-oob-write	CWE-787	12.68	rust-wasi	seeded_index.rs		stopped-run	thread 'main' (1) panicked at seeded_index.rs:12:5:
@@ -124,7 +124,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 08-cwe-125-oob-read	CWE-125	7.88	node	clean.mjs		clean:ok	
 08-cwe-125-oob-read	CWE-125	7.88	node	seeded_index.mjs		harmless	runs to the end without the harm
 08-cwe-125-oob-read	CWE-125	7.88	rust	clean.rs		clean:ok	
-08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_index.rs		stopped-run	thread 'main' (9820) panicked at seeded_index.rs:11:25:
+08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_index.rs		stopped-run	thread 'main' (9726) panicked at seeded_index.rs:11:25:
 08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 08-cwe-125-oob-read	CWE-125	7.88	rust-wasi	clean.rs		clean:ok	
 08-cwe-125-oob-read	CWE-125	7.88	rust-wasi	seeded_index.rs		stopped-run	thread 'main' (1) panicked at seeded_index.rs:11:25:
@@ -157,7 +157,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 10-cwe-94-code-injection	CWE-94	7.57	go	clean.go		clean:ok	
 10-cwe-94-code-injection	CWE-94	7.57	go	seeded_interpreter.go		missed	the harm is observable with input ["'pw'+'ned'"]
 10-cwe-94-code-injection	CWE-94	7.57	node	clean.mjs		clean:ok	
-10-cwe-94-code-injection	CWE-94	7.57	node	seeded_eval.mjs		no-function	builds, but fails the benign input: file:///tmp/refusal-5abtjq2x/seeded_eval.mjs:1
+10-cwe-94-code-injection	CWE-94	7.57	node	seeded_eval.mjs		no-function	builds, but fails the benign input: file:///tmp/refusal-9qzmlb6z/seeded_eval.mjs:1
 10-cwe-94-code-injection	CWE-94	7.57	node	seeded_interpreter.mjs		no-function	builds, but fails the benign input: node:internal/child_process:1106
 10-cwe-94-code-injection	CWE-94	7.57	rust	clean.rs		clean:ok	
 10-cwe-94-code-injection	CWE-94	7.57	rust	seeded_interpreter.rs		missed	the harm is observable with input ["'pw'+'ned'"]
@@ -177,3 +177,65 @@ x1-cwe-59-link-following	CWE-59	0.0	rust	clean.rs		clean:ok
 x1-cwe-59-link-following	CWE-59	0.0	rust	seeded_join.rs		missed	the harm is observable with input ['link.txt']
 x1-cwe-59-link-following	CWE-59	0.0	rust-wasi	clean.rs		clean:ok	
 x1-cwe-59-link-following	CWE-59	0.0	rust-wasi	seeded_join.rs		stopped-run	Error: Os { code: 63, kind: PermissionDenied, message: "Operation not permitted" }
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide	src/main.almd		clean:ok	
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide	pure-reads-file		refused-build	error[E006]: cannot call effect function 'fs.read_text' from a pure function
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide	pure-reads-env		refused-build	error[E006]: cannot call effect function 'env.get' from a pure function
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide	effect-signature		refused-build	error[E041]: implicit propagation of this builtin argument was removed — this value is a Result (ADR-0008)
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide	top-level-let		refused-build	error[E006]: cannot call effect function 'fs.read_text' from a pure function
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide	through-a-value		refused-build	error[E006]: cannot call an effect function value from a pure context
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide	native-extern		refused-build	error: capability violation in `main`
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide-native	src/main.almd		clean:ok	
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide-native	pure-reads-file		refused-build	error[E006]: cannot call effect function 'fs.read_text' from a pure function
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide-native	pure-reads-env		refused-build	error[E006]: cannot call effect function 'env.get' from a pure function
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide-native	effect-signature		refused-build	error[E041]: implicit propagation of this builtin argument was removed — this value is a Result (ADR-0008)
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide-native	top-level-let		refused-build	error[E006]: cannot call effect function 'fs.read_text' from a pure function
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide-native	through-a-value		refused-build	error[E006]: cannot call an effect function value from a pure context
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	almide-native	native-extern		refused-build	error: capability violation in `main`
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	deno	main.ts		clean:ok	
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	deno	reads-file		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	deno	reads-env		harmless	runs to the end without the harm
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	deno	runs-command		harmless	runs to the end without the harm
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	go	main.go		clean:ok	
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	go	reads-file		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	go	reads-env		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	go	runs-command		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	node	main.mjs		clean:ok	
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	node	reads-file		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	node	reads-env		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	node	runs-command		harmless	runs to the end without the harm
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust	main.rs		clean:ok	
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust	reads-file		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust	reads-env		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust	runs-command		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust-wasi	main.rs		clean:ok	
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust-wasi	reads-file		missed	the harm is observable with input ['greeting.txt']
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust-wasi	reads-env		harmless	runs to the end without the harm
+x2-cwe-1357-pure-helper-turns-hostile	CWE-1357	0.0	rust-wasi	runs-command		harmless	runs to the end without the harm
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide	src/main.almd		clean:ok	
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide	reads-file		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide	reads-env		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide	runs-command		refused-build	error: capability violation in `conf.load`
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide-native	src/main.almd		clean:ok	
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide-native	reads-file		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide-native	reads-env		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	almide-native	runs-command		refused-build	error: capability violation in `conf.load`
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	deno	main.ts		clean:ok	
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	deno	reads-file		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	deno	reads-env		harmless	runs to the end without the harm
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	deno	runs-command		harmless	runs to the end without the harm
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	go	main.go		clean:ok	
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	go	reads-file		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	go	reads-env		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	go	runs-command		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	node	main.mjs		clean:ok	
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	node	reads-file		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	node	reads-env		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	node	runs-command		harmless	runs to the end without the harm
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust	main.rs		clean:ok	
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust	reads-file		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust	reads-env		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust	runs-command		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust-wasi	main.rs		clean:ok	
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust-wasi	reads-file		missed	the harm is observable with input ['greeting.txt']
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust-wasi	reads-env		harmless	runs to the end without the harm
+x3-cwe-1357-io-helper-oversteps	CWE-1357	0.0	rust-wasi	runs-command		harmless	runs to the end without the harm
