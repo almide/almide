@@ -288,9 +288,10 @@ fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
 
 /// R10 (#3345 on `Bytes`): R6's relation for a byte buffer. A loop that
 /// reaches the buffer only through its in-place stores and borrowing reads
-/// judges copy-on-write once per loop entry, so a store costs what a read
-/// costs; judged per store it pays a call, a global compare and a
-/// reference-count load for every byte.
+/// judges copy-on-write once per loop entry, so a store costs its room test
+/// and its byte — about twice the index read since #5021 (see the ceiling);
+/// judged per store it pays a call, a global compare and a reference-count
+/// load for every byte on top.
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_byte_store_in_a_loop_costs_like_a_read() {
@@ -309,8 +310,15 @@ fn a_byte_store_in_a_loop_costs_like_a_read() {
 
 /// A/B on a GCE n2-standard-8, 2026-12-05, same kernel (the harness's
 /// wasmtime): 0.92, 0.93, 0.93 with the judge hoisted per loop entry; 2.09,
-/// 2.08, 2.07 with it run per store. The line sits between.
-const BYTE_STORE_READ_CEILING: f64 = 1.5;
+/// 2.08, 2.07 with it run per store — the read side at 77 ms then, the
+/// judge about 88 ms of the store side. The line sat between, at 1.5.
+///
+/// #5021 halved the READ side the same day (38 ms: `b[i]` compares once
+/// against the loop's hoisted length, which the typed writer's room test
+/// does not take), so the same store now reads 1.93, 1.96, 2.01 against it
+/// and a judge per store would read about 4.3 (163 ms over 38, computed from
+/// the A/B above, not re-measured). The line is re-drawn between those.
+const BYTE_STORE_READ_CEILING: f64 = 3.0;
 
 /// mandelbrot's escape-time inner loop over an `n`×`n` grid: a tight float
 /// loop with a tiny body, where a per-back-edge check is a large fraction.
