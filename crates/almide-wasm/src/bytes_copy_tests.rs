@@ -77,12 +77,12 @@ impl Probe {
         Probe { store, memory, copy }
     }
 
-    /// Fill `[lo, lo + span)` with a pattern no two cases share, move `len`
+    /// Fill the window `[lo, lo + span)` with a pattern no two cases share, move `len`
     /// bytes from address `src` to address `dst`, and compare the whole
     /// window with the same move done by `copy_within` — a byte written
     /// outside the destination fails the case as surely as a byte missing
     /// from it.
-    fn check(&mut self, lo: usize, span: usize, dst: usize, src: usize, len: usize, seed: usize) {
+    fn check(&mut self, (lo, span): (usize, usize), dst: usize, src: usize, len: usize, seed: usize) {
         let mut expected: Vec<u8> = (0..span).map(|i| ((i * 151 + seed * 37 + 11) % 251) as u8).collect();
         self.memory.write(&mut self.store, lo, &expected).expect("the window is inside the memory");
         self.copy
@@ -104,8 +104,8 @@ fn exact_copy_matches_memmove_for_disjoint_windows_at_every_alignment() {
             for d in 0..8 {
                 seed += 1;
                 // destination below the source and above it
-                p.check(1024, 2048, 1024 + 8 + d, 2048 + s, len, seed);
-                p.check(1024, 2048, 2048 + d, 1024 + 8 + s, len, seed);
+                p.check((1024, 2048), 1024 + 8 + d, 2048 + s, len, seed);
+                p.check((1024, 2048), 2048 + d, 1024 + 8 + s, len, seed);
             }
         }
     }
@@ -121,8 +121,8 @@ fn exact_copy_is_a_memmove_for_overlapping_windows_in_both_directions() {
                 seed += 1;
                 let at = 4096 + a;
                 // toward lower addresses, then toward higher ones
-                p.check(4096, 128, at, at + gap, len, seed);
-                p.check(4096, 128, at + gap, at, len, seed);
+                p.check((4096, 128), at, at + gap, len, seed);
+                p.check((4096, 128), at + gap, at, len, seed);
             }
         }
     }
@@ -134,9 +134,9 @@ fn exact_copy_reads_and_writes_no_byte_past_the_end_of_memory() {
     for len in 0..=40 {
         let lo = PAGE - 256;
         // source ends at the last byte of memory
-        p.check(lo, 256, lo + 8, PAGE - len, len, len);
+        p.check((lo, 256), lo + 8, PAGE - len, len, len);
         // destination ends at the last byte of memory
-        p.check(lo, 256, PAGE - len, lo + 8, len, len + 100);
+        p.check((lo, 256), PAGE - len, lo + 8, len, len + 100);
     }
 }
 
