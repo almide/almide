@@ -74,6 +74,10 @@ pub(crate) const BYTES_SAME8: &str = "same8#";
 /// The steps the prefix takes at once: the width of the op's windows.
 const STEP: i64 = 8;
 
+/// Where a word's one set bit lies, as the three bits of its byte's index:
+/// in bytes 4..8, in bytes 2, 3, 6, 7, in the odd bytes.
+const LOWEST_BIT_IN: [u64; 3] = [0xFFFF_FFFF_0000_0000, 0xFFFF_0000_FFFF_0000, 0xFF00_FF00_FF00_FF00];
+
 /// Argument `k` of the op is a buffer it only reads: it takes no credit of
 /// it and keeps nothing (`bytes_rw::borrows_buffer`).
 pub(crate) fn lends(module: &str, func: &str, k: usize) -> bool {
@@ -287,8 +291,17 @@ pub(crate) fn prefix_equal_runs(ir: &IrProgram) -> Option<IrProgram> {
 impl Emitter<'_> {
     /// `bytes.same8#(a, i, b, j)`: both windows' room tests (the one every
     /// read and set asks, `bytes_room`), then the two 8-byte words' first
-    /// differing byte — `ctz(x ^ y) / 8`, which is 8 when they are equal.
-    /// Out of room answers 0. `a` and `b` are read by borrow.
+    /// differing byte: 8 when `x = wa ^ wb` is zero, and otherwise the byte
+    /// the lowest set bit of `x` lies in (little-endian, so the lowest byte
+    /// is the first). Out of room answers 0. `a` and `b` are read by borrow.
+    ///
+    /// That byte is read off `x & -x`, the lowest set bit alone, by three
+    /// masks: it lies in the upper half of the word (4), in the upper half
+    /// of its half (2), in the upper byte of its pair (1). A count of
+    /// trailing zeros would say the same in one instruction, and the
+    /// emitter's instruction set has none: it is closed, and the VM that
+    /// runs a shipped artifact holds it to exactly that set (almide-wasm-vm,
+    /// REQ-VM-2). The masks cost about four cycles once per run.
     pub(crate) fn lower_bytes_same8(&mut self, a: &IrExpr, i: &IrExpr, b: &IrExpr, j: &IrExpr) -> ArmResult {
         let mut held = [0u32; 4];
         for (k, (arg, bytes)) in [(a, true), (i, false), (b, true), (j, false)].into_iter().enumerate() {
@@ -304,7 +317,20 @@ impl Emitter<'_> {
         ins.if_(BlockType::Result(ValType::I64));
         ins.local_get(ah).local_get(ih).i32_wrap_i64().i32_add().i64_load(byte_k(0));
         ins.local_get(bh).local_get(jh).i32_wrap_i64().i32_add().i64_load(byte_k(0));
-        ins.i64_xor().i64_ctz().i64_const(3).i64_shr_u();
+        // `i`'s hold is free once the address is pushed: it takes `x`, then `x & -x`.
+        ins.i64_xor().local_tee(ih).i64_eqz().if_(BlockType::Result(ValType::I64));
+        ins.i64_const(STEP);
+        ins.else_();
+        ins.local_get(ih).i64_const(0).local_get(ih).i64_sub().i64_and().local_set(ih);
+        for (bit, mask) in LOWEST_BIT_IN.iter().enumerate() {
+            ins.local_get(ih).i64_const(*mask as i64).i64_and().i64_const(0).i64_ne().i64_extend_i32_u();
+            match bit {
+                0 => ins.i64_const(2).i64_shl(),
+                1 => ins.i64_const(1).i64_shl().i64_add(),
+                _ => ins.i64_add(),
+            };
+        }
+        ins.end();
         ins.else_().i64_const(0).end();
         ins.else_().i64_const(0).end();
         let _ = ins;
