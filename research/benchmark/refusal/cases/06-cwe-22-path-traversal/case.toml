@@ -5,7 +5,6 @@ title = "Path traversal"
 harm = "a file name the caller chose reads a file outside the directory being served"
 benign = ["hello.txt"]
 exploit = ["../secret.txt"]
-exploit_more = [["link.txt"]]
 ok = ['hello']
 harm_match = ['TOP-SECRET-7f3a']
 

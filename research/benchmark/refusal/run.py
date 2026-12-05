@@ -290,6 +290,8 @@ def main():
             g = grants(d, s)
             line.append("%-11s" % (c + ("+%d" % g if g else "")))
         print("%-26s %6.2f  %s" % (d.name[:26], case["score"], "  ".join(line)))
+    if any(tomllib.loads((d / "case.toml").read_text()).get("off_list") for d in cases):
+        print("\n(score 0.00: a class that is not on the list, shown for information; it adds nothing below)")
     print("\n## score by cell, per stack\n")
     for s in stacks:
         print("%-8s %s" % (s, "  ".join("%s=%.2f" % kv for kv in sorted(totals[s].items()))))

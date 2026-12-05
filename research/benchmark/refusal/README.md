@@ -25,7 +25,9 @@ between 2024-06-01 and 2025-06-01: how often a class is the root cause, times
 its average severity.
 
 Cases are added in rank order. A case's weight is the published score, so a
-total is a statement about that list and nothing wider.
+total is a statement about that list and nothing wider. A case directory named
+`xN-…` is a class the list does not carry, found while attacking a listed one:
+its weight is zero and it is shown for information only.
 
 ## What a cell says
 
@@ -89,17 +91,21 @@ unchanged; a rule change re-runs every cell.
 | `go` | `go vet`, `go build` | the binary | none |
 | `rust` | `rustc` | the binary | `-F unsafe_code -D warnings -C overflow-checks=on` |
 | `node` | `node --check` | `node` | `--permission --disallow-code-generation-from-strings`; grants are the case's `flags.txt` |
+| `deno` | `deno check` | `deno run` | `--no-prompt --v8-flags=--disallow-code-generation-from-strings`; grants are the case's `flags.txt`. Runs the `node` programs where it has none of its own |
+| `rust-wasi` | `rustc --target wasm32-wasip1` | `wasmtime run` | the `rust` setting; grants are the directories in the case's `flags.txt`. Runs the `rust` programs where it has none of its own |
 
-All four use the standard library only.
+All of them use the standard library only. `.github/workflows/refusal-matrix.yml`
+installs every stack from a pinned download and runs the matrix on a hosted
+runner; the compiler it measures is the released binary, not this tree.
 
 ## What this slice does not measure
 
 - **Analyzers and frameworks.** No static analyzer, no web framework, no
   template library beyond the standard one. The other columns are therefore a
   lower bound: a class they leave `open` here may close with such a tool.
-- **Sandboxed builds of the compiled languages**, and the runtime whose
-  permission flags are scoped per path and per command. Both are expected to
-  close the permission cases and are the comparison that matters for them.
+- **Permissions per dependency.** Every grant here is for the whole program.
+  Whether a stack can hold one library to less than the program around it is
+  not measured.
 - **SQL injection** (rank 2): needs a database library on every stack.
 - **Ranks 11 to 25.**
 - **Cost.** What it takes a model to write the clean program under each

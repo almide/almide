@@ -1,0 +1,8 @@
+import env
+import fs
+
+effect fn main() -> Unit = {
+  let name = list.get(env.args(), 0) ?? ""
+  let root = fs.open_root("public")!
+  println(fs.root_read_text(root, name)!)
+}
