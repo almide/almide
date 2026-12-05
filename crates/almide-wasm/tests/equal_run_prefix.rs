@@ -6,9 +6,9 @@
 //! leg (with the prefix) and on the interpreter (which has none), and pins
 //! the text: where the run ends for every length and every position of the
 //! first difference, at each limit, at the buffer's end, and where the loop
-//! aborts. The prefix's presence is read from the fn's own bytes (the op's
-//! odd-byte mask is a constant nothing else emits), so a loop the pass must
-//! leave alone is checked to have none.
+//! aborts. The prefix's presence is read from the fn's own bytes (`i64.ctz`
+//! is the op's instruction), so a loop the pass must leave alone is checked
+//! to have none.
 
 mod harness;
 use harness::run_wasm;
@@ -18,10 +18,8 @@ fn emit(name: &str, src: &str) -> Vec<u8> {
     almide_wasm::emit_program(&ir).expect("emits")
 }
 
-/// How many times the exported fn `name` holds the op's odd-byte mask: once
-/// per prefix (nothing else an entry fn of these programs does emits it).
-const ODD_BYTES: i64 = 0xFF00_FF00_FF00_FF00_u64 as i64;
-
+/// How many `i64.ctz` the exported fn `name` holds: one per prefix (the op's
+/// own instruction; nothing else an entry fn of these programs does emits it).
 fn prefixes(bytes: &[u8], name: &str) -> usize {
     use wasmparser::{ExternalKind, Operator, Parser, Payload, TypeRef};
     let (mut imported, mut index, mut bodies) = (0u32, None, Vec::new());
@@ -44,8 +42,7 @@ fn prefixes(bytes: &[u8], name: &str) -> usize {
             }
             Payload::CodeSectionEntry(body) => {
                 let ops = body.get_operators_reader().expect("operators");
-                let mask = |op: &wasmparser::Result<Operator<'_>>| matches!(op, Ok(Operator::I64Const { value }) if *value == ODD_BYTES);
-                bodies.push(ops.into_iter().filter(mask).count());
+                bodies.push(ops.into_iter().filter(|op| matches!(op, Ok(Operator::I64Ctz))).count());
             }
             _ => {}
         }
