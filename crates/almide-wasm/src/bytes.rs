@@ -531,6 +531,7 @@ impl Emitter<'_> {
             ("set" | "slice", [a, b, c]) => self.lower_bytes_triple(func, a, b, c),
             (crate::emit::front_desugar::BYTES_GET_OR, [b, i, d]) => self.lower_bytes_get_or(b, i, d),
             (crate::emit::front_desugar::BYTES_ROOM, [b, i, w]) => self.lower_bytes_room_test(b, i, w),
+            (crate::equal_run::BYTES_SAME8, [a, i, b, j]) => self.lower_bytes_same8(a, i, b, j),
             ("fill", [b, v]) => self.lower_bytes_fill(b, v),
             ("drop_end", [b, n]) => self.lower_bytes_drop_end(b, n),
             ("clear", [b]) => self.lower_bytes_clear(b),
@@ -672,20 +673,21 @@ impl Emitter<'_> {
                     .i32_sub();
                 i.i32_gt_u().select();
                 i.local_set(hl);
-                i.local_get(dh)
-                    .i32_const(almide_layout::PAYLOAD as i32)
-                    .i32_add()
-                    .local_get(hdo)
-                    .i32_wrap_i64()
-                    .i32_add();
-                i.local_get(sh)
-                    .i32_const(almide_layout::PAYLOAD as i32)
-                    .i32_add()
-                    .local_get(hso)
-                    .i32_wrap_i64()
-                    .i32_add();
-                i.local_get(hl);
-                i.memory_copy(0, 0);
+                // #5014: the source block is not read again, so its hold
+                // becomes the source window's start (block + offset).
+                i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add().local_set(sh);
+                crate::bytes_copy::emit_exact_copy(
+                    &mut i,
+                    &|i| {
+                        i.local_get(dh).local_get(hdo).i32_wrap_i64().i32_add();
+                    },
+                    &|i| {
+                        i.local_get(sh);
+                    },
+                    &|i| {
+                        i.local_get(hl);
+                    },
+                );
                 i.end();
                 i.local_get(dh);
                 let _ = i;

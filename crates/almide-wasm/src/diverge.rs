@@ -82,25 +82,34 @@ impl Emitter<'_> {
     /// prepare(c)!; process.exit(c) }`), and the `!`'s ok arm releases the
     /// carrier with a call in the bytes: that path goes on, recorded as any
     /// call's (the RC byte check found that release with no event).
+    ///
+    /// The BYTES say it too (#5013): `unreachable` follows the call. An
+    /// engine keeps a block that ends in a trap out of the hot path's
+    /// register allocation, and without the mark a checked writer's
+    /// out-of-range arm (`else out_of_range(..)`) inside a loop cost every
+    /// iteration the spills of a call that never runs (measured on an LZ
+    /// kernel in Chromium by adding the one instruction to the emitted module:
+    /// 367 -> 413 MiB/s).
     pub(crate) fn witness_diverged(&mut self, callee: usize) {
-        if self.table.infos[callee].diverges
-            && !matches!(self.table.infos[callee].ret, Some(SliceTy::Result(..)))
-            && let Some(w) = self.witness.as_mut()
-        {
-            w.abort_end();
+        if self.table.infos[callee].diverges && !matches!(self.table.infos[callee].ret, Some(SliceTy::Result(..))) {
+            self.f.instructions().unreachable();
+            if let Some(w) = self.witness.as_mut() {
+                w.abort_end();
+            }
         }
     }
 
     /// The value of a diverging call that produced none: a builtin already
-    /// ended in `unreachable`; a user fn declared `-> Never` has no result,
-    /// and `unreachable` states that control does not come back from it.
+    /// ended in `unreachable`, and so did a call to a fn of [`diverging_fns`]
+    /// (`witness_diverged`); any other user fn declared `-> Never` has no
+    /// result, and `unreachable` states that control does not come back.
     pub(crate) fn diverged_call_value(
         &mut self,
         target: &CallTarget,
         want: Option<SliceTy>,
     ) -> Result<SliceTy, EmitError> {
         let Some(t) = want else { return unsup("diverging-call-untyped") };
-        if !is_diverging_call(target) {
+        if !self.never_returns(target) {
             self.f.instructions().unreachable();
         }
         Ok(t)

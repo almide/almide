@@ -72,7 +72,12 @@ fn a_bang_over_a_move_mode_effect_call_witnesses_its_abi_carrier_as_owned() {
     // callee and stores NULL in the var: `i b m` — no share (`a`) at the
     // call, and the writeback's release of the old block is a release of
     // NULL, so no `d` on that line.
-    assert_eq!(by_fixture["mut_param_effect_never_err"]["main"], "ibm\nid\n{|ibd}\n{|ad}\n{|ibm}\n{|ibd}\n{|ad}\n");
+    // The effect twin's site still takes its `(Int, Tally)` tuple apart: the
+    // tuple's line (`ibd`) and its view of the record (`ad`). The plain twin
+    // answers its Int through the register (scalar_answer.rs, #5013), so its
+    // site binds the record the call hands back and nothing else: one owned
+    // line, `ibbd`, where the tuple form had those two.
+    assert_eq!(by_fixture["mut_param_effect_never_err"]["main"], "ibm\nid\n{|ibd}\n{|ad}\n{|ibm}\n{|ibbd}\n");
     // A carrier the ok path never releases, or releases twice, is refused.
     for (bad, what) in [("{i|im}\n{|im}\n", "leaked carrier"), ("{idd|im}\n{|im}\n", "double-released carrier")] {
         assert!(!accepted(bad), "{what}: the checker must refuse {bad:?}");
