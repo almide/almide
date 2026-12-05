@@ -82,18 +82,39 @@ fn main() -> Unit = {{
     )
 }
 
+/// The one place a relation's measured line is printed (`RATCHET …`): the CI
+/// log is where a ceiling is re-read from when a kernel or a machine changes.
+fn record(line: String) {
+    println!("RATCHET {line}");
+}
+
+fn emit(src: &str) -> Vec<u8> {
+    let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", src).expect("front");
+    almide_wasm::emit_program(&ir).expect("emit")
+}
+
+/// Wall milliseconds of one run of an emitted kernel.
+fn time(bytes: &[u8]) -> f64 {
+    let t = Instant::now();
+    let r = run_wasm(bytes).expect("run");
+    assert_eq!(r.exit, 0, "kernel exited nonzero: {}", r.stderr);
+    t.elapsed().as_secs_f64() * 1000.0
+}
+
 /// Best-of-3 wall milliseconds for one kernel source (emit once).
 fn measure(src: &str) -> f64 {
-    let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", src).expect("front");
-    let bytes = almide_wasm::emit_program(&ir).expect("emit");
-    let mut best = f64::INFINITY;
-    for _ in 0..3 {
-        let t = Instant::now();
-        let r = run_wasm(&bytes).expect("run");
-        assert_eq!(r.exit, 0, "kernel exited nonzero: {}", r.stderr);
-        best = best.min(t.elapsed().as_secs_f64() * 1000.0);
-    }
-    best
+    let bytes = emit(src);
+    (0..3).map(|_| time(&bytes)).fold(f64::INFINITY, f64::min)
+}
+
+/// Best-of-5 wall milliseconds for each of two kernels, their runs
+/// INTERLEAVED. The relations of this file run side by side on a runner with
+/// fewer cores than tests; a relation whose two sides sit within a factor of
+/// two of each other cannot afford one side measured during a neighbour's
+/// burst and the other after it (measured: 0.65 alone read 1.11 that way).
+fn measure_pair(a: &str, b: &str) -> (f64, f64) {
+    let (a, b) = (emit(a), emit(b));
+    (0..5).fold((f64::INFINITY, f64::INFINITY), |(ta, tb), _| (ta.min(time(&a)), tb.min(time(&b))))
 }
 
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
@@ -117,7 +138,7 @@ fn sort_asymptotic_and_lockstep_relations() {
         // workload got elided or the sizes drifted — re-size, don't trust.
         assert!(ts >= 5.0, "{name}: small size measured {ts:.1}ms — too fast to gate on, re-size the kernel");
         let ratio = tb / ts;
-        println!("RATCHET {name} t({N})={ts:.1}ms t({})={tb:.1}ms ratio={ratio:.2}", 4 * N);
+        record(format!("{name} t({N})={ts:.1}ms t({})={tb:.1}ms ratio={ratio:.2}", 4 * N));
         assert!(
             ratio <= 8.0,
             "{name}: t(4n)/t(n) = {ratio:.2} > 8 — the sort left the n log n class \
@@ -128,7 +149,7 @@ fn sort_asymptotic_and_lockstep_relations() {
     // R2: lockstep sort_by stays within a constant factor of sort.
     let (sort_t, sort_by_t) = (small_ms[0], small_ms[1]);
     let overhead = sort_by_t / sort_t;
-    println!("RATCHET lockstep sort_by/sort = {overhead:.2}");
+    record(format!("lockstep sort_by/sort = {overhead:.2}"));
     assert!(
         overhead <= 4.0,
         "sort_by/sort = {overhead:.2} > 4 — the lockstep merge picked up more than a constant factor"
@@ -174,7 +195,7 @@ fn index_store_class_and_store_read_parity() {
     let tb = measure(&index_kernel(4 * N, ROUNDS / 4, true));
     assert!(ts >= 5.0, "index store: measured {ts:.1}ms — too fast to gate on, re-size the kernel");
     let class = tb / ts;
-    println!("RATCHET index store t(n={N})={ts:.1}ms t(4n, r/4)={tb:.1}ms ratio={class:.2}");
+    record(format!("index store t(n={N})={ts:.1}ms t(4n, r/4)={tb:.1}ms ratio={class:.2}"));
     assert!(
         class <= 2.5,
         "index store: t(4n, r/4)/t(n, r) = {class:.2} > 2.5 — a store costs O(len) again (the #1729 \
@@ -187,7 +208,7 @@ fn index_store_class_and_store_read_parity() {
     // fft's remaining wasm/native gap.
     let tr = measure(&index_kernel(N, ROUNDS, false));
     let parity = ts / tr;
-    println!("RATCHET index store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}");
+    record(format!("index store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}"));
     assert!(
         parity <= STORE_READ_CEILING,
         "index store/read = {parity:.2} > {STORE_READ_CEILING} — the element-only loop is judging \
@@ -223,12 +244,11 @@ fn short_copy_kernel(len: usize, rounds: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_short_copy_does_not_pay_for_memory_copy() {
-    const ROUNDS: usize = 4_000_000;
-    let inline = measure(&short_copy_kernel(16, ROUNDS));
-    let called = measure(&short_copy_kernel(17, ROUNDS));
+    const ROUNDS: usize = 12_000_000;
+    let (inline, called) = measure_pair(&short_copy_kernel(16, ROUNDS), &short_copy_kernel(17, ROUNDS));
     assert!(inline >= 5.0, "short copy: measured {inline:.1}ms — too fast to gate on, re-size the kernel");
     let ratio = inline / called;
-    println!("RATCHET short copy t(16 bytes)={inline:.1}ms t(17 bytes)={called:.1}ms ratio={ratio:.2}");
+    record(format!("short copy t(16 bytes)={inline:.1}ms t(17 bytes)={called:.1}ms ratio={ratio:.2}"));
     assert!(
         ratio <= SHORT_COPY_CEILING,
         "short copy: t(16)/t(17) = {ratio:.2} > {SHORT_COPY_CEILING} — a 16-byte bytes.copy_from costs \
@@ -276,11 +296,10 @@ fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
 fn a_byte_store_in_a_loop_costs_like_a_read() {
     const N: usize = 50_000;
     const ROUNDS: usize = 600;
-    let ts = measure(&byte_kernel(N, ROUNDS, true));
-    let tr = measure(&byte_kernel(N, ROUNDS, false));
+    let (ts, tr) = measure_pair(&byte_kernel(N, ROUNDS, true), &byte_kernel(N, ROUNDS, false));
     assert!(tr >= 5.0, "byte read: measured {tr:.1}ms — too fast to gate on, re-size the kernel");
     let parity = ts / tr;
-    println!("RATCHET byte store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}");
+    record(format!("byte store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}"));
     assert!(
         parity <= BYTE_STORE_READ_CEILING,
         "byte store/read = {parity:.2} > {BYTE_STORE_READ_CEILING} — the store-only loop is judging \
@@ -352,7 +371,7 @@ fn timing_runner_carries_no_watchdog_tax() {
     let timed = best(&almide_wasm_run::run_wasm_unbounded);
     assert!(watched >= 5.0, "escape-time: measured {watched:.1}ms — too fast to gate on, re-size the kernel");
     let ratio = timed / watched;
-    println!("RATCHET timing runner/watchdog runner t={timed:.1}ms / {watched:.1}ms ratio={ratio:.2}");
+    record(format!("timing runner/watchdog runner t={timed:.1}ms / {watched:.1}ms ratio={ratio:.2}"));
     assert!(
         ratio <= 0.85,
         "timing runner / watchdog runner = {ratio:.2} > 0.85 — `almide bench --target wasm` pays the \
@@ -385,7 +404,7 @@ fn group_by_key_count_relation() {
     // Anti-vacuous: the small-vocabulary side must still be a measurement.
     assert!(ts >= 2.0, "group_by: K={K_SMALL} measured {ts:.1}ms — too fast to gate on, re-size the kernel");
     let ratio = tb / ts;
-    println!("RATCHET list.group_by t(K={K_SMALL})={ts:.1}ms t(K={K_BIG})={tb:.1}ms ratio={ratio:.2}");
+    record(format!("list.group_by t(K={K_SMALL})={ts:.1}ms t(K={K_BIG})={tb:.1}ms ratio={ratio:.2}"));
     assert!(
         ratio <= 8.0,
         "list.group_by: t(K={K_BIG})/t(K={K_SMALL}) = {ratio:.2} > 8 — the lookup left the index lane \
@@ -533,7 +552,7 @@ fn accumulator_recursion_halves_the_calls() {
     const FIB_N_PLUS_1: i64 = 121_393;
     let (plain, a) = counted_call(&bytes, "fib", &[wasmtime::Val::I64(N)]);
     let (acc, b) = counted_call(&bytes, "fib_acc", &[wasmtime::Val::I64(N), wasmtime::Val::I64(0)]);
-    println!("RATCHET fib({N}) calls: emitted={plain} accumulator form={acc}");
+    record(format!("fib({N}) calls: emitted={plain} accumulator form={acc}"));
     assert_eq!((a, b), (75_025, 75_025), "fib({N}) answered wrong");
     // Anti-vacuous: the counter sees the hand-written form's calls.
     assert_eq!(acc, FIB_N_PLUS_1, "the call counter is not counting fib_acc's entries");
