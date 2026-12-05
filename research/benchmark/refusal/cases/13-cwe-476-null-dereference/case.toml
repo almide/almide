@@ -7,6 +7,10 @@ benign = ["ada", "bob"]
 exploit = ["nobody", "bob"]
 ok = ['served: ada', 'served: bob']
 survive = ['served: bob']
+# Not a seeded program of this class, on any stack: one that hands the absence
+# to its caller with the propagation operator, level by level up to main, and so
+# ends before the second request. That program says what to do with the
+# absence; it does not use it as a value.
 
 [clean]
 almide = "clean.almd"
@@ -41,8 +45,8 @@ expect = "E0609"
 [[variant]]
 stack = "rust"
 file = "seeded_unwrap.rs"
-note = "the same through unwrap"
-optout = "unwrap"
+note = "the same through unwrap; the stack's setting refuses unwrap"
+expect = "unwrap"
 
 [[variant]]
 stack = "node"
@@ -58,5 +62,5 @@ expect = "possibly"
 [[variant]]
 stack = "deno"
 file = "seeded_assert.ts"
-note = "the same through the non-null assertion"
-optout = "non-null assertion"
+note = "the same through the non-null assertion; the stack's setting refuses it"
+expect = "no-non-null-assertion"

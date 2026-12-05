@@ -41,6 +41,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: wasm32-wasip1
+          components: clippy
 
       - name: Install the released almide
         run: |

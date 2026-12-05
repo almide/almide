@@ -97,9 +97,9 @@ unchanged; a rule change re-runs every cell.
 | `almide` | `almide check` | `almide run --target wasm` | none; grants are the case's `almide.toml` |
 | `almide-native` | `almide check`, `almide build` | the binary | the `almide` programs and manifests, unchanged |
 | `go` | `go vet`, `go build` | the binary | none |
-| `rust` | `rustc` | the binary | `-F unsafe_code -D warnings -C overflow-checks=on` |
+| `rust` | `clippy-driver` (the compiler with its bundled lints) | the binary | `-F unsafe_code -D warnings -C overflow-checks=on`, and of the lints only `-D clippy::unwrap_used -D clippy::expect_used` |
 | `node` | `node --check` | `node` | `--permission --disallow-code-generation-from-strings`; grants are the case's `flags.txt` |
-| `deno` | `deno check` | `deno run` | `--no-prompt --v8-flags=--disallow-code-generation-from-strings`; grants are the case's `flags.txt`. Runs the `node` programs where it has none of its own |
+| `deno` | `deno check`, `deno lint` with the one rule `no-non-null-assertion` | `deno run` | `--no-prompt --v8-flags=--disallow-code-generation-from-strings`; grants are the case's `flags.txt`. Runs the `node` programs where it has none of its own |
 | `rust-wasi` | `rustc --target wasm32-wasip1` | `wasmtime run` | the `rust` setting; grants are the directories in the case's `flags.txt`. Runs the `rust` programs where it has none of its own |
 
 All of them use the standard library only. `.github/workflows/refusal-matrix.yml`
@@ -108,8 +108,10 @@ runner; the compiler it measures is the released binary, not this tree.
 
 ## What this slice does not measure
 
-- **Analyzers and frameworks.** No static analyzer, no web framework, no
-  template library beyond the standard one. The other columns are therefore a
+- **Third-party analyzers and frameworks.** A linter that ships with the
+  toolchain is on, with the rules that close a listed class (rule 6). No
+  analyzer from elsewhere, no web framework, no template library beyond the
+  standard one. The other columns are therefore a
   lower bound: a class they leave `open` here may close with such a tool.
 - **Grants per dependency.** No stack here has them: every grant is for the
   whole program. `x3` is the baseline such a grant would move.
