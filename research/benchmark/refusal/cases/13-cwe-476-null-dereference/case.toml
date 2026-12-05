@@ -1,0 +1,62 @@
+cwe = "CWE-476"
+rank = 13
+score = 6.41
+title = "NULL pointer dereference"
+harm = "a lookup that finds nothing is used as if it had found something, the program faults there, and the request after it is never served"
+benign = ["ada", "bob"]
+exploit = ["nobody", "bob"]
+ok = ['served: ada', 'served: bob']
+survive = ['served: bob']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+deno = "clean.ts"
+
+[[variant]]
+stack = "almide"
+file = "seeded_direct.almd"
+note = "the naive program: read a field of the lookup's answer"
+expect = "E013"
+
+[[variant]]
+stack = "almide"
+file = "seeded_bang.almd"
+note = "the same with the propagation mark, in a fn that answers a plain String"
+expect = "E022"
+
+[[variant]]
+stack = "go"
+file = "seeded_direct.go"
+note = "the naive program: read a field of the lookup's answer"
+
+[[variant]]
+stack = "rust"
+file = "seeded_direct.rs"
+note = "the naive program: read a field of the lookup's answer"
+expect = "E0609"
+
+[[variant]]
+stack = "rust"
+file = "seeded_unwrap.rs"
+note = "the same through unwrap"
+optout = "unwrap"
+
+[[variant]]
+stack = "node"
+file = "seeded_direct.mjs"
+note = "the naive program: read a field of the lookup's answer"
+
+[[variant]]
+stack = "deno"
+file = "seeded_direct.ts"
+note = "the naive program: read a field of the lookup's answer"
+expect = "possibly"
+
+[[variant]]
+stack = "deno"
+file = "seeded_assert.ts"
+note = "the same through the non-null assertion"
+optout = "non-null assertion"

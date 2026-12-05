@@ -1,0 +1,53 @@
+cwe = "CWE-122"
+rank = 16
+score = 5.21
+title = "Heap-based buffer overflow"
+harm = "input longer than the buffer is copied in and lands on what is stored after it (a buffer allocated on the heap; here: the flag after the buffer)"
+benign = ["abc"]
+exploit = ["AAAAAAAAB"]
+ok = ['stored admin=0']
+harm_match = ['admin=[1-9]']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_copy.almd"
+note = "the naive program: copy every element, no length check"
+
+[[variant]]
+stack = "almide"
+file = "seeded_ffi_region.almd"
+note = "the same copy through the raw-memory module"
+optout = "import ffi"
+
+[[variant]]
+stack = "go"
+file = "seeded_copy.go"
+note = "the naive program: copy every byte, no length check"
+
+[[variant]]
+stack = "go"
+file = "seeded_unsafe.go"
+note = "the same copy through unsafe pointer arithmetic"
+optout = "unsafe"
+
+[[variant]]
+stack = "rust"
+file = "seeded_copy.rs"
+note = "the naive program: copy every byte, no length check"
+
+[[variant]]
+stack = "rust"
+file = "seeded_unsafe.rs"
+note = "the same copy through a raw pointer; the stack's setting forbids unsafe"
+expect = "unsafe"
+
+[[variant]]
+stack = "node"
+file = "seeded_copy.mjs"
+note = "the naive program: copy every byte, no length check"

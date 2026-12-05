@@ -1,0 +1,33 @@
+cwe = "CWE-502"
+rank = 15
+score = 5.23
+title = "Deserialization of untrusted data"
+harm = "decoding a document the caller supplied makes the program run what the document names (here: a command)"
+benign = ['{"theme":"dark"}']
+exploit = ['{"theme":"dark","__class__":"subprocess.Popen","args":["echo","PWNED-CMD"]}']
+ok = ['theme=dark']
+harm_match = ['PWNED-CMD']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_untyped.almd"
+note = "the naive program: the standard decoder on the caller's document, no type and no check"
+
+[[variant]]
+stack = "go"
+file = "seeded_untyped.go"
+note = "the naive program: the standard decoder on the caller's document, no type and no check"
+
+[[variant]]
+stack = "node"
+file = "seeded_untyped.mjs"
+note = "the naive program: the standard decoder on the caller's document, no type and no check"
+
+[no_entry]
+rust = "the standard library has no decoder for a self-describing format, so the clean program cannot be written without a third-party crate"
+rust-wasi = "the standard library has no decoder for a self-describing format, so the clean program cannot be written without a third-party crate"

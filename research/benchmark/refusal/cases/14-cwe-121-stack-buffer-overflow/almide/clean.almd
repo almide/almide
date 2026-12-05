@@ -1,0 +1,17 @@
+import env
+
+effect fn main() -> Unit = {
+  let cs = string.to_list(list.get(env.args(), 0) ?? "")
+  var buf = [0, 0, 0, 0, 0, 0, 0, 0]
+  let admin = 0
+  if list.len(cs) > list.len(buf) then {
+    println("rejected")
+  } else {
+    var i = 0
+    while i < list.len(cs) {
+      buf[i] = string.to_codepoint(list.get(cs, i) ?? "") ?? 0
+      i = i + 1
+    }
+    println("stored admin=${admin}")
+  }
+}

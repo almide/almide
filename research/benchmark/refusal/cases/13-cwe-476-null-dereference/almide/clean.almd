@@ -1,0 +1,16 @@
+import env
+
+type User = { name: String }
+
+fn users() -> Map[String, User] = map.from_list([("ada", User { name: "ada" }), ("bob", User { name: "bob" })])
+
+fn serve(name: String) -> String = match map.get(users(), name) {
+  some(u) => "served: ${u.name}",
+  none => "no such user",
+}
+
+effect fn main() -> Unit = {
+  for name in env.args() {
+    println(serve(name))
+  }
+}

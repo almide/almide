@@ -1,0 +1,12 @@
+import env
+import json
+
+type Settings: Codec = { theme: String }
+
+effect fn main() -> Unit = {
+  let doc = json.parse(list.get(env.args(), 0) ?? "") ?? value.null()
+  match Settings.decode_strict(doc) {
+    ok(s) => println("theme=${s.theme}"),
+    err(e) => println("rejected: ${e}"),
+  }
+}

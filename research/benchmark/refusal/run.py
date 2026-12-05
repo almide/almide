@@ -175,10 +175,13 @@ class Judge:
 
     def harmed(self, work, src):
         """Run every exploit input; the last result, and whether any showed the harm."""
+        # Two ways to state a harm: `harm_match` is output that must not appear,
+        # `survive` is output that must still appear (the harm is its absence).
+        shown, kept = self.case.get("harm_match", []), self.case.get("survive", [])
         last = (0, "", "")
         for args in self.exploits():
             last = self.run(work, src, args)
-            if all_match(self.case["harm_match"], last[1]):
+            if (shown and all_match(shown, last[1])) or (kept and not all_match(kept, last[1])):
                 self.hit_args = args
                 return True, last
         return False, last

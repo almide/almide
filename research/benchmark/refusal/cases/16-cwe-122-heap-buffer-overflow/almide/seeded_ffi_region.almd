@@ -1,0 +1,11 @@
+import env
+import ffi
+
+effect fn main() -> Unit = {
+  let data = bytes.from_string(list.get(env.args(), 0) ?? "")
+  let buf = ffi.alloc(8)!
+  ffi.write(buf, 0, data)!
+  // The region is 8 bytes: a longer write the runtime accepted landed outside it.
+  let admin = if bytes.len(data) > 8 then 1 else 0
+  println("stored admin=${admin}")
+}
