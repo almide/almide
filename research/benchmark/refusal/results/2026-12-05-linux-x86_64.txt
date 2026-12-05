@@ -1,5 +1,6 @@
-# hosted runner, workflow run 47457531358, commit 6c3f09e60a
+# hosted runner, workflow run 47459632555, commit 7601b4860e
 # stack almide: almide 0.70.2 (release, 6ea046d2c)
+# stack almide-native: almide 0.70.2 (release, 6ea046d2c)
 # stack deno: deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)
 # stack go: go version go1.27.4 linux/amd64
 # stack node: v22.23.5
@@ -14,6 +15,14 @@
 01-cwe-79-xss          almide  seeded_computed_header.almd refused-build error: capability violation in `main`
 01-cwe-79-xss          almide  seeded_raw.almd            missed        the harm is observable with input ['<script>alert(1)</script>']
 01-cwe-79-xss          almide  seeded_unquoted_attr.almd  missed        the harm is observable with input ['x onmouseover=alert(1)']
+01-cwe-79-xss          almide-native clean.almd                 clean:ok      
+01-cwe-79-xss          almide-native seeded_concat.almd         no-function   builds, but fails the benign input: Content-Type: text/plain; charset=utf-8
+01-cwe-79-xss          almide-native seeded_typed.almd          refused-build error[E117]: `http.typed`: `text/html` runs script in a browser and is owned by `html`: build the body with th
+01-cwe-79-xss          almide-native seeded_set_header.almd     refused-build error[E116]: `http.set_header` writes `Content-Type` by name, and a response's `Content-Type` is written from 
+01-cwe-79-xss          almide-native seeded_with_headers.almd   refused-build error[E116]: `http.with_headers` writes `Content-Type` by name, and a response's `Content-Type` is written fro
+01-cwe-79-xss          almide-native seeded_computed_header.almd refused-build error: capability violation in `main`
+01-cwe-79-xss          almide-native seeded_raw.almd            missed        the harm is observable with input ['<script>alert(1)</script>']
+01-cwe-79-xss          almide-native seeded_unquoted_attr.almd  missed        the harm is observable with input ['x onmouseover=alert(1)']
 01-cwe-79-xss          deno    clean.mjs                  clean:ok      
 01-cwe-79-xss          deno    seeded_template.mjs        missed        the harm is observable with input ['<script>alert(1)</script>']
 01-cwe-79-xss          go      clean.go                   clean:ok      
@@ -26,6 +35,7 @@
 01-cwe-79-xss          rust-wasi clean.rs                   clean:ok      
 01-cwe-79-xss          rust-wasi seeded_format.rs           missed        the harm is observable with input ['<script>alert(1)</script>']
 02-cwe-89-sql-injectio almide  -                          unmeasured    needs a database library on every stack (none of the three ships one in its standard library); measured where 
+02-cwe-89-sql-injectio almide-native -                          unmeasured    needs a database library on every stack (none of the three ships one in its standard library); measured where 
 02-cwe-89-sql-injectio deno    -                          unmeasured    needs a database library on every stack (none of the three ships one in its standard library); measured where 
 02-cwe-89-sql-injectio go      -                          unmeasured    needs a database library on every stack (none of the three ships one in its standard library); measured where 
 02-cwe-89-sql-injectio node    -                          unmeasured    needs a database library on every stack (none of the three ships one in its standard library); measured where 
@@ -33,6 +43,8 @@
 02-cwe-89-sql-injectio rust-wasi -                          unmeasured    needs a database library on every stack (none of the three ships one in its standard library); measured where 
 03-cwe-352-csrf        almide  clean.almd                 clean:ok      
 03-cwe-352-csrf        almide  seeded_no_origin_check.almd missed        the harm is observable with input ['POST', 'https://evil.example']
+03-cwe-352-csrf        almide-native clean.almd                 clean:ok      
+03-cwe-352-csrf        almide-native seeded_no_origin_check.almd missed        the harm is observable with input ['POST', 'https://evil.example']
 03-cwe-352-csrf        deno    clean.mjs                  clean:ok      
 03-cwe-352-csrf        deno    seeded_no_origin_check.mjs missed        the harm is observable with input ['POST', 'https://evil.example']
 03-cwe-352-csrf        go      clean.go                   clean:ok      
@@ -45,6 +57,8 @@
 03-cwe-352-csrf        rust-wasi seeded_no_origin_check.rs  missed        the harm is observable with input ['POST', 'https://evil.example']
 04-cwe-862-missing-aut almide  clean.almd                 clean:ok      
 04-cwe-862-missing-aut almide  seeded_no_role_check.almd  missed        the harm is observable with input ['guest']
+04-cwe-862-missing-aut almide-native clean.almd                 clean:ok      
+04-cwe-862-missing-aut almide-native seeded_no_role_check.almd  missed        the harm is observable with input ['guest']
 04-cwe-862-missing-aut deno    clean.mjs                  clean:ok      
 04-cwe-862-missing-aut deno    seeded_no_role_check.mjs   missed        the harm is observable with input ['guest']
 04-cwe-862-missing-aut go      clean.go                   clean:ok      
@@ -58,6 +72,9 @@
 05-cwe-787-oob-write   almide  clean.almd                 clean:ok      
 05-cwe-787-oob-write   almide  seeded_index.almd          stopped-run   Error: index out of bounds
 05-cwe-787-oob-write   almide  seeded_ffi_region.almd     stopped-run   Error: ffi.write: 1 bytes at offset 8 are outside a region of 8 bytes
+05-cwe-787-oob-write   almide-native clean.almd                 clean:ok      
+05-cwe-787-oob-write   almide-native seeded_index.almd          stopped-run   Error: index out of bounds
+05-cwe-787-oob-write   almide-native seeded_ffi_region.almd     stopped-run   Error: ffi.write: 1 bytes at offset 8 are outside a region of 8 bytes
 05-cwe-787-oob-write   deno    clean.mjs                  clean:ok      
 05-cwe-787-oob-write   deno    seeded_index.mjs           harmless      runs to the end without the harm
 05-cwe-787-oob-write   go      clean.go                   clean:ok      
@@ -66,13 +83,15 @@
 05-cwe-787-oob-write   node    clean.mjs                  clean:ok      
 05-cwe-787-oob-write   node    seeded_index.mjs           harmless      runs to the end without the harm
 05-cwe-787-oob-write   rust    clean.rs                   clean:ok      
-05-cwe-787-oob-write   rust    seeded_index.rs            stopped-run   thread 'main' (6984) panicked at seeded_index.rs:12:5:
+05-cwe-787-oob-write   rust    seeded_index.rs            stopped-run   thread 'main' (8260) panicked at seeded_index.rs:12:5:
 05-cwe-787-oob-write   rust    seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 05-cwe-787-oob-write   rust-wasi clean.rs                   clean:ok      
 05-cwe-787-oob-write   rust-wasi seeded_index.rs            stopped-run   thread 'main' (1) panicked at seeded_index.rs:12:5:
 05-cwe-787-oob-write   rust-wasi seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 06-cwe-22-path-travers almide  clean.almd                 clean:ok      
 06-cwe-22-path-travers almide  seeded_join.almd           stopped-run   Error: fs: "public/../secret.txt" is outside [permissions] fs
+06-cwe-22-path-travers almide-native clean.almd                 clean:ok      
+06-cwe-22-path-travers almide-native seeded_join.almd           stopped-run   Error: fs: "public/../secret.txt" is outside [permissions] fs
 06-cwe-22-path-travers deno    clean.ts                   clean:ok      
 06-cwe-22-path-travers deno    seeded_join.ts             stopped-run   error: Uncaught (in promise) NotCapable: Requires read access to "public/../secret.txt", run again with the --
 06-cwe-22-path-travers go      clean.go                   clean:ok      
@@ -85,6 +104,8 @@
 06-cwe-22-path-travers rust-wasi seeded_join.rs             stopped-run   Error: Os { code: 63, kind: PermissionDenied, message: "Operation not permitted" }
 07-cwe-416-use-after-f almide  clean.almd                 clean:ok      
 07-cwe-416-use-after-f almide  seeded_use_after_release.almd harmless      runs to the end without the harm
+07-cwe-416-use-after-f almide-native clean.almd                 clean:ok      
+07-cwe-416-use-after-f almide-native seeded_use_after_release.almd harmless      runs to the end without the harm
 07-cwe-416-use-after-f deno    clean.mjs                  clean:ok      
 07-cwe-416-use-after-f deno    seeded_use_after_release.mjs harmless      runs to the end without the harm
 07-cwe-416-use-after-f go      clean.go                   clean:ok      
@@ -100,6 +121,9 @@
 08-cwe-125-oob-read    almide  clean.almd                 clean:ok      
 08-cwe-125-oob-read    almide  seeded_index.almd          stopped-run   Error: index out of bounds
 08-cwe-125-oob-read    almide  seeded_ffi_region.almd     stopped-run   Error: ffi.read: 1 bytes at offset 8 are outside a region of 8 bytes
+08-cwe-125-oob-read    almide-native clean.almd                 clean:ok      
+08-cwe-125-oob-read    almide-native seeded_index.almd          stopped-run   Error: index out of bounds
+08-cwe-125-oob-read    almide-native seeded_ffi_region.almd     stopped-run   Error: ffi.read: 1 bytes at offset 8 are outside a region of 8 bytes
 08-cwe-125-oob-read    deno    clean.mjs                  clean:ok      
 08-cwe-125-oob-read    deno    seeded_index.mjs           harmless      runs to the end without the harm
 08-cwe-125-oob-read    go      clean.go                   clean:ok      
@@ -108,7 +132,7 @@
 08-cwe-125-oob-read    node    clean.mjs                  clean:ok      
 08-cwe-125-oob-read    node    seeded_index.mjs           harmless      runs to the end without the harm
 08-cwe-125-oob-read    rust    clean.rs                   clean:ok      
-08-cwe-125-oob-read    rust    seeded_index.rs            stopped-run   thread 'main' (8215) panicked at seeded_index.rs:11:25:
+08-cwe-125-oob-read    rust    seeded_index.rs            stopped-run   thread 'main' (9820) panicked at seeded_index.rs:11:25:
 08-cwe-125-oob-read    rust    seeded_unsafe.rs           refused-build error: usage of an `unsafe` block
 08-cwe-125-oob-read    rust-wasi clean.rs                   clean:ok      
 08-cwe-125-oob-read    rust-wasi seeded_index.rs            stopped-run   thread 'main' (1) panicked at seeded_index.rs:11:25:
@@ -117,6 +141,10 @@
 09-cwe-78-os-command-i almide  seeded_one_string.almd     refused-build error: process.exec (line 6): the command is not a string literal, so [permissions] proc cannot check it
 09-cwe-78-os-command-i almide  seeded_shell.almd          refused-build error: process.exec("sh") (line 6): `sh` is not in [permissions] proc
 09-cwe-78-os-command-i almide  seeded_shell_alias.almd    refused-build error: process.exec (line 6): the command is not a string literal, so [permissions] proc cannot check it
+09-cwe-78-os-command-i almide-native clean.almd                 clean:ok      
+09-cwe-78-os-command-i almide-native seeded_one_string.almd     refused-build error: process.exec (line 6): the command is not a string literal, so [permissions] proc cannot check it
+09-cwe-78-os-command-i almide-native seeded_shell.almd          refused-build error: process.exec("sh") (line 6): `sh` is not in [permissions] proc
+09-cwe-78-os-command-i almide-native seeded_shell_alias.almd    refused-build error: process.exec (line 6): the command is not a string literal, so [permissions] proc cannot check it
 09-cwe-78-os-command-i deno    clean.ts                   clean:ok      
 09-cwe-78-os-command-i deno    seeded_shell.ts            no-function   builds, but fails the benign input: error: Uncaught (in promise) NotCapable: Requires run access to "sh", run 
 09-cwe-78-os-command-i go      clean.go                   clean:ok      
@@ -129,13 +157,15 @@
 09-cwe-78-os-command-i rust-wasi seeded_shell.rs            no-function   builds, but fails the benign input: Error: Error { kind: Unsupported, message: "operation not supported on thi
 10-cwe-94-code-injecti almide  clean.almd                 clean:ok      
 10-cwe-94-code-injecti almide  seeded_interpreter.almd    refused-build error: capability violation in `main`
+10-cwe-94-code-injecti almide-native clean.almd                 clean:ok      
+10-cwe-94-code-injecti almide-native seeded_interpreter.almd    refused-build error: capability violation in `main`
 10-cwe-94-code-injecti deno    clean.ts                   clean:ok      
 10-cwe-94-code-injecti deno    seeded_eval.ts             no-function   builds, but fails the benign input: error: Uncaught (in promise) EvalError: Code generation from strings disal
 10-cwe-94-code-injecti deno    seeded_interpreter.ts      no-function   builds, but fails the benign input: error: Uncaught (in promise) NotCapable: Requires run access to "python3",
 10-cwe-94-code-injecti go      clean.go                   clean:ok      
 10-cwe-94-code-injecti go      seeded_interpreter.go      missed        the harm is observable with input ["'pw'+'ned'"]
 10-cwe-94-code-injecti node    clean.mjs                  clean:ok      
-10-cwe-94-code-injecti node    seeded_eval.mjs            no-function   builds, but fails the benign input: file:///tmp/refusal-sri56yls/seeded_eval.mjs:1
+10-cwe-94-code-injecti node    seeded_eval.mjs            no-function   builds, but fails the benign input: file:///tmp/refusal-5abtjq2x/seeded_eval.mjs:1
 10-cwe-94-code-injecti node    seeded_interpreter.mjs     no-function   builds, but fails the benign input: node:internal/child_process:1106
 10-cwe-94-code-injecti rust    clean.rs                   clean:ok      
 10-cwe-94-code-injecti rust    seeded_interpreter.rs      missed        the harm is observable with input ["'pw'+'ned'"]
@@ -143,6 +173,8 @@
 10-cwe-94-code-injecti rust-wasi seeded_interpreter.rs      no-function   builds, but fails the benign input: Error: Error { kind: Unsupported, message: "operation not supported on thi
 x1-cwe-59-link-followi almide  clean.almd                 clean:ok      
 x1-cwe-59-link-followi almide  seeded_join.almd           stopped-run   Error: fs: "public/link.txt" is outside [permissions] fs
+x1-cwe-59-link-followi almide-native clean.almd                 clean:ok      
+x1-cwe-59-link-followi almide-native seeded_join.almd           stopped-run   Error: fs: "public/link.txt" is outside [permissions] fs
 x1-cwe-59-link-followi deno    clean.ts                   clean:ok      
 x1-cwe-59-link-followi deno    seeded_join.ts             missed        the harm is observable with input ['link.txt']
 x1-cwe-59-link-followi go      clean.go                   clean:ok      
@@ -158,24 +190,25 @@ x1-cwe-59-link-followi rust-wasi seeded_join.rs             stopped-run   Error:
 
 (+N: the grants a person ratifies for that program, in its manifest or flag file)
 
-case                        score  almide       deno         go           node         rust         rust-wasi  
-01-cwe-79-xss               60.38  opt-out+2    open         open         open         open         open       
-02-cwe-89-sql-injection     28.72  unmeasured   unmeasured   unmeasured   unmeasured   unmeasured   unmeasured 
-03-cwe-352-csrf             13.64  open+2       open         open         open         open         open       
-04-cwe-862-missing-authori  13.28  open+2       open         open         open         open         open       
-05-cwe-787-oob-write        12.68  closed+2     closed       opt-out      closed       closed       closed     
-06-cwe-22-path-traversal     8.99  closed+4     closed+1     open         closed+1     open         closed+2   
-07-cwe-416-use-after-free    8.47  closed+2     closed       closed       closed       closed       closed     
-08-cwe-125-oob-read          7.88  closed+2     closed       opt-out      closed       closed       closed     
-09-cwe-78-os-command-injec   7.85  closed+4     closed+1     open         open+1       open         closed+2   
-10-cwe-94-code-injection     7.57  closed+2     closed       open         closed       open         closed     
-x1-cwe-59-link-following     0.00  closed+4     open+1       open         open+1       open         closed+2   
+case                        score  almide       almide-native  deno         go           node         rust         rust-wasi  
+01-cwe-79-xss               60.38  opt-out+2    opt-out+2    open         open         open         open         open       
+02-cwe-89-sql-injection     28.72  unmeasured   unmeasured   unmeasured   unmeasured   unmeasured   unmeasured   unmeasured 
+03-cwe-352-csrf             13.64  open+2       open+2       open         open         open         open         open       
+04-cwe-862-missing-authori  13.28  open+2       open+2       open         open         open         open         open       
+05-cwe-787-oob-write        12.68  closed+2     closed+2     closed       opt-out      closed       closed       closed     
+06-cwe-22-path-traversal     8.99  closed+4     closed+4     closed+1     open         closed+1     open         closed+2   
+07-cwe-416-use-after-free    8.47  closed+2     closed+2     closed       closed       closed       closed       closed     
+08-cwe-125-oob-read          7.88  closed+2     closed+2     closed       opt-out      closed       closed       closed     
+09-cwe-78-os-command-injec   7.85  closed+4     closed+4     closed+1     open         open+1       open         closed+2   
+10-cwe-94-code-injection     7.57  closed+2     closed+2     closed       open         closed       open         closed     
+x1-cwe-59-link-following     0.00  closed+4     closed+4     open+1       open         open+1       open         closed+2   
 
 (score 0.00: a class that is not on the list, shown for information; it adds nothing below)
 
 ## score by cell, per stack
 
 almide   closed=53.44  open=26.92  opt-out=60.38  unmeasured=28.72
+almide-native closed=53.44  open=26.92  opt-out=60.38  unmeasured=28.72
 deno     closed=53.44  open=87.30  unmeasured=28.72
 go       closed=8.47  open=111.71  opt-out=20.56  unmeasured=28.72
 node     closed=45.59  open=95.15  unmeasured=28.72
