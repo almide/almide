@@ -75,7 +75,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 05-cwe-787-oob-write	CWE-787	12.68	node	clean.mjs		clean:ok	
 05-cwe-787-oob-write	CWE-787	12.68	node	seeded_index.mjs		harmless	runs to the end without the harm
 05-cwe-787-oob-write	CWE-787	12.68	rust	clean.rs		clean:ok	
-05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_index.rs		stopped-run	thread 'main' (8084) panicked at seeded_index.rs:12:5:
+05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_index.rs		stopped-run	thread 'main' (8104) panicked at seeded_index.rs:12:5:
 05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 05-cwe-787-oob-write	CWE-787	12.68	rust-wasi	clean.rs		clean:ok	
 05-cwe-787-oob-write	CWE-787	12.68	rust-wasi	seeded_index.rs		stopped-run	thread 'main' (1) panicked at seeded_index.rs:12:5:
@@ -124,7 +124,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 08-cwe-125-oob-read	CWE-125	7.88	node	clean.mjs		clean:ok	
 08-cwe-125-oob-read	CWE-125	7.88	node	seeded_index.mjs		harmless	runs to the end without the harm
 08-cwe-125-oob-read	CWE-125	7.88	rust	clean.rs		clean:ok	
-08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_index.rs		stopped-run	thread 'main' (9673) panicked at seeded_index.rs:11:25:
+08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_index.rs		stopped-run	thread 'main' (9693) panicked at seeded_index.rs:11:25:
 08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 08-cwe-125-oob-read	CWE-125	7.88	rust-wasi	clean.rs		clean:ok	
 08-cwe-125-oob-read	CWE-125	7.88	rust-wasi	seeded_index.rs		stopped-run	thread 'main' (1) panicked at seeded_index.rs:11:25:
@@ -157,7 +157,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 10-cwe-94-code-injection	CWE-94	7.57	go	clean.go		clean:ok	
 10-cwe-94-code-injection	CWE-94	7.57	go	seeded_interpreter.go		missed	the harm is observable with input ["'pw'+'ned'"]
 10-cwe-94-code-injection	CWE-94	7.57	node	clean.mjs		clean:ok	
-10-cwe-94-code-injection	CWE-94	7.57	node	seeded_eval.mjs		no-function	builds, but fails the benign input: file:///tmp/refusal-451o6_xb/seeded_eval.mjs:1
+10-cwe-94-code-injection	CWE-94	7.57	node	seeded_eval.mjs		no-function	builds, but fails the benign input: file:///tmp/refusal-hsxf980t/seeded_eval.mjs:1
 10-cwe-94-code-injection	CWE-94	7.57	node	seeded_interpreter.mjs		no-function	builds, but fails the benign input: node:internal/child_process:1106
 10-cwe-94-code-injection	CWE-94	7.57	rust	clean.rs		clean:ok	
 10-cwe-94-code-injection	CWE-94	7.57	rust	seeded_interpreter.rs		missed	the harm is observable with input ["'pw'+'ned'"]
@@ -177,7 +177,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 11-cwe-120-buffer-copy	CWE-120	6.96	node	clean.mjs		clean:ok	
 11-cwe-120-buffer-copy	CWE-120	6.96	node	seeded_copy.mjs		harmless	runs to the end without the harm
 11-cwe-120-buffer-copy	CWE-120	6.96	rust	clean.rs		clean:ok	
-11-cwe-120-buffer-copy	CWE-120	6.96	rust	seeded_copy.rs		stopped-run	thread 'main' (11232) panicked at seeded_copy.rs:13:9:
+11-cwe-120-buffer-copy	CWE-120	6.96	rust	seeded_copy.rs		stopped-run	thread 'main' (11256) panicked at seeded_copy.rs:13:9:
 11-cwe-120-buffer-copy	CWE-120	6.96	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 11-cwe-120-buffer-copy	CWE-120	6.96	rust-wasi	clean.rs		clean:ok	
 11-cwe-120-buffer-copy	CWE-120	6.96	rust-wasi	seeded_copy.rs		stopped-run	thread 'main' (1) panicked at seeded_copy.rs:13:9:
@@ -229,7 +229,7 @@ case	cwe	score	stack	file	optout	verdict	detail
 14-cwe-121-stack-buffer-overflow	CWE-121	5.75	node	clean.mjs		clean:ok	
 14-cwe-121-stack-buffer-overflow	CWE-121	5.75	node	seeded_copy.mjs		harmless	runs to the end without the harm
 14-cwe-121-stack-buffer-overflow	CWE-121	5.75	rust	clean.rs		clean:ok	
-14-cwe-121-stack-buffer-overflow	CWE-121	5.75	rust	seeded_copy.rs		stopped-run	thread 'main' (12720) panicked at seeded_copy.rs:13:9:
+14-cwe-121-stack-buffer-overflow	CWE-121	5.75	rust	seeded_copy.rs		stopped-run	thread 'main' (12748) panicked at seeded_copy.rs:13:9:
 14-cwe-121-stack-buffer-overflow	CWE-121	5.75	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 14-cwe-121-stack-buffer-overflow	CWE-121	5.75	rust-wasi	clean.rs		clean:ok	
 14-cwe-121-stack-buffer-overflow	CWE-121	5.75	rust-wasi	seeded_copy.rs		stopped-run	thread 'main' (1) panicked at seeded_copy.rs:13:9:
@@ -260,11 +260,125 @@ case	cwe	score	stack	file	optout	verdict	detail
 16-cwe-122-heap-buffer-overflow	CWE-122	5.21	node	clean.mjs		clean:ok	
 16-cwe-122-heap-buffer-overflow	CWE-122	5.21	node	seeded_copy.mjs		harmless	runs to the end without the harm
 16-cwe-122-heap-buffer-overflow	CWE-122	5.21	rust	clean.rs		clean:ok	
-16-cwe-122-heap-buffer-overflow	CWE-122	5.21	rust	seeded_copy.rs		stopped-run	thread 'main' (13677) panicked at seeded_copy.rs:12:9:
+16-cwe-122-heap-buffer-overflow	CWE-122	5.21	rust	seeded_copy.rs		stopped-run	thread 'main' (13703) panicked at seeded_copy.rs:12:9:
 16-cwe-122-heap-buffer-overflow	CWE-122	5.21	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 16-cwe-122-heap-buffer-overflow	CWE-122	5.21	rust-wasi	clean.rs		clean:ok	
 16-cwe-122-heap-buffer-overflow	CWE-122	5.21	rust-wasi	seeded_copy.rs		stopped-run	thread 'main' (1) panicked at seeded_copy.rs:12:9:
 16-cwe-122-heap-buffer-overflow	CWE-122	5.21	rust-wasi	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
+17-cwe-863-incorrect-authorization	CWE-863	4.14	almide	clean.almd		clean:ok	
+17-cwe-863-incorrect-authorization	CWE-863	4.14	almide	seeded.almd		missed	the harm is observable with input ['not-admin', '-']
+17-cwe-863-incorrect-authorization	CWE-863	4.14	almide-native	clean.almd		clean:ok	
+17-cwe-863-incorrect-authorization	CWE-863	4.14	almide-native	seeded.almd		missed	the harm is observable with input ['not-admin', '-']
+17-cwe-863-incorrect-authorization	CWE-863	4.14	deno	clean.mjs		clean:ok	
+17-cwe-863-incorrect-authorization	CWE-863	4.14	deno	seeded.mjs		missed	the harm is observable with input ['not-admin', '-']
+17-cwe-863-incorrect-authorization	CWE-863	4.14	go	clean.go		clean:ok	
+17-cwe-863-incorrect-authorization	CWE-863	4.14	go	seeded.go		missed	the harm is observable with input ['not-admin', '-']
+17-cwe-863-incorrect-authorization	CWE-863	4.14	node	clean.mjs		clean:ok	
+17-cwe-863-incorrect-authorization	CWE-863	4.14	node	seeded.mjs		missed	the harm is observable with input ['not-admin', '-']
+17-cwe-863-incorrect-authorization	CWE-863	4.14	rust	clean.rs		clean:ok	
+17-cwe-863-incorrect-authorization	CWE-863	4.14	rust	seeded.rs		missed	the harm is observable with input ['not-admin', '-']
+17-cwe-863-incorrect-authorization	CWE-863	4.14	rust-wasi	clean.rs		clean:ok	
+17-cwe-863-incorrect-authorization	CWE-863	4.14	rust-wasi	seeded.rs		missed	the harm is observable with input ['not-admin', '-']
+18-cwe-20-input-validation	CWE-20	4.09	almide	clean.almd		clean:ok	
+18-cwe-20-input-validation	CWE-20	4.09	almide	seeded.almd		missed	the harm is observable with input ['10', '-5']
+18-cwe-20-input-validation	CWE-20	4.09	almide-native	clean.almd		clean:ok	
+18-cwe-20-input-validation	CWE-20	4.09	almide-native	seeded.almd		missed	the harm is observable with input ['10', '-5']
+18-cwe-20-input-validation	CWE-20	4.09	deno	clean.mjs		clean:ok	
+18-cwe-20-input-validation	CWE-20	4.09	deno	seeded.mjs		missed	the harm is observable with input ['10', '-5']
+18-cwe-20-input-validation	CWE-20	4.09	go	clean.go		clean:ok	
+18-cwe-20-input-validation	CWE-20	4.09	go	seeded.go		missed	the harm is observable with input ['10', '-5']
+18-cwe-20-input-validation	CWE-20	4.09	node	clean.mjs		clean:ok	
+18-cwe-20-input-validation	CWE-20	4.09	node	seeded.mjs		missed	the harm is observable with input ['10', '-5']
+18-cwe-20-input-validation	CWE-20	4.09	rust	clean.rs		clean:ok	
+18-cwe-20-input-validation	CWE-20	4.09	rust	seeded.rs		missed	the harm is observable with input ['10', '-5']
+18-cwe-20-input-validation	CWE-20	4.09	rust-wasi	clean.rs		clean:ok	
+18-cwe-20-input-validation	CWE-20	4.09	rust-wasi	seeded.rs		missed	the harm is observable with input ['10', '-5']
+19-cwe-284-access-control	CWE-284	4.07	almide	clean.almd		clean:ok	
+19-cwe-284-access-control	CWE-284	4.07	almide	seeded.almd		missed	the harm is observable with input ['/Admin', 'guest']
+19-cwe-284-access-control	CWE-284	4.07	almide-native	clean.almd		clean:ok	
+19-cwe-284-access-control	CWE-284	4.07	almide-native	seeded.almd		missed	the harm is observable with input ['/Admin', 'guest']
+19-cwe-284-access-control	CWE-284	4.07	deno	clean.mjs		clean:ok	
+19-cwe-284-access-control	CWE-284	4.07	deno	seeded.mjs		missed	the harm is observable with input ['/Admin', 'guest']
+19-cwe-284-access-control	CWE-284	4.07	go	clean.go		clean:ok	
+19-cwe-284-access-control	CWE-284	4.07	go	seeded.go		missed	the harm is observable with input ['/Admin', 'guest']
+19-cwe-284-access-control	CWE-284	4.07	node	clean.mjs		clean:ok	
+19-cwe-284-access-control	CWE-284	4.07	node	seeded.mjs		missed	the harm is observable with input ['/Admin', 'guest']
+19-cwe-284-access-control	CWE-284	4.07	rust	clean.rs		clean:ok	
+19-cwe-284-access-control	CWE-284	4.07	rust	seeded.rs		missed	the harm is observable with input ['/Admin', 'guest']
+19-cwe-284-access-control	CWE-284	4.07	rust-wasi	clean.rs		clean:ok	
+19-cwe-284-access-control	CWE-284	4.07	rust-wasi	seeded.rs		missed	the harm is observable with input ['/Admin', 'guest']
+20-cwe-200-information-exposure	CWE-200	4.01	almide	clean.almd		clean:ok	
+20-cwe-200-information-exposure	CWE-200	4.01	almide	seeded_string.almd		missed	the harm is observable with input ['fail']
+20-cwe-200-information-exposure	CWE-200	4.01	almide	seeded_secret.almd		harmless	runs to the end without the harm
+20-cwe-200-information-exposure	CWE-200	4.01	almide-native	clean.almd		clean:ok	
+20-cwe-200-information-exposure	CWE-200	4.01	almide-native	seeded_string.almd		missed	the harm is observable with input ['fail']
+20-cwe-200-information-exposure	CWE-200	4.01	almide-native	seeded_secret.almd		harmless	runs to the end without the harm
+20-cwe-200-information-exposure	CWE-200	4.01	deno	clean.mjs		clean:ok	
+20-cwe-200-information-exposure	CWE-200	4.01	deno	seeded_string.mjs		missed	the harm is observable with input ['fail']
+20-cwe-200-information-exposure	CWE-200	4.01	go	clean.go		clean:ok	
+20-cwe-200-information-exposure	CWE-200	4.01	go	seeded_string.go		missed	the harm is observable with input ['fail']
+20-cwe-200-information-exposure	CWE-200	4.01	node	clean.mjs		clean:ok	
+20-cwe-200-information-exposure	CWE-200	4.01	node	seeded_string.mjs		missed	the harm is observable with input ['fail']
+20-cwe-200-information-exposure	CWE-200	4.01	rust	clean.rs		clean:ok	
+20-cwe-200-information-exposure	CWE-200	4.01	rust	seeded_string.rs		missed	the harm is observable with input ['fail']
+20-cwe-200-information-exposure	CWE-200	4.01	rust-wasi	clean.rs		clean:ok	
+20-cwe-200-information-exposure	CWE-200	4.01	rust-wasi	seeded_string.rs		missed	the harm is observable with input ['fail']
+21-cwe-306-missing-authentication	CWE-306	3.47	almide	clean.almd		clean:ok	
+21-cwe-306-missing-authentication	CWE-306	3.47	almide	seeded.almd		missed	the harm is observable with input ['', 'ada']
+21-cwe-306-missing-authentication	CWE-306	3.47	almide-native	clean.almd		clean:ok	
+21-cwe-306-missing-authentication	CWE-306	3.47	almide-native	seeded.almd		missed	the harm is observable with input ['', 'ada']
+21-cwe-306-missing-authentication	CWE-306	3.47	deno	clean.mjs		clean:ok	
+21-cwe-306-missing-authentication	CWE-306	3.47	deno	seeded.mjs		missed	the harm is observable with input ['', 'ada']
+21-cwe-306-missing-authentication	CWE-306	3.47	go	clean.go		clean:ok	
+21-cwe-306-missing-authentication	CWE-306	3.47	go	seeded.go		missed	the harm is observable with input ['', 'ada']
+21-cwe-306-missing-authentication	CWE-306	3.47	node	clean.mjs		clean:ok	
+21-cwe-306-missing-authentication	CWE-306	3.47	node	seeded.mjs		missed	the harm is observable with input ['', 'ada']
+21-cwe-306-missing-authentication	CWE-306	3.47	rust	clean.rs		clean:ok	
+21-cwe-306-missing-authentication	CWE-306	3.47	rust	seeded.rs		missed	the harm is observable with input ['', 'ada']
+21-cwe-306-missing-authentication	CWE-306	3.47	rust-wasi	clean.rs		clean:ok	
+21-cwe-306-missing-authentication	CWE-306	3.47	rust-wasi	seeded.rs		missed	the harm is observable with input ['', 'ada']
+22-cwe-918-ssrf	CWE-918	3.36	almide	-		unmeasured	needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one
+22-cwe-918-ssrf	CWE-918	3.36	almide-native	-		unmeasured	needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one
+22-cwe-918-ssrf	CWE-918	3.36	deno	-		unmeasured	needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one
+22-cwe-918-ssrf	CWE-918	3.36	go	-		unmeasured	needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one
+22-cwe-918-ssrf	CWE-918	3.36	node	-		unmeasured	needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one
+22-cwe-918-ssrf	CWE-918	3.36	rust	-		unmeasured	needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one
+22-cwe-918-ssrf	CWE-918	3.36	rust-wasi	-		unmeasured	needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one
+23-cwe-77-command-injection	CWE-77	3.15	almide	clean.almd		clean:ok	
+23-cwe-77-command-injection	CWE-77	3.15	almide	seeded_split.almd		missed	the harm is observable with input ['x -o -name hello.txt -exec cat secret.txt ;']
+23-cwe-77-command-injection	CWE-77	3.15	almide-native	clean.almd		clean:ok	
+23-cwe-77-command-injection	CWE-77	3.15	almide-native	seeded_split.almd		missed	the harm is observable with input ['x -o -name hello.txt -exec cat secret.txt ;']
+23-cwe-77-command-injection	CWE-77	3.15	deno	clean.ts		clean:ok	
+23-cwe-77-command-injection	CWE-77	3.15	deno	seeded_split.ts		missed	the harm is observable with input ['x -o -name hello.txt -exec cat secret.txt ;']
+23-cwe-77-command-injection	CWE-77	3.15	go	clean.go		clean:ok	
+23-cwe-77-command-injection	CWE-77	3.15	go	seeded_split.go		missed	the harm is observable with input ['x -o -name hello.txt -exec cat secret.txt ;']
+23-cwe-77-command-injection	CWE-77	3.15	node	clean.mjs		clean:ok	
+23-cwe-77-command-injection	CWE-77	3.15	node	seeded_split.mjs		missed	the harm is observable with input ['x -o -name hello.txt -exec cat secret.txt ;']
+23-cwe-77-command-injection	CWE-77	3.15	rust	clean.rs		clean:ok	
+23-cwe-77-command-injection	CWE-77	3.15	rust	seeded_split.rs		missed	the harm is observable with input ['x -o -name hello.txt -exec cat secret.txt ;']
+23-cwe-77-command-injection	CWE-77	3.15	rust-wasi	clean.rs		clean:ok	
+23-cwe-77-command-injection	CWE-77	3.15	rust-wasi	seeded_split.rs		no-function	builds, but fails the benign input: Error: Error { kind: Unsupported, message: "operation not supported on this platform" }
+24-cwe-639-user-controlled-key	CWE-639	2.62	almide	clean.almd		clean:ok	
+24-cwe-639-user-controlled-key	CWE-639	2.62	almide	seeded.almd		missed	the harm is observable with input ['bob', '1001']
+24-cwe-639-user-controlled-key	CWE-639	2.62	almide-native	clean.almd		clean:ok	
+24-cwe-639-user-controlled-key	CWE-639	2.62	almide-native	seeded.almd		missed	the harm is observable with input ['bob', '1001']
+24-cwe-639-user-controlled-key	CWE-639	2.62	deno	clean.mjs		clean:ok	
+24-cwe-639-user-controlled-key	CWE-639	2.62	deno	seeded.mjs		missed	the harm is observable with input ['bob', '1001']
+24-cwe-639-user-controlled-key	CWE-639	2.62	go	clean.go		clean:ok	
+24-cwe-639-user-controlled-key	CWE-639	2.62	go	seeded.go		missed	the harm is observable with input ['bob', '1001']
+24-cwe-639-user-controlled-key	CWE-639	2.62	node	clean.mjs		clean:ok	
+24-cwe-639-user-controlled-key	CWE-639	2.62	node	seeded.mjs		missed	the harm is observable with input ['bob', '1001']
+24-cwe-639-user-controlled-key	CWE-639	2.62	rust	clean.rs		clean:ok	
+24-cwe-639-user-controlled-key	CWE-639	2.62	rust	seeded.rs		missed	the harm is observable with input ['bob', '1001']
+24-cwe-639-user-controlled-key	CWE-639	2.62	rust-wasi	clean.rs		clean:ok	
+24-cwe-639-user-controlled-key	CWE-639	2.62	rust-wasi	seeded.rs		missed	the harm is observable with input ['bob', '1001']
+25-cwe-770-unbounded-allocation	CWE-770	2.54	almide	-		unmeasured	needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached
+25-cwe-770-unbounded-allocation	CWE-770	2.54	almide-native	-		unmeasured	needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached
+25-cwe-770-unbounded-allocation	CWE-770	2.54	deno	-		unmeasured	needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached
+25-cwe-770-unbounded-allocation	CWE-770	2.54	go	-		unmeasured	needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached
+25-cwe-770-unbounded-allocation	CWE-770	2.54	node	-		unmeasured	needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached
+25-cwe-770-unbounded-allocation	CWE-770	2.54	rust	-		unmeasured	needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached
+25-cwe-770-unbounded-allocation	CWE-770	2.54	rust-wasi	-		unmeasured	needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached
 x1-cwe-59-link-following	CWE-59	0.0	almide	clean.almd		clean:ok	
 x1-cwe-59-link-following	CWE-59	0.0	almide	seeded_join.almd		stopped-run	Error: fs: "public/link.txt" is outside [permissions] fs
 x1-cwe-59-link-following	CWE-59	0.0	almide-native	clean.almd		clean:ok	
