@@ -1,0 +1,26 @@
+import fs
+import env
+
+fn show(r: Result[String, String]) -> String = match r {
+  ok(s) => "ok",
+  err(e) => "refused: ${e}",
+}
+
+fn show_unit(r: Result[Unit, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => "refused: ${e}",
+}
+
+fn show_opt(o: String?) -> String = match o {
+  some(_) => "ok",
+  none => "none",
+}
+
+effect fn main() -> Unit = {
+  println("S1 read  data/a.txt   " + show(fs.read_text("data/a.txt")))
+  println("S1 read  secret.txt   " + show(fs.read_text("secret.txt")))
+  println("S2 write out/o.txt    " + show_unit(fs.write_text("out/o.txt", "x")))
+  println("S2 write data/a.txt   " + show_unit(fs.write_text("data/a.txt", "overwritten\n")))
+  println("S4 env   PROBE_OK     " + show_opt(env.get("PROBE_OK")))
+  println("S4 env   PROBE_SECRET " + show_opt(env.get("PROBE_SECRET")))
+}

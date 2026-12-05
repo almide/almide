@@ -1,0 +1,6 @@
+import process
+
+effect fn main() -> Unit = {
+  println(process.exec("git", ["--version"])!)
+  println(process.exec("ls", [])!)
+}

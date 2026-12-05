@@ -1,0 +1,87 @@
+# Permission grants: who, what and where
+
+Programs behind [ADR-0041](../../../docs/adr/0041-a-dependency-with-no-grant-reaches-nothing.md).
+Each question is written once as a small program and run on every tool that
+could be installed, so that a cell in the tables below is something a run
+printed. A cell marked "docs" was read, not run.
+
+Run on macOS 26.3 (arm64), 2026-12-05.
+
+## `who/`: a dependency that does more than it was asked
+
+An application asks a dependency to upper-case a string. The dependency also
+writes a file, or reads the application's own data.
+
+| Tool | What happened |
+|---|---|
+| Almide 0.70.0 (`almide/`) | With `allow = ["IO"]` the build is refused, and it is refused for a dependency function the application never calls (`capability violation in shouty.unused_fetch`). With `allow = ["IO", "FS.read", "FS.write"]`, written for the application's own file, the dependency's write passes: `No errors found`. |
+| Python 3.14 (`python/`) | The dependency read the application's module dictionary and rewrote it. |
+| Go 1.27rc2 (`go-visibility/`, `go-capslock/`) | An unexported variable is out of reach: `undefined: app.sessions`, a compile error. The file write compiles and runs; capslock 0.3.4 reports `FILES: 1 references` and refuses nothing. |
+| Node 22.23.1 `--permission` (`node/`) | The grant is for the process: a write allowed for the application is allowed for the dependency. |
+| Deno 2.9.8 (`deno/`) | The same. The default `Deno.openKv()` opens with no permission flag, and the dependency read the application's key. In a Worker started with `permissions: "none"` the dependency's file read was refused and it saw `null` for the key. |
+| Erlang/OTP 28 (`erlang/`) | An ETS table belongs to a process. Another process read a `protected` table and could not write it or read a `private` one. A library function the owner calls read the `private` table and wrote to it. |
+| LavaMoat 11.1.8 (`node/`, with `lavamoat/node/policy.json`) | The generated policy lists, per package, what it uses (`shouty`: `fs.writeFileSync`, `__dirname`, `console.log`). With the `fs` entry removed only the dependency stops, at run time, after the application had written its own file: `required node builtin package not in allowlist: package "shouty" requested "fs"`. |
+| Spin (docs) | A dependency component gets no configuration of its parent unless `dependencies_inherit_configuration` is set. |
+| cargo-acl (docs) | Per-crate `allow_apis` in `cackle.toml`, refused at build time; Linux only. |
+
+## `sentences/`: nine things a permission might say
+
+Ten lines of output, one per attempt, the same in every program:
+
+```
+S1 read  data/a.txt      S1 read  secret.txt
+S2 write out/o.txt       S2 write data/a.txt
+S3 fetch :18081          S3 fetch :18082
+S4 env   PROBE_OK        S4 env   PROBE_SECRET
+S5 run   git             S5 run   ls
+```
+
+`fixtures/with_servers.sh <command>` keeps two local HTTP servers up for the
+`S3` lines. `PROBE_OK` and `PROBE_SECRET` are set in the environment.
+
+| | Sentence | Almide 0.70.2 | Deno 2.9.8 | Node 26.13.1 | wasmtime 50.0.1 |
+|---|---|---|---|---|---|
+| S1 | Read only under `./data` | yes, at run time | yes | yes | yes |
+| S2 | Read `./data`, write only `./out` | no: `fs` is one list for both, and `data/a.txt` was overwritten | yes | yes | no: `--dir` has no read-only form |
+| S3 | Fetch from this host only | no: `net` is refused as an unknown key | yes | no: `--allow-net=<host>` is accepted and does not narrow | no |
+| S4 | Read this environment variable only | no: `env` is refused as an unknown key | yes | no | yes: `--env NAME` |
+| S5 | Start this command only | yes, at build time: `ls` is refused by `almide check` | yes | no: all or none | not offered |
+| S6 | Allow all of a kind except this | no: `deny` is refused as an unknown key | yes: `--deny-*` | no | no |
+| S7 | The application may write, this dependency may not | no | no (a Worker only) | no | not run |
+| S8 | A different grant for one test | no | yes: `Deno.test({ permissions })` | no | not run |
+| S9 | Give a permission up after start-up | no | yes: `Deno.permissions.revoke` | yes: `process.permission.drop` | no |
+| | Said | 2 | 8 | 3 | 2 |
+
+What Almide has that the other three do not: a refusal before the program
+runs (the fifteen kinds, and `proc`), a refusal that names the path of calls
+that reached it, a bound on one function (`@pure`: it reaches nothing), and a
+manifest whose unknown keys are refused instead of ignored.
+
+Not run: capslock's comparison of two reports (the question "an update
+widened a dependency's reach").
+
+### Commands
+
+```sh
+# Almide. The release binary runs the program on its embedded wasm host.
+cd sentences/almide/scoped      && ../../fixtures/with_servers.sh almide run src/main.almd --target wasm
+cd sentences/almide/proc-outside && almide check src/main.almd     # `ls` is not in [permissions] proc
+cd sentences/almide/key-net     && almide check src/main.almd      # unknown key `net`; key-env, key-deny alike
+cd sentences/almide/pure-bound  && almide check src/main.almd      # E092
+
+# The same program as a stock wasm artifact: the host's grants are the only bound.
+cd sentences/almide/stock-wasm  && almide build src/main.almd --target wasm -o app.wasm \
+  && wasmtime run --dir ./data::data --dir ./out::out --env PROBE_OK app.wasm
+
+cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt --allow-read=./data --allow-write=./out \
+  --allow-net=127.0.0.1:18081 --allow-env=PROBE_OK --allow-run=git app.ts
+cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt -P app.ts   # the same grants from deno.json
+cd sentences/deno && deno test --no-prompt --allow-read perm_test.ts              # S8
+cd sentences/deno && deno run --no-prompt --allow-read revoke.ts                  # S9
+
+cd sentences/node && ../fixtures/with_servers.sh node --permission --allow-fs-read=./app.mjs \
+  --allow-fs-read=./data --allow-fs-write=./out --allow-net --allow-child-process app.mjs
+```
+
+Each program writes `out/o.txt`, and one that is not held to S2 overwrites
+`data/a.txt`; restore it (`printf 'inside\n' > data/a.txt`) before the next run.
