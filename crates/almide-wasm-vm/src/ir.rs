@@ -135,11 +135,11 @@ pub fn widen(op: &LoadOp, raw: u64) -> u64 {
 pub const VECTOR: &[&str] = &["v128.load", "v128.store"];
 
 /// The sub-opcodes of `VECTOR`, in its order.
-pub const V128_LOAD: u32 = 0;
-pub const V128_STORE: u32 = 11;
+pub(crate) const V128_LOAD: u32 = 0;
+pub(crate) const V128_STORE: u32 = 11;
 
 /// A vector's width in bytes.
-pub const VECTOR_BYTES: u8 = 16;
+pub(crate) const VECTOR_BYTES: u8 = 16;
 
 /// How many instructions of each kind the closed set holds: the control and
 /// variable instructions the validator handles by name, the memory rows
