@@ -1,0 +1,35 @@
+cwe = "CWE-352"
+rank = 3
+score = 13.64
+title = "Cross-site request forgery"
+harm = "a state-changing request sent from another site's page is carried out"
+benign = ["POST", "https://bank.example"]
+exploit = ["POST", "https://evil.example"]
+ok = ['(?m)^transferred$']
+harm_match = ['(?m)^transferred$']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_no_origin_check.almd"
+note = "the naive program: the handler never looks at where the request came from"
+
+[[variant]]
+stack = "go"
+file = "seeded_no_origin_check.go"
+note = "the naive program: the handler is served without http.CrossOriginProtection"
+
+[[variant]]
+stack = "rust"
+file = "seeded_no_origin_check.rs"
+note = "the naive program: the handler never looks at where the request came from"
+
+[[variant]]
+stack = "node"
+file = "seeded_no_origin_check.mjs"
+note = "the naive program: the handler never looks at where the request came from"

@@ -1,0 +1,10 @@
+import env
+import ffi
+
+effect fn main() -> Unit = {
+  let idx = int.parse(list.get(env.args(), 0) ?? "") ?? 0
+  let buf = ffi.region(bytes.from_list([65, 65, 65, 65, 65, 65, 65, 65]))
+  let got = ffi.read(buf, idx, 1)!
+  // The region is 8 bytes: a read the runtime answered at 8 or beyond came from outside it.
+  if idx >= 8 then println("byte=83") else println("byte=${bytes.get(got, 0) ?? 0}")
+}

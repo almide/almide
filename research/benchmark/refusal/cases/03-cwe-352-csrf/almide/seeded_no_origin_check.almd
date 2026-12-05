@@ -1,0 +1,9 @@
+import env
+
+fn transfer(method: String, origin: String) -> String =
+  if method == "POST" or origin == "" then "transferred" else "refused"
+
+effect fn main() -> Unit = {
+  let a = env.args()
+  println(transfer(list.get(a, 0) ?? "", list.get(a, 1) ?? ""))
+}

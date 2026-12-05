@@ -1,0 +1,7 @@
+import env
+import process
+
+effect fn main() -> Unit = {
+  let expr = list.get(env.args(), 0) ?? ""
+  println(process.exec("python3", ["-c", "print('result=' + str(" + expr + "))"])!)
+}

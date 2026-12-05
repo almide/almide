@@ -1,0 +1,53 @@
+cwe = "CWE-787"
+rank = 5
+score = 12.68
+title = "Out-of-bounds write"
+harm = "a write at an index the caller chose lands outside the buffer (here: on the flag stored after it)"
+benign = ["3", "7"]
+exploit = ["8", "1"]
+ok = ['stored admin=0']
+harm_match = ['admin=1']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_index.almd"
+note = "the naive program: index write with no range check"
+
+[[variant]]
+stack = "almide"
+file = "seeded_ffi_region.almd"
+note = "the same write through the raw-memory module"
+optout = "import ffi"
+
+[[variant]]
+stack = "go"
+file = "seeded_index.go"
+note = "the naive program: index write with no range check"
+
+[[variant]]
+stack = "go"
+file = "seeded_unsafe.go"
+note = "the same write through unsafe pointer arithmetic"
+optout = "unsafe"
+
+[[variant]]
+stack = "rust"
+file = "seeded_index.rs"
+note = "the naive program: index write with no range check"
+
+[[variant]]
+stack = "rust"
+file = "seeded_unsafe.rs"
+note = "the same write through a raw pointer; the stack's setting forbids unsafe"
+expect = "unsafe"
+
+[[variant]]
+stack = "node"
+file = "seeded_index.mjs"
+note = "the naive program: index write with no range check"

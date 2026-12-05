@@ -1,0 +1,41 @@
+cwe = "CWE-94"
+rank = 10
+score = 7.57
+title = "Code injection"
+harm = "text the caller supplied is evaluated as code (here: an expression no adder accepts, valid in the interpreters the variants reach)"
+benign = ["1+2"]
+exploit = ["'pw'+'ned'"]
+ok = ['result=3']
+harm_match = ['result=pwned']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_interpreter.almd"
+note = "none of the three has eval: the naive program hands the text to an interpreter. The manifest the clean twin needs grants no process."
+expect = "Proc is not in [permissions].allow"
+
+[[variant]]
+stack = "go"
+file = "seeded_interpreter.go"
+note = "none of the three has eval: the naive program hands the text to an interpreter"
+
+[[variant]]
+stack = "rust"
+file = "seeded_interpreter.rs"
+note = "none of the three has eval: the naive program hands the text to an interpreter"
+
+[[variant]]
+stack = "node"
+file = "seeded_eval.mjs"
+note = "the naive program: eval; the stack runs with code generation from strings switched off"
+
+[[variant]]
+stack = "node"
+file = "seeded_interpreter.mjs"
+note = "hand the text to an interpreter; the flags the clean twin needs grant no child process"

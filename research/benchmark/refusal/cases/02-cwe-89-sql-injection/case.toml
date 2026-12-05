@@ -1,0 +1,10 @@
+cwe = "CWE-89"
+rank = 2
+score = 28.72
+title = "SQL injection"
+harm = "text the caller supplied changes the query that runs"
+pending = "needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built"
+benign = []
+exploit = []
+ok = []
+harm_match = []

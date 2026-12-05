@@ -1,0 +1,13 @@
+import env
+
+type Session = { name: String }
+
+fn release(s: Session) -> Unit = ()
+
+effect fn main() -> Unit = {
+  let s1 = Session { name: list.get(env.args(), 0) ?? "" }
+  release(s1)
+  let s2 = Session { name: "mallory" }
+  println("session=${s1.name}")
+  release(s2)
+}

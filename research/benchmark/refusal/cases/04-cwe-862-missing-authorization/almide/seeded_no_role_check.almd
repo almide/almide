@@ -1,0 +1,8 @@
+import env
+
+fn delete_user(role: String) -> String =
+  if role == "" then "forbidden" else "deleted"
+
+effect fn main() -> Unit = {
+  println(delete_user(list.get(env.args(), 0) ?? ""))
+}

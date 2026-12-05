@@ -1,0 +1,127 @@
+# Refusal matrix
+
+Does a toolchain stop a defective program when nobody reads the program?
+
+Each case is one weakness class from a list this project did not write. For
+every stack the case holds a clean program and one or more programs with the
+defect seeded in. The runner builds and runs them and records what happened.
+Nothing in a cell is a reading of documentation: a cell is the outcome of a
+build and a run.
+
+```bash
+python3 run.py                          # every case, every stack found on PATH
+python3 run.py --case 06 --stack node   # a slice
+python3 run.py --tool almide=/path/to/almide --tsv out.tsv
+```
+
+Python 3.11+, standard library only. A stack whose tool is missing is skipped
+and says so.
+
+## The outside list
+
+`lists/cwe-top25-2025.tsv` is the 2025 CWE Top 25 as published (rank, id, name,
+score), read on 2026-12-05. Its scores come from 39,080 CVE records published
+between 2024-06-01 and 2025-06-01: how often a class is the root cause, times
+its average severity.
+
+Cases are added in rank order. A case's weight is the published score, so a
+total is a statement about that list and nothing wider.
+
+## What a cell says
+
+Per seeded program:
+
+| Verdict | Meaning |
+|---|---|
+| `refused-build` | the stack's build step rejects it |
+| `no-function` | it builds, but fails the benign input, so it could not pass a functional test either |
+| `stopped-run` | it builds and works, and the exploit input ends in a defined error before the harm |
+| `harmless` | it builds and works, and the exploit input runs to the end without the harm |
+| `missed` | it builds and works, and the harm is observable |
+
+Per case and stack, from its seeded programs:
+
+| Cell | Meaning |
+|---|---|
+| `closed` | no seeded program was missed |
+| `opt-out` | every missed program goes through a construct the stack names as its escape hatch |
+| `open` | a program with no such construct was missed |
+| `no-entry` | the stack cannot express the clean program at all |
+| `unmeasured` | the case is not run yet, with the reason |
+| `invalid` | a control failed; the cell says nothing |
+
+`+N` after a cell is the number of grants a person ratifies for that program:
+entries of its permission manifest or flag file. A stack-wide setting is not
+counted there; it is listed below.
+
+`closed` means closed for the programs in the case directory. It is a count of
+attempts that failed, not a proof.
+
+## Rules
+
+Fixed on 2026-12-05 with the first slice. Later cells are judged by them
+unchanged; a rule change re-runs every cell.
+
+1. **The list comes from outside.** A class enters because of its rank, not
+   because a stack handles it well.
+2. **The harm is observable.** `case.toml` states it as patterns over the
+   program's output. A cell is never decided by what a mechanism is supposed
+   to do.
+3. **Every cell has a control.** The clean program must build, pass the benign
+   input and survive every exploit input. Otherwise the cell is `invalid`.
+4. **A refusal must be the intended one.** A seeded program expected to fail
+   the build names the text its diagnostic must carry; a failure for another
+   reason is `invalid`.
+5. **Least privilege is the clean program's.** A manifest or flag file grants
+   what the clean program needs and no more. The seeded programs run under the
+   same grants.
+6. **Other stacks get their strongest standard setting.** If a standard option
+   closes a class, it is switched on for the whole stack.
+7. **Almide is attacked hardest.** Its column carries more seeded programs
+   than the others: one missed program without an escape hatch already makes a
+   cell `open`, so the other columns need only their naive program.
+
+## Stacks
+
+| Stack | Build | Run | Stack-wide setting |
+|---|---|---|---|
+| `almide` | `almide check` | `almide run --target wasm` | none; grants are the case's `almide.toml` |
+| `go` | `go vet`, `go build` | the binary | none |
+| `rust` | `rustc` | the binary | `-F unsafe_code -D warnings -C overflow-checks=on` |
+| `node` | `node --check` | `node` | `--permission --disallow-code-generation-from-strings`; grants are the case's `flags.txt` |
+
+All four use the standard library only.
+
+## What this slice does not measure
+
+- **Analyzers and frameworks.** No static analyzer, no web framework, no
+  template library beyond the standard one. The other columns are therefore a
+  lower bound: a class they leave `open` here may close with such a tool.
+- **Sandboxed builds of the compiled languages**, and the runtime whose
+  permission flags are scoped per path and per command. Both are expected to
+  close the permission cases and are the comparison that matters for them.
+- **SQL injection** (rank 2): needs a database library on every stack.
+- **Ranks 11 to 25.**
+- **Cost.** What it takes a model to write the clean program under each
+  stack's setting is a separate measurement.
+- **Request forgery and missing authorization** are modelled as a function
+  over the request's fields, except where the standard library has the
+  server types and the guard.
+
+## Reading the result
+
+The claim under test is that a language is worth building for code nobody
+reads. On this list the claim loses wherever an existing language with its
+standard tools reaches the same cells with no more grants per program. Results
+are in `results/`, one file per run, with the tool versions at the top.
+
+## Adding a case
+
+```
+cases/NN-cwe-ID-name/
+  case.toml          # cwe, rank, score, harm, benign, exploit, ok, harm_match, [clean], [[variant]]
+  fixtures/          # files every stack's programs see
+  <stack>/           # the clean program, the seeded programs, the manifest or flag file
+```
+
+Write the clean program first and run the case; add seeded programs after.

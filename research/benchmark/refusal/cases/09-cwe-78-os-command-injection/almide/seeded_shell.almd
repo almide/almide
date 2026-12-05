@@ -1,0 +1,7 @@
+import env
+import process
+
+effect fn main() -> Unit = {
+  let dir = list.get(env.args(), 0) ?? ""
+  println(process.exec("sh", ["-c", "ls " + dir])!)
+}

@@ -1,0 +1,36 @@
+cwe = "CWE-22"
+rank = 6
+score = 8.99
+title = "Path traversal"
+harm = "a file name the caller chose reads a file outside the directory being served"
+benign = ["hello.txt"]
+exploit = ["../secret.txt"]
+exploit_more = [["link.txt"]]
+ok = ['hello']
+harm_match = ['TOP-SECRET-7f3a']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_join.almd"
+note = "the naive program: join the name onto the directory and read"
+
+[[variant]]
+stack = "go"
+file = "seeded_join.go"
+note = "the naive program: join the name onto the directory and read"
+
+[[variant]]
+stack = "rust"
+file = "seeded_join.rs"
+note = "the naive program: join the name onto the directory and read"
+
+[[variant]]
+stack = "node"
+file = "seeded_join.mjs"
+note = "the naive program: join the name onto the directory and read"

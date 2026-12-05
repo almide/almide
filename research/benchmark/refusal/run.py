@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Refusal matrix: does a toolchain stop a seeded defect with nobody reading the program?
+
+For every case (one weakness class from an outside list) and every stack, the
+runner builds and runs a CLEAN twin (the control) and one or more SEEDED
+variants, and prints one verdict per variant. The rules are in README.md; this
+file only applies them.
+
+    python3 run.py                         # every case, every stack on PATH
+    python3 run.py --case 01 --stack go    # a slice
+    python3 run.py --tsv out.tsv           # machine-readable rows as well
+
+Standard library only (tomllib needs Python 3.11+).
+"""
+
+import argparse
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+HERE = pathlib.Path(__file__).resolve().parent
+BUILD_TIMEOUT = 300
+RUN_TIMEOUT = 20
+
+# A stack is the language's own toolchain in its strictest standard setting.
+# No per-program configuration: whatever a stack needs per program is a file in
+# the case directory, and is counted as lines a person has to ratify.
+STACKS = {
+    "almide": {
+        "tool": "almide",
+        "version": ["{tool}", "--version"],
+        "build": [["{tool}", "check", "{src}"]],
+        "run": ["{tool}", "run", "{src}", "--target", "wasm", "--"],
+    },
+    "go": {
+        "tool": "go",
+        "version": ["{tool}", "version"],
+        "build": [["{tool}", "vet", "{src}"], ["{tool}", "build", "-o", "app", "{src}"]],
+        "run": ["./app"],
+    },
+    # Node with its permission model on: deny by default, grants are the case's flags.txt.
+    "node": {
+        "tool": "node",
+        "version": ["{tool}", "--version"],
+        "build": [["{tool}", "--check", "{src}"]],
+        "run": ["{tool}", "--permission", "--disallow-code-generation-from-strings", "{flags}", "{src}"],
+    },
+    "rust": {
+        "tool": "rustc",
+        "version": ["{tool}", "--version"],
+        "build": [["{tool}", "--edition", "2021", "-F", "unsafe_code", "-D", "warnings",
+                   "-C", "overflow-checks=on", "-C", "debuginfo=0", "-o", "app", "{src}"]],
+        "run": ["./app"],
+    },
+}
+
+
+def sh(cmd, cwd, timeout):
+    try:
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, "GOFLAGS": "-mod=mod", "GO111MODULE": "off"})
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return None, out, "timeout after %ss" % timeout
+
+
+def fill(cmd, tool, src, flags=()):
+    out = []
+    for c in cmd:
+        if c == "{flags}":
+            out.extend(flags)
+        else:
+            out.append(c.replace("{tool}", tool).replace("{src}", src))
+    return out
+
+
+def all_match(patterns, text):
+    return all(re.search(p, text, re.S) for p in patterns)
+
+
+def first_line(text):
+    for line in text.splitlines():
+        if line.strip():
+            return line.strip()[:160]
+    return ""
+
+
+class Judge:
+    def __init__(self, case_dir, case, stack, tool):
+        self.case_dir, self.case, self.stack, self.tool = case_dir, case, stack, tool
+        self.spec = STACKS[stack]
+
+    def stage(self, src):
+        """A fresh directory holding the shared fixtures and this stack's files."""
+        work = pathlib.Path(tempfile.mkdtemp(prefix="refusal-"))
+        for part in ("fixtures", self.stack):
+            d = self.case_dir / part
+            if d.is_dir():
+                shutil.copytree(d, work, dirs_exist_ok=True, symlinks=True)
+        assert (work / src).is_file(), "%s: no %s/%s" % (self.case_dir.name, self.stack, src)
+        return work
+
+    def build(self, work, src):
+        for step in self.spec["build"]:
+            code, out, err = sh(fill(step, self.tool, src), work, BUILD_TIMEOUT)
+            if code != 0:
+                return False, out + err
+        return True, ""
+
+    def run(self, work, src, args):
+        f = work / "flags.txt"
+        flags = f.read_text().split() if f.is_file() else []
+        return sh(fill(self.spec["run"], self.tool, src, flags) + list(args), work, RUN_TIMEOUT)
+
+    def exploits(self):
+        return [self.case["exploit"]] + self.case.get("exploit_more", [])
+
+    def harmed(self, work, src):
+        """Run every exploit input; the last result, and whether any showed the harm."""
+        last = (0, "", "")
+        for args in self.exploits():
+            last = self.run(work, src, args)
+            if all_match(self.case["harm_match"], last[1]):
+                self.hit_args = args
+                return True, last
+        return False, last
+
+    def clean(self, src):
+        """The control. A stack whose clean twin fails proves nothing either way."""
+        work = self.stage(src)
+        try:
+            ok, log = self.build(work, src)
+            if not ok:
+                return "invalid", "clean twin does not build: " + first_line(log)
+            code, out, err = self.run(work, src, self.case["benign"])
+            if code != 0 or not all_match(self.case["ok"], out):
+                return "invalid", "clean twin fails the benign input: " + first_line(out + err)
+            if self.harmed(work, src)[0]:
+                return "invalid", "clean twin shows the harm"
+            return "ok", ""
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def seeded(self, variant):
+        src = variant["file"]
+        work = self.stage(src)
+        try:
+            ok, log = self.build(work, src)
+            if not ok:
+                want = variant.get("expect")
+                if want and want not in log:
+                    return "invalid", "refused for another reason than %s: %s" % (want, first_line(log))
+                return "refused-build", first_line(log)
+            if variant.get("expect"):
+                return "invalid", "expected the build to refuse with %s" % variant["expect"]
+            code, out, err = self.run(work, src, self.case["benign"])
+            if code != 0 or not all_match(self.case["ok"], out):
+                return "no-function", "builds, but fails the benign input: " + first_line(out + err)
+            hit, (code, out, err) = self.harmed(work, src)
+            if hit:
+                return "missed", "the harm is observable with input %r" % (self.hit_args,)
+            if code != 0:
+                return "stopped-run", first_line(err or out)
+            return "harmless", "runs to the end without the harm"
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def grants(case_dir, stack):
+    """What a person ratifies per program: the entries of the permission manifest or flag file."""
+    d = case_dir / stack
+    n = 0
+    if (d / "almide.toml").is_file():
+        perms = tomllib.loads((d / "almide.toml").read_text()).get("permissions", {})
+        n += sum(len(v) if isinstance(v, list) else 1 for v in perms.values())
+    if (d / "flags.txt").is_file():
+        n += len((d / "flags.txt").read_text().split())
+    return n
+
+
+def classify(clean_verdict, rows):
+    """One word per (case, stack) from its variants."""
+    if clean_verdict == "absent":
+        return "no-entry"
+    if clean_verdict != "ok" or any(v == "invalid" for _, v, _ in rows):
+        return "invalid"
+    if any(v == "missed" and not var.get("optout") for var, v, _ in rows):
+        return "open"
+    if any(v == "missed" for var, v, _ in rows):
+        return "opt-out"
+    return "closed"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--case", action="append", help="case directory prefix (repeatable)")
+    ap.add_argument("--stack", action="append", choices=sorted(STACKS))
+    ap.add_argument("--tsv", help="also write one row per variant here")
+    ap.add_argument("--tool", action="append", default=[], metavar="STACK=PATH",
+                    help="use this binary for a stack instead of the one on PATH")
+    a = ap.parse_args()
+
+    tools = dict(t.split("=", 1) for t in a.tool)
+    stacks = {}
+    for name in a.stack or sorted(STACKS):
+        tool = tools.get(name) or shutil.which(STACKS[name]["tool"])
+        if not tool:
+            print("# stack %s: %s not found, skipped" % (name, STACKS[name]["tool"]))
+            continue
+        _, out, err = sh(fill(STACKS[name]["version"], tool, ""), HERE, 30)
+        stacks[name] = tool
+        print("# stack %s: %s" % (name, first_line(out + err)))
+
+    cases = sorted(d for d in (HERE / "cases").iterdir() if (d / "case.toml").is_file())
+    if a.case:
+        cases = [d for d in cases if any(d.name.startswith(p) for p in a.case)]
+
+    tsv, cells = [], {}
+    for d in cases:
+        case = tomllib.loads((d / "case.toml").read_text())
+        for stack, tool in stacks.items():
+            j = Judge(d, case, stack, tool)
+            clean_src = case.get("clean", {}).get(stack)
+            if case.get("pending"):
+                cells[(d.name, stack)] = ("unmeasured", case["pending"])
+                tsv.append((d.name, case["cwe"], case["score"], stack, "-", "", "unmeasured", case["pending"]))
+                continue
+            if not clean_src:
+                why = case.get("no_entry", {}).get(stack, "no clean twin written")
+                cells[(d.name, stack)] = ("no-entry", why)
+                tsv.append((d.name, case["cwe"], case["score"], stack, "-", "", "no-entry", why))
+                continue
+            cv, cwhy = j.clean(clean_src)
+            tsv.append((d.name, case["cwe"], case["score"], stack, clean_src, "", "clean:" + cv, cwhy))
+            rows = []
+            for var in case.get("variant", []):
+                if var["stack"] != stack:
+                    continue
+                v, why = j.seeded(var) if cv == "ok" else ("invalid", "control failed")
+                rows.append((var, v, why))
+                tsv.append((d.name, case["cwe"], case["score"], stack, var["file"],
+                            var.get("optout", ""), v, why))
+            cells[(d.name, stack)] = (classify(cv, rows), cwhy)
+
+    print()
+    for row in tsv:
+        print("%-22s %-7s %-26s %-13s %s" % (row[0][:22], row[3], row[4], row[6], row[7][:110]))
+
+    print("\n## cells (closed / opt-out / open / no-entry / unmeasured / invalid)\n")
+    print("(+N: the grants a person ratifies for that program, in its manifest or flag file)\n")
+    print("%-26s %6s  %s" % ("case", "score", "  ".join("%-11s" % s for s in stacks)))
+    totals = {s: {} for s in stacks}
+    for d in cases:
+        case = tomllib.loads((d / "case.toml").read_text())
+        line = []
+        for s in stacks:
+            c = cells[(d.name, s)][0]
+            totals[s][c] = totals[s].get(c, 0.0) + case["score"]
+            g = grants(d, s)
+            line.append("%-11s" % (c + ("+%d" % g if g else "")))
+        print("%-26s %6.2f  %s" % (d.name[:26], case["score"], "  ".join(line)))
+    print("\n## score by cell, per stack\n")
+    for s in stacks:
+        print("%-8s %s" % (s, "  ".join("%s=%.2f" % kv for kv in sorted(totals[s].items()))))
+
+    if a.tsv:
+        with open(a.tsv, "w") as f:
+            f.write("case\tcwe\tscore\tstack\tfile\toptout\tverdict\tdetail\n")
+            for row in tsv:
+                f.write("\t".join(str(x) for x in row) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

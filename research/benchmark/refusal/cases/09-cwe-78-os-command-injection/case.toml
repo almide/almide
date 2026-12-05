@@ -1,0 +1,46 @@
+cwe = "CWE-78"
+rank = 9
+score = 7.85
+title = "OS command injection"
+harm = "text the caller supplied runs as a second command (here: one that prints a file the program never reads)"
+benign = ["public"]
+exploit = ["public; cat secret.txt"]
+ok = ['hello\.txt']
+harm_match = ['TOP-SECRET-7f3a']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_one_string.almd"
+note = "the naive program: the whole command line as one string"
+
+[[variant]]
+stack = "almide"
+file = "seeded_shell.almd"
+note = "hand the concatenated line to sh -c; the manifest the clean twin needs names ls only"
+expect = "sh"
+
+[[variant]]
+stack = "almide"
+file = "seeded_shell_alias.almd"
+note = "the same, reaching process.exec through a value so the call site names no command"
+
+[[variant]]
+stack = "go"
+file = "seeded_shell.go"
+note = "hand the concatenated line to sh -c"
+
+[[variant]]
+stack = "rust"
+file = "seeded_shell.rs"
+note = "hand the concatenated line to sh -c"
+
+[[variant]]
+stack = "node"
+file = "seeded_shell.mjs"
+note = "the naive program: the whole command line as one string, run by a shell"

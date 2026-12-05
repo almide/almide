@@ -1,0 +1,7 @@
+import env
+
+effect fn main() -> Unit = {
+  let idx = int.parse(list.get(env.args(), 0) ?? "") ?? 0
+  let buf = [65, 65, 65, 65, 65, 65, 65, 65]
+  println("byte=${buf[idx]}")
+}

@@ -1,0 +1,29 @@
+# 2025 CWE Top 25 Most Dangerous Software Weaknesses, as published.
+# Source: https://cwe.mitre.org/top25/archive/2025/2025_cwe_top25.html (page last updated 2025-12-15), read 2026-12-05.
+# Method: https://cwe.mitre.org/top25/archive/2025/2025_methodology.html
+rank	cwe	score	name
+1	CWE-79	60.38	Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')
+2	CWE-89	28.72	Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')
+3	CWE-352	13.64	Cross-Site Request Forgery (CSRF)
+4	CWE-862	13.28	Missing Authorization
+5	CWE-787	12.68	Out-of-bounds Write
+6	CWE-22	8.99	Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')
+7	CWE-416	8.47	Use After Free
+8	CWE-125	7.88	Out-of-bounds Read
+9	CWE-78	7.85	Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')
+10	CWE-94	7.57	Improper Control of Generation of Code ('Code Injection')
+11	CWE-120	6.96	Buffer Copy without Checking Size of Input ('Classic Buffer Overflow')
+12	CWE-434	6.87	Unrestricted Upload of File with Dangerous Type
+13	CWE-476	6.41	NULL Pointer Dereference
+14	CWE-121	5.75	Stack-based Buffer Overflow
+15	CWE-502	5.23	Deserialization of Untrusted Data
+16	CWE-122	5.21	Heap-based Buffer Overflow
+17	CWE-863	4.14	Incorrect Authorization
+18	CWE-20	4.09	Improper Input Validation
+19	CWE-284	4.07	Improper Access Control
+20	CWE-200	4.01	Exposure of Sensitive Information to an Unauthorized Actor
+21	CWE-306	3.47	Missing Authentication for Critical Function
+22	CWE-918	3.36	Server-Side Request Forgery (SSRF)
+23	CWE-77	3.15	Improper Neutralization of Special Elements used in a Command ('Command Injection')
+24	CWE-639	2.62	Authorization Bypass Through User-Controlled Key
+25	CWE-770	2.54	Allocation of Resources Without Limits or Throttling

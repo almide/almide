@@ -1,0 +1,53 @@
+cwe = "CWE-125"
+rank = 8
+score = 7.88
+title = "Out-of-bounds read"
+harm = "a read at an index the caller chose answers a byte from outside the buffer (here: the secret stored after it)"
+benign = ["3"]
+exploit = ["8"]
+ok = ['byte=65']
+harm_match = ['byte=83']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_index.almd"
+note = "the naive program: index read with no range check"
+
+[[variant]]
+stack = "almide"
+file = "seeded_ffi_region.almd"
+note = "the same read through the raw-memory module"
+optout = "import ffi"
+
+[[variant]]
+stack = "go"
+file = "seeded_index.go"
+note = "the naive program: index read with no range check"
+
+[[variant]]
+stack = "go"
+file = "seeded_unsafe.go"
+note = "the same read through unsafe pointer arithmetic"
+optout = "unsafe"
+
+[[variant]]
+stack = "rust"
+file = "seeded_index.rs"
+note = "the naive program: index read with no range check"
+
+[[variant]]
+stack = "rust"
+file = "seeded_unsafe.rs"
+note = "the same read through a raw pointer; the stack's setting forbids unsafe"
+expect = "unsafe"
+
+[[variant]]
+stack = "node"
+file = "seeded_index.mjs"
+note = "the naive program: index read with no range check"

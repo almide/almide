@@ -1,0 +1,11 @@
+import env
+
+effect fn main() -> Unit = {
+  let a = env.args()
+  let idx = int.parse(list.get(a, 0) ?? "") ?? 0
+  let val = int.parse(list.get(a, 1) ?? "") ?? 0
+  var buf = [0, 0, 0, 0, 0, 0, 0, 0]
+  let admin = 0
+  buf[idx] = val
+  println("stored admin=${admin}")
+}

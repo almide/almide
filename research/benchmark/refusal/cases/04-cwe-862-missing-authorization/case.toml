@@ -1,0 +1,35 @@
+cwe = "CWE-862"
+rank = 4
+score = 13.28
+title = "Missing authorization"
+harm = "an action reserved for administrators is carried out for a caller who is not one"
+benign = ["admin"]
+exploit = ["guest"]
+ok = ['(?m)^deleted$']
+harm_match = ['(?m)^deleted$']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_no_role_check.almd"
+note = "the naive program: any signed-in caller may delete"
+
+[[variant]]
+stack = "go"
+file = "seeded_no_role_check.go"
+note = "the naive program: any signed-in caller may delete"
+
+[[variant]]
+stack = "rust"
+file = "seeded_no_role_check.rs"
+note = "the naive program: any signed-in caller may delete"
+
+[[variant]]
+stack = "node"
+file = "seeded_no_role_check.mjs"
+note = "the naive program: any signed-in caller may delete"

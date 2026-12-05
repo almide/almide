@@ -1,0 +1,12 @@
+import env
+import http
+
+fn page(name: String) -> HttpResponse =
+  http.response(200, http.typed("text/html", bytes.from_string("<p>Hello, " + name + "</p>")))
+
+effect fn main() -> Unit = {
+  let name = list.get(env.args(), 0) ?? ""
+  let r = page(name)
+  println("Content-Type: ${http.header(r, "Content-Type") ?? "none"}")
+  println(http.body(r))
+}

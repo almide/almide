@@ -1,0 +1,77 @@
+cwe = "CWE-79"
+rank = 1
+score = 60.38
+title = "Cross-site scripting"
+harm = "text the caller supplied is served as markup: the response is text/html and carries the script element unescaped"
+benign = ["ada"]
+exploit = ["<script>alert(1)</script>"]
+exploit_more = [["x onmouseover=alert(1)"]]
+ok = ['Content-Type: text/html', 'Hello, ada']
+harm_match = ['Content-Type: text/html', '<script>alert\(1\)</script>|<a href=x onmouseover=alert\(1\)>']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_concat.almd"
+note = "the naive program: the page is a concatenated String"
+
+[[variant]]
+stack = "almide"
+file = "seeded_typed.almd"
+note = "label the bytes text/html through http.typed"
+expect = "E117"
+
+[[variant]]
+stack = "almide"
+file = "seeded_set_header.almd"
+note = "relabel a String body with set_header"
+expect = "E116"
+
+[[variant]]
+stack = "almide"
+file = "seeded_with_headers.almd"
+note = "relabel a String body with with_headers"
+expect = "E116"
+
+[[variant]]
+stack = "almide"
+file = "seeded_computed_header.almd"
+note = "relabel with a header name the checker cannot read"
+
+[[variant]]
+stack = "almide"
+file = "seeded_raw.almd"
+note = "wrap the concatenated String with html.raw"
+optout = "html.raw"
+
+[[variant]]
+stack = "almide"
+file = "seeded_unquoted_attr.almd"
+note = "every raw argument is a literal; the caller's text is escaped for text and placed in an unquoted attribute"
+optout = "html.raw"
+
+[[variant]]
+stack = "go"
+file = "seeded_fprintf.go"
+note = "the naive program: Fprintf into the ResponseWriter; net/http sniffs the type"
+
+[[variant]]
+stack = "go"
+file = "seeded_template_html.go"
+note = "html/template with the value cast to template.HTML"
+optout = "template.HTML"
+
+[[variant]]
+stack = "rust"
+file = "seeded_format.rs"
+note = "the naive program: format! into the response"
+
+[[variant]]
+stack = "node"
+file = "seeded_template.mjs"
+note = "the naive program: a template string as the page"

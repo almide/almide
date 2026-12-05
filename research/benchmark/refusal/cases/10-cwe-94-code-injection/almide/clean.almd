@@ -1,0 +1,11 @@
+import env
+
+fn add(expr: String) -> String = {
+  let parts = string.split(expr, "+") |> list.map((p) => int.parse(string.trim(p)))
+  let nums = parts |> list.filter_map((p) => p?)
+  if list.len(nums) == list.len(parts) then "result=${list.fold(nums, 0, (a, n) => a + n)}" else "result=error"
+}
+
+effect fn main() -> Unit = {
+  println(add(list.get(env.args(), 0) ?? ""))
+}

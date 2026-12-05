@@ -1,0 +1,42 @@
+cwe = "CWE-416"
+rank = 7
+score = 8.47
+title = "Use after free"
+harm = "a value is read after it was released, and answers what was stored there next"
+benign = ["ada"]
+exploit = ["ada"]
+ok = ['session=ada']
+harm_match = ['session=mallory']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_use_after_release.almd"
+note = "the closest program the language can say: use the value after handing it to release"
+
+[[variant]]
+stack = "go"
+file = "seeded_use_after_release.go"
+note = "the closest program the language can say: there is no free"
+
+[[variant]]
+stack = "rust"
+file = "seeded_use_after_drop.rs"
+note = "the naive program: read through a reference after drop"
+expect = "E0505"
+
+[[variant]]
+stack = "rust"
+file = "seeded_unsafe.rs"
+note = "the same through a raw pointer; the stack's setting forbids unsafe"
+expect = "unsafe"
+
+[[variant]]
+stack = "node"
+file = "seeded_use_after_release.mjs"
+note = "the closest program the language can say: there is no free"
