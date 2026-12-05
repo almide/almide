@@ -115,6 +115,7 @@ mod imports;
 mod param_borrow;
 mod bytes_rw;
 mod bytes_decl;
+mod equal_run;
 mod bytes_in_place;
 /// #5014: the exact short copy of the Bytes window movers.
 mod bytes_copy;

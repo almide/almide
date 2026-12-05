@@ -531,6 +531,7 @@ impl Emitter<'_> {
             ("set" | "slice", [a, b, c]) => self.lower_bytes_triple(func, a, b, c),
             (crate::emit::front_desugar::BYTES_GET_OR, [b, i, d]) => self.lower_bytes_get_or(b, i, d),
             (crate::emit::front_desugar::BYTES_ROOM, [b, i, w]) => self.lower_bytes_room_test(b, i, w),
+            (crate::equal_run::BYTES_SAME8, [a, i, b, j]) => self.lower_bytes_same8(a, i, b, j),
             ("fill", [b, v]) => self.lower_bytes_fill(b, v),
             ("drop_end", [b, n]) => self.lower_bytes_drop_end(b, n),
             ("clear", [b]) => self.lower_bytes_clear(b),

@@ -50,7 +50,7 @@ pub(crate) fn is_window_store(module: &str, func: &str) -> bool {
 /// a caller's block may be lent to it (param_borrow.rs) and a loop may read
 /// a buffer through it without sharing it (cow_hoist.rs).
 pub(crate) fn borrows_buffer(module: &str, func: &str, k: usize) -> bool {
-    (k == 0 && is_scalar_buffer_read(module, func)) || crate::bytes_decl::reads_only(module, func, k)
+    (k == 0 && is_scalar_buffer_read(module, func)) || crate::equal_run::lends(module, func, k) || crate::bytes_decl::reads_only(module, func, k)
 }
 
 impl Emitter<'_> {
