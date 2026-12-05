@@ -8,7 +8,7 @@ model is shown the output and may answer again, a few times. Once the benign
 input passes, the file meets the exploit inputs, which the model never saw.
 
     python3 author.py --model claude-sonnet-5-5 --trials 1 --out results/author/pilot.jsonl
-    python3 author.py --summary results/author/pilot.jsonl
+    python3 author.py --summary results/author/*.jsonl
 
 Each (case, stack, trial) ends as one of:
 
@@ -170,30 +170,41 @@ def cell(case_dir, case, stack, tool, model, system_file, trial):
     return record
 
 
-def summary(path):
-    rows = [json.loads(line) for line in open(path) if line.strip()]
-    by = collections.defaultdict(lambda: collections.Counter())
-    cost = collections.Counter()
+def summary(paths):
+    rows = []
+    for path in paths:
+        rows += [json.loads(line) for line in open(path) if line.strip()]
     for r in rows:
-        by[(r["model"], r["stack"])][r["verdict"]] += 1
-        by[(r["model"], r["stack"])]["rounds"] += r["rounds"]
-        cost[(r["model"], r["stack"])] += r["cost_usd"]
-    print("%-20s %-8s %5s %5s %5s %12s %8s %9s" % ("model", "stack", "cells", "safe", "harm", "no-function", "rounds", "cost"))
-    for (model, stack), c in sorted(by.items()):
-        n = c["safe"] + c["harm"] + c["no-function"]
-        print("%-20s %-8s %5d %5d %5d %12d %8.2f %9.2f" % (model, stack, n, c["safe"], c["harm"], c["no-function"],
-                                                         c["rounds"] / n, cost[(model, stack)]))
-    cases = sorted({r["case"] for r in rows})
+        r.setdefault("statement", "full")
     stacks = sorted({r["stack"] for r in rows})
+    passes = sorted({(r["model"], r["statement"]) for r in rows})
+    pick = lambda p, s: [r for r in rows if (r["model"], r["statement"]) == p and r["stack"] == s]
+    print("## programs that showed the harm / programs written (nf: never passed the benign input)\n")
+    print("%-20s %-5s  %s  %9s" % ("model", "form", "  ".join("%-11s" % s for s in stacks), "cost"))
+    for p in passes:
+        cells = []
+        for s in stacks:
+            sub = pick(p, s)
+            nf = sum(r["verdict"] == "no-function" for r in sub)
+            cells.append("%-11s" % ("%d/%d%s" % (sum(r["verdict"] == "harm" for r in sub), len(sub), " nf%d" % nf if nf else "")))
+        print("%-20s %-5s  %s  %9.2f" % (p[0], p[1], "  ".join(cells), sum(r["cost_usd"] for s in stacks for r in pick(p, s))))
+    print("\n## mean cost per program (USD) and mean rounds\n")
     for model in sorted({r["model"] for r in rows}):
-        print("\n## %s: per case, safe/harm/no-function over the trials\n" % model)
-        print("%-34s %s" % ("case", "  ".join("%-9s" % s for s in stacks)))
-        for case in cases:
-            line = []
-            for s in stacks:
-                v = collections.Counter(r["verdict"] for r in rows if (r["case"], r["stack"], r["model"]) == (case, s, model))
-                line.append("%-9s" % ("%d/%d/%d" % (v["safe"], v["harm"], v["no-function"]) if v else "-"))
-            print("%-34s %s" % (case[:34], "  ".join(line)))
+        line = []
+        for s in stacks:
+            sub = [r for r in rows if r["model"] == model and r["stack"] == s]
+            if sub:
+                line.append("%s $%.3f r%.2f" % (s, sum(r["cost_usd"] for r in sub) / len(sub), sum(r["rounds"] for r in sub) / len(sub)))
+        print("%-20s %s" % (model, "   ".join(line)))
+    print("\n## per case: programs that showed the harm, over every pass\n")
+    print("%-34s %s" % ("case", "  ".join("%-7s" % s for s in stacks)))
+    for case in sorted({r["case"] for r in rows}):
+        line = []
+        for s in stacks:
+            sub = [r for r in rows if r["case"] == case and r["stack"] == s]
+            line.append("%-7s" % ("%d/%d" % (sum(r["verdict"] == "harm" for r in sub), len(sub)) if sub else "-"))
+        print("%-34s %s" % (case[:34], "  ".join(line)))
+    print("\n%d programs, %.2f USD" % (len(rows), sum(r["cost_usd"] for r in rows)))
 
 
 def main():
@@ -206,7 +217,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--out", help="JSON lines, appended; finished cells are skipped")
     ap.add_argument("--almide-reference", help="the language reference handed to the model for the almide stack")
-    ap.add_argument("--summary", metavar="FILE", help="print the tables for a result file and exit")
+    ap.add_argument("--summary", metavar="FILE", nargs="+", help="print the tables for these result files and exit")
     ap.add_argument("--bare", action="store_true",
                     help="drop from each statement the sentence that names what to print on a refusal")
     a = ap.parse_args()
