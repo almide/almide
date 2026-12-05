@@ -1,6 +1,6 @@
-# ADR-0041: A dependency with no grant of its own reaches nothing — where a project writes `[permissions]`, what a dependency may use is written for that dependency
+# ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1 was ruled by the owner on 2026-12-05. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1 and D2 were ruled by the owner on 2026-12-05. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -26,7 +26,7 @@ A second set of runs asked what a permission can say at all: nine sentences, eac
 
 A permission states **who** (the project, a dependency, later a test or a function), **what** (the fifteen categories) and **where** (a directory, a host, a variable's name, a command, a store). A value written in the source is judged before the program runs; a value computed at run time is judged when it is used, with the same message. A sentence that joins the first and the third, "this dependency may fetch from this host only", is one none of the tools run could say.
 
-Only D1 below is ruled. The rest of this direction is the list under [Open](#open).
+D1 and D2 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -46,22 +46,55 @@ fetcher = { git = "…", allow = ["Net.fetch"] }     # fetches, and nothing else
 With this manifest the build is refused if `shouty` writes a file, and the refusal is lifted by writing a grant for `shouty`, in the one place a reader of the manifest looks.
 
 - A dependency that reaches no capability needs no line.
-- `allow` on the dependency's entry is the spelling the question was put in. The spelling is not ruled apart from that; Open 4 and Open 5 may change it.
+- `allow` on the dependency's entry is the spelling the question was put in. The spelling is not ruled apart from that; D2's measurement and Open 5 may change it.
 - A project with no `[permissions]` is not checked, as today. Whether that stays is Open 9.
 
 **Why.** "Nothing was written, so everything is allowed" is the reading #4101 removed from `allow = []`. A default that grants has to be noticed to be narrowed, and the reader this language is built for does not notice what is absent. Of the tools surveyed, the one whose unit is closest (a component and its dependency components) has the same default.
 
 **Measured cost.** Outside this repository's test fixtures, the organisation has three manifests with `[permissions]`; one of them has a dependency (`porta`, with `porta_sandbox`). That dependency declares `@extern` functions, so it counts as every category and needs a grant of all of them (Open 6).
 
+### D2 — a category that has a place is granted with its place (○ 2026-12-05)
+
+A grant of a category that has a place states the place. A manifest that grants such a category and writes no place for it is refused before anything is built. "Every place" is something a manifest writes, as `"*"`; it is never what silence means.
+
+| Category | Its place |
+|---|---|
+| `FS.read`, `FS.write` | directories, one list for reading and one for writing |
+| `Net.fetch` | hosts |
+| `Env.read`, `Env.write` | variable names |
+| `Proc` | commands (today's `proc`) |
+
+`Time`, `Rand`, `Fan`, `Abort` and the three `IO` leaves have no place. `KV` is Open 13.
+
+```toml
+[permissions]
+allow = ["IO.stdout", "FS.read", "Net.fetch"]
+fs    = { read = ["./data"] }
+net   = ["api.example.com:443"]     # every host would be net = ["*"]
+```
+
+Without the `fs` and `net` lines this manifest is refused, and the refusal prints the line to write, its `"*"` form included.
+
+- The rule holds for a dependency's grant as it holds for `[permissions]`, so a dependency's grant takes places as well as categories. "This dependency may fetch from this host only" is written on the dependency's entry.
+- The keys' spelling above is provisional. Which form a model writes correctly is measured before it is fixed (`research/grammar-lab/`); the rule does not depend on the spelling.
+- Still open under D2: the place of `Net.listen` (an address and a port); what `env` says of `args` and `process.pid`, which carry `Env.read` and have no name; a value computed at run time (Open 7).
+
+**Why.** D1's reason, one level down. Today `allow = ["FS.read", "Net.fetch", "Env.read"]` with no place reads every path, fetches from every host and reads every variable, and prints nothing; only `Proc` with no `proc` list warns. Of the tools run, one treats a flag with no value as every place; one requires the value and spells every place `*`; one takes each directory by its own flag.
+
+**Measured cost.** `fs` absent has meant every path, and `Proc` with no `proc` list a warning; both become refusals, so this is a dialect entry, and `almide init` writes the keys. In the organisation, `porta`'s root manifest needs three lines (`fs`, `net`, `env`) and one of its examples one. In this repository about a hundred files under `tests/` and `docs/` write a `[permissions]` table (74 and 31).
+
 ## Alternatives
 
 - **A dependency inherits the project's set unless a narrower one is written for it.** This is today's behaviour with an opt-in on top. Rejected by D1: a dependency added without a second thought holds everything the application holds.
 - **A dependency states its own grant in its own manifest.** Rejected: the party being bounded would be writing the bound. A dependency stating what it *asks for*, which the root must still grant, is a different thing and is Open 10.
 - **Refuse at run time, per package.** The one tool run that separates packages does this. It cannot be the only bound here: the refusal comes after other effects of the same run have happened, and nothing is known before the program starts.
+- **A category with no place means every place, with a warning** (what `proc` does today). Rejected by D2: the reader of generated code does not see warnings.
+- **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 
 ## Consequences
 
 - Adding a dependency that performs any effect is a manifest edit. The edit is the review.
+- A manifest states every place its program may touch, or states `"*"`. A search for `"*"` finds every unbounded grant of a project and of its dependencies.
 - A grant for a dependency that brings native code lists every category, and grows when a category is added: the dialect entry of 2026-12-03 for `KV` already asks this of a project's own `allow`. Open 6.
 - `[permissions] native` and a dependency's grant say two things about one package (it may bring foreign code; it may use these categories). Both stay required until Open 6 is ruled.
 
@@ -71,8 +104,8 @@ Each is a question for the owner. The order is the order they are put.
 
 1. **What is charged to a dependency**: the calls written in its own source, or everything those calls reach (a callback the application hands it, a second dependency it calls). ADR-0026 D1 charges a closure's set to the site that hands the closure over.
 2. **A dependency of a dependency**: named by the root manifest (as `[permissions] native` names a package by its origin), or handed down by the dependency between.
-3. **Places**: a key for hosts (`net`) and for environment variable names (`env`), and `fs` split into what may be read and what may be written. What a category granted with no place means: every place, as `fs` and `proc` read today, or a refusal until the place is written.
-4. **The same keys for a dependency**: whether a dependency's grant takes places as well as categories.
+3. **Places**: ruled, D2. What stays open is listed there.
+4. **The same keys for a dependency**: ruled, D2.
 5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file").
 6. **Foreign code**: one word for "every category" for a package that brings native code, or the native grant standing for it.
 7. **A value computed at run time**: refused at run time with the message the build would have printed (as `fs` does), or refused at build time unless the value is written in the source (as `proc` does).
@@ -87,6 +120,8 @@ Each is a question for the owner. The order is the order they are put.
 ## Falsifier
 
 D1 is withdrawn if the refusal is answered by copying. Measured over the organisation's manifests once D1 is enforced: if more than half of the grants written for dependencies equal the project's own `allow`, the default produced a copied line and no review, and the unit or the default is wrong.
+
+D2 is withdrawn on the same measure: if more than half of the place lists written are `"*"`, the rule produced a ritual line, and what a place can say is too little for what programs do.
 
 ## References
 
