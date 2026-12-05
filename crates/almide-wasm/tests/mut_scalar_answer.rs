@@ -7,6 +7,12 @@
 //! could be read stale, written by the wrong activation, or left out of a
 //! path — each run on the wasm leg and on the interpreter and pinned to the
 //! text the released compiler's tuple form printed.
+//!
+//! Since src/mut_inline.rs a site under a loop is written out in the loop
+//! and never reaches this form, so every case is emitted TWICE: as shipped,
+//! and with the calls kept (`emit_keeping_mut_calls`) — the form a site
+//! takes when the fn is not admitted there (a `guard`, recursion, a large
+//! body). The counts below are of the kept form.
 
 mod harness;
 use harness::run_wasm;
@@ -14,13 +20,15 @@ use harness::run_wasm;
 fn check(name: &str, src: &str, expected: &str) {
     let file = format!("{name}.almd");
     let ir = almide_spine::s5::lower_to_ir(&file, src).expect("lowers");
-    let bytes = almide_wasm::emit_program(&ir).expect("emits");
-    let run = run_wasm(&bytes).expect("runs");
-    assert_eq!(run.exit, 0, "{name}: wasm exited {}: {}", run.exit, run.stderr);
     let interp = almide_spine::s5::run_file(&file, src).expect("interp runs");
     assert_eq!(interp.exit, 0, "{name}: oracle run failed: {}", interp.stderr);
-    assert_eq!(run.stdout, interp.stdout, "{name}: wasm and the interpreter disagree");
-    assert_eq!(run.stdout, expected, "{name}: both legs agree on the wrong text");
+    let forms = [("as shipped", almide_wasm::emit_program(&ir)), ("calls kept", almide_wasm::emit_keeping_mut_calls(&ir))];
+    for (form, bytes) in forms {
+        let run = run_wasm(&bytes.expect("emits")).expect("runs");
+        assert_eq!(run.exit, 0, "{name} ({form}): wasm exited {}: {}", run.exit, run.stderr);
+        assert_eq!(run.stdout, interp.stdout, "{name} ({form}): wasm and the interpreter disagree");
+        assert_eq!(run.stdout, expected, "{name} ({form}): both legs agree on the wrong text");
+    }
 }
 
 const PUT: &str = r#"fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
@@ -57,7 +65,7 @@ fn a_mut_call_that_answers_a_scalar_allocates_nothing() {
     let _guard = almide_wasm::alloc_count::CountGuard::set();
     let count = |calls: usize, expected: &str| {
         let ir = almide_spine::s5::lower_to_ir("writer_loop.almd", &writer_loop(calls)).expect("lowers");
-        let bytes = almide_wasm::emit_program(&ir).expect("emits");
+        let bytes = almide_wasm::emit_keeping_mut_calls(&ir).expect("emits");
         let out = run_wasm(&bytes).expect("runs");
         assert_eq!((out.exit, out.stdout.as_str()), (0, expected), "{}", out.stderr);
         out.alloc_count.expect("counters")
@@ -302,7 +310,6 @@ fn a_module_level_buffer_and_the_register_stay_apart() {
 /// adapter; `drive_hidden` shows the in-place conversion answers the same.
 #[test]
 fn the_export_still_hands_the_host_a_tuple() {
-    use wasmtime::Val;
     let src = with_put(
         r#"fn fresh(n: Int) -> Bytes = bytes.zeros(n)
 
@@ -338,9 +345,14 @@ fn main() -> Unit = ()
 "#,
     );
     let ir = almide_spine::s5::lower_to_ir("answer_host.almd", &src).expect("lowers");
-    let bytes = almide_wasm::emit_program(&ir).expect("emits");
+    host_sees_a_tuple(&almide_wasm::emit_program(&ir).expect("emits"));
+    host_sees_a_tuple(&almide_wasm::emit_keeping_mut_calls(&ir).expect("emits"));
+}
+
+fn host_sees_a_tuple(bytes: &[u8]) {
+    use wasmtime::Val;
     let engine = wasmtime::Engine::default();
-    let module = wasmtime::Module::new(&engine, &bytes).expect("module");
+    let module = wasmtime::Module::new(&engine, bytes).expect("module");
     let mut linker = wasmtime::Linker::new(&engine);
     linker.define_unknown_imports_as_traps(&module).expect("imports");
     let mut store = wasmtime::Store::new(&engine, ());
@@ -367,7 +379,7 @@ fn a_local_fn_is_converted_in_place() {
     let count = |calls: usize| {
         let src = writer_loop(calls).replace("fn put(", "local fn put(");
         let ir = almide_spine::s5::lower_to_ir("local_writer_loop.almd", &src).expect("lowers");
-        let bytes = almide_wasm::emit_program(&ir).expect("emits");
+        let bytes = almide_wasm::emit_keeping_mut_calls(&ir).expect("emits");
         let out = run_wasm(&bytes).expect("runs");
         assert_eq!(out.exit, 0, "{}", out.stderr);
         assert!(out.stdout.ends_with(" 999\n"), "{}", out.stdout);
@@ -380,7 +392,7 @@ fn a_local_fn_is_converted_in_place() {
 /// The module's defined globals.
 fn globals(src: &str) -> u32 {
     let ir = almide_spine::s5::lower_to_ir("answer_registers.almd", src).expect("lowers");
-    let bytes = almide_wasm::emit_program(&ir).expect("emits");
+    let bytes = almide_wasm::emit_keeping_mut_calls(&ir).expect("emits");
     wasmparser::Parser::new(0)
         .parse_all(&bytes)
         .find_map(|part| match part.expect("the module parses") {

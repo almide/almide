@@ -202,6 +202,9 @@ struct Mentions<'a> {
     /// module's or a top-level initializer's do not.
     entry: bool,
     sites: HashSet<usize>,
+    /// The fns that have a site. One with none (only the host calls it, or
+    /// mut_inline.rs wrote every site out) gains nothing from a worker.
+    called: HashSet<String>,
     refused: HashSet<String>,
 }
 
@@ -222,6 +225,7 @@ impl IrVisitor for Mentions<'_> {
                 for s in stmts {
                     if let Some(site) = site_of(s, self.shapes) {
                         self.sites.insert(std::ptr::from_ref(site.call) as usize);
+                        self.called.insert(site.name.to_string());
                     }
                 }
             }
@@ -449,7 +453,8 @@ pub(crate) fn answer_scalars_by_register(ir: &IrProgram) -> Option<IrProgram> {
     if shapes.is_empty() || crate::fuel::program_has_regions(ir) {
         return None;
     }
-    let mut seen = Mentions { shapes: &shapes, entry: true, sites: HashSet::new(), refused: HashSet::new() };
+    let mut seen =
+        Mentions { shapes: &shapes, entry: true, sites: HashSet::new(), called: HashSet::new(), refused: HashSet::new() };
     for f in &ir.functions {
         seen.visit_expr(&f.body);
     }
@@ -460,7 +465,7 @@ pub(crate) fn answer_scalars_by_register(ir: &IrProgram) -> Option<IrProgram> {
     for e in elsewhere {
         seen.visit_expr(e);
     }
-    let refused = seen.refused;
+    let (refused, called) = (seen.refused, seen.called);
     let mut out: Option<IrProgram> = None;
     let mut registers: Vec<(Ty, VarId)> = Vec::new();
     let mut kept: HashMap<String, (Shape, Answer)> = HashMap::new();
@@ -470,7 +475,7 @@ pub(crate) fn answer_scalars_by_register(ir: &IrProgram) -> Option<IrProgram> {
         // The worker's name must be free (a second fn of it would be a
         // second table entry under one key).
         let worker = format!("__mp_answer_{name}");
-        if refused.contains(name) || copies.contains_key(worker.as_str()) {
+        if refused.contains(name) || !called.contains(name) || copies.contains_key(worker.as_str()) {
             continue;
         }
         let shape = shape.clone();

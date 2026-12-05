@@ -173,6 +173,8 @@ mod runtime_large;
 mod runtime_line;
 mod line_bounded;
 mod runtime_str;
+mod mut_inline;
+pub use mut_inline::{emit_keeping_mut_calls, mut_loop_sites};
 mod scalar_answer;
 mod scalar_ext;
 mod data;
