@@ -28,6 +28,12 @@
 //! same refusal. It also refuses more than it must (a list handed only to
 //! `list.len` keeps its count): the point is one measured inner loop, not a
 //! general invariance proof.
+//!
+//! A BYTE BUFFER (#5021) the loop only indexes takes the same scan: what
+//! changes its length is a rebind or a call it is handed to (`bytes.push`,
+//! the `append_*` / `write_*` family and every user fn are calls with the
+//! buffer as an argument), and `b[i] = v` keeps it. Its count is its length,
+//! undivided; the reads `b[i]` and the stores `b[i] = v` compare against it.
 
 use std::collections::BTreeSet;
 
@@ -131,16 +137,23 @@ impl crate::emitter::Emitter<'_> {
             if self.hoisted_counts.contains_key(&v) {
                 continue; // an enclosing loop already hoisted it
             }
-            let Some(&(slot, crate::SliceTy::List(h))) = self.locals.get(&v) else {
-                continue; // a global, a range bind, or not a list
+            // A list counts slots; a byte buffer counts bytes, its length
+            // as it stands (#5021: no division, and the shape the one-byte
+            // room test's checker reads).
+            let (slot, stride) = match self.locals.get(&v) {
+                Some(&(slot, crate::SliceTy::List(h))) => (slot, Some(self.types.el(h).slot_size() as i32)),
+                Some(&(slot, ty)) if ty == crate::bytes::BYTES => (slot, None),
+                _ => continue, // a global, a range bind, or neither
             };
             if self.cells.contains(&v) {
                 continue; // read through a cell address, not a plain handle
             }
-            let stride = self.types.el(h).slot_size() as i32;
             let count = self.hold_i64()?;
             let mut i = self.f.instructions();
-            i.local_get(slot).i32_load(crate::len_memarg()).i32_const(stride).i32_div_u();
+            i.local_get(slot).i32_load(crate::len_memarg());
+            if let Some(stride) = stride {
+                i.i32_const(stride).i32_div_u();
+            }
             i.i64_extend_i32_u().local_set(count);
             self.hoisted_counts.insert(v, count);
             added.push(v);

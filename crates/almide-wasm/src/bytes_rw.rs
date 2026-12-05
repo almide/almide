@@ -127,7 +127,7 @@ impl Emitter<'_> {
     /// (`Error: index out of bounds`, exit 1) — native's checked index into
     /// the same buffer. Not C-229's defaulting read: the index syntax traps
     /// on every leg.
-    pub(crate) fn lower_bytes_index(&mut self, index: &IrExpr) -> Result<SliceTy, EmitError> {
+    pub(crate) fn lower_bytes_index(&mut self, index: &IrExpr, count: Option<u32>) -> Result<SliceTy, EmitError> {
         let bh = self.hold_i32()?;
         self.f.instructions().local_set(bh);
         self.lower_arg(index, Some(INT), ArgMode::Borrow)?;
@@ -135,7 +135,7 @@ impl Emitter<'_> {
         self.f.instructions().local_set(ih);
         // #4005: a Bytes index is never a fact candidate (a loose slot).
         let site = crate::witness::bounds::site(None);
-        self.bytes_room(bh, ih, 1);
+        self.bytes_room_one(bh, ih, count);
         let msg = self.pool.intern("index out of bounds");
         self.f.instructions().i32_eqz().if_(BlockType::Empty).i32_const(msg as i32);
         crate::witness::bounds::check(site, self.f);
@@ -157,12 +157,33 @@ impl Emitter<'_> {
     /// a store land back inside the buffer (fuzz seed 510754018593).
     /// Leaves the in-room boolean (i32) on the stack.
     pub(crate) fn bytes_room(&mut self, bh: u32, ih: u32, width: u8) {
+        if width == 1 {
+            return self.bytes_room_one(bh, ih, None);
+        }
         let mut i = self.f.instructions();
         i.local_get(ih).i64_const(0).i64_ge_s();
         i.local_get(ih);
         i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u();
         i.i64_const(i64::from(width)).i64_sub();
         i.i64_le_s().i32_and();
+    }
+    /// ONE BYTE asks one question (#5021): `0 <= pos <= len - 1` is
+    /// `pos <u len` — a negative pos reads as 2^63 or more, above every
+    /// length, the empty buffer's included — so a byte-compare loop's two
+    /// reads per byte compare once each. A wider window keeps both compares:
+    /// `len - width` is negative for a buffer shorter than the window, and
+    /// unsigned that reads as room. `count`: the length the enclosing loop
+    /// read once (len_hoist.rs), when the buffer is a local it hoisted;
+    /// else the length is loaded here. almide-anchor-check holds this shape
+    /// to the access (`operands/covers.rs`, `room1_of`).
+    pub(crate) fn bytes_room_one(&mut self, bh: u32, ih: u32, count: Option<u32>) {
+        let mut i = self.f.instructions();
+        i.local_get(ih);
+        match count {
+            Some(c) => i.local_get(c),
+            None => i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u(),
+        };
+        i.i64_lt_u();
     }
     /// The whole scalar-read family as ONE shape: guard → window bits as
     /// i64 (sign-extended per the surface), out of room → 0. Floats, bool

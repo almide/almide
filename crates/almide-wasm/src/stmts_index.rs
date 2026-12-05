@@ -232,7 +232,8 @@ impl Emitter<'_> {
         };
         // #4005: a Bytes index is never a fact candidate (a loose slot).
         let site = crate::witness::bounds::site(None);
-        self.bytes_room(hb, hi, 1);
+        let count = if is_local { self.hoisted_count_of(*target) } else { None };
+        self.bytes_room_one(hb, hi, count);
         let msg = self.pool.intern("index out of bounds");
         self.f.instructions().i32_eqz().if_(BlockType::Empty).i32_const(msg as i32);
         crate::witness::bounds::check(site, self.f);
