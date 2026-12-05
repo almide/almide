@@ -261,6 +261,55 @@ fn a_short_copy_does_not_pay_for_memory_copy() {
 /// line sits between.
 const SHORT_COPY_CEILING: f64 = 0.85;
 
+/// `rounds` walks over two agreeing windows of `n` bytes — a compressor's
+/// match extension, isolated. `run` writes the loop as an equal run (limit
+/// first, compare last); otherwise the compare comes first, which is the
+/// same walk one byte at a time (equal_run.rs admits only the first).
+fn equal_run_kernel(n: usize, rounds: usize, run: bool) -> String {
+    let cond = if run { format!("i < {n} and a[i] == b[i]") } else { format!("a[i] == b[i] and i < {n}") };
+    format!(
+        r#"fn main() -> Unit = {{
+  let a = bytes.zeros({n} + 8)
+  let b = bytes.zeros({n} + 8)
+  var total = 0
+  var r = 0
+  while r < {rounds} {{
+    var i = 0
+    while {cond} {{
+      i = i + 1
+    }}
+    total = total + i
+    r = r + 1
+  }}
+  println(int.to_string(total))
+}}
+"#
+    )
+}
+
+/// R11 (#5021): both sides walk the same bytes to the same answer; one is
+/// the loop the equal-run prefix takes eight steps of at once.
+#[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
+#[test]
+fn an_equal_run_takes_eight_bytes_a_step() {
+    const N: usize = 4096;
+    const ROUNDS: usize = 30_000;
+    let (wide, narrow) = measure_pair(&equal_run_kernel(N, ROUNDS, true), &equal_run_kernel(N, ROUNDS, false));
+    assert!(wide >= 5.0, "equal run: measured {wide:.1}ms — too fast to gate on, re-size the kernel");
+    let ratio = wide / narrow;
+    record(format!("equal run t(prefix)={wide:.1}ms t(byte at a time)={narrow:.1}ms ratio={ratio:.2}"));
+    assert!(
+        ratio <= EQUAL_RUN_CEILING,
+        "equal run: t(prefix)/t(byte at a time) = {ratio:.2} > {EQUAL_RUN_CEILING} — the loop over two agreeing \
+         byte windows compares one byte a step again (equal_run.rs, #5021)"
+    );
+}
+
+/// Measured 2026-12-05 on a GCE n2-standard-8 (the harness's wasmtime): 0.18,
+/// 0.18, 0.18 (39 ms against 224). Without the prefix both sides are the
+/// same walk and the ratio reads ~1; the line sits between.
+const EQUAL_RUN_CEILING: f64 = 0.5;
+
 /// `rounds` passes over a `Bytes` of `n` bytes, each pass either storing
 /// every byte through a typed writer (`bytes.put_u8(b, i, 7)`) or only
 /// reading it (`acc = acc + b[i]`) — a compressor's output loop, isolated.
