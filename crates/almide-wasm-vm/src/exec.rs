@@ -334,7 +334,8 @@ impl<'m> Instance<'m> {
     fn load_vector(&mut self, offset: u32, sp: usize) -> Result<(), Trap> {
         let at = self.memory_range(self.stack[sp - 1], offset, u64::from(VECTOR_BYTES))?;
         let mut raw = [0u8; VECTOR_BYTES as usize];
-        raw.copy_from_slice(&self.memory[at..at + raw.len()]);
+        let width = raw.len();
+        raw.copy_from_slice(&self.memory[at..at + width]);
         let vector = u128::from_le_bytes(raw);
         self.stack[sp - 1] = vector as u64;
         self.stack[sp] = (vector >> 64) as u64;

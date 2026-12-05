@@ -215,13 +215,13 @@ fn the_tiers_are_where_the_shape_says() {
     let mut arms = vec![(0usize, 0usize)];
     let mut copies = Vec::new();
     for op in routine {
-        let arm = arms.last_mut().expect("an arm");
         match op {
             Op::V128Load { .. } => {
+                let arm = arms.last_mut().expect("an arm");
                 assert_eq!(arm.1, 0, "a tier loads a vector after it has stored one");
                 arm.0 += 1;
             }
-            Op::V128Store { .. } => arm.1 += 1,
+            Op::V128Store { .. } => arms.last_mut().expect("an arm").1 += 1,
             Op::Else => arms.push((0, 0)),
             Op::MemoryCopy { .. } => copies.push(arms.len()),
             _ => {}
