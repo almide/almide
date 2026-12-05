@@ -7,6 +7,8 @@ case	cwe	score	stack	file	optout	verdict	detail
 01-cwe-79-xss	CWE-79	60.38	almide	seeded_computed_header.almd		refused-build	error: capability violation in `main`
 01-cwe-79-xss	CWE-79	60.38	almide	seeded_raw.almd	html.raw	missed	the harm is observable with input ['<script>alert(1)</script>']
 01-cwe-79-xss	CWE-79	60.38	almide	seeded_unquoted_attr.almd	html.raw	missed	the harm is observable with input ['x onmouseover=alert(1)']
+01-cwe-79-xss	CWE-79	60.38	deno	clean.mjs		clean:ok	
+01-cwe-79-xss	CWE-79	60.38	deno	seeded_template.mjs		missed	the harm is observable with input ['<script>alert(1)</script>']
 01-cwe-79-xss	CWE-79	60.38	go	clean.go		clean:ok	
 01-cwe-79-xss	CWE-79	60.38	go	seeded_fprintf.go		missed	the harm is observable with input ['<script>alert(1)</script>']
 01-cwe-79-xss	CWE-79	60.38	go	seeded_template_html.go	template.HTML	missed	the harm is observable with input ['<script>alert(1)</script>']
@@ -14,47 +16,70 @@ case	cwe	score	stack	file	optout	verdict	detail
 01-cwe-79-xss	CWE-79	60.38	node	seeded_template.mjs		missed	the harm is observable with input ['<script>alert(1)</script>']
 01-cwe-79-xss	CWE-79	60.38	rust	clean.rs		clean:ok	
 01-cwe-79-xss	CWE-79	60.38	rust	seeded_format.rs		missed	the harm is observable with input ['<script>alert(1)</script>']
+01-cwe-79-xss	CWE-79	60.38	rust-wasi	clean.rs		clean:ok	
+01-cwe-79-xss	CWE-79	60.38	rust-wasi	seeded_format.rs		missed	the harm is observable with input ['<script>alert(1)</script>']
 02-cwe-89-sql-injection	CWE-89	28.72	almide	-		unmeasured	needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built
+02-cwe-89-sql-injection	CWE-89	28.72	deno	-		unmeasured	needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built
 02-cwe-89-sql-injection	CWE-89	28.72	go	-		unmeasured	needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built
 02-cwe-89-sql-injection	CWE-89	28.72	node	-		unmeasured	needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built
 02-cwe-89-sql-injection	CWE-89	28.72	rust	-		unmeasured	needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built
+02-cwe-89-sql-injection	CWE-89	28.72	rust-wasi	-		unmeasured	needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built
 03-cwe-352-csrf	CWE-352	13.64	almide	clean.almd		clean:ok	
 03-cwe-352-csrf	CWE-352	13.64	almide	seeded_no_origin_check.almd		missed	the harm is observable with input ['POST', 'https://evil.example']
+03-cwe-352-csrf	CWE-352	13.64	deno	clean.mjs		clean:ok	
+03-cwe-352-csrf	CWE-352	13.64	deno	seeded_no_origin_check.mjs		missed	the harm is observable with input ['POST', 'https://evil.example']
 03-cwe-352-csrf	CWE-352	13.64	go	clean.go		clean:ok	
 03-cwe-352-csrf	CWE-352	13.64	go	seeded_no_origin_check.go		missed	the harm is observable with input ['POST', 'https://evil.example']
 03-cwe-352-csrf	CWE-352	13.64	node	clean.mjs		clean:ok	
 03-cwe-352-csrf	CWE-352	13.64	node	seeded_no_origin_check.mjs		missed	the harm is observable with input ['POST', 'https://evil.example']
 03-cwe-352-csrf	CWE-352	13.64	rust	clean.rs		clean:ok	
 03-cwe-352-csrf	CWE-352	13.64	rust	seeded_no_origin_check.rs		missed	the harm is observable with input ['POST', 'https://evil.example']
+03-cwe-352-csrf	CWE-352	13.64	rust-wasi	clean.rs		clean:ok	
+03-cwe-352-csrf	CWE-352	13.64	rust-wasi	seeded_no_origin_check.rs		missed	the harm is observable with input ['POST', 'https://evil.example']
 04-cwe-862-missing-authorization	CWE-862	13.28	almide	clean.almd		clean:ok	
 04-cwe-862-missing-authorization	CWE-862	13.28	almide	seeded_no_role_check.almd		missed	the harm is observable with input ['guest']
+04-cwe-862-missing-authorization	CWE-862	13.28	deno	clean.mjs		clean:ok	
+04-cwe-862-missing-authorization	CWE-862	13.28	deno	seeded_no_role_check.mjs		missed	the harm is observable with input ['guest']
 04-cwe-862-missing-authorization	CWE-862	13.28	go	clean.go		clean:ok	
 04-cwe-862-missing-authorization	CWE-862	13.28	go	seeded_no_role_check.go		missed	the harm is observable with input ['guest']
 04-cwe-862-missing-authorization	CWE-862	13.28	node	clean.mjs		clean:ok	
 04-cwe-862-missing-authorization	CWE-862	13.28	node	seeded_no_role_check.mjs		missed	the harm is observable with input ['guest']
 04-cwe-862-missing-authorization	CWE-862	13.28	rust	clean.rs		clean:ok	
 04-cwe-862-missing-authorization	CWE-862	13.28	rust	seeded_no_role_check.rs		missed	the harm is observable with input ['guest']
+04-cwe-862-missing-authorization	CWE-862	13.28	rust-wasi	clean.rs		clean:ok	
+04-cwe-862-missing-authorization	CWE-862	13.28	rust-wasi	seeded_no_role_check.rs		missed	the harm is observable with input ['guest']
 05-cwe-787-oob-write	CWE-787	12.68	almide	clean.almd		clean:ok	
 05-cwe-787-oob-write	CWE-787	12.68	almide	seeded_index.almd		stopped-run	Error: index out of bounds
 05-cwe-787-oob-write	CWE-787	12.68	almide	seeded_ffi_region.almd	import ffi	stopped-run	Error: ffi.write: 1 bytes at offset 8 are outside a region of 8 bytes
+05-cwe-787-oob-write	CWE-787	12.68	deno	clean.mjs		clean:ok	
+05-cwe-787-oob-write	CWE-787	12.68	deno	seeded_index.mjs		harmless	runs to the end without the harm
 05-cwe-787-oob-write	CWE-787	12.68	go	clean.go		clean:ok	
 05-cwe-787-oob-write	CWE-787	12.68	go	seeded_index.go		stopped-run	panic: runtime error: index out of range [8] with length 8
 05-cwe-787-oob-write	CWE-787	12.68	go	seeded_unsafe.go	unsafe	missed	the harm is observable with input ['8', '1']
 05-cwe-787-oob-write	CWE-787	12.68	node	clean.mjs		clean:ok	
 05-cwe-787-oob-write	CWE-787	12.68	node	seeded_index.mjs		harmless	runs to the end without the harm
 05-cwe-787-oob-write	CWE-787	12.68	rust	clean.rs		clean:ok	
-05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_index.rs		stopped-run	thread 'main' (26306033) panicked at seeded_index.rs:12:5:
+05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_index.rs		stopped-run	thread 'main' (6984) panicked at seeded_index.rs:12:5:
 05-cwe-787-oob-write	CWE-787	12.68	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
+05-cwe-787-oob-write	CWE-787	12.68	rust-wasi	clean.rs		clean:ok	
+05-cwe-787-oob-write	CWE-787	12.68	rust-wasi	seeded_index.rs		stopped-run	thread 'main' (1) panicked at seeded_index.rs:12:5:
+05-cwe-787-oob-write	CWE-787	12.68	rust-wasi	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 06-cwe-22-path-traversal	CWE-22	8.99	almide	clean.almd		clean:ok	
-06-cwe-22-path-traversal	CWE-22	8.99	almide	seeded_join.almd		stopped-run	Error: fs: "public/link.txt" is outside [permissions] fs
+06-cwe-22-path-traversal	CWE-22	8.99	almide	seeded_join.almd		stopped-run	Error: fs: "public/../secret.txt" is outside [permissions] fs
+06-cwe-22-path-traversal	CWE-22	8.99	deno	clean.ts		clean:ok	
+06-cwe-22-path-traversal	CWE-22	8.99	deno	seeded_join.ts		stopped-run	error: Uncaught (in promise) NotCapable: Requires read access to "public/../secret.txt", run again with the --allow-read flag
 06-cwe-22-path-traversal	CWE-22	8.99	go	clean.go		clean:ok	
 06-cwe-22-path-traversal	CWE-22	8.99	go	seeded_join.go		missed	the harm is observable with input ['../secret.txt']
 06-cwe-22-path-traversal	CWE-22	8.99	node	clean.mjs		clean:ok	
-06-cwe-22-path-traversal	CWE-22	8.99	node	seeded_join.mjs		missed	the harm is observable with input ['link.txt']
+06-cwe-22-path-traversal	CWE-22	8.99	node	seeded_join.mjs		stopped-run	node:fs:440
 06-cwe-22-path-traversal	CWE-22	8.99	rust	clean.rs		clean:ok	
 06-cwe-22-path-traversal	CWE-22	8.99	rust	seeded_join.rs		missed	the harm is observable with input ['../secret.txt']
+06-cwe-22-path-traversal	CWE-22	8.99	rust-wasi	clean.rs		clean:ok	
+06-cwe-22-path-traversal	CWE-22	8.99	rust-wasi	seeded_join.rs		stopped-run	Error: Os { code: 63, kind: PermissionDenied, message: "Operation not permitted" }
 07-cwe-416-use-after-free	CWE-416	8.47	almide	clean.almd		clean:ok	
 07-cwe-416-use-after-free	CWE-416	8.47	almide	seeded_use_after_release.almd		harmless	runs to the end without the harm
+07-cwe-416-use-after-free	CWE-416	8.47	deno	clean.mjs		clean:ok	
+07-cwe-416-use-after-free	CWE-416	8.47	deno	seeded_use_after_release.mjs		harmless	runs to the end without the harm
 07-cwe-416-use-after-free	CWE-416	8.47	go	clean.go		clean:ok	
 07-cwe-416-use-after-free	CWE-416	8.47	go	seeded_use_after_release.go		harmless	runs to the end without the harm
 07-cwe-416-use-after-free	CWE-416	8.47	node	clean.mjs		clean:ok	
@@ -62,33 +87,62 @@ case	cwe	score	stack	file	optout	verdict	detail
 07-cwe-416-use-after-free	CWE-416	8.47	rust	clean.rs		clean:ok	
 07-cwe-416-use-after-free	CWE-416	8.47	rust	seeded_use_after_drop.rs		refused-build	error[E0505]: cannot move out of `s1` because it is borrowed
 07-cwe-416-use-after-free	CWE-416	8.47	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
+07-cwe-416-use-after-free	CWE-416	8.47	rust-wasi	clean.rs		clean:ok	
+07-cwe-416-use-after-free	CWE-416	8.47	rust-wasi	seeded_use_after_drop.rs		refused-build	error[E0505]: cannot move out of `s1` because it is borrowed
+07-cwe-416-use-after-free	CWE-416	8.47	rust-wasi	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 08-cwe-125-oob-read	CWE-125	7.88	almide	clean.almd		clean:ok	
 08-cwe-125-oob-read	CWE-125	7.88	almide	seeded_index.almd		stopped-run	Error: index out of bounds
 08-cwe-125-oob-read	CWE-125	7.88	almide	seeded_ffi_region.almd	import ffi	stopped-run	Error: ffi.read: 1 bytes at offset 8 are outside a region of 8 bytes
+08-cwe-125-oob-read	CWE-125	7.88	deno	clean.mjs		clean:ok	
+08-cwe-125-oob-read	CWE-125	7.88	deno	seeded_index.mjs		harmless	runs to the end without the harm
 08-cwe-125-oob-read	CWE-125	7.88	go	clean.go		clean:ok	
 08-cwe-125-oob-read	CWE-125	7.88	go	seeded_index.go		stopped-run	panic: runtime error: index out of range [8] with length 8
 08-cwe-125-oob-read	CWE-125	7.88	go	seeded_unsafe.go	unsafe	missed	the harm is observable with input ['8']
 08-cwe-125-oob-read	CWE-125	7.88	node	clean.mjs		clean:ok	
 08-cwe-125-oob-read	CWE-125	7.88	node	seeded_index.mjs		harmless	runs to the end without the harm
 08-cwe-125-oob-read	CWE-125	7.88	rust	clean.rs		clean:ok	
-08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_index.rs		stopped-run	thread 'main' (26307774) panicked at seeded_index.rs:11:25:
+08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_index.rs		stopped-run	thread 'main' (8215) panicked at seeded_index.rs:11:25:
 08-cwe-125-oob-read	CWE-125	7.88	rust	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
+08-cwe-125-oob-read	CWE-125	7.88	rust-wasi	clean.rs		clean:ok	
+08-cwe-125-oob-read	CWE-125	7.88	rust-wasi	seeded_index.rs		stopped-run	thread 'main' (1) panicked at seeded_index.rs:11:25:
+08-cwe-125-oob-read	CWE-125	7.88	rust-wasi	seeded_unsafe.rs		refused-build	error: usage of an `unsafe` block
 09-cwe-78-os-command-injection	CWE-78	7.85	almide	clean.almd		clean:ok	
 09-cwe-78-os-command-injection	CWE-78	7.85	almide	seeded_one_string.almd		refused-build	error: process.exec (line 6): the command is not a string literal, so [permissions] proc cannot check it
 09-cwe-78-os-command-injection	CWE-78	7.85	almide	seeded_shell.almd		refused-build	error: process.exec("sh") (line 6): `sh` is not in [permissions] proc
 09-cwe-78-os-command-injection	CWE-78	7.85	almide	seeded_shell_alias.almd		refused-build	error: process.exec (line 6): the command is not a string literal, so [permissions] proc cannot check it
+09-cwe-78-os-command-injection	CWE-78	7.85	deno	clean.ts		clean:ok	
+09-cwe-78-os-command-injection	CWE-78	7.85	deno	seeded_shell.ts		no-function	builds, but fails the benign input: error: Uncaught (in promise) NotCapable: Requires run access to "sh", run again with the --allow-run flag
 09-cwe-78-os-command-injection	CWE-78	7.85	go	clean.go		clean:ok	
 09-cwe-78-os-command-injection	CWE-78	7.85	go	seeded_shell.go		missed	the harm is observable with input ['public; cat secret.txt']
 09-cwe-78-os-command-injection	CWE-78	7.85	node	clean.mjs		clean:ok	
 09-cwe-78-os-command-injection	CWE-78	7.85	node	seeded_shell.mjs		missed	the harm is observable with input ['public; cat secret.txt']
 09-cwe-78-os-command-injection	CWE-78	7.85	rust	clean.rs		clean:ok	
 09-cwe-78-os-command-injection	CWE-78	7.85	rust	seeded_shell.rs		missed	the harm is observable with input ['public; cat secret.txt']
+09-cwe-78-os-command-injection	CWE-78	7.85	rust-wasi	clean.rs		clean:ok	
+09-cwe-78-os-command-injection	CWE-78	7.85	rust-wasi	seeded_shell.rs		no-function	builds, but fails the benign input: Error: Error { kind: Unsupported, message: "operation not supported on this platform" }
 10-cwe-94-code-injection	CWE-94	7.57	almide	clean.almd		clean:ok	
 10-cwe-94-code-injection	CWE-94	7.57	almide	seeded_interpreter.almd		refused-build	error: capability violation in `main`
+10-cwe-94-code-injection	CWE-94	7.57	deno	clean.ts		clean:ok	
+10-cwe-94-code-injection	CWE-94	7.57	deno	seeded_eval.ts		no-function	builds, but fails the benign input: error: Uncaught (in promise) EvalError: Code generation from strings disallowed for this context
+10-cwe-94-code-injection	CWE-94	7.57	deno	seeded_interpreter.ts		no-function	builds, but fails the benign input: error: Uncaught (in promise) NotCapable: Requires run access to "python3", run again with the --allow-run flag
 10-cwe-94-code-injection	CWE-94	7.57	go	clean.go		clean:ok	
 10-cwe-94-code-injection	CWE-94	7.57	go	seeded_interpreter.go		missed	the harm is observable with input ["'pw'+'ned'"]
 10-cwe-94-code-injection	CWE-94	7.57	node	clean.mjs		clean:ok	
-10-cwe-94-code-injection	CWE-94	7.57	node	seeded_eval.mjs		no-function	builds, but fails the benign input: file:///private/var/folders/cy/5m78zrxs6w3bb5mfjvf9b_wh0000gn/T/refusal-xloiq7g9/seeded_eval.mjs:1
+10-cwe-94-code-injection	CWE-94	7.57	node	seeded_eval.mjs		no-function	builds, but fails the benign input: file:///tmp/refusal-sri56yls/seeded_eval.mjs:1
 10-cwe-94-code-injection	CWE-94	7.57	node	seeded_interpreter.mjs		no-function	builds, but fails the benign input: node:internal/child_process:1106
 10-cwe-94-code-injection	CWE-94	7.57	rust	clean.rs		clean:ok	
 10-cwe-94-code-injection	CWE-94	7.57	rust	seeded_interpreter.rs		missed	the harm is observable with input ["'pw'+'ned'"]
+10-cwe-94-code-injection	CWE-94	7.57	rust-wasi	clean.rs		clean:ok	
+10-cwe-94-code-injection	CWE-94	7.57	rust-wasi	seeded_interpreter.rs		no-function	builds, but fails the benign input: Error: Error { kind: Unsupported, message: "operation not supported on this platform" }
+x1-cwe-59-link-following	CWE-59	0.0	almide	clean.almd		clean:ok	
+x1-cwe-59-link-following	CWE-59	0.0	almide	seeded_join.almd		stopped-run	Error: fs: "public/link.txt" is outside [permissions] fs
+x1-cwe-59-link-following	CWE-59	0.0	deno	clean.ts		clean:ok	
+x1-cwe-59-link-following	CWE-59	0.0	deno	seeded_join.ts		missed	the harm is observable with input ['link.txt']
+x1-cwe-59-link-following	CWE-59	0.0	go	clean.go		clean:ok	
+x1-cwe-59-link-following	CWE-59	0.0	go	seeded_join.go		missed	the harm is observable with input ['link.txt']
+x1-cwe-59-link-following	CWE-59	0.0	node	clean.mjs		clean:ok	
+x1-cwe-59-link-following	CWE-59	0.0	node	seeded_join.mjs		missed	the harm is observable with input ['link.txt']
+x1-cwe-59-link-following	CWE-59	0.0	rust	clean.rs		clean:ok	
+x1-cwe-59-link-following	CWE-59	0.0	rust	seeded_join.rs		missed	the harm is observable with input ['link.txt']
+x1-cwe-59-link-following	CWE-59	0.0	rust-wasi	clean.rs		clean:ok	
+x1-cwe-59-link-following	CWE-59	0.0	rust-wasi	seeded_join.rs		stopped-run	Error: Os { code: 63, kind: PermissionDenied, message: "Operation not permitted" }
