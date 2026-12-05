@@ -1,8 +1,10 @@
-//! Hold the exact short copy of `bytes.copy_from` / `bytes.copy_within`
-//! (bytes_copy.rs, #5014) to Rust's `copy_within` (memmove) for every length
-//! on both sides of its 16-byte inline cutoff, every source and destination
-//! alignment, an overlapping move in EITHER direction, and windows that end
-//! at the last byte of linear memory.
+//! Hold the exact copy of `bytes.copy_from` / `bytes.copy_within`
+//! (bytes_copy.rs, #5014 and #5022) to Rust's `copy_within` (memmove) for
+//! every length across its 16-byte inline tiers, the window move's three
+//! vector tiers and the `memory.copy` past them, every source and
+//! destination alignment, an overlapping move in EITHER direction — the gaps
+//! on both sides of "the windows touch" included — and windows that end at
+//! the last byte of linear memory.
 use wasm_encoder::{
     CodeSection, ExportKind, ExportSection, Function, FunctionSection, MemorySection, MemoryType, Module,
     TypeSection, ValType,
@@ -11,15 +13,23 @@ use wasm_encoder::{
 const PAGE: usize = 65536;
 const PAYLOAD: usize = almide_layout::PAYLOAD as usize;
 
+/// The window move's index in the test module: the function after `copy`.
+const MOVE: u32 = 1;
+
+/// Past the window move's longest vector copy (128), so every sweep below
+/// crosses the inline tiers, each vector tier and `memory.copy`.
+const LONGEST: usize = 140;
+
 /// `copy(dst, src, len)`, where `dst` and `src` are the block-relative window
-/// starts the emitter hands the shape (payload address minus the header).
+/// starts the emitter hands the shape (payload address minus the header),
+/// and after it the window move the shape calls past 16 bytes.
 fn module() -> Vec<u8> {
     let mut m = Module::new();
     let mut types = TypeSection::new();
     types.ty().function([ValType::I32; 3], Vec::<ValType>::new());
     m.section(&types);
     let mut funcs = FunctionSection::new();
-    funcs.function(0);
+    funcs.function(0).function(0);
     m.section(&funcs);
     let mut mem = MemorySection::new();
     mem.memory(MemoryType {
@@ -50,10 +60,12 @@ fn module() -> Vec<u8> {
             &|i| {
                 i.local_get(2);
             },
+            MOVE,
         );
         i.end();
     }
     code.function(&f);
+    code.function(&crate::bytes_copy::emit_window_move());
     m.section(&code);
     m.finish()
 }
@@ -99,7 +111,7 @@ impl Probe {
 fn exact_copy_matches_memmove_for_disjoint_windows_at_every_alignment() {
     let mut p = Probe::new();
     let mut seed = 0;
-    for len in 0..=40 {
+    for len in 0..=LONGEST {
         for s in 0..8 {
             for d in 0..8 {
                 seed += 1;
@@ -115,14 +127,18 @@ fn exact_copy_matches_memmove_for_disjoint_windows_at_every_alignment() {
 fn exact_copy_is_a_memmove_for_overlapping_windows_in_both_directions() {
     let mut p = Probe::new();
     let mut seed = 0;
-    for len in 0..=40 {
-        for gap in 0..=17 {
-            for a in 0..8 {
+    for len in 0..=LONGEST {
+        // Every small gap; a vector apart, where one load of a tier reads
+        // what another stores; and the gaps on both sides of "the windows
+        // touch": one byte of overlap, none, one byte apart.
+        let near = [15, 16, 17, 31, 32, 33, len / 2, len.saturating_sub(16), len.saturating_sub(1), len, len + 1];
+        for gap in (0..=9).chain(near) {
+            for a in [0, 3, 7] {
                 seed += 1;
                 let at = 4096 + a;
                 // toward lower addresses, then toward higher ones
-                p.check((4096, 128), at, at + gap, len, seed);
-                p.check((4096, 128), at + gap, at, len, seed);
+                p.check((4096, 1024), at, at + gap, len, seed);
+                p.check((4096, 1024), at + gap, at, len, seed);
             }
         }
     }
@@ -131,50 +147,86 @@ fn exact_copy_is_a_memmove_for_overlapping_windows_in_both_directions() {
 #[test]
 fn exact_copy_reads_and_writes_no_byte_past_the_end_of_memory() {
     let mut p = Probe::new();
-    for len in 0..=40 {
-        let lo = PAGE - 256;
+    for len in 0..=LONGEST {
+        let lo = PAGE - 1024;
         // source ends at the last byte of memory
-        p.check((lo, 256), lo + 8, PAGE - len, len, len);
+        p.check((lo, 1024), lo + 8, PAGE - len, len, len);
         // destination ends at the last byte of memory
-        p.check((lo, 256), PAGE - len, lo + 8, len, len + 100);
+        p.check((lo, 1024), PAGE - len, lo + 8, len, len + 1000);
     }
 }
 
-/// The equalities above hold through `memory.copy` too, so they would not
-/// notice the inline tiers going away. This reads the emitted body: it opens
-/// with `len <= 16`, and its only `memory.copy` sits on the `else` of that
-/// outermost `if` — the arm no length up to the cutoff enters.
-#[test]
-fn memory_copy_is_only_on_the_arm_past_the_cutoff() {
-    use wasmparser::Operator as Op;
-    let bytes = module();
-    let mut ops = Vec::new();
-    for payload in wasmparser::Parser::new(0).parse_all(&bytes) {
+/// Each function's declared local types and its operators, in module order.
+fn bodies(bytes: &[u8]) -> Vec<(Vec<wasmparser::ValType>, Vec<wasmparser::Operator<'_>>)> {
+    let mut out = Vec::new();
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
         if let wasmparser::Payload::CodeSectionEntry(body) = payload.expect("the module parses") {
+            let mut runs = body.get_locals_reader().expect("the locals read");
+            let locals = (0..runs.get_count()).map(|_| runs.read().expect("a run of locals").1).collect();
             let mut r = body.get_operators_reader().expect("the body reads");
+            let mut ops = Vec::new();
             while !r.eof() {
                 ops.push(r.read().expect("an operator"));
             }
+            out.push((locals, ops));
         }
     }
+    out
+}
+
+/// The equalities above hold through `memory.copy` too, so they would not
+/// notice the inline tiers or the vector tiers going away. This reads the
+/// emitted bodies. The site opens with `len <= 16`, holds no bulk copy and no
+/// vector, and calls the window move once, on the `else` of that outermost
+/// `if` — the arm no length up to the cutoff enters. The window move has no
+/// vector local; its three tiers load 2, 4 and 8 vectors, each tier loading
+/// all of its vectors before it stores one; and its only `memory.copy` sits
+/// past all three.
+#[test]
+fn the_tiers_are_where_the_shape_says() {
+    use wasmparser::Operator as Op;
+    let bytes = module();
+    let fns = bodies(&bytes);
+    let (site, (locals, routine)) = (&fns[0].1, &fns[MOVE as usize]);
     assert!(
         matches!(
-            &ops[..4],
+            &site[..4],
             [Op::LocalGet { local_index: 2 }, Op::I32Const { value: 16 }, Op::I32LeU, Op::If { .. }]
         ),
-        "the body opens with `len <= 16`: {:?}",
-        &ops[..4]
+        "the site opens with `len <= 16`: {:?}",
+        &site[..4]
     );
     let (mut depth, mut long_arm) = (0usize, false);
-    let mut copies = Vec::new();
-    for op in &ops {
+    let mut calls = Vec::new();
+    for op in site {
         match op {
             Op::If { .. } | Op::Block { .. } | Op::Loop { .. } => depth += 1,
             Op::Else if depth == 1 => long_arm = true,
             Op::End => depth = depth.saturating_sub(1),
-            Op::MemoryCopy { .. } => copies.push(long_arm && depth == 1),
+            Op::Call { function_index } => calls.push((*function_index, long_arm && depth == 1)),
+            Op::MemoryCopy { .. } | Op::V128Load { .. } | Op::V128Store { .. } => panic!("the site holds {op:?}"),
             _ => {}
         }
     }
-    assert_eq!(copies, [true], "one memory.copy, on the long arm");
+    assert_eq!(calls, [(MOVE, true)], "one call of the window move, on the long arm");
+
+    assert!(locals.iter().all(|t| *t == wasmparser::ValType::I32), "no vector local: {locals:?}");
+    // (loads, stores) of each arm, split at every `else`
+    let mut arms = vec![(0usize, 0usize)];
+    let mut copies = Vec::new();
+    for op in routine {
+        let arm = arms.last_mut().expect("an arm");
+        match op {
+            Op::V128Load { .. } => {
+                assert_eq!(arm.1, 0, "a tier loads a vector after it has stored one");
+                arm.0 += 1;
+            }
+            Op::V128Store { .. } => arm.1 += 1,
+            Op::Else => arms.push((0, 0)),
+            Op::MemoryCopy { .. } => copies.push(arms.len()),
+            _ => {}
+        }
+    }
+    assert_eq!(arms, [(2, 2), (4, 4), (8, 8), (0, 0)], "the three tiers' loads and stores, then the arm past them");
+    assert_eq!(copies, [4], "one memory.copy, on the arm past the tiers");
 }

@@ -16,7 +16,15 @@
 //! - `4 <= n < 8`: the same with two 4-byte moves;
 //! - `1 <= n < 4`: three 1-byte moves — first, middle (`n / 2`) and last;
 //! - `n == 0`: nothing;
-//! - `n > 16`: `memory.copy`, as before, so a long copy costs what it did.
+//! - `n > 16`: a call to the module's ONE window move (`emit_window_move`,
+//!   #5022), which takes `17..=128` bytes in 16-byte vectors the same way —
+//!   `k` vectors from the start and `k` ENDING at `n`, for `k` = 1, 2, 4 —
+//!   and hands anything longer to `memory.copy`.
+//!
+//! The vector tiers are one routine and not written out at each site, where
+//! they would add 250 to 370 bytes each. The 16-byte tiers stay at the site:
+//! that is where the copy is shortest and a call dearest (behind a call the
+//! short-match decoder above loses 15 %).
 //!
 //! EXACT. Every tier reads only `[src, src + n)` and writes only `[dst, dst +
 //! n)`: the two moves of a tier start at `+0` and at `+n - w`, and `n >= w`
@@ -33,10 +41,15 @@
 //! closures wherever a tier needs them, so the shape takes nothing from the
 //! hold pools: a site that compiled before still compiles.
 
-use wasm_encoder::{BlockType, InstructionSink, MemArg, MemArgTarget};
+use wasm_encoder::{BlockType, Function, InstructionSink, MemArg, MemArgTarget, ValType};
 
-/// The longest copy done inline; a longer one goes to `memory.copy`.
+/// The longest copy done inline; a longer one goes to the window move.
 const INLINE_MAX: i32 = 16;
+
+/// A vector's width, and the longest copy the window move does in vectors
+/// (four from each end); a longer one goes to `memory.copy`.
+const VECTOR: u64 = 16;
+const VECTOR_MAX: u64 = 8 * VECTOR;
 
 const PAYLOAD: u64 = almide_layout::PAYLOAD as u64;
 // A tier's tail move is addressed `block + off + n` with a memarg offset of
@@ -54,8 +67,8 @@ type Push<'a> = &'a dyn Fn(&mut InstructionSink<'_>);
 /// window, the payload header NOT added (the memargs carry it). `len` pushes
 /// the i32 byte count. All three are pure and may be pushed any number of
 /// times. The caller has already established that both windows lie inside
-/// their payloads.
-pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, len: Push<'_>) {
+/// their payloads. `long` is the module's window move (`Helper::WindowMove`).
+pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, len: Push<'_>, long: u32) {
     // Two `w`-byte moves: `[+0, +w)` and `[+n - w, +n)`. Both loads first.
     let two_moves = |i: &mut InstructionSink<'_>, w: u64| {
         let (head, tail) = (at(PAYLOAD), at(PAYLOAD - w));
@@ -123,6 +136,56 @@ pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: P
     src(i);
     i.i32_const(PAYLOAD as i32).i32_add();
     len(i);
-    i.memory_copy(0, 0);
+    i.call(long);
     i.end();
+}
+
+/// `$move(dst, src, n)`: move `n` bytes between two payload addresses, for
+/// the `n > 16` that `emit_exact_copy` hands it — never fewer, since a tier
+/// reaches back 16 bytes from `n`.
+///
+/// For `n` in `17..=32`, `33..=64` and `65..=128` it takes `k` = 1, 2 and 4
+/// vectors from the start and `k` ending at `n`. The two groups meet or
+/// overlap because `n <= 32 k`, and both lie inside the window because
+/// `n >= 16 k`, so it reads `[src, src + n)` and writes `[dst, dst + n)` and
+/// nothing else. Every vector is loaded before the first is stored, so the
+/// move is whole for any overlap of the two windows, and there is no loop
+/// to leave by a mispredicted branch. Past 128 bytes it is `memory.copy`.
+///
+/// NO VECTOR LOCAL. Each load is pushed under its own destination address,
+/// from the top address down, and the stores pop the pairs back upward. A
+/// vector therefore exists only on the operand stack between its load and
+/// its store, which is all the in-house VM admits of one (almide-wasm-vm,
+/// REQ-VM-2).
+pub(crate) fn emit_window_move() -> Function {
+    let (dst, src, n, dst_tail, src_tail) = (0u32, 1u32, 2u32, 3u32, 4u32);
+    let mut f = Function::new([(2, ValType::I32)]);
+    {
+        let mut i = f.instructions();
+        let tiers = [(1u64, 2 * VECTOR), (2, 4 * VECTOR), (4, VECTOR_MAX)];
+        for (k, longest) in tiers {
+            i.local_get(n).i32_const(longest as i32).i32_le_u().if_(BlockType::Empty);
+            // where the `k` vectors that END at `n` begin
+            for (tail, start) in [(dst_tail, dst), (src_tail, src)] {
+                i.local_get(start).local_get(n).i32_add().i32_const((VECTOR * k) as i32).i32_sub().local_set(tail);
+            }
+            for (to, from) in [(dst_tail, src_tail), (dst, src)] {
+                for v in (0..k).rev() {
+                    i.local_get(to).local_get(from).v128_load(at(VECTOR * v));
+                }
+            }
+            for _group in 0..2 {
+                for v in 0..k {
+                    i.v128_store(at(VECTOR * v));
+                }
+            }
+            i.else_();
+        }
+        i.local_get(dst).local_get(src).local_get(n).memory_copy(0, 0);
+        for _ in tiers {
+            i.end();
+        }
+        i.end();
+    }
+    f
 }

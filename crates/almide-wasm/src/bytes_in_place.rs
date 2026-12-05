@@ -78,9 +78,9 @@ impl Emitter<'_> {
     /// (the clamp below) and `s < e`, `e - s` is in `[1, len]` and
     /// `len - (e - s)` in `[0, len)`, so a `d` that passes puts
     /// `[d, d + (e - s))` inside the payload — no offset can reach the move
-    /// otherwise. The move is overlap-safe at every length (`memory.copy`,
-    /// and the inline tiers of bytes_copy.rs for 16 bytes or fewer, #5014),
-    /// so it is done in place.
+    /// otherwise. The move is overlap-safe at every length (the inline tiers
+    /// of bytes_copy.rs for 16 bytes or fewer, #5014; its window move past
+    /// that, #5022), so it is done in place.
     pub(crate) fn lower_bytes_copy_within(&mut self, b: &IrExpr, s: &IrExpr, e: &IrExpr, d: &IrExpr) -> ArmResult {
         self.bytes_in_place("copy-within", b, |em, hb| {
             let mut held = [0u32; 3];
@@ -98,6 +98,7 @@ impl Emitter<'_> {
             let len = |i: &mut wasm_encoder::InstructionSink<'_>| {
                 i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u();
             };
+            let long = em.work.helper(crate::work::Helper::WindowMove);
             let mut i = em.f.instructions();
             // e = min_u(e, len)
             i.local_get(he);
@@ -124,6 +125,7 @@ impl Emitter<'_> {
                 &|i| {
                     i.local_get(he).i32_wrap_i64();
                 },
+                long,
             );
             i.end();
             for _ in held {
