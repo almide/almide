@@ -40,7 +40,8 @@
 //!
 //! The counter advances by a constant inside the prefix, never by `s`: a
 //! step whose address waits for the previous step's compare runs one window
-//! at a time (measured: +10 % on 85-byte runs, against +200 % this way).
+//! at a time (measured on a compressor whose runs average 85 bytes: +10 %
+//! advancing by `s`, +70 % this way).
 //!
 //! A LIMIT `L < R` (or `<=`), `L` the counter plus things the loop does not
 //! change, holds for 8 steps when `L < R - 7 and R - 7 < R`. The second
