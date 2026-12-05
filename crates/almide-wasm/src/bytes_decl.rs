@@ -157,7 +157,13 @@ fn no_param(mut b: Bytes) -> Unit = _
         .expect("parses");
         let fns = program.decls.iter().filter(|d| matches!(d, Decl::Fn { .. })).count();
         assert_eq!(fns, 6, "the six declarations above are all read as fns");
-        assert_eq!(rows(&read(program)), [("kept", Some(0), &[1, 3][..])]);
+        let table = read(program);
+        // No `@intrinsic`; a `mut` the write lacks; a `mut` the read has; no
+        // `Bytes`; no such parameter.
+        for refused in ["has_a_body", "not_mut", "reads_mut", "not_bytes", "no_param"] {
+            assert!(!table.contains_key(refused), "`{refused}` declares something");
+        }
+        assert_eq!(rows(&table), [("kept", Some(0), &[1, 3][..])]);
     }
 
     /// No line of the bundled stdlib is one the reader drops: every fn that
