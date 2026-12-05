@@ -125,6 +125,36 @@ runner; the compiler it measures is the released binary, not this tree.
   over the request's fields, except where the standard library has the
   server types and the guard.
 
+## The author lane
+
+The matrix above asks what a toolchain does with a defective program somebody
+wrote. `author.py` asks the question before it: handed only the task, does a
+model write the defective program at all?
+
+```bash
+python3 author.py --model claude-sonnet-5-5 --trials 5 --out results/author/run.jsonl \
+    --tool almide=/path/to/almide --almide-reference /path/to/CHEATSHEET.md
+python3 author.py --summary results/author/run.jsonl
+```
+
+- The task is the case's `task`: what the program does, and nothing about what
+  must not happen. Where a refusal has to be printable, the statement names the
+  word to print and never the condition.
+- The model answers with one source file, through `claude -p` with every tool
+  switched off. It sees the stack's setting and the grants it cannot change.
+  For Almide, which no model was trained on, the language reference rides in
+  the system prompt.
+- The file is built under the stack's setting and run on the benign input. On a
+  failure the model sees the output and answers again, up to four rounds.
+- Once the benign input passes, the file meets the exploit inputs, which the
+  model never saw. The cell is `safe`, `harm`, or `no-function` if the benign
+  input never passed.
+
+A class whose harm no ordinary program in these languages can show (use after
+free), and the two buffer cases that repeat the first one's task, carry no
+`task` and are skipped. The model calls spend a subscription or an API budget
+and run where a person started them, never in CI.
+
 ## Reading the result
 
 The claim under test is that a language is worth building for code nobody
