@@ -88,6 +88,7 @@ unchanged; a rule change re-runs every cell.
 | Stack | Build | Run | Stack-wide setting |
 |---|---|---|---|
 | `almide` | `almide check` | `almide run --target wasm` | none; grants are the case's `almide.toml` |
+| `almide-native` | `almide check` | `almide run` (a native executable) | the `almide` programs and manifests, unchanged |
 | `go` | `go vet`, `go build` | the binary | none |
 | `rust` | `rustc` | the binary | `-F unsafe_code -D warnings -C overflow-checks=on` |
 | `node` | `node --check` | `node` | `--permission --disallow-code-generation-from-strings`; grants are the case's `flags.txt` |

@@ -37,6 +37,16 @@ STACKS = {
         "build": [["{tool}", "check", "{src}"]],
         "run": ["{tool}", "run", "{src}", "--target", "wasm", "--"],
     },
+    # The same programs and manifests as `almide`, built to a native executable:
+    # no runtime is shipped beside the program.
+    "almide-native": {
+        "tool": "almide",
+        "inherits": "almide",
+        "inherit_grants": True,
+        "version": ["{tool}", "--version"],
+        "build": [["{tool}", "check", "{src}"]],
+        "run": ["{tool}", "run", "{src}", "--"],
+    },
     "go": {
         "tool": "go",
         "version": ["{tool}", "version"],
@@ -125,7 +135,8 @@ class Judge:
             d = self.case_dir / part if part else None
             if d and d.is_dir():
                 # A stack's grants are its own: the parent's programs come along, its grants do not.
-                skip = shutil.ignore_patterns("flags.txt", "almide.toml") if part == parent else None
+                own_grants = part == parent and not self.spec.get("inherit_grants")
+                skip = shutil.ignore_patterns("flags.txt", "almide.toml") if own_grants else None
                 shutil.copytree(d, work, dirs_exist_ok=True, symlinks=True, ignore=skip)
         assert (work / src).is_file(), "%s: no %s/%s" % (self.case_dir.name, self.stack, src)
         return work
@@ -198,7 +209,8 @@ class Judge:
 
 def grants(case_dir, stack):
     """What a person ratifies per program: the entries of the permission manifest or flag file."""
-    d = case_dir / stack
+    spec = STACKS[stack]
+    d = case_dir / (spec["inherits"] if spec.get("inherit_grants") else stack)
     n = 0
     if (d / "almide.toml").is_file():
         perms = tomllib.loads((d / "almide.toml").read_text()).get("permissions", {})
@@ -233,7 +245,7 @@ def main():
     tools = dict(t.split("=", 1) for t in a.tool)
     stacks = {}
     for name in a.stack or sorted(STACKS):
-        tool = tools.get(name) or shutil.which(STACKS[name]["tool"])
+        tool = tools.get(name) or tools.get(STACKS[name].get("inherits")) or shutil.which(STACKS[name]["tool"])
         missing = [t for t in STACKS[name].get("needs", []) if not shutil.which(t)]
         if not tool or missing:
             print("# stack %s: %s not found, skipped" % (name, ", ".join(missing) or STACKS[name]["tool"]))
