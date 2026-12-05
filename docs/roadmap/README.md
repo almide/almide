@@ -7,7 +7,7 @@
 
 ## Active
 
-100 items
+101 items
 
 | Item | Description |
 |------|-------------|
@@ -69,6 +69,7 @@
 | [Protocols: declared conformance + opt-in `any P`](active/protocol-any-existentials.md) | Declared conformance + opt-in `any P` existentials — take Go's interface-value ergonomics without its implicit-satisfaction and nil-interface traps; the one Swift idea worth stealing, none of the rest |
 | [Receipt Logic — 受領書の論理](active/receipt-logic.md) | Formal foundation for the trust layer — receipt logic: claim types, threat model, trust bases, falsification procedures, completeness relative to use-case |
 | [reconciliation follow-up — v0.28.0 で見送った develop 側の残件](active/reconciliation-followup.md) | v0.28.0 reconciliation follow-up: deferred develop commits for 0.28.1 |
+| [暗号を差し替えられる言語 — 移行をコンパイラの版上げにする](active/replaceable-cryptography.md) | Charter for replaceable cryptography: what a language can cover when algorithms age, the state measured on 2026-12-05, eight rows with now / end state / gate, the decisions waiting on the owner, and the order of work |
 | [result-family-from-type — layout is a function of the type, names only choose code](active/result-family-from-type.md) | Derive call-result layout from the type, not from module/func name tables |
 | [Return-op eradication: one desugar for `!`, position zoo deleted](active/return-op-eradication.md) | One desugar for the ! operator, deleting the per-position return-op zoo |
 | [rot-eradication — the decay map and its reference-backed cures](active/rot-eradication.md) | The decay map of compiler rot and its reference-backed cures |
