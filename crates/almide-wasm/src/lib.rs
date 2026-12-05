@@ -173,6 +173,7 @@ mod runtime_large;
 mod runtime_line;
 mod line_bounded;
 mod runtime_str;
+mod scalar_answer;
 mod scalar_ext;
 mod data;
 mod assembly;

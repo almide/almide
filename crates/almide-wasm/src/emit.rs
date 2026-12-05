@@ -85,6 +85,10 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     // arms inline (eta.rs) — one HOF lowering, never a second call path.
     let expanded = eta::eta_expand_callbacks(ir);
     let ir = expanded.as_ref().unwrap_or(ir);
+    // #5013: a `mut` fn's scalar answer rides a module-level register, not
+    // a heap tuple (scalar_answer.rs) — before arg_temps names the tuple.
+    let answered = crate::scalar_answer::answer_scalars_by_register(ir);
+    let ir = answered.as_ref().unwrap_or(ir);
     // #2004: a call result consumed by a module op's argument gets an
     // owner — bound first, released by the frame's exit plan.
     let bound = crate::arg_temps::bind_native_temporaries(ir);
