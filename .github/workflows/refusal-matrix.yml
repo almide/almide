@@ -1,0 +1,97 @@
+name: Refusal matrix
+
+# A measurement, not a gate. Builds and runs research/benchmark/refusal on
+# every stack it knows, including the ones no other workflow installs, and
+# keeps the result as an artifact. Nothing here decides whether a PR merges.
+#
+# The compiler under test is the RELEASED binary named below, not this tree:
+# the matrix compares what a user can install.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['probe/refusal-matrix']
+    paths:
+      - 'research/benchmark/refusal/**'
+      - '.github/workflows/refusal-matrix.yml'
+      - '.github/pinned-downloads.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refusal-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  ALMIDE_VERSION: v0.70.2
+  GO_VERSION: "1.27.4"
+  NODE_VERSION: v22.23.5
+  DENO_VERSION: v2.9.8
+  WASMTIME_VERSION: v50.0.1
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-wasip1
+
+      - name: Install the released almide
+        run: |
+          F="$RUNNER_TEMP/almide.tar.gz"
+          bash scripts/fetch-pinned.sh "https://github.com/almide/almide/releases/download/${ALMIDE_VERSION}/almide-linux-x86_64.tar.gz" "$F"
+          mkdir -p "$RUNNER_TEMP/almide" && tar -xzf "$F" -C "$RUNNER_TEMP/almide"
+          dirname "$(find "$RUNNER_TEMP/almide" -type f -name almide | head -1)" >> "$GITHUB_PATH"
+
+      - name: Install go
+        run: |
+          F="$RUNNER_TEMP/go.tar.gz"
+          bash scripts/fetch-pinned.sh "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" "$F"
+          mkdir -p "$RUNNER_TEMP/golang" && tar -xzf "$F" -C "$RUNNER_TEMP/golang"
+          echo "$RUNNER_TEMP/golang/go/bin" >> "$GITHUB_PATH"
+
+      - name: Install node
+        run: |
+          F="$RUNNER_TEMP/node.tar.xz"
+          bash scripts/fetch-pinned.sh "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz" "$F"
+          mkdir -p "$RUNNER_TEMP/node" && tar -xf "$F" -C "$RUNNER_TEMP/node" --strip-components=1
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+
+      - name: Install deno
+        run: |
+          F="$RUNNER_TEMP/deno.zip"
+          bash scripts/fetch-pinned.sh "https://github.com/denoland/deno/releases/download/${DENO_VERSION}/deno-x86_64-unknown-linux-gnu.zip" "$F"
+          mkdir -p "$RUNNER_TEMP/deno" && unzip -q -o "$F" -d "$RUNNER_TEMP/deno"
+          echo "$RUNNER_TEMP/deno" >> "$GITHUB_PATH"
+
+      - name: Install wasmtime
+        run: |
+          F="$RUNNER_TEMP/wasmtime.tar.xz"
+          bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${WASMTIME_VERSION}/wasmtime-${WASMTIME_VERSION}-x86_64-linux.tar.xz" "$F"
+          mkdir -p "$RUNNER_TEMP/wasmtime" && tar -xf "$F" -C "$RUNNER_TEMP/wasmtime" --strip-components=1
+          echo "$RUNNER_TEMP/wasmtime" >> "$GITHUB_PATH"
+
+      - name: Measure
+        run: |
+          python3 research/benchmark/refusal/run.py --tsv "$RUNNER_TEMP/refusal-matrix.tsv" | tee "$RUNNER_TEMP/refusal-matrix.txt"
+          {
+            echo '```'
+            grep '^# stack' "$RUNNER_TEMP/refusal-matrix.txt"
+            sed -n '/^## cells/,$p' "$RUNNER_TEMP/refusal-matrix.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: refusal-matrix
+          path: |
+            ${{ runner.temp }}/refusal-matrix.tsv
+            ${{ runner.temp }}/refusal-matrix.txt
+          if-no-files-found: warn

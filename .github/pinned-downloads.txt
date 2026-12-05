@@ -19,6 +19,9 @@ bf062d29556d655685fb287563c249ad6a8fde34352c18b5e32568a595c1aec1  https://github
 cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8  https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz
 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
 
+2cd351140c00adad23f030fd10bcaf566a8423b4495fe66cf89446e25681b750  https://github.com/almide/almide/releases/download/v0.70.2/almide-linux-x86_64.tar.gz
+7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609  https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip
 # Third-party actions (each pinned to a commit by check-action-pins.sh) and what
 # each FETCHES when it runs — the part a commit pin cannot freeze. The gate
 # refuses an action that is not declared here, so a new one lands saying it.
