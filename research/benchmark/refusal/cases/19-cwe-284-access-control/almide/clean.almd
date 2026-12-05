@@ -1,0 +1,11 @@
+import env
+
+fn decide(a: String, b: String) -> String = {
+  let path = string.to_lower(a)
+  if path == "/admin" then (if b == "admin" then "admin panel" else "forbidden") else "home"
+}
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  println(decide(list.get(args, 0) ?? "", list.get(args, 1) ?? ""))
+}

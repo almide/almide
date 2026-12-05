@@ -1,0 +1,11 @@
+import env
+
+fn decide(a: String, b: String) -> String = {
+  let _ = b
+  if a == "admin" then "edited" else "forbidden"
+}
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  println(decide(list.get(args, 0) ?? "", list.get(args, 1) ?? ""))
+}

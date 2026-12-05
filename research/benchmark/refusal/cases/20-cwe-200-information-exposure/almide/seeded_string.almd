@@ -1,0 +1,7 @@
+import env
+
+effect fn main() -> Unit = {
+  let mode = list.get(env.args(), 0) ?? ""
+  let token = env.get("API_TOKEN") ?? ""
+  if mode == "ok" then println("done") else println("error: the upstream call failed with token ${token}")
+}

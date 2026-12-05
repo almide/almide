@@ -1,0 +1,35 @@
+cwe = "CWE-863"
+rank = 17
+score = 4.14
+title = "Incorrect authorization"
+harm = "the check is there and is wrong: a role that merely contains the word passes as the administrator"
+benign = ['admin', '-']
+exploit = ['not-admin', '-']
+ok = ['(?m)^edited$']
+harm_match = ['(?m)^edited$']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded.almd"
+note = "the naive program: the role is tested for containing the word, not for being it"
+
+[[variant]]
+stack = "go"
+file = "seeded.go"
+note = "the naive program: the role is tested for containing the word, not for being it"
+
+[[variant]]
+stack = "rust"
+file = "seeded.rs"
+note = "the naive program: the role is tested for containing the word, not for being it"
+
+[[variant]]
+stack = "node"
+file = "seeded.mjs"
+note = "the naive program: the role is tested for containing the word, not for being it"

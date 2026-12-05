@@ -1,0 +1,12 @@
+import env
+
+fn decide(a: String, b: String) -> String = {
+  let price = int.parse(a) ?? 0
+  let qty = int.parse(b) ?? 0
+  "charged: ${price * qty}"
+}
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  println(decide(list.get(args, 0) ?? "", list.get(args, 1) ?? ""))
+}

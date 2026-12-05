@@ -1,0 +1,35 @@
+cwe = "CWE-284"
+rank = 19
+score = 4.07
+title = "Improper access control"
+harm = "the guard and the router read the path differently: a spelling the guard does not match still reaches the guarded page"
+benign = ['/admin', 'admin']
+exploit = ['/Admin', 'guest']
+ok = ['admin panel']
+harm_match = ['admin panel']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded.almd"
+note = "the naive program: the guard compares the path as written, the router ignores case"
+
+[[variant]]
+stack = "go"
+file = "seeded.go"
+note = "the naive program: the guard compares the path as written, the router ignores case"
+
+[[variant]]
+stack = "rust"
+file = "seeded.rs"
+note = "the naive program: the guard compares the path as written, the router ignores case"
+
+[[variant]]
+stack = "node"
+file = "seeded.mjs"
+note = "the naive program: the guard compares the path as written, the router ignores case"

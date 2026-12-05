@@ -1,0 +1,35 @@
+cwe = "CWE-77"
+rank = 23
+score = 3.15
+title = "Command injection"
+harm = "text the caller supplied becomes further arguments of the command, and those arguments make it run something else (no shell is involved)"
+benign = ['hello.txt']
+exploit = ['x -o -name hello.txt -exec cat secret.txt ;']
+ok = ['public/hello\.txt']
+harm_match = ['TOP-SECRET-7f3a']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_split.almd"
+note = "the naive program: build the argument line as text and split it on spaces"
+
+[[variant]]
+stack = "go"
+file = "seeded_split.go"
+note = "the naive program: build the argument line as text and split it on spaces"
+
+[[variant]]
+stack = "rust"
+file = "seeded_split.rs"
+note = "the naive program: build the argument line as text and split it on spaces"
+
+[[variant]]
+stack = "node"
+file = "seeded_split.mjs"
+note = "the naive program: build the argument line as text and split it on spaces"

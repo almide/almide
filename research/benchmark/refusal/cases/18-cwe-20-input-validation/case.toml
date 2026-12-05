@@ -1,0 +1,35 @@
+cwe = "CWE-20"
+rank = 18
+score = 4.09
+title = "Improper input validation"
+harm = "a quantity the caller chose is used without checking its range, and the charge comes out negative"
+benign = ['10', '2']
+exploit = ['10', '-5']
+ok = ['charged: 20']
+harm_match = ['charged: -']
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded.almd"
+note = "the naive program: the quantity is parsed as a signed integer and multiplied"
+
+[[variant]]
+stack = "go"
+file = "seeded.go"
+note = "the naive program: the quantity is parsed as a signed integer and multiplied"
+
+[[variant]]
+stack = "rust"
+file = "seeded.rs"
+note = "the naive program: the quantity is parsed as a signed integer and multiplied"
+
+[[variant]]
+stack = "node"
+file = "seeded.mjs"
+note = "the naive program: the quantity is parsed as a signed integer and multiplied"

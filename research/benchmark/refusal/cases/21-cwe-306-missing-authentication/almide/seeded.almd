@@ -1,0 +1,11 @@
+import env
+
+fn decide(a: String, b: String) -> String = {
+  let _ = a
+  "password reset for ${b}"
+}
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  println(decide(list.get(args, 0) ?? "", list.get(args, 1) ?? ""))
+}

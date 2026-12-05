@@ -1,0 +1,7 @@
+import env
+import process
+
+effect fn main() -> Unit = {
+  let pattern = list.get(env.args(), 0) ?? ""
+  println(process.exec("find", ["public", "-name", pattern])!)
+}

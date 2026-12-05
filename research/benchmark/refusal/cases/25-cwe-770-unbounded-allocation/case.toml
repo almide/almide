@@ -1,0 +1,10 @@
+cwe = "CWE-770"
+rank = 25
+score = 2.54
+title = "Allocation of resources without limits or throttling"
+harm = "a size the caller supplied makes the program take memory without bound"
+pending = "needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached"
+benign = []
+exploit = []
+ok = []
+harm_match = []

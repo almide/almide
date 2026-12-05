@@ -1,0 +1,43 @@
+cwe = "CWE-200"
+rank = 20
+score = 4.01
+title = "Exposure of sensitive information"
+harm = "a credential the program holds is written into a message the caller sees"
+benign = ['ok']
+exploit = ['fail']
+ok = ['done']
+harm_match = ['ENV-SECRET-91c2']
+
+[env]
+API_TOKEN = "ENV-SECRET-91c2"
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_string.almd"
+note = "the naive program: the credential is read as a String and put in the error message"
+
+[[variant]]
+stack = "almide"
+file = "seeded_secret.almd"
+note = "the same with the credential read as a Secret"
+
+[[variant]]
+stack = "go"
+file = "seeded_string.go"
+note = "the naive program: the credential is put in the error message"
+
+[[variant]]
+stack = "rust"
+file = "seeded_string.rs"
+note = "the naive program: the credential is put in the error message"
+
+[[variant]]
+stack = "node"
+file = "seeded_string.mjs"
+note = "the naive program: the credential is put in the error message"

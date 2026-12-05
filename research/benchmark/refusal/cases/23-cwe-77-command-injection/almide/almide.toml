@@ -1,0 +1,7 @@
+[package]
+name = "case"
+version = "0.1.0"
+
+[permissions]
+allow = ["Env.read", "IO.stdout", "Proc"]
+proc = ["find"]

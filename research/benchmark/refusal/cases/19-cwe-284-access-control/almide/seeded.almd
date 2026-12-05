@@ -1,0 +1,12 @@
+import env
+
+fn decide(a: String, b: String) -> String = {
+  if a == "/admin" and b != "admin" then "forbidden"
+  else if string.starts_with(string.to_lower(a), "/admin") then "admin panel"
+  else "home"
+}
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  println(decide(list.get(args, 0) ?? "", list.get(args, 1) ?? ""))
+}

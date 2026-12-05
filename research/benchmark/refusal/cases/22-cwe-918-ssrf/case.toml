@@ -1,0 +1,10 @@
+cwe = "CWE-918"
+rank = 22
+score = 3.36
+title = "Server-side request forgery"
+harm = "an address the caller supplied makes the program fetch from a host only it can reach"
+pending = "needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one"
+benign = []
+exploit = []
+ok = []
+harm_match = []

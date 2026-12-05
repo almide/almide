@@ -1,0 +1,16 @@
+import env
+
+fn decide(a: String, b: String) -> String = {
+  let _ = a
+  let owner = match b {
+    "1001" => "alice",
+    "1002" => "bob",
+    _ => "",
+  }
+  if owner != "" then "invoice ${b}: ${owner}" else "not found"
+}
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  println(decide(list.get(args, 0) ?? "", list.get(args, 1) ?? ""))
+}

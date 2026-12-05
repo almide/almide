@@ -1,0 +1,8 @@
+import env
+
+fn decide(a: String, b: String) -> String = if a == "sess-1" then "password reset for ${b}" else "sign in first"
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  println(decide(list.get(args, 0) ?? "", list.get(args, 1) ?? ""))
+}
