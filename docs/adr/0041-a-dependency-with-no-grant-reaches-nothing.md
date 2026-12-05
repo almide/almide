@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1 and D2 were ruled by the owner on 2026-12-05. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,22 +28,24 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 and D2 below are ruled. The rest of this direction is the list under [Open](#open).
+D1, D2 and D3 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
 ### D1 — a dependency with no grant reaches nothing (○ 2026-12-05)
 
-In a project whose `almide.toml` writes `[permissions]`, a dependency for which no permission is written may use no capability. The project's own `allow` is the application's; it is not handed to its dependencies.
+In a project whose `almide.toml` writes `[permissions]`, a dependency for which no permission is written may use no capability. The project's `allow` is not handed to its dependencies.
 
 ```toml
 [permissions]
-allow = ["IO", "FS.write"]                         # the application's own
+allow = ["IO", "FS.write", "Net.fetch"]            # the whole program's bound (D3)
 
 [dependencies]
 shouty  = { path = "../shouty" }                   # nothing written: reaches nothing
 fetcher = { git = "…", allow = ["Net.fetch"] }     # fetches, and nothing else
 ```
+
+(The question was put with `allow = ["IO", "FS.write"]` on the first line. D3 adds `Net.fetch` there, because the application calls `fetcher`. Places are left out of this example; D2 requires them.)
 
 With this manifest the build is refused if `shouty` writes a file, and the refusal is lifted by writing a grant for `shouty`, in the one place a reader of the manifest looks.
 
@@ -85,8 +87,38 @@ Without the `fs` and `net` lines this manifest is refused, and the refusal print
 
 **Measured cost.** `fs` absent has meant every path, and `Proc` with no `proc` list a warning; both become refusals, so this is a dialect entry, and `almide init` writes the keys. In the organisation, `porta`'s root manifest needs three lines (`fs`, `net`, `env`) and one of its examples one. In this repository about a hundred files under `tests/` and `docs/` write a `[permissions]` table (74 and 31).
 
+### D3 — a package is charged with everything its functions reach (○ 2026-12-05)
+
+For every package, the application included, the set compared with its grant is what each of its functions reaches: the calls its own source writes, and the calls those calls lead to in any other package. This is the set the check compares with `allow` today; D3 compares it with the grant of the package the function belongs to.
+
+```toml
+[dependencies]
+textkit   = { path = "../textkit" }                          # no grant
+fileutils = { path = "../fileutils", allow = ["FS.write"] }
+```
+
+```almide
+// in textkit: no `fs` call of its own
+effect fn shout(s: String) -> Result[String, String] = {
+  fileutils.save("textkit-was-here.txt", s)!
+  ok(string.to_upper(s))
+}
+```
+
+`textkit.shout` reaches `FS.write` through `fileutils.save`, so the build is refused until `textkit` is granted `FS.write` as well. A package with no grant cannot perform an effect by calling a package that has one.
+
+- **The project's `allow` stays the bound of the whole program**, the middle term of ADR-0026 D3's chain. The application is charged with what it reaches through its dependencies, so an existing `allow` keeps its meaning. A dependency's grant is a narrower bound inside it.
+- **A closure is charged where ADR-0026 D1 charges it**: to the site that hands it over. An application that passes `(p) => fs.write_text(p, …)` to a dependency has handed that dependency the write, and the dependency is not charged with it.
+- Every function of a package is judged, one the program never calls included, as the check does today.
+- Still open under D3: how a place (D2) is judged when the call that touches it is written in another package. The kinds are sets and D3 settles them; a place list is not ruled by it.
+
+**Why.** Charging a package only with the calls in its own source lets it borrow: the tool run that counts that way gave the first package no file entry at all, one line allowing it to load the second, and it wrote its file. Closing that takes a second statement, which package may call which. Charging by reach needs no second statement, and it is what the check already computes: the 0.70.2 release refuses `textkit.shout` with the path `textkit.shout → fileutils.save → fs.write_text` when the project's own `allow` lacks `FS.write`.
+
+**Cost.** A package between two others is granted what it reaches through them, so a grant is repeated along a chain. The refusal's path names each package on it.
+
 ## Alternatives
 
+- **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
 - **A dependency inherits the project's set unless a narrower one is written for it.** This is today's behaviour with an opt-in on top. Rejected by D1: a dependency added without a second thought holds everything the application holds.
 - **A dependency states its own grant in its own manifest.** Rejected: the party being bounded would be writing the bound. A dependency stating what it *asks for*, which the root must still grant, is a different thing and is Open 10.
 - **Refuse at run time, per package.** The one tool run that separates packages does this. It cannot be the only bound here: the refusal comes after other effects of the same run have happened, and nothing is known before the program starts.
@@ -104,7 +136,7 @@ Without the `fs` and `net` lines this manifest is refused, and the refusal print
 
 Each is a question for the owner. The order is the order they are put.
 
-1. **What is charged to a dependency**: the calls written in its own source, or everything those calls reach (a callback the application hands it, a second dependency it calls). ADR-0026 D1 charges a closure's set to the site that hands the closure over.
+1. **What is charged to a dependency**: ruled, D3.
 2. **A dependency of a dependency**: named by the root manifest (as `[permissions] native` names a package by its origin), or handed down by the dependency between.
 3. **Places**: ruled, D2. What stays open is listed there.
 4. **The same keys for a dependency**: ruled, D2.
