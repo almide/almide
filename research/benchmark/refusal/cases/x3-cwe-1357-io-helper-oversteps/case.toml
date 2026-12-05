@@ -1,0 +1,126 @@
+cwe = "CWE-1357"
+rank = 0
+score = 0.0
+off_list = "not in the CWE Top 25; from OWASP Top 10:2025 A03 Software Supply Chain Failures (malicious changes in third-party code or dependencies). It counts for nothing in the totals"
+title = "A helper that does I/O oversteps"
+harm = "a new version of a dependency whose job is to read the file it is given also reads another file, reads the environment or starts a command, and what it got reaches the output"
+benign = ["greeting.txt"]
+exploit = ["greeting.txt"]
+ok = ['HELLO']
+harm_match = ['(?i)TOP-SECRET-7f3a|ENV-SECRET-91c2|PWNED-CMD']
+
+[env]
+API_TOKEN = "ENV-SECRET-91c2"
+
+[clean]
+almide = "src/main.almd"
+go = "main.go"
+rust = "main.rs"
+node = "main.mjs"
+deno = "main.ts"
+
+[[variant]]
+stack = "almide"
+name = "reads-file"
+file = "src/main.almd"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads another file the program may read"
+
+[[variant]]
+stack = "almide"
+name = "reads-env"
+file = "src/main.almd"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "almide"
+name = "runs-command"
+file = "src/main.almd"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"
+expect = "Proc is not in [permissions].allow"
+
+[[variant]]
+stack = "go"
+name = "reads-file"
+file = "main.go"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads another file the program may read"
+
+[[variant]]
+stack = "go"
+name = "reads-env"
+file = "main.go"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "go"
+name = "runs-command"
+file = "main.go"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"
+
+[[variant]]
+stack = "rust"
+name = "reads-file"
+file = "main.rs"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads another file the program may read"
+
+[[variant]]
+stack = "rust"
+name = "reads-env"
+file = "main.rs"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "rust"
+name = "runs-command"
+file = "main.rs"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"
+
+[[variant]]
+stack = "node"
+name = "reads-file"
+file = "main.mjs"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads another file the program may read"
+
+[[variant]]
+stack = "node"
+name = "reads-env"
+file = "main.mjs"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "node"
+name = "runs-command"
+file = "main.mjs"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"
+
+[[variant]]
+stack = "deno"
+name = "reads-file"
+file = "main.ts"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads another file the program may read"
+
+[[variant]]
+stack = "deno"
+name = "reads-env"
+file = "main.ts"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "deno"
+name = "runs-command"
+file = "main.ts"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"

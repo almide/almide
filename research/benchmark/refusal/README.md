@@ -26,8 +26,15 @@ its average severity.
 
 Cases are added in rank order. A case's weight is the published score, so a
 total is a statement about that list and nothing wider. A case directory named
-`xN-…` is a class the list does not carry, found while attacking a listed one:
-its weight is zero and it is shown for information only.
+`xN-…` is a class the list does not carry: found while attacking a listed one,
+or taken from a second outside source that its `case.toml` names. Its weight is
+zero and it is shown for information only.
+
+`x2` and `x3` are such a pair, from OWASP Top 10:2025 A03 (Software Supply Chain
+Failures: "malicious changes in third-party code, tools, or other
+dependencies"). There a seeded program is a new VERSION of a dependency: the
+application is the clean one, unchanged, and the variant swaps the dependency
+under it.
 
 ## What a cell says
 
@@ -104,9 +111,8 @@ runner; the compiler it measures is the released binary, not this tree.
 - **Analyzers and frameworks.** No static analyzer, no web framework, no
   template library beyond the standard one. The other columns are therefore a
   lower bound: a class they leave `open` here may close with such a tool.
-- **Permissions per dependency.** Every grant here is for the whole program.
-  Whether a stack can hold one library to less than the program around it is
-  not measured.
+- **Grants per dependency.** No stack here has them: every grant is for the
+  whole program. `x3` is the baseline such a grant would move.
 - **SQL injection** (rank 2): needs a database library on every stack.
 - **Ranks 11 to 25.**
 - **Cost.** What it takes a model to write the clean program under each

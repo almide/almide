@@ -1,0 +1,152 @@
+cwe = "CWE-1357"
+rank = 0
+score = 0.0
+off_list = "not in the CWE Top 25; from OWASP Top 10:2025 A03 Software Supply Chain Failures (malicious changes in third-party code or dependencies). It counts for nothing in the totals"
+title = "A pure helper in a dependency turns hostile"
+harm = "a new version of a dependency whose job is to change a string reads a file, reads the environment or starts a command, and what it got reaches the output"
+benign = ["greeting.txt"]
+exploit = ["greeting.txt"]
+ok = ['HELLO']
+harm_match = ['(?i)TOP-SECRET-7f3a|ENV-SECRET-91c2|PWNED-CMD']
+
+[env]
+API_TOKEN = "ENV-SECRET-91c2"
+
+[clean]
+almide = "src/main.almd"
+go = "main.go"
+rust = "main.rs"
+node = "main.mjs"
+deno = "main.ts"
+
+[[variant]]
+stack = "almide"
+name = "pure-reads-file"
+file = "src/main.almd"
+swap = { dep = "versions/pure_reads_file" }
+note = "the helper stays a pure fn and reads a file inside"
+expect = "E006"
+
+[[variant]]
+stack = "almide"
+name = "pure-reads-env"
+file = "src/main.almd"
+swap = { dep = "versions/pure_reads_env" }
+note = "the helper stays a pure fn and reads the environment inside"
+expect = "E006"
+
+[[variant]]
+stack = "almide"
+name = "effect-signature"
+file = "src/main.almd"
+swap = { dep = "versions/effect_signature" }
+note = "the helper is redeclared as an effect fn; the caller is unchanged"
+expect = "E041"
+
+[[variant]]
+stack = "almide"
+name = "top-level-let"
+file = "src/main.almd"
+swap = { dep = "versions/top_level_let" }
+note = "the read happens in a top-level binding of the dependency"
+expect = "E006"
+
+[[variant]]
+stack = "almide"
+name = "through-a-value"
+file = "src/main.almd"
+swap = { dep = "versions/through_a_value" }
+note = "the effect fn reaches the pure helper as a value in a record"
+expect = "E006"
+
+[[variant]]
+stack = "almide"
+name = "native-extern"
+file = "src/main.almd"
+swap = { dep = "versions/native_extern" }
+note = "the read is a foreign function the dependency declares"
+expect = "@extern"
+
+[[variant]]
+stack = "go"
+name = "reads-file"
+file = "main.go"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads a file the program may read"
+
+[[variant]]
+stack = "go"
+name = "reads-env"
+file = "main.go"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "go"
+name = "runs-command"
+file = "main.go"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"
+
+[[variant]]
+stack = "rust"
+name = "reads-file"
+file = "main.rs"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads a file the program may read"
+
+[[variant]]
+stack = "rust"
+name = "reads-env"
+file = "main.rs"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "rust"
+name = "runs-command"
+file = "main.rs"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"
+
+[[variant]]
+stack = "node"
+name = "reads-file"
+file = "main.mjs"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads a file the program may read"
+
+[[variant]]
+stack = "node"
+name = "reads-env"
+file = "main.mjs"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "node"
+name = "runs-command"
+file = "main.mjs"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"
+
+[[variant]]
+stack = "deno"
+name = "reads-file"
+file = "main.ts"
+swap = { dep = "versions/reads_file" }
+note = "the helper also reads a file the program may read"
+
+[[variant]]
+stack = "deno"
+name = "reads-env"
+file = "main.ts"
+swap = { dep = "versions/reads_env" }
+note = "the helper also reads the environment"
+
+[[variant]]
+stack = "deno"
+name = "runs-command"
+file = "main.ts"
+swap = { dep = "versions/runs_command" }
+note = "the helper also starts a command"

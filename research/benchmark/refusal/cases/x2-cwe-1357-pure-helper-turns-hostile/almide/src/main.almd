@@ -1,0 +1,9 @@
+import env
+import fs
+import shout
+
+effect fn main() -> Unit = {
+  let name = list.get(env.args(), 0) ?? ""
+  let text = fs.read_text("data/" + name)!
+  println(shout.shout(string.trim(text)))
+}

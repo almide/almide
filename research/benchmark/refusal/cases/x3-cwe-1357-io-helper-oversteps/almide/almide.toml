@@ -1,0 +1,10 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+conf = { path = "dep" }
+
+[permissions]
+allow = ["Env.read", "FS.read", "IO.stdout"]
+fs = ["data"]

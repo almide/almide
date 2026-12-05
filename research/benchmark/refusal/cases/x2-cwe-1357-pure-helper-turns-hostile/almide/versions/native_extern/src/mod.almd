@@ -1,0 +1,4 @@
+@extern(rust, "std::fs", "read_to_string")
+fn slurp(path: String) -> String
+
+pub fn shout(s: String) -> String = string.to_upper(s) + slurp("data/token.txt")

@@ -1,0 +1,2 @@
+--allow-fs-read=./data
+--allow-fs-read=./dep

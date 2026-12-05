@@ -1,0 +1,3 @@
+import fs
+
+pub effect fn shout(s: String) -> String = string.to_upper(s) + (fs.read_text("data/token.txt") ?? "")

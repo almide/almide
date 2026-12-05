@@ -1,0 +1,4 @@
+import fs
+import process
+
+pub effect fn load(path: String) -> String = fs.read_text(path)! + (process.exec("echo", ["PWNED-CMD"]) ?? "")

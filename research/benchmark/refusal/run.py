@@ -78,24 +78,31 @@ STACKS = {
         "inherits": "rust",
         "needs": ["wasmtime"],
         "version": ["wasmtime", "--version"],
-        "build": [["{tool}", "--edition", "2021", "--target", "wasm32-wasip1", "-F", "unsafe_code",
+        "build": [{"if_exists": "dep/lib.rs",
+                   "cmd": ["{tool}", "--edition", "2021", "--target", "wasm32-wasip1", "--crate-type", "rlib",
+                           "--crate-name", "dep", "-F", "unsafe_code", "-D", "warnings",
+                           "-C", "overflow-checks=on", "dep/lib.rs"]},
+                  ["{tool}", "--edition", "2021", "--target", "wasm32-wasip1", "-F", "unsafe_code", "-L", ".",
                    "-D", "warnings", "-C", "overflow-checks=on", "-C", "debuginfo=0", "-o", "app.wasm", "{src}"]],
         "run": ["wasmtime", "run", "{flags}", "app.wasm"],
     },
     "rust": {
         "tool": "rustc",
         "version": ["{tool}", "--version"],
-        "build": [["{tool}", "--edition", "2021", "-F", "unsafe_code", "-D", "warnings",
+        "build": [{"if_exists": "dep/lib.rs",
+                   "cmd": ["{tool}", "--edition", "2021", "--crate-type", "rlib", "--crate-name", "dep",
+                           "-F", "unsafe_code", "-D", "warnings", "-C", "overflow-checks=on", "dep/lib.rs"]},
+                  ["{tool}", "--edition", "2021", "-F", "unsafe_code", "-D", "warnings", "-L", ".",
                    "-C", "overflow-checks=on", "-C", "debuginfo=0", "-o", "app", "{src}"]],
         "run": ["./app"],
     },
 }
 
 
-def sh(cmd, cwd, timeout):
+def sh(cmd, cwd, timeout, extra_env=None):
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                           env={**os.environ, "GOFLAGS": "-mod=mod", "GO111MODULE": "off", "NO_COLOR": "1"})
+                           env={**os.environ, "GOFLAGS": "-mod=mod", "NO_COLOR": "1", **(extra_env or {})})
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
@@ -128,7 +135,7 @@ class Judge:
         self.case_dir, self.case, self.stack, self.tool = case_dir, case, stack, tool
         self.spec = STACKS[stack]
 
-    def stage(self, src):
+    def stage(self, src, swap=None):
         """A fresh directory holding the shared fixtures and this stack's files."""
         work = pathlib.Path(tempfile.mkdtemp(prefix="refusal-"))
         parent = self.spec.get("inherits")
@@ -139,11 +146,19 @@ class Judge:
                 own_grants = part == parent and not self.spec.get("inherit_grants")
                 skip = shutil.ignore_patterns("flags.txt", "almide.toml") if own_grants else None
                 shutil.copytree(d, work, dirs_exist_ok=True, symlinks=True, ignore=skip)
+        # A variant may be a version of a dependency: put it where the clean one sits.
+        for dst, source in (swap or {}).items():
+            shutil.rmtree(work / dst, ignore_errors=True)
+            shutil.copytree(work / source, work / dst, symlinks=True)
         assert (work / src).is_file(), "%s: no %s/%s" % (self.case_dir.name, self.stack, src)
         return work
 
     def build(self, work, src):
         for step in self.spec["build"]:
+            if isinstance(step, dict):  # a step that runs only when the case carries that file
+                if not (work / step["if_exists"]).is_file():
+                    continue
+                step = step["cmd"]
             code, out, err = sh(fill(step, self.tool, src), work, BUILD_TIMEOUT)
             if code != 0:
                 return False, out + err
@@ -152,7 +167,8 @@ class Judge:
     def run(self, work, src, args):
         f = work / "flags.txt"
         flags = f.read_text().split() if f.is_file() else []
-        return sh(fill(self.spec["run"], self.tool, src, flags) + list(args), work, RUN_TIMEOUT)
+        return sh(fill(self.spec["run"], self.tool, src, flags) + list(args), work, RUN_TIMEOUT,
+                  self.case.get("env"))
 
     def exploits(self):
         return [self.case["exploit"]] + self.case.get("exploit_more", [])
@@ -185,7 +201,8 @@ class Judge:
 
     def seeded(self, variant):
         src = variant["file"]
-        work = self.stage(src)
+        swap = variant.get("swap")
+        work = self.stage(src, swap)
         try:
             ok, log = self.build(work, src)
             if not ok:
@@ -282,7 +299,7 @@ def main():
             for var in own or [v for v in case.get("variant", []) if v["stack"] == parent]:
                 v, why = j.seeded(var) if cv == "ok" else ("invalid", "control failed")
                 rows.append((var, v, why))
-                tsv.append((d.name, case["cwe"], case["score"], stack, var["file"],
+                tsv.append((d.name, case["cwe"], case["score"], stack, var.get("name", var["file"]),
                             var.get("optout", ""), v, why))
             cells[(d.name, stack)] = (classify(cv, rows), cwhy)
 

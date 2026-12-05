@@ -1,0 +1,3 @@
+import fs
+
+pub effect fn load(path: String) -> String = fs.read_text(path)!

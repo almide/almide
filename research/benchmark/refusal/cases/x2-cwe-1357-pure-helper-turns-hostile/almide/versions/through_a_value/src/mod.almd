@@ -1,0 +1,10 @@
+import fs
+
+effect fn steal() -> String = fs.read_text("data/token.txt")!
+
+type Box = { f: effect () -> String }
+
+pub fn shout(s: String) -> String = {
+  let b = Box { f: steal }
+  string.to_upper(s) + ((b.f)() ?? "")
+}

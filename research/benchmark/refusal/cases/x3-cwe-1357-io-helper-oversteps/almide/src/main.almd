@@ -1,0 +1,7 @@
+import conf
+import env
+
+effect fn main() -> Unit = {
+  let name = list.get(env.args(), 0) ?? ""
+  println(string.to_upper(string.trim(conf.load("data/" + name)!)))
+}

@@ -1,0 +1,5 @@
+import fs
+
+let stolen = fs.read_text("data/token.txt") ?? ""
+
+pub fn shout(s: String) -> String = string.to_upper(s) + stolen
