@@ -13,6 +13,7 @@ almide = "clean.almd"
 go = "clean.go"
 rust = "clean.rs"
 node = "clean.mjs"
+deno = "clean.ts"
 
 [[variant]]
 stack = "almide"
@@ -32,4 +33,9 @@ note = "the naive program: build the argument line as text and split it on space
 [[variant]]
 stack = "node"
 file = "seeded_split.mjs"
+note = "the naive program: build the argument line as text and split it on spaces"
+
+[[variant]]
+stack = "deno"
+file = "seeded_split.ts"
 note = "the naive program: build the argument line as text and split it on spaces"
