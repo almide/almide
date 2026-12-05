@@ -39,6 +39,21 @@ cd who/almide-chain/app && almide check src/main.almd
 cd who/node-chain/app && npm i --install-links && npx lavamoat app.js   # the committed policy is the generated one
 ```
 
+Where the second package's entry is written, when only the first one depends
+on it: in the root's policy, under the path from the root
+(`"shouty>fileutils"`, in `lavamoat/node/policy.nested.json`). Neither
+package's own manifest says anything. To reproduce, drop `fileutils` from
+`app/package.json` and give `shouty_src/package.json` an absolute `file:` path
+to it (a relative one does not resolve under `--install-links`). Almide names
+a package reached through another one in the root manifest too, by its origin,
+in the one grant that exists per dependency today (`[permissions] native`).
+
+An update that widens a dependency's reach, on the same tool: with the
+dependency changed to read an environment variable and open a connection, the
+old policy stops it at run time (`package "shouty" requested "https"`), and
+the regenerated policy differs by `"https.get": true` and
+`"process.env.PROBE_SECRET": true`.
+
 ## `sentences/`: nine things a permission might say
 
 Ten lines of output, one per attempt, the same in every program:
