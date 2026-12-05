@@ -33,6 +33,30 @@ pub(crate) fn is_scalar_buffer_store(module: &str, func: &str) -> bool {
     module == "bytes" && func.starts_with("__set_")
 }
 
+/// A byte buffer's WINDOW store in place: `copy_from` (into its
+/// destination), `copy_within` and `fill`. Each reads its receiver through
+/// the COW gate first and then writes the block it holds without replacing
+/// it (the receiver protocol, bytes_recv.rs), so like a scalar store it
+/// leaves the buffer uniquely held and counts as a store for the
+/// once-per-entry judge (cow_hoist.rs).
+pub(crate) fn is_window_store(module: &str, func: &str) -> bool {
+    module == "bytes" && matches!(func, "copy_from" | "copy_within" | "fill")
+}
+
+/// Argument `k` of a `bytes` op is only BORROWED and read: the buffer of a
+/// scalar read or of `len`, and the source of `copy_from`. The arm takes no
+/// credit of it, writes nothing through it and keeps no handle to it, so a
+/// caller's block may be lent to it (param_borrow.rs) and a loop may read a
+/// buffer through it without sharing it (cow_hoist.rs).
+pub(crate) fn borrows_buffer(module: &str, func: &str, k: usize) -> bool {
+    module == "bytes"
+        && match k {
+            0 => func == "len" || is_scalar_buffer_read(module, func),
+            1 => func == "copy_from",
+            _ => false,
+        }
+}
+
 impl Emitter<'_> {
 
     /// chunks: `b.chunks(size)` — size <= 0 yields the empty list; a

@@ -166,6 +166,87 @@ fn borrowing_reads_between_stores_see_the_stores() {
     );
 }
 
+/// The WINDOW stores (#5013: `copy_from` into its destination,
+/// `copy_within`, `fill`) are stores of the loop too: an alias taken before
+/// a loop of them keeps its bytes, and each lands in the loop's own copy.
+#[test]
+fn window_stores_in_a_loop_leave_an_alias_its_bytes() {
+    check(
+        "bytes_window_alias",
+        r#"fn main() -> Unit = {
+  var a = bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8])
+  let b = a
+  let src = bytes.from_list([9, 9])
+  for i in 0..<3 {
+    bytes.copy_from(a, src, i * 2, 0, 2)
+    bytes.copy_within(a, 0, 1, 7)
+  }
+  var c = bytes.zeros(3)
+  let d = c
+  for i in 0..<2 {
+    bytes.fill(c, i + 1)
+  }
+  println("${bytes.to_list(b)} ${bytes.to_list(a)}")
+  println("${bytes.to_list(d)} ${bytes.to_list(c)}")
+}
+"#,
+        "[1, 2, 3, 4, 5, 6, 7, 8] [9, 9, 9, 9, 9, 9, 7, 9]\n[0, 0, 0] [2, 2, 2]\n",
+    );
+}
+
+/// A window copy whose SOURCE is the destination itself: the source is only
+/// borrowed, so the loop stays hoisted, and each copy reads the bytes the
+/// one before it wrote.
+#[test]
+fn a_window_copy_from_the_buffer_itself_in_a_loop() {
+    check(
+        "bytes_window_self",
+        r#"fn main() -> Unit = {
+  var a = bytes.from_list([1, 2, 3, 4])
+  let b = a
+  for i in 0..<3 {
+    bytes.copy_from(a, a, i + 1, i, 1)
+  }
+  println("${bytes.to_list(b)} ${bytes.to_list(a)}")
+}
+"#,
+        "[1, 2, 3, 4] [1, 1, 1, 1]\n",
+    );
+}
+
+/// A buffer a loop only copies FROM is never judged: shared or not, the loop
+/// allocates nothing for it. Measured as the loop that never stores is,
+/// below.
+#[test]
+fn a_buffer_a_loop_only_copies_from_is_not_copied() {
+    let src = |alias: &str, other: &str| {
+        format!(
+            r#"fn main() -> Unit = {{
+  let a = bytes.zeros(600000)
+  {alias}
+  var d = bytes.zeros(8)
+  for i in 0..<1000 {{
+    bytes.copy_from(d, a, 0, i, 8)
+  }}
+  println("${{bytes.len(d) + bytes.len({other})}}")
+}}
+"#
+        )
+    };
+    let heap = |src: String| {
+        let ir = almide_spine::s5::lower_to_ir("bytes_source_only.almd", &src).expect("lowers");
+        let bytes = almide_wasm::emit_program(&ir).expect("emits");
+        let run = run_wasm(&bytes).expect("runs");
+        assert_eq!((run.exit, run.stdout.as_str()), (0, "600008\n"), "{}", run.stderr);
+        run.heap_end.expect("the module exports __heap")
+    };
+    let (shared, alone) = (heap(src("let b = a", "b")), heap(src("", "a")));
+    assert!(
+        shared < alone + 300_000,
+        "the loop copied the buffer it only read from: heap {shared} against {alone} without the alias"
+    );
+}
+
 /// A loop that never stores does not copy a shared buffer: the flag form
 /// judges at a store, and this loop's store is behind a condition that
 /// never holds. The same program without the alias is the measure: one
