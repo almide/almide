@@ -77,8 +77,10 @@ impl Emitter<'_> {
     /// -1)`, and `dst = -len` rewrote the length field). With `e <= len`
     /// (the clamp below) and `s < e`, `e - s` is in `[1, len]` and `len - (e
     /// - s)` in `[0, len)`, so a `d` that passes puts `[d, d + (e - s))`
-    /// inside the payload — no offset can reach memory.copy otherwise.
-    /// `memory.copy` is overlap-safe, so the move is done in place.
+    /// inside the payload — no offset can reach the move otherwise.
+    /// The move is overlap-safe at every length (`memory.copy`, and the
+    /// inline tiers of bytes_copy.rs for 16 bytes or fewer, #5014), so it
+    /// is done in place.
     pub(crate) fn lower_bytes_copy_within(&mut self, b: &IrExpr, s: &IrExpr, e: &IrExpr, d: &IrExpr) -> ArmResult {
         self.bytes_in_place("copy-within", b, |em, hb| {
             let mut held = [0u32; 3];
@@ -88,9 +90,10 @@ impl Emitter<'_> {
                 em.f.instructions().local_set(*slot);
             }
             let [hs, he, hd] = held;
-            let payload = |i: &mut wasm_encoder::InstructionSink<'_>, off: u32| {
-                i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add();
-                i.local_get(off).i32_wrap_i64().i32_add();
+            // A window's start as `block + offset`; bytes_copy.rs adds the
+            // payload header through its memargs.
+            let window = |i: &mut wasm_encoder::InstructionSink<'_>, off: u32| {
+                i.local_get(hb).local_get(off).i32_wrap_i64().i32_add();
             };
             let len = |i: &mut wasm_encoder::InstructionSink<'_>| {
                 i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u();
@@ -111,10 +114,17 @@ impl Emitter<'_> {
             i.local_get(he).local_get(hs).i64_sub().i64_sub();
             i.i64_le_s();
             i.i32_and().if_(wasm_encoder::BlockType::Empty);
-            payload(&mut i, hd);
-            payload(&mut i, hs);
-            i.local_get(he).local_get(hs).i64_sub().i32_wrap_i64();
-            i.memory_copy(0, 0);
+            // #5014: `e` is not read again, so its hold becomes the length.
+            // The move is overlap-safe at every length (bytes_copy.rs).
+            i.local_get(he).local_get(hs).i64_sub().local_set(he);
+            crate::bytes_copy::emit_exact_copy(
+                &mut i,
+                &|i| window(i, hd),
+                &|i| window(i, hs),
+                &|i| {
+                    i.local_get(he).i32_wrap_i64();
+                },
+            );
             i.end();
             for _ in held {
                 em.release_i64();

@@ -115,6 +115,8 @@ mod imports;
 mod param_borrow;
 mod bytes_rw;
 mod bytes_in_place;
+/// #5014: the exact short copy of the Bytes window movers.
+mod bytes_copy;
 mod bytes_recv;
 mod bytes_split;
 pub mod alloc_count;
@@ -774,6 +776,9 @@ pub(crate) struct InitLet {
 
 #[cfg(test)]
 mod copy_helper_tests;
+
+#[cfg(test)]
+mod bytes_copy_tests;
 
 #[cfg(test)]
 mod key_helper_tests;
