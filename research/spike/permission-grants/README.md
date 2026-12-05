@@ -129,3 +129,39 @@ cd sentences/node && ../fixtures/with_servers.sh node --permission --allow-fs-re
 
 Each program writes `out/o.txt`, and one that is not held to S2 overwrites
 `data/a.txt`; restore it (`printf 'inside\n' > data/a.txt`) before the next run.
+
+## `in-use/`: what the organisation's dependencies would be granted
+
+The question is what writing these grants costs. Of the 44 repositories of the
+two organisations, 30 have a root `almide.toml`, 9 of those declare a
+dependency, and the dependencies are nine packages. Each was copied, given
+`[permissions] allow = []`, and every source file checked as an entry with the
+0.70.2 release (`in-use/sweep.sh <almide> <package-dir>`); a violation names a
+function and the categories it reaches. Test blocks are left out of the counts.
+
+| Package | Functions that reach a category | What its grant would list |
+|---|---|---|
+| `almide-bindgen`, `almide-wasm-bindgen`, `dfa` | 0 | nothing: no line |
+| `almide-grammar` | 1, its own `main` | `IO.stdout`, `Env.read` |
+| `lumen` | 1 | `Abort`, `IO.stderr` (a function that can panic) |
+| `nn` | 1 | `FS.read`, and a directory; it also brings native code |
+| `almai` | 47 | `Net.fetch`, `FS.read`, `FS.write`, `Env.read`, `Time`, `Proc`, and a place list for four of them |
+| `snaidhm` | 216 | every category: 148 `@extern` declarations |
+| `porta_sandbox` | not swept | every category: 13 `@extern` declarations |
+
+What the counts show about writing a grant by hand:
+
+- The long line is one a consumer cannot write without reading the dependency.
+  `almai`'s source writes its places as literals: eight provider hosts, two
+  commands, two variable names. A consumer that uses one provider would list
+  all eight hosts if every function is judged.
+- Two of the three short lines are not about what the consumer uses: a `main`
+  no consumer calls, and a function that can panic.
+- A package with native code has no short spelling: fifteen categories, and
+  under ADR-0041 D2 a `"*"` for each place.
+- Today's refusal prints one block per function. For `snaidhm` under
+  `allow = []` one check prints 72 blocks, 2090 lines.
+
+Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
+some files, so their counts are lower bounds; `snaidhm`'s manifest has a
+`[targets]` table this release refuses, which was removed in the copy.

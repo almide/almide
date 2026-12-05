@@ -109,7 +109,7 @@ effect fn shout(s: String) -> Result[String, String] = {
 
 - **The project's `allow` stays the bound of the whole program**, the middle term of ADR-0026 D3's chain. The application is charged with what it reaches through its dependencies, so an existing `allow` keeps its meaning. A dependency's grant is a narrower bound inside it.
 - **A closure is charged where ADR-0026 D1 charges it**: to the site that hands it over. An application that passes `(p) => fs.write_text(p, …)` to a dependency has handed that dependency the write, and the dependency is not charged with it.
-- Every function of a package is judged, one the program never calls included, as the check does today.
+- The check today judges every function of a package, one the program never calls included. Whether that stays for a dependency is not part of this ruling: Open 18.
 - Still open under D3: how a place (D2) is judged when the call that touches it is written in another package. The kinds are sets and D3 settles them; a place list is not ruled by it.
 
 **Why.** Charging a package only with the calls in its own source lets it borrow: the tool run that counts that way gave the first package no file entry at all, one line allowing it to load the second, and it wrote its file. Closing that takes a second statement, which package may call which. Charging by reach needs no second statement, and it is what the check already computes: the 0.70.2 release refuses `textkit.shout` with the path `textkit.shout → fileutils.save → fs.write_text` when the project's own `allow` lacks `FS.write`.
@@ -153,6 +153,8 @@ Each is a question for the owner. The order is the order they are put.
 15. **Foreign code inside the bound**: a dependency that brings native code counts as every category, so the dependencies that do the most are the ones a grant bounds least. Whether such code can be held to a grant (run where its reach is the host's to give), and what a manifest says of it until then.
 16. **A bound checked twice**: the sets a grant is compared with are inferred by the compiler, and nothing checks the inference. Whether the build writes, per package, a record of what it reaches that a separate checker accepts or rejects, as the ownership witness is checked.
 17. **The artifact carries its grants**: ADR-0026 D3 has a wasm artifact import only what the program reaches. Whether the per-dependency grants and the places travel with the artifact, so that the host that runs it holds it to them without the manifest.
+18. **A function the program never calls**: judged, as today, or only what the program's entry points can reach. Measured on the organisation's dependencies: one package needs a grant only for its own `main`, which no consumer calls; another writes eight hosts in its source, one per provider, and an application calls the function of one.
+19. **Who writes the grant**: the build knows what each package reaches and which places its source writes. Whether the refusal prints one block per package with the line to write, and a command writes it, leaving the diff as the review. Measured: of nine dependency packages in the organisation three need no line, three a short one, one six categories and four place lists that only its source reveals, and two (native code) every category; today's refusal for one of the last prints 72 blocks, 2090 lines.
 
 ## Falsifier
 
