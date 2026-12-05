@@ -24,6 +24,15 @@ pub(crate) fn is_scalar_buffer_read(module: &str, func: &str) -> bool {
             || (read(func) && !func.contains('#')))
 }
 
+/// A byte buffer's scalar STORE in place: a position write of the typed
+/// byte IO matrix (`bytes.__set_*`). It writes through the receiver without
+/// replacing its block (`lower_bytes_set`), so a loop that reaches a buffer
+/// only through these and the reads above judges copy-on-write once
+/// (cow_hoist.rs).
+pub(crate) fn is_scalar_buffer_store(module: &str, func: &str) -> bool {
+    module == "bytes" && func.starts_with("__set_")
+}
+
 impl Emitter<'_> {
 
     /// chunks: `b.chunks(size)` — size <= 0 yields the empty list; a
@@ -235,7 +244,16 @@ impl Emitter<'_> {
             && let Some((var_idx, var_ty, vglob)) = self.mut_var(id)
             && var_ty == BYTES
         {
-            self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
+            if !vglob && self.cow_hoisted(*id) {
+                // #3345: this loop judges the buffer once (cow_hoist.rs) —
+                // the route `b[i] = v` takes, with the same rebind event.
+                let scr = self.scr_i32_local;
+                self.emit_local_cow(*id, F_COW, scr);
+                self.witness_mut_rebind(*id, false);
+                self.f.instructions().local_get(scr);
+            } else {
+                self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
+            }
         } else if !self.emit_read_field_bytes_cow(b)? {
             if matches!(b.kind, almide_ir::IrExprKind::Member { .. } | almide_ir::IrExprKind::IndexAccess { .. } | almide_ir::IrExprKind::TupleIndex { .. }) {
                 return unsup("bytes-set-nonvar");
@@ -409,7 +427,7 @@ impl Emitter<'_> {
         // checked reader's `if` becomes once inlined (inline_calls/readers.rs).
         let f = func.as_str();
         let read = f.starts_with("__read_") && !f.ends_with("_at") && !f.ends_with("_array");
-        if module.as_str() != "bytes" || !(f.starts_with("__set_") || read) {
+        if module.as_str() != "bytes" || !(is_scalar_buffer_store("bytes", f) || read) {
             return None;
         }
         let (Some(IrExprKind::Var { id: b }), Some(IrExprKind::Var { id: p })) =

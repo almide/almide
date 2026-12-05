@@ -20,7 +20,7 @@ impl Emitter<'_> {
     /// store judges and sets the flag, and nothing in that loop can share
     /// the list again, so every later store's judge would return its
     /// argument.
-    fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) {
+    pub(crate) fn emit_local_cow(&mut self, target: VarId, cow: u32, hb: u32) {
         let idx = self.locals[&target].0;
         let flag = self.cow_flag_of(target);
         // #4005: each judge call's anchor goes to the bounds sink, so the

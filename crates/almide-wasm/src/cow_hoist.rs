@@ -53,6 +53,26 @@
 //! (`while lo < hi { let t = perm[lo]; perm[lo] = perm[hi]; perm[hi] = t; … }`)
 //! kept a cold judge call in its hottest loop without this.
 //!
+//! BYTE BUFFERS (#3345 on `Bytes`). The same argument holds for a `Bytes`
+//! local, whose in-place scalar stores are `b[i] = v` and the typed writers
+//! (`bytes.__set_*(b, pos, x)`, what `bytes.put_*` is once its checked
+//! wrapper is inlined: `if room then bytes.__set_*(b, ..) else
+//! out_of_range(.., b, ..)`). None of them changes which block `b` names
+//! once it is uniquely held, so the flag and the pre-judge apply as they do
+//! to a list. The byte scan ([`byte_only_writes`]) differs from the list
+//! scan in what it lets a loop do with the buffer besides storing:
+//!
+//! - `bytes.len(b)`, the room test and the scalar position reads take the
+//!   buffer by borrow and answer a scalar (`bytes_rw::is_scalar_buffer_read`),
+//!   so they share nothing;
+//! - a call control does not come back from (`panic`, `process.exit`, a fn
+//!   whose every path ends in one — diverge.rs) may be handed the buffer: no
+//!   store runs after it. Its operands must be inert (variables, literals,
+//!   scalar arithmetic), so nothing stores between the buffer's read and the
+//!   call either. This is the checked writer's out-of-range arm.
+//!
+//! Lists keep their own scan, unchanged, so no list loop's bytes move.
+//!
 //! WHAT THE SCAN REFUSES, conservatively: every candidate when the loop holds
 //! a lambda, a closure, a fan, an iterator chain or an inline-Rust node (each
 //! can reach variables by id rather than through a `Var` read); a candidate
@@ -63,7 +83,7 @@
 use std::collections::BTreeSet;
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
-use almide_ir::{IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
 
 // #3345's other loop-body companions (file budget of lib.rs): repeated
 // bounds checks dropped, and the per-loop payload pointer.
@@ -78,20 +98,54 @@ pub(crate) mod payload_ptr;
 const MAX_FLAGS_PER_LOOP: usize = 2;
 const HOLD_HEADROOM: u32 = crate::emitter::HOLD_I32_POOL / 2;
 
+/// Does control come back from a call to this target? (`false` = it does.)
+pub(crate) type NeverReturns<'a> = &'a dyn Fn(&CallTarget) -> bool;
+
 #[derive(Default)]
-struct Scan {
+struct Scan<'a> {
     /// Targets of `v[i] = …` — the candidates.
     written: BTreeSet<VarId>,
     /// Vars the loop reaches as a value, rebinds, or RC-adjusts.
     escaped: BTreeSet<VarId>,
     /// A node that can reach a variable without a `Var` read.
     opaque: bool,
+    /// The byte scan (module header): `Some` also reads the typed in-place
+    /// stores as stores and lets the borrowing reads and a never-returning
+    /// call go by. `None` is the list scan, as it always was.
+    bytes: Option<NeverReturns<'a>>,
 }
 
-impl Scan {
+impl Scan<'_> {
     fn escape(&mut self, v: VarId) {
         self.escaped.insert(v);
     }
+
+    /// The byte scan's own reading of a call; `true` = handled, do not walk.
+    fn byte_call(&mut self, target: &CallTarget, args: &[IrExpr]) -> bool {
+        let Some(never_returns) = self.bytes else { return false };
+        if let (CallTarget::Module { module, func, .. }, Some(IrExprKind::Var { id })) =
+            (target, args.first().map(|a| &a.kind))
+        {
+            let (m, f) = (module.as_str(), func.as_str());
+            let store = crate::bytes_rw::is_scalar_buffer_store(m, f);
+            if store || crate::bytes_rw::is_scalar_buffer_read(m, f) || (m == "bytes" && f == "len") {
+                if store {
+                    self.written.insert(*id);
+                }
+                for a in &args[1..] {
+                    self.visit_expr(a);
+                }
+                return true;
+            }
+        }
+        never_returns(target) && args.iter().all(inert_operand)
+    }
+}
+
+/// An operand that runs nothing: a variable, a literal, or inert scalar
+/// arithmetic ([`inert_cond`]).
+fn inert_operand(e: &IrExpr) -> bool {
+    matches!(e.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. }) || inert_cond(e)
 }
 
 fn is_opaque(kind: &IrExprKind) -> bool {
@@ -107,8 +161,13 @@ fn is_opaque(kind: &IrExprKind) -> bool {
     )
 }
 
-impl IrVisitor for Scan {
+impl IrVisitor for Scan<'_> {
     fn visit_expr(&mut self, expr: &IrExpr) {
+        if let IrExprKind::Call { target, args, .. } = &expr.kind
+            && self.byte_call(target, args)
+        {
+            return;
+        }
         match &expr.kind {
             // An element read shares nothing: walk the index only.
             IrExprKind::IndexAccess { object, index } if matches!(object.kind, IrExprKind::Var { .. }) => {
@@ -192,7 +251,7 @@ impl IrVisitor for Exits {
 /// leave it: top-level `v[i] = x` statements up to the first statement that
 /// might exit (that statement's own store is not certain, so it stops the
 /// scan before counting). VarId order, for deterministic bytes.
-pub(crate) fn first_iteration_stores(body: &[IrStmt]) -> Vec<VarId> {
+pub(crate) fn first_iteration_stores(body: &[IrStmt], never_returns: NeverReturns<'_>) -> Vec<VarId> {
     let mut out = BTreeSet::new();
     for st in body {
         let mut exits = Exits::default();
@@ -200,11 +259,43 @@ pub(crate) fn first_iteration_stores(body: &[IrStmt]) -> Vec<VarId> {
         if exits.0 {
             break;
         }
-        if let IrStmtKind::IndexAssign { target, .. } = &st.kind {
-            out.insert(*target);
+        match &st.kind {
+            IrStmtKind::IndexAssign { target, .. } => {
+                out.insert(*target);
+            }
+            IrStmtKind::Expr { expr } => out.extend(certain_byte_store(expr, never_returns)),
+            _ => {}
         }
     }
     out.into_iter().collect()
+}
+
+/// The byte buffer this statement certainly stores into, on every run that
+/// goes on: a typed in-place store on a bare variable (its judge runs before
+/// its own room test, so it always runs), or the checked writer's `if room
+/// then <that store> else <a call control does not come back from>` — under
+/// the argument binds the inliner may put in front of it.
+fn certain_byte_store(e: &IrExpr, never_returns: NeverReturns<'_>) -> Option<VarId> {
+    match &e.kind {
+        IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+            if crate::bytes_rw::is_scalar_buffer_store(module.as_str(), func.as_str()) =>
+        {
+            match args.first().map(|a| &a.kind) {
+                Some(IrExprKind::Var { id }) => Some(*id),
+                _ => None,
+            }
+        }
+        IrExprKind::If { then, else_, .. } => {
+            let stored = certain_byte_store(then, never_returns)?;
+            matches!(&else_.kind, IrExprKind::Call { target, .. } if never_returns(target)).then_some(stored)
+        }
+        IrExprKind::Block { stmts, expr: Some(tail) }
+            if stmts.iter().all(|s| matches!(s.kind, IrStmtKind::Bind { .. })) =>
+        {
+            certain_byte_store(tail, never_returns)
+        }
+        _ => None,
+    }
 }
 
 /// A loop condition the `while` pre-judge may evaluate one extra time: no
@@ -246,6 +337,26 @@ pub(crate) fn element_only_writes(cond: Option<&IrExpr>, body: &[IrStmt]) -> Vec
     scan.written.difference(&scan.escaped).copied().collect()
 }
 
+/// The byte buffers a loop (its condition and body) stores into in place and
+/// otherwise only borrows (module header), in VarId order.
+pub(crate) fn byte_only_writes(
+    cond: Option<&IrExpr>,
+    body: &[IrStmt],
+    never_returns: NeverReturns<'_>,
+) -> Vec<VarId> {
+    let mut scan = Scan { bytes: Some(never_returns), ..Scan::default() };
+    if let Some(c) = cond {
+        scan.visit_expr(c);
+    }
+    for st in body {
+        scan.visit_stmt(st);
+    }
+    if scan.opaque {
+        return Vec::new();
+    }
+    scan.written.difference(&scan.escaped).copied().collect()
+}
+
 impl crate::emitter::Emitter<'_> {
     /// Clear one judged-flag per element-only list of this loop, before the
     /// loop. Returns the vars it added, for `drop_cow_flags`.
@@ -255,15 +366,24 @@ impl crate::emitter::Emitter<'_> {
         body: &[IrStmt],
     ) -> Result<Vec<VarId>, crate::EmitError> {
         let mut added = Vec::new();
-        for v in element_only_writes(cond, body) {
+        // Lists first, by their own scan, so a list loop's flags are the
+        // ones it always had; byte buffers take what room is left.
+        let lists = element_only_writes(cond, body);
+        let bytes = byte_only_writes(cond, body, &|t| self.never_returns(t));
+        for (v, is_bytes) in lists.into_iter().map(|v| (v, false)).chain(bytes.into_iter().map(|v| (v, true))) {
             if added.len() >= MAX_FLAGS_PER_LOOP || self.hold_i32_depth >= HOLD_HEADROOM {
                 break;
             }
             if self.cow_flags.contains_key(&v) || self.cells.contains(&v) {
                 continue; // an enclosing loop's flag already covers it / a cell
             }
-            if !matches!(self.locals.get(&v), Some(&(_, crate::SliceTy::List(_)))) {
-                continue; // a global, or not a list
+            let admitted = match self.locals.get(&v) {
+                Some(&(_, crate::SliceTy::List(_))) => !is_bytes,
+                Some(&(_, ty)) => is_bytes && ty == crate::bytes::BYTES,
+                None => false, // a global
+            };
+            if !admitted {
+                continue;
             }
             let flag = self.hold_i32()?;
             self.f.instructions().i32_const(0).local_set(flag);
@@ -271,6 +391,31 @@ impl crate::emitter::Emitter<'_> {
             added.push(v);
         }
         Ok(added)
+    }
+
+    /// Control does not come back from a call to `t`: the builtin aborts, or
+    /// a program fn whose every path ends in one (diverge.rs) — except a
+    /// callee answering a Result block, which comes back with an err a `!`
+    /// inside it propagated (`witness_diverged` draws the same line).
+    pub(crate) fn never_returns(&self, t: &CallTarget) -> bool {
+        if crate::emitter::diverge::is_diverging_call(t) {
+            return true;
+        }
+        let callee = match t {
+            CallTarget::Named { name } => self.resolve_named_fn(name.as_str()),
+            CallTarget::Module { module, func, .. } => self.table.by_name.get(&format!("{module}.{func}")).copied(),
+            _ => None,
+        };
+        callee.is_some_and(|j| {
+            let info = &self.table.infos[j];
+            info.diverges && !matches!(info.ret, Some(crate::SliceTy::Result(..)))
+        })
+    }
+
+    /// Is a judge of local `v` hoisted out of the store being emitted — by a
+    /// flag of an enclosing loop, or by that loop's pre-judge?
+    pub(crate) fn cow_hoisted(&self, v: VarId) -> bool {
+        self.cow_prejudged.contains(&v) || self.cow_flags.contains_key(&v)
     }
 
     /// The pre-judge (module header, #2980; `while`, #3345): judge each list
@@ -286,18 +431,22 @@ impl crate::emitter::Emitter<'_> {
         body: &[IrStmt],
         emit_runs: &dyn Fn(&mut Self) -> Result<(), crate::EmitError>,
     ) -> Result<Vec<VarId>, crate::EmitError> {
-        let certain = first_iteration_stores(body);
+        let certain = first_iteration_stores(body, &|t| self.never_returns(t));
         if certain.is_empty() {
             return Ok(Vec::new());
         }
         let only = element_only_writes(cond, body);
+        let only_bytes = byte_only_writes(cond, body, &|t| self.never_returns(t));
         let cands: Vec<VarId> = certain
             .into_iter()
             .filter(|v| {
-                only.contains(v)
-                    && !self.cow_prejudged.contains(v)
+                !self.cow_prejudged.contains(v)
                     && !self.cells.contains(v)
-                    && matches!(self.locals.get(v), Some(&(_, crate::SliceTy::List(_))))
+                    && match self.locals.get(v) {
+                        Some(&(_, crate::SliceTy::List(_))) => only.contains(v),
+                        Some(&(_, ty)) => ty == crate::bytes::BYTES && only_bytes.contains(v),
+                        None => false,
+                    }
             })
             .collect();
         if cands.is_empty() {
