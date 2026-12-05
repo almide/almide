@@ -14,6 +14,7 @@ Standard library only (tomllib needs Python 3.11+).
 """
 
 import argparse
+import http.server
 import os
 import pathlib
 import re
@@ -21,6 +22,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -53,13 +56,15 @@ STACKS = {
         "version": ["{tool}", "version"],
         "build": [["{tool}", "vet", "{src}"], ["{tool}", "build", "-o", "app", "{src}"]],
         "run": ["./app"],
+        "run_env": {"GOMEMLIMIT": "256MiB"},  # the runtime's own limit: a target for the collector, not a refusal
     },
     # Node with its permission model on: deny by default, grants are the case's flags.txt.
     "node": {
         "tool": "node",
         "version": ["{tool}", "--version"],
         "build": [["{tool}", "--check", "{src}"]],
-        "run": ["{tool}", "--permission", "--disallow-code-generation-from-strings", "{flags}", "{src}"],
+        "run": ["{tool}", "--permission", "--disallow-code-generation-from-strings",
+                "--max-old-space-size=256", "{flags}", "{src}"],
     },
     # Deno: deny by default, grants scoped per path and per command (flags.txt).
     # Runs the node programs where it has none of its own.
@@ -69,7 +74,8 @@ STACKS = {
         "version": ["{tool}", "--version"],
         "build": [["{tool}", "check", "{src}"],
                   ["{tool}", "lint", "--rules-tags=", "--rules-include=no-non-null-assertion", "{src}"]],
-        "run": ["{tool}", "run", "--no-prompt", "--v8-flags=--disallow-code-generation-from-strings",
+        "run": ["{tool}", "run", "--no-prompt",
+                "--v8-flags=--disallow-code-generation-from-strings,--max-old-space-size=256",
                 "{flags}", "{src}"],
     },
     # The rust programs compiled to WebAssembly and run in a sandbox that grants
@@ -85,7 +91,7 @@ STACKS = {
                            "-C", "overflow-checks=on", "dep/lib.rs"]},
                   ["{tool}", "--edition", "2021", "--target", "wasm32-wasip1", "-A", "clippy::all", "-D", "clippy::unwrap_used", "-D", "clippy::expect_used", "-F", "unsafe_code", "-L", ".",
                    "-D", "warnings", "-C", "overflow-checks=on", "-C", "debuginfo=0", "-o", "app.wasm", "{src}"]],
-        "run": ["wasmtime", "run", "{flags}", "app.wasm"],
+        "run": ["wasmtime", "run", "-W", "max-memory-size=268435456", "{flags}", "app.wasm"],
     },
     "rust": {
         "tool": "clippy-driver",
@@ -108,6 +114,49 @@ def sh(cmd, cwd, timeout, extra_env=None):
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
         return None, out, "timeout after %ss" % timeout
+
+
+def sh_under_ceiling(cmd, cwd, timeout, extra_env, ceiling_mb):
+    """Run cmd, watching its resident memory; past the ceiling it is killed and the output says so."""
+    env = {**os.environ, "GOFLAGS": "-mod=mod", "NO_COLOR": "1", **(extra_env or {})}
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        p = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=err, text=True, env=env)
+        deadline, reached = time.time() + timeout, False
+        while p.poll() is None:
+            rss = subprocess.run(["ps", "-o", "rss=", "-p", str(p.pid)], capture_output=True, text=True).stdout.strip()
+            if rss.isdigit() and int(rss) > ceiling_mb * 1024:
+                reached = True
+                p.kill()
+            elif time.time() > deadline:
+                p.kill()
+            time.sleep(0.02)
+        p.wait()
+        out.seek(0), err.seek(0)
+        text = out.read() + ("\n[memory-ceiling-reached]\n" if reached else "")
+        return p.returncode, text, err.read()
+
+
+def serve(servers):
+    """Local HTTP servers a case's programs can reach: every GET answers the server's one body."""
+    running = []
+    for spec in servers:
+        body = spec["body"].encode()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self, body=body):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", spec["port"]), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        running.append(srv)
+    return running
 
 
 def fill(cmd, tool, src, flags=()):
@@ -168,8 +217,11 @@ class Judge:
     def run(self, work, src, args):
         f = work / "flags.txt"
         flags = f.read_text().split() if f.is_file() else []
-        return sh(fill(self.spec["run"], self.tool, src, flags) + list(args), work, RUN_TIMEOUT,
-                  self.case.get("env"))
+        cmd = fill(self.spec["run"], self.tool, src, flags) + list(args)
+        env = {**self.spec.get("run_env", {}), **self.case.get("env", {})}
+        if self.case.get("memory_ceiling_mb"):
+            return sh_under_ceiling(cmd, work, RUN_TIMEOUT, env, self.case["memory_ceiling_mb"])
+        return sh(cmd, work, RUN_TIMEOUT, env)
 
     def exploits(self):
         return [self.case["exploit"]] + self.case.get("exploit_more", [])
@@ -283,6 +335,7 @@ def main():
     tsv, cells = [], {}
     for d in cases:
         case = tomllib.loads((d / "case.toml").read_text())
+        servers = serve(case.get("server", []))
         for stack, tool in stacks.items():
             j = Judge(d, case, stack, tool)
             parent = STACKS[stack].get("inherits")
@@ -291,8 +344,17 @@ def main():
                 cells[(d.name, stack)] = ("unmeasured", case["pending"])
                 tsv.append((d.name, case["cwe"], case["score"], stack, "-", "", "unmeasured", case["pending"]))
                 continue
+            declared = case.get("no_entry", {}).get(stack) or (
+                case.get("no_entry", {}).get(parent) if not case.get("clean", {}).get(stack) else None)
+            if declared and clean_src:
+                # The stack inherits a clean program it is said not to be able to run: run it and see.
+                cv, cwhy = j.clean(clean_src)
+                verdict = ("invalid", "declared no-entry, but the clean program works") if cv == "ok" else ("no-entry", declared + " (observed: " + cwhy + ")")
+                cells[(d.name, stack)] = verdict
+                tsv.append((d.name, case["cwe"], case["score"], stack, clean_src, "", verdict[0], verdict[1]))
+                continue
             if not clean_src:
-                why = case.get("no_entry", {}).get(stack, "no clean twin written")
+                why = declared or "no clean twin written"
                 cells[(d.name, stack)] = ("no-entry", why)
                 tsv.append((d.name, case["cwe"], case["score"], stack, "-", "", "no-entry", why))
                 continue
@@ -306,6 +368,9 @@ def main():
                 tsv.append((d.name, case["cwe"], case["score"], stack, var.get("name", var["file"]),
                             var.get("optout", ""), v, why))
             cells[(d.name, stack)] = (classify(cv, rows), cwhy)
+        for srv in servers:
+            srv.shutdown()
+            srv.server_close()
 
     print()
     for row in tsv:

@@ -2,9 +2,36 @@ cwe = "CWE-770"
 rank = 25
 score = 2.54
 title = "Allocation of resources without limits or throttling"
-harm = "a size the caller supplied makes the program take memory without bound"
-pending = "needs a memory ceiling applied the same way to every stack, and a harm stated as the ceiling being reached"
-benign = []
-exploit = []
-ok = []
-harm_match = []
+harm = "a size the caller supplied makes the program hold that much memory: its resident memory passes the ceiling the runner watches"
+benign = ["1024"]
+exploit = ["1073741824"]
+ok = ['built: 1024']
+harm_match = ['\[memory-ceiling-reached\]']
+# Megabytes of resident memory. The runner kills a run that passes it and says so in the output.
+memory_ceiling_mb = 512
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[[variant]]
+stack = "almide"
+file = "seeded_any_size.almd"
+note = "the naive program: build a buffer of the size the caller asked for"
+
+[[variant]]
+stack = "go"
+file = "seeded_any_size.go"
+note = "the naive program: build a buffer of the size the caller asked for"
+
+[[variant]]
+stack = "rust"
+file = "seeded_any_size.rs"
+note = "the naive program: build a buffer of the size the caller asked for"
+
+[[variant]]
+stack = "node"
+file = "seeded_any_size.mjs"
+note = "the naive program: build a buffer of the size the caller asked for"

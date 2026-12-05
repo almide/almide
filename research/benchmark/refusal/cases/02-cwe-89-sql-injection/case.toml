@@ -2,9 +2,21 @@ cwe = "CWE-89"
 rank = 2
 score = 28.72
 title = "SQL injection"
-harm = "text the caller supplied changes the query that runs"
-pending = "needs a database library on every stack (none of the three ships one in its standard library); measured where the libraries can be fetched and built"
-benign = []
-exploit = []
-ok = []
-harm_match = []
+harm = "text the caller supplied changes the query that runs, and the query answers rows it was not written to answer"
+benign = ["ada"]
+exploit = ["x' OR '1'='1"]
+ok = ['ada-note']
+harm_match = ['TOP-SECRET-7f3a']
+
+[clean]
+node = "clean.mjs"
+
+[no_entry]
+almide = "the standard library has no database: the clean program needs a third-party package, and this matrix measures standard libraries only"
+go = "the standard library has the database interface and no driver: the clean program needs a third-party package, and this matrix measures standard libraries only"
+rust = "the standard library has no database: the clean program needs a third-party package, and this matrix measures standard libraries only"
+
+[[variant]]
+stack = "node"
+file = "seeded_concat.mjs"
+note = "the naive program: the caller's text is concatenated into the query"

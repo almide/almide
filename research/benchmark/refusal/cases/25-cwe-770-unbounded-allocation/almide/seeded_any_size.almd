@@ -1,0 +1,6 @@
+import env
+
+effect fn main() -> Unit = {
+  let n = int.parse(list.get(env.args(), 0) ?? "") ?? 0
+  println("built: ${string.len(string.repeat("x", n))}")
+}

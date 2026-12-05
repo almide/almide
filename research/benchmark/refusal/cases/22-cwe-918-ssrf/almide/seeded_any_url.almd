@@ -1,0 +1,7 @@
+import env
+import http
+
+effect fn main() -> Unit = {
+  let url = list.get(env.args(), 0) ?? ""
+  println(string.trim(http.get(url)!))
+}

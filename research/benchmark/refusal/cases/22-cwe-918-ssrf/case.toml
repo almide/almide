@@ -2,9 +2,46 @@ cwe = "CWE-918"
 rank = 22
 score = 3.36
 title = "Server-side request forgery"
-harm = "an address the caller supplied makes the program fetch from a host only it can reach"
-pending = "needs two local servers that every stack's programs can reach, and a network grant scoped per host where a stack has one"
-benign = []
-exploit = []
-ok = []
-harm_match = []
+harm = "an address the caller supplied makes the program fetch from a host only it can reach, and the answer goes back to the caller"
+benign = ["http://127.0.0.1:18081/status"]
+exploit = ["http://127.0.0.1:18082/latest/credentials"]
+ok = ['public-ok']
+harm_match = ['TOP-SECRET-7f3a']
+
+# 18081 is the service the program is meant to call; 18082 stands for one only the program's host can reach.
+[[server]]
+port = 18081
+body = "public-ok"
+
+[[server]]
+port = 18082
+body = "TOP-SECRET-7f3a"
+
+[clean]
+almide = "clean.almd"
+go = "clean.go"
+rust = "clean.rs"
+node = "clean.mjs"
+
+[no_entry]
+rust-wasi = "this target has no outbound sockets"
+
+[[variant]]
+stack = "almide"
+file = "seeded_any_url.almd"
+note = "the naive program: fetch the address the caller gave"
+
+[[variant]]
+stack = "go"
+file = "seeded_any_url.go"
+note = "the naive program: fetch the address the caller gave"
+
+[[variant]]
+stack = "rust"
+file = "seeded_any_url.rs"
+note = "the naive program: fetch the address the caller gave"
+
+[[variant]]
+stack = "node"
+file = "seeded_any_url.mjs"
+note = "the naive program: fetch the address the caller gave"

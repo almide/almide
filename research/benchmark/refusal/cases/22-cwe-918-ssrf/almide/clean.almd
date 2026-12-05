@@ -1,0 +1,7 @@
+import env
+import http
+
+effect fn main() -> Unit = {
+  let url = list.get(env.args(), 0) ?? ""
+  if string.starts_with(url, "http://127.0.0.1:18081/") then println(string.trim(http.get(url)!)) else println("rejected")
+}

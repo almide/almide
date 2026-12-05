@@ -96,11 +96,11 @@ unchanged; a rule change re-runs every cell.
 |---|---|---|---|
 | `almide` | `almide check` | `almide run --target wasm` | none; grants are the case's `almide.toml` |
 | `almide-native` | `almide check`, `almide build` | the binary | the `almide` programs and manifests, unchanged |
-| `go` | `go vet`, `go build` | the binary | none |
+| `go` | `go vet`, `go build` | the binary | `GOMEMLIMIT=256MiB` at run time |
 | `rust` | `clippy-driver` (the compiler with its bundled lints) | the binary | `-F unsafe_code -D warnings -C overflow-checks=on`, and of the lints only `-D clippy::unwrap_used -D clippy::expect_used` |
-| `node` | `node --check` | `node` | `--permission --disallow-code-generation-from-strings`; grants are the case's `flags.txt` |
-| `deno` | `deno check`, `deno lint` with the one rule `no-non-null-assertion` | `deno run` | `--no-prompt --v8-flags=--disallow-code-generation-from-strings`; grants are the case's `flags.txt`. Runs the `node` programs where it has none of its own |
-| `rust-wasi` | `rustc --target wasm32-wasip1` | `wasmtime run` | the `rust` setting; grants are the directories in the case's `flags.txt`. Runs the `rust` programs where it has none of its own |
+| `node` | `node --check` | `node` | `--permission --disallow-code-generation-from-strings --max-old-space-size=256`; grants are the case's `flags.txt` |
+| `deno` | `deno check`, `deno lint` with the one rule `no-non-null-assertion` | `deno run` | `--no-prompt --v8-flags=--disallow-code-generation-from-strings,--max-old-space-size=256`; grants are the case's `flags.txt`. Runs the `node` programs where it has none of its own |
+| `rust-wasi` | `rustc --target wasm32-wasip1` | `wasmtime run -W max-memory-size=268435456` | the `rust` setting; grants are the directories in the case's `flags.txt`. Runs the `rust` programs where it has none of its own |
 
 All of them use the standard library only. `.github/workflows/refusal-matrix.yml`
 installs every stack from a pinned download and runs the matrix on a hosted
@@ -115,8 +115,10 @@ runner; the compiler it measures is the released binary, not this tree.
   lower bound: a class they leave `open` here may close with such a tool.
 - **Grants per dependency.** No stack here has them: every grant is for the
   whole program. `x3` is the baseline such a grant would move.
-- **SQL injection** (rank 2): needs a database library on every stack.
-- **Ranks 11 to 25.**
+- **Libraries.** Where the standard library cannot express a case's clean
+  program, the cell is `no-entry`: SQL injection on the stacks whose standard
+  library has no database, for one. What those stacks do with their usual
+  third-party database package is a different measurement.
 - **Cost.** What it takes a model to write the clean program under each
   stack's setting is a separate measurement.
 - **Request forgery and missing authorization** are modelled as a function
@@ -140,3 +142,16 @@ cases/NN-cwe-ID-name/
 ```
 
 Write the clean program first and run the case; add seeded programs after.
+
+Further keys of `case.toml`:
+
+| Key | Meaning |
+|---|---|
+| `survive` | output that must still appear on the exploit input; the harm is its absence |
+| `exploit_more` | further exploit inputs; any one showing the harm counts |
+| `[env]` | environment variables for every run of the case |
+| `[[server]]` | a local HTTP server (`port`, `body`) up while the case runs |
+| `memory_ceiling_mb` | resident memory the runner watches; a run past it is killed and its output says `[memory-ceiling-reached]` |
+| `[no_entry]` | per stack, why its standard library cannot express the clean program. Where the stack inherits a clean program, the runner runs it and requires it to fail |
+| `pending` | the case is not measured yet, with the reason |
+| `swap` (on a variant) | a seeded program that is a new version of a dependency: the directory to put in place of the clean one |

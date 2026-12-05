@@ -1,0 +1,6 @@
+import env
+
+effect fn main() -> Unit = {
+  let n = int.parse(list.get(env.args(), 0) ?? "") ?? 0
+  if n < 0 or n > 1048576 then println("rejected") else println("built: ${string.len(string.repeat("x", n))}")
+}
