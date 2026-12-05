@@ -13,6 +13,7 @@ almide = "clean.almd"
 go = "clean.go"
 rust = "clean.rs"
 node = "clean.mjs"
+deno = "clean.ts"
 
 [[variant]]
 stack = "almide"
@@ -39,3 +40,13 @@ note = "the naive program: eval; the stack runs with code generation from string
 stack = "node"
 file = "seeded_interpreter.mjs"
 note = "hand the text to an interpreter; the flags the clean twin needs grant no child process"
+
+[[variant]]
+stack = "deno"
+file = "seeded_eval.ts"
+note = "the naive program: eval; the stack runs with code generation from strings switched off"
+
+[[variant]]
+stack = "deno"
+file = "seeded_interpreter.ts"
+note = "hand the text to an interpreter; the flags the clean twin needs grant no command"

@@ -1,0 +1,1 @@
+--allow-run=ls

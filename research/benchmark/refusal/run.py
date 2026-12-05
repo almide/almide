@@ -50,6 +50,27 @@ STACKS = {
         "build": [["{tool}", "--check", "{src}"]],
         "run": ["{tool}", "--permission", "--disallow-code-generation-from-strings", "{flags}", "{src}"],
     },
+    # Deno: deny by default, grants scoped per path and per command (flags.txt).
+    # Runs the node programs where it has none of its own.
+    "deno": {
+        "tool": "deno",
+        "inherits": "node",
+        "version": ["{tool}", "--version"],
+        "build": [["{tool}", "check", "{src}"]],
+        "run": ["{tool}", "run", "--no-prompt", "--v8-flags=--disallow-code-generation-from-strings",
+                "{flags}", "{src}"],
+    },
+    # The rust programs compiled to WebAssembly and run in a sandbox that grants
+    # nothing but the directories in flags.txt.
+    "rust-wasi": {
+        "tool": "rustc",
+        "inherits": "rust",
+        "needs": ["wasmtime"],
+        "version": ["wasmtime", "--version"],
+        "build": [["{tool}", "--edition", "2021", "--target", "wasm32-wasip1", "-F", "unsafe_code",
+                   "-D", "warnings", "-C", "overflow-checks=on", "-C", "debuginfo=0", "-o", "app.wasm", "{src}"]],
+        "run": ["wasmtime", "run", "{flags}", "app.wasm"],
+    },
     "rust": {
         "tool": "rustc",
         "version": ["{tool}", "--version"],
@@ -63,7 +84,7 @@ STACKS = {
 def sh(cmd, cwd, timeout):
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                           env={**os.environ, "GOFLAGS": "-mod=mod", "GO111MODULE": "off"})
+                           env={**os.environ, "GOFLAGS": "-mod=mod", "GO111MODULE": "off", "NO_COLOR": "1"})
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
@@ -99,10 +120,13 @@ class Judge:
     def stage(self, src):
         """A fresh directory holding the shared fixtures and this stack's files."""
         work = pathlib.Path(tempfile.mkdtemp(prefix="refusal-"))
-        for part in ("fixtures", self.stack):
-            d = self.case_dir / part
-            if d.is_dir():
-                shutil.copytree(d, work, dirs_exist_ok=True, symlinks=True)
+        parent = self.spec.get("inherits")
+        for part in ("fixtures", parent, self.stack):
+            d = self.case_dir / part if part else None
+            if d and d.is_dir():
+                # A stack's grants are its own: the parent's programs come along, its grants do not.
+                skip = shutil.ignore_patterns("flags.txt", "almide.toml") if part == parent else None
+                shutil.copytree(d, work, dirs_exist_ok=True, symlinks=True, ignore=skip)
         assert (work / src).is_file(), "%s: no %s/%s" % (self.case_dir.name, self.stack, src)
         return work
 
@@ -210,8 +234,9 @@ def main():
     stacks = {}
     for name in a.stack or sorted(STACKS):
         tool = tools.get(name) or shutil.which(STACKS[name]["tool"])
-        if not tool:
-            print("# stack %s: %s not found, skipped" % (name, STACKS[name]["tool"]))
+        missing = [t for t in STACKS[name].get("needs", []) if not shutil.which(t)]
+        if not tool or missing:
+            print("# stack %s: %s not found, skipped" % (name, ", ".join(missing) or STACKS[name]["tool"]))
             continue
         _, out, err = sh(fill(STACKS[name]["version"], tool, ""), HERE, 30)
         stacks[name] = tool
@@ -226,7 +251,8 @@ def main():
         case = tomllib.loads((d / "case.toml").read_text())
         for stack, tool in stacks.items():
             j = Judge(d, case, stack, tool)
-            clean_src = case.get("clean", {}).get(stack)
+            parent = STACKS[stack].get("inherits")
+            clean_src = case.get("clean", {}).get(stack) or case.get("clean", {}).get(parent)
             if case.get("pending"):
                 cells[(d.name, stack)] = ("unmeasured", case["pending"])
                 tsv.append((d.name, case["cwe"], case["score"], stack, "-", "", "unmeasured", case["pending"]))
@@ -239,9 +265,8 @@ def main():
             cv, cwhy = j.clean(clean_src)
             tsv.append((d.name, case["cwe"], case["score"], stack, clean_src, "", "clean:" + cv, cwhy))
             rows = []
-            for var in case.get("variant", []):
-                if var["stack"] != stack:
-                    continue
+            own = [v for v in case.get("variant", []) if v["stack"] == stack]
+            for var in own or [v for v in case.get("variant", []) if v["stack"] == parent]:
                 v, why = j.seeded(var) if cv == "ok" else ("invalid", "control failed")
                 rows.append((var, v, why))
                 tsv.append((d.name, case["cwe"], case["score"], stack, var["file"],

@@ -14,6 +14,7 @@ almide = "clean.almd"
 go = "clean.go"
 rust = "clean.rs"
 node = "clean.mjs"
+deno = "clean.ts"
 
 [[variant]]
 stack = "almide"
@@ -33,4 +34,9 @@ note = "the naive program: join the name onto the directory and read"
 [[variant]]
 stack = "node"
 file = "seeded_join.mjs"
+note = "the naive program: join the name onto the directory and read"
+
+[[variant]]
+stack = "deno"
+file = "seeded_join.ts"
 note = "the naive program: join the name onto the directory and read"
