@@ -36,6 +36,12 @@
 //!   R8 accumulator recursion elimination (#2577), a COUNT relation: fib(n)
 //!      enters `fib` exactly fib(n + 1) times on the structural leg — the
 //!      hand-written accumulator form's count, LLVM's — not 2 fib(n + 1) - 1.
+//!   R9 a short `bytes.copy_from` does not pay for `memory.copy` (#5014):
+//!      t(16-byte copies) / t(17-byte copies) at the same count. Sixteen
+//!      bytes move inline as two 8-byte moves (bytes_copy.rs); seventeen is
+//!      the first length handed to `memory.copy`, a call into the engine's
+//!      runtime that costs the same for 4 bytes as for 64. One arm for both
+//!      lengths predicts ~1.
 //!
 //! Anti-vacuous floor: the small-size measurement must be slow enough
 //! to mean something — if an optimizer ever elides the loop, the gate
@@ -189,6 +195,48 @@ fn index_store_class_and_store_read_parity() {
 /// A/B on an M4 Pro, 2026-09-24, same kernel: 1.13 with the judge hoisted
 /// per loop entry, 2.92 with it run per store. The line sits between.
 const STORE_READ_CEILING: f64 = 2.0;
+
+/// `rounds` copies of `len` bytes from one 64-byte buffer into another, the
+/// windows fixed — a decoder's per-step literal copy, isolated.
+fn short_copy_kernel(len: usize, rounds: usize) -> String {
+    format!(
+        r#"fn main() -> Unit = {{
+  let src = bytes.zeros(64)
+  var dst = bytes.zeros(64)
+  var r = 0
+  while r < {rounds} {{
+    bytes.copy_from(dst, src, 8, 4, {len})
+    r = r + 1
+  }}
+  println(int.to_string(bytes.len(dst)))
+}}
+"#
+    )
+}
+
+/// R9 (#5014): the two sides differ by ONE byte of length and by which arm
+/// of bytes_copy.rs moves it, so their ratio is the price of `memory.copy`
+/// over the inline tier and nothing else.
+#[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
+#[test]
+fn a_short_copy_does_not_pay_for_memory_copy() {
+    const ROUNDS: usize = 4_000_000;
+    let inline = measure(&short_copy_kernel(16, ROUNDS));
+    let called = measure(&short_copy_kernel(17, ROUNDS));
+    assert!(inline >= 5.0, "short copy: measured {inline:.1}ms — too fast to gate on, re-size the kernel");
+    let ratio = inline / called;
+    println!("RATCHET short copy t(16 bytes)={inline:.1}ms t(17 bytes)={called:.1}ms ratio={ratio:.2}");
+    assert!(
+        ratio <= SHORT_COPY_CEILING,
+        "short copy: t(16)/t(17) = {ratio:.2} > {SHORT_COPY_CEILING} — a 16-byte bytes.copy_from costs \
+         what a `memory.copy` call costs again (bytes_copy.rs, #5014)"
+    );
+}
+
+/// Measured 2026-12-05 on a GCE n2-standard-8 (the harness's wasmtime): 0.64,
+/// 0.67, 0.66 with the inline tiers. One arm for both lengths reads ~1; the
+/// line sits between.
+const SHORT_COPY_CEILING: f64 = 0.85;
 
 /// mandelbrot's escape-time inner loop over an `n`×`n` grid: a tight float
 /// loop with a tiny body, where a per-back-edge check is a large fraction.
