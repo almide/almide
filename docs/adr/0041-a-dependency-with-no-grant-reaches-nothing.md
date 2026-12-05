@@ -26,6 +26,8 @@ A second set of runs asked what a permission can say at all: nine sentences, eac
 
 A permission states **who** (the project, a dependency, later a test or a function), **what** (the fifteen categories) and **where** (a directory, a host, a variable's name, a command, a store). A value written in the source is judged before the program runs; a value computed at run time is judged when it is used, with the same message. A sentence that joins the first and the third, "this dependency may fetch from this host only", is one none of the tools run could say.
 
+Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
+
 D1 and D2 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
@@ -116,6 +118,9 @@ Each is a question for the owner. The order is the order they are put.
 12. **`Abort` and the stderr write of a panic**: whether a dependency that can fail an `assert` needs a grant for it.
 13. **Stores**: whether naming a `kv` store and using a handle that was passed in are one capability or two, and whether a grant names stores.
 14. **The report**: a per-dependency view in `almide check --effects`, which lists the entry file's functions only.
+15. **Foreign code inside the bound**: a dependency that brings native code counts as every category, so the dependencies that do the most are the ones a grant bounds least. Whether such code can be held to a grant (run where its reach is the host's to give), and what a manifest says of it until then.
+16. **A bound checked twice**: the sets a grant is compared with are inferred by the compiler, and nothing checks the inference. Whether the build writes, per package, a record of what it reaches that a separate checker accepts or rejects, as the ownership witness is checked.
+17. **The artifact carries its grants**: ADR-0026 D3 has a wasm artifact import only what the program reaches. Whether the per-dependency grants and the places travel with the artifact, so that the host that runs it holds it to them without the manifest.
 
 ## Falsifier
 
