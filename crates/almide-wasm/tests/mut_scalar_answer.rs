@@ -376,3 +376,200 @@ fn a_local_fn_is_converted_in_place() {
     let (one, two) = (count(1000), count(2000));
     assert_eq!(two.allocs, one.allocs, "allocations per call must be zero: {one} → {two}");
 }
+
+/// The module's defined globals.
+fn globals(src: &str) -> u32 {
+    let ir = almide_spine::s5::lower_to_ir("answer_registers.almd", src).expect("lowers");
+    let bytes = almide_wasm::emit_program(&ir).expect("emits");
+    wasmparser::Parser::new(0)
+        .parse_all(&bytes)
+        .find_map(|part| match part.expect("the module parses") {
+            wasmparser::Payload::GlobalSection(s) => Some(s.count()),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// [`check`], and the number of answer registers the module declares: its
+/// globals beyond an empty program's and its own `own` top-level bindings.
+/// A case that prints the right text because its fn quietly kept the tuple
+/// form would pass `check` alone; the count says which form ran.
+fn check_form(name: &str, src: &str, expected: &str, own: u32, registers: u32) {
+    check(name, src, expected);
+    let declared = globals(src) - globals("fn main() -> Unit = ()\n") - own;
+    assert_eq!(declared, registers, "{name}: answer registers declared");
+}
+
+/// The outer site and the site that is its argument write the SAME buffer.
+#[test]
+fn a_site_as_the_argument_of_a_site_on_the_same_buffer() {
+    check_form(
+        "answer_same_buffer",
+        &with_put(
+            r#"fn main() -> Unit = {
+  var a = bytes.zeros(8)
+  let n = put(a, put(a, 0, 257), 514)
+  var b = bytes.zeros(4)
+  put(b, 0, 9)
+  let m = put(b, 2, 10)
+  println("${n} ${bytes.to_list(a)} ${m} ${bytes.to_list(b)}")
+}
+"#,
+        ),
+        "4 [1, 1, 2, 2, 0, 0, 0, 0] 4 [9, 0, 10, 0]\n",
+        0,
+        1,
+    );
+}
+
+/// A Float answer whose fn calls an Int-answering fn on the way, both in one
+/// expression: two registers, neither read in place of the other.
+#[test]
+fn a_float_answer_built_over_an_int_answer() {
+    check_form(
+        "answer_two_registers",
+        &with_put(
+            r#"fn mean_after(mut out: Bytes, at: Int, v: Int) -> Float = {
+  let next = put(out, at, v)
+  float.from(next + v) / 2.0
+}
+
+fn main() -> Unit = {
+  var c = bytes.zeros(8)
+  let f = mean_after(c, 0, 300) + float.from(put(c, 4, 7))
+  println("${f} ${bytes.to_list(c)}")
+}
+"#,
+        ),
+        "157 [44, 1, 0, 0, 7, 0, 0, 0]\n",
+        0,
+        2,
+    );
+}
+
+/// An early exit from inside the callee's own loop, taken and not taken.
+#[test]
+fn a_guard_inside_the_callees_loop() {
+    check_form(
+        "answer_guard_in_loop",
+        r#"fn any_over(mut seen: List[Int], xs: List[Int], limit: Int) -> Bool = {
+  for x in xs {
+    list.push(seen, x)
+    guard x <= limit else true
+  }
+  false
+}
+
+fn main() -> Unit = {
+  var seen: List[Int] = []
+  let hit = any_over(seen, [1, 2, 9, 4], 5)
+  let miss = any_over(seen, [1, 2], 5)
+  println("${hit} ${miss} ${seen}")
+}
+"#,
+        "true false [1, 2, 9, 1, 2]\n",
+        0,
+        1,
+    );
+}
+
+/// Two recursive sites in one body, a store between them: the first answer
+/// is held in a local across the second call, which overwrites the register.
+#[test]
+fn two_recursive_sites_with_a_store_between() {
+    check_form(
+        "answer_double_recursion",
+        r#"fn zig(mut b: Bytes, i: Int) -> Int =
+  if i >= bytes.len(b) then 0
+  else {
+    let before = zig(b, i + 2)
+    bytes.put_u8(b, i, before + 1)
+    before + zig(b, i + 3) + 1
+  }
+
+fn main() -> Unit = {
+  var z = bytes.zeros(7)
+  let total = zig(z, 0)
+  println("${total} ${bytes.to_list(z)}")
+}
+"#,
+        "8 [5, 0, 3, 2, 2, 1, 1]\n",
+        0,
+        1,
+    );
+}
+
+/// A module-level record as the place, two fields deep: the write-back is a
+/// holder read, a field store and a store back, and the buffer's own global
+/// is the program's one top-level binding.
+#[test]
+fn a_place_two_fields_deep_in_a_module_level_record() {
+    check_form(
+        "answer_nested_global_place",
+        &format!(
+            "type Inner = {{ buf: Bytes, k: Int }}\ntype Outer = {{ inner: Inner, tag: Int }}\n\n\
+             var shelf = Outer {{ inner: Inner {{ buf: bytes.zeros(6), k: 1 }}, tag: 0 }}\n\n{}",
+            with_put(
+                r#"fn main() -> Unit = {
+  let s = put(shelf.inner.buf, 2, 1029)
+  println("${s} ${bytes.to_list(shelf.inner.buf)} ${shelf.inner.k} ${shelf.tag}")
+}
+"#
+            )
+        ),
+        "4 [0, 0, 5, 4, 0, 0] 1 0\n",
+        1,
+        1,
+    );
+}
+
+/// Sites inside a closure a combinator runs, then a site of the same fn
+/// outside it.
+#[test]
+fn sites_inside_a_closure_and_after_it() {
+    check_form(
+        "answer_closure_sites",
+        &with_put(
+            r#"fn main() -> Unit = {
+  var q = bytes.zeros(12)
+  var cursor = 0
+  let sums = [3, 4, 5] |> list.map((v) => {
+    var scratch = bytes.zeros(4)
+    put(scratch, 0, v) + v
+  })
+  cursor = put(q, cursor, list.sum(sums))
+  println("${sums} ${cursor} ${bytes.to_list(q)}")
+}
+"#,
+        ),
+        "[5, 6, 7] 2 [18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n",
+        0,
+        1,
+    );
+}
+
+/// The all-or-nothing rule, seen from outside. A call in a branch arm is not
+/// a destructured site (its write-back is hoisted out of the branch as a
+/// whole), so `put` keeps the tuple form at EVERY site of this program, and
+/// `pick`, whose body now ends in a tuple-typed branch, keeps it too: no
+/// register is declared, and the text is the same.
+#[test]
+fn a_call_in_a_branch_arm_keeps_the_tuple_form_whole() {
+    check_form(
+        "answer_branch_arm",
+        &with_put(
+            r#"fn pick(mut out: Bytes, c: Bool) -> Int = if c then put(out, 0, 5) else 0 - 7
+
+fn main() -> Unit = {
+  var p = bytes.zeros(4)
+  let y = pick(p, true) + pick(p, false)
+  let at = put(p, 2, 6)
+  println("${y} ${at} ${bytes.to_list(p)}")
+}
+"#,
+        ),
+        "-5 4 [5, 0, 6, 0]\n",
+        0,
+        0,
+    );
+}
