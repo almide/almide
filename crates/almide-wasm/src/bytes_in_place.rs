@@ -75,12 +75,12 @@ impl Emitter<'_> {
     /// this leg ran `memory.copy(payload - 1, ..)` and stored into the
     /// block header (#2474 — `[2, 2, 3, 4, 5, 6]` for `copy_within(b, 0, 2,
     /// -1)`, and `dst = -len` rewrote the length field). With `e <= len`
-    /// (the clamp below) and `s < e`, `e - s` is in `[1, len]` and `len - (e
-    /// - s)` in `[0, len)`, so a `d` that passes puts `[d, d + (e - s))`
-    /// inside the payload — no offset can reach the move otherwise.
-    /// The move is overlap-safe at every length (`memory.copy`, and the
-    /// inline tiers of bytes_copy.rs for 16 bytes or fewer, #5014), so it
-    /// is done in place.
+    /// (the clamp below) and `s < e`, `e - s` is in `[1, len]` and
+    /// `len - (e - s)` in `[0, len)`, so a `d` that passes puts
+    /// `[d, d + (e - s))` inside the payload — no offset can reach the move
+    /// otherwise. The move is overlap-safe at every length (`memory.copy`,
+    /// and the inline tiers of bytes_copy.rs for 16 bytes or fewer, #5014),
+    /// so it is done in place.
     pub(crate) fn lower_bytes_copy_within(&mut self, b: &IrExpr, s: &IrExpr, e: &IrExpr, d: &IrExpr) -> ArmResult {
         self.bytes_in_place("copy-within", b, |em, hb| {
             let mut held = [0u32; 3];
