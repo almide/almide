@@ -176,12 +176,12 @@ fn bodies(bytes: &[u8]) -> Vec<(Vec<wasmparser::ValType>, Vec<wasmparser::Operat
 
 /// The equalities above hold through `memory.copy` too, so they would not
 /// notice the inline tiers or the vector tiers going away. This reads the
-/// emitted bodies. The site opens with `len <= 16`, holds no bulk copy and no
-/// vector, and calls the window move once, on the `else` of that outermost
-/// `if` — the arm no length up to the cutoff enters. The window move has no
-/// vector local; its three tiers load 2, 4 and 8 vectors, each tier loading
-/// all of its vectors before it stores one; and its only `memory.copy` sits
-/// past all three.
+/// emitted bodies. The site opens with `len <= 16` and holds no vector; on
+/// the `else` of that outermost `if` — the arm no length up to the cutoff
+/// enters — it tests `len <= 128`, calls the window move on that test's own
+/// arm and runs its one `memory.copy` on the other. The window move has no
+/// vector local and no bulk copy; its three tiers load 2, 4 and 8 vectors,
+/// each tier loading all of its vectors before it stores one.
 #[test]
 fn the_tiers_are_where_the_shape_says() {
     use wasmparser::Operator as Op;
@@ -196,24 +196,35 @@ fn the_tiers_are_where_the_shape_says() {
         "the site opens with `len <= 16`: {:?}",
         &site[..4]
     );
-    let (mut depth, mut long_arm) = (0usize, false);
-    let mut calls = Vec::new();
+    assert!(
+        site.windows(4).any(|w| matches!(
+            w,
+            [Op::LocalGet { local_index: 2 }, Op::I32Const { value: 128 }, Op::I32LeU, Op::If { .. }]
+        )),
+        "the site tests `len <= 128` before it calls the window move"
+    );
+    // On the long arm, at the depth of its `len <= 128` test: the call before
+    // that test's `else`, the bulk copy after it.
+    let (mut depth, mut long_arm, mut past_vectors) = (0usize, false, false);
+    let (mut calls, mut copies) = (Vec::new(), Vec::new());
     for op in site {
         match op {
             Op::If { .. } | Op::Block { .. } | Op::Loop { .. } => depth += 1,
             Op::Else if depth == 1 => long_arm = true,
+            Op::Else if depth == 2 && long_arm => past_vectors = true,
             Op::End => depth = depth.saturating_sub(1),
-            Op::Call { function_index } => calls.push((*function_index, long_arm && depth == 1)),
-            Op::MemoryCopy { .. } | Op::V128Load { .. } | Op::V128Store { .. } => panic!("the site holds {op:?}"),
+            Op::Call { function_index } => calls.push((*function_index, long_arm && depth == 2 && !past_vectors)),
+            Op::MemoryCopy { .. } => copies.push(long_arm && depth == 2 && past_vectors),
+            Op::V128Load { .. } | Op::V128Store { .. } => panic!("the site holds {op:?}"),
             _ => {}
         }
     }
-    assert_eq!(calls, [(MOVE, true)], "one call of the window move, on the long arm");
+    assert_eq!(calls, [(MOVE, true)], "one call of the window move, for 17..=128 bytes");
+    assert_eq!(copies, [true], "one memory.copy, past 128 bytes");
 
     assert!(locals.iter().all(|t| *t == wasmparser::ValType::I32), "no vector local: {locals:?}");
     // (loads, stores) of each arm, split at every `else`
     let mut arms = vec![(0usize, 0usize)];
-    let mut copies = Vec::new();
     for op in routine {
         match op {
             Op::V128Load { .. } => {
@@ -223,10 +234,9 @@ fn the_tiers_are_where_the_shape_says() {
             }
             Op::V128Store { .. } => arms.last_mut().expect("an arm").1 += 1,
             Op::Else => arms.push((0, 0)),
-            Op::MemoryCopy { .. } => copies.push(arms.len()),
+            Op::MemoryCopy { .. } | Op::Call { .. } => panic!("the window move holds {op:?}"),
             _ => {}
         }
     }
-    assert_eq!(arms, [(2, 2), (4, 4), (8, 8), (0, 0)], "the three tiers' loads and stores, then the arm past them");
-    assert_eq!(copies, [4], "one memory.copy, on the arm past the tiers");
+    assert_eq!(arms, [(2, 2), (4, 4), (8, 8)], "the three tiers' loads and stores");
 }

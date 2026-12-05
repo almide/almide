@@ -110,9 +110,8 @@ pub(crate) enum Helper {
     /// `$split_byte(str, byte) -> i32` — `$split` for a separator that is
     /// one byte at compile time (#4612; value_helpers.rs).
     StringSplitByte,
-    /// `$move(dst, src, n)` — the long arm of a byte window copy: 17..=128
-    /// bytes in 16-byte vectors, `memory.copy` past that (#5022;
-    /// bytes_copy.rs). Returns nothing.
+    /// `$move(dst, src, n)` — a byte window copy of 17..=128 bytes, in
+    /// 16-byte vectors (#5022; bytes_copy.rs). Returns nothing.
     WindowMove,
     /// `$display_<ti>(block, cursor) -> cursor` — the runtime-recursive
     /// display of a RECURSIVE Named type (emit-time inlining follows the

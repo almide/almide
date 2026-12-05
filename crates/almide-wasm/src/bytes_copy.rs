@@ -16,15 +16,17 @@
 //! - `4 <= n < 8`: the same with two 4-byte moves;
 //! - `1 <= n < 4`: three 1-byte moves — first, middle (`n / 2`) and last;
 //! - `n == 0`: nothing;
-//! - `n > 16`: a call to the module's ONE window move (`emit_window_move`,
-//!   #5022), which takes `17..=128` bytes in 16-byte vectors the same way —
-//!   `k` vectors from the start and `k` ENDING at `n`, for `k` = 1, 2, 4 —
-//!   and hands anything longer to `memory.copy`.
+//! - `17 <= n <= 128`: a call to the module's ONE window move
+//!   (`emit_window_move`, #5022), which moves 16-byte vectors the same way —
+//!   `k` vectors from the start and `k` ENDING at `n`, for `k` = 1, 2, 4;
+//! - `n > 128`: `memory.copy`, as before, so a long copy costs what it did.
 //!
 //! The vector tiers are one routine and not written out at each site, where
 //! they would add 250 to 370 bytes each. The 16-byte tiers stay at the site:
 //! that is where the copy is shortest and a call dearest (behind a call the
-//! short-match decoder above loses 15 %).
+//! short-match decoder above loses 15 %). So does the `memory.copy` of a
+//! long copy: reached through the routine it cost 3 ns a copy more under
+//! wasmtime on x86 (129 bytes: 8.0 ns at the site, 11.2 ns behind the call).
 //!
 //! EXACT. Every tier reads only `[src, src + n)` and writes only `[dst, dst +
 //! n)`: the two moves of a tier start at `+0` and at `+n - w`, and `n >= w`
@@ -131,18 +133,29 @@ pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: P
         i.end();
     }
     i.else_();
-    dst(i);
-    i.i32_const(PAYLOAD as i32).i32_add();
-    src(i);
-    i.i32_const(PAYLOAD as i32).i32_add();
+    // The two payload addresses and the count, for either long arm.
+    let window = |i: &mut InstructionSink<'_>| {
+        dst(i);
+        i.i32_const(PAYLOAD as i32).i32_add();
+        src(i);
+        i.i32_const(PAYLOAD as i32).i32_add();
+        len(i);
+    };
     len(i);
+    i.i32_const(VECTOR_MAX as i32).i32_le_u().if_(BlockType::Empty);
+    window(i);
     i.call(long);
+    i.else_();
+    window(i);
+    i.memory_copy(0, 0);
+    i.end();
     i.end();
 }
 
 /// `$move(dst, src, n)`: move `n` bytes between two payload addresses, for
-/// the `n > 16` that `emit_exact_copy` hands it — never fewer, since a tier
-/// reaches back 16 bytes from `n`.
+/// the `17 <= n <= 128` that `emit_exact_copy` hands it — never fewer, since
+/// a tier reaches back 16 bytes from `n`, and never more, since the last
+/// tier's eight vectors cover 128.
 ///
 /// For `n` in `17..=32`, `33..=64` and `65..=128` it takes `k` = 1, 2 and 4
 /// vectors from the start and `k` ending at `n`. The two groups meet or
@@ -150,7 +163,7 @@ pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: P
 /// `n >= 16 k`, so it reads `[src, src + n)` and writes `[dst, dst + n)` and
 /// nothing else. Every vector is loaded before the first is stored, so the
 /// move is whole for any overlap of the two windows, and there is no loop
-/// to leave by a mispredicted branch. Past 128 bytes it is `memory.copy`.
+/// to leave by a mispredicted branch.
 ///
 /// NO VECTOR LOCAL. Each load is pushed under its own destination address,
 /// from the top address down, and the stores pop the pairs back upward. A
@@ -162,9 +175,14 @@ pub(crate) fn emit_window_move() -> Function {
     let mut f = Function::new([(2, ValType::I32)]);
     {
         let mut i = f.instructions();
+        // (vectors from each end, the longest copy they cover); the last tier
+        // takes whatever the two before it did not.
         let tiers = [(1u64, 2 * VECTOR), (2, 4 * VECTOR), (4, VECTOR_MAX)];
         for (k, longest) in tiers {
-            i.local_get(n).i32_const(longest as i32).i32_le_u().if_(BlockType::Empty);
+            let last = longest == VECTOR_MAX;
+            if !last {
+                i.local_get(n).i32_const(longest as i32).i32_le_u().if_(BlockType::Empty);
+            }
             // where the `k` vectors that END at `n` begin
             for (tail, start) in [(dst_tail, dst), (src_tail, src)] {
                 i.local_get(start).local_get(n).i32_add().i32_const((VECTOR * k) as i32).i32_sub().local_set(tail);
@@ -179,10 +197,11 @@ pub(crate) fn emit_window_move() -> Function {
                     i.v128_store(at(VECTOR * v));
                 }
             }
-            i.else_();
+            if !last {
+                i.else_();
+            }
         }
-        i.local_get(dst).local_get(src).local_get(n).memory_copy(0, 0);
-        for _ in tiers {
+        for _ in 1..tiers.len() {
             i.end();
         }
         i.end();
