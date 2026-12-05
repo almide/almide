@@ -111,6 +111,12 @@ trust boundary, not a catch-all proof of safety.
 
 **Goal**: Restrict what capabilities a dependency package is allowed to use.
 
+> **2026-12-05**: [ADR-0041](../../adr/0041-a-dependency-with-no-grant-reaches-nothing.md)
+> (Proposed) rules the default: in a project that writes `[permissions]`, a
+> dependency with no grant of its own reaches nothing. The spelling below and
+> its `deny` key are the original sketch; the ADR's Open list holds what is
+> still to be decided, and nothing here is implemented.
+
 ```toml
 [dependencies.json_parser]
 version = "1.0"
