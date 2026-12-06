@@ -338,6 +338,28 @@ refused, `[permissions] fs cannot be carried into a wasm module: the host that
 runs it chooses the directories it may touch`. The embedded host
 (`almide run --target wasm`) and the native build enforce the list.
 
+What each project reaches in its own code, for the question of a project that
+writes no `[permissions]` table (`in-use/own.py <almide> <project-dir>...`, on
+copies of the organisation's projects that have a root manifest; `nn`, with 384
+source files, was left out, so 29 of the 30). Violations in a dependency's
+functions are left out, and so are `Abort` and `IO.stderr` reached through
+`panic`; those reached through `assert` are counted by the script and taken
+out by hand below, as ADR-0041 D8 no longer charges them.
+
+| What the project's own code reaches | Projects |
+|---|---|
+| Nothing | 17: fourteen the script reports, and `bigint`, `svg`, `lumen`, whose only kinds come from `assert` and `panic` |
+| One or two kinds | 2: `llm` (`Net.fetch`, `Time`), `rsa` (`Rand`) |
+| Several kinds | 3: `almide-grammar`, `almide-dojo`, `almide-lander` |
+| Every kind, through native code of its own | 7: `aes`, `sha1` (`@inline_rust`), `almide-sqlite`, `almide-web`, `obsid`, `porta`, `snaidhm` (`@extern`) |
+
+Two of the 29 write a `[permissions]` table (`porta`, `almide-shell`). Of the
+27 that write none, 16 reach nothing and 11 reach a kind. Three of the 16 could
+not be measured: two have no source under `src/`, one stops at an error.
+
+In this repository, outside this folder: 236 manifests, 19 with a
+`[permissions]` table, 86 with a dependency, 85 with a dependency and no table.
+
 Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
 some files, so their counts are lower bounds; `snaidhm`'s manifest has a
 `[targets]` table this release refuses, which was removed in the copy.
