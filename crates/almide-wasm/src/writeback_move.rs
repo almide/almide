@@ -222,7 +222,7 @@ impl Emitter<'_> {
             }
         }
         self.moves.move_in = outer;
-        self.ranges_leave_list(stmts);
+        self.ranges_leave_list(stmts, tail);
         Ok(())
     }
 

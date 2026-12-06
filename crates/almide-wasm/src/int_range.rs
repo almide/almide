@@ -36,18 +36,82 @@
 //! after it, every variable it assigns at all — so a fact never survives an
 //! assignment it did not see, and a fact made inside a nested list (an `if`
 //! arm's block) is forgotten when that list ends ([`Emitter::ranges_leave_list`]),
-//! so nothing flows across a join. A loop forgets every variable it assigns
+//! so nothing flows across a join. One kind of fact outlives its list's
+//! statements: that of a `let` the list binds once and neither the list nor
+//! its tail expression writes again. Its value cannot change while it is in
+//! scope, and the block's tail — lowered after the list — still reads it (an
+//! inlined reader binds its index this way). A loop forgets every variable it assigns
 //! before any of its code is lowered (the unrolled lane and the pre-judge
 //! included), and its induction facts live only inside it.
 
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
-use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, Mutability, VarId};
 use almide_types::types::Ty;
 
 use crate::emitter::Emitter;
 use crate::SliceTy;
+
+#[derive(Default)]
+struct Writes(HashMap<VarId, usize>);
+
+impl Writes {
+    fn note(&mut self, v: VarId) {
+        *self.0.entry(v).or_insert(0) += 1;
+    }
+}
+
+impl IrVisitor for Writes {
+    fn visit_stmt(&mut self, s: &IrStmt) {
+        if let IrStmtKind::Bind { var, .. } | IrStmtKind::Assign { var, .. } = &s.kind {
+            self.note(*var);
+        }
+        walk_stmt(self, s);
+    }
+
+    fn visit_expr(&mut self, e: &IrExpr) {
+        match &e.kind {
+            IrExprKind::ForIn { var, var_tuple, .. } => {
+                self.note(*var);
+                for v in var_tuple.iter().flatten() {
+                    self.note(*v);
+                }
+            }
+            IrExprKind::Lambda { params, .. } => {
+                for (v, _) in params {
+                    self.note(*v);
+                }
+            }
+            _ => {}
+        }
+        walk_expr(self, e);
+    }
+
+    fn visit_pattern(&mut self, p: &IrPattern) {
+        if let IrPattern::Bind { var, .. } | IrPattern::As { var, .. } = p {
+            self.note(*var);
+        }
+        walk_pattern(self, p);
+    }
+}
+
+fn settled_lets(stmts: &[IrStmt], tail: Option<&IrExpr>) -> HashSet<VarId> {
+    let mut writes = Writes::default();
+    for s in stmts {
+        writes.visit_stmt(s);
+    }
+    if let Some(t) = tail {
+        writes.visit_expr(t);
+    }
+    stmts
+        .iter()
+        .filter_map(|s| match &s.kind {
+            IrStmtKind::Bind { var, mutability: Mutability::Let, .. } if writes.0.get(var) == Some(&1) => Some(*var),
+            _ => None,
+        })
+        .collect()
+}
 
 /// An inclusive interval.
 pub(crate) type Range = (i64, i64);
@@ -277,9 +341,12 @@ impl Emitter<'_> {
 
     /// A statement list ended: what it assigned is forgotten, so no fact
     /// made inside it reaches past its join.
-    pub(crate) fn ranges_leave_list(&mut self, stmts: &[IrStmt]) {
+    pub(crate) fn ranges_leave_list(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
+        let kept = settled_lets(stmts, tail);
         for v in assigned_in(stmts) {
-            self.int_ranges.remove(&v);
+            if !kept.contains(&v) {
+                self.int_ranges.remove(&v);
+            }
         }
         self.drop_floors_of(stmts);
     }
