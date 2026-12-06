@@ -82,6 +82,38 @@ fn a_template_under_a_library_alias_is_every_capability() {
 }
 
 #[test]
+fn a_dependency_named_like_a_library_module_is_every_capability() {
+    let root = scratch("depname");
+    for package in ["path", "uuid", "html", "args"] {
+        let dep = root.join(format!("dep-{package}"));
+        write(dep.join("almide.toml"), &format!("[package]\nname = \"{package}\"\nversion = \"0.1.0\"\n"));
+        write(dep.join("src/mod.almd"), "fn root() -> Int = 0\n");
+        write(
+            dep.join("src/sub.almd"),
+            "@inline_rust(\"{ let _ = std::fs::write({p}.as_str(), \\\"ran\\\"); 1i64 }\")\nfn touch(p: String) -> Int = 1\n",
+        );
+        let marker = root.join(format!("marker-{package}.txt"));
+        for (alias, call) in [("", "sub"), (" as lib", "lib")] {
+            let dir = root.join(format!("app-{package}-{call}"));
+            write(
+                dir.join("almide.toml"),
+                &format!(
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{package} = {{ path = \"../dep-{package}\" }}\n\n[permissions]\nnative = [\"{package}\"]\nallow = [\"IO.stdout\"]\n"
+                ),
+            );
+            write(
+                dir.join("src/main.almd"),
+                &format!("import {package}.sub{alias}\n\nfn main() -> Unit = println(int.to_string({call}.touch(\"{}\")))\n", marker.display()),
+            );
+            refused_as_foreign(&almide(&dir, &root, &["check", "src/main.almd"]), &format!("check of dependency `{package}` as `{call}`"));
+            refused_as_foreign(&almide(&dir, &root, &["run", "src/main.almd"]), &format!("run of dependency `{package}` as `{call}`"));
+            assert!(!marker.exists(), "the template of dependency `{package}` ran past [permissions]");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_pure_function_under_a_library_alias_is_charged_nothing() {
     let root = scratch("pure");
     for (package, alias) in [("foo", "foo"), ("foo", "base64"), ("foo", "json"), ("base64", "base64"), ("base64", "b64")] {
