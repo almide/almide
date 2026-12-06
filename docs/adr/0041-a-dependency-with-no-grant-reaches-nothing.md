@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D16 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D17 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D16 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D17 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -345,11 +345,33 @@ Not ruled by D16: whether a package that only operates on a handle it was passed
 
 **Not measured.** `kv` is on develop and not in the 0.70.2 release, which rejects `KV` as an unknown capability. What is said here of today's behaviour (every operation carries `KV`, naming a store carries nothing, the id is `<kind>/<package>/<name>`) is read from ADR-0040 and `docs/specs/effect-system.md`, not run.
 
+### D17 — the places a dependency writes in its own manifest are what the command proposes (○ 2026-12-06)
+
+Where the build cannot read a place from the source, the command of D4 takes the places the dependency's own `almide.toml` writes for that kind and writes them into the line it proposes for that dependency. The diff marks them as stated by the dependency. The command still never writes `"*"`, whatever the dependency's manifest says. Nothing is granted by what a dependency states: the grant is the line in the manifest of the project being built (D1, D5), once someone has accepted it.
+
+```toml
+# almai's own almide.toml, written by its author
+[permissions]
+allow = ["Net.fetch", "Env.read"]
+net   = ["api.openai.com:443", "api.anthropic.com:443"]
+env   = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+```
+
+The line the command proposes for `almai` in an application carries those two lists, each marked as stated by `almai`.
+
+No new syntax is involved: a dependency is a project, and under D2 and D12 its own manifest writes its places because it cannot be built or tested without them.
+
+Not ruled by D17: how the mark is shown; what is proposed when the application reaches only part of the dependency (D6 narrows the kinds, and nothing narrows a place list); whether the build says so when a dependency reaches a kind its own manifest does not state.
+
+**Why.** The command writes only what the build can read, and for the network that is the kind and no host: in the organisation's packages no url is a literal at its call (0 of 7). Left there, the consumer reads the dependency's source to write the list, which is what D4 was ruled to avoid, or writes `"*"`. The one who knows a dependency's hosts is its author, and the author has already written them down.
+
+**Cost.** A stated list can be accepted unread, and a dependency that states more than it needs gets more proposed. The mark is there so that a reviewer can tell a stated place from one the build found; the check at use (D9) holds the program to whatever is finally written. No run was made for this ruling: it rests on the count taken for D9.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
 - **A dependency inherits the project's set unless a narrower one is written for it.** This is today's behaviour with an opt-in on top. Rejected by D1: a dependency added without a second thought holds everything the application holds.
-- **A dependency states its own grant in its own manifest.** Rejected: the party being bounded would be writing the bound. A dependency stating what it *asks for*, which the root must still grant, is a different thing and is Open 10.
+- **A dependency states its own grant in its own manifest.** Rejected: the party being bounded would be writing the bound. A dependency stating what it *asks for*, which the root must still grant, is a different thing: D17 uses the places it states as what the command proposes.
 - **Refuse at run time, per package.** The one tool run that separates packages does this. It cannot be the only bound here: the refusal comes after other effects of the same run have happened, and nothing is known before the program starts.
 - **A category with no place means every place, with a warning** (what `proc` does today). Rejected by D2: the reader of generated code does not see warnings.
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
@@ -390,7 +412,7 @@ Each is a question for the owner. The order is the order they are put.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function. That the tests as a whole have a list of their own, in the manifest, is ruled: D13.
 9. **A project with no `[permissions]`**: ruled, D11 (its dependencies) and D12 (its own code, where there is a manifest). What stays open: a single file run with no manifest.
-10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
+10. **What a dependency asks for**: ruled, D17. What stays open is listed there.
 11. **An update that changes a dependency's reach**: that it is refused in either direction until the manifest is changed is ruled, D14 with D1 and D3. What stays open: whether the summary in the lock and the acknowledgement of ADR-0026 D3 are still wanted beside it.
 12. **`Abort` and the stderr write of a panic**: ruled, D8.
 13. **Stores**: that a grant of `KV` names the package's own stores is ruled, D16. What stays open: whether operating on a handle that was passed in needs the kind at all, and whether secret stores are listed apart.
