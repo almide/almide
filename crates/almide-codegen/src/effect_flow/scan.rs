@@ -417,8 +417,8 @@ impl Scan<'_, '_> {
             name.split_once('.').map(|(m, f)| module_to_effect(m, f)).unwrap_or_default()
         } else if almide_ir::effect::runtime_symbol_classified(name) {
             runtime_name_to_effect(name)
-        } else if !almide_ir::effect::builtin_call_effects(name).is_empty() {
-            almide_ir::effect::builtin_call_effects(name)
+        } else if let Some(c) = almide_ir::effect::builtin_call_effects(name) {
+            c
         } else if let Some(c) = almide_ir::effect::derived_helper_effect(name) {
             c
         } else {
@@ -468,7 +468,7 @@ impl Scan<'_, '_> {
                 let builtin = almide_ir::effect::builtin_call_effects(name);
                 // A function of the program spelled another way than the
                 // scan's resolver keys it: each one it may be.
-                let own = if builtin.is_empty() { self.callees.program_fns(name) } else { Vec::new() };
+                let own = if builtin.is_none() { self.callees.program_fns(name) } else { Vec::new() };
                 if !own.is_empty() {
                     let mut rets = Vec::new();
                     for f in own {
@@ -491,8 +491,8 @@ impl Scan<'_, '_> {
                     self.store_args(&vals, args);
                     return self.untracked(&e.ty);
                 }
-                let cats = if !builtin.is_empty() {
-                    Some(builtin)
+                let cats = if builtin.is_some() {
+                    builtin
                 } else if almide_ir::effect::runtime_symbol_classified(name) {
                     Some(runtime_name_to_effect(name))
                 } else if self.callees.is_constructor(name, &e.ty) {

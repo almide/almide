@@ -97,41 +97,32 @@ impl Effect {
     }
 }
 
-/// What the output and abort builtins carry (ADR-0026 D2: `panic` carries
-/// `Abort` and `IO.stderr` both). They are admissible in a plain `fn`
-/// (ADR-0022), so they never make a function `effect`; a manifest that
-/// grants neither still refuses them. A failing `assert*` writes its report
-/// to stderr and ends the program.
 pub const BUILTIN_EFFECTS: &[(&str, &[Effect])] = &[
     ("println", &[Effect::IoStdout]),
     ("eprintln", &[Effect::IoStderr]),
-    ("panic", &[Effect::Abort, Effect::IoStderr]),
-    ("assert", &[Effect::Abort, Effect::IoStderr]),
-    ("assert_eq", &[Effect::Abort, Effect::IoStderr]),
-    ("assert_ne", &[Effect::Abort, Effect::IoStderr]),
+    ("panic", &[]),
+    ("assert", &[]),
+    ("assert_eq", &[]),
+    ("assert_ne", &[]),
 ];
 
-/// The categories of a call to the builtin `name`; empty for any other name.
-pub fn builtin_call_effects(name: &str) -> Vec<Effect> {
-    BUILTIN_EFFECTS.iter().find(|(n, _)| *n == name).map_or_else(Vec::new, |(_, e)| e.to_vec())
+pub fn builtin_call_effects(name: &str) -> Option<Vec<Effect>> {
+    BUILTIN_EFFECTS.iter().find(|(n, _)| *n == name).map(|(_, e)| e.to_vec())
 }
 
-/// Is `name` an output builtin that does not end the program — one whose
-/// leaves are streams only (`println`, `eprintln`), as opposed to an abort
-/// builtin (`panic`, `assert*`), which carries `Abort`?
 pub(crate) fn builtin_writes_without_aborting(name: &str) -> bool {
-    let e = builtin_call_effects(name);
-    !e.is_empty() && !e.contains(&Effect::Abort)
+    builtin_call_effects(name).is_some_and(|e| !e.is_empty())
 }
 
-/// Do `cats` describe only ADR-0022's halt — `Abort`, with nothing beyond
-/// what an abort builtin (`panic`, `assert`) carries, its report on stderr?
-/// A testing assertion is such a fn (#4951): it reaches no host capability,
-/// so a consumer asking "may this run without one" (the native renderer's
-/// purity) admits it, while `@pure` and `[permissions]` still see the leaves.
 pub fn only_halts(cats: &[Effect]) -> bool {
-    let halt: Vec<Effect> = BUILTIN_EFFECTS.iter().filter(|(_, e)| e.contains(&Effect::Abort)).flat_map(|(_, e)| e.iter().copied()).collect();
-    cats.contains(&Effect::Abort) && cats.iter().all(|c| halt.contains(c))
+    cats == [Effect::Abort]
+}
+
+pub fn stdlib_fn_halts(module: &str, func: &str) -> bool {
+    module_fns(module).any(|d| {
+        fn_name(d) == func
+            && matches!(d, almide_lang::ast::Decl::Fn { attrs, .. } if attrs.iter().any(|a| a.name.as_str() == "halts"))
+    })
 }
 
 /// The leaves a plain `fn` may carry (ADR-0022): those of the output and
@@ -998,9 +989,6 @@ mod classification_gate {
                 let almide_lang::ast::Decl::Fn { visibility, .. } = d else { continue };
                 if fn_is_effect(d) { continue; }
                 let declared = declared_categories(d);
-                // A plain fn may declare only what a plain fn may do: the
-                // leaves of the output and abort builtins (ADR-0022) — a
-                // testing assertion's `Abort` and `IO.stderr` (#4951).
                 let plain = plain_fn_leaves();
                 assert!(declared.as_ref().is_none_or(|c| c.iter().all(|e| plain.contains(e))),
                     "`{m}.{}` is a plain fn with a host category: make it `effect fn`", fn_name(d));
