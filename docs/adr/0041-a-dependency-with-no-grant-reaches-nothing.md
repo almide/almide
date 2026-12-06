@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 on 2026-12-06. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1, D2 and D3 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D4 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -116,6 +116,21 @@ effect fn shout(s: String) -> Result[String, String] = {
 
 **Cost.** A package between two others is granted what it reaches through them, so a grant is repeated along a chain. The refusal's path names each package on it.
 
+### D4 — the tool writes the grant, and a person reads the diff (○ 2026-12-06)
+
+What a package reaches is found by the build, so the line that grants it is written by the tool. A person decides whether the line goes in.
+
+- **One refusal per package, and it carries the line to write.** A package whose grant is missing or too narrow is refused once, with what it reaches, a path for each thing listed, and the manifest line that would grant exactly that.
+- **A command writes that line into `almide.toml`.** The change to the manifest is what a person reviews: accept it, narrow it, or drop the dependency.
+- **The command writes what the build found, and nothing wider.** It writes the leaves and the places it found, not a parent category in their stead, and it never writes `"*"`. Where the source does not state the place (a value computed at run time, native code), that part of the line is left to a person, and under D2 the build stays refused until it is written.
+- **Checking and building never change the manifest.** They refuse. The manifest changes only when the command is run, so a run in CI refuses and writes nothing.
+
+Not ruled by D4: the command's name and the form of the refusal (both are measured before they are fixed, as the place keys are); whether the line covers every function of a package or only what the program calls (Open 18); what the command writes for a package that brings native code (Open 6, Open 15).
+
+**Why.** The line a consumer cannot write is the one that matters most. Of the nine dependency packages in use in the organisation, one needs six categories and four place lists (eight hosts, two commands, two variable names), all written as literals in its own source and nowhere a consumer would see them. The build already derives the kinds from the calls, across package boundaries, with nothing declared by any package: on the largest of the nine (27 files, 6,596 lines) one check of the entry file by the 0.70.2 release takes about a tenth of a second, and checking each of its files as an entry 1.6 seconds in all. Its refusal is written for one function at a time, though: with no grant, that one check prints 72 blocks, 2,090 lines, and no line to write. The one tool run that separates packages writes its policy file itself, and a person edits what it wrote.
+
+**Cost.** A line that a command writes can be accepted without being read. Three parts of the ruling stand against that: the command never widens (no parent, no `"*"`), the refusal shows a path for what it lists, and a build never writes, so every grant in a repository was put there by a run someone chose to make and shows in a diff. What the build must newly do is read the places written in the source; today it derives the kind only.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -124,10 +139,12 @@ effect fn shout(s: String) -> Result[String, String] = {
 - **Refuse at run time, per package.** The one tool run that separates packages does this. It cannot be the only bound here: the refusal comes after other effects of the same run have happened, and nothing is known before the program starts.
 - **A category with no place means every place, with a warning** (what `proc` does today). Rejected by D2: the reader of generated code does not see warnings.
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
+- **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
+- **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
 
 ## Consequences
 
-- Adding a dependency that performs any effect is a manifest edit. The edit is the review.
+- Adding a dependency that performs any effect is a manifest edit. The command writes it (D4), and reading that edit is the review.
 - A manifest states every place its program may touch, or states `"*"`. A search for `"*"` finds every unbounded grant of a project and of its dependencies.
 - A grant for a dependency that brings native code lists every category, and grows when a category is added: the dialect entry of 2026-12-03 for `KV` already asks this of a project's own `allow`. Open 6.
 - `[permissions] native` and a dependency's grant say two things about one package (it may bring foreign code; it may use these categories). Both stay required until Open 6 is ruled.
@@ -149,18 +166,20 @@ Each is a question for the owner. The order is the order they are put.
 11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
 12. **`Abort` and the stderr write of a panic**: whether a dependency that can fail an `assert` needs a grant for it.
 13. **Stores**: whether naming a `kv` store and using a handle that was passed in are one capability or two, and whether a grant names stores.
-14. **The report**: a per-dependency view in `almide check --effects`, which lists the entry file's functions only.
+14. **The report**: a per-dependency view in `almide check --effects`, which lists the entry file's functions only. D4 rules the refusal (one per package); the listing asked for when nothing is refused is this question.
 15. **Foreign code inside the bound**: a dependency that brings native code counts as every category, so the dependencies that do the most are the ones a grant bounds least. Whether such code can be held to a grant (run where its reach is the host's to give), and what a manifest says of it until then.
 16. **A bound checked twice**: the sets a grant is compared with are inferred by the compiler, and nothing checks the inference. Whether the build writes, per package, a record of what it reaches that a separate checker accepts or rejects, as the ownership witness is checked.
 17. **The artifact carries its grants**: ADR-0026 D3 has a wasm artifact import only what the program reaches. Whether the per-dependency grants and the places travel with the artifact, so that the host that runs it holds it to them without the manifest.
 18. **A function the program never calls**: judged, as today, or only what the program's entry points can reach. Measured on the organisation's dependencies: one package needs a grant only for its own `main`, which no consumer calls; another writes eight hosts in its source, one per provider, and an application calls the function of one.
-19. **Who writes the grant**: the build knows what each package reaches and which places its source writes. Whether the refusal prints one block per package with the line to write, and a command writes it, leaving the diff as the review. Measured: of nine dependency packages in the organisation three need no line, three a short one, one six categories and four place lists that only its source reveals, and two (native code) every category; today's refusal for one of the last prints 72 blocks, 2090 lines.
+19. **Who writes the grant**: ruled, D4.
 
 ## Falsifier
 
 D1 is withdrawn if the refusal is answered by copying. Measured over the organisation's manifests once D1 is enforced: if more than half of the grants written for dependencies equal the project's own `allow`, the default produced a copied line and no review, and the unit or the default is wrong.
 
 D2 is withdrawn on the same measure: if more than half of the place lists written are `"*"`, the rule produced a ritual line, and what a place can say is too little for what programs do.
+
+D4 is withdrawn if people write past the tool. Over the same manifests: if more than half of the grants written for dependencies are wider than the line the command writes for them (a parent for a leaf, `"*"` for a listed place), the generated line was not the one people could live with, and what it lists or how often it must be rewritten is wrong.
 
 ## References
 

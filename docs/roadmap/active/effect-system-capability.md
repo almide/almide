@@ -115,7 +115,9 @@ trust boundary, not a catch-all proof of safety.
 > (Proposed) rules the default: in a project that writes `[permissions]`, a
 > dependency with no grant of its own reaches nothing, and a category that has
 > a place (a directory, a host, a variable, a command) is granted with it, for
-> the project and for a dependency alike. The spelling below and
+> the project and for a dependency alike. Since 2026-12-06 it also rules who
+> writes the grant: a command writes the line the build found, and a person
+> reads the diff. The spelling below and
 > its `deny` key are the original sketch; the ADR's Open list holds what is
 > still to be decided, and nothing here is implemented.
 
