@@ -212,18 +212,8 @@ fn module_place_root(ctx: &mut LowerCtx, module: almide_base::intern::Sym, path:
 /// keeps the old value. The temps are `alloc_fresh`, so two nested writes in
 /// one block never share a name (#3049).
 ///
-/// The statement's operands run BEFORE the path is read (#5018). Between the
-/// read of `o.inner` and its store back, a write to `o` is overwritten by the
-/// copy: `o.inner.n = put(o.inner.buf, 0, 772)` lost the bytes `put` wrote, on
-/// every leg. So an operand that can do more than read is bound first:
-///
-/// ```text
-/// { let v1 = put(o.inner.buf, 0, 772); var t1 = o.inner; t1.n = v1; o.inner = t1 }
-/// ```
-///
-/// One that only reads (`almide_ir::call_writes::only_reads`) stays inside:
-/// nothing it does can land in that window, and `o.buf.xs = o.buf.xs + [v]`
-/// keeps the shape the native split of nested places recognizes (#4621).
+/// An operand that can do more than read runs before the path is read
+/// (#5018): a write it makes to `o` would be overwritten by the store back.
 fn lower_place_write(
     ctx: &mut LowerCtx,
     target: &almide_base::intern::Sym,

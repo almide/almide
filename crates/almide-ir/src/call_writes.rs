@@ -22,14 +22,9 @@
 //! other operand is bound first, in source order, and the place stays where
 //! it is. The write then lands in the place's current value, on every leg.
 //!
-//! #5018 — a statement's own target is such a place too. `r.f = v`,
-//! `xs[i] = v` and `m[k] = v` write `r` / `xs` / `m` once their operands have
-//! run, and the lowerings do not all wait: a record that holds a heap field
-//! takes `r.f = v` as the rebind `r = { ...r, f: v }`, which reads `r` first.
-//! So `a.n = put(a.buf, 0, 772)` stored the `a` from before the call and lost
-//! the bytes `put` wrote. When an operand of such a statement may write its
-//! target, the operands are bound ahead of it, in source order — the spelling
-//! `let t = put(a.buf, 0, 772); a.n = t`, which every leg already ran right.
+//! #5018 — a statement's own target is such a place: when an operand of
+//! `r.f = v`, `xs[i] = v` or `m[k] = v` may write the target, the operands are
+//! bound ahead of the statement, in source order.
 
 use crate::visit::{walk_expr, walk_stmt, IrVisitor};
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -330,9 +325,7 @@ fn mut_param_vars(f: &IrFunction) -> HashSet<VarId> {
     f.mutated_params.iter().filter_map(|&i| f.params.get(i).map(|p| p.var)).collect()
 }
 
-/// The variable a place-writing statement writes, and the operands it
-/// evaluates before it writes, in source order: `r.f = v`, `xs[i] = v`,
-/// `m[k] = v`. `None` for any other statement.
+/// The variable `r.f = v`, `xs[i] = v` or `m[k] = v` writes, and its operands in source order.
 pub fn own_place_operands(kind: &mut IrStmtKind) -> Option<(VarId, Vec<&mut IrExpr>)> {
     match kind {
         IrStmtKind::FieldAssign { target, value, .. } => Some((*target, vec![value])),
@@ -343,16 +336,12 @@ pub fn own_place_operands(kind: &mut IrStmtKind) -> Option<(VarId, Vec<&mut IrEx
     }
 }
 
-/// Evaluating `e` only reads: it runs no call, no statement and no loop, so
-/// it writes no variable. The answer from `e` alone, for a caller that has no
-/// whole program to ask [`CallWrites`] about — the front end, lowering a
-/// nested place write. A node kind not named here counts as more than a read.
+/// Evaluating `e` runs no call, statement or loop, so it writes no variable. Judged from `e` alone.
 pub fn only_reads(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
             match e.kind {
-                // Making a closure runs nothing.
                 IrExprKind::Lambda { .. } => {}
                 IrExprKind::LitInt { .. }
                 | IrExprKind::LitFloat { .. }
@@ -398,8 +387,7 @@ pub fn only_reads(e: &IrExpr) -> bool {
     s.0
 }
 
-/// Bind `a` to a fresh `let` at the end of `binds` and leave that variable
-/// where `a` was.
+/// Bind `a` to a fresh `let` in `binds` and leave that variable in its place.
 fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     let (ty, span) = (a.ty.clone(), a.span);
     let id = vars.alloc(sym(name), ty.clone(), Mutability::Let, span);
@@ -408,9 +396,7 @@ fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<I
 }
 
 impl Hoister<'_, '_> {
-    /// The statement rule (#5018, module doc): the binds that go ahead of
-    /// `s`, which is left reading them. Empty when no operand of `s` can
-    /// write the variable `s` itself writes.
+    /// The binds that go ahead of `s` (#5018); empty when no operand can write its target.
     fn before_own_place(&mut self, s: &mut IrStmt) -> Vec<IrStmt> {
         let Some((target, mut operands)) = own_place_operands(&mut s.kind) else { return Vec::new() };
         if !operands.iter().any(|o| self.writes.assigned_by(o).contains(&target.0)) {

@@ -379,17 +379,9 @@ impl<'a> Interpreter<'a> {
     ) -> Result<Vec<(usize, MutLvalue)>, Flow> {
         let mut out = Vec::new();
         for (i, (param, arg)) in func.params.iter().zip(args.iter()).enumerate() {
-            // Only a `mut` param copies out (the C-132 lowering). A plain
-            // `Bytes` param did too, from #1436 on: the byte writers'
-            // mutation lived only in their native `&mut Vec<u8>` signature,
-            // so a user fn could write through a param that carried no `mut`
-            // for this gate to see. #2466 put `mut` on every writer's surface
-            // (a plain param is E032), which left that route with no write
-            // to carry — and it was never the no-op it was kept as. The
-            // copy-out assigns the caller's variable from what the callee
-            // was HANDED, so an assignment a later operand made was lost:
-            // `pick(src, { src = other; 1 })` left `src` as it was before
-            // the call, where native and wasm hold `other` (#5020).
+            // Only a `mut` param copies out. A plain `Bytes` param writes
+            // nothing (#2466), and copying it out lost an assignment a later
+            // operand made to the caller's variable (#5020).
             if !param.is_mut {
                 continue;
             }
@@ -410,8 +402,7 @@ impl<'a> Interpreter<'a> {
                 almide_ir::IrExprKind::IndexAccess { .. } | almide_ir::IrExprKind::MapAccess { .. } => {
                     return Err(unsupported())
                 }
-                // A TEMPORARY argument: unreachable in a checked program
-                // (E032), and there is no caller slot to copy back into.
+                // A temporary: E032 in a checked program.
                 _ => {}
             }
         }
