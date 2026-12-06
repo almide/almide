@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# REGEX REFERENCE GATE (#2129).
-#
-# C-032 fuzzes the regex engine native-vs-wasm, but its oracle is our OWN native
-# engine: it proves the two legs agree and is blind to a rule both read the same
-# way and both read wrong. `regex` is the module this repo's own gate authors
-# stopped using for exactly that reason — a silent mis-read looks like a correct
-# answer, which is the failure shape that destroys modification survival.
-#
-# This gate asks both legs the questions an engine OUTSIDE this project has
-# already answered (proofs/regex/reference-answers.tsv), over a subset chosen so
-# the reference engines agree with each other — see proofs/regex/README.md for
-# what is in it, what is deliberately out, and why the table is committed rather
-# than linked.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -26,7 +13,6 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 cut -f1-3 "$TABLE" > "$WORK/cases.tsv"
 rows=$(wc -l < "$WORK/cases.tsv" | tr -d ' ')
-# A table that shrank is a gate that stopped looking: the subset is grow-only.
 MIN_ROWS=6000
 if [ "$rows" -lt "$MIN_ROWS" ]; then
   echo "::error::regex-reference: the table has $rows rows (floor $MIN_ROWS) — the subset may only grow"

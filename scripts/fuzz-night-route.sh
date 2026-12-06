@@ -1,34 +1,4 @@
 #!/usr/bin/env bash
-# NIGHTLY FUZZ FINDINGS ROUTE (#3207)
-# ===================================
-#
-# Files (or comments on) the tracking issue for one class of the night's
-# findings. The body comes from scripts/fuzz-night-issue-body.sh; this script
-# exists so that the body failing cannot stop the delivery.
-#
-# Run 37013034169 (the v0.66.0-rc6 soak) counted a correctness finding and
-# then filed nothing: `BODY=$(bash scripts/fuzz-night-issue-body.sh ...)` died
-# with SIGSEGV on a 2 GiB meta.txt, the step failed, and the only trace was a
-# red step nobody reads — the measurement was right and its result reached no
-# one. Now:
-#
-#   - the body is rendered to a FILE and posted with `--body-file`, never held
-#     in a shell variable;
-#   - if rendering fails (any exit, including a signal), or the body is empty,
-#     a fallback body is posted instead: the count, the class, the exit status,
-#     the artifact name and the run URL — enough to find the evidence by hand;
-#   - a body over GitHub's 65,536-char limit is cut, and the cut is said.
-#
-# A fallback delivery prints `::error::` (the annotation lands on the run page)
-# and exits 0: the finding WAS delivered, degraded. Only a failure to post at
-# all exits non-zero.
-#
-# Usage: fuzz-night-route.sh <findings-dir> <correctness|slow|leak> <count>
-#                            <run-url> <reporting> <planned> <missing> <artifact>
-#   <artifact>  the uploaded findings artifact's name, quoted in the fallback
-#
-# Environment: GITHUB_TOKEN (for gh). FUZZ_NIGHT_BODY_SCRIPT overrides the
-# renderer — the seam tests/fuzz_night_report_test.rs uses to force a failure.
 
 set -uo pipefail
 export LC_ALL=C
@@ -61,7 +31,6 @@ case "$CLASS" in
   *) echo "fuzz-night-route.sh: class must be correctness, slow or leak, got '$CLASS'" >&2; exit 2 ;;
 esac
 
-# GitHub refuses an issue/comment body over 65,536 characters.
 BODY_LIMIT=60000
 
 WORK=$(mktemp -d)
@@ -116,12 +85,6 @@ else
   fi
 fi
 
-# The class's LEDGER is the issue this script filed: its title starts with
-# "Nightly fuzz:". A specific issue split out of the ledger keeps the class
-# label but gets its own title, and it must not capture the night's reports —
-# `.[0]` (the newest open issue with the label) sent 8 nights of Slow findings
-# to #2393, a Map-accumulation issue, instead of the ledger #2302 (#3518).
-# The oldest open ledger wins, so a duplicate ledger never splits the record.
 EXISTING=$(gh issue list --label "$LABEL" --state open --limit 200 --json number,title \
   --jq '[.[] | select(.title | startswith("Nightly fuzz:"))] | sort_by(.number) | .[0].number // empty' || echo "")
 if [ -n "$EXISTING" ]; then

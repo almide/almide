@@ -1,42 +1,12 @@
-"""Enumerate Rust type declarations and classify their FIELD LAYOUT (#1316).
-
-Shared by scripts/check-layout-discipline.sh and by anyone auditing the ledger,
-so the gate and the ledger cannot drift apart (same pattern as
-scripts/lib/scalar-read-enumerate.py).
-
-What it extracts, per `struct`/`enum` declaration under the compiler crates and
-the CLI crate:
-
-    (relative path, type name) -> {kind, line, serde, fields, banned}
-
-`serde` is True when the declaration's own attribute block derives
-`Serialize`/`Deserialize` — the mechanical signal that this type crosses a
-process boundary (a cache, an on-disk artifact, a JSON payload) and is
-therefore LONG-LIVED in the sense of #1316.
-
-`banned` lists (field, type expression, reason) for every field whose type
-expression names a construct the layout discipline rules out of a new
-long-lived structure: owned/borrowed strings, pointer indirection, hash/tree
-maps, references, and the pre-existing pointer-rich house trees.
-
-THIS IS A TEXT SCAN, not a type resolver. It sees type EXPRESSIONS as written.
-An alias, a type parameter, or a struct from another crate is opaque to it and
-is reported as such — see the "cannot check" list in the gate header.
-"""
-
 import os
 import re
 
-# Directories scanned. `crates/*/src` is the compiler; `src` is the CLI crate.
 SCAN_ROOTS = ("crates", "src")
 
-# Not shipped data: a fixture type in a test or example is not long-lived, and
-# making authors register them would train everyone to rubber-stamp rows.
 SKIP_DIRS = {"target", ".git", "tests", "examples", "benches"}
 
 _DECL = re.compile(r'^(?:pub(?:\([^)]*\))?\s+)?(struct|enum)\s+([A-Za-z_]\w*)')
 
-# (regex over the field's type expression, why the discipline rules it out)
 BANNED = [
     (r'\bString\b',
      "owned String — a name belongs in the interner; the row carries a Sym"),
@@ -64,7 +34,6 @@ BANNED = [(re.compile(p), why) for p, why in BANNED]
 
 
 def _split_top(text, seps=","):
-    """Split at top-level separators, tracking <> () [] {} depth. `->` is not a close."""
     out, depth, cur, prev = [], 0, [], ""
     for ch in text:
         if ch in "<([{":
@@ -84,7 +53,6 @@ def _split_top(text, seps=","):
 
 
 def _strip_noise(body):
-    """Drop line comments and attribute lines from a declaration body."""
     keep = []
     for line in body.splitlines():
         s = line.split("//")[0].strip()
@@ -101,7 +69,7 @@ def _fields_of_struct(body):
         if len(halves) >= 2:
             name = halves[0].replace("pub", "").strip()
             fields.append((name, ":".join(halves[1:]).strip()))
-        else:  # tuple-struct element
+        else:
             fields.append((str(len(fields)), part.replace("pub", "").strip()))
     return fields
 
@@ -153,7 +121,6 @@ def _scan_file(path, rel):
             kind, name = m.group(1), m.group(2)
             attr_text = " ".join(attrs)
             serde = ("Serialize" in attr_text or "Deserialize" in attr_text) and "derive" in attr_text
-            # locate the body, starting at this line
             body, opener = "", None
             joined = "\n".join(lines[i:])
             for ch in joined:
@@ -192,7 +159,6 @@ def _scan_file(path, rel):
 
 
 def enumerate_types(root):
-    """All type declarations under SCAN_ROOTS, keyed by (relative path, name)."""
     out = {}
     for base in SCAN_ROOTS:
         for dirpath, dirnames, filenames in os.walk(os.path.join(root, base)):
@@ -206,7 +172,7 @@ def enumerate_types(root):
     return out
 
 
-if __name__ == "__main__":  # ad-hoc audit helper
+if __name__ == "__main__":
     import sys
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     types = enumerate_types(root)

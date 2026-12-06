@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Enumerate the scalar-read audit units (#1183 class, aviation-quality Stage 1).
-
-An audit unit is a FUNCTION in crates/almide-mir/src/lower/ that emits a raw
-memory read (`PrimKind::Load` or the `load_at_offset` helper). Each unit must
-carry a classification in proofs/scalar-read-audit.toml; the gate
-(scripts/check-scalar-read-audit.sh) diffs this enumeration against the ledger,
-so the SAME scan feeds both the audit and the gate — one instrument, both
-sides (the #1176 lesson).
-
-Output: one line per unit, `file :: fn :: load_count`, sorted.
-"""
 import glob
 import re
 import sys

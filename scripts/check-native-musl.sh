@@ -1,29 +1,4 @@
 #!/usr/bin/env bash
-# Native-deps musl gate (#2777). `almide build --target <triple>` (#2772) is
-# checked per PR on a dependency-free program, which links against rustc's
-# self-contained musl crt and compiles no C. The programs people ship on musl
-# (porta, comide) pull `[native-deps]` crates that DO compile C — ring under
-# rustls needs musl-gcc — or are simply large (wasmtime). This builds one
-# fixture project under tests/native_musl/<name>/ for the musl target and
-# asserts:
-#   1. the build succeeds;
-#   2. `file` reports the binary statically linked (a glibc/host binary handed
-#      back in its place is the #2772 shape);
-#   3. running it prints exactly <fixture>/expected.txt.
-#
-#   check-native-musl.sh <fixture-dir>              the gate
-#   check-native-musl.sh --selftest <fixture-dir>   the gate refuses forged runs
-#
-# --selftest is the gate's own negative evidence, re-measured every time it
-# runs: (a) the C compiler for the musl target replaced by an absent tool (the
-# runner without musl-tools) must fail the build; (b) a glibc target, whose
-# binary is dynamic, must fail the static check; (c) a forged expected line
-# must fail the output check; and the genuine run must pass. Each case builds
-# in a fresh project dir so no cached artifact can answer for it.
-#
-# Env: ALMIDE_BIN (default target/release/almide); NATIVE_MUSL_TARGET (default
-# x86_64-unknown-linux-musl); ALMIDE_RUN_PROJECT_DIR (the generated cargo
-# project — CI points it at a cached dir; default a fresh temp dir).
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -43,9 +18,6 @@ done
 if [ "$selftest" = 1 ]; then
   self="$PWD/scripts/check-native-musl.sh"
   fails=0
-  # expect <pass|fail> <label> <reason-regex> [env assignments...]
-  # A refusal counts only when the run's log carries the reason it was forged
-  # for — a forged build that fails for some other cause proves nothing.
   expect() {
     local want="$1" label="$2" reason="$3"; shift 3
     local proj; proj="$(mktemp -d)"

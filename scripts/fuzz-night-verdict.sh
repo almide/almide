@@ -1,115 +1,6 @@
 #!/usr/bin/env bash
-# NIGHTLY FUZZ VERDICT RENDERER (#924)
-# ====================================
-#
-# Renders one night's SHARDED campaign into (a) a markdown verdict for
-# $GITHUB_STEP_SUMMARY on stdout and (b) the greppable per-night record line
-# on stderr, so it lands in the job log even with stdout redirected:
-#
-#   fuzz-night: shards=4/4 reporting=4 recovered=none missing=none
-#               minutes_planned=20 minutes_delivered=20.0 delivered_pct=100
-#               budget=full generated=4210 throughput=210.5prog/min findings=0
-#               findings_recovered=0 correctness=0 slow=0
-#
-# The field vocabulary is documented once, in scripts/lib/fuzz-night-line.sh,
-# which is also the reader the streak scripts use.
-#
-# WHY SHARDS. The night used to be one campaign in one job, so one reclaimed
-# runner ("The runner has received a shutdown signal", exit 143 — a JOB-level
-# kill no `set +e` or `timeout-minutes` can catch) cost the WHOLE night and
-# reported identically to a real finding. Measured over the 12 nights after the
-# build was split out (#1014): 10 completed, 2 were killed — a ~1-in-6 kill
-# rate, which makes #924's "14 consecutive full-budget nights" a (5/6)^14 ≈ 8%
-# proposition. The condition was unreachable by arithmetic, not by any property
-# of the compiler.
-#
-# Sharding fixes the arithmetic: N independent jobs, N independent runner
-# lifetimes. A kill now costs 1/N of the night's coverage instead of the night,
-# and the night still produces a verdict from the shards that did report. It
-# also multiplies coverage — N shards of M minutes deliver N*M fuzz-minutes in
-# M minutes of wall clock.
-#
-# A shard that was killed simply has no output file: `upload-artifact` never
-# ran. That absence is the signal, and it is reported as `shards=k/N` rather
-# than being confused with a finding.
-#
-# BUT THE ABSENCE IS NOT THE DATA (#2513). "A reclaimed runner uploads nothing"
-# is true and says nothing about whether its run was recorded: the job LOG is
-# not an upload, it survives the kill, and its last progress line
-# (`[ 295s] generated=1108 ... findings=0`) carries the seconds fuzzed, the
-# programs generated and the findings up to the kill. Run 35702279584 lost four
-# shards at 100s/180s/275s/295s and the verdict scored all four as zero minutes:
-# 4/8 = 50% instead of the 85% those shards actually delivered, dropping a night
-# that WAS over #924's 75% line below it. So every shard with no artifact now
-# has its job log read (`repos/<repo>/actions/jobs/<id>/logs`) and, when that
-# log holds a progress line, its minutes, programs and findings are folded in
-# under `recovered=`. `missing=` narrows to the shards that yielded nothing
-# EITHER WAY — a log fetch that fails (network, retention, a job that never
-# started) scores as UNKNOWN, never as zero minutes and never as a clean shard,
-# and says "could not read shard N's log" so the reason is in the verdict text.
-# A recovered `findings=F` is F UP TO that second, never F for the whole budget,
-# and the fuzzer's counter does not split correctness from perf-class Slow, so
-# `findings_recovered` > 0 makes the night unclassified rather than green.
-#
-# The log source is a seam: with $FUZZ_SHARD_LOG_DIR set, shard N's log is read
-# from `$FUZZ_SHARD_LOG_DIR/shard-N.log` instead of the API, which is how the
-# tests forge killed shards without a network (tests/fuzz_night_report_test.rs).
-# Without it, recovery needs $GITHUB_REPOSITORY and $GITHUB_RUN_ID (the workflow
-# sets both) and a `gh` that can read sibling jobs — the verdict job therefore
-# carries `permissions: actions: read`.
-#
-# THE COUNT IS CONDITIONAL ON WHO CAME BACK (#2390). `findings=F` is the number
-# of findings COLLECTED from the shards that uploaded, not the number the night
-# found: a shard reclaimed after recording a finding takes it along (run
-# 33848741367: 6 of 8 uploaded, 8+4+4+3+2+2 = 23, shard 8's 24th was in its log
-# only). The record line used to carry `shards=k/N` next to an unqualified
-# `findings=F`, and only the latter reached the issue title. So the heading
-# now says `findings=F of r/N shards`, names the shards that did not return
-# (`missing=3,8` — their seeds are `run_id * 16 + shard`, replayable from the
-# run alone), and states the delivered fuzz-minutes as a percentage of the
-# plan (`delivered_pct`, `budget=full|partial` at the 75% line #924 ratified).
-# The shard number is read by `shard_of` below: the artifact directory name
-# when the layout carries one, else the output's own header or seed (#2611).
-#
-# WHAT MAKES A NIGHT RED. Correctness findings, and only those. Coverage lost
-# to a reclaimed runner is reported, never fatal — otherwise the infra noise
-# the sharding exists to absorb would come straight back in through the
-# verdict. Perf-class `Slow` findings (#1235: a leg that outran the budget but
-# completed byte-identical at the fuzzer's 10x confirm re-run) are reported on
-# the record line and tracked under the perf label, but they do not fail the
-# night either — the 0.57.0 release gate showed a quadratic-slow run (#1229)
-# going red as a phantom "Hang".
-#
-# budget_completed per shard is read from the presence of the fuzzer's own
-# `=== campaign summary ===` block: print_summary (tools/xtarget-fuzz) only
-# runs after the campaign loop exits on its own (time or program budget), so a
-# reclaimed runner cannot fake it.
-#
-# Lives in a file, not workflow YAML, so it can be run and tested locally
-# (tests/fuzz_night_report_test.rs forges a preempted night and reads this
-# output back). Division of labour: scripts/fuzz-track-record.sh scores nights
-# ACROSS runs; this aggregates the shards WITHIN one night.
-#
-# When $GITHUB_OUTPUT is set, the qualifying fields are also written there
-# (reporting, missing, shards_planned, minutes_planned, minutes_delivered,
-# delivered_pct, budget) so the issue-body step can carry them into the issue.
-#
-# Usage: fuzz-night-verdict.sh <shard-dir> <minutes-per-shard> <shards-planned> <findings> [<slow>] [<leak>]
-#   <shard-dir> holds one subdirectory per reporting shard, each containing
-#   fuzz-output.txt (the layout `actions/download-artifact` produces when
-#   several artifacts are downloaded without a `name:`).
-#   <slow> is the perf-class subset of <findings> (defaults to 0 so pre-#1235
-#   callers keep working); the record line splits the two.
-#   <leak> is the LeakAtExit subset (wasm heap blocks live at exit, the
-#   live-heap rung; defaults to 0) — its own class, like Slow: tracked under
-#   the fuzz-leak label, not fatal (the corpus live-at-exit ledger is the red
-#   gate for leaks; the fuzzer finds programs the corpus does not have).
 
 set -euo pipefail
-# Byte-order collation, pinned (#1031): the shard walk below is `find | sort`,
-# so an unpinned locale would order the verdict's per-shard rows differently on
-# differently-configured machines — the same drift that made
-# docs/roadmap/README.md churn with no content change.
 export LC_ALL=C
 
 # shellcheck source=scripts/lib/fuzz-night-line.sh
@@ -125,8 +16,6 @@ CORRECTNESS=$((FINDINGS - SLOW - LEAK))
 MINUTES_PLANNED=$((MINUTES * PLANNED))
 
 emit_outputs() {
-  # $1 reporting $2 missing $3 minutes_delivered $4 delivered_pct $5 budget
-  # $6 recovered $7 findings_recovered
   [ -n "${GITHUB_OUTPUT:-}" ] || return 0
   {
     echo "reporting=$1"
@@ -141,15 +30,6 @@ emit_outputs() {
   } >> "$GITHUB_OUTPUT"
 }
 
-# This run's job list, fetched once: `fuzz_shard_log` (scripts/lib) turns a
-# shard NUMBER into a job id through it. Per-job logs are readable while the run
-# is still going, which is what makes this usable from the verdict job of the
-# same run. Failing to fetch it is not an error here — every shard then reads as
-# unreadable and is NAMED as such, which is the honest outcome.
-#
-# Fetched EAGERLY, here in the main shell, not lazily inside `shard_job_log`:
-# every caller reads that function through `$(...)`, a subshell, so a lazy
-# assignment never outlived the call and every shard re-fetched the list.
 JOBS_JSON=""
 if [ -z "${FUZZ_SHARD_LOG_DIR:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ] \
   && command -v gh >/dev/null 2>&1; then
@@ -164,26 +44,9 @@ shard_job_log() {
   fuzz_shard_log "${GITHUB_REPOSITORY:-}" "$JOBS_JSON" "$1"
 }
 
-# One shard = one fuzz-output.txt anywhere under DIR. A killed shard uploaded
-# nothing, so it is absent here — that is exactly what `shards=k/N` reports.
 mapfile -t OUTS < <(find "$DIR" -name fuzz-output.txt -type f 2>/dev/null | sort)
 REPORTING=${#OUTS[@]}
 
-# Which shard NUMBER one output belongs to. Three sources, first hit wins:
-#
-#   1. the trailing `-<n>` of its directory (`fuzz-shard-<run>-<n>`, the layout
-#      `download-artifact` produces when SEVERAL artifacts match);
-#   2. the `fuzz-shard: <n>` header line the workflow writes as the output's
-#      first line;
-#   3. the seed: an undispatched-seed shard runs `run_id * 16 + shard`.
-#
-# Why not the directory alone (#2611): when exactly ONE artifact matches the
-# pattern, `download-artifact` extracts it straight into the target directory,
-# with no per-artifact subdirectory. That is the night where 7 of 8 shards were
-# reclaimed, which is exactly the night recovery exists for, and the directory
-# name was then `shards`. The number was lost, the missing list became
-# `unknown`, and recovery did not run for any of the 7 shards (runs
-# 35955335655, 35961934193, 36051987508).
 shard_of() {
   local out="$1" d n seed
   d=$(basename "$(dirname "$out")")
@@ -199,9 +62,6 @@ shard_of() {
   echo "?"
 }
 
-# Which shard NUMBERS came back. An output none of the three sources can place
-# (a hand-built local exercise) leaves the missing list `unknown` rather than
-# guessing.
 SEEN=" "
 UNNUMBERED=0
 declare -A SHARD_OF=()
@@ -220,13 +80,6 @@ else
   [ -n "$MISSING" ] || MISSING="none"
 fi
 
-# No shard uploaded ANYTHING. Recovery is not attempted here on purpose: the
-# workflow's own "Fail the night when no shard reported" step has already failed
-# the night as INFRA by then (the #976 vacuous-pass rule), and a log-recovered
-# percentage must not be printed next to a `budget=` the streak readers would
-# score against a failed verdict job. The shards' logs still hold their lines;
-# what is missing is a ruling on whether a night nobody uploaded can be scored
-# at all, and that is not this script's to make.
 if [ "$REPORTING" -eq 0 ]; then
   LINE="fuzz-night: shards=0/$PLANNED reporting=0 recovered=none missing=$MISSING minutes_planned=$MINUTES_PLANNED minutes_delivered=0 delivered_pct=0 budget=partial generated=0 findings=$FINDINGS findings_recovered=0 correctness=$CORRECTNESS slow=$SLOW leak=$LEAK"
   echo "$LINE" >&2
@@ -258,8 +111,6 @@ for out in "${OUTS[@]}"; do
     ELAPSED=$(awk -v a="$ELAPSED" -v b="${e:-0}" 'BEGIN{printf "%.1f", a+b}')
     ROWS="${ROWS}| $n | ${seed:-?} | complete | ${g:-?} | ${e:-?}s |"$'\n'
   else
-    # Truncated: credit what its last progress line saw, so a reclaimed shard
-    # still contributes its real coverage instead of being counted as zero.
     last=$(grep -E "^ *\[ *[0-9]+s\]" "$out" | tail -1 || true)
     g=$(echo "$last" | grep -oE 'generated=[0-9]+' | cut -d= -f2 || true)
     e=$(echo "$last" | grep -oE '\[ *[0-9]+s\]' | grep -oE '[0-9]+' || true)
@@ -270,10 +121,6 @@ for out in "${OUTS[@]}"; do
   SEEDS="${SEEDS}${seed:-?} "
 done
 
-# ── RECOVERY (#2513) ──────────────────────────────────────────────────────
-# Every shard with no artifact, read back out of its job log. What the log
-# yields is folded into the night's totals exactly as a truncated artifact is;
-# what it does not yield stays in `missing=` and is said out loud.
 RECOVERED=""
 RECOVERED_FINDINGS=0
 RECOVERED_SECONDS=0
@@ -298,15 +145,10 @@ if [ "$MISSING" != "none" ] && [ "$MISSING" != "unknown" ]; then
   done
 fi
 [ -n "$RECOVERED" ] || RECOVERED="none"
-# `missing=` is now only what nothing could be read for, either way.
 case "$MISSING" in
   unknown) ;;
   *) MISSING="${UNREADABLE:-none}" ;;
 esac
-# The night's findings are the uploaded ones PLUS what the recovered logs had
-# counted by the second they were killed at. Recovered findings can overlap a
-# name the aggregate already deduplicated, so the total is an upper bound —
-# which is the safe direction: it can only make a night look less clean.
 FINDINGS_TOTAL=$((FINDINGS + RECOVERED_FINDINGS))
 
 DELIVERED=$(awk -v e="$ELAPSED" 'BEGIN{printf "%.1f", e/60}')
@@ -318,10 +160,6 @@ LINE="fuzz-night: shards=$COMPLETED/$PLANNED reporting=$REPORTING recovered=$REC
 echo "$LINE" >&2
 emit_outputs "$REPORTING" "$MISSING" "$DELIVERED" "$PCT" "$BUDGET" "$RECOVERED" "$RECOVERED_FINDINGS"
 
-# The heading carries the condition: a count is only as good as the shards it
-# was collected from, and a reader who sees the number sees its denominator.
-# A recovered shard is counted apart from the ones that uploaded: its numbers
-# are real, and they stop where the runner stopped it.
 RECOVERED_N=0
 case "$RECOVERED" in none) ;; *) RECOVERED_N=$(printf '%s' "$RECOVERED" | tr ',' '\n' | grep -c .) ;; esac
 if [ "$RECOVERED_N" -gt 0 ]; then

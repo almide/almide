@@ -1,34 +1,13 @@
 #!/usr/bin/env python3
-"""Regenerate stdlib/string_to_upper.almd + string_to_lower.almd from Rust itself.
-
-Usage:
-  1. cargo run --release --manifest-path <casedump>/Cargo.toml        > casemap.txt
-  2. cargo run --release --manifest-path <casedump>/Cargo.toml props  > caseprops.txt
-     (casedump = the tiny dumper in scripts/casedump/ — every codepoint where
-      to_uppercase/to_lowercase != identity, plus black-box Cased/Case_Ignorable
-      sets probed through the Final_Sigma behavior of str::to_lowercase)
-  3. python3 scripts/gen-case-tables.py casemap.txt caseprops.txt [classes.txt]
-     (from the repo root; classes.txt = `casedump classes` — the is_alphabetic /
-      is_uppercase / is_lowercase / is_numeric RANGE dump — regenerates
-      stdlib/string_class.almd's tables in place)
-
-Regenerate whenever the Rust toolchain bumps its Unicode version — the tables
-are dumped FROM the oracle, so v0/v1 cannot drift.
-"""
 
 import sys
 
-# parse the Rust dump
-upper = {}   # cp -> [cps]
+upper = {}
 lower = {}
-held = []    # (kind, cp, targets) dropped by the C-412 no-ASCII-fold filter
+held = []
 for line in open(sys.argv[1]):
     parts = line.split()
     kind, cp, targets = parts[0], int(parts[1], 16), [int(x, 16) for x in parts[2:]]
-    # C-412 (#4121): a non-ASCII scalar whose Unicode mapping contains an ASCII
-    # scalar (ı→I, ſ→S, ﬁ→FI, K→k, İ→i̇, …) is left UNCHANGED — dropping its row
-    # makes the walk copy it verbatim. ASCII rows never reach the table (the
-    # walk's arithmetic fast path), so the filter is exactly the native rule.
     if cp >= 128 and any(t < 128 for t in targets):
         held.append((kind, cp, targets))
         continue
@@ -37,17 +16,8 @@ for kind, cp, targets in held:
     print(f"held back ({kind}): U+{cp:04X} -> " + " ".join(f"U+{t:04X}" for t in targets), file=sys.stderr)
 
 def build(mapping):
-    """The mapping as RUNS (#4198): (start, target, count, stride) — `count`
-    codepoints start, start+stride, … map to target, target+stride, …
-    (a constant delta: Latin/Cyrillic blocks are stride 1, the alternating
-    upper/lower pairs stride 2). A 1:N SpecialCasing row is a run of one whose
-    target is 0xF00000+idx into the specials table. ASCII rows are dropped:
-    the walk's arithmetic fast path never looks them up. Runs are disjoint
-    intervals in sorted order (an entry inside a run's span always ends it),
-    so the lookup is "the last run whose start <= cp, if cp lands on its
-    stride". Every input row is re-derived from the runs before writing."""
     specials = []
-    runs = []  # [start, target, count, stride]
+    runs = []
     for cp in sorted(mapping):
         if cp < 128:
             continue
@@ -67,7 +37,6 @@ def build(mapping):
                 r[2] += 1
                 continue
         runs.append([cp, tgt, 1, 1])
-    # Self-check: the runs reproduce every non-ASCII row, and nothing else.
     got = {}
     for s0, tg, n, st in runs:
         for k in range(n):
@@ -300,9 +269,6 @@ open('stdlib/string_to_lower.almd', 'w').write(lower_body)
 print('generated')
 
 
-# ── stdlib/string_class.almd tables (optional 3rd arg: `casedump classes` dump) ──
-# The .almd body (scan fns, doc) is hand-maintained; ONLY the four table literals
-# and their range counts are regenerated in place, so a Unicode bump is one diff.
 if len(sys.argv) > 3:
     import re as _re
     cls = {"A": [], "U": [], "L": [], "N": []}
@@ -315,6 +281,6 @@ if len(sys.argv) > 3:
         body = _re.sub(fn_name + r'\(\) -> String =\n  "[0-9A-F]*"',
                        fn_name + '() -> String =\n  "' + hx(cls[tag]) + '"', body)
     for tag, marker in [("A", "__alpha_n"), ("U", "__upper_n"), ("L", "__lower_n"), ("N", "__num_n")]:
-        pass  # counts are inlined literals; keep in sync manually if range counts change
+        pass
     open('stdlib/string_class.almd', 'w').write(body)
     print('string_class tables regenerated (verify the inlined range COUNTS if they changed)')

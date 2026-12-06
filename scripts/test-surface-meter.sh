@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# TEST-SURFACE METER (docs/roadmap/active/test-surface-25x.md).
-# Prints the committed test-surface counts by tier; with --update, appends a
-# dated row to the roadmap's Trend table. Informational — the 25× goal is a
-# direction, not a ratchet (bulk-generated count-gaming is a NON-goal there).
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

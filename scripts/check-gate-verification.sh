@@ -1,51 +1,4 @@
 #!/usr/bin/env bash
-# GATE-VERIFICATION LEDGER GATE (Stage 5:「検証ツール自身の検証」).
-#
-# Every verdict-bearing gate must carry a row in
-# proofs/gate-verification.toml classifying HOW we know the gate can fail
-# correctly (see that file's class vocabulary). A gate nobody has ever seen
-# fail is possibly decorative — this ledger makes that debt visible and
-# shrink-only, the same 直視-then-ratchet pattern as coverage and the
-# abstain classes.
-#
-# #2128 adds a SECOND axis to the same rows: what the gate READS. The roadmap
-# decision is that a gate reading structured data (TOML / markdown / ledgers /
-# generated-output comparison) is written in Almide, and a gate that greps and
-# exits stays bash — a cost asymmetry, not taste: the 60-odd check-*.sh each
-# re-derive their own grep/awk/sed, while the Almide side already paid for a
-# typed TOML and markdown reader that the next structured gate gets free. A
-# rule alone did not hold before (the previous "no committed .sh" goal shipped
-# with a done-criterion nobody implemented, and committed shell went 50 -> 124
-# in six weeks), so the boundary is a check: a row that declares `structured`
-# whose path is a .sh FAILS.
-#
-# The Almide gates are enumerated too — they had no rows at all, so an Almide
-# gate could never carry a verification class.
-#
-# #2234 adds a FOURTH axis: what the gate MEASURES, and whether that quantity
-# has ever been seen to VARY. The perf ratchet's four `ablation/*` rows passed
-# every negative control for three months while measuring a constant (the
-# optimizer-ablated binary was byte-identical to the optimized one), because
-# the ledger recorded only that the gate could fail on a forged input, never
-# that its measurand exists. `measures` names the quantity and the artifact
-# it is read from (required on every row); `varies` records the observation
-# that the quantity took two different values (a commit, a PR, a run). A
-# RATCHET — a gate whose script compares against a committed `*-baseline.txt`,
-# an in-source `MAX_*=` ceiling or a `*_ceiling` — must carry `varies`; any
-# other row may leave it empty under the shrink-only `# unvaried_ceiling`.
-#
-# #3032 adds a FIFTH axis: what the gate does NOT see. The four axes above say
-# a gate can go red, is run, and measures something that moves — and the
-# release-blocker count still printed 0 over an unlabelled miscompile (#2293),
-# because its domain is labels, not defects. `blind` names the defect classes
-# outside the gate's domain, each routed to the gate that covers it or to
-# UNCOMPENSATED; `UNMAPPED` is the honest-debt spelling, shrink-only.
-#
-# #3032 also closes the ENUMERATION. The set used to be a filename glob, so a
-# script a workflow runs as a verdict under another name (count-release-
-# blockers.sh gates the final tag) had no row. Now every script a workflow or
-# lefthook INVOKES is either a `[[gate]]` or a `[[not_a_gate]]` with a reason;
-# the glob stays as the floor, the invocation scan is what makes it closed.
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -67,10 +20,6 @@ enumerated = set(
          "_", root],
         capture_output=True, text=True, check=True).stdout.split())
 
-# The Almide gates: every subcommand the tool dispatches, read from the dispatch
-# itself so the two cannot drift. They are addressed as `tools/almide-gates:<cmd>`
-# — a path plus the argument that selects the gate, which is what a reader needs
-# to run it.
 GATES_MAIN = "tools/almide-gates/src/main.almd"
 main_src = open(f"{root}/{GATES_MAIN}", encoding="utf-8").read()
 body = main_src[main_src.index("let body = match cmd {"):]
@@ -82,9 +31,6 @@ if len(subcommands) < 5:
     sys.exit(1)
 enumerated |= {f"tools/almide-gates:{c}" for c in subcommands}
 
-# Every script a workflow or lefthook invokes (#3032). A mention on a comment
-# line, or as a trigger pattern (`glob:`, a cache `key:`), is not an
-# invocation. What is invoked and not a gate is declared in `[[not_a_gate]]`.
 CONSUMERS = sorted(
     os.path.join(".github/workflows", f)
     for f in os.listdir(os.path.join(root, ".github/workflows")) if f.endswith(".yml")
@@ -100,18 +46,8 @@ for c in CONSUMERS:
             invoked.setdefault(m.group(1), set()).add(c)
 
 VOCAB = {"KERNEL_PROVEN", "MUTATION_TESTED", "NEGATIVE_TESTED", "EXERCISED", "UNVERIFIED"}
-# What the gate READS, which decides the language it belongs in (#2128).
 READS = {"structured", "scalar", "UNCLASSIFIED"}
 
-# THE THIRD AXIS (#2207): who RUNS the gate. A NEGATIVE_TESTED row on a script
-# nobody invokes is the decorative gate this ledger exists to expose, and three
-# of them sat here for a month (check-cap-effect-consistency, check-pass-isolated,
-# check-domain-edges: rows with evidence, no consumer). `wired_by` names the
-# consumer(s) — a workflow, the hook file, the Makefile, another script, a test
-# — and each named file must exist AND actually mention the gate (the script's
-# basename; for `tools/almide-gates:<cmd>`, an almide-gates invocation of that
-# subcommand). `UNWIRED` is the honest-debt spelling, counted under the
-# shrink-only `# unwired_ceiling` like the other two debts.
 UNWIRED = "UNWIRED"
 
 def names_gate(consumer_text, gate_path):
@@ -120,12 +56,6 @@ def names_gate(consumer_text, gate_path):
         return re.search(r"almide-gates\S*\s+(?:--\s+)?" + re.escape(cmd) + r"\b", consumer_text) is not None
     return os.path.basename(gate_path) in consumer_text
 
-# THE FOURTH AXIS (#2234): a ratchet is a gate that compares a measurement
-# against a committed anchor. Detected from the gate's own text so the rule
-# cannot be opted out of by omission: a `*-baseline.txt` reference, an
-# in-source `MAX_<NAME>=<digits>` ceiling, or a `<name>_ceiling`. Almide gates
-# are not scanned (none of them is a ratchet today; output-parity's baseline
-# is read by its .sh original, which is).
 RATCHET_RE = re.compile(r'-baseline\.txt|\bMAX_[A-Z_]+=[0-9]|_ceiling\b')
 
 def is_ratchet(gate_path):
@@ -140,11 +70,6 @@ unwired_ceiling = None
 unvaried_ceiling = None
 unmapped_ceiling = None
 uncompensated_ceiling = None
-# The rows are read by a real TOML parser, strictly (#3254). The line scanner
-# this replaced let a repeated key overwrite the earlier one in silence: a row
-# carried two `evidence =` lines for a month, the file failed every strict
-# reader, and the gate read only the shorter, older text. A file a TOML reader
-# refuses is now a gate failure, not a quiet last-wins.
 def load_rows(text):
     """(gate rows, not_a_gate rows), or ValueError naming why the text is refused."""
     try:
@@ -161,10 +86,6 @@ def load_rows(text):
                 raise ValueError(f"[[{kind}]] {r.get('path')!r} has non-string field(s) {bad}")
     return doc.get("gate", []), doc.get("not_a_gate", [])
 
-# Negative control, run on every invocation: a row that repeats a key must be
-# refused by the same loader the ledger goes through, and a well-formed row
-# must load. A loader that goes back to last-wins (or any lenient reader)
-# fails here before the ledger is judged.
 _forged = '[[gate]]\npath = "x"\nevidence = "a"\nevidence = "b"\n'
 try:
     load_rows(_forged)
@@ -205,11 +126,6 @@ for raw in ledger_text.split("\n"):
     if m:
         uncompensated_ceiling = int(m.group(1))
 
-# The fifth axis (#3032): `blind` is `NONE: <why>`, `UNMAPPED`, or `;`-separated
-# entries `<defect class> -> <compensator>`, where the compensator is
-# UNCOMPENSATED or a path (optionally followed by prose) that exists. The
-# compensator is a file, not a gate row, because the gate that covers a
-# blind spot is often a test or a workflow.
 UNMAPPED = "UNMAPPED"
 UNCOMPENSATED = "UNCOMPENSATED"
 
@@ -249,8 +165,6 @@ if unmapped_ceiling is None:
 if uncompensated_ceiling is None:
     errs.append("ledger header is missing `# uncompensated_blind_ceiling = \"N\"`")
 
-# The closed enumeration (#3032): an invoked script is a gate unless declared
-# otherwise, and a declaration must name something that is still invoked.
 declared_not = set()
 for r in not_gates:
     p = r.get("path", "")
@@ -283,7 +197,6 @@ for r in rows:
         errs.append(f"{p}: both a [[gate]] and a [[not_a_gate]] — it is one or the other")
     seen.add(p)
 
-    # The fifth axis (#3032): what the gate does not see.
     blind = r.get("blind", "")
     if not blind.strip():
         errs.append(f"{p}: no `blind` — name the defect classes this gate cannot see and what "
@@ -333,7 +246,6 @@ for r in rows:
                 errs.append(f"{p}: wired_by names {c!r}, but that file never invokes the gate "
                             f"(no {os.path.basename(p)!r} in it) — a consumer in name only")
 
-    # The fourth axis (#2234): what is measured, and has it ever varied.
     if "measures" not in r:
         errs.append(f"{p}: no `measures` — say what quantity this gate reads and from which "
                     f"artifact; a gate whose measurand nobody can name may be measuring a constant")
@@ -392,9 +304,6 @@ if unmapped_ceiling is not None:
                     f"it down in the ledger header (the debt may only shrink, and the ledger must "
                     f"say so)")
 
-# Mapping a gate may ADD uncompensated entries (finding a blind spot is the
-# point), so this ceiling moves both ways by declaration; what it refuses is
-# the silent change — the header states the number the ledger holds.
 if uncompensated_ceiling is not None and len(uncompensated) != uncompensated_ceiling:
     errs.append(f"UNCOMPENSATED blind entries {len(uncompensated)} != the declared "
                 f"{uncompensated_ceiling} — update `# uncompensated_blind_ceiling` in the header: "

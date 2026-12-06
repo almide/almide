@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# #1628 stage 4 — the WASI/Component-Model pin gate.
-#
-# proofs/wasi-pin-policy.toml is the ledger; this gate re-derives every
-# fact it states from the tree, so none of them can drift silently:
-#   1. the vendored p3 WIT interfaces are at exactly [wasi].minor;
-#   2. the p3 shim imports interfaces at that same version;
-#   3. the embedded host's wasmtime, wasmtime-wasi and wasmtime-wasi-http
-#      Cargo pins are [runtime].crate_major;
-#   4. CI installs [runtime].ci for the execution legs;
-#   5. the p3 test harness passes [runtime].flags verbatim;
-#   6. the wasm-tools family pins (wasmparser / wit-component) agree
-#      with [wasm-tools].family AND with each other (lockstep doctrine).
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -27,32 +15,22 @@ ci_ver="$(get "$policy" ci)"
 flags="$(get "$policy" flags)"
 family="$(get "$policy" family)"
 
-# 1. vendored WIT versions.
 while IFS= read -r v; do
   [ "$v" = "$minor" ] || err "vendored WIT at wasi:*@$v, policy says $minor"
 done < <(grep -rhoE "^package wasi:[a-z-]+@[0-9.]+" crates/almide-wasm-run/wit/p3/deps/*/package.wit | sed -E 's/.*@//' | sort -u)
 
-# 2. the p3 shim's import interface versions (every wasi_p3*.rs part: the
-#    import tables live in the emit and env parts).
 while IFS= read -r v; do
   [ "$v" = "$minor" ] || err "wasi_p3*.rs imports wasi:*@$v, policy says $minor"
 done < <(grep -ohE "wasi:[a-z/-]+@[0-9.]+" crates/almide-wasm-run/src/wasi_p3*.rs | sed -E 's/.*@//' | sort -u)
 
-# 3. the embedded host's wasmtime pin, and its p3 worlds in lockstep
-#    (ADR-0023 §6.5: wasmtime-wasi and wasmtime-wasi-http move with the major).
 for dep in wasmtime wasmtime-wasi wasmtime-wasi-http; do
   got="$(grep -E "^$dep *= *" crates/almide-wasm-run/Cargo.toml | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
   [ "$got" = "$crate_major" ] || err "$dep Cargo pin is ${got:-absent}, policy says $crate_major"
 done
 
-# 4. the CI-installed runtime.
 grep -q "wasmtime-${ci_ver}-" .github/workflows/ci.yml \
   || err "ci.yml does not install wasmtime ${ci_ver} (policy [runtime].ci)"
 
-# 5. the p3 harness flag surface (ADR-0023 step 1): the policy passes no
-#    feature flag, and neither may the harness — a `-W` / `more-async` /
-#    `p3=y` token anywhere in it would let a 🚝 regression pass by flag.
-#    Every `-S` value it passes must be one the policy grants.
 python3 - "$flags" <<'PY'
 import re, sys
 flags = sys.argv[1]
@@ -67,36 +45,11 @@ sys.exit(0 if ok else 1)
 PY
 [ $? -eq 0 ] || err "component_p3_test.rs flag surface drifted from policy [runtime].flags (no feature flag may be passed)"
 
-# 6. wasm-tools family lockstep.
 for dep in wasmparser wit-component; do
   got="$(grep -E "^$dep *= *" Cargo.toml | head -1 | sed -E 's/[^0-9]*([0-9]+\.[0-9]+).*/\1/')"
   [ "$got" = "$family" ] || err "$dep pinned $got, policy family $family"
 done
 
-# 7. Capability DCE (#2152 item 6). `almide check --profile critical --allow IO`
-#    refuses a program that names a denied capability at CHECK time; this
-#    fact says the same thing about the ARTIFACT: a program granted only IO
-#    (and using only `io`) must ship a wasm whose import section carries no
-#    host function of a denied family — FS (granted by IO but unused, so it
-#    must be dead too), Net, Env/args, Process. Read straight from the
-#    import section (a 40-line LEB128 walk, no wasm-tools dependency), never
-#    from the emitter's own claim about itself.
-#
-#    KNOWN BASE (measured 2026-09-22 at the landing): the structural leg's
-#    WASI form imports fd_write / proc_exit / random_get / clock_time_get /
-#    fd_read UNCONDITIONALLY (crates/almide-wasi/src/lib.rs, the "base
-#    five"), so a program granted only IO still imports the Rand and Time
-#    entry points. That is a capability the profile denied and the artifact
-#    still asks for; it is recorded here as the base set the gate tolerates,
-#    so that trimming it later is a tightening of this list, not a surprise.
-#
-#    The gate also builds a CONTROL that uses `fs` and demands that the same
-#    reader finds an FS import in it — a detector that reads nothing would
-#    pass the first assertion for free.
-#
-#    Needs a compiler: ALMIDE_BIN, else target/release/almide, else `almide`
-#    on PATH. None found is a FAIL, not a skip: a gate that skips when its
-#    instrument is missing reads green forever.
 ALMIDE_BIN="${ALMIDE_BIN:-}"
 if [ -z "$ALMIDE_BIN" ]; then
   if [ -x target/release/almide ]; then ALMIDE_BIN=target/release/almide
@@ -162,7 +115,6 @@ def imports(path):
         i = end
     return out
 
-# Denied families under `--allow IO`, by host import name (WASI p1) or module.
 FAMILIES = {
     "fs":      re.compile(r"^(path_.*|fd_prestat_.*|fd_filestat_.*|fd_fdstat_.*|fd_readdir|fd_seek|fd_tell|fd_close|fd_sync|fd_datasync|fd_allocate|fd_advise|fd_pread|fd_pwrite|fd_renumber)$"),
     "net":     re.compile(r"^sock_.*$"),
@@ -170,7 +122,6 @@ FAMILIES = {
     "process": re.compile(r"^(proc_raise|sched_yield)$"),
 }
 DENIED_MODULES = re.compile(r"^wasi:(http|sockets|filesystem|cli/environment|random|clocks)")
-# The base five (wasi.rs) — tolerated, recorded, see the comment above.
 BASE = {"fd_write", "proc_exit", "random_get", "clock_time_get", "fd_read"}
 
 def offending(imps):

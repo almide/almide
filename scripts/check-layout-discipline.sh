@@ -1,50 +1,4 @@
 #!/usr/bin/env bash
-# LAYOUT DISCIPLINE GATE (#1316).
-#
-# Every NEW long-lived data structure in the compile pipeline is flat arrays +
-# u32 ids + interned atoms, or it carries a written deviation note. The rule and
-# its measured justification: crates/CLAUDE.md § "Layout discipline (new
-# long-lived structures)". The ledger: proofs/layout-ledger.toml.
-#
-# WHAT THIS GATE CHECKS (all of it re-derived from source on every run, by the
-# shared scan in scripts/lib/layout-enumerate.py — the gate and the ledger
-# cannot drift apart):
-#
-#   * a type in a `[scope] globs` file, or a serde-deriving type outside a
-#     [[frozen]] file, with no ledger row              -> UNREGISTERED
-#   * a ledger row naming a type that no longer exists -> STALE
-#   * a row that says FLAT while the type holds a banned field construct
-#     (String / &str / Box / Rc / Arc / RefCell / lock / HashMap / HashSet /
-#     Vec<Vec<..>> / a reference / a pre-existing pointer-rich house tree)
-#                                                      -> the row lies
-#   * a row that says DEVIATION while the type is now clean
-#                                                      -> reclassify + ratchet
-#   * a DEVIATION row without a real paragraph in `why`
-#   * a [[frozen]] file whose measured serde-type count moved (a new long-lived
-#     type parked in a pre-existing file, or a frozen row gone stale)
-#   * the DEVIATION count against `deviation_ceiling` — both directions, so the
-#     debt is a number in the ledger and may only be moved deliberately
-#   * a scan that found no types at all (blind-gate guard, #976 class)
-#
-# WHAT THIS GATE CANNOT CHECK — say it out loud, because a gate trusted beyond
-# its reach is worse than no gate:
-#
-#   * SoA vs AoS. `Vec<Row>` of flat rows passes and is array-of-structs. The
-#     split into parallel columns is a review call, not a mechanical one.
-#   * test/example/bench code. `tests/`, `examples/` and `benches/` directories
-#     are skipped: a fixture type is not long-lived, and forcing rows for them
-#     would train everyone to rubber-stamp the ledger.
-#   * function bodies. A HashMap<String, _> built at runtime inside a fn, or a
-#     process-wide cache keyed by pointer (crates/almide-syntax/src/parse_cache.rs),
-#     is invisible here — only type DECLARATIONS are scanned.
-#   * type resolution. Field types are read as WRITTEN. An alias, a generic
-#     parameter, or a struct from another crate is opaque and passes; only the
-#     pinned house trees (Ty / IrExpr / IrStmt / IrPattern / Program / Decl) are
-#     recognised by name.
-#   * whether a u32 id indexes the table it claims to, whether an interner is
-#     actually used at the construction sites, or whether the format is
-#     genuinely memcpy-loadable. Those are review, and the deviation note is
-#     where the reviewer's reasoning gets written down.
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -78,7 +32,6 @@ for line in open(ledger_path, encoding="utf-8"):
 VOCAB = {"FLAT", "DEVIATION"}
 errs = []
 
-# blind-gate guard: a scan that matches nothing must not pass green.
 if len(types) < 100:
     errs.append(f"the source scan found only {len(types)} type declaration(s) — "
                 f"the enumerator is broken or the tree moved; refusing to pass")
@@ -92,7 +45,6 @@ if not globs:
     errs.append("[scope] globs is empty — the tripwire for predictable module "
                 "names (cache, clif) must name at least one pattern")
 
-# ── 1. frozen files: the measured serde-type count must still match ──
 measured_serde = {}
 for (rel, name), info in types.items():
     if info["serde"]:
@@ -113,7 +65,6 @@ for r in frozen_rows:
             f"not belong in a frozen file — give it its own module, where the "
             f"layout discipline applies.")
 
-# ── 2. the in-scope population ──
 registered = {}
 for r in ledger.get("type", []):
     key = (r["path"], r["name"])
