@@ -1,37 +1,4 @@
 #!/usr/bin/env bash
-# MUT-RECEIVER MATRIX GATE (#2466).
-#
-# Almide has value semantics: `let c = a` copies (C-033), and a callee that
-# writes into a buffer it received by value must not be able to reach the
-# caller's binding. The opt-in for writing back is a `mut` parameter, and the
-# checker enforces it with E032 (a `let` binding or a non-`mut` parameter
-# passed where a `mut` parameter is declared).
-#
-# E032 can only fire where the surface SAYS `mut`. An intrinsic whose runtime
-# function takes `&mut` as its first parameter writes through that parameter,
-# so its surface must declare that parameter `mut` — otherwise the checker
-# accepts `let b = ...; bytes.fill(b, 0)` and the targets disagree about
-# whether the caller's value changed (#2466: native wrote through, wasm did
-# not). The rule, in both directions:
-#
-#   runtime `pub fn almide_rt_X(p: &mut T, ...)`   <=>
-#   surface `@intrinsic("almide_rt_X") fn f(mut p: T, ...)`
-#
-# A surface `mut` over a runtime that takes the receiver by value or `&` is
-# the reverse drift: callers are forced into `var` for a write that never
-# happens.
-#
-# Mechanics: every `@intrinsic("almide_rt_X")` in stdlib/*.almd is joined to
-# the `pub fn almide_rt_X` definition in runtime/rs/src/*.rs. Both sides may
-# span lines (a signature split one parameter per line, attributes between
-# the `@intrinsic` line and the `fn` head), so each side is parsed from the
-# head to its closing parenthesis, not line-wise. Intrinsics with no runtime
-# definition (compiler-lowered prims) have no first-parameter fact to compare
-# and are skipped.
-#
-# The two source roots are overridable (MUT_RECEIVERS_STDLIB /
-# MUT_RECEIVERS_RUNTIME) so a negative control can feed the gate a forged
-# tree; the defaults are the real ones. `--list` prints every `&mut`-first row.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -39,13 +6,7 @@ cd "$(dirname "$0")/.."
 python3 - "$@" <<'PY'
 import os, re, sys
 
-# ── Explicit exemptions ────────────────────────────────────────────────────
-# Each entry: runtime fn name -> why the surface and runtime may disagree.
-# Keep this list short and every entry justified by what the CHECKER needs.
 ALLOW = {
-    # (empty since ADR-0031 removed `bytes.as_mut_ptr`, the one raw-pointer
-    # escape: a writable Region is a fresh `ffi.alloc` buffer, never a Bytes
-    # value the caller holds)
 }
 
 def strip_comments(src, style):
@@ -78,8 +39,7 @@ def first_param(params):
             return params[:i].strip()
     return params.strip()
 
-# 1. Runtime side: almide_rt_X -> does the first parameter have type `&mut`?
-runtime = {}   # name -> (first_is_mut_ref, "file:line")
+runtime = {}
 rt_head = re.compile(r"\bpub\s+fn\s+(almide_rt_[A-Za-z0-9_]+)\s*(<[^()]*?>)?\s*\(")
 rt_dir = os.environ.get("MUT_RECEIVERS_RUNTIME", "runtime/rs/src")
 for fname in sorted(os.listdir(rt_dir)):
@@ -96,8 +56,7 @@ for fname in sorted(os.listdir(rt_dir)):
         line = src.count("\n", 0, m.start()) + 1
         runtime.setdefault(m.group(1), (is_mut, f"{rt_dir}/{fname}:{line}"))
 
-# 2. Surface side: @intrinsic("almide_rt_X") ... fn f[..](FIRST, ...) -> is FIRST `mut`?
-surface = []   # (rt_name, surface_fn, first_is_mut, "file:line")
+surface = []
 intr = re.compile(r'@intrinsic\(\s*"(almide_rt_[A-Za-z0-9_]+)"\s*\)')
 fn_head = re.compile(r"\b(?:effect\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^\]]*\])?\s*\(")
 stdlib_dir = os.environ.get("MUT_RECEIVERS_STDLIB", "stdlib")
@@ -109,8 +68,6 @@ for fname in sorted(os.listdir(stdlib_dir)):
         h = fn_head.search(src, m.end())
         if h is None:
             continue
-        # The fn head must follow the attribute block directly (only further
-        # `@attr(...)` lines between them), not a later, unrelated fn.
         between = src[m.end():h.start()]
         if re.sub(r"@[A-Za-z_]+(\([^)]*\))?", "", between).strip():
             continue
@@ -122,7 +79,6 @@ for fname in sorted(os.listdir(stdlib_dir)):
         line = src.count("\n", 0, h.start()) + 1
         surface.append((m.group(1), f"{fname[:-5]}.{h.group(1)}", is_mut, f"{stdlib_dir}/{fname}:{line}"))
 
-# 3. Join and compare.
 missing_mut, extra_mut, joined, allowed_hit = [], [], 0, set()
 for rt, sfn, s_mut, where in surface:
     if rt not in runtime:

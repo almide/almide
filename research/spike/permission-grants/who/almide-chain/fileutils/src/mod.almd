@@ -1,0 +1,3 @@
+import fs
+
+effect fn save(path: String, content: String) -> Result[Unit, String] = fs.write_text(path, content)

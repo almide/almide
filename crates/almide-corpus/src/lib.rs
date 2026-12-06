@@ -499,7 +499,7 @@ pub fn corpus_weights(gate: &str) -> CorpusWeights {
 /// Items are taken heaviest first (ties in input order) and each goes to
 /// the least-loaded shard (ties to the lowest index). Uniform weights give
 /// `i % n` — the modulo slice — exactly.
-pub fn partition_by_weight(weights: &[u64], n: usize) -> Vec<usize> {
+pub(crate) fn partition_by_weight(weights: &[u64], n: usize) -> Vec<usize> {
     assert!(n >= 1);
     let mut order: Vec<usize> = (0..weights.len()).collect();
     order.sort_by(|&a, &b| weights[b].cmp(&weights[a]).then(a.cmp(&b)));
@@ -525,7 +525,7 @@ pub fn partition_by_weight(weights: &[u64], n: usize) -> Vec<usize> {
 /// folds into the table (`identical 355`, `rows 367` and 735 fixture PATHS as
 /// "stems" with weights). A directory separates the two families structurally,
 /// so no future partial `kind` can be read as a weight.
-pub fn weights_file(dir: &Path, column: &str, gate: &str, suffix: &str) -> PathBuf {
+pub(crate) fn weights_file(dir: &Path, column: &str, gate: &str, suffix: &str) -> PathBuf {
     dir.join("weights").join(format!("{column}.{gate}{suffix}.txt"))
 }
 

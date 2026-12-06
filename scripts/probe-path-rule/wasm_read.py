@@ -1,40 +1,4 @@
 #!/usr/bin/env python3
-"""A reader of shipped modules for trying rule candidates (untrusted: it only measures).
-
-Module(path) gives:
-  .types        [(params, results)]            the type section
-  .ftype        [type index]                   of every function, imported ones first
-  .nimp         number of imported functions
-  .imports      [(module, name)]               of the imported functions
-  .names        {function index: name}         from the name section, when there is one
-  .table_funcs  the function indices an element segment holds (None: a segment this reader
-                does not read, so any function may be called indirectly)
-  .exports      {function index} exported
-  .bodies       [(locals, start, end)]         per defined function: declared local count
-                                               (parameters not included), instruction bytes
-  .bytes
-
-instructions(m, k) -> [Ins] for defined function k, every instruction in order (block, else and
-end included), each with .at .end .op .sub .imm.
-
-origins(m, k) -> (ins, addr, local_assign, call_args, returns):
-  addr[i]          for a load or store at instruction i: the origin term of its address operand
-  local_assign[x]  the origin terms ever stored into local x (local.set, local.tee)
-  call_args        [(i, callee or None, [origin terms of the arguments])]
-  returns          [origin terms of values that leave the function]
-An origin term is a tuple:
-  ("L", x)                 local.get x
-  ("K", value)             a constant
-  ("G", g)                 global.get g
-  ("M", op, off, term)     the result of a load
-  ("C", callee, i)         the result of the call at instruction i (callee None: indirect)
-  ("B", op, a, b)          a binary operation
-  ("U", op, a)             a unary operation or conversion
-  ("S", a, b)              select
-  ("P", (terms...))        one of several values: the result of a block, an `if` or a `br`'s
-                           target, by whichever path the run took
-  ("J", i)                 a value this reader does not follow (instruction i)
-"""
 import sys
 
 
@@ -142,7 +106,7 @@ class Module:
                         if fl == 2:
                             _, q = uleb(b, q)
                         if fl in (0, 2):
-                            while b[q] != 0x0B:      # the offset expression: constants and global.get
+                            while b[q] != 0x0B:
                                 if b[q] in (0x41, 0x42):
                                     _, q = sleb(b, q + 1)
                                 elif b[q] == 0x23:
@@ -151,7 +115,7 @@ class Module:
                                     raise Unread("an offset expression")
                             q += 1
                         if fl in (1, 2, 3):
-                            q += 1                   # elemkind
+                            q += 1
                         cnt, q = uleb(b, q)
                         for _ in range(cnt):
                             f, q = uleb(b, q)
@@ -298,13 +262,11 @@ def is_store(op):
 
 
 def origins(m, k, conds=None):
-    """With `conds` a dict, it is filled: instruction of an `if` or a `br_if` -> its condition term."""
     ins = instructions(m, k)
     fidx = m.nimp + k
     nres_fn = len(m.sig(fidx)[1])
     addr, local_assign, call_args, returns = {}, {}, [], []
     stack = []
-    # control frames: [kind, base height, results, unreachable, targeted, params]
     frames = [["fn", 0, nres_fn, False, False, 0, []]]
 
     def J(i):
@@ -391,7 +353,7 @@ def origins(m, k, conds=None):
             if not unreach and nr:
                 frames.append(fr); incoming.append(top(nr, i)); frames.pop()
             if kind == "if" and nr:
-                incoming.append([J(i)] * nr)      # an `if` with a result and no `else` does not validate
+                incoming.append([J(i)] * nr)
             vals = phi(incoming, nr, i) if nr else []
             del stack[base:]
             stack.extend(vals)
@@ -495,7 +457,6 @@ def origins(m, k, conds=None):
 
 
 def peel(t):
-    """(root term, constant added to it), through i32.add with a constant on either side."""
     c = 0
     while t[0] == "B" and t[1] == 0x6A:
         if t[3][0] == "K":

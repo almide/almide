@@ -1,27 +1,4 @@
 #!/usr/bin/env bash
-# INSTALLER ATTESTATION GATE (security row 16): both installers refuse to
-# install a release whose Sigstore attestation they could not verify.
-#
-# `tools/install.sh` and `tools/install.ps1` hash the archive against the
-# release's checksum file, which proves the archive is the one the release
-# lists — not who built it, since both came from the same place. Origin is the
-# attestation (#1534), verified with `gh attestation verify`. Until row 16 the
-# installers installed with a note when `gh` was missing; now they refuse, as
-# `almide upgrade` does, unless the command line says `--skip-attestation`.
-#
-# This gate runs each installer against a stubbed release: `curl` (sh) and
-# `Invoke-WebRequest` (ps1) serve files from a local directory, `gh` is absent,
-# failing or passing, and PATH holds only the tools the installer needs (a
-# runner's own /usr/bin/gh must not answer). The cases, per installer:
-#   1. no gh                       -> refused, nothing installed
-#   2. no gh, --skip-attestation   -> installed, with a warning
-#   3. gh fails the verification   -> refused, nothing installed
-#   4. gh verifies                 -> installed
-#   5. a checksum that does not match -> refused, nothing installed
-#
-# Usage: scripts/check-installer-attestation.sh [--require-pwsh]
-#   --require-pwsh fails when pwsh is missing instead of skipping install.ps1
-#   (CI passes it: ubuntu runners carry pwsh).
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.." || exit 2
@@ -36,7 +13,6 @@ bad() { echo "FAIL: $*" >&2; fail=1; }
 case "$(uname -s)" in Darwin) os=macos ;; Linux) os=linux ;; *) echo "unsupported host" >&2; exit 2 ;; esac
 case "$(uname -m)" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo "unsupported arch" >&2; exit 2 ;; esac
 
-# ── the stubbed release ─────────────────────────────────────────────────────
 rel="$tmp/release"; mkdir -p "$rel/stage/almide-$os-$arch"
 printf '#!/bin/sh\necho "almide 0.0.0 (stub)"\n' > "$rel/stage/almide-$os-$arch/almide"
 printf '#!/bin/sh\necho "almide-verify 0.0.0 (stub)"\n' > "$rel/stage/almide-$os-$arch/almide-verify"
@@ -47,7 +23,6 @@ printf 'stub\n' > "$rel/stage/almide-windows-x86_64/almide.exe"
 printf 'stub\n' > "$rel/stage/almide-windows-x86_64/almide-verify.exe"
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-# ── a PATH with only what install.sh needs ──────────────────────────────────
 tools="$tmp/tools"; mkdir -p "$tools"
 for t in sh uname mktemp rm awk cut tr tar gzip mkdir cp chmod basename cat sha256sum shasum dirname; do
   p="$(command -v "$t" 2>/dev/null)" && ln -s "$p" "$tools/$t"
@@ -65,7 +40,7 @@ src="$rel/\${url##*/}"
 if [ -n "\$out" ]; then cp "\$src" "\$out"; else cat "\$src"; fi
 EOF
 chmod +x "$tools/curl"
-gh_dir() { # <mode: none|pass|fail> -> a dir to prepend to PATH
+gh_dir() {
   local d="$tmp/gh-$1"; mkdir -p "$d"
   case "$1" in
     pass) printf '#!/bin/sh\nexit 0\n' > "$d/gh"; chmod +x "$d/gh" ;;
@@ -74,7 +49,7 @@ gh_dir() { # <mode: none|pass|fail> -> a dir to prepend to PATH
   echo "$d"
 }
 
-write_checksums() { # <good|bad>
+write_checksums() {
   local a="almide-$os-$arch.tar.gz" z="almide-windows-x86_64.zip" h hz
   h="$(sha "$rel/$a")"
   hz="$( [ -f "$rel/$z" ] && sha "$rel/$z" || printf '%064d' 1)"
@@ -82,7 +57,6 @@ write_checksums() { # <good|bad>
   { echo "$h  $a"; echo "$hz  $z"; } > "$rel/almide-checksums.sha256"
 }
 
-# case <label> <gh mode> <checksums> <expect: installed|refused> <want text> [installer args...]
 run_sh() {
   local label="$1" gh="$2" sums="$3" expect="$4" want="$5"; shift 5
   local dest="$tmp/dest-sh-$label"; rm -rf "$dest"
@@ -103,7 +77,6 @@ run_sh gh-fails     fail good refused   "did not verify"
 run_sh gh-verifies  pass good installed "Verifying the release attestation"
 run_sh bad-checksum pass bad  refused   "checksum mismatch"
 
-# ── install.ps1 ─────────────────────────────────────────────────────────────
 if command -v pwsh >/dev/null 2>&1; then
   pw="$(command -v pwsh)"
   (cd "$rel/stage" && "$pw" -NoProfile -Command "Compress-Archive -Path almide-windows-x86_64 -DestinationPath '$rel/almide-windows-x86_64.zip' -Force" >/dev/null)

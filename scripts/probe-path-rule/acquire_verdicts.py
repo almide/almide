@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""Read the kernel's answers for the acquire rule, frame by frame.
-
-  acquire_verdicts.py <goals dir> <frames.tsv> [--timeout-code N]
-  acquire_verdicts.py <goals dir> <frames.tsv> --replay <name> <label>=<sha> <label>=<sha> <summary.tsv>
-
-<goals dir> holds index.tsv (goal or `-`, label, position, function, acquires, placed, not
-placed) from acquire_goals.py and per goal `<goal>.rc` (`<exit code> <seconds>`: 0 the
-statement's file compiled, so the kernel evaluated the statement to true). A frame is
-
-  accepted        every named acquire of the record has its own rc_inc call, and the kernel
-                  says so (`A_` statement: `acquire_frame ... = true`)
-  no certificate  the kernel tried every window within the bound itself and found the
-                  acquires listed need more calls than they may take: no certificates make the
-                  rule accept the frame (`N_` statement: `acquire_none ... = true`)
-  too few calls   the kernel counted fewer rc_inc calls in the body than the frame has
-                  named acquires (`S_` statement: `acquire_short ... = true`)
-  refused         certificates were put to the kernel and it does not accept them
-  out of time     the kernel did not answer in time
-  not placed      the cutter found no call for some acquire, and either proposed no refusal
-                  or the kernel did not confirm the one it proposed: nobody's verdict
-
-Writes one line per frame to <frames.tsv> and prints totals per label. With --replay, the
-two labels must be `unpatched` and `defect`: the rule tells the modules apart when both have
-as many frames with a named acquire, none ran out of time, and fewer are accepted in the
-defect module; the verdict says for how many of the defect module's other frames the kernel
-itself counted too few calls.
-"""
 import collections
 import sys
 
@@ -45,7 +18,6 @@ def main():
         else:
             rc, secs = open(f"{goals}/{goal}.rc", encoding="utf-8").read().split()
             good = "too few calls" if goal.startswith("S_") else "no certificate" if goal.startswith("N_") else "accepted"
-            # a refusal the proposer named and the kernel did not confirm is nobody's verdict
             bad = "not placed" if goal.startswith("N_") else "refused"
             v = good if rc == "0" else "out of time" if rc == timeout_code else bad
         totals[label][v] += 1

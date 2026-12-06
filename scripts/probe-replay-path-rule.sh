@@ -1,25 +1,4 @@
 #!/usr/bin/env bash
-# The replay scripts/check-history-replay-path-rule.sh judges (this script
-# prints verdicts and judges none): does the kernel's path rule
-# (proofs/GuardPath.v) tell the module a fixed compiler emits from the module
-# the same compiler emits with a historical memory bug put back?
-#
-# For each replay patch (the ones scripts/probe-replay-history.sh runs), the
-# bug's own reproduction is emitted twice, by the unpatched compiler and by
-# the compiler with the patch applied. Every load, store, `memory.copy` and
-# `memory.fill` of both modules is cut with the longest run of its function
-# before it that the rule reads (scripts/probe-path-rule/cut_paths.py,
-# untrusted: it only proposes), and the kernel is asked, per access and per
-# range (the bytes written, the bytes read), for a proof that the range lies
-# in the payload of a block the cutter guessed: one a local holds, by its
-# length word, or one the path allocated, by the size asked for. A range is
-# `proved` when the file with one of its statements compiles.
-#
-#   scripts/probe-replay-path-rule.sh <out-dir>      (ONLY="<patch name> ..." to select)
-#
-# Writes <out-dir>/summary.tsv (replay, module, sha, ranges, proved, proved
-# but not carried, not proved, no guess, header words, out of time, accesses
-# with no path) and <out-dir>/<replay>.ranges.tsv. Needs coqc.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -47,7 +26,7 @@ echo "== proofs/GuardPath.v, GuardAcquire.v, GuardView.v and GuardRelease.v comp
 grep -n -B1 -A2 'Closed under the global context\|Axioms:' "$OUT/coqc.log" | tail -n 12
 
 build() { cargo build -q -p almide-wasm --example emit_structural_bundle; }
-emit() { # <the producer's binary> <program> <dir>
+emit() {
   mkdir -p "$3"
   "$1" "$2" --anchors "$3/a.anchors" > "$3/a.bundle" 2> "$3/producer.err"
 }
@@ -63,19 +42,12 @@ export -f one
 
 : > "$OUT/summary.tsv"
 build || { echo "the unpatched tree does not build"; exit 1; }
-# The unpatched compiler, KEPT. A replay takes its patch back but not the binary it built with
-# it: the binary in the build tree after a replay is the one with that replay's bug in it. So
-# every "unpatched" module below is emitted by this copy, made before any patch was applied.
-# (Without it the second replay of a run emitted its "unpatched" module with the first one's
-# bug: two patches of one bug then gave "same bytes as unpatched".)
 KEPT="$OUT/emit_structural_bundle.unpatched"
 cp "$T/examples/emit_structural_bundle" "$KEPT" || { echo "the unpatched producer could not be kept"; exit 1; }
 SEEN=" "
 for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-replay/*.patch; do
   name="$(basename "$p" .patch)"
   case " ${ONLY:-$name} " in *" $name "*) ;; *) continue ;; esac
-  # A name may have a patch in both directories: each replay keeps its files apart, so that
-  # nothing the first left is read as the second's.
   case "$SEEN" in *" $name "*) O="$OUT/$name@$(basename "$(dirname "$p")")" ;; *) O="$OUT/$name" ;; esac
   issue="${name%%-*}"
   repro="$(ls proofs/fixtures/heap-check/reinject/"$issue"-*.almd 2>/dev/null | head -1)"
@@ -107,7 +79,6 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
   if cmp -s "$O.base/a.anchors.wasm" "$O.bug/a.anchors.wasm"; then echo "   module: same bytes as unpatched"; else echo "   module: bytes DIFFER from unpatched"; fi
   G="$O.goals"
   mkdir -p "$G"
-  # the one function a path may call: the anchor file's `alloc` line
   abase="$(awk '$1 == "alloc" { print $2 }' "$O.base/a.anchors")"
   abug="$(awk '$1 == "alloc" { print $2 }' "$O.bug/a.anchors")"
   echo "   allocator index: unpatched ${abase:-none}, defect ${abug:-none}"
@@ -121,14 +92,6 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     "unpatched=$(sha256sum < "$O.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$O.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/summary.tsv" | sed 's/^/   /'
-  # The defect module's statements the kernel did not accept, in full (at most
-  # thirty; first the ones whose counterpart in the unpatched module it
-  # proved): `not proved` does not say a statement is false. Where
-  # proofs/fixtures/history-replay/refuted/ holds a proof that the very same
-  # statement is FALSE (proofs/GuardPathFalse.v's `path_false`: the bytes are
-  # a path, and in one state, its memory given as bytes, every test on the
-  # path passes and the range lies outside the block), the kernel checks it,
-  # and the statement is REFUTED.
   if [ -s "$O.ranges.tsv.lost" ]; then
     nref=0; npaired=0; nrefpaired=0
     while IFS= read -r g; do
@@ -152,16 +115,6 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     done < <(head -n 30 "$O.ranges.tsv.lost")
     echo "   REFUTATIONS $name: of the $(wc -l < "$O.ranges.tsv.lost" | tr -d ' ') statement(s) of the defect module the kernel did not accept, $nref shown false; of the $npaired whose counterpart in the unpatched module it proved, $nrefpaired shown false"
   fi
-  # The acquire rule (proofs/GuardAcquire.v): per frame of the anchor file's
-  # `rc` line, every named acquire (`a<local>`) has its own call of the rc_inc
-  # routine (`rcfns`, first index) that is handed the value that local holds.
-  # The cutter proposes the calls; the kernel evaluates `acquire_frame`
-  # (proofs/GuardAcquireNone.v: every named acquire of the record has its
-  # certificate, each call's holder is one its acquire's name stands for,
-  # windows within the bound). Where an acquire has no call, the kernel is
-  # asked to try every window itself and say that no certificates exist
-  # (`acquire_none`), or, failing a proposal for that, to count the rc_inc
-  # calls itself (`acquire_short`).
   A="$O.acquire"
   mkdir -p "$A"
   python3 -I "$TOOLS/cut_acquires.py" "$O.base/a.anchors.wasm" "$O.base/a.anchors" > "$A/base.cut" || { echo "   the acquire cutter failed on the unpatched module"; continue; }
@@ -172,12 +125,6 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     "unpatched=$(sha256sum < "$O.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$O.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/acquire-summary.tsv" | sed 's/^/   /'
-  # The view rule (proofs/GuardView.v): a function does not carry a value it
-  # read from a counted global (one the `rc` line names as a holder), with no
-  # share, into a call that may rebind that global. The cutter proposes, per
-  # counted global, the functions that may rebind it; the kernel checks the
-  # list against every function body (`rebinders_closed`), counts the calls
-  # itself (`rebind_points`) and judges every function (`views_ok`).
   V="$O.view"
   mkdir -p "$V"
   python3 -I "$TOOLS/cut_views.py" "$O.base/a.anchors.wasm" "$O.base/a.anchors" > "$V/base.cut" || { echo "   the view cutter failed on the unpatched module"; continue; }
@@ -188,12 +135,6 @@ for p in proofs/fixtures/heap-check/reinject/*.patch proofs/fixtures/history-rep
     "unpatched=$(sha256sum < "$O.base/a.anchors.wasm" | cut -c1-12)" \
     "defect=$(sha256sum < "$O.bug/a.anchors.wasm" | cut -c1-12)" \
     "$OUT/view-summary.tsv" | sed 's/^/   /'
-  # The release rule (proofs/GuardRelease.v): every live call of a release
-  # routine in a recorded frame is one recorded event of a kind that may be a
-  # release, each call its own event (two calls in the two arms of one `if`
-  # may share one), and a call given an event that names a local is handed
-  # what that name stands for. The cutter proposes each call's event; the
-  # kernel finds the calls itself (`rel_calls`) and evaluates `release_ok`.
   RL="$O.release"
   mkdir -p "$RL"
   if python3 -I "$TOOLS/cut_releases.py" "$O.base/a.anchors.wasm" "$O.base/a.anchors" > "$RL/base.cut" 2> "$RL/base.err" \

@@ -1,46 +1,10 @@
 #!/usr/bin/env bash
-# HISTORY REPLAY GATE — the kernel's rules keep telling re-injected memory bugs
-# apart from the fixed compiler's output.
-#
-# Twelve memory bugs this compiler once shipped are kept as patches that put
-# each bug back (proofs/fixtures/history-replay/, proofs/fixtures/heap-check/
-# reinject/), each with the program that reproduced it. A replay
-# (scripts/probe-replay-path-rule.sh) emits that program twice, by the tree as
-# it is and by the tree with the patch applied, cuts both modules and asks the
-# Rocq kernel what four rules say of each: the path rule (proofs/GuardPath.v),
-# the acquire rule (GuardAcquire.v, GuardAcquireNone.v), the view rule
-# (GuardView.v) and the release rule (GuardRelease.v, GuardReleaseNone.v). A
-# rule TELLS THEM APART when it accepts in the unpatched module what it does
-# not accept in the module with the bug.
-#
-# The table below says, per replay, which rule tells it apart. The gate fails
-# when
-#   - a replay did not run to its verdicts (its patch no longer applies, its
-#     reproduction is gone, the tree with the bug does not build, a cutter
-#     failed): a replay that did not run tells nothing apart;
-#   - the bug did not change the module (the replay is then empty);
-#   - the rule the table names does not tell the two modules apart;
-#   - a replay the table marks `none` IS told apart by some rule: the table is
-#     then stale and is to be corrected in the same change (the count of
-#     replays told apart may only be raised by saying so here).
-#
-#   scripts/check-history-replay-path-rule.sh applies
-#       No build: every replay of the table has a reproduction and a patch
-#       that applies to this tree, and the nightly workflow's matrix lists
-#       exactly the table's replays. Seconds.
-#   scripts/check-history-replay-path-rule.sh replay <name> <out-dir>
-#       Run one replay and judge it. Needs coqc and cargo; minutes.
-#   scripts/check-history-replay-path-rule.sh judge <name> <log>
-#       Judge a replay's log already written.
-#   scripts/check-history-replay-path-rule.sh selftest [<dir>]
-#       The judge refuses forged logs (and takes an honest one). Seconds.
 set -uo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/history-replay-nightly.yml"
 RULES="path acquire view release"
 
-# replay <TAB> the rule that tells it apart (`none`: no rule does yet).
 table() {
   cat <<'EOF'
 1786-closure-call-borrowed-arg.record-kept	acquire
@@ -60,7 +24,6 @@ EOF
 
 expected() { table | awk -F'\t' -v n="$1" '$1 == n { print $2 }'; }
 
-# judge <name> <log>: prints one line a finding, returns 1 on any.
 judge() {
   local name="$1" log="$2" want ran differ r told nottold bad=0 any=0
   want="$(expected "$name")"
@@ -77,10 +40,6 @@ judge() {
     echo "FAIL $name: $ran replay(s) ran, the bug changed the module in $differ"
     bad=1
   fi
-  # Every replay says which unpatched module it compared with, and the replays of one name
-  # compared with the same one: the program emitted by the producer kept from before any
-  # patch. (A second replay of a run once emitted its "unpatched" module with the first one's
-  # bug still in the binary.)
   base="$(grep -cF -- "UNPATCHED $name: sha256 " "$log" || true)"
   if [ "$base" -ne "$ran" ]; then
     echo "FAIL $name: $ran replay(s) ran, $base said which unpatched module it compared with"
@@ -134,7 +93,6 @@ applies)
     elif [ "$ok" -eq 0 ]; then echo "FAIL $name: its patch no longer applies — regenerate it from the fix's current code"; fail=1
     else echo "ok   $name: applies ($want)"; fi
   done < <(table)
-  # The matrix of the workflow that runs the replays names the table's replays, each once.
   if [ -f "$WORKFLOW" ]; then
     want_names="$(table | cut -f1 | sort)"
     have_names="$(sed -n 's/^ *- \([0-9][0-9]*-[A-Za-z0-9.-]*\) *$/\1/p' "$WORKFLOW" | sort)"
@@ -168,14 +126,11 @@ judge)
   ;;
 
 selftest)
-  # The forged logs go to <dir> when one is given (it is left as it is), else
-  # to a directory of its own, removed at the end.
   if [ -n "${2:-}" ]; then d="$2"; mkdir -p "$d" || exit 2
   else d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; fi
   A=1786-closure-call-borrowed-arg.record-kept
   N=2395-value-keys-without-tag-test
-  # An honest log of a replay the acquire rule tells apart.
-  log() { # <name> <told rule or -> <same|DIFFER> [<the unpatched module's sha>]
+  log() {
     echo "== $1 (proofs/fixtures/history-replay/$1.patch) on proofs/fixtures/heap-check/reinject/x.almd"
     echo "   UNPATCHED $1: sha256 ${4:-0123456789ab}, emitted by the producer kept from before any patch"
     if [ "$3" = DIFFER ]; then echo "   module: bytes DIFFER from unpatched"; else echo "   module: same bytes as unpatched"; fi
@@ -185,7 +140,7 @@ selftest)
     done
   }
   fail=0
-  must() { # <pass|fail> <what> <name> <log>
+  must() {
     if judge "$3" "$4" > "$d/out" 2>&1; then got=pass; else got=fail; fi
     if [ "$got" = "$1" ]; then echo "ok   selftest: $2 -> $got"
     else echo "FAIL selftest: $2 -> $got, expected $1"; sed 's/^/    /' "$d/out"; fail=1; fi

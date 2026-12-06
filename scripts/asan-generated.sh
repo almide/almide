@@ -1,41 +1,4 @@
 #!/usr/bin/env bash
-# ADDRESSSANITIZER OVER GENERATED RUST (#4009 item 1)
-# ===================================================
-#
-# scripts/miri-generated.sh checks each program's generated crate under Miri,
-# but Miri stops at what it does not model — a socket, a child process, a host
-# call — and a stress fixture can outrun its timeout. This runs the same
-# self-contained crates compiled natively with AddressSanitizer
-# (`-Zsanitizer=address`), which instruments every load and store of the
-# program and its runtime, threads and foreign calls included, and reports an
-# out-of-bounds access, a use after free or a double free where it happens.
-#
-#   bash scripts/asan-generated.sh [files...]       (default: spec/wasm_cross/*.almd)
-#
-# ALMIDE_BIN      the compiler (default target/release/almide)
-# ASAN_TOOLCHAIN  the nightly that accepts -Zsanitizer (default nightly-2026-08-01, Miri's)
-# ASAN_JOBS       parallel programs (default: the CPU count)
-# ASAN_TIMEOUT    seconds per run (default 300)
-#
-# Per program, one verdict:
-#   ok         ran to the end with no AddressSanitizer report
-#   ASAN       AddressSanitizer reported an error — FAILS the gate
-#   timeout    past ASAN_TIMEOUT seconds; reported, not judged
-#   no-build   the program does not build natively (a negative fixture)
-#   no-asan    the crate builds ordinarily but not under the sanitizer
-#              (reported: the program was not checked)
-#
-# Leak detection is off (detect_leaks=0): a leak is not a memory-safety
-# violation, and LeakSanitizer does not run on every host. An allocation too
-# large to satisfy returns null (allocator_may_return_null=1), as the system
-# allocator does: the runtime's try_reserve turns that into the defined
-# "Error: out of memory" abort, which the OOM fixtures pin, instead of the
-# sanitizer stopping the program with a report that is not a memory error.
-#
-# Before the corpus, a control: a program reading 64 bytes of a 4-byte malloc block
-# through a Region whose `@region(len = 64)` clause lies (ADR-0031: the
-# length clause is the trusted line, so a wrong one is the one way left) MUST come back ASAN, so a sanitizer
-# that stopped instrumenting cannot pass the gate.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -50,10 +13,6 @@ HOST="$(rustc "+$ASAN_TOOLCHAIN" -vV 2>/dev/null | sed -n 's/^host: //p')"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# One program: build its self-contained crate (no prebuilt runtime rlib, so
-# the runtime is compiled — and instrumented — with the program), then run it.
-# The explicit --target keeps build scripts and proc macros uninstrumented,
-# as the sanitizer requires.
 one_inner() {
   local f="$1" d
   d="$WORK/$(printf '%s' "$f" | tr '/.' '__')"
@@ -80,8 +39,6 @@ one_inner() {
   fi
   rm -rf "$d/target"
 }
-# GEN_TIMES=<file>: each program's verdict line, prefixed with its wall seconds
-# (the slice job's budget is computed from these, scripts/miri-asan-slice.sh).
 one() {
   local t0=$SECONDS v
   v="$(one_inner "$1")"
@@ -91,7 +48,6 @@ one() {
 export -f one one_inner
 export WORK ALMIDE_BIN ASAN_TOOLCHAIN HOST
 
-# The control.
 ctl="$WORK/control.almd"
 cat > "$ctl" <<'EOF'
 import ffi

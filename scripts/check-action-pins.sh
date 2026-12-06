@@ -1,41 +1,4 @@
 #!/usr/bin/env bash
-# ACTION PIN GATE (#4094) — every `uses:` of a third-party action names a commit.
-#
-# A tag or a branch can be moved to another commit by whoever controls the
-# action's repository. In the tj-actions/changed-files compromise
-# (CVE-2025-30066) the tags were moved to a commit that dumped CI secrets, and
-# every workflow pinned by tag ran it. A 40-hex commit cannot be moved.
-#
-# Rule: in .github/workflows/*.yml and .github/actions/**/action.yml, every
-# `uses: owner/repo[/path]@ref` has a 40-hex `ref`. Local actions
-# (`uses: ./...`) and `docker://` references are exempt. The version the commit
-# came from goes in a trailing comment (`# v7.0.1`); Dependabot's
-# github-actions updates keep the commit and the comment in step.
-#
-# A commit pin still runs whatever the commit FETCHES (security row 16), so
-# the gate also runs scripts/lib/action_supply.py:
-#   versions  (always, offline) a toolchain / runtime / installer step names an
-#             exact version — no `dtolnay/rust-toolchain` without `toolchain:`
-#             or with `stable`, no `rustup … stable`, no `node-version: 20`, no
-#             `cargo install` without `--locked --version`, no unpinned
-#             `pip install`; values are resolved through env / inputs first;
-#   closure   (`--closure`, network) every pinned action's own action.yml AT
-#             ITS COMMIT pins each nested `uses:` and docker image, recursively.
-# and scripts/lib/download_pins.py:
-#   downloads (always, offline) every curl / wget / Invoke-WebRequest of a binary
-#             or archive in .github and scripts/*.sh is checked against a pinned
-#             sha256 — scripts/fetch-pinned.sh with a line in
-#             .github/pinned-downloads.txt, or a 64-hex literal — or, for a
-#             first-party `latest`, `gh attestation verify` of the same repo.
-#
-# Usage: scripts/check-action-pins.sh [root]   (default: the repository root)
-#        scripts/check-action-pins.sh --closure [root]
-#        scripts/check-action-pins.sh --self-test
-#   --self-test runs the gate on a forged tree with one tag pin and one branch
-#   pin, a moving toolchain / runtime / installer of every kind, and a pinned
-#   composite whose own `uses:` is a tag (a local mirror stands in for the
-#   network), and requires each refusal; then on the fixed trees and requires a
-#   pass — the negative control.
 set -euo pipefail
 export LC_ALL=C
 
@@ -50,7 +13,6 @@ scan() {
             \( -name '*.yml' -o -name '*.yaml' \) -type f 2>/dev/null | sort)
   [ -n "$files" ] || { echo "check-action-pins: no workflow files under $root/.github" >&2; return 2; }
   while IFS= read -r f; do
-    # line number, then the reference after `uses:` (quotes stripped)
     while IFS=: read -r ln ref; do
       ref="${ref#"${ref%%[![:space:]]*}"}"
       ref="${ref%%#*}"; ref="${ref%"${ref##*[![:space:]]}"}"
@@ -71,7 +33,7 @@ scan() {
   echo "check-action-pins: OK — $n action references, all pinned to a commit"
 }
 
-expect_refusal() { # <label> <output> <rc> <wanted substrings...>
+expect_refusal() {
   local label="$1" out="$2" rc="$3"; shift 3
   [ "$rc" = 1 ] || { echo "self-test: $label passed a tree it must refuse (exit $rc)" >&2; echo "$out" >&2; exit 1; }
   local want
@@ -102,7 +64,6 @@ EOF
   rm -f "$tmp/.github/workflows/forged.yml.bak"
   scan "$tmp" >/dev/null || { echo "self-test: the gate refused a fully pinned tree" >&2; exit 1; }
 
-  # Moving names behind a pinned action (row 16): every kind the rule names.
   rm -f "$tmp/.github/workflows/forged.yml"
   mkdir -p "$tmp/.github/actions/leg"
   cat > "$tmp/.github/workflows/moving.yml" <<'EOF'
@@ -154,7 +115,6 @@ open(p, "w").write(s)
 PY
   supply versions "$tmp" >/dev/null || { echo "self-test: the versions rule refused the exact tree" >&2; supply versions "$tmp" >&2; exit 1; }
 
-  # A pinned composite whose own `uses:` is a tag, served from a mirror.
   mirror="$tmp/mirror"; inner=1111111111111111111111111111111111111111; leaf=2222222222222222222222222222222222222222
   mkdir -p "$mirror/ex/comp/$inner" "$mirror/ex/node/$leaf"
   printf 'runs:\n  using: node24\n  main: index.js\n' > "$mirror/ex/node/$leaf/action.yml"
@@ -167,8 +127,6 @@ PY
   ACTION_SUPPLY_FETCH_ROOT="$mirror" supply closure "$tmp" >/dev/null \
     || { echo "self-test: the closure rule refused a fully pinned closure" >&2; ACTION_SUPPLY_FETCH_ROOT="$mirror" supply closure "$tmp" >&2; exit 1; }
 
-  # Downloads (row 16): a fetched binary or archive must be checked against a
-  # pinned sha256 (or, for a first-party `latest`, its own attestation).
   rm -rf "$tmp/.github" "$tmp/mirror"; mkdir -p "$tmp/.github/workflows" "$tmp/.github/actions/leg" "$tmp/scripts"
   cp "$here/fetch-pinned.sh" "$tmp/scripts/fetch-pinned.sh"
   good=https://github.com/ex/tool/releases/download/v1.0.0/tool-v1.0.0-x86_64-linux.tar.xz
@@ -237,9 +195,6 @@ PY
   sed -i.bak '/not a digest line/d' "$tmp/.github/pinned-downloads.txt"; rm -f "$tmp/.github/pinned-downloads.txt.bak"
   dlpins "$tmp" >/dev/null || { echo "self-test: the download rule refused the pinned tree" >&2; dlpins "$tmp" >&2; exit 1; }
 
-  # Fetches by other clients (row 16): a clone of a moving branch, another
-  # repository checked out at a branch, elan's and opam's own fetches, and a
-  # third-party action nobody declared.
   src="$tmp/src"; mkdir -p "$src/.github/workflows" "$src/scripts"
   printf '# none yet\n' > "$src/.github/pinned-downloads.txt"
   cat > "$src/.github/workflows/src.yml" <<'EOF'
@@ -291,7 +246,6 @@ PY
   printf '#!/bin/sh\n# supply: head-tracked — the forged head is the subject\ngit clone https://github.com/ex/grammar /tmp/g\n' > "$src/scripts/get.sh"
   dlpins "$src" >/dev/null || { echo "self-test: the source rule refused the pinned tree" >&2; dlpins "$src" >&2; exit 1; }
 
-  # The helper at run time: a wrong digest aborts the step and leaves no file.
   asset="$tmp/asset.tar.gz"; printf 'release bytes\n' > "$asset"
   url="file://$asset"; man="$tmp/manifest.txt"
   right=$( (command -v sha256sum >/dev/null && sha256sum "$asset" || shasum -a 256 "$asset") | cut -d' ' -f1)
@@ -302,7 +256,7 @@ PY
   printf '%s  %s\n' "$right" "$url" > "$man"
   PINNED_DOWNLOADS_MANIFEST="$man" bash "$tmp/scripts/fetch-pinned.sh" "$url" "$tmp/got" >/dev/null \
     || { echo "self-test: the helper refused the pinned digest" >&2; exit 1; }
-  printf 'tampered cache\n' > "$tmp/got"   # a poisoned cache restore is re-fetched, not trusted
+  printf 'tampered cache\n' > "$tmp/got"
   PINNED_DOWNLOADS_MANIFEST="$man" bash "$tmp/scripts/fetch-pinned.sh" "$url" "$tmp/got" >/dev/null \
     && cmp -s "$asset" "$tmp/got" || { echo "self-test: the helper kept a cached file whose digest is wrong" >&2; exit 1; }
   set +e; PINNED_DOWNLOADS_MANIFEST="$man" bash "$tmp/scripts/fetch-pinned.sh" "file://$tmp/other" "$tmp/x" >/dev/null 2>&1; rc=$?; set -e

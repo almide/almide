@@ -1,18 +1,3 @@
-// The boundaries of the listed `unsafe` (#4007, proofs/runtime-unsafe-allowlist.toml)
-// under AddressSanitizer: .github/workflows/miri-nightly.yml's asan job runs this
-// beside scripts/lib/sys-ffi-asan.almd. Each block drives one row's sites at the
-// edges its SAFETY: invariant names, and checks the answer against a safe
-// reference, so a wrong index is an ASan report and a wrong value a wrong line.
-//
-//   sys.rs fill_entropy      random.bytes at 0, 1, 255, 256, 257 and 1000 bytes
-//                            (the 256-byte chunk edge getentropy imposes)
-//   sys.rs send_signal       process.kill(pid, 0) on a live child, then SIGTERM,
-//   + wait_exited_or_stopped and poll / wait on it
-//   kernel matmul.rs         matrix * matrix at 1x1, 4x4, 8x8 and ragged shapes
-//                            (m % 4, n % 4 != 0), equal to the list product
-//   kernel transpose_f64.rs  matrix.transpose at 8x8, 16x16 and ragged 9x13
-//   prelude_box_body.rs      a 200 000-long recursive chain built, shared (clone),
-//                            compared, displayed and dropped
 import process
 import random
 

@@ -114,6 +114,10 @@ fn apply(xs: List[String], f: (String) -> Int) -> List[Int] = xs |> list.map(f)
 - `Abort` is `panic` / failing `assert*` / `process.exit` only. A `Result`
   error is not `Abort`, and fallibility stays the separate axis of
   ADR-0002. `panic` carries `Abort` and `IO.stderr` both.
+  > **Amended 2026-12-06 by [ADR-0041](./0041-a-dependency-with-no-grant-reaches-nothing.md) D8**
+  > (○): `panic` and a failing `assert*` carry no category, and `Abort` is
+  > `process.exit`. Not implemented: the compiler and
+  > `docs/specs/effect-system.md` still classify as the sentence above says.
 - This supersedes the roadmap's `IO = FS.read + FS.write + IO.std*`
   shorthand: `IO` is the three standard streams, file access is `FS`.
 

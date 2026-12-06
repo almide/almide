@@ -1,39 +1,4 @@
 #!/usr/bin/env bash
-# One leg of the downstream canary (#2839): run a real downstream project's
-# commands with the BASELINE compiler (the previous release) and with the
-# CANDIDATE compiler (what is about to be tagged), and classify each command.
-#
-#   scripts/downstream-canary.sh <owner/repo> <out-dir>
-#
-# Environment:
-#   BASELINE_BIN   path to the baseline `almide`
-#   CANDIDATE_BIN  path to the candidate `almide`
-#   CANARY_COMMANDS  newline-separated almide argument lists (e.g. "check\ntest")
-#   CANARY_REF     optional ref to check out (default: the default branch HEAD)
-#   CANARY_TIMEOUT per-command seconds (default 900)
-#   CANARY_BASELINE_TAG  the baseline's release tag, stamped into the result
-#                  so `downstream-canary.py record` knows which release passed
-#
-# Writes <out-dir>/result.tsv (read by scripts/downstream-canary.py report)
-# and one log per command per side. The leg itself exits 0 whenever it
-# produced a result: the verdict belongs to the report step, which also
-# treats a MISSING result as an infra failure — never as a pass.
-#
-# Per command, with b/c the baseline/candidate outcome:
-#   ok/ok        both pass (for `test`: the candidate also ran at least as
-#                many test files and fell back to native no more often)
-#   fail/fail    both fail — pre-existing, reported, not a regression
-#   ok/FAIL      REGRESSION — confirmed by one candidate re-run
-#   ok/flaky     the candidate failed once and passed on the re-run
-#   FAIL/ok      fixed
-#   infra        the project or a dependency could not be fetched — no
-#                compiler verdict exists for it
-#
-# Isolation: the two compilers each get their own copy of the project and
-# their own TMPDIR, so no build cache, lock file, or scratch dir written by
-# one can answer for the other (a shared cache once made two binaries report
-# the same stale result). The dependency SOURCE cache (~/.almide/cache) is
-# shared deliberately: it holds git checkouts, not compiler output.
 set -uo pipefail
 
 repo=${1:?usage: downstream-canary.sh <owner/repo> <out-dir>}
@@ -50,7 +15,6 @@ work=$(mktemp -d -t canary-XXXXXX)
 
 emit() { printf '%s\n' "$(IFS=$'\t'; echo "$*")" >> "$result"; }
 
-# ── fetch the project (infra, never a verdict) ──────────────────────────────
 fetched=""
 for i in 1 2 3; do
   rm -rf "$work/src"
@@ -74,16 +38,8 @@ cp -a "$work/src" "$work/baseline"
 cp -a "$work/src" "$work/candidate"
 mkdir -p "$work/tmp-baseline" "$work/tmp-candidate"
 
-# Warm the dependency source cache with the baseline compiler, so a
-# network failure shows up here as infra instead of as a compile verdict
-# later. `deps --path` fetches EVERY dependency before it looks the name up, so
-# asking for a name no project has turns "fetch ok" into one exact message
-# (a real dependency name would not do: the almide.toml key and the package
-# name may differ, and the lookup then fails after a successful fetch).
 if (cd "$work/src" && python3 -c 'import sys,tomllib; sys.exit(0 if tomllib.load(open("almide.toml","rb")).get("dependencies") else 1)'); then
   probe=__downstream_canary_probe__
-  # `deps --path NAME` since #4590; a baseline released before it only knows
-  # the old `dep-path NAME` spelling, so pick the form the baseline accepts.
   if "$BASELINE_BIN" deps --help 2>/dev/null | grep -q -- '--path'; then
     probe_cmd=(deps --path)
   else
@@ -103,15 +59,12 @@ if (cd "$work/src" && python3 -c 'import sys,tomllib; sys.exit(0 if tomllib.load
   fi
 fi
 
-# ── run one command with one compiler ───────────────────────────────────────
-# Prints the exit code (124 = timed out).
-run_side() {  # side bin log args...
+run_side() {
   local side=$1 bin=$2 log=$3; shift 3
   (cd "$work/$side" && TMPDIR="$work/tmp-$side" timeout -k 30 "$timeout_s" "$bin" "$@") >"$log" 2>&1
   echo $?
 }
 
-# "3 via WASM, 1 via native fallback, 0 failed (of 4 files)" -> "4 1"
 test_counts() {
   local s
   s=$(grep -E 'via WASM.*via native fallback.*failed' "$1" | tail -1)
@@ -150,8 +103,6 @@ while IFS= read -r cmd; do
     cls=FAIL/ok
     [ "$b" = 124 ] && detail="$detail; baseline timed out after ${timeout_s}s"
   else
-    # Baseline passed, candidate failed: confirm with one re-run so a flaky
-    # test or a runner hiccup is reported as such, not as a regression.
     c2=$(run_side candidate "$CANDIDATE_BIN" "$clog.rerun" "${args[@]}")
     if [ "$c2" = 0 ]; then
       cls=ok/flaky; detail="$detail; candidate passed on re-run"

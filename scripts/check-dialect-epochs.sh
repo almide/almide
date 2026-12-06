@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
-# DIALECT EPOCH LEDGER GATE.
-#
-# `@dialect(N)` in a source file means "verified against dialect epoch N", and
-# what epoch N *is* lives in proofs/dialect-epochs.toml. The compiler carries
-# the current epoch as a constant. Two hand-maintained copies of one number
-# disagree eventually — this gate is the cross-check, the same shape as
-# rustc's CURRENT_RUSTC_VERSION placeholder check.
-#
-# Asserts:
-#   1. the ledger parses and is non-empty (a vacuous ledger is a failure, not
-#      a pass — the #976 find-nothing-exit-0 class)
-#   2. epochs are positive, unique, strictly ascending and GAPLESS (1..=max),
-#      so a stamp can never name an epoch that was skipped
-#   3. every epoch above 1 lists at least one `breaks` entry — an epoch with
-#      no break is a release, and releases are not epochs
-#   4. max(epoch) == CURRENT_DIALECT in crates/almide-types/src/dialect.rs
-#   5. every `[[deprecation]]` names a `removal_epoch` above its `since_epoch`
-#      and above the current epoch: a window whose removal epoch has arrived
-#      is overdue — its removal belongs in that epoch's `breaks`, and the row
-#      goes (legacy-native-callback-names, #3425, sat at removal_epoch 14 in
-#      the ledger of epoch 14 until the row was moved into its breaks)
 set -uo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# Paths are overridable so check-dialect-epochs-negative.sh can feed this gate
-# forged ledgers and forged constants; the defaults are the real ones.
 LEDGER="${1:-$ROOT/proofs/dialect-epochs.toml}"
 CONST_FILE="${2:-$ROOT/crates/almide-types/src/dialect.rs}"
 
@@ -34,10 +11,6 @@ err() { echo "::error::$1"; fail=1; }
 [ -f "$LEDGER" ] || { err "$LEDGER missing"; exit 1; }
 [ -f "$CONST_FILE" ] || { err "$CONST_FILE missing"; exit 1; }
 
-# Assertion 1 is a real TOML parse, not only the awk walk below: the walk
-# reads `[[epoch]]` blocks line by line and skipped a stray `=======` merge
-# marker that left the ledger unparseable (and epoch 11 after the
-# deprecations) on develop for a day.
 if ! parse_err=$(python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$LEDGER" 2>&1); then
   err "$LEDGER is not valid TOML: ${parse_err##*$'\n'}"
   exit 1
@@ -81,7 +54,6 @@ if [ "$max_epoch" != "$const_epoch" ]; then
   exit 1
 fi
 
-# 5. Deprecations: `id`, `since_epoch`, `removal_epoch` per block.
 deprecations=$(awk '
   /^\[\[/ { if (in_dep) print id, since, removal; in_dep = ($0 ~ /^\[\[deprecation\]\]/); id = "-"; since = "-"; removal = "-"; next }
   in_dep && /^id *=/ { id = $3; gsub(/"/, "", id); next }

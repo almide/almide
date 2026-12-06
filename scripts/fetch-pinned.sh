@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# PINNED DOWNLOAD (security row 16) — the one way CI fetches a binary or archive.
-#
-#   scripts/fetch-pinned.sh <url> <out>
-#       <url> must be listed in .github/pinned-downloads.txt (`<sha256>  <url>`).
-#       If <out> already exists (an actions/cache restore) it is hashed first and
-#       kept only on a match. Otherwise it is downloaded (retried: release hosts
-#       rate-limit) and hashed. Any mismatch deletes <out> and exits 1, so the
-#       step aborts before the bytes are unpacked or run.
-#
-#   scripts/fetch-pinned.sh --attested <owner/repo> <url> <out>
-#       For a first-party release fetched by a moving name (`releases/latest`),
-#       which no digest can pin: <url> must be a release asset of <owner/repo>,
-#       and `gh attestation verify --repo <owner/repo> --signer-workflow
-#       <owner/repo>/.github/workflows/release.yml` must accept it (Sigstore
-#       provenance from that repository's release workflow). Needs GH_TOKEN.
-#
-# A tag or a release asset can be replaced by whoever controls the upstream
-# repository; a digest stated here cannot. scripts/check-action-pins.sh refuses
-# a download in .github/ or scripts/ that bypasses this file.
-# PINNED_DOWNLOADS_MANIFEST overrides the manifest path (the gate's self-test).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -29,7 +9,7 @@ sha256_of() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-download() { # <url> <out>
+download() {
   local i
   for i in 1 2 3 4 5; do
     if curl -fsSL --retry 3 --retry-all-errors --retry-delay 10 -o "$2.part" "$1"; then

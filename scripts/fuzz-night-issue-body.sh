@@ -1,43 +1,4 @@
 #!/usr/bin/env bash
-# NIGHTLY FUZZ TRACKING-ISSUE BODY (#2390)
-# ========================================
-#
-# Renders the body the verdict job posts to the tracking issue for one class
-# of finding — `correctness` (everything but `Slow__*` and `LeakAtExit__*`,
-# the `fuzz-findings` label), `slow` (perf-class, the `fuzz-perf` label,
-# #1235) or `leak` (wasm heap blocks live at exit, the `fuzz-leak` label).
-#
-# Two silent under-counts lived in the workflow YAML this replaces:
-#
-#   1. The body said "across ${FUZZ_SHARDS} shard(s)" unconditionally — 8,
-#      whether 8 shards uploaded or 1. The count is COLLECTED from the shards
-#      that came back, so the body now says from how many, names the shards
-#      that did not return, and says that their findings are not in the count.
-#   2. The listing was `grep ... | head -60`: three matching lines per finding,
-#      so a hard cap of exactly 20 findings that never said it was a cap. Run
-#      33848741367 titled 23 and listed 20, and the three that fell off read as
-#      unaccounted for rather than as truncated. The cap is now counted in
-#      FINDINGS, and when it bites the body says "showing 20 of 23".
-#
-# Usage: fuzz-night-issue-body.sh <night-findings> <correctness|slow|leak> <run-url>
-#                                 <reporting> <planned> <missing> [<cap>]
-#   <night-findings>  the aggregated findings dir: one subdirectory per unique
-#                     finding, each holding the fuzzer's meta.txt
-#   <reporting>/<planned>/<missing>  the verdict's own qualification, as
-#                     scripts/fuzz-night-verdict.sh wrote them to $GITHUB_OUTPUT
-#   <cap>             findings listed inline (default 20); the rest stay in the
-#                     artifact and the run log, and the body says so
-#
-# Every field is read with a byte cap (#3207). Run 37013034169's divergence
-# printed a 2^31-1-wide `pad_start`: its `meta.txt` was 2 GiB, the `summary`
-# line embedding the whole stdout line, and this script's output — pulled into
-# `BODY=$(...)` by the workflow — took the verdict job down with SIGSEGV
-# (exit 139), so no issue was filed. The fuzzer now caps what it writes, but
-# an artifact written before that (or by any other path) must not be able to
-# crash the renderer either: a meta.txt is read through `head -c` / `tail -c`
-# only, each listed line is cut at FIELD_CAP bytes, and a cut says so.
-#
-# Tested with forged nights by tests/fuzz_night_report_test.rs.
 
 set -euo pipefail
 export LC_ALL=C
@@ -49,8 +10,6 @@ REPORTING="${4:?reporting}"
 PLANNED="${5:?planned}"
 MISSING="${6:?missing}"
 CAP="${7:-20}"
-# Bytes of meta.txt read from each end, and bytes kept of each listed line.
-# 20 findings x 3 lines x FIELD_CAP stays under GitHub's 65,536-char body.
 META_CAP=65536
 FIELD_CAP=1024
 
@@ -61,8 +20,6 @@ case "$CLASS" in
   *) echo "fuzz-night-issue-body.sh: class must be correctness, slow or leak, got '$CLASS'" >&2; exit 2 ;;
 esac
 COUNT=${#DIRS[@]}
-# Further instances of a name live in `<name>/instances/<k>/` (#3518): the
-# count stays unique-by-name, and the instances are said and listed.
 EXTRA=0
 for d in "${DIRS[@]}"; do
   [ -d "$d/instances" ] && EXTRA=$((EXTRA + $(find "$d/instances" -mindepth 1 -maxdepth 1 -type d | wc -l)))
@@ -75,8 +32,6 @@ fi
 SHOWN=$COUNT
 [ "$SHOWN" -le "$CAP" ] || SHOWN=$CAP
 
-# A verdict that never wrote its outputs leaves `reporting` unknown: say so,
-# never "of 8" — the unqualified denominator is the defect this file replaces.
 if [[ "$REPORTING" =~ ^[0-9]+$ ]] && [[ "$PLANNED" =~ ^[0-9]+$ ]]; then
   FROM="**$REPORTING of $PLANNED** shard(s)"
 else
@@ -107,12 +62,6 @@ case "$CLASS" in
     ;;
 esac
 
-# `missing` is the shards that yielded NOTHING — no artifact and no readable
-# job log (#2513 narrowed it; before that it was every shard that did not
-# upload). Count it from the list itself so the number and the names cannot
-# disagree: `planned - reporting` also counts the shards the verdict recovered
-# from their logs, and those ARE in the count. Only an unnumbered layout, whose
-# missing list is `unknown`, falls back to the subtraction.
 if [ "$REPORTING" -ge 0 ] && [ "$REPORTING" -lt "$PLANNED" ]; then
   case "$MISSING" in
     unknown)  UNRETURNED=$((PLANNED - REPORTING)); WHICH="" ;;
@@ -142,11 +91,6 @@ else
   echo "<details><summary>Finding summaries ($COUNT)</summary>"
 fi
 echo ""
-# One finding's listed fields, never more than META_CAP bytes read from either
-# end of its meta.txt. `kind` and `summary` come from the head; `reproduce` is
-# the last line the fuzzer writes, so on an oversized file it comes from the
-# tail (a head read would cut it off). `-a`: a cut can land mid-UTF-8 and the
-# excerpt must still be read as text.
 meta_fields() {
   local meta="$1" size
   size=$(wc -c <"$meta" | tr -d ' ')
@@ -159,7 +103,6 @@ meta_fields() {
   fi
 }
 
-# Cut each line at FIELD_CAP bytes, marking the cut. LC_ALL=C: bytes, not chars.
 cut_lines() {
   awk -v cap="$FIELD_CAP" '{ if (length($0) > cap) print substr($0, 1, cap) "... (line cut at " cap " bytes)"; else print }'
 }
@@ -169,7 +112,6 @@ for ((i = 0; i < SHOWN; i++)); do
   meta="${DIRS[$i]}/meta.txt"
   [ -f "$meta" ] || { echo "kind        = ? (no meta.txt in $(basename "${DIRS[$i]}"))"; continue; }
   meta_fields "$meta"
-  # #3518: the other programs that produced the same name, by replay line.
   if [ -d "${DIRS[$i]}/instances" ]; then
     while IFS= read -r inst; do
       if [ -f "$inst/meta.txt" ]; then

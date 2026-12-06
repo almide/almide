@@ -1,16 +1,3 @@
-# latest_built_develop <job-regex> <step-regex> [limit]
-#
-# The newest green develop ci.yml run in which a job matching <job-regex>
-# actually RAN a step matching <step-regex> (conclusion success). The weekly
-# balance ratchets judge a run by the test time its jobs recorded, and a
-# green run is not enough:
-#   - a docs-only run carries every job with every step SKIPPED and still
-#     concludes success — judged, it read as "shard skew inf" (2026-10-12) or
-#     "no balance to judge";
-#   - `gh run list --limit 1` has once handed back a months-old id (an
-#     eventually-consistent read).
-# So the candidate is chosen by what it ran. $VIEW_ESC may be set by the
-# caller (gh's --allow-escape-sequences probe).
 latest_built_develop() {
   local job="$1" step="$2" limit="${3:-20}" id ran
   for id in $(gh run list --workflow ci.yml --branch develop --status success --limit "$limit" --json databaseId --jq '.[].databaseId'); do

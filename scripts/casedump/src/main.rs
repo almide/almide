@@ -1,9 +1,6 @@
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
     if mode == "classes" {
-        // char CLASS ranges from Rust itself (the native oracle): contiguous
-        // codepoint ranges for is_alphabetic / is_uppercase / is_lowercase —
-        // consumed by gen-case-tables.py into stdlib/string_class.almd.
         for (tag, pred) in [
             ("A", (|c: char| c.is_alphabetic()) as fn(char) -> bool),
             ("U", |c: char| c.is_uppercase()),
@@ -33,19 +30,16 @@ fn main() {
         return;
     }
     if mode == "props" {
-        // black-box Cased / Case_Ignorable from str::to_lowercase's Final_Sigma:
-        // lower("Σ"+cp)[0] == σ  ⟺  cp is Cased (a cased char follows Σ)
-        // else lower("Σ"+cp+"A")[0] == σ  ⟺  cp is Case_Ignorable (skipped, A cased)
         for cp in 0u32..0x110000 {
             if let Some(c) = char::from_u32(cp) {
                 let s1: String = format!("A\u{3A3}{}", c).to_lowercase();
                 let second1 = s1.chars().nth(1).unwrap();
                 if second1 == '\u{3C3}' {
-                    println!("C {:X}", cp); // cased (non-final sigma)
+                    println!("C {:X}", cp);
                 } else {
                     let s2: String = format!("A\u{3A3}{}B", c).to_lowercase();
                     if s2.chars().nth(1).unwrap() == '\u{3C3}' {
-                        println!("I {:X}", cp); // case-ignorable (skipped)
+                        println!("I {:X}", cp);
                     }
                 }
             }

@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""Anti-rot gate for the published grammar artifact (docs/grammar/almide.lark).
-
-Three independent checks, all of which must pass:
-
-  LEXICAL PARITY   the keyword/operator tables in the .lark are diffed
-                   token-for-token against crates/almide-syntax/src/lexer.rs.
-                   A keyword added to (or removed from) the lexer without the
-                   artifact following fails here. The DELIBERATELY EXCLUDED
-                   list is checked too: an exclusion must still be a real lexer
-                   token (or it is stale) and must NOT be reachable from the
-                   grammar.
-
-  CORPUS SUPERSET  every .almd in the corpus that the COMPILER's parser accepts
-                   must be accepted by the published grammar. The compiler is
-                   consulted through `almide <file> --emit-ast`, which runs the
-                   lexer + parser and nothing else (a type error still exits 0).
-                   Only the direction "compiler accepts => grammar accepts" is
-                   required: over-acceptance is safe for a decoder, under-
-                   acceptance would make a legal program unrepresentable.
-
-  DISCRIMINATION   every fixture in docs/grammar/negative-fixtures.txt must be
-                   rejected by the grammar AND by the compiler. Without this a
-                   grammar that degenerated into `.*` would pass silently.
-
-Usage: lark-gate.py <repo-root> [corpus-dir …]
-Env:   ALMIDE  path to the almide binary (default: target/release/almide, then
-                $PATH)
-"""
 
 from __future__ import annotations
 
@@ -55,9 +27,6 @@ FIXTURES_REL = "docs/grammar/negative-fixtures.txt"
 LEXER_REL = "crates/almide-syntax/src/lexer.rs"
 
 
-# ── the artifact ────────────────────────────────────────────────────
-
-
 def build_parser(grammar_text: str) -> Lark:
     return Lark(
         grammar_text,
@@ -70,7 +39,6 @@ def build_parser(grammar_text: str) -> Lark:
 
 
 def block(text: str, name: str) -> str:
-    """The region between `BEGIN-<name>` and `END-<name>` marker comments."""
     begin = f"BEGIN-{name}"
     end = f"END-{name}"
     try:
@@ -82,7 +50,6 @@ def block(text: str, name: str) -> str:
 
 
 def lark_literals(region: str) -> set[str]:
-    """Terminal spellings declared in a marker block: `NAME[.prio]: "text"`."""
     out = set()
     for line in region.splitlines():
         line = line.strip()
@@ -96,9 +63,6 @@ def lark_literals(region: str) -> set[str]:
 
 def lark_excluded(region: str) -> set[str]:
     return set(re.findall(r'^//\s*EXCLUDED:\s*"([^"]+)"', region, re.M))
-
-
-# ── the compiler's tables ───────────────────────────────────────────
 
 
 def rust_table(lexer_src: str, decl: str) -> str:
@@ -119,8 +83,6 @@ def lexer_operators(lexer_src: str) -> set[str]:
     return set(re.findall(r'\("((?:[^"\\]|\\.)+)"\s*,\s*TokenType::', tbl))
 
 
-# ── corpus workers ──────────────────────────────────────────────────
-
 _PARSER: Lark | None = None
 
 
@@ -137,20 +99,8 @@ def _try_parse(path_str: str):
     try:
         _PARSER.parse(src)
         return (path_str, None)
-    except Exception as exc:  # lark raises several unrelated exception types
+    except Exception as exc:
         return (path_str, str(exc).splitlines()[0])
-
-
-# ── the corpus memo ──────────────────────────────────────────────────
-# The Earley parse of the ~1,500-file corpus is this gate's whole cost (~5 min
-# on a 4-vCPU runner, the longest step of the always-on checks job). One
-# file's verdict is a pure function of (grammar text, lark version, this
-# script, the file's bytes), so an ACCEPTED verdict is memoized under exactly
-# that key and re-used until any of the four moves. Only acceptance is
-# memoized: a rejected file is re-parsed every run, because its verdict is
-# what the compiler oracle is consulted on. LARK_GATE_CACHE names the memo
-# file; unset means every file is parsed — the no-memo baseline the memoized
-# run must agree with.
 
 
 def memo_key(grammar_text: str) -> str:
@@ -168,7 +118,6 @@ def file_digest(path: Path) -> str:
 
 
 def memo_load(path: Path | None, key: str) -> set[str]:
-    """Accepted-file digests recorded under `key`; empty when absent, unreadable, or keyed elsewhere."""
     if path is None or not path.is_file():
         return set()
     try:
@@ -191,7 +140,6 @@ def memo_store(path: Path | None, key: str, accepted: set[str]) -> None:
 
 
 def parses_with_compiler(almide: str, path: Path) -> bool:
-    """The compiler's PARSE oracle: `--emit-ast` runs lex+parse only."""
     r = subprocess.run(
         [almide, str(path), "--emit-ast"],
         stdout=subprocess.DEVNULL,
@@ -218,9 +166,6 @@ def find_almide(root: Path) -> str:
     return found
 
 
-# ── fixtures ────────────────────────────────────────────────────────
-
-
 def read_fixtures(path: Path) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     name: str | None = None
@@ -232,15 +177,12 @@ def read_fixtures(path: Path) -> list[tuple[str, str]]:
             name = line[4:].strip()
             buf = []
         elif name is None:
-            continue  # header comments
+            continue
         else:
             buf.append(line)
     if name is not None:
         out.append((name, "\n".join(buf).strip("\n") + "\n"))
     return out
-
-
-# ── main ────────────────────────────────────────────────────────────
 
 
 def main() -> int:
@@ -255,7 +197,6 @@ def main() -> int:
 
     errors: list[str] = []
 
-    # ── 1. lexical parity ──
     kw_lark = lark_literals(block(grammar_text, "KEYWORDS"))
     op_lark = lark_literals(block(grammar_text, "OPERATORS"))
     excluded = lark_excluded(block(grammar_text, "EXCLUDED"))
@@ -291,7 +232,6 @@ def main() -> int:
         f"({len(excluded)} deliberately excluded)"
     )
 
-    # ── 2. the grammar must build ──
     t0 = time.time()
     try:
         parser = build_parser(grammar_text)
@@ -302,7 +242,6 @@ def main() -> int:
 
     almide = find_almide(root)
 
-    # ── 3. discrimination: negative fixtures ──
     fixtures = read_fixtures(root / FIXTURES_REL)
     if len(fixtures) < 20:
         errors.append(
@@ -327,7 +266,6 @@ def main() -> int:
                 )
     print(f"discrimination: {len(fixtures)} negative fixtures, all rejected by both")
 
-    # ── 4. corpus superset ──
     files: list[Path] = []
     for d in corpus_dirs:
         files += sorted((root / d).rglob("*.almd"))

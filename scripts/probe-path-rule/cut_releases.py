@@ -1,44 +1,4 @@
 #!/usr/bin/env python3
-"""Propose, per recorded frame, the recorded event each release call is (untrusted: it only
-proposes; proofs/GuardRelease.v's `release_ok` is evaluated by the kernel on what this prints,
-and the kernel finds the calls itself).
-
-  cut_releases.py <module.wasm> <anchors>
-
-The anchor file's `rcfns` line names the rc_inc routine first and the release routines after
-it; its `rc` line holds, per frame (a position among the defined functions), the recorded
-events. An event that may be a release is `d` (a release), `o` (a rebind's release of the old
-block), `m` / `h` (a credit moved into an arm or a routine, released there) or `r` (a slot's
-consume); it names a local (`d3`), a pseudo local (`0xA0000000 | local`: the occupant of the
-cell that local holds; `0xC0000000 | global`), or nothing (`d-`).
-
-For every live call of a release routine, every run of at most WINDOW bytes before it that
-GuardPath's `pdecs` reads (as far as this script can tell) is run as `prun` runs it, and what
-the call is handed is compared with what each local holds there. A run may pass a call of
-another function (that call takes its operands and assigns no local of this function), which
-is how a value put aside before a call is still seen to be the holder's at the release. Calls
-are matched to events: a named event takes a call handed what its name stands for, an unnamed
-one any call; two calls in the two arms of one `if` may take the same event.
-
-Prints, once a module,
-
-  SECTIONS | <type section> | <import section> | <function section>
-
-(the content of each: the kernel makes the table of signatures from them itself, GuardSigs.v's
-`sigs_all`), and per frame with a live release call,
-
-  RELEASE <position> <function> <allocator> <placed>/<calls> | <release routines> | <events> | <certificates> | <body bytes> | <refusal>
-
-<events>: per event that may be a release, in the record's order, the number it names or
-`-`. <certificates>: per call in the order the calls stand, `N<event>:<holder>:<start byte>`
-(holder `L<local>`: what the local holds; `W<local>.<offset>`: the word at that offset of the
-block the local holds, in the memory at the call; `G<global>`; the window is the shortest that
-shows the holder), `F<event>` (an unnamed event), or `?` (no event could be given). <refusal>:
-for a frame with a `?`, calls (their numbers in the order the calls stand) no two of which
-stand in the two arms of one `if` and that, by this script's count, may take fewer events than
-they are: what GuardReleaseNone.v's `release_refused` is asked about (the kernel finds the
-windows and the events itself); or `-`.
-"""
 import os
 import sys
 
@@ -48,16 +8,10 @@ import cut_paths as CP
 import cut_acquires as CA
 
 STOPS = (0x00, 0x0C, 0x0E, 0x0F, 0x12, 0x13)
-# The longest window, in bytes, the frozen rule takes (GuardReleaseNone.v's `release_frame`
-# and `release_refused` are given the same number by release_goals.py): one number for the
-# acquire rule and this one.
 WINDOW = CA.WINDOW
 
 
 def liveness(ins):
-    """As GuardRelease.v's `rel_calls`: an instruction after `unreachable`, a branch that is
-    always taken, a `return` or a tail call in its block is not live, to that block's `else`
-    or `end`."""
     live, top, dead = [True] * len(ins), False, []
     for i, x in enumerate(ins):
         now = dead[-1][1] if dead else top
@@ -79,7 +33,6 @@ def liveness(ins):
 
 
 def sections(b):
-    """The content of each section of a module, by its id (the first of each)."""
     out, p = {}, 8
     while p < len(b):
         sid = b[p]
@@ -90,7 +43,6 @@ def sections(b):
 
 
 def events_of(evs):
-    """The events that may be a release, in order: the number each names, or None."""
     out = []
     for t in evs.split():
         if t[0] in "domhr":
@@ -100,9 +52,6 @@ def events_of(evs):
 
 
 def handed(run, top):
-    """What the call's operand is, as GuardRelease.v's `rheld` would accept it: `L<x>` when
-    local x holds it at the call; `W<x>.<off>` when it is the 32-bit word at `off` of the block
-    local x holds, read from the memory the call finds; `G<g>` global g as the call finds it."""
     out = set()
     now = {x: run.look(x) for x in run.seen}
     for x, t in now.items():
@@ -118,9 +67,6 @@ def handed(run, top):
 
 
 def stands(n, h):
-    """Does the recorded name n stand for holder h (GuardRelease.v's `names`)? A plain name:
-    the local, or a word of the payload of the block it holds (offset 12 or more). The cell
-    pseudo local: that cell's first payload word. The global pseudo local: the global."""
     if n >= CA.GLOBAL_HOLDER:
         return h == f"G{n - CA.GLOBAL_HOLDER}"
     if n >= CA.CELL_HOLDER:
@@ -131,8 +77,6 @@ def stands(n, h):
 
 
 def match(calls, nev, fits, apart):
-    """Each call one event; an event several calls only when every two of them are apart.
-    Returns call -> event for the calls that got one."""
     owner = {}
 
     def augment(a, seen):
@@ -161,10 +105,7 @@ def match(calls, nev, fits, apart):
 
 
 def views(ins, sh, j, alloc, arity):
-    """Every window of at most WINDOW bytes the units before call j make, nearest first:
-    (first instruction, holders the call is handed by that window)."""
     us = CP.units(ins, sh, j, alloc, 200, arity)
-    # the window does not start outside a loop the call stands in
     for n, (first, _, _) in enumerate(us):
         if ins[first].op == 0x03 and sh.end.get(first, -1) >= j:
             us = us[:n]
@@ -189,11 +130,6 @@ def views(ins, sh, j, alloc, arity):
 
 
 def violator(calls, nev, fits, apart, got):
-    """Calls no two of which are apart (the rule gives them different events) that may take
-    fewer events than they are, or None. Grown from a call that got no event: the calls that
-    hold the events it may take, and theirs."""
-    # the plainest refusal: more calls that need events of their own than the record has
-    # events (whatever the kernel's windows show, they can take no more than all of them)
     alone = []
     for c in calls:
         if all(not apart(d, c) for d in alone):
@@ -245,7 +181,6 @@ def main():
         ps, rs = m.types[m.ftype[idx]]
         return len(ps), len(rs)
 
-    # The sections GuardSigs.v's `sigs_all` makes the table of signatures from, once a module.
     secs = sections(m.bytes)
     print(f"SECTIONS | {' '.join(str(b) for b in secs.get(1, b''))} | {' '.join(str(b) for b in secs.get(2, b''))} | "
           f"{' '.join(str(b) for b in secs.get(3, b''))}")
@@ -276,7 +211,6 @@ def main():
             arm[j] = a
 
         def apart(p, q):
-            # p before q: some `if` holds p in its first arm and q in its second
             return any(s == 0 and arm[q].get(o) == 1 for o, s in arm[p].items())
 
         def fits(j, e):
@@ -292,7 +226,6 @@ def main():
             elif evs[got[j]] is None:
                 certs.append(f"F{got[j]}")
             else:
-                # the shortest window that shows a holder the event's name stands for
                 s, hs = next((s, hs) for s, hs in win[j] if any(stands(evs[got[j]], h) for h in hs))
                 h = sorted(h for h in hs if stands(evs[got[j]], h))[0]
                 certs.append(f"N{got[j]}:{h}:{ins[s].at - base}")

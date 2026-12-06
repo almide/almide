@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# _str TWIN RATCHET (#1460 item 2)
-# ================================
-#
-# The stdlib has no `protocol` use, and the bill is the `_str` suffix family:
-# every String-element operation is a hand-written twin of its Int sibling.
-# Whether the stdlib adopts protocols or ratifies the suffix scheme is a mob
-# decision (#1460) — but while it is pending, the NUMBER must not creep: the
-# triage measured 119 on 2026-08-16 and 120 one day later. This ratchet
-# freezes it, shrink-only.
-#
-#   count > baseline  -> FAIL (a new twin needs the mob decision first, or a
-#                        conscious baseline bump in the same PR with why)
-#   count < baseline  -> FAIL as STALE (celebrate: lower the baseline)
 set -euo pipefail
 export LC_ALL=C
 

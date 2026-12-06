@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Negative controls for the toolchain pins gate (#4010). Each case copies the
-# workflows, the embedded engine's Cargo.toml, the pins list and the trusted
-# base ledger into a throwaway tree, changes one thing, and checks the gate's
-# verdict. The real tree is never touched.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
