@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D10 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D11 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D10 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D11 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -51,7 +51,7 @@ With this manifest the build is refused if `shouty` writes a file, and the refus
 
 - A dependency that reaches no capability needs no line.
 - `allow` on the dependency's entry is the spelling the question was put in. The spelling is not ruled apart from that; D2's measurement and Open 5 may change it.
-- A project with no `[permissions]` is not checked, as today. Whether that stays is Open 9.
+- A project with no `[permissions]` was left unchecked by this ruling. D11 takes its dependencies out of that: they are bounded in every project. What is left of the question is Open 9.
 
 **Why.** "Nothing was written, so everything is allowed" is the reading #4101 removed from `allow = []`. A default that grants has to be noticed to be narrowed, and the reader this language is built for does not notice what is absent. Of the tools surveyed, the one whose unit is closest (a component and its dependency components) has the same default.
 
@@ -231,6 +231,16 @@ Not ruled by D10: whether the artifact also states its lists in a form a host ca
 
 **Cost.** The lists and the check are in every artifact that touches a place, and neither their size nor their time has been measured. Judging where an operation ends up is harder inside the artifact than in a host that owns the file system: the artifact sees a path and the runtime follows the links. The falsifier of D9 covers this target as well, and programs written to go round the check are run against a stock runtime, not only the embedded host. Native code and anything linked in after the build are outside it, as D7 says of them.
 
+### D11 — a project's dependencies are bounded whether or not it writes `[permissions]` (○ 2026-12-06)
+
+In every project that has a dependency, a package for which no grant is written reaches nothing. D1 said this of a project that writes `[permissions]`; D11 drops the condition for dependencies, and D2 to D10 apply to them in every project as well.
+
+The application's own code is as before: with no `[permissions]` table it is not checked. Whether that stays is what is left of Open 9.
+
+**Why.** The rulings above reach few projects as they stand. With the table removed, the 0.70.2 check passes a project whose dependency writes a file and reads a system file, with nothing printed. Of the organisation's nine manifests that declare a dependency, two write `[permissions]`, and one of those two writes `native` only; the other seven are bounded by none of D1 to D10. A dependency is someone else's code, and the projects whose authors did not think to write the table are the ones whose dependencies were looked at least.
+
+**Cost.** A project with a dependency that touches the outside is refused, once per package, when the release that implements this is first used on it, and is built again after the command of D4 has written the lines and someone has read them. That is a dialect entry. Expected from the counts already taken, and not measured as such: five of the seven projects have dependencies that reach nothing and build unchanged, and two need lines.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -241,6 +251,7 @@ Not ruled by D10: whether the artifact also states its lists in a form a host ca
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **A project with no `[permissions]` is not checked, its dependencies included** (today). Rejected by D11 for the dependencies.
 - **A stock artifact holds nothing of the manifest, and the runtime's grant is the bound**; the toolchain writes out the grant to pass. Rejected by D10: the bound would be the choice of whoever runs the artifact. Writing out a grant for the runtime is not excluded by D10 and is the rest of Open 17.
 - **The build refuses a manifest with a place when the output is a stock module** (today, for `fs`). Rejected by D10: under D2 it would refuse every program that touches a file or the network.
 - **A place that is not a literal at the call is refused by the build unless the list is `"*"`** (the rule `proc` has for commands). Rejected by D9 for files, hosts and variable names, by the count above; kept for commands.
@@ -270,7 +281,7 @@ Each is a question for the owner. The order is the order they are put.
 6. **Foreign code**: ruled, D7. What stays open is listed there.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function.
-9. **A project with no `[permissions]`**: stays unchecked, or its dependencies are bounded all the same. Measured: with the table removed, the 0.70.2 check passes a project whose dependency writes a file (`No errors found`); of the organisation's nine manifests that declare a dependency, two write `[permissions]`, one of them `native` only.
+9. **A project with no `[permissions]`**: that its dependencies are bounded all the same is ruled, D11. What stays open: whether the application's own code is checked when no table is written (nothing written, nothing allowed), and what that means for a single file run with no manifest.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
 11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
 12. **`Abort` and the stderr write of a panic**: ruled, D8.
