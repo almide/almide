@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D7 on 2026-12-06. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D8 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D7 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D8 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -187,6 +187,18 @@ Not ruled by D7: the spelling in a grant written for another package; whether th
 
 **Cost.** One word covers everything a package's native code does, where the every-kind list at least showed its size. The bound for such a package is Open 15, and D7 does not make it smaller.
 
+### D8 — failing needs no grant; ending with a chosen status does (○ 2026-12-06)
+
+`panic` and a failing `assert*` are charged with no category: not `Abort`, and not `IO.stderr` for the message they write. `process.exit` stays `Abort` and needs a grant. A trap the language defines (an index out of bounds, a division by zero) is charged with nothing, as today.
+
+This amends ADR-0026 D2, which made `Abort` "`panic` / failing `assert*` / `process.exit`" and had `panic` carry `Abort` and `IO.stderr` both. After D8, `Abort` is `process.exit`.
+
+Not ruled by D8: what `@pure` says of a function that can panic (E092 refuses it today, and that is a bound written in code, not a grant); whether "this package can panic" is shown in the report (Open 14); how a failure inside a dependency is kept from taking a whole server down, which is not a permission.
+
+**Why.** A grant cannot keep code from stopping the program, so the kind promised nothing. Measured on the 0.70.2 release: a program granted `IO.stdout` only, with no `Abort` and no `IO.stderr`, was stopped by an index out of bounds, with the message on stderr and exit status 1. What the kind did do is ask for lines: one of the organisation's packages needs a grant only because one of its functions can panic. Ending with a chosen status is another thing. `process.exit(0)` ends a program as a success whatever was left undone, which is how a test run or a CI step is made to look passed, and a failure cannot do that: it exits non-zero and says so. The per-package tool run draws the same line (it lists `process.exit` for a package and does not list a thrown error); a runtime run asks for no permission for either.
+
+**Cost.** A panic's message is text the failing code chooses, and it is written to stderr with no grant: once, after which the program has stopped.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -197,6 +209,7 @@ Not ruled by D7: the spelling in a grant written for another package; whether th
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **A function that can panic needs `Abort` and `IO.stderr`** (ADR-0026 D2, today's check). Rejected by D8. Counting the language's traps as `Abort` too, so that the kind would mean something, was not taken up: nearly every package indexes or divides.
 - **Native code counts as every category** (today's check). Rejected by D7: the list that grants it is the whole program's bound, so it stops judging the application's own code.
 - **Every function of every package is judged** (today's check). It tells the consumer that a dependency holds code that fetches, even when nothing calls it. Rejected by D6, for the reasons above; the telling is left to the report (Open 14).
 - **A package reached through another holds what the package between holds.** Fewer lines, and the manifest names only what the application named. Rejected by D5, for the reason above. A component runtime read for this (not run) hands nothing down by default and everything when a switch is set.
@@ -220,17 +233,17 @@ Each is a question for the owner. The order is the order they are put.
 4. **The same keys for a dependency**: ruled, D2.
 5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file").
 6. **Foreign code**: ruled, D7. What stays open is listed there.
-7. **A value computed at run time**: refused at run time with the message the build would have printed (as `fs` does), or refused at build time unless the value is written in the source (as `proc` does).
+7. **A value computed at run time**: refused at run time with the message the build would have printed (as `fs` does), or refused at build time unless the value is written in the source (as `proc` does). Measured on the organisation's nine packages: no path (0 of 29) and no url (0 of 7) is a literal at the call that uses it; 14 of 21 variable names and 6 of 7 commands are.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function.
 9. **A project with no `[permissions]`**: stays unchecked, or its dependencies are bounded all the same.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
 11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
-12. **`Abort` and the stderr write of a panic**: whether a dependency that can fail an `assert` needs a grant for it.
+12. **`Abort` and the stderr write of a panic**: ruled, D8.
 13. **Stores**: whether naming a `kv` store and using a handle that was passed in are one capability or two, and whether a grant names stores.
 14. **The report**: a per-dependency view in `almide check --effects`, which lists the entry file's functions only. D4 rules the refusal (one per package); the listing asked for when nothing is refused is this question. Since D6, whether a package's code that the program does not reach is shown belongs here too.
 15. **Foreign code inside the bound**: a dependency that brings native code is named and not bounded (D7), so the dependencies that do the most are the ones a grant bounds least. Whether such code can be held to a grant (run where its reach is the host's to give), and what a manifest says of it until then.
 16. **A bound checked twice**: the sets a grant is compared with are inferred by the compiler, and nothing checks the inference. Whether the build writes, per package, a record of what it reaches that a separate checker accepts or rejects, as the ownership witness is checked.
-17. **The artifact carries its grants**: ADR-0026 D3 has a wasm artifact import only what the program reaches. Whether the per-dependency grants and the places travel with the artifact, so that the host that runs it holds it to them without the manifest.
+17. **The artifact carries its grants**: ADR-0026 D3 has a wasm artifact import only what the program reaches. Whether the per-dependency grants and the places travel with the artifact, so that the host that runs it holds it to them without the manifest. Measured: the 0.70.2 build refuses a manifest that writes `fs` when the output is a stock wasm module (`[permissions] fs cannot be carried into a wasm module`), and enforces the list on the native build and on the embedded host. Under D2 every grant of a kind that has a place writes one, so until this is ruled a program that touches a file cannot be built as a stock module.
 18. **A function the program never calls**: ruled, D6. What stays open is listed there.
 19. **Who writes the grant**: ruled, D4.
 
@@ -243,6 +256,8 @@ D2 is withdrawn on the same measure: if more than half of the place lists writte
 D4 is withdrawn if people write past the tool. Over the same manifests: if more than half of the grants written for dependencies are wider than the line the command writes for them (a parent for a leaf, `"*"` for a listed place), the generated line was not the one people could live with, and what it lists or how often it must be rewritten is wrong.
 
 D5 is withdrawn if the separate line says nothing. Over the same manifests: if more than half of the grants written for packages the application does not name equal the grant of the package that brought them in, a grant handed down would have said the same with fewer lines.
+
+D8 is withdrawn if failing is used as a way out: a case in which code moves data out of a program through the message of a panic.
 
 D7 is put behind Open 15 if the word becomes the way round. Over the same manifests: if more than half of the packages that are granted anything are granted a native package, what the manifest bounds is the smaller part of what programs do, and bounding native code comes before anything else here.
 
