@@ -1,0 +1,149 @@
+// @contract: C-132, C-136, C-258
+// #5018: `r.f = v`, `xs[i] = v` and `m[k] = v` write their target after their
+// operands have run, so a write an operand makes to that target is kept.
+type Holder = { buf: Bytes, n: Int }
+
+type Bag = { items: List[Int], n: Int }
+
+type Box = { xs: List[Int], m: Map[String, Int], k: Int }
+
+type Outer = { h: Holder, k: Int }
+
+var gh = Holder { buf: bytes.zeros(4), n: 0 }
+
+var gx = [0]
+
+fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
+  bytes.put_u16_le(out, at, v)
+  at + 2
+}
+
+fn add(mut xs: List[Int], x: Int) -> Int = {
+  list.push(xs, x)
+  list.len(xs)
+}
+
+fn adds(mut xs: List[String], x: String) -> String = {
+  list.push(xs, x)
+  "n${list.len(xs)}"
+}
+
+fn grow(mut m: Map[String, Int], k: String) -> Int = {
+  m[k] = 1
+  map.len(m)
+}
+
+fn growk(mut m: Map[String, Int], k: String) -> String = {
+  m[k] = 1
+  "k${map.len(m)}"
+}
+
+fn touch() -> Int = {
+  gh.buf = bytes.from_list([4, 3, 0, 0])
+  2
+}
+
+effect fn put_e(mut out: Bytes, at: Int, v: Int) -> Result[Int, String] = {
+  bytes.put_u16_le(out, at, v)
+  ok(at + 2)
+}
+
+fn upd(mut h: Holder) -> Unit = {
+  h.n = put(h.buf, 0, 772)
+}
+
+effect fn main() -> Result[Unit, String] = {
+  var a = Holder { buf: bytes.zeros(4), n: 0 }
+  a.n = put(a.buf, 0, 772)
+  println("field = call on another field:        ${a.n} ${bytes.to_list(a.buf)}")
+  var e = Bag { items: [], n: 0 }
+  e.n = add(e.items, 7)
+  println("the same on a List field:             ${e.n} ${e.items}")
+  var f = Holder { buf: bytes.zeros(4), n: 0 }
+  f.n = f.n + put(f.buf, 0, 772)
+  println("the call inside a larger value:       ${f.n} ${bytes.to_list(f.buf)}")
+  var c = Holder { buf: bytes.zeros(4), n: 0 }
+  c.n = if c.n == 0 then put(c.buf, 0, 772)
+  else 0
+  println("the call in an if arm:                ${c.n} ${bytes.to_list(c.buf)}")
+  var d = Holder { buf: bytes.zeros(4), n: 0 }
+  d.n = put_e(d.buf, 0, 772)!
+  println("through an effect fn:                 ${d.n} ${bytes.to_list(d.buf)}")
+  var b = Box { xs: [0], m: ["a": 0], k: 0 }
+  b.k = add(b.xs, 7) + grow(b.m, "b")
+  println("two calls on two fields:              ${b.k} ${b.xs} ${map.len(b.m)}")
+  var g = Holder { buf: bytes.zeros(4), n: 0 }
+  g.n = {
+    bytes.put_u16_le(g.buf, 0, 772)
+    2
+  }
+  println("a block that mutates another field:   ${g.n} ${bytes.to_list(g.buf)}")
+  var h = Holder { buf: bytes.zeros(4), n: 0 }
+  h.n = {
+    h.buf = bytes.from_list([4, 3, 0, 0])
+    2
+  }
+  println("a block that assigns another field:   ${h.n} ${bytes.to_list(h.buf)}")
+  var i = Holder { buf: bytes.zeros(4), n: 0 }
+  i.n = {
+    i = Holder { buf: bytes.from_list([4, 3, 0, 0]), n: 9 }
+    2
+  }
+  println("a block that reassigns the record:    ${i.n} ${bytes.to_list(i.buf)}")
+  gh.n = put(gh.buf, 0, 772)
+  println("a module-level record:                ${gh.n} ${bytes.to_list(gh.buf)}")
+  gh = Holder { buf: bytes.zeros(4), n: 0 }
+  gh.n = touch()
+  println("a callee writes the module's record:  ${gh.n} ${bytes.to_list(gh.buf)}")
+  var k = Holder { buf: bytes.zeros(4), n: 0 }
+  let bump = () => {
+    k.buf = bytes.from_list([4, 3, 0, 0])
+    2
+  }
+  k.n = bump()
+  println("a closure writes the record:          ${k.n} ${bytes.to_list(k.buf)}")
+  var u = Holder { buf: bytes.zeros(4), n: 0 }
+  upd(u)
+  println("inside a mut-parameter fn:            ${u.n} ${bytes.to_list(u.buf)}")
+  var w = Holder { buf: bytes.zeros(8), n: 0 }
+  for j in 0..<3 {
+    w.n = put(w.buf, w.n, 257 * (j + 1))
+  }
+  println("in a loop:                            ${w.n} ${bytes.to_list(w.buf)}")
+  var xs = [0]
+  xs[0] = add(xs, 7)
+  println("element = call on the list:           ${xs}")
+  var ys = [0]
+  ys[add(ys, 7) - 1] = 5
+  println("the index calls on the list:          ${ys}")
+  var ss = ["a"]
+  ss[0] = adds(ss, "x")
+  println("a String element:                     ${ss}")
+  var bs = bytes.zeros(4)
+  bs[0] = put(bs, 1, 772)
+  println("a byte:                               ${bytes.to_list(bs)}")
+  gx[0] = add(gx, 7)
+  println("an element of a module-level list:    ${gx}")
+  var m: Map[String, Int] = ["a": 0]
+  m["a"] = grow(m, "b")
+  println("map entry = call on the map:          ${map.len(m)} ${map.get(m, "a") ?? -1}")
+  var mk: Map[String, Int] = ["a": 0]
+  mk[growk(mk, "b")] = 5
+  println("the key calls on the map:             ${map.len(mk)} ${map.get(mk, "k2") ?? -1}")
+  var o = Outer { h: Holder { buf: bytes.zeros(4), n: 0 }, k: 0 }
+  o.h.n = put(o.h.buf, 0, 772)
+  println("nested field = call on its sibling:   ${o.h.n} ${bytes.to_list(o.h.buf)}")
+  var o2 = Outer { h: Holder { buf: bytes.zeros(4), n: 0 }, k: 0 }
+  o2.k = put(o2.h.buf, 0, 772)
+  println("field = call on a nested field:       ${o2.k} ${bytes.to_list(o2.h.buf)}")
+  var o3 = Box { xs: [0], m: ["a": 0], k: 0 }
+  o3.xs[0] = add(o3.xs, 7)
+  println("element of a list field:              ${o3.xs}")
+  var o4 = Box { xs: [0], m: ["a": 0], k: 0 }
+  o4.m["a"] = grow(o4.m, "b")
+  println("entry of a map field:                 ${map.len(o4.m)} ${map.get(o4.m, "a") ?? -1}")
+  var o5 = Box { xs: [0], m: ["a": 0], k: 0 }
+  o5.xs[add(o5.xs, 7) - 1] = 5
+  println("the index calls on a list field:      ${o5.xs}")
+  ok(())
+}

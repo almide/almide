@@ -1,0 +1,54 @@
+// @contract: C-258, C-132
+// #5020: a variable passed as a plain `Bytes` argument and assigned by a later
+// operand of the same call keeps the later operand's value after the call.
+type Holder = { buf: Bytes, n: Int }
+
+fn pick(src: Bytes, i: Int) -> Int = src[0] + i
+
+fn put(mut out: Bytes, src: Bytes, i: Int) -> Int = {
+  bytes.put_u8(out, 0, src[0] + i)
+  1
+}
+
+fn main() -> Unit = {
+  var src = bytes.from_list([1])
+  let got = pick(src, {
+    src = bytes.from_list([9])
+    1
+  })
+  println("assigned by a later operand:     ${got} ${bytes.to_list(src)}")
+  var s2 = bytes.from_list([1])
+  var out = bytes.zeros(1)
+  let g2 = put(out, s2, {
+    s2 = bytes.from_list([9])
+    1
+  })
+  println("beside a mut parameter:          ${g2} ${bytes.to_list(out)} ${bytes.to_list(s2)}")
+  var h = Holder { buf: bytes.from_list([1]), n: 0 }
+  let g3 = pick(h.buf, {
+    h.buf = bytes.from_list([9])
+    1
+  })
+  println("a Bytes field:                   ${g3} ${bytes.to_list(h.buf)}")
+  var h4 = Holder { buf: bytes.from_list([1]), n: 0 }
+  let g4 = pick(h4.buf, {
+    h4 = Holder { buf: bytes.from_list([9]), n: 5 }
+    1
+  })
+  println("its record reassigned:           ${g4} ${bytes.to_list(h4.buf)} ${h4.n}")
+  var s5 = bytes.from_list([1])
+  var acc = 0
+  for k in 0..<3 {
+    acc = acc + pick(s5, {
+      s5 = bytes.from_list([k + 5])
+      1
+    })
+  }
+  println("in a loop:                       ${acc} ${bytes.to_list(s5)}")
+  var s6 = bytes.from_list([1])
+  let g6 = pick(s6, {
+    bytes.put_u8(s6, 0, 9)
+    1
+  })
+  println("mutated in place by the operand: ${g6} ${bytes.to_list(s6)}")
+}
