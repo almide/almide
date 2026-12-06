@@ -118,7 +118,25 @@ impl Emitter<'_> {
         then: &IrExpr,
         else_: &IrExpr,
     ) -> Result<(), EmitError> {
-        self.lower(cond, Some(BOOL))?;
+        let mut tests = Vec::new();
+        if matches!(else_.kind, IrExprKind::Unit) {
+            crate::equal_run::flatten(cond, &mut tests);
+        }
+        match tests.split_first() {
+            Some((first, rest)) => self.lower_stmt_if_tests(first, rest, cond, then, else_),
+            None => self.lower_stmt_if_tests(cond, &[], cond, then, else_),
+        }
+    }
+
+    fn lower_stmt_if_tests(
+        &mut self,
+        test: &IrExpr,
+        rest: &[&IrExpr],
+        cond: &IrExpr,
+        then: &IrExpr,
+        else_: &IrExpr,
+    ) -> Result<(), EmitError> {
+        self.lower(test, Some(BOOL))?;
         self.f.instructions().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
         if let Some((extra, _)) = self.loop_ctl.as_mut() {
@@ -129,10 +147,14 @@ impl Emitter<'_> {
         let arms = (|| {
             self.witness_branch_arm();
             self.witness_branch_anchor(then_at);
-            self.room_proven = self.proven_room(cond, then);
-            let then_ok = self.lower_stmt_expr(then);
-            self.room_proven = None;
-            then_ok?;
+            if let Some((next, more)) = rest.split_first() {
+                self.lower_stmt_if_tests(next, more, cond, then, else_)?;
+            } else {
+                self.room_proven = self.proven_room(cond, then);
+                let then_ok = self.lower_stmt_expr(then);
+                self.room_proven = None;
+                then_ok?;
+            }
             self.f.instructions().else_();
             let else_at = self.arm_anchor_here();
             self.witness_branch_arm();

@@ -55,17 +55,23 @@ impl Emitter<'_> {
         for &(v, head, _) in &induction {
             self.int_ranges.insert(v, head);
         }
-        self.lower(cond, Some(BOOL))?;
-        self.f.instructions().i32_eqz().br_if(1);
-        self.witness_branch_open();
-        self.witness_branch_arm();
-        self.witness_loop_jump();
-        self.witness_branch_arm();
+        let mut tests = Vec::new();
+        crate::equal_run::flatten(cond, &mut tests);
+        for test in &tests {
+            self.lower(test, Some(BOOL))?;
+            self.f.instructions().i32_eqz().br_if(1);
+            self.witness_branch_open();
+            self.witness_branch_arm();
+            self.witness_loop_jump();
+            self.witness_branch_arm();
+        }
         for &(v, _, in_body) in &induction {
             self.int_ranges.insert(v, in_body);
         }
         self.lower_loop_body(body, false)?;
-        self.witness_branch_close();
+        for _ in &tests {
+            self.witness_branch_close();
+        }
         self.witness_loop_close();
         self.f.instructions().br(0).end().end();
         self.ranges_leave_loop(cond, body);
