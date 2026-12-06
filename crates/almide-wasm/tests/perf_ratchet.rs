@@ -53,7 +53,14 @@
 
 mod harness;
 use harness::run_wasm;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
+
+static ALONE: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn kernel(sort_call: &str, n: usize, rounds: usize) -> String {
     format!(
@@ -109,10 +116,7 @@ fn measure(src: &str) -> f64 {
 }
 
 /// Best-of-5 wall milliseconds for each of two kernels, their runs
-/// INTERLEAVED. The relations of this file run side by side on a runner with
-/// fewer cores than tests; a relation whose two sides sit within a factor of
-/// two of each other cannot afford one side measured during a neighbour's
-/// burst and the other after it (measured: 0.65 alone read 1.11 that way).
+/// INTERLEAVED.
 fn measure_pair(a: &str, b: &str) -> (f64, f64) {
     let (a, b) = (emit(a), emit(b));
     (0..5).fold((f64::INFINITY, f64::INFINITY), |(ta, tb), _| (ta.min(time(&a)), tb.min(time(&b))))
@@ -121,6 +125,7 @@ fn measure_pair(a: &str, b: &str) -> (f64, f64) {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn sort_asymptotic_and_lockstep_relations() {
+    let _alone = alone();
     const N: usize = 4_000;
     const ROUNDS: usize = 200;
     let sorts: &[(&str, String, String)] = &[
@@ -186,6 +191,7 @@ fn index_kernel(n: usize, rounds: usize, store: bool) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn index_store_class_and_store_read_parity() {
+    let _alone = alone();
     const N: usize = 50_000;
     const ROUNDS: usize = 600;
     // R5 asymptotic class at a fixed total of stores: t(4n, r/4) / t(n, r).
@@ -247,6 +253,7 @@ fn short_copy_kernel(len: usize, rounds: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_short_copy_does_not_pay_for_memory_copy() {
+    let _alone = alone();
     const ROUNDS: usize = 12_000_000;
     let (inline, called) = measure_pair(&short_copy_kernel(16, ROUNDS), &short_copy_kernel(17, ROUNDS));
     assert!(inline >= 5.0, "short copy: measured {inline:.1}ms — too fast to gate on, re-size the kernel");
@@ -306,6 +313,7 @@ fn equal_run_kernel(n: usize, rounds: usize, run: bool) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn an_equal_run_takes_eight_bytes_a_step() {
+    let _alone = alone();
     const N: usize = 4096;
     const ROUNDS: usize = 30_000;
     let (wide, narrow) = measure_pair(&equal_run_kernel(N, ROUNDS, true), &equal_run_kernel(N, ROUNDS, false));
@@ -358,6 +366,7 @@ fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_byte_store_in_a_loop_costs_like_a_read() {
+    let _alone = alone();
     const N: usize = 50_000;
     const ROUNDS: usize = 600;
     let (ts, tr) = measure_pair(&byte_kernel(N, ROUNDS, true), &byte_kernel(N, ROUNDS, false));
@@ -425,6 +434,7 @@ fn escape_time_kernel(n: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn timing_runner_carries_no_watchdog_tax() {
+    let _alone = alone();
     let src = escape_time_kernel(1000);
     let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", &src).expect("front");
     let bytes = almide_wasm::emit_program(&ir).expect("emit");
@@ -467,6 +477,7 @@ fn group_by_kernel(n: usize, k: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn group_by_key_count_relation() {
+    let _alone = alone();
     const N: usize = 200_000;
     const K_SMALL: usize = 40;
     const K_BIG: usize = 4_000;
@@ -617,6 +628,7 @@ fn counted_call(bytes: &[u8], name: &str, args: &[wasmtime::Val]) -> (i64, i64) 
 /// losing the accumulator rewrite reads 2 fib(n + 1) - 1.
 #[test]
 fn accumulator_recursion_halves_the_calls() {
+    let _alone = alone();
     let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", ACCUM_SRC).expect("front");
     let (bytes, _) = almide_wasm::emit_library_with_ops(&ir).expect("emit");
     const N: i64 = 25;
@@ -642,6 +654,7 @@ fn accumulator_recursion_halves_the_calls() {
 /// condition, division, an equality bound, subtraction).
 #[test]
 fn accumulator_recursion_preconditions_match_the_fixtures() {
+    let _alone = alone();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/wasm_cross");
     let candidates = |file: &str| -> Vec<(String, bool)> {
         let src = std::fs::read_to_string(root.join(file)).expect("fixture");
