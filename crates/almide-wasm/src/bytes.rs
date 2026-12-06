@@ -120,7 +120,7 @@ impl Emitter<'_> {
         self.lower_arg(d, Some(INT), ArgMode::Borrow)?;
         let hd = self.hold_i64()?;
         self.f.instructions().local_set(hd);
-        self.room_in_loop(b, bh, ih, 1);
+        self.room_at(b, i, bh, ih, 1);
         let mut ins = self.f.instructions();
         ins.if_(BlockType::Result(ValType::I64));
         ins.local_get(bh)
@@ -150,7 +150,7 @@ impl Emitter<'_> {
         self.lower_arg(i, Some(INT), ArgMode::Borrow)?;
         let ih = self.hold_i64()?;
         self.f.instructions().local_set(ih);
-        self.room_in_loop(b, bh, ih, width);
+        self.room_at(b, i, bh, ih, width);
         self.release_i64();
         self.release_i32();
         Ok(Some(Lowered::scalar(BOOL)))

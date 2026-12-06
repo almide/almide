@@ -210,6 +210,7 @@ pub(crate) struct Emitter<'a> {
     /// #4611: integer range facts (int_range.rs) — `Int` locals' known
     /// intervals where the code being lowered runs.
     pub(crate) int_ranges: HashMap<VarId, crate::int_range::Range>,
+    pub(crate) len_floors: HashMap<VarId, i64>,
     /// #4611: the entry ranges a `while` statement hands its loop, keyed
     /// by the address of the loop's condition (int_range.rs).
     pub(crate) loop_entry_ranges: Option<(usize, HashMap<VarId, crate::int_range::Range>)>,

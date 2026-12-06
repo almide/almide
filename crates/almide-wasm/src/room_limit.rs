@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
-use almide_ir::{CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
 
 use crate::bytes_rw::{borrows_buffer, is_scalar_buffer_read, is_scalar_buffer_store, is_window_store};
 use crate::emitter::{Emitter, HOLD_I64_POOL};
@@ -147,6 +147,32 @@ pub(crate) fn stable_windows(cond: Option<&IrExpr>, body: &[IrStmt], keeps: Keep
     scan.windows.into_iter().filter(|(v, _)| !scan.refused.contains(v)).collect()
 }
 
+pub(crate) fn unsettled(stmt: &IrStmt, keeps: Keeps<'_>) -> Option<BTreeSet<VarId>> {
+    let mut scan = Scan::default();
+    scan.visit_stmt(stmt);
+    if scan.opaque {
+        return None;
+    }
+    let mut out = scan.refused;
+    out.extend(scan.handed.iter().filter(|(_, callee, k)| !keeps(callee, *k)).map(|(v, _, _)| *v));
+    Some(out)
+}
+
+fn buffer_measured(e: &IrExpr) -> Option<VarId> {
+    let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &e.kind else { return None };
+    match (module.as_str(), func.as_str(), args.as_slice()) {
+        ("bytes", "len", [IrExpr { kind: IrExprKind::Var { id }, .. }]) => Some(*id),
+        _ => None,
+    }
+}
+
+fn literal(e: &IrExpr) -> Option<i64> {
+    match e.kind {
+        IrExprKind::LitInt { value } => Some(value),
+        _ => None,
+    }
+}
+
 impl Emitter<'_> {
     fn keeps_length(&self, target: &CallTarget, k: usize) -> bool {
         if self.never_returns(target) {
@@ -215,6 +241,63 @@ impl Emitter<'_> {
             _ => None,
         };
         Some([limit(buffers[0])?, limit(buffers[1])?])
+    }
+
+    pub(crate) fn end_floors_in(&mut self, s: &IrStmt) {
+        if self.len_floors.is_empty() {
+            return;
+        }
+        let ended = unsettled(s, &|t, k| self.keeps_length(t, k));
+        match ended {
+            Some(vars) => self.len_floors.retain(|v, _| !vars.contains(v)),
+            None => self.len_floors.clear(),
+        }
+    }
+
+    fn floor_of(&self, cond: &IrExpr) -> Option<(VarId, i64)> {
+        let IrExprKind::BinOp { op, left, right } = &cond.kind else { return None };
+        let (v, n) = match op {
+            BinOp::Gte => (buffer_measured(left)?, literal(right)?),
+            BinOp::Gt => (buffer_measured(left)?, literal(right)?.checked_add(1)?),
+            BinOp::Lte => (buffer_measured(right)?, literal(left)?),
+            BinOp::Lt => (buffer_measured(right)?, literal(left)?.checked_add(1)?),
+            _ => return None,
+        };
+        let buffer = self.locals.get(&v).is_some_and(|&(_, t)| t == crate::bytes::BYTES) && !self.cells.contains(&v);
+        buffer.then_some((v, n))
+    }
+
+    pub(crate) fn learn_floor(&mut self, s: &IrStmt) {
+        if let IrStmtKind::Guard { cond, .. } = &s.kind
+            && let Some((v, n)) = self.floor_of(cond)
+        {
+            let floor = self.len_floors.entry(v).or_insert(n);
+            *floor = (*floor).max(n);
+        }
+    }
+
+    pub(crate) fn drop_floors_of(&mut self, stmts: &[IrStmt]) {
+        for s in stmts {
+            if let IrStmtKind::Guard { cond, .. } = &s.kind
+                && let Some((v, _)) = self.floor_of(cond)
+            {
+                self.len_floors.remove(&v);
+            }
+        }
+    }
+
+    fn room_free(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
+        let IrExprKind::Var { id } = b.kind else { return false };
+        let Some(&floor) = self.len_floors.get(&id) else { return false };
+        self.int_range(pos).is_some_and(|(lo, hi)| lo >= 0 && hi <= floor - i64::from(width))
+    }
+
+    pub(crate) fn room_at(&mut self, b: &IrExpr, pos: &IrExpr, bh: u32, ih: u32, width: u8) {
+        if self.room_free(b, pos, width) {
+            self.f.instructions().i32_const(1);
+        } else {
+            self.room_in_loop(b, bh, ih, width);
+        }
     }
 
     pub(crate) fn room_in_loop(&mut self, b: &IrExpr, bh: u32, ih: u32, width: u8) {

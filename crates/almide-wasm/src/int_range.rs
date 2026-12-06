@@ -43,7 +43,7 @@
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
-use almide_ir::{BinOp, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
 use almide_types::types::Ty;
 
 use crate::emitter::Emitter;
@@ -147,7 +147,17 @@ impl Emitter<'_> {
         }
         match &e.kind {
             IrExprKind::LitInt { value } => Some((i128::from(*value), i128::from(*value))),
-            IrExprKind::Var { id } => self.int_ranges.get(id).map(|&(lo, hi)| (i128::from(lo), i128::from(hi))),
+            IrExprKind::Var { id } => match self.int_ranges.get(id) {
+                Some(&(lo, hi)) => Some((i128::from(lo), i128::from(hi))),
+                None if !self.locals.contains_key(id) => {
+                    self.global_constants.get(&(self.var_space, *id)).map(|&v| (i128::from(v.min(0)), i128::from(v.max(0))))
+                }
+                None => None,
+            },
+            IrExprKind::IndexAccess { object, .. } if object.ty == Ty::Bytes => Some((0, 255)),
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } if module.as_str() == "int" => {
+                self.bit_range(func.as_str(), args)
+            }
             IrExprKind::BinOp { op, left, right } => {
                 let (a, b) = self.range128(left)?;
                 match op {
@@ -185,6 +195,40 @@ impl Emitter<'_> {
         }
     }
 
+    fn bit_range(&self, func: &str, args: &[IrExpr]) -> Option<(i128, i128)> {
+        let [a, b] = args else { return None };
+        let by = lit(b).filter(|k| (0..=63).contains(k));
+        match func {
+            "band" => {
+                let cap = |e: &IrExpr| self.range128(e).filter(|(lo, _)| *lo >= 0).map(|(_, hi)| hi);
+                match (cap(a), cap(b)) {
+                    (Some(x), Some(y)) => Some((0, x.min(y))),
+                    (Some(x), None) | (None, Some(x)) => Some((0, x)),
+                    (None, None) => None,
+                }
+            }
+            "bshr_logical" => {
+                let k = by?;
+                match self.range128(a).filter(|(lo, _)| *lo >= 0) {
+                    Some((lo, hi)) => Some((lo >> k, hi >> k)),
+                    None if k >= 1 => Some((0, (1i128 << (64 - k)) - 1)),
+                    None => None,
+                }
+            }
+            "bshr" => {
+                let k = by?;
+                let (lo, hi) = self.range128(a)?;
+                Some((lo >> k, hi >> k))
+            }
+            "bshl" => {
+                let k = by?;
+                let (lo, hi) = self.range128(a)?;
+                fits(lo << k, hi << k)
+            }
+            _ => None,
+        }
+    }
+
     /// `e` is provably `>= 0`.
     pub(crate) fn int_nonneg(&self, e: &IrExpr) -> bool {
         self.int_range(e).is_some_and(|(lo, _)| lo >= 0)
@@ -209,6 +253,7 @@ impl Emitter<'_> {
         for v in nested_assigned(s) {
             self.int_ranges.remove(&v);
         }
+        self.end_floors_in(s);
     }
 
     /// After statement `s` was lowered: forget what it assigned, then learn
@@ -226,6 +271,8 @@ impl Emitter<'_> {
         if let Some((v, r)) = learned {
             self.int_ranges.insert(v, r);
         }
+        self.end_floors_in(s);
+        self.learn_floor(s);
     }
 
     /// A statement list ended: what it assigned is forgotten, so no fact
@@ -234,6 +281,7 @@ impl Emitter<'_> {
         for v in assigned_in(stmts) {
             self.int_ranges.remove(&v);
         }
+        self.drop_floors_of(stmts);
     }
 
     /// `lower_while`'s first act: take the entry ranges the statement hook

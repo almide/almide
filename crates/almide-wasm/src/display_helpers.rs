@@ -219,6 +219,7 @@ pub(crate) fn build_helper_body(
             bounds_facts: None,
             payload_ptrs: HashMap::new(),
             int_ranges: HashMap::new(),
+            len_floors: HashMap::new(),
             loop_entry_ranges: None,
             in_tail: false,
             try_see_through: false,

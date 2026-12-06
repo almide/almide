@@ -222,7 +222,7 @@ impl Emitter<'_> {
         if proven {
             self.f.instructions().i32_const(1);
         } else {
-            self.room_in_loop(b, bh, ih, width);
+            self.room_at(b, pos, bh, ih, width);
         }
         let mut i = self.f.instructions();
         i.if_(BlockType::Result(ValType::I64));
@@ -337,7 +337,7 @@ impl Emitter<'_> {
         let ha = self.hold_i32()?;
         self.f.instructions().local_set(hv);
         if !proven {
-            self.room_in_loop(b, bh, ih, width);
+            self.room_at(b, pos, bh, ih, width);
             self.f.instructions().if_(BlockType::Empty);
         }
         let mut i = self.f.instructions();
