@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 on 2026-12-06. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 and D5 on 2026-12-06. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D4 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D5 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -131,6 +131,18 @@ Not ruled by D4: the command's name and the form of the refusal (both are measur
 
 **Cost.** A line that a command writes can be accepted without being read. Three parts of the ruling stand against that: the command never widens (no parent, no `"*"`), the refusal shows a path for what it lists, and a build never writes, so every grant in a repository was put there by a run someone chose to make and shows in a diff. What the build must newly do is read the places written in the source; today it derives the kind only.
 
+### D5 — a package reached through another is granted by the root manifest, and no grant is handed down (○ 2026-12-06)
+
+A package the application does not name, one that came in as the dependency of a dependency, is granted where the others are: in the manifest of the project being built. With nothing written for it there it reaches nothing, as D1 says of a dependency the application names. The grant of the package that depends on it is not handed down to it.
+
+D1 stops a grant at the first step, from the application to its dependency. D5 is the same rule at every further step. Under D3 the package between is still charged with what it reaches through the one below, so both are granted, each for itself, and under D4 the command writes both lines.
+
+Not ruled by D5: how a package the root's `[dependencies]` does not list is named and where its line is written (whether every grant moves to one table, or only these); what is written when two versions of one package are in the program; whether the package between may state what it asks for the one below (Open 10).
+
+**Why.** A package reached through another is the one the application's author chose least. A grant handed down would give it the most: everything its parent holds, with no line of its own, so that it could widen inside what its parent holds (a file-reading helper of a package that also fetches begins to fetch) and nothing in the manifest would change. The count of one tree in common use says how much would go unwritten: of 89 packages, 16 touch files, the network, processes or the environment, and 12 of those 16 the application never named. It also says the list stays short: 73 of the 89 need no line, and under D1 the absence of a line is itself checked. The tool run that separates packages names such a package in the root's policy file and nowhere else; the one grant Almide has per dependency today (`[permissions] native`) already names a package reached through another in the root manifest.
+
+**Cost.** A package that changes one of its own dependencies for another that touches the outside changes the manifest of every program that uses it. That is the event the line exists to show.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -141,10 +153,12 @@ Not ruled by D4: the command's name and the form of the refusal (both are measur
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **A package reached through another holds what the package between holds.** Fewer lines, and the manifest names only what the application named. Rejected by D5, for the reason above. A component runtime read for this (not run) hands nothing down by default and everything when a switch is set.
 
 ## Consequences
 
 - Adding a dependency that performs any effect is a manifest edit. The command writes it (D4), and reading that edit is the review.
+- The manifest lists every package of the program that touches the outside, at any depth (D5). A package it does not list has been checked to reach nothing.
 - A manifest states every place its program may touch, or states `"*"`. A search for `"*"` finds every unbounded grant of a project and of its dependencies.
 - A grant for a dependency that brings native code lists every category, and grows when a category is added: the dialect entry of 2026-12-03 for `KV` already asks this of a project's own `allow`. Open 6.
 - `[permissions] native` and a dependency's grant say two things about one package (it may bring foreign code; it may use these categories). Both stay required until Open 6 is ruled.
@@ -154,7 +168,7 @@ Not ruled by D4: the command's name and the form of the refusal (both are measur
 Each is a question for the owner. The order is the order they are put.
 
 1. **What is charged to a dependency**: ruled, D3.
-2. **A dependency of a dependency**: named by the root manifest (as `[permissions] native` names a package by its origin), or handed down by the dependency between.
+2. **A dependency of a dependency**: ruled, D5. What stays open is listed there.
 3. **Places**: ruled, D2. What stays open is listed there.
 4. **The same keys for a dependency**: ruled, D2.
 5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file").
@@ -180,6 +194,8 @@ D1 is withdrawn if the refusal is answered by copying. Measured over the organis
 D2 is withdrawn on the same measure: if more than half of the place lists written are `"*"`, the rule produced a ritual line, and what a place can say is too little for what programs do.
 
 D4 is withdrawn if people write past the tool. Over the same manifests: if more than half of the grants written for dependencies are wider than the line the command writes for them (a parent for a leaf, `"*"` for a listed place), the generated line was not the one people could live with, and what it lists or how often it must be rewritten is wrong.
+
+D5 is withdrawn if the separate line says nothing. Over the same manifests: if more than half of the grants written for packages the application does not name equal the grant of the package that brought them in, a grant handed down would have said the same with fewer lines.
 
 ## References
 
