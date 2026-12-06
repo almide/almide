@@ -431,7 +431,7 @@
 3170	spec/wasm_cross/io_write_raw_bytes.almd
 35715	spec/wasm_cross/json_get_int_float.almd
 37043	spec/wasm_cross/json_gltf_walk.almd
-48345	spec/wasm_cross/json_many_keys.almd
+48688	spec/wasm_cross/json_many_keys.almd
 34450	spec/wasm_cross/json_number_unicode.almd
 31205	spec/wasm_cross/json_parse_astral_before_u_escape.almd
 32193	spec/wasm_cross/json_parse_depth_bound.almd
