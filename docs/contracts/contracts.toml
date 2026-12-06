@@ -4598,6 +4598,7 @@ since     = "0.62.0"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/int_bit_family.almd", class = "fixture" },
+  { path = "spec/wasm_cross/int_bit_counts_every_position.almd", class = "fixture" },
   { path = "spec/wasm_cross/checked_conversion_exact_bounds.almd", class = "fixture" },
 ]
 [[contract]]
