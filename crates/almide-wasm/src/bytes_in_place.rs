@@ -99,7 +99,20 @@ impl Emitter<'_> {
                 i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u();
             };
             let long = em.work.helper(crate::work::Helper::WindowMove);
+            let fixed = crate::bytes_copy::fixed_span(s, e);
             let mut i = em.f.instructions();
+            if let Some(l) = fixed {
+                i.local_get(hs).local_get(hd).i64_or().i64_const(0).i64_ge_s();
+                i.local_get(hs);
+                len(&mut i);
+                i.i64_const(l).i64_sub().i64_le_s().i32_and();
+                i.local_get(hd);
+                len(&mut i);
+                i.i64_const(l).i64_sub().i64_le_s().i32_and();
+                i.if_(wasm_encoder::BlockType::Empty);
+                crate::bytes_copy::emit_fixed_move(&mut i, &|i| window(i, hd), &|i| window(i, hs), l as u64);
+                i.else_();
+            }
             // e = min_u(e, len)
             i.local_get(he);
             len(&mut i);
@@ -128,6 +141,9 @@ impl Emitter<'_> {
                 long,
             );
             i.end();
+            if fixed.is_some() {
+                i.end();
+            }
             for _ in held {
                 em.release_i64();
             }

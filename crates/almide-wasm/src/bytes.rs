@@ -630,8 +630,30 @@ impl Emitter<'_> {
                 self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
                 let hn = self.hold_i64()?;
                 let hl = self.hold_i32()?;
+                let fixed = crate::bytes_copy::fixed_len(n);
                 let mut i = self.f.instructions();
                 i.local_set(hn);
+                if let Some(l) = fixed {
+                    i.local_get(hdo).local_get(hso).i64_or().i64_const(0).i64_ge_s();
+                    i.local_get(hdo);
+                    i.local_get(dh).i32_load(len_memarg()).i64_extend_i32_u().i64_const(l).i64_sub();
+                    i.i64_le_s().i32_and();
+                    i.local_get(hso);
+                    i.local_get(sh).i32_load(len_memarg()).i64_extend_i32_u().i64_const(l).i64_sub();
+                    i.i64_le_s().i32_and();
+                    i.if_(BlockType::Empty);
+                    crate::bytes_copy::emit_fixed_move(
+                        &mut i,
+                        &|i| {
+                            i.local_get(dh).local_get(hdo).i32_wrap_i64().i32_add();
+                        },
+                        &|i| {
+                            i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add();
+                        },
+                        l as u64,
+                    );
+                    i.else_();
+                }
                 // in-range offsets? (usize-wrap: negative = huge = miss)
                 i.local_get(hdo).i64_const(0).i64_ge_s();
                 i.local_get(hdo);
@@ -690,6 +712,9 @@ impl Emitter<'_> {
                     self.work.helper(crate::work::Helper::WindowMove),
                 );
                 i.end();
+                if fixed.is_some() {
+                    i.end();
+                }
                 i.local_get(dh);
                 let _ = i;
                 self.emit_bytes_writeback(&recv)?;

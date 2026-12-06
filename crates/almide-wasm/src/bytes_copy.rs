@@ -152,6 +152,81 @@ pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: P
     i.end();
 }
 
+pub(crate) const FIXED_MAX: i64 = 16;
+
+pub(crate) fn fixed_len(n: &almide_ir::IrExpr) -> Option<i64> {
+    match &n.kind {
+        almide_ir::IrExprKind::LitInt { value } if (1..=FIXED_MAX).contains(value) => Some(*value),
+        _ => None,
+    }
+}
+
+pub(crate) fn fixed_span(start: &almide_ir::IrExpr, end: &almide_ir::IrExpr) -> Option<i64> {
+    use almide_ir::{BinOp, IrExprKind};
+    let IrExprKind::Var { id } = &start.kind else { return None };
+    let IrExprKind::BinOp { op: BinOp::AddInt, left, right } = &end.kind else { return None };
+    let same = |e: &almide_ir::IrExpr| matches!(&e.kind, IrExprKind::Var { id: other } if other == id);
+    if same(left) {
+        fixed_len(right)
+    } else if same(right) {
+        fixed_len(left)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn emit_fixed_move(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, n: u64) {
+    let pair = |i: &mut InstructionSink<'_>, w: u64| {
+        let (head, tail) = (at(PAYLOAD), at(PAYLOAD + n - w));
+        dst(i);
+        src(i);
+        if w == 8 {
+            i.i64_load(head);
+        } else {
+            i.i32_load(head);
+        }
+        dst(i);
+        src(i);
+        if w == 8 {
+            i.i64_load(tail).i64_store(tail).i64_store(head);
+        } else {
+            i.i32_load(tail).i32_store(tail).i32_store(head);
+        }
+    };
+    match n {
+        16 => {
+            dst(i);
+            src(i);
+            i.v128_load(at(PAYLOAD)).v128_store(at(PAYLOAD));
+        }
+        8 => {
+            dst(i);
+            src(i);
+            i.i64_load(at(PAYLOAD)).i64_store(at(PAYLOAD));
+        }
+        9..=15 => pair(i, 8),
+        4 => {
+            dst(i);
+            src(i);
+            i.i32_load(at(PAYLOAD)).i32_store(at(PAYLOAD));
+        }
+        5..=7 => pair(i, 4),
+        _ => {
+            let (first, mid, last) = (at(PAYLOAD), at(PAYLOAD + n / 2), at(PAYLOAD + n - 1));
+            dst(i);
+            src(i);
+            i.i32_load8_u(first);
+            dst(i);
+            src(i);
+            i.i32_load8_u(mid);
+            dst(i);
+            src(i);
+            i.i32_load8_u(last);
+            i.i32_store8(last).i32_store8(mid).i32_store8(first);
+        }
+    }
+}
+
 /// `$move(dst, src, n)`: move `n` bytes between two payload addresses, for
 /// the `17 <= n <= 128` that `emit_exact_copy` hands it — never fewer, since
 /// a tier reaches back 16 bytes from `n`, and never more, since the last
