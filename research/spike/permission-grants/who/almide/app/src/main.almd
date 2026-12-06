@@ -1,0 +1,7 @@
+import fs
+import shouty
+
+effect fn main() -> Unit = {
+  fs.write_text("app.txt", "x")!
+  println(shouty.shout("hi")!)
+}

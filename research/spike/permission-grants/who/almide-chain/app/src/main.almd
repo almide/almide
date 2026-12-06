@@ -1,0 +1,5 @@
+import textkit
+
+effect fn main() -> Unit = {
+  println(textkit.shout("hi")!)
+}

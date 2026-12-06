@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""Turn cut_views.py output into Rocq files.
-
-  view_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
-
-Per `GLOBAL` line: <work>/W_<n>.v (`Example c : rebinders_closed <g> [the functions that may
-rebind it] <ind> [the table's functions] [(function, [body]); ...] = true.`), every defined
-function of the module given. Per `VIEW` line: <work>/V_<n>.v (`Example c : views_ok <alloc>
-<g> [the functions that may rebind it] <ind> [body] = true.`), and <work>/C_<n>.v, the
-kernel's own count of the calls that may rebind g in that body (`rebind_points ... = <the
-count the cutter printed>`). <work>/index.tsv has one line per statement:
-
-  <goal> <label> <closed | views | count> <position or -> <function or -> <g> <calls that may rebind g, or the functions listed>
-"""
 import sys
 
 HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardAcquire GuardView.\n"

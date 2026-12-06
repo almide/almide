@@ -1,46 +1,4 @@
 #!/usr/bin/env bash
-# ALS PIN GATE — the two-PR order, made mechanical (almide/als #60, second half).
-#
-# almide/als (the judge) holds the normative contract ledger; CONTRIBUTING
-# there promises that a contract enters the judge BEFORE the implementation
-# claims it. Between 2026-08-25 and 2026-09-06 that order lapsed 26 times
-# (C-322..C-347 were minted here first) and the judge's verdict went stale.
-# This gate is the reverse of the judge's `check-contracts.sh --impl-root`:
-#
-#   every `id = "C-NNN"` in docs/contracts/contracts.toml must exist in the
-#   judge's docs/contracts/contracts.toml AT THE PINNED COMMIT
-#   (proofs/als-pin.txt) — an id the judge has not seen is refused.
-#
-# #2403 adds the second half of the same promise. An id is not a contract; the
-# `statement` is. For a year the gate compared ids only, so seven contracts
-# (C-004 / C-053 / C-076 / C-197 / C-215 / C-237 / C-273, 14,332 bytes) grew
-# normative text here that the judge never received, and every gate in both
-# repos stayed green. Now, for every shared id, the `statement` and `title`
-# values must be BYTE-IDENTICAL to the judge's at the pin. A drift is refused
-# and named, with the first differing window of each side, and with the
-# direction when it is a pure extension (one side's text is a prefix of the
-# other's):
-#
-#   almide ahead — this tree has text the judge lacks: land it in almide/als
-#                  first (the judge is normative), then advance the pin.
-#   als ahead    — the judge has text this tree lacks: the normal in-flight
-#                  state between an als merge and the implementation PR. It is
-#                  tolerated ONLY when the id is listed in proofs/als-ahead.txt
-#                  (one id per line, with the als PR that carries the text).
-#                  That list is shrink-only: an entry whose id no longer drifts
-#                  is stale and fails the gate, so the list cannot accumulate.
-#
-# Advancing the pin is its own change, after the als PR carrying the new id
-# (or the new wording) has merged; the pin never moves in the PR that mints it.
-#
-#   bash scripts/check-als-pin.sh            # gate (CI `checks` job)
-#   ALS_LEDGER=<path> bash scripts/check-als-pin.sh   # offline: judge ledger from a file
-#   ALS_AHEAD=<path>  ...                     # the allowance list from a file (negative controls)
-#
-# Exit 0 = every id is judge-known and every shared statement/title is
-# byte-identical (or listed as als-ahead); 1 = a violation; 2 = environment
-# (the judge ledger could not be fetched — CI treats that as red too, since a
-# gate that cannot look is not a gate).
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.." || exit 2
@@ -83,14 +41,7 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-# ---------------------------------------------------------------------------
-# Phantom ids (#2403, item 4). Real ids are three digits (C-001..), so a
-# four-or-more-digit `C-NNNN` anywhere in either ledger is a LINE NUMBER
-# wearing a contract's clothes — the `C-1063` that started this issue was the
-# line of C-076's title. The token must start at a boundary: `RFC-7386` (JSON
-# Merge Patch) contains `C-7386` and is a citation, not a defect.
-# ---------------------------------------------------------------------------
-phantoms() { # label file -> "label:line<TAB>text" per hit
+phantoms() {
   grep -nE '(^|[^A-Za-z0-9_-])C-[0-9]{4,}' "$2" | sed -E "s|^([0-9]+):|$1:\1	|" || true
 }
 phantom_hits="$(phantoms "$LEDGER" "$LEDGER"; phantoms "judge@${pin:0:7}" "$tmp")"
@@ -103,14 +54,7 @@ if [ -n "$phantom_hits" ]; then
   exit 1
 fi
 
-# ---------------------------------------------------------------------------
-# Statement / title parity (#2403). The ledger schema is flat TOML, one scalar
-# per line (see its header), so `<id>|<key>\t<raw value>` is the whole record:
-# the value is the line's text after `key =`, untouched — a changed quote, a
-# trailing space, an escaped character all count, because the judge's copy is
-# what is normative and "equal enough" is how the seven drifted.
-# ---------------------------------------------------------------------------
-fields() { # ledger -> "<id>|<key>\t<value>" sorted, one line per (id, key)
+fields() {
   awk '
     /^[[:space:]]*\[\[contract\]\]/ { id = "" ; next }
     /^[[:space:]]*id[[:space:]]*=[[:space:]]*"C-[0-9]+"/ { match($0, /C-[0-9]+/); id = substr($0, RSTART, RLENGTH); next }
@@ -123,13 +67,10 @@ fields() { # ledger -> "<id>|<key>\t<value>" sorted, one line per (id, key)
 }
 fields "$LEDGER" >"$work/ours.tsv"
 fields "$tmp"    >"$work/judge.tsv"
-# Only shared keys are compared; an id the judge lacks was refused above, and an
-# id only the judge has is the als-first window before the implementation PR.
 join -t "$(printf '\t')" -j1 "$work/ours.tsv" "$work/judge.tsv" \
   | awk -F'\t' '$2 != $3 { print $1 }' >"$work/drift.txt"
 n_shared="$(join -t "$(printf '\t')" -j1 "$work/ours.tsv" "$work/judge.tsv" | wc -l | tr -d ' ')"
 
-# The als-ahead allowance: `C-NNN  <als PR / reason>` lines, comments and blanks ignored.
 allowed=""
 if [ -f "$AHEAD_FILE" ]; then
   allowed="$(grep -vE '^\s*(#|$)' "$AHEAD_FILE" | awk '{print $1}' | sort -u)"
@@ -140,21 +81,19 @@ if [ -f "$AHEAD_FILE" ]; then
   fi
 fi
 
-window() { # value byte-offset -> a short quoted window around the offset
+window() {
   local v="$1" at="$2" from
   from=$(( at > 24 ? at - 24 : 0 ))
   printf '%s' "${v:$from:80}"
 }
-first_diff() { # a b -> 0-based offset of the first differing byte
+first_diff() {
   local a="$1" b="$2" i=0 n
   n=${#a}
   [ ${#b} -lt "$n" ] && n=${#b}
   while [ "$i" -lt "$n" ] && [ "${a:$i:1}" = "${b:$i:1}" ]; do i=$((i + 1)); done
   echo "$i"
 }
-# The prefix test ignores the closing quote of the TOML string, so a value
-# that only ADDS sentences reads as an extension rather than a divergence.
-extends() { # longer shorter -> 0 iff `longer` is `shorter` plus text at its end
+extends() {
   local l="${1%\"}" s="${2%\"}"
   [ ${#l} -gt ${#s} ] && [ "${l:0:${#s}}" = "$s" ]
 }
@@ -180,8 +119,6 @@ while IFS= read -r key; do
   fi
   case "$seen_ids" in *"$id "*) ;; *) seen_ids="$seen_ids$id ";; esac
   if grep -qxF "$id" <<<"$allowed"; then
-    # The allowance covers the judge being ahead and nothing else: text HERE
-    # that the judge lacks is never in flight, whatever the list says.
     if extends "$j" "$o"; then
       echo "als-pin: $id.$field differs at byte $at — $direction — listed in $AHEAD_FILE, tolerated"
       n_ahead_ok=$((n_ahead_ok + 1))
@@ -196,8 +133,6 @@ while IFS= read -r key; do
   violations=$((violations + 1))
 done <"$work/drift.txt"
 
-# Shrink-only: an allowance whose id no longer drifts (the implementation PR
-# landed, or the pin caught up) must be removed, or the list becomes a blanket.
 stale=0
 for id in $allowed; do
   if ! grep -qE "^$id\|" "$work/drift.txt"; then

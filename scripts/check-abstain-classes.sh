@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Aviation-quality Stage 2: the abstain-classification gate + the 3-way
-# coverage meter.
-#
-# Every abstain reason in crates/almide-interp/interp-abstain-ledger.txt must
-# match exactly one class pattern in interp-abstain-classes.toml (first match
-# wins) — a NEW abstain reason without a class fails, so the executable-spec
-# boundary can never grow unclassified. Prints the coverage arithmetic an
-# auditor reads: voting fixtures / corpus, and the near-horizon target
-# (voting + BRIDGEABLE). With --update, appends a dated row to
-# research/benchmark/three-way/README.md.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -22,7 +12,7 @@ root, flag = sys.argv[1], sys.argv[2]
 ledger = f"{root}/crates/almide-interp/interp-abstain-ledger.txt"
 classes_p = f"{root}/crates/almide-interp/interp-abstain-classes.toml"
 
-classes = []  # (name, [patterns]) in file order
+classes = []
 name = None
 for raw in open(classes_p, encoding="utf-8"):
     line = raw.strip()
@@ -34,12 +24,6 @@ for raw in open(classes_p, encoding="utf-8"):
     if m and classes:
         classes[-1][1].append(m.group(1))
 
-# The class vocabulary is PINNED (#1244 burn-down: the first negative probe
-# renamed HEAP_BOUNDARY to a bogus class and the gate stayed green — the
-# breakdown printed the bogus name and the near-horizon arithmetic, which
-# reads BRIDGEABLE BY NAME, would silently miscount on any canonical-name
-# drift). A new class is a deliberate taxonomy change: add it HERE and in
-# the toml in the same PR.
 VOCAB = {"HEAP_BOUNDARY", "BRIDGEABLE"}
 bad = [n for n, _ in classes if n not in VOCAB]
 dupes = {n for n, _ in classes if [x for x, _ in classes].count(n) > 1}

@@ -1,33 +1,4 @@
 #!/usr/bin/env python3
-"""Cut the paths of a module: for every load, store, `memory.copy` and `memory.fill`, the
-longest run of the function's bytes before it that proofs/GuardPath.v's `pdec` reads
-(untrusted: it only proposes; the kernel decodes the bytes again and proves or does not prove
-each statement).
-
-  cut_paths.py <module.wasm> <allocator index or -> [--max <instructions>] [--only <function>]
-
-The allocator index is the anchor file's `alloc` line: a path may call that function and no
-other. Prints, per access,
-
-  ACCESS <function> <instruction> <kind> <allocator> <signature> <first> | <written> | <read> | <bytes> | <rest> | <events>
-
-<kind> is load, store, copy or fill; <signature> is a hash of the access and the eight
-instructions before it (to find the same access in another build of the same source); <first>
-is the instruction the path starts at;
-<written> and <read> are the cutter's guesses at the block each range lies in, zero or more of
-`L<local>.<v>` (the block that local holds at the access, by the length word in memory number
-v) and `F<k>` (the block allocation number k returned), `-` for no guess, `.` for a range the
-access does not have, `h` for an access to a block's first twelve bytes (not this rule's).
-<rest> is the bytes after the access up to the `end` of the outermost loop the path entered
-(`-` when it entered none). <events> is what may have written memory on the way, each as
-`<v>:<what><instruction>`: memory has number v after it; `a` a call of the allocator, `w` a
-store or a bulk write, `x` anything else that may write (another call, `memory.grow`,
-`memory.init`); the ones inside a block the path passes or a loop it enters all carry the
-number that block or loop gives memory. A statement about a length word in memory v is about
-the access's memory only if every `w` with a larger number is itself proved to lie in a
-block's payload and no `x` has a larger number. An access with no path is
-`NOPATH <function> <instruction> <kind>`.
-"""
 import hashlib
 import os
 import sys
@@ -51,7 +22,6 @@ def is_bin(op):
 
 
 def arm_ok(x):
-    """An instruction GuardWindow's `darm` reads inside an aborting arm."""
     return x.op in (0x41, 0x42, 0x10, 0x1A) or 0x20 <= x.op <= 0x24 or is_un(x.op) or is_bin(x.op) \
         or 0x28 <= x.op <= 0x3E
 
@@ -61,7 +31,6 @@ def bt_ok(x):
 
 
 class Shape:
-    """Where each block of a function body closes."""
 
     def __init__(self, ins):
         self.end, self.els, self.opener = {}, {}, {}
@@ -80,8 +49,6 @@ class Shape:
 
 
 def aborting(ins, i):
-    """`ins[i]` is `if` with no result: the index of its `end` when the arm is
-    `... unreachable end` with only instructions `darm` reads, else None."""
     if ins[i].imm != 0x40:
         return None
     k = i + 1
@@ -93,9 +60,6 @@ def aborting(ins, i):
 
 
 def pure_arm(ins, a, b, bad=()):
-    """The locals instructions a..b-1 assign, when they only compute and leave one value
-    (GuardPath's `parm`); None otherwise. An arm may keep a value in a local on the way;
-    it may not read a local in `bad` (what the other arm assigned) before assigning it."""
     depth, xs = 0, []
     for x in ins[a:b]:
         if x.op == 0x20:
@@ -126,7 +90,6 @@ def pure_arm(ins, a, b, bad=()):
 
 
 def region(ins, a, b):
-    """What instructions a..b-1 may change: the locals assigned, memory, the globals."""
     xs, m, g = set(), False, False
     for x in ins[a:b]:
         if x.op in (0x21, 0x22):
@@ -134,7 +97,6 @@ def region(ins, a, b):
         elif 0x36 <= x.op <= 0x3E or x.op == 0x40 or (x.op == 0xFC and x.sub in (8, 10, 11)):
             m = True
         elif x.op in (0x10, 0x11, 0x12, 0x13):
-            # a tail call is read as a call (GuardPath's `step1t`)
             m = g = True
         elif x.op == 0x24:
             g = True
@@ -142,11 +104,6 @@ def region(ins, a, b):
 
 
 def units(ins, sh, j, alloc, cap, arity=None):
-    """The path's units before instruction j, nearest first: (first, effect, need), where
-    effect is the stack change and need the depth it must find. Stops at anything `pdec`
-    does not read. With `arity` (a function index -> (operands, results)), a call of a
-    function other than the allocator that leaves at most one value is a unit too
-    (GuardPath's `pdecs`, given that function's signature)."""
     out, k = [], j - 1
     while k >= 0 and j - k <= cap:
         x = ins[k]
@@ -212,12 +169,8 @@ def units(ins, sh, j, alloc, cap, arity=None):
 
 
 class Run:
-    """The symbolic run of instructions s..j-1 as `pdec` and `prun` do it."""
 
     def __init__(self, ins, sh, s, j, alloc, stk=(), ver=0, arity=None):
-        # `stk` / `ver`: a run that starts on a stack that already holds values (what a call
-        # before the window left), the unknowns below `ver` being theirs
-        # `arity`: as `units`; the functions whose calls the run passed are in `passed`
         self.arity, self.passed = arity, set()
         self.env, self.stk, self.reads = {}, list(stk), set()
         self.ver = ver
@@ -245,7 +198,6 @@ class Run:
             i = a
             while i < b:
                 y = ins[i]
-                # an arm that aborts does not come back: what it calls is not on the way
                 e = aborting(ins, i) if y.op == 0x04 else None
                 if e is not None and e < b:
                     i = e + 1
@@ -261,7 +213,6 @@ class Run:
             self.glo = self.ver
 
     def arm(self, ins, a, b):
-        # `own`: what the arm itself assigned; it reads no other arm's local (`pure_arm`)
         st, own = [], {}
         for x in ins[a:b]:
             if x.op == 0x20:
@@ -296,11 +247,8 @@ class Run:
         if op == 0x01:
             pass
         elif op == 0x0B:
-            # the `end` of a block the run started inside: it falls out of it
             pass
         elif op == 0x05:
-            # the `else` of an `if` the run started inside: it came through the first arm
-            # and goes on after that `if`'s `end`
             return sh.end[sh.opener[i]] + 1
         elif op == 0x20:
             stk.append(self.look(x.imm))
@@ -322,8 +270,6 @@ class Run:
             c, b, a = stk.pop(), stk.pop(), stk.pop()
             stk.append(("S", a, b, c))
         elif op == 0x10 and x.imm != alloc and self.arity is not None:
-            # a call of another function on the way (`pdecs`): its operands taken, memory
-            # and the globals new, an unknown value left if it leaves one; no local touched
             np, nr = self.arity(x.imm)
             for _ in range(np):
                 stk.pop()
@@ -365,7 +311,6 @@ class Run:
                     a, b = self.arm(ins, i + 1, el), self.arm(ins, el + 1, e)
                     stk.append(("S", a, b, stk.pop()))
                     if xs1 or xs2:
-                        # only one arm ran: the locals either assigned are forgotten
                         for y in xs1 + xs2:
                             self.env[y] = ("H", self.ver, y)
                         self.ver += 1
@@ -406,8 +351,6 @@ def addends(t):
 
 
 def guesses(run, addr, word_off):
-    """The blocks a range may lie in, as `F<k>` and `L<local>.<v>`; `h` for a word in the
-    first twelve bytes of whatever the address is."""
     ads = addends(addr)
     if word_off is not None and word_off < 12 and len(ads) == 1:
         return ["h"]

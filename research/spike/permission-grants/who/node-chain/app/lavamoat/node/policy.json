@@ -1,0 +1,17 @@
+{
+  "resources": {
+    "fileutils": {
+      "builtin": {
+        "fs.writeFileSync": true
+      }
+    },
+    "shouty": {
+      "globals": {
+        "process.cwd": true
+      },
+      "packages": {
+        "fileutils": true
+      }
+    }
+  }
+}

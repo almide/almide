@@ -1,39 +1,11 @@
 #!/usr/bin/env bash
-# RUNTIME UNSAFE LEDGER (#4007). The native leg's memory safety is "Rust's safe code";
-# every `unsafe` in the native runtime is outside it. This gate counts, per file, the
-# non-comment lines holding the word `unsafe` under the native runtime trees, and in the
-# preludes the compiler emits into every generated program (crates/almide-codegen/src/
-# prelude_*.rs, #4023: the region arena's handle deref is `unsafe` in generated code), and
-# refuses any file whose count differs from its row in proofs/runtime-unsafe-allowlist.toml
-# (a new `unsafe` needs a row and a reason; a removed one lowers its row in the same change).
-# Also emitted (#4007 step 7): every other crates/almide-codegen/src file (the walker's main
-# SIGPIPE prelude, the @extern(c) glue; src/generated mirrors runtime/rs and is left out),
-# the C-196 stack guard crates/almide-base/src/native_stack_guard.rs, and the
-# crates/almide-kernel/src modules build_kernel_inline pastes beside matrix.rs.
-# A line counts when it USES the keyword (`unsafe` before a block, fn, impl, extern or
-# trait): a template that holds `// note\n unsafe {` on one source line is counted, and
-# the bare word in prose or a keyword list is not.
-# Every counted line also carries its own invariant (#4007): a `SAFETY:` comment (or a
-# `# Safety` doc section) on the line, or in the comment / attribute lines directly above
-# it — a run of adjacent counted lines (an `unsafe impl Send` / `Sync` pair) shares one.
-# And the count only goes DOWN: with `--base <ref>` (CI passes the merge base, as for
-# the other shrink-only gates) the total may not exceed the same scan of that ref's
-# tree (the tree, not its ledger, which can be stale). A file's row may move (a call
-# moved into sys.rs), the sum may not rise.
-#   --self-test  forge one extra `unsafe` line in a scratch copy and expect a refusal
-#   --base <ref>   also refuse a total above that ref's (--base-total <n> for the self-test)
-#   --total-only   print the scan's total and stop
 set -uo pipefail
 export LC_ALL=C
 ROOT="${RUNTIME_UNSAFE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 LEDGER="$ROOT/proofs/runtime-unsafe-allowlist.toml"
 TREES=(runtime/rs/src crates/almide-rt-core/src)
-# The emitted preludes are Rust TEXT the compiler pastes into the generated crate (string
-# literals or include_str!), so their `unsafe` is counted per source line like the runtime's.
 PRELUDE_DIR=crates/almide-codegen/src
 preludes() { (cd "$ROOT" && ls "$PRELUDE_DIR"/prelude_*.rs 2>/dev/null); }
-# #4007: the rest of the emitted code. The kernel modules are lib.rs's `pub mod`s but
-# `bridge`, the set build_kernel_inline (crates/almide-codegen/buildscript) embeds.
 emitted() {
   (cd "$ROOT" && {
     find "$PRELUDE_DIR" -name '*.rs' ! -name 'prelude_*.rs' ! -path "$PRELUDE_DIR/generated/*" 2>/dev/null
@@ -55,17 +27,12 @@ if [ "${1:-}" = "--self-test" ]; then
   printf '// a comment that says unsafe\n' >> "$tmp/runtime/rs/src/matrix.rs"
   sed -i.bak '$d' "$tmp/runtime/rs/src/int.rs"; sed -i.bak '$d' "$tmp/runtime/rs/src/int.rs"
   RUNTIME_UNSAFE_ROOT="$tmp" bash "$tmp/scripts/check-runtime-unsafe.sh" >/dev/null || { echo "self-test: a comment mentioning unsafe was counted"; exit 1; }
-  # #4023: an `unsafe` inside an emitted prelude's string literal is in scope too.
   printf '    s.push_str("fn forged(p: *const u8) -> u8 { unsafe { *p } }\\n");\n' >> "$tmp/$PRELUDE_DIR/prelude_region.rs"
   if RUNTIME_UNSAFE_ROOT="$tmp" bash "$tmp/scripts/check-runtime-unsafe.sh" >/dev/null; then echo "self-test: an extra emitted unsafe in prelude_region.rs was accepted"; exit 1; fi
   sed -i.bak '$d' "$tmp/$PRELUDE_DIR/prelude_region.rs"
-  # #4007: an emitted template outside prelude_*.rs (the walker's main prelude), written
-  # the way MAIN_SIGPIPE_PRELUDE is: a comment and the block on one source line.
   printf 'const FORGED: &str = "    // forged\\n    unsafe { *(0 as *const u8) };\\n";\n' >> "$tmp/$PRELUDE_DIR/walker/mod.rs"
   if RUNTIME_UNSAFE_ROOT="$tmp" bash "$tmp/scripts/check-runtime-unsafe.sh" >/dev/null; then echo "self-test: an extra emitted unsafe in walker/mod.rs was accepted"; exit 1; fi
   sed -i.bak '$d' "$tmp/$PRELUDE_DIR/walker/mod.rs"
-  # #4007: a listed line with no stated invariant fails; the same line under a SAFETY:
-  # comment passes, and then a base ledger with the old total refuses the rise.
   base_total=$(RUNTIME_UNSAFE_ROOT="$tmp" bash "$tmp/scripts/check-runtime-unsafe.sh" --total-only)
   printf '\nfn forged() { unsafe { std::hint::unreachable_unchecked() } }\n' >> "$tmp/runtime/rs/src/ffi.rs"
   awk '/^path = "runtime\/rs\/src\/ffi.rs"/{f=1} f&&/^count = /{split($0,a," = "); $0="count = " a[2]+1; f=0} {print}' "$LEDGER" > "$tmp/proofs/runtime-unsafe-allowlist.toml"
@@ -81,7 +48,6 @@ fi
 BASE_TOTAL=""
 case "${1:-}" in
   --base) [ -n "${2:-}" ] || { echo "usage: $0 --base <ref>"; exit 2; }
-    # The base's TREE, scanned the same way — not its ledger, which can be stale.
     btmp=$(mktemp -d); trap 'rm -rf "$btmp"' EXIT
     (cd "$ROOT" && git archive "$2" -- runtime/rs/src crates/almide-rt-core/src crates/almide-codegen/src \
       crates/almide-base/src/native_stack_guard.rs crates/almide-kernel/src 2>/dev/null) | tar -x -C "$btmp" 2>/dev/null
@@ -108,8 +74,6 @@ done <<< "$(echo "$actual" | sort)"
 while read -r f n; do [ -z "$f" ] && continue
   echo "$actual" | awk -v f="$f" '$1==f{found=1} END{exit !found}' || { echo "::error::$f is listed with $n but has no unsafe left — delete its row"; fail=1; }
 done <<< "$listed"
-# The per-site invariant: SAFETY: (or `# Safety`) on the line, or in the comment /
-# attribute lines directly above it, a run of adjacent counted lines sharing one.
 for f in $(echo "$sites" | cut -d: -f1 | sort -u); do [ -z "$f" ] && continue
   want=$(echo "$sites" | awk -F: -v f="$f" '$1==f{print $2}' | paste -sd, -)
   bare=$(awk -v want="$want" '

@@ -1,0 +1,8 @@
+// a program granted IO.stdout only, stopped by a trap the language defines
+fn indexed(xs: List[Int], i: Int) -> Int = xs[i]
+
+effect fn main() -> Unit = {
+  println("before")
+  println(int.to_string(indexed([1, 2, 3], 5)))
+  println("after")
+}

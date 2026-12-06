@@ -1,57 +1,4 @@
 #!/usr/bin/env bash
-# MIRI OVER THE FAN GATE (#4007)
-# ==============================
-#
-# The fan pool (runtime/rs/src/list.rs, almide_fan_deal .. almide_fan_steal)
-# hands resident pool threads a borrow of an offer's stack frame through a
-# lifetime-erasing transmute — the runtime's `fan-sync` unsafe. Its soundness
-# is a protocol: a helper reaches the frame only through a published slot,
-# and the caller withdraws the slot and waits until no helper is inside
-# before it returns. std::thread::scope would make that safe, but measured
-# 13-32% slower on offers of fine and medium elements (#4007), so the gate
-# stays and this script checks it.
-#
-# scripts/miri-generated.sh does NOT reach the gate's cross-thread path: Miri
-# reports one CPU by default, so every fan offer has one worker and no helper
-# ever enters a gate (the broken variant below passes there). Here the program
-# runs with four reported CPUs and the cost model off, so every offer is dealt
-# to helpers, over several scheduler seeds.
-#
-#   bash scripts/miri-fan-gate.sh
-#
-# ALMIDE_BIN      the compiler (default target/release/almide)
-# MIRI_TOOLCHAIN  the nightly with the miri component (default nightly-2026-08-01)
-# MIRI_SEEDS      the seed range (default 0..8)
-# MIRI_PREEMPTION_RATES  the scheduler preemption rates every program runs
-#                 under, each over all of MIRI_SEEDS (default "0.01 0.2":
-#                 Miri's default, and one that switches threads twenty times
-#                 as often — two schedules per seed instead of one)
-#
-# THE SHAPES. Each is its own program, so a control that comes back UB says
-# that THIS shape crosses threads under Miri, not that some other one does:
-#   gate        flat `fan.map` offers, an offer whose element errs, offers
-#               nested inside a `fan { }` block's arms
-#   par_filter  `list.filter` / `list.any` under `fan { }` arms — the
-#               `list.par_filter` / `list.par_any` twins (almide_fan_search)
-#   fold        `fs.fold_lines_chunked`'s line-fold workers, which start
-#               through the fan arms' bounded spawn (`almide_fan_spawn`)
-#
-# `fan.min(compute…)` (the metered race fold, once `fan.race`) and
-# `fan.bounded` start no thread: they lower to sequential folds over outlined
-# regions whose bodies are PURE, and a pure body can reach no offer — a
-# `fan { }` there is E007 and `fan.map` is an effect. That is checked first
-# (`almide check` must refuse both programs below), so if either rule goes,
-# this gate goes red until those shapes join the Miri programs.
-#
-# The controls: for the gate shapes, the same crate with the caller's wait
-# for its helpers removed MUST come back UB (a helper still inside a gate
-# whose frame is gone). The line-fold workers hold no gate (they are scoped
-# threads), so their control writes one unsynchronised `static mut` from
-# every worker, which MUST come back UB as a data race — proof that Miri ran
-# two workers at once. If a control does not, the run after it proved nothing.
-#
-# -Zmiri-ignore-leaks: the pool's threads are resident and never joined, so
-# the main thread always ends with them alive; that is the design, not a leak.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -105,7 +52,6 @@ effect fn main() -> Unit = {
   println("kept=" + int.to_string(list.len(kept)) + " any=" + (if hit then "yes" else "no"))
 }
 EOF
-# fan.min / fan.bounded: an offer inside their pure bodies must be refused
 for form in block map; do
   case $form in
     block) inner='  let (a, b) = fan { list.filter(list.range(0, 12), (y) => churn(x + y, 20) % 2 == 0), list.filter(list.range(0, 12), (y) => y > x) }
@@ -129,13 +75,6 @@ EOF
   fi
   echo "min_bounded ($form): refused, \"$(grep -m1 -o '[^:]*can only be used inside an effect fn' "$WORK/min_bounded_$form/check.log")\" — fan.min / fan.bounded start no thread"
 done
-# The fold program only READS its input; the harness writes fold.txt into each
-# crate's directory before any run (#4452). -Zmiri-many-seeds runs the seeds
-# in PARALLEL, as instances in one process sharing the working directory, so
-# a program that wrote the file itself had one seed's write (truncate, then
-# write) land under another seed's read: that seed folded an empty file and
-# printed `parts=0 total=0` — red on 11-03, 11-05, 11-06 and 11-08 with no
-# fault in the line-fold workers.
 cat > "$WORK/fold/main.almd" <<'EOF'
 import fs
 
@@ -145,11 +84,6 @@ effect fn main() -> Unit = {
 }
 EOF
 
-# shape -> the symbols its crate must contain (the shape still reaches the
-# path the gate judges) and its control
-# The fold step only reads its line, so the native render calls the lending
-# entry (`_str_lent`, d7f2d011dd); both entries run fold_lines_chunked_impl,
-# whose worker loop the race control breaks.
 declare -A NEEDS=(
   [gate]='almide_rt_fan_map_par(|fn almide_fan_deal|fn almide_fan_steal'
   [par_filter]='almide_rt_list_par_filter(|almide_rt_list_par_any(|fn almide_fan_deal'
@@ -158,23 +92,21 @@ declare -A NEEDS=(
 declare -A CONTROL=([gate]=wait [par_filter]=wait [fold]=race)
 SHAPES="${MIRI_SHAPES:-gate par_filter fold}"
 
-miri() { # dir rate
+miri() {
   (cd "$1" && ALMIDE_FAN_COST_OFF=1 \
     MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-num-cpus=4 -Zmiri-ignore-leaks -Zmiri-many-seeds=$MIRI_SEEDS -Zmiri-preemption-rate=$2" \
     cargo "+$MIRI_TOOLCHAIN" miri run -q </dev/null >"$1/out" 2>"$1/err")
 }
 
-break_crate() { # main.rs kind
+break_crate() {
   python3 - "$1" "$2" <<'EOF'
 import sys
 p, kind = sys.argv[1], sys.argv[2]
 s = open(p).read()
 if kind == "wait":
-    # the caller returns as soon as its own taking is done
     anchor = "            if gate.inside.load(Ordering::SeqCst) == 0 {\n                return true;"
     repl = "            if true {\n                return true;"
 else:
-    # every line-fold worker bumps one unsynchronised counter
     anchor = "almide_stack_guard_register();\n                    ranges.iter()"
     repl = "{ static mut ALMIDE_MIRI_RACE: u64 = 0; unsafe { *(&raw mut ALMIDE_MIRI_RACE) += 1; } }\n                    almide_stack_guard_register();\n                    ranges.iter()"
 if s.count(anchor) != 1:
@@ -186,18 +118,14 @@ EOF
 for shape in $SHAPES; do
   d="$WORK/$shape/crate"
   mkdir -p "$d"
-  # No prebuilt runtime rlib: the runtime's source is in the crate Miri interprets.
   (cd "$WORK/$shape" && ALMIDE_NO_RTLIB=1 ALMIDE_RUN_PROJECT_DIR="$d" "$ALMIDE_BIN" build main.almd -o "$d/bin") >"$WORK/$shape/build.log" 2>&1 \
     || { echo "::error::miri-fan-gate: the $shape program does not build"; cat "$WORK/$shape/build.log"; exit 1; }
-  # the fold program's input: 40 lines, "line 0" .. "line 39", each ended by a newline
   [ "$shape" = fold ] && for i in $(seq 0 39); do echo "line $i"; done > "$d/fold.txt"
   IFS='|' read -r -a syms <<<"${NEEDS[$shape]}"
   for sym in "${syms[@]}"; do
     grep -qF "$sym" "$d/src/main.rs" || { echo "::error::miri-fan-gate: the $shape crate has no \`$sym\` — the program no longer reaches the path this shape judges"; exit 1; }
   done
   expected="$(cd "$d" && ALMIDE_FAN_COST_OFF=1 ./bin | sort -u)"
-  # an empty native run would make any Miri run that also printed nothing
-  # compare equal
   [ -n "$expected" ] || { echo "::error::miri-fan-gate: the native $shape run printed nothing"; exit 1; }
 
   c="$WORK/$shape/control"

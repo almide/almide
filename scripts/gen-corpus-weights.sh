@@ -1,47 +1,4 @@
 #!/usr/bin/env bash
-# The corpus weight table generator (#2457, #2502): the measured wall of every
-# spec/wasm_cross fixture in each corpus gate, rendered into
-# proofs/corpus-weights.txt — the table `ALMIDE_CORPUS_SHARD=k/N` balances on
-# (crates/almide-corpus/src/lib.rs, `partition_by_weight`).
-#
-# Why a table: the modulo slice halved each giant's COST but not its WALL
-# (run_parity 6 vs 16 min at N=2 on develop run 35645124173) because the
-# per-fixture cost of the interpreter legs spans four orders of magnitude and
-# the heavy tail fell on one residue class. A slice is now the LPT partition
-# over these measured weights. A fixture with no row gets the column's median,
-# so a stale table cannot exclude a new fixture — it lands in some shard, and
-# the coverage step (scripts/ci-corpus-shards.sh --coverage) still proves the
-# union is the corpus.
-#
-# WHERE THE TABLE IS MEASURED IS PART OF THE TABLE (#2502). Absolute ms differ
-# per machine and only the RATIOS matter to the partition — but the ratios
-# differ per machine too. The first table was measured on a Mac: it predicted
-# run_parity 93 / 93 s per half and the ubuntu-latest runner then ran the same
-# slices in 479 / 1096 s, because the heavy fixtures there are allocation-bound
-# on a 7 GB runner (#2387) while the Mac's are CPU-bound. So the committed
-# table is rendered from CI's OWN recordings and its `# measured-on:` header
-# says from which run. `--check` (weekly, .github/workflows/shard-balance.yml)
-# fails when the legs drift apart again, and names this script as the fix.
-#
-#   bash scripts/gen-corpus-weights.sh --from-ci [run-id]   # THE REFRESH
-#   bash scripts/gen-corpus-weights.sh --check   [run-id]   # the weekly ratchet
-#   ALMIDE_BIN=target/release/almide bash scripts/gen-corpus-weights.sh   # local (experiments)
-#   bash scripts/gen-corpus-weights.sh --render <dir> [measured-on]       # from a measurement dir
-#
-# The three columns and what measures them (each gate records under
-# ALMIDE_CORPUS_WEIGHTS_DIR, a `weights/<column>.<gate>[.<k>-of-<N>].txt` of
-# `stem<TAB>ms`; a render folds every file of a column, sorted by name, first
-# row per stem wins — so the ledger's uncontended interp measurement beats the
-# oracle's, and an unsharded local file beats a shard's):
-#   run_parity  crates/almide-spine/tests/run_parity.rs — the serial interpreter walk
-#   interp      the interp sweep (tests/wasm_runtime_test_parts/interp_leg.rs),
-#               measured by the ledger binary; the oracle balances on it too
-#   build       the native + wasm (+ wasm-opt) subprocess builds per fixture
-#               (tests/wasm_runtime_test_parts/corpus.rs), measured by cross_target
-# The `weights/` subdirectory matters: on CI this switch points at the
-# shard-partials dir, where a flat `run_parity.*.txt` also matches the
-# run_parity gate's `fixtures` and `counts` partials (see `weights_file`).
-# Requires wasmtime for the LOCAL measurement (memory: /opt/homebrew/bin off the sandbox PATH).
 set -uo pipefail
 export LC_ALL=C
 export PATH="/opt/homebrew/bin:$PATH"
@@ -50,14 +7,8 @@ cd "$(dirname "$0")/.." || exit 2
 OUT="proofs/corpus-weights.txt"
 MANIFEST="crates/almide-spine/tests/golden/spec-run-manifest.txt"
 COLUMNS="run_parity interp build"
-# The ten `Test Rust (solo <leg> k/2)` jobs are where the slices run; their
-# artifacts carry the recordings and their logs carry the walls --check judges.
 ARTIFACT_PATTERN="corpus-shard-*"
 
-# A newer `gh` refuses to print a response containing ANSI escapes unless told
-# to (it turned the weekly test-shard ratchet red twice, #2207); an older one
-# has neither the refusal nor the flag. Same probe as
-# scripts/refresh-ci-test-weights.sh.
 gh_escape_flag() {
   # shellcheck disable=SC2086
   if gh $1 --help 2>&1 | grep -q -- '--allow-escape-sequences'; then
@@ -65,25 +16,17 @@ gh_escape_flag() {
   fi
 }
 
-# The newest green develop run whose solo jobs RAN their corpus slice
-# (scripts/lib/latest-built-develop-run.sh says why a green run is not enough).
 # shellcheck source=lib/latest-built-develop-run.sh
 . "$(dirname "$0")/lib/latest-built-develop-run.sh"
 latest_green_develop() {
   latest_built_develop 'Test Rust \\(solo ' '^Cargo test \\(solo '
 }
 
-# render <dir> [measured-on]
 render() {
   local dir="$1" measured="${2:-local — $(uname -s)/$(uname -m), $(nproc 2>/dev/null || sysctl -n hw.ncpu) cpus}"
   local col stems tmp
   tmp="$(mktemp -d)"
   for col in $COLUMNS; do
-    # Every file of the column, in name order. ONLY under a `weights/`
-    # directory: a CI download carries the shard partials beside the
-    # recordings, and `run_parity.fixtures.*` / `run_parity.counts.*` match a
-    # flat `run_parity.*` glob — which would fold `identical 355`, `rows 367`
-    # and 735 fixture PATHS into the table as fixture weights.
     find "$dir" -path '*/weights/*' -name "$col.*.txt" | sort | xargs cat > "$tmp/$col.txt" 2>/dev/null
     if [ ! -s "$tmp/$col.txt" ]; then
       echo "::error::no weights/$col.*.txt under $dir — the gate that records that column did not run, or the recordings predate #2502's weights/ layout" >&2
@@ -91,8 +34,6 @@ render() {
     fi
   done
   dir="$tmp"
-  # Every stem any column measured, plus the corpus and the manifest (a stem
-  # nothing measured gets an empty row: the reader takes the median).
   stems="$(
     { for f in spec/wasm_cross/*.almd; do basename "$f" .almd; done
       grep -v '^[[:space:]]*#' "$MANIFEST" | grep -v '^[[:space:]]*$' | cut -f3 | xargs -n1 basename | sed 's/\.almd$//'
@@ -127,9 +68,6 @@ render() {
     done <<<"$stems"
   } > "$OUT"
   echo "wrote $OUT: $(grep -vc '^#' "$OUT") row(s), measured-on: $measured"
-  # Summarize the TABLE, not the concatenation it was folded from: a CI render
-  # reads two shards × up to three gates per column, so counting raw lines
-  # would report 1466 "measured" for 733 fixtures and sum each stem twice.
   local i=1
   for col in $COLUMNS; do
     i=$((i + 1))
@@ -146,11 +84,6 @@ case "${1:-}" in
     render "$2" "${3:-}"
     ;;
   --from-ci)
-    # The refresh the ratchet demands: take a CI run's `corpus-shard-*`
-    # artifacts — every solo job uploaded the walls it measured — and render
-    # the table from them. The artifacts are kept for a few days only
-    # (retention-days on the upload step in ci.yml), so this runs against a
-    # RECENT run; --check names the one it judged.
     VIEW_ESC=$(gh_escape_flag "run view")
     RUN_ID="${2:-}"
     if [ -z "$RUN_ID" ]; then
@@ -171,10 +104,6 @@ case "${1:-}" in
     echo "commit $OUT; the next develop run's solo jobs are sliced by it"
     ;;
   --check)
-    # The weekly balance ratchet (#2502), the corpus half of
-    # .github/workflows/shard-balance.yml. It measures the `Test Rust (solo
-    # <leg> k/2)` jobs of a run from their OWN logs — the artifacts are long
-    # gone by Monday, the logs are not.
     API_ESC=$(gh_escape_flag api)
     VIEW_ESC=$(gh_escape_flag "run view")
     RUN_ID="${2:-}"
@@ -202,17 +131,11 @@ import datetime, os, re, sys
 tmp, table_path, run_id = sys.argv[1], sys.argv[2], sys.argv[3]
 skew_limit, floor_limit = float(sys.argv[4]), float(sys.argv[5])
 
-# Which legs are a SERIAL walk (an even column split is an even wall split)
-# and which run the interp sweep on a thread pool (the wall is the makespan,
-# floored by the single heaviest fixture, which no partition can move —
-# crates/almide-corpus/src/lib.rs, `weight_column`).
 SERIAL = {"run_parity", "wasm_runtime_cross_target", "wasm_runtime_opt_parity"}
 POOL = {"interp_ledger", "wasm_runtime_interp_oracle"}
 N = 2
 
 ansi = re.compile(r"\x1b\[[0-9;]*m")
-# nextest prints one line per test; the gate's own test is the long one (the
-# tool tripwire that rides along is milliseconds).
 nextest = re.compile(r"^\s*(?:PASS|FAIL|LEAK|TIMEOUT)\s+\[\s*([0-9.]+)s\]\s+\(")
 job_name = re.compile(r"Test Rust \(solo (\S+) (\d+)/(\d+)\)")
 
@@ -237,7 +160,7 @@ for line in open(os.path.join(tmp, "index.tsv")):
     with open(os.path.join(tmp, f"{job}.log"), errors="replace") as fh:
         for l in fh:
             l = ansi.sub("", l)
-            l = re.sub(r"^\S+Z ", "", l)  # the API log prefixes a timestamp
+            l = re.sub(r"^\S+Z ", "", l)
             m2 = nextest.search(l)
             if m2:
                 walls.append(float(m2.group(1)))
@@ -246,9 +169,6 @@ for line in open(os.path.join(tmp, "index.tsv")):
         continue
     legs.setdefault(leg, {})[k] = (max(walls), seconds(started, completed), n)
 
-# A docs-only run skips every step of these jobs and still concludes success:
-# no leg ran, so there is no balance to judge and a red here would be a
-# phantom. Say which run it was, so the reader can name another.
 if seen_jobs and not legs:
     print(f"::warning::run {run_id}'s solo legs ran no tests (a docs-only run skips them) — "
           f"no balance to judge; pass a run id that built: bash scripts/gen-corpus-weights.sh --check <run-id>")
@@ -260,8 +180,6 @@ if bad:
         print(f"  {b}", file=sys.stderr)
     sys.exit(1)
 
-# A partially-fetched run must not pass by omission: the worst half could be
-# the missing one (the doctrine of refresh-ci-test-weights.sh --check).
 missing = [f"{leg} {k}/{N}" for leg in sorted(SERIAL | POOL) for k in range(1, N + 1)
            if k not in legs.get(leg, {})]
 if missing:
@@ -269,8 +187,6 @@ if missing:
           "a balance verdict over a partial run is not a verdict", file=sys.stderr)
     sys.exit(1)
 
-# The committed table's provenance and, for the pool legs, the makespan floor
-# it records (the heaviest fixture in the interp column).
 measured_on, header, rows = "", [], {}
 for l in open(table_path):
     if l.startswith("# measured-on:"):
@@ -308,10 +224,6 @@ for leg in sorted(legs):
         if verdict == "SKEW":
             failures.append(f"{leg}: halves {halves}, max/min {ratio:.2f} > {skew_limit}")
     else:
-        # The pool legs cannot be balanced by ratio: one fixture is a third of
-        # the leg, so the makespan floor is that fixture and the halves stay
-        # ≈1.8x apart at BEST. What a stale table does show up as is the max
-        # wall drifting away from that floor.
         rel = hi / floor_s if floor_s > 0 else float("inf")
         verdict = "OK" if rel <= floor_limit else "DRIFT"
         print(f"  {'':28s} max/min {ratio:.2f} (not a target: thread-pool leg); "
@@ -323,7 +235,7 @@ if not failures:
     print("corpus shard balance OK")
     sys.exit(0)
 
-sys.stdout.flush()  # the report explains the ::error:: lines; print it first
+sys.stdout.flush()
 for f in failures:
     print(f"::error::{f}", file=sys.stderr)
 if not is_ci:
@@ -341,8 +253,6 @@ sys.exit(1)
 EOF
     ;;
   "")
-    # The LOCAL measurement: for experiments and for a machine's own ratios.
-    # It does NOT produce a committable table — --from-ci does (#2502).
     BIN="${ALMIDE_BIN:-target/release/almide}"
     case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
     [ -x "$BIN" ] || { echo "::error::ALMIDE_BIN not executable: $BIN (cargo build --release)" >&2; exit 2; }
@@ -350,10 +260,6 @@ EOF
     dir="$(mktemp -d)"
     export ALMIDE_BIN="$BIN" ALMIDE_EXPECT_TOOLS=1 ALMIDE_CORPUS_WEIGHTS_DIR="$dir"
     unset ALMIDE_CORPUS_SHARD ALMIDE_CORPUS_FILTER
-    # Serially: the interp sweep takes every core, and a contended
-    # measurement is a wrong ratio. The gates' verdicts are not the point
-    # here, but a red one still exits non-zero — a weight measured on a
-    # panicking fixture is not a weight.
     echo "== run_parity (serial walk) =="
     cargo test --release -p almide-spine --test run_parity || exit 1
     echo "== interp sweep (ledger binary) =="

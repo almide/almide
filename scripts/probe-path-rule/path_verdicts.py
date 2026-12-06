@@ -1,51 +1,4 @@
 #!/usr/bin/env python3
-"""Read the kernel's answers for paths, range by range.
-
-  path_verdicts.py <goals dir> <ranges.tsv> [--timeout-code N]
-  path_verdicts.py <goals dir> <ranges.tsv> --replay <name> <label>=<sha> <label>=<sha> <summary.tsv>
-
-<goals dir> holds index.tsv (goal or `-` or `h`, label, function, instruction, kind,
-signature, range, guess, events) from path_goals.py, nopath.tsv, and per goal `<goal>.rc`
-(`<exit code> <seconds>`: 0 the statement's file compiled; the timeout code (124, or the one
-given) it ran out of time; anything else it did not compile).
-
-A statement against a block the path allocated (`F<k>`) stands on its own. A statement
-against a length word (`L<local>.<v>`) is about the word as memory number v had it, so it
-counts only when the word is CARRIED to the access: nothing but the allocator and stores and
-bulk writes lies between (the cutter's events with a larger number), and every one of those
-writes is itself a range that counts as proved (the largest set of ranges that supports
-itself: when a write runs, every write before it lay in a block's payload, and the heap
-model says a length word is not in any payload). A range is
-
-  proved        one of its guesses is proved, and carried if it is about a length word.
-                Its basis is `direct` when the statement is about the memory the access itself
-                finds (a block the path allocated, or a length word with nothing the cutter
-                lists after the memory it was read in), `carried` when this script carried it
-                over an allocation or over writes proved to lie in payloads: that step is
-                this script's and the heap model's, not the kernel's
-  not carried   a guess is proved, but something between may have written the length word
-  out of time   none is proved and one ran out of time
-  no guess      the cutter named no block
-  header        the access is a word in a block's first twelve bytes (not this rule's)
-  not proved    otherwise
-
-Writes one line per range to <ranges.tsv> (label, function, instruction, kind, signature,
-range, verdict, the guess that counted or the guesses tried, seconds, basis) and prints totals
-per label.
-
-With --replay, the two labels must be `unpatched` and `defect`. The same access is found in
-both modules by its function, kind, signature (the access and the eight instructions before
-it) and range; a signature may occur several times (one per call site inlined). The rule
-tells the modules apart when some signature occurs equally often in both, none of its ranges
-ran out of time, and the kernel checked a proof for fewer of them in the defect module
-(`proved` or `not carried`: what lies between is the cutter's reading, so a difference in
-that alone is listed and not counted). When no signature does (a defect that changes the test
-in front of an access changes the access's signature), the ranges are paired a second way:
-a function whose ranges are of the same kinds in the same order in both modules has them
-paired by that order, and the rule tells the modules apart when a range proved in the
-unpatched module has a counterpart the kernel did not prove in the defect module. The verdict
-line says which pairing it rests on.
-"""
 import collections
 import re
 import sys
@@ -74,9 +27,8 @@ def main():
         ranges.setdefault(key, []).append((goal, guess))
         events[key] = [] if evs == "-" else [(int(e.split(":")[0]), e.split(":")[1][0], e.split(":")[1][1:])
                                              for e in evs.split()]
-    # what each proved guess needs: None when it stands on its own, else the writes between
     got = {}
-    direct = set()      # (key, guess): the statement is about the memory the access itself finds
+    direct = set()
     for key, tries in ranges.items():
         if tries[0][0] in ("-", "h"):
             continue
@@ -93,12 +45,10 @@ def main():
             elif v == "proved":
                 direct.add((key, guess))
             got[key].append((guess, v, secs, need))
-    written = collections.defaultdict(list)     # (label, function, instruction) -> its written ranges
+    written = collections.defaultdict(list)
     for key in ranges:
         if key[5] == "written":
             written[key[:3]].append(key)
-    # The largest set that supports itself: when a write runs, every write before it lay in a
-    # payload, so the length word its own statement read is still there (induction on time).
     cand = {(key, guess): need for key, gs in got.items() for guess, v, _, need in gs
             if v == "proved" and need != "x"}
     changed = True
@@ -116,7 +66,6 @@ def main():
                     break
     solid = {}
     for key, gs in got.items():
-        # a guess that needs no carrying is taken before one that does
         for want_direct in (True, False):
             for guess, _, _, _ in gs:
                 if (key, guess) in cand and ((key, guess) in direct) == want_direct:
@@ -172,7 +121,7 @@ def main():
             f.write(f"{replay}\t{label}\t{shas[label]}\t{sum(t[v] for v in VERDICTS)}\t{t['proved']}\t{t['not carried']}\t"
                     f"{t['not proved']}\t{t['no guess']}\t{t['header']}\t{t['out of time']}\t{nopath[label]}\n")
     base, bug = by_sig["unpatched"], by_sig["defect"]
-    kernel = ("proved", "not carried")      # the kernel checked a proof of the statement
+    kernel = ("proved", "not carried")
     lost, timed, uneven, carry = [], 0, 0, []
     for key in sorted(set(base) | set(bug)):
         b, d = base.get(key, []), bug.get(key, [])
@@ -184,8 +133,6 @@ def main():
             continue
         nb, nd = sum(v in kernel for _, v, _ in b), sum(v in kernel for _, v, _ in d)
         if nd < nb:
-            # the occurrences of one signature stand in the same order in both modules: the
-            # ones lost are those whose counterpart by that order the kernel proved
             lost.append((key, len(b), nb, nd,
                          [(at, v, how, vb in kernel) for (_, vb, _), (at, v, how) in zip(b, d) if v not in kernel]))
         elif sum(v == "proved" for _, v, _ in d) < sum(v == "proved" for _, v, _ in b):
@@ -203,9 +150,6 @@ def main():
                 other_goals += [g for g in goals_tried if g not in other_goals]
             print(f"    defect module, instruction {at}: {v} ({how}; statement(s) {' '.join(goals_tried)}); its "
                   f"counterpart in the unpatched module is {'PROVED' if was else 'not proved either'}")
-    # the statements of the defect module the kernel did not accept, for whoever wants to show
-    # one of them FALSE (a state that passes the path's tests and leaves the range outside):
-    # first the ones whose counterpart the kernel proved
     with open(out_path + ".lost", "w", encoding="utf-8") as f:
         for g in lost_goals + [g for g in other_goals if g not in lost_goals]:
             f.write(g + "\n")
@@ -215,15 +159,11 @@ def main():
     for func, kind, sig, side in carry:
         print(f"  function {func}, {kind} {sig}, bytes {side}: as many statements proved in both modules, fewer "
               f"carried in the defect module (the cutter's reading of what lies between; not counted)")
-    # A defect that changes the test in front of an access changes that access's signature
-    # (it hashes the eight instructions before it), and then no signature pairs it. The second
-    # pairing: a function whose ranges are of the same kinds in the same order in both modules
-    # has them paired by that order.
     seq = {"unpatched": collections.defaultdict(list), "defect": collections.defaultdict(list)}
     for (label, func, at, kind, sig, side), _ in ranges.items():
         if label in seq:
             seq[label][func].append((int(at), kind, side, sig))
-    by_key = {(r[0], r[1], r[2], r[3], r[5]): (r[6], r[7]) for r in out}     # label, func, at, kind, side
+    by_key = {(r[0], r[1], r[2], r[3], r[5]): (r[6], r[7]) for r in out}
     order_lost, order_goals = [], []
     for func in sorted(set(seq["unpatched"]) & set(seq["defect"]), key=int):
         b, d = sorted(seq["unpatched"][func]), sorted(seq["defect"][func])

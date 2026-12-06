@@ -1,0 +1,1 @@
+{ "name": "shouty", "version": "1.0.0", "main": "index.js", "dependencies": { "fileutils": "file:../fileutils_src" } }

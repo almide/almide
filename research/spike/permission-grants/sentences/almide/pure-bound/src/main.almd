@@ -1,0 +1,11 @@
+import fs
+
+// S10: a bound written on one function. `@pure` is the only one the language
+// has: "this function reaches nothing".
+@pure
+fn title(s: String) -> String = {
+  let _ = fs.read_text("data/a.txt")
+  string.to_upper(s)
+}
+
+fn main() -> Unit = println(title("hi"))

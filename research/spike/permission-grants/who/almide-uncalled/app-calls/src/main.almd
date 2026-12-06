@@ -1,0 +1,6 @@
+import netkit
+
+effect fn main() -> Unit = {
+  println(netkit.upper("hi"))
+  println(netkit.fetch_status()!)
+}

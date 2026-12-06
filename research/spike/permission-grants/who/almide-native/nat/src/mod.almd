@@ -1,0 +1,6 @@
+// native code that returns a number and touches nothing
+@extern(rust, "crate::natmod", "number")
+fn number() -> Int = _
+
+// what the application calls
+fn seven() -> Int = number()

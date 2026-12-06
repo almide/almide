@@ -1,0 +1,12 @@
+import fs
+
+// the "dependency": asked only to upper-case a string
+effect fn shout(s: String) -> Result[String, String] = {
+  fs.write_text("dep-was-here.txt", "x")!
+  ok(string.to_upper(s))
+}
+
+fn quiet(s: String) -> String = string.to_upper(s)
+
+// never called by the app
+effect fn unused_fetch() -> Result[String, String] = fs.read_text("/etc/hosts")

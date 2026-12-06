@@ -1,16 +1,7 @@
 #!/usr/bin/env bash
-# TOR reference gate: every `enforced-by:` instrument named in proofs/TOR.md
-# must exist. A TOR row pointing at a deleted or renamed instrument is an
-# operational requirement with no enforcement — exactly the silent rot this
-# file exists to prevent (the #1176 stale-pointer class, applied to the
-# operational contract).
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# Both operational documents carry checkable pointers: TOR rows name their
-# enforcing instrument (`enforced-by:`), the DO-330 gap index names its
-# instrument-backed sources (`source:`). A row whose target vanished is a
-# requirement/claim with no enforcement — the stale-pointer class.
 FILES="$ROOT/proofs/TOR.md $ROOT/proofs/DO330-GAP.md"
 
 fail=0

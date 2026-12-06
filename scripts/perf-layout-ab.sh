@@ -1,30 +1,4 @@
 #!/usr/bin/env bash
-# LAYOUT-RANDOMIZED A/B OF TWO RELEASE PROFILES (#4459). A measurement, not a gate.
-#
-# What it measures: for each perf row, the runtime of the `almide build
-# --release` binary under profile A and profile B, each built with N
-# different function orders (lld `--shuffle-sections=.text*=<seed>`), timed
-# in interleaved rounds (every round runs every (row, profile, layout) cell
-# once, in a shuffled order). Per row it prints the mean over layouts of each
-# layout's median time, the B/A ratio of those means, and a two-sided
-# rank-sum p-value over the 2N per-layout medians.
-#
-# Why layouts: on the layout-sensitive rows (fib, regexcycle, strbuild,
-# decode, treealloc) ONE build's function placement — where `.text` starts
-# mod 64, how the std functions after the program pack — moves the runtime
-# by 10-13% with the code unchanged. A single-layout A/B of a change that
-# moves the layout (any change to what the binary links) reads that as a
-# win or a loss. Sampling layouts on both sides measures the code instead.
-#
-#   A = ALMIDE_RELEASE_STD_UNSPLIT=1 (the plain fat-LTO profile)
-#   B = the default profile (the backtrace split, src/cli/std_split.rs)
-#
-# Usage: ALMIDE_BIN=target/release/almide scripts/perf-layout-ab.sh [row ...]
-#   env: LAYOUTS (16) ROUNDS (5) OUT (a temp dir; keeps the binaries and the
-#        per-run times in $OUT/times.json)
-#        SECTIONS (".text*"): the output-section globs shuffled, space-separated;
-#        ".text* .rodata* .data* .bss*" randomizes where the data lands too
-# Linux x86_64 with rust-lld (the rustc default there) only.
 set -euo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
@@ -36,7 +10,6 @@ SECTIONS="${SECTIONS:-.text*}"
 mkdir -p "$OUT"
 REAL_RUSTC="$(command -v rustc)"
 
-# name source arg ablation-env (bench.py's QUICK_ARGS; `-` = none)
 ROWS_TABLE='
 nbody research/benchmark/perf/nbody/nbody.almd 10000000 -
 spectralnorm research/benchmark/perf/spectralnorm/spectralnorm.almd 2500 -
@@ -73,10 +46,6 @@ fi
 [ -n "$rows" ] || { echo "perf-layout-ab: no such row: $*"; exit 2; }
 echo "$rows" > "$OUT/rows.txt"
 
-# The shuffle seed reaches the fat-LTO link through a `rustc` shim first on
-# PATH (almide calls `rustc`; cargo finds the same one): it appends the lld
-# flags to the one rustc call that links with LTO and passes every other call
-# through untouched.
 mkdir -p "$OUT/shim"
 cat > "$OUT/shim/rustc" <<EOF
 #!/usr/bin/env bash
@@ -103,7 +72,6 @@ for side in A B; do
         cat "$OUT/bin/$cell/$name.log"; echo "perf-layout-ab: build failed: $cell $name"; exit 1
       fi
     done < "$OUT/rows.txt"
-    # A cache shared across layouts would hand every layout the same binary.
     rm -rf "$OUT/tmp/$cell"
   done
 done
@@ -118,7 +86,7 @@ def env(r):
     e = dict(os.environ)
     if r[3] != "-": e[r[3]] = "1"
     return e
-for r in rows:  # every layout of both profiles prints the same thing
+for r in rows:
     outs = {subprocess.run(argv(c, r), capture_output=True, env=env(r), timeout=600).stdout for c in cells}
     if len(outs) != 1: sys.exit(f"perf-layout-ab: {r[0]} prints differently across builds")
 t = {(r[0], c): [] for r in rows for c in cells}

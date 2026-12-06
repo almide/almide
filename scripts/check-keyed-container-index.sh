@@ -1,27 +1,8 @@
 #!/usr/bin/env bash
-# KEYED-CONTAINER LOOKUP-COST MATRIX (#1219).
-#
-# A Map/Set repr on the wasm leg either carries the BUCKET INDEX SIDECAR (O(1) keyed
-# lookup, the self-host twin of native's fingerprint index in runtime/rs/src/map.rs) or
-# it scans linearly (O(n)). That is a COMPLEXITY divergence between the legs, invisible
-# to every output-equivalence gate — a program that is fine natively falls over on wasm.
-# So the family is gated by MATRIX, never point-wise: every self-hosted map_*/set_*
-# module carries an explicit row here, and CI fails if
-#
-#   * a module exists with no row            → a new repr landed without a cost decision
-#   * a row exists with no module            → the table went stale
-#   * a row says `indexed` but the module has no index sidecar
-#   * a row says `linear:<ref>` but the module DOES have one (the row is now stale)
-#
-# COMPLETENESS RULE. Every module that resolves a KEY against its own block owns a row of
-# `indexed` or `linear:<tracking ref>`. Modules that never do a keyed lookup — pure
-# facades, renderers, folds over an already-located entry — are `n/a` and are exempt by
-# construction, not by omission.
 set -u
 export LC_ALL=C
 cd "$(dirname "$0")/.."
 
-# module            state          why
 TABLE="
 map                 n/a            facade: signatures only, no block access
 map_core            indexed        Map[Int,Int] — the scalar-KV twin (#1219)
@@ -46,7 +27,6 @@ set_to_string_s     n/a            renderer: walks elements in order
 
 fail=0
 
-# 1. every row's module exists, and its claimed state matches the source
 while read -r mod state _rest; do
     [ -n "${mod:-}" ] || continue
     src="stdlib/$mod.almd"
@@ -55,9 +35,6 @@ while read -r mod state _rest; do
         fail=1
         continue
     fi
-    # The sidecar is identified by its three REQUIRED helpers (a naming convention this
-    # gate enforces, so a half-reverted index — buckets read but never rebuilt, say —
-    # is a failure, not a silent downgrade to a scan that still calls itself indexed).
     present=""
     missing=""
     for marker in _reindex _probe _idx_put; do
@@ -85,7 +62,6 @@ while read -r mod state _rest; do
     esac
 done <<< "$TABLE"
 
-# 2. every stdlib map_*/set_* module has a row
 for src in stdlib/map*.almd stdlib/set*.almd; do
     mod="$(basename "$src" .almd)"
     if ! grep -qE "^ *$mod +" <<< "$TABLE"; then

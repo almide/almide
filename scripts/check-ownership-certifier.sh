@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# OWNERSHIP CERTIFIER CORPUS GATE (#2231).
-#
-# `ALMIDE_CERTIFY_OWNERSHIP=report` makes the native pipeline re-derive what
-# every variable occurrence does from the FINAL IR and check it against the
-# ownership passes' verdicts (crates/almide-codegen/src/certify_ownership.rs):
-# a borrowed param that is consumed (C1), an owned value cloned at its last
-# use (C3), an owned param no occurrence ever needs owned (C4). rustc sees the
-# first; the other two build, print the right lines on both legs, and only
-# allocate more than they should — the class no other gate holds.
-#
-# The corpus (every spec/lang and spec/wasm_cross program, or `$CORPUS`) is
-# compiled under `report` and every violation line is collected. The
-# committed ledger proofs/ownership-certifier-baseline.txt holds the sorted
-# set at the last anchoring: a line NOT in the ledger is a new defect (red,
-# named); a ledger line that no longer appears is a fix that must re-anchor
-# in the same change (`--update` rewrites the ledger). The set may only
-# SHRINK: the goal state is an empty ledger and `fail` as the debug default.
-# A panic under `report` is red in its own right.
-#
-# Negative controls: scripts/check-ownership-certifier-negative.sh.
 set -uo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
@@ -45,9 +25,6 @@ count=$(wc -l < "$tmp/corpus" | tr -d ' ')
 mkdir -p "$tmp/err"
 export ALMIDE tmp
 # shellcheck disable=SC2016
-# Each violation line is prefixed with the corpus file it came from, so two
-# files' `main`s never collapse into one ledger line and a line names where
-# to look.
 # shellcheck disable=SC2016
 xargs -P "$JOBS" -I{} bash -c '
   f="$1"; key="$(printf "%s" "$f" | tr "/" "_")"

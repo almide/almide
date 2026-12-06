@@ -1,0 +1,7 @@
+[package]
+name = "link_probe"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout", "FS.read"]
+fs = ["./data"]
