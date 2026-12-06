@@ -26,6 +26,10 @@ include!("http_route_core.rs");
 // The error classes and their one renderer (ADR-0023 §4.2).
 include!("http_error_core.rs");
 
+// What a TLS handshake offers, and the hybrid key exchange group that leads
+// the offer (replaceable-cryptography row 6).
+include!("http_kx_core.rs");
+
 /// The client read timeout: `default_secs` unless `ALMIDE_HTTP_TIMEOUT_SECS`
 /// overrides it; `0` means NO timeout (block until the server answers). A
 /// local-LLM endpoint routinely needs 30-120 s before the first byte (#1561).

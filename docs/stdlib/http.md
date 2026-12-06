@@ -1032,6 +1032,26 @@ reads as the tls class, not as a failed write:
 TLS handshake with "https://internal.example/" failed
 ```
 
+#### What a TLS handshake offers
+
+The client offers, most preferred first:
+
+- protocol versions: TLS 1.3, then TLS 1.2;
+- key exchange groups: `X25519MLKEM768`, then `X25519`, `secp256r1` and
+  `secp384r1`;
+- cipher suites: AES-256-GCM, AES-128-GCM and ChaCha20-Poly1305 for TLS 1.3,
+  then the ECDHE suites of TLS 1.2 with the same three ciphers.
+
+`X25519MLKEM768` is a hybrid group: ML-KEM-768 (FIPS 203) and X25519
+together. A handshake recorded today stays private unless both are broken.
+A server that does not know the group answers the X25519 share the client
+sends beside it, in the same round trip, so nothing changes for that server.
+
+There is no setting for any of this, as there is none for certificate
+checking. The offer is one table in the runtime
+(`crates/almide-rt-core/src/http_kx_core.rs`) rather than the TLS library's
+defaults, and the dependency fetch reads the same table.
+
 #### Interim responses and chunk extensions (#2824)
 
 - `1xx` responses before the final one (`100 Continue`, `103 Early Hints`)
