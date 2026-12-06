@@ -1,0 +1,86 @@
+name: Before/after builds for closed wasm defect fixtures (probe branch)
+
+# For each pull request listed in tools/defect-pairs/pairs.json this builds the
+# compiler at the commit before the pull request and at its last commit,
+# compiles the fixtures the pull request added with both, runs the modules, and
+# uploads what it produced. It gates nothing and touches no ledger.
+#
+# It lives on the branch `defect-pairs-probe` only and runs when
+# tools/defect-pairs/request.json changes there: the file names the group of
+# pairs to run. The branch is not meant to be merged.
+
+on:
+  push:
+    branches:
+      - defect-pairs-probe
+    paths:
+      - tools/defect-pairs/request.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: defect-pairs-probe
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  RUST_TOOLCHAIN: "1.97.0"
+
+jobs:
+  plan:
+    name: Read the request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: m
+        run: |
+          set -euo pipefail
+          group="$(jq -r '.group' tools/defect-pairs/request.json)"
+          matrix="$(jq -c --arg g "$group" '[.[] | select(.group == $g) | {pr, before, after, fixtures}]' tools/defect-pairs/pairs.json)"
+          [ "$(echo "$matrix" | jq 'length')" -gt 0 ] || { echo "no pair in group $group" >&2; exit 1; }
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "group $group: $(echo "$matrix" | jq 'length') pull requests" >> "$GITHUB_STEP_SUMMARY"
+
+  pair:
+    name: Pull request ${{ matrix.pair.pr }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        pair: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/root-tmpdir
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install wasmtime
+        run: |
+          bash scripts/fetch-pinned.sh \
+            https://github.com/bytecodealliance/wasmtime/releases/download/v50.0.1/wasmtime-v50.0.1-x86_64-linux.tar.xz \
+            /tmp/wasmtime.tar.xz
+          tar -xf /tmp/wasmtime.tar.xz -C /tmp
+          sudo mv /tmp/wasmtime-v50.0.1-x86_64-linux/wasmtime /usr/local/bin/
+          wasmtime --version
+      - name: Build both compilers, compile and run the fixtures
+        env:
+          BEFORE: ${{ matrix.pair.before }}
+          AFTER: ${{ matrix.pair.after }}
+          FIXTURES: ${{ toJson(matrix.pair.fixtures) }}
+        run: bash tools/defect-pairs/run-pair.sh "$BEFORE" "$AFTER" "$FIXTURES" "$RUNNER_TEMP/pairs"
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: defect-pair-${{ matrix.pair.pr }}
+          path: ${{ runner.temp }}/pairs

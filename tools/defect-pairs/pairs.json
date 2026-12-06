@@ -1,0 +1,537 @@
+[
+ {
+  "pr": 1693,
+  "group": "main",
+  "before": "87d86f736fbd3bb716fb5a15e5201a7c5494877f",
+  "after": "d7288a6b79745dd54af97bd5fba68f0a28d63ee3",
+  "commits": 10,
+  "issues": [
+   1688,
+   1689
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_push_growth.almd",
+   "spec/wasm_cross/mut_param_branch_forward.almd"
+  ]
+ },
+ {
+  "pr": 1833,
+  "group": "main",
+  "before": "84de34b62ef0292da1d0c4f4a9707224717c45e4",
+  "after": "c9e69f3b1629df1a69e36671f3253189b3895a65",
+  "commits": 7,
+  "issues": [
+   1826
+  ],
+  "fixtures": [
+   "spec/wasm_cross/string_interp_large_hole.almd"
+  ]
+ },
+ {
+  "pr": 1913,
+  "group": "main",
+  "before": "4fd5fe8faecb200f12fe5d3c799650b78a134786",
+  "after": "a07624c537c6f7be19de5275eaac78eb23a262d8",
+  "commits": 5,
+  "issues": [
+   1906
+  ],
+  "fixtures": [
+   "spec/wasm_cross/unwrap_or_strict_default.almd"
+  ]
+ },
+ {
+  "pr": 1920,
+  "group": "main",
+  "before": "365792c2cc5b5334fdaf83fa77964c0fa7261a8a",
+  "after": "80ce76d6cea6158d34e840ede7a35e117058b1d9",
+  "commits": 2,
+  "issues": [
+   1919
+  ],
+  "fixtures": [
+   "spec/wasm_cross/get_or_strict_default.almd"
+  ]
+ },
+ {
+  "pr": 1943,
+  "group": "main",
+  "before": "5975c19b6e757569a098a65bdeb335691898b82c",
+  "after": "1acc82bc45287edd0cca529736dfc30ae158ffef",
+  "commits": 1,
+  "issues": [
+   1942
+  ],
+  "fixtures": [
+   "spec/wasm_cross/unwrap_or_tuple_payload_extract.almd"
+  ]
+ },
+ {
+  "pr": 1971,
+  "group": "main",
+  "before": "9a284303b875a4c05ba7b101127dd9aaaff2c44f",
+  "after": "6e0aeac4ad2fb8d708f1b2f40e5be6f0cf080262",
+  "commits": 2,
+  "issues": [
+   1967,
+   1968
+  ],
+  "fixtures": [
+   "spec/wasm_cross/guard_err_in_call_arg_block.almd",
+   "spec/wasm_cross/tail_bang_over_declared_result_callee.almd"
+  ]
+ },
+ {
+  "pr": 1979,
+  "group": "main",
+  "before": "c93c532ea518353e2d2e12677ade2362ac791fac",
+  "after": "70082769385381c31bc31e13a1b397ef8eb931a0",
+  "commits": 1,
+  "issues": [
+   1978
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_pad_ceiling_oom.almd"
+  ]
+ },
+ {
+  "pr": 2168,
+  "group": "main",
+  "before": "112df3ed83d7ed6ac1ebe6f16f3066d5b824cbe9",
+  "after": "e7e9e8709616cfb09ed65e68c946972eed0f59cc",
+  "commits": 3,
+  "issues": [
+   2154
+  ],
+  "fixtures": [
+   "spec/wasm_cross/sort_by_compound_key.almd"
+  ]
+ },
+ {
+  "pr": 2177,
+  "group": "main",
+  "before": "e7e9e8709616cfb09ed65e68c946972eed0f59cc",
+  "after": "30fa1d59ea0ca9a089cd61f39b329d3871fe5684",
+  "commits": 3,
+  "issues": [
+   2167
+  ],
+  "fixtures": [
+   "spec/wasm_cross/ord_record_variant.almd"
+  ]
+ },
+ {
+  "pr": 2178,
+  "group": "main",
+  "before": "30fa1d59ea0ca9a089cd61f39b329d3871fe5684",
+  "after": "e8b180227023e95d7082145c62f916a60901d57a",
+  "commits": 2,
+  "issues": [
+   2172
+  ],
+  "fixtures": [
+   "spec/wasm_cross/ord_recursive.almd"
+  ]
+ },
+ {
+  "pr": 2324,
+  "group": "main",
+  "before": "120397afc309bc33ae0f5dfc94e4f4d4e267fe06",
+  "after": "79abdf7f126773600282ad6f6403733bcd7a987f",
+  "commits": 7,
+  "issues": [
+   2317
+  ],
+  "fixtures": [
+   "spec/wasm_cross/variant_result_credit_shapes.almd",
+   "spec/wasm_cross/variant_result_one_credit_churn.almd"
+  ]
+ },
+ {
+  "pr": 2501,
+  "group": "main",
+  "before": "55fb5f14bd1669b8a4e3a0f5dca86d980d257a76",
+  "after": "7da2ad1175dfec6784943dc48a7d2722ceb3a5b7",
+  "commits": 22,
+  "issues": [
+   2465
+  ],
+  "fixtures": [
+   "spec/wasm_cross/inplace_clear_alias.almd",
+   "spec/wasm_cross/inplace_clear_alias_field.almd"
+  ]
+ },
+ {
+  "pr": 2508,
+  "group": "main",
+  "before": "d377ed2282ebb3488ecb12b46c7e850edb8509c9",
+  "after": "1bc2c447bf576c3ae1b06e9168af3b4dd37fdf6c",
+  "commits": 76,
+  "issues": [
+   2466
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_clear_mut_param.almd"
+  ]
+ },
+ {
+  "pr": 2517,
+  "group": "main",
+  "before": "9b99eb7b81e83a2d8b1e9173b49d7c3d54c9e0a8",
+  "after": "101e02d115931991ba2bfe718198aed8f7070cb2",
+  "commits": 13,
+  "issues": [
+   2509
+  ],
+  "fixtures": [
+   "spec/wasm_cross/effect_call_arg_credit.almd"
+  ]
+ },
+ {
+  "pr": 2524,
+  "group": "main",
+  "before": "4ecd83ecc9193dcd7afd8d2b6b713abb56d81c69",
+  "after": "d6dd6dc49b1b573f8be8e11276ddb27d60914185",
+  "commits": 4,
+  "issues": [
+   2521
+  ],
+  "fixtures": [
+   "spec/wasm_cross/global_in_shortcircuit_operand.almd"
+  ]
+ },
+ {
+  "pr": 2619,
+  "group": "main",
+  "before": "46d3f90fad0f0df66c74e643c4a6b7aa7ae140a8",
+  "after": "31b0b0af08863f11042feb005ff6b2d57c012307",
+  "commits": 4,
+  "issues": [
+   2614
+  ],
+  "fixtures": [
+   "spec/wasm_cross/map_index_released_with_block.almd"
+  ]
+ },
+ {
+  "pr": 2621,
+  "group": "main",
+  "before": "31b0b0af08863f11042feb005ff6b2d57c012307",
+  "after": "c8de7b0b4b82abf9523ac60d3d2b50a250f89fc8",
+  "commits": 3,
+  "issues": [
+   2616
+  ],
+  "fixtures": [
+   "spec/wasm_cross/assign_self_call_release.almd"
+  ]
+ },
+ {
+  "pr": 2667,
+  "group": "main",
+  "before": "e8599f8a3643e3a17f17749d8322949ea3202693",
+  "after": "042076afac1a36dc3214142b3c50aa03af1319d6",
+  "commits": 4,
+  "issues": [
+   2655
+  ],
+  "fixtures": [
+   "spec/wasm_cross/heap_result_if_some_user_call_temps.almd"
+  ]
+ },
+ {
+  "pr": 2671,
+  "group": "main",
+  "before": "707f682c666818f805afa1def2e871351cef0ac4",
+  "after": "cfa3edcfc8151317c020d56ece48d5f86b59ed3d",
+  "commits": 5,
+  "issues": [
+   2658
+  ],
+  "fixtures": [
+   "spec/wasm_cross/unwrap_callarg_single_expr_effect_body.almd"
+  ]
+ },
+ {
+  "pr": 2680,
+  "group": "main",
+  "before": "a8cf7d849bea72311f63367151388e06efba6245",
+  "after": "c67f4e052a7d6aae4715df2f8a5df47f743aff0a",
+  "commits": 3,
+  "issues": [
+   2677
+  ],
+  "fixtures": [
+   "spec/wasm_cross/matrix_select_rows_wrapped_rid.almd"
+  ]
+ },
+ {
+  "pr": 2681,
+  "group": "main",
+  "before": "c67f4e052a7d6aae4715df2f8a5df47f743aff0a",
+  "after": "8e03a964cbb80b8c5954ca78eeca54a2b937091c",
+  "commits": 3,
+  "issues": [
+   2679
+  ],
+  "fixtures": [
+   "spec/wasm_cross/range_inclusive_end_at_max.almd"
+  ]
+ },
+ {
+  "pr": 2787,
+  "group": "main",
+  "before": "b4858aae65945b4944228980e59d1480ab799aa4",
+  "after": "a700b40eb74fcba8a4d45e1adc7ec2c066c520ec",
+  "commits": 22,
+  "issues": [
+   2782
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_repeat_product_wrap_oom.almd"
+  ]
+ },
+ {
+  "pr": 2806,
+  "group": "main",
+  "before": "d70c0d7cdbcdce86046ffff2cf31f3cb774b5069",
+  "after": "eb9ce5b0be46e3f993c21ab3131853e0d54106d7",
+  "commits": 2,
+  "issues": [
+   2803
+  ],
+  "fixtures": [
+   "spec/wasm_cross/top_let_stored_in_container.almd"
+  ]
+ },
+ {
+  "pr": 2833,
+  "group": "main",
+  "before": "b3ce9c8010a017ccfbc6db0aa6796a2f0f1fbf11",
+  "after": "47f1ba069b93f4c5b23bdea6f081617eb6e5e6e0",
+  "commits": 19,
+  "issues": [
+   2813
+  ],
+  "fixtures": [
+   "spec/wasm_cross/line_endings_bare_cr.almd"
+  ]
+ },
+ {
+  "pr": 2884,
+  "group": "main",
+  "before": "06494e80511b7e4a68321094afa291742be6fbdd",
+  "after": "91ea4699800288ab441e949d3ca71e7095b834cd",
+  "commits": 3,
+  "issues": [
+   2879
+  ],
+  "fixtures": [
+   "spec/wasm_cross/effect_unit_yields_result.almd"
+  ]
+ },
+ {
+  "pr": 2906,
+  "group": "main",
+  "before": "96f669678ec09815a9e131e3763ad9d5910ea213",
+  "after": "04c5515690028c694697779d66014179c374a475",
+  "commits": 47,
+  "issues": [
+   2890,
+   2893
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_index_bounds_read_negative.almd",
+   "spec/wasm_cross/bytes_index_bounds_read_past_end.almd",
+   "spec/wasm_cross/bytes_index_bounds_write_negative.almd",
+   "spec/wasm_cross/bytes_index_bounds_write_past_end.almd",
+   "spec/wasm_cross/fs_read_bytes_raw_call_head.almd"
+  ]
+ },
+ {
+  "pr": 2936,
+  "group": "main",
+  "before": "1278acacccd430f2e93d34e7e128580452992dc9",
+  "after": "149f744a0314fad9c0030943f8e7f96241dfca11",
+  "commits": 5,
+  "issues": [
+   2931
+  ],
+  "fixtures": [
+   "spec/wasm_cross/branch_lift_stdlib_mut_arg.almd"
+  ]
+ },
+ {
+  "pr": 2995,
+  "group": "main",
+  "before": "53ece6994c4f0d1f1cb2103d43ca2784294736dd",
+  "after": "b433d3c8f874823266944df4acd53a5700bfe5d7",
+  "commits": 51,
+  "issues": [
+   2949,
+   2951,
+   2953
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_writer_mut_from_declaration.almd",
+   "spec/wasm_cross/fusion_two_aborting_stages_staged.almd"
+  ]
+ },
+ {
+  "pr": 3116,
+  "group": "main",
+  "before": "685293d86ef4dfa4d09690ed939510c42b7ce2f3",
+  "after": "fb04e14111fee15e4ea286949ece678522d266e4",
+  "commits": 51,
+  "issues": [
+   3092,
+   3101,
+   3103
+  ],
+  "fixtures": [
+   "spec/wasm_cross/mut_param_global_callee_sees_precall.almd",
+   "spec/wasm_cross/mut_param_global_no_reach_in_place.almd",
+   "spec/wasm_cross/mut_param_nested_place_writeback.almd",
+   "spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd"
+  ]
+ },
+ {
+  "pr": 3178,
+  "group": "main",
+  "before": "97dc9a0bf9cdf6c5553ae3ca1e1de2311a044cb3",
+  "after": "3af2e15a39c47aafad256d420d2ed1e791d29878",
+  "commits": 34,
+  "issues": [
+   3148,
+   3154
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fs_fallible_walker_call_head.almd",
+   "spec/wasm_cross/mut_param_closure_capture_read.almd",
+   "spec/wasm_cross/mut_param_closure_capture_write.almd"
+  ]
+ },
+ {
+  "pr": 3188,
+  "group": "main",
+  "before": "8343ec39b978e45bd76bee694b3804e003ed39de",
+  "after": "2136b98b809a992403e5579a7d91b55d69f9a13b",
+  "commits": 7,
+  "issues": [
+   3187
+  ],
+  "fixtures": [
+   "spec/wasm_cross/sized_display_matrix.almd",
+   "spec/wasm_cross/uint64_assert_display.almd"
+  ]
+ },
+ {
+  "pr": 3363,
+  "group": "main",
+  "before": "25d0a867914641e1e372de32b047f0007ae41968",
+  "after": "3f1742527c02dac8534af3154aad77f06104a989",
+  "commits": 51,
+  "issues": [
+   3342
+  ],
+  "fixtures": [
+   "spec/wasm_cross/mut_param_alias_in_place_mutators.almd"
+  ]
+ },
+ {
+  "pr": 4182,
+  "group": "main",
+  "before": "249da78ceb073230b9767a83ddcdb8145f95ce92",
+  "after": "926542089f1b60f25ae94a71bbfa925cbb231fd6",
+  "commits": 46,
+  "issues": [
+   4138
+  ],
+  "fixtures": [
+   "spec/wasm_cross/io_write_raw_bytes.almd"
+  ]
+ },
+ {
+  "pr": 4276,
+  "group": "main",
+  "before": "3765064ab27e212b4050515bbc4a99f7fe83adf5",
+  "after": "7deba3f059578818c7bcc495160137bc03f50ffa",
+  "commits": 830,
+  "issues": [
+   4274
+  ],
+  "fixtures": [
+   "spec/wasm_cross/mut_param_pure_result_fn_propagates.almd"
+  ]
+ },
+ {
+  "pr": 4393,
+  "group": "pilot",
+  "before": "3363b22cca6b28b16f2e10d907b177c7828464fc",
+  "after": "9a95b28519b90ae535dc9918bfed04805dc4675c",
+  "commits": 868,
+  "issues": [
+   4351
+  ],
+  "fixtures": [
+   "spec/wasm_cross/for_in_list_value_semantics.almd"
+  ]
+ },
+ {
+  "pr": 4439,
+  "group": "pilot",
+  "before": "3d7a1ab703cf7767fd310ed0095d333ee5f89827",
+  "after": "b7305c9e7d8cced45c1960cd1d8affcbf2af01df",
+  "commits": 40,
+  "issues": [
+   4419
+  ],
+  "fixtures": [
+   "spec/wasm_cross/regex_scan_linear.almd"
+  ]
+ },
+ {
+  "pr": 4540,
+  "group": "pilot",
+  "before": "0725db8148b00dded146e1327c78fc4a48af25dd",
+  "after": "9848743e915adab7bb6832be5e99cf8bb5caa4bc",
+  "commits": 12,
+  "issues": [
+   4538
+  ],
+  "fixtures": [
+   "spec/wasm_cross/range_count_overflow_exclusive.almd",
+   "spec/wasm_cross/range_count_overflow_inclusive.almd",
+   "spec/wasm_cross/range_count_overflow_inclusive_full.almd",
+   "spec/wasm_cross/range_count_overflow_list_range.almd",
+   "spec/wasm_cross/range_head_fold_count_overflow.almd",
+   "spec/wasm_cross/range_head_map_count_overflow.almd"
+  ]
+ },
+ {
+  "pr": 4672,
+  "group": "pilot",
+  "before": "d0b28b1a41a3057752b35eef803bcb6136dad8b1",
+  "after": "19960d4915e8c294a9d2f160f764c5914168abe0",
+  "commits": 10,
+  "issues": [
+   4668
+  ],
+  "fixtures": [
+   "spec/wasm_cross/mut_param_typed_err_propagates.almd"
+  ]
+ },
+ {
+  "pr": 4977,
+  "group": "pilot",
+  "before": "ceb96874bc9ce4ad4c1aab8b4d4719a5914aefc2",
+  "after": "98fa70023712efcc78b87809f9c8cdec096d3d67",
+  "commits": 5,
+  "issues": [
+   4976
+  ],
+  "fixtures": [
+   "spec/wasm_cross/callee_rebinds_passed_global.almd"
+  ]
+ }
+]
