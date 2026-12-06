@@ -23,4 +23,4 @@
 #
 # leg       accepted   nothing-behind   refused
 fixtures    1260       408              26
-tests       753        628              64
+tests       753        630              64
