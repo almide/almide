@@ -229,6 +229,7 @@ fn pure(op: &Op<'_>) -> Option<&'static str> {
         Op::I32GeU => "i32.ge_u",
         Op::I64LeS => "i64.le_s",
         Op::I64GeU => "i64.ge_u",
+        Op::I64LtU => "i64.lt_u",
         _ => return None,
     })
 }

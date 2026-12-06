@@ -317,7 +317,7 @@ impl Emitter<'_> {
         let known = list_var.is_some_and(|id| self.bounds_known(id, index));
         let elem = match self.lower(object, None)? {
             SliceTy::List(h) => self.types.el(h),
-            crate::bytes::BYTES => return self.lower_bytes_index(index),
+            crate::bytes::BYTES => return self.lower_bytes_index(index, hoisted),
             other => return Err(EmitError::Unsupported(format!("index-of:{other:?}"))),
         };
         let stride = elem.slot_size();

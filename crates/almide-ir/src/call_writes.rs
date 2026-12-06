@@ -321,9 +321,112 @@ fn mut_param_vars(f: &IrFunction) -> HashSet<VarId> {
     f.mutated_params.iter().filter_map(|&i| f.params.get(i).map(|p| p.var)).collect()
 }
 
+pub fn own_place_operands(kind: &mut IrStmtKind) -> Option<(VarId, Vec<&mut IrExpr>)> {
+    match kind {
+        IrStmtKind::FieldAssign { target, value, .. } => Some((*target, vec![value])),
+        IrStmtKind::IndexAssign { target, index: at, value } | IrStmtKind::MapInsert { target, key: at, value } => {
+            Some((*target, vec![at, value]))
+        }
+        _ => None,
+    }
+}
+
+pub fn only_reads(e: &IrExpr) -> bool {
+    struct Scan(bool);
+    impl IrVisitor for Scan {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            let reads = match &e.kind {
+                IrExprKind::Lambda { .. } => return,
+                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } => {
+                    writes_no_variable(module.as_str(), func.as_str(), args)
+                }
+                IrExprKind::LitInt { .. }
+                | IrExprKind::LitFloat { .. }
+                | IrExprKind::LitBool { .. }
+                | IrExprKind::LitStr { .. }
+                | IrExprKind::Unit
+                | IrExprKind::OptionNone
+                | IrExprKind::EmptyMap
+                | IrExprKind::Var { .. }
+                | IrExprKind::FnRef { .. }
+                | IrExprKind::BinOp { .. }
+                | IrExprKind::UnOp { .. }
+                | IrExprKind::If { .. }
+                | IrExprKind::Match { .. }
+                | IrExprKind::List { .. }
+                | IrExprKind::MapLiteral { .. }
+                | IrExprKind::Record { .. }
+                | IrExprKind::SpreadRecord { .. }
+                | IrExprKind::Tuple { .. }
+                | IrExprKind::Range { .. }
+                | IrExprKind::Member { .. }
+                | IrExprKind::TupleIndex { .. }
+                | IrExprKind::IndexAccess { .. }
+                | IrExprKind::MapAccess { .. }
+                | IrExprKind::ResultOk { .. }
+                | IrExprKind::ResultErr { .. }
+                | IrExprKind::OptionSome { .. }
+                | IrExprKind::Try { .. }
+                | IrExprKind::Unwrap { .. }
+                | IrExprKind::UnwrapOr { .. }
+                | IrExprKind::ToOption { .. }
+                | IrExprKind::OptionalChain { .. } => true,
+                _ => false,
+            };
+            if reads && self.0 {
+                walk_expr(self, e)
+            } else {
+                self.0 = false
+            }
+        }
+    }
+    let mut s = Scan(true);
+    s.visit_expr(e);
+    s.0
+}
+
+fn writes_no_variable(module: &str, func: &str, args: &[IrExpr]) -> bool {
+    use almide_lang::types::Ty;
+    let runs_or_hides_code = |t: &Ty| t.is_fn() || matches!(t, Ty::Unknown);
+    almide_lang::stdlib_info::is_bundled_module(module)
+        && crate::mut_args::stdlib_mut_positions(module, func).is_none()
+        && !args.iter().any(|a| runs_or_hides_code(&a.ty) || a.ty.any_child_recursive(&runs_or_hides_code))
+}
+
+fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
+    let (ty, span) = (a.ty.clone(), a.span);
+    let id = vars.alloc(sym(name), ty.clone(), Mutability::Let, span);
+    let value = std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
+    binds.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
+}
+
+impl Hoister<'_, '_> {
+    fn before_own_place(&mut self, s: &mut IrStmt) -> Vec<IrStmt> {
+        let Some((target, mut operands)) = own_place_operands(&mut s.kind) else { return Vec::new() };
+        if !operands.iter().any(|o| self.writes.assigned_by(o).contains(&target.0)) {
+            return Vec::new();
+        }
+        let mut binds = Vec::new();
+        for o in operands.iter_mut().filter(|o| !stays(o)) {
+            bind_first(self.vars, "__operand_before_own_place", o, &mut binds);
+        }
+        self.changed = true;
+        binds
+    }
+}
+
 impl IrMutVisitor for Hoister<'_, '_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         walk_expr_mut(self, e);
+        if let IrExprKind::Block { stmts, .. } | IrExprKind::ForIn { body: stmts, .. } | IrExprKind::While { body: stmts, .. } =
+            &mut e.kind
+        {
+            for mut s in std::mem::take(stmts) {
+                stmts.extend(self.before_own_place(&mut s));
+                stmts.push(s);
+            }
+            return;
+        }
         let IrExprKind::Call { target, args, .. } = &e.kind else { return };
         let Some(pos) = call_mut_positions(target, self.writes.module, self.writes.user) else { return };
         let places: Vec<(usize, VarId)> =
@@ -346,13 +449,9 @@ impl IrMutVisitor for Hoister<'_, '_> {
         let IrExprKind::Call { args, .. } = &mut e.kind else { return };
         let mut binds = Vec::new();
         for (j, a) in args.iter_mut().enumerate() {
-            if is_place(j) || stays(a) {
-                continue;
+            if !is_place(j) && !stays(a) {
+                bind_first(self.vars, "__arg_before_mut_place", a, &mut binds);
             }
-            let (ty, span) = (a.ty.clone(), a.span);
-            let id = self.vars.alloc(sym("__arg_before_mut_place"), ty.clone(), Mutability::Let, span);
-            let value = std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
-            binds.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
         }
         self.changed = true;
         let (ty, span) = (e.ty.clone(), e.span);

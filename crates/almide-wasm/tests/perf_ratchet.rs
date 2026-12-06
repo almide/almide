@@ -36,6 +36,16 @@
 //!   R8 accumulator recursion elimination (#2577), a COUNT relation: fib(n)
 //!      enters `fib` exactly fib(n + 1) times on the structural leg — the
 //!      hand-written accumulator form's count, LLVM's — not 2 fib(n + 1) - 1.
+//!   R9 a short `bytes.copy_from` does not pay for `memory.copy` (#5014):
+//!      t(16-byte copies) / t(17-byte copies) at the same count. Sixteen
+//!      bytes move inline as two 8-byte moves (bytes_copy.rs); seventeen is
+//!      the first length that leaves the site — for a call to the module's
+//!      window move since #5022, for `memory.copy` before it, a call into
+//!      the engine's runtime that costs the same for 4 bytes as for 64.
+//!      One arm for both lengths predicts ~1.
+//!  R10 byte-buffer store/read parity (#3345 on `Bytes`): R6 for a `Bytes`
+//!      written through a typed writer. Judged once per loop entry a store
+//!      costs what a read costs; judged per store it does not.
 //!
 //! Anti-vacuous floor: the small-size measurement must be slow enough
 //! to mean something — if an optimizer ever elides the loop, the gate
@@ -43,7 +53,14 @@
 
 mod harness;
 use harness::run_wasm;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
+
+static ALONE: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn kernel(sort_call: &str, n: usize, rounds: usize) -> String {
     format!(
@@ -73,23 +90,42 @@ fn main() -> Unit = {{
     )
 }
 
+/// The one place a relation's measured line is printed (`RATCHET …`): the CI
+/// log is where a ceiling is re-read from when a kernel or a machine changes.
+fn record(line: String) {
+    println!("RATCHET {line}");
+}
+
+fn emit(src: &str) -> Vec<u8> {
+    let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", src).expect("front");
+    almide_wasm::emit_program(&ir).expect("emit")
+}
+
+/// Wall milliseconds of one run of an emitted kernel.
+fn time(bytes: &[u8]) -> f64 {
+    let t = Instant::now();
+    let r = run_wasm(bytes).expect("run");
+    assert_eq!(r.exit, 0, "kernel exited nonzero: {}", r.stderr);
+    t.elapsed().as_secs_f64() * 1000.0
+}
+
 /// Best-of-3 wall milliseconds for one kernel source (emit once).
 fn measure(src: &str) -> f64 {
-    let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", src).expect("front");
-    let bytes = almide_wasm::emit_program(&ir).expect("emit");
-    let mut best = f64::INFINITY;
-    for _ in 0..3 {
-        let t = Instant::now();
-        let r = run_wasm(&bytes).expect("run");
-        assert_eq!(r.exit, 0, "kernel exited nonzero: {}", r.stderr);
-        best = best.min(t.elapsed().as_secs_f64() * 1000.0);
-    }
-    best
+    let bytes = emit(src);
+    (0..3).map(|_| time(&bytes)).fold(f64::INFINITY, f64::min)
+}
+
+/// Best-of-5 wall milliseconds for each of two kernels, their runs
+/// INTERLEAVED.
+fn measure_pair(a: &str, b: &str) -> (f64, f64) {
+    let (a, b) = (emit(a), emit(b));
+    (0..5).fold((f64::INFINITY, f64::INFINITY), |(ta, tb), _| (ta.min(time(&a)), tb.min(time(&b))))
 }
 
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn sort_asymptotic_and_lockstep_relations() {
+    let _alone = alone();
     const N: usize = 4_000;
     const ROUNDS: usize = 200;
     let sorts: &[(&str, String, String)] = &[
@@ -108,7 +144,7 @@ fn sort_asymptotic_and_lockstep_relations() {
         // workload got elided or the sizes drifted — re-size, don't trust.
         assert!(ts >= 5.0, "{name}: small size measured {ts:.1}ms — too fast to gate on, re-size the kernel");
         let ratio = tb / ts;
-        println!("RATCHET {name} t({N})={ts:.1}ms t({})={tb:.1}ms ratio={ratio:.2}", 4 * N);
+        record(format!("{name} t({N})={ts:.1}ms t({})={tb:.1}ms ratio={ratio:.2}", 4 * N));
         assert!(
             ratio <= 8.0,
             "{name}: t(4n)/t(n) = {ratio:.2} > 8 — the sort left the n log n class \
@@ -119,7 +155,7 @@ fn sort_asymptotic_and_lockstep_relations() {
     // R2: lockstep sort_by stays within a constant factor of sort.
     let (sort_t, sort_by_t) = (small_ms[0], small_ms[1]);
     let overhead = sort_by_t / sort_t;
-    println!("RATCHET lockstep sort_by/sort = {overhead:.2}");
+    record(format!("lockstep sort_by/sort = {overhead:.2}"));
     assert!(
         overhead <= 4.0,
         "sort_by/sort = {overhead:.2} > 4 — the lockstep merge picked up more than a constant factor"
@@ -155,6 +191,7 @@ fn index_kernel(n: usize, rounds: usize, store: bool) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn index_store_class_and_store_read_parity() {
+    let _alone = alone();
     const N: usize = 50_000;
     const ROUNDS: usize = 600;
     // R5 asymptotic class at a fixed total of stores: t(4n, r/4) / t(n, r).
@@ -165,7 +202,7 @@ fn index_store_class_and_store_read_parity() {
     let tb = measure(&index_kernel(4 * N, ROUNDS / 4, true));
     assert!(ts >= 5.0, "index store: measured {ts:.1}ms — too fast to gate on, re-size the kernel");
     let class = tb / ts;
-    println!("RATCHET index store t(n={N})={ts:.1}ms t(4n, r/4)={tb:.1}ms ratio={class:.2}");
+    record(format!("index store t(n={N})={ts:.1}ms t(4n, r/4)={tb:.1}ms ratio={class:.2}"));
     assert!(
         class <= 2.5,
         "index store: t(4n, r/4)/t(n, r) = {class:.2} > 2.5 — a store costs O(len) again (the #1729 \
@@ -178,7 +215,7 @@ fn index_store_class_and_store_read_parity() {
     // fft's remaining wasm/native gap.
     let tr = measure(&index_kernel(N, ROUNDS, false));
     let parity = ts / tr;
-    println!("RATCHET index store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}");
+    record(format!("index store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}"));
     assert!(
         parity <= STORE_READ_CEILING,
         "index store/read = {parity:.2} > {STORE_READ_CEILING} — the element-only loop is judging \
@@ -189,6 +226,171 @@ fn index_store_class_and_store_read_parity() {
 /// A/B on an M4 Pro, 2026-09-24, same kernel: 1.13 with the judge hoisted
 /// per loop entry, 2.92 with it run per store. The line sits between.
 const STORE_READ_CEILING: f64 = 2.0;
+
+/// `rounds` copies of `len` bytes from one 64-byte buffer into another, the
+/// windows fixed — a decoder's per-step literal copy, isolated.
+fn short_copy_kernel(len: usize, rounds: usize) -> String {
+    format!(
+        r#"fn main() -> Unit = {{
+  let src = bytes.zeros(64)
+  var dst = bytes.zeros(64)
+  var r = 0
+  while r < {rounds} {{
+    bytes.copy_from(dst, src, 8, 4, {len})
+    r = r + 1
+  }}
+  println(int.to_string(bytes.len(dst)))
+}}
+"#
+    )
+}
+
+/// R9 (#5014): the two sides differ by ONE byte of length and by which arm
+/// of bytes_copy.rs moves it — the inline tier, or the call that takes the
+/// first length past it (the window move since #5022, `memory.copy` before)
+/// — so their ratio is the price of leaving the site over the inline tier
+/// and nothing else.
+#[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
+#[test]
+fn a_short_copy_does_not_pay_for_memory_copy() {
+    let _alone = alone();
+    const ROUNDS: usize = 12_000_000;
+    let (inline, called) = measure_pair(&short_copy_kernel(16, ROUNDS), &short_copy_kernel(17, ROUNDS));
+    assert!(inline >= 5.0, "short copy: measured {inline:.1}ms — too fast to gate on, re-size the kernel");
+    let ratio = inline / called;
+    record(format!("short copy t(16 bytes)={inline:.1}ms t(17 bytes)={called:.1}ms ratio={ratio:.2}"));
+    assert!(
+        ratio <= SHORT_COPY_CEILING,
+        "short copy: t(16)/t(17) = {ratio:.2} > {SHORT_COPY_CEILING} — a 16-byte bytes.copy_from costs \
+         what a `memory.copy` call costs again (bytes_copy.rs, #5014)"
+    );
+}
+
+/// Measured 2026-12-06 on a GCE n2-standard-8 (the harness's wasmtime): 0.51,
+/// 0.50, 0.50 — 44 ms against 87. The fault the line is there for, sixteen
+/// bytes going through `memory.copy`, would read about 0.69: that call was
+/// measured at 60 ms for this count the day before, when seventeen bytes
+/// still took it (the ratio then read 0.64 to 0.67 and the line was 0.85).
+/// 0.69 is computed from those two runs, not measured as one. The line sits
+/// between.
+///
+/// In THIS runner seventeen bytes cost more through the window move than
+/// they did through `memory.copy` (87 ms against 60): it arms the epoch
+/// watchdog, which makes the engine check the epoch at every function
+/// entry (`almide_wasm_run::run_wasm`). The product's embedded host arms
+/// none, and there the same copy is a quarter cheaper than before (20M
+/// copies of 17 bytes: 160 ms before, 121 with the window move).
+const SHORT_COPY_CEILING: f64 = 0.6;
+
+/// `rounds` walks over two agreeing windows of `n` bytes — a compressor's
+/// match extension, isolated. `run` writes the loop as an equal run (limit
+/// first, compare last); otherwise the compare comes first, which is the
+/// same walk one byte at a time (equal_run.rs admits only the first).
+fn equal_run_kernel(n: usize, rounds: usize, run: bool) -> String {
+    let cond = if run { format!("i < {n} and a[i] == b[i]") } else { format!("a[i] == b[i] and i < {n}") };
+    format!(
+        r#"fn main() -> Unit = {{
+  let a = bytes.zeros({n} + 8)
+  let b = bytes.zeros({n} + 8)
+  var total = 0
+  var r = 0
+  while r < {rounds} {{
+    var i = 0
+    while {cond} {{
+      i = i + 1
+    }}
+    total = total + i
+    r = r + 1
+  }}
+  println(int.to_string(total))
+}}
+"#
+    )
+}
+
+/// R11 (#5021): both sides walk the same bytes to the same answer; one is
+/// the loop the equal-run prefix takes eight steps of at once.
+#[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
+#[test]
+fn an_equal_run_takes_eight_bytes_a_step() {
+    let _alone = alone();
+    const N: usize = 4096;
+    const ROUNDS: usize = 30_000;
+    let (wide, narrow) = measure_pair(&equal_run_kernel(N, ROUNDS, true), &equal_run_kernel(N, ROUNDS, false));
+    assert!(wide >= 5.0, "equal run: measured {wide:.1}ms — too fast to gate on, re-size the kernel");
+    let ratio = wide / narrow;
+    record(format!("equal run t(prefix)={wide:.1}ms t(byte at a time)={narrow:.1}ms ratio={ratio:.2}"));
+    assert!(
+        ratio <= EQUAL_RUN_CEILING,
+        "equal run: t(prefix)/t(byte at a time) = {ratio:.2} > {EQUAL_RUN_CEILING} — the loop over two agreeing \
+         byte windows compares one byte a step again (equal_run.rs, #5021)"
+    );
+}
+
+/// Measured 2026-12-05 on a GCE n2-standard-8 (the harness's wasmtime): 0.18,
+/// 0.18, 0.18 (39 ms against 224). Without the prefix both sides are the
+/// same walk and the ratio reads ~1; the line sits between.
+const EQUAL_RUN_CEILING: f64 = 0.5;
+
+/// `rounds` passes over a `Bytes` of `n` bytes, each pass either storing
+/// every byte through a typed writer (`bytes.put_u8(b, i, 7)`) or only
+/// reading it (`acc = acc + b[i]`) — a compressor's output loop, isolated.
+fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
+    let (decl, step, out) = if store {
+        ("", "bytes.put_u8(b, i, 7)", "b[0]")
+    } else {
+        ("  var acc = 0\n", "acc = acc + b[i]", "acc")
+    };
+    format!(
+        r#"fn main() -> Unit = {{
+  var b = bytes.zeros({n})
+{decl}  var r = 0
+  while r < {rounds} {{
+    for i in 0..<{n} {{
+      {step}
+    }}
+    r = r + 1
+  }}
+  println(int.to_string({out}))
+}}
+"#
+    )
+}
+
+/// R10 (#3345 on `Bytes`): R6's relation for a byte buffer. A loop that
+/// reaches the buffer only through its in-place stores and borrowing reads
+/// judges copy-on-write once per loop entry, so a store costs its room test
+/// and its byte — about twice the index read since #5021 (see the ceiling);
+/// judged per store it pays a call, a global compare and a reference-count
+/// load for every byte on top.
+#[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
+#[test]
+fn a_byte_store_in_a_loop_costs_like_a_read() {
+    let _alone = alone();
+    const N: usize = 50_000;
+    const ROUNDS: usize = 600;
+    let (ts, tr) = measure_pair(&byte_kernel(N, ROUNDS, true), &byte_kernel(N, ROUNDS, false));
+    assert!(tr >= 5.0, "byte read: measured {tr:.1}ms — too fast to gate on, re-size the kernel");
+    let parity = ts / tr;
+    record(format!("byte store/read t(store)={ts:.1}ms t(read)={tr:.1}ms ratio={parity:.2}"));
+    assert!(
+        parity <= BYTE_STORE_READ_CEILING,
+        "byte store/read = {parity:.2} > {BYTE_STORE_READ_CEILING} — the store-only loop is judging \
+         copy-on-write per store again (cow_hoist.rs, #3345)"
+    );
+}
+
+/// A/B on a GCE n2-standard-8, 2026-12-05, same kernel (the harness's
+/// wasmtime): 0.92, 0.93, 0.93 with the judge hoisted per loop entry; 2.09,
+/// 2.08, 2.07 with it run per store — the read side at 77 ms then, the
+/// judge about 88 ms of the store side. The line sat between, at 1.5.
+///
+/// #5021 halved the READ side the same day (38 ms: `b[i]` compares once
+/// against the loop's hoisted length, which the typed writer's room test
+/// does not take), so the same store now reads 1.93, 1.96, 2.01 against it
+/// and a judge per store would read about 4.3 (163 ms over 38, computed from
+/// the A/B above, not re-measured). The line is re-drawn between those.
+const BYTE_STORE_READ_CEILING: f64 = 3.0;
 
 /// mandelbrot's escape-time inner loop over an `n`×`n` grid: a tight float
 /// loop with a tiny body, where a per-back-edge check is a large fraction.
@@ -232,6 +434,7 @@ fn escape_time_kernel(n: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn timing_runner_carries_no_watchdog_tax() {
+    let _alone = alone();
     let src = escape_time_kernel(1000);
     let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", &src).expect("front");
     let bytes = almide_wasm::emit_program(&ir).expect("emit");
@@ -249,7 +452,7 @@ fn timing_runner_carries_no_watchdog_tax() {
     let timed = best(&almide_wasm_run::run_wasm_unbounded);
     assert!(watched >= 5.0, "escape-time: measured {watched:.1}ms — too fast to gate on, re-size the kernel");
     let ratio = timed / watched;
-    println!("RATCHET timing runner/watchdog runner t={timed:.1}ms / {watched:.1}ms ratio={ratio:.2}");
+    record(format!("timing runner/watchdog runner t={timed:.1}ms / {watched:.1}ms ratio={ratio:.2}"));
     assert!(
         ratio <= 0.85,
         "timing runner / watchdog runner = {ratio:.2} > 0.85 — `almide bench --target wasm` pays the \
@@ -274,6 +477,7 @@ fn group_by_kernel(n: usize, k: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn group_by_key_count_relation() {
+    let _alone = alone();
     const N: usize = 200_000;
     const K_SMALL: usize = 40;
     const K_BIG: usize = 4_000;
@@ -282,7 +486,7 @@ fn group_by_key_count_relation() {
     // Anti-vacuous: the small-vocabulary side must still be a measurement.
     assert!(ts >= 2.0, "group_by: K={K_SMALL} measured {ts:.1}ms — too fast to gate on, re-size the kernel");
     let ratio = tb / ts;
-    println!("RATCHET list.group_by t(K={K_SMALL})={ts:.1}ms t(K={K_BIG})={tb:.1}ms ratio={ratio:.2}");
+    record(format!("list.group_by t(K={K_SMALL})={ts:.1}ms t(K={K_BIG})={tb:.1}ms ratio={ratio:.2}"));
     assert!(
         ratio <= 8.0,
         "list.group_by: t(K={K_BIG})/t(K={K_SMALL}) = {ratio:.2} > 8 — the lookup left the index lane \
@@ -424,13 +628,14 @@ fn counted_call(bytes: &[u8], name: &str, args: &[wasmtime::Val]) -> (i64, i64) 
 /// losing the accumulator rewrite reads 2 fib(n + 1) - 1.
 #[test]
 fn accumulator_recursion_halves_the_calls() {
+    let _alone = alone();
     let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", ACCUM_SRC).expect("front");
     let (bytes, _) = almide_wasm::emit_library_with_ops(&ir).expect("emit");
     const N: i64 = 25;
     const FIB_N_PLUS_1: i64 = 121_393;
     let (plain, a) = counted_call(&bytes, "fib", &[wasmtime::Val::I64(N)]);
     let (acc, b) = counted_call(&bytes, "fib_acc", &[wasmtime::Val::I64(N), wasmtime::Val::I64(0)]);
-    println!("RATCHET fib({N}) calls: emitted={plain} accumulator form={acc}");
+    record(format!("fib({N}) calls: emitted={plain} accumulator form={acc}"));
     assert_eq!((a, b), (75_025, 75_025), "fib({N}) answered wrong");
     // Anti-vacuous: the counter sees the hand-written form's calls.
     assert_eq!(acc, FIB_N_PLUS_1, "the call counter is not counting fib_acc's entries");
@@ -449,6 +654,7 @@ fn accumulator_recursion_halves_the_calls() {
 /// condition, division, an equality bound, subtraction).
 #[test]
 fn accumulator_recursion_preconditions_match_the_fixtures() {
+    let _alone = alone();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/wasm_cross");
     let candidates = |file: &str| -> Vec<(String, bool)> {
         let src = std::fs::read_to_string(root.join(file)).expect("fixture");

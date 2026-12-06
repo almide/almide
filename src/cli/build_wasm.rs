@@ -388,6 +388,8 @@ fn run_wasm_opt(path: &str) -> Result<usize, String> {
     // globals; newer binaryen accepts that by default but older releases
     // (CI's) validate the MVP restriction unless told otherwise — the
     // first CI run of the honest-refusal path caught exactly this.
+    // --enable-simd: a module with a byte window copy carries the window
+    // move's `v128.load` / `v128.store` (bytes_copy.rs, #5022).
     let out = std::process::Command::new("wasm-opt")
         .args([
             "-Oz",
@@ -395,6 +397,7 @@ fn run_wasm_opt(path: &str) -> Result<usize, String> {
             "--enable-tail-call",
             "--enable-bulk-memory",
             "--enable-mutable-globals",
+            "--enable-simd",
             path,
             "-o",
             path,
