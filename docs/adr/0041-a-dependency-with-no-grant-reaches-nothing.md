@@ -239,7 +239,7 @@ The application's own code is as before: with no `[permissions]` table it is not
 
 **Why.** The rulings above reach few projects as they stand. With the table removed, the 0.70.2 check passes a project whose dependency writes a file and reads a system file, with nothing printed. Of the organisation's nine manifests that declare a dependency, two write `[permissions]`, and one of those two writes `native` only; the other seven are bounded by none of D1 to D10. A dependency is someone else's code, and the projects whose authors did not think to write the table are the ones whose dependencies were looked at least.
 
-**Cost.** A project with a dependency that touches the outside is refused, once per package, when the release that implements this is first used on it, and is built again after the command of D4 has written the lines and someone has read them. That is a dialect entry. Expected from the counts already taken, and not measured as such: five of the seven projects have dependencies that reach nothing and build unchanged, and two need lines.
+**Cost.** A project with a dependency that touches the outside is refused, once per package, when the release that implements this is first used on it, and is built again after the command of D4 has written the lines and someone has read them. That is a dialect entry. Expected from the counts already taken, and not measured as such: five of the seven projects have dependencies that reach nothing and build unchanged, and two need lines. In this repository 85 fixture manifests declare a dependency and write no table; how many of their dependencies touch the outside has not been counted.
 
 ## Alternatives
 
@@ -281,7 +281,7 @@ Each is a question for the owner. The order is the order they are put.
 6. **Foreign code**: ruled, D7. What stays open is listed there.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function.
-9. **A project with no `[permissions]`**: that its dependencies are bounded all the same is ruled, D11. What stays open: whether the application's own code is checked when no table is written (nothing written, nothing allowed), and what that means for a single file run with no manifest.
+9. **A project with no `[permissions]`**: that its dependencies are bounded all the same is ruled, D11. What stays open: whether the application's own code is checked when no table is written (nothing written, nothing allowed), and what that means for a single file run with no manifest. Measured: of the organisation's 27 projects that write no table (29 swept), the own code of 16 reaches nothing and of 11 reaches a kind, seven of those through native code of their own; in this repository 217 of 236 manifests write no table.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
 11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
 12. **`Abort` and the stderr write of a panic**: ruled, D8.
