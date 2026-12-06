@@ -24,6 +24,11 @@ writes a file, or reads the application's own data.
 | Spin (docs) | A dependency component gets no configuration of its parent unless `dependencies_inherit_configuration` is set. |
 | cargo-acl (docs) | Per-crate `allow_apis` in `cackle.toml`, refused at build time; Linux only. |
 
+With the `[permissions]` table removed from `almide/app/almide.toml`, the
+0.70.2 check passes the same project: `No errors found`. Of the organisation's
+nine manifests that declare a dependency, two write `[permissions]`, and one
+of the two writes `native` only.
+
 ### The dependency has a second dependency do it
 
 The same request, but the dependency calls no file function itself: it calls

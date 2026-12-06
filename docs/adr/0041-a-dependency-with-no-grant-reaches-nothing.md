@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D9 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D10 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D9 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D10 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -219,6 +219,18 @@ Not ruled by D9: where the check at use runs when the output is a stock wasm mod
 
 **Cost.** A place that is not a literal is refused only by running, so a wrong list is found by a test or in use and not by the build. And the command of D4 writes only what the build can read: for the network that is the kind and no host.
 
+### D10 — a stock wasm artifact carries the manifest's places and checks them itself (○ 2026-12-06)
+
+A program built as a stock wasm module or component, to be run by a runtime other than the embedded host, holds the manifest's place lists, and the check at use of D9 is done by the artifact. On any runtime, under any grant that runtime is given, the artifact reaches no place outside the manifest's lists. The runtime's own grant can only narrow what the artifact may touch: the last step of ADR-0026 D3's chain.
+
+The build no longer refuses a manifest that writes a place when the output is a stock module.
+
+Not ruled by D10: whether the artifact also states its lists in a form a host can read and enforce for itself (Open 17, the rest of it); what the check costs in size and time; the form in which the lists are held.
+
+**Why.** Measured on the 0.70.2 release with a program allowed `./data` only: built as a stock module, the manifest is refused (`[permissions] fs cannot be carried into a wasm module`); with the `fs` line removed it builds, and on a stock runtime given the whole directory it reads a file outside `./data`, through a link and through `..`. What the artifact may touch is then what the person who runs it passes, and the one who read the manifest and the one who runs the artifact need not be the same. Under D2 every grant of a kind that has a place writes one, so the refusal could not stay: no program that touches a file or the network would be a stock artifact. Of the tools run, none has the artifact hold its own bound; the runtime does (flags, or a manifest beside the component).
+
+**Cost.** The lists and the check are in every artifact that touches a place, and neither their size nor their time has been measured. Judging where an operation ends up is harder inside the artifact than in a host that owns the file system: the artifact sees a path and the runtime follows the links. The falsifier of D9 covers this target as well, and programs written to go round the check are run against a stock runtime, not only the embedded host. Native code and anything linked in after the build are outside it, as D7 says of them.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -229,6 +241,8 @@ Not ruled by D9: where the check at use runs when the output is a stock wasm mod
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **A stock artifact holds nothing of the manifest, and the runtime's grant is the bound**; the toolchain writes out the grant to pass. Rejected by D10: the bound would be the choice of whoever runs the artifact. Writing out a grant for the runtime is not excluded by D10 and is the rest of Open 17.
+- **The build refuses a manifest with a place when the output is a stock module** (today, for `fs`). Rejected by D10: under D2 it would refuse every program that touches a file or the network.
 - **A place that is not a literal at the call is refused by the build unless the list is `"*"`** (the rule `proc` has for commands). Rejected by D9 for files, hosts and variable names, by the count above; kept for commands.
 - **A function that can panic needs `Abort` and `IO.stderr`** (ADR-0026 D2, today's check). Rejected by D8. Counting the language's traps as `Abort` too, so that the kind would mean something, was not taken up: nearly every package indexes or divides.
 - **Native code counts as every category** (today's check). Rejected by D7: the list that grants it is the whole program's bound, so it stops judging the application's own code.
@@ -256,7 +270,7 @@ Each is a question for the owner. The order is the order they are put.
 6. **Foreign code**: ruled, D7. What stays open is listed there.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function.
-9. **A project with no `[permissions]`**: stays unchecked, or its dependencies are bounded all the same.
+9. **A project with no `[permissions]`**: stays unchecked, or its dependencies are bounded all the same. Measured: with the table removed, the 0.70.2 check passes a project whose dependency writes a file (`No errors found`); of the organisation's nine manifests that declare a dependency, two write `[permissions]`, one of them `native` only.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
 11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
 12. **`Abort` and the stderr write of a panic**: ruled, D8.
@@ -264,7 +278,7 @@ Each is a question for the owner. The order is the order they are put.
 14. **The report**: a per-dependency view in `almide check --effects`, which lists the entry file's functions only. D4 rules the refusal (one per package); the listing asked for when nothing is refused is this question. Since D6, whether a package's code that the program does not reach is shown belongs here too.
 15. **Foreign code inside the bound**: a dependency that brings native code is named and not bounded (D7), so the dependencies that do the most are the ones a grant bounds least. Whether such code can be held to a grant (run where its reach is the host's to give), and what a manifest says of it until then.
 16. **A bound checked twice**: the sets a grant is compared with are inferred by the compiler, and nothing checks the inference. Whether the build writes, per package, a record of what it reaches that a separate checker accepts or rejects, as the ownership witness is checked.
-17. **The artifact carries its grants**: ADR-0026 D3 has a wasm artifact import only what the program reaches. Whether the per-dependency grants and the places travel with the artifact, so that the host that runs it holds it to them without the manifest. Measured: the 0.70.2 build refuses a manifest that writes `fs` when the output is a stock wasm module (`[permissions] fs cannot be carried into a wasm module`), and enforces the list on the native build and on the embedded host. Under D2 every grant of a kind that has a place writes one, so until this is ruled a program that touches a file cannot be built as a stock module.
+17. **The artifact carries its grants**: that it holds its place lists and checks them itself is ruled, D10. What stays open: whether the lists, and the per-package grants, are also stated in a form the host that runs the artifact can read and enforce for itself, without the manifest.
 18. **A function the program never calls**: ruled, D6. What stays open is listed there.
 19. **Who writes the grant**: ruled, D4.
 
