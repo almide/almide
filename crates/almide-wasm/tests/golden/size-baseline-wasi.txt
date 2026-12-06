@@ -45,7 +45,7 @@
 9935	spec/wasm_cross/branch_lift_stdlib_mut_arg.almd
 7020	spec/wasm_cross/branch_lift_user_fn_named_like_stdlib.almd
 10063	spec/wasm_cross/bundled_pure_modules.almd
-12834	spec/wasm_cross/bytes_access_under_a_length_floor.almd
+12819	spec/wasm_cross/bytes_access_under_a_length_floor.almd
 3853	spec/wasm_cross/bytes_alloc_ceiling_domain.almd
 4409	spec/wasm_cross/bytes_array_count_domain.almd
 3991	spec/wasm_cross/bytes_clear_mut_param.almd
