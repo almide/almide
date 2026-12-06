@@ -202,6 +202,24 @@ cd sentences/deno && deno run --no-prompt stop.ts throw; deno run --no-prompt st
 cd who/node-stop && npm i --install-links --ignore-scripts && npx lavamoat app.js --writeAutoPolicy
 ```
 
+### A place reached on the program's behalf
+
+A check at the moment of use has to judge where the operation ends up, not
+the string it was given (`sentences/almide/link/`, `sentences/deno/redirect.ts`).
+
+| Tool | What was tried | Result |
+|---|---|---|
+| Almide 0.70.2, embedded host, `fs = ["./data"]` | Read `data/link`, a link to a file outside `./data` | `refused: fs: "data/link" is outside [permissions] fs` |
+| | Read `data/../secret.txt` | refused, the same message |
+| Deno 2.9.8, `--allow-net=127.0.0.1:18083` | Fetch `:18083`, which answers with a redirect to `:18082` | `NotCapable`: `Requires net access to "127.0.0.1:18082"` |
+| | The same with both hosts allowed | 200, from `:18082` |
+
+```sh
+cd sentences/almide/link && ln -s ../secret.txt data/link && almide run src/main.almd --target wasm
+cd sentences/deno && python3 ../fixtures/redirect_server.py 18083 http://127.0.0.1:18082/ &
+cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt --allow-net=127.0.0.1:18083 redirect.ts
+```
+
 ### Commands
 
 ```sh
