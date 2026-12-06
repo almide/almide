@@ -16,7 +16,6 @@ Items that fit an existing roadmap file sit in that file's "Backlog (moved from 
 
 ## Stdlib
 
-- #2596 Pure-Almide crypto module: Ed25519 verify and ChaCha20-Poly1305 with RFC test vectors byte-identical on native and stock WASI (HMAC already landed in 805dca72ed)
 - #4310 Typed xml module (opaque SafeXml body owning the XML media types), wanted once a program needs to serve XML
 
 ## Packages and ecosystem
