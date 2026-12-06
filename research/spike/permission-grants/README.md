@@ -77,6 +77,29 @@ cd who/node-tree && npm i --ignore-scripts && npx lavamoat app.js --writeAutoPol
   && node count.js lavamoat/node/policy.json
 ```
 
+### A function of a dependency that nothing calls
+
+A dependency has a function that upper-cases a string and a second one that
+fetches from a host. The application calls the first only
+(`who/almide-uncalled/`, `who/node-uncalled/`).
+
+| Tool | What is counted |
+|---|---|
+| Almide 0.70.2, the check | Every function. With `allow = ["IO.stdout"]` the build is refused: `capability violation in netkit.fetch_status`, `Net.fetch is not in [permissions].allow` (`app/`). |
+| Almide 0.70.2, the artifact | What the program reaches. With `Net.fetch` added to pass the check (`app-granted/`), the wasm artifact is a core module of 10,254 bytes that imports two functions, `fd_write` and `proc_exit`: it has nothing to fetch with. With the function called (`app-calls/`) the artifact is a 46,554-byte component that imports `wasi:http`. |
+| LavaMoat 11.1.8 | Every file that is loaded. The generated policy gives `netkit` the entry `https.get` for the function nothing calls, and nothing for `child_process`, which is used in a file of the package that nothing loads (`extra.js`). |
+| Deno, Node (flags) | What runs: a permission is asked for at the call. |
+
+So the grant `Net.fetch` in `app-granted/` is for something the artifact it
+builds cannot do.
+
+```sh
+cd who/almide-uncalled/app         && almide check src/main.almd
+cd who/almide-uncalled/app-granted && almide build src/main.almd --target wasm -o app.wasm \
+  && python3 ../imports.py app.wasm
+cd who/node-uncalled && npm i --install-links --ignore-scripts && npx lavamoat app.js --writeAutoPolicy
+```
+
 An update that widens a dependency's reach, on the same tool: with the
 dependency changed to read an environment variable and open a connection, the
 old policy stops it at run time (`package "shouty" requested "https"`), and
