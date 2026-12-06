@@ -638,6 +638,7 @@
 14372	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 40774	spec/wasm_cross/mut_param_reassign_from_hof.almd
 2446	spec/wasm_cross/mut_param_spread_reassign.almd
+11797	spec/wasm_cross/mut_param_stores_behind_branches.almd
 8806	spec/wasm_cross/mut_param_tail_recursion.almd
 9993	spec/wasm_cross/mut_param_typed_err_propagates.almd
 3233	spec/wasm_cross/mut_param_writeback_growth.almd
