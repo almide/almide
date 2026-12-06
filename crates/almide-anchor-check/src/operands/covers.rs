@@ -40,6 +40,16 @@ fn room_of(room: &T) -> Option<(&T, &T, (&T, usize), i64)> {
     Some((i1, i2, len(l)?, cst(w)?))
 }
 
+/// `I <u len(B)` — the ONE-BYTE room test (#5021): `(I, (B, its count's
+/// load))`. Unsigned, so a negative `I` reads as 2^63 or more, above every
+/// length: it is `0 <= I && I <= len(B) - 1` in one compare. A signed
+/// compare is not this test (a negative index passes it).
+fn room1_of(room: &T) -> Option<(&T, (&T, usize))> {
+    let [i, e] = op(room, "i64.lt_u")? else { return None };
+    let [l] = op(e, "i64.extend_i32_u")? else { return None };
+    Some((i, len(l)?))
+}
+
 /// `len(B) / S` as the count operand: `((B, its count's load), S)`.
 fn count_of(t: &T) -> Option<((&T, usize), i64)> {
     if let Some([d]) = op(t, "i64.extend_i32_u") {
@@ -266,7 +276,8 @@ fn suffix_byte(fl: &Flow<'_, '_>, ix: &T, cnt: &T, adds: &[&T], acc: usize) -> R
     Err(last)
 }
 
-/// The room test `i32.eqz` at `cmp` (module header, BYTES), or the empty
+/// The room test `i32.eqz` at `cmp` (module header, BYTES) — the window
+/// form `0 <= i <= len(B) - w`, or for one byte `i <u len(B)` — or the empty
 /// test `len(B) == 0`.
 fn room_test(fl: &Flow<'_, '_>, cmp: usize, a: &Access) -> Result<(), String> {
     let (addr, off, width, acc) = (&a.addr, a.off, a.width, a.at);
@@ -274,7 +285,11 @@ fn room_test(fl: &Flow<'_, '_>, cmp: usize, a: &Access) -> Result<(), String> {
     if let Some((cb, count_at)) = len(&room) {
         return empty_test(fl, cmp, a, (cb, count_at));
     }
-    let (i1, i2, (cb, count_at), w) = room_of(&room).ok_or_else(|| format!("the room test is not `0 <= i <= len - w`: {room:?}"))?;
+    let (i1, i2, (cb, count_at), w) = match (room_of(&room), room1_of(&room)) {
+        (Some(two), _) => two,
+        (None, Some((i, count))) => (i, i, count, 1),
+        (None, None) => return Err(format!("the room test is neither `0 <= i <= len - w` nor `i <u len`: {room:?}")),
+    };
     if !fl.same(i1, i2) {
         return Err("the room test's two bounds test different indices".into());
     }

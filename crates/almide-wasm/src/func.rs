@@ -489,6 +489,7 @@ pub(crate) fn lower_fn(
         if charge_entry {
             em.emit_det_charge_const(1);
         }
+        em.prejudge_frame_stores(body);
         match (ret, effect_raw) {
             (None, _) => em.lower_stmt_expr(body)?,
             (Some(want), None) => {

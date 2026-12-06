@@ -1011,7 +1011,6 @@ bytes.append_bytes
 bytes.append_f16_be
 bytes.append_f16_le
 bytes.append_i8
-bytes.array_fits
 bytes.chunk
 bytes.count
 bytes.count_matches
@@ -1024,7 +1023,6 @@ bytes.filter
 bytes.find
 bytes.find_index
 bytes.first
-bytes.fits
 bytes.get_bool
 bytes.get_f16_be
 bytes.get_f16_be_array
@@ -1284,6 +1282,7 @@ http.new_request
 http.query_params
 http.redirect
 http.router
+http.serve_limits
 http.typed
 http.wrap
 int.__almd_mono_from__Int
@@ -1371,7 +1370,6 @@ json.__jr_child
 json.__jr_hdup
 json.__jr_hput
 json.__jr_hroom
-json.__jr_key_is
 json.__jr_scan
 json.__jr_text
 json.__leaf_int

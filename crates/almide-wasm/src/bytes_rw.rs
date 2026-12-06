@@ -24,6 +24,35 @@ pub(crate) fn is_scalar_buffer_read(module: &str, func: &str) -> bool {
             || (read(func) && !func.contains('#')))
 }
 
+/// A byte buffer's scalar STORE in place: a position write of the typed
+/// byte IO matrix (`bytes.__set_*`). It writes through the receiver without
+/// replacing its block (`lower_bytes_set`), so a loop that reaches a buffer
+/// only through these and the reads above judges copy-on-write once
+/// (cow_hoist.rs).
+pub(crate) fn is_scalar_buffer_store(module: &str, func: &str) -> bool {
+    module == "bytes" && func.starts_with("__set_")
+}
+
+/// A byte buffer's WINDOW store in place: a fn declared `@writes_within` its
+/// receiver (bytes_decl.rs — a copy into it, a copy inside it, a fill). Each
+/// reads its receiver through the COW gate first and then writes the block
+/// it holds without replacing it (the receiver protocol, bytes_recv.rs), so
+/// like a scalar store it leaves the buffer uniquely held and counts as a
+/// store for the once-per-entry judge (cow_hoist.rs).
+pub(crate) fn is_window_store(module: &str, func: &str) -> bool {
+    crate::bytes_decl::writes_within(module, func) == Some(0)
+}
+
+/// Argument `k` of an op is only BORROWED and read: the buffer of a scalar
+/// read, and a buffer the fn is declared to `@reads_only` (bytes_decl.rs —
+/// the buffer whose length is asked, a window copy's source). The arm takes
+/// no credit of it, writes nothing through it and keeps no handle to it, so
+/// a caller's block may be lent to it (param_borrow.rs) and a loop may read
+/// a buffer through it without sharing it (cow_hoist.rs).
+pub(crate) fn borrows_buffer(module: &str, func: &str, k: usize) -> bool {
+    (k == 0 && is_scalar_buffer_read(module, func)) || crate::equal_run::lends(module, func, k) || crate::bytes_decl::reads_only(module, func, k)
+}
+
 impl Emitter<'_> {
 
     /// chunks: `b.chunks(size)` — size <= 0 yields the empty list; a
@@ -94,7 +123,7 @@ impl Emitter<'_> {
     /// (`Error: index out of bounds`, exit 1) — native's checked index into
     /// the same buffer. Not C-229's defaulting read: the index syntax traps
     /// on every leg.
-    pub(crate) fn lower_bytes_index(&mut self, index: &IrExpr) -> Result<SliceTy, EmitError> {
+    pub(crate) fn lower_bytes_index(&mut self, index: &IrExpr, count: Option<u32>) -> Result<SliceTy, EmitError> {
         let bh = self.hold_i32()?;
         self.f.instructions().local_set(bh);
         self.lower_arg(index, Some(INT), ArgMode::Borrow)?;
@@ -102,7 +131,7 @@ impl Emitter<'_> {
         self.f.instructions().local_set(ih);
         // #4005: a Bytes index is never a fact candidate (a loose slot).
         let site = crate::witness::bounds::site(None);
-        self.bytes_room(bh, ih, 1);
+        self.bytes_room_one(bh, ih, count);
         let msg = self.pool.intern("index out of bounds");
         self.f.instructions().i32_eqz().if_(BlockType::Empty).i32_const(msg as i32);
         crate::witness::bounds::check(site, self.f);
@@ -124,12 +153,33 @@ impl Emitter<'_> {
     /// a store land back inside the buffer (fuzz seed 510754018593).
     /// Leaves the in-room boolean (i32) on the stack.
     pub(crate) fn bytes_room(&mut self, bh: u32, ih: u32, width: u8) {
+        if width == 1 {
+            return self.bytes_room_one(bh, ih, None);
+        }
         let mut i = self.f.instructions();
         i.local_get(ih).i64_const(0).i64_ge_s();
         i.local_get(ih);
         i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u();
         i.i64_const(i64::from(width)).i64_sub();
         i.i64_le_s().i32_and();
+    }
+    /// ONE BYTE asks one question (#5021): `0 <= pos <= len - 1` is
+    /// `pos <u len` — a negative pos reads as 2^63 or more, above every
+    /// length, the empty buffer's included — so a byte-compare loop's two
+    /// reads per byte compare once each. A wider window keeps both compares:
+    /// `len - width` is negative for a buffer shorter than the window, and
+    /// unsigned that reads as room. `count`: the length the enclosing loop
+    /// read once (len_hoist.rs), when the buffer is a local it hoisted;
+    /// else the length is loaded here. almide-anchor-check holds this shape
+    /// to the access (`operands/covers.rs`, `room1_of`).
+    pub(crate) fn bytes_room_one(&mut self, bh: u32, ih: u32, count: Option<u32>) {
+        let mut i = self.f.instructions();
+        i.local_get(ih);
+        match count {
+            Some(c) => i.local_get(c),
+            None => i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u(),
+        };
+        i.i64_lt_u();
     }
     /// The whole scalar-read family as ONE shape: guard → window bits as
     /// i64 (sign-extended per the surface), out of room → 0. Floats, bool
@@ -235,7 +285,16 @@ impl Emitter<'_> {
             && let Some((var_idx, var_ty, vglob)) = self.mut_var(id)
             && var_ty == BYTES
         {
-            self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
+            if !vglob && self.cow_hoisted(*id) {
+                // #3345: this loop judges the buffer once (cow_hoist.rs) —
+                // the route `b[i] = v` takes, with the same rebind event.
+                let scr = self.scr_i32_local;
+                self.emit_local_cow(*id, F_COW, scr);
+                self.witness_mut_rebind(*id, false);
+                self.f.instructions().local_get(scr);
+            } else {
+                self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
+            }
         } else if !self.emit_read_field_bytes_cow(b)? {
             if matches!(b.kind, almide_ir::IrExprKind::Member { .. } | almide_ir::IrExprKind::IndexAccess { .. } | almide_ir::IrExprKind::TupleIndex { .. }) {
                 return unsup("bytes-set-nonvar");
@@ -409,7 +468,7 @@ impl Emitter<'_> {
         // checked reader's `if` becomes once inlined (inline_calls/readers.rs).
         let f = func.as_str();
         let read = f.starts_with("__read_") && !f.ends_with("_at") && !f.ends_with("_array");
-        if module.as_str() != "bytes" || !(f.starts_with("__set_") || read) {
+        if module.as_str() != "bytes" || !(is_scalar_buffer_store("bytes", f) || read) {
             return None;
         }
         let (Some(IrExprKind::Var { id: b }), Some(IrExprKind::Var { id: p })) =

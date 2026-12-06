@@ -95,7 +95,7 @@
 66432	spec/wasm_cross/closure_captured_map_key_write.almd
 66320	spec/wasm_cross/closure_captured_map_records.almd
 67120	spec/wasm_cross/closure_captured_record_field_mutation.almd
-66160	spec/wasm_cross/closure_mut_arg_in_nested_match.almd
+66128	spec/wasm_cross/closure_mut_arg_in_nested_match.almd
 66304	spec/wasm_cross/closure_reads_var_written_by_mut_call.almd
 66560	spec/wasm_cross/closure_rich_list_capture.almd
 66928	spec/wasm_cross/closure_scalar_captures.almd
@@ -446,7 +446,7 @@
 70800	spec/wasm_cross/json_value.almd
 66096	spec/wasm_cross/kernel_conformance.almd
 70624	spec/wasm_cross/koka_hqueens.almd
-66112	spec/wasm_cross/lambda_captures_mut_param.almd
+66080	spec/wasm_cross/lambda_captures_mut_param.almd
 67872	spec/wasm_cross/lambda_failure_channel.almd
 66416	spec/wasm_cross/leak_free_list_rest_exit.almd
 66688	spec/wasm_cross/leak_free_map_walk_exit.almd
@@ -601,10 +601,10 @@
 65872	spec/wasm_cross/module_global_const.almd
 66544	spec/wasm_cross/module_var_alias_cow.almd
 67328	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
-66096	spec/wasm_cross/mut_call_hoisted_args_in_branch.almd
+66064	spec/wasm_cross/mut_call_hoisted_args_in_branch.almd
 67408	spec/wasm_cross/mut_call_nested_read_before.almd
 66160	spec/wasm_cross/mut_call_two_mut_args_read.almd
-67232	spec/wasm_cross/mut_heap_param.almd
+67200	spec/wasm_cross/mut_heap_param.almd
 66544	spec/wasm_cross/mut_list_param_read_by_range_ops.almd
 66272	spec/wasm_cross/mut_map_param.almd
 135328	spec/wasm_cross/mut_param_alias_cow.almd
@@ -629,7 +629,7 @@
 66960	spec/wasm_cross/mut_param_interpolated.almd
 83168	spec/wasm_cross/mut_param_loop_stays_in_place.almd
 67728	spec/wasm_cross/mut_param_move_mode_gaps.almd
-68704	spec/wasm_cross/mut_param_nested_place_writeback.almd
+68640	spec/wasm_cross/mut_param_nested_place_writeback.almd
 67536	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 75552	spec/wasm_cross/mut_param_reassign_from_hof.almd
 65760	spec/wasm_cross/mut_param_spread_reassign.almd

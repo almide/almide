@@ -1093,6 +1093,8 @@ fn contains(b: Bytes, needle: Bytes) -> Bool = _
 
 /// Copies len bytes of src into b; clamped to fit.
 @intrinsic("almide_rt_bytes_copy_from")
+@writes_within(b)
+@reads_only(src)
 fn copy_from(mut b: Bytes, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit = _
 
 /// True if b ends with suffix, or suffix is empty.
@@ -1105,6 +1107,7 @@ fn is_eof(b: Bytes, pos: Int) -> Bool = _
 
 /// Sets every byte to x's low 8 bits in place.
 @intrinsic("almide_rt_bytes_fill")
+@writes_within(b)
 fn fill(mut b: Bytes, x: Int) -> Unit = _
 
 /// xs as bytes, low 8 bits each; -1 becomes 255.
@@ -1138,6 +1141,7 @@ fn is_valid_utf8(b: Bytes) -> Bool = _
 
 /// Byte count; 0 for an empty buffer.
 @intrinsic("almide_rt_bytes_len")
+@reads_only(b)
 fn len(b: Bytes) -> Int = _
 
 /// f applied per byte; results cut to low 8 bits.
@@ -1164,6 +1168,7 @@ fn push(mut b: Bytes, x: Int) -> Unit = _
 
 /// Copies src_start..src_end to dst; no-op if it won't fit.
 @intrinsic("almide_rt_bytes_copy_within")
+@writes_within(b)
 fn copy_within(mut b: Bytes, src_start: Int, src_end: Int, dst: Int) -> Unit = _
 
 /// Byte at pos != 0; false if out of range.
