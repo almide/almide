@@ -9,6 +9,9 @@
 //!   response body. One server knows the hybrid group, one does not; a plain
 //!   client without the hybrid group is the control that shows the report is
 //!   the server's view and not a constant.
+//! - The hybrid secret's order is checked against a server side assembled from
+//!   the two primitives by hand, so both halves of the group cannot agree on a
+//!   wrong order unnoticed.
 //! - ML-KEM-768 is checked against a vector produced by an independent
 //!   implementation (Go's crypto/mlkem; the generator is quoted at the vector
 //!   test), so the dependency and the seed layout are not taken on trust.
@@ -95,6 +98,32 @@ fn the_shares_put_ml_kem_first_and_both_sides_agree() {
     let secret = active.complete(&server.pub_key).expect("the client side accepts the answer");
     assert_eq!(secret.secret_bytes().len(), 64);
     assert_eq!(secret.secret_bytes(), server.secret.secret_bytes());
+}
+
+/// The secret is ML-KEM's shared secret followed by X25519's
+/// (draft-ietf-tls-ecdhe-mlkem). The server side here is assembled from the
+/// two primitives directly, not from the group's own server half, so a
+/// combiner that put the halves in the wrong order on BOTH of its sides
+/// would still fail this test.
+#[test]
+fn the_secret_is_ml_kem_then_x25519() {
+    let group = client::https_x25519_mlkem768();
+    let active = group.start().expect("start the client side");
+    let client_share = active.pub_key().to_vec();
+    let (encapsulation_bytes, x25519_share) = client_share.split_at(MLKEM768_ENCAPSULATION_KEY_LEN);
+
+    let encapsulation_key =
+        libcrux_ml_kem::mlkem768::MlKem768PublicKey::try_from(encapsulation_bytes).expect("a 1184-byte encapsulation key");
+    let (ciphertext, ml_kem_secret) = libcrux_ml_kem::mlkem768::portable::encapsulate(&encapsulation_key, [7u8; 32]);
+    let x25519 = rustls::crypto::ring::kx_group::X25519.start_and_complete(x25519_share).expect("X25519 accepts the share");
+
+    let mut answer = ciphertext.as_slice().to_vec();
+    answer.extend_from_slice(&x25519.pub_key);
+    let mut expected = ml_kem_secret.to_vec();
+    expected.extend_from_slice(x25519.secret.secret_bytes());
+
+    let secret = active.complete(&answer).expect("the client side accepts the answer");
+    assert_eq!(secret.secret_bytes(), expected.as_slice());
 }
 
 #[test]
