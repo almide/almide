@@ -1,14 +1,19 @@
 diff --git a/crates/almide-wasm/src/bytes_rw.rs b/crates/almide-wasm/src/bytes_rw.rs
 --- a/crates/almide-wasm/src/bytes_rw.rs
 +++ b/crates/almide-wasm/src/bytes_rw.rs
-@@ -131,7 +131,9 @@
+@@ -131,7 +131,14 @@ impl Emitter<'_> {
          self.f.instructions().local_set(ih);
          // #4005: a Bytes index is never a fact candidate (a loose slot).
          let site = crate::witness::bounds::site(None);
 -        self.bytes_room_one(bh, ih, count);
 +        // RE-INJECTED (#4005 operands drill): room for zero bytes.
 +        let _ = count;
-+        self.bytes_room(bh, ih, 0);
++        let mut i = self.f.instructions();
++        i.local_get(ih).i64_const(0).i64_ge_s();
++        i.local_get(ih);
++        i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u();
++        i.i64_const(0).i64_sub();
++        i.i64_le_s().i32_and();
          let msg = self.pool.intern("index out of bounds");
          self.f.instructions().i32_eqz().if_(BlockType::Empty).i32_const(msg as i32);
          crate::witness::bounds::check(site, self.f);
