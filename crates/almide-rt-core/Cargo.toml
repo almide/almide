@@ -9,8 +9,15 @@ description = "Prelude-independent native runtime cores shared between the splic
 [dependencies]
 # The pure-Rust TLS client the http core rides — same pin the generated
 # projects and the embedded host carry.
-rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls = { version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 webpki-roots = "1.0"
+# ML-KEM-768 (FIPS 203) for X25519MLKEM768, the hybrid key exchange group the
+# HTTPS client offers first (src/http_kx_core.rs, replaceable-cryptography row
+# 6). Cryspen's libcrux: its portable implementation, the one the client calls,
+# is verified with hax and F*. Pure Rust — its build script only sets cfg
+# flags — so a build needs no C compiler beyond the one ring already asks for.
+# A 0.0.x requirement is exact: the version moves only by an edit here.
+libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
 # The platform trust store and SSL_CERT_FILE / SSL_CERT_DIR (#2820), added to
 # the webpki roots. rustls-org crate, the one reqwest (rustls-tls-native-roots),
 # hyper-rustls and ureq use; its only deps are pki-types (already here) plus
