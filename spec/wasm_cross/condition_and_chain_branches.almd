@@ -180,6 +180,31 @@ fn counts_down(start: Int) -> Int = {
   s * 100 + seen
 }
 
+fn guarded(xs: List[Int], d: Int) -> Int = {
+  let doubled = xs |> list.map((x) => x * 2)
+  let label = "n=" + int.to_string(list.len(doubled))
+  guard d != 0 and 100 / d > 3 and list.len(doubled) > 1 else -1
+  string.len(label) * 100 + doubled[1] / d
+}
+
+fn guarded_twice(a: Int, b: Int) -> Bool = {
+  guard a > 0 and b > 0 else false
+  guard a != b and a % b != 1 else true
+  a > b
+}
+
+fn guarded_value(xs: List[Int], d: Int) -> Int = {
+  let total = list.len(xs) * 10
+  guard d != 0 and total / d > 2 else total + 1
+  total / d
+}
+
+effect fn report(a: Int, b: Int) -> Unit = {
+  let label = "report ${a} ${b}"
+  guard a > 0 and b != 0 and a / b > 1 else ()
+  println(label)
+}
+
 effect fn main() -> Unit = {
   println("stops_at_zero: ${stops_at_zero([4, 5, 0, 6])} ${stops_at_zero([4, 5, 6])} ${stops_at_zero([])}")
   println("divides: ${divides(5)} ${divides(400)} ${divides(0)}")
@@ -222,4 +247,18 @@ effect fn main() -> Unit = {
   }
   println("window_sum: ${window_sum(b, 0)} ${window_sum(b, 11)} ${window_sum(b, -3)} ${window_sum(b, 99)}")
   println("counts_down: ${counts_down(20)} ${counts_down(14)} ${counts_down(2)}")
+  println("guarded: ${guarded([3, 4], 5)} ${guarded([3, 4], 0)} ${guarded([3, 4], 50)} ${guarded([3], 5)}")
+  println("guarded_twice: ${guarded_twice(5, 2)} ${guarded_twice(0, 2)} ${guarded_twice(3, 3)} ${guarded_twice(
+    2,
+    5,
+  )}")
+  println("guarded_value: ${guarded_value([1, 2, 3], 4)} ${guarded_value([1, 2, 3], 0)} ${guarded_value(
+    [1],
+    9,
+  )}")
+  report(9, 2)!
+  report(0, 2)!
+  report(9, 0)!
+  report(3, 2)!
+  report(8, 3)!
 }
