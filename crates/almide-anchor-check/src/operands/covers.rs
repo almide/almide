@@ -40,6 +40,21 @@ fn room_of(room: &T) -> Option<(&T, &T, (&T, usize), i64)> {
     Some((i1, i2, len(l)?, cst(w)?))
 }
 
+fn room_span_of(room: &T) -> Option<(&T, &T, (&T, usize), i64)> {
+    let [high] = op(room, "i64.eqz")? else { return None };
+    let [spread, by] = op(high, "i64.shr_u")? else { return None };
+    if cst(by)? != 32 {
+        return None;
+    }
+    let [i1, left] = op(spread, "i64.or")? else { return None };
+    let [limit, i2] = op(left, "i64.sub")? else { return None };
+    let [e, w] = op(limit, "i64.sub")? else { return None };
+    let [l] = op(e, "i64.extend_i32_u")? else { return None };
+    let w = cst(w)?;
+    (1..=i64::from(u32::MAX)).contains(&w).then_some(())?;
+    Some((i1, i2, len(l)?, w))
+}
+
 /// `I <u len(B)` — the ONE-BYTE room test (#5021): `(I, (B, its count's
 /// load))`. Unsigned, so a negative `I` reads as 2^63 or more, above every
 /// length: it is `0 <= I && I <= len(B) - 1` in one compare. A signed
@@ -285,7 +300,7 @@ fn room_test(fl: &Flow<'_, '_>, cmp: usize, a: &Access) -> Result<(), String> {
     if let Some((cb, count_at)) = len(&room) {
         return empty_test(fl, cmp, a, (cb, count_at));
     }
-    let (i1, i2, (cb, count_at), w) = match (room_of(&room), room1_of(&room)) {
+    let (i1, i2, (cb, count_at), w) = match (room_of(&room).or_else(|| room_span_of(&room)), room1_of(&room)) {
         (Some(two), _) => two,
         (None, Some((i, count))) => (i, i, count, 1),
         (None, None) => return Err(format!("the room test is neither `0 <= i <= len - w` nor `i <u len`: {room:?}")),

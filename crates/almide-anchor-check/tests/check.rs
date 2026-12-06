@@ -581,6 +581,51 @@ fn a_room_test_without_its_lower_bound_is_refused() {
     assert!(bounds(&body, "c0 a0", "1:13 1:21").is_err());
 }
 
+const SPAN: &str = "local.get 1
+  local.get 0 i32.load offset=4 i64.extend_i32_u i64.const 4 i64.sub
+  local.get 1 i64.sub i64.or i64.const 32 i64.shr_u i64.eqz
+  i32.eqz (if (then i32.const 0 drop unreachable))
+  local.get 0 local.get 1 i32.wrap_i64 i32.add i64.load32_u offset=12 drop";
+
+#[test]
+fn a_window_read_under_the_one_compare_room_test_is_accepted() -> Result<(), String> {
+    let r = bounds(SPAN, "c0 a0", "1:14 1:22")?;
+    assert_eq!(r.bounds_operands, 1);
+    Ok(())
+}
+
+#[test]
+fn a_test_that_is_not_the_one_compare_room_test_is_refused() {
+    let signed = SPAN.replace("i64.shr_u", "i64.shr_s");
+    let narrow = SPAN.replace("i64.const 32 i64.shr_u", "i64.const 33 i64.shr_u");
+    let masked = SPAN.replace("i64.or", "i64.and");
+    let added = SPAN.replace("local.get 1 i64.sub i64.or", "local.get 1 i64.add i64.or");
+    let no_width = SPAN.replace("i64.const 4 i64.sub", "i64.const 0 i64.sub");
+    let grown = SPAN.replace("i64.const 4 i64.sub", "i64.const -4 i64.sub");
+    for body in [signed, narrow, masked, added, no_width, grown] {
+        assert!(bounds(&body, "c0 a0", "1:14 1:22").is_err(), "accepted: {body}");
+    }
+}
+
+#[test]
+fn a_one_compare_room_test_covers_its_own_window_only() {
+    let wide = SPAN.replace("i64.load32_u", "i64.load");
+    assert!(bounds(&wide, "c0 a0", "1:14 1:22").unwrap_err().contains("room"));
+    let other_block = SPAN.replace("local.get 0 i32.load offset=4", "local.get 3 i32.load offset=4");
+    let other_index = SPAN.replace("local.get 1 i64.sub i64.or", "local.get 2 i64.sub i64.or");
+    let other_access = SPAN.replace("local.get 0 local.get 1 i32.wrap_i64 i32.add", "local.get 0 local.get 2 i32.wrap_i64 i32.add");
+    let off_by_one = SPAN.replace("i64.load32_u offset=12", "i64.load32_u offset=13");
+    for (body, why) in [
+        (other_block, "the check counts"),
+        (other_index, "different indices"),
+        (other_access, "different indices"),
+        (off_by_one, "covers [1, 5)"),
+    ] {
+        let e = bounds(&body, "c0 a0", "1:14 1:22").unwrap_err();
+        assert!(e.contains(why), "refused, but not for `{why}`: {e}");
+    }
+}
+
 /// `b[i]` on Bytes with the ONE-BYTE room test (#5021), `i <u len(b)`:
 /// `i32.eqz` at 5 (const 7), the byte load at 15.
 const BYTE1: &str = "local.get 1 local.get 0 i32.load offset=4 i64.extend_i32_u i64.lt_u

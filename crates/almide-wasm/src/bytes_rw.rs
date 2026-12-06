@@ -148,27 +148,23 @@ impl Emitter<'_> {
     }
     /// C-229 totality: a read DEFAULTS and a write NO-OPS when the window
     /// [pos, pos+width) leaves the buffer — negative pos included, never a
-    /// trap. The room test SUBTRACTS (`pos <= len - width`): the
-    /// `pos + width` sum wraps for a pos near the top of i64 and once let
-    /// a store land back inside the buffer (fuzz seed 510754018593).
+    /// trap.
     /// Leaves the in-room boolean (i32) on the stack.
     pub(crate) fn bytes_room(&mut self, bh: u32, ih: u32, width: u8) {
         if width == 1 {
             return self.bytes_room_one(bh, ih, None);
         }
         let mut i = self.f.instructions();
-        i.local_get(ih).i64_const(0).i64_ge_s();
         i.local_get(ih);
         i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u();
         i.i64_const(i64::from(width)).i64_sub();
-        i.i64_le_s().i32_and();
+        i.local_get(ih).i64_sub().i64_or();
+        i.i64_const(32).i64_shr_u().i64_eqz();
     }
     /// ONE BYTE asks one question (#5021): `0 <= pos <= len - 1` is
     /// `pos <u len` — a negative pos reads as 2^63 or more, above every
     /// length, the empty buffer's included — so a byte-compare loop's two
-    /// reads per byte compare once each. A wider window keeps both compares:
-    /// `len - width` is negative for a buffer shorter than the window, and
-    /// unsigned that reads as room. `count`: the length the enclosing loop
+    /// reads per byte compare once each. `count`: the length the enclosing loop
     /// read once (len_hoist.rs), when the buffer is a local it hoisted;
     /// else the length is loaded here. almide-anchor-check holds this shape
     /// to the access (`operands/covers.rs`, `room1_of`).
