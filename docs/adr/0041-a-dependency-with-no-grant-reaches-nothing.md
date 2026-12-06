@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D17 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D17 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. By the owner's direction of 2026-12-06 the rulings are the design of a first implementation and are put again once it has been built and used ([below](#built-once-then-put-again-direction-of-2026-12-06)). Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -399,9 +399,17 @@ Not ruled by D17: how the mark is shown; what is proposed when the application r
 - No grant lists every category on account of native code (D7), so a grant no longer grows when a category is added. A project that listed every leaf for a native dependency narrows its `allow` to what its own code does.
 - A search for `native` finds every package the manifest does not vouch for, as a search for `"*"` finds every unbounded place.
 
+## Built once, then put again (direction of 2026-12-06)
+
+After D17 the owner gave the order of work: the feature is first built once, as D1 to D17 describe it, and what it should be is taken up again when it exists and has been used. The consequence drawn here is that the questions below wait for that; any of them can be put sooner.
+
+- D1 to D17 are therefore the design of a first implementation, not the final shape. This ADR stays Proposed until the review after that implementation.
+- The review has its material ready: each ruling above names what would withdraw it. The counts over the organisation's manifests (D1, D2, D4, D5, D7), the rate at which models complete modifications (D12, D14), and the programs written to go round a check (D6, D9, D10, D15) can only be taken on something that runs.
+- The stages of that implementation are in [`docs/roadmap/active/effect-system-capability.md`](../roadmap/active/effect-system-capability.md), Phase 3.
+
 ## Open
 
-Each is a question for the owner. The order is the order they are put.
+Each is a question for the owner. They wait for the first implementation (above); the order is the order in which they were going to be put.
 
 1. **What is charged to a dependency**: ruled, D3.
 2. **A dependency of a dependency**: ruled, D5. What stays open is listed there.
