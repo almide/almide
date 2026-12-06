@@ -38,8 +38,8 @@ pub fn https_protocol_versions() -> [&'static rustls::SupportedProtocolVersion; 
 /// order is what lets one ClientHello carry both shares.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn https_kx_groups() -> Vec<&'static dyn rustls::crypto::SupportedKxGroup> {
+    // CONTROL (never merge): the hybrid group is taken out of the offer.
     vec![
-        https_x25519_mlkem768(),
         rustls::crypto::ring::kx_group::X25519,
         rustls::crypto::ring::kx_group::SECP256R1,
         rustls::crypto::ring::kx_group::SECP384R1,
