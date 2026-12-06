@@ -232,7 +232,8 @@ What the counts show about writing a grant by hand:
 - Two of the three short lines are not about what the consumer uses: a `main`
   no consumer calls, and a function that can panic.
 - A package with native code has no short spelling: fifteen categories, and
-  under ADR-0041 D2 a `"*"` for each place.
+  under ADR-0041 D2 a `"*"` for each place. (ADR-0041 D7 has since made native
+  code a kind of its own, granted by the package's name.)
 - Today's refusal prints one block per function. For `snaidhm` under
   `allow = []` one check prints 72 blocks, 2090 lines.
 
