@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# usage: run-pair.sh <before-sha> <after-sha> <json list of fixture paths> <out dir>
-#
-# Builds the compiler at two commits (each with the Rust toolchain its own CI named), compiles each listed fixture (its source as of <after>)
-# to wasm with both, runs every module on wasmtime, and runs the fixture natively with the
-# <after> compiler. A step that fails is recorded with its exit code and its log, and the
-# script goes on to the next one: no fixture and no side is dropped silently.
 set -uo pipefail
 before="$1"; after="$2"; fixtures="$3"; out="$4"
 root="${RUNNER_TEMP:-/tmp}/defect-pairs-work"
@@ -16,7 +10,6 @@ for side in before after; do
   sha="${!side}"
   wt="$root/wt-$side"
   git worktree add --detach "$wt" "$sha" > "$out/worktree-$side.log" 2>&1
-  # Each compiler is built with the toolchain its own CI named at that commit.
   tc="$(sed -n 's/^  RUST_TOOLCHAIN: *"\{0,1\}\([0-9][0-9.]*\)"\{0,1\}.*/\1/p' "$wt/.github/workflows/ci.yml" 2>/dev/null | head -n 1)"
   if [ -n "$tc" ] && rustup toolchain install "$tc" --profile minimal > "$out/toolchain-$side.log" 2>&1; then
     echo "$tc" > "$out/toolchain-$side.txt"
@@ -31,6 +24,24 @@ for side in before after; do
   echo $(( $(date +%s) - t0 )) > "$out/build-$side.seconds"
   tail -n 40 "$out/build-$side.log" > "$out/build-$side.tail.log"
   rm -f "$out/build-$side.log"
+  t0=$(date +%s)
+  if [ -f "$wt/crates/almide-wasm/examples/emit_structural_bundle.rs" ]; then
+    ( cd "$wt" && cargo "+$tc" build --release -p almide-wasm --example emit_structural_bundle ) > "$out/build-producer-$side.log" 2>&1
+    echo $? > "$out/build-producer-$side.code"
+    tail -n 20 "$out/build-producer-$side.log" > "$out/build-producer-$side.tail.log"; rm -f "$out/build-producer-$side.log"
+  else
+    echo "this commit has no crates/almide-wasm/examples/emit_structural_bundle.rs" > "$out/build-producer-$side.ABSENT"
+  fi
+  for tool in almide-verify almide-anchor-check; do
+    if [ -f "$wt/crates/$tool/Cargo.toml" ]; then
+      ( cd "$wt" && cargo "+$tc" build --release -p "$tool" ) > "$out/build-$tool-$side.log" 2>&1
+      echo $? > "$out/build-$tool-$side.code"
+      tail -n 20 "$out/build-$tool-$side.log" > "$out/build-$tool-$side.tail.log"; rm -f "$out/build-$tool-$side.log"
+    else
+      echo "this commit has no crates/$tool" > "$out/build-$tool-$side.ABSENT"
+    fi
+  done
+  echo $(( $(date +%s) - t0 )) > "$out/build-tools-$side.seconds"
   df -h / | tail -1 > "$out/disk-after-$side.txt"
 done
 
@@ -55,6 +66,49 @@ echo "$fixtures" | jq -r '.[]' | while read -r f; do
   bin="$root/wt-after/target/release/almide"
   if [ -x "$bin" ]; then
     ( cd "$d" && RUSTUP_TOOLCHAIN="$tc_after" timeout 900 "$bin" run source.almd ) > "$d/after.native.out" 2> "$d/after.native.err"; echo $? > "$d/after.native.code"
+    ( cd "$d" && RUSTUP_TOOLCHAIN="$tc_after" timeout 900 "$bin" build source.almd -o "$d/after.nativebin" ) > "$d/after.nativebin.build.log" 2>&1
+    echo $? > "$d/after.nativebin.build.code"
+    if [ -x "$d/after.nativebin" ]; then
+      ( cd "$d" && timeout 120 "$d/after.nativebin" ) > "$d/after.nativebin.out" 2> "$d/after.nativebin.err"; echo $? > "$d/after.nativebin.code"
+      rm -f "$d/after.nativebin"
+    fi
   fi
+  for side in before after; do
+    wt="$root/wt-$side"
+    prod="$wt/target/release/examples/emit_structural_bundle"
+    [ -x "$prod" ] || continue
+    if [ ! -f "$d/$side.wasm" ]; then echo "no module to certify" > "$d/$side.cert.SKIPPED"; continue; fi
+    cp "$d/source.almd" "$wt/source.almd"
+    ( cd "$wt" && timeout 600 "$prod" source.almd --artifact "$d/$side.wasm" ) > "$d/$side.bundle" 2> "$d/$side.producer.err"
+    echo $? > "$d/$side.producer.code"
+    rm -f "$wt/source.almd"
+    placed=no
+    if [ ! -e "$wt/$f" ]; then mkdir -p "$(dirname "$wt/$f")"; cp "$d/source.almd" "$wt/$f"; placed=yes; fi
+    cmp -s "$d/source.almd" "$wt/$f"; echo "placed=$placed same_source=$?" > "$d/$side.inrepo.txt"
+    ( cd "$wt" && timeout 600 "$wt/target/release/almide" build "$f" --target wasm -o "$d/$side.inrepo.wasm" ) > "$d/$side.inrepo.compile.log" 2>&1
+    echo $? > "$d/$side.inrepo.compile.code"
+    if [ -f "$d/$side.inrepo.wasm" ]; then
+      sha256sum "$d/$side.inrepo.wasm" > "$d/$side.inrepo.wasm.sha256"
+      ( cd "$wt" && timeout 600 "$prod" "$f" --artifact "$d/$side.inrepo.wasm" ) > "$d/$side.inrepo.bundle" 2> "$d/$side.inrepo.producer.err"
+      echo $? > "$d/$side.inrepo.producer.code"
+      if [ -x "$wt/target/release/almide-anchor-check" ]; then
+        ( cd "$wt" && timeout 600 "$prod" "$f" --artifact "$d/$side.inrepo.wasm" --anchors "$d/$side.inrepo.anchors" ) > "$d/$side.inrepo.anchored.bundle" 2> "$d/$side.inrepo.anchored.producer.err"
+        echo $? > "$d/$side.inrepo.anchored.producer.code"
+      fi
+    fi
+    [ "$placed" = yes ] && rm -f "$wt/$f"
+    ver="$wt/target/release/almide-verify"
+    if [ -x "$ver" ]; then
+      for b in "$side.bundle" "$side.inrepo.bundle"; do
+        [ -s "$d/$b" ] || continue
+        timeout 600 "$ver" bundle "$d/$b" > "$d/$b.verify.out" 2>&1; echo $? > "$d/$b.verify.code"
+      done
+    fi
+    anc="$wt/target/release/almide-anchor-check"
+    if [ -x "$anc" ] && [ -s "$d/$side.inrepo.anchored.bundle" ] && [ -f "$d/$side.inrepo.anchors" ]; then
+      timeout 600 "$anc" "$d/$side.inrepo.wasm" "$d/$side.inrepo.anchored.bundle" "$d/$side.inrepo.anchors" > "$d/$side.inrepo.anchor.out" 2>&1
+      echo $? > "$d/$side.inrepo.anchor.code"
+    fi
+  done
 done
 exit 0

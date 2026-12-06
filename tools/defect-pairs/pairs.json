@@ -572,5 +572,743 @@
   "fixtures": [
    "spec/wasm_cross/callee_rebinds_passed_global.almd"
   ]
+ },
+ {
+  "pr": 474,
+  "group": "second",
+  "before": "8fd1c10a6fa7ac598af38f37ea51e0a0436e28f6",
+  "after": "0ed2e0f4835a501e5652e1dcd46bc56c743ccb5d",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   3420,
+   3966,
+   4153
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_rawptr.almd"
+  ]
+ },
+ {
+  "pr": 1371,
+  "group": "second",
+  "before": "376efb7a73b9a0b178fb21a51d0ec134b753f636",
+  "after": "18a73219bac8e01b9f7b408e23d2607094e390e2",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   4262
+  ],
+  "fixtures": [
+   "spec/wasm_cross/assert_abort_multiline.almd"
+  ]
+ },
+ {
+  "pr": 1662,
+  "group": "second",
+  "before": "afac08fcf68c3b6cb3c8578c4f4fed80a0871e22",
+  "after": "a07f64791a1d402f1408d7ca86d4a4a2ddbad7e0",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   1663
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fan_prefetch_fs.almd"
+  ]
+ },
+ {
+  "pr": 1702,
+  "group": "second",
+  "before": "b4d3a7aa9874a2a35936420219f1ce71e45b51a0",
+  "after": "ccbd3387b3ede3419729ab2a8bb11086772dd5ba",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2486
+  ],
+  "fixtures": [
+   "spec/wasm_cross/env_sleep_pause.almd"
+  ]
+ },
+ {
+  "pr": 1776,
+  "group": "second",
+  "before": "108a6435d73b32eedd050db9dc9ec8c66f05615e",
+  "after": "58559f87ed934f9e0678746ec74f93bd8bd5cbd9",
+  "method": "rebase",
+  "interleaved": 17,
+  "issues": [
+   2478,
+   2853
+  ],
+  "fixtures": [
+   "spec/wasm_cross/zlib_selfhost.almd"
+  ]
+ },
+ {
+  "pr": 1837,
+  "group": "second",
+  "before": "966639d0e7f60fd8b7abe44fa7dcbd3483447ff2",
+  "after": "09fe6bef7804f5523146af49ce0fe80206ce165e",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   1828
+  ],
+  "fixtures": [
+   "spec/wasm_cross/stdlib_type_shadow.almd"
+  ]
+ },
+ {
+  "pr": 1890,
+  "group": "second",
+  "before": "198980ac9f1efbe618d8308e8d45e8d1dde486bf",
+  "after": "27d1fa1282d7dfd2296059fb81207a134b98a3ae",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3193
+  ],
+  "fixtures": [
+   "spec/wasm_cross/bytes_search_edit_family.almd"
+  ]
+ },
+ {
+  "pr": 1941,
+  "group": "second",
+  "before": "e44ac499c96186b304cf07d650aa3f11940b2881",
+  "after": "4e9a79f5cf61c9130e4f01b313147f6f15b37040",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2690
+  ],
+  "fixtures": [
+   "spec/wasm_cross/string_repeat_empty.almd"
+  ]
+ },
+ {
+  "pr": 1958,
+  "group": "second",
+  "before": "89c6d3f5e374d4f1dfafcc9a5c0f9d9f3ed16549",
+  "after": "0177ea98c8143b4f990cab8531482a92224d5751",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2627
+  ],
+  "fixtures": [
+   "spec/wasm_cross/matrix_zero_cols_rows.almd"
+  ]
+ },
+ {
+  "pr": 2211,
+  "group": "second",
+  "before": "4a8bf96da7b505eeb42da213982f3bb0f5bce5f4",
+  "after": "d514070e6a42266ad925de911ddb816eb4fa7702",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3652
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fs_call_head_family.almd"
+  ]
+ },
+ {
+  "pr": 2313,
+  "group": "second",
+  "before": "513ef5510e4bd44d2cc7565e29244f301f0010d6",
+  "after": "75f9963c63cbfa8baa8f03c9042f679e5caf6911",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2291,
+   2306,
+   2308
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fallible_hof_large_input.almd",
+   "spec/wasm_cross/string_position_large_offset.almd"
+  ]
+ },
+ {
+  "pr": 2322,
+  "group": "second",
+  "before": "bbbcce3b7dd79b42975aa0a7d4450ef84aa0ac78",
+  "after": "120397afc309bc33ae0f5dfc94e4f4d4e267fe06",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2308
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fallible_hof_option_effect_callback.almd"
+  ]
+ },
+ {
+  "pr": 2323,
+  "group": "second",
+  "before": "bb7b966fde52ac834dd69fa30db7f05c6371acc1",
+  "after": "78bde7914a7b6ee929806fc6c667ab45dfeeda81",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2307
+  ],
+  "fixtures": [
+   "spec/wasm_cross/regex_repetition_depth.almd"
+  ]
+ },
+ {
+  "pr": 2352,
+  "group": "second",
+  "before": "5cd84548d3035cc0a7624e95b18c418d289a10f4",
+  "after": "e39133dc59bbfd1232487f4b699aebe949bc00ec",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2291
+  ],
+  "fixtures": [
+   "spec/wasm_cross/append_accumulator_heap_linear.almd"
+  ]
+ },
+ {
+  "pr": 2389,
+  "group": "second",
+  "before": "7559093bea08a41389ba3011bb9c209d4b70fb65",
+  "after": "d5732b7a62fb2827de4340de7ec1b2500a96cb1e",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2385
+  ],
+  "fixtures": [
+   "spec/wasm_cross/string_pad_ceiling_oom.almd"
+  ]
+ },
+ {
+  "pr": 2401,
+  "group": "second",
+  "before": "e8c95e285b645bfe6f1ff50ad7dea1bc36deca58",
+  "after": "824ba091fd7a6e97dbb95cb5e9fe932e40334a3b",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2396
+  ],
+  "fixtures": [
+   "spec/wasm_cross/json_path_index_domain.almd"
+  ]
+ },
+ {
+  "pr": 2469,
+  "group": "second",
+  "before": "71cc55d47c4df484f98d946b4a7c9d212dc9baf6",
+  "after": "55fb5f14bd1669b8a4e3a0f5dca86d980d257a76",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2464
+  ],
+  "fixtures": [
+   "spec/wasm_cross/ref_rust_or_pattern_guard_count.almd",
+   "spec/wasm_cross/ref_rust_or_pattern_guard_retry.almd"
+  ]
+ },
+ {
+  "pr": 2514,
+  "group": "second",
+  "before": "1bc2c447bf576c3ae1b06e9168af3b4dd37fdf6c",
+  "after": "9b99eb7b81e83a2d8b1e9173b49d7c3d54c9e0a8",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2476,
+   2477,
+   2480,
+   2481,
+   2482,
+   2483,
+   2484,
+   2487,
+   2488,
+   2489,
+   2490,
+   2491,
+   2492,
+   2493,
+   2499,
+   2503,
+   3651
+  ],
+  "fixtures": [
+   "spec/wasm_cross/checked_conversion_exact_bounds.almd",
+   "spec/wasm_cross/datetime_parse_iso_strict.almd",
+   "spec/wasm_cross/datetime_pre_epoch.almd",
+   "spec/wasm_cross/float_round_exact.almd",
+   "spec/wasm_cross/int_rotate_negative_count.almd",
+   "spec/wasm_cross/json_get_int_float.almd",
+   "spec/wasm_cross/json_stringify_nonfinite.almd",
+   "spec/wasm_cross/math_choose_exact.almd",
+   "spec/wasm_cross/math_log_gamma_negative.almd",
+   "spec/wasm_cross/matrix_neg_signed_zero.almd",
+   "spec/wasm_cross/matrix_shape_precondition_family.almd",
+   "spec/wasm_cross/matrix_slice_rows_domain.almd",
+   "spec/wasm_cross/mut_param_alias_cow.almd",
+   "spec/wasm_cross/url_authority_edges.almd"
+  ]
+ },
+ {
+  "pr": 2519,
+  "group": "second",
+  "before": "101e02d115931991ba2bfe718198aed8f7070cb2",
+  "after": "4ecd83ecc9193dcd7afd8d2b6b713abb56d81c69",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2293
+  ],
+  "fixtures": [
+   "spec/wasm_cross/mut_param_tail_recursion.almd"
+  ]
+ },
+ {
+  "pr": 2543,
+  "group": "second",
+  "before": "49bd1c5cbfcb316b1c4d1ab78f228b0c6d8330ac",
+  "after": "caaf6857e7c0f1760fa0e12028332f10a8ee51fe",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2537
+  ],
+  "fixtures": [
+   "spec/wasm_cross/top_let_closure_eager.almd",
+   "spec/wasm_cross/top_let_closure_record.almd"
+  ]
+ },
+ {
+  "pr": 2555,
+  "group": "second",
+  "before": "c08d368123dbc5f1451a44ee4280d8bde251a16f",
+  "after": "65deb0938cd356bde2404d207139d23a5dff7b59",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2553
+  ],
+  "fixtures": [
+   "spec/wasm_cross/record_variant_field_literal.almd"
+  ]
+ },
+ {
+  "pr": 2609,
+  "group": "second",
+  "before": "94de363074e68d84a0cf5b29a97668b048a9ca8e",
+  "after": "cf3499ec498e5f1e1d111fdc822cf669c2ecb870",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2605
+  ],
+  "fixtures": [
+   "spec/wasm_cross/match_guard_eq_borrows_binding.almd"
+  ]
+ },
+ {
+  "pr": 2662,
+  "group": "second",
+  "before": "14e46e3e7745190858958b689ef88ade7b7fc2a3",
+  "after": "9ec27c2cf9852ba63edc4df688d4d5019b4dac04",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2656
+  ],
+  "fixtures": [
+   "spec/wasm_cross/record_scalar_field_assign_alias.almd"
+  ]
+ },
+ {
+  "pr": 2663,
+  "group": "second",
+  "before": "cfa3edcfc8151317c020d56ece48d5f86b59ed3d",
+  "after": "047688190ea8c3834cddfa387187604e340609be",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2652
+  ],
+  "fixtures": [
+   "spec/wasm_cross/record_field_rust_keyword.almd"
+  ]
+ },
+ {
+  "pr": 2985,
+  "group": "second",
+  "before": "38b583acdc1d1197115e167503ec5cbc8aa8e02d",
+  "after": "53ece6994c4f0d1f1cb2103d43ca2784294736dd",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   2946,
+   2947
+  ],
+  "fixtures": [
+   "spec/wasm_cross/int_div_by_zero_inlined_arg.almd",
+   "spec/wasm_cross/mutable_global_field_mut_arg.almd"
+  ]
+ },
+ {
+  "pr": 3023,
+  "group": "second",
+  "before": "27fecf333a7f5684a33342d8834f593686d7f7d8",
+  "after": "1f9fabfd04ae5af1f4ad4f56b382547c911a6d65",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3016,
+   3022
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fan_map_all_workers_abort_one_line.almd",
+   "spec/wasm_cross/fan_map_worker_abort_keeps_stdout.almd",
+   "spec/wasm_cross/fan_worker_abort_keeps_stdout.almd"
+  ]
+ },
+ {
+  "pr": 3067,
+  "group": "second",
+  "before": "0c12d4b43bf659007918d6bbc3cf6cbc930fc995",
+  "after": "709ffa94ea7a69e659d1756c6a06642a3e7525d2",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3060
+  ],
+  "fixtures": [
+   "spec/wasm_cross/sized_tail_literal_matrix.almd"
+  ]
+ },
+ {
+  "pr": 3087,
+  "group": "second",
+  "before": "595d60459ca8bc8a471fc5ac8bb108065458600d",
+  "after": "c535813d05d677a4090a07731028d6008617235e",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3049
+  ],
+  "fixtures": [
+   "spec/wasm_cross/effect_operand_unwrap_distinct.almd",
+   "spec/wasm_cross/mut_call_hoisted_args_distinct.almd"
+  ]
+ },
+ {
+  "pr": 3123,
+  "group": "second",
+  "before": "fb04e14111fee15e4ea286949ece678522d266e4",
+  "after": "7ab030c06295705d7032876ec292f031606ef883",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3118
+  ],
+  "fixtures": [
+   "spec/wasm_cross/panic_abort_positions.almd"
+  ]
+ },
+ {
+  "pr": 3141,
+  "group": "second",
+  "before": "64404cbc1570d6fbe3a129144b2bfcacf7ac9478",
+  "after": "8d901f7cc1a2a31923aa7d2d8ee19db3e039579b",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3139
+  ],
+  "fixtures": [
+   "spec/wasm_cross/map_literal_borrowed_if_arg.almd"
+  ]
+ },
+ {
+  "pr": 3146,
+  "group": "second",
+  "before": "b90587d52153ac5f5cafe129571af792dc452463",
+  "after": "68245b20ed8fa91ede79c036ef2b0536a2b732bc",
+  "method": "rebase",
+  "interleaved": 1,
+  "issues": [
+   3139
+  ],
+  "fixtures": [
+   "spec/wasm_cross/interp_operand_order.almd"
+  ]
+ },
+ {
+  "pr": 3186,
+  "group": "second",
+  "before": "503aad70d57724c63237b9c58a78d99c915e97c4",
+  "after": "8343ec39b978e45bd76bee694b3804e003ed39de",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3185
+  ],
+  "fixtures": [
+   "spec/wasm_cross/declaration_literal_domain.almd"
+  ]
+ },
+ {
+  "pr": 3190,
+  "group": "second",
+  "before": "2136b98b809a992403e5579a7d91b55d69f9a13b",
+  "after": "97ad32034ee0414310f6d56f81fbaebbe1fdf0fa",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3189
+  ],
+  "fixtures": [
+   "spec/wasm_cross/anon_record_structural_identity.almd"
+  ]
+ },
+ {
+  "pr": 3329,
+  "group": "second",
+  "before": "852b028a5706801fd008a753bcbdf8b3ea93156f",
+  "after": "752ceb116b1dfb2aa1186221c75b76667458f9c0",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3287
+  ],
+  "fixtures": [
+   "spec/wasm_cross/top_let_rc_value.almd"
+  ]
+ },
+ {
+  "pr": 3351,
+  "group": "second",
+  "before": "99b28e886d5f3e9a90eb037254c48d87b003ddc0",
+  "after": "06ddf886e0039e4248b7424445f1edbc62628de6",
+  "method": "rebase",
+  "interleaved": 2,
+  "issues": [
+   3305,
+   3306,
+   3318
+  ],
+  "fixtures": [
+   "spec/wasm_cross/closure_bytes_list_index_arg.almd",
+   "spec/wasm_cross/mut_call_two_mut_args_read.almd",
+   "spec/wasm_cross/top_let_case_distinct_names.almd"
+  ]
+ },
+ {
+  "pr": 3357,
+  "group": "second",
+  "before": "752ceb116b1dfb2aa1186221c75b76667458f9c0",
+  "after": "c60371fcb3e6afbe69c4fb485cfc34604c857d9e",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3297,
+   3303,
+   3304
+  ],
+  "fixtures": [
+   "spec/wasm_cross/generated_binder_hygiene.almd",
+   "spec/wasm_cross/match_binder_stored_owned.almd",
+   "spec/wasm_cross/top_let_fn_value_closure_param.almd"
+  ]
+ },
+ {
+  "pr": 3418,
+  "group": "second",
+  "before": "0330c1ca7550960a7e0dcf0378572682deaaba4f",
+  "after": "af1eeaea6edf4546939523704588786b7cce981a",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3405
+  ],
+  "fixtures": [
+   "spec/wasm_cross/mut_call_hoisted_args_in_branch.almd"
+  ]
+ },
+ {
+  "pr": 3458,
+  "group": "second",
+  "before": "974c00ea077c63938c96cd5309804f71878e1139",
+  "after": "22b3b5f5b0c5734023db480dac92aee23b02bd74",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3452,
+   3456
+  ],
+  "fixtures": [
+   "spec/wasm_cross/licm_mut_param_named_call.almd",
+   "spec/wasm_cross/mut_param_fn_value_alternatives.almd"
+  ]
+ },
+ {
+  "pr": 3471,
+  "group": "second",
+  "before": "8ee196dbe9efe758647f4dce8af7cc4a811f6054",
+  "after": "fcc052c0e8dd99c920ff8b9b204be39dc9051d43",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3459
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fan_block_rc_closure_capture.almd"
+  ]
+ },
+ {
+  "pr": 3683,
+  "group": "second",
+  "before": "aad36ca3d40d7e7e7bc6b42c849d0827f0972fc1",
+  "after": "13508d8dd71aca93da08cb9637c8e34bb68b188f",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3669
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fan_race_walled_program.almd"
+  ]
+ },
+ {
+  "pr": 3702,
+  "group": "second",
+  "before": "d67d4b490dfff2ce67e9571e553ec90fad3d28b5",
+  "after": "cfb6e0c3304985a41d1289570b9a4862cc4112ee",
+  "method": "rebase",
+  "interleaved": 0,
+  "issues": [
+   3700
+  ],
+  "fixtures": [
+   "spec/wasm_cross/json_to_map_duplicate_keys.almd"
+  ]
+ },
+ {
+  "pr": 3808,
+  "group": "second",
+  "before": "6ce50912666cb46710b47808394d72e9e68c03c3",
+  "after": "d77c2557fed9c8eb167be8093b12037208b0362f",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   3778,
+   3779,
+   3780
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fan_list_map_trap_order.almd",
+   "spec/wasm_cross/fan_ordered_arms.almd",
+   "spec/wasm_cross/fuel_interp_uncharged.almd",
+   "spec/wasm_cross/fuel_wrapper_entry_exempt.almd"
+  ]
+ },
+ {
+  "pr": 3844,
+  "group": "second",
+  "before": "9c3ffa7e09be62f33eac27188c041ee7cfeba01f",
+  "after": "302e0d120a08054bea716b9252991e22cd4e7280",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   3815,
+   3832
+  ],
+  "fixtures": [
+   "spec/wasm_cross/arg_rebinds_earlier_arg.almd",
+   "spec/wasm_cross/stdlib_body_call_vs_user_namesake.almd",
+   "spec/wasm_cross/zlib_call_vs_user_namesake.almd"
+  ]
+ },
+ {
+  "pr": 4291,
+  "group": "second",
+  "before": "3ab1344d9a20d9a88b408650f6c7a609eb605a85",
+  "after": "8958399d5c40cb6f3f83335e3faa88c16f83249c",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   4262
+  ],
+  "fixtures": [
+   "spec/wasm_cross/assert_abort_operand_escape.almd"
+  ]
+ },
+ {
+  "pr": 4449,
+  "group": "second",
+  "before": "14b41852f4ec030ec66affea6c14527aec258439",
+  "after": "d2ffeae7ccaa7f9beed0a4df114c77a37e2df253",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   4443
+  ],
+  "fixtures": [
+   "spec/wasm_cross/tco_bytes_value_arg.almd"
+  ]
+ },
+ {
+  "pr": 4478,
+  "group": "second",
+  "before": "a776a78855f4c31c00bea8d8a111037dfe88dbfc",
+  "after": "5ab7f358983e38099b046e1a42e9fddd6a984aa4",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   3815
+  ],
+  "fixtures": [
+   "spec/wasm_cross/arg_call_rebinds_global.almd"
+  ]
+ },
+ {
+  "pr": 4638,
+  "group": "second",
+  "before": "8ce6254e97c3331b6136a5c928ff7dc953fca64a",
+  "after": "48bc0a31ad9fd60d11d885d8fbca6561c82113c4",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   4615,
+   4616,
+   4619
+  ],
+  "fixtures": [
+   "spec/wasm_cross/fan_arm_stderr_timeline.almd",
+   "spec/wasm_cross/fan_ordered_direct_call_arms.almd",
+   "spec/wasm_cross/never_tail_of_result_effect_fn.almd"
+  ]
+ },
+ {
+  "pr": 4657,
+  "group": "second",
+  "before": "2d59db68bf8fc332b2d8e583a41fe36de53fb7f1",
+  "after": "ac2c334558a092c9cad1a695e2fa667e6f8d7f8e",
+  "method": "merge commit",
+  "interleaved": 0,
+  "issues": [
+   4653,
+   4655
+  ],
+  "fixtures": [
+   "spec/wasm_cross/guard_let_early_exit_from_branch_arm.almd"
+  ]
  }
 ]
