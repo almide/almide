@@ -28,6 +28,7 @@ impl Emitter<'_> {
         if self.cow_prejudged.contains(&target) {
             // The loop's preheader already judged it (cow_hoist.rs).
             self.f.instructions().local_get(idx).local_set(hb);
+            self.witness_judged_earlier(idx);
         } else if let Some(flag) = flag {
             self.f.instructions().local_get(flag).i32_eqz().if_(BlockType::Empty).local_get(idx).call(cow);
             crate::witness::bounds::judge(self.f);
@@ -60,6 +61,7 @@ impl Emitter<'_> {
             crate::witness::bounds::judge(self.f);
             self.f.instructions().local_set(idx);
         }
+        self.witness_mut_rebind(target, false);
     }
 
     /// `xs[i] = v` — copy-on-write (split from lower_stmt for the complexity budget).
