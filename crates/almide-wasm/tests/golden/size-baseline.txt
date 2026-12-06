@@ -48,7 +48,8 @@
 3640	spec/wasm_cross/bytes_alloc_ceiling_domain.almd
 4403	spec/wasm_cross/bytes_array_count_domain.almd
 3944	spec/wasm_cross/bytes_clear_mut_param.almd
-7688	spec/wasm_cross/bytes_copy_from_negative_len.almd
+7031	spec/wasm_cross/bytes_copy_from_negative_len.almd
+19240	spec/wasm_cross/bytes_copy_literal_length.almd
 6104	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 11485	spec/wasm_cross/bytes_cursor_read_domain.almd
 9094	spec/wasm_cross/bytes_display.almd
@@ -74,7 +75,7 @@
 20273	spec/wasm_cross/bytes_search_edit_family.almd
 9036	spec/wasm_cross/bytes_set_on_record_field.almd
 4658	spec/wasm_cross/bytes_set_value_semantics.almd
-9110	spec/wasm_cross/bytes_temp_receiver.almd
+8695	spec/wasm_cross/bytes_temp_receiver.almd
 5406	spec/wasm_cross/bytes_to_string_err_release.almd
 3592	spec/wasm_cross/bytes_walk_reduction_fused.almd
 11398	spec/wasm_cross/bytes_writer_family.almd
@@ -430,7 +431,7 @@
 2981	spec/wasm_cross/io_write_raw_bytes.almd
 35897	spec/wasm_cross/json_get_int_float.almd
 37340	spec/wasm_cross/json_gltf_walk.almd
-48051	spec/wasm_cross/json_many_keys.almd
+48394	spec/wasm_cross/json_many_keys.almd
 34636	spec/wasm_cross/json_number_unicode.almd
 31387	spec/wasm_cross/json_parse_astral_before_u_escape.almd
 32405	spec/wasm_cross/json_parse_depth_bound.almd
@@ -610,7 +611,7 @@
 5230	spec/wasm_cross/mut_list_param_read_by_range_ops.almd
 9622	spec/wasm_cross/mut_map_param.almd
 16678	spec/wasm_cross/mut_param_alias_cow.almd
-12074	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
+12023	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
 3846	spec/wasm_cross/mut_param_branch_forward.almd
 4891	spec/wasm_cross/mut_param_call_chain.almd
 11328	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
@@ -640,12 +641,12 @@
 3233	spec/wasm_cross/mut_param_writeback_growth.almd
 5161	spec/wasm_cross/mut_scalar_param_reassign.almd
 6639	spec/wasm_cross/mutable_global_bytes_arena.almd
-5159	spec/wasm_cross/mutable_global_bytes_copy_from.almd
+4138	spec/wasm_cross/mutable_global_bytes_copy_from.almd
 9553	spec/wasm_cross/mutable_global_field_mut_arg.almd
 5883	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
 3491	spec/wasm_cross/mutable_global_repeat_writes.almd
 1897	spec/wasm_cross/mutable_global_scalar_assign.almd
-13275	spec/wasm_cross/mutator_writeback_releases_old_block.almd
+13224	spec/wasm_cross/mutator_writeback_releases_old_block.almd
 2778	spec/wasm_cross/mutual_append.almd
 3098	spec/wasm_cross/mutual_recursive_types.almd
 1550	spec/wasm_cross/mutual_tail_recursion.almd

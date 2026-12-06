@@ -71,6 +71,30 @@ type Push<'a> = &'a dyn Fn(&mut InstructionSink<'_>);
 /// times. The caller has already established that both windows lie inside
 /// their payloads. `long` is the module's window move (`Helper::WindowMove`).
 pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, len: Push<'_>, long: u32) {
+    len(i);
+    i.i32_const(INLINE_MAX).i32_le_u().if_(BlockType::Empty);
+    emit_short_copy(i, dst, src, len, INLINE_MAX as u64 + 1);
+    i.else_();
+    // The two payload addresses and the count, for either long arm.
+    let window = |i: &mut InstructionSink<'_>| {
+        dst(i);
+        i.i32_const(PAYLOAD as i32).i32_add();
+        src(i);
+        i.i32_const(PAYLOAD as i32).i32_add();
+        len(i);
+    };
+    len(i);
+    i.i32_const(VECTOR_MAX as i32).i32_le_u().if_(BlockType::Empty);
+    window(i);
+    i.call(long);
+    i.else_();
+    window(i);
+    i.memory_copy(0, 0);
+    i.end();
+    i.end();
+}
+
+pub(crate) fn emit_short_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, len: Push<'_>, below: u64) {
     // Two `w`-byte moves: `[+0, +w)` and `[+n - w, +n)`. Both loads first.
     let two_moves = |i: &mut InstructionSink<'_>, w: u64| {
         let (head, tail) = (at(PAYLOAD), at(PAYLOAD - w));
@@ -93,63 +117,152 @@ pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: P
             i.i32_load(tail).i32_store(tail).i32_store(head);
         }
     };
-    len(i);
-    i.i32_const(INLINE_MAX).i32_le_u().if_(BlockType::Empty);
-    {
+    if below > 8 {
         len(i);
         i.i32_const(8).i32_ge_u().if_(BlockType::Empty);
         two_moves(i, 8);
         i.else_();
-        {
-            len(i);
-            i.i32_const(4).i32_ge_u().if_(BlockType::Empty);
-            two_moves(i, 4);
-            i.else_();
-            {
-                // 1..=3 bytes: first, middle, last. `n == 0` skips.
-                len(i);
-                i.if_(BlockType::Empty);
-                let (first, last) = (at(PAYLOAD), at(PAYLOAD - 1));
-                dst(i);
-                src(i);
-                i.i32_load8_u(first);
-                dst(i);
-                len(i);
-                i.i32_const(1).i32_shr_u().i32_add();
-                src(i);
-                len(i);
-                i.i32_const(1).i32_shr_u().i32_add().i32_load8_u(first);
-                dst(i);
-                len(i);
-                i.i32_add();
-                src(i);
-                len(i);
-                i.i32_add().i32_load8_u(last);
-                i.i32_store8(last).i32_store8(first).i32_store8(first);
-                i.end();
-            }
-            i.end();
-        }
+    }
+    if below > 4 {
+        len(i);
+        i.i32_const(4).i32_ge_u().if_(BlockType::Empty);
+        two_moves(i, 4);
+        i.else_();
+    }
+    if below > 1 {
+        // 1..=3 bytes: first, middle, last. `n == 0` skips.
+        len(i);
+        i.if_(BlockType::Empty);
+        let (first, last) = (at(PAYLOAD), at(PAYLOAD - 1));
+        dst(i);
+        src(i);
+        i.i32_load8_u(first);
+        dst(i);
+        len(i);
+        i.i32_const(1).i32_shr_u().i32_add();
+        src(i);
+        len(i);
+        i.i32_const(1).i32_shr_u().i32_add().i32_load8_u(first);
+        dst(i);
+        len(i);
+        i.i32_add();
+        src(i);
+        len(i);
+        i.i32_add().i32_load8_u(last);
+        i.i32_store8(last).i32_store8(first).i32_store8(first);
         i.end();
     }
-    i.else_();
-    // The two payload addresses and the count, for either long arm.
-    let window = |i: &mut InstructionSink<'_>| {
+    if below > 4 {
+        i.end();
+    }
+    if below > 8 {
+        i.end();
+    }
+}
+
+pub(crate) const FIXED_MAX: i64 = 16;
+
+pub(crate) fn fixed_len(n: &almide_ir::IrExpr) -> Option<i64> {
+    match &n.kind {
+        almide_ir::IrExprKind::LitInt { value } if (1..=FIXED_MAX).contains(value) => Some(*value),
+        _ => None,
+    }
+}
+
+pub(crate) fn fixed_span(start: &almide_ir::IrExpr, end: &almide_ir::IrExpr) -> Option<i64> {
+    use almide_ir::{BinOp, IrExprKind};
+    let IrExprKind::Var { id } = &start.kind else { return None };
+    let IrExprKind::BinOp { op: BinOp::AddInt, left, right } = &end.kind else { return None };
+    let same = |e: &almide_ir::IrExpr| matches!(&e.kind, IrExprKind::Var { id: other } if other == id);
+    if same(left) {
+        fixed_len(right)
+    } else if same(right) {
+        fixed_len(left)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn emit_fixed_arm(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, rooms: ([u32; 2], [u32; 2]), n: i64) {
+    let (offsets, blocks) = rooms;
+    i.local_get(offsets[0]).local_get(offsets[1]).i64_or().i64_const(0).i64_ge_s();
+    for (offset, block) in offsets.into_iter().zip(blocks) {
+        i.local_get(offset);
+        i.local_get(block).i32_load(crate::len_memarg()).i64_extend_i32_u().i64_const(n).i64_sub();
+        i.i64_le_s().i32_and();
+    }
+    i.if_(BlockType::Empty);
+    emit_fixed_move(i, dst, src, n as u64);
+    if n > 1 {
+        i.else_();
+    }
+}
+
+pub(crate) fn emit_copy_under(
+    i: &mut InstructionSink<'_>,
+    dst: Push<'_>,
+    src: Push<'_>,
+    len: Push<'_>,
+    fixed: Option<i64>,
+    long: Option<u32>,
+) {
+    match (fixed, long) {
+        (Some(n), _) => emit_short_copy(i, dst, src, len, n as u64),
+        (None, Some(long)) => emit_exact_copy(i, dst, src, len, long),
+        (None, None) => unreachable!("a copy of unknown length names the window move"),
+    }
+}
+
+pub(crate) fn emit_fixed_move(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, n: u64) {
+    let pair = |i: &mut InstructionSink<'_>, w: u64| {
+        let (head, tail) = (at(PAYLOAD), at(PAYLOAD + n - w));
         dst(i);
-        i.i32_const(PAYLOAD as i32).i32_add();
         src(i);
-        i.i32_const(PAYLOAD as i32).i32_add();
-        len(i);
+        if w == 8 {
+            i.i64_load(head);
+        } else {
+            i.i32_load(head);
+        }
+        dst(i);
+        src(i);
+        if w == 8 {
+            i.i64_load(tail).i64_store(tail).i64_store(head);
+        } else {
+            i.i32_load(tail).i32_store(tail).i32_store(head);
+        }
     };
-    len(i);
-    i.i32_const(VECTOR_MAX as i32).i32_le_u().if_(BlockType::Empty);
-    window(i);
-    i.call(long);
-    i.else_();
-    window(i);
-    i.memory_copy(0, 0);
-    i.end();
-    i.end();
+    match n {
+        16 => {
+            dst(i);
+            src(i);
+            i.v128_load(at(PAYLOAD)).v128_store(at(PAYLOAD));
+        }
+        8 => {
+            dst(i);
+            src(i);
+            i.i64_load(at(PAYLOAD)).i64_store(at(PAYLOAD));
+        }
+        9..=15 => pair(i, 8),
+        4 => {
+            dst(i);
+            src(i);
+            i.i32_load(at(PAYLOAD)).i32_store(at(PAYLOAD));
+        }
+        5..=7 => pair(i, 4),
+        _ => {
+            let (first, mid, last) = (at(PAYLOAD), at(PAYLOAD + n / 2), at(PAYLOAD + n - 1));
+            dst(i);
+            src(i);
+            i.i32_load8_u(first);
+            dst(i);
+            src(i);
+            i.i32_load8_u(mid);
+            dst(i);
+            src(i);
+            i.i32_load8_u(last);
+            i.i32_store8(last).i32_store8(mid).i32_store8(first);
+        }
+    }
 }
 
 /// `$move(dst, src, n)`: move `n` bytes between two payload addresses, for

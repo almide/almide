@@ -267,11 +267,10 @@ impl IrMutVisitor for Rewrite<'_> {
     }
 }
 
-/// Put the prefix in front of every equal-run loop of the entry program.
 /// `None` when there is none, so the common program is not cloned.
 pub(crate) fn prefix_equal_runs(ir: &IrProgram) -> Option<IrProgram> {
     let mut find = Find(false);
-    for f in &ir.functions {
+    for f in ir.functions.iter().chain(ir.modules.iter().flat_map(|m| m.functions.iter())) {
         find.visit_expr(&f.body);
     }
     if !find.0 {
@@ -280,6 +279,11 @@ pub(crate) fn prefix_equal_runs(ir: &IrProgram) -> Option<IrProgram> {
     let mut out = ir.clone();
     for f in &mut out.functions {
         Rewrite { vars: &mut out.var_table }.visit_expr_mut(&mut f.body);
+    }
+    for m in &mut out.modules {
+        for f in &mut m.functions {
+            Rewrite { vars: &mut m.var_table }.visit_expr_mut(&mut f.body);
+        }
     }
     Some(out)
 }

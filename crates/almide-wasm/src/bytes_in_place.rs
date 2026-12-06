@@ -98,36 +98,40 @@ impl Emitter<'_> {
             let len = |i: &mut wasm_encoder::InstructionSink<'_>| {
                 i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u();
             };
-            let long = em.work.helper(crate::work::Helper::WindowMove);
+            let fixed = crate::bytes_copy::fixed_span(s, e);
             let mut i = em.f.instructions();
-            // e = min_u(e, len)
-            i.local_get(he);
-            len(&mut i);
-            i.local_get(he);
-            len(&mut i);
-            i.i64_lt_u().select().local_set(he);
-            // s < e (unsigned: a negative s is enormous and fails)
-            //   && d >= 0 && d <= len - (e - s)
-            i.local_get(hs).local_get(he).i64_lt_u();
-            i.local_get(hd).i64_const(0).i64_ge_s().i32_and();
-            i.local_get(hd);
-            len(&mut i);
-            i.local_get(he).local_get(hs).i64_sub().i64_sub();
-            i.i64_le_s();
-            i.i32_and().if_(wasm_encoder::BlockType::Empty);
-            // #5014: `e` is not read again, so its hold becomes the length.
-            // The move is overlap-safe at every length (bytes_copy.rs).
-            i.local_get(he).local_get(hs).i64_sub().local_set(he);
-            crate::bytes_copy::emit_exact_copy(
-                &mut i,
-                &|i| window(i, hd),
-                &|i| window(i, hs),
-                &|i| {
+            if let Some(l) = fixed {
+                crate::bytes_copy::emit_fixed_arm(&mut i, &|i| window(i, hd), &|i| window(i, hs), ([hs, hd], [hb, hb]), l);
+            }
+            if fixed != Some(1) {
+                // e = min_u(e, len)
+                i.local_get(he);
+                len(&mut i);
+                i.local_get(he);
+                len(&mut i);
+                i.i64_lt_u().select().local_set(he);
+                // s < e (unsigned: a negative s is enormous and fails)
+                //   && d >= 0 && d <= len - (e - s)
+                i.local_get(hs).local_get(he).i64_lt_u();
+                i.local_get(hd).i64_const(0).i64_ge_s().i32_and();
+                i.local_get(hd);
+                len(&mut i);
+                i.local_get(he).local_get(hs).i64_sub().i64_sub();
+                i.i64_le_s();
+                i.i32_and().if_(wasm_encoder::BlockType::Empty);
+                // #5014: `e` is not read again, so its hold becomes the length.
+                // The move is overlap-safe at every length (bytes_copy.rs).
+                i.local_get(he).local_get(hs).i64_sub().local_set(he);
+                let count = |i: &mut wasm_encoder::InstructionSink<'_>| {
                     i.local_get(he).i32_wrap_i64();
-                },
-                long,
-            );
-            i.end();
+                };
+                let long = fixed.is_none().then(|| em.work.helper(crate::work::Helper::WindowMove));
+                crate::bytes_copy::emit_copy_under(&mut i, &|i| window(i, hd), &|i| window(i, hs), &count, fixed, long);
+                i.end();
+            }
+            if fixed.is_some() {
+                i.end();
+            }
             for _ in held {
                 em.release_i64();
             }
