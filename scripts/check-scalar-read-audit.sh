@@ -1,29 +1,4 @@
 #!/usr/bin/env bash
-# The scalar-read audit gate (#1183 class, aviation-quality Stage 1).
-#
-# Every function in crates/almide-mir/src/lower/ that emits a raw memory read
-# (PrimKind::Load / load_at_offset) is an AUDIT UNIT and must carry a verdict
-# in proofs/scalar-read-audit.toml:
-#
-#   TAG_DISPATCHED    payload read guarded by a tag test in the same fn
-#   MASKED            unconditional read discarded on the wrong-tag path by
-#                     arithmetic masking (the branchless eq pattern)
-#   CALLER_DISPATCHED runs only under a caller that already dispatched the tag
-#                     (the ledger entry names the caller)
-#   NOT_SUM_READ      the load reads a non-sum layout (field slot, verified
-#                     index, length, global, closure env, prim floor)
-#   WALLS             the path declines before a wrong-typed read can flow
-#
-# UNGUARDED_SUSPECT is a WORKING verdict for an audit in progress — the gate
-# FAILS on it: a suspect must be fixed (tag dispatch / wall) or reclassified
-# with evidence before landing. The gate also fails when:
-#   - a unit exists in the tree but not in the ledger (new arm, unclassified);
-#   - a ledger entry names a unit that no longer exists (stale ledger);
-#   - a unit's LOAD COUNT changed vs the ledger (the arm changed — re-audit it);
-#   - a verdict is outside the vocabulary above.
-#
-# The enumeration is scripts/lib/scalar-read-enumerate.py — the SAME scan the
-# audit used, so the gate and the ledger cannot drift apart.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LEDGER="$ROOT/proofs/scalar-read-audit.toml"

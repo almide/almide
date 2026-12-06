@@ -1,37 +1,9 @@
 #!/usr/bin/env bash
-# org-trust-status.sh — sweep the github.com/almide org's Almide-written repos through the v1
-# trust-spine lowering wall and regenerate docs/project/org-trust-status.md.
-#
-# For each repo it runs the MIR `classify_corpus` example over EVERY `src/*.almd` module (a barrel
-# entry hides the real code in submodules; cross-module importers are skipped, surfaced as `+N xmod`)
-# and aggregates:
-#   - lowers   : functions in the v1 lowering subset (the proven-checker re-verifies each)
-#   - walls    : functions explicitly walled (Unsupported) — honest, never a silent miscompile
-#   - status   : ✅ wall=0  /  N walls
-#   - top wall : the most frequent wall reason (the lever — one brick clears a whole class)
-#
-# ⚠ A wall count of 0 means "every function is INSIDE the lowering subset", NOT "byte-verified".
-# The real ② gate is a native==wasm behavior match (run the repo's own vectors/tests on native AND wasm).
-# `lowers but not byte-verified` is exactly the trap that produced a fake sha1=0 before the
-# `var v=w` aliasing miscompile was found by byte-matching the RFC 3174 vectors. Keep that order:
-# wall=0 first, byte-match SECOND and AUTHORITATIVE.
-#
-# Usage:
-#   scripts/org-trust-status.sh                 # sweep + rewrite docs/project/org-trust-status.md
-#   ALMIDE_ORG_DIR=/path/to/almide scripts/org-trust-status.sh
-#
-# Env:
-#   ALMIDE_ORG_DIR  the dir holding the sibling org repos (default: parent of the main almide repo)
 set -euo pipefail
 
-# Byte-order collation, pinned: `sort`'s last-resort comparison follows the ambient
-# locale, so an unpinned sort produces different output on differently-configured
-# machines. #1031 caught docs/roadmap/README.md changing row order with no content change.
 export LC_ALL=C
 
-# Build + binary + output live in THIS working tree (a git worktree may differ from the main repo).
 work_root="$(git rev-parse --show-toplevel)"
-# The org dir holds the sibling target repos (yaml, sha1, …) next to the MAIN almide repo.
 main_repo="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 ORG_DIR="${ALMIDE_ORG_DIR:-$(dirname "$main_repo")}"
 OUT="$work_root/docs/project/org-trust-status.md"
@@ -41,31 +13,17 @@ RBIN="$work_root/target/debug/almide"
 echo "building classify_corpus + almide…" >&2
 ( cd "$work_root" && cargo build -q -p almide-mir --example classify_corpus && cargo build -q --bin almide )
 
-# The repos verified by a real native==wasm byte-match (not just wall=0): the repo's OWN test suite
-# passes in full on BOTH `almide test --target native` and `almide test --target wasm`.
-# Verified 2026-07-02 after the wasm share/layout/value-semantics fixes (contracts C-121..C-125).
-# Update as new ones are checked. Not verifiable: almide-web / almide-sqlite / wasm-webgl / obsid / audio-poc (no tests),
-# almide-dojo (task-bank fixtures, not a compilable suite).
 BYTE_VERIFIED=" yaml sha1 toml svg rsa porta csv bigint base64 aes lumen homullus nn almide-bindgen almide-wasm-bindgen almide-lander almide-grammar "
 
-# Only `src/*.almd` (a real module root) is swept, never embedded shims (`stdlib/`) or benchmark
-# fixtures (`research/`, `benchmark/`) — those misfired into bogus repo-level numbers (e.g.
-# almide-fable-llm, a Rust project, once reported a random MSR benchmark file). A repo with no
-# `src/*.almd` at all ⇒ not an Almide library.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/o"                                          # classify_corpus --out needs an existing dir
+mkdir -p "$tmp/o"
 rows=""; allwalls="$tmp/allwalls.txt"; : > "$allwalls"
 total_lower=0; total_wall=0; total_wall_real=0; total_wall_native=0; clean=0; counted=0
 res_clean=0; res_total_fail=0; res_total_ffail=0; res_counted=0
 
 for d in "$ORG_DIR"/*/; do
   repo="$(basename "$d")"
-  [ "$repo" = "almide" ] && continue                       # the compiler itself is the reference corpus, not a target
-  # Sweep EVERY src/ module (recursive), not just the entry — a barrel `mod.almd` re-exports
-  # submodules that hold the real code (porta's variants etc.), so entry-only counting reported
-  # a false 0/0. classify_corpus reads ONE file with no cross-module import resolution, so a
-  # module that imports a SIBLING is `frontend-rejected` and SKIPPED (counted, surfaced as
-  # `+N cross-mod skipped`); a leaf/stdlib-only module is measured. Honest under-count > false 0/0.
+  [ "$repo" = "almide" ] && continue
   files="$(find "${d%/}/src" -name '*.almd' 2>/dev/null | grep -vE '_test\.almd' | sort || true)"
   if [ -z "$files" ]; then
     rows="${rows}| \`$repo\` | — | — | — | ▫ not an Almide \`src/\` library | — |\n"
@@ -75,14 +33,6 @@ for d in "$ORG_DIR"/*/; do
   res_ok=0; res_fail=0; res_ffail=0; res_walls=0; res_reason=""
   while IFS= read -r f; do
     [ -z "$f" ] && continue
-    # RESOLVED-STRICT (headline metric): render the module through the REAL pipeline —
-    # canonical sibling discovery + dep resolution, exactly what `almide build --target wasm`
-    # runs. The metric is PER-FUNCTION WALLS under resolution: a module is clean when zero
-    # functions wall. A mainless library dies with the "main is outside" ARTIFACT after every
-    # function lowered — that is clean, not a wall. A frontend type-error rejection is counted
-    # separately (a checker bug like #783, not a lowering wall).
-    # The wasm leg's own verdict (`almide check --target wasm`, the library
-    # form, so a main-less module is admitted); a wall prints one `wall:` line.
     if "$RBIN" check "$f" --target wasm > /dev/null 2> "$tmp/rerr"; then
       res_ok=$((res_ok + 1))
     else
@@ -93,7 +43,7 @@ for d in "$ORG_DIR"/*/; do
         [ -z "$res_reason" ] && res_reason="frontend: $(grep -oE 'type errors: .{0,44}' "$tmp/rerr" | head -1 || true)"
       elif [ "$wl_n" = "0" ] && grep -q 'main is outside the MIR-lowering subset' "$tmp/rerr" \
            && ! grep -qE '^(effect )?fn main\(' "$f"; then
-        res_ok=$((res_ok + 1))                             # mainless library: every fn lowered
+        res_ok=$((res_ok + 1))
       else
         res_fail=$((res_fail + 1)); res_walls=$((res_walls + wl_n))
         if [ -z "$res_reason" ]; then
@@ -105,21 +55,16 @@ for d in "$ORG_DIR"/*/; do
     out="$(WALL_NAMES=1 "$BIN" --out "$tmp/o" "$f" 2>&1 || true)"
     ip="$(printf '%s' "$out" | grep -oE 'in-profile \(lowers\)[ ]*: [0-9]+' | grep -oE '[0-9]+$' || true)"
     wl="$(printf '%s' "$out" | grep -oE 'walled \(Unsupported\)[ ]*: [0-9]+' | grep -oE '[0-9]+$' || true)"
-    # The honest split: REAL = the wall=0 metric (pure/WASI-able lowering gaps); NATIVE-FFI =
-    # structural (@extern rust/rs + no-wasm stdlib effect), excluded exactly like @extern(wasm).
     wlr="$(printf '%s' "$out" | grep -oE 'walled real \(lowering\)[ ]*: [0-9]+' | grep -oE '[0-9]+$' || echo 0)"
     wln="$(printf '%s' "$out" | grep -oE 'walled native-FFI \(excl\)[ ]*: [0-9]+' | grep -oE '[0-9]+$' || echo 0)"
     rej="$(printf '%s' "$out" | grep -oE 'frontend-rejected[ ]*: [0-9]+' | grep -oE '[0-9]+$' || echo 0)"
     if [ -z "$ip" ] || [ "${rej:-0}" != "0" ]; then skipped=$((skipped + 1)); continue; fi
     measured=$((measured + 1)); rip=$((rip + ip)); rwl=$((rwl + wl))
     rwl_real=$((rwl_real + wlr)); rwl_native=$((rwl_native + wln))
-    # Keep the WALL_NAMES output but PREFIX each normalized reason with its category tag
-    # (NATIVE-FFI / REAL), so the cross-repo lever still groups while showing structural vs real.
     printf '%s' "$out" | grep 'WALLED' | sed -E 's#^WALLED ([A-Z-]+) [^:]*:: [^:]+ :: #\1 #' >> "$tmp/repowalls" || true
   done <<EOF
 $files
 EOF
-  # Resolved-strict repo verdict (independent of the classify sweep's xmod skips).
   res_n=$((res_ok + res_fail + res_ffail))
   [ "$res_n" -gt 0 ] && res_counted=$((res_counted + 1))
   if [ "$res_fail" -eq 0 ] && [ "$res_ffail" -eq 0 ] && [ "$res_n" -gt 0 ]; then
@@ -141,7 +86,6 @@ EOF
   top="$(sed -E 's/`[^`]*`/X/g; s/[0-9]+/N/g' "$tmp/repowalls" | sort | uniq -c | sort -rn | head -1 | sed -E 's/^ *[0-9]+ //' | cut -c1-56 || true)"
   skipnote=""; if [ "$skipped" -gt 0 ]; then skipnote=" +${skipped} xmod"; fi
   nfnote=""; if [ "$rwl_native" -gt 0 ]; then nfnote=", ${rwl_native} native-FFI excl"; fi
-  # wall=0 is the REAL count (structural native-FFI walls are excluded, like @extern(wasm) WASI).
   if [ "${rwl_real}" = "0" ]; then
     clean=$((clean + 1))
     case "$BYTE_VERIFIED" in *" $repo "*) status="✅ 0 — byte-verified${skipnote}${nfnote}";; *) status="🟡 0 — lowers, byte-match TODO${skipnote}${nfnote}";; esac

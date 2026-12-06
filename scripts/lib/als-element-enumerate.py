@@ -1,10 +1,3 @@
-# Shared enumerator for the ALS syntax-element coverage gate (Stage 3's
-# element→section direction). The syntax-element universe is the surface AST:
-# every variant of ExprKind / Stmt / Decl in crates/almide-syntax/src/ast.rs.
-# Enumerating from the AST (not from prose) is what makes the deficit
-# unarguable — a new syntax element lands as a new variant here and the gate
-# demands its ledger row in the same PR (the #1176 one-instrument rule: the
-# ledger and the gate share THIS file).
 import re
 
 

@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""Turn cut_paths.py output into one Rocq file per distinct statement.
-
-  path_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
-
-A statement is a path's bytes, the bytes after its access, the allocator's index, a range
-(the bytes written or the bytes read) and one guessed block. Writes <work>/P_<n>.v
-(`Example c : path_vc <alloc> [bytes] [rest] <true: written | false: read> (WLen <local> <v>
-| WFresh <k>). Proof. path_auto. Qed.`) and <work>/index.tsv, one line per guess:
-
-  <goal, or `-` for a range with no guess, or `h` for a header word> <label> <function>
-  <instruction> <kind> <signature> <range: written | read> <guess> <events, as the cutter
-  wrote them>
-
-<work>/nopath.tsv lists the accesses that have no path.
-"""
 import re
 import sys
 

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Negative control for scripts/check-spec-test-files.sh (#3065): the gate must
-# pass a well-formed file and refuse each broken shape it exists for.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.." || exit 2
@@ -14,12 +12,9 @@ write ok_test.almd 'test "one" { assert_eq(1 + 1, 2) }'
 write main_test.almd 'fn main() -> Unit = println("x")'
 write neg_ok_test.almd '// wasm:skip — expected compile error test (no test blocks)
 fn main() -> Unit = println(undefined_name)'
-# The #3065 shape: a 3-argument assert_eq (only rustc refused it).
 write arity_test.almd 'test "one" { assert_eq(1, 1, "msg") }'
-# Run by nothing: a main behind wasm:skip, and no test block.
 write orphan_test.almd '// wasm:skip — native only
 fn main() -> Unit = println("x")'
-# A negative fixture the checker accepts tests nothing.
 write neg_bad_test.almd '// wasm:skip — expected compile error test (no test blocks)
 fn main() -> Unit = println("fine")'
 

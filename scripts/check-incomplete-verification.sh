@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-# C-462 (owner ruling 2026-11-24): a wasm module whose own certificate is
-# INCOMPLETE is refused by default; `--allow-incomplete-verification` lets it
-# through with a `warning[verification-incomplete]: <file>: passed under …`
-# line. The corpus carries the flag only for the (route, program) pairs
-# proofs/incomplete-verification.toml lists (its count and shape are held by
-# tests/incomplete_verification_ledger_test.rs).
-#
-# A harness that runs a whole directory in one command passes the flag to
-# every program; this check reads that run's log and fails on a warning from
-# a program the ledger does not list for ROUTE — a new INCOMPLETE program is
-# then refused exactly as the default would refuse it.
-#
-# With --full (the log is a run over the WHOLE corpus of that route, not a
-# slice) a listed program the log does not warn about is a stale row — it is
-# certified now: delete it and lower the ceiling.
-#
-#   check-incomplete-verification.sh ROUTE LOG [--full]
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

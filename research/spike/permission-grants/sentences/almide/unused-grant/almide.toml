@@ -1,0 +1,8 @@
+[package]
+name = "unused_grant"
+version = "0.1.0"
+
+# the program prints and does nothing else
+[permissions]
+allow = ["IO.stdout", "Net.fetch", "FS.write"]
+fs = ["./out"]

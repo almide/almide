@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-# gen-almide-packages.sh — regenerate src/almide_packages.txt, the snapshot of
-# the Almide packages published under github.com/almide (#4093).
-#
-# The compiler embeds the snapshot for two jobs only, both offline and
-# deterministic:
-#   - resolving a one-part `almide add <name>` to its repository, because a
-#     package's name and its repository's name differ (`bindgen` lives in
-#     `almide/almide-bindgen`);
-#   - the "did you mean" line on a refused or not-found `almide add`.
-# It is not an allowlist: trust is `[trust] owners` in each project's
-# almide.toml, and github.com/almide is trusted whether or not a package is
-# listed here.
-#
-# A package is a public, unarchived repository whose root almide.toml has a
-# `[package] name`. Output: one `<package-name> <repository>` per line,
-# sorted. Needs `gh` (authenticated) and network; run it by hand when the
-# org gains or renames a package, and commit the result.
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

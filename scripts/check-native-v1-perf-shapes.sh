@@ -1,39 +1,4 @@
 #!/usr/bin/env bash
-# NATIVE v1 PERF SHAPES GATE (#4006) — the second check behind
-# scripts/check-native-v1-perf.sh's "a shape no shape bench or certified
-# program exercises" blind spot.
-#
-# The v1-vs-v0 perf gate measures whole programs: the certified floor and the
-# shape benches. A render path none of them reaches is never timed, so a
-# program outside the corpus that takes it could run slower than v0 and no
-# gate would know. This gate makes that set visible and holds it.
-#
-# What it checks: the verified native renderer (crates/almide-mir/src/
-# render_native*.rs) is built with coverage instrumentation, and the perf
-# gate's corpus (every spec/ program on proofs/native-verified-floor.txt plus
-# research/benchmark/perf/v1-shapes/*.almd) is rendered through it
-# (crates/almide-mir/examples/render_corpus.rs). A code region of the
-# renderer that no corpus program executes is an unexercised render path —
-# unless its own straight-line code (nested blocks and closures left out)
-# walls, or is no code at all (a propagating `?`): that path renders nothing,
-# and the program builds on the standard codegen. They are counted per renderer function and held against
-# proofs/native-v1-perf-shapes-baseline.txt:
-#
-# - a function above its recorded count fails: a new render path landed with
-#   no program in the perf corpus that takes it (add a shape bench that does,
-#   so check-native-v1-perf.sh times it), or a corpus program stopped
-#   reaching one;
-# - a function below its recorded count fails too: lower its row (the
-#   baseline only shrinks, `--update` rewrites it);
-# - a corpus program that no longer renders fails (the corpus went blind).
-#
-# The baseline is a DEBT list: each row names render paths that exist and no
-# perf program exercises yet. It is not an allowance — it may only fall.
-#
-# Negative control: NATIVE_V1_SHAPES_DROP=<regex> leaves the matching
-# programs out of the corpus; dropping the floor programs named a-m
-# (`^spec/wasm_cross/[a-m]`) must raise a count and exit 1
-# (proofs/gate-verification.toml; the nightly runs it).
 set -uo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
@@ -64,9 +29,6 @@ native_v1_perf_programs \
   | grep -vE "${NATIVE_V1_SHAPES_DROP:-^\$}" > "$WORK/corpus.txt"
 LLVM_PROFILE_FILE="$WORK/run-%m.profraw" "$BIN" < "$WORK/corpus.txt" > "$WORK/verdicts.txt"
 fail=0
-# A floor program that no longer renders blinds the corpus; a shape bench
-# that does not render is not compared by the perf gate either (UNCERTIFIED
-# there), so it is reported and its paths simply do not count.
 if grep -v $'\tOK$' "$WORK/verdicts.txt" | grep -q '^spec/'; then
   echo "native-v1-perf-shapes: floor programs that do not render:"
   grep -v $'\tOK$' "$WORK/verdicts.txt" | grep '^spec/' | head -20
@@ -78,7 +40,6 @@ grep -v $'\tOK$' "$WORK/verdicts.txt" | grep -v '^spec/' | sed 's/^/UNCERTIFIED 
 "$LLVM_BIN/llvm-cov" export "$BIN" -instr-profile="$WORK/run.profdata" -skip-expansions > "$WORK/cov.json" \
   || { echo "native-v1-perf-shapes: llvm-cov export failed"; exit 2; }
 
-# Rust symbols (v0 mangling) read through binutils' c++filt.
 DEMANGLE="$(command -v c++filt || true)"
 [ -n "$DEMANGLE" ] || { echo "native-v1-perf-shapes: c++filt (binutils) is not installed"; exit 2; }
 python3 - "$WORK/cov.json" "$BASELINE" "$UPDATE" "$fail" "$DEMANGLE" <<'PY'
@@ -100,14 +61,11 @@ def text_of(path, l0, c0, l1, c1):
 
 names = sorted({f["name"] for f in data["functions"]})
 plain = subprocess.run([cxxfilt], input="\n".join(names), capture_output=True, text=True).stdout.split("\n")
-# Drop the crate disambiguators (`almide_mir[1a2b3c]`) and legacy hashes, so
-# a row survives a rebuild.
 demangled = {n: re.sub(r"::h[0-9a-f]{16}$", "", re.sub(r"\[[0-9a-f]+\]", "", d)) for n, d in zip(names, plain)}
 
 def demangle(name):
     return demangled.get(name, name)
 
-# Every code region of the renderer: (path, span, count, function).
 regions = []
 for f in data["functions"]:
     files = f["filenames"]
@@ -124,8 +82,6 @@ for reg in regions:
     by_path.setdefault(reg[0], []).append(reg)
 
 def own_text(reg):
-    # The region's own straight-line code: its text with every region nested
-    # inside it (an inner block, a closure body) blanked out.
     path, _, a, b, _, _ = reg
     lines = [list(l) for l in text_of(path, a[0], a[1], b[0], b[1]).split("\n")]
     for o in by_path[path]:
@@ -144,14 +100,9 @@ seen_fns = set()
 for reg in regions:
     key = (reg[1], reg[5])
     seen_fns.add(key)
-    # A region that never executes is an unexercised render path — unless
-    # its own code refuses the program (a `wall(`): that path renders nothing,
-    # the program builds on the standard codegen instead.
     if reg[4] != 0:
         continue
     own = own_text(reg)
-    # A `?` that propagates an error, or a bare `}`, is a region with no
-    # code of its own: it renders nothing either.
     if "wall(" not in own and re.search(r"[A-Za-z_]", own):
         counts[key] = counts.get(key, 0) + 1
 

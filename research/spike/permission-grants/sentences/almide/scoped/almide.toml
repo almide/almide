@@ -1,0 +1,8 @@
+[package]
+name = "scoped"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout", "FS.read", "FS.write", "Env.read", "Proc", "Net.fetch"]
+fs = ["./data", "./out"]
+proc = ["git"]

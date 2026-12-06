@@ -50,6 +50,7 @@
 18	5	152	18	spec/wasm_cross/bytes_clear_mut_param.almd
 54	45	1984	54	spec/wasm_cross/bytes_copy_from_negative_len.almd
 397124	397105	28911728	397124	spec/wasm_cross/bytes_copy_literal_length.almd
+858	842	69281	858	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 127	119	4442	127	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 788	739	27338	788	spec/wasm_cross/bytes_cursor_read_domain.almd
 96	55	941	81	spec/wasm_cross/bytes_display.almd
@@ -77,6 +78,7 @@
 674	643	8655	674	spec/wasm_cross/bytes_search_edit_family.almd
 116	75	1153	116	spec/wasm_cross/bytes_set_on_record_field.almd
 44	28	361	44	spec/wasm_cross/bytes_set_value_semantics.almd
+333	318	15357	330	spec/wasm_cross/bytes_store_reads_its_own_window.almd
 60122	60088	3842877	60122	spec/wasm_cross/bytes_temp_receiver.almd
 98	82	2927	98	spec/wasm_cross/bytes_to_string_err_release.almd
 11	4	548	11	spec/wasm_cross/bytes_walk_reduction_fused.almd
@@ -404,6 +406,7 @@
 123	77	1673	123	spec/wasm_cross/inplace_clear_family.almd
 7	2	130	7	spec/wasm_cross/inplace_mutator_statement.almd
 0	0	0	0	spec/wasm_cross/int8_div_overflow.almd
+22	6	17183	22	spec/wasm_cross/int_bit_counts_every_position.almd
 283	256	6388	283	spec/wasm_cross/int_bit_family.almd
 0	0	0	0	spec/wasm_cross/int_clamp_inverted.almd
 0	0	0	0	spec/wasm_cross/int_div_by_zero.almd
@@ -638,7 +641,7 @@
 69	25	744	69	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 369	291	3581	369	spec/wasm_cross/mut_param_reassign_from_hof.almd
 2	0	32	2	spec/wasm_cross/mut_param_spread_reassign.almd
-59	8	1366	59	spec/wasm_cross/mut_param_stores_behind_branches.almd
+92	15	2460	92	spec/wasm_cross/mut_param_stores_behind_branches.almd
 23	7	8232	23	spec/wasm_cross/mut_param_tail_recursion.almd
 344	278	4018	344	spec/wasm_cross/mut_param_typed_err_propagates.almd
 13	3	327	13	spec/wasm_cross/mut_param_writeback_growth.almd

@@ -1,0 +1,7 @@
+import fs
+import process
+
+effect fn main() -> Unit = {
+  println(fs.read_text("/etc/hosts")! |> string.len |> int.to_string)
+  println(process.exec("ls", [])!)
+}

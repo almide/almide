@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-# Every spec `*_test.almd` is seen by a runner, and builds (#3065).
-#
-# `spec/integration/extern_c/extern_c_test.almd` did not build for its whole
-# life and no gate said so. It had no `test` block, so `almide test` never
-# discovered it; it had `// wasm:skip` on its first line, so the output-parity
-# gate (proofs/output-parity.sh, which runs every `fn main` program) skipped
-# it; and `almide check` accepted its 3-argument `assert_eq`, which only rustc
-# refused. A file in that state is invisible, not failing.
-#
-# For every git-tracked `spec/**/*_test.almd`:
-#   A. a file whose first line declares `expected compile error` is a negative
-#      fixture: `almide check` must REFUSE it (otherwise it tests nothing);
-#   B. every other file must pass `almide check`;
-#   C. and must be reachable by a runner: a `test "…"` block (`almide test`),
-#      or a `fn main` without `// wasm:skip` on line 1 (output-parity), or be a
-#      GENERATED semantics manifest (scripts/check-semantics-manifest.sh owns it).
-#
-#   ALMIDE_BIN=target/release/almide bash scripts/check-spec-test-files.sh
-#   SPEC_FILES="a_test.almd b_test.almd" …   # the negative control's input
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.." || exit 2

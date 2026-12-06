@@ -1,33 +1,9 @@
 #!/usr/bin/env python3
-"""Distance from the shipped stdlib surface to the redesign's target surface.
-
-The target is docs/roadmap/stdlib-redesign/target-surface.json (generated with
-target-surface.md from the L2 verdicts). The shipped surface is the
-machine-owned signature index in docs/stdlib/*.md, which CI keeps fresh from
-the compiler's own module interface. Comparing the two needs no build.
-
-Four counts, each a ratchet in proofs/stdlib-target-distance.toml that may
-only go DOWN:
-
-  missing     a target function the stdlib does not have yet
-  shape       a target function present under its name with another
-              signature (arity, parameter names, types, effect)
-  undeprecated  a function the redesign removes or renames that is still
-              public without `@deprecated` (epoch 15 opens the window)
-  lang_wait   unshipped target functions whose target form needs a protocol
-              feature (#4000) — a built-in type conforming to a protocol
-              (`list.sum[A: Numeric]`). Counted, never failed: R-L0-37 makes
-              the pyramid an assumed design. Once shipped, a function is
-              measured like any other.
-
-usage: check-stdlib-target.py [--list missing|shape|undeprecated|lang_wait] [--write] [--self-test]
-"""
 import json, os, re, sys, glob, collections
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = os.path.join(ROOT, 'docs/roadmap/stdlib-redesign/target-surface.json')
 RATCHET = os.path.join(ROOT, 'proofs/stdlib-target-distance.toml')
-# protocols a built-in type would have to conform to; the language cannot say that yet (#4000)
 LANG_WAIT = {'Numeric', 'Integer', 'Text', 'FloatingPoint', 'Ord', 'Hash', 'Parse'}
 
 def split_top(s):
@@ -40,7 +16,6 @@ def split_top(s):
     return out
 
 def opt(t):
-    # Option[X] and X? are one type (R-L0-24); compare the short form
     t = t.strip()
     while True:
         m = re.search(r'Option\[', t)
@@ -60,7 +35,6 @@ def shape(m):
         mm = re.match(r'^(mut\s+)?(\w+)\s*:\s*(.*)$', p)
         ps.append((bool(mm and mm[1]), mm[2] if mm else p, opt(mm[3]) if mm else p))
     ret = opt(m['ret'])
-    # an effect fn's index line may spell the Result it declares; the target spells the success type
     if m['eff']:
         r = re.match(r'^Result\[(.*), String\]$', ret)
         if r: ret = r[1]
@@ -85,8 +59,6 @@ def measure(t, have):
         m = SIG.match(r['sig'])
         gen = (m['gen'] or '') if m else ''
         bounds = set(re.findall(r':\s*(\w+)', gen))
-        # waiting on the language only while it is not shipped: a shipped
-        # protocol-generic function is measured like any other
         if bounds & LANG_WAIT and key not in have:
             res['lang_wait'].append(f"{r['mod']}.{r['name']}  {r['sig']}"); continue
         if key not in have:
@@ -112,7 +84,6 @@ def measure(t, have):
     return res
 
 def self_test(t, have):
-    # negative controls: each forged surface must raise exactly the count it forges
     base = {k: len(v) for k, v in measure(t, have).items()}
     def count(h, k): return len(measure(t, h)[k])
     ok_key = next(k for k in have if any((r['mod'], r['name']) == k for r in t['after']) and not any(k[0] + '.' + k[1] + ' ' in x for x in measure(t, have)['shape']))

@@ -1,30 +1,3 @@
-# The CI slice, bash twin of crates/almide-corpus/src/ci_slice.rs — ONE switch
-# for every corpus-iterating gate (owner decision 2026-10-25: heavy jobs run
-# thoroughly only when going into main; other PRs run them light).
-#
-# ALMIDE_CI_SLICE=k (k > 1): a gate judges a commit-rotated 1-in-k slice of its
-# fixtures plus every fixture the change touches. Unset or 1: the full run,
-# unchanged. A fixture is in the slice when (hash(path) + offset) % k == 0,
-# hash = polynomial 31 mod 1e9+7 over the repo-relative path's bytes, offset =
-# the first 7 hex digits of ALMIDE_CI_SEED mod k — the same number the Rust
-# twin computes (pinned by almide-corpus's bash_twin_selects_what_rust_selects).
-#
-# The change's own files: ALMIDE_CI_TOUCHED (a file, written by
-# scripts/ci-slice-prepare.sh), else `git diff --name-only $ALMIDE_CI_BASE HEAD`.
-# Under CI a slice with neither is refused.
-#
-# Functions:
-#   ci_slice_k               k (1 on a full run)
-#   ci_slice_active          true under a slice
-#   ci_slice_offset          the rotation
-#   ci_slice_touched <out>   write the change's paths to <out>
-#   ci_slice_filter <gate>   stdin: repo-relative keys, one per line, in order;
-#                            stdout: the selected keys, in order; stderr: the
-#                            `keeps N of M` line. Never empty for a non-empty
-#                            input. On a full run it copies stdin.
-#   ci_slice_count <full> <floor> <gate>   a seed / mutant count for this run
-#   ci_slice_refuse_regen <gate>           exit 2 under a slice
-
 ci_slice_k() {
   local k="${ALMIDE_CI_SLICE:-1}"
   case "$k" in

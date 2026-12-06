@@ -67,7 +67,7 @@ WRITES = re.compile(r"(^|\s)(-[A-Za-z]*[oO][A-Za-z]*|--output|--remote-name|-Out
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 SHA = re.compile(r"\bsha256sum\b|\bshasum\s+-a\s*256\b")
 ATTEST = re.compile(r"gh\s+attestation\s+verify\b[^\n]*?(?:--repo|-R)[ =]+['\"]?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
-ACTIONS = {}  # owner/repo -> what it fetches at run time (manifest `action` lines)
+ACTIONS = {}
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 STEP_START = re.compile(r"^\s*-\s+(name|uses|run|id|if|shell|env|with|working-directory|timeout-minutes|continue-on-error):")
 
@@ -130,14 +130,13 @@ def fetches(text):
     out = []
     for ln, s in logical_lines(text):
         for m in FETCH.finditer(s):
-            # The command runs to the next `;`, `&&` or `||`; a pipe stays.
             cmd = re.split(r"\s(?:&&|\|\|)\s|;\s", s[m.start():])[0]
             if re.search(r"""^(curl|wget|Invoke-WebRequest|iwr)\s*['"]""", cmd) or re.match(r"(curl|wget)\s*\(", cmd):
                 continue
             url = URL.search(cmd)
             if url:
                 u = url.group(0)
-            else:  # the URL through a shell variable: `"${DOWNLOAD_URL}"`
+            else:
                 cand = [t.strip("\"'") for t in re.findall(r"""\S+""", cmd) if re.fullmatch(r"""["']?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?["']?""", t)]
                 u = cand[-1] if cand else None
             if re.search(r"-X\s*POST|--data\b|--fail-with-body\s+-X", cmd):
@@ -207,7 +206,6 @@ def expand(root, f, lines, text, value, depth=0, loose=False):
             return [(None, f"`${name}` is not assigned in the step")]
         out = []
         for v in vals:
-            # One value per name: every occurrence of the variable takes it.
             sub = re.sub(r"\$\{" + name + r"\}|\$" + name + r"(?![A-Za-z0-9_])", lambda _m: v, value)
             out.extend(expand(root, f, lines, text, sub, depth + 1, loose))
         return out
@@ -218,8 +216,6 @@ def helper_calls(text):
     """(line, attested repo or None, raw url arg) for every scripts/fetch-pinned.sh call."""
     out = []
     for ln, s in logical_lines(text):
-        # The helper as a command (line start, after `;` / `&&` / `||` / `if !`,
-        # optionally via `bash`) — not a mention inside an echo or a comment.
         m = re.search(r"(?:^|[;&|]|\bif\s+!?|\bthen|\bdo|^(?:-\s+)?run:)\s*(?:bash\s+)?[\w./${}\"'-]*fetch-pinned\.sh\s+(.*)$", s.strip())
         if not m:
             continue
@@ -317,8 +313,6 @@ def check_sources(root, bad):
         for ln, s in logical_lines(text):
             at = f"{rel}:{first + ln - 1}"
             prev = raw[ln - 2] if ln >= 2 else ""
-            # A command inside a single-quoted string is text (a message, an
-            # expected-output pattern), not a command this step runs.
             s = re.sub(r"'[^'\n]*'", "''", s)
             for m in re.finditer(r"(?<![\w-])git\s+clone\b", s):
                 n += 1

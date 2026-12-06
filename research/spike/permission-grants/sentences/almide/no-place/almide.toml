@@ -1,0 +1,6 @@
+[package]
+name = "noplace"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout", "FS.read", "Net.fetch", "Env.read", "Proc"]

@@ -36,14 +36,9 @@ import sys
 import urllib.request
 
 EXACT = {
-    # The action, the input that names what it downloads, and what an exact
-    # name looks like for it.
     "dtolnay/rust-toolchain": ("toolchain", re.compile(r"^(\d+\.\d+\.\d+|(nightly|beta)-\d{4}-\d{2}-\d{2})$")),
     "actions/setup-node": ("node-version", re.compile(r"^v?\d+\.\d+\.\d+$")),
 }
-# An action that must be given its version input (its own default is a moving
-# name). setup-node without `node-version` reads `.nvmrc` / the runner's node,
-# so only the toolchain action is listed.
 REQUIRED = {"dtolnay/rust-toolchain"}
 
 RUSTUP_CHANNEL = re.compile(r"(?<![\w.-])\+?(stable|beta|nightly)(?![\w-])")
@@ -75,7 +70,6 @@ def strip_value(v):
 def step_inputs(lines, i):
     """The `with:` map of the step whose `uses:` is on line i."""
     uses_line = lines[i]
-    # The step's own key column: the `uses:` key, after an optional `- `.
     m = re.match(r"^(\s*)(-\s+)?uses:", uses_line)
     key_col = len(m.group(1)) + (len(m.group(2)) if m.group(2) else 0)
     out = {}

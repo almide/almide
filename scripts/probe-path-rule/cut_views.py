@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""Propose, per counted global, the functions that may rebind it, and list the functions the
-view rule has something to judge in (untrusted: proofs/GuardView.v's `rebinders_closed` and
-`views_ok` are evaluated by the kernel on what this prints).
-
-  cut_views.py <module.wasm> <anchors>
-
-A counted global is one the anchor file's `rc` line names as a holder (`0xC0000000 | global`).
-A function may rebind global g when its body holds `global.set g`, or calls a function that
-may, or holds an indirect call while an element segment holds a function that may.
-
-Prints
-
-  MODULE <allocator> <defined functions> <imports>
-  FN <function> | <body bytes>                        every defined function
-  GLOBAL <g> <1 when an indirect call may rebind it, else 0> | <the functions that may> | <the functions the element segments hold>
-  VIEW <position> <function> <g> <calls that may rebind g>     every function with such a call
-
-and nothing but the MODULE line for a module with no counted global.
-"""
 import os
 import sys
 

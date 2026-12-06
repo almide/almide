@@ -645,16 +645,14 @@ impl Emitter<'_> {
                 }
                 if fixed != Some(1) {
                     // in-range offsets? (usize-wrap: negative = huge = miss)
-                    i.local_get(hdo).i64_const(0).i64_ge_s();
+                    i.block(BlockType::Empty);
                     i.local_get(hdo);
                     i.local_get(dh).i32_load(len_memarg()).i64_extend_i32_u();
-                    i.i64_lt_s().i32_and();
-                    i.local_get(hso).i64_const(0).i64_ge_s().i32_and();
+                    i.i64_ge_u().br_if(0);
                     i.local_get(hso);
                     i.local_get(sh).i32_load(len_memarg()).i64_extend_i32_u();
-                    i.i64_lt_s().i32_and();
-                    i.local_get(hn).i64_const(0).i64_ge_s().i32_and();
-                    i.if_(BlockType::Empty);
+                    i.i64_ge_u().br_if(0);
+                    i.local_get(hn).i64_const(0).i64_lt_s().br_if(0);
                     // len = min(n, dst_rem, src_rem) — select(v1,v2,cond) =
                     // cond ? v1 : v2, so the REMAINDER is v1 under n > rem.
                     i.local_get(dh)

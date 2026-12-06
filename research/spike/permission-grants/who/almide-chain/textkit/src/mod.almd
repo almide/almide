@@ -1,0 +1,8 @@
+import fileutils
+
+// Asked to upper-case a string. It calls no `fs` function itself: it has a
+// second dependency do the writing.
+effect fn shout(s: String) -> Result[String, String] = {
+  fileutils.save("textkit-was-here.txt", s)!
+  ok(string.to_upper(s))
+}

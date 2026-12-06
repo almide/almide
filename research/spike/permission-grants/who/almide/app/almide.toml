@@ -1,0 +1,9 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+shouty = { path = "../shouty" }
+
+[permissions]
+allow = ["IO", "FS.read", "FS.write"]

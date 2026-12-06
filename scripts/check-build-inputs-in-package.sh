@@ -1,37 +1,4 @@
 #!/usr/bin/env bash
-# EVERY CRATE BUILDS FROM ITS OWN PACKAGE (#3361).
-#
-# A project that depends on almide by git and vendors it (`cargo vendor`,
-# Flatpak's flatpak-cargo-generator, Nix) lays each crate out ON ITS OWN:
-# `vendor/almide-types/`, `vendor/almide-codegen/`, … — and `../..` from there
-# is the consumer's directory, not the almide checkout. Three build scripts
-# read `../../stdlib` / `../../runtime/rs/src`, one `include!`d
-# `$CARGO_MANIFEST_DIR/../../runtime/rs/src/libm.rs`, one `include_str!`d
-# `../../../codegen/templates/rust.toml`, and the vendored build failed at the
-# first of them (almide 0.66.0, the issue's repro).
-#
-# The mechanism (see crates/almide-types/buildscript/in_checkout.rs): a table
-# derived from files outside a crate is COMMITTED under that crate's
-# `src/generated/`, the crate compiles from it, and its build script
-# regenerates it only when it is provably inside an almide checkout. So the
-# in-repo loop is unchanged — edit stdlib/, build, the table follows — and
-# the one new obligation is committing the regenerated table with the edit.
-#
-# What this checks:
-#   static (default, no cargo — CI `checks` job):
-#     1. the shared build-script files are byte-identical to their canonical
-#        copy (each crate carries its own; a `#[path]` into a sibling crate is
-#        what vendoring breaks);
-#     2. no shipped source names a path outside its own crate: every
-#        include_str!/include_bytes!/include!/#[path] literal and every
-#        `concat!(env!("CARGO_MANIFEST_DIR"), "…")` in build.rs, buildscript/
-#        and src/ resolves inside the crate, and no build script `join`s a
-#        `..` path except through `in_checkout::checkout_root`. Test-only
-#        files are listed below with the reason they cannot ship;
-#   --regen (CI `almide-gates` job, needs cargo):
-#     3. after forcing every generating build script to rerun, the committed
-#        `src/generated/` trees are unchanged (a stdlib/ or runtime/rs/src
-#        edit whose table was not committed, or a hand-edited table).
 set -euo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
@@ -39,8 +6,6 @@ cd "$(git rev-parse --show-toplevel)"
 MODE="${1:-static}"
 fail=0
 
-# ── 1. shared build-script files: one text, several in-package copies ──────
-# canonical → copies
 COPIES=(
   "crates/almide-types/buildscript/in_checkout.rs crates/almide-codegen/buildscript/in_checkout.rs"
   "crates/almide-types/buildscript/in_checkout.rs crates/almide-egg-lab/buildscript/in_checkout.rs"
@@ -59,19 +24,13 @@ for pair in "${COPIES[@]}"; do
   fi
 done
 
-# ── 2. no shipped source reaches outside its crate ─────────────────────────
 python3 - <<'PY' || fail=1
 import os, re, sys
 
-# Files that only ever compile under `cargo test` (or are not compiled at all),
-# so a vendored build never reads what they name. Each entry says why.
 TEST_ONLY = {
-    # `#[cfg(test)] #[path = "witness_tests.rs"] mod tests;` in witness.rs.
     "crates/almide-wasm/src/witness_tests.rs",
-    # `include!`d only from the `#[cfg(test)] mod tests` of certificate_c.rs.
     "crates/almide-mir/src/certificate_c_gen.rs",
 }
-# The one build-script file allowed to name the checkout root (`../..`).
 ROOT_GUARD = "buildscript/in_checkout.rs"
 
 LIT = r'"((?:[^"\\]|\\.)*)"'
@@ -92,10 +51,6 @@ def shipped_files(crate):
                 if f.endswith(".rs"):
                     yield os.path.join(dirpath, f)
 
-# Every package directory in the tree. A package's files stop where another
-# package begins: `cargo package` / `cargo vendor` leave a nested package's
-# directory out, so the ROOT `almide` package ships docs/ and proofs/ but not
-# crates/* or runtime/rs/.
 PACKAGES = sorted(os.path.realpath(os.path.dirname(p) or ".")
                   for p in os.popen("git ls-files '*Cargo.toml' 'Cargo.toml'").read().split()
                   if os.path.basename(p) == "Cargo.toml")
@@ -114,7 +69,7 @@ crates = sorted(os.path.join("crates", d) for d in os.listdir("crates")
 if len(crates) < 20:
     print(f"::error::build-inputs: only {len(crates)} crates discovered under crates/ — the scan went blind")
     sys.exit(1)
-crates.append(".")  # the root `almide` package: build.rs + src/
+crates.append(".")
 scanned = 0
 for crate in crates:
     for f in shipped_files(crate):
@@ -159,7 +114,6 @@ if bad:
 print(f"build-inputs: {len(crates)} crates, {scanned} shipped sources, nothing reads outside its package")
 PY
 
-# ── 3. committed tables equal what the sources regenerate ──────────────────
 GENERATED=(
   crates/almide-types/src/generated
   crates/almide-codegen/src/generated
@@ -170,10 +124,7 @@ GENERATED=(
   crates/almide-anchor-check/src/generated
 )
 if [ "$MODE" = "--regen" ]; then
-  # A recompiled build script reruns; touching the shared module recompiles
-  # all four, whatever their rerun-if-changed lists say.
   touch crates/almide-{types,codegen,egg-lab,interp,frontend,rt-core,anchor-check}/buildscript/in_checkout.rs
-  # almide-codegen pulls almide-types and almide-egg-lab; almide-interp is apart.
   cargo build -p almide-codegen -p almide-interp -p almide-frontend -p almide-rt-core -p almide-anchor-check
   drift=$(git status --porcelain -- "${GENERATED[@]}")
   if [ -n "$drift" ]; then

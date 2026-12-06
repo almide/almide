@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-# DOC-FENCE GATE (#1490 item 1 — the doctest class)
-# =================================================
-#
-# The stdlib docs are hand-written prose, and a documented behavior that
-# drifts from the implementation is a training-corpus bug models learn
-# from (the `regex.captures` drift, almide#1432, broke a downstream tool).
-# This gate makes documented examples EXECUTABLE:
-#
-#   ```almd check     — the fence is a complete program; `almide check`
-#                       must accept it (the LLM-surface gate's contract,
-#                       extended to docs/stdlib/).
-#   ```almd run       — the fence is a complete program AND the next
-#                       ```output fence pins its stdout BYTE-EXACTLY.
-#                       Runs on the embedded wasm host (`almide run
-#                       --target wasm` — rustc-free, deterministic).
-#
-# Plain ```almd stays a highlighting label for fragments, deliberate
-# ✗-examples and idiom halves — out of scope on purpose; the gate checks
-# the promise, not the prose. Growing coverage means completing an
-# example and promoting its marker, one fence at a time.
-#
-# Usage: check-doc-fences.sh    (uses target/release/almide or PATH)
 set -euo pipefail
 export LC_ALL=C
 
@@ -38,8 +16,6 @@ checked=0
 ran=0
 for f in "$ROOT"/docs/stdlib/*.md; do
   base=$(basename "$f")
-  # Split the file into numbered fences with their kind:
-  #   check.N.almd / run.N.almd / run.N.out
   awk -v out="$TMP/$base" '
     /^```almd check[ \t]*$/  { kind="check"; n++; on=1; next }
     /^```almd run[ \t]*$/    { kind="run"; n++; on=1; next }

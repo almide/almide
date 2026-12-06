@@ -1,28 +1,4 @@
 #!/usr/bin/env bash
-# Refresh scripts/ci-test-weights.txt from CI's OWN shard logs (#1615).
-#
-# The weights file is the shard packer's only input, and its header demands
-# every line be measured. The original capture was a laptop session; this
-# makes the refresh a command: given a ci.yml run id (default: the latest
-# completed develop run), pull every `Test Rust (shard N/M)` job log,
-# sum every nextest per-test line (`PASS [ Ns] (i/n) pkg::target test`) per
-# target across shards — or, for a pre-nextest log, pair each `Running
-# tests/<name>.rs` line with its `test result: … finished in Ns` line —
-# and rewrite the weights file with every target at or above the 5 s default
-# (below it, the default's noise floor covers them — balance, never
-# coverage, exactly as the file header says).
-#
-# Also the drift report the header mentions: prints each shard's measured
-# `Cargo tests` total so the max/min skew is visible at refresh time.
-#
-# Usage: bash scripts/refresh-ci-test-weights.sh [run-id]
-#        bash scripts/refresh-ci-test-weights.sh --check [run-id]
-#
-# --check (#1615 item 4, the balance ratchet): measure the latest run's
-# per-shard `Cargo tests` totals and FAIL when max/min exceeds
-# WEIGHTS_SKEW_RATIO (default 1.4) — the signal that the weights went
-# stale again. Run weekly by .github/workflows/shard-balance.yml; the fix
-# it demands is exactly this script without --check.
 
 set -euo pipefail
 export LC_ALL=C
@@ -36,23 +12,13 @@ fi
 
 RUN_ID="${1:-}"
 if [ -z "$RUN_ID" ]; then
-  # The newest green develop run whose shards RAN their tests: a docs-only
-  # run skips them and read as "shard skew inf" (2026-10-12).
   # shellcheck source=lib/latest-built-develop-run.sh
   . "$(dirname "$0")/lib/latest-built-develop-run.sh"
   RUN_ID="$(latest_built_develop 'Test Rust \\(shard' '^Cargo tests$')" || exit 2
   echo "using the latest green develop ci.yml run whose shards ran: $RUN_ID"
 fi
 
-# The shard logs carry cargo's ANSI colour, and a newer `gh` (the one on
-# ubuntu-latest since 2026-09) refuses to print a response containing escape
-# sequences unless told to: "pass --allow-escape-sequences to output it
-# anyway" — which is what turned the weekly balance ratchet red twice (#2207)
-# before anyone saw the skew it was meant to report. The python below strips
-# the escapes itself, so the flag is safe; it is passed only where this `gh`
-# knows it (an older `gh` has neither the refusal nor the flag).
 gh_escape_flag() {
-  # $1 = the gh subcommand whose --help is consulted ("api" or "run view").
   # shellcheck disable=SC2086
   if gh $1 --help 2>&1 | grep -q -- '--allow-escape-sequences'; then
     echo "--allow-escape-sequences"
@@ -88,11 +54,6 @@ ansi = re.compile(r"\x1b\[[0-9;]*m")
 running_test = re.compile(r"Running\s+tests/([A-Za-z0-9_]+)\.rs\s+\(")
 running_unit = re.compile(r"Running\s+unittests\s+\S+\s+\(.*/deps/([A-Za-z0-9_]+)-[0-9a-f]{16}\)")
 result = re.compile(r"test result: \w+\. .* finished in ([0-9.]+)s")
-# cargo-nextest (the shard jobs replay a nextest archive since #1615's
-# follow-up): one line per test, `PASS [ 12.345s] ( 3/559) pkg::target name`.
-# The binary id is `pkg::target` for tests/ targets, `pkg` alone for a lib's
-# unit tests and `pkg::bin/name` for a bin's — reduced to the cargo target
-# name the packer keys on.
 nextest = re.compile(r"^\s*(?:PASS|SLOW|FAIL|LEAK|TIMEOUT)\s+\[\s*([0-9.]+)s\]\s+\(\s*\d+/\d+\)\s+(\S+)\s+\S")
 def nextest_target(binary_id):
     if "::" in binary_id:
@@ -105,7 +66,7 @@ for logf in sorted(os.listdir(tmp)):
     with open(os.path.join(tmp, logf), errors="replace") as fh:
         for line in fh:
             line = ansi.sub("", line)
-            line = re.sub(r"^\S+Z ", "", line)  # the API log prefixes a timestamp
+            line = re.sub(r"^\S+Z ", "", line)
             m = nextest.search(line)
             if m:
                 secs = float(m.group(1))
@@ -128,8 +89,6 @@ for logf in sorted(os.listdir(tmp)):
     shard_totals.append(total)
 
 if check:
-    # A partially-fetched run must not pass by omission: the worst shard
-    # could be the missing one.
     expected = int(os.environ.get("CI_TEST_SHARDS", "6"))
     if len(shard_totals) < expected:
         print(f"::error::only {len(shard_totals)} shard log(s) parsed (expected {expected}) — "
@@ -151,9 +110,6 @@ if not rows:
     print("FAIL: no measured targets at or above 5s — wrong logs?", file=sys.stderr)
     sys.exit(1)
 
-# WEIGHTS_OUT=scripts/ci-test-weights-slice.txt refreshes the CI-slice
-# profile (measure it from a PR-into-develop run; ci-test-shard.sh reads it
-# when ALMIDE_CI_SLICE > 1). A new file takes the full profile's header.
 path = os.environ.get("WEIGHTS_OUT", "scripts/ci-test-weights.txt")
 with open(path if os.path.exists(path) else "scripts/ci-test-weights.txt") as fh:
     head = []
@@ -165,9 +121,6 @@ with open(path if os.path.exists(path) else "scripts/ci-test-weights.txt") as fh
 
 import datetime
 stamp = os.environ.get("WEIGHTS_DATE") or datetime.date.today().isoformat()
-# Drop the previous stamp AND its continuation line: filtering only the
-# "# Refreshed" line left one orphaned "# shard logs (…)" line per refresh
-# (four had piled up by 2026-09-14).
 head = [l for l in head
         if not l.startswith("# Captured ") and not l.startswith("# Refreshed ")
         and not l.startswith("# shard logs (")]

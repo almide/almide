@@ -1,37 +1,10 @@
 #!/usr/bin/env bash
-# RELEASE BUILD-TIME RATCHET (#4459).
-#
-# `almide build --release` links with fat LTO. Three quarters of what that
-# LTO module held after optimization was std's backtrace printer (gimli,
-# addr2line, the demangler), re-optimized and re-code-generated on every
-# build; the backtrace split (src/cli/std_split.rs) links it precompiled
-# instead. This gate holds the win: per program, the median release build
-# time with the split against the same build with the plain fat-LTO profile
-# (`ALMIDE_RELEASE_STD_UNSPLIT=1`), interleaved, every build with a fresh
-# constant so the IR-keyed build cache never answers. A ratio, not seconds:
-# the runner's speed cancels.
-#
-# Measured 2026-11-05, GCE c4-standard-8, rustc 1.99.1, median of 7:
-#   fib (the cargo route: no runtime)      2.16 s -> 0.80 s  (0.37)
-#   jsonround (the runtime-rlib route)     3.01 s -> 1.62 s  (0.54)
-# The binaries run the same instructions (cachegrind: equal to 0.003%); what
-# the split moves is the code layout, measured in #4459 against 16 shuffled
-# layouts of each profile.
-#
-# Negative control: with ALMIDE_RELEASE_STD_UNSPLIT=1 in the environment
-# both legs are the plain profile, the ratio reads ~1.0 and this gate must
-# fail (CI runs it that way too).
-#
-# Needs the `llvm-tools` rustup component (the split's one-time transform);
-# Linux x86_64 only, elsewhere it says so and exits 0.
 set -euo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
 
 ALMIDE="${ALMIDE_BIN:-almide}"
 ROUNDS="${RELEASE_BUILD_ROUNDS:-5}"
-# Ceilings sit well above the measured ratios (0.37 / 0.54) and well below the
-# ~1.0 a build that lost the split reads.
 declare -A CEILING=([fib]=0.60 [jsonround]=0.75)
 
 if [ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]; then
@@ -49,8 +22,6 @@ done
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# Fresh caches: the first build of each leg pays the runtime rlib and the
-# split's one-time transform, and is the untimed warm-up below.
 mkdir -p "$work/tmp"
 export TMPDIR="$work/tmp"
 
@@ -62,8 +33,6 @@ sed 's/50000/NONCE/g' research/benchmark/perf/jsonround/jsonround.almd > "$work/
 grep -q NONCE "$work/jsonround.src" || { echo "::error::release-build-time: jsonround.almd lost its 50000 default"; exit 1; }
 
 nonce=$(( $(date +%s) % 100000 + 100 ))
-# build <program> <split|plain> [nonce] -> prints the wall seconds of one release build
-# (a fresh nonce unless one is given)
 build() {
   local p=$1 leg=$2
   if [ -n "${3:-}" ]; then local n=$3; else nonce=$((nonce + 1)); local n=$nonce; fi
@@ -93,8 +62,6 @@ for p in fib jsonround; do
     if [ $((r % 2)) = 1 ]; then order="split plain"; else order="plain split"; fi
     for leg in $order; do build "$p" "$leg" >> "$work/$p.$leg"; done
   done
-  # One program built both ways prints the same (the build cache is keyed on
-  # ALMIDE_RELEASE_STD_UNSPLIT, so the second leg is a build, not a hit).
   nonce=$((nonce + 1))
   build "$p" split "$nonce" > /dev/null
   build "$p" plain "$nonce" > /dev/null

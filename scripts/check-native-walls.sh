@@ -1,42 +1,4 @@
 #!/usr/bin/env bash
-# NATIVE WALLS, corpus-wide (#4006, decision row witness.native-verified-fallback).
-#
-# Every program in the corpus (each .almd with a `main` under spec/,
-# research/benchmark/perf/ and research/benchmark/exercises/) goes through
-# `almide verify <f> --mir`, which takes the same frontend and the same v1
-# native render `almide build` takes (render_v1_native_certified) and has the
-# independent almide-verify judge the certificates of the MIR that render
-# came from. Each program lands in one class:
-#
-#   ok      the v1 render covers it and almide-verify accepts every witness
-#           (CERTIFIED, or INCOMPLETE: nothing contradicted)
-#   wall    the v1 render refuses it (`the native route walls it: <reason>`)
-#   reject  the v1 render covers it but almide-verify REJECTS a witness
-#   front   the frontend refused it (deliberate error fixtures); not judged
-#   hang    no verdict within the per-program limit: always a failure
-#
-# proofs/native-walls.txt is the expected set of `wall` and `reject` rows. It
-# is SHRINK-ONLY: a program that walls or is rejected without a row fails this
-# gate (a new wall is a regression, never a new row), and a row whose program
-# now renders and is accepted fails it too, so the row is deleted in the same
-# change that fixed it. The rows only ever go down, to zero.
-#
-# The corpus is not every program the compiler is handed: the CLI test files
-# (tests/*.rs) build hundreds more, written inline. `--cli-log FILE` judges
-# those: FILE is the ALMIDE_NATIVE_WALL_LOG a test run wrote (one
-# `wall<TAB>route<TAB>hash<TAB>reason<TAB>caller` line per wall, src/cli/mod.rs
-# record_native_wall), and the number of distinct walled programs in it (by
-# source hash) must not exceed the `cli-walls` ceiling of
-# proofs/native-walls.txt — shrink-only, like the rows. CI's test shards each
-# write their own log and judge it against the whole ceiling.
-#
-# Usage: scripts/check-native-walls.sh [--write]   (from anywhere)
-#        scripts/check-native-walls.sh --cli-log FILE
-#   ALMIDE_BIN  the almide binary (default target/release/almide); the
-#               almide-verify binary must sit next to it or on PATH.
-#   JOBS        parallel programs (default: nproc)
-#   --write     print the measured rows in the file's format instead of
-#               judging (for a SHRINK: the gate still refuses a new row).
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -52,7 +14,6 @@ if [ "${1:-}" = "--cli-log" ]; then
   LOG="${2:?--cli-log needs the log file}"
   ceiling="$(awk -F'\t' '$1 == "cli-walls" { print $2 }' "$EXPECTED")"
   [ -n "$ceiling" ] || { echo "::error::native-walls: $EXPECTED has no cli-walls ceiling"; exit 2; }
-  # Programs, not builds: a test that builds one program N times is one wall.
   n=0; [ -f "$LOG" ] && n="$(awk -F'\t' '$1 == "wall" { print $3 }' "$LOG" | sort -u | wc -l | tr -d ' ')"
   echo "native-walls (CLI test programs): $n walled program(s), ceiling $ceiling"
   if [ "$n" -gt "$ceiling" ]; then
@@ -66,8 +27,6 @@ fi
 "$BIN" --version >/dev/null || { echo "::error::native-walls: $BIN does not run"; exit 2; }
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
-# The verifier must be reachable: a missing one exits 127 for every program,
-# which must never read as "nothing rejected".
 probe="$WORK/probe.almd"; printf 'fn main() -> Unit = println("ok")\n' > "$probe"
 "$BIN" verify "$probe" --mir > "$WORK/probe.out" 2>&1
 case $? in
@@ -111,12 +70,10 @@ if [ "$(count hang)" -ne 0 ]; then
 fi
 grep -vE '^(#|$|cli-walls	)' "$EXPECTED" | cut -f1,2 | sort -t "$(printf '\t')" -k2,2 > "$WORK/expected.tsv"
 awk -F'\t' '$1 == "wall" || $1 == "reject" { print $1 "\t" $2 }' "$WORK/rows.tsv" > "$WORK/measured.tsv"
-# New: measured but not expected — a regression, never a new row.
 while IFS=$'\t' read -r cls f; do
   reason="$(awk -F'\t' -v p="$f" '$2 == p { print $3 }' "$WORK/rows.tsv")"
   echo "FAIL new $cls: $f${reason:+ — $reason}"; fail=1
 done < <(comm -13 "$WORK/expected.tsv" "$WORK/measured.tsv")
-# Gone: expected but no longer measured — shrink the file in this change.
 while IFS=$'\t' read -r cls f; do
   now="$(awk -F'\t' -v p="$f" '$2 == p { print $1 }' "$WORK/rows.tsv")"
   echo "FAIL stale row: $cls $f is now '${now:-absent}' — delete its row from $EXPECTED"; fail=1
