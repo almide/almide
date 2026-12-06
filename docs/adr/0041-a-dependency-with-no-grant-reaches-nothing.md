@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D15 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D16 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D15 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D16 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -323,6 +323,28 @@ Not ruled by D15: the spelling; whether a set of places has a name of its own (e
 
 **Cost.** An exception lists what is refused, so what was not thought of passes; it is a weaker statement than a list of what is allowed, and it is for the case where that list cannot be written. A reader of the manifest reads two lists for one kind.
 
+### D16 — `KV` is granted with the stores the package names (○ 2026-12-06)
+
+`KV` joins the kinds that have a place (D2). A grant of `KV` lists the stores the granted package names in its own source. A package that names none and only operates on a handle it was passed writes an empty list. The list is exact, as D14 makes the kinds: a store the package names and the list lacks is refused, and so is a name in the list that the package does not name.
+
+```toml
+[permissions]
+allow = ["KV"]
+kv    = ["sessions"]            # a store the application names
+
+# for a dependency (the spelling is not ruled):
+#   ratelimit:  allow = ["KV"], kv = ["counters"]    a store of its own
+#   jsonkit:    allow = ["KV"], kv = []              only what it is handed
+```
+
+This sits on ADR-0040 D2 and changes none of it: a store still belongs to the package whose source names it, a dependency that writes the same name still gets a store of its own, and a manifest still cannot give one package another's store. Passing the handle stays the only way to do that.
+
+Not ruled by D16: whether a package that only operates on a handle it was passed should need `KV` at all, as a closure handed over is charged to the site that hands it (ADR-0026 D1); whether the stores made by `kv.secrets` are listed apart from the others (what is left of Open 13).
+
+**Why.** A store outlives the request that wrote it, so a dependency that starts to keep one has begun to keep data, and with `KV` alone nothing in the manifest says so. A store's name is a string literal by rule (E123, ADR-0040 D2), so the build reads every one of them: unlike a host, the command of D4 can write this list in full and D14 can hold it exact. Of the tools looked at, a runtime run asks for no permission to open its store, and a dependency read the application's key there; a component runtime read (not run) has each component list the stores it may open.
+
+**Not measured.** `kv` is on develop and not in the 0.70.2 release, which rejects `KV` as an unknown capability. What is said here of today's behaviour (every operation carries `KV`, naming a store carries nothing, the id is `<kind>/<package>/<name>`) is read from ADR-0040 and `docs/specs/effect-system.md`, not run.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -333,6 +355,7 @@ Not ruled by D15: the spelling; whether a set of places has a name of its own (e
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **`KV` with no list** (develop today). Rejected by D16: it says a package operates on stores and not that it keeps one.
 - **Only what is allowed can be written, never what is excepted.** Rejected by D15 for the case where the allowed places cannot be listed.
 - **A grant may be wider than what is reached** (today, and every tool run). Rejected by D14.
 - **One list for the program and its tests** (today). Rejected by D13: what a test needs becomes what the program may do.
@@ -370,7 +393,7 @@ Each is a question for the owner. The order is the order they are put.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
 11. **An update that changes a dependency's reach**: that it is refused in either direction until the manifest is changed is ruled, D14 with D1 and D3. What stays open: whether the summary in the lock and the acknowledgement of ADR-0026 D3 are still wanted beside it.
 12. **`Abort` and the stderr write of a panic**: ruled, D8.
-13. **Stores**: whether naming a `kv` store and using a handle that was passed in are one capability or two, and whether a grant names stores.
+13. **Stores**: that a grant of `KV` names the package's own stores is ruled, D16. What stays open: whether operating on a handle that was passed in needs the kind at all, and whether secret stores are listed apart.
 14. **The report**: a per-dependency view in `almide check --effects`, which lists the entry file's functions only. D4 rules the refusal (one per package); the listing asked for when nothing is refused is this question. Since D6, whether a package's code that the program does not reach is shown belongs here too.
 15. **Foreign code inside the bound**: a dependency that brings native code is named and not bounded (D7), so the dependencies that do the most are the ones a grant bounds least. Whether such code can be held to a grant (run where its reach is the host's to give), and what a manifest says of it until then.
 16. **A bound checked twice**: the sets a grant is compared with are inferred by the compiler, and nothing checks the inference. Whether the build writes, per package, a record of what it reaches that a separate checker accepts or rejects, as the ownership witness is checked.
