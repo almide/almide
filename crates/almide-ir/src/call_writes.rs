@@ -335,8 +335,11 @@ pub fn only_reads(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
-            match e.kind {
-                IrExprKind::Lambda { .. } => {}
+            let reads = match &e.kind {
+                IrExprKind::Lambda { .. } => return,
+                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } => {
+                    writes_no_variable(module.as_str(), func.as_str(), args)
+                }
                 IrExprKind::LitInt { .. }
                 | IrExprKind::LitFloat { .. }
                 | IrExprKind::LitBool { .. }
@@ -367,18 +370,27 @@ pub fn only_reads(e: &IrExpr) -> bool {
                 | IrExprKind::Unwrap { .. }
                 | IrExprKind::UnwrapOr { .. }
                 | IrExprKind::ToOption { .. }
-                | IrExprKind::OptionalChain { .. }
-                    if self.0 =>
-                {
-                    walk_expr(self, e)
-                }
-                _ => self.0 = false,
+                | IrExprKind::OptionalChain { .. } => true,
+                _ => false,
+            };
+            if reads && self.0 {
+                walk_expr(self, e)
+            } else {
+                self.0 = false
             }
         }
     }
     let mut s = Scan(true);
     s.visit_expr(e);
     s.0
+}
+
+fn writes_no_variable(module: &str, func: &str, args: &[IrExpr]) -> bool {
+    use almide_lang::types::Ty;
+    let runs_or_hides_code = |t: &Ty| t.is_fn() || matches!(t, Ty::Unknown);
+    almide_lang::stdlib_info::is_bundled_module(module)
+        && crate::mut_args::stdlib_mut_positions(module, func).is_none()
+        && !args.iter().any(|a| runs_or_hides_code(&a.ty) || a.ty.any_child_recursive(&runs_or_hides_code))
 }
 
 fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
