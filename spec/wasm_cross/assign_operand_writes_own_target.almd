@@ -1,4 +1,4 @@
-// @contract: C-132, C-136, C-258
+// @contract: C-253, C-132
 type Holder = { buf: Bytes, n: Int }
 
 type Bag = { items: List[Int], n: Int }
@@ -7,9 +7,17 @@ type Box = { xs: List[Int], m: Map[String, Int], k: Int }
 
 type Outer = { h: Holder, k: Int }
 
+type Mid = { h: Holder, xs: List[Int] }
+
+type Top = { mid: Mid, k: Int }
+
+type Fns = { f: () -> Int }
+
 var gh = Holder { buf: bytes.zeros(4), n: 0 }
 
 var gx = [0]
+
+var seen = 0
 
 fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
   bytes.put_u16_le(out, at, v)
@@ -48,6 +56,39 @@ effect fn put_e(mut out: Bytes, at: Int, v: Int) -> Result[Int, String] = {
 
 fn upd(mut h: Holder) -> Unit = {
   h.n = put(h.buf, 0, 772)
+}
+
+fn apply(f: () -> Int) -> Int = f()
+
+fn inner(mut h2: Holder) -> Int = {
+  h2.buf = bytes.from_list([4, 3, 0, 0])
+  2
+}
+
+fn outer(mut h: Holder) -> Unit = {
+  h.n = inner(h)
+}
+
+effect fn fail_after(mut h: Holder) -> Result[Unit, String] = {
+  h.n = {
+    bytes.put_u16_le(h.buf, 0, 772)
+    err("stop")!
+    2
+  }
+  ok(())
+}
+
+fn in_arm(k: Int) -> Holder = {
+  var a = Holder { buf: bytes.zeros(4), n: 0 }
+  match k {
+    0 => {
+      a.n = put(a.buf, 0, 772)
+    },
+    _ => {
+      a.n = put(a.buf, 2, 772)
+    },
+  }
+  a
 }
 
 effect fn main() -> Result[Unit, String] = {
@@ -143,5 +184,73 @@ effect fn main() -> Result[Unit, String] = {
   var o5 = Box { xs: [0], m: ["a": 0], k: 0 }
   o5.xs[add(o5.xs, 7) - 1] = 5
   println("the index calls on a list field:      ${o5.xs}")
+  var c1 = Holder { buf: bytes.zeros(4), n: 0 }
+  let run = () => {
+    c1.n = put(c1.buf, 0, 772)
+    c1.n
+  }
+  let r1 = run()
+  println("the statement inside a closure:       ${r1} ${c1.n} ${bytes.to_list(c1.buf)}")
+  let m0 = in_arm(0)
+  let m1 = in_arm(1)
+  println("inside match arms:                    ${m0.n} ${bytes.to_list(m0.buf)} ${m1.n} ${bytes.to_list(m1.buf)}")
+  var w1 = Holder { buf: bytes.zeros(4), n: 0 }
+  var step = 0
+  while step < 2 {
+    w1.n = put(w1.buf, w1.n, 257 * (step + 1))
+    step = step + 1
+  }
+  println("in a while loop:                      ${w1.n} ${bytes.to_list(w1.buf)}")
+  var c2 = Holder { buf: bytes.zeros(4), n: 0 }
+  c2.n = apply(() => {
+    c2.buf = bytes.from_list([4, 3, 0, 0])
+    2
+  })
+  println("a closure passed to a fn writes it:   ${c2.n} ${bytes.to_list(c2.buf)}")
+  var c3 = Holder { buf: bytes.zeros(4), n: 0 }
+  let fs = Fns { f: () => {
+    c3.buf = bytes.from_list([4, 3, 0, 0])
+    2
+  } }
+  c3.n = (fs.f)()
+  println("a closure held in a record writes it: ${c3.n} ${bytes.to_list(c3.buf)}")
+  var e1 = Holder { buf: bytes.zeros(4), n: 0 }
+  let res = match fail_after(e1) {
+    ok(_) => "ok",
+    err(msg) => msg,
+  }
+  println("the operand raises after its write:   ${res} ${e1.n} ${bytes.to_list(e1.buf)}")
+  var t = Top { mid: Mid { h: Holder { buf: bytes.zeros(4), n: 0 }, xs: [0] }, k: 0 }
+  t.mid.h.n = put(t.mid.h.buf, 0, 772)
+  println("three levels deep:                    ${t.mid.h.n} ${bytes.to_list(t.mid.h.buf)}")
+  t.mid.xs[0] = add(t.mid.xs, 7)
+  println("an element two levels deep:           ${t.mid.xs}")
+  t.mid.h.n = {
+    let was = t.mid.h.n
+    put(t.mid.h.buf, 2, was + 1026)
+  }
+  println("the operand reads the path first:     ${t.mid.h.n} ${bytes.to_list(t.mid.h.buf)}")
+  t.k = add(t.mid.xs, 9) + put(t.mid.h.buf, 0, 257)
+  println("a field = calls two levels down:      ${t.k} ${t.mid.xs} ${bytes.to_list(t.mid.h.buf)}")
+  var p1 = Holder { buf: bytes.zeros(4), n: 0 }
+  var q1 = p1
+  q1.n = put(p1.buf, 0, 772)
+  println("a copy of the record is the target:   ${p1.n} ${bytes.to_list(p1.buf)} ${q1.n} ${bytes.to_list(q1.buf)}")
+  var u1 = Holder { buf: bytes.zeros(4), n: 0 }
+  outer(u1)
+  println("a mut fn passes its param on:         ${u1.n} ${bytes.to_list(u1.buf)}")
+  var v1 = Mid { h: Holder { buf: bytes.zeros(4), n: 0 }, xs: [1, 2] }
+  v1.h.n = v1.h.n + list.len(v1.xs)
+  v1.xs = v1.xs + [3]
+  println("operands that only read:              ${v1.h.n} ${v1.xs}")
+  var z = Holder { buf: bytes.zeros(4), n: 0 }
+  z.n = {
+    seen = seen + 1
+    put(z.buf, 0, 772)
+  } + {
+    seen = seen * 10
+    put(z.buf, 2, 772)
+  }
+  println("two writing operands, in order:       ${z.n} ${bytes.to_list(z.buf)} ${seen}")
   ok(())
 }
