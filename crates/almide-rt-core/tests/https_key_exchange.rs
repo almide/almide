@@ -66,7 +66,7 @@ fn the_offer_is_the_table() {
             rustls::CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
         ]
     );
-    let versions: Vec<rustls::ProtocolVersion> = client::HTTPS_PROTOCOL_VERSIONS.iter().map(|v| v.version).collect();
+    let versions: Vec<rustls::ProtocolVersion> = client::https_protocol_versions().iter().map(|v| v.version).collect();
     assert_eq!(versions, [rustls::ProtocolVersion::TLSv1_3, rustls::ProtocolVersion::TLSv1_2]);
 }
 
@@ -74,7 +74,7 @@ fn the_offer_is_the_table() {
 
 #[test]
 fn the_shares_put_ml_kem_first_and_both_sides_agree() {
-    let group: &dyn rustls::crypto::SupportedKxGroup = &client::HTTPS_X25519MLKEM768;
+    let group = client::https_x25519_mlkem768();
     assert_eq!(group.name(), rustls::NamedGroup::X25519MLKEM768);
     assert!(group.usable_for_version(rustls::ProtocolVersion::TLSv1_3));
     assert!(!group.usable_for_version(rustls::ProtocolVersion::TLSv1_2));
@@ -99,7 +99,7 @@ fn the_shares_put_ml_kem_first_and_both_sides_agree() {
 
 #[test]
 fn the_classical_half_completes_alone() {
-    let group: &dyn rustls::crypto::SupportedKxGroup = &client::HTTPS_X25519MLKEM768;
+    let group = client::https_x25519_mlkem768();
     let active = group.start().expect("start the client side");
     let (_, classical_share) = active.hybrid_component().expect("a hybrid group names its classical half");
     // A server that only knows X25519 answers the classical share.
@@ -114,7 +114,7 @@ fn is_invalid_key_share<T>(r: Result<T, rustls::Error>) -> bool {
 
 #[test]
 fn a_malformed_share_is_refused() {
-    let group: &dyn rustls::crypto::SupportedKxGroup = &client::HTTPS_X25519MLKEM768;
+    let group = client::https_x25519_mlkem768();
     let good = group.start().expect("start").pub_key().to_vec();
 
     // The server side: a share one byte short, one byte long, and one whose
