@@ -440,6 +440,7 @@ impl Emitter<'_> {
                         Ok(())
                     })?;
                     let ptrs = self.hoist_payload_ptrs(None, body, &pre)?; // #3345
+                    let limits = self.hoist_room_limits(None, body)?;
                     self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                     self.emit_det_charge_const(1);
                     self.range_exit_test(var_idx, floor, stop, *inclusive);
@@ -456,6 +457,7 @@ impl Emitter<'_> {
                         .br(0)
                         .end()
                         .end();
+                    self.drop_room_limits(limits);
                     self.drop_payload_ptrs(ptrs);
                     self.drop_prejudged(pre);
                     self.drop_cow_flags(flags);
@@ -483,6 +485,7 @@ impl Emitter<'_> {
                             Ok(())
                         })?;
                         let ptrs = self.hoist_payload_ptrs(None, body, &pre)?; // #3345
+                        let limits = self.hoist_room_limits(None, body)?;
                         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                         self.emit_det_charge_const(1);
                         self.range_exit_test(var_idx, sl, el, inclusive);
@@ -499,6 +502,7 @@ impl Emitter<'_> {
                             .br(0)
                             .end()
                             .end();
+                        self.drop_room_limits(limits);
                         self.drop_payload_ptrs(ptrs);
                     self.drop_prejudged(pre);
                         self.drop_cow_flags(flags);
@@ -638,6 +642,7 @@ impl Emitter<'_> {
                     .local_set(count)
                     .i32_const(0)
                     .local_set(cur);
+                let limits = self.hoist_room_limits(None, body)?;
                 self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                 self.emit_det_charge_const(1);
                 // #4280: the exit test guards the element read below; the
@@ -691,6 +696,7 @@ impl Emitter<'_> {
                     .br(0)
                     .end()
                     .end();
+                self.drop_room_limits(limits);
                 self.rc_owned.remove(&base);
                 self.owned_ty.remove(&base);
                 self.f.instructions().local_get(base).call(drop_list);

@@ -183,7 +183,7 @@ fn inert_operand(e: &IrExpr) -> bool {
     matches!(e.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. }) || inert_cond(e)
 }
 
-fn is_opaque(kind: &IrExprKind) -> bool {
+pub(crate) fn is_opaque(kind: &IrExprKind) -> bool {
     matches!(
         kind,
         IrExprKind::Lambda { .. }
