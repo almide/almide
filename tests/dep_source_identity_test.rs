@@ -179,6 +179,35 @@ fn two_sources_sharing_a_name_and_tag_each_resolve_their_own_commit() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The fetch offers the hybrid key exchange group first
+/// (docs/roadmap/active/replaceable-cryptography.md, row 6). The test host
+/// knows that group and counts what each handshake negotiated: after a
+/// fetch, at least one handshake is hybrid and none fell back to a classical
+/// group. The host is shared by this binary's tests, and every client in
+/// them is the fetch.
+#[test]
+fn the_fetch_negotiates_the_hybrid_key_exchange() {
+    if !tools_available() {
+        eprintln!("skipping: almide or git not available");
+        return;
+    }
+    let root = scratch("hybrid-key-exchange");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("mkdir");
+
+    let src = init_repo(&root, "src");
+    commit_marker(&src, "from_src", "v0.1.0");
+    let proj = root.join("proj");
+    write_consumer(&proj, &git_host::shared().url_of(&src), "v0.1.0", "from_src");
+    let (ok, stderr) = check(&proj, &home);
+    assert!(ok, "the consumer should check against its source:\n{stderr}");
+
+    let (hybrid, other) = git_host::shared().key_exchanges();
+    assert!(hybrid > 0, "no handshake negotiated X25519MLKEM768 ({other} negotiated another group)");
+    assert_eq!(other, 0, "{other} handshake(s) fell back from X25519MLKEM768 ({hybrid} negotiated it)");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// #2522: bumping the manifest's tag must move the COMMIT, not just the label.
 #[test]
 fn bumping_a_tag_records_the_new_tags_commit() {

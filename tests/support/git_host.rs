@@ -34,6 +34,10 @@ struct Shared {
     repos: Mutex<HashMap<String, PathBuf>>,
     /// Requests served (any URL), for "fetched nothing" assertions.
     requests: AtomicUsize,
+    /// Handshakes that negotiated X25519MLKEM768, and handshakes that
+    /// negotiated any other key exchange group.
+    hybrid_handshakes: AtomicUsize,
+    other_handshakes: AtomicUsize,
     /// Answer as a server that only speaks protocol v0.
     v0_only: std::sync::atomic::AtomicBool,
     /// The status for a repository that is not served (404, or 401 as a
@@ -97,6 +101,8 @@ impl GitHost {
         let shared = Arc::new(Shared {
             repos: Mutex::new(HashMap::new()),
             requests: AtomicUsize::new(0),
+            hybrid_handshakes: AtomicUsize::new(0),
+            other_handshakes: AtomicUsize::new(0),
             v0_only: std::sync::atomic::AtomicBool::new(false),
             missing_status: AtomicUsize::new(404),
             ca_params,
@@ -155,6 +161,13 @@ impl GitHost {
         self.shared.requests.load(Ordering::SeqCst)
     }
 
+    /// Handshakes so far, as (negotiated X25519MLKEM768, negotiated another
+    /// group). The host knows every group the fetch offers, so the second
+    /// count is the handshakes of clients that did not offer the hybrid one.
+    pub fn key_exchanges(&self) -> (usize, usize) {
+        (self.shared.hybrid_handshakes.load(Ordering::SeqCst), self.shared.other_handshakes.load(Ordering::SeqCst))
+    }
+
     /// Point `cmd` (an almide child) at this host: the proxy and the CA.
     pub fn env<'a>(&self, cmd: &'a mut Command) -> &'a mut Command {
         cmd.env("HTTPS_PROXY", format!("http://127.0.0.1:{}", self.port))
@@ -206,7 +219,13 @@ fn leaf_for(s: &Shared, host: &str) -> Option<Arc<rustls::ServerConfig>> {
     let params = rcgen::CertificateParams::new(vec![host.to_string()]).ok()?;
     let issuer = rcgen::Issuer::from_params(&s.ca_params, &s.ca_key);
     let leaf = params.signed_by(&key, &issuer).ok()?;
-    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    // The host knows every key exchange group the fetch offers, the hybrid
+    // one included, so which group a handshake lands on is the client's doing.
+    let provider = rustls::crypto::CryptoProvider {
+        kx_groups: almide_rt_core::http_client_core::https_kx_groups(),
+        ..rustls::crypto::ring::default_provider()
+    };
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .ok()?
         .with_no_client_auth()
@@ -245,6 +264,10 @@ fn serve(s: Arc<Shared>, mut tcp: TcpStream) {
     let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
     let Some(req) = read_head(&mut tls) else { return };
     s.requests.fetch_add(1, Ordering::SeqCst);
+    // A request arrived, so the handshake is over: note the group it used.
+    let hybrid = tls.conn.negotiated_key_exchange_group().is_some_and(|g| g.name() == rustls::NamedGroup::X25519MLKEM768);
+    let counter = if hybrid { &s.hybrid_handshakes } else { &s.other_handshakes };
+    counter.fetch_add(1, Ordering::SeqCst);
     let req_line = req.lines().next().unwrap_or_default().to_string();
     let header = |name: &str| {
         req.lines().skip(1).find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()))
