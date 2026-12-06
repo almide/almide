@@ -99,6 +99,12 @@ impl Emitter<'_> {
                 | "bnot", _) => {
                 return self.lower_int_bitops(func.as_str(), args).map(Some);
             }
+            ("int", "bshr_logical", [a, n]) => {
+                self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+                self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
+                self.f.instructions().i64_shr_u();
+                Some(Lowered::scalar(INT))
+            }
             // The constants, as the constants (#2980): a call to a
             // zero-argument self-hosted fn per use put a call site in every
             // loop that names them (listbuild's per-iteration `math.pi()`).
