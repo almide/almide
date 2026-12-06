@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D12 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D13 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D12 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D13 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -161,7 +161,7 @@ An application that calls `netkit.upper` only is built with no `Net.fetch` writt
 - **The grant of a package depends on the program.** The same package has a longer line in an application that uses more of it. The line is the command's to write (D4).
 - **That a package holds code the program does not reach is no longer said by a refusal.** Whether it is said elsewhere is the report's question (Open 14).
 
-Not ruled by D6: what the entry is when a package is checked by itself and has no `main` (its public functions are every consumer's entry); how the functions a test reaches are judged (Open 8).
+Not ruled by D6: what the entry is when a package is checked by itself and has no `main` (its public functions are every consumer's entry). How the functions a test reaches are judged was open here and is ruled by D13.
 
 **Why.** The check and the artifact count differently today, and the artifact is right. The 0.70.2 release refuses an application for `netkit.fetch_status`, which nothing calls; with `Net.fetch` granted so that the check passes, the wasm artifact it builds is a core module that imports two functions, one to write and one to exit, and has nothing to fetch with. A grant written for what the artifact cannot do makes the manifest say more than can happen, and the reader cannot tell which of its lines are real. It also widens what is allowed: one of the organisation's packages writes eight hosts in its source, one per provider, and an application that uses one provider would grant all eight. And it asks for lines nobody needs: another package needs a grant only for its own `main`, which no consumer calls. The per-package tool run counts by file loaded, so it counts the uncalled function too; the runtimes that ask at the call count only what runs.
 
@@ -262,6 +262,26 @@ Not ruled by D12: a single file run with no manifest, which stays unchecked (wha
 
 **Cost.** Measured: of the organisation's 27 projects that write no table (29 swept), the own code of 16 reaches nothing and builds unchanged, and the own code of 11 reaches a kind and is refused until a table is written; six of the 11 reach it through native code of their own. In this repository 217 of 236 manifests write no table, most of them test fixtures, and a fixture that only prints needs a line. This is a dialect entry, and the larger of the two that D11 and D12 make.
 
+### D13 — what only the tests reach is granted in a list of its own (○ 2026-12-06)
+
+What a project's tests reach is granted in a list for tests, apart from the program's. The program's grants (`allow`, and the grants of its packages) say what the built program may do and take nothing on account of a test. An artifact that is built holds no grant written for tests.
+
+```toml
+[permissions]
+allow = []                 # the program reaches nothing
+
+[permissions.test]         # the spelling is not ruled
+allow = ["IO.stdout"]      # the tests print
+```
+
+D6 left open how the functions a test reaches are judged; they are judged against the list for tests.
+
+Not ruled by D13: the spelling; whether the list for tests starts from the program's grants or from nothing; whether a package's grant can differ under test; a bound written on one test or on one function (what is left of Open 8).
+
+**Why.** With one list, a grant the tests need is a grant the program holds. Of the organisation's 29 projects swept, 15 have test files, and in six of them the tests reach a kind the other sources do not: in five, `IO.stdout`, and those five are libraries whose own code reaches nothing; in one, `FS.read` and `FS.write`. Under D12 each of the five would write an output grant in a manifest of a library that never prints. Tests also run where the secrets are, on a developer's machine and in CI, so what they may reach is worth reading on its own. A runtime run for this lets one test be given a narrower grant than the process.
+
+**Cost.** Two lists to keep, and a second thing for the command of D4 to write.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -272,6 +292,7 @@ Not ruled by D12: a single file run with no manifest, which stays unchecked (wha
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **One list for the program and its tests** (today). Rejected by D13: what a test needs becomes what the program may do.
 - **A project with no `[permissions]` is not checked, its dependencies included** (today). Rejected by D11 for the dependencies, and by D12 for the project's own code where there is a manifest.
 - **A stock artifact holds nothing of the manifest, and the runtime's grant is the bound**; the toolchain writes out the grant to pass. Rejected by D10: the bound would be the choice of whoever runs the artifact. Writing out a grant for the runtime is not excluded by D10 and is the rest of Open 17.
 - **The build refuses a manifest with a place when the output is a stock module** (today, for `fs`). Rejected by D10: under D2 it would refuse every program that touches a file or the network.
@@ -301,7 +322,7 @@ Each is a question for the owner. The order is the order they are put.
 5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file").
 6. **Foreign code**: ruled, D7. What stays open is listed there.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
-8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function.
+8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function. That the tests as a whole have a list of their own, in the manifest, is ruled: D13.
 9. **A project with no `[permissions]`**: ruled, D11 (its dependencies) and D12 (its own code, where there is a manifest). What stays open: a single file run with no manifest.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
 11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
