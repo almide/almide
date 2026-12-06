@@ -48,24 +48,30 @@ fn windows_of(target: &CallTarget, args: &[IrExpr]) -> Vec<(usize, u8)> {
     Vec::new()
 }
 
-struct Scan<'a> {
+#[derive(Default)]
+struct Scan {
     windows: BTreeSet<(VarId, u8)>,
     refused: BTreeSet<VarId>,
+    handed: Vec<(VarId, CallTarget, usize)>,
     opaque: bool,
-    keeps: Keeps<'a>,
 }
 
-impl IrVisitor for Scan<'_> {
+impl IrVisitor for Scan {
     fn visit_expr(&mut self, expr: &IrExpr) {
         match &expr.kind {
             IrExprKind::Call { target, args, .. } => {
                 let windows = windows_of(target, args);
+                let callee = match target {
+                    CallTarget::Named { name } => Some(CallTarget::Named { name: *name }),
+                    CallTarget::Module { module, func, .. } => Some(CallTarget::Module { module: *module, func: *func, def_id: None }),
+                    CallTarget::Method { .. } | CallTarget::Computed { .. } => None,
+                };
                 for (k, a) in args.iter().enumerate() {
-                    match (&a.kind, windows.iter().find(|(at, _)| *at == k)) {
-                        (IrExprKind::Var { id }, Some(&(_, w))) => {
+                    match (&a.kind, windows.iter().find(|(at, _)| *at == k), &callee) {
+                        (IrExprKind::Var { id }, Some(&(_, w)), _) => {
                             self.windows.insert((*id, w));
                         }
-                        (IrExprKind::Var { .. }, None) if (self.keeps)(target, k) => {}
+                        (IrExprKind::Var { id }, None, Some(callee)) => self.handed.push((*id, callee.clone(), k)),
                         _ => self.visit_expr(a),
                     }
                 }
@@ -119,15 +125,21 @@ impl IrVisitor for Scan<'_> {
 }
 
 pub(crate) fn stable_windows(cond: Option<&IrExpr>, body: &[IrStmt], keeps: Keeps<'_>) -> Vec<(VarId, u8)> {
-    let mut scan = Scan { windows: BTreeSet::new(), refused: BTreeSet::new(), opaque: false, keeps };
+    let mut scan = Scan::default();
     if let Some(c) = cond {
         scan.visit_expr(c);
     }
     for st in body {
         scan.visit_stmt(st);
     }
-    if scan.opaque {
+    if scan.opaque || scan.windows.is_empty() {
         return Vec::new();
+    }
+    let wanted: BTreeSet<VarId> = scan.windows.iter().map(|(v, _)| *v).filter(|v| !scan.refused.contains(v)).collect();
+    for (v, callee, k) in &scan.handed {
+        if wanted.contains(v) && !scan.refused.contains(v) && !keeps(callee, *k) {
+            scan.refused.insert(*v);
+        }
     }
     scan.windows.into_iter().filter(|(v, _)| !scan.refused.contains(v)).collect()
 }
