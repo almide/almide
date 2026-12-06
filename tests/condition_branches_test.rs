@@ -114,6 +114,21 @@ fn an_if_without_an_else_nests_one_if_per_conjunct() {
 }
 
 #[test]
+fn a_guard_that_returns_a_literal_leaves_once_per_conjunct() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let walk = format!("  while p < n {{\n{STEP}  }}\n");
+    let one = shape(&program(&format!("  guard n > 0 else -1\n{walk}")));
+    assert_eq!(one, Shape { value_ifs: 0, unit_ifs: 1, loop_exits: 1 });
+    let three = shape(&program(&format!("  guard n > 0 and q > 0 and n != q else -1\n{walk}")));
+    assert_eq!(three, Shape { value_ifs: 0, unit_ifs: 3, loop_exits: 1 });
+    let computed = shape(&program(&format!("  guard n > 0 and q > 0 and n != q else h + n\n{walk}")));
+    assert_eq!(computed, Shape { value_ifs: 2, unit_ifs: 1, loop_exits: 1 });
+}
+
+#[test]
 fn the_other_positions_keep_the_value_form() {
     if !tool_available() {
         eprintln!("skip: almide binary unavailable");
