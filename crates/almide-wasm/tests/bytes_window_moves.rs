@@ -1,9 +1,11 @@
-//! #5014 — `bytes.copy_from` and `bytes.copy_within` at EVERY length from 0
-//! to 40, held to a byte-by-byte model written here.
+//! #5014, #5022 — `bytes.copy_from` and `bytes.copy_within` at EVERY length
+//! from 0 to 40, and at the lengths on both sides of each longer tier, held
+//! to a byte-by-byte model written here.
 //!
 //! The wasm leg moves 16 bytes or fewer inline (bytes_copy.rs: two 8-byte
-//! moves, two 4-byte moves or three 1-byte moves, by length) and hands only a
-//! longer copy to `memory.copy`. The unit tests beside the emitter hold that
+//! moves, two 4-byte moves or three 1-byte moves, by length) and calls the
+//! module's one window move for a longer copy (17..=128 bytes in 16-byte
+//! vectors, `memory.copy` past that). The unit tests beside the emitter hold that
 //! shape to memmove on raw addresses; this file holds the two CALL SITES —
 //! the window tests and clamps in front of the shape, the block-relative
 //! addresses they hand it — by running a program over both functions and
@@ -94,12 +96,32 @@ fn show(n: Int) -> String = {
   "${bytes.to_list(b)}"
 }
 
+fn long(n: Int) -> Int = {
+  var h = 7
+  for gap in [0, 1, 15, 16, 17, 64, 200] {
+    var dst = pattern(512, 3)
+    let src = pattern(512, 101)
+    bytes.copy_from(dst, src, 40 + gap, 9, n)
+    h = fold(h, dst)
+    var up = pattern(512, 3)
+    bytes.copy_from(up, up, 40 + gap, 40, n)
+    h = fold(h, up)
+    var down = pattern(512, 3)
+    bytes.copy_within(down, 40 + gap, 40 + gap + n, 40)
+    h = fold(h, down)
+  }
+  h
+}
+
 effect fn main() -> Unit = {
   for n in 0..<41 {
     println("len ${n}: from ${from_disjoint(n)} clamped ${from_clamped(n)} itself ${from_itself(n)} within ${within(n)}")
   }
   for n in [0, 1, 3, 4, 7, 8, 16, 17] {
     println("within 2..${2 + n} -> 5: ${show(n)}")
+  }
+  for n in [17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200] {
+    println("long ${n}: ${long(n)}")
   }
 }
 "#;
@@ -183,6 +205,19 @@ fn expected() -> String {
         copy_within(&mut b, 2, 2 + n, 5);
         out += &format!("within 2..{} -> 5: {b:?}\n", 2 + n);
     }
+    // the lengths on both sides of each vector tier of the window move, and
+    // past the last one; the windows apart, a vector apart, and overlapping
+    for n in [17usize, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200] {
+        let mut long = 7;
+        for gap in [0usize, 1, 15, 16, 17, 64, 200] {
+            let (mut dst, mut up, mut down) = (pattern(512, 3), pattern(512, 3), pattern(512, 3));
+            copy_from(&mut dst, &pattern(512, 101), 40 + gap, 9, n);
+            copy_from_itself(&mut up, 40 + gap, 40, n);
+            copy_within(&mut down, 40 + gap, 40 + gap + n, 40);
+            long = fold(fold(fold(long, &dst), &up), &down);
+        }
+        out += &format!("long {n}: {long}\n");
+    }
     out
 }
 
@@ -199,17 +234,18 @@ fn both_window_movers_match_the_byte_model_at_every_length_to_40() {
     assert_eq!(out.stdout, want);
 }
 
-/// The program above runs the inline tiers, not only `memory.copy`: its
-/// module carries the shape's 8-byte moves. (`i64.load` / `i64.store` with
-/// 1-byte alignment and the payload header as offset appear nowhere else in
-/// a module this small.)
+/// The program above runs the inline tiers and the window move, not only
+/// `memory.copy`: its module carries the shape's 8-byte moves at every site
+/// (`i64.load` / `i64.store` with 1-byte alignment and the payload header as
+/// offset appear nowhere else in a module this small) and the window move's
+/// vectors ONCE, however many sites call it.
 #[test]
-fn the_program_ships_the_inline_tiers() {
+fn the_program_ships_the_inline_tiers_and_one_window_move() {
     use wasmparser::Operator as Op;
     let ir = almide_spine::s5::lower_to_ir("bytes_window_moves.almd", PROGRAM).expect("front");
     let bytes = almide_wasm::emit_program(&ir).expect("the structural leg lowers the program");
     let payload = u64::from(almide_layout::PAYLOAD);
-    let (mut head_loads, mut tail_stores) = (0, 0);
+    let (mut head_loads, mut tail_stores, mut vector_loads, mut vector_stores) = (0, 0, 0, 0);
     for part in wasmparser::Parser::new(0).parse_all(&bytes) {
         if let wasmparser::Payload::CodeSectionEntry(body) = part.expect("the module parses") {
             let mut r = body.get_operators_reader().expect("the body reads");
@@ -217,11 +253,15 @@ fn the_program_ships_the_inline_tiers() {
                 match r.read().expect("an operator") {
                     Op::I64Load { memarg } if memarg.align == 0 && memarg.offset == payload => head_loads += 1,
                     Op::I64Store { memarg } if memarg.align == 0 && memarg.offset == payload - 8 => tail_stores += 1,
+                    Op::V128Load { .. } => vector_loads += 1,
+                    Op::V128Store { .. } => vector_stores += 1,
                     _ => {}
                 }
             }
         }
     }
-    // Eight call sites: five `copy_from`, three `copy_within`.
-    assert_eq!((head_loads, tail_stores), (8, 8), "one 8-byte tier per call site");
+    // Eleven call sites: seven `copy_from`, four `copy_within`.
+    assert_eq!((head_loads, tail_stores), (11, 11), "one 8-byte tier per call site");
+    // Two, four and eight vectors for the three tiers of the one routine.
+    assert_eq!((vector_loads, vector_stores), (14, 14), "one window move for the whole module");
 }

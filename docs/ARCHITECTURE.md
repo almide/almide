@@ -392,8 +392,12 @@ IR→IR pass in the nanopass sense; each is a route inside `emit_program`.
 | RC-3 ownership guards | `rc_ownership.rs` | borrow/fresh classification, droppable set, inc/share/arg guards (the wasm twin of B.14/B.17) |
 | heap cap | `heap_cap.rs` | harness-set linear-memory ceiling (#1729), not an optimization |
 
-No SIMD (`v128`) is emitted anywhere on this leg; the matrix routines are
-scalar kernels (`matrix_kernels.rs`). Out of scope for #929 by decision.
+No vector ARITHMETIC is emitted anywhere on this leg; the matrix routines are
+scalar kernels (`matrix_kernels.rs`). Out of scope for #929 by decision. The
+one use of `v128` is as a 16-byte move: the window move behind
+`bytes.copy_from` / `bytes.copy_within` loads and stores vectors and computes
+nothing on them (`bytes_copy.rs`, #5022), and those two instructions are the
+whole of what the in-house VM admits (`almide-wasm-vm`, REQ-VM-2).
 
 ### D. v1 native trust-spine — `crates/almide-mir` (retiring under #1696)
 

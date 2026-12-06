@@ -39,9 +39,10 @@
 //!   R9 a short `bytes.copy_from` does not pay for `memory.copy` (#5014):
 //!      t(16-byte copies) / t(17-byte copies) at the same count. Sixteen
 //!      bytes move inline as two 8-byte moves (bytes_copy.rs); seventeen is
-//!      the first length handed to `memory.copy`, a call into the engine's
-//!      runtime that costs the same for 4 bytes as for 64. One arm for both
-//!      lengths predicts ~1.
+//!      the first length that leaves the site — for a call to the module's
+//!      window move since #5022, for `memory.copy` before it, a call into
+//!      the engine's runtime that costs the same for 4 bytes as for 64.
+//!      One arm for both lengths predicts ~1.
 //!  R10 byte-buffer store/read parity (#3345 on `Bytes`): R6 for a `Bytes`
 //!      written through a typed writer. Judged once per loop entry a store
 //!      costs what a read costs; judged per store it does not.
@@ -239,8 +240,10 @@ fn short_copy_kernel(len: usize, rounds: usize) -> String {
 }
 
 /// R9 (#5014): the two sides differ by ONE byte of length and by which arm
-/// of bytes_copy.rs moves it, so their ratio is the price of `memory.copy`
-/// over the inline tier and nothing else.
+/// of bytes_copy.rs moves it — the inline tier, or the call that takes the
+/// first length past it (the window move since #5022, `memory.copy` before)
+/// — so their ratio is the price of leaving the site over the inline tier
+/// and nothing else.
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_short_copy_does_not_pay_for_memory_copy() {
@@ -256,10 +259,21 @@ fn a_short_copy_does_not_pay_for_memory_copy() {
     );
 }
 
-/// Measured 2026-12-05 on a GCE n2-standard-8 (the harness's wasmtime): 0.64,
-/// 0.67, 0.66 with the inline tiers. One arm for both lengths reads ~1; the
-/// line sits between.
-const SHORT_COPY_CEILING: f64 = 0.85;
+/// Measured 2026-12-06 on a GCE n2-standard-8 (the harness's wasmtime): 0.51,
+/// 0.50, 0.50 — 44 ms against 87. The fault the line is there for, sixteen
+/// bytes going through `memory.copy`, would read about 0.69: that call was
+/// measured at 60 ms for this count the day before, when seventeen bytes
+/// still took it (the ratio then read 0.64 to 0.67 and the line was 0.85).
+/// 0.69 is computed from those two runs, not measured as one. The line sits
+/// between.
+///
+/// In THIS runner seventeen bytes cost more through the window move than
+/// they did through `memory.copy` (87 ms against 60): it arms the epoch
+/// watchdog, which makes the engine check the epoch at every function
+/// entry (`almide_wasm_run::run_wasm`). The product's embedded host arms
+/// none, and there the same copy is a quarter cheaper than before (20M
+/// copies of 17 bytes: 160 ms before, 121 with the window move).
+const SHORT_COPY_CEILING: f64 = 0.6;
 
 /// `rounds` walks over two agreeing windows of `n` bytes — a compressor's
 /// match extension, isolated. `run` writes the loop as an equal run (limit
