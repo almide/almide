@@ -455,8 +455,6 @@ impl Emitter<'_> {
             _ => None,
         };
         if held.is_some() {
-            self.witness_inline_arg(w);
-            self.witness_inline_arg(d);
             self.room_proven = held;
             let lowered = self.lower_bytes_rw(read, &args[..2]);
             self.room_proven = None;
