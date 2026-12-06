@@ -253,6 +253,24 @@ cd sentences/deno && python3 ../fixtures/redirect_server.py 18083 http://127.0.0
 cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt --allow-net=127.0.0.1:18083 redirect.ts
 ```
 
+### An exception to a wide grant
+
+"Every host but this one", on the runtime that has it (`sentences/deno/deny.ts`;
+Deno 2.9.8 with `--allow-net --deny-net=127.0.0.1:18082`). Almide has no such
+entry: `deny` is refused as an unknown key (S6 above).
+
+| What is fetched | Result |
+|---|---|
+| A host that is not excepted (`127.0.0.1:18081`) | reached, 200 |
+| The excepted host, by its address | refused, `NotCapable` |
+| The excepted host, by a name that resolves to it (`localhost:18082`) | refused, `fetch failed`; with no exception written the same url is reached |
+| A host that redirects to the excepted one | refused, `NotCapable` |
+
+```sh
+cd sentences/deno && python3 ../fixtures/redirect_server.py 18083 http://127.0.0.1:18082/ &
+cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt --allow-net --deny-net=127.0.0.1:18082 deny.ts
+```
+
 ### The same program as a stock wasm module
 
 `sentences/almide/link/` again, built with `--target wasm` and run on
