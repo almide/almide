@@ -152,13 +152,28 @@ fn guards_in_an_inner_block(mut b: Bytes, inner: Bool) -> Int = {
   mix(h, bytes.get_u32_le(b, 8) ?? -3)
 }
 
+fn takes_a_turn(b: Bytes, h: Int) -> Int = {
+  guard bytes.len(b) >= 8 else h
+  mix(h, bytes.get_u32_le(b, 4) ?? -3)
+}
+
 fn guards_each_turn(mut b: Bytes) -> Int = {
   var h = 13
   var p = 0
   while p < 20 {
-    guard bytes.len(b) >= 8 else h
-    h = mix(h, bytes.get_u32_le(b, 4) ?? -3)
+    h = takes_a_turn(b, h)
     let _ = bytes.pop(b)
+    p = p + 1
+  }
+  h
+}
+
+fn guards_inside_the_loop(b: Bytes, n: Int) -> Int = {
+  var h = 17
+  var p = 0
+  while p < n {
+    guard bytes.len(b) >= 8 else h
+    h = mix(h, bytes.get_u32_le(b, int.band(p, 4)) ?? -3)
     p = p + 1
   }
   h
@@ -210,4 +225,6 @@ effect fn main() -> Unit = {
   println("inner guard refuses: ${guards_in_an_inner_block(k11, true)} ${bytes.len(k11)}")
   var t16 = fresh(16, 9)
   println("a guard each turn: ${guards_each_turn(t16)} ${bytes.len(t16)}")
+  println("a guard inside the loop, 8: ${guards_inside_the_loop(fresh(8, 9), 50)}")
+  println("a guard inside the loop, 7: ${guards_inside_the_loop(fresh(7, 9), 50)}")
 }
