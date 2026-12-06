@@ -49,7 +49,7 @@
 4409	spec/wasm_cross/bytes_array_count_domain.almd
 3991	spec/wasm_cross/bytes_clear_mut_param.almd
 7288	spec/wasm_cross/bytes_copy_from_negative_len.almd
-19336	spec/wasm_cross/bytes_copy_literal_length.almd
+19240	spec/wasm_cross/bytes_copy_literal_length.almd
 13857	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 6129	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 11624	spec/wasm_cross/bytes_cursor_read_domain.almd
@@ -82,7 +82,7 @@
 9042	spec/wasm_cross/bytes_temp_receiver.almd
 5450	spec/wasm_cross/bytes_to_string_err_release.almd
 3608	spec/wasm_cross/bytes_walk_reduction_fused.almd
-11730	spec/wasm_cross/bytes_writer_family.almd
+11722	spec/wasm_cross/bytes_writer_family.almd
 5855	spec/wasm_cross/bytes_writer_mut_from_declaration.almd
 634	spec/wasm_cross/call_arg_eval_order_with_drops.almd
 2956	spec/wasm_cross/call_closure_lambda_param.almd
