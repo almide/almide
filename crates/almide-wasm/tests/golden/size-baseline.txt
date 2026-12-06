@@ -24,6 +24,7 @@
 3589	spec/wasm_cross/assign_mut_callee_consumes_var.almd
 5540	spec/wasm_cross/assign_nested_call_release.almd
 3077	spec/wasm_cross/assign_nested_mut_writeback_release.almd
+43568	spec/wasm_cross/assign_operand_writes_own_target.almd
 8965	spec/wasm_cross/assign_self_call_release.almd
 2728	spec/wasm_cross/autotry_construction.almd
 2200	spec/wasm_cross/autotry_result_first_arg.almd
@@ -420,6 +421,7 @@
 4257	spec/wasm_cross/int_rem_pow2_zero.almd
 2674	spec/wasm_cross/int_rotate_negative_count.almd
 2124	spec/wasm_cross/int_wrap_rotate_width.almd
+8159	spec/wasm_cross/interp_bytes_arg_reassigned_by_operand.almd
 2041	spec/wasm_cross/interp_diverging_part.almd
 2973	spec/wasm_cross/interp_effect_unwrap_arg.almd
 4277	spec/wasm_cross/interp_mut_call_part_order.almd
@@ -670,7 +672,7 @@
 7369	spec/wasm_cross/nested_match_heap_arm.almd
 3162	spec/wasm_cross/nested_match_two_scrutinees.almd
 2359	spec/wasm_cross/nested_payload_guard.almd
-11796	spec/wasm_cross/nested_place_assign.almd
+11808	spec/wasm_cross/nested_place_assign.almd
 2816	spec/wasm_cross/nested_scalar_record_append.almd
 1990	spec/wasm_cross/nested_three_level_literal.almd
 2438	spec/wasm_cross/nested_three_level_loop_build.almd
