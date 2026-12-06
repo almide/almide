@@ -119,10 +119,11 @@ pub fn only_halts(cats: &[Effect]) -> bool {
 }
 
 pub fn stdlib_fn_halts(module: &str, func: &str) -> bool {
-    module_fns(module).any(|d| {
-        fn_name(d) == func
-            && matches!(d, almide_lang::ast::Decl::Fn { attrs, .. } if attrs.iter().any(|a| a.name.as_str() == "halts"))
-    })
+    module_fns(module).any(|d| fn_name(d) == func && decl_halts(d))
+}
+
+fn decl_halts(decl: &almide_lang::ast::Decl) -> bool {
+    matches!(decl, almide_lang::ast::Decl::Fn { attrs, .. } if attrs.iter().any(|a| a.name.as_str() == "halts"))
 }
 
 /// The leaves a plain `fn` may carry (ADR-0022): those of the output and
@@ -527,9 +528,11 @@ pub fn uncharged_fns_reaching_a_category(extra: Option<(&str, &'static almide_la
                 continue;
             }
             judged += 1;
-            let reaches = match replaced {
-                Some(p) => crate::host_reach::fn_reaches_category_in(p, m, fn_name(d)),
-                None => crate::host_reach::stdlib_fn_reaches_category(m, fn_name(d)),
+            let reaches = match (replaced, decl_halts(d)) {
+                (Some(p), false) => crate::host_reach::fn_reaches_category_in(p, m, fn_name(d)),
+                (Some(p), true) => crate::host_reach::fn_reaches_host(p, m, fn_name(d)),
+                (None, false) => crate::host_reach::stdlib_fn_reaches_category(m, fn_name(d)),
+                (None, true) => crate::host_reach::stdlib_fn_reaches_host(m, fn_name(d)),
             };
             let at_the_conformer = fn_is_effect(d)
                 && declared_categories(d).is_some_and(|c| c.is_empty())
@@ -661,6 +664,10 @@ pub struct FunctionEffects {
     /// function to the operation (ADR-0026 D4): `main → use_it → f (arg 1 of
     /// use_it) → closure (line 4:42 in make) → fs.read_text (line 4:51)`.
     pub paths: HashMap<Effect, String>,
+    pub package: String,
+    pub library: bool,
+    pub reached: bool,
+    pub native: std::collections::BTreeMap<String, String>,
 }
 
 impl FunctionEffects {

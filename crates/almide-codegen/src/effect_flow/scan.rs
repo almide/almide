@@ -108,6 +108,7 @@ pub(super) struct Shared {
     pub taken: BTreeSet<FnIx>,
     /// One global node per record field name.
     pub fields: HashMap<Sym, NodeId>,
+    pub calls: Vec<(FnIx, FnIx)>,
 }
 
 pub(super) struct Scan<'g, 'a> {
@@ -392,6 +393,7 @@ impl Scan<'_, '_> {
     fn fn_ref(&mut self, name: &str) -> Option<NodeId> {
         if let Some(f) = self.ix.resolve(self.table, name) {
             self.sh.taken.insert(f);
+            self.sh.calls.push((self.scope, f));
             let val = self.ix.fns[f].fn_val;
             // A stdlib fn the program carries (bundled): its category rides
             // the value too, as a call of it performs it (#4152).
@@ -607,6 +609,7 @@ impl Scan<'_, '_> {
     /// parameter syms replaced by the argument's set, and what it returns
     /// likewise. Each argument is also recorded as received by `f`.
     fn user_call(&mut self, f: FnIx, mut vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
+        self.sh.calls.push((self.scope, f));
         if let Some(func) = self.ix.fns[f].func.filter(|func| super::is_foreign_bodied(func)) {
             return self.foreign_call(f, func, vals, args, e);
         }

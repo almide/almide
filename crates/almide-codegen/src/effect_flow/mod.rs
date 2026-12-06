@@ -38,13 +38,14 @@ use graph::{cats_of, Edge, FnIx, Graph};
 use index::{Index, Pools};
 use scan::{may_hold_fn, Scan, Shared};
 
-pub(crate) use crate::pass_effect_inference::{declared_direct_effects, module_to_effect, runtime_name_to_effect};
+pub(crate) use crate::pass_effect_inference::{foreign_code, module_to_effect, runtime_name_to_effect, ForeignCode};
 
 /// The solved graph of a program.
 struct Solved<'a> {
     g: Graph,
     ix: Index<'a>,
     paths: paths::Paths,
+    reached: Vec<bool>,
 }
 
 fn solve_program(program: &IrProgram) -> Solved<'_> {
@@ -61,7 +62,52 @@ fn solve_program(program: &IrProgram) -> Solved<'_> {
     pools.finish(&mut g);
     g.solve();
     let paths = paths::Paths::compute(&g);
-    Solved { g, ix, paths }
+    let reached = reached_from_the_entries(program, &ix, &sh.calls);
+    Solved { g, ix, paths, reached }
+}
+
+pub(crate) fn package_key(module: &IrModule) -> String {
+    module.versioned_name.map_or_else(String::new, |v| v.as_str().split('.').next().unwrap_or("").to_string())
+}
+
+fn package_of(program: &IrProgram, table: usize) -> String {
+    table.checked_sub(1).map_or_else(String::new, |m| package_key(&program.modules[m]))
+}
+
+fn is_own_table(program: &IrProgram, ix: &Index<'_>, f: FnIx) -> bool {
+    !ix.is_stdlib_fn(f) && package_of(program, ix.fns[f].table).is_empty()
+}
+
+fn reached_from_the_entries(program: &IrProgram, ix: &Index<'_>, calls: &[(FnIx, FnIx)]) -> Vec<bool> {
+    let n = ix.fns.len();
+    let mut next: Vec<Vec<FnIx>> = vec![Vec::new(); n];
+    for &(from, to) in calls {
+        next[from].push(to);
+    }
+    let named_main = |f: &IrFunction| f.name.as_str() == "main";
+    let has_entry = ix.fns.iter().any(|i| i.func.is_some_and(|f| f.is_test || (i.table == 0 && named_main(f))));
+    let mut reached = vec![false; n];
+    let mut work: Vec<FnIx> = (0..n)
+        .filter(|&f| {
+            let info = &ix.fns[f];
+            match info.func {
+                None => true,
+                Some(func) => {
+                    func.is_test
+                        || (info.table == 0 && named_main(func))
+                        || !func.export_attrs.is_empty()
+                        || (!has_entry && is_own_table(program, ix, f))
+                }
+            }
+        })
+        .collect();
+    while let Some(f) = work.pop() {
+        if std::mem::replace(&mut reached[f], true) {
+            continue;
+        }
+        work.extend(next[f].iter().copied().filter(|&t| !reached[t]));
+    }
+    reached
 }
 
 /// A pure function (or a top-level `let`) that runs an `effect fn` reached
@@ -86,7 +132,7 @@ pub struct EffectValueViolation {
 /// callback, charged at its call sites: ADR-0009 D2), but from a value it
 /// reads, so no call site can be blamed instead.
 pub fn effect_value_violations(program: &IrProgram) -> Vec<EffectValueViolation> {
-    let Solved { g, ix, paths } = solve_program(program);
+    let Solved { g, ix, paths, .. } = solve_program(program);
     let mut out = Vec::new();
     for info in &ix.fns {
         let pure = info.func.is_none_or(|f| !f.is_effect);
@@ -107,17 +153,21 @@ pub fn effect_value_violations(program: &IrProgram) -> Vec<EffectValueViolation>
 
 /// Solves the category sets of every function of `program`.
 pub fn infer(program: &IrProgram) -> EffectMap {
-    let Solved { g, ix, paths } = solve_program(program);
-    let mut direct: HashMap<usize, u32> = HashMap::new();
+    let Solved { g, ix, paths, reached } = solve_program(program);
+    let mut direct: HashMap<usize, u64> = HashMap::new();
     for e in &g.edges {
         if let Edge::Const { to, cats, .. } = e {
             *direct.entry(*to).or_default() |= cats;
         }
     }
     let mut map = EffectMap::default();
-    for info in &ix.fns {
+    for (f, info) in ix.fns.iter().enumerate() {
         if let Some(func) = info.func {
-            map.functions.insert(info.name.clone(), summarize(&g, &paths, &direct, info, func));
+            let mut fe = summarize(&g, &paths, &direct, info, func);
+            fe.package = package_of(program, info.table);
+            fe.library = ix.is_stdlib_fn(f);
+            fe.reached = reached[f];
+            map.functions.insert(info.name.clone(), fe);
         }
     }
     map
@@ -141,10 +191,15 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
     };
     match info.func {
         Some(func) => {
-            // An `@extern` fn is ⊤ (#3245): its foreign body performs every
-            // category, seeded as a constant on its own node.
             let in_stdlib = info.table > 0 && crate::pass_effect_inference::is_stdlib_module(&program.modules[info.table - 1]);
-            let declared = declared_direct_effects(func, in_stdlib).into_iter().fold(0, |m, c| m | graph::bit(c));
+            let declared = match foreign_code(func, in_stdlib) {
+                ForeignCode::None => 0,
+                ForeignCode::Unbounded => Effect::ALL.into_iter().fold(0, |m, c| m | graph::bit(c)),
+                ForeignCode::OfPackage => {
+                    let slot = scan.g.native_slot(&package_of(program, info.table));
+                    graph::native_bit(slot)
+                }
+            };
             if declared != 0 {
                 let kind = if func.extern_attrs.is_empty() { "@inline_rust" } else { "@extern" };
                 let label = format!("{kind} {}", func.name);
@@ -164,13 +219,16 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
                 scan.g.push(Edge::Const { to: info.own, cats: graph::EFFECT_FN, sym: None, label: None });
             }
             scan.params = func.params.iter().enumerate().filter(|(_, p)| may_hold_fn(&p.ty)).map(|(i, p)| (p.var, i)).collect();
-            if is_foreign_bodied(func) {
+            let report_only = in_stdlib && func.attrs.iter().any(|a| a.name.as_str() == "halts");
+            if is_foreign_bodied(func) || report_only {
                 foreign_summary(&mut scan, func);
             }
-            scan.bind_locals(&func.body);
-            let tail = scan.flow(&func.body);
-            if let Some(t) = tail {
-                scan.g.copy(info.ret, t);
+            if !report_only {
+                scan.bind_locals(&func.body);
+                let tail = scan.flow(&func.body);
+                if let Some(t) = tail {
+                    scan.g.copy(info.ret, t);
+                }
             }
         }
         None => {
@@ -242,15 +300,21 @@ fn wire_taken(ix: &Index<'_>, pools: &Pools, taken: &BTreeSet<FnIx>, g: &mut Gra
     }
 }
 
-fn set_of(mask: u32) -> HashSet<Effect> {
+fn set_of(mask: u64) -> HashSet<Effect> {
     cats_of(mask).collect()
 }
 
-fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u32>, info: &index::FnInfo<'_>, func: &IrFunction) -> FunctionEffects {
+fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, info: &index::FnInfo<'_>, func: &IrFunction) -> FunctionEffects {
     let own = &g.nodes[info.own].value;
     let ret = &g.nodes[info.ret].value;
     let direct = direct.get(&info.own).copied().unwrap_or(0);
     let arg = |i: &usize| func.params.get(*i).map_or_else(|| format!("arg {}", i + 1), |p| format!("{} (arg {})", p.name, i + 1));
+    let native = graph::natives_of(own.cats)
+        .flat_map(|slot| {
+            let path = paths.render_bit(g, info.own, graph::native_bit(slot)).unwrap_or_default();
+            g.native_keys_of(graph::native_bit(slot)).into_iter().map(move |key| (key, path.clone()))
+        })
+        .collect();
     FunctionEffects {
         direct: set_of(direct),
         transitive: set_of(own.cats),
@@ -259,5 +323,7 @@ fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u32>, info
         returns: set_of(ret.cats),
         returns_indirect: ret.syms.iter().map(arg).collect(),
         paths: cats_of(own.cats).filter_map(|c| paths.render(g, info.own, c).map(|p| (c, p))).collect(),
+        native,
+        ..Default::default()
     }
 }

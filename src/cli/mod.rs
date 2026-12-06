@@ -98,14 +98,7 @@ pub fn check_permissions(ir: &almide::ir::IrProgram, permissions: &[String]) -> 
     let result = EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust);
     let ir_after = result.program;
 
-    // Report in name order so the same program prints the same report on every run and route.
-    // A stdlib function is judged where the program uses it: its set is
-    // charged to every caller. Judging it as a root refused a program for the
-    // `panic` inside an unused `list.range_step` (#4155: `Abort` is a leaf).
-    let is_stdlib_fn = |name: &str| {
-        name.split_once('.').is_some_and(|(m, _)| almide::stdlib::is_stdlib_module(m) || almide::stdlib::is_bundled_module(m))
-    };
-    let mut functions: Vec<_> = ir_after.effect_map.functions.iter().filter(|(n, _)| !is_stdlib_fn(n)).collect();
+    let mut functions: Vec<_> = ir_after.effect_map.functions.iter().filter(|(_, fe)| !fe.library && fe.reached).collect();
     functions.sort_by(|a, b| a.0.cmp(b.0));
     let mut violations = 0;
     for (name, fe) in functions {
