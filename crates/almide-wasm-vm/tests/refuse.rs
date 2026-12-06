@@ -209,3 +209,58 @@ fn forged_sizes_are_refused_before_they_allocate() {
     let fits = decode(&raw_entry(&[2, 1, 0x7F, 0xCF, 0x86, 0x03, 0x7E, 0x0B], COMMAND, &[]));
     assert!(fits.is_ok_and(|m| m.bodies[0].locals == 50_000), "exactly the cap loads, counted, not expanded");
 }
+
+/// REQ-VM-2: of the vector instructions the set holds the 16-byte load and
+/// the 16-byte store, and a vector is nothing but that store's operand.
+#[test]
+fn a_vector_is_only_loaded_and_stored() {
+    let load = "(v128.load (i32.const 0))";
+    let outside = [
+        "(drop (i32x4.extract_lane 0 (v128.const i64x2 0 0)))".to_string(),
+        format!("(i32.const 0) (i8x16.add {load} {load}) (v128.store)"),
+        "(i32.const 0) (v128.load64_zero (i32.const 0)) (v128.store)".to_string(),
+        format!("(drop (v128.any_true {load}))"),
+    ];
+    for body in outside {
+        let e = refusal(&module("", &body));
+        assert!(e.contains("outside the instruction set"), "{body}: {e}");
+    }
+
+    let declared = [
+        ("(func $f (param v128))", "a type is outside i32/i64/f64"),
+        ("(func $f (result v128) (v128.load (i32.const 0)))", "a type is outside i32/i64/f64"),
+        ("(func $f (local v128))", "a local's type is outside"),
+        ("(global v128 (v128.const i64x2 0 0))", "a global's type is outside"),
+    ];
+    for (extra, why) in declared {
+        let e = refusal(&module(extra, ""));
+        assert!(e.contains(why), "{extra}: {e}");
+    }
+    let e = refusal(&module("", &format!("(i32.const 0) (block (result v128) {load}) (v128.store)")));
+    assert!(e.contains("block type"), "{e}");
+
+    // the two pops that name no type may not take one cell of the two
+    for what in ["drop", "select"] {
+        let body = if what == "drop" { format!("(drop {load})") } else { format!("(select {load} {load} (i32.const 1))") };
+        let e = refusal(&module("", &body));
+        assert!(e.contains(&format!("{what} takes a vector")), "{body}: {e}");
+    }
+    // and every pop that does name one refuses it by type
+    let ill_typed = [
+        format!("(local $x i32) (local.set $x {load})"),
+        format!("(drop (block (result i32) (br 0 {load})))"),
+        format!("(drop (i32.eqz {load}))"),
+        format!("{load} (v128.store)"),
+        format!("(i32.const 0) {load} (i64.const 0) (v128.store)"),
+        format!("(i32.const 0) {load}"),
+    ];
+    for body in ill_typed {
+        refusal(&module("", &body));
+    }
+
+    // a vector access claims at most its own 16-byte alignment (2^4)
+    let aligned = |align: u8| raw(&[0x41, 0, 0x41, 0, 0xFD, 0x00, align, 0, 0xFD, 0x0B, align, 0, 0x0B], COMMAND, &[]);
+    assert!(decode(&aligned(4)).is_ok());
+    let e = decode(&aligned(5)).err().expect("an alignment of 2^5 is refused");
+    assert!(e.reason.contains("more alignment than its width"), "{}", e.reason);
+}

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use almide_wasm_vm::ir::{CONTROL_AND_VARIABLE, LOADS, STORES};
+use almide_wasm_vm::ir::{CONTROL_AND_VARIABLE, LOADS, STORES, VECTOR};
 use almide_wasm_vm::numeric::NUMERIC;
 
 /// Methods whose names match the instruction pattern but that build types,
@@ -32,6 +32,7 @@ fn vm_set() -> BTreeSet<String> {
         .map(|o| o.name)
         .chain(LOADS.iter().map(|o| o.name))
         .chain(STORES.iter().map(|o| o.name))
+        .chain(VECTOR.iter().copied())
         .chain(CONTROL_AND_VARIABLE.iter().copied());
     names.map(sink_method).collect()
 }
@@ -131,11 +132,11 @@ fn the_closed_set_is_exactly_what_the_shipped_artifact_can_contain() {
         "the emitter or the to_wasi shims write instructions the VM does not accept: {missing:?}"
     );
     assert!(extra.is_empty(), "the VM accepts instructions no shipped artifact can contain: {extra:?}");
-    assert_eq!(vm.len(), 124, "the closed set's size (the numeric table, the memory rows, control and variables)");
+    assert_eq!(vm.len(), 126, "the closed set's size (the numeric table, the memory and vector rows, control and variables)");
 }
 
 #[test]
 fn the_vm_set_has_no_duplicate_names() {
-    let total = NUMERIC.len() + LOADS.len() + STORES.len() + CONTROL_AND_VARIABLE.len();
+    let total = NUMERIC.len() + LOADS.len() + STORES.len() + VECTOR.len() + CONTROL_AND_VARIABLE.len();
     assert_eq!(vm_set().len(), total, "a name appears in two tables");
 }
