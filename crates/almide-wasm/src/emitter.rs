@@ -88,6 +88,7 @@ pub(crate) struct Emitter<'a> {
     /// The window an enclosing unit `if` just tested (bytes_rw.rs
     /// `proven_room`): (buffer var, position var, width), taken by the set.
     pub(crate) room_proven: Option<(VarId, VarId, i64)>,
+    pub(crate) room_held: Option<(VarId, VarId, i64)>,
     /// The frame variable a top-level `${part}` reads (set by
     /// `lower_interp_part`, taken by `emit_display_value`): a declared repr
     /// that owns its param takes a share of it, recorded on that variable.

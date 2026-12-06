@@ -53,6 +53,21 @@ pub(crate) fn borrows_buffer(module: &str, func: &str, k: usize) -> bool {
     (k == 0 && is_scalar_buffer_read(module, func)) || crate::equal_run::lends(module, func, k) || crate::bytes_decl::reads_only(module, func, k)
 }
 
+pub(crate) fn is_total_read_expr(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. } | IrExprKind::Var { .. } => true,
+        IrExprKind::UnOp { operand, .. } => is_total_read_expr(operand),
+        IrExprKind::BinOp { op, left, right } => {
+            !almide_ir::speculation::binop_may_trap(*op, right) && is_total_read_expr(left) && is_total_read_expr(right)
+        }
+        IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, args, .. } => {
+            is_scalar_buffer_read(module.as_str(), func.as_str())
+                && args.iter().all(|a| matches!(a.kind, IrExprKind::Var { .. } | IrExprKind::LitInt { .. }))
+        }
+        _ => false,
+    }
+}
+
 impl Emitter<'_> {
 
     /// chunks: `b.chunks(size)` — size <= 0 yields the empty list; a
@@ -308,7 +323,15 @@ impl Emitter<'_> {
             self.lower_arg(v, Some(FLOAT), ArgMode::Borrow)?;
             self.emit_float_obs_bits(u32::from(width))?;
         } else {
-            self.lower_arg(v, Some(INT), ArgMode::Borrow)?;
+            self.room_held = match (proven, &b.kind, &pos.kind) {
+                (true, IrExprKind::Var { id: bid }, IrExprKind::Var { id: pid }) if is_total_read_expr(v) => {
+                    Some((*bid, *pid, i64::from(width)))
+                }
+                _ => None,
+            };
+            let value = self.lower_arg(v, Some(INT), ArgMode::Borrow);
+            self.room_held = None;
+            value?;
         }
         let hv = self.hold_i64()?;
         let ha = self.hold_i32()?;
@@ -425,6 +448,23 @@ impl Emitter<'_> {
         let [b, pos, w, d] = args else { return unsup("bytes-read-or-arity") };
         let Some(ty) = crate::ty::slice_ty_of(&d.ty, self.types) else { return unsup("bytes-read-or-type") };
         let IrExprKind::LitInt { value: width } = w.kind else { return unsup("bytes-read-or-width") };
+        let held = match (self.room_held, &b.kind, &pos.kind) {
+            (Some((hb, hp, hw)), IrExprKind::Var { id: bid }, IrExprKind::Var { id: pid }) if hb == *bid && hp == *pid && width <= hw => {
+                Some((*bid, *pid, width))
+            }
+            _ => None,
+        };
+        if held.is_some() {
+            self.witness_inline_arg(w);
+            self.witness_inline_arg(d);
+            self.room_proven = held;
+            let lowered = self.lower_bytes_rw(read, &args[..2]);
+            self.room_proven = None;
+            if !matches!(lowered?, Some(Some(_))) {
+                return unsup("bytes-read-or-read");
+            }
+            return Ok(Some(Lowered::scalar(ty)));
+        }
         // The original argument nodes, never copies: the module-call audit
         // (`witness_module_result`) looks for the hook each one fired.
         self.lower_bytes_room_test(b, pos, w)?;
