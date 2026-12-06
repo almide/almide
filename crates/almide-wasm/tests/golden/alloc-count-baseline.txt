@@ -72,6 +72,7 @@
 808	700	23412	808	spec/wasm_cross/bytes_rawptr.almd
 13	7	76	9	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 16	9	70	11	spec/wasm_cross/bytes_repeat_size_ceiling.almd
+6578	6555	552716	6578	spec/wasm_cross/bytes_room_boundary_matrix.almd
 674	643	8655	674	spec/wasm_cross/bytes_search_edit_family.almd
 116	75	1153	116	spec/wasm_cross/bytes_set_on_record_field.almd
 44	28	361	44	spec/wasm_cross/bytes_set_value_semantics.almd
