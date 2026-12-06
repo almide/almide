@@ -96,23 +96,6 @@ impl IrVisitor for Writes {
     }
 }
 
-fn settled_lets(stmts: &[IrStmt], tail: Option<&IrExpr>) -> HashSet<VarId> {
-    let mut writes = Writes::default();
-    for s in stmts {
-        writes.visit_stmt(s);
-    }
-    if let Some(t) = tail {
-        writes.visit_expr(t);
-    }
-    stmts
-        .iter()
-        .filter_map(|s| match &s.kind {
-            IrStmtKind::Bind { var, mutability: Mutability::Let, .. } if writes.0.get(var) == Some(&1) => Some(*var),
-            _ => None,
-        })
-        .collect()
-}
-
 /// An inclusive interval.
 pub(crate) type Range = (i64, i64);
 
@@ -305,17 +288,21 @@ impl Emitter<'_> {
         if let IrStmtKind::Expr { expr } = &s.kind
             && let IrExprKind::While { cond, body } = &expr.kind
         {
-            let mut a = Assigned::default();
-            a.visit_expr(cond);
-            for st in body {
-                a.visit_stmt(st);
+            let mut entry: HashMap<VarId, Range> = HashMap::new();
+            if !self.int_ranges.is_empty() {
+                let mut a = Assigned::default();
+                a.visit_expr(cond);
+                for st in body {
+                    a.visit_stmt(st);
+                }
+                entry = a.0.iter().filter_map(|v| self.int_ranges.get(v).map(|&r| (*v, r))).collect();
             }
-            let entry: HashMap<VarId, Range> =
-                a.0.iter().filter_map(|v| self.int_ranges.get(v).map(|&r| (*v, r))).collect();
             self.loop_entry_ranges = Some((std::ptr::from_ref::<IrExpr>(&**cond) as usize, entry));
         }
-        for v in nested_assigned(s) {
-            self.int_ranges.remove(&v);
+        if !self.int_ranges.is_empty() {
+            for v in nested_assigned(s) {
+                self.int_ranges.remove(&v);
+            }
         }
         self.end_floors_in(s);
     }
@@ -329,8 +316,10 @@ impl Emitter<'_> {
             }
             _ => None,
         };
-        for v in assigned_in(std::slice::from_ref(s)) {
-            self.int_ranges.remove(&v);
+        if !self.int_ranges.is_empty() {
+            for v in assigned_in(std::slice::from_ref(s)) {
+                self.int_ranges.remove(&v);
+            }
         }
         if let Some((v, r)) = learned {
             self.int_ranges.insert(v, r);
@@ -342,10 +331,33 @@ impl Emitter<'_> {
     /// A statement list ended: what it assigned is forgotten, so no fact
     /// made inside it reaches past its join.
     pub(crate) fn ranges_leave_list(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
-        let kept = settled_lets(stmts, tail);
-        for v in assigned_in(stmts) {
-            if !kept.contains(&v) {
-                self.int_ranges.remove(&v);
+        if !self.int_ranges.is_empty() {
+            let mut writes = Writes::default();
+            for s in stmts {
+                writes.visit_stmt(s);
+            }
+            let assigned: Vec<VarId> = writes.0.keys().copied().collect();
+            let mut kept: Vec<VarId> = stmts
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    IrStmtKind::Bind { var, mutability: Mutability::Let, .. }
+                        if writes.0.get(var) == Some(&1) && self.int_ranges.contains_key(var) =>
+                    {
+                        Some(*var)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !kept.is_empty()
+                && let Some(t) = tail
+            {
+                writes.visit_expr(t);
+                kept.retain(|v| writes.0.get(v) == Some(&1));
+            }
+            for v in assigned {
+                if !kept.contains(&v) {
+                    self.int_ranges.remove(&v);
+                }
             }
         }
         self.drop_floors_of(stmts);
