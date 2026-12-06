@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures the verified native renderer (v1 trust spine,
 # almide_mir::pipeline::try_render_rust_source) renders, #4006. GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_NATIVE_VERIFIED_FLOOR=1 cargo test --test native_verified_floor_test
-# rendered: 1074 of 1075
+# rendered: 1077 of 1078
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -53,6 +53,7 @@ spec/wasm_cross/bytes_array_count_domain.almd
 spec/wasm_cross/bytes_clear_mut_param.almd
 spec/wasm_cross/bytes_copy_from_negative_len.almd
 spec/wasm_cross/bytes_copy_literal_length.almd
+spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 spec/wasm_cross/bytes_copy_within_offset_domain.almd
 spec/wasm_cross/bytes_cursor_read_domain.almd
 spec/wasm_cross/bytes_display.almd
@@ -80,6 +81,7 @@ spec/wasm_cross/bytes_room_limit_in_loops.almd
 spec/wasm_cross/bytes_search_edit_family.almd
 spec/wasm_cross/bytes_set_on_record_field.almd
 spec/wasm_cross/bytes_set_value_semantics.almd
+spec/wasm_cross/bytes_store_reads_its_own_window.almd
 spec/wasm_cross/bytes_temp_receiver.almd
 spec/wasm_cross/bytes_to_string_err_release.almd
 spec/wasm_cross/bytes_walk_reduction_fused.almd
@@ -410,6 +412,7 @@ spec/wasm_cross/inplace_clear_alias_field.almd
 spec/wasm_cross/inplace_clear_family.almd
 spec/wasm_cross/inplace_mutator_statement.almd
 spec/wasm_cross/int8_div_overflow.almd
+spec/wasm_cross/int_bit_counts_every_position.almd
 spec/wasm_cross/int_bit_family.almd
 spec/wasm_cross/int_clamp_inverted.almd
 spec/wasm_cross/int_div_by_zero.almd
