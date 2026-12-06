@@ -274,6 +274,27 @@ No package's source declares what it reaches: the check derives it from the
 calls, across package boundaries. What it derives today is the kind. The
 places written in the source (a host, a variable's name) are not read.
 
+How a place is written at the call that uses it, in the non-test sources of
+the nine packages (`in-use/places.py <package-dir>...`):
+
+| Kind | A string literal | A string with an interpolation | Anything else (a name, a call) |
+|---|---|---|---|
+| File (a path) | 0 | 5 | 24 |
+| Environment (a variable's name) | 14 | 0 | 7 |
+| Command | 6 | 0 | 1 |
+| Network (a url) | 0 | 0 | 7 |
+
+No path and no url is a literal at its call. The hosts are literals elsewhere
+in the source: at the head of a concatenation, or in a table of providers; in
+two providers the host itself comes from outside (a region, an endpoint). One
+of the six literal commands is `sh` with `-c` and a computed string.
+
+A manifest with a place and a stock wasm module, on the 0.70.2 release
+(`sentences/almide/stock-wasm/` with `fs = ["./data"]` added): the build is
+refused, `[permissions] fs cannot be carried into a wasm module: the host that
+runs it chooses the directories it may touch`. The embedded host
+(`almide run --target wasm`) and the native build enforce the list.
+
 Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
 some files, so their counts are lower bounds; `snaidhm`'s manifest has a
 `[targets]` table this release refuses, which was removed in the copy.
