@@ -388,9 +388,10 @@ files, and in seven the tests reach more:
 |---|---|
 | `csv`, `dfa`, `parsegen`, `toml`, `yaml` | `IO.stdout` |
 | `almide-bindgen` | `FS.read`, `FS.write` |
-| `base64` | every kind (native code in a test) |
+| `base64` | every kind, by an over-count: its test file reaches the package through `import self`, and the 0.70.2 check charges that call with every kind, though the function is charged with nothing when its own file is checked |
 
-The five in the first row are libraries whose own code reaches nothing.
+So six, and a seventh by that over-count. The five in the first row are
+libraries whose own code reaches nothing.
 
 Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
 some files, so their counts are lower bounds; `snaidhm`'s manifest has a
