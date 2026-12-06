@@ -95,9 +95,15 @@ impl Emitter<'_> {
                 self.f.instructions().f64_convert_i64_s();
                 Some(Lowered::scalar(FLOAT))
             }
-            ("int", "band" | "bor" | "bxor" | "bshl" | "bshr" | "bshr_logical" | "wrap_add" | "wrap_mul"
+            ("int", "band" | "bor" | "bxor" | "bshl" | "bshr" | "wrap_add" | "wrap_mul"
                 | "bnot", _) => {
                 return self.lower_int_bitops(func.as_str(), args).map(Some);
+            }
+            ("int", "bshr_logical", [a, n]) => {
+                self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+                self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
+                self.f.instructions().i64_shr_u();
+                Some(Lowered::scalar(INT))
             }
             // The constants, as the constants (#2980): a call to a
             // zero-argument self-hosted fn per use put a call site in every
@@ -320,7 +326,7 @@ impl Emitter<'_> {
         args: &[IrExpr],
     ) -> ArmResult {
         match (func, args) {
-            ("band" | "bor" | "bxor" | "bshl" | "bshr" | "bshr_logical", [a, b]) => {
+            ("band" | "bor" | "bxor" | "bshl" | "bshr", [a, b]) => {
                 self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
                 self.lower_arg(b, Some(INT), ArgMode::Borrow)?;
                 let mut i = self.f.instructions();
@@ -329,8 +335,7 @@ impl Emitter<'_> {
                     "bor" => i.i64_or(),
                     "bxor" => i.i64_xor(),
                     "bshl" => i.i64_shl(),
-                    "bshr" => i.i64_shr_s(),
-                    _ => i.i64_shr_u(),
+                    _ => i.i64_shr_s(),
                 };
                 Ok(Some(Lowered::scalar(INT)))
             }
