@@ -183,13 +183,36 @@ pub(crate) fn fixed_span(start: &almide_ir::IrExpr, end: &almide_ir::IrExpr) -> 
     }
 }
 
-pub(crate) fn emit_fixed_arm(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, rooms: ([u32; 2], [u32; 2]), n: i64) {
+pub(crate) fn fixed_windows(func: &str, args: &[almide_ir::IrExpr]) -> Option<(i64, &'static [usize])> {
+    match (func, args) {
+        ("copy_from", [_, _, _, _, n]) => Some((fixed_len(n)?, &[0, 1])),
+        ("copy_within", [_, start, end, _]) => Some((fixed_span(start, end)?, &[0])),
+        _ => None,
+    }
+}
+
+pub(crate) fn emit_fixed_arm(
+    i: &mut InstructionSink<'_>,
+    dst: Push<'_>,
+    src: Push<'_>,
+    rooms: ([u32; 2], [u32; 2]),
+    limits: Option<[u32; 2]>,
+    n: i64,
+) {
     let (offsets, blocks) = rooms;
-    i.local_get(offsets[0]).local_get(offsets[1]).i64_or().i64_const(0).i64_ge_s();
-    for (offset, block) in offsets.into_iter().zip(blocks) {
-        i.local_get(offset);
-        i.local_get(block).i32_load(crate::len_memarg()).i64_extend_i32_u().i64_const(n).i64_sub();
-        i.i64_le_s().i32_and();
+    match limits {
+        Some(limits) => {
+            i.local_get(offsets[0]).local_get(limits[0]).i64_lt_u();
+            i.local_get(offsets[1]).local_get(limits[1]).i64_lt_u().i32_and();
+        }
+        None => {
+            i.local_get(offsets[0]).local_get(offsets[1]).i64_or().i64_const(0).i64_ge_s();
+            for (offset, block) in offsets.into_iter().zip(blocks) {
+                i.local_get(offset);
+                i.local_get(block).i32_load(crate::len_memarg()).i64_extend_i32_u().i64_const(n).i64_sub();
+                i.i64_le_s().i32_and();
+            }
+        }
     }
     i.if_(BlockType::Empty);
     emit_fixed_move(i, dst, src, n as u64);

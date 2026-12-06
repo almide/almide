@@ -45,6 +45,12 @@ impl Emitter<'_> {
         }
     }
 
+    pub(crate) fn witness_judged_earlier(&mut self, local: u32) {
+        if let Some(w) = self.witness.as_mut() {
+            w.judged(local);
+        }
+    }
+
     /// The local a write to `id` rebinds: a frame local; or, for a top-level
     /// global or a C-319 cell, the pseudo local naming that OUTER holder,
     /// marked as borrowed by the frame (witness.rs `outer_holder`). Pseudo

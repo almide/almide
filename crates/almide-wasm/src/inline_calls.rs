@@ -401,7 +401,9 @@ fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: 
             a.kind,
             IrExprKind::Var { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. }
         );
-        if c.ordered_forwarder || trivial || (almide_ir::speculation::is_speculation_safe(a) && reads_of(&c.body, *pv) <= 1) {
+        let once = reads_of(&c.body, *pv) <= 1;
+        let sinks = c.writer.is_some() && once && crate::bytes_rw::is_total_read_expr(a);
+        if c.ordered_forwarder || trivial || sinks || (almide_ir::speculation::is_speculation_safe(a) && once) {
             env.insert(*pv, a.clone());
         } else {
             let info = c.infos[k].clone();
@@ -595,7 +597,7 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         }
         if let Some(m) = module
             && !calls_itself(&f.body, name)
-            && let Some((k, body)) = writer_body(f, &names, m)
+            && let Some((k, body)) = writer_body(f, &names, m, fns)
         {
             let params = f.params.iter().map(|p| (p.var, p.ty.clone())).collect();
             let infos = f.params.iter().map(|p| vt.get(p.var).clone()).collect();

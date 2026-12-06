@@ -13,7 +13,6 @@ spec/stdlib/option_completeness_test.almd	anchors	-	#4005: an rc call the owners
 spec/stdlib/option_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
 spec/stdlib/pipe_chain_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
 spec/stdlib/random_choice_pair_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
-spec/stdlib/random_seeded_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
 spec/stdlib/random_shuffle_pair_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
 spec/stdlib/random_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)
 spec/stdlib/stdlib_smoke_test.almd	anchors	-	#4005: an rc call the ownership witness records no event for (or an event with no call)

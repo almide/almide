@@ -88,6 +88,7 @@ pub(crate) struct Emitter<'a> {
     /// The window an enclosing unit `if` just tested (bytes_rw.rs
     /// `proven_room`): (buffer var, position var, width), taken by the set.
     pub(crate) room_proven: Option<(VarId, VarId, i64)>,
+    pub(crate) room_held: Option<(VarId, VarId, i64)>,
     /// The frame variable a top-level `${part}` reads (set by
     /// `lower_interp_part`, taken by `emit_display_value`): a declared repr
     /// that owns its param takes a share of it, recorded on that variable.
@@ -195,6 +196,7 @@ pub(crate) struct Emitter<'a> {
     /// count is cached — the block ADDRESS is re-read every time, so a COW
     /// copy under an element store stays correct.
     pub(crate) hoisted_counts: HashMap<VarId, u32>,
+    pub(crate) room_limits: HashMap<(VarId, u8), u32>,
     /// #2150: VarId → the i32 flag a loop cleared before entry for a list
     /// it reaches only through element reads and stores (cow_hoist.rs). A
     /// store judges copy-on-write only while the flag is clear, then sets it.

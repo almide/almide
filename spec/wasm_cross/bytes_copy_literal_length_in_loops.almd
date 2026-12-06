@@ -1,0 +1,180 @@
+// @contract: C-213, C-342
+fn fresh(n: Int, k: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * k + 3) % 251))
+
+fn mix(h: Int, v: Int) -> Int = int.wrap_mul(int.bxor(h, v), 1099511628211)
+
+fn digest(b: Bytes) -> Int = {
+  var h = 1469598103934665603
+  for i in 0..<bytes.len(b) {
+    h = mix(h, b[i])
+  }
+  mix(h, bytes.len(b))
+}
+
+fn grow(mut b: Bytes, v: Int) -> Unit = bytes.push(b, v)
+
+fn from_wide(n: Int, m: Int) -> Int = {
+  var out = fresh(n, 7)
+  let src = fresh(m, 11)
+  var h = 3
+  var p = -18
+  while p < n + 18 {
+    bytes.copy_from(out, src, p, p + 2, 16)
+    bytes.copy_from(out, src, n - p, p, 16)
+    bytes.copy_from(out, src, p + 1, m - p, 1)
+    h = mix(h, digest(out))
+    p = p + 1
+  }
+  h
+}
+
+fn from_words(n: Int, m: Int) -> Int = {
+  var out = fresh(n, 13)
+  let src = fresh(m, 5)
+  var h = 5
+  for k in 0..<n + 24 {
+    let p = k - 12
+    bytes.copy_from(out, src, p, p - 1, 8)
+    bytes.copy_from(out, src, m - p, p, 9)
+    bytes.copy_from(out, src, p, n - p, 4)
+    h = mix(h, digest(out))
+  }
+  h
+}
+
+fn from_short(n: Int, m: Int) -> Int = {
+  var out = fresh(n, 17)
+  let src = fresh(m, 3)
+  var h = 7
+  var p = -9
+  while p < n + 9 {
+    bytes.copy_from(out, src, p, p, 5)
+    bytes.copy_from(out, src, p - 2, p + 1, 3)
+    bytes.copy_from(out, src, p + 2, p - 2, 15)
+    h = mix(h, digest(out))
+    p = p + 1
+  }
+  h
+}
+
+fn within_wide(n: Int) -> Int = {
+  var b = fresh(n, 19)
+  var h = 9
+  var p = -18
+  while p < n + 18 {
+    bytes.copy_within(b, p, p + 16, p + 5)
+    bytes.copy_within(b, p, 16 + p, p - 3)
+    bytes.copy_within(b, p, p + 16, n - p)
+    bytes.copy_within(b, p, p + 1, p + 1)
+    h = mix(h, digest(b))
+    p = p + 1
+  }
+  h
+}
+
+fn within_words(n: Int) -> Int = {
+  var b = fresh(n, 23)
+  var h = 11
+  for k in 0..<n + 20 {
+    let p = k - 10
+    bytes.copy_within(b, p, p + 8, p + 3)
+    bytes.copy_within(b, p, p + 9, p - 4)
+    bytes.copy_within(b, p, p + 4, n - p)
+    bytes.copy_within(b, p, p + 3, p + 1)
+    h = mix(h, digest(b))
+  }
+  h
+}
+
+fn far(n: Int) -> Int = {
+  var out = fresh(n, 29)
+  let src = fresh(n, 31)
+  let top = 9223372036854775807
+  let low = 0 - top - 1
+  var h = 13
+  for p in [
+    top,
+    top - 15,
+    low,
+    low + 15,
+    4294967295,
+    4294967296,
+    4294967296 + n,
+    4294967296 - n,
+    -4294967296,
+    2147483648,
+    -2147483649
+  ] {
+    bytes.copy_from(out, src, p, 0, 16)
+    bytes.copy_from(out, src, 0, p, 16)
+    bytes.copy_from(out, src, p, p, 8)
+    bytes.copy_within(out, p, p + 16, 0)
+    bytes.copy_within(out, p, p + 8, p)
+    h = mix(h, digest(out))
+  }
+  h
+}
+
+fn growing(n: Int) -> Int = {
+  var out = fresh(n, 37)
+  let src = fresh(n + 20, 41)
+  var h = 15
+  for i in 0..<12 {
+    bytes.copy_from(out, src, n + i - 16, i, 16)
+    bytes.push(out, i)
+    bytes.copy_from(out, src, n + i - 15, i + 1, 16)
+    bytes.copy_within(out, i, i + 8, n + i - 7)
+    h = mix(h, digest(out))
+  }
+  h
+}
+
+fn grown_by_a_call(n: Int) -> Int = {
+  var out = fresh(n, 43)
+  let src = fresh(n + 20, 47)
+  var h = 17
+  for i in 0..<9 {
+    bytes.copy_from(out, src, n + i - 16, i, 16)
+    grow(out, i)
+    bytes.copy_from(out, src, n + i - 15, i + 1, 16)
+    h = mix(h, digest(out))
+  }
+  h
+}
+
+fn aliased(n: Int) -> Int = {
+  var out = fresh(n, 53)
+  let kept = out
+  let src = fresh(n, 59)
+  var h = 19
+  var p = -3
+  while p < n {
+    bytes.copy_from(out, src, p, n - 16 - p, 16)
+    bytes.copy_within(out, p, p + 8, p + 2)
+    p = p + 5
+  }
+  mix(mix(h, digest(out)), digest(kept))
+}
+
+effect fn main() -> Unit = {
+  for n in [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    9,
+    15,
+    16,
+    17,
+    31,
+    32,
+    33
+  ] {
+    println("${n} ${from_wide(n, n)} ${from_wide(n, n + 3)} ${from_words(n, n + 1)} ${from_short(n, n)}")
+    println("${n} ${within_wide(n)} ${within_words(n)} ${far(n)} ${growing(n)} ${grown_by_a_call(n)} ${aliased(n)}")
+  }
+}

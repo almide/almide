@@ -1,0 +1,179 @@
+// @contract: C-033, C-132
+fn mark(mut out: Bytes, n: Int) -> Unit = {
+  var i = 0
+  while i < n {
+    if i % 2 == 0 then bytes.put_u8(out, i, i + 1)
+    else ()
+    if i % 3 == 0 then {
+      out[i] = 9
+    } else ()
+    i = i + 1
+  }
+}
+
+fn maybe(mut out: Bytes, go: Bool) -> Int = {
+  if go then {
+    bytes.put_u16_le(out, 0, 513)
+    bytes.put_u8(out, 2, 7)
+  } else ()
+  bytes.len(out)
+}
+
+fn spread(mut out: Bytes, src: Bytes, step: Int) -> Int = {
+  var at = 0
+  var wrote = 0
+  for k in 0..<bytes.len(src) {
+    if at + 4 <= bytes.len(out) then {
+      bytes.put_u32_le(out, at, (bytes.get(src, k) ?? 0) * 16843009)
+      wrote = wrote + 1
+    } else ()
+    at = at + step
+  }
+  wrote
+}
+
+fn late(mut out: Bytes, stop: Int) -> Bytes = {
+  guard stop > 0 else out
+  var i = 0
+  while i < stop {
+    bytes.put_u8(out, i, 40 + i)
+    i = i + 1
+  }
+  if stop > 2 then bytes.put_u8(out, 0, 99)
+  else ()
+  out
+}
+
+fn snaps(mut out: Bytes, n: Int) -> List[Bytes] = {
+  var kept: List[Bytes] = []
+  var i = 0
+  while i < n {
+    bytes.put_u8(out, i, i + 1)
+    kept = kept + [out]
+    i = i + 1
+  }
+  kept
+}
+
+fn through(mut out: Bytes, n: Int) -> Int = {
+  var total = 0
+  for i in 0..<n {
+    if i % 2 == 1 then {
+      mark(out, i)
+      total = total + maybe(out, i == 3)
+    } else ()
+  }
+  total
+}
+
+fn bump(mut xs: List[Int], n: Int) -> Unit = {
+  var i = 0
+  while i < n {
+    if i % 2 == 0 then {
+      xs[i] = xs[i] + 10
+    } else ()
+    if i == 3 then {
+      xs[i] = 0 - 1
+    } else ()
+    i = i + 1
+  }
+}
+
+fn two(mut xs: List[Int], n: Int) -> Unit = {
+  xs[0] = n
+  xs[1] = n + 1
+  xs[0] = xs[0] + xs[1]
+}
+
+fn pair_fill(n: Int) -> List[List[Int]] = {
+  var xs = [1, 2, 3, 4, 5]
+  let kept = xs
+  for i in 0..<n {
+    xs[i] = 50 + i
+    xs[i + 1] = 60 + i
+  }
+  [kept, xs]
+}
+
+fn stripe(n: Int) -> List[List[Int]] = {
+  var xs = [0, 0, 0, 0, 0]
+  let kept = xs
+  var i = 0
+  while i < n {
+    xs[i] = xs[i] + 10
+    if i == 3 then {
+      xs[i] = 0 - 1
+    } else ()
+    xs[n - 1 - i] = xs[n - 1 - i] + 1
+    i = i + 1
+  }
+  [kept, xs]
+}
+
+fn byte_pairs(n: Int) -> List[Bytes] = {
+  var b = bytes.zeros(7)
+  let kept = b
+  for i in 0..<n {
+    b[i] = 50 + i
+    b[i + 1] = 60 + i
+    bytes.put_u8(b, i + 2, 70 + i)
+  }
+  [kept, b]
+}
+
+effect fn poke(mut out: Bytes, n: Int) -> Unit = {
+  for i in 0..<n {
+    if i % 2 == 0 then bytes.put_u8(out, i, 70 + i)
+    else ()
+    if i == 1 then bytes.put_u8(out, i, 80)
+    else ()
+  }
+}
+
+effect fn main() -> Unit = {
+  var a = bytes.zeros(6)
+  let before = a
+  mark(a, 6)
+  println("${bytes.to_list(before)} ${bytes.to_list(a)}")
+  var c = bytes.zeros(3)
+  let d = c
+  let n = maybe(c, false)
+  let e = c
+  let m = maybe(c, true)
+  println("${bytes.to_list(d)} ${n} ${bytes.to_list(e)} ${m} ${bytes.to_list(c)}")
+  var f = bytes.zeros(10)
+  let g = f
+  let w = spread(f, bytes.from_list([1, 2, 3, 4]), 3)
+  println("${bytes.to_list(g)} ${w} ${bytes.to_list(f)}")
+  var h = bytes.zeros(4)
+  let kept = h
+  let r0 = late(h, 0)
+  let r1 = late(h, 2)
+  let mid = h
+  let r2 = late(h, 4)
+  bytes.put_u8(h, 3, 5)
+  println("${bytes.to_list(kept)} ${bytes.to_list(r0)} ${bytes.to_list(r1)} ${bytes.to_list(mid)} ${bytes.to_list(r2)} ${bytes.to_list(h)}")
+  var s = bytes.zeros(3)
+  let shots = snaps(s, 3)
+  println("${list.map(shots, (x) => bytes.to_list(x))} ${bytes.to_list(s)}")
+  var t = bytes.zeros(5)
+  let held = t
+  let total = through(t, 5)
+  println("${bytes.to_list(held)} ${total} ${bytes.to_list(t)}")
+  var xs = [1, 2, 3, 4, 5]
+  let ys = xs
+  bump(xs, 5)
+  println("${ys} ${xs}")
+  var p = bytes.zeros(4)
+  let q = p
+  poke(p, 4)!
+  println("${bytes.to_list(q)} ${bytes.to_list(p)}")
+  var zs = [7, 8, 9]
+  let was = zs
+  two(zs, 3)
+  println("${was} ${zs}")
+  println("${pair_fill(0)} ${pair_fill(1)} ${pair_fill(4)}")
+  println("${stripe(0)} ${stripe(2)} ${stripe(5)}")
+  println("${list.map(byte_pairs(0), (x) => bytes.to_list(x))}")
+  println("${list.map(byte_pairs(5), (x) => bytes.to_list(x))}")
+}

@@ -1,7 +1,7 @@
 # spec/wasm_cross fixtures whose EVERY frame in the shipped emission pass carries a
 # certificate the portable checker (almide-verify) accepts (#2754). GROW-ONLY; re-anchor with
 # ALMIDE_UPDATE_WITNESS_FLOOR=1 cargo test --release -p almide-wasm --test witness_floor
-# certified: 1067 of 1067
+# certified: 1073 of 1073
 spec/wasm_cross/accum_recursion_declined.almd
 spec/wasm_cross/accum_recursion_int.almd
 spec/wasm_cross/adr0005_operator_equivalence.almd
@@ -54,6 +54,7 @@ spec/wasm_cross/bytes_array_count_domain.almd
 spec/wasm_cross/bytes_clear_mut_param.almd
 spec/wasm_cross/bytes_copy_from_negative_len.almd
 spec/wasm_cross/bytes_copy_literal_length.almd
+spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 spec/wasm_cross/bytes_copy_within_offset_domain.almd
 spec/wasm_cross/bytes_cursor_read_domain.almd
 spec/wasm_cross/bytes_display.almd
@@ -76,9 +77,12 @@ spec/wasm_cross/bytes_push_inplace.almd
 spec/wasm_cross/bytes_rawptr.almd
 spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 spec/wasm_cross/bytes_repeat_size_ceiling.almd
+spec/wasm_cross/bytes_room_boundary_matrix.almd
+spec/wasm_cross/bytes_room_limit_in_loops.almd
 spec/wasm_cross/bytes_search_edit_family.almd
 spec/wasm_cross/bytes_set_on_record_field.almd
 spec/wasm_cross/bytes_set_value_semantics.almd
+spec/wasm_cross/bytes_store_reads_its_own_window.almd
 spec/wasm_cross/bytes_temp_receiver.almd
 spec/wasm_cross/bytes_to_string_err_release.almd
 spec/wasm_cross/bytes_walk_reduction_fused.almd
@@ -406,6 +410,7 @@ spec/wasm_cross/inplace_clear_alias_field.almd
 spec/wasm_cross/inplace_clear_family.almd
 spec/wasm_cross/inplace_mutator_statement.almd
 spec/wasm_cross/int8_div_overflow.almd
+spec/wasm_cross/int_bit_counts_every_position.almd
 spec/wasm_cross/int_bit_family.almd
 spec/wasm_cross/int_clamp_inverted.almd
 spec/wasm_cross/int_div_by_zero.almd
@@ -640,6 +645,7 @@ spec/wasm_cross/mut_param_nested_place_writeback.almd
 spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 spec/wasm_cross/mut_param_reassign_from_hof.almd
 spec/wasm_cross/mut_param_spread_reassign.almd
+spec/wasm_cross/mut_param_stores_behind_branches.almd
 spec/wasm_cross/mut_param_tail_recursion.almd
 spec/wasm_cross/mut_param_typed_err_propagates.almd
 spec/wasm_cross/mut_param_writeback_growth.almd
