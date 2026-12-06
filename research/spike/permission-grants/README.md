@@ -48,6 +48,35 @@ to it (a relative one does not resolve under `--install-links`). Almide names
 a package reached through another one in the root manifest too, by its origin,
 in the one grant that exists per dependency today (`[permissions] native`).
 
+### How many packages of a tree touch the outside, and at what depth
+
+The question behind "is a package reached through another one named in the
+root manifest": how long that list would be, and how much of it the
+application never named. A tree in common use was counted with the policy the
+same tool generates (`who/node-tree/`: an application that loads `express`
+5.3.0, `axios` 1.22.0, `dotenv` 18.0.10 and `pino` 10.4.0; `count.js` reads the
+generated `lavamoat/node/policy.json`).
+
+| | Packages |
+|---|---|
+| In the tree | 89 |
+| Named by the application | 4 |
+| Reached only through another package | 85 |
+| Touch files, the network, processes or the environment | 16 |
+| of those, named by the application | 4 |
+| of those, reached only through another package | 12 |
+
+So 73 of the 89 would need no line, and three of every four packages that
+touch the outside are ones the application did not name. The count is of one
+tree in another language: a use of the `process` global is counted as the
+environment, which overstates it, and a package the tool could not parse
+(`yargs`, an `.mjs` entry) was left out of the application.
+
+```sh
+cd who/node-tree && npm i --ignore-scripts && npx lavamoat app.js --writeAutoPolicy \
+  && node count.js lavamoat/node/policy.json
+```
+
 An update that widens a dependency's reach, on the same tool: with the
 dependency changed to read an environment variable and open a connection, the
 old policy stops it at run time (`package "shouty" requested "https"`), and
