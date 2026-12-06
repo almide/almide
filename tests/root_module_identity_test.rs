@@ -194,6 +194,31 @@ fn a_submodule_named_like_the_package_is_not_the_root() {
 }
 
 #[test]
+fn a_record_is_built_with_parentheses_through_any_binding_name() {
+    let root = scratch("paren");
+    let dep = root.join("shape");
+    write(dep.join("almide.toml"), "[package]\nname = \"shape\"\nversion = \"0.1.0\"\n");
+    write(dep.join("src/mod.almd"), "type Box = { n: Int }\n");
+    let dir = root.join("pkg");
+    write(
+        dir.join("almide.toml"),
+        "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n\n[dependencies]\nshape = { path = \"../shape\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
+    );
+    write(dir.join("src/mod.almd"), "type Cfg = { name: String }\n");
+    write(dir.join("src/shapes.almd"), "type Dot = { x: Int }\n");
+    write(
+        dir.join("src/main.almd"),
+        "import self as lib\nimport self.shapes as sub\nimport shape as dep\n\neffect fn main() -> Unit = {\n  let c = lib.Cfg(name: \"root\")\n  let d = sub.Dot(x: 2)\n  let b = dep.Box(n: 3)\n  println(c.name + \" \" + int.to_string(d.x) + \" \" + int.to_string(b.n))\n}\n",
+    );
+    for target in [&["run", "src/main.almd"][..], &["run", "src/main.almd", "--target", "wasm"][..]] {
+        let o = almide(&dir, &root, target);
+        assert!(o.status.success(), "{target:?}:\n{}", stderr(&o));
+        assert_eq!(stdout(&o), "root 2 3\n", "{target:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_test_run_keeps_the_library_module_apart_from_the_root() {
     let root = scratch("testrun");
     let dir = root.join("pkg");
