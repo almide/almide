@@ -200,24 +200,30 @@ pub(crate) fn emit_fixed_arm(
     n: i64,
 ) {
     let (offsets, blocks) = rooms;
-    match limits {
-        Some(limits) => {
-            i.local_get(offsets[0]).local_get(limits[0]).i64_lt_u();
-            i.local_get(offsets[1]).local_get(limits[1]).i64_lt_u().i32_and();
+    let Some(limits) = limits else {
+        i.local_get(offsets[0]).local_get(offsets[1]).i64_or().i64_const(0).i64_ge_s();
+        for (offset, block) in offsets.into_iter().zip(blocks) {
+            i.local_get(offset);
+            i.local_get(block).i32_load(crate::len_memarg()).i64_extend_i32_u().i64_const(n).i64_sub();
+            i.i64_le_s().i32_and();
         }
-        None => {
-            i.local_get(offsets[0]).local_get(offsets[1]).i64_or().i64_const(0).i64_ge_s();
-            for (offset, block) in offsets.into_iter().zip(blocks) {
-                i.local_get(offset);
-                i.local_get(block).i32_load(crate::len_memarg()).i64_extend_i32_u().i64_const(n).i64_sub();
-                i.i64_le_s().i32_and();
-            }
+        i.if_(BlockType::Empty);
+        emit_fixed_move(i, dst, src, n as u64);
+        if n > 1 {
+            i.else_();
         }
+        return;
+    };
+    i.block(BlockType::Empty);
+    if n > 1 {
+        i.block(BlockType::Empty);
     }
-    i.if_(BlockType::Empty);
+    for (offset, limit) in offsets.into_iter().zip(limits) {
+        i.local_get(offset).local_get(limit).i64_lt_u().i32_eqz().br_if(0);
+    }
     emit_fixed_move(i, dst, src, n as u64);
     if n > 1 {
-        i.else_();
+        i.br(1).end();
     }
 }
 

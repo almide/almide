@@ -184,6 +184,56 @@ fn a_literal_length_copy_in_a_loop_tests_both_windows_against_limits() {
     assert_eq!(plain.length_reads + 2, grown.length_reads, "{plain:?} {grown:?}");
 }
 
+fn ops_in_loops(source: &str) -> Vec<String> {
+    let tmp = tempfile::Builder::new().prefix("almide-room-limit-").tempdir().unwrap();
+    let src = tmp.path().join("main.almd");
+    let out = tmp.path().join("out.wasm");
+    std::fs::write(&src, source).unwrap();
+    let built = Command::new(almide_bin())
+        .current_dir(tmp.path())
+        .args(["build", "main.almd", "--target", "wasm", "-o"])
+        .arg(&out)
+        .output()
+        .expect("failed to spawn almide");
+    assert!(built.status.success(), "wasm build failed:\n{}\n{source}", String::from_utf8_lossy(&built.stderr));
+    let bytes = std::fs::read(&out).unwrap();
+    for payload in wasmparser::Parser::new(0).parse_all(&bytes) {
+        let wasmparser::Payload::CodeSectionEntry(body) = payload.expect("valid module") else { continue };
+        let ops: Vec<Op<'_>> = body.get_operators_reader().expect("operators").into_iter().map(|op| op.expect("operator")).collect();
+        if !ops.iter().any(|op| matches!(op, Op::I64Const { value } if *value == MARK)) {
+            continue;
+        }
+        let mut open: Vec<bool> = Vec::new();
+        let mut seen = Vec::new();
+        for op in &ops {
+            match op {
+                Op::Loop { .. } => open.push(true),
+                Op::Block { .. } | Op::If { .. } => open.push(false),
+                Op::End => {
+                    open.pop();
+                }
+                _ => {}
+            }
+            if open.contains(&true) {
+                seen.push(format!("{op:?}"));
+            }
+        }
+        return seen;
+    }
+    panic!("no body holds the mark");
+}
+
+#[test]
+fn each_limit_test_of_a_literal_length_copy_feeds_a_branch_of_its_own() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let ops = ops_in_loops(&program("    bytes.copy_within(b, p, p + 16, p + 3)\n"));
+    let branched = ops.windows(3).filter(|w| w[0].starts_with("I64LtU") && w[1].starts_with("I32Eqz") && w[2].starts_with("BrIf")).count();
+    assert_eq!(branched, 2, "{ops:?}");
+}
+
 #[test]
 fn a_store_whose_value_reads_the_window_it_writes_tests_that_window_once() {
     if !tool_available() {
