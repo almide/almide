@@ -207,6 +207,26 @@ cd sentences/deno && deno run --no-prompt stop.ts throw; deno run --no-prompt st
 cd who/node-stop && npm i --install-links --ignore-scripts && npx lavamoat app.js --writeAutoPolicy
 ```
 
+### A grant that nothing uses
+
+Whether a grant wider than what the program does is said by anyone
+(`sentences/almide/unused-grant/`, `who/node-uncalled/` with
+`lavamoat/node/policy.wider.json`, `sentences/deno/stop.ts`).
+
+| Tool | The grant | Result |
+|---|---|---|
+| Almide 0.70.2 | `allow = ["IO.stdout", "Net.fetch", "FS.write"]` for a program that prints one line | `No errors found` |
+| LavaMoat 11.1.8 | the generated policy with `child_process.execSync` and `fs.writeFileSync` added for a package that uses neither | the program runs as before |
+| Deno 2.9.8 | `--allow-net --allow-read --allow-run` for a script that prints | the script runs as before |
+
+None of the three says the grant is wider than the program.
+
+```sh
+cd sentences/almide/unused-grant && almide check src/main.almd
+cd who/node-uncalled && cp lavamoat/node/policy.wider.json lavamoat/node/policy.json && npx lavamoat app.js
+cd sentences/deno && deno run --no-prompt --allow-net --allow-read --allow-run stop.ts none
+```
+
 ### A place reached on the program's behalf
 
 A check at the moment of use has to judge where the operation ends up, not

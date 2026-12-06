@@ -1,0 +1,11 @@
+{
+  "resources": {
+    "netkit": {
+      "builtin": {
+        "https.get": true,
+        "child_process.execSync": true,
+        "fs.writeFileSync": true
+      }
+    }
+  }
+}
