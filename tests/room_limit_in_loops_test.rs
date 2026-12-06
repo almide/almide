@@ -183,3 +183,17 @@ fn a_literal_length_copy_in_a_loop_tests_both_windows_against_limits() {
     assert_eq!(plain.limit_tests, grown.limit_tests + 2, "{plain:?} {grown:?}");
     assert_eq!(plain.length_reads + 2, grown.length_reads, "{plain:?} {grown:?}");
 }
+
+#[test]
+fn a_store_whose_value_reads_the_window_it_writes_tests_that_window_once() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let same = scan_loops(&program("    bytes.put_u32_le(b, p, (bytes.get_u32_le(b, p) ?? 0) + 1)\n"));
+    let wider = scan_loops(&program("    bytes.put_u32_le(b, p, (bytes.get_i64_le(b, p) ?? 0) + 1)\n"));
+    let elsewhere = scan_loops(&program("    let q = p + 1\n    bytes.put_u32_le(b, p, (bytes.get_u32_le(b, q) ?? 0) + 1)\n"));
+    assert_eq!(same.limit_tests, 1, "{same:?}");
+    assert_eq!(wider.limit_tests, 2, "{wider:?}");
+    assert_eq!(elsewhere.limit_tests, 2, "{elsewhere:?}");
+}
