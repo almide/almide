@@ -21,6 +21,15 @@
 //! operand of a call may write the root of a `mut` place argument, every
 //! other operand is bound first, in source order, and the place stays where
 //! it is. The write then lands in the place's current value, on every leg.
+//!
+//! #5018 — a statement's own target is such a place too. `r.f = v`,
+//! `xs[i] = v` and `m[k] = v` write `r` / `xs` / `m` once their operands have
+//! run, and the lowerings do not all wait: a record that holds a heap field
+//! takes `r.f = v` as the rebind `r = { ...r, f: v }`, which reads `r` first.
+//! So `a.n = put(a.buf, 0, 772)` stored the `a` from before the call and lost
+//! the bytes `put` wrote. When an operand of such a statement may write its
+//! target, the operands are bound ahead of it, in source order — the spelling
+//! `let t = put(a.buf, 0, 772); a.n = t`, which every leg already ran right.
 
 use crate::visit::{walk_expr, walk_stmt, IrVisitor};
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -321,9 +330,113 @@ fn mut_param_vars(f: &IrFunction) -> HashSet<VarId> {
     f.mutated_params.iter().filter_map(|&i| f.params.get(i).map(|p| p.var)).collect()
 }
 
+/// The variable a place-writing statement writes, and the operands it
+/// evaluates before it writes, in source order: `r.f = v`, `xs[i] = v`,
+/// `m[k] = v`. `None` for any other statement.
+pub fn own_place_operands(kind: &mut IrStmtKind) -> Option<(VarId, Vec<&mut IrExpr>)> {
+    match kind {
+        IrStmtKind::FieldAssign { target, value, .. } => Some((*target, vec![value])),
+        IrStmtKind::IndexAssign { target, index: at, value } | IrStmtKind::MapInsert { target, key: at, value } => {
+            Some((*target, vec![at, value]))
+        }
+        _ => None,
+    }
+}
+
+/// Evaluating `e` only reads: it runs no call, no statement and no loop, so
+/// it writes no variable. The answer from `e` alone, for a caller that has no
+/// whole program to ask [`CallWrites`] about — the front end, lowering a
+/// nested place write. A node kind not named here counts as more than a read.
+pub fn only_reads(e: &IrExpr) -> bool {
+    struct Scan(bool);
+    impl IrVisitor for Scan {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            match e.kind {
+                // Making a closure runs nothing.
+                IrExprKind::Lambda { .. } => {}
+                IrExprKind::LitInt { .. }
+                | IrExprKind::LitFloat { .. }
+                | IrExprKind::LitBool { .. }
+                | IrExprKind::LitStr { .. }
+                | IrExprKind::Unit
+                | IrExprKind::OptionNone
+                | IrExprKind::EmptyMap
+                | IrExprKind::Var { .. }
+                | IrExprKind::FnRef { .. }
+                | IrExprKind::BinOp { .. }
+                | IrExprKind::UnOp { .. }
+                | IrExprKind::If { .. }
+                | IrExprKind::Match { .. }
+                | IrExprKind::List { .. }
+                | IrExprKind::MapLiteral { .. }
+                | IrExprKind::Record { .. }
+                | IrExprKind::SpreadRecord { .. }
+                | IrExprKind::Tuple { .. }
+                | IrExprKind::Range { .. }
+                | IrExprKind::Member { .. }
+                | IrExprKind::TupleIndex { .. }
+                | IrExprKind::IndexAccess { .. }
+                | IrExprKind::MapAccess { .. }
+                | IrExprKind::ResultOk { .. }
+                | IrExprKind::ResultErr { .. }
+                | IrExprKind::OptionSome { .. }
+                | IrExprKind::Try { .. }
+                | IrExprKind::Unwrap { .. }
+                | IrExprKind::UnwrapOr { .. }
+                | IrExprKind::ToOption { .. }
+                | IrExprKind::OptionalChain { .. }
+                    if self.0 =>
+                {
+                    walk_expr(self, e)
+                }
+                _ => self.0 = false,
+            }
+        }
+    }
+    let mut s = Scan(true);
+    s.visit_expr(e);
+    s.0
+}
+
+/// Bind `a` to a fresh `let` at the end of `binds` and leave that variable
+/// where `a` was.
+fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
+    let (ty, span) = (a.ty.clone(), a.span);
+    let id = vars.alloc(sym(name), ty.clone(), Mutability::Let, span);
+    let value = std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
+    binds.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
+}
+
+impl Hoister<'_, '_> {
+    /// The statement rule (#5018, module doc): the binds that go ahead of
+    /// `s`, which is left reading them. Empty when no operand of `s` can
+    /// write the variable `s` itself writes.
+    fn before_own_place(&mut self, s: &mut IrStmt) -> Vec<IrStmt> {
+        let Some((target, mut operands)) = own_place_operands(&mut s.kind) else { return Vec::new() };
+        if !operands.iter().any(|o| self.writes.assigned_by(o).contains(&target.0)) {
+            return Vec::new();
+        }
+        let mut binds = Vec::new();
+        for o in operands.iter_mut().filter(|o| !stays(o)) {
+            bind_first(self.vars, "__operand_before_own_place", o, &mut binds);
+        }
+        self.changed = true;
+        binds
+    }
+}
+
 impl IrMutVisitor for Hoister<'_, '_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         walk_expr_mut(self, e);
+        if let IrExprKind::Block { stmts, .. } | IrExprKind::ForIn { body: stmts, .. } | IrExprKind::While { body: stmts, .. } =
+            &mut e.kind
+        {
+            for mut s in std::mem::take(stmts) {
+                stmts.extend(self.before_own_place(&mut s));
+                stmts.push(s);
+            }
+            return;
+        }
         let IrExprKind::Call { target, args, .. } = &e.kind else { return };
         let Some(pos) = call_mut_positions(target, self.writes.module, self.writes.user) else { return };
         let places: Vec<(usize, VarId)> =
@@ -346,13 +459,9 @@ impl IrMutVisitor for Hoister<'_, '_> {
         let IrExprKind::Call { args, .. } = &mut e.kind else { return };
         let mut binds = Vec::new();
         for (j, a) in args.iter_mut().enumerate() {
-            if is_place(j) || stays(a) {
-                continue;
+            if !is_place(j) && !stays(a) {
+                bind_first(self.vars, "__arg_before_mut_place", a, &mut binds);
             }
-            let (ty, span) = (a.ty.clone(), a.span);
-            let id = self.vars.alloc(sym("__arg_before_mut_place"), ty.clone(), Mutability::Let, span);
-            let value = std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
-            binds.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
         }
         self.changed = true;
         let (ty, span) = (e.ty.clone(), e.span);
@@ -361,8 +470,9 @@ impl IrMutVisitor for Hoister<'_, '_> {
     }
 }
 
-/// The `mut`-place rule over the whole program (module doc). Returns whether
-/// anything was rewritten.
+/// The place rules over the whole program — a call's `mut` places and a
+/// statement's own target (module doc). Returns whether anything was
+/// rewritten.
 pub fn hoist_operands_before_mut_places(program: &mut IrProgram) -> bool {
     let user = mut_positions(program);
     let mut changed = false;
