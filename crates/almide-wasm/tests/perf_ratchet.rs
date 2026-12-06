@@ -37,12 +37,12 @@
 //!      enters `fib` exactly fib(n + 1) times on the structural leg — the
 //!      hand-written accumulator form's count, LLVM's — not 2 fib(n + 1) - 1.
 //!   R9 a short `bytes.copy_from` does not pay for `memory.copy` (#5014):
-//!      t(16-byte copies) / t(129-byte copies) at the same count. Sixteen
-//!      bytes move inline as two 8-byte moves (bytes_copy.rs); 129 is the
-//!      first length handed to `memory.copy`, a call into the engine's
-//!      runtime that costs about the same for 4 bytes as for 129. One arm
-//!      for both lengths predicts ~1. (The far side was 17 bytes until the
-//!      window move of #5022 took 17..=128.)
+//!      t(16-byte copies) / t(17-byte copies) at the same count. Sixteen
+//!      bytes move inline as two 8-byte moves (bytes_copy.rs); seventeen is
+//!      the first length that leaves the site — for a call to the module's
+//!      window move since #5022, for `memory.copy` before it, a call into
+//!      the engine's runtime that costs the same for 4 bytes as for 64.
+//!      One arm for both lengths predicts ~1.
 //!  R10 byte-buffer store/read parity (#3345 on `Bytes`): R6 for a `Bytes`
 //!      written through a typed writer. Judged once per loop entry a store
 //!      costs what a read costs; judged per store it does not.
@@ -221,13 +221,13 @@ fn index_store_class_and_store_read_parity() {
 /// per loop entry, 2.92 with it run per store. The line sits between.
 const STORE_READ_CEILING: f64 = 2.0;
 
-/// `rounds` copies of `len` bytes from one 256-byte buffer into another, the
-/// windows fixed — a decoder's per-step copy, isolated.
-fn window_copy_kernel(len: usize, rounds: usize) -> String {
+/// `rounds` copies of `len` bytes from one 64-byte buffer into another, the
+/// windows fixed — a decoder's per-step literal copy, isolated.
+fn short_copy_kernel(len: usize, rounds: usize) -> String {
     format!(
         r#"fn main() -> Unit = {{
-  let src = bytes.zeros(256)
-  var dst = bytes.zeros(256)
+  let src = bytes.zeros(64)
+  var dst = bytes.zeros(64)
   var r = 0
   while r < {rounds} {{
     bytes.copy_from(dst, src, 8, 4, {len})
@@ -239,32 +239,41 @@ fn window_copy_kernel(len: usize, rounds: usize) -> String {
     )
 }
 
-/// R9 (#5014): the two sides differ by which arm of bytes_copy.rs moves the
-/// bytes — the inline tier, or the `memory.copy` that takes the first length
-/// past the window move's vectors — so their ratio is the price of that call
-/// over the inline tier. The far side also moves 113 more bytes, which an
-/// engine's bulk copy does for about the price of the call itself.
+/// R9 (#5014): the two sides differ by ONE byte of length and by which arm
+/// of bytes_copy.rs moves it — the inline tier, or the call that takes the
+/// first length past it (the window move since #5022, `memory.copy` before)
+/// — so their ratio is the price of leaving the site over the inline tier
+/// and nothing else.
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_short_copy_does_not_pay_for_memory_copy() {
     const ROUNDS: usize = 12_000_000;
-    let (inline, called) = measure_pair(&window_copy_kernel(16, ROUNDS), &window_copy_kernel(129, ROUNDS));
+    let (inline, called) = measure_pair(&short_copy_kernel(16, ROUNDS), &short_copy_kernel(17, ROUNDS));
     assert!(inline >= 5.0, "short copy: measured {inline:.1}ms — too fast to gate on, re-size the kernel");
     let ratio = inline / called;
-    record(format!("short copy t(16 bytes)={inline:.1}ms t(129 bytes)={called:.1}ms ratio={ratio:.2}"));
+    record(format!("short copy t(16 bytes)={inline:.1}ms t(17 bytes)={called:.1}ms ratio={ratio:.2}"));
     assert!(
         ratio <= SHORT_COPY_CEILING,
-        "short copy: t(16)/t(129) = {ratio:.2} > {SHORT_COPY_CEILING} — a 16-byte bytes.copy_from costs \
+        "short copy: t(16)/t(17) = {ratio:.2} > {SHORT_COPY_CEILING} — a 16-byte bytes.copy_from costs \
          what a `memory.copy` call costs again (bytes_copy.rs, #5014)"
     );
 }
 
-/// Measured 2026-12-05 on a GCE n2-standard-8 (the harness's wasmtime) with
-/// the far side at 17 bytes, then the first length handed to `memory.copy`:
-/// 0.64, 0.67, 0.66 with the inline tiers. One arm for both lengths reads
-/// ~1; the line sits between. NOT YET RE-MEASURED with the far side at 129
-/// bytes (#5022 moved it there).
-const SHORT_COPY_CEILING: f64 = 0.85;
+/// Measured 2026-12-06 on a GCE n2-standard-8 (the harness's wasmtime): 0.51,
+/// 0.50, 0.50 — 44 ms against 87. The fault the line is there for, sixteen
+/// bytes going through `memory.copy`, would read about 0.69: that call was
+/// measured at 60 ms for this count the day before, when seventeen bytes
+/// still took it (the ratio then read 0.64 to 0.67 and the line was 0.85).
+/// 0.69 is computed from those two runs, not measured as one. The line sits
+/// between.
+///
+/// In THIS runner seventeen bytes cost more through the window move than
+/// they did through `memory.copy` (87 ms against 60): it arms the epoch
+/// watchdog, which makes the engine check the epoch at every function
+/// entry (`almide_wasm_run::run_wasm`). The product's embedded host arms
+/// none, and there the same copy is a quarter cheaper than before (20M
+/// copies of 17 bytes: 160 ms before, 121 with the window move).
+const SHORT_COPY_CEILING: f64 = 0.6;
 
 /// `rounds` walks over two agreeing windows of `n` bytes — a compressor's
 /// match extension, isolated. `run` writes the loop as an equal run (limit
