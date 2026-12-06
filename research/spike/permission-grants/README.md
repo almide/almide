@@ -220,6 +220,26 @@ cd sentences/deno && python3 ../fixtures/redirect_server.py 18083 http://127.0.0
 cd sentences/deno && ../fixtures/with_servers.sh deno run --no-prompt --allow-net=127.0.0.1:18083 redirect.ts
 ```
 
+### The same program as a stock wasm module
+
+`sentences/almide/link/` again, built with `--target wasm` and run on
+wasmtime 50.0.1 instead of the embedded host.
+
+| Manifest | Run | Result |
+|---|---|---|
+| `fs = ["./data"]` | `almide build --target wasm` | refused: `[permissions] fs cannot be carried into a wasm module: the host that runs it chooses the directories it may touch` |
+| the `fs` line removed | built (10,261 bytes); `wasmtime run --dir .::.` | all three reads succeed, the two that leave `./data` included (`ok: outside`) |
+| the `fs` line removed | the same artifact; `wasmtime run --dir ./data::data` | the two that leave `./data` are refused by the runtime |
+
+The artifact holds nothing of the manifest's places: what it may touch is
+what the person who runs it passes.
+
+```sh
+cd sentences/almide/link && ln -s ../secret.txt data/link
+almide build src/main.almd --target wasm -o app.wasm        # with and without the `fs` line
+wasmtime run --dir .::. app.wasm; wasmtime run --dir ./data::data app.wasm
+```
+
 ### Commands
 
 ```sh
