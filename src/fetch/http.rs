@@ -63,10 +63,11 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
                 return Err(format!("TLS error: could not load the CA certificates {} names: {}", named.join(" / "), why));
             }
             roots.add_parsable_certificates(native.certs);
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
-            rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map(|b| Arc::new(b.with_root_certificates(roots).with_no_client_auth()))
+            // The same offer as the stdlib http client: versions, suites and
+            // key exchange groups come from the one table in almide-rt-core
+            // (http_kx_core.rs), hybrid X25519MLKEM768 first.
+            almide_rt_core::http_client_core::https_client_config(roots)
+                .map(Arc::new)
                 .map_err(|e| format!("TLS setup failed: {e}"))
         })
         .clone()

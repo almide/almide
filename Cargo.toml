@@ -119,7 +119,9 @@ almide-rt-core = { path = "crates/almide-rt-core" }
 # The dependency fetch's https half (src/fetch/http.rs, ADR-0035 D2): the same
 # rustls / ring / root-store pin almide-rt-core's http client uses. Native only
 # for the same reason; the wasm32 library gets a stub that refuses the fetch.
-rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+# What the fetch offers in a handshake is almide-rt-core's table
+# (http_kx_core.rs), so it follows that crate's rustls floor.
+rustls = { version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 webpki-roots = "1.0"
 rustls-native-certs = "0.8"
 
