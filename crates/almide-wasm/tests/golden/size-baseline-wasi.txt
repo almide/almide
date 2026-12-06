@@ -50,7 +50,7 @@
 3991	spec/wasm_cross/bytes_clear_mut_param.almd
 7288	spec/wasm_cross/bytes_copy_from_negative_len.almd
 19336	spec/wasm_cross/bytes_copy_literal_length.almd
-13985	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
+13857	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 6129	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 11624	spec/wasm_cross/bytes_cursor_read_domain.almd
 9425	spec/wasm_cross/bytes_display.almd
@@ -616,7 +616,7 @@
 5228	spec/wasm_cross/mut_list_param_read_by_range_ops.almd
 8934	spec/wasm_cross/mut_map_param.almd
 16600	spec/wasm_cross/mut_param_alias_cow.almd
-12337	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
+12329	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
 4103	spec/wasm_cross/mut_param_branch_forward.almd
 5209	spec/wasm_cross/mut_param_call_chain.almd
 11375	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
@@ -647,7 +647,7 @@
 3292	spec/wasm_cross/mut_param_writeback_growth.almd
 5181	spec/wasm_cross/mut_scalar_param_reassign.almd
 6911	spec/wasm_cross/mutable_global_bytes_arena.almd
-4376	spec/wasm_cross/mutable_global_bytes_copy_from.almd
+4360	spec/wasm_cross/mutable_global_bytes_copy_from.almd
 9278	spec/wasm_cross/mutable_global_field_mut_arg.almd
 5919	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
 3720	spec/wasm_cross/mutable_global_repeat_writes.almd
