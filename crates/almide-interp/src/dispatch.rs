@@ -298,7 +298,7 @@ impl<'a> Interpreter<'a> {
         // #4476: a `mut` place is read after every other operand ran, as
         // native and wasm run it (and as the stdlib mutators here do): an
         // operand whose call rebinds the place's root is seen by the copy-in.
-        let places: Vec<usize> = writebacks.iter().map(|(i, _)| *i).filter(|&i| func.params[i].is_mut).collect();
+        let places: Vec<usize> = writebacks.iter().map(|(i, _)| *i).collect();
         let mut slots: Vec<Option<Value>> = (0..args.len()).map(|_| None).collect();
         for (i, a) in args.iter().enumerate().filter(|(i, _)| !places.contains(i)) {
             slots[i] = Some(val!(self.eval_expr(a, scope)));
@@ -379,32 +379,20 @@ impl<'a> Interpreter<'a> {
     ) -> Result<Vec<(usize, MutLvalue)>, Flow> {
         let mut out = Vec::new();
         for (i, (param, arg)) in func.params.iter().zip(args.iter()).enumerate() {
-            // TWO ways a parameter copies out, and the second is why #1436
-            // existed. BY DECLARATION: a `mut` param, the C-132 lowering.
-            // BY TYPE: a `Bytes` param. Until #2466 the byte-writer family
-            // (`set_*`/`append_*`/`write_*`, and `fill`/`copy_from`/
-            // `copy_within`) was `@intrinsic`s whose mutation lived only in
-            // the native `&mut Vec<u8>` signature — invisible to the `.almd`
-            // declaration, so a user fn taking a PLAIN `Bytes` param and
-            // writing into it mutated the CALLER's buffer on both backends
-            // while carrying no `mut` marker for this gate to see. The interp
-            // wrote back into the callee's own frame, the effect died at the
-            // frame boundary, and the third judge voted the UNMODIFIED buffer
-            // — a wrong vote where the module doc demands a skip. #2466 put
-            // the `mut` on every writer's surface (E032 for a plain param),
-            // so the by-type route no longer carries a write; it stays
-            // because copying a Bytes param out unconditionally is sound: a
-            // callee that never writes hands back the value it was given, so
-            // the copy-out is a no-op.
-            let by_decl = param.is_mut;
-            let by_type = matches!(param.ty, almide_lang::types::Ty::Bytes);
-            if !by_decl && !by_type {
+            // Only a `mut` param copies out (the C-132 lowering). A plain
+            // `Bytes` param did too, from #1436 on: the byte writers'
+            // mutation lived only in their native `&mut Vec<u8>` signature,
+            // so a user fn could write through a param that carried no `mut`
+            // for this gate to see. #2466 put `mut` on every writer's surface
+            // (a plain param is E032), which left that route with no write
+            // to carry — and it was never the no-op it was kept as. The
+            // copy-out assigns the caller's variable from what the callee
+            // was HANDED, so an assignment a later operand made was lost:
+            // `pick(src, { src = other; 1 })` left `src` as it was before
+            // the call, where native and wasm hold `other` (#5020).
+            if !param.is_mut {
                 continue;
             }
-            // Only a `mut` param needs the copy-out through an index lvalue:
-            // a by-type `Bytes` param carries no write (above), so an element
-            // or entry passed to one (`f(keys[j])`) has nothing to copy back
-            // and runs like the temporary below.
             let unsupported = || {
                 Flow::Unsupported(format!(
                     "mut-parameter argument through an index lvalue \
@@ -417,17 +405,13 @@ impl<'a> Interpreter<'a> {
                 | almide_ir::IrExprKind::Member { .. }
                 | almide_ir::IrExprKind::TupleIndex { .. } => match mut_lvalue_path(arg) {
                     Some(lv) => out.push((i, lv)),
-                    None if by_decl => return Err(unsupported()),
-                    None => {}
+                    None => return Err(unsupported()),
                 },
-                almide_ir::IrExprKind::IndexAccess { .. } | almide_ir::IrExprKind::MapAccess { .. } if by_decl => {
+                almide_ir::IrExprKind::IndexAccess { .. } | almide_ir::IrExprKind::MapAccess { .. } => {
                     return Err(unsupported())
                 }
-                // A TEMPORARY argument. For a `mut` param this is unreachable
-                // (E032 forbids it); for a by-type `Bytes` param it is legal
-                // (`fill(bytes.zeros(4))`) and there is simply no caller slot to
-                // copy back into — nothing downstream can observe the buffer,
-                // so skipping is exact rather than a guess.
+                // A TEMPORARY argument: unreachable in a checked program
+                // (E032), and there is no caller slot to copy back into.
                 _ => {}
             }
         }
