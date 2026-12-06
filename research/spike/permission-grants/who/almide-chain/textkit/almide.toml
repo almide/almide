@@ -1,0 +1,6 @@
+[package]
+name = "textkit"
+version = "0.1.0"
+
+[dependencies]
+fileutils = { path = "../fileutils" }

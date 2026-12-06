@@ -1,42 +1,13 @@
 #!/usr/bin/env bash
-# Refuse growth of the walled-real ledger unless each new row cites an OPEN issue (#3058).
-#
-# proofs/walled-real-baseline.txt is compared by proofs/corpus-wall.sh against
-# the classifier as an EXACT set, so a PR that walls a new function must add its
-# row — and on 2026-09-29 that is how the ledger went 71 -> 166 in one day: every
-# row was "recorded", none was owned. This gate is the owner check. A row whose
-# `file :: fn` key is absent at BASE must end in a citation
-#
-#     spec/wasm_cross/x.almd :: f  # #1234
-#
-# naming an issue that is OPEN now (the work that will burn the row). A row that
-# only moves, or that was already there, needs nothing. Rows that go away are
-# the point and are never judged.
-#
-# The same owner check holds the shape-matrix known-open list (#3309), whose
-# rows are `<cell>  <columns>  # #NNNN`: run it with
-# LEDGER=proofs/shape-matrix-baseline.txt. The key is everything before the
-# citation, so a row whose columns change is a new row and needs an open owner.
-#
-# usage: [LEDGER=<ledger>] check-walled-real-growth.sh <base-ref> [head-ref]
-#        check-walled-real-growth.sh --self-test
-# The open-state lookup uses `gh`; set WALLED_REAL_OFFLINE=1 to check the
-# citation syntax only (the self-test does). A lookup that fails is a refusal:
-# an unverifiable citation is not an owner.
 set -euo pipefail
 
 LEDGER="${LEDGER:-proofs/walled-real-baseline.txt}"
 
-# `file :: fn` keys of a ledger text on stdin (comments, blanks and the
-# citation stripped — the same normalisation corpus-wall.sh applies).
 keys() {
   grep -v '^#' | grep -v '^[[:space:]]*$' \
     | sed -E 's/[[:space:]]+#[[:space:]]*#[0-9]+[[:space:]]*$//' | LC_ALL=C sort -u || true
 }
 
-# One lookup per issue, not per row: a ledger landing hundreds of rows under a
-# handful of issues (the shape matrix) would otherwise spend the token's hourly
-# API budget on repeats.
 declare -A ISSUE_STATE=()
 issue_open() {
   [ "${WALLED_REAL_OFFLINE:-0}" = 1 ] && return 0
@@ -46,7 +17,6 @@ issue_open() {
   [ "${ISSUE_STATE[$1]}" = OPEN ]
 }
 
-# judge <base ledger file> <head ledger file>; prints refusals, returns 1 on any.
 judge() {
   local base="$1" head="$2" bad=0 key line n
   local added

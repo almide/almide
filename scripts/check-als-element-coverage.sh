@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# ALS SYNTAX-ELEMENT COVERAGE GATE (Stage 3, the element→section direction).
-# See proofs/als-element-coverage.toml's header for the model. The freeze
-# precondition is UNWRITTEN = 0; until then the ceiling is shrink-only.
 set -uo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,8 +17,6 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 elements = set(mod.enumerate_elements(root))
 
-# The resolvable ALS section ids: any `ALS-<id>` token in a heading line of
-# the normative docs (the same resolution the contract spec-keying uses).
 sections = set()
 for p in glob.glob(f"{root}/docs/specs/als/*.md"):
     for line in open(p, encoding="utf-8"):

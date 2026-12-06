@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# TOOLCHAIN PINS GATE (#4010)
-# ===========================
-#
-# Every proof in the spine sits on tools it does not check: rustc and the LLVM
-# inside it build the native leg, and wasmtime runs the wasm leg in CI and in
-# `almide run`. A trusted tool is only named honestly with its version, so this
-# gate keeps scripts/toolchain-pins.txt equal to what the repository actually
-# uses, and proofs/TRUSTED_BASE.md naming every version on it:
-#
-#   rustc <v>           a toolchain a workflow pins (an env RUST_TOOLCHAIN, a
-#                       `toolchain:` input, or a workflow_dispatch default)
-#   wasmtime-crate <v>  the embedded engine (crates/almide-wasm-run)
-#   wasmtime-cli <v>    a stock runtime a workflow downloads
-#   floating <file>:<job> <ref>
-#                       a dtolnay/rust-toolchain step with no version: it runs
-#                       whatever `stable` / `nightly` is that day. Honest debt,
-#                       shrink-only: a new one fails, a pinned one is STALE.
-#
-# Found but not listed fails; listed but not found fails as STALE.
-# TOOLCHAIN_PINS_ROOT points the gate at another tree (the negative control).
 set -euo pipefail
 export LC_ALL=C
 
@@ -33,8 +13,6 @@ trap 'rm -f "$found"' EXIT
 
 for f in "$WF"/*.yml; do
   base="$(basename "$f")"
-  # rustc: the env pin, explicit toolchain inputs, dispatch defaults. A step
-  # with no version is a floating site, named by its job.
   awk -v F="$base" '
     function strip(s) { sub(/#.*/, "", s); gsub(/["'"'"' ]/, "", s); return s }
     /^  RUST_TOOLCHAIN:/ { v = $0; sub(/^  RUST_TOOLCHAIN:/, "", v); env = strip(v); print "rustc " env }
@@ -43,7 +21,6 @@ for f in "$WF"/*.yml; do
     /^jobs:/ { injobs = 1 }
     /uses: dtolnay\/rust-toolchain@/ {
       ref = $0; sub(/.*@/, "", ref); cmt = ref; ref = strip(ref)
-      # #4094: a commit pin carries its ref in the trailing comment (`@<sha> # stable`).
       if (length(ref) == 40 && ref ~ /^[0-9a-f]+$/ && cmt ~ /#/) { sub(/^[^#]*#[[:space:]]*/, "", cmt); split(cmt, w, /[[:space:]]+/); ref = w[1] }
       pending = 1; pjob = job; pref = ref; left = 4; next
     }
@@ -60,8 +37,6 @@ for f in "$WF"/*.yml; do
       pending = 0
     }
   ' "$f"
-  # wasmtime CLI: a release tarball name, or a VERSION= line inside a step
-  # whose name says it installs wasmtime (other tools use VERSION= too).
   { grep -oE 'wasmtime-v[0-9]+\.[0-9]+\.[0-9]+' "$f" | sed 's/^wasmtime-v//' || true
     awk '/^[[:space:]]+- name:/ { step = tolower($0) }
          step ~ /wasmtime/ && match($0, /VERSION=v[0-9]+\.[0-9]+\.[0-9]+/) { print substr($0, RSTART + 9, RLENGTH - 9) }' "$f"
@@ -88,8 +63,6 @@ while read -r row; do
   }
 done <<< "$listed"
 
-# The trusted-base ledger names every version (not the floating sites, which
-# it names by count).
 while read -r kind v; do
   case "$kind" in rustc|wasmtime-crate|wasmtime-cli) ;; *) continue ;; esac
   grep -qF "$v" "$DOC" || {

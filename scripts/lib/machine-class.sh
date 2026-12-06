@@ -1,30 +1,4 @@
 #!/usr/bin/env bash
-# machine-class.sh — the machine class a timing ledger was stamped on, and
-# whether THIS machine is that class.
-#
-# A stamped timing (docs/benchmarks/wasm-runtime.txt's ratios, the build-speed
-# baseline in docs/benchmarks/build-speed.txt) is a claim about one machine
-# class: a cross-engine ratio does not cancel hardware (nbody wasm/native read
-# 2.09 on an M-series Mac and 19.95 on a 2-core runner, 2026-08-31), and an
-# absolute build time does not either. So the ledgers record the class on their
-# `machine` line, and the machine-dependent verdicts (the stamped-ratio verdict
-# of scripts/check-wasm-runtime-ratio.sh, the 1.5x build-speed ratchet of
-# `almide-gates bench --check`) run only where the class matches. Both read the
-# rule from here, so they cannot disagree on what "the same class" means.
-#
-# The class line:  <uname -m> <uname -s>, <CPU model>[ [<host label>]]
-#   e.g.  x86_64 Linux, INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz [GCE c4-standard-8]
-#         arm64 Darwin, Apple M4 Pro
-# The KEY is the line without the trailing `[...]` label, whitespace collapsed:
-# architecture, OS and CPU model. The label (the GCE machine type, read from
-# the metadata server) is provenance for a reader re-creating the machine, not
-# part of the comparison. A recorded line in the older shape (`arm64 Darwin`,
-# no CPU model) never equals a current key, so it never arms a verdict.
-#
-#   bash scripts/lib/machine-class.sh               # this machine's class line
-#   bash scripts/lib/machine-class.sh --key         # this machine's key
-#   bash scripts/lib/machine-class.sh --same "REC"  # exit 0 iff REC's key == this machine's key
-#   bash scripts/lib/machine-class.sh --self-test   # the comparison rule's own controls
 set -uo pipefail
 
 squash() { tr -s '[:space:]' ' ' | sed -E 's/^ //; s/ $//'; }
@@ -41,7 +15,7 @@ cpu_model() {
   esac | squash
 }
 
-host_label() { # the GCE machine type when on GCE, else nothing
+host_label() {
   local p=/sys/class/dmi/id/product_name t
   [ -r "$p" ] && grep -q 'Google Compute Engine' "$p" || return 0
   t=$(curl -fsS -m 2 -H 'Metadata-Flavor: Google' \
@@ -51,7 +25,7 @@ host_label() { # the GCE machine type when on GCE, else nothing
 
 here_key() { printf '%s %s, %s' "$(uname -m)" "$(uname -s)" "$(cpu_model)" | squash; }
 
-key_of() { # a recorded class line -> its key (the trailing [label] dropped)
+key_of() {
   printf '%s' "$1" | squash | sed -E 's/ \[[^]]*\]$//'
 }
 
@@ -59,7 +33,7 @@ same() { [ -n "$2" ] && [ "$(key_of "$1")" = "$(key_of "$2")" ]; }
 
 self_test() {
   local fail=0
-  t() { # expect recorded here
+  t() {
     if same "$2" "$3"; then got=same; else got=differ; fi
     [ "$got" = "$1" ] || { echo "::error::machine-class self-test: '$2' vs '$3' -> $got, expected $1"; fail=1; }
   }

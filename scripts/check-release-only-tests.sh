@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-# RELEASE-ONLY TEST COVERAGE (#2122).
-#
-# A test marked `#[cfg_attr(debug_assertions, ignore = …)]` runs only in a
-# RELEASE-shaped job. The shards run the `ci-test` profile, which inherits
-# `dev` — so every such test is SKIPPED there, silently, and a release-only
-# test that no release job names runs nowhere at all.
-#
-# That is what happened to `tests/embedded_cross_test.rs`: the native⇄embedded
-# cross net was skipped by every shard, covered by no release job, and failed
-# for months on a nondeterministic fixture while CI read green.
-#
-# The seven under `crates/almide-wasm/tests/` are covered by the commissioned
-# wasm gates job (`cargo test --release -p almide-wasm …`). The ROOT package's
-# are covered by one step, and this gate is what keeps that list honest: a new
-# release-only root test that nobody added to the step fails here instead of
-# disappearing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,8 +14,6 @@ for f in tests/*.rs; do
   fi
 done
 
-# The crate-level release-only tests ride their own package job; assert that
-# job still exists rather than trusting the comment above.
 grep -q 'cargo test --release --locked -p almide-wasm' "$WORKFLOW" || {
   echo "::error::the commissioned wasm gates no longer run almide-wasm in release — the seven release-only tests there now run nowhere"
   missing=$((missing + 1))

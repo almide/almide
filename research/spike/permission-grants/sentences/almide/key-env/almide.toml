@@ -1,0 +1,7 @@
+[package]
+name = "key_env"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout", "Env.read"]
+env = ["PROBE_OK"]

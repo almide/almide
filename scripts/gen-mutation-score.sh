@@ -23,7 +23,6 @@
 #   bash scripts/gen-mutation-score.sh --drift <file>...       # measured (gate output) vs stamped counts, exit 1 on drift
 #
 # Gate output lines read: `ok:   NAME caught (by KILLER)`, `FAIL: NAME SURVIVED`,
-# `FAIL: NAME no longer applies`. Shards are merged by mutant name.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.." || exit 2
@@ -43,9 +42,6 @@ shift
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 
 fetch_run() {
-  # Every job's log of the run, concatenated. `gh run view --log` is refused
-  # for a job that preempted; the per-job endpoint is always readable once
-  # the job is complete.
   local run="$1" sha
   sha="$(gh run view "$run" -R "$REPO" --json headSha --jq .headSha)"
   : > "$tmp/merged.log"
@@ -162,8 +158,6 @@ def render(d):
     end = "<!-- mutation-score:generated:end -->"
     return f"{start}\n{line}\n{end}"
 
-# Links are rendered relative to the page that holds the block: "." at the
-# repo root, "../.." on docs/benchmarks/README.md.
 ROOT = os.path.relpath(".", os.path.dirname(readme) or ".")
 
 BLOCK = re.compile(r"<!-- mutation-score:generated:start.*?<!-- mutation-score:generated:end -->", re.S)

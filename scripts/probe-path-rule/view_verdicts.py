@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""Read the kernel's answers for the view rule.
-
-  view_verdicts.py <goals dir> <functions.tsv> [--timeout-code N]
-  view_verdicts.py <goals dir> <functions.tsv> --replay <name> <label>=<sha> <label>=<sha> <summary.tsv>
-
-<goals dir> holds index.tsv from view_goals.py and per goal `<goal>.rc` (`<exit code>
-<seconds>`: 0 the statement's file compiled, so the kernel evaluated the statement to true).
-Per label (a module):
-
-  the lists       the counted globals whose list of the functions that may rebind them the
-                  kernel found closed over every function body (`W_`), of how many
-  the functions   with a call that may rebind a counted global, each `accepted` (the kernel
-                  evaluated `views_ok` to true), `refused`, `out of time`, or `not counted`
-                  (the kernel's own count of those calls is not the cutter's: `C_`)
-
-A function is only judged under a list the kernel found closed. Writes one line per function
-and global to <functions.tsv> and prints the totals. With --replay, the two labels must be
-`unpatched` and `defect`: the rule tells the modules apart when every list is closed in both,
-none ran out of time, and the defect module has a refused function while the unpatched one
-has none.
-"""
 import collections
 import sys
 
@@ -30,8 +9,8 @@ def main():
     timeout_code = "124"
     if "--timeout-code" in rest:
         timeout_code = rest[rest.index("--timeout-code") + 1]
-    lists = collections.defaultdict(dict)          # label -> g -> closed?
-    answers = collections.defaultdict(dict)        # label -> (pos, func, g) -> {kind: (rc, secs, points)}
+    lists = collections.defaultdict(dict)
+    answers = collections.defaultdict(dict)
     labels = []
     for line in open(f"{goals}/index.tsv", encoding="utf-8"):
         goal, label, kind, pos, func, g, n = line.rstrip("\n").split("\t")

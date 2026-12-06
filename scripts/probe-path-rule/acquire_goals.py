@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""Turn cut_acquires.py output into one Rocq file per frame.
-
-  acquire_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
-
-The statements are GuardAcquireNone.v's, about one rule: every named acquire of the frame, in
-the record's order, has a certificate; a certificate names its rc_inc call by its place among
-the calls the kernel finds itself; every window lies within W bytes of its call's end
-(cut_acquires.WINDOW); the alternatives are every two acquires the record holds in two arms of
-one alternative.
-
-For a frame whose acquires are all placed, <work>/A_<n>.v:
-
-  Example c : acquire_frame W <alloc> <rc_inc> [body] [names] [certificates] [alternatives] = true.
-
-For a frame with an acquire not placed and a refusal, <work>/N_<n>.v: the kernel tries every
-window and every call the listed acquires may take, and is asked whether those are fewer than
-the acquires (`acquire_none_sound`: then no certificates at all make `acquire_frame` accept),
-
-  Example c : acquire_none W <alloc> <rc_inc> [body] [names] [alternatives] [acquires] = true.
-
-For a frame with an acquire not placed, no refusal, and fewer calls of the rc_inc routine than
-named acquires, <work>/S_<n>.v (`Example c : acquire_short <rc_inc> [body] <acquires> =
-true.`), the kernel's own count. <work>/index.tsv has one line per frame with a named
-acquire:
-
-  <goal, or `-` when an acquire is not placed and nothing settles it> <label> <position>
-  <function> <acquires> <placed> <the acquires not placed, or `-`>
-"""
 import os
 import re
 import sys
@@ -42,7 +14,6 @@ HEAD = ("From AlmideTrust Require Import GuardWindow GuardFresh GuardPath GuardA
 
 
 def holder(m):
-    """A certificate's holder as GuardAcquire.v spells it."""
     if m.group(2) is not None:
         return f"HLocal {m.group(2)}"
     if m.group(3) is not None:
@@ -111,7 +82,6 @@ def main():
                 if not m:
                     sys.exit(f"{path}: not a certificate: {c}")
                 cs.append(f"AOne ({holder(m)}) {m.group(6)}%nat {m.group(7)}%nat")
-            # every named acquire of the record, its certificate, and the record's alternatives
             write("A", f"acquire_frame {frame}\n  [{'; '.join(cs)}]\n  [{'; '.join(ps)}]")
     with open(f"{work}/index.tsv", "w", encoding="utf-8") as f:
         for r in rows:

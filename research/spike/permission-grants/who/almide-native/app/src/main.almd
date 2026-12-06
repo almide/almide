@@ -1,0 +1,5 @@
+import nat
+
+effect fn main() -> Unit = {
+  println(int.to_string(nat.seven()))
+}

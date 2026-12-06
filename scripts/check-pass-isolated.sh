@@ -1,38 +1,8 @@
 #!/usr/bin/env bash
-# PASS-ISOLATED FIXTURE GATE (#1487).
-#
-# rustc's MIR goldens pin each test to ONE pass (`//@ test-mir-pass: GVN`) so a
-# golden for pass X is stable under any change to pass Y. This is that
-# property for Almide, in the house style: the fixtures assert RUNTIME OUTPUT,
-# not emitted code, and the invariant is per-pass SEMANTIC PRESERVATION —
-# every `spec/pass_isolated/*.almd` must print byte-identically under
-#
-#   full pipeline / ALMIDE_DISABLE_OPT=1 (no perf passes) /
-#   ALMIDE_ONLY_PASS=<its declared pass> (exactly one perf pass)
-#
-# and the full-pipeline wasm leg must match the native output. A `// @pass:`
-# header names the axis point: `fold`, `dce`, or `propagate` adds the
-# only-that-pass leg; `none` marks a fixture that isolates an EMITTER path
-# (the five conformance-mutation paths each have one, named for their patch)
-# and runs the ablated/full identity alone.
-#
-# ADDITIVE by design (DoD item 4): the end-to-end corpus is untouched — this
-# gate catches a pass changing semantics in isolation, end-to-end catches the
-# interactions isolation structurally cannot.
-#
-# Division of labor with proofs/conformance-mutations: mutants whose damage is
-# OUTPUT-visible die here (verified at introduction: m1/m4/m5 each turn this
-# gate red); mutants whose damage is emitted-code-visible or degrades to the
-# silent classic-codegen fallback (m2, m3) die in the mutation gate, which
-# watches the emitted artifacts. An output-identity runner structurally cannot
-# see a graceful fallback — that is the mutation gate's job, kept there.
 set -uo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
 
-# ALMIDE_BIN is the spelling every other compiler-driven gate in the CI
-# `checks` job takes (#2207: this gate ran nowhere for its first month —
-# nothing invoked it — so it never met the job's binary).
 ALMIDE="${ALMIDE:-${ALMIDE_BIN:-almide}}"
 fail=0
 count=0

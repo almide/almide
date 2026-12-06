@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# #4009 item 3: the checked-allocator gate must catch the memory bugs the wasm
-# leg actually shipped. Each proofs/fixtures/heap-check/reinject/<name>.patch
-# puts one fixed bug back into the emitter; <name>.almd is its reproduction.
-# For each, in a throwaway worktree: apply the patch, build, and run
-# scripts/wasm-checked-alloc.sh on the reproduction — it must FAIL (the
-# ordinary and checked builds disagree, or the check exits 70). A patch that
-# no longer applies fails this script too: regenerate it against the fix's
-# current code rather than letting the control go stale.
-#
-#   scripts/wasm-checked-alloc-reinject.sh [name ...]   (default: every patch)
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
