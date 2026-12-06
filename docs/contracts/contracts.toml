@@ -3329,6 +3329,7 @@ since     = "0.57.1"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/while_loops.almd", class = "fixture" },
+  { path = "spec/wasm_cross/condition_and_chain_branches.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-245"
@@ -3593,6 +3594,7 @@ since     = "0.57.1"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/binary_operators.almd", class = "fixture" },
+  { path = "spec/wasm_cross/condition_and_chain_branches.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-268"
