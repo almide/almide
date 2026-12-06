@@ -3151,6 +3151,7 @@ evidence  = [
   { path = "spec/wasm_cross/matrix_select_rows_oob.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_negative_offset_family.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_room_boundary_matrix.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_room_limit_in_loops.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_cursor_read_domain.almd", class = "fixture" },
   { path = "spec/wasm_cross/matrix_shape_family.almd", class = "fixture" },
   { path = "spec/wasm_cross/matrix_select_rows_wrapped_rid.almd", class = "fixture" },

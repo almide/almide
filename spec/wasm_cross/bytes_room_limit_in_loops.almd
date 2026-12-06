@@ -1,0 +1,221 @@
+// @contract: C-229
+fn fresh(n: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * 37 + 11) % 251))
+
+fn mix(h: Int, v: Int) -> Int = int.wrap_mul(int.bxor(h, v), 1099511628211)
+
+fn digest(b: Bytes) -> Int = {
+  var h = 1469598103934665603
+  for i in 0..<bytes.len(b) {
+    h = mix(h, b[i])
+  }
+  mix(h, bytes.len(b))
+}
+
+fn peek(b: Bytes, p: Int) -> Int = (bytes.get_u16_le(b, p) ?? -9) + bytes.len(b)
+
+fn grow(mut b: Bytes, v: Int) -> Unit = {
+  bytes.push(b, v)
+  bytes.push(b, v + 1)
+}
+
+fn while_reads(n: Int) -> Int = {
+  let b = fresh(n)
+  var h = 7
+  var p = -11
+  while p < n + 11 {
+    h = mix(h, bytes.get_u16_le(b, p) ?? -3)
+    h = mix(h, bytes.get_u16_be(b, p) ?? -3)
+    h = mix(h, bytes.get_i16_le(b, p) ?? -3)
+    h = mix(h, bytes.get_u32_le(b, p) ?? -3)
+    h = mix(h, bytes.get_i32_be(b, p) ?? -3)
+    h = mix(h, bytes.get_i64_le(b, p) ?? -3)
+    h = mix(h, bytes.get_i64_be(b, p) ?? -3)
+    h = mix(h, bytes.get_u8(b, p) ?? -3)
+    h = mix(h, bytes.get(b, p) ?? -3)
+    h = mix(h, if bytes.get_bool(b, p) ?? false then 1 else 2)
+    h = mix(h, peek(b, p))
+    p = p + 1
+  }
+  h
+}
+
+fn range_reads(n: Int) -> Int = {
+  let b = fresh(n)
+  var h = 9
+  for k in 0..<40 {
+    let p = k - 20
+    h = mix(h, bytes.__read_u16_le(b, p))
+    h = mix(h, bytes.__read_u32_be(b, p))
+    h = mix(h, bytes.__read_i64_le(b, p))
+    h = mix(h, bytes.get_u32_le(b, p + n) ?? -3)
+    h = mix(h, bytes.get_i64_le(b, n - p) ?? -3)
+  }
+  h
+}
+
+fn far_reads(n: Int) -> Int = {
+  let b = fresh(n)
+  let top = 9223372036854775807
+  let low = 0 - top - 1
+  var h = 13
+  for p in [
+    top,
+    top - 1,
+    top - 7,
+    low,
+    low + 1,
+    low + 7,
+    4294967295,
+    4294967296,
+    4294967297,
+    4294967296 + n,
+    4294967296 + n - 8,
+    4294967296 - n,
+    -4294967296,
+    -4294967296 + n,
+    2147483648,
+    -2147483649
+  ] {
+    h = mix(h, bytes.get_u16_le(b, p) ?? -3)
+    h = mix(h, bytes.get_u32_le(b, p) ?? -3)
+    h = mix(h, bytes.get_i64_le(b, p) ?? -3)
+    h = mix(h, bytes.get(b, p) ?? -3)
+  }
+  h
+}
+
+fn while_writes(n: Int) -> Int = {
+  var b = fresh(n)
+  let kept = b
+  var h = 15
+  var p = -9
+  while p < n + 9 {
+    bytes.__set_u16_le(b, p, 43690 + p)
+    bytes.__set_u32_be(b, p + 1, 305419896 + p)
+    bytes.__set_i64_le(b, p - 3, -81985529216486895 + p)
+    bytes.__set_u8(b, p + 2, 200 + p)
+    if p >= 0 and p + 2 <= n then bytes.put_u16_be(b, p, 4660 + p)
+    else ()
+    if p >= 0 and p + 4 <= n then bytes.put_u32_le(b, p, 3735928559 - p)
+    else ()
+    if p >= 0 and p + 8 <= n then bytes.put_i64_be(b, p, 81985529216486895 - p)
+    else ()
+    h = mix(h, bytes.get_u32_le(b, p) ?? -3)
+    p = p + 1
+  }
+  mix(mix(h, digest(b)), digest(kept))
+}
+
+fn growing(n: Int) -> Int = {
+  var b = fresh(n)
+  var h = 17
+  var i = 0
+  while i < 12 {
+    h = mix(h, bytes.get_u32_le(b, n + i - 3) ?? -3)
+    bytes.push(b, i)
+    h = mix(h, bytes.get_u32_le(b, n + i - 3) ?? -3)
+    h = mix(h, bytes.get_u16_le(b, bytes.len(b) - 2) ?? -5)
+    h = mix(h, bytes.get_i64_le(b, bytes.len(b) - 8) ?? -7)
+    i = i + 1
+  }
+  mix(h, digest(b))
+}
+
+fn grown_by_a_call(n: Int) -> Int = {
+  var b = fresh(n)
+  var h = 19
+  for i in 0..<9 {
+    h = mix(h, bytes.get_u32_le(b, n + 2 * i - 2) ?? -3)
+    grow(b, i)
+    h = mix(h, bytes.get_u32_le(b, n + 2 * i - 2) ?? -3)
+    h = mix(h, bytes.get_i64_le(b, bytes.len(b) - 8) ?? -7)
+    bytes.__set_u16_le(b, bytes.len(b) - 2, 4660 + i)
+  }
+  mix(h, digest(b))
+}
+
+fn rebound(n: Int) -> Int = {
+  var b = fresh(n)
+  var h = 21
+  for i in 0..<10 {
+    h = mix(h, bytes.get_u32_le(b, i) ?? -3)
+    h = mix(h, bytes.get_i64_le(b, bytes.len(b) - 8) ?? -7)
+    b = if i % 3 == 0 then fresh(n + i)
+    else bytes.slice(b, 0, bytes.len(b) - 1)
+    h = mix(h, bytes.get_u16_le(b, bytes.len(b) - 2) ?? -5)
+  }
+  mix(h, digest(b))
+}
+
+fn nested(n: Int) -> Int = {
+  var b = fresh(n)
+  var side = fresh(3)
+  var h = 23
+  var i = 0
+  while i < 6 {
+    var j = -2
+    while j < n + 2 {
+      h = mix(h, bytes.get_u32_le(b, j) ?? -3)
+      bytes.__set_u16_le(b, j + i, 9000 + j)
+      h = mix(h, bytes.get_u16_le(side, j) ?? -4)
+      j = j + 1
+    }
+    bytes.push(side, i)
+    h = mix(h, bytes.get_u32_le(side, bytes.len(side) - 4) ?? -6)
+    i = i + 1
+  }
+  mix(mix(h, digest(b)), digest(side))
+}
+
+fn shrinking_inside(n: Int) -> Int = {
+  var b = fresh(n + 6)
+  var h = 25
+  var i = 0
+  while i < 6 {
+    for j in 0..<3 {
+      h = mix(h, bytes.get_u32_le(b, bytes.len(b) - 4 + j) ?? -3)
+      h = mix(h, bytes.get_i64_le(b, bytes.len(b) - 8 - j) ?? -7)
+    }
+    bytes.drop_end(b, 1)
+    h = mix(h, bytes.get_u16_le(b, bytes.len(b) - 1) ?? -5)
+    i = i + 1
+  }
+  mix(h, digest(b))
+}
+
+fn matching(n: Int) -> Int = {
+  let a = fresh(n)
+  var h = 27
+  for cut in 0..<n + 2 {
+    var b = fresh(n)
+    bytes.__set_u8(b, cut, 255)
+    var m = 0
+    while m < n and a[m] == b[m] {
+      m = m + 1
+    }
+    h = mix(h, m)
+  }
+  h
+}
+
+effect fn main() -> Unit = {
+  for n in [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    15,
+    16,
+    17,
+    33
+  ] {
+    println("${n} ${while_reads(n)} ${range_reads(n)} ${far_reads(n)} ${while_writes(n)}")
+    println("${n} ${growing(n)} ${grown_by_a_call(n)} ${rebound(n)} ${nested(n)} ${shrinking_inside(n)} ${matching(n)}")
+  }
+}
