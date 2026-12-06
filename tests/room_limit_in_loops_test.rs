@@ -170,3 +170,16 @@ fn an_inner_loop_uses_the_limit_its_outer_loop_read() {
     let seen = scan_loops(&program(inner_grows));
     assert!(seen.span_tests >= 2 && seen.length_reads >= 2, "{seen:?}");
 }
+
+#[test]
+fn a_literal_length_copy_in_a_loop_tests_both_windows_against_limits() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let copy = "    bytes.copy_within(b, p, p + 16, p + 3)\n";
+    let plain = scan_loops(&program(copy));
+    let grown = scan_loops(&program(&format!("{copy}    grow(b, 1)\n")));
+    assert_eq!(plain.limit_tests, grown.limit_tests + 2, "{plain:?} {grown:?}");
+    assert_eq!(plain.length_reads + 2, grown.length_reads, "{plain:?} {grown:?}");
+}
