@@ -1,0 +1,25 @@
+import process
+
+// stops the program on purpose, as a failure
+fn failing(n: Int) -> Int =
+  if n > 0 then n else panic("n must be positive")
+
+// an assertion outside a test
+fn checked(n: Int) -> Int = {
+  assert(n > 0)
+  n
+}
+
+// stops the program by a trap the language defines
+fn indexed(xs: List[Int], i: Int) -> Int = xs[i]
+
+fn divided(a: Int, b: Int) -> Int = a / b
+
+// ends the program with a status it chooses
+effect fn quit() -> Unit = process.exit(0)
+
+effect fn main() -> Unit = {
+  println("before")
+  println(int.to_string(indexed([1, 2, 3], 5)))
+  println("after")
+}

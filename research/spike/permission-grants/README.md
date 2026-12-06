@@ -177,6 +177,31 @@ cd who/almide-native/app && almide check src/main.almd                   # 13 ki
 cd sentences/deno && PROBE_SECRET=s3 deno run --no-prompt --allow-ffi ffi.ts
 ```
 
+### Stopping the program
+
+Four ways a function can stop the program, and whether a permission is asked
+for each (`sentences/almide/abort/`, `sentences/deno/stop.ts`, `who/node-stop/`).
+
+| | Almide 0.70.2 | Deno 2.9.8 | LavaMoat 11.1.8 |
+|---|---|---|---|
+| `panic` / an uncaught error | `Abort` and `IO.stderr` | no flag: exit 1, the message on stderr | not listed |
+| A failing `assert` outside a test | `Abort` and `IO.stderr` | | |
+| A trap the language defines (index out of bounds, division by zero) | nothing | | |
+| Exit with a status the code chooses | `Abort` | no flag: `Deno.exit(0)` ends with 0 | `process.exit` in the package's entry |
+
+A program granted `IO.stdout` only, with no `Abort` and no `IO.stderr`, was
+stopped by an index out of bounds: `before` on stdout, `Error: index out of
+bounds` on stderr, exit 1 (`src/trap.almd`). So the absence of `Abort` in a
+grant does not say the code cannot stop the program, and the absence of
+`IO.stderr` does not say nothing is written there.
+
+```sh
+cd sentences/almide/abort && almide check src/main.almd                  # three functions, the two with a trap not among them
+cd sentences/almide/abort && almide run src/trap.almd --target wasm; echo "exit=$?"
+cd sentences/deno && deno run --no-prompt stop.ts throw; deno run --no-prompt stop.ts exit
+cd who/node-stop && npm i --install-links --ignore-scripts && npx lavamoat app.js --writeAutoPolicy
+```
+
 ### Commands
 
 ```sh
