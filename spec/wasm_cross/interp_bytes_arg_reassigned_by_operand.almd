@@ -8,7 +8,12 @@ fn put(mut out: Bytes, src: Bytes, i: Int) -> Int = {
   1
 }
 
-fn main() -> Unit = {
+fn touch(mut b: Bytes) -> Int = {
+  bytes.put_u8(b, 0, 9)
+  1
+}
+
+effect fn main() -> Result[Unit, String] = {
   var src = bytes.from_list([1])
   let got = pick(src, {
     src = bytes.from_list([9])
@@ -49,4 +54,15 @@ fn main() -> Unit = {
     1
   })
   println("mutated in place by the operand: ${g6} ${bytes.to_list(s6)}")
+  var s7 = bytes.from_list([1])
+  let g7 = pick(s7, touch(s7))
+  println("written through a mut fn:        ${g7} ${bytes.to_list(s7)}")
+  var s8 = bytes.from_list([1])
+  let w = () => {
+    bytes.put_u8(s8, 0, 9)
+    1
+  }
+  let g8 = pick(s8, w())
+  println("written by a closure it calls:   ${g8} ${bytes.to_list(s8)}")
+  ok(())
 }

@@ -19,6 +19,8 @@ var gx = [0]
 
 var seen = 0
 
+var ticks = 0
+
 fn put(mut out: Bytes, at: Int, v: Int) -> Int = {
   bytes.put_u16_le(out, at, v)
   at + 2
@@ -56,6 +58,11 @@ effect fn put_e(mut out: Bytes, at: Int, v: Int) -> Result[Int, String] = {
 
 fn upd(mut h: Holder) -> Unit = {
   h.n = put(h.buf, 0, 772)
+}
+
+fn tick() -> Int = {
+  ticks = ticks + 1
+  ticks
 }
 
 fn apply(f: () -> Int) -> Int = f()
@@ -252,5 +259,11 @@ effect fn main() -> Result[Unit, String] = {
     put(z.buf, 2, 772)
   }
   println("two writing operands, in order:       ${z.n} ${bytes.to_list(z.buf)} ${seen}")
+  var slots = [0, 0, 0]
+  slots[tick()] = tick() * 10
+  println("the index runs before the value:      ${slots}")
+  var named: Map[String, Int] = ["z": 0]
+  named["k${tick()}"] = tick()
+  println("the key runs before the value:        ${map.get(named, "k3") ?? -1} ${map.len(named)}")
   ok(())
 }
