@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D13 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D14 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D13 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D14 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -282,6 +282,26 @@ Not ruled by D13: the spelling; whether the list for tests starts from the progr
 
 **Cost.** Two lists to keep, and a second thing for the command of D4 to write.
 
+### D14 — a grant of kinds equals what is reached; a kind nothing uses is refused (○ 2026-12-06)
+
+The kinds a grant lists are exactly the kinds reached by what it is written for: the program, a package, or the tests. A kind that is reached and not granted is refused, as before. A kind that is granted and not reached is refused as well, with the line to remove.
+
+```toml
+[permissions]
+allow = ["IO.stdout", "Net.fetch", "FS.write"]   # the program prints, and nothing else:
+fs    = ["./out"]                                 # refused until `Net.fetch` and `FS.write` are removed
+```
+
+- **The place lists are not judged for this.** A place can be computed when it is used (D9), so the build cannot say that an entry of a list is unused. A place list whose kind is not granted goes with the kind.
+- **The command of D4 removes as it adds**: it writes the line the build found, in either direction, and the change is read as a diff.
+- **A change in what a dependency reaches is refused in both directions.** After an update that reaches more, the grant is too narrow; after one that reaches less, it is too wide. Either way the manifest changes before the program builds again, and the change of the manifest is the record that someone accepted it.
+
+Not ruled by D14: a kind reached when the program is built for one target and not for another; whether ADR-0026 D3's summary of a dependency in the lock is still wanted beside an exact grant (what is left of Open 11).
+
+**Why.** A grant nothing uses is what a later version uses in silence. Run on the per-package tool: a package is updated so that its function starts a command; under the policy generated for the earlier version the update is refused, and under a policy that had been left wider the command is started with nothing in the policy changed. With grants exact, the difference between two versions of a manifest is the difference in what the program can do, and every line of it is real: the reason D6 gave for not writing a grant the artifact cannot use. None of the tools run says anything of a grant that is wider than the program (the 0.70.2 release, the per-package tool, a runtime's flags).
+
+**Cost.** Work in the safe direction: a program that comes to do less is refused until its lines are removed. The effect on how often a model completes a modification is measured with D12's condition, and D14 falls with D12 if that measure falls on its account.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -292,6 +312,7 @@ Not ruled by D13: the spelling; whether the list for tests starts from the progr
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **A grant may be wider than what is reached** (today, and every tool run). Rejected by D14.
 - **One list for the program and its tests** (today). Rejected by D13: what a test needs becomes what the program may do.
 - **A project with no `[permissions]` is not checked, its dependencies included** (today). Rejected by D11 for the dependencies, and by D12 for the project's own code where there is a manifest.
 - **A stock artifact holds nothing of the manifest, and the runtime's grant is the bound**; the toolchain writes out the grant to pass. Rejected by D10: the bound would be the choice of whoever runs the artifact. Writing out a grant for the runtime is not excluded by D10 and is the rest of Open 17.
@@ -319,13 +340,13 @@ Each is a question for the owner. The order is the order they are put.
 2. **A dependency of a dependency**: ruled, D5. What stays open is listed there.
 3. **Places**: ruled, D2. What stays open is listed there.
 4. **The same keys for a dependency**: ruled, D2.
-5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file").
+5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file"). Measured on a runtime that has them: with every host allowed and one excepted, the excepted host is refused by its address, by a name that resolves to it, and at the end of a redirect.
 6. **Foreign code**: ruled, D7. What stays open is listed there.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function. That the tests as a whole have a list of their own, in the manifest, is ruled: D13.
 9. **A project with no `[permissions]`**: ruled, D11 (its dependencies) and D12 (its own code, where there is a manifest). What stays open: a single file run with no manifest.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
-11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
+11. **An update that changes a dependency's reach**: that it is refused in either direction until the manifest is changed is ruled, D14 with D1 and D3. What stays open: whether the summary in the lock and the acknowledgement of ADR-0026 D3 are still wanted beside it.
 12. **`Abort` and the stderr write of a panic**: ruled, D8.
 13. **Stores**: whether naming a `kv` store and using a handle that was passed in are one capability or two, and whether a grant names stores.
 14. **The report**: a per-dependency view in `almide check --effects`, which lists the entry file's functions only. D4 rules the refusal (one per package); the listing asked for when nothing is refused is this question. Since D6, whether a package's code that the program does not reach is shown belongs here too.
@@ -345,7 +366,7 @@ D4 is withdrawn if people write past the tool. Over the same manifests: if more 
 
 D5 is withdrawn if the separate line says nothing. Over the same manifests: if more than half of the grants written for packages the application does not name equal the grant of the package that brought them in, a grant handed down would have said the same with fewer lines.
 
-D12 is withdrawn by the measurement its condition names, taken before it is implemented.
+D12 is withdrawn by the measurement its condition names, taken before it is implemented. D14 is measured with it: the arm with the table required is run with exact grants and without, and D14 is withdrawn if exactness alone lowers the rate beyond the same spread.
 
 D9 is withdrawn for a kind by one program: one in which an operation of that kind reaches a place outside the list and the check at use did not refuse it. Programs written to go round the check (a link, a redirect, a name that resolves elsewhere) are run against it before anything built on D9 is merged.
 
