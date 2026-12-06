@@ -86,31 +86,38 @@ fn within_words(n: Int) -> Int = {
   h
 }
 
+fn far_at(k: Int, n: Int) -> Int = {
+  let top = 9223372036854775807
+  let low = 0 - top - 1
+  match k {
+    0 => top,
+    1 => top - 15,
+    2 => low,
+    3 => low + 15,
+    4 => 4294967295,
+    5 => 4294967296,
+    6 => 4294967296 + n,
+    7 => 4294967296 - n,
+    8 => -4294967296,
+    9 => 2147483648,
+    _ => -2147483649,
+  }
+}
+
 fn far(n: Int) -> Int = {
   var out = fresh(n, 29)
   let src = fresh(n, 31)
-  let top = 9223372036854775807
-  let low = 0 - top - 1
   var h = 13
-  for p in [
-    top,
-    top - 15,
-    low,
-    low + 15,
-    4294967295,
-    4294967296,
-    4294967296 + n,
-    4294967296 - n,
-    -4294967296,
-    2147483648,
-    -2147483649
-  ] {
+  var k = 0
+  while k < 11 {
+    let p = far_at(k, n)
     bytes.copy_from(out, src, p, 0, 16)
     bytes.copy_from(out, src, 0, p, 16)
     bytes.copy_from(out, src, p, p, 8)
     bytes.copy_within(out, p, p + 16, 0)
     bytes.copy_within(out, p, p + 8, p)
     h = mix(h, digest(out))
+    k = k + 1
   }
   h
 }

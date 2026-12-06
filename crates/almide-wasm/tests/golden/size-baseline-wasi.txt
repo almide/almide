@@ -51,7 +51,7 @@
 3991	spec/wasm_cross/bytes_clear_mut_param.almd
 7240	spec/wasm_cross/bytes_copy_from_negative_len.almd
 19240	spec/wasm_cross/bytes_copy_literal_length.almd
-13857	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
+13882	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 6129	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 11624	spec/wasm_cross/bytes_cursor_read_domain.almd
 9425	spec/wasm_cross/bytes_display.almd
