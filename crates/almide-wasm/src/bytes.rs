@@ -652,66 +652,73 @@ impl Emitter<'_> {
                         },
                         l as u64,
                     );
-                    i.else_();
+                    if l > 1 {
+                        i.else_();
+                    }
                 }
-                // in-range offsets? (usize-wrap: negative = huge = miss)
-                i.local_get(hdo).i64_const(0).i64_ge_s();
-                i.local_get(hdo);
-                i.local_get(dh).i32_load(len_memarg()).i64_extend_i32_u();
-                i.i64_lt_s().i32_and();
-                i.local_get(hso).i64_const(0).i64_ge_s().i32_and();
-                i.local_get(hso);
-                i.local_get(sh).i32_load(len_memarg()).i64_extend_i32_u();
-                i.i64_lt_s().i32_and();
-                i.local_get(hn).i64_const(0).i64_ge_s().i32_and();
-                i.if_(BlockType::Empty);
-                // len = min(n, dst_rem, src_rem) — select(v1,v2,cond) =
-                // cond ? v1 : v2, so the REMAINDER is v1 under n > rem.
-                i.local_get(dh)
-                    .i32_load(len_memarg())
-                    .local_get(hdo)
-                    .i32_wrap_i64()
-                    .i32_sub();
-                i.local_get(hn).i32_wrap_i64();
-                i.local_get(hn).i32_wrap_i64();
-                i.local_get(dh)
-                    .i32_load(len_memarg())
-                    .local_get(hdo)
-                    .i32_wrap_i64()
-                    .i32_sub();
-                i.i32_gt_u().select();
-                i.local_set(hl);
-                i.local_get(sh)
-                    .i32_load(len_memarg())
-                    .local_get(hso)
-                    .i32_wrap_i64()
-                    .i32_sub();
-                i.local_get(hl);
-                i.local_get(hl);
-                i.local_get(sh)
-                    .i32_load(len_memarg())
-                    .local_get(hso)
-                    .i32_wrap_i64()
-                    .i32_sub();
-                i.i32_gt_u().select();
-                i.local_set(hl);
-                // #5014: the source block is not read again, so its hold
-                // becomes the source window's start (block + offset).
-                i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add().local_set(sh);
-                crate::bytes_copy::emit_exact_copy(
-                    &mut i,
-                    &|i| {
+                if fixed != Some(1) {
+                    // in-range offsets? (usize-wrap: negative = huge = miss)
+                    i.local_get(hdo).i64_const(0).i64_ge_s();
+                    i.local_get(hdo);
+                    i.local_get(dh).i32_load(len_memarg()).i64_extend_i32_u();
+                    i.i64_lt_s().i32_and();
+                    i.local_get(hso).i64_const(0).i64_ge_s().i32_and();
+                    i.local_get(hso);
+                    i.local_get(sh).i32_load(len_memarg()).i64_extend_i32_u();
+                    i.i64_lt_s().i32_and();
+                    i.local_get(hn).i64_const(0).i64_ge_s().i32_and();
+                    i.if_(BlockType::Empty);
+                    // len = min(n, dst_rem, src_rem) — select(v1,v2,cond) =
+                    // cond ? v1 : v2, so the REMAINDER is v1 under n > rem.
+                    i.local_get(dh)
+                        .i32_load(len_memarg())
+                        .local_get(hdo)
+                        .i32_wrap_i64()
+                        .i32_sub();
+                    i.local_get(hn).i32_wrap_i64();
+                    i.local_get(hn).i32_wrap_i64();
+                    i.local_get(dh)
+                        .i32_load(len_memarg())
+                        .local_get(hdo)
+                        .i32_wrap_i64()
+                        .i32_sub();
+                    i.i32_gt_u().select();
+                    i.local_set(hl);
+                    i.local_get(sh)
+                        .i32_load(len_memarg())
+                        .local_get(hso)
+                        .i32_wrap_i64()
+                        .i32_sub();
+                    i.local_get(hl);
+                    i.local_get(hl);
+                    i.local_get(sh)
+                        .i32_load(len_memarg())
+                        .local_get(hso)
+                        .i32_wrap_i64()
+                        .i32_sub();
+                    i.i32_gt_u().select();
+                    i.local_set(hl);
+                    // #5014: the source block is not read again, so its hold
+                    // becomes the source window's start (block + offset).
+                    i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add().local_set(sh);
+                    let to = |i: &mut wasm_encoder::InstructionSink<'_>| {
                         i.local_get(dh).local_get(hdo).i32_wrap_i64().i32_add();
-                    },
-                    &|i| {
+                    };
+                    let from = |i: &mut wasm_encoder::InstructionSink<'_>| {
                         i.local_get(sh);
-                    },
-                    &|i| {
+                    };
+                    let count = |i: &mut wasm_encoder::InstructionSink<'_>| {
                         i.local_get(hl);
-                    },
-                    self.work.helper(crate::work::Helper::WindowMove),
-                );
-                i.end();
+                    };
+                    match fixed {
+                        Some(l) => crate::bytes_copy::emit_short_copy(&mut i, &to, &from, &count, l as u64),
+                        None => {
+                            let long = self.work.helper(crate::work::Helper::WindowMove);
+                            crate::bytes_copy::emit_exact_copy(&mut i, &to, &from, &count, long);
+                        }
+                    }
+                    i.end();
+                }
                 if fixed.is_some() {
                     i.end();
                 }

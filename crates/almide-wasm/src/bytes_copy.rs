@@ -71,6 +71,30 @@ type Push<'a> = &'a dyn Fn(&mut InstructionSink<'_>);
 /// times. The caller has already established that both windows lie inside
 /// their payloads. `long` is the module's window move (`Helper::WindowMove`).
 pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, len: Push<'_>, long: u32) {
+    len(i);
+    i.i32_const(INLINE_MAX).i32_le_u().if_(BlockType::Empty);
+    emit_short_copy(i, dst, src, len, INLINE_MAX as u64 + 1);
+    i.else_();
+    // The two payload addresses and the count, for either long arm.
+    let window = |i: &mut InstructionSink<'_>| {
+        dst(i);
+        i.i32_const(PAYLOAD as i32).i32_add();
+        src(i);
+        i.i32_const(PAYLOAD as i32).i32_add();
+        len(i);
+    };
+    len(i);
+    i.i32_const(VECTOR_MAX as i32).i32_le_u().if_(BlockType::Empty);
+    window(i);
+    i.call(long);
+    i.else_();
+    window(i);
+    i.memory_copy(0, 0);
+    i.end();
+    i.end();
+}
+
+pub(crate) fn emit_short_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: Push<'_>, len: Push<'_>, below: u64) {
     // Two `w`-byte moves: `[+0, +w)` and `[+n - w, +n)`. Both loads first.
     let two_moves = |i: &mut InstructionSink<'_>, w: u64| {
         let (head, tail) = (at(PAYLOAD), at(PAYLOAD - w));
@@ -93,63 +117,47 @@ pub(crate) fn emit_exact_copy(i: &mut InstructionSink<'_>, dst: Push<'_>, src: P
             i.i32_load(tail).i32_store(tail).i32_store(head);
         }
     };
-    len(i);
-    i.i32_const(INLINE_MAX).i32_le_u().if_(BlockType::Empty);
-    {
+    if below > 8 {
         len(i);
         i.i32_const(8).i32_ge_u().if_(BlockType::Empty);
         two_moves(i, 8);
         i.else_();
-        {
-            len(i);
-            i.i32_const(4).i32_ge_u().if_(BlockType::Empty);
-            two_moves(i, 4);
-            i.else_();
-            {
-                // 1..=3 bytes: first, middle, last. `n == 0` skips.
-                len(i);
-                i.if_(BlockType::Empty);
-                let (first, last) = (at(PAYLOAD), at(PAYLOAD - 1));
-                dst(i);
-                src(i);
-                i.i32_load8_u(first);
-                dst(i);
-                len(i);
-                i.i32_const(1).i32_shr_u().i32_add();
-                src(i);
-                len(i);
-                i.i32_const(1).i32_shr_u().i32_add().i32_load8_u(first);
-                dst(i);
-                len(i);
-                i.i32_add();
-                src(i);
-                len(i);
-                i.i32_add().i32_load8_u(last);
-                i.i32_store8(last).i32_store8(first).i32_store8(first);
-                i.end();
-            }
-            i.end();
-        }
+    }
+    if below > 4 {
+        len(i);
+        i.i32_const(4).i32_ge_u().if_(BlockType::Empty);
+        two_moves(i, 4);
+        i.else_();
+    }
+    if below > 1 {
+        // 1..=3 bytes: first, middle, last. `n == 0` skips.
+        len(i);
+        i.if_(BlockType::Empty);
+        let (first, last) = (at(PAYLOAD), at(PAYLOAD - 1));
+        dst(i);
+        src(i);
+        i.i32_load8_u(first);
+        dst(i);
+        len(i);
+        i.i32_const(1).i32_shr_u().i32_add();
+        src(i);
+        len(i);
+        i.i32_const(1).i32_shr_u().i32_add().i32_load8_u(first);
+        dst(i);
+        len(i);
+        i.i32_add();
+        src(i);
+        len(i);
+        i.i32_add().i32_load8_u(last);
+        i.i32_store8(last).i32_store8(first).i32_store8(first);
         i.end();
     }
-    i.else_();
-    // The two payload addresses and the count, for either long arm.
-    let window = |i: &mut InstructionSink<'_>| {
-        dst(i);
-        i.i32_const(PAYLOAD as i32).i32_add();
-        src(i);
-        i.i32_const(PAYLOAD as i32).i32_add();
-        len(i);
-    };
-    len(i);
-    i.i32_const(VECTOR_MAX as i32).i32_le_u().if_(BlockType::Empty);
-    window(i);
-    i.call(long);
-    i.else_();
-    window(i);
-    i.memory_copy(0, 0);
-    i.end();
-    i.end();
+    if below > 4 {
+        i.end();
+    }
+    if below > 8 {
+        i.end();
+    }
 }
 
 pub(crate) const FIXED_MAX: i64 = 16;
