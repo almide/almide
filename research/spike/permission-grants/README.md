@@ -135,7 +135,8 @@ S5 run   git             S5 run   ls
 | | Said | 2 | 8 | 3 | 2 |
 
 What Almide has that the other three do not: a refusal before the program
-runs (the fifteen kinds, and `proc`), a refusal that names the path of calls
+runs (the kinds, fourteen in the 0.70.2 release and fifteen on develop, which
+adds `KV`; and `proc`), a refusal that names the path of calls
 that reached it, a bound on one function (`@pure`: it reaches nothing), and a
 manifest whose unknown keys are refused instead of ignored.
 
@@ -154,6 +155,27 @@ where (`sentences/almide/no-place/`, and the two runtimes' flags with no value):
 | Node 26.13.1 | `--allow-fs-read` takes a value; every path is spelled `--allow-fs-read=*`. Written with no value, the flag takes the next argument (the script) as its value. |
 | wasmtime 50.0.1 | Each directory is passed by `--dir`; there is no flag for all of them. |
 | Spin (docs) | With no `allowed_outbound_hosts` a component reaches no host; every host is spelled `"*://*:*"`. |
+
+### Native code
+
+What a permission says of code the tool cannot see into. In Almide a
+dependency brings a native function that returns a number and touches nothing
+(`who/almide-native/`); in Deno a script reads an environment variable through
+the C library (`sentences/deno/ffi.ts`).
+
+| Tool | Native code |
+|---|---|
+| Almide 0.70.2 | Two statements. `native = ["nat"]` lets the package bring the code: without it `check` passes and `build` is refused once, for the package, with the line to write. And every function that reaches the native function is charged with every kind: with `allow = ["IO.stdout"]` and `native = ["nat"]`, `main` is refused for 13 kinds, and the two functions of `nat` with it (39 lines). With all fourteen leaves in `allow` the check passes, and that `allow` is the bound of the application's own code too. |
+| Deno 2.9.8 | One flag of its own. With no flag: `Requires ffi access`. With `--allow-ffi` alone the variable is read through the library, and `Deno.env.get` on the same variable is still refused. |
+
+The every-kind list also goes stale: the release rejects `KV` in `allow` as
+an unknown capability, and develop requires it of a project that lists every
+leaf (the dialect entry of 2026-12-03).
+
+```sh
+cd who/almide-native/app && almide check src/main.almd                   # 13 kinds for `main`
+cd sentences/deno && PROBE_SECRET=s3 deno run --no-prompt --allow-ffi ffi.ts
+```
 
 ### Commands
 
