@@ -139,7 +139,7 @@
 69200	spec/wasm_cross/compound_repr_interp.almd
 69536	spec/wasm_cross/compound_repr_records_interp.almd
 68016	spec/wasm_cross/compound_repr_recursive_interp.almd
-1	spec/wasm_cross/condition_and_chain_branches.almd
+67104	spec/wasm_cross/condition_and_chain_branches.almd
 66080	spec/wasm_cross/cons_map_rebuild_swap.almd
 66432	spec/wasm_cross/const_fold_nonfinite_float.almd
 65968	spec/wasm_cross/container_alias_return.almd
