@@ -182,6 +182,19 @@ impl Emitter<'_> {
         if self.region_repair.is_some() {
             return unsup("guard-in-region-arm");
         }
+        let mut tests = Vec::new();
+        if scalar_literal(else_) {
+            crate::equal_run::flatten(cond, &mut tests);
+        } else {
+            tests.push(cond);
+        }
+        for test in tests {
+            self.lower_guard_test(test, else_)?;
+        }
+        Ok(())
+    }
+
+    fn lower_guard_test(&mut self, cond: &IrExpr, else_: &IrExpr) -> Result<(), EmitError> {
         self.lower(cond, Some(BOOL))?;
         self.f.instructions().i32_eqz().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
@@ -731,6 +744,16 @@ impl Emitter<'_> {
                 Ok(())
                 }
 
+}
+
+fn scalar_literal(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::Unit | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. } => true,
+        IrExprKind::UnOp { operand, .. } => {
+            matches!(operand.kind, IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. })
+        }
+        _ => false,
+    }
 }
 
 #[path = "stmts_assign.rs"]
