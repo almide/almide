@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: run-pair.sh <before-sha> <after-sha> <json list of fixture paths> <out dir>
 #
-# Builds the compiler at two commits, compiles each listed fixture (its source as of <after>)
+# Builds the compiler at two commits (each with the Rust toolchain its own CI named), compiles each listed fixture (its source as of <after>)
 # to wasm with both, runs every module on wasmtime, and runs the fixture natively with the
 # <after> compiler. A step that fails is recorded with its exit code and its log, and the
 # script goes on to the next one: no fixture and no side is dropped silently.
@@ -16,16 +16,21 @@ for side in before after; do
   sha="${!side}"
   wt="$root/wt-$side"
   git worktree add --detach "$wt" "$sha" > "$out/worktree-$side.log" 2>&1
+  # Each compiler is built with the toolchain its own CI named at that commit.
+  tc="$(sed -n 's/^  RUST_TOOLCHAIN: *"\{0,1\}\([0-9][0-9.]*\)"\{0,1\}.*/\1/p' "$wt/.github/workflows/ci.yml" 2>/dev/null | head -n 1)"
+  if [ -n "$tc" ] && rustup toolchain install "$tc" --profile minimal > "$out/toolchain-$side.log" 2>&1; then
+    echo "$tc" > "$out/toolchain-$side.txt"
+  else
+    tc="$(rustup show active-toolchain | cut -d' ' -f1)"; echo "$tc (the default: the commit names none, or its install failed)" > "$out/toolchain-$side.txt"
+  fi
+  eval "tc_$side=\$tc"
   t0=$(date +%s)
-  ( cd "$wt" && cargo build --release ) > "$out/build-$side.log" 2>&1
+  ( cd "$wt" && cargo "+$tc" build --release ) > "$out/build-$side.log" 2>&1
   echo $? > "$out/build-$side.code"
+  rustc "+$tc" --version > "$out/rustc-$side.txt" 2>&1
   echo $(( $(date +%s) - t0 )) > "$out/build-$side.seconds"
-  # The emitter the history replay uses, where the tree at that commit has it.
-  ( cd "$wt" && cargo build --release -p almide-wasm --example emit_structural_bundle ) > "$out/build-emitter-$side.log" 2>&1
-  echo $? > "$out/build-emitter-$side.code"
   tail -n 40 "$out/build-$side.log" > "$out/build-$side.tail.log"
-  tail -n 40 "$out/build-emitter-$side.log" > "$out/build-emitter-$side.tail.log"
-  rm -f "$out/build-$side.log" "$out/build-emitter-$side.log"
+  rm -f "$out/build-$side.log"
   df -h / | tail -1 > "$out/disk-after-$side.txt"
 done
 
@@ -46,19 +51,10 @@ echo "$fixtures" | jq -r '.[]' | while read -r f; do
     fi
     ( cd "$d" && timeout 600 "$bin" run source.almd --target wasm ) > "$d/$side.embedded.out" 2> "$d/$side.embedded.err"
     echo $? > "$d/$side.embedded.code"
-    emitter="$wt/target/release/examples/emit_structural_bundle"
-    if [ -x "$emitter" ]; then
-      ( cd "$d" && timeout 600 "$emitter" source.almd --anchors "$side.anchors" ) > "$d/$side.bundle" 2> "$d/$side.emitter.err"
-      echo $? > "$d/$side.emitter.code"
-      if [ -f "$d/$side.anchors.wasm" ]; then
-        sha256sum "$d/$side.anchors.wasm" > "$d/$side.anchors.wasm.sha256"
-        timeout 120 wasmtime run "$d/$side.anchors.wasm" > "$d/$side.anchors.out" 2> "$d/$side.anchors.err"; echo $? > "$d/$side.anchors.code"
-      fi
-    fi
   done
   bin="$root/wt-after/target/release/almide"
   if [ -x "$bin" ]; then
-    ( cd "$d" && timeout 900 "$bin" run source.almd ) > "$d/after.native.out" 2> "$d/after.native.err"; echo $? > "$d/after.native.code"
+    ( cd "$d" && RUSTUP_TOOLCHAIN="$tc_after" timeout 900 "$bin" run source.almd ) > "$d/after.native.out" 2> "$d/after.native.err"; echo $? > "$d/after.native.code"
   fi
 done
 exit 0

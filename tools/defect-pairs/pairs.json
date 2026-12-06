@@ -4,7 +4,8 @@
   "group": "main",
   "before": "87d86f736fbd3bb716fb5a15e5201a7c5494877f",
   "after": "d7288a6b79745dd54af97bd5fba68f0a28d63ee3",
-  "commits": 10,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    1688,
    1689
@@ -17,9 +18,10 @@
  {
   "pr": 1833,
   "group": "main",
-  "before": "84de34b62ef0292da1d0c4f4a9707224717c45e4",
+  "before": "2ee842844f7d9189268f7d0c5142ff164e095a97",
   "after": "c9e69f3b1629df1a69e36671f3253189b3895a65",
-  "commits": 7,
+  "method": "rebase",
+  "interleaved": 3,
   "issues": [
    1826
   ],
@@ -32,7 +34,8 @@
   "group": "main",
   "before": "4fd5fe8faecb200f12fe5d3c799650b78a134786",
   "after": "a07624c537c6f7be19de5275eaac78eb23a262d8",
-  "commits": 5,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    1906
   ],
@@ -45,7 +48,8 @@
   "group": "main",
   "before": "365792c2cc5b5334fdaf83fa77964c0fa7261a8a",
   "after": "80ce76d6cea6158d34e840ede7a35e117058b1d9",
-  "commits": 2,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    1919
   ],
@@ -58,7 +62,8 @@
   "group": "main",
   "before": "5975c19b6e757569a098a65bdeb335691898b82c",
   "after": "1acc82bc45287edd0cca529736dfc30ae158ffef",
-  "commits": 1,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    1942
   ],
@@ -71,7 +76,8 @@
   "group": "main",
   "before": "9a284303b875a4c05ba7b101127dd9aaaff2c44f",
   "after": "6e0aeac4ad2fb8d708f1b2f40e5be6f0cf080262",
-  "commits": 2,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    1967,
    1968
@@ -86,7 +92,8 @@
   "group": "main",
   "before": "c93c532ea518353e2d2e12677ade2362ac791fac",
   "after": "70082769385381c31bc31e13a1b397ef8eb931a0",
-  "commits": 1,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    1978
   ],
@@ -99,7 +106,8 @@
   "group": "main",
   "before": "112df3ed83d7ed6ac1ebe6f16f3066d5b824cbe9",
   "after": "e7e9e8709616cfb09ed65e68c946972eed0f59cc",
-  "commits": 3,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2154
   ],
@@ -112,7 +120,8 @@
   "group": "main",
   "before": "e7e9e8709616cfb09ed65e68c946972eed0f59cc",
   "after": "30fa1d59ea0ca9a089cd61f39b329d3871fe5684",
-  "commits": 3,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2167
   ],
@@ -125,7 +134,8 @@
   "group": "main",
   "before": "30fa1d59ea0ca9a089cd61f39b329d3871fe5684",
   "after": "e8b180227023e95d7082145c62f916a60901d57a",
-  "commits": 2,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2172
   ],
@@ -138,7 +148,8 @@
   "group": "main",
   "before": "120397afc309bc33ae0f5dfc94e4f4d4e267fe06",
   "after": "79abdf7f126773600282ad6f6403733bcd7a987f",
-  "commits": 7,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2317
   ],
@@ -152,7 +163,8 @@
   "group": "main",
   "before": "55fb5f14bd1669b8a4e3a0f5dca86d980d257a76",
   "after": "7da2ad1175dfec6784943dc48a7d2722ceb3a5b7",
-  "commits": 22,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2465
   ],
@@ -166,7 +178,8 @@
   "group": "main",
   "before": "d377ed2282ebb3488ecb12b46c7e850edb8509c9",
   "after": "1bc2c447bf576c3ae1b06e9168af3b4dd37fdf6c",
-  "commits": 76,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2466
   ],
@@ -179,7 +192,8 @@
   "group": "main",
   "before": "9b99eb7b81e83a2d8b1e9173b49d7c3d54c9e0a8",
   "after": "101e02d115931991ba2bfe718198aed8f7070cb2",
-  "commits": 13,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2509
   ],
@@ -192,7 +206,8 @@
   "group": "main",
   "before": "4ecd83ecc9193dcd7afd8d2b6b713abb56d81c69",
   "after": "d6dd6dc49b1b573f8be8e11276ddb27d60914185",
-  "commits": 4,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2521
   ],
@@ -205,7 +220,8 @@
   "group": "main",
   "before": "46d3f90fad0f0df66c74e643c4a6b7aa7ae140a8",
   "after": "31b0b0af08863f11042feb005ff6b2d57c012307",
-  "commits": 4,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2614
   ],
@@ -218,7 +234,8 @@
   "group": "main",
   "before": "31b0b0af08863f11042feb005ff6b2d57c012307",
   "after": "c8de7b0b4b82abf9523ac60d3d2b50a250f89fc8",
-  "commits": 3,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2616
   ],
@@ -231,7 +248,8 @@
   "group": "main",
   "before": "e8599f8a3643e3a17f17749d8322949ea3202693",
   "after": "042076afac1a36dc3214142b3c50aa03af1319d6",
-  "commits": 4,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2655
   ],
@@ -244,7 +262,8 @@
   "group": "main",
   "before": "707f682c666818f805afa1def2e871351cef0ac4",
   "after": "cfa3edcfc8151317c020d56ece48d5f86b59ed3d",
-  "commits": 5,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2658
   ],
@@ -257,7 +276,8 @@
   "group": "main",
   "before": "a8cf7d849bea72311f63367151388e06efba6245",
   "after": "c67f4e052a7d6aae4715df2f8a5df47f743aff0a",
-  "commits": 3,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2677
   ],
@@ -270,7 +290,8 @@
   "group": "main",
   "before": "c67f4e052a7d6aae4715df2f8a5df47f743aff0a",
   "after": "8e03a964cbb80b8c5954ca78eeca54a2b937091c",
-  "commits": 3,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2679
   ],
@@ -283,7 +304,8 @@
   "group": "main",
   "before": "b4858aae65945b4944228980e59d1480ab799aa4",
   "after": "a700b40eb74fcba8a4d45e1adc7ec2c066c520ec",
-  "commits": 22,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2782
   ],
@@ -296,7 +318,8 @@
   "group": "main",
   "before": "d70c0d7cdbcdce86046ffff2cf31f3cb774b5069",
   "after": "eb9ce5b0be46e3f993c21ab3131853e0d54106d7",
-  "commits": 2,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2803
   ],
@@ -309,7 +332,8 @@
   "group": "main",
   "before": "b3ce9c8010a017ccfbc6db0aa6796a2f0f1fbf11",
   "after": "47f1ba069b93f4c5b23bdea6f081617eb6e5e6e0",
-  "commits": 19,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2813
   ],
@@ -322,7 +346,8 @@
   "group": "main",
   "before": "06494e80511b7e4a68321094afa291742be6fbdd",
   "after": "91ea4699800288ab441e949d3ca71e7095b834cd",
-  "commits": 3,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2879
   ],
@@ -335,7 +360,8 @@
   "group": "main",
   "before": "96f669678ec09815a9e131e3763ad9d5910ea213",
   "after": "04c5515690028c694697779d66014179c374a475",
-  "commits": 47,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2890,
    2893
@@ -353,7 +379,8 @@
   "group": "main",
   "before": "1278acacccd430f2e93d34e7e128580452992dc9",
   "after": "149f744a0314fad9c0030943f8e7f96241dfca11",
-  "commits": 5,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2931
   ],
@@ -366,7 +393,8 @@
   "group": "main",
   "before": "53ece6994c4f0d1f1cb2103d43ca2784294736dd",
   "after": "b433d3c8f874823266944df4acd53a5700bfe5d7",
-  "commits": 51,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    2949,
    2951,
@@ -382,7 +410,8 @@
   "group": "main",
   "before": "685293d86ef4dfa4d09690ed939510c42b7ce2f3",
   "after": "fb04e14111fee15e4ea286949ece678522d266e4",
-  "commits": 51,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    3092,
    3101,
@@ -400,7 +429,8 @@
   "group": "main",
   "before": "97dc9a0bf9cdf6c5553ae3ca1e1de2311a044cb3",
   "after": "3af2e15a39c47aafad256d420d2ed1e791d29878",
-  "commits": 34,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    3148,
    3154
@@ -416,7 +446,8 @@
   "group": "main",
   "before": "8343ec39b978e45bd76bee694b3804e003ed39de",
   "after": "2136b98b809a992403e5579a7d91b55d69f9a13b",
-  "commits": 7,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    3187
   ],
@@ -430,7 +461,8 @@
   "group": "main",
   "before": "25d0a867914641e1e372de32b047f0007ae41968",
   "after": "3f1742527c02dac8534af3154aad77f06104a989",
-  "commits": 51,
+  "method": "rebase",
+  "interleaved": 0,
   "issues": [
    3342
   ],
@@ -441,9 +473,10 @@
  {
   "pr": 4182,
   "group": "main",
-  "before": "249da78ceb073230b9767a83ddcdb8145f95ce92",
+  "before": "e853bea681cb632d4f130c427800b0f17563b70e",
   "after": "926542089f1b60f25ae94a71bbfa925cbb231fd6",
-  "commits": 46,
+  "method": "merge commit",
+  "interleaved": 0,
   "issues": [
    4138
   ],
@@ -454,9 +487,10 @@
  {
   "pr": 4276,
   "group": "main",
-  "before": "3765064ab27e212b4050515bbc4a99f7fe83adf5",
+  "before": "3d7a1ab703cf7767fd310ed0095d333ee5f89827",
   "after": "7deba3f059578818c7bcc495160137bc03f50ffa",
-  "commits": 830,
+  "method": "merge commit",
+  "interleaved": 0,
   "issues": [
    4274
   ],
@@ -467,9 +501,10 @@
  {
   "pr": 4393,
   "group": "pilot",
-  "before": "3363b22cca6b28b16f2e10d907b177c7828464fc",
+  "before": "b20b7c9ab76d500d6967aeb26fe3ff5e7c5dd721",
   "after": "9a95b28519b90ae535dc9918bfed04805dc4675c",
-  "commits": 868,
+  "method": "merge commit",
+  "interleaved": 0,
   "issues": [
    4351
   ],
@@ -480,9 +515,10 @@
  {
   "pr": 4439,
   "group": "pilot",
-  "before": "3d7a1ab703cf7767fd310ed0095d333ee5f89827",
+  "before": "921c5ffb6596c0ba7c8ca8b2a5f5c0c2cc9b5a9e",
   "after": "b7305c9e7d8cced45c1960cd1d8affcbf2af01df",
-  "commits": 40,
+  "method": "merge commit",
+  "interleaved": 0,
   "issues": [
    4419
   ],
@@ -493,9 +529,10 @@
  {
   "pr": 4540,
   "group": "pilot",
-  "before": "0725db8148b00dded146e1327c78fc4a48af25dd",
+  "before": "8ea826285e4b839c89434df8f4fa2cbfd872f7ec",
   "after": "9848743e915adab7bb6832be5e99cf8bb5caa4bc",
-  "commits": 12,
+  "method": "merge commit",
+  "interleaved": 0,
   "issues": [
    4538
   ],
@@ -511,9 +548,10 @@
  {
   "pr": 4672,
   "group": "pilot",
-  "before": "d0b28b1a41a3057752b35eef803bcb6136dad8b1",
+  "before": "2e7fa21dd6627083b6749caa36b908f490a3a0ad",
   "after": "19960d4915e8c294a9d2f160f764c5914168abe0",
-  "commits": 10,
+  "method": "merge commit",
+  "interleaved": 0,
   "issues": [
    4668
   ],
@@ -524,9 +562,10 @@
  {
   "pr": 4977,
   "group": "pilot",
-  "before": "ceb96874bc9ce4ad4c1aab8b4d4719a5914aefc2",
+  "before": "6f00290fe938fb570d8e94829575ab674593f6ff",
   "after": "98fa70023712efcc78b87809f9c8cdec096d3d67",
-  "commits": 5,
+  "method": "merge commit",
+  "interleaved": 0,
   "issues": [
    4976
   ],

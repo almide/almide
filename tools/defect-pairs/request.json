@@ -1,1 +1,1 @@
-{"group": "pilot"}
+{"groups": ["main", "pilot"], "conditions_sha256": "4dbe7c52f47c712482f24cb373d63040a3552682e838adc0d4b6d16a206e0233"}
