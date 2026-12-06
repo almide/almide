@@ -1,0 +1,8 @@
+import http
+
+// what the application asks for
+fn upper(s: String) -> String = string.to_upper(s)
+
+// never called by `app` or `app-granted`; called by `app-calls`
+effect fn fetch_status() -> Result[String, String] =
+  http.get("http://127.0.0.1:18081/")

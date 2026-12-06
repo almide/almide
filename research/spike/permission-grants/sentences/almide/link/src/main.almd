@@ -1,0 +1,14 @@
+// A place reached on the program's behalf: what a link or a `..` resolves to.
+// Before running: ln -s ../secret.txt data/link
+import fs
+
+fn show(r: Result[String, String]) -> String = match r {
+  ok(s) => "ok: " + string.trim(s),
+  err(e) => "refused: ${e}",
+}
+
+effect fn main() -> Unit = {
+  println("read data/a.txt          " + show(fs.read_text("data/a.txt")))
+  println("read data/link           " + show(fs.read_text("data/link")))
+  println("read data/../secret.txt  " + show(fs.read_text("data/../secret.txt")))
+}

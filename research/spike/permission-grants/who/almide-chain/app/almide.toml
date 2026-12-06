@@ -1,0 +1,9 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+textkit = { path = "../textkit" }
+
+[permissions]
+allow = ["IO"]

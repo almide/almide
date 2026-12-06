@@ -1,0 +1,9 @@
+[package]
+name = "app_granted"
+version = "0.1.0"
+
+[dependencies]
+netkit = { path = "../netkit" }
+
+[permissions]
+allow = ["IO.stdout", "Net.fetch"]

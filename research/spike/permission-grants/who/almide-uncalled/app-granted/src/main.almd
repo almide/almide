@@ -1,0 +1,5 @@
+import netkit
+
+effect fn main() -> Unit = {
+  println(netkit.upper("hi"))
+}
