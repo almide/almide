@@ -446,8 +446,7 @@ impl Emitter<'_> {
 
     /// A unit `if` whose condition is the room test of a byte window and
     /// whose then-arm is exactly one in-place set of that window — what a
-    /// checked writer becomes once inlined (inline_calls.rs `writer_body`):
-    /// `if p >= 0 and p <= bytes.len(b) - W then bytes.__set_*(b, p, x)`.
+    /// checked writer becomes once inlined (inline_calls.rs `writer_body`).
     /// The set's own room test (`bytes_room`) asks the same question of the
     /// same block, so the arm's set may skip it: Some((b, p, W)), taken by
     /// `lower_bytes_set`, which checks its receiver and position are those
