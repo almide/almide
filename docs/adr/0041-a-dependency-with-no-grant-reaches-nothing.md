@@ -260,7 +260,7 @@ Not ruled by D12: a single file run with no manifest, which stays unchecked (wha
 
 **Why.** While the table is optional, "what is not written does not happen" is a property of the projects that chose to write it: two of the organisation's thirty. A reader who ships code without reading it reads the manifest, and that only works as a property of the language if every project has one that binds.
 
-**Cost.** Measured: of the organisation's 27 projects that write no table (29 swept), the own code of 16 reaches nothing and builds unchanged, and the own code of 11 reaches a kind and is refused until a table is written; seven of the 11 reach it through native code of their own. In this repository 217 of 236 manifests write no table, most of them test fixtures, and a fixture that only prints needs a line. This is a dialect entry, and the larger of the two that D11 and D12 make.
+**Cost.** Measured: of the organisation's 27 projects that write no table (29 swept), the own code of 16 reaches nothing and builds unchanged, and the own code of 11 reaches a kind and is refused until a table is written; six of the 11 reach it through native code of their own. In this repository 217 of 236 manifests write no table, most of them test fixtures, and a fixture that only prints needs a line. This is a dialect entry, and the larger of the two that D11 and D12 make.
 
 ## Alternatives
 
