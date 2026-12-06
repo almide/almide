@@ -1,17 +1,9 @@
 // @contract: C-244, C-267
-fn note(mut log: Bytes, tag: Int, answer: Bool) -> Bool = {
-  bytes.push(log, tag)
-  answer
-}
+var trail = 0
 
-fn digits(log: Bytes) -> Int = {
-  var out = 0
-  var i = 0
-  while i < bytes.len(log) {
-    out = out * 10 + log[i]
-    i = i + 1
-  }
-  out
+fn note(tag: Int, answer: Bool) -> Bool = {
+  trail = trail * 10 + tag
+  answer
 }
 
 fn stops_at_zero(xs: List[Int]) -> Int = {
@@ -33,30 +25,30 @@ fn divides(from: Int) -> Int = {
 }
 
 fn order_of_three(n: Int) -> Int = {
-  var log = bytes.zeros(0)
+  trail = 0
   var i = 0
-  while note(log, 1, i < n) and note(log, 2, i != 2) and note(log, 3, i * i < 30) {
+  while note(1, i < n) and note(2, i != 2) and note(3, i * i < 30) {
     i = i + 1
   }
-  digits(log) * 10 + i
+  trail * 10 + i
 }
 
 fn grouped_left(n: Int) -> Int = {
-  var log = bytes.zeros(0)
+  trail = 0
   var i = 0
-  while (note(log, 1, i < n) and note(log, 2, i != 2)) and note(log, 3, i < 1) {
+  while (note(1, i < n) and note(2, i != 2)) and note(3, i < 1) {
     i = i + 1
   }
-  digits(log) * 10 + i
+  trail * 10 + i
 }
 
 fn grouped_right(n: Int) -> Int = {
-  var log = bytes.zeros(0)
+  trail = 0
   var i = 0
-  while note(log, 1, i < n) and (note(log, 2, i != 2) and note(log, 3, i < 1)) {
+  while note(1, i < n) and (note(2, i != 2) and note(3, i < 1)) {
     i = i + 1
   }
-  digits(log) * 10 + i
+  trail * 10 + i
 }
 
 fn either_inside(xs: List[Int]) -> Int = {
@@ -137,26 +129,26 @@ fn collects(xs: List[Int]) -> List[Int] = {
 }
 
 fn one_arm_order(a: Int, b: Int) -> Int = {
-  var log = bytes.zeros(0)
+  trail = 0
   var h = 0
-  if note(log, 1, a > 0) and note(log, 2, b > 0) and note(log, 3, a < b) then {
+  if note(1, a > 0) and note(2, b > 0) and note(3, a < b) then {
     h = 5
   } else ()
-  if note(log, 4, a != b) and note(log, 5, b != 0) and note(log, 6, a / b > 1) then {
+  if note(4, a != b) and note(5, b != 0) and note(6, a / b > 1) then {
     h = h + 7
   } else ()
-  digits(log) * 100 + h
+  trail * 100 + h
 }
 
 fn with_else(a: Int, b: Int) -> Int = {
-  var log = bytes.zeros(0)
+  trail = 0
   var h = 0
-  if note(log, 1, a > 0) and note(log, 2, b > 0) then {
+  if note(1, a > 0) and note(2, b > 0) then {
     h = 5
   } else {
     h = 9
   }
-  digits(log) * 100 + h
+  trail * 100 + h
 }
 
 fn window_sum(b: Bytes, from: Int) -> Int = {
