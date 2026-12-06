@@ -1,12 +1,14 @@
-"""usage: python3 own.py <almide> <project-dir>...
+"""usage: python3 own.py <almide> [--tests] <project-dir>...
 
 What each project's OWN code reaches. For every project the manifest is given
 `[permissions] allow = []` (the directory is changed in place: run it on a
 copy), every non-test source file under src/ is checked as an entry, and the
 kinds named in the violations of the project's own functions are collected.
 A violation in a function of a dependency (its first segment is a name under
-[dependencies]) is left out. `Abort` and `IO.stderr` reached only through
-`panic` are left out as well (ADR-0041 D8).
+[dependencies]) is left out. `Abort` and `IO.stderr` reached through `panic`
+or an `assert` are left out as well (ADR-0041 D8).
+
+With --tests: what the *_test.almd files of each project reach beyond that.
 """
 import os
 import re
@@ -38,13 +40,26 @@ def dependency_names(manifest):
     return names
 
 
-def sweep(almide, project):
+SKIP_DIRS = {".git", ".almide", "target", "node_modules"}
+
+
+def source_files(project, tests):
+    """non-test sources under src/, or with tests=True every *_test.almd of the project"""
+    files = []
+    top = project if tests else os.path.join(project, "src")
+    for root, dirs, names in os.walk(top):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for n in names:
+            if n.endswith(".almd") and n.endswith("_test.almd") == tests:
+                files.append(os.path.join(root, n))
+    return files
+
+
+def sweep(almide, project, tests=False):
     manifest = os.path.join(project, "almide.toml")
     had_table = set_empty_allow(manifest)
     deps = dependency_names(manifest)
-    files = []
-    for root, _, names in os.walk(os.path.join(project, "src")):
-        files += [os.path.join(root, n) for n in names if n.endswith(".almd") and not n.endswith("_test.almd")]
+    files = source_files(project, tests)
     kinds, other_errors, checked = set(), 0, 0
     for f in sorted(files):
         try:
@@ -69,13 +84,15 @@ def sweep(almide, project):
             if m and own:
                 kind = m.group(1)
                 path = lines[i + 1] if i + 1 < len(lines) else ""
-                if kind in ("Abort", "IO.stderr") and re.search(r"→ panic \(", path):
+                if kind in ("Abort", "IO.stderr") and re.search(r"→ (panic|assert\w*) \(", path):
                     continue
                 kinds.add(kind)
     return had_table, len(files), other_errors, sorted(kinds)
 
 
 def main(almide, projects):
+    if projects and projects[0] == "--tests":
+        return tests_main(almide, projects[1:])
     rows = []
     for p in projects:
         if not os.path.isfile(os.path.join(p, "almide.toml")):
@@ -88,6 +105,25 @@ def main(almide, projects):
     none = [r for r in rows if not r[4]]
     print("projects: %d   own code reaches nothing: %d   own code reaches a kind: %d" % (
         len(rows), len(none), len(rows) - len(none)))
+
+
+def tests_main(almide, projects):
+    """with --tests: what the *_test.almd files of each project reach beyond its other sources"""
+    with_tests = more = 0
+    for p in projects:
+        if not os.path.isfile(os.path.join(p, "almide.toml")):
+            continue
+        _, _, _, own = sweep(almide, p)
+        _, files, errs, tested = sweep(almide, p, tests=True)
+        if not files:
+            continue
+        with_tests += 1
+        extra = sorted(set(tested) - set(own))
+        if extra:
+            more += 1
+        print("%-22s test-files=%-4d files-with-other-errors=%-3d only-the-tests-reach=%s" % (
+            os.path.basename(p.rstrip("/")), files, errs, ", ".join(extra) or "(nothing more)"))
+    print("projects with test files: %d   whose tests reach a kind the other sources do not: %d" % (with_tests, more))
 
 
 if __name__ == "__main__":

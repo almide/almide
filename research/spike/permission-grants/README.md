@@ -363,14 +363,13 @@ writes no `[permissions]` table (`in-use/own.py <almide> <project-dir>...`, on
 copies of the organisation's projects that have a root manifest; `nn`, with 384
 source files, was left out, so 29 of the 30). Violations in a dependency's
 functions are left out, and so are `Abort` and `IO.stderr` reached through
-`panic`; those reached through `assert` are counted by the script and taken
-out by hand below, as ADR-0041 D8 no longer charges them.
+`panic` or an `assert`, as ADR-0041 D8 no longer charges them.
 
 | What the project's own code reaches | Projects |
 |---|---|
-| Nothing | 17: fourteen the script reports, and `bigint`, `svg`, `lumen`, whose only kinds come from `assert` and `panic` |
-| One or two kinds | 2: `llm` (`Net.fetch`, `Time`), `rsa` (`Rand`) |
-| Several kinds | 3: `almide-grammar`, `almide-dojo`, `almide-lander` |
+| Nothing | 17 |
+| One or two kinds | 3: `llm` (`Net.fetch`, `Time`), `rsa` (`Rand`), `almide-grammar` (`Env.read`, `IO.stdout`) |
+| Several kinds | 2: `almide-dojo`, `almide-lander` |
 | Every kind, through native code of its own | 7: `aes`, `sha1` (`@inline_rust`), `almide-sqlite`, `almide-web`, `obsid`, `porta`, `snaidhm` (`@extern`) |
 
 Two of the 29 write a `[permissions]` table (`porta`, `almide-shell`). Of the
@@ -379,6 +378,19 @@ not be measured: two have no source under `src/`, one stops at an error.
 
 In this repository, outside this folder: 236 manifests, 19 with a
 `[permissions]` table, 86 with a dependency, 85 with a dependency and no table.
+
+What the tests reach that the program does not (`own.py <almide> --tests
+<project-dir>...`: the kinds reached from a project's `*_test.almd` files,
+less those its other sources reach). Fifteen of the 29 projects have such
+files, and in seven the tests reach more:
+
+| Project | Only the tests reach |
+|---|---|
+| `csv`, `dfa`, `parsegen`, `toml`, `yaml` | `IO.stdout` |
+| `almide-bindgen` | `FS.read`, `FS.write` |
+| `base64` | every kind (native code in a test) |
+
+The five in the first row are libraries whose own code reaches nothing.
 
 Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
 some files, so their counts are lower bounds; `snaidhm`'s manifest has a
