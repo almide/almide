@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D11 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D12 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D11 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D12 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -241,6 +241,27 @@ The application's own code is as before: with no `[permissions]` table it is not
 
 **Cost.** A project with a dependency that touches the outside is refused, once per package, when the release that implements this is first used on it, and is built again after the command of D4 has written the lines and someone has read them. That is a dialect entry. Expected from the counts already taken, and not measured as such: five of the seven projects have dependencies that reach nothing and build unchanged, and two need lines. In this repository 85 fixture manifests declare a dependency and write no table; how many of their dependencies touch the outside has not been counted.
 
+### D12 — a project with a manifest and no `[permissions]` allows nothing (○ 2026-12-06, on a condition)
+
+A project that has an `almide.toml` and writes no `[permissions]` table is read as granting nothing, to its own code as to its dependencies. Printing a line needs `IO.stdout` written. The command of D4 writes the lines, and a new project is created with the table in it.
+
+```toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]
+```
+
+**The condition.** Before D12 is implemented, the rate at which models complete modification tasks is measured with the table required and without it (the measurement belongs to almide-dojo). D12 is withdrawn if the rate with the table required is lower by more than two runs of the same arm differ from each other.
+
+Not ruled by D12: a single file run with no manifest, which stays unchecked (what is left of Open 9); whether the standard streams could be allowed with nothing written, which was not put: the ruling as put requires a line for them.
+
+**Why.** While the table is optional, "what is not written does not happen" is a property of the projects that chose to write it: two of the organisation's thirty. A reader who ships code without reading it reads the manifest, and that only works as a property of the language if every project has one that binds.
+
+**Cost.** Measured: of the organisation's 27 projects that write no table (29 swept), the own code of 16 reaches nothing and builds unchanged, and the own code of 11 reaches a kind and is refused until a table is written; seven of the 11 reach it through native code of their own. In this repository 217 of 236 manifests write no table, most of them test fixtures, and a fixture that only prints needs a line. This is a dialect entry, and the larger of the two that D11 and D12 make.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -251,7 +272,7 @@ The application's own code is as before: with no `[permissions]` table it is not
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
-- **A project with no `[permissions]` is not checked, its dependencies included** (today). Rejected by D11 for the dependencies.
+- **A project with no `[permissions]` is not checked, its dependencies included** (today). Rejected by D11 for the dependencies, and by D12 for the project's own code where there is a manifest.
 - **A stock artifact holds nothing of the manifest, and the runtime's grant is the bound**; the toolchain writes out the grant to pass. Rejected by D10: the bound would be the choice of whoever runs the artifact. Writing out a grant for the runtime is not excluded by D10 and is the rest of Open 17.
 - **The build refuses a manifest with a place when the output is a stock module** (today, for `fs`). Rejected by D10: under D2 it would refuse every program that touches a file or the network.
 - **A place that is not a literal at the call is refused by the build unless the list is `"*"`** (the rule `proc` has for commands). Rejected by D9 for files, hosts and variable names, by the count above; kept for commands.
@@ -281,7 +302,7 @@ Each is a question for the owner. The order is the order they are put.
 6. **Foreign code**: ruled, D7. What stays open is listed there.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function.
-9. **A project with no `[permissions]`**: that its dependencies are bounded all the same is ruled, D11. What stays open: whether the application's own code is checked when no table is written (nothing written, nothing allowed), and what that means for a single file run with no manifest. Measured: of the organisation's 27 projects that write no table (29 swept), the own code of 16 reaches nothing and of 11 reaches a kind, seven of those through native code of their own; in this repository 217 of 236 manifests write no table.
+9. **A project with no `[permissions]`**: ruled, D11 (its dependencies) and D12 (its own code, where there is a manifest). What stays open: a single file run with no manifest.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
 11. **An update that widens a dependency's reach**: ADR-0026 D3 records a summary in the lock and requires an acknowledgement; how that meets a written grant.
 12. **`Abort` and the stderr write of a panic**: ruled, D8.
@@ -302,6 +323,8 @@ D2 is withdrawn on the same measure: if more than half of the place lists writte
 D4 is withdrawn if people write past the tool. Over the same manifests: if more than half of the grants written for dependencies are wider than the line the command writes for them (a parent for a leaf, `"*"` for a listed place), the generated line was not the one people could live with, and what it lists or how often it must be rewritten is wrong.
 
 D5 is withdrawn if the separate line says nothing. Over the same manifests: if more than half of the grants written for packages the application does not name equal the grant of the package that brought them in, a grant handed down would have said the same with fewer lines.
+
+D12 is withdrawn by the measurement its condition names, taken before it is implemented.
 
 D9 is withdrawn for a kind by one program: one in which an operation of that kind reaches a place outside the list and the check at use did not refuse it. Programs written to go round the check (a link, a redirect, a name that resolves elsewhere) are run against it before anything built on D9 is merged.
 
