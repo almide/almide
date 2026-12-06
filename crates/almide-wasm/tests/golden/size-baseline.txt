@@ -50,6 +50,7 @@
 3944	spec/wasm_cross/bytes_clear_mut_param.almd
 7025	spec/wasm_cross/bytes_copy_from_negative_len.almd
 19240	spec/wasm_cross/bytes_copy_literal_length.almd
+13767	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 6104	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 11515	spec/wasm_cross/bytes_cursor_read_domain.almd
 9094	spec/wasm_cross/bytes_display.almd
@@ -77,6 +78,7 @@
 20273	spec/wasm_cross/bytes_search_edit_family.almd
 9039	spec/wasm_cross/bytes_set_on_record_field.almd
 4658	spec/wasm_cross/bytes_set_value_semantics.almd
+7052	spec/wasm_cross/bytes_store_reads_its_own_window.almd
 8709	spec/wasm_cross/bytes_temp_receiver.almd
 5406	spec/wasm_cross/bytes_to_string_err_release.almd
 3592	spec/wasm_cross/bytes_walk_reduction_fused.almd
@@ -404,6 +406,7 @@
 12324	spec/wasm_cross/inplace_clear_family.almd
 7546	spec/wasm_cross/inplace_mutator_statement.almd
 2156	spec/wasm_cross/int8_div_overflow.almd
+4957	spec/wasm_cross/int_bit_counts_every_position.almd
 10978	spec/wasm_cross/int_bit_family.almd
 951	spec/wasm_cross/int_clamp_inverted.almd
 911	spec/wasm_cross/int_div_by_zero.almd
