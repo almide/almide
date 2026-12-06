@@ -183,7 +183,7 @@ fn inert_operand(e: &IrExpr) -> bool {
     matches!(e.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. }) || inert_cond(e)
 }
 
-fn is_opaque(kind: &IrExprKind) -> bool {
+pub(crate) fn is_opaque(kind: &IrExprKind) -> bool {
     matches!(
         kind,
         IrExprKind::Lambda { .. }
@@ -501,10 +501,10 @@ impl crate::emitter::Emitter<'_> {
         let IrExprKind::Block { stmts, .. } = &body.kind else { return };
         let mut certain = BTreeSet::new();
         frame_certain_stores(stmts, &|t| self.never_returns(t), &mut certain);
-        if certain.is_empty() {
-            return;
-        }
         let only = frame_only_writes(body, &|t| self.never_returns(t));
+        if self.callers_unshare_mut_params() {
+            certain.extend(only.iter().copied());
+        }
         for v in certain {
             let Some(&(idx, ty)) = self.locals.get(&v) else { continue };
             let buffer = matches!(ty, crate::SliceTy::List(_)) || ty == crate::bytes::BYTES;
@@ -513,6 +513,11 @@ impl crate::emitter::Emitter<'_> {
                 self.cow_prejudged.insert(v);
             }
         }
+    }
+
+    fn callers_unshare_mut_params(&self) -> bool {
+        let Some(own) = self.self_index else { return false };
+        self.table.infos.iter().find(|i| i.wasm_index == own).is_some_and(|i| i.param_mut.contains(&true) && i.param_mut == i.param_mut_decl)
     }
 
     /// Clear one judged-flag per element-only list of this loop, before the

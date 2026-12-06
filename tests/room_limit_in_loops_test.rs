@@ -1,0 +1,172 @@
+use std::path::Path;
+use std::process::Command;
+
+use wasmparser::Operator as Op;
+
+fn almide_bin() -> String {
+    if let Ok(bin) = std::env::var("ALMIDE_BIN") {
+        return bin;
+    }
+    let cargo_bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/almide");
+    if cargo_bin.exists() {
+        return cargo_bin.to_str().unwrap().to_string();
+    }
+    "almide".to_string()
+}
+
+fn tool_available() -> bool {
+    Command::new(almide_bin()).arg("--version").output().is_ok()
+}
+
+const MARK: i64 = 770_001_113;
+
+const HEAD: &str = "fn peek(b: Bytes, p: Int) -> Int = if p > 3 then peek(b, p - 4) else p + (bytes.get(b, p) ?? 0)\n\
+    fn grow(mut b: Bytes, v: Int) -> Unit = bytes.push(b, v)\n";
+
+const TAIL: &str = "effect fn main() -> Unit = {\n\
+      var b = bytes.zeros(40)\n\
+      println(\"${scan(b, 40)}\")\n\
+    }\n";
+
+fn program(body: &str) -> String {
+    format!(
+        "{HEAD}fn scan(mut b: Bytes, n: Int) -> Int = {{\n  var h = {MARK}\n  var p = -3\n  while p < n {{\n{body}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
+    )
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+struct InLoops {
+    length_reads: usize,
+    limit_tests: usize,
+    span_tests: usize,
+}
+
+fn scan_loops(source: &str) -> InLoops {
+    let tmp = tempfile::Builder::new().prefix("almide-room-limit-").tempdir().unwrap();
+    let src = tmp.path().join("main.almd");
+    let out = tmp.path().join("out.wasm");
+    std::fs::write(&src, source).unwrap();
+    let built = Command::new(almide_bin())
+        .current_dir(tmp.path())
+        .args(["build", "main.almd", "--target", "wasm", "-o"])
+        .arg(&out)
+        .output()
+        .expect("failed to spawn almide");
+    assert!(built.status.success(), "wasm build failed:\n{}\n{source}", String::from_utf8_lossy(&built.stderr));
+    let bytes = std::fs::read(&out).unwrap();
+    let mut found = Vec::new();
+    for payload in wasmparser::Parser::new(0).parse_all(&bytes) {
+        let wasmparser::Payload::CodeSectionEntry(body) = payload.expect("valid module") else { continue };
+        let ops: Vec<Op<'_>> = body.get_operators_reader().expect("operators").into_iter().map(|op| op.expect("operator")).collect();
+        if !ops.iter().any(|op| matches!(op, Op::I64Const { value } if *value == MARK)) {
+            continue;
+        }
+        let mut open: Vec<bool> = Vec::new();
+        let mut seen = InLoops { length_reads: 0, limit_tests: 0, span_tests: 0 };
+        for (k, op) in ops.iter().enumerate() {
+            match op {
+                Op::Loop { .. } => open.push(true),
+                Op::Block { .. } | Op::If { .. } => open.push(false),
+                Op::End => {
+                    open.pop();
+                }
+                _ => {}
+            }
+            if !open.contains(&true) {
+                continue;
+            }
+            match op {
+                Op::I32Load { memarg } if memarg.offset == 4 => seen.length_reads += 1,
+                Op::I64LtU => seen.limit_tests += 1,
+                Op::I64ShrU if matches!(ops.get(k.wrapping_sub(1)), Some(Op::I64Const { value: 32 })) => seen.span_tests += 1,
+                _ => {}
+            }
+        }
+        found.push(seen);
+    }
+    assert!(!found.is_empty(), "no body holds the mark");
+    assert!(found.windows(2).all(|w| w[0] == w[1]), "the bodies that hold the mark differ: {found:?}");
+    found.remove(0)
+}
+
+const READS: &str = "    h = h + (bytes.get_u16_le(b, p) ?? -3)\n\
+    h = h + (bytes.get_u32_be(b, p) ?? -3)\n\
+    h = h + (bytes.get_i64_le(b, p) ?? -3)\n\
+    h = h + (bytes.get(b, p) ?? -3)\n";
+
+#[test]
+fn a_loop_that_only_reads_a_buffer_tests_each_window_against_a_limit() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    assert_eq!(scan_loops(&program(READS)), InLoops { length_reads: 0, limit_tests: 4, span_tests: 0 });
+}
+
+#[test]
+fn a_buffer_handed_to_a_reading_fn_keeps_its_limits() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let body = format!("{READS}    h = h + peek(b, p)\n");
+    assert_eq!(scan_loops(&program(&body)), InLoops { length_reads: 0, limit_tests: 4, span_tests: 0 });
+}
+
+#[test]
+fn checked_writes_in_a_loop_test_against_a_limit() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let body = "    if p >= 0 and p + 8 <= n then {\n\
+          bytes.put_u16_le(b, p, h)\n\
+          bytes.put_u32_be(b, p, h)\n\
+          bytes.put_i64_le(b, p, h)\n\
+        } else ()\n\
+        bytes.__set_u32_le(b, p, h)\n";
+    assert_eq!(scan_loops(&program(body)), InLoops { length_reads: 0, limit_tests: 4, span_tests: 0 });
+}
+
+#[test]
+fn a_loop_that_can_resize_the_buffer_reads_its_length_at_each_test() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let reads = "    h = h + (bytes.get_u16_le(b, p) ?? -3)\n\
+    h = h + (bytes.get_u32_be(b, p) ?? -3)\n\
+    h = h + (bytes.get_i64_le(b, p) ?? -3)\n";
+    let resizes = [
+        "    bytes.push(b, 1)\n",
+        "    grow(b, 1)\n",
+        "    b = bytes.slice(b, 0, bytes.len(b) - 1)\n",
+        "    bytes.drop_end(b, 1)\n",
+        "    h = h + list.len(list.map([p], (k) => bytes.len(b) + k))\n",
+    ];
+    for resize in resizes {
+        let seen = scan_loops(&program(&format!("{reads}{resize}")));
+        assert!(seen.span_tests >= 3 && seen.length_reads >= 3, "after {resize}: {seen:?}");
+    }
+}
+
+#[test]
+fn an_inner_loop_uses_the_limit_its_outer_loop_read() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let body = "    for k in 0..<3 {\n\
+          h = h + (bytes.get_u32_le(b, p + k) ?? -3)\n\
+        }\n\
+        h = h + (bytes.get_u32_le(b, p) ?? -3)\n";
+    let seen = scan_loops(&program(body));
+    assert!(seen.length_reads == 0 && seen.limit_tests >= 2 && seen.span_tests == 0, "{seen:?}");
+    let inner_grows = "    for k in 0..<3 {\n\
+          h = h + (bytes.get_u32_le(b, p + k) ?? -3)\n\
+          bytes.push(b, k)\n\
+        }\n\
+        h = h + (bytes.get_u32_le(b, p) ?? -3)\n";
+    let seen = scan_loops(&program(inner_grows));
+    assert!(seen.span_tests >= 2 && seen.length_reads >= 2, "{seen:?}");
+}

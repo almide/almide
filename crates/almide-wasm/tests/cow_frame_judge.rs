@@ -129,6 +129,100 @@ fn main() -> Unit = {
     );
 }
 
+#[test]
+fn stores_behind_a_branch_or_in_a_loop_land_in_the_callers_copy() {
+    check(
+        "frame_uncertain_stores",
+        r#"fn mark(mut out: Bytes, n: Int) -> Unit = {
+  var i = 0
+  while i < n {
+    if i % 2 == 0 then bytes.put_u8(out, i, i + 1) else ()
+    if i % 3 == 0 then { out[i] = 9 } else ()
+    i = i + 1
+  }
+}
+
+fn maybe(mut out: Bytes, go: Bool) -> Int = {
+  if go then {
+    bytes.put_u16_le(out, 0, 513)
+    bytes.put_u8(out, 2, 7)
+  } else ()
+  bytes.len(out)
+}
+
+fn main() -> Unit = {
+  var a = bytes.zeros(6)
+  let b = a
+  mark(a, 6)
+  var c = bytes.zeros(3)
+  let d = c
+  let n = maybe(c, false)
+  let e = c
+  let m = maybe(c, true)
+  println("${bytes.to_list(b)} ${bytes.to_list(a)} ${bytes.to_list(d)} ${n} ${bytes.to_list(e)} ${m} ${bytes.to_list(c)}")
+}
+"#,
+        "[0, 0, 0, 0, 0, 0] [9, 0, 3, 9, 5, 0] [0, 0, 0] 3 [0, 0, 0] 3 [1, 2, 7]\n",
+    );
+}
+
+#[test]
+fn a_share_inside_a_loop_of_the_frame_is_not_written_through() {
+    check(
+        "frame_uncertain_share",
+        r#"fn snaps(mut out: Bytes, n: Int) -> List[Bytes] = {
+  var kept: List[Bytes] = []
+  var i = 0
+  while i < n {
+    bytes.put_u8(out, i, i + 1)
+    kept = kept + [out]
+    i = i + 1
+  }
+  kept
+}
+
+fn main() -> Unit = {
+  var a = bytes.zeros(3)
+  let shots = snaps(a, 3)
+  println("${list.map(shots, (x) => bytes.to_list(x))} ${bytes.to_list(a)}")
+}
+"#,
+        "[[1, 0, 0], [1, 2, 0], [1, 2, 3]] [1, 2, 3]\n",
+    );
+}
+
+#[test]
+fn a_store_in_a_loop_of_the_frame_brings_no_judge() {
+    let writer = |stores: usize, share: &str| {
+        let body: String = (0..stores).map(|k| format!("    if i % {} == 0 then {{ out[i] = v + {k} }} else ()\n", k + 2)).collect();
+        format!(
+            r#"fn write(mut out: Bytes, v: Int) -> Int = {{
+{share}  var i = 0
+  while i < 8 {{
+{body}    i = i + 1
+  }}
+  v
+}}
+
+fn main() -> Unit = {{
+  var a = bytes.zeros(8)
+  let n = write(a, 3)
+  println("${{n}} ${{bytes.to_list(a)}}")
+}}
+"#
+        )
+    };
+    let step = |share: &str| {
+        let count = |stores| calls(&emit("frame_judge_loop_count", &writer(stores, share)));
+        (count(4) - count(3), count(5) - count(4))
+    };
+    let (plain, shared) = (step(""), step("  let keep = out\n  let _ = bytes.len(keep)\n"));
+    assert_eq!(plain.0, plain.1);
+    assert_eq!(shared.0, shared.1);
+    assert!(plain.0 < shared.0, "{} call(s) a store in the loop, {} behind a share", plain.0, shared.0);
+    check("frame_judge_loop_count", &writer(3, ""), "3 [5, 0, 3, 4, 5, 0, 4, 0]\n");
+}
+
 /// The `call` instructions of a whole module.
 fn calls(bytes: &[u8]) -> usize {
     let mut n = 0;

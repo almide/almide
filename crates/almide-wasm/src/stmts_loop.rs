@@ -43,6 +43,7 @@ impl Emitter<'_> {
         // #2319: element counts this loop cannot change are loaded once,
         // before the loop — the bounds checks inside read the local.
         let hoisted = self.hoist_invariant_counts(Some(cond), body)?;
+        let limits = self.hoist_room_limits(Some(cond), body)?;
         let induction = self.induction_ranges(cond, body, &entry);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         // Deterministic meter: one loop-head charge per condition
@@ -68,6 +69,7 @@ impl Emitter<'_> {
         self.witness_loop_close();
         self.f.instructions().br(0).end().end();
         self.ranges_leave_loop(cond, body);
+        self.drop_room_limits(limits);
         self.drop_hoisted_counts(hoisted);
         self.drop_payload_ptrs(ptrs);
         self.drop_prejudged(pre);
