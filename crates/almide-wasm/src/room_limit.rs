@@ -277,6 +277,9 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn drop_floors_of(&mut self, stmts: &[IrStmt]) {
+        if self.len_floors.is_empty() {
+            return;
+        }
         for s in stmts {
             if let IrStmtKind::Guard { cond, .. } = &s.kind
                 && let Some((v, _)) = self.floor_of(cond)
