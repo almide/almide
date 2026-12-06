@@ -631,21 +631,17 @@ impl Emitter<'_> {
                 let hn = self.hold_i64()?;
                 let hl = self.hold_i32()?;
                 let fixed = crate::bytes_copy::fixed_len(n);
+                let limits = self.fixed_limits([dst, src], fixed);
                 let mut i = self.f.instructions();
                 i.local_set(hn);
                 let to = |i: &mut wasm_encoder::InstructionSink<'_>| {
                     i.local_get(dh).local_get(hdo).i32_wrap_i64().i32_add();
                 };
                 if let Some(l) = fixed {
-                    crate::bytes_copy::emit_fixed_arm(
-                        &mut i,
-                        &to,
-                        &|i| {
-                            i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add();
-                        },
-                        ([hdo, hso], [dh, sh]),
-                        l,
-                    );
+                    let from = |i: &mut wasm_encoder::InstructionSink<'_>| {
+                        i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add();
+                    };
+                    crate::bytes_copy::emit_fixed_arm(&mut i, &to, &from, ([hdo, hso], [dh, sh]), limits, l);
                 }
                 if fixed != Some(1) {
                     // in-range offsets? (usize-wrap: negative = huge = miss)

@@ -32,6 +32,9 @@ fn windows_of(target: &CallTarget, args: &[IrExpr]) -> Vec<(usize, u8)> {
         Some(IrExprKind::LitInt { value }) => u8::try_from(*value).ok().filter(|w| *w > 0),
         _ => None,
     };
+    if let Some((n, at)) = crate::bytes_copy::fixed_windows(f, args) {
+        return at.iter().map(|k| (*k, n as u8)).collect();
+    }
     if f == crate::equal_run::BYTES_SAME8 {
         let w = crate::equal_run::STEP as u8;
         return vec![(0, w), (2, w)];
@@ -203,6 +206,15 @@ impl Emitter<'_> {
             self.room_limits.remove(&key);
             self.release_i64();
         }
+    }
+
+    pub(crate) fn fixed_limits(&self, buffers: [&IrExpr; 2], n: Option<i64>) -> Option<[u32; 2]> {
+        let w = u8::try_from(n?).ok()?;
+        let limit = |b: &IrExpr| match b.kind {
+            IrExprKind::Var { id } => self.room_limits.get(&(id, w)).copied(),
+            _ => None,
+        };
+        Some([limit(buffers[0])?, limit(buffers[1])?])
     }
 
     pub(crate) fn room_in_loop(&mut self, b: &IrExpr, bh: u32, ih: u32, width: u8) {
