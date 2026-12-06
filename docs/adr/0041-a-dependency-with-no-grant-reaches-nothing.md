@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D14 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D15 on 2026-12-06. D8 amends ADR-0026 D2. D12 is ruled with a condition that must be met before it is implemented. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D14 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D15 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -302,6 +302,27 @@ Not ruled by D14: a kind reached when the program is built for one target and no
 
 **Cost.** Work in the safe direction: a program that comes to do less is refused until its lines are removed. The effect on how often a model completes a modification is measured with D12's condition, and D14 falls with D12 if that measure falls on its account.
 
+### D15 — a place list can carry exceptions, and an exception outranks the grant (○ 2026-12-06)
+
+A place list may be followed by places that are excepted from it: "every host but these", "this directory but not these files". An operation whose place is excepted is refused though the list allows it. An exception is judged as D9 judges a place, at where the operation ends up: the address a name resolves to, what a link resolves to, the host a redirect leads to.
+
+```toml
+[permissions]
+allow = ["Net.fetch", "FS.read"]
+net   = ["*"]
+fs    = { read = ["."] }
+
+[permissions.except]                       # the spelling is not ruled
+net = ["169.254.169.254", "127.0.0.1"]
+fs  = [".env", ".git"]
+```
+
+Not ruled by D15: the spelling; whether a set of places has a name of its own (every private address, say), so that it need not be listed by hand; whether an exception may be written for a kind as well as for a place.
+
+**Why.** Some programs can only write `"*"`: a server that fetches a url it was handed from outside cannot list its hosts, and with `"*"` alone it reaches an internal address or a cloud's metadata address as readily as any other. Without exceptions `"*"` has no content, and D2's own falsifier counts the lists that are `"*"`. Judging at where the operation ends up is what a runtime run for this does: with every host allowed and one excepted, the excepted host was refused by its address, by a name that resolves to it (reached when no exception is written), and at the end of a redirect.
+
+**Cost.** An exception lists what is refused, so what was not thought of passes; it is a weaker statement than a list of what is allowed, and it is for the case where that list cannot be written. A reader of the manifest reads two lists for one kind.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -312,6 +333,7 @@ Not ruled by D14: a kind reached when the program is built for one target and no
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **Only what is allowed can be written, never what is excepted.** Rejected by D15 for the case where the allowed places cannot be listed.
 - **A grant may be wider than what is reached** (today, and every tool run). Rejected by D14.
 - **One list for the program and its tests** (today). Rejected by D13: what a test needs becomes what the program may do.
 - **A project with no `[permissions]` is not checked, its dependencies included** (today). Rejected by D11 for the dependencies, and by D12 for the project's own code where there is a manifest.
@@ -340,7 +362,7 @@ Each is a question for the owner. The order is the order they are put.
 2. **A dependency of a dependency**: ruled, D5. What stays open is listed there.
 3. **Places**: ruled, D2. What stays open is listed there.
 4. **The same keys for a dependency**: ruled, D2.
-5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file"). Measured on a runtime that has them: with every host allowed and one excepted, the excepted host is refused by its address, by a name that resolves to it, and at the end of a redirect.
+5. **Exceptions**: ruled, D15. What stays open is listed there.
 6. **Foreign code**: ruled, D7. What stays open is listed there.
 7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function. That the tests as a whole have a list of their own, in the manifest, is ruled: D13.
@@ -365,6 +387,8 @@ D2 is withdrawn on the same measure: if more than half of the place lists writte
 D4 is withdrawn if people write past the tool. Over the same manifests: if more than half of the grants written for dependencies are wider than the line the command writes for them (a parent for a leaf, `"*"` for a listed place), the generated line was not the one people could live with, and what it lists or how often it must be rewritten is wrong.
 
 D5 is withdrawn if the separate line says nothing. Over the same manifests: if more than half of the grants written for packages the application does not name equal the grant of the package that brought them in, a grant handed down would have said the same with fewer lines.
+
+D15 is withdrawn for a kind by one program, as D9 is: one in which an operation reaches an excepted place and was not refused.
 
 D12 is withdrawn by the measurement its condition names, taken before it is implemented. D14 is measured with it: the arm with the table required is run with exact grants and without, and D14 is withdrawn if exactness alone lowers the rate beyond the same spread.
 
