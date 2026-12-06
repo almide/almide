@@ -221,6 +221,14 @@ Whether a grant wider than what the program does is said by anyone
 
 None of the three says the grant is wider than the program.
 
+What a left-over grant allows, on the per-package tool: the package is updated
+so that its function starts a command (`netkit_src/index.v2.js`).
+
+| Policy | Version 2 |
+|---|---|
+| the one generated for version 1 | refused: `package "netkit" requested "child_process"` |
+| the one left wider (`policy.wider.json`) | runs, and the command is started: `HI (started-a-command)`. Nothing in the policy changed |
+
 ```sh
 cd sentences/almide/unused-grant && almide check src/main.almd
 cd who/node-uncalled && cp lavamoat/node/policy.wider.json lavamoat/node/policy.json && npx lavamoat app.js
