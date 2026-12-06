@@ -111,11 +111,6 @@ pub(crate) fn fn_reaches_host(prog: &Program, module: &str, name: &str) -> bool 
     reaches_in(prog, module, name, &mut seen, Mode::HOST)
 }
 
-pub(crate) fn stdlib_fn_reaches_host(module: &str, func: &str) -> bool {
-    let mut seen = HashSet::new();
-    reaches_stdlib(module, func, &mut seen, Mode::HOST)
-}
-
 /// [`stdlib_fn_reaches_category`] for fn `name` of `prog`, a source of
 /// stdlib `module` that is not (yet) bundled — the gate's control.
 pub(crate) fn fn_reaches_category_in(prog: &Program, module: &str, name: &str) -> bool {
