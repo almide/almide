@@ -118,6 +118,7 @@ pub struct WitnessRecorder {
     conv: String,
     /// Per open fused chain, the owner locals its stages bound (witness_rest.rs).
     iter_owned: Vec<Vec<u32>>,
+    judged: Option<u32>,
 }
 
 impl Default for WitnessRecorder {
@@ -140,7 +141,12 @@ impl WitnessRecorder {
             err_exit_armed: false,
             conv: String::new(),
             iter_owned: Vec::new(),
+            judged: None,
         }
+    }
+
+    pub fn judged(&mut self, local: u32) {
+        self.judged = Some(local);
     }
 
     /// One argument hook fired for the node at `node` (any convention,
@@ -400,6 +406,9 @@ impl WitnessRecorder {
     /// first and the owned-line probe rejected a share the bytes never make
     /// on a dead block).
     pub fn assign(&mut self, local: u32, released_old: bool, src: Option<u32>) -> bool {
+        if self.judged.take() == Some(local) {
+            return self.bound.contains_key(&local);
+        }
         if !self.rebind_site(local) {
             return false;
         }

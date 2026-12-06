@@ -72,7 +72,7 @@ use crate::*;
 pub(crate) const BYTES_SAME8: &str = "same8#";
 
 /// The steps the prefix takes at once: the width of the op's windows.
-const STEP: i64 = 8;
+pub(crate) const STEP: i64 = 8;
 
 /// Argument `k` of the op is a buffer it only reads: it takes no credit of
 /// it and keeps nothing (`bytes_rw::borrows_buffer`).
@@ -307,9 +307,9 @@ impl Emitter<'_> {
             self.f.instructions().local_set(held[k]);
         }
         let [ah, ih, bh, jh] = held;
-        self.bytes_room(ah, ih, STEP as u8);
+        self.room_in_loop(a, ah, ih, STEP as u8);
         self.f.instructions().if_(BlockType::Result(ValType::I64));
-        self.bytes_room(bh, jh, STEP as u8);
+        self.room_in_loop(b, bh, jh, STEP as u8);
         let mut ins = self.f.instructions();
         ins.if_(BlockType::Result(ValType::I64));
         ins.local_get(ah).local_get(ih).i32_wrap_i64().i32_add().i64_load(byte_k(0));

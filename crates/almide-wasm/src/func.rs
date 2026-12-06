@@ -354,7 +354,7 @@ pub(crate) fn lower_fn(
             scr_f64_local,
             key_eq: false,
             loop_ctl: None,
-            hoisted_counts: HashMap::new(),
+            hoisted_counts: HashMap::new(), room_limits: HashMap::new(),
             cow_flags: HashMap::new(),
             cow_prejudged: HashSet::new(),
             bounds_facts: None, payload_ptrs: HashMap::new(), // #3345
