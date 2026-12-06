@@ -240,3 +240,178 @@ fn the_tiers_are_where_the_shape_says() {
     }
     assert_eq!(arms, [(2, 2), (4, 4), (8, 8)], "the three tiers' loads and stores");
 }
+
+type Emit<'a> = &'a dyn Fn(&mut wasm_encoder::InstructionSink<'_>, u64);
+
+fn family_module(prefix: &str, params: usize, last: u32, emit: Emit<'_>) -> Vec<u8> {
+    let mut m = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function(vec![ValType::I32; params], Vec::<ValType>::new());
+    m.section(&types);
+    let mut funcs = FunctionSection::new();
+    for _ in 1..=last {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+    let mut mem = MemorySection::new();
+    mem.memory(MemoryType {
+        minimum: 1,
+        maximum: Some(1),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    m.section(&mem);
+    let mut exports = ExportSection::new();
+    exports.export("memory", ExportKind::Memory, 0);
+    for n in 1..=last {
+        exports.export(&format!("{prefix}_{n}"), ExportKind::Func, n - 1);
+    }
+    m.section(&exports);
+    let mut code = CodeSection::new();
+    for n in 1..=last {
+        let mut f = Function::new([]);
+        {
+            let mut i = f.instructions();
+            emit(&mut i, u64::from(n));
+            i.end();
+        }
+        code.function(&f);
+    }
+    m.section(&code);
+    m.finish()
+}
+
+fn family(bytes: Vec<u8>) -> (wasmtime::Store<()>, wasmtime::Instance, wasmtime::Memory) {
+    let engine = wasmtime::Engine::default();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let m = wasmtime::Module::new(&engine, bytes).expect("the module compiles");
+    let inst = wasmtime::Instance::new(&mut store, &m, &[]).expect("the module instantiates");
+    let memory = inst.get_memory(&mut store, "memory").expect("the module exports its memory");
+    (store, inst, memory)
+}
+
+const WINDOW: (usize, usize) = (4096, 256);
+
+fn pattern(seed: usize) -> Vec<u8> {
+    (0..WINDOW.1).map(|i| ((i * 151 + seed * 37 + 11) % 251) as u8).collect()
+}
+
+#[test]
+fn fixed_move_matches_memmove_for_every_length_alignment_and_overlap() {
+    let last = crate::bytes_copy::FIXED_MAX as u32;
+    let (mut store, inst, memory) = family(family_module("fixed", 2, last, &|i, n| {
+        crate::bytes_copy::emit_fixed_move(
+            i,
+            &|i| {
+                i.local_get(0);
+            },
+            &|i| {
+                i.local_get(1);
+            },
+            n,
+        );
+    }));
+    let lo = WINDOW.0;
+    let mut seed = 0usize;
+    for n in 1..=last as usize {
+        let f = inst
+            .get_typed_func::<(i32, i32), ()>(&mut store, &format!("fixed_{n}"))
+            .expect("the export has the expected signature");
+        for gap in -40i64..=40 {
+            for a in 0..8usize {
+                seed += 1;
+                let src = lo + 100 + a;
+                let dst = (src as i64 + gap) as usize;
+                let mut expected = pattern(seed);
+                memory.write(&mut store, lo, &expected).expect("the window is inside the memory");
+                f.call(&mut store, ((dst - PAYLOAD) as i32, (src - PAYLOAD) as i32)).expect("the move does not trap");
+                expected.copy_within(src - lo..src - lo + n, dst - lo);
+                let mut got = vec![0u8; WINDOW.1];
+                memory.read(&store, lo, &mut got).expect("the window is inside the memory");
+                assert_eq!(got, expected, "n {n} gap {gap} a {a}");
+            }
+        }
+    }
+}
+
+#[test]
+fn short_copy_under_a_bound_matches_memmove_for_every_length_below_it() {
+    let last = crate::bytes_copy::FIXED_MAX as u32 + 1;
+    let (mut store, inst, memory) = family(family_module("short", 3, last, &|i, below| {
+        crate::bytes_copy::emit_short_copy(
+            i,
+            &|i| {
+                i.local_get(0);
+            },
+            &|i| {
+                i.local_get(1);
+            },
+            &|i| {
+                i.local_get(2);
+            },
+            below,
+        );
+    }));
+    let lo = WINDOW.0;
+    let mut seed = 0usize;
+    for below in 1..=last as usize {
+        let f = inst
+            .get_typed_func::<(i32, i32, i32), ()>(&mut store, &format!("short_{below}"))
+            .expect("the export has the expected signature");
+        for len in 0..below {
+            for gap in -20i64..=20 {
+                for a in 0..4usize {
+                    seed += 1;
+                    let src = lo + 100 + a;
+                    let dst = (src as i64 + gap) as usize;
+                    let mut expected = pattern(seed);
+                    memory.write(&mut store, lo, &expected).expect("the window is inside the memory");
+                    f.call(&mut store, ((dst - PAYLOAD) as i32, (src - PAYLOAD) as i32, len as i32))
+                        .expect("the copy does not trap");
+                    expected.copy_within(src - lo..src - lo + len, dst - lo);
+                    let mut got = vec![0u8; WINDOW.1];
+                    memory.read(&store, lo, &mut got).expect("the window is inside the memory");
+                    assert_eq!(got, expected, "below {below} len {len} gap {gap} a {a}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn short_copy_under_a_bound_holds_only_the_tiers_a_length_below_it_can_reach() {
+    use wasmparser::Operator as Op;
+    let last = crate::bytes_copy::FIXED_MAX as u32 + 1;
+    let bytes = family_module("short", 3, last, &|i, below| {
+        crate::bytes_copy::emit_short_copy(
+            i,
+            &|i| {
+                i.local_get(0);
+            },
+            &|i| {
+                i.local_get(1);
+            },
+            &|i| {
+                i.local_get(2);
+            },
+            below,
+        );
+    });
+    let widths: Vec<(bool, bool, bool)> = bodies(&bytes)
+        .iter()
+        .map(|(_, ops)| {
+            assert!(
+                !ops.iter().any(|op| matches!(op, Op::MemoryCopy { .. } | Op::Call { .. })),
+                "a short copy holds neither a call nor a memory.copy"
+            );
+            (
+                ops.iter().any(|op| matches!(op, Op::I64Store { .. })),
+                ops.iter().any(|op| matches!(op, Op::I32Store { .. })),
+                ops.iter().any(|op| matches!(op, Op::I32Store8 { .. })),
+            )
+        })
+        .collect();
+    let want: Vec<(bool, bool, bool)> = (1..=last).map(|below| (below > 8, below > 4, below > 1)).collect();
+    assert_eq!(widths, want, "the store widths per bound");
+}
