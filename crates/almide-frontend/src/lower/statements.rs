@@ -164,6 +164,21 @@ pub(super) fn lower_stmt(ctx: &mut LowerCtx, stmt: &ast::Stmt) -> IrStmt {
     IrStmt { kind, span }
 }
 
+/// Write through an assignment target's place (#3064). A one-level target
+/// (`xs[i] = v`, `s.f = v`, empty `path`) is `write` on the root binding
+/// itself. A nested one — `o.inner.xs = v`, `o.m[k] = v` — reads each record
+/// on the path into a fresh `var`, applies `write` to the innermost, and
+/// stores each back into its holder, innermost first:
+///
+/// ```text
+/// { var t1 = o.inner; t1.xs = v; o.inner = t1 }
+/// ```
+///
+/// Only one-level writes reach the backends, so native, wasm and the
+/// interpreter carry the nested form with the value semantics each already
+/// gives `s.f = v`: an alias of `o` or of `o.inner` taken before the write
+/// keeps the old value. The temps are `alloc_fresh`, so two nested writes in
+/// one block never share a name (#3049).
 /// The (key, element) slot types an `xs[i] = v` / `m[k] = v` write into
 /// `var` gives its index and value: a List's element, a Map's key and value.
 fn index_write_slots(ctx: &LowerCtx, var: VarId) -> (Option<Ty>, Option<Ty>) {
@@ -196,24 +211,6 @@ fn module_place_root(ctx: &mut LowerCtx, module: almide_base::intern::Sym, path:
     crate::lower::expressions::module_top_let_var(ctx, module, first, &ty).map(|(var, _)| var)
 }
 
-/// Write through an assignment target's place (#3064). A one-level target
-/// (`xs[i] = v`, `s.f = v`, empty `path`) is `write` on the root binding
-/// itself. A nested one — `o.inner.xs = v`, `o.m[k] = v` — reads each record
-/// on the path into a fresh `var`, applies `write` to the innermost, and
-/// stores each back into its holder, innermost first:
-///
-/// ```text
-/// { var t1 = o.inner; t1.xs = v; o.inner = t1 }
-/// ```
-///
-/// Only one-level writes reach the backends, so native, wasm and the
-/// interpreter carry the nested form with the value semantics each already
-/// gives `s.f = v`: an alias of `o` or of `o.inner` taken before the write
-/// keeps the old value. The temps are `alloc_fresh`, so two nested writes in
-/// one block never share a name (#3049).
-///
-/// An operand that can do more than read runs before the path is read
-/// (#5018): a write it makes to `o` would be overwritten by the store back.
 fn lower_place_write(
     ctx: &mut LowerCtx,
     target: &almide_base::intern::Sym,

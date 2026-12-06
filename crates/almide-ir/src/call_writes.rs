@@ -21,10 +21,6 @@
 //! operand of a call may write the root of a `mut` place argument, every
 //! other operand is bound first, in source order, and the place stays where
 //! it is. The write then lands in the place's current value, on every leg.
-//!
-//! #5018 — a statement's own target is such a place: when an operand of
-//! `r.f = v`, `xs[i] = v` or `m[k] = v` may write the target, the operands are
-//! bound ahead of the statement, in source order.
 
 use crate::visit::{walk_expr, walk_stmt, IrVisitor};
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -325,7 +321,6 @@ fn mut_param_vars(f: &IrFunction) -> HashSet<VarId> {
     f.mutated_params.iter().filter_map(|&i| f.params.get(i).map(|p| p.var)).collect()
 }
 
-/// The variable `r.f = v`, `xs[i] = v` or `m[k] = v` writes, and its operands in source order.
 pub fn own_place_operands(kind: &mut IrStmtKind) -> Option<(VarId, Vec<&mut IrExpr>)> {
     match kind {
         IrStmtKind::FieldAssign { target, value, .. } => Some((*target, vec![value])),
@@ -336,7 +331,6 @@ pub fn own_place_operands(kind: &mut IrStmtKind) -> Option<(VarId, Vec<&mut IrEx
     }
 }
 
-/// Evaluating `e` runs no call, statement or loop, so it writes no variable. Judged from `e` alone.
 pub fn only_reads(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
@@ -387,7 +381,6 @@ pub fn only_reads(e: &IrExpr) -> bool {
     s.0
 }
 
-/// Bind `a` to a fresh `let` in `binds` and leave that variable in its place.
 fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     let (ty, span) = (a.ty.clone(), a.span);
     let id = vars.alloc(sym(name), ty.clone(), Mutability::Let, span);
@@ -396,7 +389,6 @@ fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<I
 }
 
 impl Hoister<'_, '_> {
-    /// The binds that go ahead of `s` (#5018); empty when no operand can write its target.
     fn before_own_place(&mut self, s: &mut IrStmt) -> Vec<IrStmt> {
         let Some((target, mut operands)) = own_place_operands(&mut s.kind) else { return Vec::new() };
         if !operands.iter().any(|o| self.writes.assigned_by(o).contains(&target.0)) {
@@ -456,9 +448,8 @@ impl IrMutVisitor for Hoister<'_, '_> {
     }
 }
 
-/// The place rules over the whole program — a call's `mut` places and a
-/// statement's own target (module doc). Returns whether anything was
-/// rewritten.
+/// The `mut`-place rule over the whole program (module doc). Returns whether
+/// anything was rewritten.
 pub fn hoist_operands_before_mut_places(program: &mut IrProgram) -> bool {
     let user = mut_positions(program);
     let mut changed = false;

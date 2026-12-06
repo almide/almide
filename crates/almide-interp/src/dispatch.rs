@@ -379,9 +379,6 @@ impl<'a> Interpreter<'a> {
     ) -> Result<Vec<(usize, MutLvalue)>, Flow> {
         let mut out = Vec::new();
         for (i, (param, arg)) in func.params.iter().zip(args.iter()).enumerate() {
-            // Only a `mut` param copies out. A plain `Bytes` param writes
-            // nothing (#2466), and copying it out lost an assignment a later
-            // operand made to the caller's variable (#5020).
             if !param.is_mut {
                 continue;
             }
@@ -402,7 +399,6 @@ impl<'a> Interpreter<'a> {
                 almide_ir::IrExprKind::IndexAccess { .. } | almide_ir::IrExprKind::MapAccess { .. } => {
                     return Err(unsupported())
                 }
-                // A temporary: E032 in a checked program.
                 _ => {}
             }
         }

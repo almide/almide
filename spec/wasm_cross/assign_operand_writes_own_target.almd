@@ -1,6 +1,4 @@
 // @contract: C-132, C-136, C-258
-// #5018: `r.f = v`, `xs[i] = v` and `m[k] = v` write their target after their
-// operands have run, so a write an operand makes to that target is kept.
 type Holder = { buf: Bytes, n: Int }
 
 type Bag = { items: List[Int], n: Int }

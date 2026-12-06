@@ -1,6 +1,4 @@
 // @contract: C-258, C-132
-// #5020: a variable passed as a plain `Bytes` argument and assigned by a later
-// operand of the same call keeps the later operand's value after the call.
 type Holder = { buf: Bytes, n: Int }
 
 fn pick(src: Bytes, i: Int) -> Int = src[0] + i
