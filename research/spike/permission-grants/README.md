@@ -162,6 +162,18 @@ What the counts show about writing a grant by hand:
 - Today's refusal prints one block per function. For `snaidhm` under
   `allow = []` one check prints 72 blocks, 2090 lines.
 
+How long the release takes to find what a package reaches (wall time on the
+machine above, `/usr/bin/time -p`):
+
+| Package | Source | One check of `src/mod.almd` | Every file as an entry (the sweep) |
+|---|---|---|---|
+| `snaidhm` | 27 files, 6,596 lines | 0.08 to 0.14 s; 72 functions refused | 27 checks, 1.6 s in all |
+| `almai` | 21 files, 3,426 lines | stops at type errors, so no reach is computed | 21 checks, 1.3 s in all; 5 files stop at type errors |
+
+No package's source declares what it reaches: the check derives it from the
+calls, across package boundaries. What it derives today is the kind. The
+places written in the source (a host, a variable's name) are not read.
+
 Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
 some files, so their counts are lower bounds; `snaidhm`'s manifest has a
 `[targets]` table this release refuses, which was removed in the copy.
