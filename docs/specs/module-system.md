@@ -1,6 +1,6 @@
 # Module System Specification
 
-> Last updated: 2026-12-03. Verified by `tests/host_import_authority_test.rs`, `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
+> Last updated: 2026-12-07. Verified by `tests/root_module_identity_test.rs`, `tests/host_import_authority_test.rs`, `spec/integration/modules/` (25 tests + 4 error tests), `spec/wasm_cross/stdlib_type_shadow.almd`, `tests/module_shadow_member_test.rs`, `tests/extern_rust_abi_test.rs` and `tests/diagnostics/e090-*`.
 
 ---
 
@@ -452,6 +452,32 @@ test "main reaches its own package through self" {
 ```
 
 `almide.toml` の `name` がデフォルトのモジュール名。`as` でエイリアス可。`src/mod.almd` が存在しない場合はエラー。
+
+`as` の名前も `name` も**そのファイルの中だけの束縛名**で、モジュールの同一性ではない（§1 のサブモジュールと同じ規則）。
+自パッケージの `src/mod.almd` は、どの名前で束ねても 1 つのモジュールで、ライブラリ（stdlib）のモジュールにはならない。
+
+- 別名がライブラリのモジュール名と同じでも（`import self as base64`）、呼ばれるのも、権限の検査（`[permissions]`）で調べられるのも、自パッケージの関数。
+- パッケージの `name` がライブラリのモジュール名と同じでも（`name = "path"`）、`import self` はそのファイルの中で `path` を自パッケージのモジュールに束ねる。
+- 2 つのファイルが別々の別名で `import self` しても、読み込まれるモジュールは 1 つ。
+- 診断に出るモジュール名はパッケージの `name`（ライブラリや依存パッケージと同じ名前のときは `self.<name>`）で、別名ではない。
+
+```almide project
+// file: almide.toml
+[package]
+name = "mylib"
+version = "0.1.0"
+// file: src/mod.almd
+fn encode(input: String) -> String = "mine:" + input
+// file: main.almd
+import self as base64
+
+test "an alias spelled like a library module still names the package" {
+  assert_eq(base64.encode("x"), "mine:x")
+}
+```
+
+テスト: `tests/root_module_identity_test.rs`（別名・パッケージ名・サブモジュール名がライブラリやパッケージと重なる形、native と wasm）、
+`tests/v1_package_named_like_library_test.rs`（`name = "base64"` のパッケージが自分のテストから自分を呼ぶ形）。
 
 ---
 
