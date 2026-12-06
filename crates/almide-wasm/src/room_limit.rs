@@ -289,7 +289,8 @@ impl Emitter<'_> {
     fn room_free(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
         let IrExprKind::Var { id } = b.kind else { return false };
         let Some(&floor) = self.len_floors.get(&id) else { return false };
-        self.int_range(pos).is_some_and(|(lo, hi)| lo >= 0 && hi <= floor - i64::from(width))
+        let Some(last) = floor.checked_sub(i64::from(width)) else { return false };
+        self.int_range(pos).is_some_and(|(lo, hi)| lo >= 0 && hi <= last)
     }
 
     pub(crate) fn room_at(&mut self, b: &IrExpr, pos: &IrExpr, bh: u32, ih: u32, width: u8) {
