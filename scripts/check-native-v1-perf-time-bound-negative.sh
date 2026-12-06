@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-# NEGATIVE CONTROL for the time-bound rows of scripts/check-native-v1-perf.sh.
-#
-# A time-bound program (proofs/native-v1-perf-time-bound.txt) is compared per
-# pass of its loop, not by its total: its pass count is whatever fits in its
-# wall time. Dividing by a pass count could hide a real loss, so this control
-# runs the gate's own measurement (scripts/lib/native-v1-perf-in-main.sh
-# per_pass_work, the same syscall-count declaration the datetime spin uses:
-# clock_gettime, two reads per pass) over two programs built here:
-#
-#   base — a spin on datetime.monotonic_ns bounded by datetime.now_ms, the
-#          shape of spec/wasm_cross/datetime_monotonic_ns.almd;
-#   dear — the same spin with one more step of integer work per pass.
-#
-# base against itself must read within the gate's 1.03 (the per-pass count is
-# stable from run to run though the pass counts differ), and dear against
-# base must read over it (a pass made dearer is still a loss). Either way
-# round is exit 1.
 set -uo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
@@ -29,7 +12,7 @@ command -v callgrind_annotate >/dev/null || { echo "time-bound-negative: callgri
 [ -x "$ALMIDE" ] || { echo "time-bound-negative: no compiler at $ALMIDE"; exit 2; }
 source scripts/lib/native-v1-perf-in-main.sh
 
-spin() { # $1 = the extra statement of each pass, $2 = what main prints of it
+spin() {
   cat <<EOF
 effect fn main() -> Unit = {
   let a = datetime.monotonic_ns()

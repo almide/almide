@@ -1,28 +1,6 @@
 #!/usr/bin/env bash
-# Host-architecture WASM codegen determinism gate.
-#
-# The compiler runs as wasm32 in the browser playground but as x86-64/aarch64 in
-# the test suite. A codegen path whose output depends on host pointer width
-# (usize) or HashMap iteration order produces a DIFFERENT — but individually
-# stack-/RC-valid — WASM module on a 32-bit host, which can trap at runtime
-# (`RuntimeError: unreachable`). The stack-effect verifier and Perceus belt check
-# a single module's well-formedness, not reproducibility ACROSS hosts, so they
-# are blind to this class. This gate closes that gap: it compiles each fixture
-# with the compiler built BOTH natively and to wasm32-wasip1, and asserts the
-# emitted WASM is byte-identical.
-#
-# The compiled path is the STRUCTURAL leg (#2753): the harness drives
-# `almide::wasm_route::render_wasm_routed` with skip_stock_audit — the renderer
-# `--target wasm` ships by default — and compares the structural module plus its
-# stock-WASI form. The incumbent renderer is never consulted, so a structural
-# decline is a WALL here, not an incumbent module standing in for it.
-#
-# Usage: scripts/check-host-determinism.sh [fixture-dir]   (default: spec/wasm_cross)
 set -uo pipefail
 
-# Byte-order collation, pinned: `sort`'s last-resort comparison follows the ambient
-# locale, so an unpinned sort produces different output on differently-configured
-# machines. #1031 caught docs/roadmap/README.md changing row order with no content change.
 export LC_ALL=C
 cd "$(dirname "$0")/.."
 
@@ -46,26 +24,16 @@ NATIVE_BIN="$HARNESS/target/release/wasmgen-harness"
 WASM_BIN="$HARNESS/target/wasm32-wasip1/release/wasmgen-harness.wasm"
 
 fail=0; n=0
-# WALL exit code from the harness: the fixture is not host-nondeterministic, the
-# structural leg declines it. A wall on BOTH hosts is a TRACKED SKIP, pinned by
-# name in $LEDGER; a wall on only one host is a real host-dependent divergence
-# and still FAILS.
 WALL_RC=3
 walled=0
 : > "$WORK/walled.txt"
 determinism_select "$FIXTURE_DIR" "$WORK/selected.txt"
-# The two compiles per fixture run on parallel workers (DETERMINISM_JOBS,
-# default: cores), each fixture in its own directory; the verdicts below are
-# read back in corpus order, so the log and the judgement are what the
-# one-at-a-time loop produced (it was 12 min on develop run 41595889646).
 JOBS="${DETERMINISM_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
-compile_one() { # index fixture
+compile_one() {
   d="$WORK/fix/$1"; mkdir -p "$d"
   [ -e "$2" ] || return 0
   cp "$2" "$d/in.almd"
-  # x86-64/aarch64 host
   "$NATIVE_BIN" "$d/in.almd" "$d/native.wasm" 2>"$d/native.err"; echo $? > "$d/nrc"
-  # wasm32 host (compiler running as 32-bit, under wasmtime)
   "$WASMTIME" run --dir "$d::/w" "$WASM_BIN" /w/in.almd /w/wasm32.wasm >/dev/null 2>&1; echo $? > "$d/wrc"
 }
 export -f compile_one
@@ -79,7 +47,6 @@ while read -r fix <&3; do
   [ -e "$fix" ] || continue
   name="$(basename "$fix")"
   d="$WORK/fix/$i"
-  # The judgement below reads the files a single-fixture run wrote.
   cp "$d/native.err" "$WORK/native.err"
   [ -e "$d/native.wasm" ] && cp "$d/native.wasm" "$WORK/native.wasm" || rm -f "$WORK/native.wasm"
   [ -e "$d/wasm32.wasm" ] && cp "$d/wasm32.wasm" "$WORK/wasm32.wasm" || rm -f "$WORK/wasm32.wasm"
@@ -109,21 +76,6 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-# The gate must not pass VACUOUSLY (#985): `n` counts only fixtures that
-# reached the byte-compare, so a renderer regression that walled everything
-# printed "0/0 byte-identical" and exited 0. On a green run every corpus file
-# is either compared or walled — enforce that identity, and pin `walled` BY
-# NAME against the ledger, with MAX_WALLED equal to its row count.
-#
-# 5 as of 2026-09-28 (#2753), measured with the native harness on origin/develop
-# 76e48de5b: 797 emitted + 5 walled of 802. The gate moved from the incumbent
-# renderer (almide_mir::pipeline::try_render_wasm_source, MAX_WALLED=30 — the 30
-# fixtures the INCUMBENT refused; that ceiling's history is in git before this
-# change) to the structural leg. The two numbers count different refusals: all
-# 30 incumbent walls now emit and are byte-compared, and the five structural
-# walls are fixtures the incumbent rendered, so their reproducibility stopped
-# being measured in the move. They are named in the ledger with their cause
-# issues (#2744, #2746, #2747); each fix deletes a row and lowers this number.
 MAX_WALLED=0
 corpus=$(wc -l < "$WORK/selected.txt" | tr -d ' ')
 if [ "$corpus" -eq 0 ] || [ $((n + walled)) -ne "$corpus" ]; then

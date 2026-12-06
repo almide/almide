@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# `almide build --target wasm` judges its own certificate (#4011, row 3 of
-# docs/roadmap/active/security-by-construction.md): the build records its
-# witnesses as it emits and the linked `almide-verify` library judges them
-# (#4836: on every build — no installed binary is needed, so none can be
-# missing); it refuses to write the artifact on a rejection. This drill
-# proves the refusal is real, in a throwaway worktree:
-#   1. CONTROL — unpatched, each reproduction builds (exit 0) and the file is
-#      written;
-#   2. with a lost-check bug re-injected into the emitter
-#      (proofs/fixtures/bounds-witness/reinject/<name>.patch, whose witness
-#      almide-verify rejects), the build exits 1, prints
-#      error[certificate-rejected], and writes NO file;
-#   3. the refusal is the verifier's verdict, not the patch breaking the
-#      build: the build's refusal names a REJECTed witness, and the
-#      standalone almide-verify binary, handed the same program's bundle by
-#      `almide verify`, rejects it too (exit 1, a REJECT line);
-#   4. (#4836) the patched `almide run --target wasm` refuses the module the
-#      same way (exit 1, error[certificate-rejected]) instead of running it.
-#
-#   scripts/check-build-certifies.sh [name ...]   (default: every bounds patch)
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -33,7 +13,6 @@ trap 'git -C "$ROOT" worktree remove --force "$wt" >/dev/null 2>&1; rm -rf "$wt"
 git -C "$ROOT" worktree add --detach -q "$wt" HEAD || exit 2
 build() { (cd "$wt" && CARGO_TARGET_DIR="$TARGET" cargo build -q --bin almide && CARGO_TARGET_DIR="$TARGET" cargo build -q -p almide-verify); }
 BIN="$TARGET/debug/almide"
-# try <name>: the build's exit, then whether the file was written.
 try() {
   rm -f "$wt/out.wasm"
   (cd "$wt" && "$BIN" build "$DIR/$1.almd" --target wasm -o "$wt/out.wasm") > "$wt/build.log" 2>&1

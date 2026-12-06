@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# The 800-line file discipline over the greenfield wasm backend — the
-# measured primary driver of codopsy slippage (stages 39 and 51 both).
-# codopsy itself stays a manual full-measure; THIS is the cheap proxy a
-# hook can afford on every push. The independent certificate verifier
-# (crates/almide-verify, #2152) is held to the same cap from its first commit.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 fail=0

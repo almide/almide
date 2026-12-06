@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-# RUNTIME TEST-PLACEMENT GATE (#2507).
-#
-# A Rust unit test written under `runtime/rs` runs NOWHERE, and looks like
-# coverage to the next reader. Two independent reasons, both measured:
-#
-#   * No cargo invocation ever compiles this directory. `runtime/rs` is not a
-#     workspace member and cannot become one: its files are a source TEMPLATE
-#     that the compiler concatenates into ONE flat module together with a
-#     prelude it synthesises at emit time (rust_runtime_prelude, a string
-#     literal in crates/almide-codegen/src/lib.rs). Added to `members` the
-#     package fails with 220 rustc errors — see runtime/rs/README.md.
-#   * Even where the source IS compiled — the emitted `almide_rt` rlib and
-#     every generated project — `strip_test_blocks` deletes each
-#     `#[cfg(test)]` block before rustc sees it.
-#
-# Seven such modules (env, int, string, list, base64, process, regex) sat here
-# for months and were read as evidence. The behavioural oracle for runtime/rs
-# is the executable `spec/` suite, which runs on every leg.
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

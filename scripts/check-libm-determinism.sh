@@ -1,27 +1,4 @@
 #!/usr/bin/env bash
-# The libm determinism gate (#1197). Almide vendors musl-libm so a
-# transcendental is bit-identical native <-> wasm AND across host platforms;
-# a call to Rust's own `f64::exp`/`powf`/... escapes that contract. Every such
-# call site must carry a verdict in proofs/libm-determinism-audit.toml:
-#
-#   VENDORED         the site routes to `almide_rt_libm_*` (the contract's own
-#                    path) — scanned only because the name matches.
-#   IEEE_EXACT       correctly-rounded / exact by IEEE-754 (e.g. `powi`, which
-#                    is compiler-expanded multiplication, not a libm call).
-#   UNREACHABLE      the fn exists but NO `@intrinsic` in stdlib/*.almd reaches
-#                    it, so no Almide program can observe it. The entry names
-#                    what would make it reachable — a loaded gun, disarmed.
-#   DECLARED_APPROX  a DELIBERATE approximation (a SIMD fast-path). The entry
-#                    MUST cite a contract or issue (`ref = "..."`) — an
-#                    accuracy/speed trade is a product decision that has to be
-#                    written down, which is precisely what #1197 found missing.
-#   TEST_ONLY        inside a #[cfg(test)] / test helper — never shipped.
-#
-# PLATFORM is the failing verdict: a reachable, undeclared platform call.
-# The gate also fails on an unclassified site (new call added), a stale entry,
-# a changed call count (the site changed — re-audit it), or a DECLARED_APPROX
-# without a `ref`. Enumeration: scripts/lib/libm-call-enumerate.py, shared with
-# the audit so the two cannot drift (the #1176 one-instrument rule).
 set -euo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

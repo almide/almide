@@ -1,38 +1,4 @@
 #!/usr/bin/env bash
-# CLIPPY WARNING RATCHET (#1462).
-#
-# The sibling of scripts/check-rustc-warnings.sh, one lint tier up: clippy
-# sees what rustc does not (a `.clone()` on a Copy type, a manual reimplement
-# of a std method, an eta-expanded closure), and until this gate existed it
-# ran in ZERO workflows — the survey's finding. Same discipline as every
-# ratchet in this repo: the count is a shrink-only ledger
-# (scripts/clippy-warnings-baseline.txt) and growth fails; a toolchain
-# upgrade that lights a new lint tree-wide is answered by raising the
-# baseline ON PURPOSE in the same change, then burning it back down.
-#
-# A count BELOW the baseline is a notice on a PR, not a failure: the count is
-# measured on the PR merged with develop, so a warning that another PR
-# removed drops EVERY open PR below the file at once — the 2026-09-03 chain
-# saw four PRs go red in turn on a moving target. The file still only
-# shrinks: the nightly clippy-baseline workflow runs this gate with
-# CLIPPY_RATCHET_STRICT=1, where a stale baseline is red and the fix is
-# CLIPPY_RATCHET_WRITE=1 (rewrite the file to the measured count) in a PR.
-# CLIPPY_RATCHET_COUNT_OVERRIDE=<n> is the negative-control hook: it replaces
-# the measured count so both verdict branches can be demonstrated without a
-# forged tree (used only by the gate's own negative test).
-#
-# Dependency warnings are not counted (not ours to fix); the per-crate
-# epilogue lines are dropped (no spans); a defect is counted ONCE even when
-# `--all-targets` reaches it twice (lib + test harness). The unit floor
-# guards against the #976 blind-scan class: a clippy invocation that
-# compiles nothing reports zero warnings forever.
-#
-# cargo-fmt gating, deliberately NOT here: the tree measures 6,168 rustfmt
-# hunks today, and a flag-day reformat would conflict with every in-flight
-# branch AND with the committed generated sources
-# (crates/almide-codegen/src/generated/*), whose generators do not emit
-# rustfmt shape — a fmt gate would fight the regen-diff gate. The exclusion
-# and its adoption plan are recorded in docs/project/RUST-LINT-GATES.md.
 set -euo pipefail
 
 export LC_ALL=C
@@ -41,13 +7,6 @@ cd "$(git rev-parse --show-toplevel)"
 BASELINE_FILE="scripts/clippy-warnings-baseline.txt"
 UNIT_FLOOR=40
 
-# THE COUNT IS TOOLCHAIN-COUPLED (first CI run's finding: 1,480 under the
-# pinned 1.94.0, 1,494 under a local 1.96 — clippy grows lints every
-# release). The NORMATIVE environment is CI's pinned RUST_TOOLCHAIN; the
-# baseline is that toolchain's count. A local run on the pin gives the
-# real verdict; a local run on any other toolchain prints its count for
-# information and exits 0 — a number measured in the wrong environment
-# must not be able to fail (or greenwash) the gate.
 PINNED_TOOLCHAIN="1.97.0"
 VERDICT=1
 if rustup toolchain list 2>/dev/null | grep -q "^${PINNED_TOOLCHAIN}"; then
@@ -68,8 +27,6 @@ trap 'rm -f "$json" "$err"' EXIT
 
 if ! $CARGO clippy --release --workspace --all-targets --message-format=json > "$json" 2> "$err"; then
   cat "$err" >&2
-  # With --message-format=json the compiler's own error text goes to the
-  # JSON stream, not stderr: print the rendered errors so the log names them.
   python3 - "$json" <<'PY' >&2 || true
 import json, sys
 for line in open(sys.argv[1], encoding="utf-8"):
@@ -136,9 +93,6 @@ if units < unit_floor:
 
 count = len(warnings)
 if os.environ.get("CLIPPY_RATCHET_COUNT_OVERRIDE"):
-    # The negative-control hook: the verdict branches are exercised with a
-    # forged count, on any toolchain (the pinned-toolchain guard below is
-    # about the MEASUREMENT, which the override replaces).
     count = int(os.environ["CLIPPY_RATCHET_COUNT_OVERRIDE"])
     verdict = True
     print(f"clippy-warnings: NEGATIVE-CONTROL count override {count}")

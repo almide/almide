@@ -1,82 +1,4 @@
 #!/usr/bin/env python3
-"""UTF-8 producer ledger gate (#4005 A4; proofs/TRUSTED_BASE.md, "String
-representation invariants").
-
-The wasm leg's string readers (the case mappers, trim, the JSON parser, the
-regex engine, the copy loops of first/last/pad/reverse/chars/replace) step
-through a String block by the width its lead byte announces and size some
-output blocks from those widths. They stay inside their blocks only if every
-String block holds valid UTF-8. That invariant is trusted, not proven; this
-gate keeps the trust honest.
-
-Every operation that can put bytes into a String block is a row of
-proofs/utf8-producers.toml. The ROW SET IS DERIVED from declarations, never
-typed, so a new producer without a row fails CI:
-
-  [[fn]]     every public stdlib function whose declared type hands out a
-             String: in its return type, or as an argument of a callback it
-             calls. Names come from the committed signature indexes of
-             docs/stdlib/*.md (CI keeps them fresh); each type is read from the
-             function's declaration in stdlib/*.almd (the index drops an effect
-             fn's Result[_, String] and every bound). Record, variant and alias
-             names are expanded through the `type` declarations of the indexes
-             and the sources; a name declared nowhere the gate can read, and
-             every generic bound, needs a [[leaf]] row saying whether it can
-             hold a String.
-  [[op]]     every host op number the guest can call through `almide.fs_call`:
-             the emitter's OP_* constants (crates/almide-wasm/src), the
-             capability table `op_caps` (cert_project.rs), the embedded host's
-             OP_* constants and OP_FIRST..OP_LAST ranges
-             (crates/almide-wasm-run/src), and the stock shim's served sets
-             (P1_SERVED_OPS, FS_SERVICE_OPS, PROC_OPS in crates/almide-wasi/src).
-             Each row has a verdict per leg: `embedded` (the core-module host,
-             almide-wasm-run), `p1` (a stock WASI preview-1 runtime through the
-             almide-wasi shims) and `component` (the WASI 0.3 component shim).
-  [[prim]]   every `prim.*` operation the self-hosted stdlib calls.
-  [[mint]]   every stdlib source that mints String blocks itself
-             (`prim.alloc_str`): the self-hosted bodies, public or reached only
-             through lowering (concatenation, display, quoting).
-  [[helper]] every runtime helper the wasm emitter declares (`F_*` in
-             crates/almide-wasm/src/lib.rs): concatenation, interpolation,
-             slicing, the host-read transport.
-
-The verdicts:
-  validates     checks (or lossily repairs) bytes it did not make;
-  construction  builds from valid Strings and ASCII, cutting only at character
-                boundaries;
-  host          (fn/prim) its String comes from the host ops named in `ops`,
-                whose rows carry the verdicts and the evidence;
-  obligation    (prim/helper) writes or moves raw bytes; whether a String
-                block is valid afterwards is the obligation of the [[mint]] /
-                [[op]] row that called it, which carries the evidence;
-  typed         (op leg) the text crosses an interface whose type admits only
-                valid UTF-8 (a Component Model `string`, a Rust `String`)
-                and nothing on the guest side re-reads it as bytes first;
-  message       (op leg) its only String output is host-authored: static
-                ASCII, the guest's own valid path, a Rust String;
-  none          puts no bytes into a String block;
-  unserved      (op leg) the leg does not serve the op at all;
-  open          CAN produce invalid UTF-8 today: a named exception of the
-                trusted-base row, with the `fix` that closes it. The open list
-                only shrinks: `open_ceiling` equals the number of open rows.
-
-A validates/construction verdict cites EVIDENCE (`file::test`), checked
-statically here (whether it PASSES is the test runs' job: `almide test spec/`
-on native and wasm, `cargo test`):
-  - an Almide test (`file.almd::test name`) must exist, check its output with
-    the file's own UTF-8 oracle `utf8_ok`, call the producer (an [[fn]] row; a
-    [[mint]] / [[helper]] row names what reaches it in `reached_by`), and FEED
-    INVALID BYTES: its block, or a fn of the same file it calls, holds a byte
-    no UTF-8 contains (0xC0, 0xC1, 0xF5..0xFF) or a surrogate lead pair
-    (0xED 0xA0..0xBF);
-  - a Rust test (`file.rs::fn_name`) must exist and hold such a byte in its
-    body or a helper fn of its file it calls; for an [[fn]] row the file must
-    name the producer.
-
-  --self-test   the negative controls (kept as the drill): forged trees and
-                ledgers that must each be refused.
-  --bless       print the TOML of every missing row to stdout.
-"""
 import os
 import re
 import shutil
@@ -91,10 +13,7 @@ SIG = re.compile(r'^(?:effect )?([a-z_0-9]+)\.([a-z_0-9]+)\((.*)\) -> (.*?)(?:\s
 INDEX_TYPE = re.compile(r'^type ([a-z_0-9]+)\.([A-Z][A-Za-z0-9]*)(?:\[[^\]]*\])? = (.*)$')
 SRC_TYPE = re.compile(r'^\s*(?:pub |mod |opaque |local )*type ([A-Z][A-Za-z0-9]*)(?:\[[^\]]*\])?(?:\s*:[^=]*)?\s*=\s*(.*)$')
 SRC_FN = re.compile(r'^[ \t]*(?:(?:pub|effect|local|mod|async)[ \t]+)*fn[ \t]+([a-z_0-9]+)[ \t]*(?=[\[(])', re.M)
-# A type name; a `Name(` is a variant constructor, never a type.
 TYPE_NAME = re.compile(r'\b(?:([a-z_0-9]+)\.)?([A-Z][A-Za-z0-9]*)\b(?!\s*\()')
-# A byte no well-formed UTF-8 contains (RFC 3629: C0, C1, F5..FF), or a
-# surrogate's lead pair ED A0..BF, spelled as a literal.
 INVALID_BYTE = re.compile(
     r'\\x(?:c[01]|f[5-9a-f])|0x(?:c[01]|f[5-9a-f])(?![0-9a-f])'
     r'|\\xed\\x[ab][0-9a-f]|0xed\s*,\s*0x[ab][0-9a-f]',
@@ -126,7 +45,6 @@ def files(root, rel, ext):
 
 
 def close_of(src, at):
-    """Index just past the bracket that closes the one opening at `at`."""
     pairs = {'(': ')', '[': ']', '{': '}'}
     stack = []
     for i in range(at, len(src)):
@@ -140,11 +58,7 @@ def close_of(src, at):
     return len(src)
 
 
-# ── the derived row sets ─────────────────────────────────────────────────
-
-
 def index_blocks(root):
-    """The lines of every generated signature-index block."""
     out = []
     for rel in files(root, 'docs/stdlib', '.md'):
         on, buf = False, []
@@ -160,14 +74,12 @@ def index_blocks(root):
 
 
 def strip_cases(rhs):
-    """A variant's payload-free case names are constructors, not types."""
     if '|' not in rhs:
         return rhs
     return re.sub(r'(^|\|)\s*[A-Z][A-Za-z0-9]*\b(?!\s*[\[(])', r'\1', rhs)
 
 
 def declared_types(root):
-    """{(module, Name): rhs} from the type indexes and the stdlib sources."""
     types = {}
     for lines in index_blocks(root):
         for line in lines:
@@ -184,8 +96,6 @@ def declared_types(root):
 
 
 def source_decls(root):
-    """{(file stem, fn name): (generics, params, ret, is_effect)} of every fn
-    the stdlib sources declare."""
     out = {}
     for rel in files(root, 'stdlib', '.almd'):
         src = read(root, rel)
@@ -219,9 +129,6 @@ def source_decls(root):
 
 
 def signatures(root):
-    """{'module.fn': (generics, params, ret, is_effect)} of the public surface:
-    the names the committed index lists, typed from their declaration in
-    `<module>.almd` (else `<module>_*.almd`), else from the index line."""
     decls = source_decls(root)
     sigs = {}
     for lines in index_blocks(root):
@@ -239,7 +146,6 @@ def signatures(root):
 
 
 def bounds(generics):
-    """{type var: [bound names]} of a `[T: Text, M: HttpMessage]` list."""
     out = {}
     for part in re.split(r',(?![^\[]*\])', generics):
         if ':' in part:
@@ -249,7 +155,6 @@ def bounds(generics):
 
 
 def callback_args(params):
-    """The argument lists of every function type in `params`."""
     out = []
     for m in re.finditer(r'\(', params):
         j = close_of(params, m.start())
@@ -266,8 +171,6 @@ def lookup(types, q, name, module):
 
 
 def with_aliases(params, module, types, depth=3):
-    """`params` plus the right-hand side of every declared type it names that
-    is a function type (`f: HttpHandler` is `(HttpRequest) -> HttpResponse`)."""
     text = params
     for _ in range(depth):
         more = ''
@@ -282,9 +185,6 @@ def with_aliases(params, module, types, depth=3):
 
 
 def carries_string(text, module, types, leaves, unknown, seen=(), bound_vars=None):
-    """Whether a type expression can hold a String. An unbounded type variable
-    (one capital letter) is parametric: it passes a caller's value through and
-    makes no bytes. A bounded one is what its bounds admit."""
     bound_vars = bound_vars or {}
     found = False
     for m in TYPE_NAME.finditer(text):
@@ -311,7 +211,6 @@ def carries_string(text, module, types, leaves, unknown, seen=(), bound_vars=Non
 
 
 def string_producers(root, leaves):
-    """({fid: why}, {fid: is_effect}, unknown names)."""
     types = declared_types(root)
     unknown = set()
     out, effect = {}, {}
@@ -330,7 +229,6 @@ def string_producers(root, leaves):
 
 
 def host_ops(root):
-    """Every fs_call op number a declaration names."""
     ops = set()
     const = re.compile(r'const OP_[A-Z0-9_]+: i32 = (\d+);')
     for crate in ('crates/almide-wasm/src', 'crates/almide-wasm-run/src'):
@@ -359,11 +257,6 @@ def host_ops(root):
     fsv = read(root, 'crates/almide-wasi/src/fs_service.rs')
     table = fsv[fsv.index('pub const FS_SERVICE_OPS'):]
     ops.update(int(n) for n in re.findall(r'\((\d+),', table[:table.index('];')]))
-    # The op families are one declaration table (host_ops.rs, #4338): every
-    # `NAME = lo..=hi => caps;` row names its whole range.
-    # A PerOp family assigns only the ops its caps function answers: the
-    # numbers of its match arms when it has them, else the range less every
-    # `op != N` it excludes (a retired or unassigned op is no op).
     hsrc = read(root, 'crates/almide-wasm/src/host_ops.rs')
     fams = re.findall(r'^\s*[A-Z][A-Z0-9_]* = (\d+)\.\.=(\d+) => OpCaps::(All|PerOp)\(([a-z_0-9]*)', hsrc, re.M)
     if not fams:
@@ -395,17 +288,12 @@ def prims(root):
 
 
 def mints(root):
-    """The stdlib sources that mint String blocks (`prim.alloc_str`). The
-    prim's own definition (stdlib/prim.almd) is the [[prim]] row."""
     return {rel for rel in files(root, 'stdlib', '.almd')
             if re.search(r'\bprim\.alloc_str\(', read(root, rel)) and not rel.endswith('/prim.almd')}
 
 
 def helpers(root):
     return set(re.findall(r'const (F_[A-Z0-9_]+): u32', read(root, 'crates/almide-wasm/src/lib.rs')))
-
-
-# ── evidence ─────────────────────────────────────────────────────────────
 
 
 def balanced(src, at):
@@ -418,7 +306,6 @@ def almide_test(src, name):
 
 
 def almide_fns(src):
-    """{name: text} of the file's top-level fns (to follow the corpus)."""
     out = {}
     for m in re.finditer(r'^(?:effect )?fn ([a-z_0-9]+)\b', src, re.M):
         rest = src[m.start():]
@@ -440,8 +327,6 @@ def rust_fns(src):
 
 
 def reaches(block, helpers_, found, depth=3, seen=()):
-    """Whether `found` holds of `block` or of a same-file fn it names
-    (followed `depth` calls deep)."""
     if found(block):
         return True
     if depth == 0:
@@ -467,8 +352,6 @@ def calls(text, fid):
 
 
 def check_evidence(root, ev, reach, cache):
-    """Problems with one evidence pointer. `reach` is the producer names one
-    of which the test must call (empty: no call is required)."""
     if '::' not in ev:
         return [f'evidence `{ev}` is not file::test']
     rel, name = ev.split('::', 1)
@@ -502,15 +385,11 @@ def check_evidence(root, ev, reach, cache):
     return [f'evidence {rel} is neither an .almd test nor a .rs test']
 
 
-# ── the check ────────────────────────────────────────────────────────────
-
-
 def as_list(v):
     return [v] if isinstance(v, str) else list(v or [])
 
 
 def check(root, ledger_text):
-    """(problems, open rows, number of [[fn]] producers)."""
     led = tomllib.loads(ledger_text)
     probs, opens, cache = [], [], {}
     leaves = {}
@@ -612,8 +491,6 @@ def bless(root, ledger_text):
                                                    if kind == 'op' else 'how = ""\n'))
 
 
-# ── the negative controls ────────────────────────────────────────────────
-
 TREE = ('docs/stdlib', 'stdlib', 'spec/stdlib', 'tests', 'crates/almide-wasm/src',
         'crates/almide-wasm-run/src', 'crates/almide-wasi/src')
 
@@ -629,8 +506,6 @@ def self_test(root, ledger_text):
             shutil.copytree(os.path.join(root, rel), os.path.join(tmp, rel), dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('target', 'golden', '*.wasm'))
         def refused(why, expect, ledger=ledger_text, edits=()):
-            """Forge the tree and/or the ledger, require a problem naming
-            `expect`, then put every touched file back."""
             saved = {}
             for rel, fn in edits:
                 path = os.path.join(tmp, rel)
@@ -659,7 +534,6 @@ def self_test(root, ledger_text):
         def append(text):
             return lambda t: t + text
 
-        # The drill the gate exists for: a String producer nobody ledgered.
         refused('an unledgered String producer', 'fn string.drill_unledgered: no ledger row',
                 edits=[('docs/stdlib/string.md', index_add('string.drill_unledgered(s: String) -> String'))])
         refused('an unledgered producer whose String hides in a declared record',
@@ -677,8 +551,6 @@ def self_test(root, ledger_text):
                 edits=[('stdlib/drill_mint.almd', append('fn __drill_mint(n: Int) -> String = prim.alloc_str(n)\n'))])
         refused('an unledgered emitter helper', 'helper F_DRILL_UNLEDGERED: no ledger row',
                 edits=[('crates/almide-wasm/src/lib.rs', append('\npub const F_DRILL_UNLEDGERED: u32 = 999;\n'))])
-        # Evidence that feeds no invalid bytes: retarget a construction row at
-        # a planted test that calls the producer on clean input only.
         row = next(r for r in led['fn']
                    if r.get('how') == 'construction' and '.almd::' in as_list(r.get('evidence'))[0])
         ev = as_list(row['evidence'])[0]
@@ -695,7 +567,6 @@ def self_test(root, ledger_text):
                 ledger=ledger_text.replace(f'"{ev}"', f'"{rel}::drill wrong producer"', 1),
                 edits=[(rel, append('\ntest "drill wrong producer" {\n  let b = bytes.from_list([0xFF])\n'
                                     '  assert(utf8_ok(bytes.to_string_lossy(b)))\n}\n'))])
-        # A host op whose Rust evidence never touches an invalid byte.
         host_ev = 'tests/utf8_host_boundary_test.rs::file_text_reaches_the_guest_valid'
         refused('host evidence that feeds no invalid UTF-8', 'wasmtime_major feeds no invalid UTF-8 byte',
                 ledger=ledger_text.replace(f'"{host_ev}"', '"tests/utf8_host_boundary_test.rs::wasmtime_major"', 1))
@@ -703,7 +574,6 @@ def self_test(root, ledger_text):
                 ledger=re.sub(r'^open_ceiling = (\d+)', lambda m: f'open_ceiling = {int(m.group(1)) + 1}',
                               ledger_text, count=1, flags=re.M))
         refused('a missing evidence test', 'no test "no such test"', ledger=ledger_text.replace(f'"{ev}"', f'"{rel}::no such test"', 1))
-        # The open list cannot grow, and an open row needs its fix.
         grown = re.sub(r'(\[\[fn\]\]\nid = "' + re.escape(row['id']) + r'"\nhow = )"construction"',
                        r'\1"open"\nfix = "drill"', ledger_text, count=1)
         assert grown != ledger_text, 'self-test could not forge an open row'

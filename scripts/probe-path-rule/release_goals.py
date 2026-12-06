@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""Turn cut_releases.py output into Rocq files, one per distinct statement.
-
-  release_goals.py <work dir> <label>=<cut file> [<label>=<cut file>...]
-
-Both statements are GuardReleaseNone.v's, about one rule: the table of signatures is the one
-the kernel makes from the module's type, import and function sections, and every window is
-within W bytes (cut_releases.WINDOW).
-
-Per `RELEASE` line whose every call was given an event (<work>/D_<n>.v):
-
-  Example c : release_frame W [types] [imports] [funcs] <alloc> [release routines] [body]
-                            [events] [certificates] = true.
-
-Per `RELEASE` line with a call no event could be given and a refusal (<work>/N_<n>.v): the
-kernel finds every window and every event the listed calls may take, and is asked whether they
-are fewer than the calls,
-
-  Example c : release_refused W [types] [imports] [funcs] <alloc> [release routines] [body]
-                              [events] [calls] = true.
-
-(`release_refused_sound`: then no certificates at all make `release_frame` accept the frame.)
-A statement is written once and shared by the frames that state it.
-
-<work>/index.tsv has one line per frame with a live release call:
-
-  <goal: D_<n>, N_<n>, or `-` for a frame with neither> <label> <position> <function> <calls>
-  <calls given an event>
-"""
 import hashlib
 import os
 import re
@@ -42,7 +14,6 @@ FREE = re.compile(r"^F(\d+)$")
 
 
 def holder(n):
-    """A certificate's holder as GuardRelease.v spells it."""
     if n.group(3) is not None:
         return f"RLocal {n.group(3)}"
     if n.group(4) is not None:

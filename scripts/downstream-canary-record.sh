@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-# Advance the downstream canary's known-good ledger from one canary run (#2839).
-#
-#   scripts/downstream-canary-record.sh <run-id> [--baseline-tag vX.Y.Z] [--unclean]
-#
-# The DELIBERATE step that moves proofs/downstream-canary-known-good.toml: the
-# Release Procedure (CLAUDE.md) runs it after a clean canary, and the result is
-# committed like any other ledger. A canary run never writes the ledger itself —
-# otherwise a run could record its own failure as the new normal.
-#
-# What it records: every (project, command) that PASSED on the run's BASELINE
-# (always a final release), advancing an entry only to a newer release. A
-# baseline failure never removes an entry: "passed on an earlier release" is
-# exactly what lets the canary call a fail-on-both command a regression.
-#
-# It refuses a run that did not conclude `success` (a REGRESSION or an infra
-# row). --unclean overrides that for seeding from a historical run whose
-# BASELINE facts are still true even though its candidate regressed (e.g. the
-# v0.64.0-baseline run that demonstrated #2839). Runs from before the baseline
-# tag was stamped into the results need --baseline-tag.
 set -euo pipefail
 
 run=${1:?usage: downstream-canary-record.sh <run-id> [--baseline-tag vX.Y.Z] [--unclean]}
@@ -46,6 +27,5 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gh run download "$run" -R "$repo" -p 'canary-*' -D "$tmp/dl" >/dev/null
 mkdir -p "$tmp/results"
-# One artifact per leg: canary-<slug>/<slug>/… → results/<slug>/…
 for d in "$tmp"/dl/canary-*/*; do cp -R "$d" "$tmp/results/"; done
 python3 "$root/scripts/downstream-canary.py" record "$tmp/results" "${tag_args[@]}"

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Offline regression controls for the narrow prose CI lane. No network calls."""
 import contextlib
 import hashlib
 import io
@@ -54,7 +53,6 @@ class API:
 
 class ProseTests(unittest.TestCase):
     def test_real_workflow_bootstrap_fail_closed(self):
-        # Execute the literal YAML shell without a YAML dependency in CI.
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/ci.yml").read_text()
         start = workflow.index("          # Classify with code from the compared base")
@@ -87,7 +85,6 @@ class ProseTests(unittest.TestCase):
             self.assertIn("prose_only=false", run("pull_request", {"pull_request": {"base": {"sha": first}}}))
             (repo / "README.md").write_text("prose")
             git("add", "."); git("commit", "-qm", "prose")
-            # A hostile untracked import must not shadow isolated stdlib imports.
             (repo / "json.py").write_text("raise RuntimeError('repository import')")
             self.assertIn("prose_only=true", run("pull_request", {"pull_request": {"base": {"sha": installed}}}))
             self.assertIn("prose_only=false", run("merge_group", {"merge_group": {"base_sha": "invalid"}}))
@@ -108,9 +105,7 @@ class ProseTests(unittest.TestCase):
                      "docs/diagnostics/E001.md", "docs/project/CLAUDE_TEMPLATE.md", "docs/specs/cli.md",
                      "docs/specs/als/semantics.md", "docs/contracts/README.md", "proofs/TOR.md", "spec/a.md",
                      "examples/a.md", "research/a.md", "llms.txt", "docs/../src/main.md", "docs/stdlib/a\nb.md",
-                     # test inputs and generated pages
                      "docs/GRAMMAR.md", "docs/stdlib/list.md", "docs/stdlib/README.md", "docs/roadmap/README.md",
-                     # data beside the measurements page, and the rest of .claude/
                      "docs/benchmarks/build-speed.txt", "docs/benchmarks/fan-floor.md",
                      ".claude/settings.json", ".claude/commands/nested/a.md", ".claude/a.md"]:
             with self.subTest(path=path):
@@ -156,7 +151,6 @@ class ProseTests(unittest.TestCase):
                         git("commit", "-qam", label)
                         ok, reason = ci.classify_reason(base)
                         self.assertEqual(ok, expected, reason)
-                # An unclosed block runs to the end of the file.
                 self.assertEqual(ci.blocks("a\n<!-- y:generated:start -->\nb\nc"), {2, 3, 4})
                 self.assertEqual(ci.blocks("<!-- almide switches --md: begin -->\nrow\n<!-- almide switches --md: end -->\nz"),
                                  {1, 2, 3})
@@ -177,8 +171,6 @@ class ProseTests(unittest.TestCase):
                 self.assertEqual(verdict(path), "docs_only=true")
 
     def test_emit_and_format_lane_skips_only_the_audited_steps(self):
-        # Every step the lane skips reads no admitted path. Guarding another step
-        # means auditing what it reads first, then naming it here.
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         job = workflow[workflow.index("  checks:\n    name: Emit & Format"):workflow.index("\n  perf-ratchet:\n")]
         self.assertIn("    needs: [changes, build]\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n", job)
@@ -208,21 +200,16 @@ class ProseTests(unittest.TestCase):
                             and not step.startswith("name: Lane")))
 
     def test_no_new_compiler_or_test_reader_of_an_admitted_path(self):
-        # A Rust or Almide source naming an admitted path is a consumer the lane
-        # would stop testing. The known ones are read by checks the lane keeps,
-        # or name the path without reading the repository's copy.
         known = {
-            "src/cli/docs_gen.rs",                   # docs-gen --check, kept
-            "tools/almide-gates/src/main.almd",      # bench --check-readme kept; roadmap index twin kept
-            "src/cli/commands.rs",                   # writes CLAUDE.md into a user's project
-            "crates/almide-corpus/tests/manifest_generators_refuse_stale_tree.rs",  # scratch-repo README
-            "tests/dep_git_subdir_test.rs",          # scratch-repo README
-            "spec/stdlib/path_components_test.almd",  # a path string, not a file read
+            "src/cli/docs_gen.rs",
+            "tools/almide-gates/src/main.almd",
+            "src/cli/commands.rs",
+            "crates/almide-corpus/tests/manifest_generators_refuse_stale_tree.rs",
+            "tests/dep_git_subdir_test.rs",
+            "spec/stdlib/path_components_test.almd",
         }
         needles = sorted(ci.ROOT_DOCS | ci.DOCS_PAGES | {"docs/" + n for n in ci.TOP_DOCS} |
                          {"docs/" + d for d in ci.DOCS_DIRS} | {".claude/commands"})
-        # A string literal starting at the path (after ../ or /), not a comment
-        # citing it; a literal naming an excluded file is not a reader of the lane.
         pattern = '"[./]*(' + "|".join(re.escape(n) for n in needles) + ')[^"]*'
         args = ["git", "grep", "-o", "-E", "-e", pattern, "--", "*.rs", "*.almd"]
         found = subprocess.run(args, cwd=Path(__file__).resolve().parents[1], text=True, capture_output=True)

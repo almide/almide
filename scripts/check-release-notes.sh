@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Check the hand-written release notes for a tag, and optionally split them
-# into the title and body the release workflow publishes.
-#
-#   bash scripts/check-release-notes.sh vX.Y.Z           # check only
-#   bash scripts/check-release-notes.sh vX.Y.Z OUT_DIR   # check, then write
-#                                                        # OUT_DIR/title, OUT_DIR/body.md
-#
-# The notes live in docs/releases/<tag>.md (format: docs/releases/README.md).
-# The release workflow refuses to build a tag whose notes are missing or are
-# the auto-generated "What's Changed" PR list.
 set -euo pipefail
 
 tag="${1:?usage: check-release-notes.sh <tag> [out-dir]}"

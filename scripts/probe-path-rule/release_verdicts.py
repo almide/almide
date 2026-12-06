@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""Read the kernel's answers for the release rule.
-
-  release_verdicts.py <goals dir> <frames.tsv> [--timeout-code N]
-  release_verdicts.py <goals dir> <frames.tsv> --replay <name>
-
-<goals dir> holds index.tsv from release_goals.py and per goal `<goal>.rc` (`<exit code>
-<seconds>`: 0 the statement's file compiled, so the kernel evaluated it to `true`).
-A frame with a live release call is
-
-  accepted        the kernel found the calls itself, each has its own recorded event, and a
-                  named event's call is handed what its name stands for, by a window within the
-                  bound (GuardReleaseNone.v's `release_frame_sound`, GuardRelease.v's
-                  `release_sound`)
-  no certificate  the kernel tried every window within the bound itself and found the calls
-                  listed need more events than they may take: no certificates make the rule
-                  accept the frame (`release_refused_sound`)
-  refused         the kernel was asked about certificates and did not accept them
-  not placed      the proposer could give some call no event, and either proposed no refusal
-                  or the kernel did not confirm the one it proposed: nobody's verdict
-  out of time
-
-Writes one line per frame to <frames.tsv> (label, position, function, calls, calls given an
-event, verdict, seconds) and prints the totals per label.
-
-With --replay, the labels must be `unpatched` and `defect`. The rule tells the modules apart
-when no statement ran out of time and some function (by its position) is accepted in the
-unpatched module and not in the defect module.
-"""
 import collections
 import sys
 
@@ -53,7 +25,6 @@ def main():
             rc, secs = answers[goal]
             late = rc in (timeout_code, "97", "98")
             if goal.startswith("N_"):
-                # the refusal the proposer named: confirmed by the kernel, or nobody's verdict
                 v = "no certificate" if rc == "0" else "out of time" if late else "not placed"
                 if rc != "0" and not late:
                     t[label]["refusals not confirmed"] += 1
