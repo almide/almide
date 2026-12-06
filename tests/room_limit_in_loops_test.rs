@@ -247,3 +247,84 @@ fn a_store_whose_value_reads_the_window_it_writes_tests_that_window_once() {
     assert_eq!(wider.limit_tests, 2, "{wider:?}");
     assert_eq!(elsewhere.limit_tests, 2, "{elsewhere:?}");
 }
+
+fn floored(floor: i64, before: &str, body: &str) -> String {
+    format!(
+        "{HEAD}fn scan(mut b: Bytes, n: Int) -> Int = {{\n  guard bytes.len(b) >= {floor} else -1\n{before}  var h = {MARK}\n  var p = 0\n  while p < n {{\n{body}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
+    )
+}
+
+const MASKED: &str = "    h = h + (bytes.get_u32_le(b, int.band(p, 28)) ?? -3)\n\
+    h = h + (bytes.get_i64_le(b, int.bshl(int.band(p, 3), 3)) ?? -3)\n\
+    bytes.put_u16_le(b, int.band(p, 30), h)\n";
+
+const MASKED_READ: &str = "    h = h + (bytes.get_u32_le(b, int.band(p, 28)) ?? -3)\n";
+
+#[test]
+fn a_masked_access_under_a_length_floor_asks_no_room_question() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let none = InLoops { length_reads: 0, limit_tests: 0, span_tests: 0 };
+    assert_eq!(scan_loops(&floored(32, "", MASKED)), none);
+    assert_eq!(scan_loops(&floored(40, "", MASKED)), none);
+}
+
+#[test]
+fn a_floor_one_byte_short_keeps_every_test() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    assert_eq!(scan_loops(&floored(31, "", MASKED)), InLoops { length_reads: 0, limit_tests: 3, span_tests: 0 });
+}
+
+#[test]
+fn an_index_its_range_does_not_place_keeps_the_test() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let reads = [
+        "    h = h + (bytes.get_u32_le(b, p) ?? -3)\n",
+        "    h = h + (bytes.get_u32_le(b, int.band(p, 60)) ?? -3)\n",
+        "    h = h + (bytes.get_u32_le(b, int.band(p, 28) - 1) ?? -3)\n",
+        "    h = h + (bytes.get_u32_le(b, int.bshl(int.band(p, 28), 61)) ?? -3)\n",
+        "    h = h + (bytes.get_u32_le(b, int.bshr_logical(p, 0)) ?? -3)\n",
+        "    h = h + (bytes.get_u32_le(b, int.band(p, -4)) ?? -3)\n",
+    ];
+    for read in reads {
+        let seen = scan_loops(&floored(40, "", read));
+        assert_eq!(seen.limit_tests, 1, "{read}: {seen:?}");
+    }
+}
+
+#[test]
+fn a_statement_that_may_resize_the_buffer_ends_the_floor() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    for before in ["  bytes.clear(b)\n", "  grow(b, 1)\n", "  b = bytes.slice(b, 0, 8)\n", "  let _ = bytes.pop(b)\n"] {
+        let seen = scan_loops(&floored(40, before, MASKED_READ));
+        assert_eq!(seen.limit_tests, 1, "after {before}: {seen:?}");
+    }
+    for inside in ["    bytes.push(b, 1)\n", "    grow(b, 1)\n", "    let _ = bytes.pop(b)\n"] {
+        let seen = scan_loops(&floored(40, "", &format!("{MASKED_READ}{inside}")));
+        assert!(seen.span_tests >= 1 && seen.length_reads >= 1, "with {inside} in the loop: {seen:?}");
+    }
+}
+
+#[test]
+fn a_floor_made_in_an_inner_block_ends_with_the_block() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let source = format!(
+        "{HEAD}fn scan(mut b: Bytes, n: Int) -> Int = {{\n  if n > 3 then {{\n    guard bytes.len(b) >= 40 else -1\n  }} else ()\n  var h = {MARK}\n  var p = 0\n  while p < n {{\n{MASKED_READ}    p = p + 1\n  }}\n  h\n}}\n{TAIL}"
+    );
+    let seen = scan_loops(&source);
+    assert_eq!(seen.limit_tests, 1, "{seen:?}");
+}
