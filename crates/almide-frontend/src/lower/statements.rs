@@ -164,21 +164,6 @@ pub(super) fn lower_stmt(ctx: &mut LowerCtx, stmt: &ast::Stmt) -> IrStmt {
     IrStmt { kind, span }
 }
 
-/// Write through an assignment target's place (#3064). A one-level target
-/// (`xs[i] = v`, `s.f = v`, empty `path`) is `write` on the root binding
-/// itself. A nested one — `o.inner.xs = v`, `o.m[k] = v` — reads each record
-/// on the path into a fresh `var`, applies `write` to the innermost, and
-/// stores each back into its holder, innermost first:
-///
-/// ```text
-/// { var t1 = o.inner; t1.xs = v; o.inner = t1 }
-/// ```
-///
-/// Only one-level writes reach the backends, so native, wasm and the
-/// interpreter carry the nested form with the value semantics each already
-/// gives `s.f = v`: an alias of `o` or of `o.inner` taken before the write
-/// keeps the old value. The temps are `alloc_fresh`, so two nested writes in
-/// one block never share a name (#3049).
 /// The (key, element) slot types an `xs[i] = v` / `m[k] = v` write into
 /// `var` gives its index and value: a List's element, a Map's key and value.
 fn index_write_slots(ctx: &LowerCtx, var: VarId) -> (Option<Ty>, Option<Ty>) {
@@ -211,6 +196,34 @@ fn module_place_root(ctx: &mut LowerCtx, module: almide_base::intern::Sym, path:
     crate::lower::expressions::module_top_let_var(ctx, module, first, &ty).map(|(var, _)| var)
 }
 
+/// Write through an assignment target's place (#3064). A one-level target
+/// (`xs[i] = v`, `s.f = v`, empty `path`) is `write` on the root binding
+/// itself. A nested one — `o.inner.xs = v`, `o.m[k] = v` — reads each record
+/// on the path into a fresh `var`, applies `write` to the innermost, and
+/// stores each back into its holder, innermost first:
+///
+/// ```text
+/// { var t1 = o.inner; t1.xs = v; o.inner = t1 }
+/// ```
+///
+/// Only one-level writes reach the backends, so native, wasm and the
+/// interpreter carry the nested form with the value semantics each already
+/// gives `s.f = v`: an alias of `o` or of `o.inner` taken before the write
+/// keeps the old value. The temps are `alloc_fresh`, so two nested writes in
+/// one block never share a name (#3049).
+///
+/// The statement's operands run BEFORE the path is read (#5018). Between the
+/// read of `o.inner` and its store back, a write to `o` is overwritten by the
+/// copy: `o.inner.n = put(o.inner.buf, 0, 772)` lost the bytes `put` wrote, on
+/// every leg. So an operand that can do more than read is bound first:
+///
+/// ```text
+/// { let v1 = put(o.inner.buf, 0, 772); var t1 = o.inner; t1.n = v1; o.inner = t1 }
+/// ```
+///
+/// One that only reads (`almide_ir::call_writes::only_reads`) stays inside:
+/// nothing it does can land in that window, and `o.buf.xs = o.buf.xs + [v]`
+/// keeps the shape the native split of nested places recognizes (#4621).
 fn lower_place_write(
     ctx: &mut LowerCtx,
     target: &almide_base::intern::Sym,
@@ -247,7 +260,20 @@ fn lower_place_write(
         chain.push((holder, *step, tmp, step_ty.clone()));
         (holder, holder_ty) = (tmp, step_ty);
     }
-    stmts.push(IrStmt { kind: write(ctx, holder), span });
+    let mut innermost = write(ctx, holder);
+    let mut operands_first = Vec::new();
+    for operand in almide_ir::call_writes::own_place_operands(&mut innermost).map_or_else(Vec::new, |(_, o)| o) {
+        if almide_ir::call_writes::only_reads(operand) {
+            continue;
+        }
+        let ty = operand.ty.clone();
+        let tmp = ctx.var_table.alloc_fresh("__place_operand", ty.clone(), Mutability::Let, span);
+        let value = std::mem::replace(operand, mk(IrExprKind::Var { id: tmp }, ty.clone()));
+        operands_first.push(IrStmt { kind: IrStmtKind::Bind { var: tmp, mutability: Mutability::Let, ty, value }, span });
+    }
+    operands_first.append(&mut stmts);
+    let mut stmts = operands_first;
+    stmts.push(IrStmt { kind: innermost, span });
     for (holder, field, tmp, ty) in chain.into_iter().rev() {
         let value = mk(IrExprKind::Var { id: tmp }, ty);
         stmts.push(IrStmt { kind: IrStmtKind::FieldAssign { target: holder, field, value }, span });
