@@ -1,6 +1,6 @@
 # ADR-0041: A dependency with no grant of its own reaches nothing, and a category that has a place is granted with its place — where a project writes `[permissions]`, what is not written is not allowed
 
-- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D8 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
+- **Status**: Proposed. D1, D2 and D3 were ruled by the owner on 2026-12-05, D4 to D9 on 2026-12-06. D8 amends ADR-0026 D2. Everything under [Open](#open) is undecided and is put to the owner one question at a time; nothing there may be implemented as if it were ruled.
 - **Date**: 2026-12-05
 - **Scope**: `[permissions]` in `almide.toml`, and what the code of a dependency package may reach. Not in scope: the fifteen categories themselves (ADR-0026 D2), how a dependency is named and fetched (ADR-0035), who may bring native code (`[permissions] native`, #4093).
 - **Related**:
@@ -28,7 +28,7 @@ A permission states **who** (the project, a dependency, later a test or a functi
 
 Each part of that exists somewhere already: a per-package policy at run time, places on a runtime's flags, a place that must be written, a refusal at build time for categories. Joining them makes the manifest say more than any one of them, and no more than that. What the manifest is for is a reader who does not read the code: **what the manifest does not write does not happen, and the manifest alone is enough to believe it.** That asks for three things beyond what a permission can say, and none of them is ruled or designed here (Open 15–17): foreign code inside the bound instead of counted as every category; a bound that can be checked again without trusting the compiler that inferred it, as an ownership certificate is; and an artifact that carries its grants to the host that runs it.
 
-D1 to D8 below are ruled. The rest of this direction is the list under [Open](#open).
+D1 to D9 below are ruled. The rest of this direction is the list under [Open](#open).
 
 ## Decision
 
@@ -199,6 +199,26 @@ Not ruled by D8: what `@pure` says of a function that can panic (E092 refuses it
 
 **Cost.** A panic's message is text the failing code chooses, and it is written to stderr with no grant: once, after which the program has stopped.
 
+### D9 — a place written at the call is judged by the build, any other when it is used (○ 2026-12-06)
+
+For a file, a host and an environment variable: where the place is a string literal at the call, the build compares it with the manifest's list and refuses a program whose literal is outside it. Where the place is anything else (a name, a concatenation, a value read from outside), the program is built, and the operation compares the place with the same list at the moment it is used; outside the list it fails with the message the build would have printed, as an error the caller receives.
+
+```almide
+fs.read_text("secret.txt")          // a literal: refused by the build
+fs.read_text(dir + "/" + name)      // judged when it runs
+```
+
+The first half is new for files: the 0.70.2 release judges every path when it is used, a literal one included.
+
+- **A place reached on the program's behalf is judged too.** What a link or a `..` resolves to, and the host a redirect leads to, are places the operation uses, and each is compared with the list.
+- **A command stays as ADR-0025 §2.4 rules it**: under `proc`, a command name that is not a literal is refused by the build. D9 does not reopen it.
+
+Not ruled by D9: where the check at use runs when the output is a stock wasm module, which today the build refuses to produce for a manifest with a place (Open 17); whether the build follows a value to its literal (the head of a concatenation, a row of a table), which would move a place from the second case to the first and let the command of D4 write it.
+
+**Why.** The rule that refuses anything but a literal fits commands and nothing else. In the organisation's nine packages no path (0 of 29) and no url (0 of 7) is a literal at the call that uses it; 14 of 21 variable names and 6 of 7 commands are. Under that rule every file and network grant would be written `"*"`, and D2 would have produced the ritual line its falsifier names. The check at use is what `fs` does today, and it already judges where the operation ends up: on the 0.70.2 release's embedded host a link inside the allowed directory that points outside it is refused, and so is a `..` step. A runtime run for the network case refuses a fetch of an allowed host when the answer redirects to one that is not allowed.
+
+**Cost.** A place that is not a literal is refused only by running, so a wrong list is found by a test or in use and not by the build. And the command of D4 writes only what the build can read: for the network that is the kind and no host.
+
 ## Alternatives
 
 - **A package is charged with the calls its own source writes, and a second list says which package may call which.** Rejected by D3, for the reason above. It can say one thing D3 cannot: "only this package performs the fetch, and the application's own source never does".
@@ -209,6 +229,7 @@ Not ruled by D8: what `@pure` says of a function that can panic (E092 refuses it
 - **A category with no place means no place.** The program would build and every such call would fail when it runs. Rejected by D2: the manifest is wrong before the program starts, and that is when it is said.
 - **A person writes every grant by hand, and the refusal gives the reason and the path only** (today's form). Rejected by D4: the places a dependency touches are in its source, so the consumer would read the dependency to write the line, or write `"*"`.
 - **The build adds a missing grant itself.** Rejected by D4: nothing would be reviewed, and a run in CI would pass whatever a dependency came to reach.
+- **A place that is not a literal at the call is refused by the build unless the list is `"*"`** (the rule `proc` has for commands). Rejected by D9 for files, hosts and variable names, by the count above; kept for commands.
 - **A function that can panic needs `Abort` and `IO.stderr`** (ADR-0026 D2, today's check). Rejected by D8. Counting the language's traps as `Abort` too, so that the kind would mean something, was not taken up: nearly every package indexes or divides.
 - **Native code counts as every category** (today's check). Rejected by D7: the list that grants it is the whole program's bound, so it stops judging the application's own code.
 - **Every function of every package is judged** (today's check). It tells the consumer that a dependency holds code that fetches, even when nothing calls it. Rejected by D6, for the reasons above; the telling is left to the report (Open 14).
@@ -233,7 +254,7 @@ Each is a question for the owner. The order is the order they are put.
 4. **The same keys for a dependency**: ruled, D2.
 5. **Exceptions**: an entry that removes from a grant ("every host but this one", "this directory but not that file").
 6. **Foreign code**: ruled, D7. What stays open is listed there.
-7. **A value computed at run time**: refused at run time with the message the build would have printed (as `fs` does), or refused at build time unless the value is written in the source (as `proc` does). Measured on the organisation's nine packages: no path (0 of 29) and no url (0 of 7) is a literal at the call that uses it; 14 of 21 variable names and 6 of 7 commands are.
+7. **A value computed at run time**: ruled, D9. What stays open is listed there.
 8. **A bound written in code**: on one test, on one function. `@pure` is the only one today. ADR-0026 leaves the syntax of a declared upper bound open and rejects annotating every function.
 9. **A project with no `[permissions]`**: stays unchecked, or its dependencies are bounded all the same.
 10. **What a dependency asks for**: whether a package's own manifest lists the categories it needs, as a request the root answers.
@@ -256,6 +277,8 @@ D2 is withdrawn on the same measure: if more than half of the place lists writte
 D4 is withdrawn if people write past the tool. Over the same manifests: if more than half of the grants written for dependencies are wider than the line the command writes for them (a parent for a leaf, `"*"` for a listed place), the generated line was not the one people could live with, and what it lists or how often it must be rewritten is wrong.
 
 D5 is withdrawn if the separate line says nothing. Over the same manifests: if more than half of the grants written for packages the application does not name equal the grant of the package that brought them in, a grant handed down would have said the same with fewer lines.
+
+D9 is withdrawn for a kind by one program: one in which an operation of that kind reaches a place outside the list and the check at use did not refuse it. Programs written to go round the check (a link, a redirect, a name that resolves elsewhere) are run against it before anything built on D9 is merged.
 
 D8 is withdrawn if failing is used as a way out: a case in which code moves data out of a program through the message of a panic.
 
