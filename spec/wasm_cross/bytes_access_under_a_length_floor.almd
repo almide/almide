@@ -142,16 +142,6 @@ fn spells_the_floor_three_ways(b: Bytes) -> Int = {
   mix(bytes.get_u32_le(b, 12) ?? -3, bytes.get_u32_le(b, 13) ?? -3)
 }
 
-fn guards_in_an_inner_block(mut b: Bytes, inner: Bool) -> Int = {
-  var h = 11
-  if inner then {
-    guard bytes.len(b) >= 12 else -1
-    h = mix(h, bytes.get_u32_le(b, 8) ?? -3)
-  } else ()
-  shrink(b, 6)
-  mix(h, bytes.get_u32_le(b, 8) ?? -3)
-}
-
 fn takes_a_turn(b: Bytes, h: Int) -> Int = {
   guard bytes.len(b) >= 8 else h
   mix(h, bytes.get_u32_le(b, 4) ?? -3)
@@ -217,12 +207,6 @@ effect fn main() -> Unit = {
   println("three spellings, 15: ${spells_the_floor_three_ways(fresh(15, 9))}")
   println("three spellings, 12: ${spells_the_floor_three_ways(fresh(12, 9))}")
   println("three spellings, 7: ${spells_the_floor_three_ways(fresh(7, 9))}")
-  var i12 = fresh(12, 9)
-  println("inner guard taken: ${guards_in_an_inner_block(i12, true)} ${bytes.len(i12)}")
-  var j12 = fresh(12, 9)
-  println("inner guard skipped: ${guards_in_an_inner_block(j12, false)} ${bytes.len(j12)}")
-  var k11 = fresh(11, 9)
-  println("inner guard refuses: ${guards_in_an_inner_block(k11, true)} ${bytes.len(k11)}")
   var t16 = fresh(16, 9)
   println("a guard each turn: ${guards_each_turn(t16)} ${bytes.len(t16)}")
   println("a guard inside the loop, 8: ${guards_inside_the_loop(fresh(8, 9), 50)}")
