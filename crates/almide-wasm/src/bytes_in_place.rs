@@ -7,7 +7,6 @@
 
 use almide_ir::IrExpr;
 
-use crate::bytes::BYTES;
 use crate::emitter::Emitter;
 use crate::*;
 
@@ -102,18 +101,7 @@ impl Emitter<'_> {
             let fixed = crate::bytes_copy::fixed_span(s, e);
             let mut i = em.f.instructions();
             if let Some(l) = fixed {
-                i.local_get(hs).local_get(hd).i64_or().i64_const(0).i64_ge_s();
-                i.local_get(hs);
-                len(&mut i);
-                i.i64_const(l).i64_sub().i64_le_s().i32_and();
-                i.local_get(hd);
-                len(&mut i);
-                i.i64_const(l).i64_sub().i64_le_s().i32_and();
-                i.if_(wasm_encoder::BlockType::Empty);
-                crate::bytes_copy::emit_fixed_move(&mut i, &|i| window(i, hd), &|i| window(i, hs), l as u64);
-                if l > 1 {
-                    i.else_();
-                }
+                crate::bytes_copy::emit_fixed_arm(&mut i, &|i| window(i, hd), &|i| window(i, hs), ([hs, hd], [hb, hb]), l);
             }
             if fixed != Some(1) {
                 // e = min_u(e, len)
@@ -137,15 +125,8 @@ impl Emitter<'_> {
                 let count = |i: &mut wasm_encoder::InstructionSink<'_>| {
                     i.local_get(he).i32_wrap_i64();
                 };
-                match fixed {
-                    Some(l) => {
-                        crate::bytes_copy::emit_short_copy(&mut i, &|i| window(i, hd), &|i| window(i, hs), &count, l as u64)
-                    }
-                    None => {
-                        let long = em.work.helper(crate::work::Helper::WindowMove);
-                        crate::bytes_copy::emit_exact_copy(&mut i, &|i| window(i, hd), &|i| window(i, hs), &count, long)
-                    }
-                }
+                let long = fixed.is_none().then(|| em.work.helper(crate::work::Helper::WindowMove));
+                crate::bytes_copy::emit_copy_under(&mut i, &|i| window(i, hd), &|i| window(i, hs), &count, fixed, long);
                 i.end();
             }
             if fixed.is_some() {
@@ -156,137 +137,5 @@ impl Emitter<'_> {
             }
             Ok(())
         })
-    }
-
-    pub(crate) fn lower_bytes_copy_from(
-        &mut self,
-        dst: &IrExpr,
-        src: &IrExpr,
-        doff: &IrExpr,
-        soff: &IrExpr,
-        n: &IrExpr,
-    ) -> ArmResult {
-        let recv = self.bytes_recv("copy-from", dst)?;
-        // The receiver is unique here (a var through the COW gate, a
-        // temporary materialized unless fresh), so the window lands
-        // in place: the old extra copy orphaned the receiver's own
-        // block on every call (#2968 — 20k blocks over a loop).
-        self.emit_read_bytes_recv(&recv, dst)?;
-        let dh = self.hold_i32()?;
-        self.f.instructions().local_set(dh);
-        self.lower_arg(src, Some(BYTES), ArgMode::Borrow)?;
-        let sh = self.hold_i32()?;
-        self.f.instructions().local_set(sh);
-        self.lower_arg(doff, Some(INT), ArgMode::Borrow)?;
-        let hdo = self.hold_i64()?;
-        self.f.instructions().local_set(hdo);
-        self.lower_arg(soff, Some(INT), ArgMode::Borrow)?;
-        let hso = self.hold_i64()?;
-        self.f.instructions().local_set(hso);
-        self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
-        let hn = self.hold_i64()?;
-        let hl = self.hold_i32()?;
-        let fixed = crate::bytes_copy::fixed_len(n);
-        let mut i = self.f.instructions();
-        i.local_set(hn);
-        if let Some(l) = fixed {
-            i.local_get(hdo).local_get(hso).i64_or().i64_const(0).i64_ge_s();
-            i.local_get(hdo);
-            i.local_get(dh).i32_load(len_memarg()).i64_extend_i32_u().i64_const(l).i64_sub();
-            i.i64_le_s().i32_and();
-            i.local_get(hso);
-            i.local_get(sh).i32_load(len_memarg()).i64_extend_i32_u().i64_const(l).i64_sub();
-            i.i64_le_s().i32_and();
-            i.if_(wasm_encoder::BlockType::Empty);
-            crate::bytes_copy::emit_fixed_move(
-                &mut i,
-                &|i| {
-                    i.local_get(dh).local_get(hdo).i32_wrap_i64().i32_add();
-                },
-                &|i| {
-                    i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add();
-                },
-                l as u64,
-            );
-            if l > 1 {
-                i.else_();
-            }
-        }
-        if fixed != Some(1) {
-            // in-range offsets? (usize-wrap: negative = huge = miss)
-            i.local_get(hdo).i64_const(0).i64_ge_s();
-            i.local_get(hdo);
-            i.local_get(dh).i32_load(len_memarg()).i64_extend_i32_u();
-            i.i64_lt_s().i32_and();
-            i.local_get(hso).i64_const(0).i64_ge_s().i32_and();
-            i.local_get(hso);
-            i.local_get(sh).i32_load(len_memarg()).i64_extend_i32_u();
-            i.i64_lt_s().i32_and();
-            i.local_get(hn).i64_const(0).i64_ge_s().i32_and();
-            i.if_(wasm_encoder::BlockType::Empty);
-            // len = min(n, dst_rem, src_rem) — select(v1,v2,cond) =
-            // cond ? v1 : v2, so the REMAINDER is v1 under n > rem.
-            i.local_get(dh)
-                .i32_load(len_memarg())
-                .local_get(hdo)
-                .i32_wrap_i64()
-                .i32_sub();
-            i.local_get(hn).i32_wrap_i64();
-            i.local_get(hn).i32_wrap_i64();
-            i.local_get(dh)
-                .i32_load(len_memarg())
-                .local_get(hdo)
-                .i32_wrap_i64()
-                .i32_sub();
-            i.i32_gt_u().select();
-            i.local_set(hl);
-            i.local_get(sh)
-                .i32_load(len_memarg())
-                .local_get(hso)
-                .i32_wrap_i64()
-                .i32_sub();
-            i.local_get(hl);
-            i.local_get(hl);
-            i.local_get(sh)
-                .i32_load(len_memarg())
-                .local_get(hso)
-                .i32_wrap_i64()
-                .i32_sub();
-            i.i32_gt_u().select();
-            i.local_set(hl);
-            // #5014: the source block is not read again, so its hold
-            // becomes the source window's start (block + offset).
-            i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add().local_set(sh);
-            let to = |i: &mut wasm_encoder::InstructionSink<'_>| {
-                i.local_get(dh).local_get(hdo).i32_wrap_i64().i32_add();
-            };
-            let from = |i: &mut wasm_encoder::InstructionSink<'_>| {
-                i.local_get(sh);
-            };
-            let count = |i: &mut wasm_encoder::InstructionSink<'_>| {
-                i.local_get(hl);
-            };
-            match fixed {
-                Some(l) => crate::bytes_copy::emit_short_copy(&mut i, &to, &from, &count, l as u64),
-                None => {
-                    let long = self.work.helper(crate::work::Helper::WindowMove);
-                    crate::bytes_copy::emit_exact_copy(&mut i, &to, &from, &count, long);
-                }
-            }
-            i.end();
-        }
-        if fixed.is_some() {
-            i.end();
-        }
-        i.local_get(dh);
-        let _ = i;
-        self.emit_bytes_writeback(&recv)?;
-        self.release_i32();
-        self.release_i64();
-        self.release_i64();
-        self.release_i64();
-        self.release_i32();
-        self.release_i32();
-        Ok(None)
     }
 }
