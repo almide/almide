@@ -39,9 +39,10 @@
 //!   R9 a short `bytes.copy_from` does not pay for `memory.copy` (#5014):
 //!      t(16-byte copies) / t(17-byte copies) at the same count. Sixteen
 //!      bytes move inline as two 8-byte moves (bytes_copy.rs); seventeen is
-//!      the first length handed to `memory.copy`, a call into the engine's
-//!      runtime that costs the same for 4 bytes as for 64. One arm for both
-//!      lengths predicts ~1.
+//!      the first length that leaves the site — for a call to the module's
+//!      window move since #5022, for `memory.copy` before it, a call into
+//!      the engine's runtime that costs the same for 4 bytes as for 64.
+//!      One arm for both lengths predicts ~1.
 //!  R10 byte-buffer store/read parity (#3345 on `Bytes`): R6 for a `Bytes`
 //!      written through a typed writer. Judged once per loop entry a store
 //!      costs what a read costs; judged per store it does not.
@@ -52,7 +53,14 @@
 
 mod harness;
 use harness::run_wasm;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
+
+static ALONE: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn kernel(sort_call: &str, n: usize, rounds: usize) -> String {
     format!(
@@ -108,10 +116,7 @@ fn measure(src: &str) -> f64 {
 }
 
 /// Best-of-5 wall milliseconds for each of two kernels, their runs
-/// INTERLEAVED. The relations of this file run side by side on a runner with
-/// fewer cores than tests; a relation whose two sides sit within a factor of
-/// two of each other cannot afford one side measured during a neighbour's
-/// burst and the other after it (measured: 0.65 alone read 1.11 that way).
+/// INTERLEAVED.
 fn measure_pair(a: &str, b: &str) -> (f64, f64) {
     let (a, b) = (emit(a), emit(b));
     (0..5).fold((f64::INFINITY, f64::INFINITY), |(ta, tb), _| (ta.min(time(&a)), tb.min(time(&b))))
@@ -120,6 +125,7 @@ fn measure_pair(a: &str, b: &str) -> (f64, f64) {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn sort_asymptotic_and_lockstep_relations() {
+    let _alone = alone();
     const N: usize = 4_000;
     const ROUNDS: usize = 200;
     let sorts: &[(&str, String, String)] = &[
@@ -185,6 +191,7 @@ fn index_kernel(n: usize, rounds: usize, store: bool) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn index_store_class_and_store_read_parity() {
+    let _alone = alone();
     const N: usize = 50_000;
     const ROUNDS: usize = 600;
     // R5 asymptotic class at a fixed total of stores: t(4n, r/4) / t(n, r).
@@ -239,11 +246,14 @@ fn short_copy_kernel(len: usize, rounds: usize) -> String {
 }
 
 /// R9 (#5014): the two sides differ by ONE byte of length and by which arm
-/// of bytes_copy.rs moves it, so their ratio is the price of `memory.copy`
-/// over the inline tier and nothing else.
+/// of bytes_copy.rs moves it — the inline tier, or the call that takes the
+/// first length past it (the window move since #5022, `memory.copy` before)
+/// — so their ratio is the price of leaving the site over the inline tier
+/// and nothing else.
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_short_copy_does_not_pay_for_memory_copy() {
+    let _alone = alone();
     const ROUNDS: usize = 12_000_000;
     let (inline, called) = measure_pair(&short_copy_kernel(16, ROUNDS), &short_copy_kernel(17, ROUNDS));
     assert!(inline >= 5.0, "short copy: measured {inline:.1}ms — too fast to gate on, re-size the kernel");
@@ -256,10 +266,21 @@ fn a_short_copy_does_not_pay_for_memory_copy() {
     );
 }
 
-/// Measured 2026-12-05 on a GCE n2-standard-8 (the harness's wasmtime): 0.64,
-/// 0.67, 0.66 with the inline tiers. One arm for both lengths reads ~1; the
-/// line sits between.
-const SHORT_COPY_CEILING: f64 = 0.85;
+/// Measured 2026-12-06 on a GCE n2-standard-8 (the harness's wasmtime): 0.51,
+/// 0.50, 0.50 — 44 ms against 87. The fault the line is there for, sixteen
+/// bytes going through `memory.copy`, would read about 0.69: that call was
+/// measured at 60 ms for this count the day before, when seventeen bytes
+/// still took it (the ratio then read 0.64 to 0.67 and the line was 0.85).
+/// 0.69 is computed from those two runs, not measured as one. The line sits
+/// between.
+///
+/// In THIS runner seventeen bytes cost more through the window move than
+/// they did through `memory.copy` (87 ms against 60): it arms the epoch
+/// watchdog, which makes the engine check the epoch at every function
+/// entry (`almide_wasm_run::run_wasm`). The product's embedded host arms
+/// none, and there the same copy is a quarter cheaper than before (20M
+/// copies of 17 bytes: 160 ms before, 121 with the window move).
+const SHORT_COPY_CEILING: f64 = 0.6;
 
 /// `rounds` walks over two agreeing windows of `n` bytes — a compressor's
 /// match extension, isolated. `run` writes the loop as an equal run (limit
@@ -292,6 +313,7 @@ fn equal_run_kernel(n: usize, rounds: usize, run: bool) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn an_equal_run_takes_eight_bytes_a_step() {
+    let _alone = alone();
     const N: usize = 4096;
     const ROUNDS: usize = 30_000;
     let (wide, narrow) = measure_pair(&equal_run_kernel(N, ROUNDS, true), &equal_run_kernel(N, ROUNDS, false));
@@ -344,6 +366,7 @@ fn byte_kernel(n: usize, rounds: usize, store: bool) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn a_byte_store_in_a_loop_costs_like_a_read() {
+    let _alone = alone();
     const N: usize = 50_000;
     const ROUNDS: usize = 600;
     let (ts, tr) = measure_pair(&byte_kernel(N, ROUNDS, true), &byte_kernel(N, ROUNDS, false));
@@ -411,6 +434,7 @@ fn escape_time_kernel(n: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn timing_runner_carries_no_watchdog_tax() {
+    let _alone = alone();
     let src = escape_time_kernel(1000);
     let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", &src).expect("front");
     let bytes = almide_wasm::emit_program(&ir).expect("emit");
@@ -453,6 +477,7 @@ fn group_by_kernel(n: usize, k: usize) -> String {
 #[cfg_attr(debug_assertions, ignore = "timing gate is release-only (CI: release-shape job)")]
 #[test]
 fn group_by_key_count_relation() {
+    let _alone = alone();
     const N: usize = 200_000;
     const K_SMALL: usize = 40;
     const K_BIG: usize = 4_000;
@@ -603,6 +628,7 @@ fn counted_call(bytes: &[u8], name: &str, args: &[wasmtime::Val]) -> (i64, i64) 
 /// losing the accumulator rewrite reads 2 fib(n + 1) - 1.
 #[test]
 fn accumulator_recursion_halves_the_calls() {
+    let _alone = alone();
     let ir = almide_spine::s5::lower_to_ir("perf_ratchet.almd", ACCUM_SRC).expect("front");
     let (bytes, _) = almide_wasm::emit_library_with_ops(&ir).expect("emit");
     const N: i64 = 25;
@@ -628,6 +654,7 @@ fn accumulator_recursion_halves_the_calls() {
 /// condition, division, an equality bound, subtraction).
 #[test]
 fn accumulator_recursion_preconditions_match_the_fixtures() {
+    let _alone = alone();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/wasm_cross");
     let candidates = |file: &str| -> Vec<(String, bool)> {
         let src = std::fs::read_to_string(root.join(file)).expect("fixture");

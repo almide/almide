@@ -245,3 +245,56 @@ fn a_bad_pointer_handed_to_the_host_traps() {
     let r = run(&program("", "", start));
     assert_eq!(r.err, format!("{TRAP}Pointer out of bounds\n"));
 }
+
+/// REQ-VM-2: a vector is two operand cells, and it lives only between its
+/// load and the store that takes it.
+#[test]
+fn a_vector_is_two_cells_between_its_load_and_its_store() {
+    const TEXT: &str = "0123456789abcdefghijKLMN";
+    // the emitter's window move: both ends of [16, 36) are loaded before
+    // either is stored at [20, 40), so the overlapping move arrives whole
+    let moved = r#"
+      (i32.const 20) (v128.load align=1 (i32.const 16))
+      (i32.const 24) (v128.load offset=4 align=1 (i32.const 16))
+      (v128.store align=1)
+      (v128.store align=1)
+      (call $print (i32.const 16) (i32.const 24) (i32.const 1))"#;
+    let r = run(&program(TEXT, "", moved));
+    assert_eq!((r.exit, r.out.as_str(), r.err.as_str()), (0, "01230123456789abcdefghij", ""));
+
+    // the access is 16 bytes wide, at either end of it
+    let at = |load: &str, store: &str| format!("(i32.const 0) (v128.load {load} (i32.const 0)) (v128.store {store})");
+    let r = run(&program("", "", &at("offset=65520", "offset=65520")));
+    assert_eq!((r.exit, r.err.as_str()), (0, ""), "the last 16 bytes are in bounds");
+    let r = run(&program("", "", &at("offset=65521", "")));
+    assert_eq!(r.err, format!("{TRAP}out of bounds memory access\n"), "a load that straddles the end");
+    let r = run(&program("", "", &at("", "offset=65521")));
+    assert_eq!(r.err, format!("{TRAP}out of bounds memory access\n"), "a store that straddles the end");
+
+    // a branch out of a block cuts the operand stack in cells: the address
+    // and both halves of the vector beneath the carried value go with it
+    let extra = r#"
+      (func $leave (param $c i32) (result i32)
+        (block $out (result i32)
+          (i32.const 64) (v128.load align=1 (i32.const 16))
+          (br_if $out (i32.const 7) (local.get $c))
+          (drop)
+          (v128.store align=1)
+          (i32.const 9)))"#;
+    let start = r#"
+      (if (i32.ne (call $leave (i32.const 1)) (i32.const 7)) (then (unreachable)))
+      (if (i32.load8_u (i32.const 64)) (then (unreachable)))
+      (if (i32.ne (call $leave (i32.const 0)) (i32.const 9)) (then (unreachable)))
+      (call $print (i32.const 64) (i32.const 16) (i32.const 1))"#;
+    let r = run(&program(TEXT, extra, start));
+    assert_eq!((r.exit, r.out.as_str(), r.err.as_str()), (0, "0123456789abcdef", ""));
+
+    // four vectors and their four addresses are twelve cells: a frame is
+    // sized in cells, so a stack of eleven refuses it before it runs
+    let wide = (0..4).map(|k| format!("(i32.const {}) (v128.load align=1 (i32.const 16))", 64 + 16 * k)).collect::<String>()
+        + &"(v128.store align=1)".repeat(4);
+    let r = run_with(&program(TEXT, "", &wide), Limits { stack_cells: 12, ..Limits::default() }, b"");
+    assert_eq!((r.exit, r.err.as_str()), (0, ""));
+    let r = run_with(&program(TEXT, "", &wide), Limits { stack_cells: 11, ..Limits::default() }, b"");
+    assert_eq!(r.err, format!("{TRAP}call stack exhausted\n"), "a vector counts as two cells, not as one value");
+}

@@ -687,6 +687,7 @@ impl Emitter<'_> {
                     &|i| {
                         i.local_get(hl);
                     },
+                    self.work.helper(crate::work::Helper::WindowMove),
                 );
                 i.end();
                 i.local_get(dh);
