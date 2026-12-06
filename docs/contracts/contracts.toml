@@ -1908,6 +1908,8 @@ evidence  = [
   { path = "spec/wasm_cross/mut_param_cell_tail_capture_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_cell_tail_capture_write.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_reassign_from_hof.almd", class = "fixture" },
+  { path = "spec/wasm_cross/assign_operand_writes_own_target.almd", class = "fixture" },
+  { path = "spec/wasm_cross/interp_bytes_arg_reassigned_by_operand.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-133"
@@ -1931,6 +1933,7 @@ since     = "0.30.0"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/place_mutation.almd", class = "fixture" },
+  { path = "spec/wasm_cross/assign_operand_writes_own_target.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-135"
@@ -3477,6 +3480,8 @@ evidence  = [
   { path = "spec/wasm_cross/native_map_merge_same_binding.almd", class = "fixture" },
   { path = "spec/wasm_cross/native_same_binding_twice_arg.almd", class = "fixture" },
   { path = "spec/wasm_cross/option_map_none_heap_payload_closure.almd", class = "fixture" },
+  { path = "spec/wasm_cross/assign_operand_writes_own_target.almd", class = "fixture" },
+  { path = "spec/wasm_cross/interp_bytes_arg_reassigned_by_operand.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-259"
