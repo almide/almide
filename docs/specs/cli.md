@@ -1158,9 +1158,10 @@ almide grant --dry-run          # 書く内容を出すだけで、書かない
 - 表は届いたパッケージごと: プログラムは `[permissions]`、依存は `[permissions.of.<package>]`、テストだけが届く分は
   `[permissions.test]`。すでにある一覧には足し、どの入口も届かない種類は消す。種類が消えた場所の一覧も消す。
   `native` の一覧は消さない。
-- 入口が複数あるときは、先に `[permissions]` と `[permissions.of.<package>]` を書き、書いたあとの表でテストを判定し直してから
-  `[permissions.test]` を書く。プログラムの表が持つ種類を `[permissions.test]` に書いて消すことはしない。
-  `--dry-run` では、先に書く行を出し、`[permissions.test] is judged again once the lines above are written` と出す。
+- 入口が複数あるとき、テストのファイルが `[permissions.test]` に求める行は、ほかの行を書いたあとの表でテストを判定し直してから
+  書く。プログラムの表が持つ種類を `[permissions.test]` に書いて消すことはしない。プログラムの表からテストの表へ移す種類
+  (`only tests reach it`)は、場所の一覧と一緒に 1 度で書く。`--dry-run` では、先に書く行を出し、
+  `[permissions.test] is judged again once the lines above are written` と出す。
 - 実行時に決まる場所は人が書く。コマンドは `… is yours to finish` と出して非ゼロで終わる。
 - 依存の場所が実行時に決まるとき、その依存の `almide.toml` が同じ種類の場所を書いていれば、それを提案に入れ、
   `as stated by <package> in its own almide.toml` と出す(D17)。`"*"` は入れない。
