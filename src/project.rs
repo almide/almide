@@ -227,6 +227,38 @@ impl Project {
     pub fn is_judged(&self) -> bool {
         self.permissions.is_some() || self.proc_allow.is_some() || !self.dependencies.is_empty()
     }
+
+    pub fn fs_scope(&self, tests: bool) -> Option<Vec<String>> {
+        if !tests || (self.test_places.fs_read.is_none() && self.test_places.fs_write.is_none()) {
+            return self.fs_allow.clone();
+        }
+        fs_scope_entries(&self.root, &self.test_places.joined(&self.places), &self.except.fs)
+    }
+}
+
+impl Places {
+    pub fn joined(&self, other: &Places) -> Places {
+        let join = |x: &Option<Vec<String>>, y: &Option<Vec<String>>| match (x, y) {
+            (None, None) => None,
+            (x, y) => {
+                let mut out: Vec<String> = Vec::new();
+                for item in x.iter().flatten().chain(y.iter().flatten()) {
+                    if !out.contains(item) {
+                        out.push(item.clone());
+                    }
+                }
+                Some(out)
+            }
+        };
+        Places {
+            fs_read: join(&self.fs_read, &other.fs_read),
+            fs_write: join(&self.fs_write, &other.fs_write),
+            net: join(&self.net, &other.net),
+            env: join(&self.env, &other.env),
+            kv: join(&self.kv, &other.kv),
+            proc: join(&self.proc, &other.proc),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1289,22 +1321,66 @@ fn section_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, at: SectionAt) -> Ve
     }
 }
 
-fn fs_scope_roots(places: &Places) -> Option<Vec<String>> {
-    let every = |list: &Option<Vec<String>>| list.as_ref().is_some_and(|l| l.iter().any(|p| p == EVERY_PLACE));
-    if every(&places.fs_read) || every(&places.fs_write) {
+const FS_EVERY_ROOT: &str = "/";
+
+pub const FS_SCOPE_READ: &str = "r\u{1f}";
+pub const FS_SCOPE_WRITE: &str = "w\u{1f}";
+pub const FS_SCOPE_EXCEPT: &str = "x\u{1f}";
+
+fn fs_scope_entries(root: &Path, places: &Places, except: &[String]) -> Option<Vec<String>> {
+    if places.fs_read.is_none() && places.fs_write.is_none() {
         return None;
     }
-    let mut roots: Vec<String> = Vec::new();
-    let mut written = false;
-    for list in [&places.fs_read, &places.fs_write].into_iter().flatten() {
-        written = true;
-        for root in list {
-            if !roots.contains(root) {
-                roots.push(root.clone());
+    let side = |list: &Option<Vec<String>>| -> Vec<String> {
+        let list = list.as_deref().unwrap_or_default();
+        if list.iter().any(|p| p == EVERY_PLACE) {
+            return vec![FS_EVERY_ROOT.to_string()];
+        }
+        let mut out: Vec<String> = Vec::new();
+        for dir in list {
+            let at = anchor_fs_root(root, dir);
+            if !out.contains(&at) {
+                out.push(at);
             }
         }
+        out
+    };
+    let (read, write) = (side(&places.fs_read), side(&places.fs_write));
+    let every = |side: &[String]| side.iter().any(|p| p == FS_EVERY_ROOT);
+    if every(&read) && every(&write) && except.is_empty() {
+        return None;
     }
-    written.then_some(roots)
+    let mut out: Vec<String> = Vec::new();
+    for dir in &read {
+        out.push(if write.contains(dir) { dir.clone() } else { format!("{FS_SCOPE_READ}{dir}") });
+    }
+    for dir in write.iter().filter(|dir| !read.contains(dir)) {
+        out.push(format!("{FS_SCOPE_WRITE}{dir}"));
+    }
+    for entry in except {
+        out.push(format!("{FS_SCOPE_EXCEPT}{}", anchor_fs_entry(root, entry)));
+    }
+    Some(out)
+}
+
+fn anchor_fs_entry(root: &Path, entry: &str) -> String {
+    let joined = if Path::new(entry).is_absolute() { PathBuf::from(entry) } else { root.join(entry) };
+    let abs = if joined.is_absolute() { joined } else { std::env::current_dir().map(|c| c.join(&joined)).unwrap_or(joined) };
+    let mut folded = PathBuf::new();
+    for part in abs.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                folded.pop();
+            }
+            other => folded.push(other.as_os_str()),
+        }
+    }
+    let named = match (folded.parent(), folded.file_name()) {
+        (Some(parent), Some(name)) => std::fs::canonicalize(parent).map(|p| p.join(name)).unwrap_or(folded.clone()),
+        _ => folded.clone(),
+    };
+    named.to_string_lossy().into_owned()
 }
 
 fn place_list(path: &Path, content: &str, table: &toml::de::DeTable<'_>, site: &str, key: &str) -> Result<Option<Vec<String>>, String> {
@@ -1531,7 +1607,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         Some(test) => places_of(path, &content, test, "[permissions.test]")?,
         None => Places::default(),
     };
-    let fs_allow = fs_scope_roots(&places).map(|l| l.iter().map(|d| anchor_fs_root(&root, d)).collect());
+    let fs_allow = fs_scope_entries(&root, &places, &except.fs);
     let package_grants = package_grants(path, &content, &root, &manifest.spans)?;
     let test_allow = test_allow(path, &content, &manifest.spans)?;
     let deps = manifest.dependencies(path, &content)?;

@@ -596,3 +596,278 @@ fn a_host_computed_when_the_program_runs_is_judged_before_anything_is_sent() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+const FILES: &str = r#"import env
+import fs
+
+fn shown(r: Result[String, String]) -> String = match r {
+  ok(v) => "ok " + v,
+  err(e) => "err " + e,
+}
+
+fn done(r: Result[Unit, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => "err " + e,
+}
+
+fn names(r: Result[List[String], String]) -> String = match r {
+  ok(v) => "ok " + list.join(list.sort(v), ","),
+  err(e) => "err " + e,
+}
+
+effect fn rooted(dir: String, rel: String, writes: Bool) -> String = match fs.open_root(dir) {
+  err(e) => "err " + e,
+  ok(root) => if writes then done(fs.root_write_text(root, rel, "planted")) else shown(fs.root_read_text(root, rel)),
+}
+
+effect fn step(op: String, a: String, b: String) -> String = match op {
+  "read" => shown(fs.read_text(a)),
+  "write" => done(fs.write_text(a, "planted")),
+  "append" => done(fs.append_text(a, "planted")),
+  "remove" => done(fs.remove(a)),
+  "remove_all" => done(fs.remove_all(a)),
+  "mkdir" => done(fs.mkdir_p(a)),
+  "rename" => done(fs.rename(a, b)),
+  "copy" => done(fs.copy(a, b)),
+  "list" => names(fs.list_dir(a)),
+  "walk" => names(fs.walk(a)),
+  "glob" => names(fs.glob(a)),
+  "exists" => if fs.exists(a) then "yes" else "no",
+  "root_read" => rooted(a, b, false)!,
+  "root_write" => rooted(a, b, true)!,
+  _ => "unknown",
+}
+
+effect fn main() -> Unit = {
+  for arg in env.args() {
+    let parts = string.split(arg, "|")
+    let op = list.get(parts, 0) ?? ""
+    let a = list.get(parts, 1) ?? ""
+    let b = list.get(parts, 2) ?? ""
+    println(arg + " -> " + step(op, a, b)!)
+  }
+}
+"#;
+
+const TESTED_FILES: &str = r#"import env
+import fs
+
+effect fn load(path: String) -> String = match fs.read_text(path) {
+  ok(v) => "ok " + v,
+  err(e) => "err " + e,
+}
+
+effect fn save(path: String) -> String = match fs.write_text(path, "saved") {
+  ok(_) => "ok",
+  err(e) => "err " + e,
+}
+
+effect fn main() -> Unit = {
+  for path in env.args() {
+    println(load(path)!)
+  }
+}
+
+effect fn named(i: Int) -> String = list.get(string.split(fs.read_text("fixtures/names.txt") ?? "", ","), i) ?? ""
+
+test "the test list adds its places to the program's" {
+  assert_eq(load(named(0)! + "/a.txt")!, "ok alpha")
+  assert_eq(load(named(1)! + "/f.txt")!, "ok fixture")
+  assert_eq(save(named(2)! + "/t.txt")!, "ok")
+  assert_eq(save(named(0)! + "/t.txt")!, "err fs: \"in/t.txt\" is outside [permissions] fs.write")
+  assert_eq(save(named(1)! + "/t.txt")!, "err fs: \"fixtures/t.txt\" is outside [permissions] fs.write")
+  assert_eq(load(named(2)! + "/t.txt")!, "err fs: \"scratch/t.txt\" is outside [permissions] fs.read")
+  assert_eq(load(named(3)! + "/e.txt")!, "err fs: \"elsewhere/e.txt\" is outside [permissions] fs")
+}
+"#;
+
+const FILES_ALLOW: &str = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"FS.read\", \"FS.write\"]\nenv = []\n";
+
+#[cfg(unix)]
+fn stage(root: &Path, permissions: &str) -> PathBuf {
+    let _ = std::fs::remove_dir_all(root.join("app"));
+    let _ = std::fs::remove_dir_all(root.join("outside"));
+    let dir = app(root, &[], &format!("{FILES_ALLOW}{permissions}"), FILES);
+    write(dir.join("in/a.txt"), "alpha");
+    write(dir.join("in/secret.key"), "key");
+    write(dir.join("in/deep/b.txt"), "beta");
+    write(dir.join("in/deep/vault/c.txt"), "gamma");
+    write(root.join("outside/o.txt"), "omega");
+    std::fs::create_dir_all(dir.join("out")).expect("mkdir");
+    std::os::unix::fs::symlink("secret.key", dir.join("in/link-to-secret")).expect("symlink");
+    std::os::unix::fs::symlink("../in", dir.join("out/link-to-in")).expect("symlink");
+    dir
+}
+
+#[cfg(unix)]
+fn steps(root: &Path, permissions: &str, target: &[&str], ops: &[&str]) -> (PathBuf, Vec<String>) {
+    let dir = stage(root, permissions);
+    let out = runs(&dir, root, target, &ops.iter().map(|op| op.to_string()).collect::<Vec<_>>());
+    let lines: Vec<String> = out.lines().map(str::to_string).collect();
+    assert_eq!(lines.len(), ops.len(), "{target:?}:\n{out}");
+    (dir, lines)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_computed_when_the_program_runs_is_held_to_reading_or_writing_where_it_lands() {
+    let root = scratch("d9-fs-kinds");
+    let sides = "fs = { read = [\"in\"], write = [\"out\"] }\n";
+    let allowed = ["read|in/a.txt", "write|out/w.txt", "copy|in/a.txt|out/copy.txt", "root_read|in|deep/b.txt", "exists|in/a.txt", "list|in/deep", "mkdir|out/made/deeper", "append|out/w.txt"];
+    let attacks = [
+        ("write|in/planted.txt", "\"in/planted.txt\" is outside [permissions] fs.write"),
+        ("append|in/a.txt", "\"in/a.txt\" is outside [permissions] fs.write"),
+        ("mkdir|in/made", "\"in/made\" is outside [permissions] fs.write"),
+        ("remove|in/a.txt", "\"in/a.txt\" is outside [permissions] fs.write"),
+        ("remove_all|in/deep", "\"in/deep\" is outside [permissions] fs.write"),
+        ("rename|in/a.txt|out/a.txt", "is outside [permissions] fs.write"),
+        ("rename|out/w.txt|in/w.txt", "is outside [permissions] fs.write"),
+        ("write|out/link-to-in/planted.txt", "\"out/link-to-in/planted.txt\" is outside [permissions] fs.write"),
+        ("root_write|in|planted.txt", "is outside [permissions] fs.write"),
+        ("root_write|in|deep/planted.txt", "is outside [permissions] fs.write"),
+        ("read|out/w.txt", "\"out/w.txt\" is outside [permissions] fs.read"),
+        ("copy|out/w.txt|out/again.txt", "is outside [permissions] fs.read"),
+        ("list|out", "\"out\" is outside [permissions] fs.read"),
+        ("walk|out", "is outside [permissions] fs.read"),
+        ("read|../outside/o.txt", "\"../outside/o.txt\" is outside [permissions] fs"),
+        ("write|../outside/planted.txt", "\"../outside/planted.txt\" is outside [permissions] fs"),
+        ("write|in/../../outside/planted.txt", "is outside [permissions] fs"),
+    ];
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let mut ops: Vec<&str> = vec!["write|out/w.txt"];
+        ops.extend(attacks.iter().map(|(op, _)| *op));
+        ops.push("exists|out/w.txt");
+        let (dir, lines) = steps(&root, sides, target, &ops);
+        assert_eq!(lines[0], "write|out/w.txt -> ok", "{target:?}");
+        for ((op, refusal), line) in attacks.iter().zip(&lines[1..]) {
+            assert!(line.starts_with(&format!("{op} -> err ")) && line.ends_with(refusal), "{target:?}: `{op}` was not refused as `{refusal}`:\n{line}");
+        }
+        assert_eq!(lines[lines.len() - 1], "exists|out/w.txt -> no", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("in/a.txt")).expect("kept"), "alpha", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("in/deep/b.txt")).expect("kept"), "beta", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("out/w.txt")).expect("written"), "planted", "{target:?}");
+        for planted in ["in/planted.txt", "in/made", "in/w.txt", "in/deep/planted.txt", "out/again.txt"] {
+            assert!(!dir.join(planted).exists(), "{target:?}: `{planted}` was made");
+        }
+        assert!(!root.join("outside/planted.txt").exists(), "{target:?}");
+        let (dir, lines) = steps(&root, sides, target, &allowed);
+        for (op, line) in allowed.iter().zip(&lines) {
+            assert!(!line.starts_with(&format!("{op} -> err")) && !line.ends_with("-> no"), "{target:?}: `{op}` is inside the lists:\n{line}");
+        }
+        assert_eq!(lines[0], "read|in/a.txt -> ok alpha", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("out/copy.txt")).expect("copied"), "alpha", "{target:?}");
+        assert!(dir.join("out/made/deeper").is_dir(), "{target:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_place_listed_for_the_tests_is_held_in_a_test_run_and_is_not_a_place_of_the_program() {
+    let root = scratch("d13-fs");
+    let permissions = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"FS.read\"]\nenv = []\nfs = { read = [\"in\"] }\n\n[permissions.test]\nallow = [\"FS.write\"]\nfs = { read = [\"fixtures\"], write = [\"scratch\"] }\n";
+    let dir = app(&root, &[], permissions, TESTED_FILES);
+    write(dir.join("in/a.txt"), "alpha");
+    write(dir.join("fixtures/f.txt"), "fixture");
+    write(dir.join("fixtures/names.txt"), "in,fixtures,scratch,elsewhere");
+    write(dir.join("elsewhere/e.txt"), "elsewhere");
+    std::fs::create_dir_all(dir.join("scratch")).expect("mkdir");
+    for args in [&["test", "src/main.almd"][..], &["test", "src/main.almd", "--target", "wasm"][..]] {
+        let _ = std::fs::remove_file(dir.join("scratch/t.txt"));
+        let o = almide(&dir, &root, args);
+        assert!(o.status.success(), "`almide {}`:\n{}", args.join(" "), text(&o));
+        assert_eq!(std::fs::read_to_string(dir.join("scratch/t.txt")).expect("written by the test"), "saved", "`almide {}`", args.join(" "));
+        assert!(!dir.join("in/t.txt").exists() && !dir.join("fixtures/t.txt").exists(), "`almide {}`", args.join(" "));
+    }
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let out = runs(&dir, &root, target, &["in/a.txt".to_string(), "fixtures/f.txt".to_string()]);
+        assert_eq!(out, "ok alpha\nerr fs: \"fixtures/f.txt\" is outside [permissions] fs\n", "{target:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_excepted_file_place_is_refused_by_every_way_that_ends_there() {
+    let root = scratch("d15-fs");
+    let nested = "fs = { read = [\".\"], write = [\"out\"] }\n\n[permissions.except]\nfs = [\"in/secret.key\", \"in/deep/vault\"]\n";
+    let excepted = "is excepted by [permissions.except] fs";
+    let reads = [
+        "read|in/secret.key",
+        "read|in/link-to-secret",
+        "read|in/deep/../secret.key",
+        "read|out/link-to-in/secret.key",
+        "read|in/deep/vault/c.txt",
+        "list|in/deep/vault",
+        "walk|in/deep/vault",
+        "copy|in/secret.key|out/leak.txt",
+        "copy|in/deep/vault/c.txt|out/leak.txt",
+        "root_read|in|secret.key",
+        "root_read|in|deep/vault/c.txt",
+    ];
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let mut ops: Vec<&str> = reads.to_vec();
+        ops.extend(["exists|in/secret.key", "exists|in/deep/vault/c.txt", "walk|in", "glob|in/deep/*/c.txt", "glob|in/*", "write|out/w.txt", "read|out/w.txt", "root_write|out|r.txt", "root_write|in|r.txt", "read|in/a.txt", "root_read|in/deep/vault|c.txt"]);
+        let (dir, lines) = steps(&root, nested, target, &ops);
+        for (op, line) in reads.iter().zip(&lines) {
+            assert!(line.starts_with(&format!("{op} -> err ")) && line.contains(excepted), "{target:?}: `{op}` reached an excepted place:\n{line}");
+        }
+        let rest = &lines[reads.len()..];
+        assert_eq!(rest[0], "exists|in/secret.key -> no", "{target:?}");
+        assert_eq!(rest[1], "exists|in/deep/vault/c.txt -> no", "{target:?}");
+        assert_eq!(rest[2], "walk|in -> ok in/a.txt,in/deep,in/deep/b.txt,in/deep/vault,in/link-to-secret,in/secret.key", "{target:?}");
+        assert!(!rest[3].contains("c.txt,") && !rest[3].ends_with("c.txt"), "{target:?}: a glob listed inside an excepted directory:\n{}", rest[3]);
+        assert!(rest[4].starts_with("glob|in/* -> ok "), "{target:?}:\n{}", rest[4]);
+        assert_eq!(rest[5], "write|out/w.txt -> ok", "{target:?}");
+        assert_eq!(rest[6], "read|out/w.txt -> ok planted", "{target:?}");
+        assert_eq!(rest[7], "root_write|out|r.txt -> ok", "{target:?}");
+        assert!(rest[8].contains("is outside [permissions] fs.write"), "{target:?}:\n{}", rest[8]);
+        assert_eq!(rest[9], "read|in/a.txt -> ok alpha", "{target:?}");
+        assert_eq!(rest[10], "root_read|in/deep/vault|c.txt -> err fs.open_root(\"in/deep/vault\"): not a directory", "{target:?}");
+        assert!(!dir.join("out/leak.txt").exists(), "{target:?}: an excepted file was copied out");
+        for line in &lines {
+            assert!(!line.contains("ok key") && !line.contains("gamma"), "{target:?}: an excepted file was read:\n{line}");
+        }
+    }
+    let every = "fs = [\".\"]\n\n[permissions.except]\nfs = [\"in/secret.key\", \"in/deep/vault\", \"in/alias\"]\n";
+    let writes = [
+        "write|in/secret.key",
+        "append|in/secret.key",
+        "write|in/link-to-secret",
+        "remove|in/secret.key",
+        "rename|in/secret.key|out/moved.key",
+        "rename|out/fake.key|in/secret.key",
+        "copy|in/a.txt|in/secret.key",
+        "rename|in/deep|out/deep",
+        "rename|in|taken",
+        "rename|out/fake-vault|in/deep/vault",
+        "remove_all|in/deep/vault",
+        "remove_all|in/deep",
+        "remove_all|in",
+        "mkdir|in/deep/vault/made",
+        "write|in/deep/vault/planted.txt",
+        "root_write|in|secret.key",
+        "root_write|in/deep|vault/planted.txt",
+        "remove|in/alias",
+        "read|in/alias",
+        "write|in/alias",
+        "read|in/deep/b.txt",
+    ];
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let dir = stage(&root, every);
+        std::os::unix::fs::symlink("deep/b.txt", dir.join("in/alias")).expect("symlink");
+        write(dir.join("out/fake.key"), "forged");
+        write(dir.join("out/fake-vault/c.txt"), "forged");
+        let out = runs(&dir, &root, target, &writes.iter().map(|op| op.to_string()).collect::<Vec<_>>());
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), writes.len(), "{target:?}:\n{out}");
+        for (op, line) in writes.iter().zip(&lines) {
+            assert!(line.starts_with(&format!("{op} -> err ")) && line.contains(excepted), "{target:?}: `{op}` reached an excepted place:\n{line}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("in/secret.key")).expect("kept"), "key", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("in/deep/vault/c.txt")).expect("kept"), "gamma", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("in/deep/b.txt")).expect("kept"), "beta", "{target:?}");
+        assert!(dir.join("in/alias").is_symlink(), "{target:?}: the excepted link was removed");
+        assert!(!dir.join("in/deep/vault/made").exists() && !dir.join("in/deep/vault/planted.txt").exists() && !dir.join("taken").exists(), "{target:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

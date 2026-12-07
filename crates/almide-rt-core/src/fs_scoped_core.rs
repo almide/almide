@@ -70,15 +70,37 @@ pub fn fs_scoped_refused_in(msg: &str) -> bool {
 }
 
 fn fs_scoped_refused() -> std::io::Error {
+    fs_scoped_refused_as(FS_SCOPE_WHY_OUTSIDE)
+}
+
+fn fs_scoped_refused_as(why: u8) -> std::io::Error {
+    FS_SCOPE_WHY.with(|w| w.set(why));
     std::io::Error::new(std::io::ErrorKind::PermissionDenied, FS_SCOPED_REFUSED)
+}
+
+fn fs_scoped_under(path: &std::path::Path, base: &std::path::Path) -> bool {
+    if cfg!(any(target_os = "macos", windows)) {
+        let fold = |p: &std::path::Path| std::path::PathBuf::from(p.to_string_lossy().to_lowercase());
+        fold(path).starts_with(fold(base))
+    } else {
+        path.starts_with(base)
+    }
 }
 
 /// The granted roots, each with the descriptor its calls walk from.
 pub struct FsScoped {
     roots: std::vec::Vec<FsScopedRoot>,
+    except: std::vec::Vec<FsScopedExcept>,
+}
+
+struct FsScopedExcept {
+    raw: String,
+    path: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 struct FsScopedRoot {
+    read: bool,
+    write: bool,
     /// The root as the manifest anchored it.
     raw: String,
     /// The root as [`fs_scope_root`] spells it, kept once it exists (its
@@ -115,13 +137,18 @@ pub fn fs_scoped_admits(path: &str) -> bool {
     let Some(sc) = fs_scoped_current() else { return true };
     match fs_scope_resolve_parts(path) {
         Some((resolved, dotdot)) => {
-            let ok = sc.root_of(&resolved).is_some();
+            let excepted = sc.excepted(&resolved);
+            let ok = !excepted && sc.root_of(&resolved, None).is_some();
+            FS_SCOPE_WHY.with(|w| w.set(if excepted { FS_SCOPE_WHY_EXCEPTED } else { FS_SCOPE_WHY_OUTSIDE }));
             if ok {
                 FS_SCOPED_LAST.with(|l| *l.borrow_mut() = Some((path.to_string(), resolved, dotdot)));
             }
             ok
         }
-        None => false,
+        None => {
+            FS_SCOPE_WHY.with(|w| w.set(FS_SCOPE_WHY_OUTSIDE));
+            false
+        }
     }
 }
 
@@ -154,17 +181,55 @@ impl FsScopedPlace {
 impl FsScoped {
     /// The scope over `roots` (each anchored by [`fs_scope_root`]).
     pub fn new(roots: &[String]) -> Self {
-        FsScoped {
-            roots: roots
-                .iter()
-                .map(|r| FsScopedRoot {
-                    raw: r.clone(),
-                    path: std::sync::OnceLock::new(),
-                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                    held: std::sync::Mutex::new(None),
-                })
-                .collect(),
+        let mut kept = std::vec::Vec::new();
+        let mut except = std::vec::Vec::new();
+        for entry in roots {
+            let (kind, raw) = match entry.split_once('\u{1f}') {
+                Some((kind, raw)) if kind.len() == 1 => (kind, raw),
+                _ => ("", entry.as_str()),
+            };
+            if kind == "x" {
+                except.push(FsScopedExcept { raw: raw.to_string(), path: std::sync::OnceLock::new() });
+                continue;
+            }
+            kept.push(FsScopedRoot {
+                read: kind != "w",
+                write: kind != "r",
+                raw: raw.to_string(),
+                path: std::sync::OnceLock::new(),
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                held: std::sync::Mutex::new(None),
+            });
         }
+        FsScoped { roots: kept, except }
+    }
+
+    fn except_at(e: &FsScopedExcept) -> std::path::PathBuf {
+        if let Some(p) = e.path.get() {
+            return p.clone();
+        }
+        let p = fs_scope_root(&e.raw);
+        if p.exists() {
+            let _ = e.path.set(p.clone());
+        }
+        p
+    }
+
+    fn excepted(&self, resolved: &std::path::Path) -> bool {
+        self.except.iter().any(|e| fs_scoped_under(resolved, std::path::Path::new(&e.raw)) || fs_scoped_under(resolved, &Self::except_at(e)))
+    }
+
+    fn holds_excepted(&self, resolved: &std::path::Path) -> bool {
+        self.except.iter().any(|e| fs_scoped_under(std::path::Path::new(&e.raw), resolved) || fs_scoped_under(&Self::except_at(e), resolved))
+    }
+
+    fn has_exceptions(&self) -> bool {
+        !self.except.is_empty()
+    }
+
+    fn excepted_base(&self, path: &str) -> Option<std::path::PathBuf> {
+        let place = self.place(path, true, None).ok()?;
+        Some(self.joined(place.root, &place.segs))
     }
 
     /// Root `i` as the decisions compare it.
@@ -183,7 +248,7 @@ impl FsScoped {
     /// Where `path` lands under the roots; `follow` false keeps its last
     /// name unresolved (the no-follow calls). The refusal when it lands
     /// under none.
-    fn place(&self, path: &str, follow: bool) -> std::io::Result<FsScopedPlace> {
+    fn place(&self, path: &str, follow: bool, write: Option<bool>) -> std::io::Result<FsScopedPlace> {
         let p = std::path::Path::new(path);
         let last_is_name = matches!(p.components().next_back(), Some(std::path::Component::Normal(_)));
         let (resolved, dotdot) = match p.file_name() {
@@ -198,7 +263,10 @@ impl FsScoped {
                 None => fs_scope_resolve_parts(path).ok_or_else(fs_scoped_refused)?,
             },
         };
-        let (root, segs) = self.root_of(&resolved).ok_or_else(fs_scoped_refused)?;
+        if self.excepted(&resolved) {
+            return Err(fs_scoped_refused_as(FS_SCOPE_WHY_EXCEPTED));
+        }
+        let (root, segs) = self.root_of(&resolved, write).ok_or_else(|| self.refused_at(&resolved, write))?;
         // A segment that is no single name on this OS (on Windows an
         // alternate data stream, `a.txt:s`) is refused as an escape is.
         if !segs.iter().all(|seg| fs_beneath_segment_is_one_name(seg)) {
@@ -207,9 +275,42 @@ impl FsScoped {
         Ok(FsScopedPlace { root, segs, dotdot })
     }
 
+    fn refused_at(&self, resolved: &std::path::Path, write: Option<bool>) -> std::io::Error {
+        let other = self.root_of(resolved, None).is_some();
+        fs_scoped_refused_as(match write {
+            Some(true) if other => FS_SCOPE_WHY_WRITE,
+            Some(false) if other => FS_SCOPE_WHY_READ,
+            _ => FS_SCOPE_WHY_OUTSIDE,
+        })
+    }
+
+    fn below(&self, root: usize, segs: &[String], below: &[&str], write: bool) -> std::io::Result<()> {
+        let mut end = self.joined(root, segs);
+        end.extend(below);
+        if self.excepted(&end) {
+            return Err(fs_scoped_refused_as(FS_SCOPE_WHY_EXCEPTED));
+        }
+        match self.root_of(&end, Some(write)) {
+            Some(_) => Ok(()),
+            None => Err(self.refused_at(&end, Some(write))),
+        }
+    }
+
+    fn movable(&self, root: usize, segs: &[String]) -> std::io::Result<()> {
+        if self.holds_excepted(&self.joined(root, segs)) {
+            return Err(fs_scoped_refused_as(FS_SCOPE_WHY_EXCEPTED));
+        }
+        Ok(())
+    }
+
     /// The root a resolved path lies under, and its segments below it.
-    fn root_of(&self, resolved: &std::path::Path) -> Option<(usize, std::vec::Vec<String>)> {
-        (0..self.roots.len()).find_map(|i| {
+    fn root_of(&self, resolved: &std::path::Path, write: Option<bool>) -> Option<(usize, std::vec::Vec<String>)> {
+        let held = |i: &usize| match write {
+            Some(true) => self.roots[*i].write,
+            Some(false) => self.roots[*i].read,
+            None => true,
+        };
+        (0..self.roots.len()).filter(held).find_map(|i| {
             let rest = resolved.strip_prefix(self.root_path(i)).ok()?;
             Some((i, rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect()))
         })
@@ -226,7 +327,7 @@ impl FsScoped {
     /// Whether `path` lands under a root at all (the predicates' answer to a
     /// refusal is false).
     fn admits(&self, path: &str, follow: bool) -> bool {
-        self.place(path, follow).is_ok()
+        self.place(path, follow, None).is_ok()
     }
 }
 
@@ -296,7 +397,8 @@ impl FsScoped {
     /// `path` opened as `how` says (symlinks resolved by the decision, none
     /// followed by the call).
     fn open(&self, path: &str, how: almide_fs_beneath_sys::Open) -> std::io::Result<std::fs::File> {
-        let (i, segs) = self.place(path, true)?.segs()?;
+        let reads = matches!(how, almide_fs_beneath_sys::Open::Dir | almide_fs_beneath_sys::Open::Read | almide_fs_beneath_sys::Open::Meta);
+        let (i, segs) = self.place(path, true, Some(!reads))?.segs()?;
         match segs.split_last() {
             Some((last, parents)) => Self::open_last(&self.dir(i, parents)?, last, how),
             None => self.open_root(i, how),
@@ -329,14 +431,15 @@ impl FsScoped {
     }
 
     /// The directory `path` as a descriptor (a rooted call's root).
-    pub fn open_dir(&self, path: &str) -> std::io::Result<almide_fs_beneath_sys::Handle> {
-        let (i, segs) = self.place(path, true)?.segs()?;
+    pub fn open_dir(&self, path: &str, below: &[&str], write: bool) -> std::io::Result<almide_fs_beneath_sys::Handle> {
+        let (i, segs) = self.place(path, true, None)?.segs()?;
+        self.below(i, &segs, below, write)?;
         self.dir(i, &segs)
     }
 
     /// `path`'s metadata, its symlinks followed by the decision.
     pub fn metadata(&self, path: &str) -> std::io::Result<FsScopedMeta> {
-        let (i, segs) = self.place(path, true)?.segs()?;
+        let (i, segs) = self.place(path, true, Some(false))?.segs()?;
         let Some((last, parents)) = segs.split_last() else {
             return std::fs::File::from(self.held(i)?).metadata().map(FsScopedMeta::from);
         };
@@ -358,7 +461,7 @@ impl FsScoped {
 
     /// The entry names of the directory `path`, in the system's order.
     pub fn read_dir_names(&self, path: &str) -> std::io::Result<std::vec::Vec<std::ffi::OsString>> {
-        let (i, segs) = self.place(path, true)?.segs()?;
+        let (i, segs) = self.place(path, true, Some(false))?.segs()?;
         let fd = match segs.split_last() {
             Some((last, parents)) => {
                 let dir = self.dir(i, parents)?;
@@ -375,7 +478,7 @@ impl FsScoped {
     pub fn create_dir_all(&self, path: &str) -> std::io::Result<()> {
         // A `..` over a missing directory is fine here: the plain call
         // creates it on its way, as the lexical rest does.
-        let place = self.place(path, true)?;
+        let place = self.place(path, true, Some(true))?;
         let (i, segs) = (place.root, place.segs);
         if segs.is_empty() {
             // The root itself: held (it exists) — a directory is done, any
@@ -422,7 +525,7 @@ impl FsScoped {
 
     /// Remove the file (`dir` false) or empty directory `path` itself.
     pub fn remove(&self, path: &str, dir: bool) -> std::io::Result<()> {
-        let (i, segs) = self.place(path, false)?.segs()?;
+        let (i, segs) = self.place(path, false, Some(true))?.segs()?;
         let Some((last, parents)) = segs.split_last() else {
             let (pfd, name) = self.root_entry(i)?;
             almide_fs_beneath_sys::unlink_at(&pfd, &name, dir)?;
@@ -435,7 +538,8 @@ impl FsScoped {
     /// `std::fs::remove_dir_all`: the tree under `path`, walked by
     /// descriptor; a symlink anywhere is removed itself, never followed.
     pub fn remove_dir_all(&self, path: &str) -> std::io::Result<()> {
-        let (i, segs) = self.place(path, false)?.segs()?;
+        let (i, segs) = self.place(path, false, Some(true))?.segs()?;
+        self.movable(i, &segs)?;
         let Some((last, parents)) = segs.split_last() else {
             let (pfd, name) = self.root_entry(i)?;
             fs_scoped_remove_entry(&pfd, &name)?;
@@ -448,8 +552,10 @@ impl FsScoped {
 
     /// `std::fs::rename` of the entry `from` (not followed) to `to`.
     pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
-        let (i, a) = self.place(from, false)?.segs()?;
-        let (j, b) = self.place(to, false)?.segs()?;
+        let (i, a) = self.place(from, false, Some(true))?.segs()?;
+        let (j, b) = self.place(to, false, Some(true))?.segs()?;
+        self.movable(i, &a)?;
+        self.movable(j, &b)?;
         // Each side as a NAME in a held directory: its parent below the root,
         // or, for a root itself, the root's parent (checked to hold it).
         let side = |k: usize, segs: &[String]| -> std::io::Result<(almide_fs_beneath_sys::Handle, String)> {
@@ -472,7 +578,7 @@ impl FsScoped {
     /// A NEW file at `path` (O_EXCL, 0o600): an existing entry there — a
     /// symlink included, never followed — is EEXIST.
     pub fn create_new(&self, path: &str) -> std::io::Result<std::fs::File> {
-        let (i, segs) = self.place(path, false)?.segs()?;
+        let (i, segs) = self.place(path, false, Some(true))?.segs()?;
         let Some((last, parents)) = segs.split_last() else {
             return Err(almide_fs_beneath_sys::err_exists());
         };
@@ -482,7 +588,7 @@ impl FsScoped {
 
     /// A NEW directory at `path` with `mode`: an existing entry is EEXIST.
     pub fn create_dir(&self, path: &str, mode: u16) -> std::io::Result<()> {
-        let (i, segs) = self.place(path, false)?.segs()?;
+        let (i, segs) = self.place(path, false, Some(true))?.segs()?;
         let Some((last, parents)) = segs.split_last() else {
             return Err(almide_fs_beneath_sys::err_exists());
         };
@@ -491,7 +597,7 @@ impl FsScoped {
 
     /// Whether `path` itself is a symlink (its last name not followed).
     pub fn is_symlink(&self, path: &str) -> bool {
-        let Ok((i, segs)) = self.place(path, false).and_then(FsScopedPlace::segs) else { return false };
+        let Ok((i, segs)) = self.place(path, false, Some(false)).and_then(FsScopedPlace::segs) else { return false };
         let Some((last, parents)) = segs.split_last() else {
             // The root as a name in its parent (unchecked: a predicate).
             let p = self.root_path(i);
@@ -869,7 +975,7 @@ pub mod almide_sfs {
             Some(sc) => {
                 let path = s(p.as_ref()).into_owned();
                 sc.metadata(&path)?;
-                let place = sc.place(&path, true)?;
+                let place = sc.place(&path, true, Some(false))?;
                 let (i, segs) = place.segs()?;
                 Ok(sc.joined(i, &segs))
             }
@@ -918,10 +1024,23 @@ pub mod almide_sfs {
     /// The directory `p` as a descriptor (a rooted call's root): beneath its
     /// granted root under a scope, by its path without one.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    pub fn open_dir(p: &str) -> std::io::Result<super::almide_fs_beneath_sys::Handle> {
+    pub fn open_dir(p: &str, below: &[&str], write: bool) -> std::io::Result<super::almide_fs_beneath_sys::Handle> {
         match scope() {
             None => super::almide_fs_beneath_sys::open_dir_path(std::path::Path::new(p)),
-            Some(sc) => sc.open_dir(p),
+            Some(sc) => sc.open_dir(p, below, write),
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub fn excepted_below(p: &str) -> impl Fn(&str) -> bool {
+        let held = scope().filter(|sc| sc.has_exceptions()).map(|sc| {
+            let base = sc.excepted_base(p);
+            (sc, base)
+        });
+        move |rel: &str| match &held {
+            None => false,
+            Some((_, None)) => true,
+            Some((sc, Some(base))) => sc.excepted(&base.join(rel)),
         }
     }
 
@@ -1064,17 +1183,17 @@ pub fn fs_walk_nofollow(dir: &str, depth: Option<usize>) -> Result<std::vec::Vec
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn fs_walk_imp(dir: &str, depth: Option<usize>, out: &mut std::vec::Vec<String>) -> Result<(), (String, std::io::Error)> {
-    fn level(fd: &almide_fs_beneath_sys::Handle, rel: &str, depth: Option<usize>, out: &mut std::vec::Vec<String>) -> Result<(), (String, std::io::Error)> {
+    fn level(fd: &almide_fs_beneath_sys::Handle, rel: &str, depth: Option<usize>, out: &mut std::vec::Vec<String>, excepted: &dyn Fn(&str) -> bool) -> Result<(), (String, std::io::Error)> {
         let names = fd.try_clone().and_then(almide_fs_beneath_sys::list_fd).map_err(|e| (rel.to_string(), e))?;
         for n in names {
             let name = n.to_string_lossy().into_owned();
             let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             out.push(r.clone());
-            if depth == Some(1) {
+            if depth == Some(1) || excepted(&r) {
                 continue;
             }
             match almide_fs_beneath_sys::open_at(fd, &name, almide_fs_beneath_sys::Open::Dir) {
-                Ok(child) => level(&child, &r, depth.map(|d| d - 1), out)?,
+                Ok(child) => level(&child, &r, depth.map(|d| d - 1), out, excepted)?,
                 // Not a directory, a symlink (never followed), or gone since
                 // the listing: an entry, not a level.
                 Err(e) if almide_fs_beneath_sys::is_gone(&e) || almide_fs_beneath_sys::is_not_a_level(&e) => {}
@@ -1084,8 +1203,8 @@ fn fs_walk_imp(dir: &str, depth: Option<usize>, out: &mut std::vec::Vec<String>)
         }
         Ok(())
     }
-    let root = almide_sfs::open_dir(dir).map_err(|e| (String::new(), e))?;
-    level(&root, "", depth, out)
+    let root = almide_sfs::open_dir(dir, &[], false).map_err(|e| (String::new(), e))?;
+    level(&root, "", depth, out, &almide_sfs::excepted_below(dir))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

@@ -25,7 +25,21 @@
 
 /// The refusal for a path outside every granted root, on every leg.
 pub fn fs_scope_refusal(path: &str) -> String {
-    format!("fs: \"{path}\" is outside [permissions] fs")
+    match FS_SCOPE_WHY.with(|w| w.replace(FS_SCOPE_WHY_OUTSIDE)) {
+        FS_SCOPE_WHY_READ => format!("fs: \"{path}\" is outside [permissions] fs.read"),
+        FS_SCOPE_WHY_WRITE => format!("fs: \"{path}\" is outside [permissions] fs.write"),
+        FS_SCOPE_WHY_EXCEPTED => format!("fs: \"{path}\" is excepted by [permissions.except] fs"),
+        _ => format!("fs: \"{path}\" is outside [permissions] fs"),
+    }
+}
+
+pub const FS_SCOPE_WHY_OUTSIDE: u8 = 0;
+pub const FS_SCOPE_WHY_READ: u8 = 1;
+pub const FS_SCOPE_WHY_WRITE: u8 = 2;
+pub const FS_SCOPE_WHY_EXCEPTED: u8 = 3;
+
+thread_local! {
+    static FS_SCOPE_WHY: std::cell::Cell<u8> = const { std::cell::Cell::new(FS_SCOPE_WHY_OUTSIDE) };
 }
 
 /// A granted root as the comparison needs it: absolute against the cwd and,

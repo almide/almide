@@ -216,8 +216,9 @@ mod fs_beneath_imp {
 
     /// The directory `<root>/<parents...>`, reached without following any
     /// symlink below the root.
-    fn parent(dir: &str, parents: &[&str], walk_only: bool, hook: &mut dyn FnMut(usize)) -> Result<OwnedFd, FsBeneathError> {
-        let root = super::almide_sfs::open_dir(dir).map_err(FsBeneathError::Io)?;
+    fn parent(dir: &str, parents: &[&str], end: (&str, bool), walk_only: bool, hook: &mut dyn FnMut(usize)) -> Result<OwnedFd, FsBeneathError> {
+        let below: std::vec::Vec<&str> = parents.iter().copied().chain([end.0]).collect();
+        let root = super::almide_sfs::open_dir(dir, &below, end.1).map_err(FsBeneathError::Io)?;
         if parents.is_empty() {
             hook(0);
             return Ok(root);
@@ -266,7 +267,7 @@ mod fs_beneath_imp {
     }
 
     pub fn read(dir: &str, parents: &[&str], last: &str, walk_only: bool, hook: &mut dyn FnMut(usize)) -> Result<std::vec::Vec<u8>, FsBeneathError> {
-        let p = parent(dir, parents, walk_only, hook)?;
+        let p = parent(dir, parents, (last, false), walk_only, hook)?;
         // `Meta` is the O_NONBLOCK read-only open: a FIFO does not block it,
         // and the bounded read refuses it by its descriptor (#4201).
         let fd = super::almide_fs_beneath_sys::open_at(&p, last, super::almide_fs_beneath_sys::Open::Meta).map_err(|e| classify(&p, last, e))?;
@@ -274,16 +275,16 @@ mod fs_beneath_imp {
     }
 
     pub fn write(dir: &str, parents: &[&str], last: &str, data: &[u8]) -> Result<(), FsBeneathError> {
-        let p = parent(dir, parents, false, &mut |_| {})?;
+        let p = parent(dir, parents, (last, true), false, &mut |_| {})?;
         let fd = super::almide_fs_beneath_sys::open_at(&p, last, super::almide_fs_beneath_sys::Open::WriteTrunc).map_err(|e| classify(&p, last, e))?;
         std::io::Write::write_all(&mut std::fs::File::from(fd), data).map_err(FsBeneathError::Io)
     }
 
     pub fn list(dir: &str, segs: &[&str]) -> Result<std::vec::Vec<String>, FsBeneathError> {
         let fd = match segs.split_last() {
-            None => super::almide_sfs::open_dir(dir).map_err(FsBeneathError::Io)?,
+            None => super::almide_sfs::open_dir(dir, &[], false).map_err(FsBeneathError::Io)?,
             Some((last, parents)) => {
-                let p = parent(dir, parents, false, &mut |_| {})?;
+                let p = parent(dir, parents, (last, false), false, &mut |_| {})?;
                 super::almide_fs_beneath_sys::open_at(&p, last, super::almide_fs_beneath_sys::Open::Dir).map_err(|e| classify(&p, last, e))?
             }
         };
@@ -292,7 +293,7 @@ mod fs_beneath_imp {
     }
 
     pub fn exists(dir: &str, parents: &[&str], last: &str) -> Result<bool, FsBeneathError> {
-        let p = match parent(dir, parents, false, &mut |_| {}) {
+        let p = match parent(dir, parents, (last, false), false, &mut |_| {}) {
             Ok(p) => p,
             Err(FsBeneathError::Escape) => return Err(FsBeneathError::Escape),
             Err(FsBeneathError::Io(_)) => return Ok(false),
@@ -305,7 +306,7 @@ mod fs_beneath_imp {
     }
 
     pub fn remove(dir: &str, parents: &[&str], last: &str) -> Result<(), FsBeneathError> {
-        let p = parent(dir, parents, false, &mut |_| {})?;
+        let p = parent(dir, parents, (last, true), false, &mut |_| {})?;
         if let Ok(true) = super::almide_fs_beneath_sys::symlink_at(&p, last) {
             return Err(FsBeneathError::Escape);
         }

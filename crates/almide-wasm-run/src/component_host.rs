@@ -182,9 +182,9 @@ fn run_component_here(bytes: &[u8], args: &[String]) -> anyhow::Result<i32> {
     // #4022: the granted roots of `[permissions] fs`, or the cwd and the temp
     // dir without the key — never the whole host filesystem at `/`. Each sits
     // at its own host path, so an absolute path names the same file as native.
-    for dir in crate::host_fs_scope::preopens() {
-        if std::path::Path::new(&dir).is_dir() {
-            wasi.preopened_dir(&dir, &dir, FsPerms::ReadWrite)?;
+    for held in crate::host_fs_scope::preopens().map_err(|refusal| anyhow::anyhow!(refusal))? {
+        if std::path::Path::new(&held.dir).is_dir() {
+            wasi.preopened_dir(&held.dir, &held.dir, if held.write { FsPerms::ReadWrite } else { FsPerms::ReadOnly })?;
         }
     }
     // The #874 cwd pin native's child gets too: an inherited PWD can be stale.

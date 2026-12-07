@@ -809,7 +809,7 @@ pub fn cmd_test_wasm(file: &str, run_filter: Option<&str>, allow_no_tests: bool,
 /// project — the nearest almide.toml at or above it, as `check` and `run`
 /// read it (#4816) — or `None` without a manifest or without the key.
 fn file_fs_scope(file: &str) -> Option<Vec<String>> {
-    crate::project::permissions_project_for(file).and_then(|p| p.fs_allow)
+    crate::project::permissions_project_for(file).and_then(|p| p.fs_scope(true))
 }
 
 /// The one fs scope every file of `files` runs under, or `Err` when their

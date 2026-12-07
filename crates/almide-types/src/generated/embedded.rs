@@ -10796,15 +10796,24 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
 effect fn __call_start(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = _
 
 effect fn __place_send(grant: String, req: HttpRequest) -> Result[HttpResponse, String] = {
-  let refusal = __place_refusal(grant, "http.send", http.path(req))
-  if refusal == "" then send(req)
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.send", url)
+  if refusal == "" then send(http.__with_path(req, __place_with(grant, url)))
   else err(refusal)
 }
 
 effect fn __place_start(grant: String, req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String] = {
-  let refusal = __place_refusal(grant, "http.start", http.path(req))
-  if refusal == "" then start(req, limits)
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.start", url)
+  if refusal == "" then start(http.__with_path(req, __place_with(grant, url)), limits)
   else err(refusal)
+}
+
+@category
+fn __place_with(grant: String, url: String) -> String = {
+  let excepted = list.get(string.split(grant, "\u{1e}"), 2) ?? ""
+  if excepted == "" then url
+  else url + "\u{1e}" + excepted
 }
 
 @category
@@ -29831,6 +29840,13 @@ fn __place_refusal_at(grant: String, call: String, host: String, port: Int) -> S
   let shown = call + "(\"" + string.__err_text(host) + "\"" + (if port < 0 then "" else ", " + int.to_string(port)) + ")"
   if named == "" or not __place_host_text(named, 0) then shown + ": the host is not one [permissions] net can read: write a name or an address"
   else __place_judged(grant, shown, named, port)
+}
+
+@category
+fn __place_with(grant: String, host: String) -> String = {
+  let excepted = list.get(string.split(grant, "\u{1e}"), 2) ?? ""
+  if excepted == "" then host
+  else host + "\u{1e}" + excepted
 }
 
 local fn __place_bare(host: String) -> String =

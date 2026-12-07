@@ -310,8 +310,9 @@ pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &
     // A platform whose build has no descriptor-relative fs calls cannot hold
     // the bound against a concurrent rewrite: the key is refused here, before
     // anything is built or run, rather than enforced by a racy path check.
-    almide_rt_core::fs_beneath_core::fs_scope_platform_check(proj.fs_allow.is_some())?;
-    almide_wasm_run::set_fs_scope(proj.fs_allow.clone());
+    let fs_scope = proj.fs_scope(kind == RunKind::Tests);
+    almide_rt_core::fs_beneath_core::fs_scope_platform_check(fs_scope.is_some())?;
+    almide_wasm_run::set_fs_scope(fs_scope);
     check_permissions(ir, proj, kind)?;
     enforce_proc_allowlist(ir, proj.proc_allow.as_deref())
 }
@@ -648,7 +649,7 @@ pub(crate) fn dep_paths_for(entry: &str) -> Vec<(crate::project::PkgId, std::pat
 /// what a native build of `file` bakes in (#4833: it read the process-wide
 /// copy, which a parallel check of another file could have set).
 pub(crate) fn fs_scope_for(file: &str) -> Option<Vec<String>> {
-    crate::project::permissions_project_for(file).and_then(|p| p.fs_allow)
+    crate::project::permissions_project_for(file).and_then(|p| p.fs_scope(run_kind() == RunKind::Tests))
 }
 
 /// Load `[native-deps]` and dependency-presence info from the `almide.toml`

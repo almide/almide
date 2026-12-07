@@ -875,7 +875,7 @@ fn compile_test_batch_inner(plan: &TestRunContext, batch: &[PlannedTestFile], re
         Some(ir) => host_source(ir, &codegen::CodegenOptions::default(), &native_text),
         None => Box::new(String::new),
     };
-    let fs_scope = plan.project.as_ref().and_then(|p| p.fs_allow.clone());
+    let fs_scope = plan.project.as_ref().and_then(|p| p.fs_scope(true));
     let rs_code = match render_native_tests("", native_text, host, native_input, fs_scope).map_err(unattributed)? {
         TestRender::Rendered(rust) => rust,
         // #4956: the standard codegen builds a walled batch, as v0.69.1 did.

@@ -181,26 +181,7 @@ impl ScopedUses {
 }
 
 pub(crate) fn joined(a: &Places, b: &Places) -> Places {
-    let join = |x: &Option<Vec<String>>, y: &Option<Vec<String>>| match (x, y) {
-        (None, None) => None,
-        (x, y) => {
-            let mut out: Vec<String> = Vec::new();
-            for item in x.iter().flatten().chain(y.iter().flatten()) {
-                if !out.contains(item) {
-                    out.push(item.clone());
-                }
-            }
-            Some(out)
-        }
-    };
-    Places {
-        fs_read: join(&a.fs_read, &b.fs_read),
-        fs_write: join(&a.fs_write, &b.fs_write),
-        net: join(&a.net, &b.net),
-        env: join(&a.env, &b.env),
-        kv: join(&a.kv, &b.kv),
-        proc: join(&a.proc, &b.proc),
-    }
+    a.joined(b)
 }
 
 pub(crate) fn kinds_granted(allowed: &std::collections::HashSet<Effect>) -> Vec<PlaceKind> {
