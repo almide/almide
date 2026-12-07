@@ -1021,6 +1021,14 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
     }
     let Some(command) = cli.command else { return };
     refuse_invalid_manifest(&command);
+    if matches!(
+        command,
+        Commands::Fmt { .. }
+            | Commands::Lsp
+            | Commands::Query { cmd: QueryCommand::Outline { .. } | QueryCommand::Doc { .. } | QueryCommand::Stdlib { .. } }
+    ) {
+        cli::only_look();
+    }
     // #4093: `--locked` holds for every fetch this process makes.
     // #4852: every command that resolves dependencies takes it.
     if matches!(

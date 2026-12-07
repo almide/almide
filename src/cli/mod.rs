@@ -309,7 +309,17 @@ pub fn enforce_project_permissions(ir: &almide::ir::IrProgram, proj: &crate::pro
     enforce_project_permissions_as(ir, proj, run_kind())
 }
 
+static ONLY_LOOKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn only_look() {
+    ONLY_LOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::project_fetch::set_cache_only(true);
+}
+
 pub(crate) fn install_place_guards(file: &str) {
+    if ONLY_LOOKS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     place_guard::install_for(file)
 }
 
@@ -744,16 +754,20 @@ pub(crate) fn collect_entry_files(root: &std::path::Path) -> Vec<String> {
     fn is_entry(content: &str) -> bool {
         has_test_block(content) || has_main(content)
     }
-    collect_almd_files(root, &Walk { keep: is_entry, one_project: true })
+    collect_almd_files_under(root, &Walk { keep: is_entry, one_project: true })
 }
 
 fn collect_almd_files(dir: &std::path::Path, walk: &Walk) -> Vec<String> {
-    let mut files = Vec::new();
     // Skip hidden directories, target/, node_modules/, etc.
     let dir_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if project_scope::is_skipped_dir(dir_name) {
-        return files;
+        return Vec::new();
     }
+    collect_almd_files_under(dir, walk)
+}
+
+fn collect_almd_files_under(dir: &std::path::Path, walk: &Walk) -> Vec<String> {
+    let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             if entry.file_type().is_ok_and(|t| t.is_symlink()) && entry.path().is_dir() {
