@@ -107,8 +107,28 @@ pub struct PackageGrant {
     pub package: NativeGrant,
     pub allow: Vec<String>,
     pub native: Vec<(String, NativeGrant)>,
+    pub places: Places,
     pub line: usize,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Places {
+    pub fs_read: Option<Vec<String>>,
+    pub fs_write: Option<Vec<String>>,
+    pub net: Option<Vec<String>>,
+    pub env: Option<Vec<String>>,
+    pub kv: Option<Vec<String>>,
+    pub proc: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Exceptions {
+    pub fs: Vec<String>,
+    pub net: Vec<String>,
+    pub env: Vec<String>,
+}
+
+pub const EVERY_PLACE: &str = "*";
 
 /// Where a package comes from (#4834): the typed git source and the
 /// directory in it, or the canonical local directory of a `path`
@@ -236,6 +256,9 @@ pub struct Project {
     pub native_grants: Vec<(String, NativeGrant)>,
     pub package_grants: Vec<PackageGrant>,
     pub test_allow: Option<Vec<String>>,
+    pub test_places: Places,
+    pub places: Places,
+    pub except: Exceptions,
     /// `[trust] owners = [...]` (#4093): the `host/owner`s this project
     /// fetches git dependencies from beyond `github.com/almide`, which is
     /// trusted by default. Only the root manifest's list is read. See
@@ -1136,9 +1159,11 @@ pub const PACKAGE_METADATA_KEYS: &[&str] = &["description", "edition", "license"
 /// The keys one `[dependencies]` entry has.
 pub const DEPENDENCY_KEYS: &[&str] = &["git", "tag", "branch", "version", "path", "subdir"];
 /// The keys `[permissions]` has.
-pub const PERMISSION_KEYS: &[&str] = &["allow", "proc", "fs", "native", "of", "test"];
-pub const PACKAGE_GRANT_KEYS: &[&str] = &["allow", "native"];
-pub const TEST_GRANT_KEYS: &[&str] = &["allow"];
+pub const PERMISSION_KEYS: &[&str] = &["allow", "proc", "fs", "native", "of", "test", "net", "env", "kv", "except"];
+pub const PACKAGE_GRANT_KEYS: &[&str] = &["allow", "native", "fs", "net", "env", "kv", "proc"];
+pub const TEST_GRANT_KEYS: &[&str] = &["allow", "fs", "net", "env", "kv", "proc"];
+pub const FS_PLACE_KEYS: &[&str] = &["read", "write"];
+pub const EXCEPT_KEYS: &[&str] = &["fs", "net", "env"];
 /// The keys `[trust]` has (#4093).
 pub const TRUST_KEYS: &[&str] = &["owners", "media"];
 /// The tables a `[target.<platform>]` table may hold.
@@ -1158,6 +1183,8 @@ pub enum SectionAt {
     TargetPlatform,
     PackageGrant,
     TestGrant,
+    FsPlaces,
+    Except,
 }
 
 /// One section of the manifest and the keys it declares.
@@ -1185,6 +1212,8 @@ pub const MANIFEST_SCHEMA: &[Section] = &[
     Section { at: SectionAt::TargetPlatform, keys: TARGET_PLATFORM_KEYS, inert: &[] },
     Section { at: SectionAt::PackageGrant, keys: PACKAGE_GRANT_KEYS, inert: &[] },
     Section { at: SectionAt::TestGrant, keys: TEST_GRANT_KEYS, inert: &[] },
+    Section { at: SectionAt::FsPlaces, keys: FS_PLACE_KEYS, inert: &[] },
+    Section { at: SectionAt::Except, keys: EXCEPT_KEYS, inert: &[] },
 ];
 
 /// `a` and `b` differ by at most one insertion, deletion, substitution or
@@ -1241,7 +1270,82 @@ fn section_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, at: SectionAt) -> Ve
             .and_then(|t| t.get_ref().as_table())
             .map(|t| vec![("[permissions.test]".to_string(), t)])
             .unwrap_or_default(),
+        SectionAt::FsPlaces => {
+            let Some(perm) = permissions_table(spans) else { return Vec::new() };
+            let fs_of = |site: String, table: &'a toml::de::DeTable<'i>| {
+                spanned_entry(table, "fs").and_then(|v| v.get_ref().as_table()).map(|t| (format!("{site}.fs"), t))
+            };
+            let mut out: Vec<_> = fs_of("[permissions]".to_string(), perm).into_iter().collect();
+            if let Some(test) = spanned_entry(perm, "test").and_then(|t| t.get_ref().as_table()) {
+                out.extend(fs_of("[permissions.test]".to_string(), test));
+            }
+            out.extend(entry_tables(perm, "of", |n| format!("[permissions.of.{n}]")).into_iter().filter_map(|(site, t)| fs_of(site, t)));
+            out
+        }
+        SectionAt::Except => permissions_table(spans)
+            .and_then(|p| spanned_entry(p, "except"))
+            .and_then(|t| t.get_ref().as_table())
+            .map(|t| vec![("[permissions.except]".to_string(), t)])
+            .unwrap_or_default(),
     }
+}
+
+fn fs_scope_roots(places: &Places) -> Option<Vec<String>> {
+    let every = |list: &Option<Vec<String>>| list.as_ref().is_some_and(|l| l.iter().any(|p| p == EVERY_PLACE));
+    if every(&places.fs_read) || every(&places.fs_write) {
+        return None;
+    }
+    let mut roots: Vec<String> = Vec::new();
+    let mut written = false;
+    for list in [&places.fs_read, &places.fs_write].into_iter().flatten() {
+        written = true;
+        for root in list {
+            if !roots.contains(root) {
+                roots.push(root.clone());
+            }
+        }
+    }
+    written.then_some(roots)
+}
+
+fn place_list(path: &Path, content: &str, table: &toml::de::DeTable<'_>, site: &str, key: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(items) = strings_at(path, content, table, site, key)? else { return Ok(None) };
+    if items.len() > 1 {
+        if let Some((_, at)) = items.iter().find(|(item, _)| item == EVERY_PLACE) {
+            return Err(located(path, content, *at, &format!("{site}.{key} lists `\"*\"` beside other places: every place is written as the only entry, `{key} = [\"*\"]`")));
+        }
+    }
+    Ok(Some(items.into_iter().map(|(item, _)| item).collect()))
+}
+
+fn places_of(path: &Path, content: &str, table: &toml::de::DeTable<'_>, site: &str) -> Result<Places, String> {
+    let list = |key: &str| place_list(path, content, table, site, key);
+    let (fs_read, fs_write) = match spanned_entry(table, "fs").and_then(|v| v.get_ref().as_table()) {
+        Some(fs) => {
+            let fs_site = format!("{site}.fs");
+            (place_list(path, content, fs, &fs_site, "read")?, place_list(path, content, fs, &fs_site, "write")?)
+        }
+        None => {
+            let both = list("fs")?;
+            (both.clone(), both)
+        }
+    };
+    Ok(Places { fs_read, fs_write, net: list("net")?, env: list("env")?, kv: list("kv")?, proc: list("proc")? })
+}
+
+fn exceptions(path: &Path, content: &str, spans: &toml::de::DeTable<'_>) -> Result<Exceptions, String> {
+    let Some(perm) = permissions_table(spans) else { return Ok(Exceptions::default()) };
+    let Some(except) = spanned_entry(perm, "except") else { return Ok(Exceptions::default()) };
+    let site = "[permissions.except]";
+    let table = except.get_ref().as_table().ok_or_else(|| located(path, content, except.span().start, "[permissions.except] must be a table"))?;
+    let list = |key: &str| -> Result<Vec<String>, String> {
+        let items = strings_at(path, content, table, site, key)?.unwrap_or_default();
+        if let Some((_, at)) = items.iter().find(|(item, _)| item == EVERY_PLACE) {
+            return Err(located(path, content, *at, &format!("{site}.{key} cannot except every place: remove the kind from `allow` instead")));
+        }
+        Ok(items.into_iter().map(|(item, _)| item).collect())
+    };
+    Ok(Exceptions { fs: list("fs")?, net: list("net")?, env: list("env")? })
 }
 
 fn permissions_table<'a, 'i>(spans: &'a toml::de::DeTable<'i>) -> Option<&'a toml::de::DeTable<'i>> {
@@ -1290,7 +1394,8 @@ fn package_grants(path: &Path, content: &str, root: &Path, spans: &toml::de::DeT
             .map_err(|e| located(path, content, at, &e.replace("[permissions].native entry", "[permissions.of] package")))?;
         let allow = effect_names(path, content, strings_at(path, content, grant, &site, "allow")?.unwrap_or_default())?;
         let native = native_entries(path, content, root, strings_at(path, content, grant, &site, "native")?.unwrap_or_default())?;
-        out.push(PackageGrant { entry, package, allow, native, line: line_of(content, at) });
+        let places = places_of(path, content, grant, &site)?;
+        out.push(PackageGrant { entry, package, allow, native, places, line: line_of(content, at) });
     }
     Ok(out)
 }
@@ -1414,7 +1519,16 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         .collect::<Result<Vec<_>, String>>()?;
     // Relative roots are the project's own directories: anchored to the
     // manifest, as relative dependency paths are.
-    let fs_allow = names("fs")?.map(|l| l.iter().map(|d| anchor_fs_root(&root, d)).collect());
+    let places = match permissions_table(&manifest.spans) {
+        Some(perm) => places_of(path, &content, perm, "[permissions]")?,
+        None => Places::default(),
+    };
+    let except = exceptions(path, &content, &manifest.spans)?;
+    let test_places = match permissions_table(&manifest.spans).and_then(|p| spanned_entry(p, "test")).and_then(|t| t.get_ref().as_table()) {
+        Some(test) => places_of(path, &content, test, "[permissions.test]")?,
+        None => Places::default(),
+    };
+    let fs_allow = fs_scope_roots(&places).map(|l| l.iter().map(|d| anchor_fs_root(&root, d)).collect());
     let package_grants = package_grants(path, &content, &root, &manifest.spans)?;
     let test_allow = test_allow(path, &content, &manifest.spans)?;
     let deps = manifest.dependencies(path, &content)?;
@@ -1433,6 +1547,9 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         native_grants,
         package_grants,
         test_allow,
+        test_places,
+        places,
+        except,
         trust_owners,
         media_grants,
         native_deps,
@@ -1766,6 +1883,13 @@ fn with_list_added(content: &str, spans: &toml::de::DeTable<'_>, table: &[String
     for text in content.split_inclusive('\n') {
         offset += text.len();
         if header_segments(text).is_some_and(|s| s == table) {
+            for following in content[offset..].split_inclusive('\n') {
+                let trimmed = following.trim();
+                if trimmed.is_empty() || trimmed.starts_with('[') {
+                    break;
+                }
+                offset += following.len();
+            }
             let nl = if content[..offset].ends_with('\n') { "" } else { "\n" };
             return Some((format!("{}{nl}{line}{}", &content[..offset], &content[offset..]), items.to_vec()));
         }

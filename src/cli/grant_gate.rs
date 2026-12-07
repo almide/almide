@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use almide::ir::effect::{Effect, EffectMap, FunctionEffects};
 
-use crate::project::{FetchedDep, NativeGrant, PackageGrant, PackageOrigin, Project};
+use super::place_gate::{self, PlaceKind, ScopedUses};
+use crate::project::{FetchedDep, NativeGrant, PackageGrant, PackageOrigin, Places, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunKind {
@@ -57,6 +58,7 @@ pub(crate) struct Wanted {
     pub table: Vec<String>,
     pub allow: Option<Vec<String>>,
     pub native: Option<Vec<String>>,
+    pub places: Vec<(PlaceKind, Vec<String>)>,
 }
 
 impl Wanted {
@@ -65,6 +67,13 @@ impl Wanted {
         let mut out = vec![format!("[{}]", crate::project::table_header(&self.table))];
         out.extend(self.allow.as_ref().map(|a| list("allow", a)));
         out.extend(self.native.as_ref().map(|n| list("native", n)));
+        for (kind, items) in &self.places {
+            if items.is_empty() {
+                out.push(format!("{}    <- the places are yours to write", kind.line(&["…".to_string()])));
+            } else {
+                out.push(kind.line(items));
+            }
+        }
         out
     }
 }
@@ -112,12 +121,13 @@ struct Packages<'a> {
     proj: &'a Project,
     fetched: &'a [FetchedDep],
     root: PackageOrigin,
+    root_dir: std::path::PathBuf,
 }
 
 impl<'a> Packages<'a> {
     fn new(proj: &'a Project, fetched: &'a [FetchedDep]) -> Self {
         let root = std::fs::canonicalize(&proj.root).unwrap_or_else(|_| proj.root.clone());
-        Packages { proj, fetched, root: PackageOrigin::Path(root) }
+        Packages { proj, fetched, root: PackageOrigin::Path(root.clone()), root_dir: root }
     }
 
     fn dep(&self, key: &str) -> Option<&'a FetchedDep> {
@@ -151,7 +161,12 @@ fn with_added(written: &[String], added: impl IntoIterator<Item = String>) -> Ve
     out
 }
 
-fn root_refusal(proj: &Project, pk: &Packages<'_>, charged: &BTreeMap<String, Charged>) -> Result<Option<Refusal>, String> {
+fn root_refusal(
+    proj: &Project,
+    pk: &Packages<'_>,
+    charged: &BTreeMap<String, Charged>,
+    uses: &BTreeMap<String, ScopedUses>,
+) -> Result<Option<Refusal>, String> {
     let Some(allow) = &proj.permissions else { return Ok(None) };
     let allowed = super::allowed_permissions_or_report(allow)?;
     let test_allow = proj.test_allow.clone().unwrap_or_default();
@@ -202,23 +217,41 @@ fn root_refusal(proj: &Project, pk: &Packages<'_>, charged: &BTreeMap<String, Ch
         items.push(format!("  the native code of {} is not in [permissions].native", pk.shown(key)));
         push_path(&mut items, path);
     }
+    let (mut program_uses, mut test_uses) = (Vec::new(), Vec::new());
+    for scoped in uses.values() {
+        program_uses.extend(scoped.program.iter().cloned());
+        test_uses.extend(scoped.tests.iter().cloned());
+    }
+    let mut granted_now = allowed.clone();
+    granted_now.extend(missing.iter().copied());
+    let program_bound = place_gate::Bound { table: "permissions".to_string(), granted: place_gate::kinds_granted(&granted_now), places: &proj.places };
+    let program_places = place_gate::judge(&pk.root_dir, &program_bound, None, &proj.except, &program_uses);
+    let test_only: std::collections::HashSet<Effect> =
+        crate::project::allowed_effects(&test_allow).unwrap_or_default().into_iter().chain(missing_in_tests.iter().copied()).collect();
+    let test_places_joined = place_gate::joined(&proj.test_places, &proj.places);
+    let test_bound = place_gate::Bound { table: "permissions.test".to_string(), granted: place_gate::kinds_granted(&test_only), places: &test_places_joined };
+    let test_places = place_gate::judge(&pk.root_dir, &test_bound, None, &proj.except, &test_uses);
+    items.extend(program_places.items.iter().cloned());
+    items.extend(test_places.items.iter().cloned());
     if items.is_empty() {
         return Ok(None);
     }
     let written_native: Vec<String> = proj.native_grants.iter().map(|(entry, _)| entry.clone()).collect();
     let mut wanted = Vec::new();
-    if !missing.is_empty() || !missing_native.is_empty() {
+    if !missing.is_empty() || !missing_native.is_empty() || !program_places.wanted.is_empty() {
         wanted.push(Wanted {
             table: vec!["permissions".to_string()],
             allow: (!missing.is_empty()).then(|| with_added(allow, missing.iter().map(|e| e.to_string()))),
             native: (!missing_native.is_empty()).then(|| with_added(&written_native, missing_native)),
+            places: program_places.wanted,
         });
     }
-    if !missing_in_tests.is_empty() {
+    if !missing_in_tests.is_empty() || !test_places.wanted.is_empty() {
         wanted.push(Wanted {
             table: vec!["permissions".to_string(), "test".to_string()],
-            allow: Some(with_added(&test_allow, missing_in_tests.iter().map(|e| e.to_string()))),
+            allow: (!missing_in_tests.is_empty()).then(|| with_added(&test_allow, missing_in_tests.iter().map(|e| e.to_string()))),
             native: None,
+            places: test_places.wanted,
         });
     }
     Ok(Some(Refusal { title: "the program reaches what [permissions] does not allow".to_string(), items, wanted }))
@@ -234,10 +267,11 @@ fn grants_of<'a>(proj: &'a Project, fd: &FetchedDep) -> Vec<&'a PackageGrant> {
     proj.package_grants.iter().filter(|g| g.package.covers(&proj.dependencies, &fd.origin)).collect()
 }
 
-fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Charged) -> Option<Refusal> {
+fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Charged, uses: Option<&ScopedUses>) -> Option<Refusal> {
     let mut reach = charged.program.clone();
     reach.join(&charged.tests);
-    if reach.kinds.is_empty() && reach.natives.keys().all(|k| k == key) {
+    let uses = uses.map(ScopedUses::all).unwrap_or_default();
+    if reach.kinds.is_empty() && reach.natives.keys().all(|k| k == key) && uses.is_empty() {
         return None;
     }
     let Some(fd) = pk.dep(key) else {
@@ -274,6 +308,13 @@ fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Ch
         items.push(format!("  the native code of {} is not in [{table}].native", pk.shown(other)));
         push_path(&mut items, path);
     }
+    let mut granted_now = allowed.clone();
+    granted_now.extend(missing.iter().copied());
+    let places = grants.iter().fold(Places::default(), |held, g| place_gate::joined(&held, &g.places));
+    let bound = place_gate::Bound { table: table.clone(), granted: place_gate::kinds_granted(&granted_now), places: &places };
+    let program = proj.permissions.as_ref().map(|_| &proj.places);
+    let verdict = place_gate::judge(&pk.root_dir, &bound, program, &proj.except, &uses);
+    items.extend(verdict.items.iter().cloned());
     if items.is_empty() {
         return None;
     }
@@ -291,19 +332,21 @@ fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Ch
             table: path,
             allow: (!missing.is_empty()).then(|| with_added(&written_allow, missing.iter().map(|e| e.to_string()))),
             native: (!missing_native.is_empty()).then(|| with_added(&written_native, missing_native)),
+            places: verdict.wanted,
         }],
     })
 }
 
-pub(crate) fn refusals(map: &EffectMap, proj: &Project, kind: RunKind) -> Result<Vec<Refusal>, String> {
+pub(crate) fn refusals(ir: &almide::ir::IrProgram, map: &EffectMap, proj: &Project, kind: RunKind) -> Result<Vec<Refusal>, String> {
     let charged = charges(map, kind);
+    let uses = place_gate::uses(ir, map, kind);
     let needs_deps = charged.keys().any(|k| !k.is_empty());
     let fetched = if needs_deps { crate::project_fetch::fetch_all_deps(proj)? } else { Vec::new() };
     let pk = Packages::new(proj, &fetched);
     let mut out = Vec::new();
-    out.extend(root_refusal(proj, &pk, &charged)?);
+    out.extend(root_refusal(proj, &pk, &charged, &uses)?);
     for (key, c) in charged.iter().filter(|(k, _)| !k.is_empty()) {
-        out.extend(dependency_refusal(proj, &pk, key, c));
+        out.extend(dependency_refusal(proj, &pk, key, c, uses.get(key)));
     }
     Ok(out)
 }

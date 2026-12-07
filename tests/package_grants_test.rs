@@ -313,7 +313,7 @@ fn checking_and_building_never_change_the_manifest_and_the_command_writes_the_le
     assert!(written.contains("allow = [\"IO\", \"Time\"]"), "{written}");
     assert!(written.contains("[permissions.of.clock]\nallow = [\"Time\"]"), "{written}");
     assert!(written.contains("[permissions.of.mid]\nnative = [\"../nat\"]"), "{written}");
-    assert!(written.contains("[permissions.test]\nallow = [\"Env.read\"]"), "{written}");
+    assert!(written.contains("[permissions.test]\nallow = [\"Env.read\"]\nenv = [\"ALMIDE_ADR0041_UNSET\"]"), "{written}");
     assert!(!written.contains('*') && !written.contains("\"Env\"") && !written.contains("\"FS\""), "{written}");
     for args in [&["check", "src/main.almd"][..], &["run", "src/main.almd"][..], &["test", "src/main.almd"][..]] {
         let o = almide(&dir, &root, args);
@@ -322,5 +322,86 @@ fn checking_and_building_never_change_the_manifest_and_the_command_writes_the_le
     let o = almide(&dir, &root, &["grant"]);
     assert!(o.status.success() && text(&o).contains("Nothing to grant"), "{}", text(&o));
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), written, "a second run rewrote the manifest");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+const READS: &str = "import fs\nimport env\n\neffect fn main() -> Unit = {\n  let text = fs.read_text(\"data/in.txt\") ?? \"\"\n  let home = env.get(\"HOME\") ?? \"\"\n  println(int.to_string(string.len(text) * 0 + string.len(home) * 0))\n}\n";
+
+#[test]
+fn a_kind_that_has_a_place_is_refused_without_its_place() {
+    let root = scratch("d2");
+    let dir = app(&root, &[], "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\", \"Env.read\"]\n", READS);
+    refused_everywhere(&dir, &root, "grants a kind that has a place and writes no `fs.read`");
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(text(&o).contains("writes no `env`"), "{}", text(&o));
+    assert!(text(&o).contains("fs = { read = [\"*\"] }") && text(&o).contains("env = [\"*\"]"), "{}", text(&o));
+    assert!(text(&o).contains("fs = { read = [\"data/in.txt\"] }") && text(&o).contains("env = [\"HOME\"]"), "{}", text(&o));
+    let o = almide(&dir, &root, &["grant"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let written = std::fs::read_to_string(dir.join("almide.toml")).unwrap();
+    assert!(written.contains("env = [\"HOME\"]") && written.contains("[permissions.fs]\nread = [\"data/in.txt\"]"), "{written}");
+    assert!(!written.contains('*'), "{written}");
+    runs_on_both_targets(&dir, &root, "0\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_place_written_at_the_call_is_judged_by_the_build() {
+    let root = scratch("d9");
+    let listed = "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\", \"Env.read\"]\nfs = { read = [\"./data\"] }\nenv = [\"HOME\"]\n";
+    let dir = app(&root, &[], listed, READS);
+    runs_on_both_targets(&dir, &root, "0\n");
+    for (place, needle) in [
+        ("fs.read_text(\"secret.txt\")", "`secret.txt` is not in [permissions] fs.read"),
+        ("fs.read_text(\"data/../secret.txt\")", "is not in [permissions] fs.read"),
+        ("fs.read_text(\"database/in.txt\")", "is not in [permissions] fs.read"),
+        ("fs.read_text(\"/etc/hosts\")", "`/etc/hosts` is not in [permissions] fs.read"),
+    ] {
+        let main = READS.replace("fs.read_text(\"data/in.txt\")", place);
+        let dir = app(&root, &[], listed, &main);
+        refused_everywhere(&dir, &root, needle);
+    }
+    let main = READS.replace("env.get(\"HOME\")", "env.get(\"AWS_SECRET_ACCESS_KEY\")");
+    let dir = app(&root, &[], listed, &main);
+    refused_everywhere(&dir, &root, "`AWS_SECRET_ACCESS_KEY` is not in [permissions] env");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_exception_outranks_the_grant_for_a_place_written_at_the_call() {
+    let root = scratch("d15");
+    let wide = "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\", \"Env.read\"]\nfs = { read = [\".\"] }\nenv = [\"*\"]\n\n[permissions.except]\nfs = [\".env\", \"data/private\"]\nenv = [\"AWS_SECRET_ACCESS_KEY\"]\n";
+    let dir = app(&root, &[], wide, READS);
+    runs_on_both_targets(&dir, &root, "0\n");
+    for (from, to, needle) in [
+        ("fs.read_text(\"data/in.txt\")", "fs.read_text(\".env\")", "`.env` is excepted by [permissions.except]"),
+        ("fs.read_text(\"data/in.txt\")", "fs.read_text(\"data/private/key.pem\")", "`data/private` is excepted by [permissions.except]"),
+        ("fs.read_text(\"data/in.txt\")", "fs.read_text(\"data/x/../private/key.pem\")", "is excepted by [permissions.except]"),
+        ("env.get(\"HOME\")", "env.get(\"AWS_SECRET_ACCESS_KEY\")", "`AWS_SECRET_ACCESS_KEY` is excepted by [permissions.except]"),
+    ] {
+        let dir = app(&root, &[], wide, &READS.replace(from, to));
+        refused_everywhere(&dir, &root, needle);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_dependencys_place_is_held_to_the_dependencys_own_list() {
+    let root = scratch("d2-dep");
+    package(&root, "conf", &[], "import env\n\neffect fn home() -> String = env.get(\"HOME\") ?? \"\"\n\neffect fn token() -> String = env.get(\"API_TOKEN\") ?? \"\"\n");
+    let main = "import conf\n\neffect fn main() -> Unit = println(int.to_string(string.len(conf.home()!) * 0))\n";
+    let both_listed = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = [\"HOME\", \"API_TOKEN\"]\n";
+    let dir = app(&root, &["conf"], &format!("{both_listed}\n[permissions.of.conf]\nallow = [\"Env.read\"]\n"), main);
+    refused_everywhere(&dir, &root, "[permissions.of.conf] grants a kind that has a place and writes no `env`");
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(text(&o).contains("[permissions.of.conf]\n    env = [\"HOME\"]"), "{}", text(&o));
+    let dir = app(&root, &["conf"], &format!("{both_listed}\n[permissions.of.conf]\nallow = [\"Env.read\"]\nenv = [\"HOME\"]\n"), main);
+    runs_on_both_targets(&dir, &root, "0\n");
+    let reaches_token = "import conf\n\neffect fn main() -> Unit = println(int.to_string(string.len(conf.token()!) * 0))\n";
+    let dir = app(&root, &["conf"], &format!("{both_listed}\n[permissions.of.conf]\nallow = [\"Env.read\"]\nenv = [\"HOME\"]\n"), reaches_token);
+    refused_everywhere(&dir, &root, "`API_TOKEN` is not in [permissions.of.conf] env");
+    let narrow_root = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = [\"HOME\"]\n";
+    let dir = app(&root, &["conf"], &format!("{narrow_root}\n[permissions.of.conf]\nallow = [\"Env.read\"]\nenv = [\"HOME\", \"API_TOKEN\"]\n"), reaches_token);
+    refused_everywhere(&dir, &root, "`API_TOKEN` is not in [permissions] env");
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -34,6 +34,18 @@ fn merge(into: &mut Vec<Wanted>, wanted: Wanted) {
     };
     join(&mut held.allow, wanted.allow);
     join(&mut held.native, wanted.native);
+    for (kind, items) in wanted.places {
+        match held.places.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, list)) => {
+                for item in items {
+                    if !list.contains(&item) {
+                        list.push(item);
+                    }
+                }
+            }
+            None => held.places.push((kind, items)),
+        }
+    }
 }
 
 pub fn cmd_grant(files: &[String], dry_run: bool) {
@@ -70,6 +82,7 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
         return;
     }
     let mut failed = unwritable > 0;
+    let mut left_to_a_person = false;
     for (manifest, wanted) in &by_manifest {
         for w in wanted {
             let header = crate::project::table_header(&w.table);
@@ -88,12 +101,37 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
                     }
                 }
             }
+            for (kind, items) in &w.places {
+                if items.is_empty() {
+                    err(&format!(
+                        "{}: [{header}] {} is yours to write: the program computes these places when it runs (every place is `{}`)",
+                        manifest.display(),
+                        kind.shown(),
+                        kind.line(&[crate::project::EVERY_PLACE.to_string()])
+                    ));
+                    left_to_a_person = true;
+                    continue;
+                }
+                if dry_run {
+                    err(&format!("{}: would write [{header}] {}", manifest.display(), kind.line(items)));
+                    continue;
+                }
+                let table: Vec<String> = w.table.iter().cloned().chain(kind.table().iter().map(|s| s.to_string())).collect();
+                match crate::project::add_to_manifest_list(manifest, &table, kind.key(), items) {
+                    Ok(added) if added.is_empty() => {}
+                    Ok(added) => err(&format!("{}: [{header}] {} gained {added:?}", manifest.display(), kind.shown())),
+                    Err(e) => {
+                        err(&format!("error: {e}"));
+                        failed = true;
+                    }
+                }
+            }
         }
     }
     if !dry_run && !failed {
         err("Review the change to almide.toml before you keep it: each line is something a package may now do");
     }
-    if failed {
+    if failed || left_to_a_person {
         std::process::exit(1);
     }
 }

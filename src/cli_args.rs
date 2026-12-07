@@ -53,6 +53,7 @@ Dependencies:
   remove    Remove a dependency (the twin of add)
   update    Advance a locked git dependency to its ref's current remote head
   trust     Trust a source owner
+  grant     Write the grants the program needs into almide.toml
   deps      List dependencies; --path <name> prints one's source directory
 
 Agents:

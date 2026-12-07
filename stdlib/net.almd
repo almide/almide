@@ -226,6 +226,7 @@ local fn __zero_run(gs: List[Int], i: Int, cs: Int, cl: Int, bs: Int, bl: Int) -
 // ── The runtime leaves (handles as the core's table indices) ──
 @intrinsic("almide_rt_net___os_tcp_connect")
 @category("Net.fetch")
+@net_host(host)
 effect fn __os_tcp_connect(host: String, port: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_read")
@@ -272,6 +273,7 @@ effect fn __os_udp_bind(host: String, port: Int) -> Result[Int, String] = _
 effect fn __os_udp_local_port(sock: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_udp_send_to")
+@net_host(host)
 effect fn __os_udp_send_to(sock: Int, data: Bytes, host: String, port: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_udp_recv_from")
@@ -282,4 +284,5 @@ effect fn __os_udp_close(sock: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_lookup_host")
 @category("Net.fetch")
+@net_host(host)
 effect fn __os_lookup_host(host: String) -> Result[List[String], String] = _

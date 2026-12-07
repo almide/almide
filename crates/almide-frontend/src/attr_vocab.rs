@@ -120,6 +120,8 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // shared-memory region's file is made in. The native guards are read off
     // these (crates/almide-codegen fs_scope.rs)
     "fs_path",
+    "env_name",
+    "net_host",
     "fs_glob",
     "fs_temp",
     "fs_root",

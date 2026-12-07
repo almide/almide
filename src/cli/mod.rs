@@ -52,6 +52,7 @@ pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
 mod native_extern_gate;
 pub(crate) mod grant_gate;
+pub(crate) mod place_gate;
 pub(crate) use grant_gate::RunKind;
 mod grant;
 pub use grant::cmd_grant;
@@ -126,7 +127,7 @@ pub(crate) fn permission_refusals(
     use almide::codegen::pass::NanoPass;
 
     let result = EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust);
-    grant_gate::refusals(&result.program.effect_map, proj, kind)
+    grant_gate::refusals(ir, &result.program.effect_map, proj, kind)
 }
 
 pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {

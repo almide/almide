@@ -1,0 +1,387 @@
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use almide::ir::effect::{Effect, EffectMap};
+use almide::ir::visit::IrVisitor;
+use almide::ir::{CallTarget, IrExpr, IrExprKind, IrProgram};
+
+use super::grant_gate::RunKind;
+use super::proc_spawn::{marked, CommandAt};
+use crate::project::{Exceptions, Places, EVERY_PLACE};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PlaceKind {
+    FsRead,
+    FsWrite,
+    Net,
+    Env,
+    Proc,
+}
+
+impl PlaceKind {
+    pub const ALL: [PlaceKind; 5] = [PlaceKind::FsRead, PlaceKind::FsWrite, PlaceKind::Net, PlaceKind::Env, PlaceKind::Proc];
+
+    pub fn of(effect: Effect) -> Option<PlaceKind> {
+        match effect {
+            Effect::FsRead => Some(PlaceKind::FsRead),
+            Effect::FsWrite => Some(PlaceKind::FsWrite),
+            Effect::NetFetch => Some(PlaceKind::Net),
+            Effect::EnvRead | Effect::EnvWrite => Some(PlaceKind::Env),
+            Effect::Proc => Some(PlaceKind::Proc),
+            _ => None,
+        }
+    }
+
+    pub fn table(self) -> &'static [&'static str] {
+        match self {
+            PlaceKind::FsRead | PlaceKind::FsWrite => &["fs"],
+            _ => &[],
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            PlaceKind::FsRead => "read",
+            PlaceKind::FsWrite => "write",
+            PlaceKind::Net => "net",
+            PlaceKind::Env => "env",
+            PlaceKind::Proc => "proc",
+        }
+    }
+
+    pub fn shown(self) -> &'static str {
+        match self {
+            PlaceKind::FsRead => "fs.read",
+            PlaceKind::FsWrite => "fs.write",
+            PlaceKind::Net => "net",
+            PlaceKind::Env => "env",
+            PlaceKind::Proc => "proc",
+        }
+    }
+
+    pub fn line(self, items: &[String]) -> String {
+        let list = items.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", ");
+        match self {
+            PlaceKind::FsRead | PlaceKind::FsWrite => format!("fs = {{ {} = [{list}] }}", self.key()),
+            _ => format!("{} = [{list}]", self.key()),
+        }
+    }
+
+    pub fn list(self, places: &Places) -> Option<&Vec<String>> {
+        match self {
+            PlaceKind::FsRead => places.fs_read.as_ref(),
+            PlaceKind::FsWrite => places.fs_write.as_ref(),
+            PlaceKind::Net => places.net.as_ref(),
+            PlaceKind::Env => places.env.as_ref(),
+            PlaceKind::Proc => places.proc.as_ref(),
+        }
+    }
+
+    fn excepted(self, except: &Exceptions) -> &[String] {
+        match self {
+            PlaceKind::FsRead | PlaceKind::FsWrite => &except.fs,
+            PlaceKind::Net => &except.net,
+            PlaceKind::Env => &except.env,
+            PlaceKind::Proc => &[],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlaceUse {
+    pub kind: PlaceKind,
+    pub place: Option<String>,
+    pub callee: String,
+    pub line: Option<usize>,
+}
+
+const MARKS: &[(&str, usize)] = &[("fs_path", 0), ("fs_path", 1), ("env_name", 0), ("net_host", 0)];
+
+fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
+    match mark {
+        "env_name" => vec![PlaceKind::Env],
+        "net_host" => vec![PlaceKind::Net],
+        _ => {
+            let effects = almide::ir::effect::stdlib_call_effect(module, func);
+            let mut kinds: Vec<PlaceKind> = Vec::new();
+            for kind in [PlaceKind::FsRead, PlaceKind::FsWrite] {
+                if effects.iter().any(|e| PlaceKind::of(*e) == Some(kind)) {
+                    kinds.push(kind);
+                }
+            }
+            kinds
+        }
+    }
+}
+
+fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a str> {
+    let value = match at {
+        CommandAt::Arg(i) => &args.get(*i)?.kind,
+        CommandAt::Field(i, f) => match &args.get(*i)?.kind {
+            IrExprKind::Record { fields, .. } => &fields.iter().find(|(n, _)| n.as_str() == f)?.1.kind,
+            _ => return None,
+        },
+    };
+    match value {
+        IrExprKind::LitStr { value } => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+struct Uses {
+    found: Vec<PlaceUse>,
+}
+
+impl Uses {
+    fn record(&mut self, module: &str, func: &str, args: Option<&[IrExpr]>, line: Option<usize>) {
+        for (mark, index) in MARKS {
+            let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
+            let place = args.and_then(|args| at.as_ref().and_then(|at| literal_at(at, args))).map(str::to_string);
+            for kind in kinds_of(mark, module, func) {
+                self.found.push(PlaceUse { kind, place: place.clone(), callee: format!("{module}.{func}"), line });
+            }
+        }
+    }
+}
+
+impl IrVisitor for Uses {
+    fn visit_expr(&mut self, e: &IrExpr) {
+        let line = e.span.map(|s| s.line);
+        match &e.kind {
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } => {
+                self.record(module.as_str(), func.as_str(), Some(args), line);
+            }
+            IrExprKind::FnRef { name } => {
+                if let Some((module, func)) = name.as_str().split_once('.') {
+                    self.record(module, func, None, line);
+                }
+            }
+            _ => {}
+        }
+        almide::ir::visit::walk_expr(self, e);
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ScopedUses {
+    pub program: Vec<PlaceUse>,
+    pub tests: Vec<PlaceUse>,
+}
+
+impl ScopedUses {
+    pub fn all(&self) -> Vec<PlaceUse> {
+        self.program.iter().chain(&self.tests).cloned().collect()
+    }
+}
+
+pub(crate) fn joined(a: &Places, b: &Places) -> Places {
+    let join = |x: &Option<Vec<String>>, y: &Option<Vec<String>>| match (x, y) {
+        (None, None) => None,
+        (x, y) => {
+            let mut out: Vec<String> = Vec::new();
+            for item in x.iter().flatten().chain(y.iter().flatten()) {
+                if !out.contains(item) {
+                    out.push(item.clone());
+                }
+            }
+            Some(out)
+        }
+    };
+    Places {
+        fs_read: join(&a.fs_read, &b.fs_read),
+        fs_write: join(&a.fs_write, &b.fs_write),
+        net: join(&a.net, &b.net),
+        env: join(&a.env, &b.env),
+        kv: join(&a.kv, &b.kv),
+        proc: join(&a.proc, &b.proc),
+    }
+}
+
+pub(crate) fn kinds_granted(allowed: &std::collections::HashSet<Effect>) -> Vec<PlaceKind> {
+    PlaceKind::ALL.into_iter().filter(|kind| allowed.iter().any(|e| PlaceKind::of(*e) == Some(*kind))).collect()
+}
+
+pub(crate) fn uses(ir: &IrProgram, map: &EffectMap, kind: RunKind) -> BTreeMap<String, ScopedUses> {
+    let mut out: BTreeMap<String, ScopedUses> = BTreeMap::new();
+    let mut scan = |name: String, body: &IrExpr| {
+        let Some(fe) = map.functions.get(&name) else { return };
+        if fe.library {
+            return;
+        }
+        let Some(in_tests) = super::grant_gate::judged_in_tests(fe, kind) else { return };
+        let mut uses = Uses { found: Vec::new() };
+        uses.visit_expr(body);
+        let scoped = out.entry(fe.package.clone()).or_default();
+        if in_tests { scoped.tests.extend(uses.found) } else { scoped.program.extend(uses.found) }
+    };
+    for f in &ir.functions {
+        scan(f.name.to_string(), &f.body);
+    }
+    for m in &ir.modules {
+        for f in &m.functions {
+            scan(format!("{}.{}", m.name, f.name), &f.body);
+        }
+    }
+    out
+}
+
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn anchored(root: &Path, place: &str) -> PathBuf {
+    let p = Path::new(place);
+    lexical(&if p.is_absolute() { p.to_path_buf() } else { root.join(p) })
+}
+
+fn host_port(place: &str) -> (String, Option<String>) {
+    let (scheme, rest) = match place.split_once("://") {
+        Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest),
+        None => (None, place),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((host, after)) => (host.to_string(), after.strip_prefix(':').map(str::to_string)),
+            None => (v6.to_string(), None),
+        },
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => (host.to_string(), Some(port.to_string())),
+            _ => (authority.to_string(), None),
+        },
+    };
+    let default = match scheme.as_deref() {
+        Some("https") | Some("wss") => Some("443".to_string()),
+        Some("http") | Some("ws") => Some("80".to_string()),
+        _ => None,
+    };
+    (host.to_ascii_lowercase(), port.or(default))
+}
+
+pub(crate) fn covers(kind: PlaceKind, root: &Path, entry: &str, place: &str) -> bool {
+    if entry == EVERY_PLACE {
+        return true;
+    }
+    match kind {
+        PlaceKind::FsRead | PlaceKind::FsWrite => anchored(root, place).starts_with(anchored(root, entry)),
+        PlaceKind::Net => {
+            let ((host, port), (entry_host, entry_port)) = (host_port(place), host_port(entry));
+            host == entry_host && (entry_port.is_none() || port.is_none() || port == entry_port)
+        }
+        PlaceKind::Env | PlaceKind::Proc => entry == place,
+    }
+}
+
+fn written(kind: PlaceKind, place: &str) -> String {
+    match kind {
+        PlaceKind::Net => {
+            let (host, port) = host_port(place);
+            port.map_or(host.clone(), |p| format!("{host}:{p}"))
+        }
+        _ => place.to_string(),
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct PlaceVerdict {
+    pub items: Vec<String>,
+    pub wanted: Vec<(PlaceKind, Vec<String>)>,
+}
+
+pub(crate) struct Bound<'a> {
+    pub table: String,
+    pub granted: Vec<PlaceKind>,
+    pub places: &'a Places,
+}
+
+pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, except: &Exceptions, uses: &[PlaceUse]) -> PlaceVerdict {
+    let mut verdict = PlaceVerdict::default();
+    for kind in PlaceKind::ALL {
+        let mine: Vec<&PlaceUse> = uses.iter().filter(|u| u.kind == kind).collect();
+        let literals: Vec<String> = {
+            let mut seen: Vec<String> = Vec::new();
+            for place in mine.iter().filter_map(|u| u.place.as_deref()).map(|p| written(kind, p)) {
+                if !seen.contains(&place) {
+                    seen.push(place);
+                }
+            }
+            seen
+        };
+        let list = kind.list(bound.places);
+        if bound.granted.contains(&kind) && list.is_none() {
+            let unread = mine.iter().any(|u| u.place.is_none());
+            verdict.items.push(format!(
+                "  [{}] grants a kind that has a place and writes no `{}`: every place is `{}`, never what silence means",
+                bound.table,
+                kind.shown(),
+                kind.line(&[EVERY_PLACE.to_string()])
+            ));
+            if unread {
+                verdict.items.push(format!("  note: a {} place of this package is computed when it runs, so the list is yours to write", kind.shown()));
+            }
+            verdict.wanted.push((kind, literals.clone()));
+        }
+        for u in &mine {
+            let Some(place) = u.place.as_deref() else { continue };
+            let at = u.line.map_or(String::new(), |l| format!(" (line {l})"));
+            if let Some(excepted) = kind.excepted(except).iter().find(|e| covers(kind, root, e, place)) {
+                verdict.items.push(format!("  {}(\"{place}\"){at}: `{excepted}` is excepted by [permissions.except]", u.callee));
+                continue;
+            }
+            let outside = |places: &Places| kind.list(places).is_some_and(|l| !l.iter().any(|e| covers(kind, root, e, place)));
+            if outside(bound.places) {
+                verdict.items.push(format!("  {}(\"{place}\"){at}: `{}` is not in [{}] {}", u.callee, written(kind, place), bound.table, kind.shown()));
+                if !verdict.wanted.iter().any(|(k, _)| *k == kind) {
+                    verdict.wanted.push((kind, literals.clone()));
+                }
+            } else if program.is_some_and(outside) {
+                verdict.items.push(format!("  {}(\"{place}\"){at}: `{}` is not in [permissions] {}", u.callee, written(kind, place), kind.shown()));
+            }
+        }
+    }
+    verdict
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_is_read_from_a_url_with_its_default_port() {
+        assert_eq!(host_port("https://API.example.com/v1?x=1"), ("api.example.com".to_string(), Some("443".to_string())));
+        assert_eq!(host_port("http://user:pw@example.com:8080/a"), ("example.com".to_string(), Some("8080".to_string())));
+        assert_eq!(host_port("[::1]:9000"), ("::1".to_string(), Some("9000".to_string())));
+        assert_eq!(host_port("example.com"), ("example.com".to_string(), None));
+    }
+
+    #[test]
+    fn a_place_is_covered_by_its_list_and_by_nothing_near_it() {
+        let root = Path::new("/proj");
+        assert!(covers(PlaceKind::FsRead, root, "./data", "data/a.txt"));
+        assert!(covers(PlaceKind::FsRead, root, "./data", "/proj/data"));
+        assert!(!covers(PlaceKind::FsRead, root, "./data", "data/../secret.txt"));
+        assert!(!covers(PlaceKind::FsRead, root, "./data", "database/a.txt"));
+        assert!(!covers(PlaceKind::FsRead, root, "./data", "../data/a.txt"));
+        assert!(covers(PlaceKind::Net, root, "api.example.com:443", "https://api.example.com/v1"));
+        assert!(!covers(PlaceKind::Net, root, "api.example.com:443", "http://api.example.com/v1"));
+        assert!(!covers(PlaceKind::Net, root, "example.com", "https://api.example.com"));
+        assert!(!covers(PlaceKind::Net, root, "example.com", "https://example.com.evil.test"));
+        assert!(!covers(PlaceKind::Net, root, "example.com", "https://example.com@evil.test"));
+        assert!(covers(PlaceKind::Env, root, "HOME", "HOME"));
+        assert!(!covers(PlaceKind::Env, root, "HOME", "HOME2"));
+        assert!(covers(PlaceKind::Env, root, "*", "ANYTHING"));
+    }
+}

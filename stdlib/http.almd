@@ -334,6 +334,7 @@ fn query_params(req: HttpRequest) -> Result[List[(String, String)], String] = ma
 // is the handle.
 /// Body even for a 404; err only on transport.
 @intrinsic("almide_http_get")
+@net_host(url)
 effect fn get(url: String) -> Result[String, String] = _
 
 /// Reply body for any method; any status is ok.
@@ -347,10 +348,12 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
 
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
+@net_host(url)
 effect fn __request(method: String, url: String, body: String, flat: List[String]) -> Result[String, String] = _
 
 /// Whole reply, 404 included; redirects not followed.
 @intrinsic("almide_http_get_response")
+@net_host(url)
 effect fn get_response(url: String) -> Result[HttpResponse, String] = _
 
 /// Sends req to the URL its target names; the whole reply, any status; redirects not followed.
@@ -366,6 +369,7 @@ effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__reques
 // given (#4744).
 @intrinsic("almide_http_request_response")
 @borrow_ref(flat)
+@net_host(url)
 effect fn __request_response(method: String, url: String, body: Bytes, flat: List[String]) -> Result[HttpResponse, String] = _
 
 // ── Call handle and per-call limits (#2631) ──
@@ -400,6 +404,7 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
 
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
+@net_host(url)
 effect fn __call_start(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = _
 
 /// Never blocks: none while running, then the result.

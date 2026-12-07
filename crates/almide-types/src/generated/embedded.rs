@@ -5358,6 +5358,7 @@ effect fn args() -> List[String] = _
 
 /// Value of name, or none if unset.
 @intrinsic("almide_rt_env_get")
+@env_name(name)
 effect fn get(name: String) -> String? = _
 
 
@@ -5400,6 +5401,7 @@ local fn __set_refusal(name: String, value: String) -> String? =
 @ordered
 @intrinsic("almide_rt_env___set")
 @category("Env.write")
+@env_name(name)
 effect fn __set(name: String, value: String) -> Unit = _
 
 /// Removes name for this process and later spawns; ok if unset; err if name is empty or holds `=` or NUL.
@@ -10696,6 +10698,7 @@ fn query_params(req: HttpRequest) -> Result[List[(String, String)], String] = ma
 
 /// Body even for a 404; err only on transport.
 @intrinsic("almide_http_get")
+@net_host(url)
 effect fn get(url: String) -> Result[String, String] = _
 
 /// Reply body for any method; any status is ok.
@@ -10709,10 +10712,12 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
 
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
+@net_host(url)
 effect fn __request(method: String, url: String, body: String, flat: List[String]) -> Result[String, String] = _
 
 /// Whole reply, 404 included; redirects not followed.
 @intrinsic("almide_http_get_response")
+@net_host(url)
 effect fn get_response(url: String) -> Result[HttpResponse, String] = _
 
 /// Sends req to the URL its target names; the whole reply, any status; redirects not followed.
@@ -10728,6 +10733,7 @@ effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__reques
 
 @intrinsic("almide_http_request_response")
 @borrow_ref(flat)
+@net_host(url)
 effect fn __request_response(method: String, url: String, body: Bytes, flat: List[String]) -> Result[HttpResponse, String] = _
 
 
@@ -10762,6 +10768,7 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
 
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
+@net_host(url)
 effect fn __call_start(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = _
 
 /// Never blocks: none while running, then the result.
@@ -29786,6 +29793,7 @@ local fn __zero_run(gs: List[Int], i: Int, cs: Int, cl: Int, bs: Int, bl: Int) -
 
 @intrinsic("almide_rt_net___os_tcp_connect")
 @category("Net.fetch")
+@net_host(host)
 effect fn __os_tcp_connect(host: String, port: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_read")
@@ -29832,6 +29840,7 @@ effect fn __os_udp_bind(host: String, port: Int) -> Result[Int, String] = _
 effect fn __os_udp_local_port(sock: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_udp_send_to")
+@net_host(host)
 effect fn __os_udp_send_to(sock: Int, data: Bytes, host: String, port: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_udp_recv_from")
@@ -29842,6 +29851,7 @@ effect fn __os_udp_close(sock: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_lookup_host")
 @category("Net.fetch")
+@net_host(host)
 effect fn __os_lookup_host(host: String) -> Result[List[String], String] = _
 "#;
 pub const SRC_NET_WASM: &str = r#"
