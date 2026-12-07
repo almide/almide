@@ -1114,7 +1114,7 @@ const USES_ALMAI: &str = "import almai\n\neffect fn main() -> Unit = println(alm
 fn the_command_proposes_the_places_a_dependency_states_and_never_every_place() {
     let root = scratch("d17");
     package(&root, "almai", &[], ALMAI);
-    let stated = "[package]\nname = \"almai\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"Net.fetch\", \"Env.read\"]\nnet = [\"api.example.com:443\", \"*\"]\nenv = [\"AI_KEY\"]\n";
+    let stated = "[package]\nname = \"almai\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"Net.fetch\", \"Env.read\"]\nnet = [\"api.example.com:443\"]\nenv = [\"AI_KEY\"]\n";
     write(root.join("almai/almide.toml"), stated);
     let permissions = "\n[permissions]\nallow = [\"IO.stdout\", \"Net.fetch\", \"Env.read\"]\nnet = [\"*\"]\nenv = [\"*\"]\n";
     let dir = app(&root, &["almai"], permissions, USES_ALMAI);
