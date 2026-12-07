@@ -124,7 +124,7 @@ fn a_same_named_git_package_from_another_source_is_refused_and_not_granted() {
     assert!(!o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("codec-b"), "the other source's `codec` was used:\n{t}");
     assert!(t.contains("two sources declare the package `codec`") && t.contains(&url_a) && t.contains(&url_b), "{t}");
     // Control: with only the root's own `codec`, the same app builds.
-    write(app.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncodec = {{ git = \"{url_a}\", tag = \"v1.0.0\" }}\n"));
+    write(app.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncodec = {{ git = \"{url_a}\", tag = \"v1.0.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     let o = run(&app, &root);
     assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "codec-a", "{}", text(&o));
     let _ = std::fs::remove_dir_all(&root);

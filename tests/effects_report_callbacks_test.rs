@@ -73,16 +73,16 @@ effect fn main() -> Unit = {
 }
 "#;
 
-fn project(tag: &str, allow: Option<&str>, main: &str) -> PathBuf {
+const PRINTS: &str = "allow = [\"IO.stdout\"]\n";
+const PRINTS_AND_READS: &str = "allow = [\"IO.stdout\", \"FS.read\"]\nfs = { read = [\"*\"] }\n";
+const ENV_ONLY: &str = "allow = [\"Env\"]\n";
+
+fn project(tag: &str, permissions: &str, main: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-issue3268-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
-    let permissions = allow.map(|a| format!("\n[permissions]\nallow = [{a}]\n")).unwrap_or_default();
-    std::fs::write(
-        dir.join("almide.toml"),
-        format!("[package]\nname = \"effcb\"\nversion = \"0.1.0\"\n{permissions}"),
-    )
-    .expect("write manifest");
+    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"effcb\"\nversion = \"0.1.0\"\n\n[permissions]\n{permissions}"))
+        .expect("write manifest");
     std::fs::write(dir.join("main.almd"), main).expect("write program");
     dir
 }
@@ -96,8 +96,8 @@ fn almide(dir: &Path, args: &[&str]) -> (bool, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
 }
 
-fn effects_report(tag: &str, main: &str) -> String {
-    let dir = project(tag, None, main);
+fn effects_report(tag: &str, permissions: &str, main: &str) -> String {
+    let dir = project(tag, permissions, main);
     let (ok, stderr) = almide(&dir, &["check", "--effects", "main.almd"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(ok, "`almide check --effects` failed:\n{stderr}");
@@ -106,7 +106,7 @@ fn effects_report(tag: &str, main: &str) -> String {
 
 #[test]
 fn a_called_fn_parameter_is_named_with_its_position() {
-    let report = effects_report("param", RETURNED_CLOSURE);
+    let report = effects_report("param", PRINTS_AND_READS, RETURNED_CLOSURE);
     assert!(report.contains("  use_it  → {} + whatever f (arg 1) does\n"), "{report}");
     // The builder performs nothing; the closure it returns carries FS.read (D1).
     assert!(report.contains("  make  → {} (effect fn); returns a closure doing {FS.read}\n"), "{report}");
@@ -117,27 +117,27 @@ fn a_called_fn_parameter_is_named_with_its_position() {
 
 #[test]
 fn a_called_record_field_carries_the_set_stored_in_it() {
-    let report = effects_report("record", RECORD_FIELD);
+    let report = effects_report("record", PRINTS_AND_READS, RECORD_FIELD);
     assert!(report.contains("  call_box  → {FS.read} (effect fn)\n"), "{report}");
     assert!(report.contains("2 functions: 0 pure, 2 with effects"), "{report}");
 }
 
 #[test]
 fn a_parameter_handed_to_a_hof_counts_and_an_own_lambda_does_not() {
-    let report = effects_report("hof", HANDED_ON_AND_OWN);
+    let report = effects_report("hof", PRINTS, HANDED_ON_AND_OWN);
     assert!(report.contains("  each  → {} + whatever f (arg 2) does\n"), "{report}");
     assert!(report.contains("  own  → {}\n"), "{report}");
 }
 
 #[test]
 fn a_named_fn_taken_as_a_value_charges_its_taker() {
-    let report = effects_report("fnref", NAMED_FN_VALUE);
+    let report = effects_report("fnref", PRINTS_AND_READS, NAMED_FN_VALUE);
     assert!(report.contains("  apply  → {} + whatever f (arg 1) does\n"), "{report}");
     assert!(report.contains("  main  → {FS.read, IO.stdout} (effect fn)\n"), "{report}");
-    let dir = project("fnref-perm", Some("\"Env\""), NAMED_FN_VALUE);
+    let dir = project("fnref-perm", ENV_ONLY, NAMED_FN_VALUE);
     let (ok, stderr) = almide(&dir, &["check", "--effects", "main.almd"]);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(!ok && stderr.contains("capability violation in `main`"), "{stderr}");
+    assert!(!ok && stderr.contains("capability violation") && stderr.contains("path: main → "), "{stderr}");
 }
 
 /// A grant without FS still refuses both programs, and names the function
@@ -145,14 +145,13 @@ fn a_named_fn_taken_as_a_value_charges_its_taker() {
 #[test]
 fn permissions_refuse_the_runner() {
     for (tag, main, runner) in [("perm-param", RETURNED_CLOSURE, "main"), ("perm-record", RECORD_FIELD, "call_box")] {
-        let dir = project(tag, Some("\"Env\""), main);
+        let dir = project(tag, ENV_ONLY, main);
         for args in [&["check", "main.almd"][..], &["check", "--effects", "main.almd"][..]] {
             let (ok, stderr) = almide(&dir, args);
             assert!(!ok, "`almide {}` admitted a file read under allow = [\"Env\"]:\n{stderr}", args.join(" "));
             assert!(stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
-            if args.contains(&"--effects") {
-                assert!(stderr.contains(&format!("capability violation in `{runner}`")), "{stderr}");
-            }
+            let path = stderr.lines().find(|l| l.trim_start().starts_with("path: ")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
+            assert!(path.contains(&format!("{runner} → ")), "{stderr}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -18,7 +18,7 @@ pub fn cmd_init() {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
         .unwrap_or_else(|| "myapp".to_string());
 
-    let toml = format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n", dir_name);
+    let toml = format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n", dir_name);
 
     if let Err(e) = std::fs::write("almide.toml", toml) {
         err(&format!("Failed to write almide.toml: {}", e));
@@ -185,6 +185,12 @@ pub(super) fn discover_test_files(file: &str) -> Vec<String> {
     }
 }
 
+pub(super) fn test_files_of_the_project() -> Vec<String> {
+    let mut files = if std::path::Path::new("almide.toml").exists() { collect_test_files(std::path::Path::new(".")) } else { Vec::new() };
+    files.sort();
+    files
+}
+
 use super::test_report::{
     libtest_counts, report_passing_output, report_test_failure, report_test_failure_io, test_harness_args, TestCounts,
     TestRun, NO_TESTS_EXIT,
@@ -212,6 +218,7 @@ pub(super) fn run_test_binaries_parallel(compiled: Vec<(String, Result<NativeTes
 }
 
 pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_tests: bool, show_output: bool) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     let test_files: Vec<String> = discover_test_files(file);
 
@@ -254,6 +261,7 @@ pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_t
 /// back to the native rustc path, which is authoritative. The common case (most
 /// tests pass on WASM) is ~9x faster; the native fallback preserves correctness.
 pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_tests: bool, show_output: bool) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     // #4959: an INCOMPLETE wasm certificate sends the file to native here.
     super::verify::set_incomplete_routes_native(true);
@@ -411,6 +419,7 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
 /// the default harness's: wasm first (rustc-free, so a round is cheap),
 /// native when the wasm leg walls; `wasm_only` is `--target wasm`.
 pub fn cmd_test_update_snapshots(file: &str, no_check: bool, run_filter: Option<&str>, wasm_only: bool) {
+    super::mark_test_run();
     super::verify::set_incomplete_routes_native(!wasm_only);
     let test_files: Vec<String> = discover_test_files(file);
     let program_args = test_harness_args(run_filter);
@@ -527,6 +536,7 @@ fn run_test_file_once(
 }
 
 pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     let test_files: Vec<String> = discover_test_files(file);
 

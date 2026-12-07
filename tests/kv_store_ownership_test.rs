@@ -81,7 +81,7 @@ fn project(root: &Path) -> std::path::PathBuf {
     let app = root.join("app");
     write(&dep.join("almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n");
     write(&dep.join("src").join("mod.almd"), DEP);
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = []\n\n[permissions.of.dep]\nallow = [\"KV\"]\nkv = []\n");
     write(&app.join("src").join("other.almd"), OTHER);
     write(&app.join("src").join("main.almd"), MAIN);
     app

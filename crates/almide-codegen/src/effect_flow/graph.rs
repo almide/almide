@@ -19,7 +19,7 @@ pub(super) type FnIx = usize;
 /// parameter by name and position (ADR-0026 D1, D4).
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub(super) struct ESet {
-    pub cats: u32,
+    pub cats: u64,
     pub syms: BTreeSet<usize>,
 }
 
@@ -33,8 +33,21 @@ impl ESet {
     }
 }
 
-pub(super) fn bit(e: Effect) -> u32 {
+pub(super) fn bit(e: Effect) -> u64 {
     1 << (e as u32)
+}
+
+const NATIVE_BASE: usize = 16;
+pub(super) const NATIVE_SLOTS: usize = 47;
+
+pub(super) fn native_bit(slot: usize) -> u64 {
+    1 << (NATIVE_BASE + slot.min(NATIVE_SLOTS - 1))
+}
+
+pub(super) const EVERY_NATIVE: u64 = ((1 << NATIVE_SLOTS) - 1) << NATIVE_BASE;
+
+pub(super) fn natives_of(mask: u64) -> impl Iterator<Item = usize> {
+    (0..NATIVE_SLOTS).filter(move |s| mask & native_bit(*s) != 0)
 }
 
 /// The effect BIT (ADR-0009 D2), carried in the same mask as the categories
@@ -43,10 +56,10 @@ pub(super) fn bit(e: Effect) -> u32 {
 /// `effect fn` runs: an `effect fn`'s own node, and a call of a stdlib
 /// `effect fn` the program does not scan. [`cats_of`] never yields it, so it
 /// is invisible to `--effects` and `[permissions]`.
-pub(super) const EFFECT_FN: u32 = 1 << 31;
+pub(super) const EFFECT_FN: u64 = 1 << 63;
 
 /// The categories of a mask, in declaration order.
-pub(super) fn cats_of(mask: u32) -> impl Iterator<Item = Effect> {
+pub(super) fn cats_of(mask: u64) -> impl Iterator<Item = Effect> {
     Effect::ALL.into_iter().filter(move |e| mask & bit(*e) != 0)
 }
 
@@ -61,7 +74,7 @@ pub(super) struct Node {
 
 pub(super) enum Edge {
     /// `to ⊇ cats`, an operation named by `label`; or `to ⊇ {arg sym}`.
-    Const { to: NodeId, cats: u32, sym: Option<usize>, label: Option<String> },
+    Const { to: NodeId, cats: u64, sym: Option<usize>, label: Option<String> },
     /// `to ⊇ from`. `from` is global or shares `to`'s scope.
     Copy { to: NodeId, from: NodeId },
     /// A call of `callee`: `to ⊇ src` with each of `src`'s parameter syms
@@ -97,12 +110,33 @@ pub(super) struct Graph {
     pub sites: Vec<Option<almide_base::span::Span>>,
     /// The site edges pushed now are recorded at.
     pub site: Option<almide_base::span::Span>,
+    pub native_keys: Vec<String>,
 }
 
 impl Graph {
     pub fn node(&mut self, label: Option<String>) -> NodeId {
         self.nodes.push(Node { label, may: false, value: ESet::default() });
         self.nodes.len() - 1
+    }
+
+    pub(crate) fn native_slot(&mut self, key: &str) -> usize {
+        if let Some(slot) = self.native_keys.iter().position(|k| k == key) {
+            return slot;
+        }
+        self.native_keys.push(key.to_string());
+        self.native_keys.len() - 1
+    }
+
+    pub(crate) fn native_keys_of(&self, mask: u64) -> Vec<String> {
+        let mut out = Vec::new();
+        for slot in natives_of(mask) {
+            if slot == NATIVE_SLOTS - 1 {
+                out.extend(self.native_keys.iter().skip(slot).cloned());
+            } else if let Some(k) = self.native_keys.get(slot) {
+                out.push(k.clone());
+            }
+        }
+        out
     }
 
     pub fn may_node(&mut self, label: Option<String>) -> NodeId {
@@ -157,7 +191,7 @@ impl Graph {
         out
     }
 
-    fn concrete(&self, from: NodeId, scope: FnIx) -> u32 {
+    fn concrete(&self, from: NodeId, scope: FnIx) -> u64 {
         let f = &self.nodes[from].value;
         f.syms.iter()
             .filter_map(|&i| self.param_in.get(scope).and_then(|p| p.get(i)))

@@ -349,7 +349,7 @@ fn http_call_run(
     // the same clipped timeout.
     let (stream, route) = http_open_route(&u, &mut |host, port| {
         let left = || http_call_step_timeout(sh, false).unwrap_or(Some(std::time::Duration::from_millis(1)));
-        let s = http_dial(host, port, &left).map_err(|e| {
+        let s = http_dial(host, port, &u.except, &left).map_err(|e| {
             if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { http_dial_error_text(&u.url, &e) }
         })?;
         let t = http_call_step_timeout(sh, false)?;

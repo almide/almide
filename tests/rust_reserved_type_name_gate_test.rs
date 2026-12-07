@@ -83,9 +83,9 @@ fn cell_line(call: &str, tag: &str) -> String {
     format!("if {call}.ok then \"ok-{tag}\" else \"lost-{tag}\"")
 }
 
-const PKG_TOML: &str = "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n";
+const PKG_TOML: &str = "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 const APP_TOML: &str =
-    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncellpkg = { path = \"../cellpkg\" }\n";
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncellpkg = { path = \"../cellpkg\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 
 /// A package with one module per stdlib name in `modules`. In-package, the
 /// entry imports them all; as a dependency, `mod.almd` does and the app calls

@@ -84,7 +84,7 @@ fn a_module_table_is_its_own_namespace_before_unification() {
     assert_eq!(r, m, "the two tables spell the same number");
     let read = |v: VarId| e(IrExprKind::Var { id: v }, Ty::Int);
     let module = IrModule {
-        name: sym("m"), versioned_name: None, type_decls: vec![], functions: vec![func("g", vec![param(m, Ty::Int)], read(m))],
+        name: sym("m"), versioned_name: None, package: None, type_decls: vec![], functions: vec![func("g", vec![param(m, Ty::Int)], read(m))],
         top_lets: vec![], var_table: mt, exports: vec![], imports: vec![],
     };
     let program = IrProgram { functions: vec![func("f", vec![param(r, Ty::Int)], read(r))], modules: vec![module], var_table: root, ..Default::default() };

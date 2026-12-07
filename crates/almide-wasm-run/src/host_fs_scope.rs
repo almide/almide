@@ -85,18 +85,46 @@ pub(crate) fn refused_by_call(op: i32, a: &str, b: &[u8], answer: (i64, Vec<u8>)
 /// path so an absolute path means the same file on both legs: the granted
 /// roots, or — with no `fs` key — the working directory and the temp dir
 /// (no longer the whole host filesystem at `/`).
-pub fn preopens() -> Vec<String> {
-    if let Some(roots) = scope() {
-        return roots;
+pub fn preopens() -> Result<Vec<Preopen>, String> {
+    if let Some(entries) = scope() {
+        return granted_preopens(&entries);
     }
-    let mut out = Vec::new();
+    let mut out: Vec<Preopen> = Vec::new();
     if let Some(cwd) = std::env::current_dir().ok().and_then(|d| d.to_str().map(str::to_string)) {
-        out.push(cwd);
+        out.push(Preopen { dir: cwd, write: true });
     }
     let tmp = std::env::temp_dir();
     let tmp = tmp.to_string_lossy().trim_end_matches('/').to_string();
-    if !tmp.is_empty() && !out.contains(&tmp) {
-        out.push(tmp);
+    if !tmp.is_empty() && !out.iter().any(|p| p.dir == tmp) {
+        out.push(Preopen { dir: tmp, write: true });
     }
-    out
+    Ok(out)
+}
+
+pub struct Preopen {
+    pub dir: String,
+    pub write: bool,
+}
+
+fn granted_preopens(entries: &[String]) -> Result<Vec<Preopen>, String> {
+    let kinds: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|entry| match entry.split_once('\u{1f}') {
+            Some((kind, dir)) if kind.len() == 1 => (kind, dir),
+            _ => ("", entry.as_str()),
+        })
+        .collect();
+    if kinds.iter().any(|(kind, _)| *kind == "x") {
+        return Err("[permissions.except] fs cannot be held on this route: the program runs as a component, whose host opens whole directories and cannot leave a place out of one".to_string());
+    }
+    let within = |dir: &str, held: &dyn Fn(&str) -> bool| kinds.iter().any(|(kind, root)| held(kind) && std::path::Path::new(dir).starts_with(root));
+    let mut out = Vec::new();
+    for (_, dir) in &kinds {
+        if !within(dir, &|kind| kind != "w") {
+            let dir = almide_base::err_text::almide_rt_errtext_quote(dir);
+            return Err(format!("[permissions] fs lists {dir} for writing only, which cannot be held on this route: the program runs as a component, whose host opens a directory for reading or for both"));
+        }
+        out.push(Preopen { dir: dir.to_string(), write: within(dir, &|kind| kind != "r") });
+    }
+    Ok(out)
 }

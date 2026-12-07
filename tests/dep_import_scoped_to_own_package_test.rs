@@ -34,7 +34,7 @@ fn scratch() -> PathBuf {
     write(&base.join("dep").join("src").join("mod.almd"), "import llm\n\nfn greet() -> String = llm.hi()\n");
     write(
         &base.join("root").join("almide.toml"),
-        "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(&base.join("root").join("src").join("llm.almd"), "import dep\n\nfn ask() -> String = dep.greet() + \"!\"\n");
     write(&base.join("root").join("src").join("main.almd"), "import self.llm\n\neffect fn main() -> Unit = println(llm.ask())\n");

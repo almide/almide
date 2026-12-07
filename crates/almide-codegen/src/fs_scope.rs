@@ -31,7 +31,8 @@ impl FsScope {
         guards.retain(|name, _| reached.contains(name.as_str()));
         let entries = guards.iter().filter(|(_, g)| **g != "__almide_fs_root")
             .map(|(n, _)| n.clone()).collect();
-        let (twin, twinned) = fs_scope_twin::scoped_twin(fs_runtime_source(), &entries, rt_use);
+        let writers = fs_write_only_symbols().into_iter().filter(|w| guards.contains_key(w)).collect();
+        let (twin, twinned) = fs_scope_twin::scoped_twin(fs_runtime_source(), &entries, &writers, rt_use);
         let list: Vec<_> = roots.iter().map(|r| format!("{r:?}")).collect();
         let guards_src = FS_SCOPE_GUARDS.replace("__ALMIDE_RT::", rt_path);
         let prelude = format!("\n{SCOPE_MARKER}\nconst __ALMIDE_FS_SCOPE_ROOTS: &[&str] = &[{}];\n{guards_src}{twin}", list.join(", "));
@@ -238,6 +239,23 @@ fn bundled_sources() -> Vec<(&'static str, &'static str)> {
 /// calls that touch files, read off the declarations, never a name.
 pub fn fs_category_symbols_from(sources: &[(&str, &str)]) -> Result<std::collections::HashSet<String>, String> {
     use almide_ir::effect::Effect;
+    intrinsics_whose_effects(sources, |effects| effects.iter().any(|e| matches!(e, Effect::FsRead | Effect::FsWrite)))
+}
+
+pub(crate) fn fs_write_only_symbols() -> std::collections::BTreeSet<String> {
+    use almide_ir::effect::Effect;
+    static WRITERS: std::sync::OnceLock<std::collections::BTreeSet<String>> = std::sync::OnceLock::new();
+    WRITERS
+        .get_or_init(|| {
+            intrinsics_whose_effects(&bundled_sources(), |effects| effects.contains(&Effect::FsWrite) && !effects.contains(&Effect::FsRead))
+                .unwrap_or_else(|e| panic!("[permissions] fs categories: {e}"))
+                .into_iter()
+                .collect()
+        })
+        .clone()
+}
+
+fn intrinsics_whose_effects(sources: &[(&str, &str)], keep: impl Fn(&[almide_ir::effect::Effect]) -> bool) -> Result<std::collections::HashSet<String>, String> {
     use almide_lang::ast::{AttrValue, Decl};
     let mut out = std::collections::HashSet::new();
     for (module, text) in sources {
@@ -252,8 +270,7 @@ pub fn fs_category_symbols_from(sources: &[(&str, &str)]) -> Result<std::collect
             }) else {
                 continue;
             };
-            let effects = almide_ir::effect::declaration_effects(module, d);
-            if effects.iter().any(|e| matches!(e, Effect::FsRead | Effect::FsWrite)) {
+            if keep(&almide_ir::effect::declaration_effects(module, d)) {
                 out.extend(crate::generated::runtime_fn_modes::send_free_twin(&symbol).map(str::to_string));
                 out.insert(symbol);
             }

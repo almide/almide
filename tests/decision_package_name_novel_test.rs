@@ -13,7 +13,7 @@ mod novel;
 
 fn project(dir: &Path, name: &str) {
     std::fs::create_dir_all(dir.join("src")).expect("mkdir src");
-    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n")).expect("toml");
+    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).expect("toml");
     std::fs::write(dir.join("src/main.almd"), "effect fn main() -> Unit = println(\"hi\")\n\ntest \"t\" { assert(true) }\n").expect("main");
 }
 

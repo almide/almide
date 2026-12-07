@@ -33,13 +33,77 @@ const MARK: &str = "spawns_process";
 
 /// The table for the bundled stdlib.
 pub fn spawning() -> &'static SpawnTable {
-    static TABLE: OnceLock<SpawnTable> = OnceLock::new();
-    TABLE.get_or_init(|| {
+    marked(MARK, 0)
+}
+
+pub fn marked(mark: &'static str, index: usize) -> &'static SpawnTable {
+    static TABLES: OnceLock<std::sync::Mutex<HashMap<(&'static str, usize), &'static SpawnTable>>> = OnceLock::new();
+    let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    tables.entry((mark, index)).or_insert_with(|| {
         let sources: Vec<(&str, String)> = almide_types::stdlib_info::BUNDLED_MODULES
             .iter()
             .filter_map(|&m| almide_types::stdlib_info::bundled_source(m).map(|s| (m, s.to_string())))
             .collect();
-        spawning_of(&sources)
+        Box::leak(Box::new(marked_of(&sources, mark, index)))
+    })
+}
+
+pub type AttrTable = HashMap<(String, String), String>;
+
+pub type AttrArgsTable = HashMap<(String, String), Vec<String>>;
+
+pub fn attributed_all(mark: &'static str) -> &'static AttrArgsTable {
+    static TABLES: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static AttrArgsTable>>> = OnceLock::new();
+    let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    tables.entry(mark).or_insert_with(|| {
+        let mut table = AttrArgsTable::new();
+        for &module in almide_types::stdlib_info::BUNDLED_MODULES {
+            let Some(text) = almide_types::stdlib_info::bundled_source(module) else { continue };
+            let Ok(Program { decls, .. }) = crate::parser::Parser::new(crate::lexer::Lexer::tokenize(text)).parse() else {
+                panic!("bundled stdlib module `{module}` does not parse; its `@{mark}` marks cannot be read")
+            };
+            for d in decls {
+                let Decl::Fn { name, attrs, .. } = d else { continue };
+                let Some(attr) = attrs.iter().find(|a| a.name.as_str() == mark) else { continue };
+                let args = attr
+                    .args
+                    .iter()
+                    .filter_map(|arg| match &arg.value {
+                        AttrValue::Ident { name } => Some(name.as_str().to_string()),
+                        AttrValue::String { value } => Some(value.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                table.insert((module.to_string(), name.as_str().to_string()), args);
+            }
+        }
+        Box::leak(Box::new(table))
+    })
+}
+
+pub fn attributed(mark: &'static str) -> &'static AttrTable {
+    static TABLES: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static AttrTable>>> = OnceLock::new();
+    let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    tables.entry(mark).or_insert_with(|| {
+        let mut table = AttrTable::new();
+        for &module in almide_types::stdlib_info::BUNDLED_MODULES {
+            let Some(text) = almide_types::stdlib_info::bundled_source(module) else { continue };
+            let Ok(Program { decls, .. }) = crate::parser::Parser::new(crate::lexer::Lexer::tokenize(text)).parse() else {
+                panic!("bundled stdlib module `{module}` does not parse; its `@{mark}` marks cannot be read")
+            };
+            for d in decls {
+                let Decl::Fn { name, attrs, .. } = d else { continue };
+                let named = attrs.iter().find(|a| a.name.as_str() == mark).and_then(|a| a.args.first()).and_then(|arg| match &arg.value {
+                    AttrValue::Ident { name } => Some(name.as_str().to_string()),
+                    AttrValue::String { value } => Some(value.clone()),
+                    _ => None,
+                });
+                if let Some(named) = named {
+                    table.insert((module.to_string(), name.as_str().to_string()), named);
+                }
+            }
+        }
+        Box::leak(Box::new(table))
     })
 }
 
@@ -51,7 +115,7 @@ struct FnInfo {
 
 /// The table for `sources` (`(module, text)`): the leaves the mark names,
 /// then every fn whose body reaches one, to a fixpoint.
-pub fn spawning_of(sources: &[(&str, String)]) -> SpawnTable {
+pub fn marked_of(sources: &[(&str, String)], mark_name: &str, index: usize) -> SpawnTable {
     let mut fns: Vec<((String, String), FnInfo)> = Vec::new();
     for (module, text) in sources {
         let tokens = crate::lexer::Lexer::tokenize(text);
@@ -62,8 +126,8 @@ pub fn spawning_of(sources: &[(&str, String)]) -> SpawnTable {
         };
         for d in decls {
             let Decl::Fn { name, attrs, params, body, .. } = d else { continue };
-            let mark = attrs.iter().find(|a| a.name.as_str() == MARK).map(|a| {
-                a.args.first().and_then(|arg| match &arg.value {
+            let mark = attrs.iter().find(|a| a.name.as_str() == mark_name && (index == 0 || a.args.len() > index)).map(|a| {
+                a.args.get(index).and_then(|arg| match &arg.value {
                     AttrValue::Ident { name } => Some(name.as_str().to_string()),
                     AttrValue::String { value } => Some(value.clone()),
                     _ => None,
@@ -190,7 +254,7 @@ mod tests {
             effect fn hidden(n: Int) -> Int = __odd(n, \"x\" + \"y\")\n\
             effect fn passed(n: Int) -> Int = apply(n, __odd)\n"
             .to_string();
-        let t = spawning_of(&[("m", src)]);
+        let t = marked_of(&[("m", src)], MARK, 0);
         assert_eq!(t.get(&("m".into(), "__odd".into())), Some(&Some(CommandAt::Arg(1))));
         assert_eq!(t.get(&("m".into(), "go".into())), Some(&Some(CommandAt::Field(0, "exe".into()))));
         assert_eq!(t.get(&("m".into(), "hidden".into())), Some(&None), "a computed command must be flagged");

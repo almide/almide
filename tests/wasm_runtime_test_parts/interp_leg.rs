@@ -145,6 +145,7 @@ fn lower_for_interp(source: &str) -> Result<almide_ir::IrProgram, String> {
                 &checker.env,
                 &checker.type_map,
                 None,
+                None,
             );
             checker.env.import_table = saved;
             ir.modules.push(m);

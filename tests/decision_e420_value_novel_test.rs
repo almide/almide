@@ -27,7 +27,7 @@ fn names() -> Names {
 /// (`local` or empty) and whose entry has `body` as `main`.
 fn project(dir: &Path, n: &Names, vis: &str, body: &str) {
     std::fs::create_dir_all(dir.join("src")).expect("mkdir src");
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").expect("toml");
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("toml");
     let module = format!(
         "{vis} fn {f}(x: Int) -> Int = x + 1\ntype {ty} = {{ v: Int }}\n{vis} fn {ty}.{meth}(b: {ty}) -> Int = b.v\nfn make() -> {ty} = {ty} {{ v: 3 }}\n",
         vis = vis,

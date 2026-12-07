@@ -16,8 +16,9 @@ use std::process::Command;
 
 use almide::diagnostic::Diagnostic;
 use almide::project::{
-    check_manifest, manifest_warnings, parse_toml, SectionAt, DEPENDENCY_KEYS, MANIFEST_SCHEMA, PACKAGE_KEYS, PACKAGE_METADATA_KEYS, PERMISSION_KEYS,
-    TARGET_PLATFORM_KEYS, TOP_LEVEL_KEYS, TRUST_KEYS,
+    check_manifest, manifest_warnings, parse_toml, SectionAt, DEPENDENCY_KEYS, EXCEPT_KEYS, FS_PLACE_KEYS, MANIFEST_SCHEMA, PACKAGE_GRANT_KEYS, PACKAGE_KEYS,
+    PACKAGE_METADATA_KEYS,
+    PERMISSION_KEYS, TARGET_PLATFORM_KEYS, TEST_GRANT_KEYS, TOP_LEVEL_KEYS, TRUST_KEYS,
 };
 
 #[path = "support/novel.rs"]
@@ -65,8 +66,13 @@ fn parsed(tag: &str, text: &str) -> String {
     let _ = std::fs::remove_dir_all(&dir);
     // `root` and each `declared_at` name the scratch directory, which differs
     // per tag; only what the keys say is compared.
-    format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}", p.package, p.dependencies, p.permissions, p.proc_allow, p.fs_allow, p.native_grants, p.trust_owners, p.media_grants, p.native_deps)
-        .replace(&dir.display().to_string(), "<dir>")
+    let grants: Vec<_> = p.package_grants.iter().map(|g| (&g.entry, &g.allow, &g.native, &g.places)).collect();
+    format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        p.package, p.dependencies, p.permissions, p.proc_allow, p.fs_allow, p.native_grants, p.trust_owners, p.media_grants, p.native_deps, grants, p.test_allow,
+        p.places, p.except, p.test_places
+    )
+    .replace(&dir.display().to_string(), "<dir>")
 }
 
 #[test]
@@ -184,6 +190,22 @@ fn novel_a_fresh_key_in_every_declared_section_is_refused() {
                 format!("{pkg}\n[target.'cfg(unix)'.{key}]\nlibc = \"0.2\"\n"),
                 format!("{pkg}\n[target.'cfg(unix)'.native-deps]\nlibc = \"0.2\"\n"),
             ),
+            SectionAt::PackageGrant => (
+                format!("{pkg}\n[permissions.of.d]\nallow = [\"IO\"]\n{key} = []\n"),
+                format!("{pkg}\n[permissions.of.d]\nallow = [\"IO\"]\n"),
+            ),
+            SectionAt::TestGrant => (
+                format!("{pkg}\n[permissions.test]\nallow = [\"IO\"]\n{key} = []\n"),
+                format!("{pkg}\n[permissions.test]\nallow = [\"IO\"]\n"),
+            ),
+            SectionAt::FsPlaces => (
+                format!("{pkg}\n[permissions.fs]\nread = [\"a\"]\n{key} = []\n"),
+                format!("{pkg}\n[permissions.fs]\nread = [\"a\"]\n"),
+            ),
+            SectionAt::Except => (
+                format!("{pkg}\n[permissions.except]\nfs = [\"a\"]\n{key} = []\n"),
+                format!("{pkg}\n[permissions.except]\nfs = [\"a\"]\n"),
+            ),
         };
         let w = refused(&with);
         assert_eq!(w.len(), 1, "{:?}: {w:#?}", section.at);
@@ -214,7 +236,7 @@ fn novel_a_fresh_dependency_key_is_refused_on_every_route() {
     std::fs::create_dir_all(app.join("src")).expect("mkdir app");
     std::fs::write(app.join("src/main.almd"), "fn main() -> Unit = println(\"hi\")\n").expect("write source");
     std::fs::write(app.join("src/main_test.almd"), "test \"t\" {\n  assert(true)\n}\n").expect("write test");
-    let manifest = |extra: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nd = {{ path = \"../d\"{extra} }}\n");
+    let manifest = |extra: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nd = {{ path = \"../d\"{extra} }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     let routes: [&[&str]; 7] = [
         &["check", "src/main.almd"],
         &["check", "--json", "src/main.almd"],
@@ -263,8 +285,49 @@ fn every_accepted_key_changes_the_parse() {
         );
     }
     for key in PERMISSION_KEYS {
-        let text = format!("{pkg}[permissions]\n{key} = [\"IO\"]\n");
+        let text = match *key {
+            "of" => format!("{pkg}[permissions.of.d]\nallow = [\"IO\"]\n"),
+            "test" => format!("{pkg}[permissions.test]\nallow = [\"IO\"]\n"),
+            "except" => format!("{pkg}[permissions.except]\nfs = [\"a\"]\n"),
+            _ => format!("{pkg}[permissions]\n{key} = [\"IO\"]\n"),
+        };
         assert_ne!(parsed(&format!("perm-{key}"), &text), base, "[permissions].{key} is listed but changes nothing");
+    }
+    let grant_base = format!("{pkg}[permissions.of.d]\n");
+    for key in PACKAGE_GRANT_KEYS {
+        let text = format!("{grant_base}{key} = [\"IO\"]\n");
+        assert_ne!(
+            parsed(&format!("grant-{key}"), &text),
+            parsed(&format!("grant-{key}-base"), &grant_base),
+            "[permissions.of.*].{key} is listed but changes nothing"
+        );
+    }
+    let fs_base = format!("{pkg}[permissions.fs]\n");
+    for key in FS_PLACE_KEYS {
+        let text = format!("{fs_base}{key} = [\"a\"]\n");
+        assert_ne!(
+            parsed(&format!("fs-{key}"), &text),
+            parsed(&format!("fs-{key}-base"), &fs_base),
+            "[permissions.fs].{key} is listed but changes nothing"
+        );
+    }
+    let except_base = format!("{pkg}[permissions.except]\n");
+    for key in EXCEPT_KEYS {
+        let text = format!("{except_base}{key} = [\"a\"]\n");
+        assert_ne!(
+            parsed(&format!("except-{key}"), &text),
+            parsed(&format!("except-{key}-base"), &except_base),
+            "[permissions.except].{key} is listed but changes nothing"
+        );
+    }
+    let test_base = format!("{pkg}[permissions.test]\n");
+    for key in TEST_GRANT_KEYS {
+        let text = format!("{test_base}{key} = [\"IO\"]\n");
+        assert_ne!(
+            parsed(&format!("test-{key}"), &text),
+            parsed(&format!("test-{key}-base"), &test_base),
+            "[permissions.test].{key} is listed but changes nothing"
+        );
     }
     let git_dep = format!("{pkg}[dependencies]\nd = {{ git = \"https://example.com/d\" }}\n");
     let path_dep = format!("{pkg}[dependencies]\nd = {{ path = \"../d\" }}\n");
@@ -343,7 +406,7 @@ fn a_misspelled_security_key_or_table_is_refused() {
         ("perm-table", "[permission]\nallow = []\n"),
         ("perm-case", "[Permissions]\nallow = []\n"),
         ("perm-key", "[permissions]\nalow = []\n"),
-        ("perm-new-key", "[permissions]\nnet = [\"example.com\"]\n"),
+        ("perm-new-key", "[permissions]\nhosts = [\"example.com\"]\n"),
         ("trust-table", "[trusts]\nowners = []\n"),
         ("trust-key", "[trust]\nowner = [\"github.com/alice\"]\n"),
     ] {

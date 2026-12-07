@@ -77,7 +77,7 @@ fn local_let_colliding_with_selective_import_is_e050() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(root.join("src/k.almd"), "let limit = 3\n").unwrap();
     std::fs::write(root.join("src/main.almd"), "import self.k.{limit}\n\nlet limit = 4\n\nfn f() -> Int = limit\n").unwrap();
     let out = Command::new(almide()).current_dir(root).args(["check", "src/main.almd"]).output().expect("run almide check");

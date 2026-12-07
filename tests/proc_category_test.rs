@@ -46,7 +46,7 @@ const ROUTES: [&[&str]; 4] = [
 #[test]
 fn env_does_not_grant_starting_a_process() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "allow = [\"Env\", \"IO\"]", SPAWNS);
+    project(td.path(), "allow = [\"Env\", \"IO\"]\nenv = [\"HOME\"]", SPAWNS);
     for args in ROUTES {
         let o = almide(td.path(), args);
         let t = text(&o);
@@ -61,7 +61,7 @@ fn env_does_not_grant_starting_a_process() {
 #[test]
 fn env_still_reads_the_environment_on_both_legs() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "allow = [\"Env\", \"IO\"]", READS_ENV);
+    project(td.path(), "allow = [\"Env.read\", \"IO.stdout\"]\nenv = [\"HOME\"]", READS_ENV);
     for args in [&["run", "main.almd"][..], &["run", "main.almd", "--target", "wasm"]] {
         let o = almide(td.path(), args);
         assert!(o.status.success() && text(&o).contains("home="), "`almide {}`:\n{}", args.join(" "), text(&o));
@@ -73,27 +73,31 @@ fn env_still_reads_the_environment_on_both_legs() {
 #[test]
 fn proc_with_a_command_list_runs_on_both_legs() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "allow = [\"Env\", \"IO\", \"Proc\"]\nproc = [\"echo\"]", SPAWNS);
+    project(td.path(), "allow = [\"Env.read\", \"IO.stdout\", \"Proc\"]\nenv = [\"HOME\"]\nproc = [\"echo\"]", SPAWNS);
     for args in [&["run", "main.almd"][..], &["run", "main.almd", "--target", "wasm"]] {
         let o = almide(td.path(), args);
         let t = text(&o);
         assert!(o.status.success() && t.contains("spawned-4155"), "`almide {}`:\n{t}", args.join(" "));
-        assert!(!t.contains("grants `Proc` with no"), "`almide {}` warned with a list present:\n{t}", args.join(" "));
     }
 }
 
-/// `Proc` without a `proc` list is a warning, and refused by `--profile
-/// critical`.
 #[test]
-fn proc_without_a_command_list_warns_and_critical_refuses_it() {
+fn proc_without_a_command_list_is_refused_and_critical_refuses_every_command() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "allow = [\"Env\", \"IO\", \"Proc\"]", SPAWNS);
+    project(td.path(), "allow = [\"Env.read\", \"IO.stdout\", \"Proc\"]\nenv = [\"HOME\"]", SPAWNS);
+    for args in ROUTES {
+        let o = almide(td.path(), args);
+        let t = text(&o);
+        assert!(!o.status.success(), "`almide {}` admitted `Proc` with no list:\n{t}", args.join(" "));
+        assert!(t.contains("[permissions] grants a kind that has a place and writes no `proc`") && t.contains("proc = [\"echo\"]"), "`almide {}`:\n{t}", args.join(" "));
+        assert!(!t.contains("spawned-4155"), "`almide {}` started the command:\n{t}", args.join(" "));
+    }
+    project(td.path(), "allow = [\"Env.read\", \"IO.stdout\", \"Proc\"]\nenv = [\"HOME\"]\nproc = [\"*\"]", SPAWNS);
     let o = almide(td.path(), &["check", "main.almd"]);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("warning: [permissions].allow grants `Proc` with no `proc = [...]` command list"), "{}", text(&o));
     let o = almide(td.path(), &["check", "main.almd", "--profile", "critical", "--allow", "IO", "--allow", "Env", "--allow", "Process"]);
-    assert!(!o.status.success(), "critical admitted `Proc` without a list:\n{}", text(&o));
-    assert!(text(&o).contains("error: [permissions].allow grants `Proc` with no `proc = [...]` command list"), "{}", text(&o));
+    assert!(!o.status.success(), "critical admitted `Proc` for every command:\n{}", text(&o));
+    assert!(text(&o).contains("error: [permissions] proc = [\"*\"] lets the program start any command"), "{}", text(&o));
 }
 
 /// Files are `FS`: a manifest that granted `IO` for a file read before epoch
@@ -108,7 +112,7 @@ fn files_are_fs_not_io() {
         assert!(!o.status.success() && t.contains("FS.read is not in [permissions].allow"), "`almide {}`:\n{t}", args.join(" "));
         assert!(t.contains("files are `FS`"), "`almide {}`:\n{t}", args.join(" "));
     }
-    project(td.path(), "allow = [\"FS.read\", \"IO\"]", READS_FILE);
+    project(td.path(), "allow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\".\"] }", READS_FILE);
     for args in [&["run", "main.almd"][..], &["run", "main.almd", "--target", "wasm"]] {
         let o = almide(td.path(), args);
         assert!(o.status.success() && text(&o).contains("file-4155"), "`almide {}`:\n{}", args.join(" "), text(&o));

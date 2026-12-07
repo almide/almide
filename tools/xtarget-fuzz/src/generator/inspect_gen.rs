@@ -1419,7 +1419,7 @@ impl Target {
             let files = vec![
                 (
                     "app/almide.toml".to_string(),
-                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n".to_string(),
+                    super::harness_manifest("permissions"),
                 ),
                 (
                     "app/src/base.almd".to_string(),
@@ -1559,7 +1559,7 @@ impl Target {
         let files = vec![
             (
                 "app/almide.toml".to_string(),
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n".to_string(),
+                super::harness_manifest("permissions"),
             ),
             (
                 "app/src/base.almd".to_string(),

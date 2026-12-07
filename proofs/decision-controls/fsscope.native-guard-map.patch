@@ -3,12 +3,12 @@
 diff --git a/crates/almide-codegen/src/fs_scope.rs b/crates/almide-codegen/src/fs_scope.rs
 --- a/crates/almide-codegen/src/fs_scope.rs
 +++ b/crates/almide-codegen/src/fs_scope.rs
-@@ -253,7 +253,7 @@
-                 continue;
-             };
-             let effects = almide_ir::effect::declaration_effects(module, d);
--            if effects.iter().any(|e| matches!(e, Effect::FsRead | Effect::FsWrite)) {
-+            if effects.iter().any(|e| matches!(e, Effect::FsRead | Effect::FsWrite)) && false {
-                 out.extend(crate::generated::runtime_fn_modes::send_free_twin(&symbol).map(str::to_string));
-                 out.insert(symbol);
-             }
+@@ -239,7 +239,7 @@
+ /// calls that touch files, read off the declarations, never a name.
+ pub fn fs_category_symbols_from(sources: &[(&str, &str)]) -> Result<std::collections::HashSet<String>, String> {
+     use almide_ir::effect::Effect;
+-    intrinsics_whose_effects(sources, |effects| effects.iter().any(|e| matches!(e, Effect::FsRead | Effect::FsWrite)))
++    intrinsics_whose_effects(sources, |effects| effects.iter().any(|e| matches!(e, Effect::FsRead | Effect::FsWrite)) && false)
+ }
+ 
+ pub(crate) fn fs_write_only_symbols() -> std::collections::BTreeSet<String> {

@@ -166,7 +166,7 @@ fn run_rust(root: &Path, rust: &str, expected: &str) {
 #[test]
 fn checked_native_input_preserves_sibling_toplets_and_calls() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(dir.path(), "src/helper.almd", "let OFFSET = 40\nfn inc(n: Int) -> Int = n + OFFSET\n");
     write(dir.path(), "src/main.almd", "import self.helper\neffect fn main() -> Unit = println(\"${helper.inc(2)}\")\n");
     let rust = render_checked(&dir.path().join("src/main.almd"));
@@ -181,7 +181,7 @@ fn checked_native_input_preserves_dependency_identity_and_nested_self() {
     write(dir.path(), "dep/almide.toml", "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n");
     write(dir.path(), "dep/src/core.almd", "let OFFSET = 40\nfn value() -> Int = OFFSET + 1\n");
     write(dir.path(), "dep/src/native/leaf.almd", "import self.core\nfn value() -> Int = core.value() + 1\n");
-    write(dir.path(), "app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndeplib = { path = \"../dep\" }\n");
+    write(dir.path(), "app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndeplib = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(dir.path(), "app/main.almd", "import deplib.native.leaf as leaf\neffect fn main() -> Unit = println(\"${leaf.value()}\")\n");
     let rust = render_checked(&dir.path().join("app/main.almd"));
     run_rust(dir.path(), &rust, "42\n");
@@ -206,7 +206,7 @@ fn checked_native_input_accepts_checked_json_ast() {
 #[test]
 fn checked_native_input_rejects_imported_type_errors_before_handoff() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(dir.path(), "src/helper.almd", "fn bad() -> Int = \"wrong\"\n");
     write(dir.path(), "src/main.almd", "import self.helper\neffect fn main() -> Unit = println(\"${helper.bad()}\")\n");
     let result = try_compile_pending(dir.path().join("src/main.almd").to_str().unwrap(),
@@ -217,7 +217,7 @@ fn checked_native_input_rejects_imported_type_errors_before_handoff() {
 #[test]
 fn checked_native_input_keeps_an_unreferenced_module_c_export_visible() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(dir.path(), "src/helper.almd", "@export(c, \"answer\")\nfn answer() -> Int = 42\nfn used() -> Int = 7\n");
     write(dir.path(), "src/main.almd", "import self.helper\neffect fn main() -> Unit = println(\"${helper.used()}\")\n");
     let (mut pending, _, _) = try_compile_pending(dir.path().join("src/main.almd").to_str().unwrap(),
@@ -234,7 +234,7 @@ fn checked_native_input_keeps_an_unreferenced_module_c_export_with_a_region_para
     // caller's `(ptr, len)` lent as a block for the call), so the v1 render
     // keeps the symbol of an export nothing in the program calls.
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(dir.path(), "src/helper.almd", "import ffi\n@export(c, \"keep\")\neffect fn keep(r: Region) -> Int = ffi.len(r)\nfn used() -> Int = 7\n");
     write(dir.path(), "src/main.almd", "import self.helper\neffect fn main() -> Unit = println(\"${helper.used()}\")\n");
     let (mut pending, _, _) = try_compile_pending(dir.path().join("src/main.almd").to_str().unwrap(),

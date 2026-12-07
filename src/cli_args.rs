@@ -53,6 +53,7 @@ Dependencies:
   remove    Remove a dependency (the twin of add)
   update    Advance a locked git dependency to its ref's current remote head
   trust     Trust a source owner
+  grant     Write the grants the program needs into almide.toml
   deps      List dependencies; --path <name> prints one's source directory
 
 Agents:
@@ -580,6 +581,20 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Write into almide.toml the grants the program needs and does not
+    /// have: for each package, the kinds it reaches and the native packages
+    /// it reaches, as leaves — never a parent, never `"*"`. Review the diff
+    Grant {
+        /// Entry files. Omitted inside a package: every file with a `main`,
+        /// `src/mod.almd`, and every file with tests
+        file: Vec<String>,
+        /// Print what would be written and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Report as the --json envelope
+        #[arg(long)]
+        json: bool,
+    },
     /// List dependencies, or print one's cached source directory (--path)
     Deps {
         /// Print the cached source directory of this dependency (as declared
@@ -726,6 +741,12 @@ pub(crate) enum Commands {
         #[arg(long)]
         cache: Option<String>,
         files: Vec<String>,
+    },
+    /// Internal to the `[permissions]` gate (ADR-0041 D14): print what one
+    /// entry file of a project reaches, per package, one line per kind.
+    #[command(name = "entry-reach", hide = true)]
+    EntryReach {
+        file: String,
     },
     /// Check canonical docs (llms.txt, etc.) against source-of-truth inputs
     /// (Cargo version, diagnostic code inventory, stdlib auto-import list).

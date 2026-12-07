@@ -134,7 +134,7 @@ fn a_direct_dep_after_one_with_transitive_deps_records_its_own_commit() {
     std::fs::write(
         proj.join("almide.toml"),
         format!(
-            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}\n{}\n",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}\n{}\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
             dep_line("fizz_mid", &mid),
             dep_line("fizz_other", &other),
         ),
@@ -219,7 +219,7 @@ fn tagged(name: &str, repo: &Path, tag: &str) -> String {
 fn write_consumer(proj: &Path, foo_line: &str, mid_line: &str) {
     std::fs::write(
         proj.join("almide.toml"),
-        format!("[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{foo_line}\n{mid_line}\n"),
+        format!("[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{foo_line}\n{mid_line}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
     )
     .expect("write manifest");
 }

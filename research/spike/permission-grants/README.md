@@ -422,3 +422,186 @@ libraries whose own code reaches nothing.
 Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
 some files, so their counts are lower bounds; `snaidhm`'s manifest has a
 `[targets]` table this release refuses, which was removed in the copy.
+
+## The command over the projects that declare a dependency (2026-12-07)
+
+The first implementation of ADR-0041 (branch `permission-grants-first-build`
+at 8dd7889903, Linux x86-64) was run over copies of the organisations'
+projects whose root manifest declares a dependency: ten that day
+(`in-use/grant.sh <almide> <almide-of-develop> <projects-dir>`). For each copy:
+`almide check` of its entry, `almide grant`, the lines a person still has to
+write, then `almide check` and `almide build`.
+
+| Project | Written by the command | Written by hand | Check and build |
+|---|---|---|---|
+| `nautra` | 5 lines, 1 changed: `native` gains `"."`; `env` (5 names); `[permissions.of.porta_sandbox] allow` | 3: `fs`, `net`, the dependency's `env` | pass |
+| `porta` | 7 lines, 1 changed: `native` gains `"."`; `fs` (1 file, both sides); `net = []`; `env` (1 name); the dependency's `allow` | 1: the dependency's `env` | pass |
+| `tves` | 1: `env` (2 names) | 1: `fs` | pass |
+| `teastia` | 1: `env` (9 names) | 2: `fs`, `net` | pass, after two calls of a function removed at epoch 17 were respelled |
+| `famulus6` | 0 | 0 | pass, after one match arm was changed for the present type of `process.run` |
+| `almide-lander`, `parsegen`, `vscode-almide` | 0 | 0 | pass |
+| `almide-dojo` | — | — | not reached: its dependency `almai` has type errors under develop |
+| `bonsai-almide` | — | — | not reached: its dependency `nn` v0.2.0 has type errors under develop |
+
+Seven lines were written by hand, in four projects. Each is a place the
+program computes when it runs, and each was written `"*"` (one side of one
+`fs` line `[]`): these programs take their paths and hosts from the command
+line or from a file.
+
+The place lists these four manifests hold after it, by what they say:
+
+| | Lists | `"*"` | Names or paths | `[]` |
+|---|---|---|---|---|
+| Written for D2 (command and hand) | 17 | 9 | 6 | 2 |
+| With the three `proc` lists they already had | 20 | 9 | 9 | 2 |
+
+Five of the six lists of names or paths are ones the command wrote from the
+literals it found while it also said the kind is `yours to finish`: `env` of
+`nautra`, of `porta` and of `teastia`, and both sides of `porta`'s `fs`. The
+build passes with them, and a place computed when the program runs is refused
+there. If those five are widened so that the programs keep doing what they do,
+14 of the 17 lists are `"*"`.
+
+ADR-0041's falsifier for D2 is a share of `"*"` above one half among the place
+lists written, measured over the organisations' manifests once the rule is
+enforced. This run is a rehearsal of that measure on copies, with the lines
+written by the author of the implementation and not by the projects' owners:
+9 of 17 (53%) as written, 14 of 17 (82%) if the programs are to keep working.
+Whether a narrower list could be written for any of them was not studied.
+
+What else using it showed:
+
+- Where a kind has both literal and computed places, the command writes the
+  literals and exits 1 saying the list is `yours to finish`. The list then
+  exists, so the build passes, and the first sign of a missing place is a
+  failure when the program runs (`none` for an environment variable).
+- With only computed places the command writes nothing for the kind, so the
+  build keeps refusing until a person writes the line.
+- `native = [".", …]` is a new entry in each project that has native code of
+  its own.
+- A project with no `[permissions]` whose dependency reaches nothing needs no
+  line (four of the ten).
+- A project that does not compile under develop cannot be granted: the gate
+  runs after the type check. Four of the ten were in that state for reasons
+  that have nothing to do with permissions, two of them inside a dependency.
+
+## The same projects with D12 and D14 in force (2026-12-07, second pass)
+
+The same ten copies, on the branch at 8ccadfa8c3: every project now needs a
+table for its own code (D12) and every table is exact (D14). `almide grant`
+with no file judges every entry of the project (each file with a `main`,
+`src/mod.almd`, each file with tests).
+
+| Project | Entries | Changed by the command | Written by hand | Check and build |
+|---|---|---|---|---|
+| `nautra` | 30 | 6 lines added, 2 changed: `allow` loses `Env`, `Net`, `Fan` and gains `Env.read`, `Net.fetch`; `native` gains `"."`; `env` (5 names); `[permissions.of.porta_sandbox] allow` | 3: `fs`, `net`, the dependency's `env` | pass |
+| `porta` | 19 | 7 added, 2 changed: the same two; `fs` (3 paths to read, 2 to write); `env` (1 name); the dependency's `allow` | 1: the dependency's `env` | pass |
+| `tves` | 36 | 2 added, 1 changed: `IO` and `Env` become their leaves; `env` (2 names) | 1: `fs` | pass |
+| `teastia` | 155 | 1: `env` (9 names) | 2: `fs`, `net` | pass |
+| `famulus6` | 4 | 4: a `[permissions]` table of 7 kinds, `env` (4 names) | 2: `fs`, `proc` | pass |
+| `almide-lander` | 2 | 5: a `[permissions]` table of 6 kinds, `env = []`, `proc` (3 commands) | 1: `fs` | pass |
+| `parsegen` | 3 | 3: `[permissions.test] allow = ["IO.stdout"]` | 0 | pass |
+| `vscode-almide` | 1 | 3: `[permissions] allow = ["IO.stdout"]` | 0 | pass |
+| `almide-dojo` | 1004 | — | — | not reached: 991 of its entries do not compile under develop (its dependency `almai`) |
+| `bonsai-almide` | 16 | — | — | not reached: its dependency `nn` v0.2.0 has type errors under develop |
+
+Ten lines were written by hand, in six projects, and each is a place list of
+`"*"`. After them the command has nothing left to change in any of the eight.
+
+The eight manifests hold 26 place lists; three `proc` lists were there before.
+
+| | Lists | `"*"` | Names or paths | `[]` |
+|---|---|---|---|---|
+| Written for D2 (command and hand) | 23 | 14 | 8 | 1 |
+| With the three `proc` lists they already had | 26 | 14 | 11 | 1 |
+
+Six of the eight lists of names or paths are ones the command filled from
+literals while it also said the kind is `yours to finish` (`env` of `famulus6`,
+`nautra`, `teastia` and `porta`, both sides of `porta`'s `fs`). Widened so that
+the programs keep doing what they do, 20 of the 23 lists are `"*"` (87%); as
+written, 14 of 23 (61%). The first pass read 9 of 17 (53%) and 14 of 17 (82%):
+the lists that D12 adds, for the projects' own code, are mostly `"*"` too.
+
+What the second pass showed about the command:
+
+- One of `porta`'s literal paths is `/`. The command never writes `"*"`, and
+  it wrote `fs = { read = ["/", …] }`, which holds every file.
+- `teastia` keeps a script under `docs/` that calls a function a later dialect
+  removed. The command stopped on its error with nothing written. It now
+  leaves such an entry out with a note and judges nothing unused on its
+  account.
+- Time. Judging an entry asks every other entry what it reaches, and the
+  command did that again for each entry: `tves` (36 entries) had not finished
+  after seven minutes. With each entry asked once per run, on every core, and
+  the entries judged on the worker pool: `tves` 20 s, `teastia` 161 s for a
+  dry run (617 s before the worker pool), the others 1 to 7 s. `almide-dojo`
+  took 179 s to find that 991 of its 1004 entries do not compile.
+
+## The nine sentences on the first implementation (2026-12-07)
+
+`sentences/almide/said` is the program of `scoped` with every place computed,
+so that each refusal is the one made when the place is used, under
+
+```toml
+[permissions]
+allow = ["IO.stdout", "FS.read", "FS.write", "Net.fetch", "Env.read", "Proc"]
+fs = { read = ["./data"], write = ["./out"] }
+net = ["127.0.0.1:18081"]
+env = ["PROBE_OK"]
+proc = ["git"]
+```
+
+`almide run src/main.almd` and `almide run src/main.almd --target wasm` print
+the same nine lines, and `data/a.txt` is not overwritten:
+
+```
+S1 read  data/a.txt   ok
+S1 read  secret.txt   refused: fs: "secret.txt" is outside [permissions] fs
+S2 write out/o.txt    ok
+S2 write data/a.txt   refused: fs: "data/a.txt" is outside [permissions] fs.write
+S3 fetch :18081       ok
+S3 fetch :18082       refused: http.get("http://127.0.0.1:18082/"): `127.0.0.1:18082` is not in [permissions] net
+S4 env   PROBE_OK     ok
+S4 env   PROBE_SECRET none
+S5 run   git          ok
+```
+
+`sentences/almide/except` reads everything and fetches from anywhere except
+`secret.txt` and `127.0.0.1` (S6); on both targets:
+
+```
+S6 read  data/a.txt       ok
+S6 read  secret.txt       refused: fs: "secret.txt" is excepted by [permissions.except] fs
+S6 fetch 127.0.0.1:18081  refused: http.get("http://127.0.0.1:18081/"): `127.0.0.1:18081` is excepted by [permissions.except] net
+S6 fetch localhost:18081  refused: invalid URL "http://localhost:18081/": it resolves to `127.0.0.1`, and `127.0.0.1` is excepted by [permissions.except] net
+```
+
+S5's other half and S7 are refused by the build: `process.exec("ls")` under
+`proc = ["git"]` (`proc-outside`), and the dependency of `who/almide`, whose
+write is `FS.write is not in [permissions.of.shouty].allow` with the path
+`shouty.shout → fs.write_text` while the application keeps its own grant.
+
+Said: S1 to S7, seven of nine (0.70.2: two). Not said: S8 (the tests have one
+list of their own, not one per test) and S9 (nothing is given up after
+start-up). The program of `said` cannot be built as a stock module, because
+`process.exec` has no service there.
+
+## The projects of the Acceptance Ring (2026-12-07)
+
+`dfa`, `parsegen` and `svg` at the commits the ring pins do not compile under
+develop or under the 0.70.2 release (functions removed at dialect epoch 15),
+and the ring's jobs end green all the same (#5072). At the heads of their
+default branches (2026-11-06):
+
+| Project | develop | The branch, as it is | After `almide grant` | 0.70.2 on the written manifest |
+|---|---|---|---|---|
+| `dfa` (75b2068) | builds | builds; 2 of 3 test files refused: `IO.stdout is not in [permissions].allow or [permissions.test].allow (only tests reach it)` | 3 lines (`[permissions.test] allow = ["IO.stdout"]`); builds, 3 of 3 test files pass | refused: `unknown key 'test' in [permissions]` |
+| `parsegen` (f0290b3) | builds | builds; 3 of 3 test files refused, the same line | the same 3 lines; 3 of 3 pass | refused, the same |
+| `svg` (5e85380) | does not compile (`SafeSvg` lacks `to_bytes`) | the same | — | — |
+
+A manifest the branch requires for a library whose tests print is one the
+released compiler refuses for that project. As the manifest of a dependency
+the released compiler reads it without complaint (`dfa` with the table, as a
+path dependency of a program checked by 0.70.2: `No errors found`). So the
+change to a project's manifest goes with its change of compiler, and a library
+that makes it does not break the projects that still use the older compiler.

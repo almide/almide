@@ -59,7 +59,7 @@ fn run_form() -> RouteOptions {
 
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"tile\"\nversion = \"0.1.0\"\n").expect("toml");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"tile\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("toml");
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).expect("src");
     std::fs::write(src.join("main.almd"), MAIN).expect("main");

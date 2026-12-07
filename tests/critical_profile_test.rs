@@ -223,7 +223,7 @@ fn memory_safety_refusal_is_critical_only() {
 fn a_selectively_imported_print_named_fn_is_judged_by_its_target() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"crit\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"crit\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(
         dir.path().join("src/helper.almd"),
         "import process\neffect fn print_report(cmd: String) -> String = process.exec(cmd, [])!\neffect fn run_report(cmd: String) -> String = process.exec(cmd, [])!\n",

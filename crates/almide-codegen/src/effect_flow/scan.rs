@@ -108,6 +108,9 @@ pub(super) struct Shared {
     pub taken: BTreeSet<FnIx>,
     /// One global node per record field name.
     pub fields: HashMap<Sym, NodeId>,
+    pub calls: Vec<(FnIx, FnIx)>,
+    pub unknown: Vec<FnIx>,
+    pub lambdas: Vec<(FnIx, NodeId)>,
 }
 
 pub(super) struct Scan<'g, 'a> {
@@ -173,6 +176,7 @@ impl Scan<'_, '_> {
                 self.join(&branches)
             }
             IrExprKind::Match { subject, arms } => self.match_(subject, arms),
+            IrExprKind::Block { .. } if almide_ir::effect::is_failing_assert_arm(e) => None,
             IrExprKind::Block { stmts, expr } => {
                 for s in stmts {
                     self.visit_stmt(s);
@@ -290,7 +294,10 @@ impl Scan<'_, '_> {
     /// The current performer runs a call no rule answers for (decision row
     /// effect.flow-categories): every category, ⊤, as an `@extern`.
     fn perform_unknown(&mut self, label: String) {
-        self.perform(almide_ir::effect::unknown_call_effects(), format!("unclassified call {label}"));
+        let label = format!("unclassified call {label}");
+        self.perform(almide_ir::effect::unknown_call_effects(), label.clone());
+        self.g.push(Edge::Const { to: self.performer, cats: super::graph::EVERY_NATIVE, sym: None, label: Some(label) });
+        self.sh.unknown.push(self.scope);
     }
 
     /// A protocol requirement `method` called through a type variable: the
@@ -392,6 +399,7 @@ impl Scan<'_, '_> {
     fn fn_ref(&mut self, name: &str) -> Option<NodeId> {
         if let Some(f) = self.ix.resolve(self.table, name) {
             self.sh.taken.insert(f);
+            self.sh.calls.push((self.scope, f));
             let val = self.ix.fns[f].fn_val;
             // A stdlib fn the program carries (bundled): its category rides
             // the value too, as a call of it performs it (#4152).
@@ -417,8 +425,8 @@ impl Scan<'_, '_> {
             name.split_once('.').map(|(m, f)| module_to_effect(m, f)).unwrap_or_default()
         } else if almide_ir::effect::runtime_symbol_classified(name) {
             runtime_name_to_effect(name)
-        } else if !almide_ir::effect::builtin_call_effects(name).is_empty() {
-            almide_ir::effect::builtin_call_effects(name)
+        } else if let Some(c) = almide_ir::effect::builtin_call_effects(name) {
+            c
         } else if let Some(c) = almide_ir::effect::derived_helper_effect(name) {
             c
         } else {
@@ -437,6 +445,7 @@ impl Scan<'_, '_> {
     fn lambda(&mut self, body: &IrExpr, span: Option<Span>) -> NodeId {
         let label = format!("closure ({} in {})", loc(span), self.g.fn_names[self.scope]);
         let l = self.g.node(Some(label));
+        self.sh.lambdas.push((self.scope, l));
         let saved = (self.performer, self.ret_target.take());
         self.performer = l;
         let tail = self.flow(body);
@@ -468,7 +477,7 @@ impl Scan<'_, '_> {
                 let builtin = almide_ir::effect::builtin_call_effects(name);
                 // A function of the program spelled another way than the
                 // scan's resolver keys it: each one it may be.
-                let own = if builtin.is_empty() { self.callees.program_fns(name) } else { Vec::new() };
+                let own = if builtin.is_none() { self.callees.program_fns(name) } else { Vec::new() };
                 if !own.is_empty() {
                     let mut rets = Vec::new();
                     for f in own {
@@ -491,8 +500,8 @@ impl Scan<'_, '_> {
                     self.store_args(&vals, args);
                     return self.untracked(&e.ty);
                 }
-                let cats = if !builtin.is_empty() {
-                    Some(builtin)
+                let cats = if builtin.is_some() {
+                    builtin
                 } else if almide_ir::effect::runtime_symbol_classified(name) {
                     Some(runtime_name_to_effect(name))
                 } else if self.callees.is_constructor(name, &e.ty) {
@@ -512,6 +521,10 @@ impl Scan<'_, '_> {
                 let vals: Vec<Option<NodeId>> = args.iter().map(|a| self.flow(a)).collect();
                 self.g.site = e.span;
                 let label = format!("{}.{} ({})", module, func, loc(e.span));
+                let held = self.ix.resolve(self.table, &format!("{module}.{func}"));
+                if held.is_none_or(|f| self.ix.is_stdlib_fn(f)) && almide_ir::effect::stdlib_fn_judges_a_place(module.as_str(), func.as_str()) {
+                    return self.untracked(&e.ty);
+                }
                 // A function the program holds: a user module's is judged by
                 // its body alone (#2223: a user module may share a stdlib
                 // module's name); a bundled stdlib module's by its declaration
@@ -607,6 +620,7 @@ impl Scan<'_, '_> {
     /// parameter syms replaced by the argument's set, and what it returns
     /// likewise. Each argument is also recorded as received by `f`.
     fn user_call(&mut self, f: FnIx, mut vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
+        self.sh.calls.push((self.scope, f));
         if let Some(func) = self.ix.fns[f].func.filter(|func| super::is_foreign_bodied(func)) {
             return self.foreign_call(f, func, vals, args, e);
         }

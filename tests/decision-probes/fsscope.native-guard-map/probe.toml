@@ -14,7 +14,3 @@ test = "All 1 test file(s) passed"
 bench = "output verified identical across all runs"
 # emit: the emitted Rust wraps the call in its scope guard
 emit = "__almide_fs_path!("
-# wasi / component: a wasm artifact cannot carry the scope, so the build is
-# refused before any module is written (#4816)
-wasi = "cannot be carried into a wasm module"
-component = "cannot be carried into a wasm module"

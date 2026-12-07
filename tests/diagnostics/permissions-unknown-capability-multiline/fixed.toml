@@ -4,7 +4,7 @@ version = "0.1.0"
 
 [permissions]
 allow = [
-  "Net",  # the API client
-  "FS",
-  "IO",
+  "FS.read",  # the notes
+  "IO.stdout",
 ]
+fs = { read = ["."] }

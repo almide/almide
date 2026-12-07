@@ -301,6 +301,8 @@ carriers = [
 "Commands::Upgrade" = "n.a.: the toolchain rows (toolchain.selfupdate-attestation) cover it"
 "Commands::Update" = "n.a.: dependency management; the supply-chain rows (trust.*, deps.*) cover it on their own cells"
 "Commands::Trust" = "n.a.: edits [trust] owners"
+"Commands::Grant" = "check: judges the project as `check` does and writes the lines its refusals propose into almide.toml (ADR-0041 D4); it produces and runs no code"
+"Commands::EntryReach" = "n.a.: the hidden child the exact-grant rule starts for each other entry of the project (grant_exact.rs::reach_of): it lowers one entry and prints the kinds and native code it reaches, judges nothing itself, and produces and runs no code; an entry it cannot read leaves the kind unjudged rather than refused, which the judging command says in a note"
 "Commands::Tool" = "n.a.: the Install subcommand is mapped on its own row"
 "Commands::TestRunCompile" = "test: internal leg of `almide test` (the batched harness compile)"
 "Commands::Test" = "test"
@@ -345,7 +347,7 @@ from = "mixed:reach+name"
 unknown = "refuse"
 unknown_note = "a new user fn is judged by reach (effect_flow over the whole program's IR); a capability reached only through an imported module is refused on every judging route, check --json and check --effects included (#4815). A runtime symbol is classified by its `almide_rt_<module>_` prefix (effect.rs:325-346), and a plain fn of a Pure-classified module that reaches a prim host op is charged nothing (`prim` Pure, effect.rs:231; #4827)"
 routes = { check = "runs: check_one whole-program IR (check.rs:230-241)", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs (observed 2026-11-20, inside and outside the project)", run = "runs: compile_driver::optimize_gate_and_link", build = "runs", test = "runs: native check_through_link + batch (batch judged by first file's project #4833); wasm lane wasm_test_permissions_refuse", bench = "runs: try_compile / compile_to_wasm_bytes", native = "runs", wasm = "runs: wasm_compile.rs:164", wasi = "runs", component = "runs: build_wasm -> compile_to_wasm_bytes_surfaced", lsp = "n.a.: produces no code", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs: emit.rs:209" }
-tests = ["tests/permissions_routes_test.rs::every_route_applies_the_entry_files_permissions", "tests/permissions_both_targets_test.rs::a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike", "tests/effect_category_flow_test.rs::permissions_refuse_the_runner_with_a_path_through_the_parameter", "tests/effect_value_laundering_test.rs::permissions_see_a_category_carried_by_a_fn_value", "tests/effect_permissions_test.rs::a_plain_fn_extern_is_every_category", "tests/proc_category_test.rs::env_does_not_grant_starting_a_process", "tests/decision_batch1a_test.rs::novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module"]
+tests = ["tests/permissions_routes_test.rs::every_route_applies_the_entry_files_permissions", "tests/permissions_both_targets_test.rs::a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike", "tests/effect_category_flow_test.rs::permissions_refuse_the_runner_with_a_path_through_the_parameter", "tests/effect_value_laundering_test.rs::permissions_see_a_category_carried_by_a_fn_value", "tests/effect_permissions_test.rs::an_extern_fn_is_native_code_and_no_list_of_kinds_grants_it", "tests/proc_category_test.rs::env_does_not_grant_starting_a_process", "tests/decision_batch1a_test.rs::novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module"]
 control_note = "docs/roadmap/active/security-by-construction.md row 26: permissions_routes_test 0/2 on the v0.68.0-rc2 binary (ALMIDE_CONTROL_BIN, 2026-10-26)"
 issues = [4815, 4827, 4829, 4833]
 status = "UNSTAMPED"
@@ -389,22 +391,22 @@ items = [
   "src/cli/mod.rs::enforce_project_permissions",
 ]
 keys = []
-decides = "absent `allow` = unchecked; explicit `allow = []` = no capability granted"
+decides = "a project's `allow` grants exactly the names it lists: `allow = []`, a `[permissions]` table without the key and a manifest with no table all grant no capability (ADR-0041 D12); a single file with no manifest at or above it is not judged"
 from = "declaration"
 unknown = "refuse"
-unknown_note = "the row's unknown item is a capability: `allow = []` grants no leaf, so every category a fresh fn reaches is refused (mod.rs:305-310). An absent `allow` is the declared choice to leave the program unchecked (#4101), not an unknown item. A manifest that does not parse is refused (#4829, project.rs:932-938)"
-routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs: proj.permissions.is_some()", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: produces no code", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
-tests = ["tests/manifest_permissions_test.rs::an_explicit_empty_allow_denies_every_capability", "tests/manifest_permissions_test.rs::an_absent_allow_stays_unchecked", "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"]
+unknown_note = "the row's unknown item is a capability: `allow = []` grants no leaf, so every category a fresh fn reaches is refused (mod.rs::check_permissions). An absent `allow` reads as the empty one since ADR-0041 D12 (it was the declared choice to leave the program unchecked, #4101): `Project::permissions` is the list itself, with no absent state for a route to read as \"unchecked\". A manifest that does not parse is refused (#4829, project.rs:932-938)"
+routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs: every project with a manifest", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: produces no code", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
+tests = ["tests/manifest_permissions_test.rs::an_explicit_empty_allow_denies_every_capability", "tests/manifest_permissions_test.rs::an_absent_allow_grants_nothing", "tests/permission_table_attack_test.rs::a_table_that_writes_everything_but_allow_grants_nothing", "tests/package_grants_test.rs::a_project_with_a_manifest_and_no_permissions_is_granted_nothing", "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"]
 control_note = "security-by-construction.md rows 17/18: reading `allow = []` as absent fails the test (exit 101)"
 issues = [4815, 4829]
 status = "STAMPED"
 reasons = []
-note = "mod.rs:305-310. unknown was `n.a.`; batch 1a sets `refuse` (see unknown_note) — a judgment, confirm. #4815 / #4829 closed."
+note = "mod.rs::check_permissions. unknown was `n.a.`; batch 1a sets `refuse` (see unknown_note) — a judgment, confirm. #4815 / #4829 closed. ADR-0041 D12 (2026-12-07): an absent `allow` grants nothing, so the control now reads an empty `allow` as unjudged, which is what an absent one was."
 novel = "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"
 control_test = "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"
 control_patch = "proofs/decision-controls/perm.empty-allow-deny-all.patch"
 probe = "tests/decision-probes/perm.empty-allow-deny-all"
-control_seen = "ca8423c6b1 2026-11-20 ds-2: base green, patched red (scripts/run-decision-controls.sh); probe observed on every route inside and outside the project"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for ADR-0041 D12 (an empty or absent `allow` read as unjudged); before it ca8423c6b1 2026-11-20 ds-2, probe observed on every route inside and outside the project"
 stamp = "ca8423c6b1 2026-11-20"
 draft = "STAMPABLE"
 
@@ -467,19 +469,19 @@ keys = []
 decides = "check --effects refuses a program whose [permissions] the program does not keep, with two deciders: the whole-program [permissions] gate (src/cli/mod.rs::enforce_project_permissions, the one `check` runs, #4815) over every user fn of every module, then the per-fn report (enforce_effect_permissions) over the entry's own fns, whose transitive sets are inferred over the whole program"
 from = "mixed:reach+name"
 unknown = "refuse"
-unknown_note = "check --effects runs effect inference over the whole program and reports the entry's own fns (check.rs cmd_check_effects), so the per-fn report refuses a capability an entry fn reaches through an imported module by itself. A capability in an imported fn no entry fn reaches is outside every reported set: only the whole-program gate refuses it, and the novel test and control observe that case (the control removes the whole-program gate; the reached-through-import test stays refused by both). The whole-program lowering falls back to the entry's IR when it fails (check.rs, issue draft issue-check-whole-ir-fallback)."
+unknown_note = "check --effects runs effect inference over the whole program and reports the entry's own fns (check.rs cmd_check_effects), so the per-fn report refuses a capability an entry fn reaches through an imported module by itself. The per-fn report knows only the program's `allow`: a dependency an entry fn reaches that has no `[permissions.of.<package>]` table is inside every reported set, so only the whole-program gate refuses it, and the novel test and control observe that case (the control removes the whole-program gate; the reached-through-import test stays refused by both). A fn nothing reaches is not judged since dialect epoch 18 (ADR-0041 D6; novel_a_fresh_imported_fn_the_entry_never_calls_is_not_judged). The whole-program lowering falls back to the entry's IR when it fails (check.rs, issue draft issue-check-whole-ir-fallback)."
 routes = { check = "runs (observed 2026-11-20, inside and outside the project)", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs (whole program and the entry fns' report, #4815)", run = "runs (observed 2026-11-20, inside and outside the project)", build = "runs (observed 2026-11-20, inside and outside the project)", test = "runs (observed 2026-11-20, inside and outside the project)", bench = "runs (observed 2026-11-20, inside and outside the project)", native = "runs (observed 2026-11-20, inside and outside the project)", wasm = "runs (observed 2026-11-20, inside and outside the project)", wasi = "runs (observed 2026-11-20, inside and outside the project)", component = "runs (observed 2026-11-20, inside and outside the project)", lsp = "n.a.", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs (observed 2026-11-20, inside and outside the project)" }
-tests = ["tests/effect_permissions_test.rs::check_effects_reports_the_extern_and_its_caller", "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_capability_of_a_fresh_imported_module", "tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls"]
+tests = ["tests/effect_permissions_test.rs::check_effects_reports_the_extern_and_its_caller", "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_capability_of_a_fresh_imported_module", "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant"]
 control_note = "NONE"
 issues = [4815]
 status = "UNSTAMPED"
 reasons = ["c1: the categories come from the shared classification (runtime symbol prefix, module rows; #4827)", "c2: the whole-program lowering falls back to the entry's IR when it fails (check.rs:527-528; issue draft issue-check-whole-ir-fallback)"]
 note = "#4815 closed (a0dc3ae5c1). unknown was `allow` (imported module unseen); now `refuse` (failopen count -1)."
-novel = "tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls"
-control_test = "tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls"
+novel = "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant"
+control_test = "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant"
 control_patch = "proofs/decision-controls/perm.check-effects-gate.patch"
 probe = "tests/decision-probes/perm.check-effects-gate"
-control_seen = "c677dd2661 2026-11-27 bm-1: base green, patched red (scripts/run-decision-controls.sh); was DECORATIVE on land-failopen 6bc4acb43e because the per-fn report, inferred over the whole program, refused the reached-through-import test by itself"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for ADR-0041 D12; before it c677dd2661 2026-11-27 bm-1: base green, patched red (scripts/run-decision-controls.sh); was DECORATIVE on land-failopen 6bc4acb43e because the per-fn report, inferred over the whole program, refused the reached-through-import test by itself"
 
 [[site]]
 id = "perm.proc-allowlist-static"
@@ -493,7 +495,7 @@ from = "reach"
 unknown = "refuse"
 unknown_note = "Stale draft (PROC_SPAWNING name table) superseded by #4817: the spawning fns are read off @spawns_process and reach (src/cli/proc_spawn.rs). Driven 2026-11-21 (ds-2): every route but lsp refuses the probe inside and outside the project."
 routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs (only bound on native)", wasm = "runs (+ host bound perm.proc-host-bound)", wasi = "runs", component = "runs", lsp = "n.a.: produces and runs no code", mcp = "runs", emit = "runs" }
-tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_no_key_bounds_nothing"]
+tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing"]
 control_note = "NONE"
 issues = [4817, 4815]
 status = "STAMPED"
@@ -532,24 +534,24 @@ stamp = "ceae3afc9d 2026-11-20"
 
 [[site]]
 id = "perm.proc-grant-without-list"
-at = "src/cli/mod.rs::proc_grant_without_list"
+at = "src/cli/mod.rs::proc_grant_of_every_command"
 items = [
-  "src/cli/mod.rs::proc_grant_without_list",
+  "src/cli/mod.rs::proc_grant_of_every_command",
 ]
 keys = []
-decides = "allow grants Proc with no proc list: warning on every route, error under --profile critical"
+decides = "allow grants Proc and `proc = [\"*\"]` names every command: error under --profile critical. A granted Proc with no proc list is no longer this row's: the place gate refuses it on every route (ADR-0041 D2, cli/place_gate.rs::judge), where it was a warning"
 from = "declaration"
 unknown = "n.a."
 unknown_note = "an allow list with an unknown name returns Ok here (mod.rs:161) — refused by allowed_effects elsewhere"
 routes = { check = "runs (refuse only with --profile critical)", check_json = "skipped: check --json --profile critical never calls it #4815", check_effects = "skipped: #4815", run = "runs (warning)", build = "runs (warning)", test = "runs (warning)", bench = "runs (warning)", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.", mcp = "skipped: #4815", emit = "runs (warning)" }
-tests = ["tests/proc_category_test.rs::proc_without_a_command_list_warns_and_critical_refuses_it", "tests/decision_batch1a_test.rs::novel_proc_granted_without_a_list_is_refused_under_critical"]
+tests = ["tests/proc_category_test.rs::proc_without_a_command_list_is_refused_and_critical_refuses_every_command", "tests/decision_batch1a_test.rs::novel_proc_granted_for_every_command_is_refused_under_critical"]
 control_note = "NONE"
 issues = [4815]
 status = "UNSTAMPED"
 reasons = ["c2: unknown = n.a.: the decision has no unknown-item axis (it reads the set allowed_effects grants and whether `proc` is written, mod.rs:159-175); the judge requires `refuse`, so stamping needs a ruling (an n.a.-by-shape exception)"]
 note = "#4815 closed: check --json refuses under --profile critical (check.rs:397-398). The novel test's novel item is only the listed command (the control)."
-novel = "tests/decision_batch1a_test.rs::novel_proc_granted_without_a_list_is_refused_under_critical"
-control_test = "tests/decision_batch1a_test.rs::novel_proc_granted_without_a_list_is_refused_under_critical"
+novel = "tests/decision_batch1a_test.rs::novel_proc_granted_for_every_command_is_refused_under_critical"
+control_test = "tests/decision_batch1a_test.rs::novel_proc_granted_for_every_command_is_refused_under_critical"
 control_patch = "proofs/decision-controls/perm.proc-grant-without-list.patch"
 
 [[site]]
@@ -565,7 +567,7 @@ unknown = "refuse"
 unknown_note = "each spawning op calls allowed(); ALLOW is process-global (set by enforce_proc_allowlist), sibling of #4833 for multi-project test runs; native has no run-time bound (static gate only)"
 routes = { check = "n.a.", check_json = "n.a.", check_effects = "n.a.", run = "runs on --target wasm", build = "n.a.: a built module run under another host is unbounded", test = "runs on wasm lane", bench = "runs on wasm", native = "n.a.: static only", wasm = "runs", wasi = "n.a.: built artifact", component = "n.a.: built artifact", lsp = "n.a.", mcp = "n.a.", emit = "n.a." }
 tests = [
-  "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_no_key_bounds_nothing",
+  "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing",
 ]
 control_note = "NONE"
 issues = []
@@ -599,24 +601,24 @@ control_extra_seen = "24d171630f 2026-11-26 ds-2: base green, patched red (scrip
 
 [[site]]
 id = "effect.foreign-top"
-at = "crates/almide-codegen/src/pass_effect_inference.rs::declared_direct_effects"
+at = "crates/almide-codegen/src/pass_effect_inference.rs::foreign_code"
 items = [
-  "crates/almide-codegen/src/pass_effect_inference.rs::declared_direct_effects",
+  "crates/almide-codegen/src/pass_effect_inference.rs::foreign_code",
 ]
 keys = []
-decides = "an @extern fn, and an @inline_rust fn outside the stdlib, carries every category (⊤)"
+decides = "an @extern fn, and an @inline_rust fn outside the stdlib, is its package's foreign code: reaching it needs that package in `native`, and no list of kinds grants it (ADR-0041 D7; it carried every category before)"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "@extern and @inline_rust are declarations (pass_effect_inference.rs:53-58). `in_stdlib` (is_stdlib_module, :68-70) is the stdlib's own module by identity: no versioned_name (every dependency carries one) and a stdlib module name, which `import` always resolves to the bundled stdlib, never to a user file (resolve.rs:241-249). A new foreign-body attribute would have to be added to the compiler (an unknown attribute is E053, attr_vocab.rs:179)"
 routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: the LSP produces and runs no code and judges no capability (observed 2026-11-20, route matrix ds-2: the probe is not refused there)", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
-tests = ["crates/almide-codegen/src/pass_effect_inference.rs::an_extern_fn_is_every_category", "crates/almide-codegen/src/pass_effect_inference.rs::an_inline_rust_fn_outside_the_stdlib_is_every_category", "tests/inline_rust_authority_test.rs::a_granted_template_is_every_capability", "tests/effect_permissions_test.rs::a_plain_fn_extern_is_every_category", "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_every_category"]
+tests = ["crates/almide-codegen/src/pass_effect_inference.rs::an_extern_fn_is_its_packages_native_code", "crates/almide-codegen/src/pass_effect_inference.rs::an_inline_rust_fn_outside_the_stdlib_is_its_packages_native_code", "tests/inline_rust_authority_test.rs::an_ungranted_dependency_template_is_native_code", "tests/effect_permissions_test.rs::an_extern_fn_is_native_code_and_no_list_of_kinds_grants_it", "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants"]
 control_note = "security-by-construction.md row 17 (inline Rust): dropping the effect rule fails inline_rust_authority_test (exit 101)"
 issues = [4815]
 status = "STAMPED"
 reasons = []
 note = "#4815 closed (check --json / --effects run the whole-program gate). `from` reclassified mixed:declaration+name -> declaration: the stdlib test is module identity, not spelling — a judgment, confirm."
-novel = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_every_category"
-control_test = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_every_category"
+novel = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants"
+control_test = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants"
 control_patch = "proofs/decision-controls/effect.foreign-top.patch"
 probe = "tests/decision-probes/effect.foreign-top"
 control_seen = "ca8423c6b1 2026-11-20 ds-2: base green, patched red (scripts/run-decision-controls.sh); probe observed on every route inside and outside the project"
@@ -756,7 +758,7 @@ probe = "tests/decision-probes/pure.e092-reach"
 control_extra = "proofs/decision-controls/pure.e092-reach.testing-assert.patch"
 control_extra_test = "tests/decision_novel_test.rs::a_pure_fn_calling_a_testing_assertion_is_refused_4951"
 control_seen = "f7a5901aca 2026-11-26 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
-control_extra_seen = "24d171630f 2026-11-26 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
+control_extra_seen = "2c08d779c8 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the formatted declarations; before it 24d171630f 2026-11-26 ds-2"
 
 [[site]]
 id = "critical.profile-arming"
@@ -1236,7 +1238,7 @@ decides = "which public almide_rt_fs_* runtime fn gets which scope guard macro (
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the guard is read off the declaration's path mark (@fs_path / @fs_glob / @fs_temp / @fs_root / @fs_shm_dir, #4825); a reached call whose declaration carries an FS leaf (C-460) or a string-taking fs runtime fn that no mark guards refuses the scoped build (FsScope::new); a runtime fn that touches a file entry but whose declaration carries no FS leaf (and is not Proc) fails the gate every_file_touching_runtime_fn_declares_an_fs_category, which enumerates them from the runtime source"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["crates/almide-codegen/tests/fs_category_scope_test.rs::novel_an_fs_category_call_with_no_path_mark_is_refused", "crates/almide-codegen/src/fs_scope.rs::tests::every_file_touching_runtime_fn_declares_an_fs_category", "crates/almide-codegen/src/fs_scope.rs::tests::a_path_parameter_is_guarded_by_its_mark_not_its_name", "tests/fs_category_test.rs::a_call_that_reaches_a_file_needs_its_fs_leaf_on_every_route", "tests/fs_scope_test.rs::permissions_fs_bounds_every_fs_call_alike_on_both_targets"]
 control_note = "the FS leaf no longer makes a call judged (control_patch)"
 issues = [4825, 4831, 4833, 4816, 4843, 4916]
@@ -1244,7 +1246,7 @@ status = "STAMPED"
 note = "C-460 (almide/als#271): every call whose declaration carries an FS leaf is judged and must carry a path mark. fs_scope.rs fs_category_symbols_from / fs_scope_refusals. Route cells observed 2026-11-23 ds-2 with the shared probe (bench, test and emit now run: #4831, #4833, #4843 are no longer skips)."
 probe = "tests/decision-probes/fsscope.native-guard-map"
 stamp = "76dbf40d2f 2026-11-23"
-control_seen = "76dbf40d2f 2026-11-23 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut where fs_category_symbols_from reads the declarations; before it 76dbf40d2f 2026-11-23 ds-2"
 novel = "crates/almide-codegen/tests/fs_category_scope_test.rs::novel_an_fs_category_call_with_no_path_mark_is_refused"
 control_patch = "proofs/decision-controls/fsscope.native-guard-map.patch"
 control_test = "crates/almide-codegen/tests/fs_category_scope_test.rs::novel_an_fs_category_call_with_no_path_mark_is_refused"
@@ -1260,7 +1262,7 @@ decides = "which call sites in the user half of the emitted Rust are rewritten i
 from = "declaration"
 unknown = "refuse"
 unknown_note = "a guarded runtime fn named in the user half other than as a direct call or its own definition (a fn value, a cast, a map argument) is refused (wrap_fs_calls Err): the scope cannot judge a call it cannot see"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["crates/almide-codegen/tests/fs_category_scope_test.rs::novel_a_guarded_fn_named_as_a_value_refuses_the_scope", "crates/almide-codegen/src/fs_scope.rs::tests::scope_guards_do_not_rewrite_literals_comments_or_definitions", "tests/fs_scope_test.rs::scoped_calls_do_not_rewrite_host_names_inside_user_strings"]
 control_note = "a guarded fn named as a value is copied unwrapped again (control_patch)"
 issues = [4825]
@@ -1284,7 +1286,7 @@ decides = "whether a native program is built with the scope at all: no roots -> 
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the scope applies when the program reaches a guarded call or one the scope must judge (an FS-category call, a string-taking fs runtime fn; FsScope::applies_to), read off the declarations, not an identifier prefix; a judged call no mark guards then refuses the build"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["crates/almide-codegen/tests/fs_category_scope_test.rs::novel_every_fs_category_call_makes_the_scope_apply", "tests/fs_scope_test.rs::permissions_fs_bounds_every_fs_call_alike_on_both_targets", "tests/fs_scope_test.rs::almide_test_is_bounded_by_permissions_fs_on_both_targets", "tests/fs_scope_test.rs::unix_socket_paths_are_bounded_by_permissions_fs_on_both_targets"]
 control_note = "no call makes the scope apply (control_patch)"
 issues = [4831, 4833, 4816, 4832, 4843]
@@ -1308,7 +1310,7 @@ decides = "whether the certified v1 native render installs the scope: roots set 
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the certified native render installs the scope when the bodies or glue reach a call FsScope::applies_to names (read off the declarations: path marks and FS categories), and a judged call no mark guards is a wall (the build falls back to the v0 inject, which refuses it)"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["tests/fs_scope_test.rs::permissions_fs_bounds_every_fs_call_alike_on_both_targets", "src/compile_driver_native_tests.rs::checked_native_scope_bounds_reads_writes_and_predicates_before_artifact_binding", "crates/almide-codegen/tests/fs_category_scope_test.rs::novel_every_fs_category_call_makes_the_scope_apply"]
 control_note = "the certified render never installs the scope (control_patch): 7 of the 11 fs_scope_test tests go red"
 issues = [4825, 4832]
@@ -1338,7 +1340,7 @@ control_note = "tests/fs_scope_test.rs::almide_test_is_bounded_by_permissions_fs
 issues = [4829, 4816, 4833, 4831, 4815]
 status = "UNSTAMPED"
 reasons = ["c3: skipped bench native #4831, the native test batch #4833, emit #4843", "c2: no novel test", "c4: no control"]
-note = "Process-global SCOPE (host_fs_scope.rs:17). a wasm or wasi build of a project with [permissions] fs is refused now (build.rs:246-251, #4816), so its wasi cell is an n.a. candidate (VM). unknown was `allow` (parse failure); now `refuse` (failopen count -1). No evidence written (c3 open)."
+note = "Process-global SCOPE (host_fs_scope.rs:17). a wasm or wasi build of a project with [permissions] fs carries the place lists into the module, which judges each call itself (ADR-0041 D10; build.rs refuses only `[permissions.except]` fs and net there), so its wasi cell is n.a. for this host-side site. unknown was `allow` (parse failure); now `refuse` (failopen count -1). No evidence written (c3 open)."
 
 [[site]]
 id = "fsscope.platform-check"
@@ -1357,7 +1359,7 @@ control_note = "docs/roadmap/active/security-by-construction.md row 10: b421e260
 issues = [4815]
 status = "UNSTAMPED"
 reasons = ["c2: no novel test is possible on the CI platforms: FS_BENEATH_SUPPORTED is a cfg constant over target_os (fs_beneath_core.rs:59); needs a ruling (n.a.-by-shape) or a cross-target check build", "c4: no control a supported platform can turn red (the check cannot fail there)", "c3: check calls it only when allow / proc is written (check.rs:236): an fs-only manifest is not checked by check"]
-note = "fs_beneath_core.rs:59, 73-83. a wasm or wasi build of a project with [permissions] fs is refused now (build.rs:246-251, #4816), so its wasi cell is an n.a. candidate (VM)."
+note = "fs_beneath_core.rs:59, 73-83. a wasm or wasi build of a project with [permissions] fs carries the place lists into the module, which judges each call itself (ADR-0041 D10; build.rs refuses only `[permissions.except]` fs and net there), so its wasi cell is n.a. for this host-side site."
 
 [[site]]
 id = "fsscope.scoped-admits"
@@ -1365,9 +1367,10 @@ at = "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_admits"
 items = [
   "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_admits",
   "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused",
+  "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused_as",
 ]
 keys = [
-  "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused::S2::PermissionDenied",
+  "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused_as::S2::PermissionDenied",
 ]
 decides = "whether a run-time path, resolved by the OS (longest existing prefix, symlinks and .. resolved, rest lexical), lands under a granted root; predicates answer false, others the refusal"
 from = "reach"
@@ -1379,7 +1382,7 @@ control_note = "tests/fs_scope_test.rs::almide_test_is_bounded_by_permissions_fs
 issues = [4816, 4831, 4833]
 status = "UNSTAMPED"
 reasons = ["c3: skipped bench native #4831, emit #4843", "c2: no novel test file (batch 1a wrote none)", "c4: no control patch (the control_note names an existing test, not a patch)"]
-note = "fs_scoped_core.rs:114-126, 72-74. a wasm or wasi build of a project with [permissions] fs is refused now (build.rs:246-251, #4816), so its wasi cell is an n.a. candidate (VM). Evidence deferred until c3 can hold."
+note = "fs_scoped_core.rs:114-126, 72-74. a wasm or wasi build of a project with [permissions] fs carries the place lists into the module, which judges each call itself (ADR-0041 D10; build.rs refuses only `[permissions.except]` fs and net there), so its wasi cell is n.a. for this host-side site. Evidence deferred until c3 can hold."
 
 [[site]]
 id = "fsscope.beneath-walk"
@@ -1645,17 +1648,17 @@ id = "net.permissions-unknown-key"
 at = "src/project.rs::refuse_unknown_keys (MANIFEST_SCHEMA [permissions])"
 items = ["src/project.rs::refuse_unknown_keys", "src/project.rs::MANIFEST_SCHEMA"]
 keys = []
-decides = "an unknown [permissions] key (`net = []`, a misspelled `fs`) is refused before any command runs (#4851, now through the one MANIFEST_SCHEMA refusal), naming the keys [permissions] declares"
+decides = "an unknown [permissions] key (`network = []`, a misspelled `fs`) is refused before any command runs (#4851, now through the one MANIFEST_SCHEMA refusal), naming the keys [permissions] declares"
 from = "declaration"
 unknown = "refuse"
-unknown_note = "PERMISSION_KEYS (allow/proc/fs/native) is the [permissions] row of MANIFEST_SCHEMA; any other key, whatever its name, is refused. There is no run-time network address policy: sockets are bounded only by the Net.* capability category"
+unknown_note = "PERMISSION_KEYS (allow/proc/fs/native/of/test/net/env/kv/except) is the [permissions] row of MANIFEST_SCHEMA; any other key, whatever its name, is refused. `net`, `env` and `kv` are declared place lists since dialect epoch 18 (ADR-0041), so the probe writes `network`, a key no reader reads"
 routes = { check = "runs", check_json = "runs: the refusal is on stderr and the exit is 1 (no envelope)", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "runs: an error diagnostic on the document (project_refusal_for)", mcp = "runs", emit = "runs" }
 tests = ["tests/manifest_unknown_key_test.rs::novel_a_fresh_key_in_every_declared_section_is_refused", "tests/manifest_unknown_key_test.rs::a_misspelled_security_key_or_table_is_refused"]
 control_note = "[permissions] keys are accepted whatever their name (control_patch)"
 issues = [4851]
 status = "STAMPED"
 stamp = "107cc444da 2026-11-21"
-note = "A security-meaning key the tool does not know (`fs` misspelled as `fs_allow`, or a hoped-for `net`) used to warn, so the author believed a bound existed that was not enforced; #4851 refused it, and the 2026-11-21 ruling moved the refusal onto the one schema table."
+note = "A security-meaning key the tool does not know (`fs` misspelled as `fs_allow`, or `network` written for `net`) used to warn, so the author believed a bound existed that was not enforced; #4851 refused it, and the 2026-11-21 ruling moved the refusal onto the one schema table. `net` itself became a declared place list in dialect epoch 18 (ADR-0041)."
 probe = "tests/decision-probes/net.permissions-unknown-key"
 novel = "tests/manifest_unknown_key_test.rs::novel_a_fresh_key_in_every_declared_section_is_refused"
 control_patch = "proofs/decision-controls/net.permissions-unknown-key.patch"
@@ -1699,7 +1702,7 @@ from = "declaration"
 unknown = "refuse"
 unknown_note = "unknown op -> Err(\"unknown process op\"); ALLOW None (no proc key) admits every command"
 routes = { check = "n.a.", check_json = "n.a.", check_effects = "n.a.", run = "runs (--target wasm)", build = "n.a.: stock runtime refuses almide:process/spawn at load", test = "runs when the file's manifest has allow/proc (test_wasm.rs:455)", bench = "runs (wasm)", native = "n.a.: no run-time list (proc.native-no-runtime-list)", wasm = "runs", wasi = "n.a.", component = "unknown", lsp = "n.a.", mcp = "via almide_test", emit = "n.a." }
-tests = ["tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_no_key_bounds_nothing", "tests/proc_allowlist_test.rs::signalling_needs_kill_on_the_list"]
+tests = ["tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing", "tests/proc_allowlist_test.rs::signalling_needs_kill_on_the_list"]
 control_note = "NONE"
 issues = [4829]
 status = "UNSTAMPED"
@@ -1787,7 +1790,7 @@ items = [
   "src/cli/test_wasm.rs::WasmTestRunner::from_env",
 ]
 keys = []
-decides = "ALMIDE_TEST_WASM_RUNNER=wasmtime runs the wasm test lane on the wasmtime CLI; that lane preopens exactly the test file's [permissions] fs roots (wasmtime_fs_args with file_fs_scope, #4842), never `/`, so the fs scope bounds it as it bounds the embedded lane; any other value runs the embedded host"
+decides = "ALMIDE_TEST_WASM_RUNNER=wasmtime runs the wasm test lane on the wasmtime CLI; that lane preopens exactly the test file's [permissions] fs roots (wasmtime_fs_args with file_fs_scope, #4842), never `/`, so the fs scope bounds it as it bounds the embedded lane; a root listed for one kind only is preopened when the other kind is not granted (the runtime opens a directory for reading and writing alike), and a file whose project grants FS.read and FS.write with different places, or lists an fs exception, is not run on this lane and runs on native; any other value runs the embedded host"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "Stale draft (`--dir=/` on the CLI lane) superseded by #4842: test_wasm.rs passes file_fs_scope(test_file) to wasmtime_fs_args, which preopens only the granted roots, so a read outside them finds no preopen and is refused. An unrecognised switch value keeps the embedded host. The switch stays scope Tool (not held by the lock): the lane it selects is bounded instead. Out of this row: the stock artifact has no process spawn, and the CLI is not given network"
@@ -1796,13 +1799,13 @@ tests = ["tests/fs_scope_routes_test.rs::the_wasmtime_test_runner_is_bounded_by_
 control_note = "NONE"
 issues = [4842]
 status = "STAMPED"
-note = "env.rs:241 (Tool); test_wasm.rs:276-281 from_env, :631-633 the CLI lane (wasmtime_fs_args with file_fs_scope); run.rs:652-658 preopens exactly the granted roots under a scope (#4842). Before #4842 the lane preopened `/` (secaudit P7)."
+note = "env.rs:241 (Tool); test_wasm.rs:276-281 from_env, :631-633 the CLI lane (wasmtime_fs_args with file_fs_scope); run.rs::wasmtime_fs_args preopens exactly the granted roots under a scope (#4842). Before #4842 the lane preopened `/` (secaudit P7). ADR-0041 D14 (2026-12-07): a project that only reads writes `fs = { read = [..] }`, and the lane was handed the encoded one-kind entry as a directory name; wasmtime_fs_args now takes which of FS.read and FS.write the file's tables grant (test_wasm.rs::file_fs_kinds) and refuses the lists the runtime cannot hold (tests/fs_scope_routes_test.rs::the_wasmtime_test_runner_is_bounded_by_the_fs_scope)."
 probe = "tests/decision-probes/env.test-wasm-runner"
 novel = "tests/decision_wasmtime_lane_novel_test.rs::novel_the_wasmtime_lane_refuses_a_read_outside_a_fresh_grant"
 control_patch = "proofs/decision-controls/env.test-wasm-runner.patch"
 control_test = "tests/decision_wasmtime_lane_novel_test.rs::novel_the_wasmtime_lane_refuses_a_read_outside_a_fresh_grant"
 stamp = "9894977bda 2026-11-21"
-control_seen = "9894977bda 2026-11-21 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for the kinds wasmtime_fs_args takes; before it 9894977bda 2026-11-21 ds-2"
 
 [[site]]
 id = "env.run-project-dir"
@@ -3049,9 +3052,9 @@ control_note = "row 25 (2026-10-26): resolve_cached_deps online -> lsp_didopen_n
 issues = []
 status = "UNSTAMPED"
 reasons = ["c3:the probe cannot hold a fetchable git source, so a route that fetched looks like one that did not; from outside the project MCP does not read the dependency at all (#4830 shape). Control verified (control_seen)"]
-note = "Offline mode takes fetch_dep_in_chain's (None, true) ref path (project_fetch.rs:518-520), so no ls-remote runs. Option-shaped git sources (#4810) are not run in this mode because populate_cache_dir refuses before the clone closure. bugs-final: unchanged."
+note = "Offline mode takes fetch_dep_in_chain's (None, true) ref path (project_fetch.rs:518-520), so no ls-remote runs. Option-shaped git sources (#4810) are not run in this mode because populate_cache_dir refuses before the clone closure. bugs-final: unchanged. ADR-0041 D12 (2026-12-07): parsing a file installs the place lists of its project, which resolves its dependencies, so `almide fmt` and `almide query outline/doc/stdlib` fetched and wrote the lock; they and `almide lsp` set this mode for the process where the command is dispatched (dispatch.rs → cli::only_look → project_fetch::set_cache_only) and install no place lists (tests/ide_cache_only_test.rs::fmt_never_fetches_or_writes_the_lock)."
 draft = "STAMPABLE"
-control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for the process-wide mode; before it 3ac0714c94 2026-11-19 ds-1"
 
 [[site]]
 id = "native.grant-survey"

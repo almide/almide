@@ -71,7 +71,7 @@ fn module_source(collide: &str) -> String {
 
 /// Lay the cell out in `shape`; returns the directory to run in.
 fn lay_out(root: &Path, shape: &str, module: &str, collide: &str) -> std::path::PathBuf {
-    let pkg_toml = "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n";
+    let pkg_toml = "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
     let calls = format!("(if {module}.build(true) then \"ok\" else \"no\")");
     let number = format!("int.to_string({module}.{collide}(41))");
     if shape == "in-package" {
@@ -91,7 +91,7 @@ fn lay_out(root: &Path, shape: &str, module: &str, collide: &str) -> std::path::
         &dep.join("src/mod.almd"),
         &format!("import self.{module}\n\nfn run() -> String = {calls} + \"\\n\" + {number}\n"),
     );
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncellpkg = { path = \"../cellpkg\" }\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncellpkg = { path = \"../cellpkg\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&app.join("src/main.almd"), "import cellpkg\n\neffect fn main() -> Unit = {\n  println(cellpkg.run())\n}\n");
     app
 }

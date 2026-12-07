@@ -233,7 +233,7 @@ fn an_ssh_source_runs_one_ssh_with_typed_argv() {
     for d in [&bin, &repo.join("src"), &app.join("src"), &home] {
         std::fs::create_dir_all(d).unwrap();
     }
-    std::fs::write(repo.join("almide.toml"), "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(repo.join("almide.toml"), "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(repo.join("src/mod.almd"), "fn word() -> String = \"over-ssh\"\n").unwrap();
     let git = |args: &[&str]| {
         let o = std::process::Command::new("git")
@@ -275,7 +275,7 @@ fn an_ssh_source_runs_one_ssh_with_typed_argv() {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::write(
             app.join("almide.toml"),
-            format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[trust]\nowners = [\"git.example.org/team\"]\n\n[dependencies]\nlib = {{ git = \"{written}\", tag = \"v0.1.0\" }}\n"),
+            format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[trust]\nowners = [\"git.example.org/team\"]\n\n[dependencies]\nlib = {{ git = \"{written}\", tag = \"v0.1.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
         )
         .unwrap();
         let o = std::process::Command::new(env!("CARGO_BIN_EXE_almide"))

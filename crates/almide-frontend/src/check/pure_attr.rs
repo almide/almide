@@ -507,6 +507,9 @@ impl Checker {
             PurityCallee::Stdlib(m, f) => {
                 let cats = almide_ir::effect::stdlib_call_effect(m.as_str(), f.as_str());
                 let names: Vec<&str> = cats.iter().map(|e| e.name()).collect();
+                if cats.is_empty() && almide_ir::effect::stdlib_fn_halts(m.as_str(), f.as_str()) {
+                    return Some((format!("{m}.{f}"), "ends the program when it fails".to_string()));
+                }
                 (!cats.is_empty()).then(|| (format!("{m}.{f}"), format!("has the {} effect", names.join(", "))))
             }
             PurityCallee::User(k) if self.env.extern_fns.contains(k) => {

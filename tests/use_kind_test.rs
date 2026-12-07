@@ -325,7 +325,7 @@ fn a_cross_module_mirror_is_read_optimistically_so_the_ascent_never_descends() {
     let mt = param(&mut vt, "t", record_ty());
     let show = func("Tok.show", vec![mt.clone()], member(var(mt.var, record_ty()), "n", Ty::Int));
     let module = IrModule {
-        name: sym("m"), versioned_name: None, type_decls: vec![record_decl("Tok")], functions: vec![show],
+        name: sym("m"), versioned_name: None, package: None, type_decls: vec![record_decl("Tok")], functions: vec![show],
         top_lets: vec![], var_table: VarTable::new(), exports: vec![], imports: vec![],
     };
     let program = IrProgram { functions: vec![use_fn], modules: vec![module], var_table: vt, ..Default::default() };

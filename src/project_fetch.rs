@@ -254,11 +254,17 @@ thread_local! {
     static OFFLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+static CACHE_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_cache_only(on: bool) {
+    CACHE_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn offline() -> bool {
     // `ALMIDE_DEPS_CACHE_ONLY` is the same mode for a whole process tree:
     // `almide mcp` sets it on every tool child, whose own children (the
     // `survive` legs, a test worker) inherit it (#4179).
-    OFFLINE.with(|o| o.get()) || almide_base::env::flag("ALMIDE_DEPS_CACHE_ONLY")
+    OFFLINE.with(|o| o.get()) || CACHE_ONLY.load(std::sync::atomic::Ordering::Relaxed) || almide_base::env::flag("ALMIDE_DEPS_CACHE_ONLY")
 }
 
 /// Restores the previous offline state when dropped.

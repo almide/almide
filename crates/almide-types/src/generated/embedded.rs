@@ -5358,6 +5358,7 @@ effect fn args() -> List[String] = _
 
 /// Value of name, or none if unset.
 @intrinsic("almide_rt_env_get")
+@env_name(name)
 effect fn get(name: String) -> String? = _
 
 
@@ -5400,6 +5401,7 @@ local fn __set_refusal(name: String, value: String) -> String? =
 @ordered
 @intrinsic("almide_rt_env___set")
 @category("Env.write")
+@env_name(name)
 effect fn __set(name: String, value: String) -> Unit = _
 
 /// Removes name for this process and later spawns; ok if unset; err if name is empty or holds `=` or NUL.
@@ -5415,7 +5417,37 @@ effect fn remove(name: String) -> Result[Unit, String] = match __set_refusal(nam
 
 /// Every environment variable of this process, keyed and ordered by name.
 /// Holds secrets as plain values: read a credential by name with `env.secret` instead.
+@placed_by(__place_vars)
 effect fn vars() -> Map[String, String] = __vars_of(__environ())
+
+effect fn __place_vars(grant: String) -> Map[String, String] = __vars_of(__place_kept(grant, __environ()))
+
+effect fn __place_environ(grant: String) -> List[String] = __place_kept(grant, __environ())
+
+local fn __place_kept(grant: String, entries: List[String]) -> List[String] = entries |> list.filter((entry) => __place_refusal(grant, "env.vars", __vars_step(entry).0) == "")
+
+@category
+fn __place_refusal(grant: String, call: String, name: String) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let shown = call + "(\"" + string.__err_text(name) + "\"): `" + string.__err_text(name) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", name) then shown + " is excepted by [permissions.except] env"
+  else if not __place_admitted(list.get(sections, 1) ?? "", name) then shown + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] env"
+  else if not __place_admitted(list.get(sections, 0) ?? "", name) then shown + " is not in [permissions] env"
+  else ""
+}
+
+local fn __place_admitted(listed: String, name: String) -> Bool = listed == "*" or __place_listed(
+  listed,
+  name,
+)
+
+local fn __place_listed(listed: String, name: String) -> Bool = listed != "" and (string.split(
+  listed,
+  "\u{1f}",
+) |> list.contains(name))
 
 
 local fn __vars_of(entries: List[String]) -> Map[String, String] = entries |> list.filter((entry) => string.contains(entry, "=")) |> list.map(__vars_step) |> list.sort_by(__vars_name) |> map.from_list |> map.filter(__vars_kept)
@@ -5439,6 +5471,7 @@ local fn __vars_kept(entry: (String, String)) -> Bool = entry.1 != "\u{0}"
 
 
 @intrinsic("almide_rt_env___environ")
+@placed_by(__place_environ)
 effect fn __environ() -> List[String] = _
 
 /// Absolute current directory; err if unreadable.
@@ -7736,6 +7769,8 @@ pub const SRC_FS: &str = r#"
 
 
 
+import env
+
 /// Path metadata; modified is Unix seconds.
 type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
 
@@ -7923,6 +7958,7 @@ effect fn is_file(path: String) -> Bool = _
 @ordered
 @intrinsic("almide_rt_fs_copy")
 @fs_path(src, dst)
+@fs_reads(src)
 @category("FS.read", "FS.write")
 effect fn copy(src: String, dst: String) -> Result[Unit, String] = _
 
@@ -8072,12 +8108,14 @@ effect fn __root_write_text(at: String, content: String) -> Result[Unit, String]
 effect fn __root_remove(at: String) -> Result[Unit, String] = _
 
 /// read_text of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_read_text(root: FsRoot, path: String) -> Result[String, String] = __root_answer(
   __root_read_text(__root_at(root, path)!),
   path,
 )
 
 /// read_bytes of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_read_bytes(root: FsRoot, path: String) -> Result[Bytes, String] = __root_answer(
   __root_read_bytes(__root_at(root, path)!),
   path,
@@ -8086,18 +8124,21 @@ effect fn root_read_bytes(root: FsRoot, path: String) -> Result[Bytes, String] =
 /// write of content to path inside root; err if it escapes.
 @ordered
 @category("FS.write")
+@fs_rooted(root, path)
 effect fn root_write_text(root: FsRoot, path: String, content: String) -> Result[Unit, String] = __root_answer(
   __root_write_text(__root_at(root, path)!, content),
   path,
 )
 
 /// list_dir of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_list_dir(root: FsRoot, path: String) -> Result[List[String], String] = __root_answer(
   __root_list_dir(__root_at(root, path)!),
   path,
 )
 
 /// exists of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_exists(root: FsRoot, path: String) -> Result[Bool, String] = match __root_answer(
   __root_exists(__root_at(root, path)!),
   path,
@@ -8109,10 +8150,225 @@ effect fn root_exists(root: FsRoot, path: String) -> Result[Bool, String] = matc
 /// remove of path inside root; err if it escapes.
 @ordered
 @category("FS.write")
+@fs_rooted(root, path)
 effect fn root_remove(root: FsRoot, path: String) -> Result[Unit, String] = __root_answer(
   __root_remove(__root_at(root, path)!),
   path,
 )
+
+@place_judge(fs_path)
+@category("FS.read")
+local effect fn __place_refusal(grant: String, call: String, path: String) -> String = __place_judged(
+  grant,
+  call,
+  path,
+  path,
+  ["."],
+)!
+
+@place_judge(fs_path, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_cwd(grant: String, call: String, path: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  path,
+  path,
+)!
+
+@place_judge(fs_glob)
+@category("FS.read")
+local effect fn __place_refusal_glob(grant: String, call: String, pattern: String) -> String = __place_judged(
+  grant,
+  call,
+  pattern,
+  __place_glob_base(pattern),
+  ["."],
+)!
+
+@place_judge(fs_glob, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_glob_cwd(grant: String, call: String, pattern: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  pattern,
+  __place_glob_base(pattern),
+)!
+
+@place_judge(fs_temp)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_temp(grant: String, call: String, prefix: String) -> String = {
+  let made = fs.temp_dir() + "/" + prefix
+  __place_judged(grant, call, made, made, ["."])!
+}
+
+@place_judge(fs_temp, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_temp_cwd(grant: String, call: String, prefix: String) -> String = {
+  let made = fs.temp_dir() + "/" + prefix
+  __place_judged_cwd(grant, call, made, made)!
+}
+
+@place_judge(fs_rooted, pair)
+@category("FS.read")
+local effect fn __place_refusal_rooted(grant: String, call: String, root: FsRoot, path: String) -> String = match __root_segments(path) {
+  none => "",
+  some(segs) => __place_judged(grant, call, path, list.join([__root_dir(root)] + segs, "/"), ["."])!,
+}
+
+@place_judge(fs_rooted, pair, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_rooted_cwd(grant: String, call: String, root: FsRoot, path: String) -> String = match __root_segments(path) {
+  none => "",
+  some(segs) => __place_judged_cwd(grant, call, path, list.join([__root_dir(root)] + segs, "/"))!,
+}
+
+@place_judge(fs_root)
+@category("FS.read")
+local effect fn __place_refusal_root_at(grant: String, call: String, at: String) -> String = __place_judged(
+  grant,
+  call,
+  __place_root_shown(at),
+  __place_root_path(at),
+  ["."],
+)!
+
+@place_judge(fs_root, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_root_at_cwd(grant: String, call: String, at: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  __place_root_shown(at),
+  __place_root_path(at),
+)!
+
+local fn __place_root_shown(at: String) -> String = list.get(string.split(at, "\u{0}"), 1) ?? ""
+
+local fn __place_root_path(at: String) -> String = {
+  let parts = string.split(at, "\u{0}")
+  let dir = list.get(parts, 0) ?? ""
+  let rel = list.get(parts, 1) ?? ""
+  if rel == "" then dir else dir + "/" + rel
+}
+
+local fn __place_head(call: String, shown: String) -> String = call + "(\"" + shown + "\"): `" + shown + "` "
+
+local fn __place_glob_base(pattern: String) -> String = {
+  let plain = string.split(pattern, "/") |> list.take_while((seg) => not (string.contains(seg, "*") or string.contains(seg, "?") or string.contains(seg, "[")))
+  let base = list.join(plain, "/")
+  if base != "" then base
+  else if string.starts_with(pattern, "/") then "/"
+  else "."
+}
+
+@category("FS.read", "Env.read")
+local effect fn __place_judged_cwd(grant: String, call: String, shown: String, path: String) -> String = match env.cwd() {
+  err(_) => __place_head(call, shown) + "cannot be placed: the working directory cannot be read",
+  ok(cwd) => if string.starts_with(cwd, "/") and not string.contains(cwd, "\\") then __place_judged(
+    grant,
+    call,
+    shown,
+    path,
+    ["/"] + __place_names(cwd),
+  )!
+  else __place_head(call, shown) + "cannot be placed: the working directory is not written with `/`",
+}
+
+@category("FS.read")
+local effect fn __place_judged(grant: String, call: String, shown: String, path: String, base: List[String]) -> String = {
+  let parts = string.split(grant, "\u{1e}")
+  let head = __place_head(call, shown)
+  let kind = list.get(parts, 4) ?? "fs"
+  match __place_of(base, path) {
+    err(why) => head + why,
+    ok(at) => {
+      let own = __place_side(
+        head,
+        "[" + (list.get(parts, 3) ?? "permissions") + "] " + kind,
+        list.get(parts, 1) ?? "*",
+        base,
+        at,
+      )!
+      if own != "" then own
+      else __place_side(head, "[permissions] " + kind, list.get(parts, 0) ?? "*", base, at)!
+    },
+  }
+}
+
+local fn __place_of(base: List[String], path: String) -> Result[List[String], String] =
+  if string.contains(path, "\\") or string.contains(path, "\u{0}") then err("holds a character that is not read as part of a path here")
+  else if __place_steps_back(string.split(path, "/")) then err("holds a `..` after a name, which is not read here")
+  else ok(__place_entry(base, path))
+
+local fn __place_entry(base: List[String], path: String) -> List[String] = {
+  let from: List[String] = if string.starts_with(path, "/") then ["/"]
+  else base
+  __place_stack(from, string.split(path, "/"))
+}
+
+local fn __place_text(names: List[String]) -> String = match list.get(names, 0) ?? "." {
+  "/" => "/" + list.join(list.drop(names, 1), "/"),
+  _ => list.join(names, "/"),
+}
+
+local fn __place_names(path: String) -> List[String] = string.split(path, "/") |> list.filter((seg) => seg != "")
+
+local fn __place_steps_back(segs: List[String]) -> Bool = {
+  let state = segs |> list.fold(
+    0,
+    (seen, seg) => match seg {
+      "" => seen,
+      "." => seen,
+      ".." => if seen == 0 then 0 else 2,
+      _ => if seen == 2 then 2 else 1,
+    },
+  )
+  state == 2
+}
+
+local fn __place_stack(base: List[String], segs: List[String]) -> List[String] = {
+  var stack = base
+  for seg in segs {
+    match seg {
+      "" => (),
+      "." => (),
+      ".." => {
+        stack = __place_up(stack)
+      },
+      _ => list.push(stack, seg),
+    }
+  }
+  stack
+}
+
+local fn __place_up(stack: List[String]) -> List[String] =
+  if list.len(stack) > 1 then list.take(stack, list.len(stack) - 1)
+  else match list.get(stack, 0) ?? "/" {
+    "/" => stack,
+    "." => [".."],
+    above => [above + "/.."],
+  }
+
+@category("FS.read")
+local effect fn __place_side(head: String, table: String, items: String, base: List[String], at: List[String]) -> String =
+  if items == "*" then ""
+  else {
+    let dirs = string.split(items, "\u{1f}") |> list.filter((entry) => entry != "") |> list.map((entry) => __place_entry(base, entry))
+    match dirs |> list.find((dir) => list.take(at, list.len(dir)) == dir) {
+      none => head + "is not in " + table,
+      some(dir) => {
+        let link = __place_link(at, list.len(dir))!
+        if link == "" then "" else head + "passes the link `" + link + "`, which is not followed under " + table
+      },
+    }
+  }
+
+@category("FS.read")
+local effect fn __place_link(names: List[String], k: Int) -> Result[String, String] = {
+  let here = __place_text(list.take(names, k))
+  if k > 1 and fs.is_symlink(here) then ok(here)
+  else if k >= list.len(names) or not fs.exists(here) then ok("")
+  else __place_link(names, k + 1)
+}
 "#;
 pub const SRC_FS_APPEND: &str = r#"
 
@@ -10372,7 +10628,7 @@ fn __safe_html_media_type(h: SafeHtml) -> String = "text/html; charset=utf-8"
 
 fn __safe_html_to_bytes(h: SafeHtml) -> Bytes = bytes.from_string(to_string(h))
 "##;
-pub const SRC_HTTP: &str = r#"
+pub const SRC_HTTP: &str = r##"
 
 
 
@@ -10708,6 +10964,7 @@ fn query_params(req: HttpRequest) -> Result[List[(String, String)], String] = ma
 
 /// Body even for a 404; err only on transport.
 @intrinsic("almide_http_get")
+@net_url(url)
 effect fn get(url: String) -> Result[String, String] = _
 
 /// Reply body for any method; any status is ok.
@@ -10721,14 +10978,17 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
 
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
+@net_url(url)
 effect fn __request(method: String, url: String, body: String, flat: List[String]) -> Result[String, String] = _
 
 /// Whole reply, 404 included; redirects not followed.
 @intrinsic("almide_http_get_response")
+@net_url(url)
 effect fn get_response(url: String) -> Result[HttpResponse, String] = _
 
 /// Sends req to the URL its target names; the whole reply, any status; redirects not followed.
 @category("Net.fetch")
+@placed_by(__place_send)
 effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__request_response(
   http.method(req),
   http.path(req),
@@ -10740,6 +11000,7 @@ effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__reques
 
 @intrinsic("almide_http_request_response")
 @borrow_ref(flat)
+@net_url(url)
 effect fn __request_response(method: String, url: String, body: Bytes, flat: List[String]) -> Result[HttpResponse, String] = _
 
 
@@ -10763,6 +11024,7 @@ type HttpLimits = { total_ms: Int, idle_ms: Int }
 
 /// Begins sending req; returns at once with a handle.
 @category("Net.fetch")
+@placed_by(__place_start)
 effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String] = __call_start(
   http.method(req),
   http.path(req),
@@ -10774,7 +11036,135 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
 
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
+@net_url(url)
 effect fn __call_start(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = _
+
+effect fn __place_send(grant: String, req: HttpRequest) -> Result[HttpResponse, String] = {
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.send", url)
+  if refusal == "" then send(http.__with_path(req, __place_with(grant, url)))
+  else err(refusal)
+}
+
+effect fn __place_start(grant: String, req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String] = {
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.start", url)
+  if refusal == "" then start(http.__with_path(req, __place_with(grant, url)), limits)
+  else err(refusal)
+}
+
+@category
+fn __place_with(grant: String, url: String) -> String = {
+  let excepted = list.get(string.split(grant, "\u{1e}"), 2) ?? ""
+  if excepted == "" then url
+  else url + "\u{1e}" + excepted
+}
+
+@category
+fn __place_refusal(grant: String, call: String, url: String) -> String = {
+  let shown = call + "(\"" + string.__err_text(url) + "\")"
+  let (host, port) = __place_authority(url)
+  if host == "" then shown + ": the url is not one [permissions] net can read: write scheme://host[:port]/… with no user part"
+  else __place_judged(grant, shown, host, port)
+}
+
+local fn __place_authority(url: String) -> (String, Int) = match string.index_of(url, "://") {
+  none => ("", -2),
+  some(i) => {
+    let default = __place_scheme_port(string.to_lower(string.slice(url, 0, i)))
+    let authority = __place_cut(
+      __place_cut(__place_cut(string.slice(url, i + 3, string.len(url)), "/"), "?"),
+      "#",
+    )
+    let (host, port) = __place_entry(string.to_lower(authority))
+    if default < 0 or host == "" or port == -2 or not __place_host_text(host, 0) then ("", -2)
+    else if string.contains(host, ":") and not string.starts_with(authority, "[") then ("", -2)
+    else (host, if port == -1 then default else port)
+  },
+}
+
+local fn __place_scheme_port(scheme: String) -> Int = match scheme {
+  "https" => 443,
+  "wss" => 443,
+  "http" => 80,
+  "ws" => 80,
+  _ => -1,
+}
+
+local fn __place_cut(s: String, stop: String) -> String = match string.index_of(s, stop) {
+  some(i) => string.slice(s, 0, i),
+  none => s,
+}
+
+local fn __place_host_text(host: String, i: Int) -> Bool =
+  if i >= string.len(host) then true
+  else if not string.contains(
+    "abcdefghijklmnopqrstuvwxyz0123456789.-_:",
+    string.slice(host, i, i + 1),
+  ) then false
+  else __place_host_text(host, i + 1)
+
+local fn __place_digits(text: String, i: Int) -> Bool =
+  if i >= string.len(text) then text != ""
+  else if not string.contains("0123456789", string.slice(text, i, i + 1)) then false
+  else __place_digits(text, i + 1)
+
+local fn __place_judged(grant: String, shown: String, host: String, port: Int) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let place = "`" + host + ":" + int.to_string(port) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
+  else ""
+}
+
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(
+  listed,
+  host,
+  port,
+)
+
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool = listed != "" and __place_any(
+  string.split(listed, "\u{1f}"),
+  0,
+  host,
+  port,
+)
+
+local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
+  if i >= list.len(entries) then false
+  else if __place_covers(list.get(entries, i) ?? "", host, port) then true
+  else __place_any(entries, i + 1, host, port)
+
+local fn __place_covers(entry: String, host: String, port: Int) -> Bool = {
+  let (named, at) = __place_entry(string.to_lower(entry))
+  named == host and at != -2 and (at == -1 or at == port)
+}
+
+local fn __place_entry(entry: String) -> (String, Int) =
+  if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
+    some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
+    none => ("", -2),
+  } else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(
+      entry,
+      0,
+      colon,
+    ), __place_port(string.slice(entry, colon, string.len(entry))))
+    else (entry, -1),
+    none => (entry, -1),
+  }
+
+local fn __place_port(tail: String) -> Int =
+  if tail == "" then -1
+  else if string.starts_with(tail, ":") and __place_digits(
+    string.slice(tail, 1, string.len(tail)),
+    0,
+  ) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
+  else -2
 
 /// Never blocks: none while running, then the result.
 @intrinsic("almide_http_call_poll")
@@ -11183,7 +11573,7 @@ fn decode_json[T: Decode](req: HttpRequest) -> Result[T, HttpResponse] = match j
   },
   err(e) => err(http.response(400, "Bad Request: the body is not JSON (" + e + ")")),
 }
-"#;
+"##;
 pub const SRC_HTTP_CALL: &str = r#"
 
 
@@ -29708,6 +30098,105 @@ effect fn __tcp_listener_close(h: TcpListener) -> Result[Unit, String] = net.__o
 
 effect fn __udp_socket_close(h: UdpSocket) -> Result[Unit, String] = net.__os_udp_close(__udp(h))
 
+@category
+fn __place_refusal(grant: String, call: String, host: String) -> String = __place_refusal_at(
+  grant,
+  call,
+  host,
+  -1,
+)
+
+@category
+fn __place_refusal_at(grant: String, call: String, host: String, port: Int) -> String = {
+  let named = string.to_lower(__place_bare(host))
+  let shown = call + "(\"" + string.__err_text(host) + "\"" + (if port < 0 then "" else ", " + int.to_string(port)) + ")"
+  if named == "" or not __place_host_text(named, 0) then shown + ": the host is not one [permissions] net can read: write a name or an address"
+  else __place_judged(grant, shown, named, port)
+}
+
+@category
+fn __place_with(grant: String, host: String) -> String = {
+  let excepted = list.get(string.split(grant, "\u{1e}"), 2) ?? ""
+  if excepted == "" then host
+  else host + "\u{1e}" + excepted
+}
+
+local fn __place_bare(host: String) -> String =
+  if string.starts_with(host, "[") and string.ends_with(host, "]") then string.slice(
+    host,
+    1,
+    string.len(host) - 1,
+  )
+  else host
+
+local fn __place_host_text(host: String, i: Int) -> Bool =
+  if i >= string.len(host) then true
+  else if not string.contains(
+    "abcdefghijklmnopqrstuvwxyz0123456789.-_:",
+    string.slice(host, i, i + 1),
+  ) then false
+  else __place_host_text(host, i + 1)
+
+local fn __place_digits(text: String, i: Int) -> Bool =
+  if i >= string.len(text) then text != ""
+  else if not string.contains("0123456789", string.slice(text, i, i + 1)) then false
+  else __place_digits(text, i + 1)
+
+local fn __place_judged(grant: String, shown: String, host: String, port: Int) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let place = "`" + host + (if port < 0 then "" else ":" + int.to_string(port)) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
+  else ""
+}
+
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(
+  listed,
+  host,
+  port,
+)
+
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool = listed != "" and __place_any(
+  string.split(listed, "\u{1f}"),
+  0,
+  host,
+  port,
+)
+
+local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
+  if i >= list.len(entries) then false
+  else if __place_covers(list.get(entries, i) ?? "", host, port) then true
+  else __place_any(entries, i + 1, host, port)
+
+local fn __place_covers(entry: String, host: String, port: Int) -> Bool = {
+  let lower = string.to_lower(entry)
+  let (named, at) = __place_entry(lower)
+  named == host and at != -2 and (at == -1 or port < 0 or at == port)
+}
+
+local fn __place_entry(entry: String) -> (String, Int) =
+  if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
+    some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
+    none => (entry, -1),
+  } else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(
+      entry,
+      0,
+      colon,
+    ), __place_port(string.slice(entry, colon, string.len(entry))))
+    else (entry, -1),
+    none => (entry, -1),
+  }
+
+local fn __place_port(tail: String) -> Int =
+  if string.starts_with(tail, ":") and __place_digits(string.slice(tail, 1, string.len(tail)), 0) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
+  else if tail == "" then -1
+  else -2
+
 local fn __tcp(s: TcpStream) -> Int = match s {
   TcpStream(n) => n
 }
@@ -29798,6 +30287,7 @@ local fn __zero_run(gs: List[Int], i: Int, cs: Int, cl: Int, bs: Int, bl: Int) -
 
 @intrinsic("almide_rt_net___os_tcp_connect")
 @category("Net.fetch")
+@net_host(host, port)
 effect fn __os_tcp_connect(host: String, port: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_read")
@@ -29844,6 +30334,7 @@ effect fn __os_udp_bind(host: String, port: Int) -> Result[Int, String] = _
 effect fn __os_udp_local_port(sock: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_udp_send_to")
+@net_host(host, port)
 effect fn __os_udp_send_to(sock: Int, data: Bytes, host: String, port: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_udp_recv_from")
@@ -29854,6 +30345,7 @@ effect fn __os_udp_close(sock: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_lookup_host")
 @category("Net.fetch")
+@net_host(host)
 effect fn __os_lookup_host(host: String) -> Result[List[String], String] = _
 "#;
 pub const SRC_NET_WASM: &str = r#"
@@ -41176,7 +41668,8 @@ pub const SRC_TESTING: &str = r#"
 
 
 /// Fails unless f, run alone in a child, aborts with text containing expected.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_aborts[A](expected: String, f: () -> A) -> Unit = panic("testing.assert_aborts runs only as a direct call in a test block (E099)")
 
 
@@ -41228,7 +41721,8 @@ local fn child_section(name: String, text: String) -> String = {
 }
 
 
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn __assert_aborts_check(expected: String, child: List[String], line: Int) -> Unit = {
   let status = int.parse(list.get(child, 0) ?? "-1") ?? -1
   let stdout = list.get(child, 1) ?? ""
@@ -41244,12 +41738,14 @@ fn __assert_aborts_check(expected: String, child: List[String], line: Int) -> Un
 }
 
 /// Fails unless needle is in haystack; "" passes.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_contains")
 fn assert_contains(haystack: String, needle: String) -> Unit = _
 
 /// Fails unless abs(a - b) < tolerance (strict).
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_approx")
 fn assert_approx(a: Float, b: Float, tolerance: Float) -> Unit = _
 
@@ -41258,33 +41754,39 @@ fn assert_approx(a: Float, b: Float, tolerance: Float) -> Unit = _
 
 
 /// Fails unless a > b; equal fails.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_gt[A](a: A, b: A) -> Unit = if a > b then () else panic("assert_gt failed")
 
 /// Fails unless a < b; equal fails.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_lt[A](a: A, b: A) -> Unit = if a < b then () else panic("assert_lt failed")
 
 /// Fails when o is none.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_some")
 @borrow_ref(o)
 fn assert_some[A](o: A?) -> Unit = _
 
 /// Fails when r is an err.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_ok")
 @borrow_ref(r)
 fn assert_ok[A, B](r: Result[A, B]) -> Unit = _
 
 /// Fails when o is some.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_none")
 @borrow_ref(o)
 fn assert_none[A](o: A?) -> Unit = _
 
 /// Fails when r is ok.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_err")
 @borrow_ref(r)
 fn assert_err[A, B](r: Result[A, B]) -> Unit = _
@@ -41297,7 +41799,8 @@ fn assert_err[A, B](r: Result[A, B]) -> Unit = _
 
 
 /// Fails unless actual == expected; --update-snapshots rewrites.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_snapshot(actual: String, expected: String) -> Unit = if actual == expected then ()
 else panic("snapshot mismatch\n  expected: ${expected}\n  found: ${actual}")
 "#;

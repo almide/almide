@@ -828,6 +828,7 @@ mod tests {
         IrModule {
             name: sym(name),
             versioned_name: None,
+            package: None,
             type_decls: vec![],
             functions: fns,
             top_lets: vec![],

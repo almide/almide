@@ -9,3 +9,7 @@ version = "0.1.0"
 [native-deps]
 wasmtime = "47.0.3"
 wasmtime-wasi = { version = "47.0.3", features = ["p3"] }
+
+[permissions]
+allow = ["IO.stdout"]
+native = ["."]

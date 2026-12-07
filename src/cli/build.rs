@@ -243,10 +243,14 @@ pub fn cmd_build(args: BuildArgs) {
     // the native build embeds in `main`. A `.wasm` module built for another
     // host carries no scope (the host chooses its preopens), so the key is
     // refused here rather than shipped unenforced.
-    if is_wasm && crate::project::permissions_project_for(file).is_some_and(|p| p.fs_allow.is_some()) {
-        err("error: [permissions] fs cannot be carried into a wasm module: the host that runs it chooses the directories it may touch");
-        err("  hint: run it with `almide run --target wasm` (the embedded host enforces the scope), build natively, or remove `fs` from [permissions]");
-        std::process::exit(1);
+    if is_wasm {
+        super::mark_stock_artifact();
+        let excepted = crate::project::permissions_project_for(file).is_some_and(|p| !p.except.fs.is_empty() || !p.except.net.is_empty());
+        if excepted {
+            err("error: [permissions.except] fs and net cannot be carried into a wasm module built for another host: an exception is judged at the place an operation ends up, and only the host that runs the module sees where a name or a link leads");
+            err("  hint: run it with `almide run --target wasm` (the embedded host judges the exceptions), build natively, or list the places the program may reach in [permissions]");
+            std::process::exit(1);
+        }
     }
 
     // Direct WASM emit: .almd → IR → WASM binary (no rustc)

@@ -98,6 +98,7 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // A stdlib fn's effect categories when they differ from its module's
     // default (ADR-0026 D2 leaves, #4155; crates/almide-ir `effect`)
     "category",
+    "halts",
     // Outside the memory-safety guarantee (#4008): `--profile critical`
     // refuses a call (E100); crates/almide-types `memory_unsafe_stdlib_fns`
     "memory_unsafe",
@@ -119,6 +120,13 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // shared-memory region's file is made in. The native guards are read off
     // these (crates/almide-codegen fs_scope.rs)
     "fs_path",
+    "env_name",
+    "net_host",
+    "net_url",
+    "placed_by",
+    "place_judge",
+    "fs_reads",
+    "fs_rooted",
     "fs_glob",
     "fs_temp",
     "fs_root",

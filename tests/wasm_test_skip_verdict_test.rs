@@ -32,8 +32,12 @@ fn almide_test(dir: &Path, args: &[&str]) -> (i32, String) {
 }
 
 fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+    project_under("", files)
+}
+
+fn project_under(permissions: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(dir.path().join("almide.toml"), format!("[package]\nname = \"z\"\nversion = \"0.1.0\"\n{permissions}")).expect("manifest");
     for (name, src) in files {
         std::fs::write(dir.path().join(name), src).expect("fixture");
     }
@@ -85,7 +89,7 @@ fn a_skip_beside_a_test_that_ran_stays_green() {
 
 #[test]
 fn a_missing_host_import_is_not_a_miscompile() {
-    let dir = project(&[("web_test.almd", NO_HOST)]);
+    let dir = project_under("\n[permissions]\nnative = [\".\"]\n", &[("web_test.almd", NO_HOST)]);
     // Native: the extern is never reached, the test passes.
     let (code, out) = almide_test(dir.path(), &["web_test.almd", "--target", "rust"]);
     assert_eq!(code, 0, "native runs the file:\n{out}");

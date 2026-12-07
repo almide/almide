@@ -302,16 +302,12 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
     // Security Layer 2: the `[permissions]` of the entry file's project
     // (the nearest almide.toml at or above it, else the working directory's).
     if let Some(proj) = project::permissions_project_for(file) {
-        // #4155: under `--profile critical`, granting `Proc` without a
-        // command list is refused (elsewhere it is a warning).
-        if critical.is_some() && super::proc_grant_without_list(&proj, true).is_err() {
+        if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
             std::process::exit(1);
         }
-        if proj.permissions.is_some() || proj.proc_allow.is_some() {
-            let ir = whole_ir.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
-            if super::enforce_project_permissions(&ir, &proj).is_err() {
-                std::process::exit(1);
-            }
+        let ir = whole_ir.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
+        if super::enforce_project_permissions_as(&ir, &proj, super::run_kind_of_entry(file)).is_err() {
+            std::process::exit(1);
         }
     }
 
@@ -491,10 +487,10 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         // #4815: the `[permissions]` gate `check` runs (rows 17/18, 26), on
         // the same whole-program IR — `check --json` is the MCP `almide_check`.
         if let Some(proj) = project::permissions_project_for(file) {
-            if critical.is_some() && super::proc_grant_without_list(&proj, true).is_err() {
+            if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
                 clean = false;
-            } else if proj.permissions.is_some() || proj.proc_allow.is_some() {
-                clean &= super::enforce_project_permissions(whole.as_ref().unwrap_or(&ir), &proj).is_ok();
+            } else {
+                clean &= super::enforce_project_permissions_as(whole.as_ref().unwrap_or(&ir), &proj, super::run_kind_of_entry(file)).is_ok();
             }
         }
     }
@@ -566,13 +562,18 @@ fn wasi_route_refusals(
 fn enforce_effect_permissions(
     proj: &project::Project,
     entries: &[(&String, &almide::codegen::pass_effect_inference::FunctionEffects)],
+    kind: super::RunKind,
 ) {
-    let Ok(allowed) = super::allowed_permissions_or_report(proj.permissions.as_deref().unwrap_or_default()) else {
+    let Ok(allowed) = super::allowed_permissions_or_report(&proj.permissions) else {
         std::process::exit(1);
     };
+    let mut allowed_in_tests = allowed.clone();
+    allowed_in_tests.extend(project::allowed_effects(proj.test_allow.as_deref().unwrap_or_default()).unwrap_or_default());
 
     let mut violations = 0;
     for (name, fe) in entries {
+        let Some(in_tests) = super::grant_gate::judged_in_tests(fe, kind) else { continue };
+        let allowed = if in_tests { &allowed_in_tests } else { &allowed };
         let mut forbidden: Vec<_> = fe.transitive.iter()
             .filter(|e| !allowed.contains(e))
             .collect();
@@ -601,7 +602,21 @@ fn enforce_effect_permissions(
         err(&format!("\n{} capability violation(s) found", violations));
         std::process::exit(1);
     }
-    err(&format!("\nPermissions OK: all effects within [permissions].allow = {:?}", proj.permissions.as_deref().unwrap_or_default()));
+    err(&format!("\nPermissions OK: all effects within [permissions].allow = {:?}", proj.permissions));
+}
+
+pub(super) fn whole_program_ir_or_exit(file: &str) -> almide::ir::IrProgram {
+    let (mut program, source_text, parse_errors) = parse_file(file);
+    let (diagnostics, checker, whole) = resolve_and_typecheck_for_check(file, &mut program, &source_text, None, WholeIr::Always);
+    let errors: Vec<_> = parse_errors.iter().chain(diagnostics.iter().filter(|d| d.level == diagnostic::Level::Error)).collect();
+    if !errors.is_empty() {
+        for d in &errors {
+            err(&crate::diagnostic_render::display_with_source(d, &source_text));
+        }
+        err(&format!("\n{} error(s) found", errors.len()));
+        std::process::exit(1);
+    }
+    whole.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map))
 }
 
 pub fn cmd_check_effects(file: &str) {
@@ -615,7 +630,7 @@ pub fn cmd_check_effects(file: &str) {
         std::process::exit(1);
     }
 
-    let gated = project::permissions_project_for(file).is_some_and(|p| p.permissions.is_some() || p.proc_allow.is_some());
+    let gated = project::permissions_project_for(file).is_some();
     // #4847 needs the whole program when there are user modules; the permissions gate always.
     let wants = if gated { WholeIr::Always } else { WholeIr::WithModules };
     let (diagnostics, checker, whole) = resolve_and_typecheck_for_check(file, &mut program, &source_text, None, wants);
@@ -680,15 +695,11 @@ pub fn cmd_check_effects(file: &str) {
     // program — a capability reached through an imported module, and the
     // `proc` list.
     if let Some(proj) = project::permissions_project_for(file) {
-        if proj.permissions.is_some() || proj.proc_allow.is_some() {
-            let whole = whole
-                .unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
-            if super::enforce_project_permissions(&whole, &proj).is_err() {
-                std::process::exit(1);
-            }
+        let whole = whole
+            .unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
+        if super::enforce_project_permissions_as(&whole, &proj, super::run_kind_of_entry(file)).is_err() {
+            std::process::exit(1);
         }
-        if proj.permissions.is_some() {
-            enforce_effect_permissions(&proj, &entries);
-        }
+        enforce_effect_permissions(&proj, &entries, super::run_kind_of_entry(file));
     }
 }

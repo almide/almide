@@ -127,7 +127,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3317-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("mkdir");
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"gw\"\nversion = \"0.1.0\"\n").expect("toml");
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"gw\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("toml");
     root
 }
 

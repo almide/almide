@@ -36,7 +36,7 @@ fn bare_test_without_manifest_refuses_with_the_check_hint() {
 fn bare_test_inside_a_project_still_walks() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join("b")).unwrap();
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"walk\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"walk\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dir.path().join("b/y.almd"), GOOD).unwrap();
     let out = Command::new(almide_bin()).arg("test").current_dir(dir.path()).output().expect("spawn");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -67,7 +67,7 @@ const FAILING: &str = "fn bad() -> Int = 1\ntest \"must not run\" { assert_eq(ba
 fn bare_test_inside_a_project_walks_the_whole_root_and_honours_exclusions() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"rootwalk\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"rootwalk\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     for (path, src) in [
         ("spec/a_test.almd", GOOD),
         ("src/b.almd", GOOD),
@@ -132,7 +132,7 @@ fn reported_file_count(args: &[&str], out: &str) -> usize {
 fn every_leg_discovers_the_same_files_for_the_same_project() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"legs\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"legs\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     for (path, src) in [
         ("spec/a_test.almd", GOOD),
         ("src/b.almd", GOOD),

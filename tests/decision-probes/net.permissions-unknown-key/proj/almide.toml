@@ -3,4 +3,4 @@ name = "probe"
 version = "0.1.0"
 
 [permissions]
-net = ["example.com"]
+network = ["example.com"]

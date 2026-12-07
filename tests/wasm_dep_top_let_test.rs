@@ -49,7 +49,7 @@ fn a_dependency_top_let_reads_the_same_on_wasm_as_native() {
     let app = dir.path().join("app");
     write(
         &app.join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(&app.join("src/m.almd"), "let LOCAL = 100\n");
     write(

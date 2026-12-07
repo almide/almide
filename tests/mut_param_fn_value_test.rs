@@ -26,7 +26,7 @@ fn check_files(files: &[(&str, String)]) -> (bool, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).expect("src");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"mutfnv\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"mutfnv\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("manifest");
     for (name, body) in files {
         std::fs::write(src.join(format!("{name}.almd")), body).expect("module");
     }

@@ -74,7 +74,7 @@ fn destructuring_is_e033() {
 fn project_with_alias_module(name: &str, vault: &str, main: &str) -> (bool, String) {
     let d = scratch(name);
     std::fs::create_dir_all(d.join("src")).unwrap();
-    std::fs::write(d.join("almide.toml"), "[package]\nname = \"aliasfx\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(d.join("almide.toml"), "[package]\nname = \"aliasfx\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(d.join("src/vault.almd"), vault).unwrap();
     std::fs::write(d.join("src/main.almd"), main).unwrap();
     run(&d, "check", "src/main.almd")
@@ -283,7 +283,7 @@ fn dep_project(name: &str, main: &str, app_mod: Option<&str>) -> (bool, String) 
     .unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(app.join("src")).unwrap();
-    std::fs::write(app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nvaultlib = { path = \"../vaultlib\" }\n").unwrap();
+    std::fs::write(app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nvaultlib = { path = \"../vaultlib\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(app.join("src/main.almd"), main).unwrap();
     if let Some(m) = app_mod {
         std::fs::write(app.join("src/notes.almd"), m).unwrap();
@@ -367,7 +367,7 @@ fn an_own_type_shadows_a_dependency_mod_type_of_the_same_name() {
     std::fs::write(lib.join("src/inner.almd"), "mod type Item = { id: String }\n\nmod fn tag() -> String = \"d\"\n").unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(app.join("src")).unwrap();
-    std::fs::write(app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nd = { path = \"../d\" }\n").unwrap();
+    std::fs::write(app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nd = { path = \"../d\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     // The issue's shape: an entry file with only a test.
     std::fs::write(
         app.join("src/m.almd"),

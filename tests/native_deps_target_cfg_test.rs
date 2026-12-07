@@ -56,7 +56,7 @@ fn package(tag: &str, cfg: &str) -> PathBuf {
         app.join("almide.toml"),
         format!(
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
-             [target.'{cfg}'.native-deps]\nalmide_issue3350_probe = {{ path = \"{probe_path}\" }}\n"
+             [target.'{cfg}'.native-deps]\nalmide_issue3350_probe = {{ path = \"{probe_path}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"
         ),
     )
     .expect("write almide.toml");

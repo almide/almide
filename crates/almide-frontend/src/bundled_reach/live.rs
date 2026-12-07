@@ -247,6 +247,7 @@ impl<'p> Reach<'p> {
             spell_unit(prog, rest.into_iter(), &mut self.spelled);
             let mut required = requirement_fns(name, prog);
             required.extend(COMPILER_INSERTED.iter().filter(|(m, _)| *m == name).map(|(_, f)| f.to_string()));
+            required.extend(crate::lower::place_guard::inserted_fns(name));
             // A test build calls each loaded module's per-test entry, if it
             // declares one (the runner synthesizes the call).
             if self.has_tests {
@@ -391,6 +392,7 @@ pub fn reach_within(module: &str, prog: &Program, roots: &HashSet<String>) -> Ha
 pub fn compiler_called_fns(module: &str, prog: &Program) -> HashSet<String> {
     let mut out = requirement_fns(module, prog);
     out.extend(COMPILER_INSERTED.iter().filter(|(m, _)| *m == module).map(|(_, f)| f.to_string()));
+    out.extend(crate::lower::place_guard::inserted_fns(module));
     out
 }
 

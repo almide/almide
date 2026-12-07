@@ -15,7 +15,7 @@ fn project(tag: &str, manifest: &str, media: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-media-self-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).expect("mkdir");
-    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{manifest}")).expect("write");
+    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{manifest}\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).expect("write");
     std::fs::write(
         dir.join("src/main.almd"),
         format!(

@@ -32,7 +32,7 @@ fn check_project(name: &str, files: &[(&str, &str)]) -> (bool, String) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"ruling\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"ruling\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     for (rel, src) in files {
@@ -131,7 +131,7 @@ fn twins_dispatch_to_their_own_module() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"ruling\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"ruling\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     std::fs::write(

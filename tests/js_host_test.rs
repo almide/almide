@@ -195,7 +195,7 @@ fn an_extern_declared_in_another_module_is_an_import_of_the_structural_module() 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir(root.join("src")).unwrap();
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"hostpkg\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"hostpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n").unwrap();
     std::fs::write(root.join("src/host.almd"), HOST_MODULE).unwrap();
     std::fs::write(root.join("src/main.almd"), HOST_ENTRY).unwrap();
     // The route-flip probe: a structural decline is the build's error, not a reroute.

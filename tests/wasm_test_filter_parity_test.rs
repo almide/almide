@@ -44,7 +44,7 @@ test \"beta fails\" {\n\
 /// run on the embedded host): one `test: <label> ... ` line per selected test.
 /// A failing test ends the run, so stdout up to it is the observable.
 fn render(source: &str, filter: Option<&str>) -> String {
-    let ir = almide::wasm_leg::lower_to_ir_tests_with_deps("t.almd", source, &[], filter)
+    let ir = almide::wasm_leg::lower_to_ir_tests_with_deps("t.almd", source, &[], filter, &|_| Ok(()))
         .expect("the fixture lowers on the wasm leg");
     let (bytes, _) = almide_wasm::emit_program_with_ops(&ir).expect("the fixture emits on the wasm leg");
     almide_wasm_run::run_wasm(&bytes).expect("the embedded host runs the module").stdout

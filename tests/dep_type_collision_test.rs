@@ -40,7 +40,7 @@ fn scratch() -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&root);
     write(
         &root.join("dep").join("almide.toml"),
-        "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(
         &root.join("dep").join("src").join("syntax.almd"),
@@ -58,7 +58,7 @@ fn scratch() -> std::path::PathBuf {
     );
     write(
         &root.join("app").join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(
         &root.join("app").join("src").join("parse.almd"),

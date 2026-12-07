@@ -31,7 +31,10 @@ fn project(root: &Path, manifest_tail: &str, outside: &Path, expect: &str) -> st
     std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"lane\"\nversion = \"0.1.0\"\n{manifest_tail}")).expect("write manifest");
     std::fs::write(
         proj.join("src/r_test.almd"),
-        format!("import fs\ntest \"outside\" {{\n  assert_eq(fs.read_text(\"{}\") ?? \"refused\", \"{expect}\")\n}}\n", outside.display()),
+        format!(
+            "import fs\n\nfn outside() -> String = \"{}\"\n\ntest \"outside\" {{\n  assert_eq(fs.read_text(outside()) ?? \"refused\", \"{expect}\")\n}}\n",
+            outside.display()
+        ),
     )
     .expect("write test");
     proj
@@ -50,14 +53,14 @@ fn novel_the_wasmtime_lane_refuses_a_read_outside_a_fresh_grant() {
     std::fs::write(&outside, &marker).expect("write outside file");
 
     let granted = novel::path_segment();
-    let scoped = project(td.path(), &format!("\n[permissions]\nfs = [\"{granted}\"]\n"), &outside, "refused");
+    let scoped = project(td.path(), &format!("\n[permissions.test]\nallow = [\"FS.read\"]\nfs = {{ read = [\"{granted}\"] }}\n"), &outside, "refused");
     std::fs::create_dir_all(scoped.join(&granted)).expect("mkdir grant");
     let o = lane(&scoped);
     assert!(o.status.success(), "the wasmtime lane read outside a fresh [permissions] fs grant:\n{}", text(&o));
     assert!(text(&o).contains("1 passed, 0 failed (of 1 files)") && !text(&o).contains("native fallback"), "the file did not run on the wasm lane:\n{}", text(&o));
 
     // Control: no grant, and the same lane reads the file.
-    let open = project(td.path(), "", &outside, &marker);
+    let open = project(td.path(), "\n[permissions.test]\nallow = [\"FS.read\"]\nfs = { read = [\"*\"] }\n", &outside, &marker);
     let o = lane(&open);
     assert!(o.status.success(), "control: the wasmtime lane could not read the file with no [permissions]:\n{}", text(&o));
 }

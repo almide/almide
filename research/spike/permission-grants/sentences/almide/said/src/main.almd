@@ -1,0 +1,33 @@
+import fs
+import env
+import process
+import http
+
+fn at(place: String) -> String = place
+
+fn show(r: Result[String, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => "refused: ${e}",
+}
+
+fn show_unit(r: Result[Unit, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => "refused: ${e}",
+}
+
+fn show_opt(o: String?) -> String = match o {
+  some(_) => "ok",
+  none => "none",
+}
+
+effect fn main() -> Unit = {
+  println("S1 read  data/a.txt   " + show(fs.read_text(at("data/a.txt"))))
+  println("S1 read  secret.txt   " + show(fs.read_text(at("secret.txt"))))
+  println("S2 write out/o.txt    " + show_unit(fs.write_text(at("out/o.txt"), "x")))
+  println("S2 write data/a.txt   " + show_unit(fs.write_text(at("data/a.txt"), "overwritten\n")))
+  println("S3 fetch :18081       " + show(http.get(at("http://127.0.0.1:18081/"))))
+  println("S3 fetch :18082       " + show(http.get(at("http://127.0.0.1:18082/"))))
+  println("S4 env   PROBE_OK     " + show_opt(env.get(at("PROBE_OK"))))
+  println("S4 env   PROBE_SECRET " + show_opt(env.get(at("PROBE_SECRET"))))
+  println("S5 run   git          " + show(process.exec("git", ["--version"])))
+}

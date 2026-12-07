@@ -28,7 +28,7 @@ fn project(root: &Path, name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(p.join("src")).unwrap();
     std::fs::create_dir_all(root.join("outside")).unwrap();
     std::fs::create_dir_all(p.join("home")).unwrap();
-    std::fs::write(p.join("almide.toml"), format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\n", name.escape_default())).unwrap();
+    std::fs::write(p.join("almide.toml"), format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n", name.escape_default())).unwrap();
     std::fs::write(p.join("app.almd"), "effect fn main() -> Unit = println(\"hi\")\n").unwrap();
     std::fs::write(p.join("src/mod.almd"), "pub fn f() -> Int = 1\n").unwrap();
     p

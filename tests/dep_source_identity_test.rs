@@ -72,7 +72,7 @@ fn commit_marker(repo: &Path, marker: &str, tag: &str) -> String {
     std::fs::create_dir_all(repo.join("src")).expect("mkdir");
     std::fs::write(
         repo.join("almide.toml"),
-        "[package]\nname = \"fizz_protocol\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"fizz_protocol\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write manifest");
     std::fs::write(
@@ -100,7 +100,7 @@ fn write_consumer(proj: &Path, git_url: &str, tag: &str, marker: &str) {
         proj.join("almide.toml"),
         format!(
             "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n\
-             [dependencies]\nfizz_protocol = {{ git = \"{git_url}\", tag = \"{tag}\" }}\n"
+             [dependencies]\nfizz_protocol = {{ git = \"{git_url}\", tag = \"{tag}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"
         ),
     )
     .expect("write manifest");

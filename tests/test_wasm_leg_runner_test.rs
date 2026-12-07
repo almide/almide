@@ -69,7 +69,7 @@ fn a_leg_that_cannot_start_is_named_once_per_run() {
 #[test]
 fn env_set_does_not_leak_from_one_run_into_the_next() {
     let run = |src: &str| {
-        let ir = almide::wasm_leg::lower_to_ir_tests_with_deps("t.almd", src, &[], None).expect("lowers on the wasm leg");
+        let ir = almide::wasm_leg::lower_to_ir_tests_with_deps("t.almd", src, &[], None, &|_| Ok(())).expect("lowers on the wasm leg");
         let (bytes, _) = almide_wasm::emit_program_with_ops(&ir).expect("emits on the wasm leg");
         almide_wasm_run::run_wasm_unbounded(&bytes).expect("the embedded host runs the module")
     };

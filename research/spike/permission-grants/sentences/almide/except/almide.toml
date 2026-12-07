@@ -1,0 +1,12 @@
+[package]
+name = "except"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout", "FS.read", "Net.fetch"]
+fs = { read = ["."] }
+net = ["*"]
+
+[permissions.except]
+fs = ["secret.txt"]
+net = ["127.0.0.1"]

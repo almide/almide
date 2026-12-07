@@ -56,7 +56,8 @@ fn lower_one_wasm_module(
     let import_table_name = self_name.as_deref().unwrap_or(name);
     let (mod_table, _) = almide::import_table::build_import_table(mod_prog, Some(import_table_name), &checker.env.user_modules);
     let saved_table = std::mem::replace(&mut checker.env.import_table, mod_table);
-    let mod_ir_module = almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned);
+    let package = pkg_id.as_ref().map(|pid| pid.mod_name());
+    let mod_ir_module = almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned, package);
     checker.env.import_table = saved_table;
     checker.env.self_module_name = saved_self;
     ir_program.modules.push(mod_ir_module);

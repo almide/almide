@@ -10,7 +10,7 @@ use std::process::Command;
 
 fn almide() -> &'static str { env!("CARGO_BIN_EXE_almide") }
 
-const TOML: &str = "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[permissions]\nallow = [\"IO\"]\n";
+const TOML: &str = "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 const MODULE: &str = "effect fn f() -> String = {\n  \"abc\"\n}\n";
 
 fn project(dir: &Path, module: &str, main: &str) {

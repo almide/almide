@@ -77,7 +77,7 @@ const EMIT: [&str; 2] = ["check", "src/main.almd"];
 /// A project pinned to a compiler version no build satisfies.
 fn pinned_project(tag: &str) -> PathBuf {
     let d = scratch(tag);
-    std::fs::write(d.join("almide.toml"), "[package]\nname = \"pinned\"\nalmide = \"999.0.0\"\n").unwrap();
+    std::fs::write(d.join("almide.toml"), "[package]\nname = \"pinned\"\nalmide = \"999.0.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::create_dir_all(d.join("src")).unwrap();
     std::fs::write(d.join("src/main.almd"), DISK).unwrap();
     d

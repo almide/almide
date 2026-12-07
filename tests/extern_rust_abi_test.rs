@@ -271,7 +271,8 @@ fn run_package(tag: &str, almd: &str, host: &str, args: &[&str]) -> (bool, Strin
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("native")).unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"extern_abi\"\n").unwrap();
+    let allow = if almd.contains("println(") { "\"IO.stdout\"" } else { "" };
+    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"extern_abi\"\n\n[permissions]\nallow = [{allow}]\nnative = [\".\"]\n")).unwrap();
     std::fs::write(dir.join("src/main.almd"), almd).unwrap();
     std::fs::write(dir.join("native/host.rs"), host).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_almide"))

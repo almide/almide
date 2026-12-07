@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const EVERY_CATEGORY: &str = "[\"FS\", \"IO\", \"Net\", \"Env\", \"Proc\", \"Time\", \"Rand\", \"Fan\", \"Abort\", \"KV\"]";
-
 fn write(path: PathBuf, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
     std::fs::write(path, body).expect("write");
@@ -60,11 +58,11 @@ fn template_project(root: &Path, alias: &str, allow: &str) -> PathBuf {
 fn refused_as_foreign(o: &Output, what: &str) {
     let err = stderr(o);
     assert_eq!(o.status.code(), Some(1), "{what} was accepted:\n{err}");
-    assert!(err.contains("capability violation") && err.contains("FS.write") && err.contains("not in [permissions].allow"), "{what}:\n{err}");
+    assert!(err.contains("capability violation") && err.contains("the native code of this package is not in [permissions].native"), "{what}:\n{err}");
 }
 
 #[test]
-fn a_template_under_a_library_alias_is_every_capability() {
+fn a_template_under_a_library_alias_is_the_packages_native_code() {
     let root = scratch("template");
     for alias in ["path", "base64", "json", "fs", "string", "pth"] {
         let dir = template_project(&root, alias, "[\"IO.stdout\"]");
@@ -74,7 +72,7 @@ fn a_template_under_a_library_alias_is_every_capability() {
         refused_as_foreign(&almide(&dir, &root, &["build", "src/main.almd", "-o", "out.bin"]), &format!("build under `{alias}`"));
         assert!(!root.join(format!("marker-{alias}.txt")).exists(), "the template ran past [permissions] under `{alias}`");
     }
-    let dir = template_project(&root, "path", EVERY_CATEGORY);
+    let dir = template_project(&root, "path", "[\"IO.stdout\"]\nnative = [\".\"]");
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert!(o.status.success(), "{}", stderr(&o));
     assert_eq!(std::fs::read_to_string(root.join("marker-path.txt")).ok().as_deref(), Some("ran"));
@@ -82,7 +80,7 @@ fn a_template_under_a_library_alias_is_every_capability() {
 }
 
 #[test]
-fn a_dependency_named_like_a_library_module_is_every_capability() {
+fn a_dependency_named_like_a_library_module_is_its_own_native_code() {
     let root = scratch("depname");
     for package in ["path", "uuid", "html", "args"] {
         let dep = root.join(format!("dep-{package}"));
@@ -95,19 +93,33 @@ fn a_dependency_named_like_a_library_module_is_every_capability() {
         let marker = root.join(format!("marker-{package}.txt"));
         for (alias, call) in [("", "sub"), (" as lib", "lib")] {
             let dir = root.join(format!("app-{package}-{call}"));
-            write(
-                dir.join("almide.toml"),
-                &format!(
-                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{package} = {{ path = \"../dep-{package}\" }}\n\n[permissions]\nnative = [\"{package}\"]\nallow = [\"IO.stdout\"]\n"
-                ),
-            );
+            let app = |native: &str| {
+                write(
+                    dir.join("almide.toml"),
+                    &format!(
+                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{package} = {{ path = \"../dep-{package}\" }}\n\n[permissions]\n{native}allow = [\"IO.stdout\"]\n"
+                    ),
+                );
+            };
             write(
                 dir.join("src/main.almd"),
                 &format!("import {package}.sub{alias}\n\nfn main() -> Unit = println(int.to_string({call}.touch(\"{}\")))\n", marker.display()),
             );
-            refused_as_foreign(&almide(&dir, &root, &["check", "src/main.almd"]), &format!("check of dependency `{package}` as `{call}`"));
-            refused_as_foreign(&almide(&dir, &root, &["run", "src/main.almd"]), &format!("run of dependency `{package}` as `{call}`"));
-            assert!(!marker.exists(), "the template of dependency `{package}` ran past [permissions]");
+            app("");
+            let refusals = [
+                (&["check", "src/main.almd"][..], format!("the native code of `{package}` is not in [permissions].native")),
+                (&["run", "src/main.almd"][..], format!("dependency `{package}` brings native code")),
+            ];
+            for (args, refusal) in refusals {
+                let o = almide(&dir, &root, args);
+                assert_eq!(o.status.code(), Some(1), "dependency `{package}` as `{call}` was taken for the library module:\n{}", stderr(&o));
+                assert!(stderr(&o).contains(&refusal), "{}", stderr(&o));
+                assert!(!marker.exists(), "the template of dependency `{package}` ran with no grant");
+            }
+            app(&format!("native = [\"{package}\"]\n"));
+            let o = almide(&dir, &root, &["check", "--effects", "src/main.almd"]);
+            assert!(o.status.success(), "{}", stderr(&o));
+            assert!(stderr(&o).contains(&format!("main  → {{IO.stdout}} + the native code of `{package}`")), "{}", stderr(&o));
         }
     }
     let _ = std::fs::remove_dir_all(&root);

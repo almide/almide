@@ -942,6 +942,7 @@ mod region_window {
         program.modules.push(IrModule {
             name: sym("dep.shape"),
             versioned_name: None,
+            package: None,
             type_decls: vec![tree_decl(vec![])],
             functions: vec![dep_make, dep_check, mk_fn("run", vec![dd], Ty::Int, dep_site, false)],
             top_lets: vec![],

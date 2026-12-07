@@ -24,7 +24,7 @@ fn text(o: &Output) -> String {
 /// A project depending on `name` (a path dependency with a root and a `sub`
 /// module); `local` adds the same name under `src/` as a directory or a file.
 fn project(root: &Path, name: &str, local: Option<&str>, main: &str) {
-    write(&root.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{name} = {{ path = \"deps/{name}\" }}\n"));
+    write(&root.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{name} = {{ path = \"deps/{name}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(&root.join(format!("deps/{name}/almide.toml")), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"));
     write(&root.join(format!("deps/{name}/src/mod.almd")), "pub fn root() -> String = \"DEP root\"\n");
     write(&root.join(format!("deps/{name}/src/sub.almd")), "pub fn which() -> String = \"DEP sub\"\n");

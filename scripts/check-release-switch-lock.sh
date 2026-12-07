@@ -12,7 +12,7 @@ esac
 
 d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/src"
-printf '[package]\nname = "pinned"\nalmide = "999.0.0"\n' > "$d/almide.toml"
+printf '[package]\nname = "pinned"\nalmide = "999.0.0"\n\n[permissions]\nallow = ["IO.stdout"]\n' > "$d/almide.toml"
 printf 'effect fn main() -> Unit = {\n  println("pinned")\n}\n' > "$d/src/main.almd"
 fail=0
 

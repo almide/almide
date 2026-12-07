@@ -4,3 +4,6 @@ version = "0.1.0"
 
 [dependencies]
 zq_dep = { path = "deps/zq_dep" }
+
+[permissions]
+allow = ["IO.stdout"]

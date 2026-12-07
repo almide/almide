@@ -495,24 +495,28 @@ pub fn manifest_caps(allow: &[String]) -> Vec<Capability> {
     // leaf projects to the registry capability its host ops reach.
     let mut caps: Vec<Capability> = Vec::new();
     for leaf in allow.iter().filter_map(|p| Effect::granted_by(p)).flatten() {
-        let cap = match leaf {
-            Effect::FsRead => Some(Capability::FsRead),
-            Effect::FsWrite => Some(Capability::FsWrite),
-            Effect::IoStdin => Some(Capability::Stdin),
-            Effect::IoStdout => Some(Capability::Stdout),
-            Effect::EnvRead => Some(Capability::CliArgs),
-            Effect::Proc => Some(Capability::Process),
-            Effect::Time => Some(Capability::Clock),
-            Effect::Rand => Some(Capability::Entropy),
-            Effect::NetFetch | Effect::NetListen => Some(Capability::Net),
-            Effect::Kv => Some(Capability::Kv),
-            Effect::IoStderr | Effect::EnvWrite | Effect::Fan | Effect::Abort => None,
-        };
-        if let Some(c) = cap.filter(|c| !caps.contains(c)) {
+        if let Some(c) = leaf_capability(leaf).filter(|c| !caps.contains(c)) {
             caps.push(c);
         }
     }
     caps
+}
+
+pub fn leaf_capability(leaf: almide_ir::effect::Effect) -> Option<Capability> {
+    use almide_ir::effect::Effect;
+    match leaf {
+        Effect::FsRead => Some(Capability::FsRead),
+        Effect::FsWrite => Some(Capability::FsWrite),
+        Effect::IoStdin => Some(Capability::Stdin),
+        Effect::IoStdout | Effect::IoStderr => Some(Capability::Stdout),
+        Effect::EnvRead | Effect::EnvWrite => Some(Capability::CliArgs),
+        Effect::Proc => Some(Capability::Process),
+        Effect::Time => Some(Capability::Clock),
+        Effect::Rand => Some(Capability::Entropy),
+        Effect::NetFetch | Effect::NetListen => Some(Capability::Net),
+        Effect::Kv => Some(Capability::Kv),
+        Effect::Fan | Effect::Abort => None,
+    }
 }
 
 /// Refine an EFFECT function's declared capability bound to the manifest

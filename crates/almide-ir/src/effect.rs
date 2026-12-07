@@ -97,41 +97,33 @@ impl Effect {
     }
 }
 
-/// What the output and abort builtins carry (ADR-0026 D2: `panic` carries
-/// `Abort` and `IO.stderr` both). They are admissible in a plain `fn`
-/// (ADR-0022), so they never make a function `effect`; a manifest that
-/// grants neither still refuses them. A failing `assert*` writes its report
-/// to stderr and ends the program.
 pub const BUILTIN_EFFECTS: &[(&str, &[Effect])] = &[
     ("println", &[Effect::IoStdout]),
     ("eprintln", &[Effect::IoStderr]),
-    ("panic", &[Effect::Abort, Effect::IoStderr]),
-    ("assert", &[Effect::Abort, Effect::IoStderr]),
-    ("assert_eq", &[Effect::Abort, Effect::IoStderr]),
-    ("assert_ne", &[Effect::Abort, Effect::IoStderr]),
+    ("panic", &[]),
+    ("assert", &[]),
+    ("assert_eq", &[]),
+    ("assert_ne", &[]),
 ];
 
-/// The categories of a call to the builtin `name`; empty for any other name.
-pub fn builtin_call_effects(name: &str) -> Vec<Effect> {
-    BUILTIN_EFFECTS.iter().find(|(n, _)| *n == name).map_or_else(Vec::new, |(_, e)| e.to_vec())
+pub fn builtin_call_effects(name: &str) -> Option<Vec<Effect>> {
+    BUILTIN_EFFECTS.iter().find(|(n, _)| *n == name).map(|(_, e)| e.to_vec())
 }
 
-/// Is `name` an output builtin that does not end the program — one whose
-/// leaves are streams only (`println`, `eprintln`), as opposed to an abort
-/// builtin (`panic`, `assert*`), which carries `Abort`?
 pub(crate) fn builtin_writes_without_aborting(name: &str) -> bool {
-    let e = builtin_call_effects(name);
-    !e.is_empty() && !e.contains(&Effect::Abort)
+    builtin_call_effects(name).is_some_and(|e| !e.is_empty())
 }
 
-/// Do `cats` describe only ADR-0022's halt — `Abort`, with nothing beyond
-/// what an abort builtin (`panic`, `assert`) carries, its report on stderr?
-/// A testing assertion is such a fn (#4951): it reaches no host capability,
-/// so a consumer asking "may this run without one" (the native renderer's
-/// purity) admits it, while `@pure` and `[permissions]` still see the leaves.
 pub fn only_halts(cats: &[Effect]) -> bool {
-    let halt: Vec<Effect> = BUILTIN_EFFECTS.iter().filter(|(_, e)| e.contains(&Effect::Abort)).flat_map(|(_, e)| e.iter().copied()).collect();
-    cats.contains(&Effect::Abort) && cats.iter().all(|c| halt.contains(c))
+    cats == [Effect::Abort]
+}
+
+pub fn stdlib_fn_halts(module: &str, func: &str) -> bool {
+    module_fns(module).any(|d| fn_name(d) == func && decl_halts(d))
+}
+
+fn decl_halts(decl: &almide_lang::ast::Decl) -> bool {
+    matches!(decl, almide_lang::ast::Decl::Fn { attrs, .. } if attrs.iter().any(|a| a.name.as_str() == "halts"))
 }
 
 /// The leaves a plain `fn` may carry (ADR-0022): those of the output and
@@ -359,6 +351,18 @@ pub fn stdlib_declares(module: &str, func: &str) -> bool {
     }
 }
 
+pub fn stdlib_fn_judges_a_place(module: &str, func: &str) -> bool {
+    if module == "fan" || module_effects(module).is_none() {
+        return false;
+    }
+    module_fns(module).find(|d| fn_name(d) == func).is_some_and(|d| match d {
+        almide_lang::ast::Decl::Fn { attrs, visibility, .. } => {
+            *visibility == almide_lang::ast::Visibility::Local && attrs.iter().any(|a| a.name.as_str() == "place_judge")
+        }
+        _ => false,
+    })
+}
+
 /// What a call the classification cannot answer for carries — a stdlib
 /// call of a fn no stdlib source declares, a runtime symbol whose head
 /// names no classified module: every leaf, ⊤, as an `@extern` does
@@ -536,9 +540,11 @@ pub fn uncharged_fns_reaching_a_category(extra: Option<(&str, &'static almide_la
                 continue;
             }
             judged += 1;
-            let reaches = match replaced {
-                Some(p) => crate::host_reach::fn_reaches_category_in(p, m, fn_name(d)),
-                None => crate::host_reach::stdlib_fn_reaches_category(m, fn_name(d)),
+            let reaches = match (replaced, decl_halts(d)) {
+                (Some(p), false) => crate::host_reach::fn_reaches_category_in(p, m, fn_name(d)),
+                (Some(p), true) => crate::host_reach::fn_reaches_host(p, m, fn_name(d)),
+                (None, false) => crate::host_reach::stdlib_fn_reaches_category(m, fn_name(d)),
+                (None, true) => crate::host_reach::stdlib_fn_reaches_host(m, fn_name(d)),
             };
             let at_the_conformer = fn_is_effect(d)
                 && declared_categories(d).is_some_and(|c| c.is_empty())
@@ -670,6 +676,14 @@ pub struct FunctionEffects {
     /// function to the operation (ADR-0026 D4): `main → use_it → f (arg 1 of
     /// use_it) → closure (line 4:42 in make) → fs.read_text (line 4:51)`.
     pub paths: HashMap<Effect, String>,
+    pub package: String,
+    pub library: bool,
+    pub reached: bool,
+    pub unentered_reached: bool,
+    pub test_reached: bool,
+    pub native: std::collections::BTreeMap<String, String>,
+    pub closures: std::collections::BTreeMap<Effect, String>,
+    pub closure_native: std::collections::BTreeMap<String, String>,
 }
 
 impl FunctionEffects {
@@ -681,12 +695,24 @@ impl FunctionEffects {
     /// The `almide check --effects` cell: `{IO}`, `{}`, or
     /// `{} + whatever f (arg 1) does`.
     pub fn report(&self) -> String {
-        let set = EffectMap::format_effects(&self.transitive);
+        let kinds = EffectMap::format_effects(&self.transitive);
+        let set = match self.native_report() {
+            Some(native) => format!("{kinds} + {native}"),
+            None => kinds,
+        };
         match self.indirect.as_slice() {
             [] => set,
             [one] => format!("{set} + whatever {one} does"),
             many => format!("{set} + whatever {} do", many.join(", ")),
         }
+    }
+
+    pub fn native_report(&self) -> Option<String> {
+        if self.native.is_empty() {
+            return None;
+        }
+        let names: Vec<String> = self.native.keys().map(|key| package_shown(key)).collect();
+        Some(format!("the native code of {}", names.join(", ")))
     }
 
     /// `returns a closure doing {IO}`, when the function returns an
@@ -703,17 +729,60 @@ impl FunctionEffects {
     }
 }
 
+pub const FAILURE_REPORT_HEADS: &[&str] = &["Error: assertion failed", "Error: snapshot mismatch"];
+
+fn is_failure_report(text: &crate::IrExpr) -> bool {
+    let head = match &text.kind {
+        crate::IrExprKind::StringInterp { parts } => match parts.first() {
+            Some(crate::IrStringPart::Lit { value }) => value.as_str(),
+            _ => return false,
+        },
+        crate::IrExprKind::LitStr { value } => value.as_str(),
+        _ => return false,
+    };
+    FAILURE_REPORT_HEADS.iter().any(|h| head.starts_with(h))
+}
+
+pub fn is_failing_assert_arm(e: &crate::IrExpr) -> bool {
+    use crate::{CallTarget, IrExprKind, IrStmtKind};
+    let IrExprKind::Block { stmts, expr: None } = &e.kind else { return false };
+    let [report, exit] = stmts.as_slice() else { return false };
+    let (IrStmtKind::Expr { expr: report }, IrStmtKind::Expr { expr: exit }) = (&report.kind, &exit.kind) else { return false };
+    let reports = matches!(
+        &report.kind,
+        IrExprKind::Call { target: CallTarget::Named { name }, args, .. }
+            if name.as_str() == "eprintln" && matches!(args.as_slice(), [text] if is_failure_report(text))
+    );
+    let exits = matches!(
+        &exit.kind,
+        IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+            if module.as_str() == "process"
+                && func.as_str() == "exit"
+                && matches!(args.as_slice(), [code] if matches!(code.kind, IrExprKind::LitInt { value: 1 }))
+    );
+    reports && exits
+}
+
+pub fn package_shown(key: &str) -> String {
+    if key.is_empty() {
+        return "this package".to_string();
+    }
+    let name = key.rsplit_once("_v").filter(|(_, major)| !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit())).map_or(key, |(name, _)| name);
+    format!("`{name}`")
+}
+
 /// Effect analysis results for the entire program.
 #[derive(Debug, Clone, Default)]
 pub struct EffectMap {
     pub functions: HashMap<String, FunctionEffects>,
+    pub top_levels: HashMap<String, FunctionEffects>,
 }
 
 impl EffectMap {
     /// `(pure, callback-dependent, with effects)` over `functions`: a
     /// function that only calls closures it is handed is not counted pure.
     pub fn summary_counts<'a>(functions: impl Iterator<Item = &'a FunctionEffects>) -> (usize, usize, usize) {
-        functions.fold((0, 0, 0), |(p, d, e), fe| match (fe.transitive.is_empty(), fe.indirect.is_empty()) {
+        functions.fold((0, 0, 0), |(p, d, e), fe| match (fe.transitive.is_empty() && fe.native.is_empty(), fe.indirect.is_empty()) {
             (true, true) => (p + 1, d, e),
             (true, false) => (p, d + 1, e),
             (false, _) => (p, d, e + 1),
@@ -998,9 +1067,6 @@ mod classification_gate {
                 let almide_lang::ast::Decl::Fn { visibility, .. } = d else { continue };
                 if fn_is_effect(d) { continue; }
                 let declared = declared_categories(d);
-                // A plain fn may declare only what a plain fn may do: the
-                // leaves of the output and abort builtins (ADR-0022) — a
-                // testing assertion's `Abort` and `IO.stderr` (#4951).
                 let plain = plain_fn_leaves();
                 assert!(declared.as_ref().is_none_or(|c| c.iter().all(|e| plain.contains(e))),
                     "`{m}.{}` is a plain fn with a host category: make it `effect fn`", fn_name(d));

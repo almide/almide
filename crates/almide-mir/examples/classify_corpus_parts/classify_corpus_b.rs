@@ -344,6 +344,7 @@ fn source_to_ir(path: &Path, source: &str) -> FrontendOutcome {
                 &checker.env,
                 &checker.type_map,
                 None,
+                None,
             );
             checker.env.import_table = saved_table;
             ir.modules.push(mod_ir);

@@ -83,7 +83,7 @@ impl<'a> Index<'a> {
     }
 
     /// Is `f` a function of a stdlib module the program carries?
-    pub fn is_stdlib_fn(&self, f: FnIx) -> bool {
+    pub(crate) fn is_stdlib_fn(&self, f: FnIx) -> bool {
         self.stdlib_table.get(self.fns[f].table).copied().unwrap_or(false)
     }
 

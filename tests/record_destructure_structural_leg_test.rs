@@ -26,7 +26,7 @@ fn a_destructure_of_a_record_named_like_a_modules_case_runs_on_both_legs() {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).expect("src");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"destr\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"destr\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(src.join("finish.almd"), "type Finish = | Stop | Length\nfn name(f: Finish) -> String = match f { Stop => \"stop\", Length => \"length\" }\n").unwrap();
     std::fs::write(src.join("middle.almd"), "import self.finish as finish\nfn describe() -> String = finish.name(finish.Stop)\n").unwrap();
     std::fs::write(

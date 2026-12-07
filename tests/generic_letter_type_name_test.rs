@@ -37,7 +37,7 @@ fn generic_letter_type_names_are_ordinary_names() {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("almide.toml"),
-            "[package]\nname = \"genletter\"\nversion = \"0.1.0\"\n",
+            "[package]\nname = \"genletter\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
         )
         .unwrap();
         std::fs::write(

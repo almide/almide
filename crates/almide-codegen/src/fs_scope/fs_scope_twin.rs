@@ -41,8 +41,10 @@ impl Item {
 }
 
 /// The twin module for `entries` over the fs runtime `src`, and the entry
-/// names it holds.
-pub(crate) fn scoped_twin(src: &str, entries: &BTreeSet<String>, rt_use: &str) -> (String, BTreeSet<String>) {
+/// names it holds. An entry of `writers` (a fn whose declaration only
+/// writes) holds `almide_sfs::writing()` for its body, so what it asks of
+/// the path it writes (`.is_dir()` before a removal) is judged as a write.
+pub(crate) fn scoped_twin(src: &str, entries: &BTreeSet<String>, writers: &BTreeSet<String>, rt_use: &str) -> (String, BTreeSet<String>) {
     let items = top_level_fns(src);
     let by_name: BTreeMap<&str, &Item> = items.iter().map(|i| (i.name.as_str(), i)).collect();
     let mut keep: BTreeSet<String> = entries.iter().filter(|e| by_name.contains_key(e.as_str())).cloned().collect();
@@ -66,13 +68,24 @@ pub(crate) fn scoped_twin(src: &str, entries: &BTreeSet<String>, rt_use: &str) -
     );
     for i in &items {
         if keep.contains(&i.name) {
-            out.push_str(&rewrite(&i.text));
+            let text = rewrite(&i.text);
+            out.push_str(&if writers.contains(&i.name) { writing(&text) } else { text });
             out.push('\n');
         }
     }
     out.push_str("}\n");
     let twinned = entries.iter().filter(|e| keep.contains(*e)).cloned().collect();
     (out, twinned)
+}
+
+const WRITING: &str = " let __almide_writing = almide_sfs::writing();";
+
+fn writing(text: &str) -> String {
+    let head: usize = text.split_inclusive('\n').take_while(|l| l.starts_with("#[")).map(str::len).sum();
+    let Some(open) = text[head..].find('{').map(|at| head + at + 1) else {
+        panic!("[permissions] fs: a runtime fn that only writes has no body to mark:\n{text}")
+    };
+    format!("{}{WRITING}{}", &text[..open], &text[open..])
 }
 
 /// The fs-reaching rewrite of one fn's text.
@@ -237,11 +250,29 @@ mod tests {
         let entries: BTreeSet<String> =
             super::super::fs_runtime_guards().into_iter().filter(|(_, g)| *g != "__almide_fs_root").map(|(n, _)| n).filter(|n| super::super::fs_runtime_str_fns().contains(n)).collect();
         assert!(entries.len() > 30, "{entries:?}");
-        let (twin, twinned) = scoped_twin(fs_src(), &entries, "");
+        let (twin, twinned) = scoped_twin(fs_src(), &entries, &BTreeSet::new(), "");
         assert_eq!(twinned, entries, "a guarded fn is missing from the twin");
         assert_eq!(twin_leaks(&twin), Vec::<String>::new(), "{twin}");
         assert!(twin.contains("almide_sfs::read_to_string"));
         assert!(twin.contains(".__almide_s_is_dir()"));
+    }
+
+    #[test]
+    fn a_fn_that_only_writes_holds_the_writing_mark_and_no_other_fn_does() {
+        let entries: BTreeSet<String> =
+            super::super::fs_runtime_guards().into_iter().filter(|(_, g)| *g != "__almide_fs_root").map(|(n, _)| n).filter(|n| super::super::fs_runtime_str_fns().contains(n)).collect();
+        let writers: BTreeSet<String> = super::super::fs_write_only_symbols().into_iter().filter(|w| entries.contains(w)).collect();
+        for name in ["almide_rt_fs_remove", "almide_rt_fs_remove_all", "almide_rt_fs_write"] {
+            assert!(writers.contains(name), "{name} is not read as a fn that only writes: {writers:?}");
+        }
+        for name in ["almide_rt_fs_is_dir", "almide_rt_fs_exists", "almide_rt_fs_read_text", "almide_rt_fs_copy", "almide_rt_fs_stat"] {
+            assert!(entries.contains(name) && !writers.contains(name), "{name} reads, and is marked as a fn that only writes");
+        }
+        let (twin, _) = scoped_twin(fs_src(), &entries, &writers, "");
+        let marked: BTreeSet<String> = top_level_fns(&twin).into_iter().filter(|i| i.text.contains(WRITING)).map(|i| i.name).collect();
+        assert_eq!(marked, writers, "the mark is on the fns that only write, and on no other");
+        let remove_all = top_level_fns(&twin).into_iter().find(|i| i.name == "almide_rt_fs_remove_all").expect("remove_all is twinned");
+        assert!(remove_all.text.find(WRITING) < remove_all.text.find(".__almide_s_is_dir()"), "the mark is held before the fn asks: {}", remove_all.text);
     }
 
     #[test]

@@ -18,12 +18,22 @@ use std::process::Command;
 #[path = "support/novel.rs"]
 mod novel;
 
+const READS_AND_WRITES: &str = "[package]\nname = \"scoped\"\n\n[permissions]\nallow = [\"FS.read\", \"FS.write\", \"IO.stdout\"]\nfs = [\"./data\"]\n";
+const READS: &str = "[package]\nname = \"scoped\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"./data\"] }\n";
+const READS_AND_FETCHES: &str =
+    "[package]\nname = \"scoped\"\n\n[permissions]\nallow = [\"FS.read\", \"Net.fetch\", \"IO.stdout\"]\nfs = { read = [\"./data\"] }\nnet = [\"127.0.0.1:9\"]\n";
+const SOCKETS_IN_DATA: &str =
+    "[package]\nname = \"scoped\"\n\n[permissions]\nallow = [\"FS.read\", \"FS.write\", \"Net.fetch\", \"Net.listen\", \"IO.stdout\"]\nfs = [\"./data\"]\nnet = []\n";
+const WRITES: &str = "[package]\nname = \"scoped\"\n\n[permissions]\nallow = [\"FS.write\", \"IO.stdout\"]\nfs = { write = [\"./data\"] }\n";
+
 const ROOTED: &str = r#"import fs
 
 fn show(label: String, r: Result[String, String]) -> Unit = match r {
   ok(v) => println("${label}: ok ${string.trim(v)}"),
   err(e) => println("${label}: err ${e}"),
 }
+
+fn at(p: String) -> String = p
 
 effect fn main() -> Unit = {
   let root = fs.open_root("data")!
@@ -35,10 +45,10 @@ effect fn main() -> Unit = {
   show("link exists", fs.root_exists(root, "flink") |> result.map((b) => "${b}"))
   show("link remove", fs.root_remove(root, "flink") |> result.map((_) => "removed"))
   show("dotdot", fs.root_read_text(root, "sub/../../outside/s.txt"))
-  show("plain outside", fs.read_text("../outside/s.txt"))
+  show("plain outside", fs.read_text(at("../outside/s.txt")))
   show("plain link", fs.read_text("data/link/s.txt"))
   show("plain dangling", fs.write_text("data/dangling", "x") |> result.map((_) => "written"))
-  println("exists outside: ${fs.exists("../outside/s.txt")}")
+  println("exists outside: ${fs.exists(at("../outside/s.txt"))}")
   println("is_symlink link: ${fs.is_symlink("data/link")}")
 }
 "#;
@@ -148,7 +158,7 @@ fn the_stock_wasm_artifact_refuses_rooted_symlinks_alike() {
 
 #[test]
 fn permissions_fs_bounds_every_fs_call_alike_on_both_targets() {
-    let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+    let (_t, proj) = tree(Some(READS_AND_WRITES));
     let native = run(&proj, &[]);
     let wasm = run(&proj, &["--target", "wasm"]);
     assert_eq!(native, wasm, "native and wasm differ");
@@ -170,18 +180,20 @@ fn permissions_fs_bounds_every_fs_call_alike_on_both_targets() {
 const COMPONENT: &str = r#"import fs
 import http
 
+fn at(p: String) -> String = p
+
 effect fn main() -> Unit = {
   let r: Result[HttpResponse, String] = http.get_response("http://127.0.0.1:9/x")
   println("${result.is_ok(r)}")
   println(fs.read_text("data/sub/a.txt") ?? "unreadable")
-  println(fs.read_text("../outside/s.txt") ?? "unreadable")
-  println("${string.len(fs.read_text("/etc/hosts") ?? "") > 0}")
+  println(fs.read_text(at("../outside/s.txt")) ?? "unreadable")
+  println("${string.len(fs.read_text(at("/etc/hosts")) ?? "") > 0}")
 }
 "#;
 
 #[test]
 fn the_component_host_preopens_only_the_granted_roots() {
-    let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+    let (_t, proj) = tree(Some(READS_AND_FETCHES));
     std::fs::write(proj.join("main.almd"), COMPONENT).expect("write");
     let wasm = run(&proj, &["--target", "wasm"]);
     assert_eq!(wasm, "false\nhello\n\nunreadable\nfalse\n", "the component host reached outside its preopens");
@@ -197,10 +209,12 @@ fn the_component_host_preopens_only_the_granted_roots() {
 
 const SCOPED_TEST: &str = r#"import fs
 
+fn at(p: String) -> String = p
+
 test "a path outside the scope is refused" {
-  assert_eq(fs.read_text("../outside/s.txt"), err("fs: \"../outside/s.txt\" is outside [permissions] fs"))
+  assert_eq(fs.read_text(at("../outside/s.txt")), err("fs: \"../outside/s.txt\" is outside [permissions] fs"))
   assert_eq(fs.read_text("data/link/s.txt"), err("fs: \"data/link/s.txt\" is outside [permissions] fs"))
-  assert(not fs.exists("../outside/s.txt"))
+  assert(not fs.exists(at("../outside/s.txt")))
 }
 
 test "a path inside the scope is read" {
@@ -226,7 +240,7 @@ fn test_run(dir: &Path, args: &[&str]) -> (bool, String) {
 /// key the same file fails: the outside read succeeds.
 #[test]
 fn almide_test_is_bounded_by_permissions_fs_on_both_targets() {
-    let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+    let (_t, proj) = tree(Some(READS_AND_WRITES));
     std::fs::write(proj.join("scoped_test.almd"), SCOPED_TEST).expect("write");
     for args in [&["--target", "native"][..], &["--target", "wasm"][..], &[][..]] {
         let (ok, out) = test_run(&proj, args);
@@ -337,7 +351,7 @@ effect fn main() -> Unit = {
 /// version, with the swap placed between the decision and the call.
 #[test]
 fn a_directory_flipped_to_a_symlink_under_permissions_fs_never_leaks_on_either_target() {
-    let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+    let (_t, proj) = tree(Some(READS));
     let base = proj.parent().unwrap().to_path_buf();
     std::fs::create_dir_all(base.join("outside/sub")).unwrap();
     std::fs::write(base.join("outside/sub/a.txt"), "secret\n").unwrap();
@@ -377,7 +391,7 @@ fn a_directory_flipped_to_a_symlink_under_permissions_fs_never_leaks_on_either_t
 
 #[test]
 fn scoped_calls_do_not_rewrite_host_names_inside_user_strings() {
-    let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+    let (_t, proj) = tree(Some(READS));
     std::fs::write(proj.join("main.almd"), r#"import fs
 effect fn main() -> Unit = {
   println("almide_rt_fs_write(x)")
@@ -396,10 +410,12 @@ fn show[T](label: String, r: Result[T, String]) -> Unit = match r {
   err(e) => println("${label}: err ${e}"),
 }
 
+fn at(p: String) -> String = p
+
 effect fn main() -> Unit = {
-  show("listen outside", unix.listen("../outside/out.sock"))
+  show("listen outside", unix.listen(at("../outside/out.sock")))
   show("listen through link", unix.listen("data/link/link.sock"))
-  show("connect outside", unix.connect("../outside/any.sock"))
+  show("connect outside", unix.connect(at("../outside/any.sock")))
   show("listen inside", unix.listen("data/in.sock"))
 }
 "#;
@@ -411,7 +427,7 @@ effect fn main() -> Unit = {
 fn unix_socket_paths_are_bounded_by_permissions_fs_on_both_targets() {
     let mut outs = Vec::new();
     for args in [&[][..], &["--target", "wasm"][..]] {
-        let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+        let (_t, proj) = tree(Some(SOCKETS_IN_DATA));
         std::fs::write(proj.join("main.almd"), SOCKETS).expect("write");
         let out = run(&proj, args);
         assert!(!proj.join("../outside/out.sock").exists(), "{args:?}: a socket file was made outside the granted directories");
@@ -445,7 +461,7 @@ effect fn main() -> Unit = match unix.shm_create(8) {
 fn shm_create_is_bounded_by_permissions_fs_on_both_targets() {
     let mut outs = Vec::new();
     for args in [&[][..], &["--target", "wasm"][..]] {
-        let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+        let (_t, proj) = tree(Some(WRITES));
         std::fs::write(proj.join("main.almd"), SHM).expect("write");
         let base = proj.parent().expect("base").to_path_buf();
         // A directory no test author named: the decision cannot be a list.
@@ -472,12 +488,12 @@ fn shm_create_is_bounded_by_permissions_fs_on_both_targets() {
 fn novel_a_socket_path_in_a_fresh_directory_outside_the_grant_is_refused() {
     let mut outs = Vec::new();
     for args in [&[][..], &["--target", "wasm"][..]] {
-        let (_t, proj) = tree(Some("[package]\nname = \"scoped\"\n\n[permissions]\nfs = [\"./data\"]\n"));
+        let (_t, proj) = tree(Some(SOCKETS_IN_DATA));
         let dir = novel::ident("sockdir");
         std::fs::create_dir_all(proj.join("..").join(&dir)).expect("mkdir");
         std::fs::create_dir_all(proj.join("data").join(&dir)).expect("mkdir");
         let src = format!(
-            "import unix\n\nfn show[T](label: String, r: Result[T, String]) -> Unit = match r {{\n  ok(_) => println(\"${{label}}: ok\"),\n  err(e) => println(\"${{label}}: err ${{e}}\"),\n}}\n\neffect fn main() -> Unit = {{\n  show(\"listen\", unix.listen(\"../{dir}/s.sock\"))\n  show(\"connect\", unix.connect(\"../{dir}/s.sock\"))\n  show(\"inside\", unix.listen(\"data/{dir}/s.sock\"))\n}}\n"
+            "import unix\n\nfn show[T](label: String, r: Result[T, String]) -> Unit = match r {{\n  ok(_) => println(\"${{label}}: ok\"),\n  err(e) => println(\"${{label}}: err ${{e}}\"),\n}}\n\nfn at(p: String) -> String = p\n\neffect fn main() -> Unit = {{\n  show(\"listen\", unix.listen(at(\"../{dir}/s.sock\")))\n  show(\"connect\", unix.connect(at(\"../{dir}/s.sock\")))\n  show(\"inside\", unix.listen(\"data/{dir}/s.sock\"))\n}}\n"
         );
         std::fs::write(proj.join("main.almd"), src).expect("write");
         let out = run(&proj, args);

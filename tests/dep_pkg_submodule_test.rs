@@ -45,7 +45,7 @@ fn scratch(name: &str, dep_modules: &[(&str, &str)], main: &str) -> std::path::P
     std::fs::create_dir_all(&app).expect("mkdir app");
     std::fs::write(
         dep.join("almide.toml"),
-        "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write dep toml");
     for (file, body) in dep_modules {
@@ -53,7 +53,7 @@ fn scratch(name: &str, dep_modules: &[(&str, &str)], main: &str) -> std::path::P
     }
     std::fs::write(
         app.join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write app toml");
     std::fs::write(app.join("main.almd"), main).expect("write main");
