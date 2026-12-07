@@ -391,12 +391,13 @@ Proof. reflexivity. Qed.
 
 From AlmideTrust Require Import StructuralAlloc.
 
-(* The emitted grow-arm BODY span, verbatim (select/grow/OOM), with the
-   OOM-message immediate as a parameter (its SLEB bytes). Matched byte-
-   for-byte and abstracted to `SGrow`. Call indices: 6 = $eprintln_block,
-   2 = the exit import; 0 = unreachable.
+(* The emitted grow-arm BODY span, verbatim (the grow for the pages needed
+   plus an eighth of the current size, the retry for exactly the pages
+   needed, OOM), with the OOM-message immediate as a parameter (its SLEB
+   bytes). Matched byte-for-byte and abstracted to `SGrow`. Call indices:
+   6 = $eprintln_block, 2 = the exit import; 0 = unreachable.
 
-   The grow result is tested against the CONSTANT 0 (`i32.const 0;
+   Each grow result is tested against the CONSTANT 0 (`i32.const 0;
    i32.lt_s`, runtime_alloc.rs), and only the die that follows carries the
    message's address. This span used to spell the tested constant as the
    parameter too. With the probe address 0 the two coincide, so the decode
@@ -404,10 +405,10 @@ From AlmideTrust Require Import StructuralAlloc.
    nothing the emitter writes, and `adecode` rejected every real `$alloc`
    (StructuralShipped.v's `alloc_emitted_adecodes_at_1024` is the control). *)
 Definition grow_span (oom_leb : list Z) : list Z :=
-  [32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   75;27;64;0] ++ [65;0;72;4;64] ++ [65] ++ oom_leb ++
-  [16;6;65;1;16;2;0;11].
+  [32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;33;5;
+   32;5;63;0;65;3;118;106;64;0] ++ [65;0;72;4;64] ++
+  [32;5;64;0] ++ [65;0;72;4;64] ++ [65] ++ oom_leb ++
+  [16;6;65;1;16;2;0;11;11].
 
 (* The wrap guard's body (#1908): the C-197 die — `i32.const oom; call
    $eprintln_block; i32.const 1; call $exit; unreachable` — the same five
@@ -625,9 +626,9 @@ Definition alloc_bytes : list Z :=
    32;3;65;128;128;4;77;4;64;32;1;32;3;106;33;2;11;
    32;2;32;1;73;4;64;65;0;16;6;65;1;16;2;0;11;
    32;2;63;0;65;16;116;75;
-   4;64;32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   75;27;64;0;65;0;72;4;64;65;0;16;6;65;1;16;2;0;11;11;
+   4;64;32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;33;5;
+   32;5;63;0;65;3;118;106;64;0;65;0;72;4;64;
+   32;5;64;0;65;0;72;4;64;65;0;16;6;65;1;16;2;0;11;11;11;
    32;1;65;1;54;2;0;
    32;1;32;0;54;2;4;
    32;1;32;3;65;12;107;54;2;8;
