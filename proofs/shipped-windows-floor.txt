@@ -9,5 +9,5 @@
 # with the reason in the message.
 #
 # leg       windows
-fixtures    356
+fixtures    375
 tests       163

@@ -120,7 +120,7 @@ impl Emitter<'_> {
         self.lower_arg(d, Some(INT), ArgMode::Borrow)?;
         let hd = self.hold_i64()?;
         self.f.instructions().local_set(hd);
-        self.room_in_loop(b, bh, ih, 1);
+        self.room_at(b, i, bh, ih, 1);
         let mut ins = self.f.instructions();
         ins.if_(BlockType::Result(ValType::I64));
         ins.local_get(bh)
@@ -150,7 +150,7 @@ impl Emitter<'_> {
         self.lower_arg(i, Some(INT), ArgMode::Borrow)?;
         let ih = self.hold_i64()?;
         self.f.instructions().local_set(ih);
-        self.room_in_loop(b, bh, ih, width);
+        self.room_at(b, i, bh, ih, width);
         self.release_i64();
         self.release_i32();
         Ok(Some(Lowered::scalar(BOOL)))
@@ -631,34 +631,28 @@ impl Emitter<'_> {
                 let hn = self.hold_i64()?;
                 let hl = self.hold_i32()?;
                 let fixed = crate::bytes_copy::fixed_len(n);
+                let limits = self.fixed_limits([dst, src], fixed);
                 let mut i = self.f.instructions();
                 i.local_set(hn);
                 let to = |i: &mut wasm_encoder::InstructionSink<'_>| {
                     i.local_get(dh).local_get(hdo).i32_wrap_i64().i32_add();
                 };
                 if let Some(l) = fixed {
-                    crate::bytes_copy::emit_fixed_arm(
-                        &mut i,
-                        &to,
-                        &|i| {
-                            i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add();
-                        },
-                        ([hdo, hso], [dh, sh]),
-                        l,
-                    );
+                    let from = |i: &mut wasm_encoder::InstructionSink<'_>| {
+                        i.local_get(sh).local_get(hso).i32_wrap_i64().i32_add();
+                    };
+                    crate::bytes_copy::emit_fixed_arm(&mut i, &to, &from, ([hdo, hso], [dh, sh]), limits, l);
                 }
                 if fixed != Some(1) {
                     // in-range offsets? (usize-wrap: negative = huge = miss)
-                    i.local_get(hdo).i64_const(0).i64_ge_s();
+                    i.block(BlockType::Empty);
                     i.local_get(hdo);
                     i.local_get(dh).i32_load(len_memarg()).i64_extend_i32_u();
-                    i.i64_lt_s().i32_and();
-                    i.local_get(hso).i64_const(0).i64_ge_s().i32_and();
+                    i.i64_ge_u().br_if(0);
                     i.local_get(hso);
                     i.local_get(sh).i32_load(len_memarg()).i64_extend_i32_u();
-                    i.i64_lt_s().i32_and();
-                    i.local_get(hn).i64_const(0).i64_ge_s().i32_and();
-                    i.if_(BlockType::Empty);
+                    i.i64_ge_u().br_if(0);
+                    i.local_get(hn).i64_const(0).i64_lt_s().br_if(0);
                     // len = min(n, dst_rem, src_rem) — select(v1,v2,cond) =
                     // cond ? v1 : v2, so the REMAINDER is v1 under n > rem.
                     i.local_get(dh)

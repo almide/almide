@@ -2918,6 +2918,8 @@ evidence  = [
   { path = "spec/wasm_cross/endian_auto_import.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_copy_within_offset_domain.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_copy_literal_length.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_copy_literal_length_in_loops.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_access_under_a_length_floor.almd", class = "fixture" },
   { path = "crates/almide-interp/src/inplace.rs", name = "bytes_write_op", class = "by-construction" },
   { path = "spec/wasm_cross/bytes_index_write_truncates.almd", class = "fixture" },
   { path = "spec/wasm_cross/endian_explicit_import.almd", class = "fixture" },
@@ -3154,6 +3156,8 @@ evidence  = [
   { path = "spec/wasm_cross/bytes_negative_offset_family.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_room_boundary_matrix.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_room_limit_in_loops.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_store_reads_its_own_window.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_access_under_a_length_floor.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_cursor_read_domain.almd", class = "fixture" },
   { path = "spec/wasm_cross/matrix_shape_family.almd", class = "fixture" },
   { path = "spec/wasm_cross/matrix_select_rows_wrapped_rid.almd", class = "fixture" },
@@ -3325,6 +3329,7 @@ since     = "0.57.1"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/while_loops.almd", class = "fixture" },
+  { path = "spec/wasm_cross/condition_and_chain_branches.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-245"
@@ -3589,6 +3594,7 @@ since     = "0.57.1"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/binary_operators.almd", class = "fixture" },
+  { path = "spec/wasm_cross/condition_and_chain_branches.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-268"
@@ -4598,6 +4604,7 @@ since     = "0.62.0"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/int_bit_family.almd", class = "fixture" },
+  { path = "spec/wasm_cross/int_bit_counts_every_position.almd", class = "fixture" },
   { path = "spec/wasm_cross/checked_conversion_exact_bounds.almd", class = "fixture" },
 ]
 [[contract]]
@@ -4649,6 +4656,7 @@ status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/bytes_copy_from_negative_len.almd", class = "fixture" },
   { path = "spec/wasm_cross/bytes_copy_literal_length.almd", class = "fixture" },
+  { path = "spec/wasm_cross/bytes_copy_literal_length_in_loops.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-343"

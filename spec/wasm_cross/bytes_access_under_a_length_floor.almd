@@ -1,0 +1,214 @@
+// @contract: C-213, C-229
+let BASE = 16
+
+fn mix(h: Int, v: Int) -> Int = int.wrap_mul(int.bxor(h, v), 1099511628211)
+
+fn digest(b: Bytes) -> Int = {
+  var h = 1469598103934665603
+  for i in 0..<bytes.len(b) {
+    h = mix(h, b[i])
+  }
+  h
+}
+
+fn fresh(n: Int, k: Int) -> Bytes = bytes.from_list(list.map(0..<n, (i) => (i * k + 3) % 251))
+
+fn grow(mut b: Bytes, v: Int) -> Unit = bytes.push(b, v)
+
+fn shrink(mut b: Bytes, by: Int) -> Unit = {
+  var k = 0
+  while k < by {
+    let _ = bytes.pop(b)
+    k = k + 1
+  }
+}
+
+fn reads_to_the_last_window(b: Bytes, n: Int) -> Int = {
+  guard bytes.len(b) >= 64 else -1
+  var h = 7
+  var p = 0
+  while p < n {
+    h = mix(h, bytes.get_u32_le(b, int.band(p * 5, 60)) ?? -3)
+    h = mix(h, bytes.get_u16_be(b, int.band(p, 62)) ?? -3)
+    h = mix(h, bytes.get_i64_le(b, int.bshl(int.band(p, 7), 3)) ?? -3)
+    h = mix(h, bytes.get(b, int.band(p * 3, 63)) ?? -3)
+    h = mix(h, bytes.get_u32_be(b, int.bshr_logical(int.wrap_mul(p, 2654435761), 58)) ?? -3)
+    p = p + 1
+  }
+  h
+}
+
+fn reads_past_the_floor(b: Bytes, n: Int) -> Int = {
+  guard bytes.len(b) >= 60 else -1
+  var h = 7
+  var p = 0
+  while p < n {
+    h = mix(h, bytes.get_u32_le(b, int.band(p * 5, 60)) ?? -3)
+    h = mix(h, bytes.get_i64_le(b, int.band(p, 56)) ?? -3)
+    p = p + 1
+  }
+  h
+}
+
+fn writes_to_the_last_window(mut b: Bytes, n: Int) -> Int = {
+  guard bytes.len(b) >= 32 else -1
+  var p = 0
+  while p < n {
+    bytes.put_u32_le(b, int.band(p, 28), int.wrap_mul(p, 2654435761))
+    bytes.put_u16_be(b, int.band(p * 7, 30), p)
+    bytes.put_i64_le(b, int.bshl(int.band(p, 3), 3), int.wrap_mul(p, 1099511628211))
+    p = p + 1
+  }
+  n
+}
+
+fn writes_past_the_floor(mut b: Bytes, n: Int) -> Int = {
+  guard bytes.len(b) >= 30 else -1
+  var p = 0
+  while p < n {
+    bytes.put_u32_le(b, int.band(p, 28), int.wrap_mul(p, 2654435761))
+    p = p + 1
+  }
+  n
+}
+
+fn counts_bytes(src: Bytes, mut counts: Bytes) -> Int = {
+  guard bytes.len(counts) >= 1024 else -1
+  for i in 0..<bytes.len(src) {
+    let at = 4 * src[i]
+    bytes.put_u32_le(counts, at, (bytes.get_u32_le(counts, at) ?? 0) + 1)
+  }
+  digest(counts)
+}
+
+fn reads_at_a_constant_offset(b: Bytes, n: Int) -> Int = {
+  guard bytes.len(b) >= 48 else -1
+  var h = 3
+  var p = 0
+  while p < n {
+    h = mix(h, bytes.get_u32_le(b, BASE + 4 * int.band(p, 7)) ?? -3)
+    p = p + 1
+  }
+  h
+}
+
+fn shrinks_after_the_guard(mut b: Bytes) -> Int = {
+  guard bytes.len(b) >= 16 else -1
+  let before = bytes.get_u32_le(b, 12) ?? -3
+  bytes.clear(b)
+  let after = bytes.get_u32_le(b, 12) ?? -3
+  mix(before, after)
+}
+
+fn hands_it_to_a_callee(mut b: Bytes) -> Int = {
+  guard bytes.len(b) >= 8 else -1
+  shrink(b, 4)
+  bytes.get_u32_le(b, 4) ?? -3
+}
+
+fn grows_after_the_guard(mut b: Bytes) -> Int = {
+  guard bytes.len(b) >= 8 else -1
+  grow(b, 9)
+  mix(bytes.get_u32_le(b, 4) ?? -3, bytes.get_u32_le(b, 5) ?? -3)
+}
+
+fn rebinds_after_the_guard(mut b: Bytes) -> Int = {
+  guard bytes.len(b) >= 16 else -1
+  b = bytes.slice(b, 0, 6)
+  bytes.get_u32_le(b, 12) ?? -3
+}
+
+fn shrinks_in_the_loop(mut b: Bytes) -> Int = {
+  guard bytes.len(b) >= 16 else -1
+  var h = 5
+  var p = 0
+  while p < 12 {
+    h = mix(h, bytes.get_u32_le(b, 12) ?? -3)
+    let _ = bytes.pop(b)
+    p = p + 1
+  }
+  h
+}
+
+fn refuses_a_short_buffer(b: Bytes) -> Int = {
+  guard bytes.len(b) >= 1000 else -7
+  bytes.get_u32_le(b, 996) ?? -3
+}
+
+fn spells_the_floor_three_ways(b: Bytes) -> Int = {
+  guard bytes.len(b) > 7 else -1
+  guard 12 <= bytes.len(b) else -2
+  guard 15 < bytes.len(b) else -4
+  mix(bytes.get_u32_le(b, 12) ?? -3, bytes.get_u32_le(b, 13) ?? -3)
+}
+
+fn takes_a_turn(b: Bytes, h: Int) -> Int = {
+  guard bytes.len(b) >= 8 else h
+  mix(h, bytes.get_u32_le(b, 4) ?? -3)
+}
+
+fn guards_each_turn(mut b: Bytes) -> Int = {
+  var h = 13
+  var p = 0
+  while p < 20 {
+    h = takes_a_turn(b, h)
+    let _ = bytes.pop(b)
+    p = p + 1
+  }
+  h
+}
+
+fn guards_inside_the_loop(b: Bytes, n: Int) -> Int = {
+  var h = 17
+  var p = 0
+  while p < n {
+    guard bytes.len(b) >= 8 else h
+    h = mix(h, bytes.get_u32_le(b, int.band(p, 4)) ?? -3)
+    p = p + 1
+  }
+  h
+}
+
+effect fn main() -> Unit = {
+  let b64 = fresh(64, 7)
+  let b63 = fresh(63, 7)
+  let b60 = fresh(60, 7)
+  println("reads, 64 of 64: ${reads_to_the_last_window(b64, 400)}")
+  println("reads, 63 against a floor of 64: ${reads_to_the_last_window(b63, 400)}")
+  println("reads past the floor, 64: ${reads_past_the_floor(b64, 400)}")
+  println("reads past the floor, 63: ${reads_past_the_floor(b63, 400)}")
+  println("reads past the floor, 60: ${reads_past_the_floor(b60, 400)}")
+  var w32 = fresh(32, 5)
+  println("writes, 32 of 32: ${writes_to_the_last_window(w32, 300)} ${digest(w32)}")
+  var w31 = fresh(31, 5)
+  println("writes, 31 against a floor of 32: ${writes_to_the_last_window(w31, 300)} ${digest(w31)}")
+  var w32b = fresh(32, 5)
+  println("writes past the floor, 32: ${writes_past_the_floor(w32b, 300)} ${digest(w32b)}")
+  var w29 = fresh(29, 5)
+  println("writes past the floor, 29: ${writes_past_the_floor(w29, 300)} ${digest(w29)}")
+  var counts = bytes.zeros(1024)
+  println("counts: ${counts_bytes(fresh(700, 13), counts)}")
+  var few = bytes.zeros(1023)
+  println("counts, one byte short: ${counts_bytes(fresh(700, 13), few)}")
+  println("constant offset, 48: ${reads_at_a_constant_offset(fresh(48, 3), 100)}")
+  println("constant offset, 47: ${reads_at_a_constant_offset(fresh(47, 3), 100)}")
+  var s16 = fresh(16, 9)
+  println("shrinks after the guard: ${shrinks_after_the_guard(s16)} ${bytes.len(s16)}")
+  var h8 = fresh(8, 9)
+  println("a callee shrinks it: ${hands_it_to_a_callee(h8)} ${bytes.len(h8)}")
+  var g8 = fresh(8, 9)
+  println("a callee grows it: ${grows_after_the_guard(g8)} ${bytes.len(g8)}")
+  var r16 = fresh(16, 9)
+  println("rebound: ${rebinds_after_the_guard(r16)} ${bytes.len(r16)}")
+  var l16 = fresh(16, 9)
+  println("shrinks in the loop: ${shrinks_in_the_loop(l16)} ${bytes.len(l16)}")
+  println("refused: ${refuses_a_short_buffer(b64)}")
+  println("three spellings, 16: ${spells_the_floor_three_ways(fresh(16, 9))}")
+  println("three spellings, 15: ${spells_the_floor_three_ways(fresh(15, 9))}")
+  println("three spellings, 12: ${spells_the_floor_three_ways(fresh(12, 9))}")
+  println("three spellings, 7: ${spells_the_floor_three_ways(fresh(7, 9))}")
+  var t16 = fresh(16, 9)
+  println("a guard each turn: ${guards_each_turn(t16)} ${bytes.len(t16)}")
+  println("a guard inside the loop, 8: ${guards_inside_the_loop(fresh(8, 9), 50)}")
+  println("a guard inside the loop, 7: ${guards_inside_the_loop(fresh(7, 9), 50)}")
+}

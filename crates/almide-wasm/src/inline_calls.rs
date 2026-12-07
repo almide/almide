@@ -401,7 +401,9 @@ fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: 
             a.kind,
             IrExprKind::Var { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. }
         );
-        if c.ordered_forwarder || trivial || (almide_ir::speculation::is_speculation_safe(a) && reads_of(&c.body, *pv) <= 1) {
+        let once = reads_of(&c.body, *pv) <= 1;
+        let sinks = c.writer.is_some() && once && crate::bytes_rw::is_total_read_expr(a);
+        if c.ordered_forwarder || trivial || sinks || (almide_ir::speculation::is_speculation_safe(a) && once) {
             env.insert(*pv, a.clone());
         } else {
             let info = c.infos[k].clone();

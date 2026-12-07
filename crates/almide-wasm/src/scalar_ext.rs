@@ -105,6 +105,16 @@ impl Emitter<'_> {
                 self.f.instructions().i64_shr_u();
                 Some(Lowered::scalar(INT))
             }
+            ("int", "count_leading_zeros", [a]) => {
+                self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+                self.f.instructions().i64_clz();
+                Some(Lowered::scalar(INT))
+            }
+            ("int", "count_trailing_zeros", [a]) => {
+                self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+                self.f.instructions().i64_ctz();
+                Some(Lowered::scalar(INT))
+            }
             // The constants, as the constants (#2980): a call to a
             // zero-argument self-hosted fn per use put a call site in every
             // loop that names them (listbuild's per-iteration `math.pi()`).

@@ -1,0 +1,256 @@
+// @contract: C-244, C-267
+var trail = 0
+
+fn note(tag: Int, answer: Bool) -> Bool = {
+  trail = trail * 10 + tag
+  answer
+}
+
+fn stops_at_zero(xs: List[Int]) -> Int = {
+  var i = 0
+  while i < list.len(xs) and xs[i] != 0 {
+    i = i + 1
+  }
+  i
+}
+
+fn divides(from: Int) -> Int = {
+  var d = from
+  var turns = 0
+  while d != 0 and 1000 / d > 3 {
+    d = d - 1
+    turns = turns + 1
+  }
+  turns * 1000 + d
+}
+
+fn order_of_three(n: Int) -> Int = {
+  trail = 0
+  var i = 0
+  while note(1, i < n) and note(2, i != 2) and note(3, i * i < 30) {
+    i = i + 1
+  }
+  trail * 10 + i
+}
+
+fn grouped_left(n: Int) -> Int = {
+  trail = 0
+  var i = 0
+  while (note(1, i < n) and note(2, i != 2)) and note(3, i < 1) {
+    i = i + 1
+  }
+  trail * 10 + i
+}
+
+fn grouped_right(n: Int) -> Int = {
+  trail = 0
+  var i = 0
+  while note(1, i < n) and (note(2, i != 2) and note(3, i < 1)) {
+    i = i + 1
+  }
+  trail * 10 + i
+}
+
+fn either_inside(xs: List[Int]) -> Int = {
+  var i = 0
+  var sum = 0
+  while i < list.len(xs) and (xs[i] == 1 or xs[i] == 2) and sum < 6 {
+    sum = sum + xs[i]
+    i = i + 1
+  }
+  sum * 100 + i
+}
+
+fn negated(xs: List[Int]) -> Int = {
+  var i = 0
+  while not (i >= list.len(xs) or xs[i] == 9) and i < 4 {
+    i = i + 1
+  }
+  i
+}
+
+fn leaves_early(xs: List[Int]) -> Int = {
+  var i = 0
+  var kept = 0
+  while i < list.len(xs) and kept < 100 {
+    i = i + 1
+    if i > 1 and xs[i - 1] == 7 and i < 9 then {
+      break
+    } else ()
+    if i > 0 and xs[i - 1] < 0 then {
+      continue
+    } else ()
+    kept = kept + xs[i - 1]
+  }
+  kept * 100 + i
+}
+
+fn nested(rows: Int, cols: Int) -> Int = {
+  var r = 0
+  var hits = 0
+  while r < rows and hits < 50 {
+    var c = 0
+    while c < cols and c <= r and hits < 50 {
+      if r > 0 and c > 0 and (r + c) % 3 == 0 then {
+        hits = hits + 1
+      } else ()
+      if r == 4 and c == 2 then {
+        break
+      } else ()
+      c = c + 1
+    }
+    r = r + 1
+  }
+  hits * 1000 + r
+}
+
+fn names_until(names: List[String], stop: String) -> String = {
+  var i = 0
+  var out = ""
+  while i < list.len(names) and names[i] != stop and string.len(out) < 12 {
+    if string.len(names[i]) > 1 and string.starts_with(names[i], "a") then {
+      out = out + names[i]
+    } else ()
+    i = i + 1
+  }
+  "${out}/${i}"
+}
+
+fn collects(xs: List[Int]) -> List[Int] = {
+  var i = 0
+  var out: List[Int] = []
+  while i < list.len(xs) and list.len(out) < 3 {
+    if xs[i] > 0 and xs[i] % 2 == 1 then {
+      out = out + [xs[i] * 10]
+    } else ()
+    i = i + 1
+  }
+  out
+}
+
+fn one_arm_order(a: Int, b: Int) -> Int = {
+  trail = 0
+  var h = 0
+  if note(1, a > 0) and note(2, b > 0) and note(3, a < b) then {
+    h = 5
+  } else ()
+  if note(4, a != b) and note(5, b != 0) and note(6, a / b > 1) then {
+    h = h + 7
+  } else ()
+  trail * 100 + h
+}
+
+fn with_else(a: Int, b: Int) -> Int = {
+  trail = 0
+  var h = 0
+  if note(1, a > 0) and note(2, b > 0) then {
+    h = 5
+  } else {
+    h = 9
+  }
+  trail * 100 + h
+}
+
+fn window_sum(b: Bytes, from: Int) -> Int = {
+  var p = from
+  var sum = 0
+  while p >= 0 and p + 4 <= bytes.len(b) and sum < 100000 {
+    sum = sum + (bytes.get_u32_le(b, p) ?? -1)
+    p = p + 3
+  }
+  sum * 100 + p
+}
+
+fn counts_down(start: Int) -> Int = {
+  var s = start
+  var floor = 2
+  var seen = 0
+  while s > floor and s > seen and s % 7 != 0 {
+    s = s - 1
+    seen = seen + 1
+  }
+  s * 100 + seen
+}
+
+fn guarded(xs: List[Int], d: Int) -> Int = {
+  let doubled = xs |> list.map((x) => x * 2)
+  let label = "n=" + int.to_string(list.len(doubled))
+  guard d != 0 and 100 / d > 3 and list.len(doubled) > 1 else -1
+  string.len(label) * 100 + doubled[1] / d
+}
+
+fn guarded_twice(a: Int, b: Int) -> Bool = {
+  guard a > 0 and b > 0 else false
+  guard a != b and a % b != 1 else true
+  a > b
+}
+
+fn guarded_value(xs: List[Int], d: Int) -> Int = {
+  let total = list.len(xs) * 10
+  guard d != 0 and total / d > 2 else total + 1
+  total / d
+}
+
+effect fn report(a: Int, b: Int) -> Unit = {
+  let label = "report ${a} ${b}"
+  guard a > 0 and b != 0 and a / b > 1 else ()
+  println(label)
+}
+
+effect fn main() -> Unit = {
+  println("stops_at_zero: ${stops_at_zero([4, 5, 0, 6])} ${stops_at_zero([4, 5, 6])} ${stops_at_zero([])}")
+  println("divides: ${divides(5)} ${divides(400)} ${divides(0)}")
+  println("order_of_three: ${order_of_three(9)} ${order_of_three(1)} ${order_of_three(0)}")
+  println("grouped: ${grouped_left(9)} ${grouped_right(9)} ${grouped_left(0)} ${grouped_right(0)}")
+  println("either_inside: ${either_inside([1, 2, 2, 1, 2])} ${either_inside([1, 3])} ${either_inside([])}")
+  println("negated: ${negated([1, 9, 1])} ${negated([
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ])} ${negated([])}")
+  println("leaves_early: ${leaves_early([3, -1, 4, 7, 5])} ${leaves_early([7, 7])} ${leaves_early([60, 50, 1])}")
+  println("nested: ${nested(6, 6)} ${nested(0, 3)} ${nested(40, 40)}")
+  println("names_until: ${names_until(["ab", "c", "ad", "stop", "ae"], "stop")} ${names_until(
+    ["abcdefg", "abcdefgh", "ax"],
+    "none",
+  )}")
+  println("collects: ${collects([
+    1,
+    2,
+    3,
+    0 - 5,
+    7,
+    9,
+    11
+  ])} ${collects([])}")
+  println("one_arm_order: ${one_arm_order(1, 2)} ${one_arm_order(0, 2)} ${one_arm_order(3, 0)} ${one_arm_order(
+    9,
+    3,
+  )}")
+  println("with_else: ${with_else(1, 2)} ${with_else(0, 2)} ${with_else(1, 0)}")
+  var b = bytes.zeros(0)
+  var k = 0
+  while k < 14 {
+    bytes.push(b, k * 17 % 256)
+    k = k + 1
+  }
+  println("window_sum: ${window_sum(b, 0)} ${window_sum(b, 11)} ${window_sum(b, -3)} ${window_sum(b, 99)}")
+  println("counts_down: ${counts_down(20)} ${counts_down(14)} ${counts_down(2)}")
+  println("guarded: ${guarded([3, 4], 5)} ${guarded([3, 4], 0)} ${guarded([3, 4], 50)} ${guarded([3], 5)}")
+  println("guarded_twice: ${guarded_twice(5, 2)} ${guarded_twice(0, 2)} ${guarded_twice(3, 3)} ${guarded_twice(
+    2,
+    5,
+  )}")
+  println("guarded_value: ${guarded_value([1, 2, 3], 4)} ${guarded_value([1, 2, 3], 0)} ${guarded_value(
+    [1],
+    9,
+  )}")
+  report(9, 2)!
+  report(0, 2)!
+  report(9, 0)!
+  report(3, 2)!
+  report(8, 3)!
+}

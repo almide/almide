@@ -133,7 +133,7 @@ fn conjunct(e: &IrExpr, m: VarId) -> Option<Conjunct<'_>> {
     }
 }
 
-fn flatten<'a>(e: &'a IrExpr, out: &mut Vec<&'a IrExpr>) {
+pub(crate) fn flatten<'a>(e: &'a IrExpr, out: &mut Vec<&'a IrExpr>) {
     match &e.kind {
         IrExprKind::BinOp { op: BinOp::And, left, right } => {
             flatten(left, out);
