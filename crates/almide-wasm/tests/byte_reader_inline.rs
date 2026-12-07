@@ -165,3 +165,43 @@ effect fn main() -> Unit = {
     assert_eq!(out, "0 84148994 67305985 67305985\n");
     assert_eq!(sites("rd_control", src), vec!["bytes.get_u32_le".to_string()]);
 }
+
+#[test]
+fn a_read_whose_fallback_never_returns_reads_in_place() {
+    let src = r#"fn sum(b: Bytes, n: Int) -> Int = {
+  var acc = 0
+  var i = 0
+  while i + 8 <= n {
+    acc = acc + (bytes.get_i64_le(b, i) ?? panic("out of range")) + (bytes.get_u16_le(b, i + 2) ?? panic("out of range"))
+    i = i + 8
+  }
+  acc
+}
+
+fn main() -> Unit = {
+  let b = bytes.from_list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+  println("${sum(b, 16)}")
+}
+"#;
+    assert_eq!(sites("reader_panic_fallback", src), vec!["bytes.get_i64_le", "bytes.get_u16_le"]);
+    assert_eq!(agree("reader_panic_fallback", src), "1735596774209231896\n");
+}
+
+#[test]
+fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
+    let src = r#"fn main() -> Unit = {
+  let b = bytes.from_list([1, 2, 3])
+  println("before")
+  let v = bytes.get_u32_le(b, 1) ?? panic("past the end")
+  println("${v}")
+}
+"#;
+    assert!(!sites("reader_panic_past_end", src).is_empty(), "the site reads in place");
+    let ir = ir_of("reader_panic_past_end", src);
+    let w = run_wasm(&almide_wasm::emit_program(&ir).expect("emits")).expect("runs");
+    let i = almide_spine::s5::run_file("reader_panic_past_end.almd", src).expect("interp runs");
+    assert_ne!(w.exit, 0, "the wasm leg went on past the panic");
+    assert_eq!(w.exit, i.exit, "the two legs exit differently");
+    assert_eq!(w.stdout, "before\n");
+    assert_eq!(w.stdout, i.stdout);
+}
