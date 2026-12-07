@@ -597,6 +597,45 @@ fn a_host_computed_when_the_program_runs_is_judged_before_anything_is_sent() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn a_request_a_proxy_would_carry_is_refused_where_a_host_is_excepted() {
+    let root = scratch("d15-proxy");
+    let proxy = serve();
+    let hits = |s: &Served| s.hits.load(std::sync::atomic::Ordering::SeqCst);
+    let every = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"Net.fetch\"]\nenv = []\nnet = [\"*\"]\n";
+    let excepted = format!("{every}\n[permissions.except]\nnet = [\"169.254.169.254\"]\n");
+    let url = "http://adr0041-proxied.invalid/a";
+    let through = |dir: &Path, target: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
+        cmd.current_dir(dir).env("ALMIDE_RUN_PROJECT_DIR", root.join(".run")).env("NO_COLOR", "1").env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS");
+        cmd.env("HTTP_PROXY", format!("http://127.0.0.1:{}", proxy.port));
+        for unset in ["http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"] {
+            cmd.env_remove(unset);
+        }
+        let o = cmd.args(["run", "src/main.almd"]).args(target).args(["--", url]).output().expect("spawn almide");
+        assert!(o.status.success(), "{target:?}:\n{}", text(&o));
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let open = app(&root, &[], every, FETCHES);
+        let before = hits(&proxy);
+        let out = through(&open, target);
+        let proxied = hits(&proxy) > before;
+        if target.is_empty() {
+            assert!(proxied && out == "served\n", "control: the request did not go through the proxy:\n{out}");
+        }
+        let held = app(&root, &[], &excepted, FETCHES);
+        let before = hits(&proxy);
+        let out = through(&held, target);
+        assert_eq!(hits(&proxy), before, "{target:?}: the proxy was handed a host that an exception is written for:\n{out}");
+        assert!(out.starts_with("refused: "), "{target:?}:\n{out}");
+        if proxied {
+            assert!(out.contains("[permissions.except] net cannot be held on this route"), "{target:?}:\n{out}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 const FILES: &str = r#"import env
 import fs
 

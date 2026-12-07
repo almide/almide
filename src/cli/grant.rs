@@ -79,7 +79,7 @@ fn stated_by_the_dependency(proj: &crate::project::Project, table: &[String], ki
     }
     let fetched = crate::project_fetch::fetch_all_deps(proj).ok()?;
     let fd = fetched.iter().find(|fd| crate::native_grant::entry_for(proj, fd) == *entry)?;
-    let own = crate::project::parse_toml(&fd.source_dir.join("almide.toml")).ok()?;
+    let own = crate::project::parse_toml(&fd.package_dir.join("almide.toml")).ok()?;
     let items: Vec<String> = kind.list(&own.places)?.iter().filter(|place| *place != crate::project::EVERY_PLACE).cloned().collect();
     (!items.is_empty()).then(|| Stated { package: fd.pkg_id.name.clone(), items })
 }
