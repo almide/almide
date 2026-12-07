@@ -71,7 +71,7 @@
 7113	spec/wasm_cross/bytes_param_writeback.almd
 2796	spec/wasm_cross/bytes_push_growth.almd
 2018	spec/wasm_cross/bytes_push_inplace.almd
-15378	spec/wasm_cross/bytes_rawptr.almd
+15519	spec/wasm_cross/bytes_rawptr.almd
 3041	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 3252	spec/wasm_cross/bytes_repeat_size_ceiling.almd
 9275	spec/wasm_cross/bytes_room_boundary_matrix.almd
