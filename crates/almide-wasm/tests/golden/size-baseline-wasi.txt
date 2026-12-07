@@ -45,7 +45,7 @@
 9933	spec/wasm_cross/branch_lift_stdlib_mut_arg.almd
 7018	spec/wasm_cross/branch_lift_user_fn_named_like_stdlib.almd
 10061	spec/wasm_cross/bundled_pure_modules.almd
-12793	spec/wasm_cross/bytes_access_under_a_length_floor.almd
+12810	spec/wasm_cross/bytes_access_under_a_length_floor.almd
 3851	spec/wasm_cross/bytes_alloc_ceiling_domain.almd
 4407	spec/wasm_cross/bytes_array_count_domain.almd
 3989	spec/wasm_cross/bytes_clear_mut_param.almd
@@ -79,7 +79,7 @@
 20378	spec/wasm_cross/bytes_search_edit_family.almd
 9322	spec/wasm_cross/bytes_set_on_record_field.almd
 4673	spec/wasm_cross/bytes_set_value_semantics.almd
-7376	spec/wasm_cross/bytes_store_reads_its_own_window.almd
+7439	spec/wasm_cross/bytes_store_reads_its_own_window.almd
 9016	spec/wasm_cross/bytes_temp_receiver.almd
 5448	spec/wasm_cross/bytes_to_string_err_release.almd
 3606	spec/wasm_cross/bytes_walk_reduction_fused.almd
@@ -643,7 +643,7 @@
 14147	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 40204	spec/wasm_cross/mut_param_reassign_from_hof.almd
 2418	spec/wasm_cross/mut_param_spread_reassign.almd
-16303	spec/wasm_cross/mut_param_stores_behind_branches.almd
+16311	spec/wasm_cross/mut_param_stores_behind_branches.almd
 8471	spec/wasm_cross/mut_param_tail_recursion.almd
 10061	spec/wasm_cross/mut_param_typed_err_propagates.almd
 3290	spec/wasm_cross/mut_param_writeback_growth.almd
