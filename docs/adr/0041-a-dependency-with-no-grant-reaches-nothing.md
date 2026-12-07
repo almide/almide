@@ -407,6 +407,49 @@ After D17 the owner gave the order of work: the feature is first built once, as 
 - The review has its material ready: each ruling above names what would withdraw it. The counts over the organisation's manifests (D1, D2, D4, D5, D7), the rate at which models complete modifications (D12, D14), and the programs written to go round a check (D6, D9, D10, D15) can only be taken on something that runs.
 - The stages of that implementation are in [`docs/roadmap/active/effect-system-capability.md`](../roadmap/active/effect-system-capability.md), Phase 3.
 
+## The first implementation (2026-12-07): what was chosen where nothing was ruled
+
+D1 to D17 leave the spellings, the wording and the internal shapes open. The first implementation chose the following. Each is a detail of that build and is put again in the review; none of them is a ruling.
+
+**Spelling (measured, D2).** Three spellings were given to models to write, to edit and to read (`research/grammar-lab/experiments/permission-spelling/`, 414 trials): the provisional one of this document (`allow` beside one key per place), one keyed by the kind, and one with the place inside the entry. Correct answers were 135, 133 and 134 of 138, inside the spread of one run; manifests refused for their spelling were 0, 2 and 0. The provisional spelling is kept:
+
+```toml
+[permissions]
+allow  = ["IO.stdout", "FS.read", "Net.fetch", "Env.read"]
+fs     = { read = ["./data"], write = ["./out"] }    # fs = ["./data"] is both
+net    = ["api.example.com:443"]
+env    = ["HOME"]
+native = ["nat", "."]                                # "." is this package's own native code
+
+[permissions.of.fetcher]                             # a package is named as `native` names one:
+allow = ["Net.fetch"]                                # by its entry in [dependencies], or by its
+net   = ["api.example.com:443"]                      # origin when another package brought it in
+
+[permissions.test]
+allow = ["FS.write"]
+fs    = { write = ["./tmp"] }
+
+[permissions.except]
+net = ["169.254.169.254"]
+fs  = [".env"]
+```
+
+**A package is told apart by where it came from, never by its name (D1, D5).** The module the build lowers carries the package it was resolved from. A dependency that declares the application's own name, or a library module's name, is that dependency and nothing else (#5044 was the same question for the root module).
+
+**Reach (D6).** A function is reached from `main`, from an exported function, or from a top-level `let` of any module. A function taken as a value is reached where it is taken. A call the build cannot resolve reaches every function. Where the entry file has no `main`, every function of the root package is an entry, as a consumer could call any of them; a file under `src/` of an application that has `src/main.almd` is judged from that program's entry instead when it is checked by itself.
+
+**A closure a dependency writes is charged to that dependency (D3).** ADR-0026 D1 charges a closure where it runs, so a dependency that returns a closure, or keeps one in a record or a list, and never calls it was charged nothing while its own code performed the effect in the application's hands. A dependency is charged with what the closures in its reached functions perform, as well as with what it runs.
+
+**Native code (D7).** `native` lists every package whose native code the program reaches, the application's own included, which is written `"."`. A package that brings native code needs no line to reach its own. A package between needs `native` in its own grant.
+
+**Failing (D8).** The compiler's own lowering of a failing `assert` (the report to stderr and the exit with status 1) is charged nothing, on every target and in tests.
+
+**Tests (D13).** A test run is judged against the program's lists joined with the test lists; `[permissions.test]` takes the same place keys. A dependency has one grant: what only a test reaches in it is granted there too. Which run is a test run is decided by the command (`almide test`), and for `almide check` by the file being a `_test.almd` file; `run` and `build` never take the test lists.
+
+**One refusal per package (D4).** The refusal is headed `error: capability violation:` and names the package; under it, one line and one path for each kind, then the lines that grant exactly that. The command is `almide grant` (its name was not measured). It writes leaves and the places written as literals, appends to a list that exists, and exits non-zero when a place is left to a person.
+
+**Places at the call (D9, D15).** A literal file path is compared with the lists by its text, anchored at the manifest's directory and with `.` and `..` folded; a literal url by its host and its port (the scheme's default when none is written); a variable name exactly. The list compared is the one of the package whose source writes the call, and then the program's. An exception is compared the same way and refuses first.
+
 ## Open
 
 Each is a question for the owner. They wait for the first implementation (above); the order is the order in which they were going to be put.
