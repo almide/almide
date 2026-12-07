@@ -54,6 +54,14 @@ struct ResolveCtx<'a> {
     /// `base_dir`. A dependency's `import llm` names its own `[dependencies]`
     /// entry; the root's `src/llm.almd` is not that dependency's module (#4270).
     importer_is_dependency: bool,
+    root_pkg: String,
+}
+
+fn root_package_name(project_root: Option<&PathBuf>) -> String {
+    project_root
+        .and_then(|root| project::parse_toml(&root.join("almide.toml")).ok())
+        .map(|p| p.package.name)
+        .unwrap_or_default()
 }
 
 /// Run `f` with [`ResolveCtx::importer_is_dependency`] set for a module whose
@@ -173,7 +181,6 @@ pub fn refresh_module_toplets(
 /// delegates to), `?` propagation preserved.
 fn resolve_self_import(
     path: &[crate::intern::Sym],
-    alias: Option<&str>,
     project_root: Option<&PathBuf>,
     ctx: &mut ResolveCtx,
 ) -> Result<(), String> {
@@ -189,30 +196,18 @@ fn resolve_self_import(
                 root.display()
             ));
         }
-        // Determine module name: alias, or package name from almide.toml
-        let pkg_name = project::parse_toml(&root.join("almide.toml"))
-            .map(|p| p.package.name)
-            .unwrap_or_default();
-        let mod_name_owned: String;
-        let mod_name: &str = if let Some(a) = alias {
-            a
-        } else if !pkg_name.is_empty() {
-            mod_name_owned = pkg_name;
-            &mod_name_owned
-        } else {
-            "self"
-        };
-        if !ctx.loaded_names.contains(mod_name) {
+        let mod_name = root_module_canonical(&ctx.root_pkg, ctx.dep_paths);
+        if !ctx.loaded_names.contains(&mod_name) {
             let src_dir = root.join("src");
             let mod_path = vec![crate::intern::sym("mod")];
-            load_self_module(mod_name, &mod_path, &src_dir, ctx, true)?;
+            load_self_module(&mod_name, &mod_path, &src_dir, ctx, true)?;
         }
     } else {
         // self.xxx → local module within the project
         let mod_path = &path[1..]; // skip "self"
         // The canonical name is the whole path under src/ (#2654) — aliases
         // are handled by the import table.
-        let mod_name_owned = self_module_canonical(mod_path, ctx.dep_paths);
+        let mod_name_owned = sub_module_canonical(mod_path, ctx);
         let mod_name = mod_name_owned.as_str();
         let display_name = mod_name;
 
@@ -292,13 +287,13 @@ pub fn resolve_imports_with_deps(
     let mut loaded_names: HashSet<String> = HashSet::new();
     let mut loading: HashSet<String> = HashSet::new();
     let mut sources: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
-    let mut ctx = ResolveCtx { base_dir, dep_paths, loaded: &mut loaded, loaded_names: &mut loaded_names, loading: &mut loading, sources: &mut sources, root_requested_by: None, importer_is_dependency: false };
+    let mut ctx = ResolveCtx { base_dir, dep_paths, loaded: &mut loaded, loaded_names: &mut loaded_names, loading: &mut loading, sources: &mut sources, root_requested_by: None, importer_is_dependency: false, root_pkg: root_package_name(project_root.as_ref()) };
 
     for import in &program.imports {
-        if let ast::Decl::Import { path, alias, .. } = import {
+        if let ast::Decl::Import { path, .. } = import {
             let is_self_import = path.first().map(|s| s.as_str()) == Some("self");
             if is_self_import {
-                resolve_self_import(path, alias.as_deref(), project_root.as_ref(), &mut ctx)?;
+                resolve_self_import(path, project_root.as_ref(), &mut ctx)?;
             } else {
                 resolve_named_import(path, &mut ctx)?;
             }
@@ -384,8 +379,8 @@ fn load_bundled_module(name: &str, source: &'static str, ctx: &mut ResolveCtx) -
 }
 
 /// Load the package root (`src/mod.almd`) a project module asked for with a
-/// bare `import self` (#4551), unless a root is already loaded under any
-/// alias. That import was skipped, so a file that imported only
+/// bare `import self` (#4551), unless a root is already loaded. That
+/// import was skipped, so a file that imported only
 /// `self.<sub>` left the root unloaded; the submodule's import table then
 /// bound its `self` alias to the submodule itself, `pkg.f()` resolved to the
 /// submodule's own `f`, and a `local fn f() = pkg.f()` forwarder compiled
@@ -398,7 +393,7 @@ fn load_requested_root(project_root: Option<&PathBuf>, ctx: &mut ResolveCtx) -> 
     let Some(importer) = ctx.root_requested_by.clone() else { return Ok(()) };
     let root_loaded = |ctx: &ResolveCtx| ctx.loaded.iter().any(|m| m.3);
     if !root_loaded(ctx) {
-        resolve_self_import(&[crate::intern::sym("self")], None, project_root, ctx)
+        resolve_self_import(&[crate::intern::sym("self")], project_root, ctx)
             .map_err(|e| format!("{e}\n  note: '{importer}' imports `self`, the package root"))?;
     }
     if !root_loaded(ctx) {
@@ -425,7 +420,7 @@ fn load_self_module_import(path: &[crate::intern::Sym], importer: &str, src_dir:
             // Always the canonical name (the whole path under src/), not the
             // alias — aliases are handled by import_table, and module identity
             // must be stable (#2654).
-            let sub_mod_name = self_module_canonical(sub_mod_path, ctx.dep_paths);
+            let sub_mod_name = sub_module_canonical(sub_mod_path, ctx);
             load_self_module(&sub_mod_name, sub_mod_path, src_dir, ctx, false)?;
         }
     } else {
@@ -475,6 +470,29 @@ pub fn self_module_canonical(mod_path: &[crate::intern::Sym], dep_paths: &[(proj
     }
 }
 
+pub fn root_module_canonical(pkg_name: &str, dep_paths: &[(project::PkgId, PathBuf)]) -> String {
+    if pkg_name.is_empty() {
+        return "self".to_string();
+    }
+    self_module_canonical(&[crate::intern::sym(pkg_name)], dep_paths)
+}
+
+fn sub_module_canonical(mod_path: &[crate::intern::Sym], ctx: &ResolveCtx) -> String {
+    let under_package_name = !ctx.root_pkg.is_empty() && mod_path.first().is_some_and(|s| s.as_str() == ctx.root_pkg);
+    if under_package_name {
+        let joined = mod_path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(".");
+        return format!("{}.{joined}", root_module_canonical(&ctx.root_pkg, ctx.dep_paths));
+    }
+    self_module_canonical(mod_path, ctx.dep_paths)
+}
+
+fn refuse_library_name(name: &str) -> Result<(), String> {
+    if stdlib::is_stdlib_module(name) || stdlib::get_bundled_source(name).is_some() {
+        return Err(format!("internal error: a module of the project was resolved under the library module name '{name}'"));
+    }
+    Ok(())
+}
+
 /// Load a self-import module (import self.xxx).
 fn load_self_module(
     mod_name: &str,
@@ -504,6 +522,7 @@ fn load_self_module(
     }
 
     ctx.loading.remove(mod_name);
+    refuse_library_name(mod_name)?;
     ctx.loaded_names.insert(mod_name.to_string());
     ctx.loaded.push((mod_name.to_string(), program, None, is_package_root));
     Ok(())

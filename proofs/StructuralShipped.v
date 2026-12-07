@@ -484,13 +484,15 @@ Definition heaped (ro : aroles) (g : Z) : aroles :=
 Definition with_heap (ro : aroles) (hs : list Z) : aroles :=
   mkARoles hs (a_eprint ro) (a_exit0 ro) (a_exit ro) (a_oom ro).
 
-(* The grow arm's body up to its die: the page computation, `memory.grow`,
-   and the test of its result against the constant 0 (NOT the message's
-   address: runtime_alloc.rs emits `i32.const 0; i32.lt_s`). *)
+(* The grow arm's body up to its die: the page computation, the
+   `memory.grow` for those pages plus an eighth of the current size, the
+   `memory.grow` for exactly those pages when the first is refused, and the
+   test of each result against the constant 0 (NOT the message's address:
+   runtime_alloc.rs emits `i32.const 0; i32.lt_s`). *)
 Definition grow_head : list Z :=
-  [32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   75;27;64;0;65;0;72;4;64].
+  [32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;33;5;
+   32;5;63;0;65;3;118;106;64;0;65;0;72;4;64;
+   32;5;64;0;65;0;72;4;64].
 
 (* StructuralDecode.adecode_go, with the die read by `die` (so the message's
    address is no parameter) and the bump frontier's global bound. *)
@@ -502,9 +504,9 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
   | S f =>
       match strip_prefix (4 :: 64 :: grow_head) bs with
       | Some r0 =>
-          (* the grow arm: its die, the inner `end`, the arm's `end` *)
+          (* the grow arm: its die, the two inner `end`s, the arm's `end` *)
           match die r0, stk with
-          | Some (z, fe, fx, px, 11 :: 11 :: r), cnd :: stk' =>
+          | Some (z, fe, fx, px, 11 :: 11 :: 11 :: r), cnd :: stk' =>
               (match stk' with [] => sadecode_go f r stk' (AIf cnd [SGrow] :: acc) (died ro z fe fx px) | _ :: _ => None end)
           | _, _ => None
           end
@@ -709,7 +711,7 @@ Definition alloc_form (d : list Z) (h : Z) : list Z :=
    32;3;65;128;128;4;77;4;64;32;1;32;3;106;33;2;11;
    32;2;32;1;73;4;64] ++ d ++ [11;
    32;2;63;0;65;16;116;75;
-   4;64] ++ grow_head ++ d ++ [11;11;
+   4;64] ++ grow_head ++ d ++ [11;11;11;
    32;1;65;1;54;2;0;
    32;1;32;0;54;2;4;
    32;1;32;3;65;12;107;54;2;8;
