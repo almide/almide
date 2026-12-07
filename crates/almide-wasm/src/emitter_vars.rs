@@ -63,6 +63,10 @@ impl Emitter<'_> {
         ty: SliceTy,
         global: bool,
     ) -> Result<(), EmitError> {
+        if global && self.judged_global == Some(*id) && ty == crate::bytes::BYTES {
+            self.emit_read_judged_global(*id, idx);
+            return Ok(());
+        }
         self.emit_read_mut_var(id, idx, ty, global);
         // A `mut` PARAM is judged too (#3342): the C-132 write-back hands
         // the callee's buffer back to the caller, so a copy made here is

@@ -204,6 +204,7 @@ pub(crate) struct Emitter<'a> {
     /// #2980: lists a counting loop judged copy-on-write in its preheader
     /// (cow_hoist.rs, the pre-judge) — their stores inside it skip the judge.
     pub(crate) cow_prejudged: HashSet<VarId>,
+    pub(crate) judged_global: Option<VarId>,
     /// #3345: bounds facts (bounds_facts.rs; `None` = off), payload pointers (payload_ptr.rs).
     pub(crate) bounds_facts: Option<Vec<(VarId, VarId, i64)>>,
     pub(crate) payload_ptrs: HashMap<VarId, u32>,
@@ -632,7 +633,11 @@ impl Emitter<'_> {
                 self.lower_block_stmts(stmts, expr.as_deref())?;
                 let Some(t) = expr else { return unsup("expr:Block-no-tail") };
                 self.in_tail = tail;
-                self.lower(t, want)?
+                let outer = self.judged_global;
+                self.judged_global = self.judged_after(stmts.last(), t).or(outer);
+                let got = self.lower(t, want);
+                self.judged_global = outer;
+                got?
             }
             IrExprKind::If { .. } | IrExprKind::Match { .. } => {
                 self.lower_control(e, want, tail)?

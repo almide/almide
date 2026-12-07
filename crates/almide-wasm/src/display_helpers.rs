@@ -216,6 +216,7 @@ pub(crate) fn build_helper_body(
             room_limits: HashMap::new(),
             cow_flags: HashMap::new(),
             cow_prejudged: HashSet::new(),
+            judged_global: None,
             bounds_facts: None,
             payload_ptrs: HashMap::new(),
             int_ranges: HashMap::new(),

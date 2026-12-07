@@ -330,6 +330,15 @@ fn certain_byte_store(e: &IrExpr, never_returns: NeverReturns<'_>) -> Option<Var
         {
             certain_byte_store(tail, never_returns)
         }
+        IrExprKind::Block { stmts, expr } if expr.as_ref().is_none_or(|t| matches!(t.kind, IrExprKind::Unit)) => {
+            let (last, binds) = stmts.split_last()?;
+            let IrStmtKind::Expr { expr: store } = &last.kind else { return None };
+            binds
+                .iter()
+                .all(|s| matches!(s.kind, IrStmtKind::Bind { .. }))
+                .then(|| certain_byte_store(store, never_returns))
+                .flatten()
+        }
         _ => None,
     }
 }
@@ -495,6 +504,23 @@ pub(crate) fn frame_only_writes(body: &IrExpr, never_returns: NeverReturns<'_>) 
     scan.sites.iter().filter(|&(v, n)| *n >= 2 && !scan.escaped.contains(v)).map(|(v, _)| *v).collect()
 }
 
+struct Reaching<'a, 'b> {
+    em: &'a crate::emitter::Emitter<'b>,
+    key: crate::GVar,
+    hit: bool,
+}
+
+impl IrVisitor for Reaching<'_, '_> {
+    fn visit_expr(&mut self, expr: &IrExpr) {
+        match &expr.kind {
+            IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => self.hit |= self.em.call_reaches(target, self.key),
+            IrExprKind::FnRef { .. } => self.hit = true,
+            _ => {}
+        }
+        walk_expr(self, expr);
+    }
+}
+
 impl crate::emitter::Emitter<'_> {
     /// The frame pre-judge (module header, #5013): judge each `mut` param
     /// the body certainly stores into, and reaches no other way, once at
@@ -627,6 +653,47 @@ impl crate::emitter::Emitter<'_> {
         self.f.instructions().end();
         self.cow_prejudged.extend(cands.iter().copied());
         Ok(cands)
+    }
+
+    pub(crate) fn judged_run(&self, prev: &IrStmt, cur: &IrStmt) -> Option<VarId> {
+        let IrStmtKind::Expr { expr } = &cur.kind else { return None };
+        self.judged_after(Some(prev), expr)
+    }
+
+    pub(crate) fn judged_after(&self, prev: Option<&IrStmt>, cur: &IrExpr) -> Option<VarId> {
+        let IrStmtKind::Expr { expr: before } = &prev?.kind else { return None };
+        let g = self.run_store(cur)?;
+        (self.run_store(before) == Some(g)).then_some(g)
+    }
+
+    fn run_store(&self, expr: &IrExpr) -> Option<VarId> {
+        let never = |t: &CallTarget| self.never_returns(t);
+        let g = certain_byte_store(expr, &never)?;
+        if !matches!(self.mut_var(&g), Some((_, ty, true)) if ty == crate::bytes::BYTES) {
+            return None;
+        }
+        let mut scan = Scan { bytes: Some(&never), ..Scan::default() };
+        scan.visit_expr(expr);
+        let mut calls = Reaching { em: self, key: (self.var_space, g), hit: false };
+        calls.visit_expr(expr);
+        (!scan.opaque && !scan.escaped.contains(&g) && !calls.hit).then_some(g)
+    }
+
+    fn call_reaches(&self, target: &CallTarget, key: crate::GVar) -> bool {
+        let callee = match target {
+            CallTarget::Named { name } => self.resolve_named_fn(name.as_str()),
+            CallTarget::Module { module, func, .. } => self.table.by_name.get(&format!("{module}.{func}")).copied(),
+            CallTarget::Method { .. } | CallTarget::Computed { .. } => return true,
+        };
+        callee.is_some_and(|j| !matches!(self.work.global_reach.borrow().get(j), Some(Some(set)) if !set.contains(&key)))
+    }
+
+    pub(crate) fn emit_read_judged_global(&mut self, id: VarId, idx: u32) {
+        self.f.instructions().global_get(idx);
+        if let Some(holder) = self.witness_holder(id, true) {
+            self.witness_judged_earlier(holder);
+        }
+        self.witness_mut_rebind(id, true);
     }
 
     /// Unmark one loop's pre-judged lists.
