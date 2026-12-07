@@ -565,15 +565,20 @@ local fn __place_steps_back(segs: List[String]) -> Bool = {
   state == 2
 }
 
-local fn __place_stack(base: List[String], segs: List[String]) -> List[String] = segs |> list.fold(
-  base,
-  (stack, seg) => match seg {
-    "" => stack,
-    "." => stack,
-    ".." => __place_up(stack),
-    _ => stack + [seg],
-  },
-)
+local fn __place_stack(base: List[String], segs: List[String]) -> List[String] = {
+  var stack = base
+  for seg in segs {
+    match seg {
+      "" => (),
+      "." => (),
+      ".." => {
+        stack = __place_up(stack)
+      },
+      _ => list.push(stack, seg),
+    }
+  }
+  stack
+}
 
 local fn __place_up(stack: List[String]) -> List[String] =
   if list.len(stack) > 1 then list.take(stack, list.len(stack) - 1)
@@ -598,9 +603,9 @@ local effect fn __place_side(head: String, table: String, items: String, base: L
   }
 
 @category("FS.read")
-local effect fn __place_link(names: List[String], k: Int) -> String = {
+local effect fn __place_link(names: List[String], k: Int) -> Result[String, String] = {
   let here = __place_text(list.take(names, k))
-  if k > 1 and fs.is_symlink(here) then here
-  else if k >= list.len(names) then ""
-  else __place_link(names, k + 1)!
+  if k > 1 and fs.is_symlink(here) then ok(here)
+  else if k >= list.len(names) or not fs.exists(here) then ok("")
+  else __place_link(names, k + 1)
 }

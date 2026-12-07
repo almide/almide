@@ -312,3 +312,35 @@ fn the_command_writes_for_the_entries_that_compile_and_removes_nothing_for_one_t
     let written = std::fs::read_to_string(root.join("almide.toml")).expect("manifest");
     assert_eq!(written, format!("{PACKAGE}\n[permissions]\nallow = [\"IO.stdout\"]\n"), "with every entry read, the unused kind and its list stay:\n{text}");
 }
+
+const READS_DATA: &str = "\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"data\"] }\n";
+const DEPENDENCY_READS_DATA: &str = "\n[permissions.of.dep]\nallow = [\"FS.read\"]\nfs = { read = [\"data\"] }\n";
+const VERY_MANY_NAMES: &str = "fn deep() -> String = \"data/\" + string.repeat(\"a/\", 400000) + \"x\"\n";
+const SAYS_HOW_IT_ENDED: &str = "{\n  ok(_) => println(\"was read\"),\n  err(why) => println(\"ended: \" + string.slice(why, string.len(why) - 40, string.len(why))),\n}\n";
+
+fn answered_in_time(dir: &Path, what: &str) {
+    for args in [&["run", "src/main.almd"][..], &["run", "src/main.almd", "--target", "wasm"]] {
+        let began = std::time::Instant::now();
+        let (ok, text) = almide(dir, args);
+        let took = began.elapsed();
+        assert!(ok, "{what}: `almide {}` failed:\n{text}", args.join(" "));
+        assert!(text.contains("ended: ") && !text.contains("was read"), "{what}: `almide {}` did not answer an error:\n{text}", args.join(" "));
+        assert!(took < std::time::Duration::from_secs(90), "{what}: `almide {}` took {took:?}", args.join(" "));
+    }
+}
+
+#[test]
+fn a_path_of_very_many_names_is_answered_in_time_linear_in_its_length() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(app.join("data")).expect("mkdir data");
+    write(&app.join("almide.toml"), &format!("{PACKAGE}{READS_DATA}"));
+    write(&app.join("src/main.almd"), &format!("import fs\n\n{VERY_MANY_NAMES}\neffect fn main() -> Unit = match fs.read_text(deep()) {SAYS_HOW_IT_ENDED}"));
+    answered_in_time(&app, "a read by the program");
+
+    write(&dir.path().join("dep/almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n");
+    write(&dir.path().join("dep/src/mod.almd"), "import fs\n\neffect fn slurp(p: String) -> Result[String, String] = fs.read_text(p)\n");
+    write(&app.join("almide.toml"), &format!("{PACKAGE}{DEPENDENCY}{READS_DATA}{DEPENDENCY_READS_DATA}"));
+    write(&app.join("src/main.almd"), &format!("import dep\n\n{VERY_MANY_NAMES}\neffect fn main() -> Unit = match dep.slurp(deep()) {SAYS_HOW_IT_ENDED}"));
+    answered_in_time(&app, "a read by a dependency");
+}
