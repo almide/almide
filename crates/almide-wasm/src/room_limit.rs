@@ -1,7 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
-use almide_ir::{CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
 
 use crate::bytes_rw::{borrows_buffer, is_scalar_buffer_read, is_scalar_buffer_store, is_window_store};
 use crate::emitter::{Emitter, HOLD_I64_POOL};
@@ -32,6 +32,9 @@ fn windows_of(target: &CallTarget, args: &[IrExpr]) -> Vec<(usize, u8)> {
         Some(IrExprKind::LitInt { value }) => u8::try_from(*value).ok().filter(|w| *w > 0),
         _ => None,
     };
+    if let Some((n, at)) = crate::bytes_copy::fixed_windows(f, args) {
+        return at.iter().map(|k| (*k, n as u8)).collect();
+    }
     if f == crate::equal_run::BYTES_SAME8 {
         let w = crate::equal_run::STEP as u8;
         return vec![(0, w), (2, w)];
@@ -53,6 +56,7 @@ struct Scan {
     windows: BTreeSet<(VarId, u8)>,
     refused: BTreeSet<VarId>,
     handed: Vec<(VarId, CallTarget, usize)>,
+    exits: HashSet<usize>,
     opaque: bool,
 }
 
@@ -86,7 +90,7 @@ impl IrVisitor for Scan {
                 self.visit_expr(index);
                 return;
             }
-            IrExprKind::Var { id } => {
+            IrExprKind::Var { id } if !self.exits.contains(&(std::ptr::from_ref(expr) as usize)) => {
                 self.refused.insert(*id);
             }
             k if crate::cow_hoist::is_opaque(k) => self.opaque = true,
@@ -111,6 +115,7 @@ impl IrVisitor for Scan {
                 self.refused.insert(*dst);
                 self.refused.insert(*src);
             }
+            IrStmtKind::Guard { else_, .. } => crate::cow_hoist::exit_leaves(else_, &mut self.exits),
             _ => {}
         }
         walk_stmt(self, stmt);
@@ -142,6 +147,32 @@ pub(crate) fn stable_windows(cond: Option<&IrExpr>, body: &[IrStmt], keeps: Keep
         }
     }
     scan.windows.into_iter().filter(|(v, _)| !scan.refused.contains(v)).collect()
+}
+
+pub(crate) fn unsettled(stmt: &IrStmt, keeps: Keeps<'_>) -> Option<BTreeSet<VarId>> {
+    let mut scan = Scan::default();
+    scan.visit_stmt(stmt);
+    if scan.opaque {
+        return None;
+    }
+    let mut out = scan.refused;
+    out.extend(scan.handed.iter().filter(|(_, callee, k)| !keeps(callee, *k)).map(|(v, _, _)| *v));
+    Some(out)
+}
+
+fn buffer_measured(e: &IrExpr) -> Option<VarId> {
+    let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &e.kind else { return None };
+    match (module.as_str(), func.as_str(), args.as_slice()) {
+        ("bytes", "len", [IrExpr { kind: IrExprKind::Var { id }, .. }]) => Some(*id),
+        _ => None,
+    }
+}
+
+fn literal(e: &IrExpr) -> Option<i64> {
+    match e.kind {
+        IrExprKind::LitInt { value } => Some(value),
+        _ => None,
+    }
 }
 
 impl Emitter<'_> {
@@ -202,6 +233,76 @@ impl Emitter<'_> {
         for key in added.into_iter().rev() {
             self.room_limits.remove(&key);
             self.release_i64();
+        }
+    }
+
+    pub(crate) fn fixed_limits(&self, buffers: [&IrExpr; 2], n: Option<i64>) -> Option<[u32; 2]> {
+        let w = u8::try_from(n?).ok()?;
+        let limit = |b: &IrExpr| match b.kind {
+            IrExprKind::Var { id } => self.room_limits.get(&(id, w)).copied(),
+            _ => None,
+        };
+        Some([limit(buffers[0])?, limit(buffers[1])?])
+    }
+
+    pub(crate) fn end_floors_in(&mut self, s: &IrStmt) {
+        if self.len_floors.is_empty() {
+            return;
+        }
+        let ended = unsettled(s, &|t, k| self.keeps_length(t, k));
+        match ended {
+            Some(vars) => self.len_floors.retain(|v, _| !vars.contains(v)),
+            None => self.len_floors.clear(),
+        }
+    }
+
+    fn floor_of(&self, cond: &IrExpr) -> Option<(VarId, i64)> {
+        let IrExprKind::BinOp { op, left, right } = &cond.kind else { return None };
+        let (v, n) = match op {
+            BinOp::Gte => (buffer_measured(left)?, literal(right)?),
+            BinOp::Gt => (buffer_measured(left)?, literal(right)?.checked_add(1)?),
+            BinOp::Lte => (buffer_measured(right)?, literal(left)?),
+            BinOp::Lt => (buffer_measured(right)?, literal(left)?.checked_add(1)?),
+            _ => return None,
+        };
+        let buffer = self.locals.get(&v).is_some_and(|&(_, t)| t == crate::bytes::BYTES) && !self.cells.contains(&v);
+        buffer.then_some((v, n))
+    }
+
+    pub(crate) fn learn_floor(&mut self, s: &IrStmt) {
+        if let IrStmtKind::Guard { cond, .. } = &s.kind
+            && let Some((v, n)) = self.floor_of(cond)
+        {
+            let floor = self.len_floors.entry(v).or_insert(n);
+            *floor = (*floor).max(n);
+        }
+    }
+
+    pub(crate) fn drop_floors_of(&mut self, stmts: &[IrStmt]) {
+        if self.len_floors.is_empty() {
+            return;
+        }
+        for s in stmts {
+            if let IrStmtKind::Guard { cond, .. } = &s.kind
+                && let Some((v, _)) = self.floor_of(cond)
+            {
+                self.len_floors.remove(&v);
+            }
+        }
+    }
+
+    fn room_free(&self, b: &IrExpr, pos: &IrExpr, width: u8) -> bool {
+        let IrExprKind::Var { id } = b.kind else { return false };
+        let Some(&floor) = self.len_floors.get(&id) else { return false };
+        let Some(last) = floor.checked_sub(i64::from(width)) else { return false };
+        self.int_range(pos).is_some_and(|(lo, hi)| lo >= 0 && hi <= last)
+    }
+
+    pub(crate) fn room_at(&mut self, b: &IrExpr, pos: &IrExpr, bh: u32, ih: u32, width: u8) {
+        if self.room_free(b, pos, width) {
+            self.f.instructions().i32_const(1);
+        } else {
+            self.room_in_loop(b, bh, ih, width);
         }
     }
 

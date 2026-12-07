@@ -118,7 +118,25 @@ impl Emitter<'_> {
         then: &IrExpr,
         else_: &IrExpr,
     ) -> Result<(), EmitError> {
-        self.lower(cond, Some(BOOL))?;
+        let mut tests = Vec::new();
+        if matches!(else_.kind, IrExprKind::Unit) {
+            crate::equal_run::flatten(cond, &mut tests);
+        }
+        match tests.split_first() {
+            Some((first, rest)) => self.lower_stmt_if_tests(first, rest, cond, then, else_),
+            None => self.lower_stmt_if_tests(cond, &[], cond, then, else_),
+        }
+    }
+
+    fn lower_stmt_if_tests(
+        &mut self,
+        test: &IrExpr,
+        rest: &[&IrExpr],
+        cond: &IrExpr,
+        then: &IrExpr,
+        else_: &IrExpr,
+    ) -> Result<(), EmitError> {
+        self.lower(test, Some(BOOL))?;
         self.f.instructions().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
         if let Some((extra, _)) = self.loop_ctl.as_mut() {
@@ -129,10 +147,14 @@ impl Emitter<'_> {
         let arms = (|| {
             self.witness_branch_arm();
             self.witness_branch_anchor(then_at);
-            self.room_proven = self.proven_room(cond, then);
-            let then_ok = self.lower_stmt_expr(then);
-            self.room_proven = None;
-            then_ok?;
+            if let Some((next, more)) = rest.split_first() {
+                self.lower_stmt_if_tests(next, more, cond, then, else_)?;
+            } else {
+                self.room_proven = self.proven_room(cond, then);
+                let then_ok = self.lower_stmt_expr(then);
+                self.room_proven = None;
+                then_ok?;
+            }
             self.f.instructions().else_();
             let else_at = self.arm_anchor_here();
             self.witness_branch_arm();
@@ -160,6 +182,19 @@ impl Emitter<'_> {
         if self.region_repair.is_some() {
             return unsup("guard-in-region-arm");
         }
+        let mut tests = Vec::new();
+        if scalar_literal(else_) {
+            crate::equal_run::flatten(cond, &mut tests);
+        } else {
+            tests.push(cond);
+        }
+        for test in tests {
+            self.lower_guard_test(test, else_)?;
+        }
+        Ok(())
+    }
+
+    fn lower_guard_test(&mut self, cond: &IrExpr, else_: &IrExpr) -> Result<(), EmitError> {
         self.lower(cond, Some(BOOL))?;
         self.f.instructions().i32_eqz().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
@@ -709,6 +744,16 @@ impl Emitter<'_> {
                 Ok(())
                 }
 
+}
+
+fn scalar_literal(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::Unit | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. } => true,
+        IrExprKind::UnOp { operand, .. } => {
+            matches!(operand.kind, IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. })
+        }
+        _ => false,
+    }
 }
 
 #[path = "stmts_assign.rs"]

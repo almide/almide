@@ -393,30 +393,32 @@ pub(crate) fn byte_only_writes(
     scan.written.difference(&scan.escaped).copied().collect()
 }
 
+pub(crate) fn exit_leaves(e: &IrExpr, out: &mut HashSet<usize>) {
+    match &e.kind {
+        IrExprKind::Var { .. } => {
+            out.insert(std::ptr::from_ref(e) as usize);
+        }
+        IrExprKind::Block { expr: Some(t), .. } => exit_leaves(t, out),
+        IrExprKind::If { then, else_, .. } => {
+            exit_leaves(then, out);
+            exit_leaves(else_, out);
+        }
+        IrExprKind::Match { arms, .. } => arms.iter().for_each(|a| exit_leaves(&a.body, out)),
+        // A half is an exit only when nothing is evaluated after it: in
+        // `(p, { p[0] = 1; 2 })` the store runs with `p` already shared.
+        IrExprKind::Tuple { elements } => {
+            elements.iter().rev().take_while(|x| matches!(x.kind, IrExprKind::Var { .. })).for_each(|x| exit_leaves(x, out));
+        }
+        _ => {}
+    }
+}
+
 /// The reads a frame's value leaves through: a variable at a result leaf of
 /// the body (its tail, the arms of a tail `if` / `match`, the trailing
 /// variable halves of a tail tuple) or of a `guard`'s exit value. The frame ends with that read, so no
 /// store of this frame runs after it. A lambda's guards are the lambda's.
 fn exit_reads(body: &IrExpr) -> HashSet<usize> {
-    fn leaf(e: &IrExpr, out: &mut HashSet<usize>) {
-        match &e.kind {
-            IrExprKind::Var { .. } => {
-                out.insert(std::ptr::from_ref(e) as usize);
-            }
-            IrExprKind::Block { expr: Some(t), .. } => leaf(t, out),
-            IrExprKind::If { then, else_, .. } => {
-                leaf(then, out);
-                leaf(else_, out);
-            }
-            IrExprKind::Match { arms, .. } => arms.iter().for_each(|a| leaf(&a.body, out)),
-            // A half is an exit only when nothing is evaluated after it: in
-            // `(p, { p[0] = 1; 2 })` the store runs with `p` already shared.
-            IrExprKind::Tuple { elements } => {
-                elements.iter().rev().take_while(|x| matches!(x.kind, IrExprKind::Var { .. })).for_each(|x| leaf(x, out));
-            }
-            _ => {}
-        }
-    }
+    use exit_leaves as leaf;
     struct Guards(HashSet<usize>);
     impl IrVisitor for Guards {
         fn visit_expr(&mut self, e: &IrExpr) {

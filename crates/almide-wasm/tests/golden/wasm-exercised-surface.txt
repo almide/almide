@@ -151,6 +151,7 @@ call:bytes.next_u32_le
 call:bytes.next_u8
 call:bytes.pad_end
 call:bytes.pad_start
+call:bytes.pop
 call:bytes.push
 call:bytes.put_f32_be
 call:bytes.put_f32_le
@@ -341,6 +342,7 @@ call:int.bit_reverse
 call:int.bor
 call:int.bshl
 call:int.bshr
+call:int.bshr_logical
 call:int.bxor
 call:int.byte_swap
 call:int.clamp

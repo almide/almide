@@ -99,9 +99,10 @@ impl Emitter<'_> {
                 i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u();
             };
             let fixed = crate::bytes_copy::fixed_span(s, e);
+            let limits = em.fixed_limits([b, b], fixed);
             let mut i = em.f.instructions();
             if let Some(l) = fixed {
-                crate::bytes_copy::emit_fixed_arm(&mut i, &|i| window(i, hd), &|i| window(i, hs), ([hs, hd], [hb, hb]), l);
+                crate::bytes_copy::emit_fixed_arm(&mut i, &|i| window(i, hd), &|i| window(i, hs), ([hs, hd], [hb, hb]), limits, l);
             }
             if fixed != Some(1) {
                 // e = min_u(e, len)
