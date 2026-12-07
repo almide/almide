@@ -12,7 +12,9 @@ use crate::*;
 /// A byte buffer's scalar READ on the structural leg (#4944): a position
 /// read of the typed byte IO matrix (`bytes.__read_*`, not the `_at` /
 /// `_array` forms, which answer a block), its fused `?? d` form
-/// (`bytes.__read_*#or`) and the room test (`front_desugar::BYTES_ROOM`).
+/// (`bytes.__read_*#or`), the one-byte read with a fallback
+/// (`front_desugar::BYTES_GET_OR`) and the room test
+/// (`front_desugar::BYTES_ROOM`).
 /// Each takes the buffer by borrow, answers a scalar and writes nothing, so a
 /// call site may hand the buffer to a `mut` param right after it
 /// (writeback_move.rs `other_arg_holds`).
@@ -20,8 +22,26 @@ pub(crate) fn is_scalar_buffer_read(module: &str, func: &str) -> bool {
     let read = |f: &str| f.starts_with("__read_") && !f.ends_with("_at") && !f.ends_with("_array");
     module == "bytes"
         && (func == crate::emit::front_desugar::BYTES_ROOM
+            || func == crate::emit::front_desugar::BYTES_GET_OR
             || func.strip_suffix(crate::bytes::READ_OR_SUFFIX).is_some_and(read)
             || (read(func) && !func.contains('#')))
+}
+
+pub(crate) fn read_span(func: &str) -> Option<(i128, i128)> {
+    let read = func.strip_prefix("__read_")?;
+    let bits = if read.contains("16") {
+        16
+    } else if read.contains("32") {
+        32
+    } else {
+        return None;
+    };
+    let half = 1i128 << (bits - 1);
+    match read.as_bytes().first() {
+        Some(b'u') => Some((0, 2 * half - 1)),
+        Some(b'i') => Some((-half, half - 1)),
+        _ => None,
+    }
 }
 
 /// A byte buffer's scalar STORE in place: a position write of the typed
