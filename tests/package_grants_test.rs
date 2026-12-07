@@ -417,7 +417,7 @@ fn almide_with(dir: &Path, root: &Path, vars: &[(&str, &str)], args: &[&str]) ->
 
 const HELD: [(&str, &str); 2] = [("ADR0041_LISTED", "listed-value"), ("ADR0041_HELD_BACK", "held-back-value")];
 
-const COMPUTED_NAMES: &str = "import env\n\neffect fn main() -> Unit = {\n  let names = env.args()\n  let listed = list.get(names, 0) ?? \"\"\n  let other = list.get(names, 1) ?? \"\"\n  println(\"listed=${env.get(listed) ?? \"none\"}\")\n  println(\"other=${env.get(other) ?? \"none\"}\")\n  println(\"secret=${env.secret(other) != none}\")\n  println(\"all=${map.contains(env.vars(), other)},${map.contains(env.vars(), listed)}\")\n  println(\"set=${env.set(other, \"x\") ?? ()}\")\n}\n";
+const COMPUTED_NAMES: &str = "import env\n\neffect fn main() -> Unit = {\n  let names = env.args()\n  let listed = list.get(names, 0) ?? \"\"\n  let other = list.get(names, 1) ?? \"\"\n  println(\"listed=${env.get(listed) ?? \"none\"}\")\n  println(\"other=${env.get(other) ?? \"none\"}\")\n  println(\"secret=${(env.secret(other) ?? none) != none}\")\n  println(\"all=${map.contains(env.vars()!, other)},${map.contains(env.vars()!, listed)}\")\n  let set = match env.set(other, \"x\") {\n    ok(_) => \"ok\",\n    err(e) => e,\n  }\n  println(\"set=${set}\")\n}\n";
 
 fn both_runs(dir: &Path, root: &Path) -> [String; 2] {
     [&["run", "src/main.almd", "--", "ADR0041_LISTED", "ADR0041_HELD_BACK"][..], &["run", "src/main.almd", "--target", "wasm", "--", "ADR0041_LISTED", "ADR0041_HELD_BACK"][..]].map(|args| {
@@ -433,7 +433,7 @@ fn a_name_computed_when_the_program_runs_is_judged_when_it_is_used() {
     let every = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"Env.write\"]\nenv = [\"*\"]\n";
     let dir = app(&root, &[], every, COMPUTED_NAMES);
     for out in both_runs(&dir, &root) {
-        assert_eq!(out, "listed=listed-value\nother=held-back-value\nsecret=true\nall=true,true\nset=()\n");
+        assert_eq!(out, "listed=listed-value\nother=held-back-value\nsecret=true\nall=true,true\nset=ok\n");
     }
     let listed = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"Env.write\"]\nenv = [\"ADR0041_LISTED\"]\n";
     let dir = app(&root, &[], listed, COMPUTED_NAMES);
@@ -458,7 +458,7 @@ fn a_name_computed_when_the_program_runs_is_judged_when_it_is_used() {
 #[test]
 fn a_dependency_reads_only_the_names_on_its_own_list_when_it_runs() {
     let root = scratch("d9-env-dep");
-    package(&root, "conf", &[], "import env\n\neffect fn read(name: String) -> String = env.get(name) ?? \"none\"\n\neffect fn all() -> Map[String, String] = env.vars()\n");
+    package(&root, "conf", &[], "import env\n\neffect fn read(name: String) -> String = env.get(name) ?? \"none\"\n\neffect fn all() -> Map[String, String] = env.vars()!\n");
     let main = "import conf\nimport env\n\neffect fn main() -> Unit = {\n  let names = env.args()\n  let listed = list.get(names, 0) ?? \"\"\n  let other = list.get(names, 1) ?? \"\"\n  println(\"dep=${conf.read(listed)!},${conf.read(other)!}\")\n  println(\"dep-all=${map.contains(conf.all()!, other)}\")\n  println(\"app=${env.get(other) ?? \"none\"}\")\n}\n";
     let narrow_dep = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = [\"*\"]\n\n[permissions.of.conf]\nallow = [\"Env.read\"]\nenv = [\"ADR0041_LISTED\"]\n";
     let dir = app(&root, &["conf"], narrow_dep, main);
