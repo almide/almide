@@ -50,9 +50,10 @@ fn app(root: &Path, name: &str, deps: &[&str], grants: Option<&[&str]>, expr: &s
     for d in deps {
         toml.push_str(&format!("{d} = {{ path = \"../{d}\" }}\n"));
     }
+    toml.push_str("\n[permissions]\nallow = [\"IO.stdout\"]\n");
     if let Some(g) = grants {
         let list = g.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
-        toml.push_str(&format!("\n[permissions]\nnative = [{list}]\n"));
+        toml.push_str(&format!("native = [{list}]\n"));
     }
     write(dir.join("almide.toml"), &toml);
     let imports: String = deps.iter().map(|d| format!("import {d}\n")).collect();
@@ -211,18 +212,23 @@ fn an_extern_in_any_source_directory_the_resolver_loads_is_native_code() {
 }
 
 #[test]
-fn the_root_packages_own_native_code_needs_no_grant() {
+fn the_root_packages_own_native_code_is_granted_as_the_root() {
     let root = scratch("own");
     write(root.join("pure/almide.toml"), "[package]\nname = \"pure\"\nversion = \"0.1.0\"\n");
     write(root.join("pure/src/mod.almd"), "fn add(a: Int, b: Int) -> Int = a + b\n");
     let dir = root.join("app");
-    write(dir.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\npure = { path = \"../pure\" }\n");
+    let manifest = |native: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\npure = {{ path = \"../pure\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n{native}");
+    write(dir.join("almide.toml"), &manifest(""));
     write(dir.join("native/own.rs"), "pub fn seven() -> i64 { 7 }\n");
     write(
         dir.join("src/main.almd"),
         "import pure\n\n@extern(rust, \"crate::own\", \"seven\")\nfn seven() -> Int = _\n\n\
          effect fn main() -> Unit = {\n  println(int.to_string(pure.add(seven(), 1)))\n}\n",
     );
+    let o = almide(&dir, &root, &["run", "src/main.almd"]);
+    assert_eq!(o.status.code(), Some(1), "the root's own native code ran without its grant:\n{}", stderr(&o));
+    assert!(stderr(&o).contains("native = [\".\"]"), "the refusal does not give the line:\n{}", stderr(&o));
+    write(dir.join("almide.toml"), &manifest("native = [\".\"]\n"));
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert!(o.status.success(), "the root's own native code was refused:\n{}", stderr(&o));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "8\n");

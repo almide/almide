@@ -62,7 +62,7 @@ fn scratch(tag: &str, entry: bool, main_body: &str) -> PathBuf {
     write(&root.join("dep").join("src").join("mod.almd"), DEP_MOD);
     write(
         &root.join("app").join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     let main = if entry {
         format!("{APP_PROV}\n{main_body}")

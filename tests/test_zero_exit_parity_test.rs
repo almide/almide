@@ -35,7 +35,7 @@ test \"beta also passes\" {\n  assert_eq(2, 2)\n}\n";
 
 fn case_dir(name: &str, file: &str, body: &str) -> tempfile::TempDir {
     let dir = tempfile::Builder::new().prefix(name).tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n")
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")
         .expect("manifest");
     std::fs::write(dir.path().join(file), body).expect("fixture");
     dir

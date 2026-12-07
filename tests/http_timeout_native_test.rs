@@ -55,7 +55,7 @@ fn http_read_timeout_is_env_configurable() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"httpto\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"Net\", \"IO\"]\nnet = [\"127.0.0.1\"]\n",
+        "[package]\nname = \"httpto\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"Net.fetch\", \"IO.stdout\"]\nnet = [\"127.0.0.1\"]\n",
     )
     .unwrap();
     let port = spawn_slow_server(3000, 2);

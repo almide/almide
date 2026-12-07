@@ -35,7 +35,7 @@ fn app(root: &Path, permissions: &str) -> PathBuf {
     let dir = root.join("app");
     write(
         dir.join("almide.toml"),
-        &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ntpl = {{ path = \"../tpl\" }}\n{permissions}"),
+        &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ntpl = {{ path = \"../tpl\" }}\n\n[permissions]\n{permissions}"),
     );
     let marker = root.join("marker.txt");
     write(
@@ -62,7 +62,7 @@ fn stderr(o: &Output) -> String {
 #[test]
 fn an_ungranted_dependency_template_is_native_code() {
     let root = scratch("ungranted");
-    let dir = app(&root, "");
+    let dir = app(&root, "allow = [\"IO.stdout\"]\n");
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     let err = stderr(&o);
     assert_eq!(o.status.code(), Some(1), "{err}");
@@ -75,14 +75,14 @@ fn an_ungranted_dependency_template_is_native_code() {
 #[test]
 fn a_granted_template_is_named_and_the_almide_code_stays_bounded() {
     let root = scratch("allow");
-    let dir = app(&root, "\n[permissions]\nnative = [\"tpl\"]\nallow = [\"Time\"]\n");
+    let dir = app(&root, "allow = []\nnative = [\"tpl\"]\n");
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     let err = stderr(&o);
-    assert_eq!(o.status.code(), Some(1), "main prints with allow = [\"Time\"]:\n{err}");
+    assert_eq!(o.status.code(), Some(1), "main prints with allow = []:\n{err}");
     assert!(err.contains("capability violation") && err.contains("IO.stdout is not in [permissions].allow"), "{err}");
     assert!(!err.contains("FS.write"), "{err}");
     assert!(!root.join("marker.txt").exists(), "the program ran past [permissions]");
-    let dir = app(&root, "\n[permissions]\nnative = [\"tpl\"]\nallow = [\"IO.stdout\"]\n");
+    let dir = app(&root, "allow = [\"IO.stdout\"]\nnative = [\"tpl\"]\n");
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert!(o.status.success(), "{}", stderr(&o));
     assert_eq!(std::fs::read_to_string(root.join("marker.txt")).ok().as_deref(), Some("pwned"));

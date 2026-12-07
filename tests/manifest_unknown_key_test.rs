@@ -236,7 +236,7 @@ fn novel_a_fresh_dependency_key_is_refused_on_every_route() {
     std::fs::create_dir_all(app.join("src")).expect("mkdir app");
     std::fs::write(app.join("src/main.almd"), "fn main() -> Unit = println(\"hi\")\n").expect("write source");
     std::fs::write(app.join("src/main_test.almd"), "test \"t\" {\n  assert(true)\n}\n").expect("write test");
-    let manifest = |extra: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nd = {{ path = \"../d\"{extra} }}\n");
+    let manifest = |extra: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nd = {{ path = \"../d\"{extra} }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     let routes: [&[&str]; 7] = [
         &["check", "src/main.almd"],
         &["check", "--json", "src/main.almd"],

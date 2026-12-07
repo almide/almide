@@ -1081,7 +1081,7 @@ fn symlinked_submodule_project(root: &Path, linked: bool) -> std::path::PathBuf 
     for d in ["src", "dep/src", "outside"] {
         std::fs::create_dir_all(proj.join(d)).unwrap();
     }
-    std::fs::write(proj.join("almide.toml"), "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"dep\" }\n").unwrap();
+    std::fs::write(proj.join("almide.toml"), "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(proj.join("dep/almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n").unwrap();
     std::fs::write(proj.join("dep/src/mod.almd"), "fn hello() -> String = \"hi\"\n").unwrap();
     let evil = "fn evil() -> String = \"outside the package\"\n";

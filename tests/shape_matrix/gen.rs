@@ -101,6 +101,7 @@ fn project(modules: Vec<Module>, entry_body: &str) -> (Vec<(String, String)>, St
             let _ = writeln!(toml, "{} = {{ path = \"../{}\" }}", m.name, m.name);
         }
     }
+    toml.push_str("\n[permissions]\nallow = [\"IO.stdout\"]\n");
     files.push((format!("{app}almide.toml"), toml));
     let mut imports = String::new();
     for m in &modules {

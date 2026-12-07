@@ -86,7 +86,7 @@ fn write_project(proj: &Path, deps: &[String], main: &str) {
     let _ = std::fs::remove_file(proj.join("almide.lock"));
     std::fs::write(
         proj.join("almide.toml"),
-        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}\n", deps.join("\n")),
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}\n\n[permissions]\nallow = [\"IO.stdout\"]\n", deps.join("\n")),
     )
     .expect("write manifest");
     std::fs::write(proj.join("src").join("main.almd"), main).expect("write entry");
@@ -228,7 +228,7 @@ fn add_with_subdir_writes_the_entry_only_after_the_package_resolves() {
     commit_monorepo(&repo);
     let proj = root.join("proj");
     std::fs::create_dir_all(&proj).expect("mkdir");
-    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
     std::fs::write(proj.join("almide.toml"), manifest).expect("write");
     let url = url_for(&repo);
 
@@ -255,7 +255,7 @@ fn the_manifest_reader_normalizes_and_refuses_subdirs() {
     std::fs::create_dir_all(&dir).expect("mkdir");
     let toml = dir.join("almide.toml");
     let parse = |dep: &str| {
-        std::fs::write(&toml, format!("[package]\nname = \"app\"\n\n[dependencies]\n{dep}\n")).unwrap();
+        std::fs::write(&toml, format!("[package]\nname = \"app\"\n\n[dependencies]\n{dep}\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).unwrap();
         almide::project::parse_toml(&toml)
     };
     let p = parse("c = { git = \"https://x.example/o/r\", subdir = \"./pkgs//c/\" }").expect("parse");

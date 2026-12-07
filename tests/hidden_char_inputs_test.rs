@@ -42,9 +42,9 @@ fn a_dependency_manifest_with_a_hidden_character_is_refused() {
     let d = dir.path();
     std::fs::create_dir_all(d.join("dep/src")).unwrap();
     std::fs::create_dir_all(d.join("src")).unwrap();
-    std::fs::write(d.join("dep/almide.toml"), format!("[package]\nname = \"dep\"\nversion = \"0.1.0\"\ndescription = \"a{RLO}b\"\n")).unwrap();
+    std::fs::write(d.join("dep/almide.toml"), format!("[package]\nname = \"dep\"\nversion = \"0.1.0\"\ndescription = \"a{RLO}b\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).unwrap();
     std::fs::write(d.join("dep/src/mod.almd"), "fn hello() -> Int = 7\n").unwrap();
-    std::fs::write(d.join("almide.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"dep\" }\n").unwrap();
+    std::fs::write(d.join("almide.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(d.join("src/main.almd"), "import dep\neffect fn main() -> Unit = println(int.to_string(dep.hello()))\n").unwrap();
     let o = almide(d, &["check", "src/main.almd"]);
     assert!(!o.status.success(), "a dependency manifest with a raw U+202E was read:\n{}", text(&o));

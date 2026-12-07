@@ -17,7 +17,7 @@ fn almide() -> &'static str {
 fn project(root: &Path, name: &str) -> PathBuf {
     let p = root.join(format!("proj-{}", name.replace(['/', '.'], "_")));
     std::fs::create_dir_all(p.join("src")).unwrap();
-    std::fs::write(p.join("almide.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n")).unwrap();
+    std::fs::write(p.join("almide.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).unwrap();
     std::fs::write(p.join("src/main.almd"), "effect fn main() -> Unit = println(\"hi\")\n").unwrap();
     p
 }

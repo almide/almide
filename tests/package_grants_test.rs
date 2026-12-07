@@ -1390,10 +1390,9 @@ fn a_wasm_module_built_for_another_host_holds_the_file_places_itself() {
     }
     let writes_only = "import fs\n\neffect fn main() -> Unit = {\n  let _ = fs.write_text(\"out/w.txt\", \"w\")\n}\n";
     let dir = app(&root, &[], "\n[permissions]\nallow = [\"FS.write\"]\nfs = { write = [\"out\"] }\n", writes_only);
-    let unjudged = root.join("unjudged.wasm");
-    let o = almide(&dir, &root, &["build", "src/main.almd", "--target", "wasm", "-o", unjudged.to_str().unwrap()]);
-    assert!(!o.status.success(), "a module was built that cannot ask whether a name is a link:\n{}", text(&o));
-    assert!(text(&o).contains("[permissions].allow must hold \"FS.read\""), "{}", text(&o));
-    assert!(!unjudged.exists());
+    let only_writes = root.join("only-writes.wasm");
+    let o = almide(&dir, &root, &["build", "src/main.almd", "--target", "wasm", "-o", only_writes.to_str().unwrap()]);
+    assert!(o.status.success(), "a program that only writes was not built, and no table grants the judge's own read:\n{}", text(&o));
+    assert!(only_writes.exists());
     let _ = std::fs::remove_dir_all(&root);
 }

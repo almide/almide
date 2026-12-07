@@ -559,6 +559,29 @@ fn observe(kind: Kind, cwd: &Path, entry: &str) -> Outcome {
     Outcome { exit, codes, body }
 }
 
+fn grant_what_each_shape_reaches(cases: &[Case]) {
+    let mut by_dir: BTreeMap<&Path, BTreeSet<&str>> = BTreeMap::new();
+    for c in cases.iter().filter(|c| c.kind != Kind::Check) {
+        for dir in [&c.direct, &c.dep] {
+            if dir.join("almide.toml").is_file() {
+                by_dir.entry(dir.as_path()).or_default().insert(c.entry.as_str());
+            }
+        }
+    }
+    let queue = Mutex::new(by_dir.iter());
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(6);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let Some((dir, entries)) = queue.lock().unwrap().next() else { break };
+                let mut cmd = Command::new(almide());
+                cmd.current_dir(dir).arg("grant").args(entries.iter());
+                let _ = run_limited(cmd);
+            });
+        }
+    });
+}
+
 fn load_skips() -> BTreeMap<String, String> {
     let text = std::fs::read_to_string(repo().join("scripts/lib/dep-shaped-skips.txt")).expect("skip list");
     text.lines()
@@ -586,6 +609,7 @@ fn every_multi_module_project_agrees_in_dependency_shape() {
     // case on a full run and the CI slice (ALMIDE_CI_SLICE) of them otherwise.
     let discovered: BTreeSet<String> = cases.iter().map(|c| c.id.clone()).collect();
     let cases = almide_corpus::select(cases, "dep_shaped_leg", |c| c.id.clone());
+    grant_what_each_shape_reaches(&cases);
 
     let results: Mutex<Vec<(String, Outcome, Outcome)>> = Mutex::new(Vec::new());
     let queue = Mutex::new(cases.iter());

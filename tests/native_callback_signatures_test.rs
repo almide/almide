@@ -142,7 +142,7 @@ const EXTERN: &str = "import self as cb\n@extern(rust, \"host\", \"run_all\")\nf
 fn package(tag: &str, module: &str, host_rs: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue4640-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    write(root.join("almide.toml"), "[package]\nname = \"cb\"\nversion = \"0.1.0\"\n");
+    write(root.join("almide.toml"), "[package]\nname = \"cb\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n");
     write(root.join("src/mod.almd"), module);
     write(root.join("native/host.rs"), host_rs);
     write(root.join("src/main.almd"), &format!("{EXTERN}\neffect fn main() -> Unit = {{\n  println(run_all())\n  println(cb.greet(\"main\"))\n}}\n"));

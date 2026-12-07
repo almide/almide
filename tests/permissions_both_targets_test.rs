@@ -21,7 +21,7 @@ const READS_A_FILE: &str = "import fs\n\n\
 fn project(dir: &Path, allow: &str) {
     std::fs::write(
         dir.join("almide.toml"),
-        format!("[package]\nname = \"permtargets\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = [\"*\"]\nenv = [\"*\"]\n"),
+        format!("[package]\nname = \"permtargets\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = {{ read = [\"notes.txt\"] }}\n"),
     )
     .unwrap();
     std::fs::write(dir.join("main.almd"), READS_A_FILE).unwrap();
@@ -48,11 +48,11 @@ fn violations(o: &Output) -> Vec<String> {
 #[test]
 fn a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "\"Env\"");
+    project(td.path(), "\"IO.stdout\"");
     let native = almide(td.path(), &["build", "main.almd", "-o", "app"]);
     let wasm = almide(td.path(), &["build", "main.almd", "--target", "wasm", "-o", "app.wasm"]);
     for (route, o) in [("build", &native), ("build --target wasm", &wasm)] {
-        assert!(!o.status.success(), "`almide {route}` built a program that reads a file under allow = [\"Env\"]:\n{}", stderr(o));
+        assert!(!o.status.success(), "`almide {route}` built a program that reads a file under allow = [\"IO.stdout\"]:\n{}", stderr(o));
         assert!(
             stderr(o).contains("error: capability violation") && stderr(o).contains("FS.read is not in [permissions].allow") && stderr(o).contains("path: main → "),
             "`almide {route}` should name the capability and the path from main:\n{}",
@@ -72,7 +72,7 @@ fn a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike() {
 #[test]
 fn an_allowed_effect_builds_on_both_targets() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "\"Env\", \"FS\", \"IO\"");
+    project(td.path(), "\"FS.read\", \"IO.stdout\"");
     let native = almide(td.path(), &["build", "main.almd", "-o", "app"]);
     assert!(native.status.success(), "native build refused an allowed program:\n{}", stderr(&native));
     let wasm = almide(td.path(), &["build", "main.almd", "--target", "wasm", "-o", "app.wasm"]);

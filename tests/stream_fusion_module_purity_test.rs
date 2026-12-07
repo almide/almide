@@ -6,7 +6,7 @@ fn module_function_purity_does_not_leak_into_root_namespace() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("almide.toml"),
-        "[package]\nname = \"purity_names\"\nversion = \"0.1.0\"\n").unwrap();
+        "[package]\nname = \"purity_names\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dir.path().join("src/helper.almd"),
         "fn observe(n: Int) -> Int = n\n").unwrap();
     let source = dir.path().join("main.almd");

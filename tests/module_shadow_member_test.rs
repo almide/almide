@@ -211,7 +211,7 @@ fn an_imported_stdlib_module_and_a_user_module_are_both_covered() {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("almide.toml"),
-        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2026\"\n",
+        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     std::fs::write(

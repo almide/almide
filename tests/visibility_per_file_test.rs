@@ -54,7 +54,7 @@ fn scratch(name: &str, other_body: &str, mod_body: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(dir.join("src")).expect("mkdir scratch");
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"vispkg\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"vispkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write toml");
     std::fs::write(

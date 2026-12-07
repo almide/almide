@@ -18,7 +18,7 @@ fn project(tag: &str, pin: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("almide-pin-commands-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("src")).unwrap();
-    std::fs::write(d.join("almide.toml"), format!("[package]\nname = \"pinned\"\nalmide = \"{pin}\"\n")).unwrap();
+    std::fs::write(d.join("almide.toml"), format!("[package]\nname = \"pinned\"\nalmide = \"{pin}\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).unwrap();
     std::fs::write(
         d.join("src/main.almd"),
         "effect fn main() -> Unit = {\n  println(\"ran\")\n}\n\ntest \"t\" {\n  assert_eq(1, 1)\n}\n",

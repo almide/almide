@@ -90,7 +90,7 @@ effect fn main() -> Unit = {
 #[test]
 fn a_stdlib_type_name_derives_codec_in_a_package_module() {
     let dir = scratch("pkg");
-    write(&dir.join("almide.toml"), "[package]\nname = \"p4273\"\nversion = \"0.1.0\"\n");
+    write(&dir.join("almide.toml"), "[package]\nname = \"p4273\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&dir.join("src").join("ir.almd"), IR_MODULE);
     write(&dir.join("src").join("main.almd"), PKG_MAIN);
     let check = Command::new(almide())

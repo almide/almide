@@ -67,9 +67,11 @@ test \"app passes\" {\n\
   assert(helper.double(2) == 4)\n\
 }\n";
 
-fn run(helper: &str, app: &str, args: &[&str]) -> (i32, String) {
+const SPAWNS_IN_TESTS: &str = "\n[permissions.test]\nallow = [\"Proc\"]\nproc = [\"true\"]\n";
+
+fn run(helper: &str, app: &str, test_permissions: &str, args: &[&str]) -> (i32, String) {
     let dir = tempfile::Builder::new().prefix("t2550").tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"repro\"\n").expect("manifest");
+    std::fs::write(dir.path().join("almide.toml"), format!("[package]\nname = \"repro\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n{test_permissions}")).expect("manifest");
     std::fs::create_dir(dir.path().join("src")).expect("src");
     std::fs::write(dir.path().join("src/helper.almd"), helper).expect("helper");
     std::fs::write(dir.path().join("src/app.almd"), app).expect("app");
@@ -112,7 +114,7 @@ fn assert_only_helper_failed(leg: &[&str], code: i32, out: &str) {
 #[test]
 fn a_failing_imported_test_fails_only_its_own_file_native() {
     for leg in [vec!["--target", "native"], vec![]] {
-        let (code, out) = run(NATIVE_HELPER, NATIVE_APP, &leg);
+        let (code, out) = run(NATIVE_HELPER, NATIVE_APP, SPAWNS_IN_TESTS, &leg);
         assert_only_helper_failed(&leg, code, &out);
     }
 }
@@ -120,7 +122,7 @@ fn a_failing_imported_test_fails_only_its_own_file_native() {
 #[test]
 fn a_failing_imported_test_fails_only_its_own_file_on_every_leg() {
     for leg in all_legs() {
-        let (code, out) = run(&pure_helper(5), PURE_APP, &leg);
+        let (code, out) = run(&pure_helper(5), PURE_APP, "", &leg);
         assert_only_helper_failed(&leg, code, &out);
     }
 }
@@ -130,7 +132,7 @@ fn a_directory_run_runs_every_test_exactly_once() {
     for leg in all_legs() {
         let mut args = leg.clone();
         args.push("--show-output");
-        let (code, out) = run(&pure_helper(4), PURE_APP, &args);
+        let (code, out) = run(&pure_helper(4), PURE_APP, "", &args);
         assert_eq!(code, 0, "{leg:?}: both tests pass\n{out}");
         assert!(out.contains("2 tests in 2 files"), "{leg:?}: two tests, each counted once\n{out}");
         assert_eq!(out.matches("from helper").count(), 1, "{leg:?}: the helper's test ran more than once\n{out}");

@@ -645,7 +645,7 @@ fn run_cell(cell: &Cell, check_wasm: bool) -> CellResult {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).unwrap();
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n").unwrap();
     std::fs::write(src.join("mod.almd"), MOD_ALMD).unwrap();
     std::fs::write(src.join("main.almd"), cell.main).unwrap();
 
@@ -717,7 +717,7 @@ fn extern_rs_fn_in_module_native() {
     // source_root set — the path that injects native/*.rs into the crate.
     std::fs::write(
         dir.path().join("almide.toml"),
-        "[package]\nname = \"externpkg\"\nversion = \"0.1.0\"\n\n[native-deps]\nonce_cell = \"1\"\n",
+        "[package]\nname = \"externpkg\"\nversion = \"0.1.0\"\n\n[native-deps]\nonce_cell = \"1\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n",
     ).unwrap();
     std::fs::write(
         native.join("bridge.rs"),

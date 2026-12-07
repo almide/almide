@@ -28,11 +28,18 @@ fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-const TOML: &str = "[package]\nname = \"spacepkg\"\nversion = \"0.1.0\"\n";
+const TOML: &str = "[package]\nname = \"spacepkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
+
+const TOML_READING_ARGS: &str =
+    "[package]\nname = \"spacepkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = []\n";
 
 fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+    project_under(TOML, files)
+}
+
+fn project_under(manifest: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), TOML).unwrap();
+    std::fs::write(dir.path().join("almide.toml"), manifest).unwrap();
     for (rel, src) in files {
         let p = dir.path().join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -138,7 +145,7 @@ effect fn main() -> Unit = {
   println(int.to_string(list.len(argv)))
 }
 ";
-    let dir = project(&[("src/fixes.almd", fixes), ("src/main.almd", main)]);
+    let dir = project_under(TOML_READING_ARGS, &[("src/fixes.almd", fixes), ("src/main.almd", main)]);
     assert_eq!(native_stdout(dir.path()), "dev/a,dev\nx/a,dev\n0\n");
     assert_same_on_both(dir.path(), true);
 }

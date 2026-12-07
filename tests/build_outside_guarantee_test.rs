@@ -82,7 +82,7 @@ fn an_extern_fn_is_named() {
 #[test]
 fn a_handle_in_an_imported_module_is_named_with_that_module() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(dir.path(), "almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n");
     write(
         dir.path(),
         "src/leak.almd",

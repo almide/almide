@@ -679,11 +679,11 @@ fn dep_project(name: &str, common_src: &str, main: &str) -> std::path::PathBuf {
     let (dep, app) = (root.join("dep"), root.join("app"));
     std::fs::create_dir_all(dep.join("src")).unwrap();
     std::fs::create_dir_all(&app).unwrap();
-    std::fs::write(dep.join("almide.toml"), "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dep.join("almide.toml"), "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dep.join("src").join("common.almd"), common_src).unwrap();
     std::fs::write(
         app.join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     std::fs::write(app.join("main.almd"), main).unwrap();
@@ -837,7 +837,7 @@ fn self_alias_project(label: &str, main: &str) -> std::path::PathBuf {
     write("dep/src/mod.almd", "pub fn twice(n: Int) -> Int = n * 2\n");
     write(
         "app/almide.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write("app/src/table.almd", "pub let CODES = \"0123\"\n");
     write("app/src/other.almd", "pub let NAME = \"other\"\n");

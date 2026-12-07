@@ -12,9 +12,9 @@
 //! These tests pin, per shape and on both targets:
 //! - the pure form is refused (E006 at a call that names the effect fn, E109
 //!   where only the value flow sees it), and no route reads the file;
-//! - the effect form under `allow = ["Time"]` is a capability violation
+//! - the effect form under `allow = ["IO.stdout"]` is a capability violation
 //!   naming `FS.read`, and no route reads the file;
-//! - the control: the same effect form under `allow = ["Time", "FS", "IO"]` checks,
+//! - the control: the same effect form under `allow = ["FS.read", "IO.stdout"]` checks,
 //!   and does read the file — so each refusal above is about the shape, not a
 //!   program that could not have read anything.
 
@@ -105,13 +105,13 @@ const SHAPES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-fn project(dir: &Path, allow: Option<&str>, program: &str) {
-    let permissions = allow.map(|a| format!("\n[permissions]\nallow = [{a}]\nfs = [\"*\"]\n")).unwrap_or_default();
-    std::fs::write(
-        dir.join("almide.toml"),
-        format!("[package]\nname = \"launder\"\nversion = \"0.1.0\"\n{permissions}"),
-    )
-    .unwrap();
+const PRINTS_ONLY: &str = "allow = [\"IO.stdout\"]\n";
+const PRINTS_AND_READS_THE_FILE: &str = "allow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"s.txt\"] }\n";
+
+fn project(dir: &Path, permissions: Option<&str>, program: &str) {
+    if let Some(p) = permissions {
+        std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"launder\"\nversion = \"0.1.0\"\n\n[permissions]\n{p}")).unwrap();
+    }
     std::fs::write(dir.join("main.almd"), program).unwrap();
     std::fs::write(dir.join("s.txt"), SECRET).unwrap();
 }
@@ -159,7 +159,7 @@ fn a_pure_fn_cannot_reach_a_file_through_a_fn_value() {
 fn permissions_see_a_category_carried_by_a_fn_value() {
     for &(shape, _, _, effect) in SHAPES {
         let td = tempfile::TempDir::new().unwrap();
-        project(td.path(), Some("\"Time\""), effect);
+        project(td.path(), Some(PRINTS_ONLY), effect);
         refused_everywhere(td.path(), shape, "FS.read is not in [permissions].allow");
     }
 }
@@ -170,14 +170,14 @@ fn permissions_see_a_category_carried_by_a_fn_value() {
 fn the_effect_forms_read_the_file_when_io_is_granted() {
     for &(shape, _, _, effect) in SHAPES {
         let td = tempfile::TempDir::new().unwrap();
-        project(td.path(), Some("\"Time\", \"FS\", \"IO\""), effect);
+        project(td.path(), Some(PRINTS_AND_READS_THE_FILE), effect);
         let check = almide(td.path(), &["check", "main.almd"]);
         assert!(check.status.success(), "{shape}: check refused the granted form:\n{}", text(&check));
         let run = almide(td.path(), &["run", "main.almd", "--target", "wasm"]);
         assert!(run.status.success() && text(&run).contains(SECRET), "{shape}: wasm run did not read the file:\n{}", text(&run));
     }
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), Some("\"Time\", \"FS\", \"IO\""), SHAPES[2].3);
+    project(td.path(), Some(PRINTS_AND_READS_THE_FILE), SHAPES[2].3);
     let run = almide(td.path(), &["run", "main.almd"]);
     assert!(run.status.success() && text(&run).contains(SECRET), "native run did not read the file:\n{}", text(&run));
 }

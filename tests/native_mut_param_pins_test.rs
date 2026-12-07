@@ -35,7 +35,7 @@ fn run_prints(name: &str, files: &[(&str, &str)], expected: &str) {
     // `import self.m` resolves through the package manifest.
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"pins\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"pins\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     for (rel, src) in files {

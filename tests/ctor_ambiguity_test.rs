@@ -66,7 +66,7 @@ effect fn main() -> Unit = {
 /// `almide check src/main.almd` in it.
 fn check_project(files: &[(&str, &str)]) -> (bool, String) {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"leak\"\nversion = \"0.1.0\"\n")
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"leak\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")
         .expect("write manifest");
     std::fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
     for (name, source) in files {

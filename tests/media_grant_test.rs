@@ -85,7 +85,7 @@ impl Hosts {
     /// of a response built from `pkg.mark("x")`.
     fn project(&self, name: &str, manifest: &str, pkg: &str) -> PathBuf {
         let dir = self.root.join(name);
-        write(dir.join("almide.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{manifest}"));
+        write(dir.join("almide.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{manifest}\n[permissions]\nallow = [\"IO.stdout\"]\n"));
         write(
             dir.join("src/main.almd"),
             &format!(

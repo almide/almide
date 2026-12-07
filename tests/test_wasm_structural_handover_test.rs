@@ -29,7 +29,7 @@ const MAIN_WITH_TEST: &str = "import self.judge\n\
                               test \"verdict\" { assert_eq(judge.verdict(\"\"), \"none\") }\n";
 
 fn package(dir: &Path, main: &str) {
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"handover\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"handover\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("src/judge.almd"), JUDGE).unwrap();
     std::fs::write(dir.join("src/main.almd"), main).unwrap();

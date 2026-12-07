@@ -80,7 +80,7 @@ fn serve(root: &Path) -> (PathBuf, String) {
 fn app(root: &Path, deps: &str) -> PathBuf {
     let proj = root.join("app");
     std::fs::create_dir_all(proj.join("src")).unwrap();
-    std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}")).unwrap();
+    std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).unwrap();
     std::fs::write(proj.join("src/main.almd"), "effect fn main() -> Unit = println(\"app\")\n").unwrap();
     proj
 }
@@ -138,7 +138,7 @@ fn novel_a_changed_source_is_not_lifted_by_another_package_fetching_the_old_url(
     assert!(o.status.success() && proj.join("almide.lock").exists(), "control: the first check locks `{a}`:\n{}", text(&o));
     std::fs::write(
         proj.join("almide.toml"),
-        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{a} = {{ git = \"{new_url}\", tag = \"v0.1.0\" }}\n"),
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{a} = {{ git = \"{new_url}\", tag = \"v0.1.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
     )
     .unwrap();
     let o = almide(&proj, &home, &["check", "src/main.almd"]);

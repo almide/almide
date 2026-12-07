@@ -50,7 +50,7 @@ fn project(name: &str, files: &[(&str, String)]) -> tempfile::TempDir {
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(
         dir.path().join("almide.toml"),
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
     )
     .unwrap();
     for (path, src) in files {

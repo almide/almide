@@ -60,7 +60,7 @@ fn the_io_module_is_io() {
     assert!(!ok && text.contains("IO.stdin is not in [permissions].allow"), "{text}");
     let (ok, text) = check(&["IO.stdout"], STDIN, &[]);
     assert!(!ok && text.contains("IO.stdin is not in [permissions].allow"), "{text}");
-    let (ok, text) = check(&["IO"], STDIN, &[]);
+    let (ok, text) = check(&["IO.stdin", "IO.stdout"], STDIN, &[]);
     assert!(ok, "{text}");
 }
 

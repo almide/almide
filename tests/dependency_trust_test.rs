@@ -75,7 +75,7 @@ impl Hosts {
     /// A project directory `name` with `manifest` and a `main` printing `expr`.
     fn project(&self, name: &str, manifest: &str, imports: &[&str], expr: &str) -> PathBuf {
         let dir = self.root.join(name);
-        write(dir.join("almide.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{manifest}"));
+        write(dir.join("almide.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{manifest}\n[permissions]\nallow = [\"IO.stdout\"]\n"));
         let imports: String = imports.iter().map(|i| format!("import {i}\n")).collect();
         write(
             dir.join("src/main.almd"),
@@ -200,7 +200,7 @@ fn a_locked_dependency_from_an_untrusted_owner_is_refused() {
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(read(dir.join("almide.lock")).unwrap().contains("carol/solo"));
     // The grant removed: the lock and the warm cache are not a grant.
-    write(dir.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{manifest}"));
+    write(dir.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{manifest}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     let o = h.almide(&dir, RUN);
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
     assert!(stderr(&o).contains("dependency `solo` is fetched from an owner this project does not trust"), "{}", stderr(&o));
@@ -213,7 +213,7 @@ fn a_source_changed_under_the_lock_is_refused_until_update() {
     let dir = h.project("app", &deps("almide"), &["svg"], "svg.value()");
     let o = h.almide(&dir, RUN);
     assert_eq!(stdout(&o), "1\n", "{}", stderr(&o));
-    write(dir.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{}", deps("evil")));
+    write(dir.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{}\n\n[permissions]\nallow = [\"IO.stdout\"]\n", deps("evil")));
     let lock_before = read(dir.join("almide.lock"));
     let o = h.almide(&dir, RUN);
     let err = stderr(&o);

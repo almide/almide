@@ -59,7 +59,7 @@ fn scratch(tag: &str, local_rgba: bool) -> PathBuf {
     write(&root.join("dep").join("src").join("mod.almd"), DEP_MOD);
     write(
         &root.join("app").join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(&root.join("app").join("src").join("tint.almd"), APP_TINT);
     let local = if local_rgba { "type Rgba = { r: Float, g: Float, b: Float }\n\n" } else { "" };

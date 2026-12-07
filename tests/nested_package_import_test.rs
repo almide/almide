@@ -26,7 +26,7 @@ fn nested_package_import_runs_on_wasm() {
     std::fs::create_dir_all(dir.join("src/application")).unwrap();
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"nestpkg\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"nestpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     std::fs::write(

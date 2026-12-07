@@ -193,7 +193,7 @@ fn todo_keeps_its_own_message_and_survives_quotes_in_it() {
 /// `(stdout + stderr, exit code)` of a native `almide test` of one file.
 fn native_test(source: &str) -> (String, Option<i32>) {
     let dir = tempfile::tempdir().expect("tempdir");
-    write(dir.path(), "almide.toml", "[package]\nname = \"z\"\nversion = \"0.1.0\"\n");
+    write(dir.path(), "almide.toml", "[package]\nname = \"z\"\nversion = \"0.1.0\"\n\n[permissions]\nnative = [\".\"]\n");
     write(dir.path(), "hole_test.almd", source);
     let out = Command::new(almide())
         .args(["test", "hole_test.almd", "--target", "rust"])

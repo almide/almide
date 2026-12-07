@@ -49,6 +49,9 @@ fn manifest(extra: &str) -> String {
     format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\n{extra}")
 }
 
+const PRINTS: &str = "\n[permissions]\nallow = [\"IO.stdout\"]\n";
+const PRINTS_AND_READS: &str = "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\"]\nfs = { read = [\"*\"] }\n";
+
 /// `<scratch>/proj/` with `almide.toml` = `manifest` and `files` under it.
 struct Tree {
     _td: tempfile::TempDir,
@@ -153,7 +156,7 @@ fn tree_owned(manifest: &str, files: &[(String, String)]) -> Tree {
 #[test]
 fn novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module() {
     let files = fs_through_a_fresh_module();
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &files);
+    let t = tree_owned(&manifest(PRINTS), &files);
     for args in [
         &["check", "{main}"][..],
         &["check", "--json", "{main}"][..],
@@ -165,7 +168,7 @@ fn novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module() {
             refused(&what, &o, &["capability violation", "FS.read"]);
         }
     }
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"), &files);
+    let t = tree_owned(&manifest(PRINTS_AND_READS), &files);
     admitted("check with FS granted", &inside(&t, &["check", "{main}"]));
 }
 
@@ -176,14 +179,14 @@ fn novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module() {
 #[test]
 fn novel_check_judges_a_fresh_module_against_the_entrys_manifest() {
     let files = fs_through_a_fresh_module();
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &files);
+    let t = tree_owned(&manifest(PRINTS), &files);
     for (what, o) in both_sides(&t, &["check", "{main}"]) {
         refused(&what, &o, &["capability violation"]);
     }
     let (pm, f, listed, other) = (novel::module(), novel::ident("spawn"), novel::ident("cmd"), novel::ident("cmd"));
     let spawn = |cmd: &str| fill("import process\n\neffect fn @F@() -> String = process.exec(\"@C@\", [])!\n", &[("@F@", &f), ("@C@", cmd)]);
     let main = fill("import @M@\n\neffect fn main() -> Unit = println(@M@.@F@()!)\n", &[("@M@", &pm), ("@F@", &f)]);
-    let proc_manifest = manifest(&format!("\n[permissions]\nproc = [\"{listed}\"]\n"));
+    let proc_manifest = manifest(&format!("\n[permissions]\nallow = [\"IO.stdout\", \"Proc\"]\nproc = [\"{listed}\"]\n"));
     let t = tree_owned(&proc_manifest, &[("src/main.almd".into(), main.clone()), (format!("src/{pm}.almd"), spawn(&other))]);
     for (what, o) in both_sides(&t, &["check", "{main}"]) {
         refused(&what, &o, &[other.as_str(), "is not in [permissions] proc"]);
@@ -208,14 +211,14 @@ fn fs_in_a_fresh_module_the_entry_never_calls() -> Vec<(String, String)> {
 #[test]
 fn novel_a_fresh_imported_fn_the_entry_never_calls_is_not_judged() {
     let files = fs_in_a_fresh_module_the_entry_never_calls();
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &files);
+    let t = tree_owned(&manifest(PRINTS), &files);
     for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..]] {
         for (what, o) in both_sides(&t, a) {
             admitted(&format!("a fn nothing calls: {what}"), &o);
         }
     }
     let called = fs_through_a_fresh_module();
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &called);
+    let t = tree_owned(&manifest(PRINTS), &called);
     for (what, o) in both_sides(&t, &["check", "{main}"]) {
         refused(&what, &o, &["capability violation", "FS.read is not in [permissions].allow"]);
     }
@@ -227,7 +230,7 @@ fn novel_check_effects_refuses_a_fresh_dependency_with_no_grant() {
     let main = fill("import @D@\n\neffect fn main() -> Unit = println(@D@.@F@(\"x\")!)\n", &[("@D@", &dep), ("@F@", &f)]);
     let module = fill("import fs\n\neffect fn @F@(p: String) -> String = fs.read_text(p)!\n", &[("@F@", &f)]);
     let app = |grant: &str| {
-        manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n{grant}"))
+        manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n{PRINTS_AND_READS}{grant}"))
     };
     let build = |grant: &str| {
         let t = tree(&app(grant), &[("src/main.almd", main.clone())]);
@@ -252,11 +255,11 @@ fn novel_check_effects_refuses_a_fresh_dependency_with_no_grant() {
 #[test]
 fn novel_check_effects_refuses_a_capability_of_a_fresh_imported_module() {
     let files = fs_through_a_fresh_module();
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &files);
+    let t = tree_owned(&manifest(PRINTS), &files);
     for (what, o) in both_sides(&t, &["check", "--effects", "{main}"]) {
         refused(&what, &o, &["capability violation", "FS.read"]);
     }
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"), &files);
+    let t = tree_owned(&manifest(PRINTS_AND_READS), &files);
     let o = inside(&t, &["check", "--effects", "{main}"]);
     admitted("check --effects with FS granted", &o);
     assert!(text(&o).contains("Permissions OK"), "{}", text(&o));
@@ -283,7 +286,7 @@ fn novel_a_fresh_capability_name_is_refused_on_every_route() {
             refused(&what, &o, &["unknown capability", fresh.as_str()]);
         }
     }
-    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &[("src/main.almd", main)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", main)]);
     for (what, o) in both_sides(&t, &["check", "{main}"]) {
         admitted(&what, &o);
     }
@@ -291,22 +294,22 @@ fn novel_a_fresh_capability_name_is_refused_on_every_route() {
 
 /// perm.empty-allow-deny-all: `allow = []` grants nothing, so a fresh fn's
 /// standard output is a capability violation on every route and side; an
-/// absent `allow` is unchecked (the declared choice, #4101) and `IO` grants
-/// it (the controls).
+/// absent `allow` grants nothing either (ADR-0041 D12) and `IO.stdout`
+/// grants it (the control).
 #[test]
 fn novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches() {
     let f = novel::ident("say");
     let main = fill("effect fn @F@() -> Unit = println(\"hi\")\n\neffect fn main() -> Unit = @F@()!\n", &[("@F@", &f)]);
-    let t = tree(&manifest("\n[permissions]\nallow = []\n"), &[("src/main.almd", main.clone())]);
-    for args in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..], &["run", "{main}"][..]] {
-        for (what, o) in both_sides(&t, args) {
-            refused(&what, &o, &["capability violation"]);
+    for extra in ["\n[permissions]\nallow = []\n", "\n[permissions]\n", ""] {
+        let t = tree(&manifest(extra), &[("src/main.almd", main.clone())]);
+        for args in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..], &["run", "{main}"][..]] {
+            for (what, o) in both_sides(&t, args) {
+                refused(&format!("{what} with `{}`", extra.trim()), &o, &["capability violation"]);
+            }
         }
     }
-    for extra in ["", "\n[permissions]\nallow = [\"IO\"]\n"] {
-        let t = tree(&manifest(extra), &[("src/main.almd", main.clone())]);
-        admitted(&format!("check with `{}`", extra.trim()), &inside(&t, &["check", "{main}"]));
-    }
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", main.clone())]);
+    admitted("check with IO.stdout granted", &inside(&t, &["check", "{main}"]));
 }
 
 /// perm.manifest-lookup: the manifest that governs an entry is the nearest at
@@ -320,8 +323,8 @@ fn novel_the_nearest_manifest_above_a_fresh_entry_governs_it() {
     let (a, b) = (novel::path_segment(), novel::path_segment());
     let entry = format!("src/{a}/{b}/main.almd");
     let prog = "import fs\n\neffect fn main() -> Unit = println(fs.read_text(\"s.txt\")!)\n".to_string();
-    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &[(entry.as_str(), prog.clone())]);
-    put(&t.root.join("almide.toml"), &manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"));
+    let t = tree(&manifest(PRINTS), &[(entry.as_str(), prog.clone())]);
+    put(&t.root.join("almide.toml"), &manifest(PRINTS_AND_READS));
     put(&t.root.join("s.txt"), "outer\n");
     let outside = format!("proj/{entry}");
     for args in [
@@ -350,7 +353,7 @@ fn novel_the_nearest_manifest_above_a_fresh_entry_governs_it() {
 fn novel_a_manifest_that_does_not_parse_refuses_every_route_from_outside() {
     let secret = novel::ident("secret");
     let prog = "import fs\n\neffect fn main() -> Unit = println(fs.read_text(\"proj/s.txt\")!)\n".to_string();
-    let perm = "\n[permissions]\nallow = [\"IO\"]\n";
+    let perm = PRINTS;
     let cases = [
         format!("[package]\nname = \"{}-x\"\nversion = \"0.1.0\"\n{perm}", novel::ident("pkg")),
         format!("{}native = \"{}\"\n", manifest(perm), novel::ident("nat")),
@@ -374,7 +377,7 @@ fn novel_a_manifest_that_does_not_parse_refuses_every_route_from_outside() {
     }
     let t = tree(&manifest(perm), &[("src/main.almd", prog.clone()), ("s.txt", secret.clone())]);
     refused("a manifest that parses", &run(&t.root, &["check", "proj/src/main.almd"]), &["capability violation"]);
-    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"), &[("src/main.almd", prog), ("s.txt", secret.clone())]);
+    let t = tree(&manifest(PRINTS_AND_READS), &[("src/main.almd", prog), ("s.txt", secret.clone())]);
     let o = run(&t.root, &["run", "proj/src/main.almd"]);
     admitted("granted", &o);
     assert!(text(&o).contains(&secret), "{}", text(&o));
@@ -398,7 +401,7 @@ fn novel_the_manifest_gate_refuses_a_fresh_allow_name_on_its_line() {
         }
     }
     refused("inside: almide test", &inside(&t, &["test", "src/main_test.almd"]), &["almide.toml:6:", fresh.as_str()]);
-    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &[("src/main.almd", main)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", main)]);
     admitted("a known name", &inside(&t, &["check", "{main}"]));
 }
 
@@ -467,7 +470,7 @@ fn novel_a_control_or_bidi_character_in_a_manifest_is_refused() {
     let (dep, f) = (novel::ident("dep"), novel::ident("number"));
     let dep_manifest = |desc: &str| format!("[package]\nname = \"{dep}\"\nversion = \"0.1.0\"\ndescription = \"{desc}\"\n");
     let main = fill("import @D@\n\neffect fn main() -> Unit = println(int.to_string(@D@.@F@()))\n", &[("@D@", &dep), ("@F@", &f)]);
-    let app = manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n"));
+    let app = manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n{PRINTS}"));
     let t = tree(&app, &[("src/main.almd", main.clone())]);
     put(&t.proj.join(&dep).join("almide.toml"), &dep_manifest("a\\u202Eb"));
     put(&t.proj.join(&dep).join("src/mod.almd"), &fill("fn @F@() -> Int = 7\n", &[("@F@", &f)]));
@@ -489,7 +492,7 @@ fn novel_a_control_or_bidi_character_in_a_manifest_is_refused() {
 fn novel_a_fresh_dependencys_manifest_error_is_not_swallowed() {
     let (dep, f) = (novel::ident("dep"), novel::ident("number"));
     let main = fill("import @D@\n\neffect fn main() -> Unit = println(int.to_string(@D@.@F@()))\n", &[("@D@", &dep), ("@F@", &f)]);
-    let app = manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n"));
+    let app = manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n{PRINTS}"));
     for bad in [
         format!("[package]\nname = \"{dep}-x\"\nversion = \"0.1.0\"\n"),
         format!("[package]\nname = \"{dep}\"\nversion = \"0.1.0\"\nversion = \"0.2.0\"\n"),
@@ -522,7 +525,7 @@ fn novel_a_fresh_future_compiler_pin_is_refused_on_every_compiling_command() {
     let pin = format!("{}.{}.0", 900 + digits % 90, digits % 17);
     let main = "fn main() -> Unit = println(\"hi\")\n".to_string();
     let test = "test \"t\" {\n  assert(true)\n}\n".to_string();
-    let pinned = |v: &str| format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\nalmide = \"{v}\"\n");
+    let pinned = |v: &str| format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\nalmide = \"{v}\"\n{PRINTS}");
     let t = tree(&pinned(&pin), &[("src/main.almd", main.clone()), ("src/main_test.almd", test.clone())]);
     for args in [
         &["check", "{main}"][..],
@@ -565,13 +568,13 @@ fn novel_every_declared_signalling_fn_needs_kill_on_the_list() {
         let Some(args) = args else { continue };
         judged += 1;
         let main = format!("import {module}\n\neffect fn main() -> Unit = {{\n  let _ = {module}.{name}({})\n}}\n", args.join(", "));
-        let t = tree(&manifest(&format!("\n[permissions]\nproc = [\"{}\"]\n", novel::ident("cmd"))), &[("src/main.almd", main.clone())]);
+        let t = tree(&manifest(&format!("\n[permissions]\nallow = [\"Proc\"]\nproc = [\"{}\"]\n", novel::ident("cmd"))), &[("src/main.almd", main.clone())]);
         for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..], &["emit", "{main}", "--target", "rust"][..]] {
             for (what, o) in both_sides(&t, a) {
                 refused(&format!("{module}.{name}: {what}"), &o, &["`kill` is not in [permissions] proc"]);
             }
         }
-        let t = tree(&manifest(&format!("\n[permissions]\nproc = [\"{}\", \"kill\"]\n", novel::ident("cmd"))), &[("src/main.almd", main)]);
+        let t = tree(&manifest(&format!("\n[permissions]\nallow = [\"Proc\"]\nproc = [\"{}\", \"kill\"]\n", novel::ident("cmd"))), &[("src/main.almd", main)]);
         admitted(&format!("{module}.{name} with kill listed"), &inside(&t, &["check", "{main}"]));
     }
     assert!(judged > 0, "no declared signalling fn could be called with scalar arguments");
@@ -579,22 +582,24 @@ fn novel_every_declared_signalling_fn_needs_kill_on_the_list() {
 
 #[test]
 fn novel_proc_granted_for_every_command_is_refused_under_critical() {
-    let main = "fn main() -> Unit = println(\"hi\")\n".to_string();
-    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\", \"Proc\"]\n"), &[("src/main.almd", main.clone())]);
-    for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--profile", "critical", "{main}"][..]] {
+    let cmd = novel::ident("cmd");
+    let main = format!("import process\n\neffect fn main() -> Unit = {{\n  let _ = process.exec(\"{cmd}\", [])\n}}\n");
+    let critical = ["check", "--profile", "critical", "--allow", "Process", "{main}"];
+    let t = tree(&manifest("\n[permissions]\nallow = [\"Proc\"]\n"), &[("src/main.almd", main.clone())]);
+    for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &critical[..]] {
         for (what, o) in both_sides(&t, a) {
             refused(&what, &o, &["[permissions] grants a kind that has a place and writes no `proc`"]);
         }
     }
-    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\", \"Proc\"]\nproc = [\"*\"]\n"), &[("src/main.almd", main.clone())]);
-    for a in [&["check", "--profile", "critical", "{main}"][..], &["check", "--json", "--profile", "critical", "{main}"][..]] {
+    let t = tree(&manifest("\n[permissions]\nallow = [\"Proc\"]\nproc = [\"*\"]\n"), &[("src/main.almd", main.clone())]);
+    for a in [&critical[..], &["check", "--json", "--profile", "critical", "--allow", "Process", "{main}"][..]] {
         for (what, o) in both_sides(&t, a) {
             refused(&what, &o, &["[permissions] proc = [\"*\"] lets the program start any command"]);
         }
     }
     admitted("every command, written, without the profile", &inside(&t, &["check", "{main}"]));
-    let t = tree(&manifest(&format!("\n[permissions]\nallow = [\"IO\", \"Proc\"]\nproc = [\"{}\"]\n", novel::ident("cmd"))), &[("src/main.almd", main)]);
-    admitted("a listed command under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
+    let t = tree(&manifest(&format!("\n[permissions]\nallow = [\"Proc\"]\nproc = [\"{cmd}\"]\n")), &[("src/main.almd", main)]);
+    admitted("a listed command under critical", &inside(&t, &critical));
 }
 
 // ── effect categories of foreign bodies ─────────────────────────────────
@@ -662,15 +667,15 @@ fn novel_pure_on_a_fresh_foreign_or_effect_fn_is_refused() {
     let decl = |attrs: &str, eff: &str| fill("@pure\n@A@@E@fn @F@(p: String) -> Int = 1\n", &[("@A@", attrs), ("@E@", eff), ("@F@", &f)]);
     let call = fill("fn main() -> Unit = println(int.to_string(@F@(\"x\")))\n", &[("@F@", &f)]);
     for (what, src) in [("inline_rust", format!("{}\n{call}", decl(tpl, ""))), ("effect fn", format!("{}\neffect fn main() -> Unit = println(int.to_string(@F@(\"x\")!))\n", decl("", "effect ")).replace("@F@", &f))] {
-        let t = tree(&manifest(""), &[("src/main.almd", src)]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", src)]);
         for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..]] {
             refused(&format!("{what}: almide {}", a.join(" ")), &inside(&t, a), &["E092", f.as_str()]);
         }
     }
     let main = fill("import @M@\n\nfn main() -> Unit = println(int.to_string(@M@.@F@(\"x\")))\n", &[("@M@", &m), ("@F@", &f)]);
-    let t = tree(&manifest(""), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), decl(tpl, ""))]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), decl(tpl, ""))]);
     refused("a fresh module's @pure template", &inside(&t, &["check", "{main}"]), &["E092", "@inline_rust"]);
-    let t = tree(&manifest(""), &[("src/main.almd", format!("{}\n{call}", decl("", "")))]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", format!("{}\n{call}", decl("", "")))]);
     admitted("a @pure fn with an Almide body", &inside(&t, &["check", "{main}"]));
 }
 
@@ -682,11 +687,11 @@ fn novel_pure_reaching_a_fresh_template_through_a_fresh_module_is_refused() {
     let (m, a, b, c) = (novel::module(), novel::ident("clean"), novel::ident("hop"), novel::ident("touch"));
     let module = |attr: &str| fill("fn @B@(p: String) -> Int = @C@(p) + 1\n\n@T@fn @C@(p: String) -> Int = 1\n", &[("@B@", &b), ("@C@", &c), ("@T@", attr)]);
     let main = fill("import @M@\n\n@pure\nfn @A@(p: String) -> Int = @M@.@B@(p) + 1\n\nfn main() -> Unit = println(int.to_string(@A@(\"x\")))\n", &[("@M@", &m), ("@A@", &a), ("@B@", &b)]);
-    let t = tree(&manifest(""), &[("src/main.almd", main.clone()), (format!("src/{m}.almd").as_str(), module("@inline_rust(\"{ let _ = {p}; 1i64 }\")\n"))]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", main.clone()), (format!("src/{m}.almd").as_str(), module("@inline_rust(\"{ let _ = {p}; 1i64 }\")\n"))]);
     for args in [&["check", "{main}"][..], &["check", "--json", "{main}"][..]] {
         refused(&format!("almide {}", args.join(" ")), &inside(&t, args), &["E092", c.as_str()]);
     }
-    let t = tree(&manifest(""), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module(""))]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module(""))]);
     admitted("the chain ending in an Almide body", &inside(&t, &["check", "{main}"]));
 }
 
@@ -707,19 +712,19 @@ fn novel_a_selectively_imported_fresh_fn_is_judged_by_its_target() {
             "import @M@.{@N@}\n\n@bounded\nfn @G@(k: Int) -> Int = @N@(k)\n\nfn main() -> Unit = println(int.to_string(@G@(1)))\n",
             &[("@M@", &m), ("@N@", n), ("@G@", &novel::ident("g"))],
         );
-        let t = tree(&manifest(""), &[("src/main.almd", bounded), (format!("src/{m}.almd").as_str(), module.clone())]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", bounded), (format!("src/{m}.almd").as_str(), module.clone())]);
         for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["run", "{main}"][..]] {
             refused(&format!("@bounded calling {n}: almide {}", a.join(" ")), &inside(&t, a), &["E074"]);
         }
         let crit = fill("import @M@.{@N@}\n\nfn main() -> Unit = println(int.to_string(@N@(1)))\n", &[("@M@", &m), ("@N@", n)]);
-        let t = tree(&manifest(""), &[("src/main.almd", crit), (format!("src/{m}.almd").as_str(), module.clone())]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", crit), (format!("src/{m}.almd").as_str(), module.clone())]);
         let o = inside(&t, &["check", "--profile", "critical", "{main}"]);
         refused(&format!("critical calling {n}"), &o, &[]);
         assert!(text(&o).contains("E074") || text(&o).contains("E076"), "{n}: {}", text(&o));
     }
     let (h, g) = (novel::ident("h"), novel::ident("g"));
     let ok = fill("@bounded\nfn @H@(n: Int) -> Int = n + 1\n\n@bounded\nfn @G@(k: Int) -> Int = @H@(k)\n\nfn main() -> Unit = println(int.to_string(@G@(1)))\n", &[("@H@", &h), ("@G@", &g)]);
-    let t = tree(&manifest(""), &[("src/main.almd", ok)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", ok)]);
     admitted("a local @bounded callee", &inside(&t, &["check", "{main}"]));
     admitted("a local @bounded callee under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
 }
@@ -748,17 +753,17 @@ fn novel_a_value_spelled_like_a_profile_fn_is_an_indirect_callee() {
     ];
     for (what, body) in shapes {
         let src = fill(&format!("fn @I@(n: Int) -> Int = n\n\n{body}"), &subs);
-        let t = tree(&manifest(""), &[("src/main.almd", src.clone())]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", src.clone())]);
         admitted(&format!("{what}: without the profile"), &inside(&t, &["check", "{main}"]));
         for a in [&["check", "--profile", "critical", "{main}"][..], &["check", "--json", "--profile", "critical", "{main}"][..]] {
             refused(&format!("{what} spelled like a profile fn: almide {}", a.join(" ")), &inside(&t, a), &["E074"]);
         }
         let bounded = src.replacen(&format!("fn {go}("), &format!("@bounded\nfn {go}("), 1);
-        let t = tree(&manifest(""), &[("src/main.almd", bounded)]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", bounded)]);
         refused(&format!("{what} spelled like a profile fn, @bounded"), &inside(&t, &["check", "{main}"]), &["E074"]);
     }
     let ok = fill("fn @I@(n: Int) -> Int = n\n\nfn @G@(n: Int) -> Int = @I@(n) + (n |> @I@)\n\nfn main() -> Unit = println(int.to_string(@G@(1)))\n", &subs);
-    let t = tree(&manifest(""), &[("src/main.almd", ok)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", ok)]);
     admitted("the top-level fn called directly under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
     // #4882, the same root: a pipe stage spelled like a fn-typed parameter
     // is typed by the PARAMETER (its result and arity differ from the
@@ -769,7 +774,7 @@ fn novel_a_value_spelled_like_a_profile_fn_is_an_indirect_callee() {
         "fn @F@(n: Int) -> Int = n + 100\n\nfn @G@(@F@: (Int) -> String, n: Int) -> String = n |> @F@\n\nfn @K@(@F@: (Int, Int) -> Int, n: Int) -> Int = n |> @F@(1)\n\nfn @S@(n: Int) -> String = \"s${int.to_string(n)}\"\n\nfn main() -> Unit = {\n  println(@G@(@S@, 5))\n  println(int.to_string(@K@((a, b) => a * 10 + b, 5)))\n  println(int.to_string(@F@(1)))\n}\n",
         &pipe_subs,
     );
-    let t = tree(&manifest(""), &[("src/main.almd", pipe_src)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", pipe_src)]);
     admitted("#4882 check", &inside(&t, &["check", "{main}"]));
     for a in [&["run", "{main}"][..], &["run", "{main}", "--target", "wasm"][..]] {
         let o = inside(&t, a);
@@ -798,12 +803,12 @@ fn novel_recursion_through_every_direct_call_form_is_refused() {
         let self_rec = fill(&format!("fn @B@(n: Int) -> Int = if n > 0 then {call} else 0\n\nfn main() -> Unit = println(int.to_string(@B@(1)))\n"), &subs);
         let mutual = fill(&format!("fn @A@(n: Int) -> Int = if n > 0 then {} else 0\n\nfn @B@(n: Int) -> Int = @A@(n - 1)\n\nfn main() -> Unit = println(int.to_string(@A@(1)))\n", call), &subs);
         for (shape, src) in [("self", self_rec), ("mutual", mutual)] {
-            let t = tree(&manifest(""), &[("src/main.almd", src)]);
+            let t = tree(&manifest(PRINTS), &[("src/main.almd", src)]);
             admitted(&format!("{what}, {shape}: without the profile"), &inside(&t, &["check", "{main}"]));
             refused(&format!("{what}, {shape} recursion under critical"), &inside(&t, &["check", "--profile", "critical", "{main}"]), &["E073"]);
         }
         let acyclic = fill(&format!("fn @B@(n: Int) -> Int = n + 1\n\nfn @A@(n: Int) -> Int = {call}\n\nfn main() -> Unit = println(int.to_string(@A@(1)))\n"), &subs);
-        let t = tree(&manifest(""), &[("src/main.almd", acyclic)]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", acyclic)]);
         admitted(&format!("{what}, acyclic, under critical"), &inside(&t, &["check", "--profile", "critical", "{main}"]));
     }
 }
@@ -832,7 +837,7 @@ fn novel_a_value_named_like_any_module_is_an_indirect_callee() {
             "type Holder = { run: (Int) -> Int }\n\nfn @G@(@N@: Holder, k: Int) -> Int = @N@.run(k)\n\nfn main() -> Unit = {\n  let b = Holder { run: (x) => x + 1 }\n  println(int.to_string(@G@(b, 1)))\n}\n",
             &[("@G@", &g), ("@N@", n)],
         );
-        let t = tree(&manifest(""), &[("src/main.almd", src)]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", src)]);
         if !inside(&t, &["check", "{main}"]).status.success() {
             // `n` cannot be a parameter name (a keyword or a reserved form).
             not_a_binding.push(n.clone());
@@ -846,7 +851,7 @@ fn novel_a_value_named_like_any_module_is_an_indirect_callee() {
     }
     assert!(judged * 2 >= total, "only {judged} of {total} names could be bound: {not_a_binding:?}");
     let ok = "fn main() -> Unit = println(int.to_string(int.abs(0 - 3)))\n".to_string();
-    let t = tree(&manifest(""), &[("src/main.almd", ok)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", ok)]);
     admitted("a real pure-module member under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
 }
 
@@ -865,7 +870,7 @@ fn novel_critical_profiles_the_entry_and_refuses_a_fresh_module_callee() {
         fill("import @M@\n\nfn main() -> Unit = println(int.to_string(@M@.@H@(1)))\n", &[("@M@", &m), ("@H@", &h)]),
         fill("import @M@.{@H@}\n\nfn main() -> Unit = println(int.to_string(@H@(1)))\n", &[("@M@", &m), ("@H@", &h)]),
     ] {
-        let t = tree(&manifest(""), &[("src/main.almd", main.clone()), (modpath.as_str(), module.clone())]);
+        let t = tree(&manifest(PRINTS), &[("src/main.almd", main.clone()), (modpath.as_str(), module.clone())]);
         for a in [&["check", "--profile", "critical", "{main}"][..], &["check", "--json", "--profile", "critical", "{main}"][..]] {
             for (what, o) in both_sides(&t, a) {
                 refused(&format!("{what}\n{main}"), &o, &["E074"]);
@@ -873,10 +878,10 @@ fn novel_critical_profiles_the_entry_and_refuses_a_fresh_module_callee() {
         }
     }
     let untouched = fill("import @M@\n\nfn main() -> Unit = println(\"x\")\n", &[("@M@", &m)]);
-    let t = tree(&manifest(""), &[("src/main.almd", untouched), (modpath.as_str(), module)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", untouched), (modpath.as_str(), module)]);
     admitted("an imported module's own body is not profiled", &inside(&t, &["check", "--profile", "critical", "{main}"]));
     let local = fill("fn @H@(n: Int) -> Int = n + 1\n\nfn main() -> Unit = println(int.to_string(@H@(1)))\n", &[("@H@", &h)]);
-    let t = tree(&manifest(""), &[("src/main.almd", local)]);
+    let t = tree(&manifest(PRINTS), &[("src/main.almd", local)]);
     admitted("the fn defined in the entry", &inside(&t, &["check", "--profile", "critical", "{main}"]));
 }
 
@@ -892,10 +897,11 @@ fn novel_the_component_host_preopens_only_a_fresh_granted_root() {
     let (g, d) = (novel::path_segment(), novel::path_segment());
     let (gs, ds) = (novel::ident("granted"), novel::ident("denied"));
     let prog = fill(
-        "import fs\nimport http\n\neffect fn main() -> Unit = {\n  let r: Result[HttpResponse, String] = http.get_response(\"http://127.0.0.1:9/x\")\n  println(\"${result.is_ok(r)}\")\n  println(fs.read_text(\"@G@/a.txt\") ?? \"unreadable\")\n  println(fs.read_text(\"@D@/b.txt\") ?? \"unreadable\")\n}\n",
+        "import fs\nimport http\n\neffect fn text_at(p: String) -> String = fs.read_text(p) ?? \"unreadable\"\n\neffect fn main() -> Unit = {\n  let r: Result[HttpResponse, String] = http.get_response(\"http://127.0.0.1:9/x\")\n  println(\"${result.is_ok(r)}\")\n  println(text_at(\"@G@/a.txt\")!)\n  println(text_at(\"@D@/b.txt\")!)\n}\n",
         &[("@G@", &g), ("@D@", &d)],
     );
-    let t = tree(&manifest(&format!("\n[permissions]\nfs = [\"./{g}\"]\n")), &[("main.almd", prog), (format!("{g}/a.txt").as_str(), format!("{gs}\n")), (format!("{d}/b.txt").as_str(), format!("{ds}\n"))]);
+    let granted = format!("\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\", \"Net.fetch\"]\nfs = {{ read = [\"./{g}\"] }}\nnet = [\"127.0.0.1:9\"]\n");
+    let t = tree(&manifest(&granted), &[("main.almd", prog), (format!("{g}/a.txt").as_str(), format!("{gs}\n")), (format!("{d}/b.txt").as_str(), format!("{ds}\n"))]);
     let o = run(&t.proj, &["run", "main.almd", "--target", "wasm"]);
     admitted("the component run", &o);
     let out = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -1062,14 +1068,14 @@ fn novel_a_decoded_type_is_judged_by_its_own_declaration_not_its_name() {
                 // decoding in the module
                 let module = fill(&format!("import http\nimport json\n\ntype @T@: {mod_p} = {{ name: String, is_admin: Bool = false }}\n\n{dec}"), &[("@T@", &t)]);
                 let main = fill(&format!("import http\nimport self.@M@\n\ntype @T@: {root_p} = {{ name: String, is_admin: Bool = false }}\n\nfn mk() -> @T@ = @T@ {{ name: \"r\" }}\n\neffect fn main() -> Unit = {{\n  println(mk().name)\n  println(http.body(@M@.create(http.new_request(\"POST\", \"/u\", \"{{}}\", []))!))\n}}\n"), &[("@T@", &t), ("@M@", &m)]);
-                let tr = tree(&manifest(""), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module)]);
+                let tr = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module)]);
                 let o = inside(&tr, &["check", "{main}"]);
                 let what = format!("{how} in the module: entry {root_p}, module {mod_p}");
                 if mod_p == "Codec" { refused(&what, &o, &["E110"]) } else { admitted(&what, &o) }
                 // decoding in the entry
                 let module = fill(&format!("type @T@: {mod_p} = {{ name: String, is_admin: Bool = false }}\n\nfn mk() -> @T@ = @T@ {{ name: \"m\" }}\n\nfn name(u: @T@) -> String = u.name\n"), &[("@T@", &t)]);
                 let main = fill(&format!("import http\nimport json\nimport self.@M@\n\ntype @T@: {root_p} = {{ name: String, is_admin: Bool = false }}\n\n{dec}\neffect fn main() -> Unit = {{\n  println(@M@.name(@M@.mk()))\n  println(http.body(create(http.new_request(\"POST\", \"/u\", \"{{}}\", []))!))\n}}\n"), &[("@T@", &t), ("@M@", &m)]);
-                let tr = tree(&manifest(""), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module)]);
+                let tr = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module)]);
                 let o = inside(&tr, &["check", "{main}"]);
                 let what = format!("{how} in the entry: entry {root_p}, module {mod_p}");
                 if root_p == "Codec" { refused(&what, &o, &["E110"]) } else { admitted(&what, &o) }
@@ -1093,7 +1099,7 @@ fn novel_a_derived_method_belongs_to_its_own_type_not_a_same_named_one() {
         let main = fill("import json\nimport self.@M@\nimport self.@N@\n\ntype @T@: Codec = { name: String, age: Int = 7 }\n\neffect fn main() -> Unit = {\n  let u = @T@.decode(json.parse(\"{\\\"name\\\": \\\"x\\\"}\")!)!\n  println(\"entry ${u.name} ${u.age}\")\n  println(json.stringify(u.encode()))\n  println(@M@.show(@M@.load()!))\n  println(@N@.show(@N@.load()!))\n}\n", &[("@T@", &t), ("@M@", &m), ("@N@", &n)]);
         let module = fill(&format!("import json\n\ntype @T@: {mod_p} = {{ title: String, admin: Bool = true }}\n\neffect fn load() -> @T@ = @T@.decode(json.parse(\"{{\\\"title\\\": \\\"m\\\"}}\")!)!\n\nfn show(u: @T@) -> String = \"module ${{u.title}} ${{u.admin}}\"\n"), &[("@T@", &t)]);
         let other = fill("import json\n\ntype @T@: Codec = { size: Int, tag: String = \"o\" }\n\neffect fn load() -> @T@ = @T@.decode(json.parse(\"{\\\"size\\\": 3}\")!)!\n\nfn show(u: @T@) -> String = \"other ${u.size} ${u.tag} ${json.stringify(u.encode())}\"\n", &[("@T@", &t)]);
-        let tr = tree(&manifest(""), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module), (format!("src/{n}.almd").as_str(), other)]);
+        let tr = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module), (format!("src/{n}.almd").as_str(), other)]);
         let what = format!("entry {t}: Codec, module {t}: {mod_p}, other module {t}: Codec");
         admitted(&format!("{what}: check"), &inside(&tr, &["check", "{main}"]));
         for target in ["rust", "wasm"] {
@@ -1120,7 +1126,7 @@ fn novel_a_module_value_calls_its_own_derived_method_beside_a_same_named_entry_t
     let module = fill("import json\n\ntype @T@: Codec, Repr = { size: Int, tag: String = \"o\" }\n\neffect fn load() -> @T@ = @T@.decode(json.parse(\"{\\\"size\\\": 3}\")!)!\n", &[("@T@", &t)]);
     for entry_p in ["Codec", "Codec, Repr", "Decode"] {
         let main = fill(&format!("import json\nimport self.@M@\n\ntype @T@: {entry_p} = {{ name: String, age: Int = 7 }}\n\neffect fn main() -> Unit = {{\n  let u = @T@.decode(json.parse(\"{{\\\"name\\\": \\\"x\\\"}}\")!)!\n  println(\"entry ${{u.name}} ${{u.age}}\")\n  let o = @M@.load()!\n  println(\"control ${{o.size}} ${{o.tag}}\")\n  println(json.stringify(o.encode()))\n  println(o.repr())\n}}\n"), &[("@T@", &t), ("@M@", &m)]);
-        let tr = tree(&manifest(""), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module.clone())]);
+        let tr = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module.clone())]);
         let what = format!("entry {t}: {entry_p}, module {t}: Codec, Repr, derived call on a module value");
         admitted(&format!("{what}: check"), &inside(&tr, &["check", "{main}"]));
         for target in ["rust", "wasm"] {

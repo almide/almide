@@ -49,10 +49,10 @@ fn novel_a_name_planted_on_a_path_the_program_set_is_not_found() {
         "import env\nimport process\n\neffect fn main() -> Unit = {{\n  env.set(\"PATH\", \"{dir}\")!\n  match process.exec(\"{name}\", []) {{\n    ok(out) => println(out),\n    err(_) => println(\"not found\"),\n  }}\n}}\n",
         dir = dir.display()
     );
-    for manifest in [String::new(), format!("\n[permissions]\nproc = [\"{name}\"]\n")] {
+    for manifest in ["proc = [\"*\"]\n".to_string(), format!("proc = [\"{name}\"]\n")] {
         let proj = t.path().join(novel::path_segment());
         std::fs::create_dir_all(proj.join("src")).expect("mkdir proj");
-        std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{manifest}")).expect("write manifest");
+        std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"Env.write\", \"Proc\"]\nenv = [\"PATH\"]\n{manifest}")).expect("write manifest");
         std::fs::write(proj.join("src/main.almd"), &program).expect("write program");
         for wasm in [false, true] {
             let o = run(&proj, wasm, None);

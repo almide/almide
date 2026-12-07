@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 fn project(root: &Path, dir: &str, native: bool) -> PathBuf {
     let p = root.join(dir);
     std::fs::create_dir_all(p.join("src")).unwrap();
-    std::fs::write(p.join("almide.toml"), "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(p.join("almide.toml"), "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(p.join("src/main.almd"), "effect fn main() -> Unit = println(\"hi\")\n").unwrap();
     if native {
         std::fs::create_dir_all(p.join("native")).unwrap();
@@ -80,8 +80,8 @@ fn native_install_uses_checked_v1_modules_and_filesystem_scope() {
     let td = tempfile::tempdir().unwrap();
     let p = project(td.path(), "scoped-native", false);
     std::fs::write(p.join("almide.toml"), concat!(
-        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n",
-        "[permissions]\nfs = [\"./data\"]\n")).unwrap();
+        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\n",
+        "fs = { read = [\"./data\"] }\n")).unwrap();
     std::fs::create_dir_all(p.join("data")).unwrap();
     std::fs::write(p.join("data/answer.txt"), "42").unwrap();
     std::fs::write(p.join("src/helper.almd"),
@@ -109,7 +109,7 @@ fn a_planted_directory_named_like_a_source_is_not_installed() {
     let td = tempfile::tempdir().unwrap();
     let planted = td.path().join("github.com/someone-untrusted/tool");
     std::fs::create_dir_all(planted.join("src")).unwrap();
-    std::fs::write(planted.join("almide.toml"), "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(planted.join("almide.toml"), "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(planted.join("src/main.almd"), "effect fn main() -> Unit = println(\"planted\")\n").unwrap();
     std::fs::create_dir_all(td.path().join("home")).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_almide"))

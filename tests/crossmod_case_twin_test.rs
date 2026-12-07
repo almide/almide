@@ -32,7 +32,7 @@ fn scratch(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3316-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("mkdir");
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"twins\"\nversion = \"0.1.0\"\n")
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"twins\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")
         .expect("write toml");
     for (file, body) in files {
         std::fs::write(root.join("src").join(file), body).expect("write module");

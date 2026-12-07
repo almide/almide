@@ -56,7 +56,7 @@ fn invoke(bytes: &[u8], sym: &str, arg: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-const TOML: &str = "[package]\nname = \"exp\"\nversion = \"0.0.1\"\n";
+const TOML: &str = "[package]\nname = \"exp\"\nversion = \"0.0.1\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 
 #[test]
 fn a_sibling_module_export_is_in_the_artifact() {

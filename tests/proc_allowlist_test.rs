@@ -19,6 +19,9 @@ fn project(dir: &Path, proc_line: &str, main: &str) {
     std::fs::write(dir.join("src/main.almd"), format!("import process\n\neffect fn main() -> Unit = {{\n{main}\n}}\n")).unwrap();
 }
 
+const SH_ONLY: &str = "allow = [\"IO.stdout\", \"Proc\"]\nproc = [\"sh\"]";
+const EVERY_COMMAND: &str = "allow = [\"IO.stdout\", \"Proc\"]\nproc = [\"*\"]";
+
 fn almide(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_almide")).args(args).current_dir(dir).output().expect("almide runs")
 }
@@ -30,7 +33,7 @@ fn text(o: &std::process::Output) -> String {
 #[test]
 fn a_command_outside_the_list_is_refused_by_name_on_every_route() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "proc = [\"sh\"]", "  let out = process.exec(\"cargo\", [\"--version\"])!\n  println(out)");
+    project(td.path(), SH_ONLY, "  let out = process.exec(\"cargo\", [\"--version\"])!\n  println(out)");
     for args in [
         &["check", "src/main.almd"][..],
         &["run", "src/main.almd"],
@@ -52,7 +55,7 @@ fn a_command_the_list_cannot_check_is_refused_too() {
     let td = tempfile::TempDir::new().unwrap();
     project(
         td.path(),
-        "proc = [\"sh\"]",
+        SH_ONLY,
         "  let cmd = string.trim(\" sh \")\n  let out = process.exec(cmd, [\"-c\", \"printf x\"])!\n  println(out)",
     );
     let o = almide(td.path(), &["check", "src/main.almd"]);
@@ -61,7 +64,7 @@ fn a_command_the_list_cannot_check_is_refused_too() {
     // A spawning fn passed as a value: its command is not visible at any call
     // site, so the build routes refuse it (they judge the linked IR, where the
     // value is the wrapper that calls it).
-    project(td.path(), "proc = [\"sh\"]", "  let f = process.exec\n  let out = f(\"cargo\", [\"--version\"])!\n  println(out)");
+    project(td.path(), SH_ONLY, "  let f = process.exec\n  let out = f(\"cargo\", [\"--version\"])!\n  println(out)");
     for args in [&["run", "src/main.almd"][..], &["run", "src/main.almd", "--target", "wasm"]] {
         let o = almide(td.path(), args);
         assert!(!o.status.success(), "{args:?}: {}", text(&o));
@@ -72,7 +75,7 @@ fn a_command_the_list_cannot_check_is_refused_too() {
 #[test]
 fn a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing() {
     let main = "  let out = process.exec(\"sh\", [\"-c\", \"printf listed\"])!\n  println(out)";
-    for proc_line in ["proc = [\"sh\"]", "allow = [\"IO\", \"Proc\"]\nproc = [\"*\"]"] {
+    for proc_line in [SH_ONLY, EVERY_COMMAND] {
         let td = tempfile::TempDir::new().unwrap();
         project(td.path(), proc_line, main);
         for extra in [&[][..], &["--target", "wasm"]] {
@@ -85,7 +88,7 @@ fn a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothin
     }
     let computed = "  let cmd = \"s\" + \"h\"\n  let out = process.exec(cmd, [\"-c\", \"printf computed\"])!\n  println(out)";
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "allow = [\"IO\", \"Proc\"]\nproc = [\"*\"]", computed);
+    project(td.path(), EVERY_COMMAND, computed);
     for extra in [&[][..], &["--target", "wasm"]] {
         let mut args = vec!["run", "src/main.almd"];
         args.extend_from_slice(extra);
@@ -94,7 +97,7 @@ fn a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothin
         assert_eq!(String::from_utf8_lossy(&o.stdout), "computed\n", "{args:?}");
     }
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "allow = [\"IO\", \"Proc\"]", main);
+    project(td.path(), "allow = [\"IO.stdout\", \"Proc\"]", main);
     for args in [&["check", "src/main.almd"][..], &["run", "src/main.almd"], &["run", "src/main.almd", "--target", "wasm"]] {
         let o = almide(td.path(), args);
         assert!(!o.status.success(), "no list {args:?}:\n{}", text(&o));
@@ -112,7 +115,7 @@ fn signalling_needs_kill_on_the_list() {
     for (call, line) in [
         ("  process.kill(-1, 0)!", "process.kill(\"kill\") (line 4): `kill` is not in [permissions] proc"),
     ] {
-        project(td.path(), "proc = [\"echo\"]", call);
+        project(td.path(), "allow = [\"Proc\"]\nproc = [\"echo\"]", call);
         for args in [
             &["check", "src/main.almd"][..],
             &["run", "src/main.almd"],
@@ -124,7 +127,7 @@ fn signalling_needs_kill_on_the_list() {
             assert!(text(&o).contains(line), "{args:?}:\n{}", text(&o));
         }
     }
-    project(td.path(), "proc = [\"echo\", \"kill\"]", "  process.kill(process.pid(), 0)!\n  println(\"true\")");
+    project(td.path(), "allow = [\"IO.stdout\", \"Proc\", \"Env.read\"]\nenv = []\nproc = [\"echo\", \"kill\"]", "  process.kill(process.pid(), 0)!\n  println(\"true\")");
     for extra in [&[][..], &["--target", "wasm"]] {
         let mut args = vec!["run", "src/main.almd"];
         args.extend_from_slice(extra);

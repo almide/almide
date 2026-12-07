@@ -45,7 +45,7 @@ fn package(tag: &str, cfg: &str) -> PathBuf {
     std::fs::create_dir_all(probe.join("src")).expect("mkdir probe");
     std::fs::write(
         probe.join("Cargo.toml"),
-        "[package]\nname = \"almide_issue3350_probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        "[package]\nname = \"almide_issue3350_probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write probe manifest");
     std::fs::write(probe.join("src/lib.rs"), format!("compile_error!(\"{MARKER}\");\n")).expect("write probe lib");
@@ -56,7 +56,7 @@ fn package(tag: &str, cfg: &str) -> PathBuf {
         app.join("almide.toml"),
         format!(
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
-             [target.'{cfg}'.native-deps]\nalmide_issue3350_probe = {{ path = \"{probe_path}\" }}\n"
+             [target.'{cfg}'.native-deps]\nalmide_issue3350_probe = {{ path = \"{probe_path}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"
         ),
     )
     .expect("write almide.toml");

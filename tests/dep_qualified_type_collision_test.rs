@@ -62,7 +62,7 @@ fn scratch(tag: &str, import_line: &str, m: &str) -> std::path::PathBuf {
     write(&root.join("dep").join("src").join("shape.almd"), DEP_SHAPE);
     write(
         &root.join("app").join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(&root.join("app").join("src").join("main.almd"), &app_main(import_line, m));
     root.join("app")

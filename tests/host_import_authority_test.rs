@@ -83,7 +83,7 @@ fn a_dependency_cannot_import_them_either() {
     std::fs::write(lib.join("src/mod.almd"), format!("{FS_CALL}\npub fn one() -> Int = 1\n")).unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(app.join("src")).unwrap();
-    std::fs::write(app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nreach = { path = \"../reach\" }\n").unwrap();
+    std::fs::write(app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nreach = { path = \"../reach\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(app.join("src/main.almd"), "import reach\n\nfn main() -> Unit = println(int.to_string(reach.one()))\n").unwrap();
     let (ok, out) = check(&app, "src/main.almd", &[]);
     assert!(!ok && out.contains("E085") && out.contains("imports `almide.fs_call`"), "the dependency's import checked (ok={ok}):\n{out}");

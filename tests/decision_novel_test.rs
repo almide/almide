@@ -35,11 +35,18 @@ fn text(o: &Output) -> String {
     format!("exit {:?}\n{}{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
+const PRINTS: &str = "\n[permissions]\nallow = [\"IO.stdout\"]\n";
+const PRINTS_AND_READS: &str = "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\"]\nfs = { read = [\"*\"] }\n";
+
 fn project(files: &[(&str, String)]) -> (tempfile::TempDir, PathBuf) {
+    project_with(PRINTS, files)
+}
+
+fn project_with(permissions: &str, files: &[(&str, String)]) -> (tempfile::TempDir, PathBuf) {
     let td = tempfile::TempDir::new().unwrap();
     let proj = td.path().join("proj");
     std::fs::create_dir_all(proj.join("src")).unwrap();
-    std::fs::write(proj.join("almide.toml"), "[package]\nname = \"novel\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\n{permissions}")).unwrap();
     for (name, body) in files {
         let p = proj.join(name);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -193,7 +200,7 @@ fn novel_beneath_walk_through_a_fresh_symlink() {
     let prog = format!(
         "import fs\n\neffect fn main() -> Unit = {{\n  let root = fs.open_root(\"{root}\")!\n  match fs.root_read_text(root, \"{link}/s.txt\") {{\n    ok(v) => println(\"ADMITTED ${{v}}\"),\n    err(e) => println(\"refused: ${{e}}\"),\n  }}\n}}\n"
     );
-    let (_t, proj) = project(&[("src/main.almd", prog), (&format!("{out}/s.txt"), "outside".to_string())]);
+    let (_t, proj) = project_with(PRINTS_AND_READS, &[("src/main.almd", prog), (&format!("{out}/s.txt"), "outside".to_string())]);
     std::fs::create_dir_all(proj.join(&root)).unwrap();
     std::os::unix::fs::symlink(format!("../{out}"), proj.join(&root).join(&link)).unwrap();
     for target in [&[][..], &["--target", "wasm"][..]] {
@@ -217,7 +224,7 @@ fn novel_mcp_check_does_not_fetch_a_fresh_dependency() {
     std::fs::create_dir_all(&app).unwrap();
     std::fs::write(
         app.join("almide.toml"),
-        format!("[package]\nname = \"novel_app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = {{ git = \"https://github.com/almide/{src}\", tag = \"v0.1.0\" }}\n"),
+        format!("[package]\nname = \"novel_app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = {{ git = \"https://github.com/almide/{src}\", tag = \"v0.1.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
     )
     .unwrap();
     std::fs::write(app.join("main.almd"), format!("import {dep}\n\neffect fn main() -> Unit = println(\"x\")\n")).unwrap();
@@ -303,7 +310,7 @@ fn novel_a_fresh_dependency_chain_past_the_depth_budget_is_refused() {
         write(td.path().join(n).join("src/mod.almd"), "pub fn x() -> Int = 1\n".to_string());
     }
     let app = td.path().join("app");
-    write(app.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{0} = {{ path = \"../{0}\" }}\n", names[0]));
+    write(app.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{0} = {{ path = \"../{0}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n", names[0]));
     write(app.join("src/main.almd"), format!("import {0}\n\nfn main() -> Unit = println(int.to_string({0}.x()))\n", names[0]));
     for args in [&["check", "src/main.almd"][..], &["emit", "src/main.almd", "--target", "rust"][..]] {
         let o = run(&app, args);
@@ -335,11 +342,11 @@ fn novel_a_pure_fn_running_a_fresh_effect_fn_through_a_value_is_refused() {
             "import self.{m}\n\ntype Reader = {{ read: (String) -> Result[String, String] }}\n\nfn call_it(f: (String) -> Result[String, String]) -> Result[String, String] = f(\"s.txt\")\n\n{caller} {pure}(r: Reader) -> Result[String, String] = call_it(r.read)\n\neffect fn main() -> Unit = {{\n  let r = Reader {{ read: (p) => {m}.{eff}(p) }}\n  println({pure}(r) ?? \"none\")\n}}\n"
         )
     };
-    let (_td, proj) = project(&[(&format!("src/{m}.almd"), module.clone()), ("src/main.almd", main("fn"))]);
+    let (_td, proj) = project_with(PRINTS_AND_READS, &[(&format!("src/{m}.almd"), module.clone()), ("src/main.almd", main("fn"))]);
     for args in [&["check", "src/main.almd"][..], &["check", "--effects", "src/main.almd"][..], &["check", "--json", "src/main.almd"][..], &["run", "src/main.almd", "--target", "wasm"][..], &["emit", "src/main.almd", "--target", "rust"][..]] {
         refused_with(&run(&proj, args), "E109", &format!("{pure} via `almide {}`", args.join(" ")));
     }
-    let (_td2, proj2) = project(&[(&format!("src/{m}.almd"), module), ("src/main.almd", main("effect fn"))]);
+    let (_td2, proj2) = project_with(PRINTS_AND_READS, &[(&format!("src/{m}.almd"), module), ("src/main.almd", main("effect fn"))]);
     let o = run(&proj2, &["check", "src/main.almd"]);
     assert!(o.status.success(), "control: an effect fn running it through a value did not check:\n{}", text(&o));
 }
@@ -412,7 +419,7 @@ fn novel_a_header_name_known_only_at_run_time_is_refused_by_the_writer() {
     let mix = novel::ident("case");
     let bits: Vec<bool> = mix.bytes().rev().take(12).map(|b| b % 2 == 1).collect();
     let name: String = "content-type".chars().zip(bits.iter().cycle()).map(|(c, up)| if *up { c.to_ascii_uppercase() } else { c }).collect();
-    let (_t, proj) = project(&[(
+    let (_t, proj) = project_with("\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = []\n", &[(
         "src/main.almd",
         format!(
             "import env\nimport http\n\neffect fn main() -> Unit = {{\n  let a = env.args()\n  let {local} = list.get(a, 0) ?? \"\"\n  let r = match list.get(a, 1) ?? \"\" {{\n    \"list\" => http.with_headers(200, \"x\", [({local}, \"text/html\")]),\n    _ => http.set_header(http.response(200, \"x\"), {local}, \"text/html\"),\n  }}\n  println(http.body(r))\n}}\n"
@@ -449,7 +456,7 @@ fn novel_a_bare_opaque_name_two_fresh_dependencies_share_is_refused() {
     };
     let (a_toml, a_toml_text, a_mod, a_mod_text) = dep(&a);
     let (b_toml, b_toml_text, b_mod, b_mod_text) = dep(&b);
-    let manifest = format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\n\n[dependencies]\n{a} = {{ path = \"{a}\" }}\n{b} = {{ path = \"{b}\" }}\n");
+    let manifest = format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\n\n[dependencies]\n{a} = {{ path = \"{a}\" }}\n{b} = {{ path = \"{b}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     let read = format!("import {a}\nimport {b}\n\nfn peek(v: {ty}) -> String = v.{field}\n\neffect fn main() -> Unit = println(\"x\")\n");
     let api = format!("import {a}\nimport {b}\n\neffect fn main() -> Unit = println(\"${{{a}.make(\\\"x\\\") == {a}.make(\\\"y\\\")}}\")\n");
     for (main, refused) in [(read, true), (api, false)] {

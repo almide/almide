@@ -21,7 +21,7 @@ fn project(root: &Path, allow: &str) {
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
     std::fs::write(
         root.join("proj/almide.toml"),
-        format!("[package]\nname = \"routes\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = [\"*\"]\n"),
+        format!("[package]\nname = \"routes\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = {{ read = [\"*\"] }}\n"),
     )
     .unwrap();
     std::fs::write(root.join("proj/s.txt"), SECRET).unwrap();
@@ -84,7 +84,7 @@ fn every_route_applies_the_entry_files_permissions() {
 #[test]
 fn granting_fs_admits_every_route() {
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "\"FS\", \"IO\", \"Abort\"");
+    project(td.path(), "\"FS.read\", \"IO.stdout\"");
     for (dir, args) in routes(td.path()) {
         let o = almide(&dir, &args);
         let t = text(&o);

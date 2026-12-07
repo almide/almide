@@ -82,7 +82,7 @@ fn write_project(root: &Path, dep_lines: &[String]) -> PathBuf {
     std::fs::write(
         proj.join("almide.toml"),
         format!(
-            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}\n",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
             dep_lines.join("\n")
         ),
     )

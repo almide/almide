@@ -44,7 +44,7 @@ pub fn call_triple(x: i64) -> i64 { crate::almide_rt_tf_0v0_1extra_triple(x) }
 fn package(tag: &str, tests: &str, host_rs: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3424-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    write(root.join("almide.toml"), "[package]\nname = \"tf\"\nversion = \"0.1.0\"\n");
+    write(root.join("almide.toml"), "[package]\nname = \"tf\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(root.join("src/mod.almd"), "pub fn entry(x: Int) -> Int = x + 1\n");
     write(root.join("src/calc.almd"), "pub fn double(x: Int) -> Int = x * 2\n");
     write(root.join("src/extra.almd"), "pub fn triple(x: Int) -> Int = x * 3\n");

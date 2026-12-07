@@ -53,7 +53,7 @@ fn shadow_module(ty: &str) -> String {
 fn check_in_package(module: &str, ty: &str) -> (bool, String) {
     let root = tempfile::tempdir().expect("tempdir");
     let pkg = root.path();
-    write(&pkg.join("almide.toml"), "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n");
+    write(&pkg.join("almide.toml"), "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&pkg.join(format!("src/{module}.almd")), &shadow_module(ty));
     write(
         &pkg.join("src/main.almd"),
@@ -72,7 +72,7 @@ fn check_as_dependency(module: &str, ty: &str) -> (bool, String) {
         &dep.join("src/mod.almd"),
         &format!("import self.{module}\n\nfn run() -> String = {module}.build(\"ok\").text\n"),
     );
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncellpkg = { path = \"../cellpkg\" }\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncellpkg = { path = \"../cellpkg\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&app.join("src/main.almd"), "import cellpkg\n\neffect fn main() -> Unit = {\n  println(cellpkg.run())\n}\n");
     check(&app)
 }
@@ -96,7 +96,7 @@ fn a_package_module_named_after_a_stdlib_module_owns_its_types_in_both_shapes() 
 fn a_package_module_url_declaring_url_runs_in_package() {
     let root = tempfile::tempdir().expect("tempdir");
     let pkg = root.path();
-    write(&pkg.join("almide.toml"), "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n");
+    write(&pkg.join("almide.toml"), "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&pkg.join("src/url.almd"), &shadow_module("Url"));
     write(&pkg.join("src/main.almd"), "import self.url\n\neffect fn main() -> Unit = {\n  println(url.build(\"ok\").text)\n}\n");
     let out = Command::new(almide()).current_dir(pkg).args(["run", "src/main.almd"]).output().expect("run almide");

@@ -15,20 +15,22 @@ fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
+const AT: &str = "fn at(p: String) -> String = p\n";
+
 fn project(root: &Path) {
     std::fs::create_dir_all(root.join("fsp/src")).unwrap();
     std::fs::create_dir_all(root.join("fsp/data")).unwrap();
-    std::fs::write(root.join("fsp/almide.toml"), "[package]\nname = \"fsp\"\nversion = \"0.1.0\"\n\n[permissions]\nfs = [\"data\"]\n").unwrap();
+    std::fs::write(root.join("fsp/almide.toml"), "[package]\nname = \"fsp\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"data\"] }\n").unwrap();
     let outside = root.join("outside.txt");
     std::fs::write(&outside, "outside").unwrap();
     std::fs::write(
         root.join("fsp/src/r_test.almd"),
-        format!("import fs\ntest \"outside\" {{\n  assert_eq(fs.read_text(\"{}\") ?? \"refused\", \"refused\")\n}}\n", outside.display()),
+        format!("import fs\n{AT}test \"outside\" {{\n  assert_eq(fs.read_text(at(\"{}\")) ?? \"refused\", \"refused\")\n}}\n", outside.display()),
     )
     .unwrap();
     std::fs::write(
         root.join("fsp/src/main.almd"),
-        format!("import fs\neffect fn main() -> Unit = println(fs.read_text(\"{}\") ?? \"refused\")\n", outside.display()),
+        format!("import fs\n{AT}effect fn main() -> Unit = println(fs.read_text(at(\"{}\")) ?? \"refused\")\n", outside.display()),
     )
     .unwrap();
 }
@@ -77,7 +79,7 @@ fn bench_is_bounded_by_the_projects_fs_scope() {
     let outside = td.path().join("outside.txt");
     std::fs::write(
         td.path().join("fsp/src/bench_main.almd"),
-        format!("import fs\neffect fn main() -> Unit = println(fs.read_text(\"{}\")!)\n", outside.display()),
+        format!("import fs\n{AT}effect fn main() -> Unit = println(fs.read_text(at(\"{}\"))!)\n", outside.display()),
     )
     .unwrap();
     let o = almide(&td.path().join("fsp"), &["bench", "src/bench_main.almd", "--runs", "1"]);
@@ -86,7 +88,7 @@ fn bench_is_bounded_by_the_projects_fs_scope() {
 }
 
 /// #4833: one native test run over two projects — `bounded` with `fs =
-/// ["data"]`, `open` with no `fs` key — bounds the first project's tests and
+/// ["data"]`, `open` with every place — bounds the first project's tests and
 /// not the second's, every time: the scope was a process-wide value the
 /// parallel per-file checks overwrote, and both projects' files were one
 /// program.
@@ -96,18 +98,18 @@ fn a_native_test_run_over_two_projects_scopes_each_by_its_own_manifest() {
     let root = td.path();
     let outside = root.join("outside.txt");
     std::fs::write(&outside, "outside").unwrap();
-    for (name, fs_key, want) in [("bounded", "fs = [\"data\"]\n", "refused"), ("open", "", "outside")] {
+    for (name, places, want) in [("bounded", "\"data\"", "refused"), ("open", "\"*\"", "outside")] {
         std::fs::create_dir_all(root.join(format!("{name}/data"))).unwrap();
         std::fs::write(
             root.join(format!("{name}/almide.toml")),
-            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[permissions]\n{fs_key}"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[permissions.test]\nallow = [\"FS.read\"]\nfs = {{ read = [{places}] }}\n"),
         )
         .unwrap();
         for i in 0..2 {
             std::fs::create_dir_all(root.join(format!("{name}/src"))).unwrap();
             std::fs::write(
                 root.join(format!("{name}/src/r{i}_test.almd")),
-                format!("import fs\ntest \"scope\" {{\n  assert_eq(fs.read_text(\"{}\") ?? \"refused\", \"{want}\")\n}}\n", outside.display()),
+                format!("import fs\n{AT}test \"scope\" {{\n  assert_eq(fs.read_text(at(\"{}\")) ?? \"refused\", \"{want}\")\n}}\n", outside.display()),
             )
             .unwrap();
         }
@@ -154,6 +156,29 @@ fn the_wasmtime_test_runner_is_bounded_by_the_fs_scope() {
         .output()
         .expect("spawn almide");
     assert!(o.status.success(), "the wasmtime runner read outside [permissions] fs:\n{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed (of 1 files)") && !text(&o).contains("native fallback"), "the file did not run under the wasmtime runner:\n{}", text(&o));
+
+    std::fs::write(
+        td.path().join("fsp/almide.toml"),
+        "[package]\nname = \"fsp\"\nversion = \"0.1.0\"\n\n[permissions.test]\nallow = [\"FS.read\", \"FS.write\"]\nfs = { read = [\"data\"], write = [\"out\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        td.path().join("fsp/src/r_test.almd"),
+        format!(
+            "import fs\n{AT}test \"outside\" {{\n  assert_eq(fs.read_text(at(\"{}\")) ?? \"refused\", \"refused\")\n  let wrote = match fs.write_text(at(\"data/w.txt\"), \"w\") {{\n    ok(_) => \"wrote\",\n    err(_) => \"refused\",\n  }}\n  assert_eq(wrote, \"refused\")\n}}\n",
+            td.path().join("outside.txt").display()
+        ),
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_almide"))
+        .current_dir(td.path().join("fsp"))
+        .args(["test", "src/r_test.almd"])
+        .env("ALMIDE_TEST_WASM_RUNNER", "wasmtime")
+        .output()
+        .expect("spawn almide");
+    assert!(o.status.success(), "places listed apart for reading and for writing broke the run:\n{}", text(&o));
+    assert!(text(&o).contains("a stock runtime opens a directory for reading and writing alike"), "the wasmtime runner was handed a place list it cannot hold:\n{}", text(&o));
 }
 
 /// #4842: an `ALMIDE_RUN_PROJECT_DIR` other users can write to is refused:

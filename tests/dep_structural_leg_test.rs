@@ -62,7 +62,7 @@ fn scratch() -> std::path::PathBuf {
     );
     write(
         &root.join("app").join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshapes = { path = \"../shapes\" }\nsqlib = { path = \"../sqlib\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshapes = { path = \"../shapes\" }\nsqlib = { path = \"../sqlib\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(
         &root.join("app").join("src").join("main.almd"),

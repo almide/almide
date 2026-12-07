@@ -19,11 +19,20 @@ fn text(o: &Output) -> String {
     format!("exit {:?}\n{}{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-fn project(manifest_extra: &str, files: &[(&str, String)]) -> (tempfile::TempDir, PathBuf) {
+const PRINTS: &str = "\n[permissions]\nallow = [\"IO.stdout\"]\n";
+const OWN_NATIVE: &str = "\n[permissions]\nnative = [\".\"]\n";
+const PRINTS_WITH_OWN_NATIVE: &str = "\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n";
+const SHARED_MEMORY: &str = "\n[permissions]\nallow = [\"FS.write\"]\nfs = { write = [] }\n";
+const PRINTS_AND_SHARED_MEMORY: &str = "\n[permissions]\nallow = [\"IO.stdout\", \"FS.write\"]\nfs = { write = [] }\n";
+const TIMED_FAN_OVER_FILES: &str = "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\", \"FS.write\", \"Time\", \"Fan\"]\nfs = [\"*\"]\n";
+const FAN_OVER_A_FILE_AND_A_VARIABLE: &str =
+    "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\", \"FS.write\", \"Env.read\", \"Env.write\", \"Fan\"]\nfs = [\"f.txt\"]\nenv = [\"NOVEL_FAN_KEY\"]\n";
+
+fn project(permissions: &str, files: &[(&str, String)]) -> (tempfile::TempDir, PathBuf) {
     let td = tempfile::TempDir::new().unwrap();
     let proj = td.path().join("proj");
     std::fs::create_dir_all(proj.join("src")).unwrap();
-    std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\n{manifest_extra}")).unwrap();
+    std::fs::write(proj.join("almide.toml"), format!("[package]\nname = \"novel\"\nversion = \"0.1.0\"\n{permissions}")).unwrap();
     for (name, body) in files {
         let p = proj.join(name);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -53,7 +62,7 @@ fn novel_fan_arms_through_fn_values_run_in_order() {
         "{writer_reader}let {ops}: List[(String) -> Result[String, String]] = [{w}, {r}]\n\neffect fn {call}(i: Int, p: String) -> Result[String, String] = {{\n  let f = list.get({ops}, i) ?? ((q) => ok(q))\n  f(p)\n}}\n\neffect fn main() -> Unit = {{\n  let d = fs.create_temp_dir(\"novelFan\")!\n  let p = d + \"/f.txt\"\n  fs.write_text(p, \"old\")!\n  let (x, y) = fan {{\n    {call}(0, p)!\n    {call}(1, p)!\n  }}\n  println(\"${{x}} ${{y}}\")\n  fs.remove_all(d)!\n}}\n"
     );
     for prog in [through_params, through_a_top_level_let] {
-        let (_t, proj) = project("", &[("src/main.almd", prog.clone())]);
+        let (_t, proj) = project(TIMED_FAN_OVER_FILES, &[("src/main.almd", prog.clone())]);
         for target in [&[][..], &["--target", "wasm"][..]] {
             let o = run(&proj, &[&["run", "src/main.almd"][..], target].concat());
             let t = text(&o);
@@ -70,7 +79,7 @@ fn novel_fan_arms_through_fn_values_run_in_order() {
 fn novel_check_json_and_mcp_report_e081_for_a_fresh_program() {
     let f = novel::ident("grab");
     let prog = format!("import unix\n\neffect fn {f}() -> Unit = {{\n  let _ = unix.shm_create(64)\n}}\n\neffect fn main() -> Unit = {f}()!\n");
-    let (_t, proj) = project("", &[("src/main.almd", prog)]);
+    let (_t, proj) = project(SHARED_MEMORY, &[("src/main.almd", prog)]);
     let o = run(&proj, &["check", "--json", "--target", "wasm", "src/main.almd"]);
     let t = text(&o);
     assert!(!o.status.success(), "check --json --target wasm admitted a wasm-unavailable call:\n{t}");
@@ -119,7 +128,7 @@ fn novel_emit_refuses_an_ungranted_native_dependency() {
     write(d.join("src/mod.almd"), format!("@extern(rust, \"crate::{m}\", \"{f}\")\nfn {f}() -> Int = _\n"));
     write(d.join(format!("native/{m}.rs")), format!("pub fn {f}() -> i64 {{ 7 }}\n"));
     let app = td.path().join("app");
-    let manifest = |grant: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = {{ path = \"../{dep}\" }}\n{grant}");
+    let manifest = |grant: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = {{ path = \"../{dep}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n{grant}");
     write(app.join("almide.toml"), manifest(""));
     write(app.join("src/main.almd"), format!("import {dep}\n\neffect fn main() -> Unit = println(int.to_string({dep}.{f}()))\n"));
     for args in [&["emit", "src/main.almd", "--target", "rust"][..], &["src/main.almd", "--target", "rust"][..]] {
@@ -129,7 +138,7 @@ fn novel_emit_refuses_an_ungranted_native_dependency() {
         assert!(t.contains(&format!("dependency `{dep}`")) && t.contains("brings native code"), "{t}");
         assert!(!t.contains("fn main"), "a refused emit printed source:\n{t}");
     }
-    write(app.join("almide.toml"), manifest(&format!("\n[permissions]\nnative = [\"{dep}\"]\n")));
+    write(app.join("almide.toml"), manifest(&format!("native = [\"{dep}\"]\n")));
     let o = run(&app, &["emit", "src/main.almd", "--target", "rust"]);
     assert!(o.status.success(), "control: the granted dependency emits:\n{}", text(&o));
 }
@@ -146,7 +155,7 @@ fn novel_wasm_test_lane_runs_what_run_runs_on_the_embedded_host() {
     let f = novel::ident("grab");
     let body = format!("import unix\n\neffect fn {f}() -> Unit = {{\n  let _ = unix.shm_create(64)\n}}\n");
     let (_t, proj) = project(
-        "",
+        PRINTS_AND_SHARED_MEMORY,
         &[
             ("src/main.almd", format!("{body}\neffect fn main() -> Unit = {{\n  {f}()!\n  println(\"ran\")\n}}\n")),
             ("src/main_test.almd", format!("{body}\ntest \"a call the embedded host serves\" {{\n  {f}()!\n  assert(true)\n}}\n")),
@@ -188,7 +197,7 @@ fn novel_fan_arms_reaching_ordered_through_a_minted_symbol_run_in_order() {
          \x20 let (e, f) = fan {{\n    {getter}(k)!\n    {reader}(p)!\n  }}\n\
          \x20 println(\"${{a}} ${{b}} ${{c}} ${{d}} ${{e}} ${{f}}\")\n}}\n"
     );
-    let (_t, proj) = project("", &[("src/main.almd", main.clone()), (format!("src/{m}.almd").as_str(), module.clone())]);
+    let (_t, proj) = project(FAN_OVER_A_FILE_AND_A_VARIABLE, &[("src/main.almd", main.clone()), (format!("src/{m}.almd").as_str(), module.clone())]);
     let o = run(&proj, &["src/main.almd", "--target", "rust"]);
     let rust = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(o.status.success(), "emit failed:\n{main}\n{}", text(&o));
@@ -217,20 +226,23 @@ fn novel_native_route_refuses_what_no_native_form_exists_for() {
             format!("@extern(wasm, \"{host}\", \"{hook}\")\nfn {hook}(msg: String) -> Unit\n\neffect fn main() -> Unit = {hook}(\"hi\")\n"),
             "E081",
             format!("`{hook}` has no implementation on the native target"),
+            OWN_NATIVE,
         ),
         (
             format!("import ffi\n\n@extern(rust, \"crate::{host}\", \"{maker}\")\nfn {maker}(n: Int) -> Region\n\neffect fn main() -> Unit = println(int.to_string(ffi.len({maker}(4))))\n"),
             "E090",
             format!("`{maker}` returns a Region"),
+            PRINTS_WITH_OWN_NATIVE,
         ),
         (
             format!("type {key} = {{ xs: List[List[Float]] }}\n\neffect fn main() -> Unit = {{\n  let s: Set[{key}] = set.from_list([{{ xs: [[1.5]] }}])\n  println(int.to_string(set.len(s)))\n}}\n"),
             "E081",
             "holds a `Set[{ xs: List[List[Float]] }]`".to_string(),
+            PRINTS,
         ),
     ];
-    for (prog, code, says) in &cases {
-        let (_t, proj) = project("", &[("src/main.almd", prog.clone())]);
+    for (prog, code, says, permissions) in &cases {
+        let (_t, proj) = project(permissions, &[("src/main.almd", prog.clone())]);
         for args in [&["check", "src/main.almd", "--target", "native"][..], &["build", "src/main.almd", "-o", "out"][..]] {
             let o = run(&proj, args);
             let t = text(&o);
@@ -239,7 +251,7 @@ fn novel_native_route_refuses_what_no_native_form_exists_for() {
         }
     }
     let bodied = format!("effect fn {hook}(msg: String) -> Unit = println(msg)\n\neffect fn main() -> Unit = {hook}(\"hi\")!\n");
-    let (_t, proj) = project("", &[("src/main.almd", bodied.clone())]);
+    let (_t, proj) = project(PRINTS, &[("src/main.almd", bodied.clone())]);
     let o = run(&proj, &["check", "src/main.almd", "--target", "native"]);
     assert!(o.status.success(), "control: a fresh fn with an Almide body checks clean on the native target:\n{bodied}\n{}", text(&o));
 }
