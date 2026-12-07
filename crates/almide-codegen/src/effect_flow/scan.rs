@@ -176,6 +176,7 @@ impl Scan<'_, '_> {
                 self.join(&branches)
             }
             IrExprKind::Match { subject, arms } => self.match_(subject, arms),
+            IrExprKind::Block { .. } if almide_ir::effect::is_failing_assert_arm(e) => None,
             IrExprKind::Block { stmts, expr } => {
                 for s in stmts {
                     self.visit_stmt(s);

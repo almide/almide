@@ -234,10 +234,11 @@ fn a_closure_in_a_list_a_tuple_or_an_option_is_charged_where_it_runs() {
     assert_eq!(line_of(&r, "call_pair"), "call_pair  → {FS.read} (effect fn)", "{r}");
     assert_eq!(line_of(&r, "pick"), "pick  → {} + whatever o (arg 1) does", "{r}");
     assert_eq!(line_of(&r, "main"), "main  → {FS.read, IO.stdout} (effect fn)", "{r}");
-    let dir = project("untracked-perm", Some("\"Env\""), UNTRACKED);
+    let through_the_list = "import fs\n\neffect fn run_all(hs: List[(String) -> String], p: String) -> List[String] = hs |> list.map((h) => h(p))\n\neffect fn main() -> Unit = {\n  println(list.join(run_all([(p: String) => fs.read_text(p) ?? \"\"], \"/etc/hosts\")!, \",\"))\n}\n";
+    let dir = project("untracked-perm", Some("\"Env\""), through_the_list);
     let (ok, stderr) = almide(&dir, &["check", "--effects", "main.almd"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!ok, "{stderr}");
-    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: run_all")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
+    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: main → run_all")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
     assert!(path.contains("an untracked closure value → e.g. closure ("), "{path}");
 }

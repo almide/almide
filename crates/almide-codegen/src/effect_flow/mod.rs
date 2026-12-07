@@ -129,7 +129,9 @@ fn reached_from_the_entries(program: &IrProgram, ix: &Index<'_>, sh: &Shared) ->
     let unentered_roots: Vec<FnIx> = (0..n)
         .filter(|&f| !has_main && ix.fns[f].func.is_some_and(|func| !func.is_test) && is_own_table(program, ix, f))
         .collect();
-    let test_roots: Vec<FnIx> = (0..n).filter(|&f| ix.fns[f].func.is_some_and(|func| func.is_test)).collect();
+    let test_roots: Vec<FnIx> = (0..n)
+        .filter(|&f| ix.fns[f].func.is_some_and(|func| func.is_test || func.name.as_str() == almide_ir::ABORT_DISPATCH_FN))
+        .collect();
     Reach {
         program: closure_of(program_roots, &next, &unknown),
         unentered: closure_of(unentered_roots, &next, &unknown),

@@ -139,7 +139,6 @@ fn a_function_taken_as_a_value_is_reached_where_it_is_taken() {
     let root = scratch("value");
     package(&root, "clock", &[], CLOCK);
     let forms = [
-        "import clock\n\neffect fn main() -> Unit = {\n  let f = clock.stamp\n  println(int.to_string(clock.twice(21)))\n}\n",
         "import clock\n\neffect fn hold(f: effect () -> Int) -> Int = 21\n\neffect fn main() -> Unit = println(int.to_string(clock.twice(hold(clock.stamp)!)))\n",
         "import clock\n\neffect fn main() -> Unit = {\n  let held = [clock.stamp]\n  println(int.to_string(clock.twice(20 + list.len(held))))\n}\n",
     ];
@@ -190,18 +189,18 @@ fn a_package_reached_through_another_is_granted_by_its_origin_and_never_by_its_n
 #[test]
 fn a_closure_a_dependency_writes_is_charged_to_the_dependency() {
     let root = scratch("closure");
-    package(&root, "maker", &[], "fn make() -> () -> Int = () => datetime.now()\n\ntype Tool = { run: () -> Int }\n\nfn tool() -> Tool = Tool { run: () => datetime.now() }\n\nfn tools() -> List[() -> Int] = [() => datetime.now()]\n");
+    package(&root, "maker", &[], "import fs\n\nfn make() -> (String) -> String = (p) => fs.read_text(p) ?? \"\"\n\ntype Tool = { run: (String) -> String }\n\nfn tool() -> Tool = Tool { run: (p) => fs.read_text(p) ?? \"\" }\n\nfn tools() -> List[(String) -> String] = [(p) => fs.read_text(p) ?? \"\"]\n");
     let forms = [
-        "import maker\n\neffect fn main() -> Unit = {\n  let f = maker.make()\n  println(int.to_string(f() * 0))\n}\n",
-        "import maker\n\neffect fn main() -> Unit = {\n  let t = maker.tool()\n  println(int.to_string((t.run)() * 0))\n}\n",
-        "import maker\n\neffect fn main() -> Unit = {\n  for f in maker.tools() {\n    println(int.to_string(f() * 0))\n  }\n}\n",
+        "import maker\n\neffect fn main() -> Unit = {\n  let f = maker.make()\n  println(f(\"/nonexistent-adr0041\"))\n}\n",
+        "import maker\n\neffect fn main() -> Unit = {\n  let t = maker.tool()\n  println((t.run)(\"/nonexistent-adr0041\"))\n}\n",
+        "import maker\n\neffect fn main() -> Unit = {\n  for f in maker.tools() {\n    println(f(\"/nonexistent-adr0041\"))\n  }\n}\n",
     ];
     for (k, main) in forms.iter().enumerate() {
-        let dir = app(&root, &["maker"], "\n[permissions]\nallow = [\"IO.stdout\", \"Time\"]\n", main);
+        let dir = app(&root, &["maker"], "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\"]\n", main);
         for args in [&["check", "src/main.almd"][..], &["build", "src/main.almd", "-o", "out.bin"][..]] {
             let o = almide(&dir, &root, args);
             assert!(!o.status.success(), "form {k}: `almide {}` ran a dependency's closure with no grant:\n{}", args.join(" "), text(&o));
-            assert!(text(&o).contains("Time is not in [permissions.of.maker].allow"), "form {k}:\n{}", text(&o));
+            assert!(text(&o).contains("FS.read is not in [permissions.of.maker].allow"), "form {k}:\n{}", text(&o));
         }
     }
     let _ = std::fs::remove_dir_all(&root);

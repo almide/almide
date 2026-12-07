@@ -717,6 +717,40 @@ impl FunctionEffects {
     }
 }
 
+pub const FAILURE_REPORT_HEADS: &[&str] = &["Error: assertion failed", "Error: snapshot mismatch"];
+
+fn is_failure_report(text: &crate::IrExpr) -> bool {
+    let head = match &text.kind {
+        crate::IrExprKind::StringInterp { parts } => match parts.first() {
+            Some(crate::IrStringPart::Lit { value }) => value.as_str(),
+            _ => return false,
+        },
+        crate::IrExprKind::LitStr { value } => value.as_str(),
+        _ => return false,
+    };
+    FAILURE_REPORT_HEADS.iter().any(|h| head.starts_with(h))
+}
+
+pub fn is_failing_assert_arm(e: &crate::IrExpr) -> bool {
+    use crate::{CallTarget, IrExprKind, IrStmtKind};
+    let IrExprKind::Block { stmts, expr: None } = &e.kind else { return false };
+    let [report, exit] = stmts.as_slice() else { return false };
+    let (IrStmtKind::Expr { expr: report }, IrStmtKind::Expr { expr: exit }) = (&report.kind, &exit.kind) else { return false };
+    let reports = matches!(
+        &report.kind,
+        IrExprKind::Call { target: CallTarget::Named { name }, args, .. }
+            if name.as_str() == "eprintln" && matches!(args.as_slice(), [text] if is_failure_report(text))
+    );
+    let exits = matches!(
+        &exit.kind,
+        IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+            if module.as_str() == "process"
+                && func.as_str() == "exit"
+                && matches!(args.as_slice(), [code] if matches!(code.kind, IrExprKind::LitInt { value: 1 }))
+    );
+    reports && exits
+}
+
 pub fn package_shown(key: &str) -> String {
     if key.is_empty() {
         return "this package".to_string();
