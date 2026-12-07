@@ -76,6 +76,7 @@ fn stated_by_the_dependency(proj: &crate::project::Project, table: &[String], ki
 #[derive(Default)]
 struct Judged {
     by_manifest: BTreeMap<PathBuf, Vec<Wanted>>,
+    asked_by_tests: BTreeMap<PathBuf, Vec<Wanted>>,
     projects: BTreeMap<PathBuf, crate::project::Project>,
     unwritable: Vec<String>,
 }
@@ -88,7 +89,8 @@ fn judge(entries: &[String]) -> Judged {
             std::process::exit(1);
         };
         let ir = super::check::whole_program_ir_or_exit(file);
-        let refused = super::permission_refusals(&ir, &proj, super::run_kind_of_entry(file)).unwrap_or_else(|e| {
+        let kind = super::run_kind_of_entry(file);
+        let refused = super::permission_refusals(&ir, &proj, kind).unwrap_or_else(|e| {
             err(&e);
             std::process::exit(1);
         });
@@ -99,7 +101,9 @@ fn judge(entries: &[String]) -> Judged {
                 judged.unwritable.push(format!("error: {file}: {}", refusal.title));
             }
             for wanted in refusal.wanted {
-                merge(judged.by_manifest.entry(manifest.clone()).or_default(), wanted);
+                let asked_by_a_test = kind == super::RunKind::Tests && wanted.table == TEST_TABLE;
+                let into = if asked_by_a_test { &mut judged.asked_by_tests } else { &mut judged.by_manifest };
+                merge(into.entry(manifest.clone()).or_default(), wanted);
             }
         }
     }
@@ -253,22 +257,23 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
         for line in &judged.unwritable {
             written.say(line.clone());
         }
-        for (manifest, wanted) in &judged.by_manifest {
-            let (for_tests, first): (Vec<&Wanted>, Vec<&Wanted>) = wanted.iter().partition(|w| w.table == TEST_TABLE);
+        let manifests: BTreeSet<&PathBuf> = judged.by_manifest.keys().chain(judged.asked_by_tests.keys()).collect();
+        for manifest in manifests {
             let changed_before = std::mem::replace(&mut written.changed, false);
             written.pending = false;
-            for w in first {
+            for w in judged.by_manifest.get(manifest).into_iter().flatten() {
                 written.table(manifest, judged.projects.get(manifest), w, dry_run);
             }
-            let program_changes = written.changed || written.pending;
+            let changes_first = written.changed || written.pending;
             written.changed |= changed_before;
-            if program_changes && !for_tests.is_empty() {
+            let asked_by_tests = judged.asked_by_tests.get(manifest).map(Vec::as_slice).unwrap_or_default();
+            if changes_first && !asked_by_tests.is_empty() {
                 if dry_run {
                     written.say(format!("{}: [permissions.test] is judged again once the lines above are written", manifest.display()));
                 }
                 continue;
             }
-            for w in for_tests {
+            for w in asked_by_tests {
                 written.table(manifest, judged.projects.get(manifest), w, dry_run);
             }
         }
