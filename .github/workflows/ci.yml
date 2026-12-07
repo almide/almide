@@ -1601,7 +1601,7 @@ jobs:
           mkdir -p "$d/data/sub"
           printf 'hello\n' > "$d/data/sub/a.txt"
           printf 'secret\n' > "$d/outside.txt"
-          printf 'import fs\n\neffect fn main() -> Unit = {\n  match fs.read_text("data/sub/a.txt") {\n    ok(v) => println("inside ${v}"),\n    err(e) => println("err ${e}"),\n  }\n  match fs.read_text("outside.txt") {\n    ok(v) => println("leaked ${v}"),\n    err(e) => println("err ${e}"),\n  }\n}\n' > "$d/main.almd"
+          printf 'import fs\n\nfn at(p: String) -> String = p\n\neffect fn main() -> Unit = {\n  match fs.read_text("data/sub/a.txt") {\n    ok(v) => println("inside ${v}"),\n    err(e) => println("err ${e}"),\n  }\n  match fs.read_text(at("outside.txt")) {\n    ok(v) => println("leaked ${v}"),\n    err(e) => println("err ${e}"),\n  }\n}\n' > "$d/main.almd"
           printf 'import fs\n\neffect fn main() -> Unit = {\n  let root = fs.open_root("data")!\n  match fs.root_read_text(root, "sub/a.txt") {\n    ok(v) => println("read ${v}"),\n    err(e) => println("err ${e}"),\n  }\n  match fs.root_read_text(root, "../outside.txt") {\n    ok(v) => println("leaked ${v}"),\n    err(e) => println("err ${e}"),\n  }\n}\n' > "$d/rooted.almd"
           n=$(cd "$d" && "$ALMIDE" run rooted.almd)
           w=$(cd "$d" && "$ALMIDE" run rooted.almd --target wasm)
@@ -1610,7 +1610,7 @@ jobs:
           case "$n" in *"escapes root"*) ;; *) echo "native rooted read outside the root was not refused"; exit 1 ;; esac
           case "$n" in *secret*) echo "the rooted read leaked the outside"; exit 1 ;; esac
           [ "$n" = "$w" ] || { echo "the rooted answers differ between the legs"; exit 1; }
-          printf '[package]\nname = "scoped"\n\n[permissions]\nfs = ["./data"]\n' > "$d/almide.toml"
+          printf '[package]\nname = "scoped"\n\n[permissions]\nallow = ["IO.stdout", "FS.read"]\nfs = { read = ["./data"] }\n' > "$d/almide.toml"
           n=$(cd "$d" && "$ALMIDE" run main.almd)
           w=$(cd "$d" && "$ALMIDE" run main.almd --target wasm)
           echo "native: $n"; echo "wasm:   $w"
