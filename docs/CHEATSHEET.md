@@ -47,6 +47,29 @@ import self.classifier as cls                   // alias
 
 A dependency that brings native code (`native/`, `[native-deps]`, `@extern`) builds only when the root `almide.toml` grants it in `[permissions] native`: a bare name (`"nat"`) grants your own `[dependencies]` entry of that name; a package pulled in by another dependency is granted by its git source or directory (`"https://github.com/alice/fastmath"`, `"../vendor/nat"`) — copy the entry the refusal's hint prints.
 
+**Permissions (`almide.toml`).** A build refused with `error: capability violation: …` ends with the lines that grant exactly what was reached; `almide grant` writes them (review the diff). The shape:
+
+```toml
+[permissions]
+allow = ["IO.stdout", "FS.read", "Net.fetch", "Env.read"]  # kinds
+fs    = { read = ["./data"] }      # a kind that has a place lists it: fs / net / env / proc / kv
+net   = ["api.example.com:443"]    # "*" is every place, [] none; a missing list is refused
+env   = ["HOME"]
+
+[permissions.of.fetcher]           # a dependency reaches nothing without its own table
+allow = ["Net.fetch"]
+net   = ["api.example.com:443"]
+
+[permissions.test]                 # what only the tests reach (same keys)
+allow = ["FS.write"]
+fs    = { write = ["./tmp"] }
+
+[permissions.except]               # refused though a list allows it: fs / net / env
+net = ["169.254.169.254"]
+```
+
+A place outside a list fails as the call's own `err(…)` / `none` / `false` (or at build, for a literal). Under a place list write `(p) => fs.read_text(p)`, not the bare `fs.read_text`, where a function is passed as a value. `kv` lists exactly the stores the package names (`kv = ["sessions"]`, never `"*"`). A package's own native code is `native = ["."]`.
+
 ## Types
 ```
 type Name = { field: Type, ... }                     // record

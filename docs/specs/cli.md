@@ -1,6 +1,6 @@
 # CLI Specification
 
-> Last updated: 2026-11-07
+> Last updated: 2026-12-07
 
 ## Overview
 
@@ -18,7 +18,7 @@ lists the commands in four groups (#4590):
 | Group | Commands |
 |---|---|
 | Daily | `init` `run` `build` `test` `check` `fmt` `fix` `bench` `explain` |
-| Dependencies | `add` `remove` `update` `trust` `deps` (`deps --path NAME`) |
+| Dependencies | `add` `remove` `update` `trust` `grant` `deps` (`deps --path NAME`) |
 | Agents | `apply` `query` `mcp` `lsp` |
 | Toolchain | `upgrade` `tool` `verify` `clean` `repl` |
 
@@ -1138,6 +1138,30 @@ almide パッケージがあれば実行できる `did you mean \`almide add <x>
 almide trust github.com/bob     # [trust] owners = ["github.com/bob"]
 almide trust bob                # github.com/bob と同じ
 ```
+
+---
+
+### `almide grant`
+
+プログラムが届くのに `almide.toml` が許していないものを、`check` と同じ判定で調べ、許可の行を
+`almide.toml` に書く(ADR-0041 D4)。`check`・`build`・`run`・`test` は設定ファイルを書き換えない。
+書き換えるのはこのコマンドだけで、書いたあと差分を人が確かめる。
+
+```bash
+almide grant                    # src/main.almd(または src/mod.almd)とテストのあるファイルを判定して書く
+almide grant src/main.almd      # 入口を名指す
+almide grant --dry-run          # 書く内容を出すだけで、書かない
+```
+
+- 書くのは葉(`Net.fetch` など)と、ソースに文字列リテラルで書かれた場所。親(`Net`)と `"*"` は書かない。
+- 表は届いたパッケージごと: プログラムは `[permissions]`、依存は `[permissions.of.<package>]`、テストだけが届く分は
+  `[permissions.test]`。すでにある一覧には足す。
+- 実行時に決まる場所は人が書く。コマンドは `… is yours to finish` と出して非ゼロで終わる。
+- 依存の場所が実行時に決まるとき、その依存の `almide.toml` が同じ種類の場所を書いていれば、それを提案に入れ、
+  `as stated by <package> in its own almide.toml` と出す(D17)。`"*"` は入れない。
+- 何も足りなければ `Nothing to grant` と出して 0 で終わる。
+
+テスト: `tests/package_grants_test.rs`
 
 ---
 

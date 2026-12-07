@@ -1,4 +1,4 @@
-> Last updated: 2026-12-03
+> Last updated: 2026-12-07
 
 # Effect System
 
@@ -477,10 +477,47 @@ The `[permissions]` section in `almide.toml` restricts which effect categories a
 ```toml
 [permissions]
 allow = ["FS.read", "IO", "Net.fetch"]
+fs    = { read = ["./data"] }
+net   = ["api.example.com:443"]
 ```
 
-If `[permissions]` is absent, or it has no `allow` key, capabilities are not
-checked (backwards compatible). An explicit **`allow = []` allows none**
+`allow` says which kinds of effect the program may perform, and a kind that
+has a place says where (ADR-0041 D2): `fs` for `FS.read` / `FS.write`, `net`
+for `Net.fetch`, `env` for `Env.read` / `Env.write`, `proc` for `Proc`, `kv`
+for `KV`. A granted kind with no place list is refused, never read as "every
+place": every place is written `"*"`, and a kind the program uses nowhere it
+can be named is written `[]`. The whole table:
+
+```toml
+[permissions]
+allow  = ["IO.stdout", "FS.read", "FS.write", "Net.fetch", "Env.read", "KV"]
+fs     = { read = ["./data"], write = ["./out"] }   # fs = ["./data"] is both sides
+net    = ["api.example.com:443"]                    # a host, or host:port
+env    = ["HOME"]
+kv     = ["sessions"]                               # the stores this package names
+native = ["nat", "."]                               # "." is this package's own native code
+
+[permissions.of.fetcher]                            # one dependency, named as [dependencies] names it
+allow = ["Net.fetch"]
+net   = ["api.example.com:443"]
+
+[permissions.test]                                  # added to the above in a test run only
+allow = ["FS.write"]
+fs    = { write = ["./tmp"] }
+
+[permissions.except]                                # refused though a list allows it
+net = ["169.254.169.254"]
+fs  = [".env"]
+```
+
+The sections below take these one at a time. ADR-0041 is the design; this is a
+first implementation of it, and what that implementation chose where the ADR
+ruled nothing is listed there.
+
+If `[permissions]` is absent, or it has no `allow` key, the program's own
+capabilities are not checked (backwards compatible); its dependencies are
+bounded all the same (below), and a place list that is written is held whether
+or not `allow` is. An explicit **`allow = []` allows none**
 (#4101): every function that reaches a capability is a capability violation,
 so `allow = []` is how a manifest says "this program touches nothing". It used
 to read the same as an absent key, which granted everything. Output counts:
@@ -573,18 +610,138 @@ import http
 
 // This function uses Net.fetch (http.get) -> build error
 effect fn fetch() -> Result[String, String] = http.get("https://example.com")
-//   error: capability violation in `fetch`
+//   error: capability violation: the program reaches what [permissions] does not allow
 //     Net.fetch is not in [permissions].allow
+//     path: fetch → http.get (line 5:47)
+//     hint: the lines that allow exactly this, in almide.toml (`almide grant` writes them):
+//       [permissions]
+//       allow = ["IO", "Net.fetch"]
+//       net = ["example.com:443"]
 ```
+
+There is one refusal for the program and one for each dependency (ADR-0041
+D4): each names the package, gives one line and one path per kind, and ends
+with the lines that grant exactly what was reached. What is judged is what the
+program reaches from `main`, from an exported function, or from a top-level
+`let` (D6): a function nothing reaches needs no grant.
 
 Every route applies the gate: `almide check`, `build`, `run`, `emit` and both
 `almide test` lanes, on both targets. The manifest is the entry file's project
 — the nearest `almide.toml` at or above the entry file, else the working
 directory's — and `check` judges every user module, not only the entry file.
+`check` and `build` never change the manifest.
 
-Test: `tests/permissions_routes_test.rs`.
+Tests: `tests/permissions_routes_test.rs`, `tests/package_grants_test.rs`.
 
-### Directory scope: `fs`
+### The command: `almide grant`
+
+`almide grant` judges the project as `check` does and writes the lines its
+refusals propose into `almide.toml` (`--dry-run` prints them instead). It
+writes leaves, never a parent or `"*"`; it writes the places the source spells
+as literals, and appends to a list that exists. A place the program computes
+when it runs is left to a person, and the command says so and exits non-zero —
+except for a dependency whose own `almide.toml` states places of that kind:
+those are proposed, and the command prints that they are `as stated by` the
+dependency, not read from its source (D17). Nothing is granted until the
+changed manifest is kept.
+
+Test: `tests/package_grants_test.rs` (`checking_and_building_never_change_the_manifest_and_the_command_writes_the_leaves`,
+`the_command_proposes_the_places_a_dependency_states_and_never_every_place`).
+
+### Dependencies: `[permissions.of.<package>]`
+
+A dependency with no grant reaches nothing (ADR-0041 D1): the program's `allow`
+is not handed down. Each dependency is judged by what its own reached code
+does, against its own table, and what it does must also be inside the
+program's `[permissions]`. A dependency of a dependency has its own table,
+named by its origin (D5). This holds in a project that writes no
+`[permissions]` at all (D11).
+
+```toml
+[permissions]
+allow = ["IO.stdout", "Time"]
+
+[permissions.of.clock]
+allow = ["Time"]
+```
+
+A package is the place it was resolved from, never its name: a dependency that
+declares the application's name, or a stdlib module's, is that dependency. A
+closure a dependency writes is charged to that dependency; one the application
+hands it is charged to the application. Foreign code (`@extern`, `native/`,
+`@inline_rust`) is granted under `native`, by package (D7).
+
+Test: `tests/package_grants_test.rs`.
+
+### Tests: `[permissions.test]`
+
+What only the tests reach is granted in `[permissions.test]`, with the same
+keys, and a test run (`almide test`, or `almide check` of a `_test.almd` file)
+is judged against the program's lists joined with it (D13). `run` and `build`
+never take the test lists, so what a test needs is not what the program may do.
+
+Test: `tests/package_grants_test.rs` (`what_only_the_tests_reach_is_granted_in_the_test_list`,
+`the_test_list_does_not_widen_what_the_program_may_do`,
+`a_place_listed_for_the_tests_is_held_in_a_test_run_and_is_not_a_place_of_the_program`).
+
+### Places: where a kind may reach (ADR-0041 D2, D9)
+
+A place list is judged twice. A place the source writes as a literal is judged
+by the build, with the refusal ``<call>("<place>") (line N): `<place>` is not in [<table>] <kind>``.
+A place computed when the program runs is judged where it
+is used, in the program, and the refusal comes back as that call's own failure:
+`err` with the same text for a call that returns a `Result`, `none` for an
+`Option`, `false` for a `Bool`. A call that returns none of these, and a
+place-taking function passed as a value (`list.map(paths, fs.read_text)`),
+cannot report a refusal: the build refuses it where a list bounds it, and says
+to write the call (`(p) => fs.read_text(p)`). The list a place is held to is
+the list of the package whose source writes the call, then the program's.
+
+| Key | Kind | An entry | Judged at use by |
+|---|---|---|---|
+| `fs` | `FS.read`, `FS.write` | a directory (or file); `fs = [..]` is both sides, `fs = { read = [..], write = [..] }` one each | where the path lands (below) |
+| `net` | `Net.fetch` | `host` or `host:port` | the url's host and port; a url is read only as `scheme://host[:port]/…` with no user part, any other form is refused |
+| `env` | `Env.read`, `Env.write` | a variable's name | the name, exactly; `env.vars()` returns only the listed names |
+| `proc` | `Proc` | a command | the build only: a command that is not a literal is refused under a list. `proc = ["*"]` is every command, which `--profile critical` refuses |
+| `kv` | `KV` | a store's name | the build only: a store's name is a literal (E123). The list is exact (below) |
+
+**Stores (D16).** `kv` lists the stores the package names in its own source,
+and nothing else: a store it names and the list lacks is refused, and so is a
+name in the list that it does not name. `"*"` is not read there. A package that
+only uses a store it is handed writes `kv = []`. The program's list is the
+application's own stores, never a dependency's.
+
+**Exceptions (D15).** `[permissions.except]` lists places that are refused
+though a list allows them, for `fs`, `net` and `env`; an exception outranks the
+grant. A host exception is judged on the addresses the name resolves to, and
+only the addresses that were judged are dialled (`localhost`, an IPv4-mapped
+address and `0.0.0.0` do not get past an excepted `127.0.0.1`); a request that
+would go through a proxy is refused where a host exception is written. A file
+exception is judged where the path lands, links resolved, and refuses a rename
+or a removal of a directory that holds the excepted place. The refusals read
+`… is excepted by [permissions.except] <kind>`.
+
+**A module built for another host (D10).** `almide build --target wasm` writes
+the place lists into the module, and the module judges every place itself, so
+on a runtime handed the whole file system it reaches nothing outside its lists.
+A relative file place is read from the directory the module is run in. It
+compares like with like — a path from the working directory with a place
+written from it, an absolute path with an absolute place — and refuses a path
+that passes a link, holds a `\`, or holds a `..` after a name. Not implemented:
+`[permissions.except]` for `fs` or `net` is refused by that build, because a
+module on another host cannot see where a name or a link leads (an open
+question of ADR-0041's review).
+
+Tests: `tests/package_grants_test.rs` (`a_name_computed_when_the_program_runs_is_judged_when_it_is_used`,
+`a_host_computed_when_the_program_runs_is_judged_before_anything_is_sent`,
+`a_path_computed_when_the_program_runs_is_held_to_reading_or_writing_where_it_lands`,
+`an_excepted_file_place_is_refused_by_every_way_that_ends_there`,
+`a_dependencys_file_places_are_held_to_its_own_lists_when_it_runs`,
+`a_wasm_module_built_for_another_host_holds_the_file_places_itself`,
+`a_store_a_package_names_is_in_its_list_and_the_list_names_nothing_else`,
+`every_route_that_makes_a_program_holds_the_place_lists`).
+
+### File places: `fs`
 
 `[permissions] fs` lists the directories a program may touch at all (#4022):
 
@@ -597,8 +754,20 @@ A relative entry is a directory of the project, anchored to the directory of
 `almide.toml` (as a relative `path` dependency is), so the scope does not move
 with the directory the program is started from.
 
-- **Absent** (no `fs` key): every path, as before. This is the default, so no
-  program that works today stops working. `fs = []` allows no path.
+- **Reading and writing.** `fs = { read = ["./data"], write = ["./out"] }`
+  holds each directory to one kind: a write under `./data` is refused with
+  `fs: "<path>" is outside [permissions] fs.write`, a read under `./out` with
+  `… fs.read`. `copy` reads its source and writes its destination; `rename`,
+  `remove` and `mkdir_p` write.
+- **A dependency's own list** (`[permissions.of.<package>] fs`) is judged in
+  the program, by the path's text, before the program's list is judged as
+  below: a `\`, a NUL and a `..` after a name are refused, and so is a path
+  that passes a link at or below the listed directory (stricter than the
+  program's own list, which follows a link that stays inside). Judging asks
+  whether a name is a link, so the program's `allow` must hold `FS.read`; the
+  dependency is charged nothing for it.
+- **Absent** (no `fs` key): every path, as before, when no kind that needs the
+  list is granted. `fs = []` allows no path.
 - **Resolution, not spelling.** A path is judged by where the OS would reach:
   absolute against the working directory, the longest existing prefix with
   every symlink and `..` resolved by the OS, the rest applied lexically. A
@@ -636,8 +805,8 @@ with the directory the program is started from.
   the working directory and the temp dir, no longer `/` — so there the
   refusal is WASI's own error.
 - **Wasm, stock runtime**: an artifact from `almide build --target wasm`
-  reaches what its operator preopens (`wasmtime --dir`); the manifest does
-  not travel with it.
+  carries the lists and judges each path itself, by its text (above); what
+  its operator preopens (`wasmtime --dir`) can only narrow that.
 
 The check only decides where a path lands; on native and the embedded host
 the operation then runs beneath a descriptor of the granted directory it
@@ -661,13 +830,12 @@ cap-std) resolves beneath the preopened descriptor at the call itself. Within a 
 directory on top of this scope, and its calls refuse a symlink by descriptor
 on every leg (#4084), so a rewrite cannot race them.
 
-Flipping the default — an absent `fs` key meaning the project directory only —
-would refuse every program that reads outside its project today (absolute
-config paths, `$HOME` files, `/dev/stdin`). It needs a dialect epoch entry, a
-`fs = ["/"]` hint in the refusal, and `almide init` writing the key; it is not
-part of this change.
+A project that grants `FS.read` or `FS.write` in `allow` writes the list
+(ADR-0041 D2, dialect epoch 18): a program that reads outside its project
+(absolute config paths, `$HOME` files, `/dev/stdin`) says so with those places,
+or with `fs = ["*"]`. A project with no `allow` key keeps the old default.
 
-Test: `tests/fs_scope_test.rs`
+Tests: `tests/fs_scope_test.rs`, `tests/fs_scope_routes_test.rs`, `tests/package_grants_test.rs`
 
 ### Callbacks: the set rides the value (ADR-0026 D1)
 
@@ -712,7 +880,7 @@ known; where several values may flow (a parameter's other call sites, a
 pooled value) the next step is prefixed `e.g.`:
 
 ```
-error: capability violation in `main`
+error: capability violation: the program reaches what [permissions] does not allow
   FS.read is not in [permissions].allow
   path: main → use_it → f (arg 1 of use_it) → closure (line 3:42 in make) → fs.read_text (line 3:49)
 ```
@@ -745,7 +913,7 @@ the root package's own native code needs no grant
 
 - **Layer 1** (implemented): `effect fn` vs `fn` -- the type checker enforces this
 - **Layer 2** (implemented): `[permissions].allow` in almide.toml -- restricts stdlib capabilities per package
-- **Layer 3** (future): Consumer restricts dependency capabilities
+- **Layer 3** (first implementation, ADR-0041): the consumer grants each dependency its kinds and its places (`[permissions.of.<package>]`), and a dependency with no grant reaches nothing
 
 Test: Effect inference unit tests in `crates/almide-codegen/src/pass_effect_inference.rs` (`#[cfg(test)]` module)
 
