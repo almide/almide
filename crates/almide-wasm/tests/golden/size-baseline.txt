@@ -45,7 +45,7 @@
 10199	spec/wasm_cross/branch_lift_stdlib_mut_arg.almd
 7382	spec/wasm_cross/branch_lift_user_fn_named_like_stdlib.almd
 9409	spec/wasm_cross/bundled_pure_modules.almd
-12522	spec/wasm_cross/bytes_access_under_a_length_floor.almd
+12498	spec/wasm_cross/bytes_access_under_a_length_floor.almd
 3640	spec/wasm_cross/bytes_alloc_ceiling_domain.almd
 4411	spec/wasm_cross/bytes_array_count_domain.almd
 3944	spec/wasm_cross/bytes_clear_mut_param.almd
@@ -64,7 +64,7 @@
 2598	spec/wasm_cross/bytes_index_bounds_write_negative.almd
 2634	spec/wasm_cross/bytes_index_bounds_write_past_end.almd
 3338	spec/wasm_cross/bytes_index_write_truncates.almd
-4152	spec/wasm_cross/bytes_is_equal_constant_time.almd
+4108	spec/wasm_cross/bytes_is_equal_constant_time.almd
 9556	spec/wasm_cross/bytes_negative_offset_family.almd
 1977	spec/wasm_cross/bytes_new_exhaustion.almd
 2325	spec/wasm_cross/bytes_pad_ceiling_oom.almd
@@ -84,7 +84,7 @@
 5406	spec/wasm_cross/bytes_to_string_err_release.almd
 3592	spec/wasm_cross/bytes_walk_reduction_fused.almd
 11405	spec/wasm_cross/bytes_writer_family.almd
-5555	spec/wasm_cross/bytes_writer_mut_from_declaration.almd
+5447	spec/wasm_cross/bytes_writer_mut_from_declaration.almd
 913	spec/wasm_cross/call_arg_eval_order_with_drops.almd
 2918	spec/wasm_cross/call_closure_lambda_param.almd
 2022	spec/wasm_cross/call_lambda_ctor.almd
@@ -206,7 +206,7 @@
 2893	spec/wasm_cross/env_args.almd
 3226	spec/wasm_cross/env_get.almd
 2033	spec/wasm_cross/env_platform_reporting.almd
-8357	spec/wasm_cross/env_secret.almd
+8313	spec/wasm_cross/env_secret.almd
 4879	spec/wasm_cross/env_set_overlay.almd
 5452	spec/wasm_cross/env_set_refusal.almd
 1826	spec/wasm_cross/env_sleep_pause.almd
@@ -370,9 +370,9 @@
 3027	spec/wasm_cross/guard_only_use_liveness.almd
 2230	spec/wasm_cross/guard_statement.almd
 6819	spec/wasm_cross/guard_value_exit_in_loop.almd
-23596	spec/wasm_cross/gzip_inflate_members.almd
+23316	spec/wasm_cross/gzip_inflate_members.almd
 5887	spec/wasm_cross/hash_digests.almd
-31769	spec/wasm_cross/hash_hmac_rfc4231.almd
+31725	spec/wasm_cross/hash_hmac_rfc4231.almd
 2473	spec/wasm_cross/heap_result_err_interp.almd
 2894	spec/wasm_cross/heap_result_if_append.almd
 12542	spec/wasm_cross/heap_result_if_bind.almd
@@ -643,7 +643,7 @@
 14372	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 40764	spec/wasm_cross/mut_param_reassign_from_hof.almd
 2446	spec/wasm_cross/mut_param_spread_reassign.almd
-15915	spec/wasm_cross/mut_param_stores_behind_branches.almd
+15901	spec/wasm_cross/mut_param_stores_behind_branches.almd
 8806	spec/wasm_cross/mut_param_tail_recursion.almd
 9993	spec/wasm_cross/mut_param_typed_err_propagates.almd
 3233	spec/wasm_cross/mut_param_writeback_growth.almd
@@ -839,8 +839,8 @@
 3745	spec/wasm_cross/scan_heap_acc.almd
 4227	spec/wasm_cross/scoped_region_value.almd
 3510	spec/wasm_cross/scoped_worker_in_and_out.almd
-37178	spec/wasm_cross/secret_eq_and_decode.almd
-11910	spec/wasm_cross/secret_never_rendered.almd
+37134	spec/wasm_cross/secret_eq_and_decode.almd
+11866	spec/wasm_cross/secret_never_rendered.almd
 5321	spec/wasm_cross/self_call_swapped_params.almd
 4173	spec/wasm_cross/sequential_match_two_arg_call.almd
 10194	spec/wasm_cross/set_entries_reclaim.almd
@@ -1070,9 +1070,9 @@
 5845	spec/wasm_cross/wide_function_body.almd
 21114	spec/wasm_cross/witness_straightline.almd
 7435	spec/wasm_cross/zip_view_shape.almd
-25902	spec/wasm_cross/zlib_call_vs_user_namesake.almd
-21092	spec/wasm_cross/zlib_output_bound.almd
-26764	spec/wasm_cross/zlib_selfhost.almd
+25507	spec/wasm_cross/zlib_call_vs_user_namesake.almd
+20725	spec/wasm_cross/zlib_output_bound.almd
+26369	spec/wasm_cross/zlib_selfhost.almd
 9483	spec/wasm_fail/bigint_pow_ceiling_aborts.almd
 13400	spec/wasm_fail/bigint_to_string_limit_aborts.almd
 3434	spec/wasm_fail/effect_err_aborts_both_legs.almd
