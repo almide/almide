@@ -96,9 +96,9 @@ fn run_capped(file: &Path, wasm: bool, args: &[&str]) -> (i32, String, String) {
     (status.code().unwrap_or(-1), out, err)
 }
 
-/// Nanoseconds per loop round at size `n`: the best of three runs of the
-/// program's own clock around the loop.
-fn ns_per_round(file: &Path, wasm: bool, n: u64, d: u64) -> f64 {
+/// Nanoseconds the loop of `d` rounds takes at size `n`: the best of three
+/// runs of the program's own clock around the loop.
+fn loop_ns(file: &Path, wasm: bool, n: u64, d: u64) -> f64 {
     let (n_s, d_s) = (n.to_string(), d.to_string());
     // fma(1.5*2 + 1*3) = 6 and fma3(1 + 1.5 + 0.5) = 3 per round
     let want = format!("{}", 9 * d);
@@ -109,9 +109,15 @@ fn ns_per_round(file: &Path, wasm: bool, n: u64, d: u64) -> f64 {
             let fields: Vec<&str> = out.split_whitespace().collect();
             assert_eq!(fields.len(), 2, "wasm={wasm} n={n}: unexpected output {out:?}");
             assert_eq!(fields[0], want, "wasm={wasm} n={n}: the fma cells moved");
-            fields[1].parse::<f64>().expect("elapsed ns") / d as f64
+            fields[1].parse::<f64>().expect("elapsed ns")
         })
         .fold(f64::INFINITY, f64::min)
+}
+
+fn ns_per_added_round(file: &Path, wasm: bool, n: u64, (few, many): (u64, u64)) -> f64 {
+    let short = loop_ns(file, wasm, n, few);
+    let long = loop_ns(file, wasm, n, many);
+    (long - short) / (many - few) as f64
 }
 
 #[test]
@@ -120,10 +126,10 @@ fn a_larger_operand_outside_the_overlap_costs_nothing() {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("matrix_fma_scaling.almd");
     std::fs::write(&file, SCALING).expect("write source");
-    let (n, d) = (300u64, 2_000u64);
+    let (n, rounds) = (300u64, (2_000u64, 42_000u64));
     for wasm in [false, true] {
-        let small = ns_per_round(&file, wasm, n, d);
-        let large = ns_per_round(&file, wasm, 2 * n, d);
+        let small = ns_per_added_round(&file, wasm, n, rounds);
+        let large = ns_per_added_round(&file, wasm, 2 * n, rounds);
         let ratio = large / small.max(1.0);
         assert!(
             ratio < 2.0,
