@@ -3,4 +3,6 @@ name = "probe"
 version = "0.1.0"
 
 [permissions]
-fs = ["./data"]
+allow = ["FS.read", "Net.fetch", "IO.stdout"]
+fs = { read = ["./data"] }
+net = ["127.0.0.1:9"]

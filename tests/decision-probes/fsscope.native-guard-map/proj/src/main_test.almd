@@ -1,7 +1,9 @@
 import fs
 
+fn at(p: String) -> String = p
+
 test "a path outside the grant is refused" {
-  match fs.read_text("/almide-probe-outside.txt") {
+  match fs.read_text(at("/almide-probe-outside.txt")) {
     ok(_) => assert(false),
     err(e) => assert_eq(e, "fs: \"/almide-probe-outside.txt\" is outside [permissions] fs"),
   }

@@ -1,3 +1,6 @@
 [package]
 name = "module_path_identity"
 version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]

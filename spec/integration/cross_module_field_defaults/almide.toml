@@ -1,3 +1,6 @@
 [package]
 name = "cross_module_field_defaults"
 version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]

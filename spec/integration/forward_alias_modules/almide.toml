@@ -1,3 +1,6 @@
 [package]
 name = "forward_alias_modules"
 version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]

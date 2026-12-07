@@ -1,3 +1,6 @@
 [package]
 name = "cross_spread_test"
 version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]

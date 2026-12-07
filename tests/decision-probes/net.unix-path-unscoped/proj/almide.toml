@@ -3,4 +3,5 @@ name = "sockprobe"
 version = "0.1.0"
 
 [permissions]
-fs = ["./data"]
+allow = ["FS.write", "Net.listen", "IO.stdout"]
+fs = { write = ["./data"] }

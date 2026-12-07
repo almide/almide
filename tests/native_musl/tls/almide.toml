@@ -9,3 +9,7 @@ version = "0.1.0"
 # (OpenSSL) out, which is the point of a static musl binary.
 [native-deps]
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+
+[permissions]
+allow = ["IO.stdout"]
+native = ["."]

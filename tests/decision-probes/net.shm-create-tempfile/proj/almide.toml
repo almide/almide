@@ -3,4 +3,5 @@ name = "shmprobe"
 version = "0.1.0"
 
 [permissions]
-fs = ["./data"]
+allow = ["FS.write", "IO.stdout"]
+fs = { write = ["./data"] }
