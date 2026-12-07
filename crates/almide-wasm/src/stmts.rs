@@ -31,7 +31,11 @@ impl Emitter<'_> {
             IrExprKind::Block { stmts, expr } => {
                 self.lower_block_stmts(stmts, expr.as_deref())?;
                 if let Some(tail) = expr {
-                    self.lower_stmt_expr(tail)?;
+                    let outer = self.judged_global;
+                    self.judged_global = self.judged_after(stmts.last(), tail).or(outer);
+                    let done = self.lower_stmt_expr(tail);
+                    self.judged_global = outer;
+                    done?;
                 }
                 Ok(())
             }

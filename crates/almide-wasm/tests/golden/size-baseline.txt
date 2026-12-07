@@ -648,11 +648,11 @@
 9991	spec/wasm_cross/mut_param_typed_err_propagates.almd
 3231	spec/wasm_cross/mut_param_writeback_growth.almd
 5159	spec/wasm_cross/mut_scalar_param_reassign.almd
-6635	spec/wasm_cross/mutable_global_bytes_arena.almd
-4102	spec/wasm_cross/mutable_global_bytes_copy_from.almd
+6615	spec/wasm_cross/mutable_global_bytes_arena.almd
+4092	spec/wasm_cross/mutable_global_bytes_copy_from.almd
 9551	spec/wasm_cross/mutable_global_field_mut_arg.almd
 5881	spec/wasm_cross/mutable_global_mut_arg_callee_touches_global.almd
-3453	spec/wasm_cross/mutable_global_repeat_writes.almd
+3433	spec/wasm_cross/mutable_global_repeat_writes.almd
 1895	spec/wasm_cross/mutable_global_scalar_assign.almd
 13214	spec/wasm_cross/mutator_writeback_releases_old_block.almd
 2776	spec/wasm_cross/mutual_append.almd
