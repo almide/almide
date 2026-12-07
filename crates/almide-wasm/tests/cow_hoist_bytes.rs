@@ -306,16 +306,19 @@ fn a_byte_read_with_a_fallback_between_stores_sees_the_stores() {
     );
 }
 
-fn calls(src: &str) -> usize {
+fn judges_behind_a_flag(src: &str) -> usize {
+    use wasmparser::Operator as Op;
     let ir = almide_spine::s5::lower_to_ir("bytes_get_or_count.almd", src).expect("lowers");
     let bytes = almide_wasm::emit_program(&ir).expect("emits");
     let mut n = 0;
     for part in wasmparser::Parser::new(0).parse_all(&bytes) {
         if let wasmparser::Payload::CodeSectionEntry(body) = part.expect("the module parses") {
-            let mut r = body.get_operators_reader().expect("the body reads");
-            while !r.eof() {
-                n += usize::from(matches!(r.read().expect("an operator"), wasmparser::Operator::Call { .. }));
-            }
+            let ops: Vec<Op<'_>> =
+                body.get_operators_reader().expect("the body reads").into_iter().map(|op| op.expect("an operator")).collect();
+            n += ops
+                .windows(5)
+                .filter(|w| matches!(w, [Op::LocalGet { .. }, Op::I32Eqz, Op::If { .. }, Op::LocalGet { .. }, Op::Call { .. }]))
+                .count();
         }
     }
     n
@@ -328,27 +331,23 @@ fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
         format!(
             r#"fn main() -> Unit = {{
   var a = bytes.zeros(8)
+  var keep = bytes.new()
   var acc = 0
   var i = 0
   while i < 4 {{
 {body}    acc = acc + {read}
     i = i + 1
   }}
-  println("${{acc}} ${{bytes.to_list(a)}}")
+  println("${{acc}} ${{bytes.to_list(a)}} ${{bytes.len(keep)}}")
 }}
 "#
         )
     };
     let step = |read: &str| {
-        let count = |stores| calls(&writer(stores, read));
+        let count = |stores| judges_behind_a_flag(&writer(stores, read));
         (count(3) - count(2), count(4) - count(3))
     };
-    let indexed = step("a[i]");
-    let fallback = step("(bytes.get(a, i) ?? 0)");
-    let shared = step("{\n      let keep = a\n      bytes.len(keep)\n    }");
-    assert_eq!(indexed.0, indexed.1);
-    assert_eq!(fallback.0, fallback.1);
-    assert_eq!(shared.0, shared.1);
-    assert_eq!(fallback.0, indexed.0, "a store beside a read with a fallback adds {} call(s), beside an index read {}", fallback.0, indexed.0);
-    assert!(fallback.0 < shared.0, "{} call(s) a store beside the read, {} behind a share", fallback.0, shared.0);
+    assert_eq!(step("a[i]"), (1, 1), "a store beside an index read");
+    assert_eq!(step("(bytes.get(a, i) ?? 0)"), (1, 1), "a store beside a read with a fallback");
+    assert_eq!(step("{\n      keep = a\n      bytes.len(keep)\n    }"), (0, 0), "a store behind a share");
 }
