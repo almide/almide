@@ -521,6 +521,10 @@ impl Scan<'_, '_> {
                 let vals: Vec<Option<NodeId>> = args.iter().map(|a| self.flow(a)).collect();
                 self.g.site = e.span;
                 let label = format!("{}.{} ({})", module, func, loc(e.span));
+                let held = self.ix.resolve(self.table, &format!("{module}.{func}"));
+                if held.is_none_or(|f| self.ix.is_stdlib_fn(f)) && almide_ir::effect::stdlib_fn_judges_a_place(module.as_str(), func.as_str()) {
+                    return self.untracked(&e.ty);
+                }
                 // A function the program holds: a user module's is judged by
                 // its body alone (#2223: a user module may share a stdlib
                 // module's name); a bundled stdlib module's by its declaration

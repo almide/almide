@@ -16,10 +16,11 @@ pub(crate) enum PlaceKind {
     Net,
     Env,
     Proc,
+    Kv,
 }
 
 impl PlaceKind {
-    pub const ALL: [PlaceKind; 5] = [PlaceKind::FsRead, PlaceKind::FsWrite, PlaceKind::Net, PlaceKind::Env, PlaceKind::Proc];
+    pub const ALL: [PlaceKind; 6] = [PlaceKind::FsRead, PlaceKind::FsWrite, PlaceKind::Net, PlaceKind::Env, PlaceKind::Proc, PlaceKind::Kv];
 
     pub fn of(effect: Effect) -> Option<PlaceKind> {
         match effect {
@@ -28,6 +29,7 @@ impl PlaceKind {
             Effect::NetFetch => Some(PlaceKind::Net),
             Effect::EnvRead | Effect::EnvWrite => Some(PlaceKind::Env),
             Effect::Proc => Some(PlaceKind::Proc),
+            Effect::Kv => Some(PlaceKind::Kv),
             _ => None,
         }
     }
@@ -46,6 +48,7 @@ impl PlaceKind {
             PlaceKind::Net => "net",
             PlaceKind::Env => "env",
             PlaceKind::Proc => "proc",
+            PlaceKind::Kv => "kv",
         }
     }
 
@@ -56,6 +59,7 @@ impl PlaceKind {
             PlaceKind::Net => "net",
             PlaceKind::Env => "env",
             PlaceKind::Proc => "proc",
+            PlaceKind::Kv => "kv",
         }
     }
 
@@ -74,6 +78,7 @@ impl PlaceKind {
             PlaceKind::Net => places.net.as_ref(),
             PlaceKind::Env => places.env.as_ref(),
             PlaceKind::Proc => places.proc.as_ref(),
+            PlaceKind::Kv => places.kv.as_ref(),
         }
     }
 
@@ -82,7 +87,7 @@ impl PlaceKind {
             PlaceKind::FsRead | PlaceKind::FsWrite => &except.fs,
             PlaceKind::Net => &except.net,
             PlaceKind::Env => &except.env,
-            PlaceKind::Proc => &[],
+            PlaceKind::Proc | PlaceKind::Kv => &[],
         }
     }
 }
@@ -131,6 +136,27 @@ fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a str> {
     }
 }
 
+const STORE_NAME: &str = "store_name";
+const CALLER_PACKAGE: &str = "caller_package";
+
+type StoreNames = std::collections::HashMap<(String, String), (usize, String)>;
+
+fn store_names() -> &'static StoreNames {
+    static NAMES: std::sync::OnceLock<StoreNames> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut out = StoreNames::new();
+        for (key, at) in marked(STORE_NAME, 0) {
+            let Some(CommandAt::Arg(i)) = at else { continue };
+            let shown = format!("{}.{}", key.0, key.1);
+            out.insert(key.clone(), (*i, shown.clone()));
+            if let Some(sibling) = super::proc_spawn::attributed(CALLER_PACKAGE).get(key) {
+                out.insert((key.0.clone(), sibling.clone()), (i + 1, shown));
+            }
+        }
+        out
+    })
+}
+
 struct Uses {
     found: Vec<PlaceUse>,
 }
@@ -139,6 +165,10 @@ impl Uses {
     fn record(&mut self, module: &str, func: &str, args: Option<&[IrExpr]>, line: Option<usize>) {
         if almide_types::stdlib_info::is_signals_process_stdlib_fn(module, func) {
             self.found.push(PlaceUse { kind: PlaceKind::Proc, place: Some(SIGNAL_COMMAND.to_string()), callee: format!("{module}.{func}"), line });
+        }
+        if let Some((at, shown)) = store_names().get(&(module.to_string(), func.to_string())) {
+            let place = args.and_then(|args| literal_at(&CommandAt::Arg(*at), args)).map(str::to_string);
+            self.found.push(PlaceUse { kind: PlaceKind::Kv, place, callee: shown.clone(), line });
         }
         for (mark, index) in MARKS {
             let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
@@ -259,7 +289,7 @@ fn host_port(place: &str) -> (String, Option<String>) {
 }
 
 pub(crate) fn covers(kind: PlaceKind, root: &Path, entry: &str, place: &str) -> bool {
-    if entry == EVERY_PLACE {
+    if entry == EVERY_PLACE && kind != PlaceKind::Kv {
         return true;
     }
     match kind {
@@ -268,7 +298,7 @@ pub(crate) fn covers(kind: PlaceKind, root: &Path, entry: &str, place: &str) -> 
             let ((host, port), (entry_host, entry_port)) = (host_port(place), host_port(entry));
             host == entry_host && (entry_port.is_none() || port.is_none() || port == entry_port)
         }
-        PlaceKind::Env | PlaceKind::Proc => entry == place,
+        PlaceKind::Env | PlaceKind::Proc | PlaceKind::Kv => entry == place,
     }
 }
 
@@ -300,6 +330,54 @@ pub(crate) struct Bound<'a> {
     pub granted: Vec<PlaceKind>,
     pub places: &'a Places,
     pub commands: bool,
+    pub stores: Stores<'a>,
+}
+
+#[derive(Default)]
+pub(crate) struct Stores<'a> {
+    pub exact: Option<&'a [String]>,
+    pub also_named: &'a [PlaceUse],
+}
+
+fn judge_stores(bound: &Bound<'_>, mine: &[&PlaceUse], verdict: &mut PlaceVerdict) {
+    let list = bound.places.kv.as_deref();
+    let listed = |name: &str| list.is_some_and(|l| l.iter().any(|e| e == name));
+    let named: std::collections::BTreeSet<&str> = mine.iter().filter_map(|u| u.place.as_deref()).collect();
+    let before = verdict.items.len();
+    if list.is_some_and(|l| l.iter().any(|e| e == EVERY_PLACE)) {
+        verdict.items.push(format!(
+            "  [{}] kv holds `{EVERY_PLACE}`: a store list names each store the package names in its source, so `{EVERY_PLACE}` is not read",
+            bound.table
+        ));
+    }
+    if bound.granted.contains(&PlaceKind::Kv) && list.is_none() {
+        verdict.items.push(format!(
+            "  [{}] grants KV and writes no `kv`: the list names the stores this package names in its source, and is `kv = []` for one that only uses a store it is handed",
+            bound.table
+        ));
+    }
+    let mut judged: Vec<&str> = Vec::new();
+    for u in mine {
+        let at = u.line.map_or(String::new(), |l| format!(" (line {l})"));
+        match u.place.as_deref() {
+            None => verdict.items.push(format!("  {}{at}: the store's name is not a string literal, so [{}] kv cannot hold it", u.callee, bound.table)),
+            Some(name) if !listed(name) && !judged.contains(&name) => {
+                judged.push(name);
+                verdict.items.push(format!("  {}(\"{name}\"){at}: `{name}` is not in [{}] kv", u.callee, bound.table));
+            }
+            Some(_) => {}
+        }
+    }
+    let exact = bound.stores.exact.unwrap_or_default();
+    let known = |name: &str| named.contains(name) || bound.stores.also_named.iter().any(|u| u.kind == PlaceKind::Kv && u.place.as_deref() == Some(name));
+    for entry in exact.iter().filter(|e| e.as_str() != EVERY_PLACE && !known(e.as_str())) {
+        verdict.items.push(format!("  [{}] kv lists `{entry}`, which this package does not name: a store list is exact, so remove it", bound.table));
+    }
+    if verdict.items.len() > before {
+        let held_elsewhere = |name: &str| listed(name) && !exact.iter().any(|e| e == name);
+        let items = named.iter().filter(|name| !held_elsewhere(name)).map(|name| name.to_string()).collect();
+        verdict.wanted.push(WantedPlace { kind: PlaceKind::Kv, items, open: false });
+    }
 }
 
 fn with_fs_sides(mut wanted: Vec<WantedPlace>, places: &Places) -> Vec<WantedPlace> {
@@ -319,6 +397,10 @@ pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, ex
     let mut verdict = PlaceVerdict::default();
     for kind in PlaceKind::ALL {
         let mine: Vec<&PlaceUse> = uses.iter().filter(|u| u.kind == kind).collect();
+        if kind == PlaceKind::Kv {
+            judge_stores(bound, &mine, &mut verdict);
+            continue;
+        }
         let list = kind.list(bound.places);
         let open = mine.iter().any(|u| u.place.is_none());
         let wanted = || {

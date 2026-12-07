@@ -7,7 +7,7 @@ use almide::lower::place_guard::{self, CallGuard, LegGuards, PlaceGuards};
 
 use super::grant_gate::{self, RunKind};
 use super::place_gate::{self, PlaceKind};
-use super::proc_spawn::{attributed, marked, CommandAt};
+use super::proc_spawn::{attributed, attributed_all, marked, CommandAt};
 use crate::project::{Exceptions, Places, Project, EVERY_PLACE};
 
 const ITEM: &str = "\u{1f}";
@@ -18,14 +18,11 @@ const REFUSAL_WITH: &str = "__place_refusal_at";
 
 const CARRY: &str = "__place_with";
 
-const FS: &str = "fs";
 const FS_UNJUDGED: &str = "fs: the place could not be judged, so the call is refused";
 const FS_READS: &str = "fs_reads";
-const FS_ROOTED: (&str, &str) = ("fs_rooted", "__place_refusal_rooted");
-const FS_UNTRACED: &str = "fs_shm_dir";
-const FS_MARKS: &[(&str, &str)] =
-    &[("fs_path", "__place_refusal"), ("fs_glob", "__place_refusal_glob"), ("fs_temp", "__place_refusal_temp"), ("fs_root", "__place_refusal_root_at")];
-const FS_FROM_THE_WORKING_DIRECTORY: &str = "_cwd";
+const PLACE_JUDGE: &str = "place_judge";
+const PAIR: &str = "pair";
+const FROM_THE_WORKING_DIRECTORY: &str = "cwd";
 
 struct Judged {
     mark: &'static str,
@@ -152,15 +149,46 @@ fn fs_kinds(module: &str, func: &str) -> Vec<PlaceKind> {
     [PlaceKind::FsRead, PlaceKind::FsWrite].into_iter().filter(|kind| effects.iter().any(|e| PlaceKind::of(*e) == Some(*kind))).collect()
 }
 
-fn fs_guard(kind: PlaceKind, at: Option<usize>, also: Option<usize>, judge: &str, reads_the_working_directory: bool) -> CallGuard {
-    let judge = if reads_the_working_directory { format!("{judge}{FS_FROM_THE_WORKING_DIRECTORY}") } else { judge.to_string() };
+struct FileJudge {
+    mark: &'static str,
+    judge: (Sym, Sym),
+    pair: bool,
+}
+
+fn held_mark(mark: &str) -> &'static str {
+    static MARKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> = std::sync::OnceLock::new();
+    let mut marks = MARKS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    match marks.get(mark) {
+        Some(held) => held,
+        None => {
+            let held: &'static str = Box::leak(mark.to_string().into_boxed_str());
+            marks.insert(held);
+            held
+        }
+    }
+}
+
+fn file_judges(reads_the_working_directory: bool) -> Vec<FileJudge> {
+    let mut found: Vec<(&(String, String), &Vec<String>)> = attributed_all(PLACE_JUDGE).iter().collect();
+    found.sort();
+    found
+        .into_iter()
+        .filter_map(|((module, func), args)| {
+            let (mark, how) = args.split_first()?;
+            let from_cwd = how.iter().any(|a| a == FROM_THE_WORKING_DIRECTORY);
+            (from_cwd == reads_the_working_directory).then(|| FileJudge { mark: held_mark(mark), judge: (sym(module), sym(func)), pair: how.iter().any(|a| a == PAIR) })
+        })
+        .collect()
+}
+
+fn fs_guard(kind: PlaceKind, at: Option<usize>, also: Option<usize>, judge: (Sym, Sym)) -> CallGuard {
     CallGuard {
         kind: slot(kind),
         shown: kind.shown().to_string(),
         at,
         also,
         twin: None,
-        judge: (sym(FS), sym(&judge)),
+        judge,
         carry: None,
         literal_is_final: false,
         unjudged: Some(FS_UNJUDGED.to_string()),
@@ -168,46 +196,58 @@ fn fs_guard(kind: PlaceKind, at: Option<usize>, also: Option<usize>, judge: &str
 }
 
 fn fs_calls(out: &mut Calls, reads_the_working_directory: bool) {
-    let guard = |kind, at, also, judge: &str| fs_guard(kind, at, also, judge, reads_the_working_directory);
+    let judges = file_judges(reads_the_working_directory);
     let reads = marked(FS_READS, 0);
-    for (key, at) in marked(FS_ROOTED.0, 0) {
-        let also = arg(marked(FS_ROOTED.0, 1).get(key));
-        for kind in fs_kinds(&key.0, &key.1) {
-            out.entry((sym(&key.0), sym(&key.1))).or_default().push(guard(kind, arg(Some(at)), also, FS_ROOTED.1));
-        }
-    }
     let mut untraced: Vec<((String, String), PlaceKind)> = Vec::new();
-    for (mark, judge) in FS_MARKS {
-        for index in 0..2 {
-            for (key, at) in marked(mark, index) {
+    for judge in &judges {
+        for index in 0..if judge.pair { 1 } else { 2 } {
+            let mut traced: Vec<(&(String, String), &Option<CommandAt>)> = marked(judge.mark, index).iter().collect();
+            traced.sort_by_key(|(key, _)| *key);
+            for (key, at) in traced {
                 if almide::ir::effect::stdlib_fn_judges_a_place(&key.0, &key.1) {
                     continue;
                 }
                 let at = arg(Some(at));
+                let also = if judge.pair { arg(marked(judge.mark, 1).get(key)) } else { None };
                 let kinds = fs_kinds(&key.0, &key.1);
                 let judged: Vec<PlaceKind> = match reads.get(key).map(|read| arg(Some(read))) {
+                    _ if judge.pair => kinds,
                     Some(read) if read == at && at.is_some() => vec![PlaceKind::FsRead],
                     Some(_) => kinds.into_iter().filter(|kind| *kind != PlaceKind::FsRead).collect(),
                     None => kinds,
                 };
                 for kind in judged {
                     match at {
-                        Some(_) => out.entry((sym(&key.0), sym(&key.1))).or_default().push(guard(kind, at, None, judge)),
-                        None => untraced.push((key.clone(), kind)),
+                        Some(_) if !judge.pair || also.is_some() => out.entry((sym(&key.0), sym(&key.1))).or_default().push(fs_guard(kind, at, also, judge.judge)),
+                        _ => untraced.push((key.clone(), kind)),
                     }
                 }
             }
         }
     }
-    for (key, _) in marked(FS_UNTRACED, 0) {
-        untraced.extend(fs_kinds(&key.0, &key.1).into_iter().map(|kind| (key.clone(), kind)));
+    for (module, func) in file_reaching_fns() {
+        untraced.extend(fs_kinds(&module, &func).into_iter().map(|kind| ((module.clone(), func.clone()), kind)));
     }
+    untraced.sort();
+    let unbound = judges.first().map_or((sym(""), sym("")), |judge| judge.judge);
     for (key, kind) in untraced {
         let found = out.entry((sym(&key.0), sym(&key.1))).or_default();
         if !found.iter().any(|g| g.kind == slot(kind)) {
-            found.push(guard(kind, None, None, REFUSAL));
+            found.push(fs_guard(kind, None, None, unbound));
         }
     }
+}
+
+fn file_reaching_fns() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for &module in almide_types::stdlib_info::BUNDLED_MODULES {
+        for name in almide_lang::decl_index::fn_names(module).into_iter().flatten() {
+            if !almide::ir::effect::stdlib_fn_judges_a_place(module, name) && !fs_kinds(module, name).is_empty() {
+                out.push((module.to_string(), name.to_string()));
+            }
+        }
+    }
+    out
 }
 
 fn calls(judged_by_the_build: bool, reads_the_working_directory: bool) -> Calls {
@@ -294,6 +334,46 @@ pub(crate) fn wasm_judging_refusal(allow: Option<&[String]>) -> Option<String> {
         "[permissions] fs: the file places of {whose} are judged in the program, where each call runs, and judging asks whether a name on the path is a link: [permissions].allow must hold \"{}\"",
         Effect::FsRead
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_file_mark_is_judged_on_every_route() {
+        let marks = |from_cwd: bool| {
+            let mut found: Vec<(&'static str, bool)> = file_judges(from_cwd).iter().map(|judge| (judge.mark, judge.pair)).collect();
+            found.sort();
+            found
+        };
+        assert!(!marks(false).is_empty(), "the stdlib declares no file place judge");
+        assert_eq!(marks(false), marks(true), "a file mark is judged on one route and not on the other");
+    }
+
+    #[test]
+    fn a_file_call_is_judged_at_its_path_or_cannot_be_called_under_a_list() {
+        for from_cwd in [false, true] {
+            let calls = calls(true, from_cwd);
+            let of = |module: &str, func: &str| calls.get(&(sym(module), sym(func))).cloned().unwrap_or_default();
+            let at = |module: &str, func: &str| -> Vec<(usize, Option<usize>)> {
+                let mut found: Vec<_> = of(module, func).iter().map(|g| (g.kind, g.at)).collect();
+                found.sort();
+                found
+            };
+            assert_eq!(at("fs", "read_text"), vec![(slot(PlaceKind::FsRead), Some(0))]);
+            assert_eq!(at("fs", "copy"), vec![(slot(PlaceKind::FsRead), Some(0)), (slot(PlaceKind::FsWrite), Some(1))]);
+            assert_eq!(at("fs", "rename"), vec![(slot(PlaceKind::FsWrite), Some(0)), (slot(PlaceKind::FsWrite), Some(1))]);
+            assert_eq!(at("fs", "open_root"), vec![(slot(PlaceKind::FsRead), Some(0))]);
+            assert!(of("fs", "root_write_text").iter().all(|g| g.at == Some(0) && g.also == Some(1)) && !of("fs", "root_write_text").is_empty());
+            assert!(of("unix", "shm_create").iter().any(|g| g.at.is_none()), "a call whose path no argument carries is not refused");
+            for (module, func) in file_reaching_fns() {
+                let kinds = fs_kinds(&module, &func);
+                let held = of(&module, &func);
+                assert!(kinds.iter().all(|kind| held.iter().any(|g| g.kind == slot(*kind))), "{module}.{func} reaches files and no guard holds it");
+            }
+        }
+    }
 }
 
 pub(crate) fn held(proj: &Project, kind: RunKind) -> Result<(), String> {

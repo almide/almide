@@ -8135,60 +8135,60 @@ effect fn root_remove(root: FsRoot, path: String) -> Result[Unit, String] = __ro
   path,
 )
 
-@place_judge
+@place_judge(fs_path)
 @category("FS.read")
 local effect fn __place_refusal(grant: String, call: String, path: String) -> String =
   __place_judged(grant, call, path, path, ["."])!
 
-@place_judge
+@place_judge(fs_path, cwd)
 @category("FS.read", "Env.read")
 local effect fn __place_refusal_cwd(grant: String, call: String, path: String) -> String =
   __place_judged_cwd(grant, call, path, path)!
 
-@place_judge
+@place_judge(fs_glob)
 @category("FS.read")
 local effect fn __place_refusal_glob(grant: String, call: String, pattern: String) -> String =
   __place_judged(grant, call, pattern, __place_glob_base(pattern), ["."])!
 
-@place_judge
+@place_judge(fs_glob, cwd)
 @category("FS.read", "Env.read")
 local effect fn __place_refusal_glob_cwd(grant: String, call: String, pattern: String) -> String =
   __place_judged_cwd(grant, call, pattern, __place_glob_base(pattern))!
 
-@place_judge
+@place_judge(fs_temp)
 @category("FS.read", "Env.read")
 local effect fn __place_refusal_temp(grant: String, call: String, prefix: String) -> String = {
   let made = fs.temp_dir() + "/" + prefix
   __place_judged(grant, call, made, made, ["."])!
 }
 
-@place_judge
+@place_judge(fs_temp, cwd)
 @category("FS.read", "Env.read")
 local effect fn __place_refusal_temp_cwd(grant: String, call: String, prefix: String) -> String = {
   let made = fs.temp_dir() + "/" + prefix
   __place_judged_cwd(grant, call, made, made)!
 }
 
-@place_judge
+@place_judge(fs_rooted, pair)
 @category("FS.read")
 local effect fn __place_refusal_rooted(grant: String, call: String, root: FsRoot, path: String) -> String = match __root_segments(path) {
   none => "",
   some(segs) => __place_judged(grant, call, path, list.join([__root_dir(root)] + segs, "/"), ["."])!,
 }
 
-@place_judge
+@place_judge(fs_rooted, pair, cwd)
 @category("FS.read", "Env.read")
 local effect fn __place_refusal_rooted_cwd(grant: String, call: String, root: FsRoot, path: String) -> String = match __root_segments(path) {
   none => "",
   some(segs) => __place_judged_cwd(grant, call, path, list.join([__root_dir(root)] + segs, "/"))!,
 }
 
-@place_judge
+@place_judge(fs_root)
 @category("FS.read")
 local effect fn __place_refusal_root_at(grant: String, call: String, at: String) -> String =
   __place_judged(grant, call, __place_root_shown(at), __place_root_path(at), ["."])!
 
-@place_judge
+@place_judge(fs_root, cwd)
 @category("FS.read", "Env.read")
 local effect fn __place_refusal_root_at_cwd(grant: String, call: String, at: String) -> String =
   __place_judged_cwd(grant, call, __place_root_shown(at), __place_root_path(at))!

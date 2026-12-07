@@ -173,6 +173,7 @@ fn root_refusal(
     pk: &Packages<'_>,
     charged: &BTreeMap<String, Charged>,
     uses: &BTreeMap<String, ScopedUses>,
+    kind: RunKind,
 ) -> Result<Option<Refusal>, String> {
     let Some(allow) = &proj.permissions else { return Ok(None) };
     let allowed = super::allowed_permissions_or_report(allow)?;
@@ -231,8 +232,13 @@ fn root_refusal(
     }
     let mut granted_now = allowed.clone();
     granted_now.extend(missing.iter().copied());
-    let program_bound =
-        place_gate::Bound { table: "permissions".to_string(), granted: place_gate::kinds_granted(&granted_now), places: &proj.places, commands: false };
+    let program_bound = place_gate::Bound {
+        table: "permissions".to_string(),
+        granted: place_gate::kinds_granted(&granted_now),
+        places: &proj.places,
+        commands: false,
+        stores: place_gate::Stores { exact: proj.places.kv.as_deref().filter(|_| kind != RunKind::Tests), also_named: &[] },
+    };
     let program_places = place_gate::judge(&pk.root_dir, &program_bound, None, &proj.except, &program_uses);
     let test_only: std::collections::HashSet<Effect> =
         crate::project::allowed_effects(&test_allow).unwrap_or_default().into_iter().chain(missing_in_tests.iter().copied()).collect();
@@ -242,6 +248,7 @@ fn root_refusal(
         granted: place_gate::kinds_granted(&test_only),
         places: &test_places_joined,
         commands: false,
+        stores: place_gate::Stores { exact: proj.test_places.kv.as_deref(), also_named: &program_uses },
     };
     let test_places = place_gate::judge(&pk.root_dir, &test_bound, None, &proj.except, &test_uses);
     items.extend(program_places.items.iter().cloned());
@@ -338,7 +345,13 @@ fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Ch
     let mut granted_now = allowed.clone();
     granted_now.extend(missing.iter().copied());
     let places = grants.iter().fold(Places::default(), |held, g| place_gate::joined(&held, &g.places));
-    let bound = place_gate::Bound { table: table.clone(), granted: place_gate::kinds_granted(&granted_now), places: &places, commands: true };
+    let bound = place_gate::Bound {
+        table: table.clone(),
+        granted: place_gate::kinds_granted(&granted_now),
+        places: &places,
+        commands: true,
+        stores: place_gate::Stores { exact: places.kv.as_deref(), also_named: &[] },
+    };
     let program = proj.permissions.as_ref().map(|_| &proj.places);
     let verdict = place_gate::judge(&pk.root_dir, &bound, program, &proj.except, &uses);
     items.extend(verdict.items.iter().cloned());
@@ -371,7 +384,7 @@ pub(crate) fn refusals(ir: &almide::ir::IrProgram, map: &EffectMap, proj: &Proje
     let fetched = if needs_deps { crate::project_fetch::fetch_all_deps(proj)? } else { Vec::new() };
     let pk = Packages::new(proj, &fetched);
     let mut out = Vec::new();
-    out.extend(root_refusal(proj, &pk, &charged, &uses)?);
+    out.extend(root_refusal(proj, &pk, &charged, &uses, kind)?);
     for (key, c) in charged.iter().filter(|(k, _)| !k.is_empty()) {
         out.extend(dependency_refusal(proj, &pk, key, c, uses.get(key)));
     }

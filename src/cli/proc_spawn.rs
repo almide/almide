@@ -50,6 +50,37 @@ pub fn marked(mark: &'static str, index: usize) -> &'static SpawnTable {
 
 pub type AttrTable = HashMap<(String, String), String>;
 
+pub type AttrArgsTable = HashMap<(String, String), Vec<String>>;
+
+pub fn attributed_all(mark: &'static str) -> &'static AttrArgsTable {
+    static TABLES: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static AttrArgsTable>>> = OnceLock::new();
+    let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    *tables.entry(mark).or_insert_with(|| {
+        let mut table = AttrArgsTable::new();
+        for &module in almide_types::stdlib_info::BUNDLED_MODULES {
+            let Some(text) = almide_types::stdlib_info::bundled_source(module) else { continue };
+            let Ok(Program { decls, .. }) = crate::parser::Parser::new(crate::lexer::Lexer::tokenize(text)).parse() else {
+                panic!("bundled stdlib module `{module}` does not parse; its `@{mark}` marks cannot be read")
+            };
+            for d in decls {
+                let Decl::Fn { name, attrs, .. } = d else { continue };
+                let Some(attr) = attrs.iter().find(|a| a.name.as_str() == mark) else { continue };
+                let args = attr
+                    .args
+                    .iter()
+                    .filter_map(|arg| match &arg.value {
+                        AttrValue::Ident { name } => Some(name.as_str().to_string()),
+                        AttrValue::String { value } => Some(value.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                table.insert((module.to_string(), name.as_str().to_string()), args);
+            }
+        }
+        Box::leak(Box::new(table))
+    })
+}
+
 pub fn attributed(mark: &'static str) -> &'static AttrTable {
     static TABLES: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static AttrTable>>> = OnceLock::new();
     let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());

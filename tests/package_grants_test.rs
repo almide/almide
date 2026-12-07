@@ -1003,6 +1003,49 @@ fn a_dependencys_file_places_are_held_to_its_own_lists_when_it_runs() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+const KEEPS: &str = "import kv\n\neffect fn main() -> Unit = {\n  let s = kv.store(\"sessions\")\n  kv.set(s, \"k\", \"v\")!\n  println(kv.get(s, \"k\")! ?? \"none\")\n}\n";
+const RATELIMIT: &str = "import kv\n\neffect fn hit(key: String) -> Int = {\n  let s = kv.store(\"counters\")\n  kv.incr(s, key, 1)!\n}\n";
+const USES_RATELIMIT: &str = "import ratelimit\n\neffect fn main() -> Unit = println(int.to_string(ratelimit.hit(\"a\")!))\n";
+
+#[test]
+fn a_store_a_package_names_is_in_its_list_and_the_list_names_nothing_else() {
+    let root = scratch("d16");
+    let allow = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\n";
+    let dir = app(&root, &[], allow, KEEPS);
+    refused_everywhere(&dir, &root, "[permissions] grants KV and writes no `kv`");
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(text(&o).contains("kv = [\"sessions\"]"), "{}", text(&o));
+    let manifest = dir.join("almide.toml");
+    let o = almide(&dir, &root, &["grant"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(std::fs::read_to_string(&manifest).unwrap().contains("kv = [\"sessions\"]"), "{}", std::fs::read_to_string(&manifest).unwrap());
+    runs_on_both_targets(&dir, &root, "v\n");
+    for (list, why) in [
+        ("kv = [\"sessions\", \"audit\"]\n", "[permissions] kv lists `audit`, which this package does not name"),
+        ("kv = [\"*\"]\n", "[permissions] kv holds `*`"),
+        ("kv = [\"other\"]\n", "`sessions` is not in [permissions] kv"),
+        ("kv = []\n", "`sessions` is not in [permissions] kv"),
+    ] {
+        let dir = app(&root, &[], &format!("{allow}{list}"), KEEPS);
+        refused_everywhere(&dir, &root, why);
+    }
+    package(&root, "ratelimit", &[], RATELIMIT);
+    let unlisted = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = []\n\n[permissions.of.ratelimit]\nallow = [\"KV\"]\n";
+    let dir = app(&root, &["ratelimit"], unlisted, USES_RATELIMIT);
+    refused_everywhere(&dir, &root, "[permissions.of.ratelimit] grants KV and writes no `kv`");
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(text(&o).contains("[permissions.of.ratelimit]\n    kv = [\"counters\"]"), "{}", text(&o));
+    let dir = app(&root, &["ratelimit"], &format!("{unlisted}kv = [\"counters\"]\n"), USES_RATELIMIT);
+    runs_on_both_targets(&dir, &root, "1\n");
+    let named_by_another = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = [\"counters\"]\n\n[permissions.of.ratelimit]\nallow = [\"KV\"]\nkv = [\"counters\"]\n";
+    let dir = app(&root, &["ratelimit"], named_by_another, USES_RATELIMIT);
+    refused_everywhere(&dir, &root, "[permissions] kv lists `counters`, which this package does not name");
+    let wider = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = []\n\n[permissions.of.ratelimit]\nallow = [\"KV\"]\nkv = [\"counters\", \"sessions\"]\n";
+    let dir = app(&root, &["ratelimit"], wider, USES_RATELIMIT);
+    refused_everywhere(&dir, &root, "[permissions.of.ratelimit] kv lists `sessions`, which this package does not name");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
