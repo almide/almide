@@ -88,6 +88,7 @@ pub(super) fn entry_path(
     for (k, v) in vars {
         field("env", format!("{k}={v}").as_bytes());
     }
+    field("places", almide::lower::place_guard::fingerprint().as_bytes());
     let digest: String = h.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect();
     Some(super::build_dir::shared_run_project_dir().join("target").join("wasm").join(format!("almide-{digest}")))
 }

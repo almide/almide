@@ -36,6 +36,33 @@ pub fn installed_stamp() -> Option<String> {
     INSTALLED.read().unwrap_or_else(|p| p.into_inner()).as_ref().map(|g| g.stamp.clone())
 }
 
+pub fn fingerprint() -> String {
+    let Some(guards) = INSTALLED.read().unwrap_or_else(|p| p.into_inner()).clone() else { return String::new() };
+    let shown = |grants: &[Option<String>]| grants.iter().map(|g| g.as_deref().unwrap_or("\u{1d}")).collect::<Vec<_>>().join("\u{1c}");
+    let mut packages: Vec<String> = guards.packages.iter().map(|(key, grants)| format!("{key}\u{1c}{}", shown(grants))).collect();
+    packages.sort();
+    format!("{}\n{}\n{}", guards.stamp, shown(&guards.root), packages.join("\n"))
+}
+
+pub fn inserted_fns(module: &str) -> Vec<String> {
+    let Some(guards) = INSTALLED.read().unwrap_or_else(|p| p.into_inner()).clone() else { return Vec::new() };
+    let needed = |kind: usize| {
+        let held = |grants: &Vec<Option<String>>| grants.get(kind).is_some_and(|g| g.is_some());
+        held(&guards.root) || guards.packages.values().any(held)
+    };
+    let mut out = std::collections::BTreeSet::new();
+    for ((declared, _), found) in &guards.calls {
+        for guard in found.iter().filter(|g| needed(g.kind)) {
+            match guard.twin {
+                Some(twin) if declared.as_str() == module => out.insert(twin.to_string()),
+                None if guard.judge.0.as_str() == module => out.insert(guard.judge.1.to_string()),
+                _ => false,
+            };
+        }
+    }
+    out.into_iter().collect()
+}
+
 pub fn take_errors() -> Vec<String> {
     let mut errors = std::mem::take(&mut *ERRORS.lock().unwrap_or_else(|p| p.into_inner()));
     errors.sort();
@@ -98,19 +125,20 @@ impl<'a> Guard<'a> {
             return;
         };
         let mut stmts: Vec<IrStmt> = Vec::new();
-        let mut held = None;
         for arg in args.iter_mut().take(at + 1) {
+            if matches!(arg.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitBool { .. }) {
+                continue;
+            }
             let arg_ty = arg.ty.clone();
             let id = self.vars.alloc_fresh("__place_arg", arg_ty.clone(), Mutability::Let, span);
             let value = std::mem::replace(arg, read(id, &arg_ty));
             stmts.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty: arg_ty.clone(), value }, span: None });
-            held = Some((id, arg_ty));
         }
-        let Some((place, place_ty)) = held else { return };
+        let Some(place) = args.get(at).cloned() else { return };
         let judged = expr(
             IrExprKind::Call {
                 target: CallTarget::Module { module: guard.judge.0, func: guard.judge.1, def_id: None },
-                args: vec![text(grant, span), text(callee, span), read(place, &place_ty)],
+                args: vec![text(grant, span), text(callee, span), place],
                 type_args: vec![],
             },
             Ty::String,
