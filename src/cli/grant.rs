@@ -21,6 +21,7 @@ fn entries(files: &[String]) -> Vec<String> {
         }
     }
     out.sort();
+    super::grant_exact::ask_all(&out);
     out.retain(|file| {
         let compiles = super::grant_exact::compiles(file);
         if !compiles {
@@ -249,6 +250,7 @@ impl Written {
 }
 
 pub fn cmd_grant(files: &[String], dry_run: bool) {
+    super::grant_exact::remember_for_this_command();
     let entries = entries(files);
     if entries.is_empty() {
         err("error: no entry to judge\n  hint: name the file, as in `almide grant src/main.almd`");

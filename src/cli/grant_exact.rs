@@ -59,7 +59,32 @@ fn read(text: &str) -> Option<BTreeMap<String, Charged>> {
     complete.then_some(out)
 }
 
+type Asked = BTreeMap<String, Option<BTreeMap<String, Charged>>>;
+
+static REMEMBERED: std::sync::Mutex<Option<Asked>> = std::sync::Mutex::new(None);
+
+pub(super) fn remember_for_this_command() {
+    if let Ok(mut held) = REMEMBERED.lock() {
+        held.get_or_insert_with(BTreeMap::new);
+    }
+}
+
 fn reach_of(file: &str) -> Option<BTreeMap<String, Charged>> {
+    let key = std::fs::canonicalize(file).map_or_else(|_| file.to_string(), |path| path.to_string_lossy().to_string());
+    let known = REMEMBERED.lock().ok().and_then(|held| held.as_ref().and_then(|held| held.get(&key).cloned()));
+    if let Some(known) = known {
+        return known;
+    }
+    let reach = asked_of_a_child(file);
+    if let Ok(mut held) = REMEMBERED.lock() {
+        if let Some(held) = held.as_mut() {
+            held.insert(key, reach.clone());
+        }
+    }
+    reach
+}
+
+fn asked_of_a_child(file: &str) -> Option<BTreeMap<String, Charged>> {
     let exe = std::env::current_exe().ok()?;
     let output = std::process::Command::new(exe).arg("entry-reach").arg(file).stdin(std::process::Stdio::null()).output().ok()?;
     if !output.status.success() {
@@ -70,6 +95,20 @@ fn reach_of(file: &str) -> Option<BTreeMap<String, Charged>> {
 
 pub(super) fn compiles(file: &str) -> bool {
     reach_of(file).is_some()
+}
+
+pub(super) fn ask_all(files: &[String]) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(files.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    reach_of(file);
+                }
+            });
+        }
+    });
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
