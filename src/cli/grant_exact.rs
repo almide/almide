@@ -68,6 +68,10 @@ fn reach_of(file: &str) -> Option<BTreeMap<String, Charged>> {
     read(&String::from_utf8(output.stdout).ok()?)
 }
 
+pub(super) fn compiles(file: &str) -> bool {
+    reach_of(file).is_some()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scope {
     Program,

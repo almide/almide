@@ -287,3 +287,28 @@ fn the_command_writes_no_line_for_tests_that_the_programs_table_serves() {
         assert!(ok, "`almide {}` refused what the command wrote:\n{text}", args.join(" "));
     }
 }
+
+#[test]
+fn the_command_writes_for_the_entries_that_compile_and_removes_nothing_for_one_that_does_not() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(&root.join("almide.toml"), &format!("{PACKAGE}\n[permissions]\nallow = [\"Env.read\"]\nenv = [\"HOME\"]\n"));
+    write(&root.join("src/main.almd"), PRINTS);
+    write(&root.join("notes/stale.almd"), "effect fn main() -> Unit = println(no_such_name)\n");
+    let (ok, text) = almide(root, &["grant"]);
+    assert!(ok, "one entry that does not compile stopped the command:\n{text}");
+    assert!(text.contains("note: notes/stale.almd does not compile"), "the entry left out was not named:\n{text}");
+    let written = std::fs::read_to_string(root.join("almide.toml")).expect("manifest");
+    assert_eq!(
+        written,
+        format!("{PACKAGE}\n[permissions]\nallow = [\"Env.read\", \"IO.stdout\"]\nenv = [\"HOME\"]\n"),
+        "a kind the unread entry may reach was removed, or the program's was not written:\n{text}"
+    );
+    let (ok, text) = almide(root, &["check", "src/main.almd"]);
+    assert!(ok, "`almide check` refused what the command wrote:\n{text}");
+    std::fs::remove_file(root.join("notes/stale.almd")).expect("remove");
+    let (ok, text) = almide(root, &["grant"]);
+    assert!(ok, "{text}");
+    let written = std::fs::read_to_string(root.join("almide.toml")).expect("manifest");
+    assert_eq!(written, format!("{PACKAGE}\n[permissions]\nallow = [\"IO.stdout\"]\n"), "with every entry read, the unused kind and its list stay:\n{text}");
+}

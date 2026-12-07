@@ -21,6 +21,13 @@ fn entries(files: &[String]) -> Vec<String> {
         }
     }
     out.sort();
+    out.retain(|file| {
+        let compiles = super::grant_exact::compiles(file);
+        if !compiles {
+            err(&format!("note: {file} does not compile, so no line is written or removed on its account (`almide check {file}` shows why)"));
+        }
+        compiles
+    });
     out
 }
 
