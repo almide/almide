@@ -1407,10 +1407,10 @@ fn anchor_fs_entry(root: &Path, entry: &str) -> String {
 
 fn place_list(path: &Path, content: &str, table: &toml::de::DeTable<'_>, site: &str, key: &str) -> Result<Option<Vec<String>>, String> {
     let Some(items) = strings_at(path, content, table, site, key)? else { return Ok(None) };
-    if items.len() > 1 {
-        if let Some((_, at)) = items.iter().find(|(item, _)| item == EVERY_PLACE) {
-            return Err(located(path, content, *at, &format!("{site}.{key} lists `\"*\"` beside other places: every place is written as the only entry, `{key} = [\"*\"]`")));
-        }
+    if items.len() > 1
+        && let Some((_, at)) = items.iter().find(|(item, _)| item == EVERY_PLACE)
+    {
+        return Err(located(path, content, *at, &format!("{site}.{key} lists `\"*\"` beside other places: every place is written as the only entry, `{key} = [\"*\"]`")));
     }
     Ok(Some(items.into_iter().map(|(item, _)| item).collect()))
 }

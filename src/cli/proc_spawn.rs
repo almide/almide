@@ -39,7 +39,7 @@ pub fn spawning() -> &'static SpawnTable {
 pub fn marked(mark: &'static str, index: usize) -> &'static SpawnTable {
     static TABLES: OnceLock<std::sync::Mutex<HashMap<(&'static str, usize), &'static SpawnTable>>> = OnceLock::new();
     let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-    *tables.entry((mark, index)).or_insert_with(|| {
+    tables.entry((mark, index)).or_insert_with(|| {
         let sources: Vec<(&str, String)> = almide_types::stdlib_info::BUNDLED_MODULES
             .iter()
             .filter_map(|&m| almide_types::stdlib_info::bundled_source(m).map(|s| (m, s.to_string())))
@@ -55,7 +55,7 @@ pub type AttrArgsTable = HashMap<(String, String), Vec<String>>;
 pub fn attributed_all(mark: &'static str) -> &'static AttrArgsTable {
     static TABLES: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static AttrArgsTable>>> = OnceLock::new();
     let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-    *tables.entry(mark).or_insert_with(|| {
+    tables.entry(mark).or_insert_with(|| {
         let mut table = AttrArgsTable::new();
         for &module in almide_types::stdlib_info::BUNDLED_MODULES {
             let Some(text) = almide_types::stdlib_info::bundled_source(module) else { continue };
@@ -84,7 +84,7 @@ pub fn attributed_all(mark: &'static str) -> &'static AttrArgsTable {
 pub fn attributed(mark: &'static str) -> &'static AttrTable {
     static TABLES: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static AttrTable>>> = OnceLock::new();
     let mut tables = TABLES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-    *tables.entry(mark).or_insert_with(|| {
+    tables.entry(mark).or_insert_with(|| {
         let mut table = AttrTable::new();
         for &module in almide_types::stdlib_info::BUNDLED_MODULES {
             let Some(text) = almide_types::stdlib_info::bundled_source(module) else { continue };

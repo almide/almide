@@ -47,10 +47,10 @@ impl LegGuards {
                     None if guard.judge.0.as_str() == module => out.insert(guard.judge.1.to_string()),
                     _ => false,
                 };
-                if let Some((carrier, func)) = guard.carry.filter(|_| guard.twin.is_none()) {
-                    if carrier.as_str() == module {
-                        out.insert(func.to_string());
-                    }
+                if let Some((carrier, func)) = guard.carry.filter(|_| guard.twin.is_none())
+                    && carrier.as_str() == module
+                {
+                    out.insert(func.to_string());
                 }
             }
         }

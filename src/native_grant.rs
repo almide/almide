@@ -263,7 +263,6 @@ pub fn entry_for(proj: &Project, fd: &FetchedDep) -> String {
 }
 
 /// Every fetched dependency of `proj` with the native code it brings.
-
 pub fn survey(proj: &Project, fetched: &[FetchedDep]) -> Vec<DepNative> {
     fetched
         .iter()

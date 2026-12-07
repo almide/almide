@@ -85,7 +85,7 @@ struct Held<'a> {
 }
 
 impl Held<'_> {
-    fn fs_entries(&self, dir: &String) -> Vec<String> {
+    fn fs_entries(&self, dir: &str) -> Vec<String> {
         if self.route == Route::StockModule {
             return vec![crate::project::fs_written(dir)];
         }
@@ -324,6 +324,22 @@ pub(crate) fn wasm_judge_grants() -> Vec<String> {
     if judged_in_the_module { vec![Effect::FsRead.name().to_string()] } else { Vec::new() }
 }
 
+pub(crate) fn held(proj: &Project, kind: RunKind) -> Result<(), String> {
+    let errors = place_guard::take_errors();
+    for e in &errors {
+        super::err(&format!("error: {e}"));
+    }
+    if !errors.is_empty() {
+        return Err(format!("{} place(s) the build cannot bound", errors.len()));
+    }
+    if place_guard::installed_stamp().as_deref() == Some(stamp(proj, kind).as_str()) {
+        return Ok(());
+    }
+    let message = "internal error: this route lowered the program before the place lists of its manifest were installed, so its calls are not bounded — please report it";
+    super::err(&format!("error: {message}"));
+    Err(message.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,20 +378,4 @@ mod tests {
             }
         }
     }
-}
-
-pub(crate) fn held(proj: &Project, kind: RunKind) -> Result<(), String> {
-    let errors = place_guard::take_errors();
-    for e in &errors {
-        super::err(&format!("error: {e}"));
-    }
-    if !errors.is_empty() {
-        return Err(format!("{} place(s) the build cannot bound", errors.len()));
-    }
-    if place_guard::installed_stamp().as_deref() == Some(stamp(proj, kind).as_str()) {
-        return Ok(());
-    }
-    let message = "internal error: this route lowered the program before the place lists of its manifest were installed, so its calls are not bounded — please report it";
-    super::err(&format!("error: {message}"));
-    Err(message.to_string())
 }

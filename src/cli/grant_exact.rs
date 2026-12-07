@@ -76,10 +76,10 @@ fn reach_of(file: &str) -> Option<BTreeMap<String, Charged>> {
         return known;
     }
     let reach = asked_of_a_child(file);
-    if let Ok(mut held) = REMEMBERED.lock() {
-        if let Some(held) = held.as_mut() {
-            held.insert(key, reach.clone());
-        }
+    if let Ok(mut held) = REMEMBERED.lock()
+        && let Some(held) = held.as_mut()
+    {
+        held.insert(key, reach.clone());
     }
     reach
 }

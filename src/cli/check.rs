@@ -611,7 +611,7 @@ pub(super) fn whole_program_ir_or_exit(file: &str) -> almide::ir::IrProgram {
     let errors: Vec<_> = parse_errors.iter().chain(diagnostics.iter().filter(|d| d.level == diagnostic::Level::Error)).collect();
     if !errors.is_empty() {
         for d in &errors {
-            err(&format!("{}", crate::diagnostic_render::display_with_source(d, &source_text)));
+            err(&crate::diagnostic_render::display_with_source(d, &source_text));
         }
         err(&format!("\n{} error(s) found", errors.len()));
         std::process::exit(1);

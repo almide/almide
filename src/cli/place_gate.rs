@@ -383,10 +383,11 @@ fn judge_stores(bound: &Bound<'_>, mine: &[&PlaceUse], verdict: &mut PlaceVerdic
 fn with_fs_sides(mut wanted: Vec<WantedPlace>, places: &Places) -> Vec<WantedPlace> {
     for (kind, other) in [(PlaceKind::FsRead, PlaceKind::FsWrite), (PlaceKind::FsWrite, PlaceKind::FsRead)] {
         let has = |k: PlaceKind| wanted.iter().any(|w| w.kind == k);
-        if has(kind) && !has(other) {
-            if let Some(held) = other.list(places) {
-                wanted.push(WantedPlace { kind: other, items: held.clone(), open: false });
-            }
+        if has(kind)
+            && !has(other)
+            && let Some(held) = other.list(places)
+        {
+            wanted.push(WantedPlace { kind: other, items: held.clone(), open: false });
         }
     }
     wanted.sort_by_key(|w| w.kind);
