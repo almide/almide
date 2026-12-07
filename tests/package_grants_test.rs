@@ -114,11 +114,21 @@ fn the_projects_allow_is_not_handed_to_a_dependency_and_still_bounds_it() {
 }
 
 #[test]
-fn a_project_that_writes_no_permissions_allows_nothing_to_itself_or_its_dependencies() {
+fn dependencies_are_bounded_in_a_project_that_writes_no_permissions() {
     let root = scratch("d11");
     package(&root, "clock", &[], CLOCK);
     let dir = app(&root, &["clock"], "", USES_CLOCK);
     refused_everywhere(&dir, &root, "Time is not in [permissions.of.clock].allow");
+    let dir = app(&root, &["clock"], "\n[permissions]\nallow = [\"IO.stdout\", \"Time\"]\n\n[permissions.of.clock]\nallow = [\"Time\"]\n", USES_CLOCK);
+    runs_on_both_targets(&dir, &root, "42\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_project_with_a_manifest_and_no_permissions_is_granted_nothing() {
+    let root = scratch("d12");
+    package(&root, "clock", &[], CLOCK);
+    let dir = app(&root, &["clock"], "", USES_CLOCK);
     refused_everywhere(&dir, &root, "IO.stdout is not in [permissions].allow");
     let dir = app(&root, &["clock"], "\n[permissions.of.clock]\nallow = [\"Time\"]\n", USES_CLOCK);
     refused_everywhere(&dir, &root, "Time is not in [permissions].allow");
@@ -126,11 +136,23 @@ fn a_project_that_writes_no_permissions_allows_nothing_to_itself_or_its_dependen
     assert!(text(&o).contains("[permissions]\n    allow = [\"IO.stdout\", \"Time\"]"), "{}", text(&o));
     let prints = app(&root, &[], "", "effect fn main() -> Unit = println(\"hi\")\n");
     refused_everywhere(&prints, &root, "IO.stdout is not in [permissions].allow");
+    let o = almide(&prints, &root, &["check", "src/main.almd"]);
+    assert!(text(&o).contains("the program reaches what [permissions] does not allow"), "{}", text(&o));
+    assert!(text(&o).contains("path: main → println"), "{}", text(&o));
+    assert!(text(&o).contains("    [permissions]\n    allow = [\"IO.stdout\"]\n"), "{}", text(&o));
     let pure = app(&root, &[], "", "fn twice(n: Int) -> Int = n * 2\n\ntest \"twice\" {\n  assert_eq(twice(21), 42)\n}\n");
     let o = almide(&pure, &root, &["check", "src/main.almd"]);
     assert!(o.status.success(), "a program that reaches nothing needs no table:\n{}", text(&o));
-    let dir = app(&root, &["clock"], "\n[permissions]\nallow = [\"IO.stdout\", \"Time\"]\n\n[permissions.of.clock]\nallow = [\"Time\"]\n", USES_CLOCK);
-    runs_on_both_targets(&dir, &root, "42\n");
+    let prints = app(&root, &[], "", "effect fn main() -> Unit = println(\"hi\")\n");
+    let o = almide(&prints, &root, &["grant"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let written = std::fs::read_to_string(prints.join("almide.toml")).unwrap();
+    assert!(written.ends_with("\n[permissions]\nallow = [\"IO.stdout\"]\n"), "{written}");
+    runs_on_both_targets(&prints, &root, "hi\n");
+    let lone = root.join("lone.almd");
+    write(lone.clone(), "effect fn main() -> Unit = println(\"hi\")\n");
+    let o = almide(&root, &root, &["run", "lone.almd"]);
+    assert!(o.status.success() && text(&o).contains("hi"), "a single file with no manifest is not judged:\n{}", text(&o));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -162,6 +184,10 @@ fn a_kind_that_is_granted_and_not_reached_is_refused_with_the_line_to_remove() {
     assert!(written.contains("allow = [\"IO.stdout\"]"), "{written}");
     assert!(!written.contains("Net.fetch") && !written.contains("FS.write") && !written.contains("fs =") && !written.contains("net ="), "{written}");
     runs_on_both_targets(&dir, &root, "hi\n");
+    let reads_home = "import env\n\neffect fn main() -> Unit = println(int.to_string(string.len(env.get(\"HOME\") ?? \"\") * 0))\n";
+    let longer_list = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = [\"HOME\", \"NEVER_READ\"]\n";
+    let dir = app(&root, &[], longer_list, reads_home);
+    runs_on_both_targets(&dir, &root, "0\n");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -216,9 +242,8 @@ fn what_only_the_tests_reach_is_exact_in_the_list_for_tests() {
     for args in [&["check", "tests/w_test.almd"][..], &["test"][..]] {
         let o = almide(&dir, &root, args);
         assert!(!o.status.success(), "`almide {}` kept a kind no test reaches:\n{}", args.join(" "), text(&o));
+        assert!(text(&o).contains("Time is in [permissions.test].allow and no test reaches it"), "`almide {}`:\n{}", args.join(" "), text(&o));
     }
-    let o = almide(&dir, &root, &["check", "tests/w_test.almd"]);
-    assert!(text(&o).contains("Time is in [permissions.test].allow and no test reaches it"), "{}", text(&o));
     let o = almide(&dir, &root, &["check", "src/main.almd"]);
     assert!(o.status.success(), "the program holds no grant written for tests:\n{}", text(&o));
     let twice = "\n[permissions]\nallow = [\"IO.stdout\"]\n\n[permissions.test]\nallow = [\"FS.write\", \"IO.stdout\"]\nfs = { write = [\"./tmp\"] }\n";
