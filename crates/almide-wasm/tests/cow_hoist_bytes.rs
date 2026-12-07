@@ -401,3 +401,243 @@ fn a_loop_that_certainly_stores_through_a_writer_has_no_judge_at_its_stores() {
     assert_eq!(step("", "int.band(p + K, 7)"), (0, 0), "a certain store with computed arguments");
     assert_eq!(step("    if v > 99 then break\n", "p"), (1, 1), "a store behind an exit");
 }
+
+#[test]
+fn a_run_of_stores_into_a_module_level_buffer_leaves_an_alias_its_bytes() {
+    check(
+        "bytes_global_run_alias",
+        r#"var buf = bytes.zeros(8)
+
+fn main() -> Unit = {
+  let keep = buf
+  bytes.put_u8(buf, 0, 1)
+  bytes.put_u16_le(buf, 1, 770)
+  bytes.put_u8(buf, 3, 4)
+  println("${bytes.to_list(keep)}")
+  println("${bytes.to_list(buf)}")
+}
+"#,
+        "[0, 0, 0, 0, 0, 0, 0, 0]\n[1, 2, 3, 4, 0, 0, 0, 0]\n",
+    );
+}
+
+#[test]
+fn a_call_that_shares_the_module_level_buffer_inside_a_run_is_not_written_through() {
+    check(
+        "bytes_global_run_shared_by_call",
+        r#"var buf = bytes.zeros(4)
+var snap = bytes.zeros(0)
+
+fn peek() -> Int = {
+  snap = buf
+  7
+}
+
+fn save() -> Unit = {
+  snap = buf
+}
+
+fn main() -> Unit = {
+  bytes.put_u8(buf, 0, 1)
+  bytes.put_u8(buf, 1, peek())
+  bytes.put_u8(buf, 2, 3)
+  println("${bytes.to_list(snap)}")
+  save()
+  bytes.put_u8(buf, 3, 4)
+  bytes.put_u8(buf, 0, 9)
+  println("${bytes.to_list(snap)}")
+  println("${bytes.to_list(buf)}")
+}
+"#,
+        "[1, 0, 0, 0]\n[1, 7, 3, 0]\n[9, 7, 3, 4]\n",
+    );
+}
+
+#[test]
+fn a_run_of_stores_into_a_module_level_buffer_in_a_loop_re_judges_each_turn() {
+    check(
+        "bytes_global_run_loop",
+        r#"var buf = bytes.zeros(4)
+
+fn main() -> Unit = {
+  var kept: List[Bytes] = []
+  var i = 0
+  while i < 3 {
+    bytes.put_u8(buf, 0, i)
+    bytes.put_u8(buf, 1, i + 10)
+    kept = kept + [buf]
+    i = i + 1
+  }
+  for k in kept {
+    println("${bytes.to_list(k)}")
+  }
+}
+"#,
+        "[0, 10, 0, 0]\n[1, 11, 0, 0]\n[2, 12, 0, 0]\n",
+    );
+}
+
+fn module_level_judges(src: &str) -> usize {
+    use wasmparser::Operator as Op;
+    let ir = almide_spine::s5::lower_to_ir("bytes_global_run_count.almd", src).expect("lowers");
+    let bytes = almide_wasm::emit_program(&ir).expect("emits");
+    let mut n = 0;
+    for part in wasmparser::Parser::new(0).parse_all(&bytes) {
+        if let wasmparser::Payload::CodeSectionEntry(body) = part.expect("the module parses") {
+            let ops: Vec<Op<'_>> =
+                body.get_operators_reader().expect("the body reads").into_iter().map(|op| op.expect("an operator")).collect();
+            n += ops
+                .windows(5)
+                .filter(|w| matches!(w, [Op::GlobalGet { .. }, Op::Call { .. }, Op::LocalSet { .. }, Op::LocalGet { .. }, Op::GlobalSet { .. }]))
+                .count();
+        }
+    }
+    n
+}
+
+#[test]
+fn a_run_of_stores_into_a_module_level_buffer_judges_once() {
+    let writer = |stores: usize, between: &str| {
+        let body: String = (0..stores).map(|k| format!("  bytes.put_u8(buf, {k}, x + {k})\n{between}")).collect();
+        format!(
+            r#"var buf = bytes.zeros(8)
+var snap = bytes.zeros(0)
+
+fn save() -> Unit = {{
+  snap = buf
+}}
+
+fn fill(x: Int) -> Unit = {{
+{body}}}
+
+fn main() -> Unit = {{
+  fill(1)
+  save()
+  println("${{bytes.to_list(buf)}} ${{bytes.len(snap)}}")
+}}
+"#
+        )
+    };
+    let step = |between: &str| {
+        let count = |stores| module_level_judges(&writer(stores, between));
+        (count(2) - count(1), count(4) - count(2))
+    };
+    assert_eq!(step(""), (0, 0), "consecutive stores");
+    assert_eq!(step("  save()\n"), (1, 2), "a call that reaches the buffer between the stores");
+    assert_eq!(step("  snap = buf\n"), (1, 2), "the buffer shared between the stores");
+}
+
+#[test]
+fn every_way_to_share_a_module_level_buffer_between_two_stores_is_seen() {
+    let program = |defs: &str, pre: &str, operand: &str| {
+        format!(
+            r#"var buf = bytes.zeros(4)
+var snap = bytes.zeros(0)
+
+fn peek() -> Int = {{
+  snap = buf
+  2
+}}
+
+fn inner() -> Int = {{
+  snap = buf
+  1
+}}
+
+fn outer() -> Int = inner() + 1
+{defs}
+fn main() -> Unit = {{
+{pre}  bytes.put_u8(buf, 0, 1)
+  bytes.put_u8(buf, 1, {operand})
+  bytes.put_u8(buf, 2, 3)
+  bytes.put_u8(buf, 3, 4)
+  println("${{bytes.to_list(snap)}} ${{bytes.to_list(buf)}}")
+}}
+"#
+        )
+    };
+    let cases: [(&str, &str, &str, &str); 7] = [
+        ("direct", "", "", "peek()"),
+        ("through_another_fn", "", "", "outer()"),
+        ("through_a_fn_value", "", "  let f = peek\n", "f()"),
+        ("inside_an_interpolation", "", "", "string.len(\"${peek()}\") + 1"),
+        ("inside_a_branch", "", "", "if bytes.len(buf) > 0 then peek() else 0"),
+        ("inside_a_callback", "", "", "list.len([1, 2] |> list.map((x) => x + peek()))"),
+        ("inside_a_block", "", "", "{\n    snap = buf\n    2\n  }"),
+    ];
+    for (name, defs, pre, operand) in cases {
+        check(&format!("bytes_global_run_{name}"), &program(defs, pre, operand), "[1, 0, 0, 0] [1, 2, 3, 4]\n");
+    }
+}
+
+#[test]
+fn a_block_that_ends_in_a_store_does_not_leave_its_run_open() {
+    check(
+        "bytes_global_run_block_tail",
+        r#"var buf = bytes.zeros(4)
+var snap = bytes.zeros(0)
+
+fn main() -> Unit = {
+  snap = buf
+  if bytes.len(buf) > 9 then {
+    bytes.put_u8(buf, 0, 1)
+    bytes.put_u8(buf, 1, 2)
+  } else {
+    bytes.put_u8(buf, 2, 3)
+  }
+  println("${bytes.to_list(snap)} ${bytes.to_list(buf)}")
+  snap = buf
+  let n = if bytes.len(buf) > 9 then {
+    bytes.put_u8(buf, 0, 1)
+    bytes.put_u8(buf, 1, 2)
+    1
+  } else {
+    bytes.put_u8(buf, 3, 4)
+    2
+  }
+  println("${n} ${bytes.to_list(snap)} ${bytes.to_list(buf)}")
+  snap = buf
+  bytes.copy_from(buf, buf, 0, 2, 1)
+  bytes.put_u8(buf, 1, 9)
+  println("${bytes.to_list(snap)} ${bytes.to_list(buf)}")
+}
+"#,
+        "[0, 0, 0, 0] [0, 0, 3, 0]\n2 [0, 0, 3, 0] [0, 0, 3, 4]\n[0, 0, 3, 4] [3, 9, 3, 4]\n",
+    );
+}
+
+#[test]
+fn an_arm_that_ends_in_a_store_does_not_leave_its_run_open() {
+    check(
+        "bytes_global_run_arm_tail",
+        r#"var buf = bytes.zeros(4)
+var snap = bytes.zeros(0)
+
+fn step(k: Int) -> Unit = match k {
+  0 => {
+    bytes.put_u8(buf, 0, 1)
+    bytes.put_u8(buf, 1, 2)
+  },
+  _ => bytes.put_u8(buf, 2, 3),
+}
+
+fn pick(k: Int) -> Int = {
+  let u = if k == 0 then {
+    bytes.put_u8(buf, 0, 5)
+    bytes.put_u8(buf, 1, 6)
+  } else bytes.put_u8(buf, 3, 7)
+  k
+}
+
+fn main() -> Unit = {
+  snap = buf
+  step(1)
+  println("${bytes.to_list(snap)} ${bytes.to_list(buf)}")
+  snap = buf
+  let k = pick(1)
+  println("${k} ${bytes.to_list(snap)} ${bytes.to_list(buf)}")
+}
+"#,
+        "[0, 0, 0, 0] [0, 0, 3, 0]\n1 [0, 0, 3, 0] [0, 0, 3, 7]\n",
+    );
+}
