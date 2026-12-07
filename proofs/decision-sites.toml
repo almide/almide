@@ -758,7 +758,7 @@ probe = "tests/decision-probes/pure.e092-reach"
 control_extra = "proofs/decision-controls/pure.e092-reach.testing-assert.patch"
 control_extra_test = "tests/decision_novel_test.rs::a_pure_fn_calling_a_testing_assertion_is_refused_4951"
 control_seen = "f7a5901aca 2026-11-26 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
-control_extra_seen = "24d171630f 2026-11-26 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
+control_extra_seen = "2c08d779c8 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the formatted declarations; before it 24d171630f 2026-11-26 ds-2"
 
 [[site]]
 id = "critical.profile-arming"

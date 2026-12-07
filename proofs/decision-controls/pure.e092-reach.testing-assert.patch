@@ -3,9 +3,10 @@
 diff --git a/stdlib/testing.almd b/stdlib/testing.almd
 --- a/stdlib/testing.almd
 +++ b/stdlib/testing.almd
-@@ -112,6 +112,5 @@ fn assert_some[A](o: A?) -> Unit = _
+@@ -111,7 +111,6 @@
+ 
  /// Fails when r is an err.
- @category()
+ @category
 -@halts
  @intrinsic("almide_rt_test_assert_ok")
  @borrow_ref(r)
