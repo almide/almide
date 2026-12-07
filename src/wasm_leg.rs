@@ -40,9 +40,12 @@ pub fn lower_to_ir_tests_with_deps(
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
     run_filter: Option<&str>,
+    judge: Judge<'_>,
 ) -> Result<crate::ir::IrProgram, String> {
-    lower_to_ir_impl(path, source_text, dep_paths, Some(run_filter))
+    lower_to_ir_impl(path, source_text, dep_paths, Some((run_filter, judge)))
 }
+
+pub type Judge<'a> = &'a dyn Fn(&crate::ir::IrProgram) -> Result<(), String>;
 
 static LEFT_OUT: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
@@ -58,7 +61,7 @@ fn lower_to_ir_impl(
     path: &str,
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
-    tests: Option<Option<&str>>,
+    tests: Option<(Option<&str>, Judge<'_>)>,
 ) -> Result<crate::ir::IrProgram, String> {
     let program = parse_entry(path, source_text)?;
     let resolved = resolve_modules(path, &program, ModuleSource::Disk { dep_paths })?;
@@ -188,10 +191,10 @@ pub(crate) fn lower_resolved(
     source_text: &str,
     program: crate::ast::Program,
     resolved: crate::resolve::ResolvedModules,
-    tests: Option<Option<&str>>,
+    tests: Option<(Option<&str>, Judge<'_>)>,
 ) -> Result<crate::ir::IrProgram, String> {
     let tests = match tests {
-        Some(filter) => Tests::File(filter),
+        Some((filter, judge)) => Tests::File(filter, judge),
         None => Tests::None,
     };
     lower_resolved_as(path, source_text, program, resolved, tests).map(|(ir, _)| ir)
@@ -202,9 +205,9 @@ enum Tests<'a> {
     /// A program: its own `main`.
     None,
     /// One test file's tests (`__test_runner`), filtered by `--run`.
-    File(Option<&'a str>),
+    File(Option<&'a str>, Judge<'a>),
     /// The test run's one program (#4441): every test file a module.
-    Run(Vec<almide_driver::test_runner::TestRunFile>, Option<&'a str>),
+    Run(Vec<almide_driver::test_runner::TestRunFile>, Option<&'a str>, Judge<'a>),
 }
 
 /// The wasm test run's one program (#4441): `files` (path, source) each
@@ -216,6 +219,7 @@ pub fn lower_test_run_to_ir(
     files: &[(String, String)],
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
     run_filter: Option<&str>,
+    judge: Judge<'_>,
 ) -> Result<(crate::ir::IrProgram, Vec<(usize, usize)>), String> {
     let first = files.first().map(|(p, _)| p.clone()).ok_or("no test file")?;
     let mut modules: Vec<(String, crate::ast::Program, Option<crate::project::PkgId>, bool)> = Vec::new();
@@ -245,7 +249,7 @@ pub fn lower_test_run_to_ir(
     }
     let resolved = crate::resolve::ResolvedModules { modules, sources, test_modules };
     let entry = parse_entry(&first, "")?;
-    lower_resolved_as(&first, "", entry, resolved, Tests::Run(run_files, run_filter))
+    lower_resolved_as(&first, "", entry, resolved, Tests::Run(run_files, run_filter, judge))
 }
 
 fn lower_resolved_as(
@@ -333,10 +337,13 @@ fn lower_resolved_as(
         let text: Vec<String> = refused.iter().map(|d| crate::diagnostic_render::display_with_source(d, source_text).to_string()).collect();
         return Err(text.join("\n"));
     }
+    if let Tests::File(_, judge) | Tests::Run(_, _, judge) = &tests {
+        judge(&ir)?;
+    }
     let mut counts = Vec::new();
     match tests {
         Tests::None => {}
-        Tests::File(run_filter) => {
+        Tests::File(run_filter, _) => {
             // The structural leg's in-test assert lowering (the frontend's
             // non-test abort form), then the shared runner synthesis.
             almide_driver::test_runner::desugar_test_asserts(&mut ir);
@@ -345,7 +352,7 @@ fn lower_resolved_as(
             almide_driver::test_runner::synthesize_test_runner_main_spaced(&mut ir, run_filter)
                 .map_err(|e| format!("tests: {e}"))?;
         }
-        Tests::Run(mut files, run_filter) => {
+        Tests::Run(mut files, run_filter, _) => {
             almide_driver::test_runner::desugar_module_test_asserts(&mut ir);
             // A test file's module may have been re-keyed above (`prim` →
             // `prim#pkg`); the runner names it as the IR now does.

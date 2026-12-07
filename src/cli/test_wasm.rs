@@ -633,7 +633,10 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
             return skip_env(format!("write: {}", e));
         }
         let mut cmd = std::process::Command::new("wasmtime");
-        super::run::wasmtime_fs_args(&mut cmd, file_fs_scope(test_file).as_deref());
+        let (reads, writes) = file_fs_kinds(test_file);
+        if let Err(why) = super::run::wasmtime_fs_args(&mut cmd, file_fs_scope(test_file).as_deref(), reads, writes) {
+            return skip_env(format!("ALMIDE_TEST_WASM_RUNNER=wasmtime, and {why}"));
+        }
         cmd.arg("-S").arg("inherit-env=y");
         // Same ALMIDE_CWD pin as `cmd_run_wasm` (#874): relative fs paths in a
         // test resolve against the real launcher cwd, not a stale PWD. On
@@ -808,6 +811,15 @@ fn file_fs_scope(file: &str) -> Option<Vec<String>> {
     crate::project::permissions_project_for(file).and_then(|p| p.fs_scope(true))
 }
 
+fn file_fs_kinds(file: &str) -> (bool, bool) {
+    use almide::ir::effect::Effect;
+    let granted = crate::project::permissions_project_for(file)
+        .map(|p| p.permissions.iter().chain(p.test_allow.iter().flatten()).cloned().collect::<Vec<String>>())
+        .and_then(|allow| crate::project::allowed_effects(&allow).ok())
+        .unwrap_or_default();
+    (granted.contains(&Effect::FsRead), granted.contains(&Effect::FsWrite))
+}
+
 /// The one fs scope every file of `files` runs under, or `Err` when their
 /// projects grant different ones (the host's scope is one per process).
 fn one_fs_scope(files: &[String]) -> Result<Option<Vec<String>>, String> {
@@ -906,10 +918,12 @@ fn run_one_program(batch: &[String], dep_paths: &[(project::PkgId, std::path::Pa
         .map(|f| almide::source_overlay::read_to_string(f).map(|s| (f.clone(), s)).map_err(|e| e.to_string()))
         .collect::<Result<_, _>>()?;
     super::install_place_guards(&batch[0]);
-    let (ir, counts) = almide::wasm_leg::lower_test_run_to_ir(&sources, dep_paths, run_filter)?;
+    let refused = || "[permissions] refuse the program".to_string();
+    let judge = |ir: &almide::ir::IrProgram| if wasm_test_permissions_refuse(&batch[0], ir) { Err(refused()) } else { Ok(()) };
+    let (ir, counts) = almide::wasm_leg::lower_test_run_to_ir(&sources, dep_paths, run_filter, &judge)?;
     t.lap("wasm lower");
-    if wasm_test_permissions_refuse(&batch[0], &ir) || wasm_test_places_unbounded(&batch[0]) {
-        return Err("[permissions] refuse the program".into());
+    if wasm_test_places_unbounded(&batch[0]) {
+        return Err(refused());
     }
     if let Some(op) = almide::codegen::program_uses_native_only_matrix_on_wasm(&ir) {
         return Err(format!("matrix.{op} is native-only"));

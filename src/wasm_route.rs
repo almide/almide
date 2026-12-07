@@ -300,13 +300,17 @@ pub fn route_wasm_tests(
     tests: bool,
     gate: &dyn Fn(&IrProgram) -> Result<(), String>,
 ) -> Result<RoutedWasm, (&'static str, String)> {
+    let refused = std::cell::Cell::new(false);
+    let judged = |ir: &IrProgram| gate(ir).inspect_err(|_| refused.set(true));
     let lowered = if tests {
-        crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter)
+        crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter, &judged)
     } else {
         crate::wasm_leg::lower_to_ir_with_deps(file, source_text, dep_paths)
     };
-    let ir = lowered.map_err(|e| ("lower", e))?;
-    gate(&ir).map_err(|e| ("permissions", e))?;
+    let ir = lowered.map_err(|e| (if refused.get() { "permissions" } else { "lower" }, e))?;
+    if !tests {
+        gate(&ir).map_err(|e| ("permissions", e))?;
+    }
     let (bytes, host_ops) = almide_wasm::emit_program_with_ops(&ir).map_err(|e| ("emit", format!("{e:?}")))?;
     wasmparser::validate(&bytes).map_err(|e| ("validate", e.to_string()))?;
     Ok(RoutedWasm { bytes, host_ops: host_ops.iter().copied().collect() })

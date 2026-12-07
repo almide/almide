@@ -48,7 +48,7 @@ fn run_test(src: &str, leg: &str, env: &[(&str, &str)]) -> (i32, String) {
 /// The wasm leg in process: the test module `almide test --target wasm`
 /// renders, run on the embedded host; (exit code, stdout + stderr).
 fn run_wasm_leg(src: &str) -> (i32, String) {
-    let ir = almide::wasm_leg::lower_to_ir_tests_with_deps("case_test.almd", src, &[], None).expect("lower the test module");
+    let ir = almide::wasm_leg::lower_to_ir_tests_with_deps("case_test.almd", src, &[], None, &|_| Ok(())).expect("lower the test module");
     let (bytes, _ops) = almide_wasm::emit_program_with_ops(&ir).expect("emit the test module");
     let r = almide_wasm_run::run_wasm_unbounded(&bytes).expect("run on the embedded host");
     (r.exit, format!("{}{}", r.stdout, r.stderr))

@@ -319,20 +319,9 @@ pub(crate) fn install_for(file: &str) {
     }
 }
 
-pub(crate) fn wasm_judging_refusal(allow: Option<&[String]>) -> Option<String> {
-    let allow = allow?;
-    if ![PlaceKind::FsRead, PlaceKind::FsWrite].iter().any(|kind| place_guard::wasm_leg_holds(slot(*kind))) {
-        return None;
-    }
-    let granted = crate::project::allowed_effects(allow).unwrap_or_default();
-    if granted.contains(&Effect::FsRead) {
-        return None;
-    }
-    let whose = if super::stock_artifact() { "this module" } else { "a dependency" };
-    Some(format!(
-        "[permissions] fs: the file places of {whose} are judged in the program, where each call runs, and judging asks whether a name on the path is a link: [permissions].allow must hold \"{}\"",
-        Effect::FsRead
-    ))
+pub(crate) fn wasm_judge_grants() -> Vec<String> {
+    let judged_in_the_module = [PlaceKind::FsRead, PlaceKind::FsWrite].iter().any(|kind| place_guard::wasm_leg_holds(slot(*kind)));
+    if judged_in_the_module { vec![Effect::FsRead.name().to_string()] } else { Vec::new() }
 }
 
 #[cfg(test)]

@@ -655,13 +655,30 @@ fn run_mainless(file: &str, wasm_leg: bool, no_check: bool) {
 /// and the wasm test harness so both legs see one filesystem contract.
 ///
 /// Under `[permissions] fs` (`scope`), the preopens are exactly the granted
-/// roots instead (#4842: `--dir=/` turned the scope off on this route).
-pub(crate) fn wasmtime_fs_args(cmd: &mut Command, scope: Option<&[String]>) {
+/// roots instead (#4842: `--dir=/` turned the scope off on this route). A
+/// place listed for one kind only is opened when the other kind is not
+/// granted (`reads`, `writes`): the runtime opens a directory for both.
+pub(crate) fn wasmtime_fs_args(cmd: &mut Command, scope: Option<&[String]>, reads: bool, writes: bool) -> Result<(), String> {
+    use crate::project::{FS_SCOPE_EXCEPT, FS_SCOPE_READ, FS_SCOPE_WRITE};
     if let Some(roots) = scope {
-        for root in roots {
-            cmd.arg(format!("--dir={root}"));
+        if roots.iter().any(|root| root.starts_with(FS_SCOPE_EXCEPT)) {
+            return Err("a stock runtime judges no exception, so it cannot hold a [permissions.except] fs".to_string());
         }
-        return;
+        let one_kind_only = roots.iter().any(|root| root.starts_with(FS_SCOPE_READ) || root.starts_with(FS_SCOPE_WRITE));
+        if one_kind_only && reads && writes {
+            return Err("a stock runtime opens a directory for reading and writing alike, so it cannot hold a [permissions] fs that lists different places to read and to write when FS.read and FS.write are both granted".to_string());
+        }
+        for root in roots {
+            let (granted, dir) = match (root.strip_prefix(FS_SCOPE_READ), root.strip_prefix(FS_SCOPE_WRITE)) {
+                (Some(dir), _) => (reads, dir),
+                (_, Some(dir)) => (writes, dir),
+                _ => (true, root.as_str()),
+            };
+            if granted {
+                cmd.arg(format!("--dir={dir}"));
+            }
+        }
+        return Ok(());
     }
     if cfg!(windows) {
         cmd.arg("--dir=.");
@@ -680,6 +697,7 @@ pub(crate) fn wasmtime_fs_args(cmd: &mut Command, scope: Option<&[String]>) {
     } else {
         cmd.arg("--dir=/");
     }
+    Ok(())
 }
 
 /// The first function import of `bytes` outside the `almide.*` host contract
