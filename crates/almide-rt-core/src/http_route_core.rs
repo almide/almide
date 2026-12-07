@@ -609,9 +609,11 @@ fn http_tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
                 return Err(format!("TLS error: could not load the CA certificates {} names: {}", named.join(" / "), why));
             }
             roots.add_parsable_certificates(native.certs);
-            Ok(std::sync::Arc::new(
-                rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth(),
-            ))
+            // What the handshake offers is the table in http_kx_core.rs, not
+            // the TLS library's defaults.
+            https_client_config(roots)
+                .map(std::sync::Arc::new)
+                .map_err(|e| format!("TLS error: the client configuration was refused: {e}"))
         })
         .clone()
 }
