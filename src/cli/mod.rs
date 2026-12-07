@@ -53,6 +53,7 @@ mod native_target;
 mod native_extern_gate;
 pub(crate) mod grant_gate;
 pub(crate) mod place_gate;
+mod place_guard;
 pub(crate) use grant_gate::RunKind;
 mod grant;
 pub use grant::cmd_grant;
@@ -288,6 +289,17 @@ pub fn check_proc_allowlist(ir: &almide::ir::IrProgram, allow: &[String]) -> Res
 /// and `check` calls it directly. Each violation is printed as it is found.
 pub fn enforce_project_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project) -> Result<(), String> {
     enforce_project_permissions_as(ir, proj, run_kind())
+}
+
+pub(crate) fn guard_places(ir: &mut almide::ir::IrProgram, proj: &crate::project::Project) -> Result<(), String> {
+    guard_places_as(ir, proj, run_kind())
+}
+
+pub(crate) fn guard_places_as(ir: &mut almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
+    if !proj.is_judged() {
+        return Ok(());
+    }
+    place_guard::guard(ir, proj, kind)
 }
 
 pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {

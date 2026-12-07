@@ -5417,7 +5417,26 @@ effect fn remove(name: String) -> Result[Unit, String] = match __set_refusal(nam
 
 /// Every environment variable of this process, keyed and ordered by name.
 /// Holds secrets as plain values: read a credential by name with `env.secret` instead.
+@placed_by(__place_vars)
 effect fn vars() -> Map[String, String] = __vars_of(__environ())
+
+effect fn __place_vars(grant: String) -> Map[String, String] = __vars_of(__place_environ(grant))
+
+effect fn __place_environ(grant: String) -> List[String] = __environ() |> list.filter((entry) => __place_refusal(grant, "env.vars", __vars_step(entry).0) == "")
+
+fn __place_refusal(grant: String, call: String, name: String) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let section = (i: Int) => list.get(sections, i) ?? ""
+  let shown = call + "(\"" + string.__err_text(name) + "\"): `" + string.__err_text(name) + "`"
+  if __place_listed(section(2), name) then shown + " is excepted by [permissions.except] env"
+  else if not __place_admitted(section(1), name) then shown + " is not in [" + section(3) + "] env"
+  else if not __place_admitted(section(0), name) then shown + " is not in [permissions] env"
+  else ""
+}
+
+local fn __place_admitted(listed: String, name: String) -> Bool = listed == "*" or __place_listed(listed, name)
+
+local fn __place_listed(listed: String, name: String) -> Bool = listed != "" and (string.split(listed, "\u{1f}") |> list.contains(name))
 
 
 local fn __vars_of(entries: List[String]) -> Map[String, String] = entries |> list.filter((entry) => string.contains(entry, "=")) |> list.map(__vars_step) |> list.sort_by(__vars_name) |> map.from_list |> map.filter(__vars_kept)
@@ -5441,6 +5460,7 @@ local fn __vars_kept(entry: (String, String)) -> Bool = entry.1 != "\u{0}"
 
 
 @intrinsic("almide_rt_env___environ")
+@placed_by(__place_environ)
 effect fn __environ() -> List[String] = _
 
 /// Absolute current directory; err if unreadable.

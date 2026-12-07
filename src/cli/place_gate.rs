@@ -77,7 +77,7 @@ impl PlaceKind {
         }
     }
 
-    fn excepted(self, except: &Exceptions) -> &[String] {
+    pub fn excepted(self, except: &Exceptions) -> &[String] {
         match self {
             PlaceKind::FsRead | PlaceKind::FsWrite => &except.fs,
             PlaceKind::Net => &except.net,

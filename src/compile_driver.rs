@@ -305,6 +305,7 @@ pub(crate) fn optimize_gate_and_link(
     verify(ir)?;
     if let Some(proj) = proj {
         cli::enforce_project_permissions(ir, proj)?;
+        cli::guard_places(ir, proj)?;
     } else {
         almide_wasm_run::set_fs_scope(None);
     }
