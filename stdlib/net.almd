@@ -137,7 +137,12 @@ effect fn __tcp_listener_close(h: TcpListener) -> Result[Unit, String] = net.__o
 effect fn __udp_socket_close(h: UdpSocket) -> Result[Unit, String] = net.__os_udp_close(__udp(h))
 
 @category
-fn __place_refusal(grant: String, call: String, host: String) -> String = __place_refusal_at(grant, call, host, -1)
+fn __place_refusal(grant: String, call: String, host: String) -> String = __place_refusal_at(
+  grant,
+  call,
+  host,
+  -1,
+)
 
 @category
 fn __place_refusal_at(grant: String, call: String, host: String, port: Int) -> String = {
@@ -155,12 +160,19 @@ fn __place_with(grant: String, host: String) -> String = {
 }
 
 local fn __place_bare(host: String) -> String =
-  if string.starts_with(host, "[") and string.ends_with(host, "]") then string.slice(host, 1, string.len(host) - 1)
+  if string.starts_with(host, "[") and string.ends_with(host, "]") then string.slice(
+    host,
+    1,
+    string.len(host) - 1,
+  )
   else host
 
 local fn __place_host_text(host: String, i: Int) -> Bool =
   if i >= string.len(host) then true
-  else if not string.contains("abcdefghijklmnopqrstuvwxyz0123456789.-_:", string.slice(host, i, i + 1)) then false
+  else if not string.contains(
+    "abcdefghijklmnopqrstuvwxyz0123456789.-_:",
+    string.slice(host, i, i + 1),
+  ) then false
   else __place_host_text(host, i + 1)
 
 local fn __place_digits(text: String, i: Int) -> Bool =
@@ -172,15 +184,26 @@ local fn __place_judged(grant: String, shown: String, host: String, port: Int) -
   let sections = string.split(grant, "\u{1e}")
   let place = "`" + host + (if port < 0 then "" else ":" + int.to_string(port)) + "`"
   if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
-  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(sections, 3) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] net"
   else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
   else ""
 }
 
-local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(listed, host, port)
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(
+  listed,
+  host,
+  port,
+)
 
-local fn __place_listed(listed: String, host: String, port: Int) -> Bool =
-  listed != "" and __place_any(string.split(listed, "\u{1f}"), 0, host, port)
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool = listed != "" and __place_any(
+  string.split(listed, "\u{1f}"),
+  0,
+  host,
+  port,
+)
 
 local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
   if i >= list.len(entries) then false
@@ -197,9 +220,12 @@ local fn __place_entry(entry: String) -> (String, Int) =
   if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
     some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
     none => (entry, -1),
-  }
-  else match string.index_of(entry, ":") {
-    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(entry, 0, colon), __place_port(string.slice(entry, colon, string.len(entry))))
+  } else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(
+      entry,
+      0,
+      colon,
+    ), __place_port(string.slice(entry, colon, string.len(entry))))
     else (entry, -1),
     none => (entry, -1),
   }

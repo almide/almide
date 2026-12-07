@@ -442,7 +442,10 @@ local fn __place_authority(url: String) -> (String, Int) = match string.index_of
   none => ("", -2),
   some(i) => {
     let default = __place_scheme_port(string.to_lower(string.slice(url, 0, i)))
-    let authority = __place_cut(__place_cut(__place_cut(string.slice(url, i + 3, string.len(url)), "/"), "?"), "#")
+    let authority = __place_cut(
+      __place_cut(__place_cut(string.slice(url, i + 3, string.len(url)), "/"), "?"),
+      "#",
+    )
     let (host, port) = __place_entry(string.to_lower(authority))
     if default < 0 or host == "" or port == -2 or not __place_host_text(host, 0) then ("", -2)
     else if string.contains(host, ":") and not string.starts_with(authority, "[") then ("", -2)
@@ -465,7 +468,10 @@ local fn __place_cut(s: String, stop: String) -> String = match string.index_of(
 
 local fn __place_host_text(host: String, i: Int) -> Bool =
   if i >= string.len(host) then true
-  else if not string.contains("abcdefghijklmnopqrstuvwxyz0123456789.-_:", string.slice(host, i, i + 1)) then false
+  else if not string.contains(
+    "abcdefghijklmnopqrstuvwxyz0123456789.-_:",
+    string.slice(host, i, i + 1),
+  ) then false
   else __place_host_text(host, i + 1)
 
 local fn __place_digits(text: String, i: Int) -> Bool =
@@ -477,15 +483,26 @@ local fn __place_judged(grant: String, shown: String, host: String, port: Int) -
   let sections = string.split(grant, "\u{1e}")
   let place = "`" + host + ":" + int.to_string(port) + "`"
   if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
-  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(sections, 3) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] net"
   else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
   else ""
 }
 
-local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(listed, host, port)
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(
+  listed,
+  host,
+  port,
+)
 
-local fn __place_listed(listed: String, host: String, port: Int) -> Bool =
-  listed != "" and __place_any(string.split(listed, "\u{1f}"), 0, host, port)
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool = listed != "" and __place_any(
+  string.split(listed, "\u{1f}"),
+  0,
+  host,
+  port,
+)
 
 local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
   if i >= list.len(entries) then false
@@ -501,16 +518,22 @@ local fn __place_entry(entry: String) -> (String, Int) =
   if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
     some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
     none => ("", -2),
-  }
-  else match string.index_of(entry, ":") {
-    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(entry, 0, colon), __place_port(string.slice(entry, colon, string.len(entry))))
+  } else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(
+      entry,
+      0,
+      colon,
+    ), __place_port(string.slice(entry, colon, string.len(entry))))
     else (entry, -1),
     none => (entry, -1),
   }
 
 local fn __place_port(tail: String) -> Int =
   if tail == "" then -1
-  else if string.starts_with(tail, ":") and __place_digits(string.slice(tail, 1, string.len(tail)), 0) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
+  else if string.starts_with(tail, ":") and __place_digits(
+    string.slice(tail, 1, string.len(tail)),
+    0,
+  ) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
   else -2
 
 /// Never blocks: none while running, then the result.

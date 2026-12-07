@@ -12,7 +12,7 @@
 import env
 
 /// Path metadata; modified is Unix seconds.
-type FileStat ={ size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
 
 // The whole-file readers (read_text / read_bytes / read_lines and
 // their _if_exists twins) read a REGULAR file of at most
@@ -398,23 +398,41 @@ effect fn root_remove(root: FsRoot, path: String) -> Result[Unit, String] = __ro
 
 @place_judge(fs_path)
 @category("FS.read")
-local effect fn __place_refusal(grant: String, call: String, path: String) -> String =
-  __place_judged(grant, call, path, path, ["."])!
+local effect fn __place_refusal(grant: String, call: String, path: String) -> String = __place_judged(
+  grant,
+  call,
+  path,
+  path,
+  ["."],
+)!
 
 @place_judge(fs_path, cwd)
 @category("FS.read", "Env.read")
-local effect fn __place_refusal_cwd(grant: String, call: String, path: String) -> String =
-  __place_judged_cwd(grant, call, path, path)!
+local effect fn __place_refusal_cwd(grant: String, call: String, path: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  path,
+  path,
+)!
 
 @place_judge(fs_glob)
 @category("FS.read")
-local effect fn __place_refusal_glob(grant: String, call: String, pattern: String) -> String =
-  __place_judged(grant, call, pattern, __place_glob_base(pattern), ["."])!
+local effect fn __place_refusal_glob(grant: String, call: String, pattern: String) -> String = __place_judged(
+  grant,
+  call,
+  pattern,
+  __place_glob_base(pattern),
+  ["."],
+)!
 
 @place_judge(fs_glob, cwd)
 @category("FS.read", "Env.read")
-local effect fn __place_refusal_glob_cwd(grant: String, call: String, pattern: String) -> String =
-  __place_judged_cwd(grant, call, pattern, __place_glob_base(pattern))!
+local effect fn __place_refusal_glob_cwd(grant: String, call: String, pattern: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  pattern,
+  __place_glob_base(pattern),
+)!
 
 @place_judge(fs_temp)
 @category("FS.read", "Env.read")
@@ -446,13 +464,22 @@ local effect fn __place_refusal_rooted_cwd(grant: String, call: String, root: Fs
 
 @place_judge(fs_root)
 @category("FS.read")
-local effect fn __place_refusal_root_at(grant: String, call: String, at: String) -> String =
-  __place_judged(grant, call, __place_root_shown(at), __place_root_path(at), ["."])!
+local effect fn __place_refusal_root_at(grant: String, call: String, at: String) -> String = __place_judged(
+  grant,
+  call,
+  __place_root_shown(at),
+  __place_root_path(at),
+  ["."],
+)!
 
 @place_judge(fs_root, cwd)
 @category("FS.read", "Env.read")
-local effect fn __place_refusal_root_at_cwd(grant: String, call: String, at: String) -> String =
-  __place_judged_cwd(grant, call, __place_root_shown(at), __place_root_path(at))!
+local effect fn __place_refusal_root_at_cwd(grant: String, call: String, at: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  __place_root_shown(at),
+  __place_root_path(at),
+)!
 
 local fn __place_root_shown(at: String) -> String = list.get(string.split(at, "\u{0}"), 1) ?? ""
 
@@ -466,8 +493,7 @@ local fn __place_root_path(at: String) -> String = {
 local fn __place_head(call: String, shown: String) -> String = call + "(\"" + shown + "\"): `" + shown + "` "
 
 local fn __place_glob_base(pattern: String) -> String = {
-  let plain = string.split(pattern, "/")
-    |> list.take_while((seg) => not (string.contains(seg, "*") or string.contains(seg, "?") or string.contains(seg, "[")))
+  let plain = string.split(pattern, "/") |> list.take_while((seg) => not (string.contains(seg, "*") or string.contains(seg, "?") or string.contains(seg, "[")))
   let base = list.join(plain, "/")
   if base != "" then base
   else if string.starts_with(pattern, "/") then "/"
@@ -477,8 +503,14 @@ local fn __place_glob_base(pattern: String) -> String = {
 @category("FS.read", "Env.read")
 local effect fn __place_judged_cwd(grant: String, call: String, shown: String, path: String) -> String = match env.cwd() {
   err(_) => __place_head(call, shown) + "cannot be placed: the working directory cannot be read",
-  ok(cwd) => if string.starts_with(cwd, "/") and not string.contains(cwd, "\\") then __place_judged(grant, call, shown, path, ["/"] + __place_names(cwd))!
-    else __place_head(call, shown) + "cannot be placed: the working directory is not written with `/`",
+  ok(cwd) => if string.starts_with(cwd, "/") and not string.contains(cwd, "\\") then __place_judged(
+    grant,
+    call,
+    shown,
+    path,
+    ["/"] + __place_names(cwd),
+  )!
+  else __place_head(call, shown) + "cannot be placed: the working directory is not written with `/`",
 }
 
 @category("FS.read")
@@ -489,7 +521,13 @@ local effect fn __place_judged(grant: String, call: String, shown: String, path:
   match __place_of(base, path) {
     err(why) => head + why,
     ok(at) => {
-      let own = __place_side(head, "[" + (list.get(parts, 3) ?? "permissions") + "] " + kind, list.get(parts, 1) ?? "*", base, at)!
+      let own = __place_side(
+        head,
+        "[" + (list.get(parts, 3) ?? "permissions") + "] " + kind,
+        list.get(parts, 1) ?? "*",
+        base,
+        at,
+      )!
       if own != "" then own
       else __place_side(head, "[permissions] " + kind, list.get(parts, 0) ?? "*", base, at)!
     },
@@ -502,7 +540,8 @@ local fn __place_of(base: List[String], path: String) -> Result[List[String], St
   else ok(__place_entry(base, path))
 
 local fn __place_entry(base: List[String], path: String) -> List[String] = {
-  let from: List[String] = if string.starts_with(path, "/") then ["/"] else base
+  let from: List[String] = if string.starts_with(path, "/") then ["/"]
+  else base
   __place_stack(from, string.split(path, "/"))
 }
 
@@ -511,26 +550,30 @@ local fn __place_text(names: List[String]) -> String = match list.get(names, 0) 
   _ => list.join(names, "/"),
 }
 
-local fn __place_names(path: String) -> List[String] =
-  string.split(path, "/") |> list.filter((seg) => seg != "")
+local fn __place_names(path: String) -> List[String] = string.split(path, "/") |> list.filter((seg) => seg != "")
 
 local fn __place_steps_back(segs: List[String]) -> Bool = {
-  let state = segs |> list.fold(0, (seen, seg) => match seg {
-    "" => seen,
-    "." => seen,
-    ".." => if seen == 0 then 0 else 2,
-    _ => if seen == 2 then 2 else 1,
-  })
+  let state = segs |> list.fold(
+    0,
+    (seen, seg) => match seg {
+      "" => seen,
+      "." => seen,
+      ".." => if seen == 0 then 0 else 2,
+      _ => if seen == 2 then 2 else 1,
+    },
+  )
   state == 2
 }
 
-local fn __place_stack(base: List[String], segs: List[String]) -> List[String] =
-  segs |> list.fold(base, (stack, seg) => match seg {
+local fn __place_stack(base: List[String], segs: List[String]) -> List[String] = segs |> list.fold(
+  base,
+  (stack, seg) => match seg {
     "" => stack,
     "." => stack,
     ".." => __place_up(stack),
     _ => stack + [seg],
-  })
+  },
+)
 
 local fn __place_up(stack: List[String]) -> List[String] =
   if list.len(stack) > 1 then list.take(stack, list.len(stack) - 1)
@@ -544,9 +587,7 @@ local fn __place_up(stack: List[String]) -> List[String] =
 local effect fn __place_side(head: String, table: String, items: String, base: List[String], at: List[String]) -> String =
   if items == "*" then ""
   else {
-    let dirs = string.split(items, "\u{1f}")
-      |> list.filter((entry) => entry != "")
-      |> list.map((entry) => __place_entry(base, entry))
+    let dirs = string.split(items, "\u{1f}") |> list.filter((entry) => entry != "") |> list.map((entry) => __place_entry(base, entry))
     match dirs |> list.find((dir) => list.take(at, list.len(dir)) == dir) {
       none => head + "is not in " + table,
       some(dir) => {
