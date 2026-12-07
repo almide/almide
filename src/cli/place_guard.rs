@@ -12,6 +12,7 @@ const ITEM: &str = "\u{1f}";
 const SECTION: &str = "\u{1e}";
 const TWIN: &str = "placed_by";
 const REFUSAL: &str = "__place_refusal";
+const REFUSAL_WITH: &str = "__place_refusal_at";
 
 struct Judged {
     mark: &'static str,
@@ -20,7 +21,11 @@ struct Judged {
     literal_is_final: bool,
 }
 
-const JUDGED: &[Judged] = &[Judged { mark: "env_name", kind: PlaceKind::Env, module: "env", literal_is_final: true }];
+const JUDGED: &[Judged] = &[
+    Judged { mark: "env_name", kind: PlaceKind::Env, module: "env", literal_is_final: true },
+    Judged { mark: "net_url", kind: PlaceKind::Net, module: "http", literal_is_final: false },
+    Judged { mark: "net_host", kind: PlaceKind::Net, module: "net", literal_is_final: false },
+];
 
 fn slot(kind: PlaceKind) -> usize {
     PlaceKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
@@ -50,28 +55,40 @@ fn grants(program: &Places, own: Option<&(String, Places)>, except: &Exceptions)
 
 fn calls() -> HashMap<(almide::intern::Sym, almide::intern::Sym), Vec<CallGuard>> {
     let mut out: HashMap<_, Vec<CallGuard>> = HashMap::new();
+    let arg = |at: Option<&Option<CommandAt>>| match at {
+        Some(Some(CommandAt::Arg(i))) => Some(*i),
+        _ => None,
+    };
     for judged in JUDGED {
-        let guard = |at: Option<usize>, twin: Option<&String>| CallGuard {
+        let guard = |at: Option<usize>, also: Option<usize>, twin: Option<&String>| CallGuard {
             kind: slot(judged.kind),
             shown: judged.kind.shown().to_string(),
             at,
+            also,
             twin: twin.map(|t| sym(t)),
-            judge: (sym(judged.module), sym(REFUSAL)),
+            judge: (sym(judged.module), sym(if also.is_some() { REFUSAL_WITH } else { REFUSAL })),
             literal_is_final: judged.literal_is_final,
         };
-        for ((module, func), at) in marked(judged.mark, 0) {
-            let at = match at {
-                Some(CommandAt::Arg(i)) => Some(*i),
-                _ => None,
-            };
-            out.entry((sym(module), sym(func))).or_default().push(guard(at, None));
+        for (key, at) in marked(judged.mark, 0) {
+            let also = arg(marked(judged.mark, 1).get(key));
+            out.entry((sym(&key.0), sym(&key.1))).or_default().push(guard(arg(Some(at)), also, None));
         }
-        for ((module, func), twin) in attributed(TWIN) {
-            let kinds = almide::ir::effect::stdlib_call_effect(module, func);
-            if kinds.iter().any(|e| PlaceKind::of(*e) == Some(judged.kind)) {
-                out.insert((sym(module), sym(func)), vec![guard(None, Some(twin))]);
-            }
-        }
+    }
+    for ((module, func), twin) in attributed(TWIN) {
+        let kinds = almide::ir::effect::stdlib_call_effect(module, func);
+        let Some(judged) = JUDGED.iter().find(|j| kinds.iter().any(|e| PlaceKind::of(*e) == Some(j.kind))) else { continue };
+        out.insert(
+            (sym(module), sym(func)),
+            vec![CallGuard {
+                kind: slot(judged.kind),
+                shown: judged.kind.shown().to_string(),
+                at: None,
+                also: None,
+                twin: Some(sym(twin)),
+                judge: (sym(judged.module), sym(REFUSAL)),
+                literal_is_final: judged.literal_is_final,
+            }],
+        );
     }
     out
 }

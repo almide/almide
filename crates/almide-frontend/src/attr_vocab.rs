@@ -122,6 +122,7 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "fs_path",
     "env_name",
     "net_host",
+    "net_url",
     "placed_by",
     "fs_glob",
     "fs_temp",

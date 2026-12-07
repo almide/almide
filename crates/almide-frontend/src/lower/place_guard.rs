@@ -11,6 +11,7 @@ pub struct CallGuard {
     pub kind: usize,
     pub shown: String,
     pub at: Option<usize>,
+    pub also: Option<usize>,
     pub twin: Option<Sym>,
     pub judge: (Sym, Sym),
     pub literal_is_final: bool,
@@ -125,7 +126,8 @@ impl<'a> Guard<'a> {
             return;
         };
         let mut stmts: Vec<IrStmt> = Vec::new();
-        for arg in args.iter_mut().take(at + 1) {
+        let last = guard.also.map_or(at, |also| also.max(at));
+        for arg in args.iter_mut().take(last + 1) {
             if matches!(arg.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitBool { .. }) {
                 continue;
             }
@@ -135,10 +137,11 @@ impl<'a> Guard<'a> {
             stmts.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty: arg_ty.clone(), value }, span: None });
         }
         let Some(place) = args.get(at).cloned() else { return };
+        let also = guard.also.and_then(|also| args.get(also).cloned());
         let judged = expr(
             IrExprKind::Call {
                 target: CallTarget::Module { module: guard.judge.0, func: guard.judge.1, def_id: None },
-                args: vec![text(grant, span), text(callee, span), place],
+                args: [text(grant, span), text(callee, span), place].into_iter().chain(also).collect(),
                 type_args: vec![],
             },
             Ty::String,

@@ -472,3 +472,97 @@ fn a_dependency_reads_only_the_names_on_its_own_list_when_it_runs() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+struct Served {
+    port: u16,
+    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+fn serve() -> Served {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = hits.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut buf = [0u8; 2048];
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(300)));
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nserved");
+        }
+    });
+    Served { port, hits }
+}
+
+const FETCHES: &str = "import env\nimport http\nimport net\n\neffect fn main() -> Unit = {\n  for url in env.args() {\n    let got = match http.get(url) {\n      ok(body) => body,\n      err(e) => \"refused: \" + e,\n    }\n    println(got)\n  }\n}\n";
+
+const CONNECTS: &str = "import env\nimport net\nimport io\n\neffect fn main() -> Unit = {\n  let args = env.args()\n  let host = list.get(args, 0) ?? \"\"\n  for text in list.drop(args, 1) {\n    let port = int.parse(text) ?? 0\n    let got = match net.tcp_connect(host, port) {\n      ok(s) => {\n        let _ = io.close(s)\n        \"connected\"\n      },\n      err(e) => \"refused: \" + e,\n    }\n    println(got)\n  }\n}\n";
+
+fn runs(dir: &Path, root: &Path, target: &[&str], program_args: &[String]) -> String {
+    let mut args: Vec<&str> = vec!["run", "src/main.almd"];
+    args.extend_from_slice(target);
+    args.push("--");
+    args.extend(program_args.iter().map(String::as_str));
+    let o = almide(dir, root, &args);
+    assert!(o.status.success(), "`almide {}`:\n{}", args.join(" "), text(&o));
+    String::from_utf8_lossy(&o.stdout).to_string()
+}
+
+#[test]
+fn a_host_computed_when_the_program_runs_is_judged_before_anything_is_sent() {
+    let root = scratch("d9-net");
+    let (listed, other) = (serve(), serve());
+    let hits = |s: &Served| s.hits.load(std::sync::atomic::Ordering::SeqCst);
+    let manifest = format!("\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"Net.fetch\"]\nenv = []\nnet = [\"127.0.0.1:{}\"]\n", listed.port);
+    let dir = app(&root, &[], &manifest, FETCHES);
+    let urls = vec![
+        format!("http://127.0.0.1:{}/a", listed.port),
+        format!("http://127.0.0.1:{}/a", other.port),
+        format!("http://127.0.0.1:{}@127.0.0.1:{}/a", listed.port, other.port),
+        format!("http://127.0.0.1:{}\\@127.0.0.1:{}/a", listed.port, other.port),
+        format!("HTTP://127.0.0.1:{}/a", other.port),
+        format!("http://localhost:{}/a", other.port),
+        format!("http://127.0.0.1:{}#@127.0.0.1:{}/a", other.port, listed.port),
+        format!("http://127.0.0.1:{}", other.port),
+    ];
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let (before_listed, before_other) = (hits(&listed), hits(&other));
+        let out = runs(&dir, &root, target, &urls);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), urls.len(), "{target:?}:\n{out}");
+        assert_eq!(lines[0], "served", "{target:?}:\n{out}");
+        for (line, url) in lines.iter().zip(&urls).skip(1) {
+            assert!(line.starts_with("refused: http.get("), "{target:?} reached `{url}`:\n{out}");
+            assert!(line.contains("[permissions] net"), "{target:?} `{url}`:\n{out}");
+        }
+        assert_eq!(hits(&other), before_other, "{target:?}: the host outside the list was connected to:\n{out}");
+        assert_eq!(hits(&listed), before_listed + 1, "{target:?}:\n{out}");
+    }
+    let dir = app(&root, &[], &manifest, CONNECTS);
+    let ports = vec!["127.0.0.1".to_string(), listed.port.to_string(), other.port.to_string()];
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let before_other = hits(&other);
+        let out = runs(&dir, &root, target, &ports);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.first(), Some(&"connected"), "{target:?}:\n{out}");
+        assert!(lines.get(1).is_some_and(|l| l.starts_with("refused: net.tcp_connect(") && l.contains("is not in [permissions] net")), "{target:?}:\n{out}");
+        assert_eq!(hits(&other), before_other, "{target:?}: the port outside the list was connected to:\n{out}");
+    }
+    let excepted = format!(
+        "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"Net.fetch\"]\nenv = []\nnet = [\"*\"]\n\n[permissions.except]\nnet = [\"127.0.0.1:{}\"]\n",
+        other.port
+    );
+    let dir = app(&root, &[], &excepted, FETCHES);
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let before_other = hits(&other);
+        let out = runs(&dir, &root, target, &urls[..2]);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.first(), Some(&"served"), "{target:?}:\n{out}");
+        assert!(lines.get(1).is_some_and(|l| l.contains("is excepted by [permissions.except] net")), "{target:?}:\n{out}");
+        assert_eq!(hits(&other), before_other, "{target:?}: the excepted host was connected to:\n{out}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

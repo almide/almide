@@ -95,14 +95,14 @@ pub(crate) struct PlaceUse {
     pub line: Option<usize>,
 }
 
-const MARKS: &[(&str, usize)] = &[("fs_path", 0), ("fs_path", 1), ("env_name", 0), ("net_host", 0), ("spawns_process", 0)];
+const MARKS: &[(&str, usize)] = &[("fs_path", 0), ("fs_path", 1), ("env_name", 0), ("net_host", 0), ("net_url", 0), ("spawns_process", 0)];
 
 const SIGNAL_COMMAND: &str = "kill";
 
 fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
     match mark {
         "env_name" => vec![PlaceKind::Env],
-        "net_host" => vec![PlaceKind::Net],
+        "net_host" | "net_url" => vec![PlaceKind::Net],
         "spawns_process" => vec![PlaceKind::Proc],
         _ => {
             let effects = almide::ir::effect::stdlib_call_effect(module, func);

@@ -5420,18 +5420,19 @@ effect fn remove(name: String) -> Result[Unit, String] = match __set_refusal(nam
 @placed_by(__place_vars)
 effect fn vars() -> Map[String, String] = __vars_of(__environ())
 
-effect fn __place_vars(grant: String) -> Map[String, String] = __vars_of(__place_environ(grant))
+effect fn __place_vars(grant: String) -> Map[String, String] = __vars_of(__place_kept(grant, __environ()))
 
-effect fn __place_environ(grant: String) -> List[String] = __environ() |> list.filter((entry) => __place_refusal(grant, "env.vars", __vars_step(entry).0) == "")
+effect fn __place_environ(grant: String) -> List[String] = __place_kept(grant, __environ())
+
+local fn __place_kept(grant: String, entries: List[String]) -> List[String] = entries |> list.filter((entry) => __place_refusal(grant, "env.vars", __vars_step(entry).0) == "")
 
 @category
 fn __place_refusal(grant: String, call: String, name: String) -> String = {
   let sections = string.split(grant, "\u{1e}")
-  let section = (i: Int) => list.get(sections, i) ?? ""
   let shown = call + "(\"" + string.__err_text(name) + "\"): `" + string.__err_text(name) + "`"
-  if __place_listed(section(2), name) then shown + " is excepted by [permissions.except] env"
-  else if not __place_admitted(section(1), name) then shown + " is not in [" + section(3) + "] env"
-  else if not __place_admitted(section(0), name) then shown + " is not in [permissions] env"
+  if __place_listed(list.get(sections, 2) ?? "", name) then shown + " is excepted by [permissions.except] env"
+  else if not __place_admitted(list.get(sections, 1) ?? "", name) then shown + " is not in [" + (list.get(sections, 3) ?? "") + "] env"
+  else if not __place_admitted(list.get(sections, 0) ?? "", name) then shown + " is not in [permissions] env"
   else ""
 }
 
@@ -10383,7 +10384,7 @@ fn __safe_html_media_type(h: SafeHtml) -> String = "text/html; charset=utf-8"
 
 fn __safe_html_to_bytes(h: SafeHtml) -> Bytes = bytes.from_string(to_string(h))
 "##;
-pub const SRC_HTTP: &str = r#"
+pub const SRC_HTTP: &str = r##"
 
 
 
@@ -10719,7 +10720,7 @@ fn query_params(req: HttpRequest) -> Result[List[(String, String)], String] = ma
 
 /// Body even for a 404; err only on transport.
 @intrinsic("almide_http_get")
-@net_host(url)
+@net_url(url)
 effect fn get(url: String) -> Result[String, String] = _
 
 /// Reply body for any method; any status is ok.
@@ -10733,16 +10734,17 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
 
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
-@net_host(url)
+@net_url(url)
 effect fn __request(method: String, url: String, body: String, flat: List[String]) -> Result[String, String] = _
 
 /// Whole reply, 404 included; redirects not followed.
 @intrinsic("almide_http_get_response")
-@net_host(url)
+@net_url(url)
 effect fn get_response(url: String) -> Result[HttpResponse, String] = _
 
 /// Sends req to the URL its target names; the whole reply, any status; redirects not followed.
 @category("Net.fetch")
+@placed_by(__place_send)
 effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__request_response(
   http.method(req),
   http.path(req),
@@ -10754,7 +10756,7 @@ effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__reques
 
 @intrinsic("almide_http_request_response")
 @borrow_ref(flat)
-@net_host(url)
+@net_url(url)
 effect fn __request_response(method: String, url: String, body: Bytes, flat: List[String]) -> Result[HttpResponse, String] = _
 
 
@@ -10778,6 +10780,7 @@ type HttpLimits = { total_ms: Int, idle_ms: Int }
 
 /// Begins sending req; returns at once with a handle.
 @category("Net.fetch")
+@placed_by(__place_start)
 effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String] = __call_start(
   http.method(req),
   http.path(req),
@@ -10789,8 +10792,103 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
 
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
-@net_host(url)
+@net_url(url)
 effect fn __call_start(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = _
+
+effect fn __place_send(grant: String, req: HttpRequest) -> Result[HttpResponse, String] = {
+  let refusal = __place_refusal(grant, "http.send", http.path(req))
+  if refusal == "" then send(req)
+  else err(refusal)
+}
+
+effect fn __place_start(grant: String, req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String] = {
+  let refusal = __place_refusal(grant, "http.start", http.path(req))
+  if refusal == "" then start(req, limits)
+  else err(refusal)
+}
+
+@category
+fn __place_refusal(grant: String, call: String, url: String) -> String = {
+  let shown = call + "(\"" + string.__err_text(url) + "\")"
+  let (host, port) = __place_authority(url)
+  if host == "" then shown + ": the url is not one [permissions] net can read: write scheme://host[:port]/… with no user part"
+  else __place_judged(grant, shown, host, port)
+}
+
+local fn __place_authority(url: String) -> (String, Int) = match string.index_of(url, "://") {
+  none => ("", -2),
+  some(i) => {
+    let default = __place_scheme_port(string.to_lower(string.slice(url, 0, i)))
+    let authority = __place_cut(__place_cut(__place_cut(string.slice(url, i + 3, string.len(url)), "/"), "?"), "#")
+    let (host, port) = __place_entry(string.to_lower(authority))
+    if default < 0 or host == "" or port == -2 or not __place_host_text(host, 0) then ("", -2)
+    else if string.contains(host, ":") and not string.starts_with(authority, "[") then ("", -2)
+    else (host, if port == -1 then default else port)
+  },
+}
+
+local fn __place_scheme_port(scheme: String) -> Int = match scheme {
+  "https" => 443,
+  "wss" => 443,
+  "http" => 80,
+  "ws" => 80,
+  _ => -1,
+}
+
+local fn __place_cut(s: String, stop: String) -> String = match string.index_of(s, stop) {
+  some(i) => string.slice(s, 0, i),
+  none => s,
+}
+
+local fn __place_host_text(host: String, i: Int) -> Bool =
+  if i >= string.len(host) then true
+  else if not string.contains("abcdefghijklmnopqrstuvwxyz0123456789.-_:", string.slice(host, i, i + 1)) then false
+  else __place_host_text(host, i + 1)
+
+local fn __place_digits(text: String, i: Int) -> Bool =
+  if i >= string.len(text) then text != ""
+  else if not string.contains("0123456789", string.slice(text, i, i + 1)) then false
+  else __place_digits(text, i + 1)
+
+local fn __place_judged(grant: String, shown: String, host: String, port: Int) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let place = "`" + host + ":" + int.to_string(port) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(sections, 3) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
+  else ""
+}
+
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(listed, host, port)
+
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool =
+  listed != "" and __place_any(string.split(listed, "\u{1f}"), 0, host, port)
+
+local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
+  if i >= list.len(entries) then false
+  else if __place_covers(list.get(entries, i) ?? "", host, port) then true
+  else __place_any(entries, i + 1, host, port)
+
+local fn __place_covers(entry: String, host: String, port: Int) -> Bool = {
+  let (named, at) = __place_entry(string.to_lower(entry))
+  named == host and at != -2 and (at == -1 or at == port)
+}
+
+local fn __place_entry(entry: String) -> (String, Int) =
+  if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
+    some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
+    none => ("", -2),
+  }
+  else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(entry, 0, colon), __place_port(string.slice(entry, colon, string.len(entry))))
+    else (entry, -1),
+    none => (entry, -1),
+  }
+
+local fn __place_port(tail: String) -> Int =
+  if tail == "" then -1
+  else if string.starts_with(tail, ":") and __place_digits(string.slice(tail, 1, string.len(tail)), 0) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
+  else -2
 
 /// Never blocks: none while running, then the result.
 @intrinsic("almide_http_call_poll")
@@ -11199,7 +11297,7 @@ fn decode_json[T: Decode](req: HttpRequest) -> Result[T, HttpResponse] = match j
   },
   err(e) => err(http.response(400, "Bad Request: the body is not JSON (" + e + ")")),
 }
-"#;
+"##;
 pub const SRC_HTTP_CALL: &str = r#"
 
 
@@ -29724,6 +29822,72 @@ effect fn __tcp_listener_close(h: TcpListener) -> Result[Unit, String] = net.__o
 
 effect fn __udp_socket_close(h: UdpSocket) -> Result[Unit, String] = net.__os_udp_close(__udp(h))
 
+@category
+fn __place_refusal(grant: String, call: String, host: String) -> String = __place_refusal_at(grant, call, host, -1)
+
+@category
+fn __place_refusal_at(grant: String, call: String, host: String, port: Int) -> String = {
+  let named = string.to_lower(__place_bare(host))
+  let shown = call + "(\"" + string.__err_text(host) + "\"" + (if port < 0 then "" else ", " + int.to_string(port)) + ")"
+  if named == "" or not __place_host_text(named, 0) then shown + ": the host is not one [permissions] net can read: write a name or an address"
+  else __place_judged(grant, shown, named, port)
+}
+
+local fn __place_bare(host: String) -> String =
+  if string.starts_with(host, "[") and string.ends_with(host, "]") then string.slice(host, 1, string.len(host) - 1)
+  else host
+
+local fn __place_host_text(host: String, i: Int) -> Bool =
+  if i >= string.len(host) then true
+  else if not string.contains("abcdefghijklmnopqrstuvwxyz0123456789.-_:", string.slice(host, i, i + 1)) then false
+  else __place_host_text(host, i + 1)
+
+local fn __place_digits(text: String, i: Int) -> Bool =
+  if i >= string.len(text) then text != ""
+  else if not string.contains("0123456789", string.slice(text, i, i + 1)) then false
+  else __place_digits(text, i + 1)
+
+local fn __place_judged(grant: String, shown: String, host: String, port: Int) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let place = "`" + host + (if port < 0 then "" else ":" + int.to_string(port)) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(sections, 3) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
+  else ""
+}
+
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(listed, host, port)
+
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool =
+  listed != "" and __place_any(string.split(listed, "\u{1f}"), 0, host, port)
+
+local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
+  if i >= list.len(entries) then false
+  else if __place_covers(list.get(entries, i) ?? "", host, port) then true
+  else __place_any(entries, i + 1, host, port)
+
+local fn __place_covers(entry: String, host: String, port: Int) -> Bool = {
+  let lower = string.to_lower(entry)
+  let (named, at) = __place_entry(lower)
+  named == host and at != -2 and (at == -1 or port < 0 or at == port)
+}
+
+local fn __place_entry(entry: String) -> (String, Int) =
+  if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
+    some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
+    none => (entry, -1),
+  }
+  else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(entry, 0, colon), __place_port(string.slice(entry, colon, string.len(entry))))
+    else (entry, -1),
+    none => (entry, -1),
+  }
+
+local fn __place_port(tail: String) -> Int =
+  if string.starts_with(tail, ":") and __place_digits(string.slice(tail, 1, string.len(tail)), 0) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
+  else if tail == "" then -1
+  else -2
+
 local fn __tcp(s: TcpStream) -> Int = match s {
   TcpStream(n) => n
 }
@@ -29814,7 +29978,7 @@ local fn __zero_run(gs: List[Int], i: Int, cs: Int, cl: Int, bs: Int, bl: Int) -
 
 @intrinsic("almide_rt_net___os_tcp_connect")
 @category("Net.fetch")
-@net_host(host)
+@net_host(host, port)
 effect fn __os_tcp_connect(host: String, port: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_read")
@@ -29861,7 +30025,7 @@ effect fn __os_udp_bind(host: String, port: Int) -> Result[Int, String] = _
 effect fn __os_udp_local_port(sock: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_udp_send_to")
-@net_host(host)
+@net_host(host, port)
 effect fn __os_udp_send_to(sock: Int, data: Bytes, host: String, port: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_udp_recv_from")
