@@ -112,7 +112,7 @@
 | [ALS-I4](./implementation.md#als-i4-コンパイルコストの予算) | コンパイルコストの予算 | C-440 |
 | [ALS-I5](./implementation.md#als-i5-不完全な証明書のビルドは既定で拒否される) | 不完全な証明書のビルドは既定で拒否される | C-462, C-463, C-464 |
 
-## runtime.md — 21 section(s)
+## runtime.md — 23 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -137,6 +137,8 @@
 | [ALS-R19](./runtime.md#als-r19-場所の例外) | 場所の例外 | C-481 |
 | [ALS-R20](./runtime.md#als-r20-置き場の一覧) | 置き場の一覧 | C-482 |
 | [ALS-R21](./runtime.md#als-r21-ほかのホスト向けに作った-wasm-モジュールの場所) | ほかのホスト向けに作った wasm モジュールの場所 | C-483 |
+| [ALS-R22](./runtime.md#als-r22-permissions-を書かないプロジェクト) | `[permissions]` を書かないプロジェクト | C-484 |
+| [ALS-R23](./runtime.md#als-r23-許可は届くものとちょうど同じ) | 許可は届くものとちょうど同じ | C-485 |
 
 ## semantics.md — 15 section(s)
 
@@ -205,4 +207,4 @@
 | [ALS-T30](./text-and-numbers.md#als-t30-testingassert_aborts-—-子で走る-abort-表明) | testing.assert_aborts — 子で走る abort 表明 | C-384 |
 | [ALS-T31](./text-and-numbers.md#als-t31-hmac-と定数時間比較) | HMAC と定数時間比較 | C-422, C-423 |
 
-152 sections across 11 chapters.
+154 sections across 11 chapters.
