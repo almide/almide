@@ -167,6 +167,10 @@ fn option_arms(arms: &[IrMatchArm]) -> Option<(SomeBind, IrExpr, IrExpr)> {
     }
 }
 
+fn never_returns(d: &IrExpr) -> bool {
+    d.ty == Ty::Never || matches!(&d.kind, IrExprKind::Call { target, .. } if crate::emitter::diverge::is_diverging_call(target))
+}
+
 /// The `(b, pos, w)` of a room op call (`front_desugar::BYTES_ROOM`).
 fn room_op_args(cond: &IrExpr) -> Option<(IrExpr, IrExpr, IrExpr)> {
     let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &cond.kind else { return None };
@@ -215,6 +219,7 @@ impl Rewriter<'_> {
         }
         if let Use::Or(d) = &usage
             && Some(&d.ty) != option_payload(&call.ty)
+            && !never_returns(d)
         {
             return false;
         }
