@@ -202,8 +202,12 @@ impl Emitter<'_> {
                 None => None,
             },
             IrExprKind::IndexAccess { object, .. } if object.ty == Ty::Bytes => Some((0, 255)),
+            IrExprKind::Block { expr: Some(tail), .. } => self.range128(tail),
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } if module.as_str() == "int" => {
                 self.bit_range(func.as_str(), args)
+            }
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } if module.as_str() == "bytes" => {
+                self.read_range(func.as_str(), args)
             }
             IrExprKind::BinOp { op, left, right } => {
                 let (a, b) = self.range128(left)?;
@@ -264,7 +268,7 @@ impl Emitter<'_> {
             }
             "bshr" => {
                 let k = by?;
-                let (lo, hi) = self.range128(a)?;
+                let (lo, hi) = self.range128(a).unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
                 Some((lo >> k, hi >> k))
             }
             "bshl" => {
@@ -274,6 +278,17 @@ impl Emitter<'_> {
             }
             _ => None,
         }
+    }
+
+    fn read_range(&self, func: &str, args: &[IrExpr]) -> Option<(i128, i128)> {
+        let (span, fallback) = match args {
+            [_, _] if !func.contains('#') => return crate::bytes_rw::read_span(func),
+            [_, _, d] if func == crate::emit::front_desugar::BYTES_GET_OR => ((0, 255), d),
+            [_, _, _, d] => (crate::bytes_rw::read_span(func.strip_suffix(crate::bytes::READ_OR_SUFFIX)?)?, d),
+            _ => return None,
+        };
+        let (lo, hi) = self.range128(fallback)?;
+        Some((span.0.min(lo), span.1.max(hi)))
     }
 
     /// `e` is provably `>= 0`.

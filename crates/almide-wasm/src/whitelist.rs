@@ -167,7 +167,7 @@ pub(crate) const BYTES_FAMILY_SUM: &[&str] = &[
     // ffi_bridge.almd (ADR-0031): the three `local` raw operations under
     // `ffi`'s Region checks — the address of a Bytes data region
     // (handle+12 = OUR PAYLOAD, NULL for an empty buffer, the 2026-08-10 fuzz
-    // doctrine) and load8/store8 copies at base + off. They run only after
+    // doctrine) and load64/store64 copies with a load8/store8 tail at base + off. They run only after
     // `ffi.read` / `ffi.write` checked the region's bounds and permission.
     "ffi_address", "ffi_load", "ffi_store",
     // http_response.almd (audited 2026-08-25): PURE Almide over the

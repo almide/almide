@@ -328,3 +328,42 @@ fn a_floor_made_in_an_inner_block_ends_with_the_block() {
     let seen = scan_loops(&source);
     assert_eq!(seen.limit_tests, 1, "{seen:?}");
 }
+
+#[test]
+fn a_guard_that_leaves_with_the_buffer_keeps_its_floor() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let none = InLoops { length_reads: 0, limit_tests: 0, span_tests: 0 };
+    assert_eq!(scan_loops(&floored(32, "  guard n >= 0 else -2\n", MASKED)), none);
+    let inside = format!("{MASKED_READ}    guard h != 5 else -2\n");
+    assert_eq!(scan_loops(&floored(32, "", &inside)), none);
+    let reassigned = format!("{MASKED_READ}    guard h != 5 else {{\n      b = bytes.zeros(2)\n      -2\n    }}\n");
+    let seen = scan_loops(&floored(32, "", &reassigned));
+    assert!(seen.limit_tests + seen.length_reads >= 1, "{seen:?}");
+}
+
+#[test]
+fn a_read_of_known_width_places_the_index_it_feeds() {
+    if !tool_available() {
+        eprintln!("skip: almide binary unavailable");
+        return;
+    }
+    let none = InLoops { length_reads: 0, limit_tests: 0, span_tests: 0 };
+    let chained = |first: &str| format!("    let k = {first}\n    h = h + (bytes.get(b, k) ?? -3)\n");
+    let byte = chained("bytes.get(b, int.band(p, 31)) ?? 0");
+    assert_eq!(scan_loops(&floored(256, "", &byte)), none);
+    assert_eq!(scan_loops(&floored(255, "", &byte)).limit_tests, 1);
+    let wide = chained("bytes.get_u16_le(b, int.band(p, 30)) ?? 0");
+    assert_eq!(scan_loops(&floored(65536, "", &wide)), none);
+    assert_eq!(scan_loops(&floored(65535, "", &wide)).limit_tests, 1);
+    let signed = chained("bytes.get_i16_le(b, int.band(p, 30)) ?? 0");
+    assert_eq!(scan_loops(&floored(65536, "", &signed)).limit_tests, 1);
+    let fallback = chained("bytes.get(b, int.band(p, 31)) ?? 300");
+    assert_eq!(scan_loops(&floored(300, "", &fallback)).limit_tests, 1);
+    assert_eq!(scan_loops(&floored(301, "", &fallback)), none);
+    let shifted = "    h = h + (bytes.get(b, 2048 + int.bshr(h, 53)) ?? -3)\n";
+    assert_eq!(scan_loops(&floored(3072, "", shifted)), none);
+    assert_eq!(scan_loops(&floored(3071, "", shifted)).limit_tests, 1);
+}

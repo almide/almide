@@ -6019,10 +6019,23 @@ fn ffi_address(b: Bytes) -> Handle = {
   if prim.load32(h + 4) == 0 then prim.int_to_ptr(0) else prim.int_to_ptr(h + 12)
 }
 
-fn __ffi_copy(dst: Int, src: Int, n: Int, i: Int) -> Int = if i >= n then 0
-else {
-  prim.store8(dst + i, prim.load8(src + i))
-  __ffi_copy(dst, src, n, i + 1)
+fn __ffi_copy(dst: Int, src: Int, n: Int) -> Unit = {
+  var i = 0
+  while i + 32 <= n {
+    prim.store64(dst + i, prim.load64(src + i))
+    prim.store64(dst + i + 8, prim.load64(src + i + 8))
+    prim.store64(dst + i + 16, prim.load64(src + i + 16))
+    prim.store64(dst + i + 24, prim.load64(src + i + 24))
+    i = i + 32
+  }
+  while i + 8 <= n {
+    prim.store64(dst + i, prim.load64(src + i))
+    i = i + 8
+  }
+  while i < n {
+    prim.store8(dst + i, prim.load8(src + i))
+    i = i + 1
+  }
 }
 
 @implements("ffi.__load")
@@ -6032,7 +6045,7 @@ fn ffi_load(base: Handle, off: Int, n: Int) -> Bytes = {
   else {
     let out = prim.alloc_bytes(n)
     let oh = prim.handle(out)
-    let _c = __ffi_copy(oh + 12, src + off, n, 0)
+    __ffi_copy(oh + 12, src + off, n)
     out
   }
 }
@@ -6042,8 +6055,7 @@ fn ffi_store(base: Handle, off: Int, b: Bytes) -> Unit = {
   let dst = prim.ptr_to_int(base)
   let h = prim.handle(b)
   let n = if dst == 0 then 0 else prim.load32(h + 4)
-  let _c = __ffi_copy(dst + off, h + 12, n, 0)
-  ()
+  __ffi_copy(dst + off, h + 12, n)
 }
 "#;
 pub const SRC_FLOAT: &str = r#"
