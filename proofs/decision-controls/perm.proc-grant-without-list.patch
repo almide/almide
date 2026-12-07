@@ -1,14 +1,14 @@
-# Negative control of perm.proc-grant-without-list (proofs/decision-sites.toml): granting Proc with no proc list is a warning under --profile critical too
-# control_test: tests/decision_batch1a_test.rs::novel_proc_granted_without_a_list_is_refused_under_critical
+# Negative control of perm.proc-grant-without-list (proofs/decision-sites.toml): `proc = ["*"]` under a granted Proc passes --profile critical
+# control_test: tests/decision_batch1a_test.rs::novel_proc_granted_for_every_command_is_refused_under_critical
 diff --git a/src/cli/mod.rs b/src/cli/mod.rs
 --- a/src/cli/mod.rs
 +++ b/src/cli/mod.rs
-@@ -168,7 +168,7 @@
-          any command, and a started command can reach every other capability"
-     ));
-     err("  hint: list the commands it may start — `proc = [\"git\"]` under [permissions] (ADR-0025)");
--    if refuse {
-+    if false && refuse {
-         return Err("`Proc` granted without a `proc` list under --profile critical".to_string());
+@@ -185,7 +185,7 @@ pub(crate) fn epoch15_category_note(
+ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(), String> {
+     let Some(allow) = &proj.permissions else { return Ok(()) };
+     let Ok(allowed) = crate::project::allowed_effects(allow) else { return Ok(()) };
+-    if !allowed.contains(&almide::ir::effect::Effect::Proc) || !every_command(proj.proc_allow.as_deref()) {
++    if true || !allowed.contains(&almide::ir::effect::Effect::Proc) || !every_command(proj.proc_allow.as_deref()) {
+         return Ok(());
      }
-     Ok(())
+     err("error: [permissions] proc = [\"*\"] lets the program start any command, and a started command can reach every other capability");

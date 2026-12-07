@@ -301,6 +301,7 @@ carriers = [
 "Commands::Upgrade" = "n.a.: the toolchain rows (toolchain.selfupdate-attestation) cover it"
 "Commands::Update" = "n.a.: dependency management; the supply-chain rows (trust.*, deps.*) cover it on their own cells"
 "Commands::Trust" = "n.a.: edits [trust] owners"
+"Commands::Grant" = "check: judges the project as `check` does and writes the lines its refusals propose into almide.toml (ADR-0041 D4); it produces and runs no code"
 "Commands::Tool" = "n.a.: the Install subcommand is mapped on its own row"
 "Commands::TestRunCompile" = "test: internal leg of `almide test` (the batched harness compile)"
 "Commands::Test" = "test"
@@ -532,24 +533,24 @@ stamp = "ceae3afc9d 2026-11-20"
 
 [[site]]
 id = "perm.proc-grant-without-list"
-at = "src/cli/mod.rs::proc_grant_without_list"
+at = "src/cli/mod.rs::proc_grant_of_every_command"
 items = [
-  "src/cli/mod.rs::proc_grant_without_list",
+  "src/cli/mod.rs::proc_grant_of_every_command",
 ]
 keys = []
-decides = "allow grants Proc with no proc list: warning on every route, error under --profile critical"
+decides = "allow grants Proc and `proc = [\"*\"]` names every command: error under --profile critical. A granted Proc with no proc list is no longer this row's: the place gate refuses it on every route (ADR-0041 D2, cli/place_gate.rs::judge), where it was a warning"
 from = "declaration"
 unknown = "n.a."
 unknown_note = "an allow list with an unknown name returns Ok here (mod.rs:161) — refused by allowed_effects elsewhere"
 routes = { check = "runs (refuse only with --profile critical)", check_json = "skipped: check --json --profile critical never calls it #4815", check_effects = "skipped: #4815", run = "runs (warning)", build = "runs (warning)", test = "runs (warning)", bench = "runs (warning)", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.", mcp = "skipped: #4815", emit = "runs (warning)" }
-tests = ["tests/proc_category_test.rs::proc_without_a_command_list_warns_and_critical_refuses_it", "tests/decision_batch1a_test.rs::novel_proc_granted_without_a_list_is_refused_under_critical"]
+tests = ["tests/proc_category_test.rs::proc_without_a_command_list_is_refused_and_critical_refuses_every_command", "tests/decision_batch1a_test.rs::novel_proc_granted_for_every_command_is_refused_under_critical"]
 control_note = "NONE"
 issues = [4815]
 status = "UNSTAMPED"
 reasons = ["c2: unknown = n.a.: the decision has no unknown-item axis (it reads the set allowed_effects grants and whether `proc` is written, mod.rs:159-175); the judge requires `refuse`, so stamping needs a ruling (an n.a.-by-shape exception)"]
 note = "#4815 closed: check --json refuses under --profile critical (check.rs:397-398). The novel test's novel item is only the listed command (the control)."
-novel = "tests/decision_batch1a_test.rs::novel_proc_granted_without_a_list_is_refused_under_critical"
-control_test = "tests/decision_batch1a_test.rs::novel_proc_granted_without_a_list_is_refused_under_critical"
+novel = "tests/decision_batch1a_test.rs::novel_proc_granted_for_every_command_is_refused_under_critical"
+control_test = "tests/decision_batch1a_test.rs::novel_proc_granted_for_every_command_is_refused_under_critical"
 control_patch = "proofs/decision-controls/perm.proc-grant-without-list.patch"
 
 [[site]]
@@ -599,24 +600,24 @@ control_extra_seen = "24d171630f 2026-11-26 ds-2: base green, patched red (scrip
 
 [[site]]
 id = "effect.foreign-top"
-at = "crates/almide-codegen/src/pass_effect_inference.rs::declared_direct_effects"
+at = "crates/almide-codegen/src/pass_effect_inference.rs::foreign_code"
 items = [
-  "crates/almide-codegen/src/pass_effect_inference.rs::declared_direct_effects",
+  "crates/almide-codegen/src/pass_effect_inference.rs::foreign_code",
 ]
 keys = []
-decides = "an @extern fn, and an @inline_rust fn outside the stdlib, carries every category (⊤)"
+decides = "an @extern fn, and an @inline_rust fn outside the stdlib, is its package's foreign code: reaching it needs that package in `native`, and no list of kinds grants it (ADR-0041 D7; it carried every category before)"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "@extern and @inline_rust are declarations (pass_effect_inference.rs:53-58). `in_stdlib` (is_stdlib_module, :68-70) is the stdlib's own module by identity: no versioned_name (every dependency carries one) and a stdlib module name, which `import` always resolves to the bundled stdlib, never to a user file (resolve.rs:241-249). A new foreign-body attribute would have to be added to the compiler (an unknown attribute is E053, attr_vocab.rs:179)"
 routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: the LSP produces and runs no code and judges no capability (observed 2026-11-20, route matrix ds-2: the probe is not refused there)", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
-tests = ["crates/almide-codegen/src/pass_effect_inference.rs::an_extern_fn_is_every_category", "crates/almide-codegen/src/pass_effect_inference.rs::an_inline_rust_fn_outside_the_stdlib_is_every_category", "tests/inline_rust_authority_test.rs::a_granted_template_is_every_capability", "tests/effect_permissions_test.rs::a_plain_fn_extern_is_every_category", "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_every_category"]
+tests = ["crates/almide-codegen/src/pass_effect_inference.rs::an_extern_fn_is_its_packages_native_code", "crates/almide-codegen/src/pass_effect_inference.rs::an_inline_rust_fn_outside_the_stdlib_is_its_packages_native_code", "tests/inline_rust_authority_test.rs::an_ungranted_dependency_template_is_native_code", "tests/effect_permissions_test.rs::an_extern_fn_is_native_code_and_no_list_of_kinds_grants_it", "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants"]
 control_note = "security-by-construction.md row 17 (inline Rust): dropping the effect rule fails inline_rust_authority_test (exit 101)"
 issues = [4815]
 status = "STAMPED"
 reasons = []
 note = "#4815 closed (check --json / --effects run the whole-program gate). `from` reclassified mixed:declaration+name -> declaration: the stdlib test is module identity, not spelling — a judgment, confirm."
-novel = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_every_category"
-control_test = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_every_category"
+novel = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants"
+control_test = "tests/decision_batch1a_test.rs::novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants"
 control_patch = "proofs/decision-controls/effect.foreign-top.patch"
 probe = "tests/decision-probes/effect.foreign-top"
 control_seen = "ca8423c6b1 2026-11-20 ds-2: base green, patched red (scripts/run-decision-controls.sh); probe observed on every route inside and outside the project"
@@ -1365,9 +1366,10 @@ at = "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_admits"
 items = [
   "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_admits",
   "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused",
+  "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused_as",
 ]
 keys = [
-  "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused::S2::PermissionDenied",
+  "crates/almide-rt-core/src/fs_scoped_core.rs::fs_scoped_refused_as::S2::PermissionDenied",
 ]
 decides = "whether a run-time path, resolved by the OS (longest existing prefix, symlinks and .. resolved, rest lexical), lands under a granted root; predicates answer false, others the refusal"
 from = "reach"
