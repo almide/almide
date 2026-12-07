@@ -1117,7 +1117,6 @@ pub fn check_manifest(path: &Path, content: &str) -> Result<(), String> {
     let manifest = read_manifest(path, content)?;
     refuse_unknown_keys(path, content, &manifest)?;
     manifest.permission_list(path, content, "proc")?;
-    manifest.permission_list(path, content, "fs")?;
     manifest.trust_owners(path, content)?;
     manifest.target_native_deps(path, content)?;
     manifest.dependencies(path, content)?;
@@ -1858,27 +1857,11 @@ fn list_text(items: &[String]) -> String {
     format!("[{}]", items.iter().map(|i| toml_quoted(i)).collect::<Vec<_>>().join(", "))
 }
 
-fn with_list_added(content: &str, spans: &toml::de::DeTable<'_>, table: &[String], key: &str, items: &[String]) -> Option<(String, Vec<String>)> {
-    let mut at = Some(spans);
-    for segment in table {
-        at = at.and_then(|t| spanned_entry(t, segment)).and_then(|v| v.get_ref().as_table());
-    }
-    let written = at.and_then(|t| spanned_entry(t, key));
-    if let Some(list) = written {
-        let have: Vec<String> = list.get_ref().as_array()?.into_iter().filter_map(|v| v.get_ref().as_str().map(str::to_string)).collect();
-        let missing: Vec<String> = items.iter().filter(|i| !have.contains(i)).cloned().collect();
-        if missing.is_empty() {
-            return Some((content.to_string(), missing));
-        }
-        let span = list.span();
-        let text = &content[span.start..span.end];
-        let close = span.start + text.rfind(']')?;
-        let before = content[span.start + 1..close].trim_end();
-        let added = missing.iter().map(|i| toml_quoted(i)).collect::<Vec<_>>().join(", ");
-        let insert = if have.is_empty() || before.ends_with(',') { added } else { format!(", {added}") };
-        return Some((format!("{}{}{}", &content[..close], insert, &content[close..]), missing));
-    }
-    let line = format!("{key} = {}\n", list_text(items));
+fn table_at<'a, 'i>(spans: &'a toml::de::DeTable<'i>, table: &[String]) -> Option<&'a toml::de::DeTable<'i>> {
+    table.iter().try_fold(spans, |t, segment| spanned_entry(t, segment)?.get_ref().as_table())
+}
+
+fn section_end(content: &str, table: &[String]) -> Option<usize> {
     let mut offset = 0;
     for text in content.split_inclusive('\n') {
         offset += text.len();
@@ -1890,22 +1873,83 @@ fn with_list_added(content: &str, spans: &toml::de::DeTable<'_>, table: &[String
                 }
                 offset += following.len();
             }
-            let nl = if content[..offset].ends_with('\n') { "" } else { "\n" };
-            return Some((format!("{}{nl}{line}{}", &content[..offset], &content[offset..]), items.to_vec()));
+            return Some(offset);
         }
     }
-    let sep = if content.ends_with('\n') || content.is_empty() { "" } else { "\n" };
-    Some((format!("{content}{sep}\n[{}]\n{line}", table_header(table)), items.to_vec()))
+    None
 }
 
-pub fn add_to_manifest_list(path: &Path, table: &[String], key: &str, items: &[String]) -> Result<Vec<String>, String> {
+fn with_key_added(content: &str, spans: &toml::de::DeTable<'_>, table: &[String], entry: &str) -> Option<String> {
+    if let Some(offset) = section_end(content, table) {
+        let nl = if content[..offset].ends_with('\n') { "" } else { "\n" };
+        return Some(format!("{}{nl}{entry}\n{}", &content[..offset], &content[offset..]));
+    }
+    if table_at(spans, table).is_some() {
+        let (last, parents) = table.split_last()?;
+        let span = spanned_entry(table_at(spans, parents)?, last)?.span();
+        let text = &content[span.start..span.end];
+        if !text.starts_with('{') {
+            return None;
+        }
+        let close = span.start + text.rfind('}')?;
+        let before = content[span.start + 1..close].trim_end();
+        let insert = if before.is_empty() || before.ends_with(',') { format!(" {entry} ") } else { format!(", {entry} ") };
+        let keep = span.start + 1 + before.len();
+        return Some(format!("{}{}{}", &content[..keep], insert, &content[close..]));
+    }
+    let sep = if content.ends_with('\n') || content.is_empty() { "" } else { "\n" };
+    Some(format!("{content}{sep}\n[{}]\n{entry}\n", table_header(table)))
+}
+
+fn with_leaf_added(content: &str, spans: &toml::de::DeTable<'_>, table: &[String], leaf: &str, items: &[String]) -> Option<(String, Vec<String>)> {
+    let Some(list) = table_at(spans, table).and_then(|t| spanned_entry(t, leaf)) else {
+        let entry = format!("{leaf} = {}", list_text(items));
+        return with_key_added(content, spans, table, &entry).map(|edited| (edited, items.to_vec()));
+    };
+    let have: Vec<String> = list.get_ref().as_array()?.into_iter().filter_map(|v| v.get_ref().as_str().map(str::to_string)).collect();
+    let missing: Vec<String> = items.iter().filter(|i| !have.contains(i)).cloned().collect();
+    if missing.is_empty() {
+        return Some((content.to_string(), missing));
+    }
+    let span = list.span();
+    let text = &content[span.start..span.end];
+    let close = span.start + text.rfind(']')?;
+    let before = content[span.start + 1..close].trim_end();
+    let added = missing.iter().map(|i| toml_quoted(i)).collect::<Vec<_>>().join(", ");
+    let insert = if have.is_empty() || before.ends_with(',') { added } else { format!(", {added}") };
+    Some((format!("{}{}{}", &content[..close], insert, &content[close..]), missing))
+}
+
+fn with_list_added(content: &str, spans: &toml::de::DeTable<'_>, table: &[String], key: &[&str], items: &[String]) -> Option<(String, Vec<String>)> {
+    match key {
+        [leaf] => with_leaf_added(content, spans, table, leaf, items),
+        [inner, leaf] => match table_at(spans, table).and_then(|t| spanned_entry(t, inner)) {
+            Some(held) if held.get_ref().as_table().is_some() => {
+                let nested: Vec<String> = table.iter().cloned().chain([inner.to_string()]).collect();
+                with_leaf_added(content, spans, &nested, leaf, items)
+            }
+            Some(_) => None,
+            None => with_key_added(content, spans, table, &list_entry(key, items)).map(|edited| (edited, items.to_vec())),
+        },
+        _ => None,
+    }
+}
+
+fn list_entry(key: &[&str], items: &[String]) -> String {
+    match key {
+        [inner, leaf] => format!("{inner} = {{ {leaf} = {} }}", list_text(items)),
+        _ => format!("{} = {}", key.join("."), list_text(items)),
+    }
+}
+
+pub fn add_to_manifest_list(path: &Path, table: &[String], key: &[&str], items: &[String]) -> Result<Vec<String>, String> {
     let content = read_project_file(path)?;
     let by_hand = || {
         format!(
-            "{}: cannot write this automatically\n  hint: write it by hand:\n    [{}]\n    {key} = {}",
+            "{}: cannot write this automatically\n  hint: write it by hand:\n    [{}]\n    {}",
             path.display(),
             table_header(table),
-            list_text(items)
+            list_entry(key, items)
         )
     };
     let manifest = read_manifest(path, &content)?;

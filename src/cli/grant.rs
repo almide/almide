@@ -92,7 +92,7 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
                     err(&format!("{}: would write [{header}] {key} = {items:?}", manifest.display()));
                     continue;
                 }
-                match crate::project::add_to_manifest_list(manifest, &w.table, key, items) {
+                match crate::project::add_to_manifest_list(manifest, &w.table, &[key], items) {
                     Ok(added) if added.is_empty() => {}
                     Ok(added) => err(&format!("{}: [{header}] {key} gained {added:?}", manifest.display())),
                     Err(e) => {
@@ -116,8 +116,8 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
                     err(&format!("{}: would write [{header}] {}", manifest.display(), kind.line(items)));
                     continue;
                 }
-                let table: Vec<String> = w.table.iter().cloned().chain(kind.table().iter().map(|s| s.to_string())).collect();
-                match crate::project::add_to_manifest_list(manifest, &table, kind.key(), items) {
+                let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
+                match crate::project::add_to_manifest_list(manifest, &w.table, &key, items) {
                     Ok(added) if added.is_empty() => {}
                     Ok(added) => err(&format!("{}: [{header}] {} gained {added:?}", manifest.display(), kind.shown())),
                     Err(e) => {

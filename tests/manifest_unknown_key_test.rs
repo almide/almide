@@ -68,9 +68,9 @@ fn parsed(tag: &str, text: &str) -> String {
     // per tag; only what the keys say is compared.
     let grants: Vec<_> = p.package_grants.iter().map(|g| (&g.entry, &g.allow, &g.native, &g.places)).collect();
     format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         p.package, p.dependencies, p.permissions, p.proc_allow, p.fs_allow, p.native_grants, p.trust_owners, p.media_grants, p.native_deps, grants, p.test_allow,
-        p.places, p.except
+        p.places, p.except, p.test_places
     )
     .replace(&dir.display().to_string(), "<dir>")
 }

@@ -339,7 +339,7 @@ fn a_kind_that_has_a_place_is_refused_without_its_place() {
     let o = almide(&dir, &root, &["grant"]);
     assert!(o.status.success(), "{}", text(&o));
     let written = std::fs::read_to_string(dir.join("almide.toml")).unwrap();
-    assert!(written.contains("env = [\"HOME\"]") && written.contains("[permissions.fs]\nread = [\"data/in.txt\"]"), "{written}");
+    assert!(written.contains("env = [\"HOME\"]") && written.contains("fs = { read = [\"data/in.txt\"] }"), "{written}");
     assert!(!written.contains('*'), "{written}");
     runs_on_both_targets(&dir, &root, "0\n");
     let _ = std::fs::remove_dir_all(&root);
