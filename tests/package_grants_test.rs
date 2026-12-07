@@ -458,17 +458,17 @@ fn a_name_computed_when_the_program_runs_is_judged_when_it_is_used() {
 #[test]
 fn a_dependency_reads_only_the_names_on_its_own_list_when_it_runs() {
     let root = scratch("d9-env-dep");
-    package(&root, "conf", &[], "import env\n\neffect fn read(name: String) -> String = env.get(name) ?? \"none\"\n\neffect fn all() -> Map[String, String] = env.vars()!\n");
-    let main = "import conf\nimport env\n\neffect fn main() -> Unit = {\n  let names = env.args()\n  let listed = list.get(names, 0) ?? \"\"\n  let other = list.get(names, 1) ?? \"\"\n  println(\"dep=${conf.read(listed)!},${conf.read(other)!}\")\n  println(\"dep-all=${map.contains(conf.all()!, other)}\")\n  println(\"app=${env.get(other) ?? \"none\"}\")\n}\n";
+    package(&root, "conf", &[], "import env\n\neffect fn read(name: String) -> String = env.get(name) ?? \"none\"\n\neffect fn seen() -> Int = map.len(env.vars()!)\n");
+    let main = "import conf\nimport env\n\neffect fn main() -> Unit = {\n  let names = env.args()\n  let listed = list.get(names, 0) ?? \"\"\n  let other = list.get(names, 1) ?? \"\"\n  println(\"dep=${conf.read(listed)!},${conf.read(other)!}\")\n  println(\"dep-all=${conf.seen()!}\")\n  println(\"app=${env.get(other) ?? \"none\"}\")\n}\n";
     let narrow_dep = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = [\"*\"]\n\n[permissions.of.conf]\nallow = [\"Env.read\"]\nenv = [\"ADR0041_LISTED\"]\n";
     let dir = app(&root, &["conf"], narrow_dep, main);
     for out in both_runs(&dir, &root) {
-        assert_eq!(out, "dep=listed-value,none\ndep-all=false\napp=held-back-value\n");
+        assert_eq!(out, "dep=listed-value,none\ndep-all=1\napp=held-back-value\n");
     }
     let narrow_app = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = [\"ADR0041_LISTED\"]\n\n[permissions.of.conf]\nallow = [\"Env.read\"]\nenv = [\"*\"]\n";
     let dir = app(&root, &["conf"], narrow_app, main);
     for out in both_runs(&dir, &root) {
-        assert_eq!(out, "dep=listed-value,none\ndep-all=false\napp=none\n");
+        assert_eq!(out, "dep=listed-value,none\ndep-all=1\napp=none\n");
     }
     let _ = std::fs::remove_dir_all(&root);
 }
