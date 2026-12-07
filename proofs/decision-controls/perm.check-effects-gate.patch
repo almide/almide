@@ -1,15 +1,14 @@
 # Negative control of perm.check-effects-gate (proofs/decision-sites.toml): check --effects skips the whole-program gate and judges the entry's own fns alone again (#4815)
 # control_test: tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls
 diff --git a/src/cli/check.rs b/src/cli/check.rs
-index 302c2202ac..39391ca52f 100644
 --- a/src/cli/check.rs
 +++ b/src/cli/check.rs
-@@ -683,7 +683,7 @@ pub fn cmd_check_effects(file: &str) {
-         if proj.permissions.is_some() || proj.proc_allow.is_some() {
+@@ -700,7 +700,7 @@ pub fn cmd_check_effects(file: &str) {
+         if proj.is_judged() {
              let whole = whole
                  .unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
--            if super::enforce_project_permissions(&whole, &proj).is_err() {
-+            if false && super::enforce_project_permissions(&whole, &proj).is_err() {
+-            if super::enforce_project_permissions_as(&whole, &proj, super::run_kind_of_entry(file)).is_err() {
++            if false && super::enforce_project_permissions_as(&whole, &proj, super::run_kind_of_entry(file)).is_err() {
                  std::process::exit(1);
              }
          }
