@@ -74,29 +74,65 @@ pub fn fs_scope_resolve_parts(path: &str) -> Option<(std::path::PathBuf, Option<
             Ok(_) => None,
         }
     });
-    let mut k = comps.len();
-    while k > 0 {
-        let prefix: PathBuf = comps[..k].iter().collect();
-        if let Ok(mut out) = std::fs::canonicalize(&prefix) {
-            for c in &comps[k..] {
-                match c {
-                    Component::CurDir => {}
-                    Component::ParentDir => {
-                        out.pop();
-                    }
-                    other => {
-                        out.push(other.as_os_str());
-                        if std::fs::symlink_metadata(&out).is_ok_and(|m| m.file_type().is_symlink()) {
-                            return None;
-                        }
+    let (k, mut out) = fs_scope_longest_resolved(&comps)?;
+    let mut missing = 0usize;
+    for c in &comps[k..] {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+                missing = missing.saturating_sub(1);
+            }
+            other => {
+                out.push(other.as_os_str());
+                if missing > 0 {
+                    missing += 1;
+                } else {
+                    match std::fs::symlink_metadata(&out) {
+                        Ok(m) if m.file_type().is_symlink() => return None,
+                        Ok(_) => {}
+                        Err(_) => missing = 1,
                     }
                 }
             }
-            return Some((out, dotdot));
         }
-        k -= 1;
     }
-    None
+    Some((out, dotdot))
+}
+
+fn fs_scope_longest_resolved(comps: &[std::path::Component<'_>]) -> Option<(usize, std::path::PathBuf)> {
+    let resolved = |k: usize| std::fs::canonicalize(comps[..k].iter().collect::<std::path::PathBuf>()).ok();
+    let top = comps.len();
+    if top == 0 {
+        return None;
+    }
+    if !cfg!(unix) {
+        return (1..=top).rev().find_map(|k| resolved(k).map(|out| (k, out)));
+    }
+    let mut fails = top + 1;
+    let mut back = 0usize;
+    let (mut holds, mut out) = loop {
+        let k = top.saturating_sub(back).max(1);
+        match resolved(k) {
+            Some(out) => break (k, out),
+            None if k == 1 => return None,
+            None => {
+                fails = k;
+                back = back * 2 + 1;
+            }
+        }
+    };
+    while fails - holds > 1 {
+        let mid = holds + (fails - holds) / 2;
+        match resolved(mid) {
+            Some(found) => {
+                holds = mid;
+                out = found;
+            }
+            None => fails = mid,
+        }
+    }
+    Some((holds, out))
 }
 
 /// Whether `path` lands under one of `roots` (each from [`fs_scope_root`]).
