@@ -1046,6 +1046,101 @@ fn a_store_a_package_names_is_in_its_list_and_the_list_names_nothing_else() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+const ON_EVERY_ROUTE: &str = r#"import env
+
+effect fn read(name: String) -> String = env.get(name) ?? "none"
+
+effect fn main() -> Unit = {
+  let names = env.args()
+  println(read(list.get(names, 0) ?? "")!)
+  println(read(list.get(names, 1) ?? "")!)
+}
+
+test "a name the list lacks reads as unset in a test run" {
+  let other = list.join(["ADR0041", "HELD", "BACK"], "_")
+  assert_eq(read("ADR0041_LISTED")!, "listed-value")
+  assert_eq(read(other)!, "none")
+}
+"#;
+
+#[test]
+fn every_route_that_makes_a_program_holds_the_place_lists() {
+    let root = scratch("routes");
+    let permissions = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\"]\nenv = [\"ADR0041_LISTED\"]\n";
+    let dir = app(&root, &[], permissions, ON_EVERY_ROUTE);
+    let held = "listed-value\nnone\n";
+    let names = ["ADR0041_LISTED", "ADR0041_HELD_BACK"];
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let mut args = vec!["run", "src/main.almd"];
+        args.extend_from_slice(target);
+        args.push("--");
+        args.extend(names);
+        let o = almide_with(&dir, &root, &HELD, &args);
+        assert!(o.status.success(), "`almide {}`:\n{}", args.join(" "), text(&o));
+        assert_eq!(String::from_utf8_lossy(&o.stdout), held, "`almide {}`", args.join(" "));
+        let mut args = vec!["test", "src/main.almd"];
+        args.extend_from_slice(target);
+        let o = almide_with(&dir, &root, &HELD, &args);
+        assert!(o.status.success(), "`almide {}` read a name outside the list:\n{}", args.join(" "), text(&o));
+    }
+    let built = root.join("held-bin");
+    let o = almide(&dir, &root, &["build", "src/main.almd", "-o", built.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", text(&o));
+    let o = Command::new(&built).args(names).envs(HELD).current_dir(&dir).output().expect("run the built program");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), held, "the built program:\n{}", text(&o));
+    let module = root.join("held.wasm");
+    let o = almide(&dir, &root, &["build", "src/main.almd", "--target", "wasm", "-o", module.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", text(&o));
+    if wasmtime_available() {
+        let o = Command::new("wasmtime")
+            .arg("run")
+            .args(HELD.iter().map(|(k, v)| format!("--env={k}={v}")))
+            .arg(&module)
+            .args(names)
+            .current_dir(&dir)
+            .output()
+            .expect("spawn wasmtime");
+        assert_eq!(String::from_utf8_lossy(&o.stdout), held, "the module on a stock runtime:\n{}", text(&o));
+    } else {
+        eprintln!("SKIP the stock runtime leg: wasmtime is not on PATH");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+const ALMAI: &str ="import env\nimport http\n\neffect fn ask(url: String, key: String) -> String = {\n  let token = env.get(key) ?? \"\"\n  match http.get(url) {\n    ok(body) => body + token,\n    err(e) => \"err \" + e,\n  }\n}\n";
+const USES_ALMAI: &str = "import almai\n\neffect fn main() -> Unit = println(almai.ask(\"http://127.0.0.1:9/\", \"AI_KEY\")!)\n";
+
+#[test]
+fn the_command_proposes_the_places_a_dependency_states_and_never_every_place() {
+    let root = scratch("d17");
+    package(&root, "almai", &[], ALMAI);
+    let stated = "[package]\nname = \"almai\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"Net.fetch\", \"Env.read\"]\nnet = [\"api.example.com:443\", \"*\"]\nenv = [\"AI_KEY\"]\n";
+    write(root.join("almai/almide.toml"), stated);
+    let permissions = "\n[permissions]\nallow = [\"IO.stdout\", \"Net.fetch\", \"Env.read\"]\nnet = [\"*\"]\nenv = [\"*\"]\n";
+    let dir = app(&root, &["almai"], permissions, USES_ALMAI);
+    let manifest = dir.join("almide.toml");
+    let o = almide(&dir, &root, &["grant"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("as stated by `almai` in its own almide.toml"), "{}", text(&o));
+    let written = std::fs::read_to_string(&manifest).unwrap();
+    let table = written.split("[permissions.of.almai]").nth(1).unwrap_or_else(|| panic!("no table for the dependency:\n{written}"));
+    assert!(table.contains("\"Net.fetch\"") && table.contains("\"Env.read\""), "{written}");
+    assert!(table.contains("net = [\"api.example.com:443\"]"), "{written}");
+    assert!(table.contains("env = [\"AI_KEY\"]"), "{written}");
+    assert!(!table.contains('*'), "the command wrote every place for a dependency:\n{written}");
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(o.status.success(), "after the command:\n{}", text(&o));
+    write(root.join("almai/almide.toml"), "[package]\nname = \"almai\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"Net.fetch\", \"Env.read\"]\nnet = [\"*\"]\nenv = [\"AI_KEY\"]\n");
+    let dir = app(&root, &["almai"], permissions, USES_ALMAI);
+    let o = almide(&dir, &root, &["grant"]);
+    assert!(!o.status.success(), "a place only a person can write was taken as written:\n{}", text(&o));
+    assert!(text(&o).contains("[permissions.of.almai] net is yours to finish"), "{}", text(&o));
+    let written = std::fs::read_to_string(dir.join("almide.toml")).unwrap();
+    let table = written.split("[permissions.of.almai]").nth(1).unwrap_or_else(|| panic!("no table for the dependency:\n{written}"));
+    assert!(table.contains("env = [\"AI_KEY\"]") && !table.contains('*'), "{written}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }

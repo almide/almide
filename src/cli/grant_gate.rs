@@ -226,9 +226,10 @@ fn root_refusal(
         push_path(&mut items, path);
     }
     let (mut program_uses, mut test_uses) = (Vec::new(), Vec::new());
-    for scoped in uses.values() {
-        program_uses.extend(scoped.program.iter().cloned());
-        test_uses.extend(scoped.tests.iter().cloned());
+    for (package, scoped) in uses {
+        let held_here = |u: &&place_gate::PlaceUse| package.is_empty() || u.kind != place_gate::PlaceKind::Kv;
+        program_uses.extend(scoped.program.iter().filter(held_here).cloned());
+        test_uses.extend(scoped.tests.iter().filter(held_here).cloned());
     }
     let mut granted_now = allowed.clone();
     granted_now.extend(missing.iter().copied());

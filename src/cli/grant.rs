@@ -67,6 +67,23 @@ fn written(manifest: &std::path::Path, header: &str, shown: &str, outcome: Resul
     }
 }
 
+struct Stated {
+    package: String,
+    items: Vec<String>,
+}
+
+fn stated_by_the_dependency(proj: &crate::project::Project, table: &[String], kind: super::place_gate::PlaceKind) -> Option<Stated> {
+    let [_, of, entry] = table else { return None };
+    if of != "of" {
+        return None;
+    }
+    let fetched = crate::project_fetch::fetch_all_deps(proj).ok()?;
+    let fd = fetched.iter().find(|fd| crate::native_grant::entry_for(proj, fd) == *entry)?;
+    let own = crate::project::parse_toml(&fd.source_dir.join("almide.toml")).ok()?;
+    let items: Vec<String> = kind.list(&own.places)?.iter().filter(|place| *place != crate::project::EVERY_PLACE).cloned().collect();
+    (!items.is_empty()).then(|| Stated { package: fd.pkg_id.name.clone(), items })
+}
+
 pub fn cmd_grant(files: &[String], dry_run: bool) {
     let entries = entries(files);
     if entries.is_empty() {
@@ -74,6 +91,7 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
         std::process::exit(1);
     }
     let mut by_manifest: BTreeMap<PathBuf, Vec<Wanted>> = BTreeMap::new();
+    let mut projects: BTreeMap<PathBuf, crate::project::Project> = BTreeMap::new();
     let mut unwritable = 0;
     for file in &entries {
         let Some(proj) = crate::project::permissions_project_for(file) else {
@@ -86,6 +104,7 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
             std::process::exit(1);
         });
         let manifest = proj.root.join("almide.toml");
+        projects.entry(manifest.clone()).or_insert_with(|| proj.clone());
         for refusal in refused {
             if refusal.wanted.is_empty() {
                 err(&format!("error: {file}: {}", refusal.title));
@@ -115,24 +134,43 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
             }
             for place in &w.places {
                 let kind = place.kind;
+                let mut items = place.items.clone();
                 if place.open {
-                    err(&format!(
-                        "{}: [{header}] {} is yours to finish: the program computes a place of this kind when it runs (every place is `{}`)",
-                        manifest.display(),
-                        kind.shown(),
-                        kind.line(&[crate::project::EVERY_PLACE.to_string()])
-                    ));
-                    left_to_a_person = true;
-                    if place.items.is_empty() {
-                        continue;
+                    match projects.get(manifest).and_then(|proj| stated_by_the_dependency(proj, &w.table, kind)) {
+                        Some(stated) => {
+                            err(&format!(
+                                "{}: [{header}] {} takes {:?} as stated by `{}` in its own almide.toml: the build read none of them from its source",
+                                manifest.display(),
+                                kind.shown(),
+                                stated.items,
+                                stated.package
+                            ));
+                            for item in stated.items {
+                                if !items.contains(&item) {
+                                    items.push(item);
+                                }
+                            }
+                        }
+                        None => {
+                            err(&format!(
+                                "{}: [{header}] {} is yours to finish: the program computes a place of this kind when it runs (every place is `{}`)",
+                                manifest.display(),
+                                kind.shown(),
+                                kind.line(&[crate::project::EVERY_PLACE.to_string()])
+                            ));
+                            left_to_a_person = true;
+                            if items.is_empty() {
+                                continue;
+                            }
+                        }
                     }
                 }
                 if dry_run {
-                    err(&format!("{}: would write [{header}] {}", manifest.display(), kind.line(&place.items)));
+                    err(&format!("{}: would write [{header}] {}", manifest.display(), kind.line(&items)));
                     continue;
                 }
                 let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
-                failed |= !written(manifest, &header, kind.shown(), crate::project::add_to_manifest_list(manifest, &w.table, &key, &place.items));
+                failed |= !written(manifest, &header, kind.shown(), crate::project::add_to_manifest_list(manifest, &w.table, &key, &items));
             }
         }
     }
