@@ -758,10 +758,10 @@ allow = ["Time"]
 取り出した場所（引数に渡す、リストに入れる）は、その関数に届いた場所である。
 
 - 依存パッケージのコードが届くカテゴリは、そのパッケージのテーブルの `allow` に
-  入っていなければならない。アプリケーションが `allow` を書いているときは、
-  アプリケーションの `allow` にも入っていなければならない。
+  入っていなければならない。アプリケーションの `allow` にも入っていなければ
+  ならない。
 - `[permissions]` を書いていないプロジェクトでも、依存パッケージは同じように
-  判定する。
+  判定する。そのプロジェクトは自分のコードにも何も許可していない（ALS-R22）。
 - ほかの依存パッケージを通して届くカテゴリは、間に立つパッケージにも数える。
 - 依存パッケージの依存パッケージも、ビルドするプロジェクトの `almide.toml` が
   許可する。上のパッケージのテーブルから下へは引き継がれない。テーブルの名前は、
@@ -778,7 +778,7 @@ allow = ["Time"]
 拒否は `almide check`、`almide check --json`、`almide run`（native と wasm）、
 `almide build` で同じであり、何も実行する前に出る。アプリケーションに 1 件、
 依存パッケージごとに 1 件で、足りないカテゴリごとに 1 行と、そこへ届く経路を
-1 本示し、最後に、ちょうどそれを許可する行を示す。
+1 本示し、最後に、直したあとのテーブルを全部の行で示す。
 
 ```text
 error: capability violation: dependency `clock` reaches what <almide.toml のパス> does not grant it
@@ -825,13 +825,15 @@ Contracts: C-477。
 
 ## ALS-R17 許可を書くコマンド
 
-`almide grant` は、`almide check` と同じ判定をして、拒否が示した行を
-`almide.toml` に書く。`almide grant --dry-run` は行を表示するだけで、ファイルを
-変えない。`almide check`・`almide build`・`almide run` は `almide.toml` を
-書き換えない。
+`almide grant` は、`almide check` と同じ判定をして、拒否が示したとおりに
+`almide.toml` を書き直す。足りない行は足し、使われていない行は消す（ALS-R23）。
+`almide grant --dry-run` は書き直す内容を表示するだけで、ファイルを変えない。
+`almide check`・`almide build`・`almide run` は `almide.toml` を書き換えない。
 
 - 書くのは末端のカテゴリ（`Time`、`Env.read`）で、親のカテゴリ（`Env`、`FS`）と
-  `"*"` は書かない。すでにあるリストには足す。
+  `"*"` は書かない。すでにあるリストには足す。末端のどれかに届いていない親の
+  カテゴリは消して、届いている末端を書く（`IO.stdout` と `Time` だけに届く
+  プログラムの `allow = ["IO"]` は `allow = ["IO.stdout", "Time"]` になる）。
 - 依存パッケージの行は `[permissions.of.<パッケージ>]` に、テストだけが届くものは
   `[permissions.test]` に書く。
 - 場所は、ソースに文字列リテラルで書いてあるものを書く。
@@ -993,3 +995,77 @@ Contracts: C-482。
 
 テスト: `tests/package_grants_test.rs`。
 Contracts: C-483。
+
+## ALS-R22 `[permissions]` を書かないプロジェクト
+
+`almide.toml` のあるプロジェクトは、`[permissions]` の `allow` に書いた
+カテゴリだけに届ける。`[permissions]` が無いとき、`allow` のキーが無いときは、
+`allow = []` と同じで、何も許可していない。アプリケーション自身のコードにも、
+依存パッケージ（ALS-R15）にも同じである。
+
+```toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]
+```
+
+- `println` は `IO.stdout` である。1 行出力するだけのプログラムも、`allow` に
+  `IO.stdout` が無ければ `IO.stdout is not in [permissions].allow` で拒否する。
+  拒否は `almide check`、`almide check --json`、`almide run`（native と wasm）、
+  `almide build` で同じであり、何も実行する前に出る。
+- 拒否の最後に、直したあとのテーブルを示す。`almide grant` はそれを書く
+  （ALS-R17）。
+- どのカテゴリにも届かないプログラムは、テーブルが無くても通る。
+- `almide.toml` が自分の場所にも上のディレクトリにも無い 1 つのファイルは、
+  判定しない。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-484。
+
+## ALS-R23 許可は届くものとちょうど同じ
+
+テーブルの `allow` に並べるカテゴリは、そのテーブルの相手が届くカテゴリと
+ちょうど同じである。届くのに書いていないカテゴリは拒否する（ALS-R15、ALS-R16、
+ALS-R22）。書いてあるのに届かないカテゴリも拒否し、消す行を示す。
+
+```text
+error: capability violation: [permissions] allows what the program does not reach
+  Net.fetch is in [permissions].allow and nothing the program reaches uses it: a grant lists exactly what is reached, so remove it
+  [permissions] `net` lists places and no kind that has them is granted: a place list goes with its kind, so remove it
+```
+
+- `[permissions]` の `allow` は、プログラムが届くカテゴリとちょうど同じである。
+  テストだけが届くカテゴリは `… and only tests reach it` で拒否し、
+  `[permissions.test]` へ移す形を示す。場所のリストも一緒に移す。
+- `[permissions.of.<パッケージ>]` の `allow` は、プログラムとテストがその
+  パッケージの中で届くカテゴリとちょうど同じである。届かないカテゴリは
+  ``<カテゴリ> is in [permissions.of.<パッケージ>].allow and nothing the program or its tests reach in `<パッケージ>` uses it``
+  で拒否する。依存パッケージが届くものを減らしたときも、その行を消すまで
+  拒否する。プログラムのどのパッケージも指さないテーブルは
+  `names no package of this program` で拒否する。
+- `[permissions.test]` の `allow` は、テストが `[permissions]` の先で届く
+  カテゴリとちょうど同じである。どのテストも届かないカテゴリは
+  `… and no test reaches it` で、プログラムが届いていて `[permissions]` の
+  `allow` にもあるカテゴリは
+  `… and [permissions].allow holds it for the program` で拒否する。
+- 親のカテゴリ（`IO`、`FS`、`Net`、`Env`）は、末端のどれかに届いていなければ
+  拒否する。
+- 場所のリスト（ALS-R18）の項目は、使われているかどうかを判定しない。場所は
+  実行時に決まることがあるからである。カテゴリを許可していない場所のリストは、
+  カテゴリと一緒に拒否する。
+- プログラムの実行（`almide check`・`almide run`・`almide build`）は
+  `[permissions]` と `[permissions.of.<パッケージ>]` を判定し、テストの実行は
+  `[permissions.test]` を判定する。プログラムは、テストのために書いた許可を
+  判定しない。
+- 1 つのプロジェクトに入口が複数あるとき（`main` のあるファイル、テストのある
+  ファイル）、どの入口も届かないカテゴリだけを拒否する。
+- `native` のリストは、この判定の対象にしない。
+
+拒否の最後に示すテーブルは、直したあとの全部の行である。`almide grant` は
+そのとおりに書き直す（ALS-R17）。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-485。
