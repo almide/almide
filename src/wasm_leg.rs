@@ -44,6 +44,16 @@ pub fn lower_to_ir_tests_with_deps(
     lower_to_ir_impl(path, source_text, dep_paths, Some(run_filter))
 }
 
+static LEFT_OUT: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+pub fn leave_out(unreached: Vec<String>) {
+    *LEFT_OUT.write().unwrap_or_else(|p| p.into_inner()) = unreached;
+}
+
+pub fn left_out() -> Vec<String> {
+    LEFT_OUT.read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 fn lower_to_ir_impl(
     path: &str,
     source_text: &str,
@@ -245,6 +255,10 @@ fn lower_resolved_as(
     tests: Tests<'_>,
 ) -> Result<(crate::ir::IrProgram, Vec<(usize, usize)>), String> {
     let (mut checker, mut ir) = check_and_lower_entry(path, source_text, &mut program, &resolved)?;
+    if matches!(tests, Tests::None) {
+        let left_out = left_out();
+        ir.functions.retain(|f| !left_out.iter().any(|name| name == f.name.as_str()));
+    }
     // Lower every resolved module into the program before linking — the
     // incumbent's lower_one_user_module loop (src/compile_driver.rs:172-222,
     // essential steps replicated with attribution; pkg versioning is inert

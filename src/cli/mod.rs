@@ -124,23 +124,30 @@ pub(crate) fn permission_refusals(
     proj: &crate::project::Project,
     kind: RunKind,
 ) -> Result<Vec<grant_gate::Refusal>, String> {
+    judged(ir, proj, kind).map(|(refused, _)| refused)
+}
+
+fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(Vec<grant_gate::Refusal>, Vec<String>), String> {
     use almide::codegen::pass_effect_inference::EffectInferencePass;
     use almide::codegen::pass::NanoPass;
 
     let result = EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust);
-    grant_gate::refusals(ir, &result.program.effect_map, proj, kind)
+    let map = &result.program.effect_map;
+    Ok((grant_gate::refusals(ir, map, proj, kind)?, grant_gate::unreached_past_the_grant(map, proj, kind)))
 }
 
 pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
+    almide::wasm_leg::leave_out(Vec::new());
     if proj.permissions.is_none() && proj.dependencies.is_empty() {
         return Ok(());
     }
-    let refused = permission_refusals(ir, proj, kind).inspect_err(|e| err(e))?;
+    let (refused, unreached) = judged(ir, proj, kind).inspect_err(|e| err(e))?;
     if !refused.is_empty() {
         grant_gate::print(&refused, &proj.root.join("almide.toml"));
         err(&format!("\n{} capability violation(s)", refused.len()));
         return Err(format!("{} capability violation(s)", refused.len()));
     }
+    almide::wasm_leg::leave_out(unreached);
     Ok(())
 }
 

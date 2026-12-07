@@ -378,6 +378,20 @@ pub(crate) fn refusals(ir: &almide::ir::IrProgram, map: &EffectMap, proj: &Proje
     Ok(out)
 }
 
+pub(crate) fn unreached_past_the_grant(map: &EffectMap, proj: &Project, kind: RunKind) -> Vec<String> {
+    let Some(allow) = proj.permissions.as_ref().filter(|_| kind != RunKind::Tests) else { return Vec::new() };
+    let allowed = crate::project::allowed_effects(allow).unwrap_or_default();
+    let mut out: Vec<String> = map
+        .functions
+        .iter()
+        .filter(|(_, fe)| !fe.library && fe.package.is_empty() && judged_in_tests(fe, kind) != Some(false))
+        .filter(|(_, fe)| fe.transitive.iter().any(|e| !allowed.contains(e)))
+        .map(|(name, _)| name.clone())
+        .collect();
+    out.sort();
+    out
+}
+
 pub(crate) fn print(refusals: &[Refusal], manifest: &std::path::Path) {
     for r in refusals {
         super::err(&format!("error: capability violation: {}", r.title));
