@@ -648,7 +648,7 @@ fn novel_a_fresh_uncharged_stdlib_fn_reaching_a_category_is_refused() {
 }
 
 /// #4951: a `@pure` fn may not call a testing assertion — each aborts and
-/// writes its report to stderr, so each declares `Abort` and `IO.stderr`.
+/// writes its report to stderr, so each is declared `@halts`.
 /// Every public `testing.assert_*` fn, enumerated from the module's source at
 /// run time, is refused E092 through a fresh `@pure` fn; the control is the
 /// same `@pure` fn calling a pure stdlib fn.
