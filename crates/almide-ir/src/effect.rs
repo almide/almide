@@ -351,6 +351,18 @@ pub fn stdlib_declares(module: &str, func: &str) -> bool {
     }
 }
 
+pub fn stdlib_fn_judges_a_place(module: &str, func: &str) -> bool {
+    if module == "fan" || module_effects(module).is_none() {
+        return false;
+    }
+    module_fns(module).find(|d| fn_name(d) == func).is_some_and(|d| match d {
+        almide_lang::ast::Decl::Fn { attrs, visibility, .. } => {
+            *visibility == almide_lang::ast::Visibility::Local && attrs.iter().any(|a| a.name.as_str() == "place_judge")
+        }
+        _ => false,
+    })
+}
+
 /// What a call the classification cannot answer for carries — a stdlib
 /// call of a fn no stdlib source declares, a runtime symbol whose head
 /// names no classified module: every leaf, ⊤, as an `@extern` does

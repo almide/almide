@@ -156,6 +156,7 @@ fn check_and_lower_entry(
     program: &mut crate::ast::Program,
     resolved: &crate::resolve::ResolvedModules,
 ) -> Result<(crate::check::Checker, crate::ir::IrProgram), String> {
+    let _leg = crate::lower::place_guard::wasm_leg();
     let canon = crate::canonicalize::canonicalize_program(
         program,
         resolved.modules.iter().map(|(n, p, _, s)| (n.as_str(), p, *s)),
@@ -254,6 +255,7 @@ fn lower_resolved_as(
     mut resolved: crate::resolve::ResolvedModules,
     tests: Tests<'_>,
 ) -> Result<(crate::ir::IrProgram, Vec<(usize, usize)>), String> {
+    let _leg = crate::lower::place_guard::wasm_leg();
     let (mut checker, mut ir) = check_and_lower_entry(path, source_text, &mut program, &resolved)?;
     if matches!(tests, Tests::None) {
         let left_out = left_out();
@@ -384,6 +386,10 @@ fn lower_resolved_as(
     crate::ir::mut_param::lower_mut_params_move_mode(&mut ir);
     // #3154: a param a closure captures and the fn writes takes a var's cell.
     almide_wasm::cells::rebind_cell_params(&mut ir);
+    let unbounded = crate::lower::place_guard::take_errors();
+    if !unbounded.is_empty() {
+        return Err(format!("{} place(s) the build cannot bound:\n  {}", unbounded.len(), unbounded.join("\n  ")));
+    }
     Ok((ir, counts))
 }
 

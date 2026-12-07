@@ -1,9 +1,8 @@
 //! #4816: `[permissions] fs` bounds the wasm test lane wherever it is run
-//! from, and a wasm / wasi build that could not carry the scope is refused.
+//! from, and a wasm build carries the scope into the module it writes.
 //! From outside the project the lane read the working directory's manifest
 //! (none), so the test read a file outside the granted directory; a module
-//! built with `--target wasm` / `--target wasi` read it under a host that
-//! preopened `/`.
+//! built with `--target wasm` read it under a host that preopened `/`.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -46,17 +45,27 @@ fn the_wasm_test_lane_takes_the_scope_from_the_test_files_project() {
 }
 
 #[test]
-fn a_wasm_or_wasi_build_of_an_fs_scoped_project_is_refused() {
+fn a_wasm_build_of_an_fs_scoped_project_carries_the_scope() {
     let td = tempfile::TempDir::new().unwrap();
     project(td.path());
     let dir = td.path().join("fsp");
-    for target in ["wasm", "wasi"] {
-        let out = td.path().join(format!("m-{target}.wasm"));
-        let o = almide(&dir, &["build", "src/main.almd", "--target", target, "-o", out.to_str().unwrap()]);
-        assert_eq!(o.status.code(), Some(1), "--target {target} built an fs-scoped program:\n{}", text(&o));
-        assert!(text(&o).contains("[permissions] fs cannot be carried into a wasm module"), "{}", text(&o));
-        assert!(!out.exists(), "--target {target} wrote a module");
+    let out = td.path().join("m.wasm");
+    let o = almide(&dir, &["build", "src/main.almd", "--target", "wasm", "-o", out.to_str().unwrap()]);
+    assert!(o.status.success(), "an fs-scoped program was not built as a module:\n{}", text(&o));
+    assert!(out.exists(), "no module was written");
+    let stock = Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !stock {
+        eprintln!("SKIP the stock runtime leg: wasmtime is not on PATH");
+        return;
     }
+    let o = Command::new("wasmtime")
+        .args(["run", "--dir=/"])
+        .arg(format!("--env=PWD={}", dir.display()))
+        .arg(&out)
+        .current_dir(&dir)
+        .output()
+        .expect("spawn wasmtime");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "refused\n", "a runtime handed the whole file system read outside the scope:\n{}", text(&o));
 }
 
 /// #4831: `almide bench` (native) bakes in the scope `almide run` bakes in;

@@ -225,7 +225,12 @@ impl Dependency {
 
 impl Project {
     pub fn is_judged(&self) -> bool {
-        self.permissions.is_some() || self.proc_allow.is_some() || !self.dependencies.is_empty()
+        self.permissions.is_some()
+            || self.proc_allow.is_some()
+            || !self.dependencies.is_empty()
+            || self.places != Places::default()
+            || self.test_places != Places::default()
+            || self.except != Exceptions::default()
     }
 
     pub fn fs_scope(&self, tests: bool) -> Option<Vec<String>> {
@@ -1361,6 +1366,32 @@ fn fs_scope_entries(root: &Path, places: &Places, except: &[String]) -> Option<V
         out.push(format!("{FS_SCOPE_EXCEPT}{}", anchor_fs_entry(root, entry)));
     }
     Some(out)
+}
+
+pub fn fs_written(entry: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for part in entry.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if names.last().is_some_and(|last| *last != "..") => {
+                names.pop();
+            }
+            ".." if entry.starts_with('/') => {}
+            other => names.push(other),
+        }
+    }
+    match (entry.starts_with('/'), names.is_empty()) {
+        (true, _) => format!("/{}", names.join("/")),
+        (false, true) => ".".to_string(),
+        (false, false) => names.join("/"),
+    }
+}
+
+pub fn fs_places(root: &Path, dir: &str) -> Vec<String> {
+    let joined = if Path::new(dir).is_absolute() { PathBuf::from(dir) } else { root.join(dir) };
+    let written = fs_written(&joined.to_string_lossy());
+    let resolved = anchor_fs_root(root, dir);
+    if resolved == written { vec![written] } else { vec![written, resolved] }
 }
 
 fn anchor_fs_entry(root: &Path, entry: &str) -> String {

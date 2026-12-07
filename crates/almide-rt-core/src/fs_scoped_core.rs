@@ -597,7 +597,7 @@ impl FsScoped {
 
     /// Whether `path` itself is a symlink (its last name not followed).
     pub fn is_symlink(&self, path: &str) -> bool {
-        let Ok((i, segs)) = self.place(path, false, Some(false)).and_then(FsScopedPlace::segs) else { return false };
+        let Ok((i, segs)) = self.place(path, false, None).and_then(FsScopedPlace::segs) else { return false };
         let Some((last, parents)) = segs.split_last() else {
             // The root as a name in its parent (unchecked: a predicate).
             let p = self.root_path(i);

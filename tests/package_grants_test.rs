@@ -871,3 +871,222 @@ fn an_excepted_file_place_is_refused_by_every_way_that_ends_there() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+const STORE: &str = r#"import fs
+
+fn shown(r: Result[String, String]) -> String = match r {
+  ok(v) => "ok " + v,
+  err(e) => "err " + e,
+}
+
+fn done(r: Result[Unit, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => "err " + e,
+}
+
+fn names(r: Result[List[String], String]) -> String = match r {
+  ok(v) => "ok " + list.join(list.sort(v), ","),
+  err(e) => "err " + e,
+}
+
+effect fn rooted(dir: String, rel: String) -> String = match fs.open_root(dir) {
+  err(e) => "err " + e,
+  ok(root) => shown(fs.root_read_text(root, rel)),
+}
+
+effect fn step(op: String, a: String, b: String) -> String = match op {
+  "load" => shown(fs.read_text(a)),
+  "save" => done(fs.write_text(a, "saved")),
+  "names" => names(fs.glob(a)),
+  "dup" => done(fs.copy(a, b)),
+  "move" => done(fs.rename(a, b)),
+  "rooted" => rooted(a, b)!,
+  "seen" => if fs.exists(a) then "yes" else "no",
+  _ => "unknown",
+}
+"#;
+
+const USES_STORE: &str = r#"import env
+import fs
+import store
+
+effect fn own(path: String) -> String = match fs.read_text(path) {
+  ok(v) => "ok " + v,
+  err(e) => "err " + e,
+}
+
+effect fn main() -> Unit = {
+  for arg in env.args() {
+    let parts = string.split(arg, "|")
+    let op = list.get(parts, 0) ?? ""
+    let a = list.get(parts, 1) ?? ""
+    let b = list.get(parts, 2) ?? ""
+    let got = if op == "app" then own(a)! else store.step(op, a, b)!
+    println(arg + " -> " + got)
+  }
+}
+"#;
+
+fn answers(out: &str, ops: &[String]) -> Vec<String> {
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), ops.len(), "{out}");
+    ops.iter().zip(lines).map(|(op, line)| line.strip_prefix(&format!("{op} -> ")).unwrap_or_else(|| panic!("`{op}` answered `{line}`")).to_string()).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dependencys_file_places_are_held_to_its_own_lists_when_it_runs() {
+    let root = scratch("d9-fs-dep");
+    package(&root, "store", &[], STORE);
+    let permissions = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"FS.read\", \"FS.write\"]\nenv = []\nfs = [\".\"]\n\n[permissions.of.store]\nallow = [\"FS.read\", \"FS.write\"]\nfs = { read = [\"in\"], write = [\"out\"] }\n";
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let _ = std::fs::remove_dir_all(root.join("app"));
+        let _ = std::fs::remove_file(root.join("outside.txt"));
+        let dir = app(&root, &["store"], permissions, USES_STORE);
+        write(dir.join("in/a.txt"), "alpha");
+        write(dir.join("in/deep/b.txt"), "beta");
+        write(dir.join("private/p.txt"), "private");
+        std::fs::create_dir_all(dir.join("out")).expect("mkdir");
+        std::os::unix::fs::symlink("../private", dir.join("in/link-to-private")).expect("symlink");
+        std::os::unix::fs::symlink("../in", dir.join("out/link-to-in")).expect("symlink");
+        let at = dir.display();
+        let allowed: Vec<(String, &str)> = vec![
+            ("load|in/a.txt".into(), "ok alpha"),
+            (format!("load|{at}/in/a.txt"), "ok alpha"),
+            ("save|out/w.txt".into(), "ok"),
+            ("dup|in/a.txt|out/c.txt".into(), "ok"),
+            ("rooted|in|deep/b.txt".into(), "ok beta"),
+            ("seen|in/a.txt".into(), "yes"),
+            ("names|in/*".into(), "ok in/a.txt,in/deep,in/link-to-private"),
+            ("app|private/p.txt".into(), "ok private"),
+        ];
+        let read = "is not in [permissions.of.store] fs.read";
+        let written = "is not in [permissions.of.store] fs.write";
+        let refused: Vec<(String, &str)> = vec![
+            ("load|private/p.txt".into(), read),
+            (format!("load|{at}/private/p.txt"), read),
+            ("load|in/../private/p.txt".into(), "holds a `..` after a name"),
+            ("load|in/link-to-private/p.txt".into(), "passes the link"),
+            ("load|out/w.txt".into(), read),
+            ("save|in/w.txt".into(), written),
+            ("save|private/w.txt".into(), written),
+            ("save|out/link-to-in/w.txt".into(), "passes the link"),
+            ("save|../outside.txt".into(), written),
+            ("dup|private/p.txt|out/leak.txt".into(), read),
+            ("dup|in/a.txt|private/x.txt".into(), written),
+            ("move|in/a.txt|out/moved.txt".into(), written),
+            ("rooted|private|p.txt".into(), read),
+            ("rooted|.|private/p.txt".into(), read),
+            ("rooted|in|link-to-private/p.txt".into(), ""),
+            ("names|private/*".into(), read),
+        ];
+        let ops: Vec<String> = allowed.iter().chain(&refused).map(|(op, _)| op.clone()).chain(["seen|private/p.txt".to_string(), "names|in/l*/p.txt".to_string()]).collect();
+        let out = runs(&dir, &root, target, &ops);
+        let got = answers(&out, &ops);
+        for ((op, want), answer) in allowed.iter().zip(&got) {
+            assert_eq!(answer, want, "{target:?}: `{op}` is inside the dependency's lists");
+        }
+        for ((op, why), answer) in refused.iter().zip(&got[allowed.len()..]) {
+            assert!(answer.starts_with("err ") && answer.contains(why), "{target:?}: `{op}` was not refused as `{why}`:\n{answer}");
+        }
+        assert_eq!(got[got.len() - 2], "no", "{target:?}: the dependency saw a file outside its list");
+        assert!(!got[got.len() - 1].contains("p.txt"), "{target:?}: a glob listed through a link:\n{}", got[got.len() - 1]);
+        assert_eq!(std::fs::read_to_string(dir.join("out/w.txt")).expect("written"), "saved", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("out/c.txt")).expect("copied"), "alpha", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("in/a.txt")).expect("kept"), "alpha", "{target:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("private/p.txt")).expect("kept"), "private", "{target:?}");
+        for made in ["in/w.txt", "private/w.txt", "private/x.txt", "out/leak.txt", "out/moved.txt"] {
+            assert!(!dir.join(made).exists(), "{target:?}: `{made}` was made");
+        }
+        assert!(!root.join("outside.txt").exists(), "{target:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn wasmtime_available() -> bool {
+    Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wasm_module_built_for_another_host_holds_the_file_places_itself() {
+    let root = scratch("d10-fs");
+    let sides = "fs = { read = [\"in\"], write = [\"out\"] }\n";
+    let dir = stage(&root, sides);
+    let module = root.join("held.wasm");
+    let o = almide(&dir, &root, &["build", "src/main.almd", "--target", "wasm", "-o", module.to_str().unwrap()]);
+    assert!(o.status.success(), "a module that carries its place lists was not built:\n{}", text(&o));
+    let at = dir.display();
+    let allowed: Vec<(String, &str)> = vec![
+        ("read|in/a.txt".into(), "ok alpha"),
+        ("write|out/w.txt".into(), "ok"),
+        ("copy|in/a.txt|out/copy.txt".into(), "ok"),
+        ("root_read|in|deep/b.txt".into(), "ok beta"),
+        ("exists|in/a.txt".into(), "yes"),
+        ("list|in/deep".into(), "ok b.txt,vault"),
+    ];
+    let read = "is not in [permissions] fs.read";
+    let written = "is not in [permissions] fs.write";
+    let refused: Vec<(String, &str)> = vec![
+        ("read|../outside/o.txt".into(), read),
+        (format!("read|{at}/in/a.txt"), read),
+        (format!("read|{}/outside/o.txt", root.display()), read),
+        ("read|in/../../outside/o.txt".into(), "holds a `..` after a name"),
+        ("read|in/link-to-secret".into(), "passes the link"),
+        ("read|out/w.txt".into(), read),
+        ("list|.".into(), read),
+        ("walk|out".into(), read),
+        ("copy|out/w.txt|out/again.txt".into(), read),
+        ("write|in/planted.txt".into(), written),
+        ("write|out/link-to-in/planted.txt".into(), "passes the link"),
+        ("write|../outside/planted.txt".into(), written),
+        (format!("write|{}/outside/planted.txt", root.display()), written),
+        ("rename|in/a.txt|out/a.txt".into(), written),
+        ("remove|in/a.txt".into(), written),
+        ("root_write|in|planted.txt".into(), written),
+    ];
+    if wasmtime_available() {
+        let ops: Vec<String> = allowed.iter().chain(&refused).map(|(op, _)| op.clone()).collect();
+        let o = Command::new("wasmtime")
+            .args(["run", "--dir=/"])
+            .arg(format!("--env=PWD={at}"))
+            .arg(&module)
+            .args(&ops)
+            .current_dir(&dir)
+            .output()
+            .expect("spawn wasmtime");
+        assert!(o.status.success(), "the module did not run on a stock runtime:\n{}", text(&o));
+        let got = answers(&String::from_utf8_lossy(&o.stdout), &ops);
+        for ((op, want), answer) in allowed.iter().zip(&got) {
+            assert_eq!(answer, want, "`{op}` is inside the module's lists");
+        }
+        for ((op, why), answer) in refused.iter().zip(&got[allowed.len()..]) {
+            assert!(answer.starts_with("err ") && answer.contains(why), "`{op}` was not refused as `{why}` on a runtime handed the whole file system:\n{answer}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("in/a.txt")).expect("kept"), "alpha");
+        assert_eq!(std::fs::read_to_string(dir.join("out/w.txt")).expect("written"), "planted");
+        assert_eq!(std::fs::read_to_string(root.join("outside/o.txt")).expect("kept"), "omega");
+        for made in ["in/planted.txt", "out/again.txt", "out/a.txt"] {
+            assert!(!dir.join(made).exists(), "`{made}` was made");
+        }
+        assert!(!root.join("outside/planted.txt").exists());
+    } else {
+        eprintln!("SKIP the stock runtime leg: wasmtime is not on PATH");
+    }
+    for excepted in ["fs = [\"in/secret.key\"]", "net = [\"127.0.0.1\"]"] {
+        let dir = stage(&root, &format!("{sides}\n[permissions.except]\n{excepted}\n"));
+        let unheld = root.join("unheld.wasm");
+        let o = almide(&dir, &root, &["build", "src/main.almd", "--target", "wasm", "-o", unheld.to_str().unwrap()]);
+        assert!(!o.status.success(), "`{excepted}` was built into a module that cannot hold it:\n{}", text(&o));
+        assert!(text(&o).contains("[permissions.except] fs and net cannot be carried into a wasm module built for another host"), "{}", text(&o));
+        assert!(!unheld.exists(), "`{excepted}`: a module was written");
+    }
+    let writes_only = "import fs\n\neffect fn main() -> Unit = {\n  let _ = fs.write_text(\"out/w.txt\", \"w\")\n}\n";
+    let dir = app(&root, &[], "\n[permissions]\nallow = [\"FS.write\"]\nfs = { write = [\"out\"] }\n", writes_only);
+    let unjudged = root.join("unjudged.wasm");
+    let o = almide(&dir, &root, &["build", "src/main.almd", "--target", "wasm", "-o", unjudged.to_str().unwrap()]);
+    assert!(!o.status.success(), "a module was built that cannot ask whether a name is a link:\n{}", text(&o));
+    assert!(text(&o).contains("[permissions].allow must hold \"FS.read\""), "{}", text(&o));
+    assert!(!unjudged.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

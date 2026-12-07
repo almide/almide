@@ -100,6 +100,16 @@ pub(crate) fn mark_test_run() {
     TEST_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+static STOCK_ARTIFACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn mark_stock_artifact() {
+    STOCK_ARTIFACT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn stock_artifact() -> bool {
+    STOCK_ARTIFACT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn run_kind() -> RunKind {
     if TEST_RUN.load(std::sync::atomic::Ordering::Relaxed) { RunKind::Tests } else { RunKind::Program }
 }

@@ -33,6 +33,9 @@ pub use almide_ir::effect::{Effect, FunctionEffects, EffectMap};
 /// judged after mono) is classified as the generic it instantiates.
 pub(crate) fn module_to_effect(module: &str, func: &str) -> Vec<Effect> {
     let func = almide_ir::mono_name::mono_instance_base(func).unwrap_or(func);
+    if almide_ir::effect::stdlib_fn_judges_a_place(module, func) {
+        return Vec::new();
+    }
     almide_ir::effect::stdlib_call_effect(module, func)
 }
 

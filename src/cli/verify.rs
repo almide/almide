@@ -340,6 +340,9 @@ pub(super) fn gate_build(file: &str, emitted: &[u8], shipped: &[u8], fmap: Optio
         a.extend(runner.iter().map(|g| g.to_string()));
         a
     });
+    if let Some(refusal) = super::place_guard::wasm_judging_refusal(allow.as_deref()) {
+        return Err(refusal);
+    }
     let ((records, uncertified), coverage) = almide_wasm::witness::bundle::records(emitted, shipped, allow.as_deref(), fmap)
         .map_err(|e| format!("the structural build recorded no complete certificate: {e}"))?;
     use sha2::Digest;
