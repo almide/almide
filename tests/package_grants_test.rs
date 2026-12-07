@@ -1161,6 +1161,7 @@ fn the_command_proposes_the_places_a_dependency_states_and_never_every_place() {
     let o = almide(&dir, &root, &["grant"]);
     assert!(o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("as stated by `almai` in its own almide.toml"), "{}", text(&o));
+    assert!(!text(&o).contains("test blocks"), "the command spoke of tests in a project that has none:\n{}", text(&o));
     let written = std::fs::read_to_string(&manifest).unwrap();
     let table = written.split("[permissions.of.almai]").nth(1).unwrap_or_else(|| panic!("no table for the dependency:\n{written}"));
     assert!(table.contains("\"Net.fetch\"") && table.contains("\"Env.read\""), "{written}");

@@ -9,7 +9,7 @@ fn entries(files: &[String]) -> Vec<String> {
         return files.to_vec();
     }
     let mut out: Vec<String> = ["src/main.almd", "src/mod.almd"].iter().filter(|f| std::path::Path::new(f).is_file()).map(|f| f.to_string()).collect();
-    for file in super::commands::discover_test_files("") {
+    for file in super::commands::test_files_of_the_project() {
         let file = file.strip_prefix("./").unwrap_or(&file).to_string();
         if !out.contains(&file) {
             out.push(file);

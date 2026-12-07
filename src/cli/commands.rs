@@ -185,6 +185,12 @@ pub(super) fn discover_test_files(file: &str) -> Vec<String> {
     }
 }
 
+pub(super) fn test_files_of_the_project() -> Vec<String> {
+    let mut files = if std::path::Path::new("almide.toml").exists() { collect_test_files(std::path::Path::new(".")) } else { Vec::new() };
+    files.sort();
+    files
+}
+
 use super::test_report::{
     libtest_counts, report_passing_output, report_test_failure, report_test_failure_io, test_harness_args, TestCounts,
     TestRun, NO_TESTS_EXIT,
