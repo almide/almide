@@ -6,18 +6,21 @@ use super::place_gate::PlaceKind;
 use crate::err;
 
 const ROUNDS: usize = 4;
+const TEST_TABLE: [&str; 2] = ["permissions", "test"];
 
 fn entries(files: &[String]) -> Vec<String> {
     if !files.is_empty() {
         return files.to_vec();
     }
-    let mut out: Vec<String> = ["src/main.almd", "src/mod.almd"].iter().filter(|f| Path::new(f).is_file()).map(|f| f.to_string()).collect();
-    for file in super::commands::test_files_of_the_project() {
+    let library = Some("src/mod.almd".to_string()).filter(|f| Path::new(f).is_file());
+    let mut out: Vec<String> = Vec::new();
+    for file in library.into_iter().chain(super::collect_entry_files(Path::new("."))).chain(super::commands::test_files_of_the_project()) {
         let file = file.strip_prefix("./").unwrap_or(&file).to_string();
         if !out.contains(&file) {
             out.push(file);
         }
     }
+    out.sort();
     out
 }
 
@@ -109,9 +112,21 @@ struct Written {
     changed: bool,
     failed: bool,
     left_to_a_person: bool,
+    pending: bool,
 }
 
 impl Written {
+    fn table(&mut self, manifest: &Path, proj: Option<&crate::project::Project>, w: &Wanted, dry_run: bool) {
+        self.lists(manifest, w, dry_run);
+        self.dropped_places(manifest, w, dry_run);
+        self.places(manifest, proj, w, dry_run);
+    }
+
+    fn would(&mut self, line: String) {
+        self.pending = true;
+        self.say(line);
+    }
+
     fn say(&mut self, line: String) {
         if self.said.insert(line.clone()) {
             err(&line);
@@ -139,7 +154,7 @@ impl Written {
         let header = crate::project::table_header(&w.table);
         if !w.dropped.allow.is_empty() {
             if dry_run {
-                self.say(format!("{}: would remove {:?} from [{header}] allow", manifest.display(), w.dropped.allow));
+                self.would(format!("{}: would remove {:?} from [{header}] allow", manifest.display(), w.dropped.allow));
             } else {
                 match crate::project::drop_from_manifest_list(manifest, &w.table, &["allow"], &w.dropped.allow) {
                     Ok(removed) if removed.is_empty() => {}
@@ -155,7 +170,7 @@ impl Written {
             let Some(items) = items else { continue };
             let items: Vec<String> = items.iter().filter(|name| key != "allow" || !w.dropped.allow.contains(name)).cloned().collect();
             if dry_run {
-                self.say(format!("{}: would write [{header}] {key} = {items:?}", manifest.display()));
+                self.would(format!("{}: would write [{header}] {key} = {items:?}", manifest.display()));
                 continue;
             }
             self.added(manifest, &header, key, crate::project::add_to_manifest_list(manifest, &w.table, &[key], &items));
@@ -166,7 +181,7 @@ impl Written {
         let header = crate::project::table_header(&w.table);
         for kind in &w.dropped.places {
             if dry_run {
-                self.say(format!("{}: would remove [{header}] {}", manifest.display(), kind.shown()));
+                self.would(format!("{}: would remove [{header}] {}", manifest.display(), kind.shown()));
                 continue;
             }
             let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
@@ -213,7 +228,7 @@ impl Written {
                 }
             }
             if dry_run {
-                self.say(format!("{}: would write [{header}] {}", manifest.display(), kind.line(&items)));
+                self.would(format!("{}: would write [{header}] {}", manifest.display(), kind.line(&items)));
                 continue;
             }
             let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
@@ -239,10 +254,22 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
             written.say(line.clone());
         }
         for (manifest, wanted) in &judged.by_manifest {
-            for w in wanted {
-                written.lists(manifest, w, dry_run);
-                written.dropped_places(manifest, w, dry_run);
-                written.places(manifest, judged.projects.get(manifest), w, dry_run);
+            let (for_tests, first): (Vec<&Wanted>, Vec<&Wanted>) = wanted.iter().partition(|w| w.table == TEST_TABLE);
+            let changed_before = std::mem::replace(&mut written.changed, false);
+            written.pending = false;
+            for w in first {
+                written.table(manifest, judged.projects.get(manifest), w, dry_run);
+            }
+            let program_changes = written.changed || written.pending;
+            written.changed |= changed_before;
+            if program_changes && !for_tests.is_empty() {
+                if dry_run {
+                    written.say(format!("{}: [permissions.test] is judged again once the lines above are written", manifest.display()));
+                }
+                continue;
+            }
+            for w in for_tests {
+                written.table(manifest, judged.projects.get(manifest), w, dry_run);
             }
         }
         wrote |= written.changed;

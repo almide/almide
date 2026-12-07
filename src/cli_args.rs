@@ -585,8 +585,8 @@ pub(crate) enum Commands {
     /// have: for each package, the kinds it reaches and the native packages
     /// it reaches, as leaves — never a parent, never `"*"`. Review the diff
     Grant {
-        /// Entry files. Omitted inside a package: `src/main.almd` (or
-        /// `src/mod.almd`) and every file with tests
+        /// Entry files. Omitted inside a package: every file with a `main`,
+        /// `src/mod.almd`, and every file with tests
         file: Vec<String>,
         /// Print what would be written and write nothing
         #[arg(long)]
