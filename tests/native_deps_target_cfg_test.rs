@@ -45,7 +45,7 @@ fn package(tag: &str, cfg: &str) -> PathBuf {
     std::fs::create_dir_all(probe.join("src")).expect("mkdir probe");
     std::fs::write(
         probe.join("Cargo.toml"),
-        "[package]\nname = \"almide_issue3350_probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
+        "[package]\nname = \"almide_issue3350_probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
     )
     .expect("write probe manifest");
     std::fs::write(probe.join("src/lib.rs"), format!("compile_error!(\"{MARKER}\");\n")).expect("write probe lib");
