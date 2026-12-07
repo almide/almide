@@ -70,9 +70,9 @@ thread_local! {
     static WASM_LEG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub struct WasmLeg(bool);
+struct WasmLeg(bool);
 
-pub fn wasm_leg() -> WasmLeg {
+pub fn wasm_leg() -> impl Sized {
     WasmLeg(WASM_LEG.with(|leg| leg.replace(true)))
 }
 
@@ -104,7 +104,7 @@ pub fn fingerprint() -> String {
     format!("{}\n{}\n\u{1b}\n{}", guards.stamp, guards.native.fingerprint(), guards.wasm.fingerprint())
 }
 
-pub fn inserted_fns(module: &str) -> Vec<String> {
+pub(crate) fn inserted_fns(module: &str) -> Vec<String> {
     let Some(guards) = installed() else { return Vec::new() };
     let mut out = std::collections::BTreeSet::new();
     guards.native.inserted_fns(module, &mut out);

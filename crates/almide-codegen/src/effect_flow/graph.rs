@@ -119,7 +119,7 @@ impl Graph {
         self.nodes.len() - 1
     }
 
-    pub fn native_slot(&mut self, key: &str) -> usize {
+    pub(crate) fn native_slot(&mut self, key: &str) -> usize {
         if let Some(slot) = self.native_keys.iter().position(|k| k == key) {
             return slot;
         }
@@ -127,7 +127,7 @@ impl Graph {
         self.native_keys.len() - 1
     }
 
-    pub fn native_keys_of(&self, mask: u64) -> Vec<String> {
+    pub(crate) fn native_keys_of(&self, mask: u64) -> Vec<String> {
         let mut out = Vec::new();
         for slot in natives_of(mask) {
             if slot == NATIVE_SLOTS - 1 {
