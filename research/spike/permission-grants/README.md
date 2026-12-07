@@ -422,3 +422,65 @@ libraries whose own code reaches nothing.
 Limits of the sweep: `almai` and `lumen` have type errors under 0.70.2 in
 some files, so their counts are lower bounds; `snaidhm`'s manifest has a
 `[targets]` table this release refuses, which was removed in the copy.
+
+## The command over the projects that declare a dependency (2026-12-07)
+
+The first implementation of ADR-0041 (branch `permission-grants-first-build`
+at 8dd7889903, Linux x86-64) was run over copies of the organisations'
+projects whose root manifest declares a dependency: ten that day
+(`in-use/grant.sh <almide> <almide-of-develop> <projects-dir>`). For each copy:
+`almide check` of its entry, `almide grant`, the lines a person still has to
+write, then `almide check` and `almide build`.
+
+| Project | Written by the command | Written by hand | Check and build |
+|---|---|---|---|
+| `nautra` | 5 lines, 1 changed: `native` gains `"."`; `env` (5 names); `[permissions.of.porta_sandbox] allow` | 3: `fs`, `net`, the dependency's `env` | pass |
+| `porta` | 7 lines, 1 changed: `native` gains `"."`; `fs` (1 file, both sides); `net = []`; `env` (1 name); the dependency's `allow` | 1: the dependency's `env` | pass |
+| `tves` | 1: `env` (2 names) | 1: `fs` | pass |
+| `teastia` | 1: `env` (9 names) | 2: `fs`, `net` | pass, after two calls of a function removed at epoch 17 were respelled |
+| `famulus6` | 0 | 0 | pass, after one match arm was changed for the present type of `process.run` |
+| `almide-lander`, `parsegen`, `vscode-almide` | 0 | 0 | pass |
+| `almide-dojo` | — | — | not reached: its dependency `almai` has type errors under develop |
+| `bonsai-almide` | — | — | not reached: its dependency `nn` v0.2.0 has type errors under develop |
+
+Seven lines were written by hand, in four projects. Each is a place the
+program computes when it runs, and each was written `"*"` (one side of one
+`fs` line `[]`): these programs take their paths and hosts from the command
+line or from a file.
+
+The place lists these four manifests hold after it, by what they say:
+
+| | Lists | `"*"` | Names or paths | `[]` |
+|---|---|---|---|---|
+| Written for D2 (command and hand) | 17 | 9 | 6 | 2 |
+| With the three `proc` lists they already had | 20 | 9 | 9 | 2 |
+
+Five of the six lists of names or paths are ones the command wrote from the
+literals it found while it also said the kind is `yours to finish`: `env` of
+`nautra`, of `porta` and of `teastia`, and both sides of `porta`'s `fs`. The
+build passes with them, and a place computed when the program runs is refused
+there. If those five are widened so that the programs keep doing what they do,
+14 of the 17 lists are `"*"`.
+
+ADR-0041's falsifier for D2 is a share of `"*"` above one half among the place
+lists written, measured over the organisations' manifests once the rule is
+enforced. This run is a rehearsal of that measure on copies, with the lines
+written by the author of the implementation and not by the projects' owners:
+9 of 17 (53%) as written, 14 of 17 (82%) if the programs are to keep working.
+Whether a narrower list could be written for any of them was not studied.
+
+What else using it showed:
+
+- Where a kind has both literal and computed places, the command writes the
+  literals and exits 1 saying the list is `yours to finish`. The list then
+  exists, so the build passes, and the first sign of a missing place is a
+  failure when the program runs (`none` for an environment variable).
+- With only computed places the command writes nothing for the kind, so the
+  build keeps refusing until a person writes the line.
+- `native = [".", …]` is a new entry in each project that has native code of
+  its own.
+- A project with no `[permissions]` whose dependency reaches nothing needs no
+  line (four of the ten).
+- A project that does not compile under develop cannot be granted: the gate
+  runs after the type check. Four of the ten were in that state for reasons
+  that have nothing to do with permissions, two of them inside a dependency.
