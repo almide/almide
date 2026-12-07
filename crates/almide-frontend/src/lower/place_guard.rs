@@ -14,6 +14,7 @@ pub struct CallGuard {
     pub also: Option<usize>,
     pub twin: Option<Sym>,
     pub judge: (Sym, Sym),
+    pub carry: Option<(Sym, Sym)>,
     pub literal_is_final: bool,
 }
 
@@ -59,6 +60,11 @@ pub fn inserted_fns(module: &str) -> Vec<String> {
                 None if guard.judge.0.as_str() == module => out.insert(guard.judge.1.to_string()),
                 _ => false,
             };
+            if let Some((carrier, func)) = guard.carry.filter(|_| guard.twin.is_none()) {
+                if carrier.as_str() == module {
+                    out.insert(func.to_string());
+                }
+            }
         }
     }
     out.into_iter().collect()
@@ -138,6 +144,17 @@ impl<'a> Guard<'a> {
         }
         let Some(place) = args.get(at).cloned() else { return };
         let also = guard.also.and_then(|also| args.get(also).cloned());
+        if let Some((module, func)) = guard.carry {
+            args[at] = expr(
+                IrExprKind::Call {
+                    target: CallTarget::Module { module, func, def_id: None },
+                    args: vec![text(grant, span), place.clone()],
+                    type_args: vec![],
+                },
+                Ty::String,
+                span,
+            );
+        }
         let judged = expr(
             IrExprKind::Call {
                 target: CallTarget::Module { module: guard.judge.0, func: guard.judge.1, def_id: None },

@@ -14,17 +14,20 @@ const TWIN: &str = "placed_by";
 const REFUSAL: &str = "__place_refusal";
 const REFUSAL_WITH: &str = "__place_refusal_at";
 
+const CARRY: &str = "__place_with";
+
 struct Judged {
     mark: &'static str,
     kind: PlaceKind,
     module: &'static str,
     literal_is_final: bool,
+    carried: bool,
 }
 
 const JUDGED: &[Judged] = &[
-    Judged { mark: "env_name", kind: PlaceKind::Env, module: "env", literal_is_final: true },
-    Judged { mark: "net_url", kind: PlaceKind::Net, module: "http", literal_is_final: false },
-    Judged { mark: "net_host", kind: PlaceKind::Net, module: "net", literal_is_final: false },
+    Judged { mark: "env_name", kind: PlaceKind::Env, module: "env", literal_is_final: true, carried: false },
+    Judged { mark: "net_url", kind: PlaceKind::Net, module: "http", literal_is_final: false, carried: true },
+    Judged { mark: "net_host", kind: PlaceKind::Net, module: "net", literal_is_final: false, carried: true },
 ];
 
 fn slot(kind: PlaceKind) -> usize {
@@ -67,6 +70,7 @@ fn calls() -> HashMap<(almide::intern::Sym, almide::intern::Sym), Vec<CallGuard>
             also,
             twin: twin.map(|t| sym(t)),
             judge: (sym(judged.module), sym(if also.is_some() { REFUSAL_WITH } else { REFUSAL })),
+            carry: judged.carried.then(|| (sym(judged.module), sym(CARRY))),
             literal_is_final: judged.literal_is_final,
         };
         for (key, at) in marked(judged.mark, 0) {
@@ -86,6 +90,7 @@ fn calls() -> HashMap<(almide::intern::Sym, almide::intern::Sym), Vec<CallGuard>
                 also: None,
                 twin: Some(sym(twin)),
                 judge: (sym(judged.module), sym(REFUSAL)),
+                carry: None,
                 literal_is_final: judged.literal_is_final,
             }],
         );

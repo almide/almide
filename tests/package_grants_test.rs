@@ -499,7 +499,7 @@ fn serve() -> Served {
 
 const FETCHES: &str = "import env\nimport http\nimport net\n\neffect fn main() -> Unit = {\n  for url in env.args() {\n    let got = match http.get(url) {\n      ok(body) => body,\n      err(e) => \"refused: \" + e,\n    }\n    println(got)\n  }\n}\n";
 
-const CONNECTS: &str = "import env\nimport net\nimport io\n\neffect fn main() -> Unit = {\n  let args = env.args()\n  let host = list.get(args, 0) ?? \"\"\n  for text in list.drop(args, 1) {\n    let port = int.parse(text) ?? 0\n    let got = match net.tcp_connect(host, port) {\n      ok(s) => {\n        let _ = io.close(s)\n        \"connected\"\n      },\n      err(e) => \"refused: \" + e,\n    }\n    println(got)\n  }\n}\n";
+const CONNECTS: &str = "import env\nimport net\n\neffect fn main() -> Unit = {\n  let args = env.args()\n  let host = list.get(args, 0) ?? \"\"\n  for text in list.drop(args, 1) {\n    let port = int.parse(text) ?? 0\n    let got = match net.tcp_connect(host, port) {\n      ok(_) => \"connected\",\n      err(e) => \"refused: \" + e,\n    }\n    println(got)\n  }\n}\n";
 
 fn runs(dir: &Path, root: &Path, target: &[&str], program_args: &[String]) -> String {
     let mut args: Vec<&str> = vec!["run", "src/main.almd"];
@@ -563,6 +563,36 @@ fn a_host_computed_when_the_program_runs_is_judged_before_anything_is_sent() {
         assert_eq!(lines.first(), Some(&"served"), "{target:?}:\n{out}");
         assert!(lines.get(1).is_some_and(|l| l.contains("is excepted by [permissions.except] net")), "{target:?}:\n{out}");
         assert_eq!(hits(&other), before_other, "{target:?}: the excepted host was connected to:\n{out}");
+    }
+    let by_address = "\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"Net.fetch\"]\nenv = []\nnet = [\"*\"]\n\n[permissions.except]\nnet = [\"127.0.0.1\"]\n";
+    let dir = app(&root, &[], by_address, FETCHES);
+    let ends_there = vec![
+        format!("http://localhost:{}/a", other.port),
+        format!("http://[::ffff:127.0.0.1]:{}/a", other.port),
+        format!("http://0.0.0.0:{}/a", other.port),
+        format!("http://2130706433:{}/a", other.port),
+        format!("http://127.1:{}/a", other.port),
+        format!("http://127.0.0.1:{}/a", other.port),
+    ];
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        let before_other = hits(&other);
+        let out = runs(&dir, &root, target, &ends_there);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), ends_there.len(), "{target:?}:\n{out}");
+        for (line, url) in lines.iter().zip(&ends_there) {
+            assert!(line.starts_with("refused: "), "{target:?} reached `{url}`:\n{out}");
+        }
+        assert!(lines[0].contains("is excepted by [permissions.except] net"), "{target:?}:\n{out}");
+        assert_eq!(hits(&other), before_other, "{target:?}: an address excepted was connected to through another spelling:\n{out}");
+    }
+    let dir = app(&root, &[], by_address, CONNECTS);
+    for host in ["localhost", "::ffff:127.0.0.1", "0.0.0.0", "127.0.0.1"] {
+        for target in [&[][..], &["--target", "wasm"][..]] {
+            let before_other = hits(&other);
+            let out = runs(&dir, &root, target, &[host.to_string(), other.port.to_string()]);
+            assert!(out.starts_with("refused: ") && out.contains("is excepted by [permissions.except] net"), "{target:?} {host}:\n{out}");
+            assert_eq!(hits(&other), before_other, "{target:?}: `{host}` reached the excepted address:\n{out}");
+        }
     }
     let _ = std::fs::remove_dir_all(&root);
 }

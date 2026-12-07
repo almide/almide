@@ -131,9 +131,67 @@ fn almide_net_resolve(f: &'static str, host: &str, port: i64) -> Result<std::vec
     }
 }
 
-/// Try each address in turn; the last failure classifies the err.
-fn almide_net_each<T>(f: &'static str, host: &str, port: i64, mut go: impl FnMut(&std::net::SocketAddr) -> std::io::Result<T>) -> Result<T, String> {
+pub fn almide_net_operand(operand: &str) -> (&str, std::vec::Vec<&str>) {
+    match operand.split_once('\u{1e}') {
+        Some((host, listed)) => (host, listed.split('\u{1f}').filter(|e| !e.is_empty()).collect()),
+        None => (operand, std::vec::Vec::new()),
+    }
+}
+
+fn almide_net_same_place(ip: std::net::IpAddr) -> std::net::IpAddr {
+    match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(std::net::IpAddr::V6(v6), std::net::IpAddr::V4),
+        v4 => v4,
+    }
+}
+
+pub fn almide_net_excepted(addr: &std::net::SocketAddr, except: &[&str]) -> Option<String> {
+    let ip = almide_net_same_place(addr.ip());
+    except.iter().find_map(|entry| {
+        let (host, port) = match entry.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+            Some((host, tail)) => (host, tail.strip_prefix(':')),
+            None => match entry.rsplit_once(':') {
+                Some((host, port)) if !host.contains(':') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => (host, Some(port)),
+                _ => (*entry, None),
+            },
+        };
+        let listed = almide_net_same_place(host.parse::<std::net::IpAddr>().ok()?);
+        let same = listed == ip || (ip.is_unspecified() && listed.is_loopback());
+        let port_same = port.is_none_or(|p| p.parse::<u16>().ok() == Some(addr.port()));
+        (same && port_same).then(|| entry.to_string())
+    })
+}
+
+fn almide_net_outbound(f: &'static str, operand: &str, port: i64) -> Result<std::vec::Vec<std::net::SocketAddr>, String> {
+    let (host, except) = almide_net_operand(operand);
     let addrs = almide_net_resolve(f, host, port)?;
+    match addrs.iter().find_map(|a| almide_net_excepted(a, &except).map(|entry| (a.ip(), entry))) {
+        Some((ip, entry)) => Err(format!(
+            "{f}({}:{port}): it resolves to `{ip}`, and `{entry}` is excepted by [permissions.except] net",
+            almide_rt_errtext_escape(host)
+        )),
+        None => Ok(addrs),
+    }
+}
+
+fn almide_net_each_out<T>(f: &'static str, operand: &str, port: i64, go: impl FnMut(&std::net::SocketAddr) -> std::io::Result<T>) -> Result<T, String> {
+    let addrs = almide_net_outbound(f, operand, port)?;
+    almide_net_try(f, almide_net_operand(operand).0, port, addrs, go)
+}
+
+/// Try each address in turn; the last failure classifies the err.
+fn almide_net_each<T>(f: &'static str, host: &str, port: i64, go: impl FnMut(&std::net::SocketAddr) -> std::io::Result<T>) -> Result<T, String> {
+    let addrs = almide_net_resolve(f, host, port)?;
+    almide_net_try(f, host, port, addrs, go)
+}
+
+fn almide_net_try<T>(
+    f: &'static str,
+    host: &str,
+    port: i64,
+    addrs: std::vec::Vec<std::net::SocketAddr>,
+    mut go: impl FnMut(&std::net::SocketAddr) -> std::io::Result<T>,
+) -> Result<T, String> {
     let mut last = None;
     for a in &addrs {
         match go(a) {
@@ -155,7 +213,7 @@ impl AlmideNetTables {
     }
 
     pub fn tcp_connect(&mut self, host: &str, port: i64) -> Result<i64, String> {
-        let s = almide_net_each("tcp_connect", host, port, |a| std::net::TcpStream::connect(a))?;
+        let s = almide_net_each_out("tcp_connect", host, port, |a| std::net::TcpStream::connect(a))?;
         Ok(almide_net_slot(&mut self.streams, s))
     }
 
@@ -304,7 +362,7 @@ impl AlmideNetTables {
 
     /// One datagram; err unless all of `data` went out in it.
     pub fn udp_send_to(&mut self, h: i64, data: &[u8], host: &str, port: i64) -> Result<(), String> {
-        let addrs = almide_net_resolve("udp_send_to", host, port)?;
+        let addrs = almide_net_outbound("udp_send_to", host, port)?;
         let u = self.udp(h)?;
         let sent = u.send_to(data, addrs[0]).map_err(|e| net_io_error_text("udp_send_to", &e))?;
         if sent != data.len() {
@@ -356,7 +414,7 @@ impl AlmideNetTables {
 /// The addresses `host` resolves to, in the resolver's order, each once; an
 /// IP literal is itself. Err when there are none.
 pub fn almide_net_lookup_host(host: &str) -> Result<std::vec::Vec<String>, String> {
-    let addrs = almide_net_resolve("lookup_host", host, 0)?;
+    let addrs = almide_net_resolve("lookup_host", almide_net_operand(host).0, 0)?;
     let mut out: std::vec::Vec<String> = std::vec::Vec::new();
     for a in addrs {
         let ip = a.ip().to_string();

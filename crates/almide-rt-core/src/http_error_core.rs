@@ -193,6 +193,7 @@ pub fn http_io_error_text(url: &str, e: &std::io::Error) -> String {
 pub enum HttpDialError {
     Resolve,
     Connect(std::io::Error),
+    Excepted(String),
 }
 
 /// The text of a failed dial to the origin of `url`.
@@ -203,5 +204,6 @@ pub fn http_dial_error_text(url: &str, e: &HttpDialError) -> String {
             http_error_text(HttpErrorClass::Timeout, url)
         }
         HttpDialError::Connect(_) => http_error_text(HttpErrorClass::Connect, url),
+        HttpDialError::Excepted(why) => format!("{}{}: {why}", HTTP_ERR_URL_HEAD, http_quote_url(url)),
     }
 }
