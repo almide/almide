@@ -124,13 +124,13 @@
 | ALS-R14 | C-471 | `spec/embedded_cross/kv_secrets.almd` (both-target test)<br>`spec/stdlib/kv_test.almd` (both-target test)<br>`tests/diagnostics/e033-secret-store-through-plain-get/broken.almd` (checker) |
 | ALS-R15 | C-476 | `tests/package_grants_test.rs` (cargo gate) |
 | ALS-R16 | C-477 | `tests/package_grants_test.rs` (cargo gate) |
-| ALS-R17 | C-478 | `tests/package_grants_test.rs` (cargo gate) |
-| ALS-R18 | C-479, C-480 | `tests/package_grants_test.rs` (cargo gate) |
+| ALS-R17 | C-478 | `tests/package_grants_test.rs` (cargo gate)<br>`tests/permission_table_attack_test.rs` (cargo gate) |
+| ALS-R18 | C-479, C-480 | `tests/package_grants_test.rs` (cargo gate)<br>`tests/permission_table_attack_test.rs` (cargo gate) |
 | ALS-R19 | C-481 | `tests/package_grants_test.rs` (cargo gate) |
 | ALS-R20 | C-482 | `tests/package_grants_test.rs` (cargo gate) |
-| ALS-R21 | C-483 | `tests/package_grants_test.rs` (cargo gate)<br>`tests/fs_scope_routes_test.rs` (cargo gate) |
+| ALS-R21 | C-483 | `tests/package_grants_test.rs` (cargo gate)<br>`tests/fs_scope_routes_test.rs` (cargo gate)<br>`tests/permission_table_attack_test.rs` (cargo gate) |
 | ALS-R22 | C-484 | `tests/package_grants_test.rs` (cargo gate) |
-| ALS-R23 | C-485 | `tests/package_grants_test.rs` (cargo gate) |
+| ALS-R23 | C-485 | `tests/package_grants_test.rs` (cargo gate)<br>`tests/permission_table_attack_test.rs` (cargo gate) |
 | ALS-S1 | C-016, C-065 | `spec/wasm_cross/string_bidi_controls_literal.almd` (byte-compare)<br>`spec/wasm_cross/string_codepoint.almd` (byte-compare)<br>`spec/wasm_cross/string_ops.almd` (byte-compare)<br>`spec/wasm_cross/string_slice_concat_short_unaligned.almd` (byte-compare)<br>`spec/wasm_cross/string_codepoint_index.almd` (byte-compare)<br>`spec/wasm_cross/string_lines.almd` (byte-compare)<br>`spec/wasm_cross/string_position_large_offset.almd` (byte-compare) |
 | ALS-S2 | C-017 | `spec/wasm_cross/string_empty_pattern.almd` (byte-compare)<br>`spec/wasm_cross/string_position_large_offset.almd` (byte-compare) |
 | ALS-S3 | C-018, C-019 | `spec/wasm_cross/string_predicates.almd` (byte-compare)<br>`spec/wasm_cross/string_ops_drain.almd` (byte-compare)<br>`spec/wasm_cross/string_rle.almd` (byte-compare) |
