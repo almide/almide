@@ -1236,7 +1236,7 @@ decides = "which public almide_rt_fs_* runtime fn gets which scope guard macro (
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the guard is read off the declaration's path mark (@fs_path / @fs_glob / @fs_temp / @fs_root / @fs_shm_dir, #4825); a reached call whose declaration carries an FS leaf (C-460) or a string-taking fs runtime fn that no mark guards refuses the scoped build (FsScope::new); a runtime fn that touches a file entry but whose declaration carries no FS leaf (and is not Proc) fails the gate every_file_touching_runtime_fn_declares_an_fs_category, which enumerates them from the runtime source"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["crates/almide-codegen/tests/fs_category_scope_test.rs::novel_an_fs_category_call_with_no_path_mark_is_refused", "crates/almide-codegen/src/fs_scope.rs::tests::every_file_touching_runtime_fn_declares_an_fs_category", "crates/almide-codegen/src/fs_scope.rs::tests::a_path_parameter_is_guarded_by_its_mark_not_its_name", "tests/fs_category_test.rs::a_call_that_reaches_a_file_needs_its_fs_leaf_on_every_route", "tests/fs_scope_test.rs::permissions_fs_bounds_every_fs_call_alike_on_both_targets"]
 control_note = "the FS leaf no longer makes a call judged (control_patch)"
 issues = [4825, 4831, 4833, 4816, 4843, 4916]
@@ -1260,7 +1260,7 @@ decides = "which call sites in the user half of the emitted Rust are rewritten i
 from = "declaration"
 unknown = "refuse"
 unknown_note = "a guarded runtime fn named in the user half other than as a direct call or its own definition (a fn value, a cast, a map argument) is refused (wrap_fs_calls Err): the scope cannot judge a call it cannot see"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["crates/almide-codegen/tests/fs_category_scope_test.rs::novel_a_guarded_fn_named_as_a_value_refuses_the_scope", "crates/almide-codegen/src/fs_scope.rs::tests::scope_guards_do_not_rewrite_literals_comments_or_definitions", "tests/fs_scope_test.rs::scoped_calls_do_not_rewrite_host_names_inside_user_strings"]
 control_note = "a guarded fn named as a value is copied unwrapped again (control_patch)"
 issues = [4825]
@@ -1284,7 +1284,7 @@ decides = "whether a native program is built with the scope at all: no roots -> 
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the scope applies when the program reaches a guarded call or one the scope must judge (an FS-category call, a string-taking fs runtime fn; FsScope::applies_to), read off the declarations, not an identifier prefix; a judged call no mark guards then refuses the build"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["crates/almide-codegen/tests/fs_category_scope_test.rs::novel_every_fs_category_call_makes_the_scope_apply", "tests/fs_scope_test.rs::permissions_fs_bounds_every_fs_call_alike_on_both_targets", "tests/fs_scope_test.rs::almide_test_is_bounded_by_permissions_fs_on_both_targets", "tests/fs_scope_test.rs::unix_socket_paths_are_bounded_by_permissions_fs_on_both_targets"]
 control_note = "no call makes the scope apply (control_patch)"
 issues = [4831, 4833, 4816, 4832, 4843]
@@ -1308,7 +1308,7 @@ decides = "whether the certified v1 native render installs the scope: roots set 
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the certified native render installs the scope when the bodies or glue reach a call FsScope::applies_to names (read off the declarations: path marks and FS categories), and a judged call no mark guards is a wall (the build falls back to the v0 inject, which refuses it)"
-routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm artifact refuses [permissions] fs before it is written (#4816); observed refused", component = "n.a.: as wasi; observed refused", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
+routes = { check = "n.a.: the scope bounds run-time calls; check runs no program", check_json = "n.a.: check only", check_effects = "n.a.: check only", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "n.a.: the embedded host judges at its fs import (fsscope.scoped-admits), not through this native site; observed refused", wasi = "n.a.: a wasm module built for another host carries the place lists and judges each call in the program (ADR-0041 D10, cli/place_guard.rs), not through this native site", component = "n.a.: as wasi", lsp = "n.a.: lsp checks only", mcp = "n.a.: the MCP almide_check tool checks only", emit = "runs: the emitted Rust wraps the call in its guard" }
 tests = ["tests/fs_scope_test.rs::permissions_fs_bounds_every_fs_call_alike_on_both_targets", "src/compile_driver_native_tests.rs::checked_native_scope_bounds_reads_writes_and_predicates_before_artifact_binding", "crates/almide-codegen/tests/fs_category_scope_test.rs::novel_every_fs_category_call_makes_the_scope_apply"]
 control_note = "the certified render never installs the scope (control_patch): 7 of the 11 fs_scope_test tests go red"
 issues = [4825, 4832]
@@ -1338,7 +1338,7 @@ control_note = "tests/fs_scope_test.rs::almide_test_is_bounded_by_permissions_fs
 issues = [4829, 4816, 4833, 4831, 4815]
 status = "UNSTAMPED"
 reasons = ["c3: skipped bench native #4831, the native test batch #4833, emit #4843", "c2: no novel test", "c4: no control"]
-note = "Process-global SCOPE (host_fs_scope.rs:17). a wasm or wasi build of a project with [permissions] fs is refused now (build.rs:246-251, #4816), so its wasi cell is an n.a. candidate (VM). unknown was `allow` (parse failure); now `refuse` (failopen count -1). No evidence written (c3 open)."
+note = "Process-global SCOPE (host_fs_scope.rs:17). a wasm or wasi build of a project with [permissions] fs carries the place lists into the module, which judges each call itself (ADR-0041 D10; build.rs refuses only `[permissions.except]` fs and net there), so its wasi cell is n.a. for this host-side site. unknown was `allow` (parse failure); now `refuse` (failopen count -1). No evidence written (c3 open)."
 
 [[site]]
 id = "fsscope.platform-check"
@@ -1357,7 +1357,7 @@ control_note = "docs/roadmap/active/security-by-construction.md row 10: b421e260
 issues = [4815]
 status = "UNSTAMPED"
 reasons = ["c2: no novel test is possible on the CI platforms: FS_BENEATH_SUPPORTED is a cfg constant over target_os (fs_beneath_core.rs:59); needs a ruling (n.a.-by-shape) or a cross-target check build", "c4: no control a supported platform can turn red (the check cannot fail there)", "c3: check calls it only when allow / proc is written (check.rs:236): an fs-only manifest is not checked by check"]
-note = "fs_beneath_core.rs:59, 73-83. a wasm or wasi build of a project with [permissions] fs is refused now (build.rs:246-251, #4816), so its wasi cell is an n.a. candidate (VM)."
+note = "fs_beneath_core.rs:59, 73-83. a wasm or wasi build of a project with [permissions] fs carries the place lists into the module, which judges each call itself (ADR-0041 D10; build.rs refuses only `[permissions.except]` fs and net there), so its wasi cell is n.a. for this host-side site."
 
 [[site]]
 id = "fsscope.scoped-admits"
@@ -1379,7 +1379,7 @@ control_note = "tests/fs_scope_test.rs::almide_test_is_bounded_by_permissions_fs
 issues = [4816, 4831, 4833]
 status = "UNSTAMPED"
 reasons = ["c3: skipped bench native #4831, emit #4843", "c2: no novel test file (batch 1a wrote none)", "c4: no control patch (the control_note names an existing test, not a patch)"]
-note = "fs_scoped_core.rs:114-126, 72-74. a wasm or wasi build of a project with [permissions] fs is refused now (build.rs:246-251, #4816), so its wasi cell is an n.a. candidate (VM). Evidence deferred until c3 can hold."
+note = "fs_scoped_core.rs:114-126, 72-74. a wasm or wasi build of a project with [permissions] fs carries the place lists into the module, which judges each call itself (ADR-0041 D10; build.rs refuses only `[permissions.except]` fs and net there), so its wasi cell is n.a. for this host-side site. Evidence deferred until c3 can hold."
 
 [[site]]
 id = "fsscope.beneath-walk"
