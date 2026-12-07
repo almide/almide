@@ -76,21 +76,12 @@ fn bxor(a: UInt64, b: UInt64) -> UInt64 = int.__to_uint64(int.bxor(int.__from_ui
 /// Bitwise complement of all 64 bits.
 fn bnot(x: UInt64) -> UInt64 = int.__to_uint64(int.bnot(int.__from_uint64(x)))
 
+// int.bshl and int.bshr_logical already take n mod 64, a negative n included.
 /// a shifted left by n bits; n is taken mod 64.
-fn bshl(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(int.bshl(int.__from_uint64(a), shift_count(n)))
+fn bshl(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(int.bshl(int.__from_uint64(a), n))
 
 /// Zero-filling right shift; n is taken mod 64.
-fn bshr(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(shift_right_zero(int.__from_uint64(a), shift_count(n)))
-
-// A right shift of the 64-bit pattern that fills with zeros (k in 0..63).
-local fn shift_right_zero(v: Int, k: Int) -> Int = if k == 0 then v
-else int.band(int.bshr(v, k), int.bnot(int.bshl(-1, 64 - k)))
-
-// n reduced into 0..63, a negative n included.
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 64
-  if r < 0 then r + 64 else r
-}
+fn bshr(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(int.bshr_logical(int.__from_uint64(a), n))
 
 /// Zero bits above the highest set bit, counted in 64 bits; 64 for 0.
 fn count_leading_zeros(x: UInt64) -> Int = int.count_leading_zeros(int.__from_uint64(x))

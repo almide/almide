@@ -4,10 +4,10 @@
 325	T0 nothing	research/benchmark/perf/wasm-size/hello.almd
 543	T1 Int print	research/benchmark/perf/wasm-size/fibonacci.almd
 7435	T1 Int print	research/benchmark/perf/binarytrees/binarytrees.almd
-9351	T2 Float print	research/benchmark/perf/spectralnorm/spectralnorm.almd
+9368	T2 Float print	research/benchmark/perf/spectralnorm/spectralnorm.almd
 6323	T3 String	research/benchmark/perf/strchurn/strchurn.almd
 6046	T3 String	research/benchmark/perf/strbuild/strbuild_append.almd
-13965	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
+13959	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
 18629	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
 18960	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
 11893	T5 Map	research/benchmark/perf/mapbuild/mapbuild.almd
@@ -15,5 +15,5 @@
 12444	T5 Map	research/benchmark/perf/wordfreq/wordfreq_group.almd
 43122	T6 JSON	research/benchmark/perf/decode/decode.almd
 37033	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
-43223	T7 regex	spec/wasm_cross/regex_engine.almd
-242133	Σ	total
+43217	T7 regex	spec/wasm_cross/regex_engine.almd
+242138	Σ	total
