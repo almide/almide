@@ -89,21 +89,42 @@ struct Judged {
     unwritable: Vec<String>,
 }
 
+struct Asked {
+    file: String,
+    proj: crate::project::Project,
+    kind: super::RunKind,
+    refused: Vec<super::grant_gate::Refusal>,
+}
+
+fn asked(file: String) -> Result<Asked, String> {
+    let Some(proj) = crate::project::permissions_project_for(&file) else {
+        return Err(format!("error: {file}: no almide.toml governs this file, so there is nowhere to write a grant"));
+    };
+    let ir = super::check::whole_program_ir_or_exit(&file);
+    let kind = super::run_kind_of_entry(&file);
+    let refused = super::permission_refusals(&ir, &proj, kind)?;
+    Ok(Asked { file, proj, kind, refused })
+}
+
 fn judge(entries: &[String]) -> Judged {
+    let numbered: Vec<(usize, String)> = entries.iter().cloned().enumerate().collect();
+    let mut answers = super::worker_pool::bounded_parallel(numbered, super::worker_pool::cpu_slots(), |(at, file)| {
+        let named = file.clone();
+        (at, super::worker_pool::guard_worker_panic(|| asked(file), |panic| Err(format!("error: {named}: {panic}"))))
+    });
+    answers.sort_by_key(|(at, _)| *at);
+    if answers.len() != entries.len() {
+        err("error: an entry was not judged, so nothing is written");
+        std::process::exit(1);
+    }
     let mut judged = Judged::default();
-    for file in entries {
-        let Some(proj) = crate::project::permissions_project_for(file) else {
-            err(&format!("error: {file}: no almide.toml governs this file, so there is nowhere to write a grant"));
-            std::process::exit(1);
-        };
-        let ir = super::check::whole_program_ir_or_exit(file);
-        let kind = super::run_kind_of_entry(file);
-        let refused = super::permission_refusals(&ir, &proj, kind).unwrap_or_else(|e| {
+    for (_, answer) in answers {
+        let Asked { file, proj, kind, refused } = answer.unwrap_or_else(|e| {
             err(&e);
             std::process::exit(1);
         });
         let manifest = proj.root.join("almide.toml");
-        judged.projects.entry(manifest.clone()).or_insert_with(|| proj.clone());
+        judged.projects.entry(manifest.clone()).or_insert(proj);
         for refusal in refused {
             if refusal.wanted.is_empty() {
                 judged.unwritable.push(format!("error: {file}: {}", refusal.title));
