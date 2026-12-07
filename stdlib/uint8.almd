@@ -51,17 +51,12 @@ fn bxor(a: UInt8, b: UInt8) -> UInt8 = int.__to_uint8(int.bxor(int.__from_uint8(
 /// Bitwise complement of all 8 bits.
 fn bnot(x: UInt8) -> UInt8 = int.__to_uint8(int.bnot(int.__from_uint8(x)))
 
+// int.band(n, 7) is n mod 8 for every n, a negative n included (8 is a power of two).
 /// a shifted left by n bits; n is taken mod 8.
-fn bshl(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshl(int.__from_uint8(a), shift_count(n)))
+fn bshl(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshl(int.__from_uint8(a), int.band(n, 7)))
 
 /// Zero-filling right shift; n is taken mod 8.
-fn bshr(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshr(int.__from_uint8(a), shift_count(n)))
-
-// n reduced into 0..7, a negative n included.
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 8
-  if r < 0 then r + 8 else r
-}
+fn bshr(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshr(int.__from_uint8(a), int.band(n, 7)))
 
 /// Zero bits above the highest set bit, counted in 8 bits; 8 for 0.
 fn count_leading_zeros(x: UInt8) -> Int = int.count_leading_zeros(int.__from_uint8(x)) - 56

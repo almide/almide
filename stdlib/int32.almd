@@ -71,17 +71,12 @@ fn bxor(a: Int32, b: Int32) -> Int32 = int.__to_int32(int.bxor(int.__from_int32(
 /// Bitwise complement of all 32 bits.
 fn bnot(x: Int32) -> Int32 = int.__to_int32(int.bnot(int.__from_int32(x)))
 
+// int.band(n, 31) is n mod 32 for every n, a negative n included (32 is a power of two).
 /// a shifted left by n bits; n is taken mod 32.
-fn bshl(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshl(int.__from_int32(a), shift_count(n)))
+fn bshl(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshl(int.__from_int32(a), int.band(n, 31)))
 
 /// Sign-filling right shift; n is taken mod 32.
-fn bshr(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshr(int.__from_int32(a), shift_count(n)))
-
-// n reduced into 0..31, a negative n included.
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 32
-  if r < 0 then r + 32 else r
-}
+fn bshr(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshr(int.__from_int32(a), int.band(n, 31)))
 
 /// Zero bits above the highest set bit, counted in 32 bits; 32 for 0.
 fn count_leading_zeros(x: Int32) -> Int = int.count_leading_zeros(int.band(int.__from_int32(x), 4294967295)) - 32
