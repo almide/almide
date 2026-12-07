@@ -626,10 +626,14 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         }
         let pvars: Vec<VarId> = f.params.iter().map(|p| p.var).collect();
         // A scalar module call is admitted only in a body that is calls and
-        // nothing else (a forwarder, or a tree of them): anywhere else its
-        // copies would grow the module (measured: +0.9 KB on a 175 KB app
-        // with every small body admitted).
-        if has_scalar_module_call(&f.body) && !is_forwarder(&f.body, &pvars) && !is_call_tree(&f.body) {
+        // nothing else: a forwarder, or a tree of calls in a module body that
+        // means the same in every space (a stdlib wrapper such as
+        // `int8.band`). Anywhere else its copies would grow the module
+        // (measured: +0.9 KB on a 175 KB app with every small body admitted;
+        // a main-program hash step called at 47 sites grew 591 B as a tree).
+        let tree = is_call_tree(&f.body)
+            && module.is_some_and(|m| is_portable(&f.body, &format!("{m}.{name}"), &pvars));
+        if has_scalar_module_call(&f.body) && !is_forwarder(&f.body, &pvars) && !tree {
             continue;
         }
         let params = f.params.iter().map(|p| (p.var, p.ty.clone())).collect();
