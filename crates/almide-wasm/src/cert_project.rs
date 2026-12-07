@@ -464,14 +464,14 @@ pub fn manifest_bound(allow: &[String]) -> BTreeSet<u32> {
             Effect::FsRead => Some(FS_READ),
             Effect::FsWrite => Some(FS_WRITE),
             Effect::IoStdin => Some(STDIN),
-            Effect::IoStdout => Some(STDOUT),
-            Effect::EnvRead => Some(ENV),
+            Effect::IoStdout | Effect::IoStderr => Some(STDOUT),
+            Effect::EnvRead | Effect::EnvWrite => Some(ENV),
             Effect::Proc => Some(PROC),
             Effect::Time => Some(CLOCK),
             Effect::Rand => Some(ENTROPY),
             Effect::NetFetch | Effect::NetListen => Some(NET),
             Effect::Kv => Some(KV),
-            Effect::IoStderr | Effect::EnvWrite | Effect::Fan | Effect::Abort => None,
+            Effect::Fan | Effect::Abort => None,
         })
         .collect()
 }
@@ -728,13 +728,15 @@ fn least_bounds(
     let fixed = |j: usize| {
         declared.get(&j).map(|(_, d)| match d {
             Declared::Pure => PURE_BOUND.iter().copied().collect::<BTreeSet<u32>>(),
-            // FOREIGN is no host effect of its own (what an effect extern
-            // does is FOREIGN_EFFECT, which the manifest governs), so an
-            // `effect fn` admits it wherever a plain `fn` does.
+            // An `effect fn` admits whatever a plain `fn` does ([`PURE_BOUND`]):
+            // the console output of an abort's message, which no manifest
+            // name spells, and FOREIGN, no host effect of its own (what an
+            // effect extern does is FOREIGN_EFFECT, which the manifest
+            // governs). The manifest bounds what lies past that floor.
             Declared::Effect => EFFECT_BOUND
                 .iter()
                 .copied()
-                .filter(|&c| c == cap::FOREIGN || c == cap::PARAMETRIC || manifest.is_none_or(|m| m.contains(&c)))
+                .filter(|c| PURE_BOUND.contains(c) || manifest.is_none_or(|m| m.contains(c)))
                 .collect(),
         })
     };
@@ -792,6 +794,8 @@ mod manifest_bound_tests {
         assert!(of(&["FS"]).contains(&FS_READ) && of(&["FS"]).contains(&FS_WRITE));
         assert_eq!(of(&["FS.read"]), vec![FS_READ]);
         assert_eq!(of(&["Env.read"]), vec![ENV]);
+        assert_eq!(of(&["Env.write"]), vec![ENV]);
+        assert_eq!(of(&["IO.stderr"]), vec![STDOUT]);
         assert_eq!(of(&["Proc"]), vec![PROC]);
         assert!(!of(&["Env"]).contains(&PROC), "Env does not grant processes");
         assert!(of(&["Nonsense"]).is_empty());
