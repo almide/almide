@@ -335,6 +335,7 @@ fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
   var acc = 0
   var i = 0
   while i < 4 {{
+    if acc < 0 then break
 {body}    acc = acc + {read}
     i = i + 1
   }}
@@ -350,4 +351,53 @@ fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
     assert_eq!(step("a[i]"), (1, 1), "a store beside an index read");
     assert_eq!(step("(bytes.get(a, i) ?? 0)"), (1, 1), "a store beside a read with a fallback");
     assert_eq!(step("{\n      keep = a\n      bytes.len(keep)\n    }"), (0, 0), "a store behind a share");
+}
+
+#[test]
+fn a_writer_called_with_plain_variables_judges_before_the_loop() {
+    check(
+        "bytes_alias_before_plain",
+        r#"fn main() -> Unit = {
+  var a = bytes.zeros(8)
+  let b = a
+  var p = 0
+  var v = 513
+  while p < 8 {
+    bytes.put_u16_le(a, p, v)
+    p = p + 2
+    v = v + 514
+  }
+  println("${bytes.to_list(b)}")
+  println("${bytes.to_list(a)}")
+}
+"#,
+        "[0, 0, 0, 0, 0, 0, 0, 0]\n[1, 2, 3, 4, 5, 6, 7, 8]\n",
+    );
+}
+
+#[test]
+fn a_loop_that_certainly_stores_through_a_writer_has_no_judge_at_its_stores() {
+    let writer = |stores: usize, first: &str, at: &str| {
+        let body: String = (0..stores).map(|k| format!("    bytes.put_u8(a, {}, v)\n", at.replace("K", &k.to_string()))).collect();
+        format!(
+            r#"fn main() -> Unit = {{
+  var a = bytes.zeros(8)
+  var p = 0
+  var v = 1
+  while p < 4 {{
+{first}{body}    p = p + 1
+    v = v + 1
+  }}
+  println("${{bytes.to_list(a)}}")
+}}
+"#
+        )
+    };
+    let step = |first: &str, at: &str| {
+        let count = |stores| judges_behind_a_flag(&writer(stores, first, at));
+        (count(2) - count(1), count(3) - count(2))
+    };
+    assert_eq!(step("", "p"), (0, 0), "a certain store with plain variables");
+    assert_eq!(step("", "int.band(p + K, 7)"), (0, 0), "a certain store with computed arguments");
+    assert_eq!(step("    if v > 99 then break\n", "p"), (1, 1), "a store behind an exit");
 }

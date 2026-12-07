@@ -330,6 +330,15 @@ fn certain_byte_store(e: &IrExpr, never_returns: NeverReturns<'_>) -> Option<Var
         {
             certain_byte_store(tail, never_returns)
         }
+        IrExprKind::Block { stmts, expr } if expr.as_ref().is_none_or(|t| matches!(t.kind, IrExprKind::Unit)) => {
+            let (last, binds) = stmts.split_last()?;
+            let IrStmtKind::Expr { expr: store } = &last.kind else { return None };
+            binds
+                .iter()
+                .all(|s| matches!(s.kind, IrStmtKind::Bind { .. }))
+                .then(|| certain_byte_store(store, never_returns))
+                .flatten()
+        }
         _ => None,
     }
 }
