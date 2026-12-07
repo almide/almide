@@ -156,6 +156,19 @@ thread_local! {
     /// The resolution [`fs_scoped_admits`] made, taken by the next decision
     /// on this thread (whatever its path: it never outlives one call).
     static FS_SCOPED_LAST: std::cell::RefCell<Option<(String, std::path::PathBuf, Option<std::io::Error>)>> = const { std::cell::RefCell::new(None) };
+    static FS_SCOPED_WRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub struct FsScopedWriting(bool);
+
+pub fn fs_scoped_writing() -> FsScopedWriting {
+    FsScopedWriting(FS_SCOPED_WRITING.with(|w| w.replace(true)))
+}
+
+impl Drop for FsScopedWriting {
+    fn drop(&mut self) {
+        FS_SCOPED_WRITING.with(|w| w.set(self.0));
+    }
 }
 
 /// Where a path lands: its root, the segments under it, and the error the
@@ -437,9 +450,11 @@ impl FsScoped {
         self.dir(i, &segs)
     }
 
-    /// `path`'s metadata, its symlinks followed by the decision.
+    /// `path`'s metadata, its symlinks followed by the decision. Judged as
+    /// a read, or as a write inside a call that only writes
+    /// ([`fs_scoped_writing`]): removing a directory asks what it removes.
     pub fn metadata(&self, path: &str) -> std::io::Result<FsScopedMeta> {
-        let (i, segs) = self.place(path, true, Some(false))?.segs()?;
+        let (i, segs) = self.place(path, true, Some(FS_SCOPED_WRITING.with(|w| w.get())))?.segs()?;
         let Some((last, parents)) = segs.split_last() else {
             return std::fs::File::from(self.held(i)?).metadata().map(FsScopedMeta::from);
         };
@@ -1100,6 +1115,10 @@ pub mod almide_sfs {
     /// Whether `p` lands under the installed scope (always, without one).
     pub fn admits(p: &str, follow: bool) -> bool {
         scope().is_none_or(|sc| sc.admits(p, follow))
+    }
+
+    pub fn writing() -> super::FsScopedWriting {
+        super::fs_scoped_writing()
     }
 
     /// The path predicates and `Metadata`'s, under one spelling the twin

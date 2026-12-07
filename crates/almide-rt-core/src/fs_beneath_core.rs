@@ -181,6 +181,7 @@ pub fn fs_beneath_exists(dir: &str, rel: &str) -> Result<bool, FsBeneathError> {
 pub fn fs_beneath_remove(dir: &str, rel: &str) -> Result<(), FsBeneathError> {
     let segs = fs_beneath_segments(rel)?;
     let Some((last, parents)) = segs.split_last() else {
+        let _writing = almide_sfs::writing();
         let r = if almide_sfs::is_dir(dir) { almide_sfs::remove_dir(dir) } else { almide_sfs::remove_file(dir) };
         return r.map_err(FsBeneathError::Io);
     };

@@ -97,6 +97,7 @@ fn pack(status: i64, len: usize) -> i64 {
 /// budget. Bodies verbatim from the native runtime (io_err = Display).
 fn fs_dispatch_w(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     use std::path::Path;
+    let _writing = sfs::writing();
     let err_s = |m: String| (pack(1, m.len()), m.into_bytes());
     let unit = |r: Result<(), String>| match r {
         Ok(()) => (pack(0, 0), Vec::new()),
