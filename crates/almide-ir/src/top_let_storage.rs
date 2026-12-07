@@ -797,7 +797,7 @@ mod tests {
         }
     }
     fn empty_module(name: &str) -> IrModule {
-        IrModule { name: sym(name), versioned_name: None, type_decls: vec![],
+        IrModule { name: sym(name), versioned_name: None, package: None, type_decls: vec![],
             functions: vec![], top_lets: vec![], var_table: VarTable::new(),
             exports: vec![], imports: vec![] }
     }

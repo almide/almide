@@ -101,6 +101,15 @@ impl NativeGrant {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageGrant {
+    pub entry: String,
+    pub package: NativeGrant,
+    pub allow: Vec<String>,
+    pub native: Vec<(String, NativeGrant)>,
+    pub line: usize,
+}
+
 /// Where a package comes from (#4834): the typed git source and the
 /// directory in it, or the canonical local directory of a `path`
 /// dependency. Two packages with one declared name but different origins
@@ -194,6 +203,12 @@ impl Dependency {
     }
 }
 
+impl Project {
+    pub fn is_judged(&self) -> bool {
+        self.permissions.is_some() || self.proc_allow.is_some() || !self.dependencies.is_empty()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Project {
     pub package: Package,
@@ -219,6 +234,8 @@ pub struct Project {
     /// grant. Each entry names a dependency by its origin ([`NativeGrant`]).
     /// See `crate::native_grant`.
     pub native_grants: Vec<(String, NativeGrant)>,
+    pub package_grants: Vec<PackageGrant>,
+    pub test_allow: Option<Vec<String>>,
     /// `[trust] owners = [...]` (#4093): the `host/owner`s this project
     /// fetches git dependencies from beyond `github.com/almide`, which is
     /// trusted by default. Only the root manifest's list is read. See
@@ -1119,7 +1136,9 @@ pub const PACKAGE_METADATA_KEYS: &[&str] = &["description", "edition", "license"
 /// The keys one `[dependencies]` entry has.
 pub const DEPENDENCY_KEYS: &[&str] = &["git", "tag", "branch", "version", "path", "subdir"];
 /// The keys `[permissions]` has.
-pub const PERMISSION_KEYS: &[&str] = &["allow", "proc", "fs", "native"];
+pub const PERMISSION_KEYS: &[&str] = &["allow", "proc", "fs", "native", "of", "test"];
+pub const PACKAGE_GRANT_KEYS: &[&str] = &["allow", "native"];
+pub const TEST_GRANT_KEYS: &[&str] = &["allow"];
 /// The keys `[trust]` has (#4093).
 pub const TRUST_KEYS: &[&str] = &["owners", "media"];
 /// The tables a `[target.<platform>]` table may hold.
@@ -1137,6 +1156,8 @@ pub enum SectionAt {
     DependencyEntry,
     /// Each `[target.<platform>]` table.
     TargetPlatform,
+    PackageGrant,
+    TestGrant,
 }
 
 /// One section of the manifest and the keys it declares.
@@ -1162,6 +1183,8 @@ pub const MANIFEST_SCHEMA: &[Section] = &[
     Section { at: SectionAt::Table("trust"), keys: TRUST_KEYS, inert: &[] },
     Section { at: SectionAt::DependencyEntry, keys: DEPENDENCY_KEYS, inert: &[] },
     Section { at: SectionAt::TargetPlatform, keys: TARGET_PLATFORM_KEYS, inert: &[] },
+    Section { at: SectionAt::PackageGrant, keys: PACKAGE_GRANT_KEYS, inert: &[] },
+    Section { at: SectionAt::TestGrant, keys: TEST_GRANT_KEYS, inert: &[] },
 ];
 
 /// `a` and `b` differ by at most one insertion, deletion, substitution or
@@ -1210,7 +1233,74 @@ fn section_tables<'a, 'i>(spans: &'a toml::de::DeTable<'i>, at: SectionAt) -> Ve
             .unwrap_or_default(),
         SectionAt::DependencyEntry => entry_tables(spans, "dependencies", |n| format!("dependency `{n}`")),
         SectionAt::TargetPlatform => entry_tables(spans, "target", |n| format!("[target.'{n}']")),
+        SectionAt::PackageGrant => permissions_table(spans)
+            .map(|p| entry_tables(p, "of", |n| format!("[permissions.of.{n}]")))
+            .unwrap_or_default(),
+        SectionAt::TestGrant => permissions_table(spans)
+            .and_then(|p| spanned_entry(p, "test"))
+            .and_then(|t| t.get_ref().as_table())
+            .map(|t| vec![("[permissions.test]".to_string(), t)])
+            .unwrap_or_default(),
     }
+}
+
+fn permissions_table<'a, 'i>(spans: &'a toml::de::DeTable<'i>) -> Option<&'a toml::de::DeTable<'i>> {
+    spanned_entry(spans, "permissions").and_then(|t| t.get_ref().as_table())
+}
+
+fn strings_at<'i>(path: &Path, content: &str, table: &toml::de::DeTable<'i>, site: &str, key: &str) -> Result<Option<Vec<(String, usize)>>, String> {
+    let Some(list) = spanned_entry(table, key) else { return Ok(None) };
+    let not_a_list = || located(path, content, list.span().start, &format!("{site}.{key} must be an array of strings, like `{key} = [\"…\"]`"));
+    let items = list.get_ref().as_array().ok_or_else(not_a_list)?;
+    items
+        .into_iter()
+        .map(|v| v.get_ref().as_str().map(|s| (s.to_string(), v.span().start)).ok_or_else(not_a_list))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn effect_names(path: &Path, content: &str, names: Vec<(String, usize)>) -> Result<Vec<String>, String> {
+    names
+        .into_iter()
+        .map(|(name, at)| allowed_effects(std::slice::from_ref(&name)).map(|_| name).map_err(|e| located(path, content, at, &e)))
+        .collect()
+}
+
+fn native_entries(path: &Path, content: &str, root: &Path, entries: Vec<(String, usize)>) -> Result<Vec<(String, NativeGrant)>, String> {
+    entries
+        .into_iter()
+        .map(|(entry, at)| NativeGrant::parse(root, &entry).map(|g| (entry, g)).map_err(|e| located(path, content, at, &e)))
+        .collect()
+}
+
+fn package_grants(path: &Path, content: &str, root: &Path, spans: &toml::de::DeTable<'_>) -> Result<Vec<PackageGrant>, String> {
+    let Some(perm) = permissions_table(spans) else { return Ok(Vec::new()) };
+    let Some(of) = spanned_entry(perm, "of") else { return Ok(Vec::new()) };
+    let shape = "[permissions.of] holds one table for each package, like `[permissions.of.fetcher]`";
+    let table = of.get_ref().as_table().ok_or_else(|| located(path, content, of.span().start, shape))?;
+    let mut keyed: Vec<_> = table.iter().collect();
+    keyed.sort_by_key(|(k, _)| k.span().start);
+    let mut out = Vec::new();
+    for (k, v) in keyed {
+        let entry = k.get_ref().to_string();
+        let at = k.span().start;
+        let site = format!("[permissions.of.{}]", shown(&entry));
+        let grant = v.get_ref().as_table().ok_or_else(|| located(path, content, at, shape))?;
+        let package = NativeGrant::parse(root, &entry)
+            .map_err(|e| located(path, content, at, &e.replace("[permissions].native entry", "[permissions.of] package")))?;
+        let allow = effect_names(path, content, strings_at(path, content, grant, &site, "allow")?.unwrap_or_default())?;
+        let native = native_entries(path, content, root, strings_at(path, content, grant, &site, "native")?.unwrap_or_default())?;
+        out.push(PackageGrant { entry, package, allow, native, line: line_of(content, at) });
+    }
+    Ok(out)
+}
+
+fn test_allow(path: &Path, content: &str, spans: &toml::de::DeTable<'_>) -> Result<Option<Vec<String>>, String> {
+    let Some(perm) = permissions_table(spans) else { return Ok(None) };
+    let Some(test) = spanned_entry(perm, "test") else { return Ok(None) };
+    let table = test.get_ref().as_table().ok_or_else(|| located(path, content, test.span().start, "[permissions.test] must be a table"))?;
+    let names = strings_at(path, content, table, "[permissions.test]", "allow")?.unwrap_or_default();
+    effect_names(path, content, names).map(Some)
 }
 
 /// Refuse every key `almide.toml` writes outside its section's declaration in
@@ -1325,6 +1415,8 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
     // Relative roots are the project's own directories: anchored to the
     // manifest, as relative dependency paths are.
     let fs_allow = names("fs")?.map(|l| l.iter().map(|d| anchor_fs_root(&root, d)).collect());
+    let package_grants = package_grants(path, &content, &root, &manifest.spans)?;
+    let test_allow = test_allow(path, &content, &manifest.spans)?;
     let deps = manifest.dependencies(path, &content)?;
     let mut native_deps: Vec<NativeDep> = manifest
         .entries_in_file_order("native-deps")
@@ -1339,6 +1431,8 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         proc_allow,
         fs_allow,
         native_grants,
+        package_grants,
+        test_allow,
         trust_owners,
         media_grants,
         native_deps,

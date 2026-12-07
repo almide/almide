@@ -44,6 +44,8 @@ pub(super) fn native_bit(slot: usize) -> u64 {
     1 << (NATIVE_BASE + slot.min(NATIVE_SLOTS - 1))
 }
 
+pub(super) const EVERY_NATIVE: u64 = ((1 << NATIVE_SLOTS) - 1) << NATIVE_BASE;
+
 pub(super) fn natives_of(mask: u64) -> impl Iterator<Item = usize> {
     (0..NATIVE_SLOTS).filter(move |s| mask & native_bit(*s) != 0)
 }

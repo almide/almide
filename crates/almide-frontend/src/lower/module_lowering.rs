@@ -326,8 +326,11 @@ pub fn lower_module(
     env: &TypeEnv,
     type_map: &TypeMap,
     versioned_name: Option<String>,
+    package: Option<String>,
 ) -> IrModule {
-    lower_module_with(name, prog, env, type_map, versioned_name, false)
+    let mut module = lower_module_with(name, prog, env, type_map, versioned_name, false);
+    module.package = package.map(|p| sym(&p));
+    module
 }
 
 /// [`lower_module`] for a TEST FILE lowered as a module of the native test
@@ -385,6 +388,7 @@ fn lower_module_with(
     IrModule {
         name: sym(name),
         versioned_name: versioned_name.map(|v| sym(&v)),
+        package: None,
         type_decls: std::mem::take(&mut ir_prog.type_decls),
         functions: std::mem::take(&mut ir_prog.functions),
         top_lets: std::mem::take(&mut ir_prog.top_lets),

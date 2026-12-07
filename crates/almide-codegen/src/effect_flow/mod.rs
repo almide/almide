@@ -45,7 +45,7 @@ struct Solved<'a> {
     g: Graph,
     ix: Index<'a>,
     paths: paths::Paths,
-    reached: Vec<bool>,
+    reached: Reach,
 }
 
 fn solve_program(program: &IrProgram) -> Solved<'_> {
@@ -62,12 +62,12 @@ fn solve_program(program: &IrProgram) -> Solved<'_> {
     pools.finish(&mut g);
     g.solve();
     let paths = paths::Paths::compute(&g);
-    let reached = reached_from_the_entries(program, &ix, &sh.calls);
+    let reached = reached_from_the_entries(program, &ix, &sh);
     Solved { g, ix, paths, reached }
 }
 
 pub(crate) fn package_key(module: &IrModule) -> String {
-    module.versioned_name.map_or_else(String::new, |v| v.as_str().split('.').next().unwrap_or("").to_string())
+    module.package.map_or_else(String::new, |p| p.to_string())
 }
 
 fn package_of(program: &IrProgram, table: usize) -> String {
@@ -78,36 +78,54 @@ fn is_own_table(program: &IrProgram, ix: &Index<'_>, f: FnIx) -> bool {
     !ix.is_stdlib_fn(f) && package_of(program, ix.fns[f].table).is_empty()
 }
 
-fn reached_from_the_entries(program: &IrProgram, ix: &Index<'_>, calls: &[(FnIx, FnIx)]) -> Vec<bool> {
-    let n = ix.fns.len();
-    let mut next: Vec<Vec<FnIx>> = vec![Vec::new(); n];
-    for &(from, to) in calls {
-        next[from].push(to);
-    }
-    let named_main = |f: &IrFunction| f.name.as_str() == "main";
-    let has_entry = ix.fns.iter().any(|i| i.func.is_some_and(|f| f.is_test || (i.table == 0 && named_main(f))));
-    let mut reached = vec![false; n];
-    let mut work: Vec<FnIx> = (0..n)
-        .filter(|&f| {
-            let info = &ix.fns[f];
-            match info.func {
-                None => true,
-                Some(func) => {
-                    func.is_test
-                        || (info.table == 0 && named_main(func))
-                        || !func.export_attrs.is_empty()
-                        || (!has_entry && is_own_table(program, ix, f))
-                }
-            }
-        })
-        .collect();
+struct Reach {
+    program: Vec<bool>,
+    tests: Vec<bool>,
+}
+
+fn closure_of(roots: Vec<FnIx>, next: &[Vec<FnIx>], unknown: &[bool]) -> Vec<bool> {
+    let mut reached = vec![false; next.len()];
+    let mut work = roots;
     while let Some(f) = work.pop() {
         if std::mem::replace(&mut reached[f], true) {
             continue;
         }
+        if unknown[f] {
+            return vec![true; next.len()];
+        }
         work.extend(next[f].iter().copied().filter(|&t| !reached[t]));
     }
     reached
+}
+
+fn reached_from_the_entries(program: &IrProgram, ix: &Index<'_>, sh: &Shared) -> Reach {
+    let n = ix.fns.len();
+    let mut next: Vec<Vec<FnIx>> = vec![Vec::new(); n];
+    for &(from, to) in &sh.calls {
+        next[from].push(to);
+    }
+    let mut unknown = vec![false; n];
+    for &f in &sh.unknown {
+        unknown[f] = true;
+    }
+    let named_main = |f: &IrFunction| f.name.as_str() == "main";
+    let has_main = ix.fns.iter().any(|i| i.table == 0 && i.func.is_some_and(named_main));
+    let program_roots: Vec<FnIx> = (0..n)
+        .filter(|&f| {
+            let info = &ix.fns[f];
+            match info.func {
+                None => true,
+                Some(func) if func.is_test => false,
+                Some(func) => {
+                    (info.table == 0 && named_main(func))
+                        || !func.export_attrs.is_empty()
+                        || (!has_main && is_own_table(program, ix, f))
+                }
+            }
+        })
+        .collect();
+    let test_roots: Vec<FnIx> = (0..n).filter(|&f| ix.fns[f].func.is_some_and(|func| func.is_test)).collect();
+    Reach { program: closure_of(program_roots, &next, &unknown), tests: closure_of(test_roots, &next, &unknown) }
 }
 
 /// A pure function (or a top-level `let`) that runs an `effect fn` reached
@@ -162,13 +180,15 @@ pub fn infer(program: &IrProgram) -> EffectMap {
     }
     let mut map = EffectMap::default();
     for (f, info) in ix.fns.iter().enumerate() {
-        if let Some(func) = info.func {
-            let mut fe = summarize(&g, &paths, &direct, info, func);
-            fe.package = package_of(program, info.table);
-            fe.library = ix.is_stdlib_fn(f);
-            fe.reached = reached[f];
-            map.functions.insert(info.name.clone(), fe);
-        }
+        let mut fe = summarize(&g, &paths, &direct, info);
+        fe.package = package_of(program, info.table);
+        fe.library = ix.is_stdlib_fn(f);
+        fe.reached = reached.program[f];
+        fe.test_reached = reached.tests[f];
+        match info.func {
+            Some(_) => map.functions.insert(info.name.clone(), fe),
+            None => map.top_levels.insert(info.name.clone(), fe),
+        };
     }
     map
 }
@@ -304,11 +324,12 @@ fn set_of(mask: u64) -> HashSet<Effect> {
     cats_of(mask).collect()
 }
 
-fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, info: &index::FnInfo<'_>, func: &IrFunction) -> FunctionEffects {
+fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, info: &index::FnInfo<'_>) -> FunctionEffects {
     let own = &g.nodes[info.own].value;
     let ret = &g.nodes[info.ret].value;
     let direct = direct.get(&info.own).copied().unwrap_or(0);
-    let arg = |i: &usize| func.params.get(*i).map_or_else(|| format!("arg {}", i + 1), |p| format!("{} (arg {})", p.name, i + 1));
+    let params = info.func.map_or(&[][..], |func| func.params.as_slice());
+    let arg = |i: &usize| params.get(*i).map_or_else(|| format!("arg {}", i + 1), |p| format!("{} (arg {})", p.name, i + 1));
     let native = graph::natives_of(own.cats)
         .flat_map(|slot| {
             let path = paths.render_bit(g, info.own, graph::native_bit(slot)).unwrap_or_default();
@@ -318,7 +339,7 @@ fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, info
     FunctionEffects {
         direct: set_of(direct),
         transitive: set_of(own.cats),
-        is_effect: func.is_effect,
+        is_effect: info.func.is_some_and(|func| func.is_effect),
         indirect: own.syms.iter().map(arg).collect(),
         returns: set_of(ret.cats),
         returns_indirect: ret.syms.iter().map(arg).collect(),

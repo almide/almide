@@ -234,14 +234,13 @@ fn deps_lists_capabilities_native_code_and_grant() {
     let o = almide(&dir, &root, &["deps"]);
     let out = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(o.status.success(), "deps failed:\n{}", stderr(&o));
-    let every = "capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, KV, Net.fetch, Net.listen, Proc, Rand, Time";
     let expected = [
         "mid = path ../mid\n  version: 0.1.0\n".to_string(),
-        format!("  {every}\n  native code: none\n"),
+        "  capabilities: the native code of `nat`\n  native code: none\n".to_string(),
         "pure = path ../pure\n  version: 0.2.0\n  capabilities: none\n  native code: none\n".to_string(),
         "crates = path ../crates\n  version: 0.1.0\n  capabilities: none\n  native code: [native-deps] itoa (granted by [permissions].native)\n".to_string(),
         "nat (required by another dependency) = ".to_string(),
-        format!("  version: 0.3.0\n  {every}\n  native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (NOT granted: build, run and test refuse it until [permissions].native names \"nat\")\n"),
+        "  version: 0.3.0\n  capabilities: none\n  native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (NOT granted: build, run and test refuse it until [permissions].native names \"nat\")\n".to_string(),
     ];
     for piece in &expected {
         assert!(out.contains(piece.as_str()), "`almide deps` is missing\n{piece}\n--- got ---\n{out}");

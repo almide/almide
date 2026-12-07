@@ -197,9 +197,7 @@ fn novel_check_judges_a_fresh_module_against_the_entrys_manifest() {
 /// refused there too (the per-fn report reads the entry's IR alone).
 /// Control: granted, it reports `Permissions OK`.
 /// A fresh module with one fn that reaches `fs` and one that reaches
-/// nothing; the entry calls only the second. The per-fn report of
-/// `check --effects` judges the entry's own fns, so only the whole-program
-/// `[permissions]` gate sees the first.
+/// nothing; the entry calls only the second.
 fn fs_in_a_fresh_module_the_entry_never_calls() -> Vec<(String, String)> {
     let (m, f, g) = (novel::module(), novel::ident("reach"), novel::ident("label"));
     let module = fill("import fs\n\neffect fn @F@(p: String) -> String = fs.read_text(p)!\n\nfn @G@() -> String = \"novel\"\n", &[("@F@", &f), ("@G@", &g)]);
@@ -207,21 +205,43 @@ fn fs_in_a_fresh_module_the_entry_never_calls() -> Vec<(String, String)> {
     vec![("src/main.almd".to_string(), main), (format!("src/{m}.almd"), module)]
 }
 
-/// perm.check-effects-gate (#4815), the whole-program gate as the decider:
-/// a capability in an imported fn the entry never calls is outside every
-/// entry fn's transitive set, so the per-fn report admits it and the
-/// `[permissions]` gate `check` runs over the whole program is what refuses
-/// it. Control: with FS granted the same tree passes.
 #[test]
-fn novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls() {
+fn novel_a_fresh_imported_fn_the_entry_never_calls_is_not_judged() {
     let files = fs_in_a_fresh_module_the_entry_never_calls();
     let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &files);
-    for (what, o) in both_sides(&t, &["check", "--effects", "{main}"]) {
-        refused(&what, &o, &["capability violation", "FS.read"]);
+    for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..]] {
+        for (what, o) in both_sides(&t, a) {
+            admitted(&format!("a fn nothing calls: {what}"), &o);
+        }
     }
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\n"), &files);
+    let called = fs_through_a_fresh_module();
+    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &called);
+    for (what, o) in both_sides(&t, &["check", "{main}"]) {
+        refused(&what, &o, &["capability violation", "FS.read is not in [permissions].allow"]);
+    }
+}
+
+#[test]
+fn novel_check_effects_refuses_a_fresh_dependency_with_no_grant() {
+    let (dep, f) = (novel::ident("dep"), novel::ident("reach"));
+    let main = fill("import @D@\n\neffect fn main() -> Unit = println(@D@.@F@(\"x\")!)\n", &[("@D@", &dep), ("@F@", &f)]);
+    let module = fill("import fs\n\neffect fn @F@(p: String) -> String = fs.read_text(p)!\n", &[("@F@", &f)]);
+    let app = |grant: &str| {
+        manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n\n[permissions]\nallow = [\"IO\", \"FS\"]\n{grant}"))
+    };
+    let build = |grant: &str| {
+        let t = tree(&app(grant), &[("src/main.almd", main.clone())]);
+        put(&t.proj.join(&dep).join("almide.toml"), &format!("[package]\nname = \"{dep}\"\nversion = \"0.1.0\"\n"));
+        put(&t.proj.join(&dep).join("src/mod.almd"), &module);
+        t
+    };
+    let t = build("");
+    for (what, o) in both_sides(&t, &["check", "--effects", "{main}"]) {
+        refused(&what, &o, &["capability violation", &format!("FS.read is not in [permissions.of.{dep}].allow")]);
+    }
+    let t = build(&format!("\n[permissions.of.{dep}]\nallow = [\"FS.read\"]\n"));
     let o = inside(&t, &["check", "--effects", "{main}"]);
-    admitted("check --effects with FS granted", &o);
+    admitted("check --effects with the dependency granted", &o);
     assert!(text(&o).contains("Permissions OK"), "{}", text(&o));
 }
 
@@ -575,42 +595,54 @@ fn novel_proc_granted_without_a_list_is_refused_under_critical() {
 
 // ── effect categories of foreign bodies ─────────────────────────────────
 
-/// effect.foreign-top (#4815): an `@inline_rust` fn outside the stdlib — a
-/// fresh fn in the entry, and a fresh fn in a fresh path dependency — is
-/// every category, so `allow = ["IO"]` refuses its caller on check, check
-/// --json, check --effects and emit, from both sides. Control: the same fns
-/// without the template check clean.
 #[test]
-fn novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_every_category() {
-    let (f, dep) = (novel::ident("tpl"), novel::ident("dep"));
+fn novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants() {
+    let (f, dep, mid, g) = (novel::ident("tpl"), novel::ident("dep"), novel::ident("mid"), novel::ident("through"));
     let entry = |attr: &str| fill("@A@fn @F@(n: Int) -> Int = n\n\neffect fn main() -> Unit = println(int.to_string(@F@(1)))\n", &[("@A@", attr), ("@F@", &f)]);
     let tpl = "@inline_rust(\"{ {n} }\")\n";
-    let perm = "\n[permissions]\nallow = [\"IO\"]\n";
+    let every = "allow = [\"FS\", \"Net\", \"IO\", \"Env\", \"Proc\", \"Time\", \"Rand\", \"Fan\", \"Abort\", \"KV\"]\n";
     let routes = [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..], &["emit", "{main}", "--target", "rust"][..]];
-    let t = tree(&manifest(perm), &[("src/main.almd", entry(tpl))]);
+    let t = tree(&manifest(&format!("\n[permissions]\n{every}")), &[("src/main.almd", entry(tpl))]);
     for a in routes {
         for (what, o) in both_sides(&t, a) {
-            refused(&format!("entry template: {what}"), &o, &["capability violation"]);
+            refused(&format!("entry template: {what}"), &o, &["capability violation", "the native code of this package is not in [permissions].native"]);
         }
     }
-    let t = tree(&manifest(perm), &[("src/main.almd", entry(""))]);
+    let t = tree(&manifest("\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n"), &[("src/main.almd", entry(tpl))]);
+    admitted("the entry template, named", &inside(&t, &["check", "{main}"]));
+    let t = tree(&manifest("\n[permissions]\nallow = [\"IO.stdout\"]\n"), &[("src/main.almd", entry(""))]);
     admitted("the entry fn without the template", &inside(&t, &["check", "{main}"]));
 
-    let main = fill("import @D@\n\neffect fn main() -> Unit = println(int.to_string(@D@.@F@(1)))\n", &[("@D@", &dep), ("@F@", &f)]);
-    // The template is native code (#4100): granted; the control has none to grant.
-    let app = |native: &str| manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n\n[permissions]\n{native}allow = [\"IO\"]\n"));
-    let grant = format!("native = [\"{dep}\"]\n");
-    for (attr, refuse) in [(tpl, true), ("", false)] {
-        let t = tree(&app(if refuse { grant.as_str() } else { "" }), &[("src/main.almd", main.clone())]);
-        put(&t.proj.join(&dep).join("almide.toml"), &format!("[package]\nname = \"{dep}\"\nversion = \"0.1.0\"\n"));
-        put(&t.proj.join(&dep).join("src/mod.almd"), &fill("@A@fn @F@(n: Int) -> Int = n\n", &[("@A@", attr), ("@F@", &f)]));
-        let o = inside(&t, &["check", "{main}"]);
-        if refuse {
-            refused("dependency template: check", &o, &["capability violation"]);
-        } else {
-            admitted("the dependency fn without the template", &o);
-        }
+    let main = fill("import @M@\n\neffect fn main() -> Unit = println(int.to_string(@M@.@G@(1)))\n", &[("@M@", &mid), ("@G@", &g)]);
+    let app = |grant: &str| {
+        manifest(&format!(
+            "\n[dependencies]\n{mid} = {{ path = \"{mid}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\"./{mid}/{dep}\"]\n{grant}"
+        ))
+    };
+    let build = |grant: &str, attr: &str| {
+        let t = tree(&app(grant), &[("src/main.almd", main.clone())]);
+        put(
+            &t.proj.join(&mid).join("almide.toml"),
+            &format!("[package]\nname = \"{mid}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n"),
+        );
+        put(&t.proj.join(&mid).join("src/mod.almd"), &fill("import @D@\n\nfn @G@(n: Int) -> Int = @D@.@F@(n)\n", &[("@D@", &dep), ("@G@", &g), ("@F@", &f)]));
+        put(&t.proj.join(&mid).join(&dep).join("almide.toml"), &format!("[package]\nname = \"{dep}\"\nversion = \"0.1.0\"\n"));
+        put(&t.proj.join(&mid).join(&dep).join("src/mod.almd"), &fill("@A@fn @F@(n: Int) -> Int = n\n", &[("@A@", attr), ("@F@", &f)]));
+        t
+    };
+    let t = build("", tpl);
+    for (what, o) in both_sides(&t, &["check", "{main}"]) {
+        refused(&format!("a package between: {what}"), &o, &[
+            "capability violation",
+            &format!("dependency `{mid}` reaches what"),
+            &format!("the native code of `{dep}` is not in [permissions.of.{mid}].native"),
+        ]);
     }
+    let t = build(&format!("\n[permissions.of.{mid}]\nnative = [\"./{mid}/{dep}\"]\n"), tpl);
+    admitted("the package between, granted the native package", &inside(&t, &["check", "{main}"]));
+    let t = build("", "");
+    let o = inside(&t, &["check", "{main}"]);
+    admitted("the same graph without the template", &o);
 }
 
 // ── @pure ───────────────────────────────────────────────────────────────

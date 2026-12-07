@@ -51,6 +51,8 @@ mod crate_inputs;
 pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
 mod native_extern_gate;
+pub(crate) mod grant_gate;
+pub(crate) use grant_gate::RunKind;
 mod std_split;
 mod js_host;
 mod wasm_debug;
@@ -88,42 +90,42 @@ pub use docs_gen::cmd_docs_gen;
 use std::hash::{Hash, Hasher};
 use crate::err;
 
-/// Check that all effects used in the program are allowed by [permissions].allow in almide.toml.
-/// Returns Ok(()) if no violations, or Err with a description of violations.
-pub fn check_permissions(ir: &almide::ir::IrProgram, permissions: &[String]) -> Result<(), String> {
+static TEST_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn mark_test_run() {
+    TEST_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn run_kind() -> RunKind {
+    if TEST_RUN.load(std::sync::atomic::Ordering::Relaxed) { RunKind::Tests } else { RunKind::Program }
+}
+
+pub(crate) fn run_kind_of_entry(file: &str) -> RunKind {
+    let test_file = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("_test"));
+    if test_file { RunKind::Tests } else { run_kind() }
+}
+
+pub(crate) fn permission_refusals(
+    ir: &almide::ir::IrProgram,
+    proj: &crate::project::Project,
+    kind: RunKind,
+) -> Result<Vec<grant_gate::Refusal>, String> {
     use almide::codegen::pass_effect_inference::EffectInferencePass;
     use almide::codegen::pass::NanoPass;
 
-    let allowed = allowed_permissions_or_report(permissions)?;
     let result = EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust);
-    let ir_after = result.program;
+    grant_gate::refusals(&result.program.effect_map, proj, kind)
+}
 
-    let mut functions: Vec<_> = ir_after.effect_map.functions.iter().filter(|(_, fe)| !fe.library && fe.reached).collect();
-    functions.sort_by(|a, b| a.0.cmp(b.0));
-    let mut violations = 0;
-    for (name, fe) in functions {
-        let mut forbidden: Vec<_> = fe.transitive.iter()
-            .filter(|e| !allowed.contains(e))
-            .collect();
-        forbidden.sort_by_key(|e| e.to_string());
-        if !forbidden.is_empty() {
-            err(&format!("error: capability violation in `{}`", name));
-            for e in &forbidden {
-                err(&format!("  {} is not in [permissions].allow", e));
-                // ADR-0026 D4: the path the category reaches this function by.
-                if let Some(path) = fe.paths.get(*e) {
-                    err(&format!("  path: {path}"));
-                }
-                if let Some(note) = epoch15_category_note(**e, &allowed) {
-                    err(&format!("  note: {note}"));
-                }
-            }
-            violations += 1;
-        }
+pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
+    if proj.permissions.is_none() && proj.dependencies.is_empty() {
+        return Ok(());
     }
-    if violations > 0 {
-        err(&format!("\n{} capability violation(s)", violations));
-        return Err(format!("{} capability violation(s)", violations));
+    let refused = permission_refusals(ir, proj, kind).inspect_err(|e| err(e))?;
+    if !refused.is_empty() {
+        grant_gate::print(&refused, &proj.root.join("almide.toml"));
+        err(&format!("\n{} capability violation(s)", refused.len()));
+        return Err(format!("{} capability violation(s)", refused.len()));
     }
     Ok(())
 }
@@ -279,6 +281,10 @@ pub fn check_proc_allowlist(ir: &almide::ir::IrProgram, allow: &[String]) -> Res
 /// the build routes reach it through `compile_driver::optimize_gate_and_link`,
 /// and `check` calls it directly. Each violation is printed as it is found.
 pub fn enforce_project_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project) -> Result<(), String> {
+    enforce_project_permissions_as(ir, proj, run_kind())
+}
+
+pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
     // `[permissions] fs` (#4022): the directories the program may touch. Paths
     // are run-time values, so the bound is enforced where they are used: the
     // embedded wasm host checks every fs op and preopens only these roots, and
@@ -288,12 +294,8 @@ pub fn enforce_project_permissions(ir: &almide::ir::IrProgram, proj: &crate::pro
     // anything is built or run, rather than enforced by a racy path check.
     almide_rt_core::fs_beneath_core::fs_scope_platform_check(proj.fs_allow.is_some())?;
     almide_wasm_run::set_fs_scope(proj.fs_allow.clone());
-    // An absent `allow` is unchecked; an explicit `allow = []` allows no
-    // capability at all (#4101).
-    if let Some(allow) = &proj.permissions {
-        check_permissions(ir, allow)?;
-        proc_grant_without_list(proj, false)?;
-    }
+    check_permissions(ir, proj, kind)?;
+    proc_grant_without_list(proj, false)?;
     enforce_proc_allowlist(ir, proj.proc_allow.as_deref())
 }
 

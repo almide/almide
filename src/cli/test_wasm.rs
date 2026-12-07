@@ -476,8 +476,8 @@ fn lower_wasm_test_modules(program: &almide_lang::ast::Program, checker: &mut ch
 /// `true` refuses the file on this lane.
 fn wasm_test_permissions_refuse(test_file: &str, ir: &almide::ir::IrProgram) -> bool {
     match crate::project::permissions_project_for(test_file) {
-        Some(proj) if proj.permissions.is_some() || proj.proc_allow.is_some() => {
-            super::enforce_project_permissions(ir, &proj).is_err()
+        Some(proj) if proj.is_judged() => {
+            super::enforce_project_permissions_as(ir, &proj, super::RunKind::Tests).is_err()
         }
         _ => false,
     }
@@ -676,6 +676,7 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
 }
 
 pub fn cmd_test_wasm(file: &str, run_filter: Option<&str>, allow_no_tests: bool, show_output: bool) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     let test_files: Vec<String> = discover_test_files(file);
     let scratch = std::sync::Arc::new(TestScratch::new());

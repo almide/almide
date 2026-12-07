@@ -109,6 +109,7 @@ pub(super) struct Shared {
     /// One global node per record field name.
     pub fields: HashMap<Sym, NodeId>,
     pub calls: Vec<(FnIx, FnIx)>,
+    pub unknown: Vec<FnIx>,
 }
 
 pub(super) struct Scan<'g, 'a> {
@@ -291,7 +292,10 @@ impl Scan<'_, '_> {
     /// The current performer runs a call no rule answers for (decision row
     /// effect.flow-categories): every category, ⊤, as an `@extern`.
     fn perform_unknown(&mut self, label: String) {
-        self.perform(almide_ir::effect::unknown_call_effects(), format!("unclassified call {label}"));
+        let label = format!("unclassified call {label}");
+        self.perform(almide_ir::effect::unknown_call_effects(), label.clone());
+        self.g.push(Edge::Const { to: self.performer, cats: super::graph::EVERY_NATIVE, sym: None, label: Some(label) });
+        self.sh.unknown.push(self.scope);
     }
 
     /// A protocol requirement `method` called through a type variable: the

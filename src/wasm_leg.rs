@@ -292,7 +292,8 @@ fn lower_resolved_as(
         let mut mod_ir_module = if resolved.test_modules.contains(name.as_str()) {
             crate::lower::lower_test_module(name, mod_prog, &checker.env, &checker.type_map)
         } else {
-            crate::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned)
+            let package = pkg_id.as_ref().map(|pid| pid.mod_name());
+            crate::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned, package)
         };
         checker.env.import_table = saved_table;
         checker.env.self_module_name = saved_self;
@@ -864,7 +865,7 @@ fn link_self_host(
             let (mod_table, _) =
                 crate::import_table::build_import_table(&mod_prog, Some(module), &checker.env.user_modules);
             let saved_table = std::mem::replace(&mut checker.env.import_table, mod_table);
-            let mut mod_ir = crate::lower::lower_module(module, &mod_prog, &checker.env, &checker.type_map, None);
+            let mut mod_ir = crate::lower::lower_module(module, &mod_prog, &checker.env, &checker.type_map, None, None);
             checker.env.import_table = saved_table;
             drop_registered_intrinsic_stubs(module, &mut mod_ir);
             if let Some(f) = fresh.as_mut() {
@@ -1000,6 +1001,7 @@ fn link_self_host(
                 &mod_prog,
                 &checker.env,
                 &checker.type_map,
+                None,
                 None,
             );
             checker.env.import_table = saved_table;

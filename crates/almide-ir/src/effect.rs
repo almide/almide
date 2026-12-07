@@ -667,6 +667,7 @@ pub struct FunctionEffects {
     pub package: String,
     pub library: bool,
     pub reached: bool,
+    pub test_reached: bool,
     pub native: std::collections::BTreeMap<String, String>,
 }
 
@@ -679,12 +680,24 @@ impl FunctionEffects {
     /// The `almide check --effects` cell: `{IO}`, `{}`, or
     /// `{} + whatever f (arg 1) does`.
     pub fn report(&self) -> String {
-        let set = EffectMap::format_effects(&self.transitive);
+        let kinds = EffectMap::format_effects(&self.transitive);
+        let set = match self.native_report() {
+            Some(native) => format!("{kinds} + {native}"),
+            None => kinds,
+        };
         match self.indirect.as_slice() {
             [] => set,
             [one] => format!("{set} + whatever {one} does"),
             many => format!("{set} + whatever {} do", many.join(", ")),
         }
+    }
+
+    pub fn native_report(&self) -> Option<String> {
+        if self.native.is_empty() {
+            return None;
+        }
+        let names: Vec<String> = self.native.keys().map(|key| package_shown(key)).collect();
+        Some(format!("the native code of {}", names.join(", ")))
     }
 
     /// `returns a closure doing {IO}`, when the function returns an
@@ -701,17 +714,26 @@ impl FunctionEffects {
     }
 }
 
+pub fn package_shown(key: &str) -> String {
+    if key.is_empty() {
+        return "this package".to_string();
+    }
+    let name = key.rsplit_once("_v").filter(|(_, major)| !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit())).map_or(key, |(name, _)| name);
+    format!("`{name}`")
+}
+
 /// Effect analysis results for the entire program.
 #[derive(Debug, Clone, Default)]
 pub struct EffectMap {
     pub functions: HashMap<String, FunctionEffects>,
+    pub top_levels: HashMap<String, FunctionEffects>,
 }
 
 impl EffectMap {
     /// `(pure, callback-dependent, with effects)` over `functions`: a
     /// function that only calls closures it is handed is not counted pure.
     pub fn summary_counts<'a>(functions: impl Iterator<Item = &'a FunctionEffects>) -> (usize, usize, usize) {
-        functions.fold((0, 0, 0), |(p, d, e), fe| match (fe.transitive.is_empty(), fe.indirect.is_empty()) {
+        functions.fold((0, 0, 0), |(p, d, e), fe| match (fe.transitive.is_empty() && fe.native.is_empty(), fe.indirect.is_empty()) {
             (true, true) => (p + 1, d, e),
             (true, false) => (p, d + 1, e),
             (false, _) => (p, d, e + 1),

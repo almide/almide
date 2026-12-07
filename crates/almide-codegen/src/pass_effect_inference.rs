@@ -66,7 +66,7 @@ pub(crate) fn has_inline_rust(func: &IrFunction) -> bool {
 /// package identity? A dependency package always carries its versioned
 /// name, so one named like a stdlib module is not mistaken for it.
 pub(crate) fn is_stdlib_module(module: &IrModule) -> bool {
-    module.versioned_name.is_none() && almide_lang::stdlib_info::is_any_stdlib(module.name.as_str())
+    module.package.is_none() && module.versioned_name.is_none() && almide_lang::stdlib_info::is_any_stdlib(module.name.as_str())
 }
 
 #[derive(Debug)]

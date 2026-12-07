@@ -212,6 +212,7 @@ pub(super) fn run_test_binaries_parallel(compiled: Vec<(String, Result<NativeTes
 }
 
 pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_tests: bool, show_output: bool) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     let test_files: Vec<String> = discover_test_files(file);
 
@@ -254,6 +255,7 @@ pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_t
 /// back to the native rustc path, which is authoritative. The common case (most
 /// tests pass on WASM) is ~9x faster; the native fallback preserves correctness.
 pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_tests: bool, show_output: bool) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     // #4959: an INCOMPLETE wasm certificate sends the file to native here.
     super::verify::set_incomplete_routes_native(true);
@@ -411,6 +413,7 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
 /// the default harness's: wasm first (rustc-free, so a round is cheap),
 /// native when the wasm leg walls; `wasm_only` is `--target wasm`.
 pub fn cmd_test_update_snapshots(file: &str, no_check: bool, run_filter: Option<&str>, wasm_only: bool) {
+    super::mark_test_run();
     super::verify::set_incomplete_routes_native(!wasm_only);
     let test_files: Vec<String> = discover_test_files(file);
     let program_args = test_harness_args(run_filter);
@@ -527,6 +530,7 @@ fn run_test_file_once(
 }
 
 pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     let test_files: Vec<String> = discover_test_files(file);
 

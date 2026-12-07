@@ -158,6 +158,7 @@ fn a_module_mutable_top_let_keeps_its_assign() {
     let module = IrModule {
         name: sym("m"),
         versioned_name: None,
+        package: None,
         type_decls: vec![],
         functions: vec![func("m_f", vec![append(xs, 1), read(xs)])],
         top_lets: vec![top_let(xs)],

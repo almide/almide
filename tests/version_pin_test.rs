@@ -27,6 +27,8 @@ fn mk_project(almide_min: Option<&str>) -> Project {
         proc_allow: None,
         fs_allow: None,
         native_grants: vec![],
+        package_grants: vec![],
+        test_allow: None,
         trust_owners: vec![],
         media_grants: vec![],
         native_deps: vec![],

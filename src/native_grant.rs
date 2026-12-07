@@ -254,10 +254,15 @@ fn grant_entry(proj: &Project, fd: &FetchedDep, direct: bool) -> String {
     }
 }
 
-/// Every fetched dependency of `proj` with the native code it brings.
-fn is_direct(proj: &Project, fd: &FetchedDep) -> bool {
+pub fn is_direct(proj: &Project, fd: &FetchedDep) -> bool {
     proj.dependencies.iter().any(|d| d.name == fd.pkg_id.name && crate::project::PackageOrigin::of(d) == fd.origin)
 }
+
+pub fn entry_for(proj: &Project, fd: &FetchedDep) -> String {
+    grant_entry(proj, fd, is_direct(proj, fd))
+}
+
+/// Every fetched dependency of `proj` with the native code it brings.
 
 pub fn survey(proj: &Project, fetched: &[FetchedDep]) -> Vec<DepNative> {
     fetched

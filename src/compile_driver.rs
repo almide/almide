@@ -257,7 +257,7 @@ pub(crate) fn lower_user_module_ir(
     let mod_ir_module = if is_test_file {
         almide::lower::lower_test_module(name, mod_prog, &checker.env, &checker.type_map)
     } else {
-        almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned)
+        almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned, pkg_id.map(|pid| pid.mod_name()))
     };
     // Stdlib Declarative Unification arc complete: stdlib/defs/ is
     // gone, every stdlib fn lives in `stdlib/<m>.almd`. Fns with
@@ -525,9 +525,11 @@ pub(crate) fn dependency_capabilities(entry: &str) -> Result<std::collections::H
     for module in &ir.modules {
         let Some(pkg) = package_of.get(&module.name.to_string()) else { continue };
         let set = caps.entry(pkg.clone()).or_default();
+        let own = module.package.map(|p| p.to_string()).unwrap_or_default();
         for func in &module.functions {
             if let Some(fe) = ir.effect_map.functions.get(&format!("{}.{}", module.name, func.name)) {
                 set.extend(fe.transitive.iter().map(|e| e.to_string()));
+                set.extend(fe.native.keys().filter(|key| **key != own).map(|key| format!("the native code of {}", almide::ir::effect::package_shown(key))));
             }
         }
     }

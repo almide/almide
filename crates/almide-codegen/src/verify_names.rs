@@ -633,6 +633,7 @@ mod tests {
         IrModule {
             name: sym("m"),
             versioned_name: None,
+            package: None,
             type_decls: vec![IrTypeDecl {
                 name: sym(decl),
                 kind: IrTypeDeclKind::Record { fields: vec![] },

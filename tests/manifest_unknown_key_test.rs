@@ -16,8 +16,8 @@ use std::process::Command;
 
 use almide::diagnostic::Diagnostic;
 use almide::project::{
-    check_manifest, manifest_warnings, parse_toml, SectionAt, DEPENDENCY_KEYS, MANIFEST_SCHEMA, PACKAGE_KEYS, PACKAGE_METADATA_KEYS, PERMISSION_KEYS,
-    TARGET_PLATFORM_KEYS, TOP_LEVEL_KEYS, TRUST_KEYS,
+    check_manifest, manifest_warnings, parse_toml, SectionAt, DEPENDENCY_KEYS, MANIFEST_SCHEMA, PACKAGE_GRANT_KEYS, PACKAGE_KEYS, PACKAGE_METADATA_KEYS,
+    PERMISSION_KEYS, TARGET_PLATFORM_KEYS, TEST_GRANT_KEYS, TOP_LEVEL_KEYS, TRUST_KEYS,
 };
 
 #[path = "support/novel.rs"]
@@ -184,6 +184,14 @@ fn novel_a_fresh_key_in_every_declared_section_is_refused() {
                 format!("{pkg}\n[target.'cfg(unix)'.{key}]\nlibc = \"0.2\"\n"),
                 format!("{pkg}\n[target.'cfg(unix)'.native-deps]\nlibc = \"0.2\"\n"),
             ),
+            SectionAt::PackageGrant => (
+                format!("{pkg}\n[permissions.of.d]\nallow = [\"IO\"]\n{key} = []\n"),
+                format!("{pkg}\n[permissions.of.d]\nallow = [\"IO\"]\n"),
+            ),
+            SectionAt::TestGrant => (
+                format!("{pkg}\n[permissions.test]\nallow = [\"IO\"]\n{key} = []\n"),
+                format!("{pkg}\n[permissions.test]\nallow = [\"IO\"]\n"),
+            ),
         };
         let w = refused(&with);
         assert_eq!(w.len(), 1, "{:?}: {w:#?}", section.at);
@@ -263,8 +271,30 @@ fn every_accepted_key_changes_the_parse() {
         );
     }
     for key in PERMISSION_KEYS {
-        let text = format!("{pkg}[permissions]\n{key} = [\"IO\"]\n");
+        let text = match *key {
+            "of" => format!("{pkg}[permissions.of.d]\nallow = [\"IO\"]\n"),
+            "test" => format!("{pkg}[permissions.test]\nallow = [\"IO\"]\n"),
+            _ => format!("{pkg}[permissions]\n{key} = [\"IO\"]\n"),
+        };
         assert_ne!(parsed(&format!("perm-{key}"), &text), base, "[permissions].{key} is listed but changes nothing");
+    }
+    let grant_base = format!("{pkg}[permissions.of.d]\n");
+    for key in PACKAGE_GRANT_KEYS {
+        let text = format!("{grant_base}{key} = [\"IO\"]\n");
+        assert_ne!(
+            parsed(&format!("grant-{key}"), &text),
+            parsed(&format!("grant-{key}-base"), &grant_base),
+            "[permissions.of.*].{key} is listed but changes nothing"
+        );
+    }
+    let test_base = format!("{pkg}[permissions.test]\n");
+    for key in TEST_GRANT_KEYS {
+        let text = format!("{test_base}{key} = [\"IO\"]\n");
+        assert_ne!(
+            parsed(&format!("test-{key}"), &text),
+            parsed(&format!("test-{key}-base"), &test_base),
+            "[permissions.test].{key} is listed but changes nothing"
+        );
     }
     let git_dep = format!("{pkg}[dependencies]\nd = {{ git = \"https://example.com/d\" }}\n");
     let path_dep = format!("{pkg}[dependencies]\nd = {{ path = \"../d\" }}\n");
