@@ -73,6 +73,15 @@ echo "$fixtures" | jq -r '.[]' | while read -r f; do
       rm -f "$d/after.nativebin"
     fi
   fi
+  binb="$root/wt-before/target/release/almide"
+  if [ -x "$binb" ]; then
+    ( cd "$d" && RUSTUP_TOOLCHAIN="$tc_before" timeout 900 "$binb" build source.almd -o "$d/before.nativebin" ) > "$d/before.nativebin.build.log" 2>&1
+    echo $? > "$d/before.nativebin.build.code"
+    if [ -x "$d/before.nativebin" ]; then
+      ( cd "$d" && timeout 120 "$d/before.nativebin" ) > "$d/before.nativebin.out" 2> "$d/before.nativebin.err"; echo $? > "$d/before.nativebin.code"
+      rm -f "$d/before.nativebin"
+    fi
+  fi
   for side in before after; do
     wt="$root/wt-$side"
     prod="$wt/target/release/examples/emit_structural_bundle"
