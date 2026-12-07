@@ -1,6 +1,6 @@
 # ALS — 実行時規範（Runtime）
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-07
 
 プログラム実行の観測規範（エラー終了・文字列補間の表示形・並行コンビネータ）。
 参照方法は [strings.md](strings.md) 冒頭と同じ。
@@ -736,3 +736,260 @@ Contracts: C-470。
 `tests/diagnostics/e033-secret-store-through-plain-get/broken.almd`,
 `tests/diagnostics/e033-secret-store-through-plain-get/fixed.almd`。
 Contracts: C-471。
+
+## ALS-R15 依存パッケージごとの許可
+
+`almide.toml` の `[permissions]` の `allow` は、アプリケーション自身のコードが
+届いてよい効果のカテゴリを並べる。この許可は依存パッケージに引き継がれない。
+依存パッケージが届いてよいカテゴリは、パッケージごとのテーブル
+`[permissions.of.<パッケージ>]` に書く。テーブルの無い依存パッケージは、どの
+カテゴリにも届けない。
+
+```toml
+[permissions]
+allow = ["IO.stdout", "Time"]
+
+[permissions.of.clock]
+allow = ["Time"]
+```
+
+判定するのは、プログラムが `main`、エクスポートした関数、最上位の `let` から
+届くコードである。どこからも届かない関数に許可は要らない。関数を値として
+取り出した場所（引数に渡す、リストに入れる）は、その関数に届いた場所である。
+
+- 依存パッケージのコードが届くカテゴリは、そのパッケージのテーブルの `allow` に
+  入っていなければならない。アプリケーションが `allow` を書いているときは、
+  アプリケーションの `allow` にも入っていなければならない。
+- `[permissions]` を書いていないプロジェクトでも、依存パッケージは同じように
+  判定する。
+- ほかの依存パッケージを通して届くカテゴリは、間に立つパッケージにも数える。
+- 依存パッケージの依存パッケージも、ビルドするプロジェクトの `almide.toml` が
+  許可する。上のパッケージのテーブルから下へは引き継がれない。テーブルの名前は、
+  ルートの `[dependencies]` に書いた名前、git の取得元、ルートから見た
+  ディレクトリ（`[permissions.of."../clock"]`）のどれかである。ルートの
+  `[dependencies]` に無いパッケージは、パッケージ名では指せない。
+- パッケージは解決した場所で区別する。アプリケーションと同じ名前を名乗る
+  依存パッケージは、その依存パッケージとして判定する。
+- 依存パッケージが書いたクロージャは、どこで呼ばれてもそのパッケージに数える。
+  アプリケーションが渡したクロージャは、アプリケーションに数える。
+- ネイティブコード（`@extern` など）は、それを持ち込むパッケージを `native` に
+  書いて許可する。依存パッケージの最上位の `let` が届くものも判定する。
+
+拒否は `almide check`、`almide check --json`、`almide run`（native と wasm）、
+`almide build` で同じであり、何も実行する前に出る。アプリケーションに 1 件、
+依存パッケージごとに 1 件で、足りないカテゴリごとに 1 行と、そこへ届く経路を
+1 本示し、最後に、ちょうどそれを許可する行を示す。
+
+```text
+error: capability violation: dependency `clock` reaches what <almide.toml のパス> does not grant it
+  Time is not in [permissions.of.clock].allow
+  path: clock.stamp → datetime.now
+```
+
+アプリケーション自身の拒否は `error: capability violation: the program reaches
+what [permissions] does not allow` で始まり、行は
+`<カテゴリ> is not in [permissions].allow` である。ほかの依存パッケージを通して
+入ったパッケージの見出しは ``dependency `clock` (required by another dependency)``
+で始まる。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-476。
+
+## ALS-R16 テストだけが届くものの許可
+
+テストだけが届くカテゴリと場所は `[permissions.test]` に書く。キーは
+`[permissions]` と同じである。テストの実行（`almide test`、native と wasm）は、
+`[permissions]` に `[permissions.test]` を足したものに対して判定する。
+`almide run` と `almide build` は `[permissions.test]` を読まない。
+
+```toml
+[permissions]
+allow = ["IO.stdout"]
+
+[permissions.test]
+allow = ["Time"]
+```
+
+- テストだけが届くカテゴリがどちらにも無いとき、`almide check` と `almide test`
+  は `Time is not in [permissions].allow or [permissions.test].allow (only tests reach it)`
+  で拒否し、`[permissions.test]` の行を示す。
+- プログラムが `main` から届くカテゴリは、`[permissions.test]` にあっても
+  `[permissions]` の `allow` に無ければ拒否する。`_test.almd` という名前の
+  ファイルを `almide run` や `almide build` に渡しても、プログラムとして判定する。
+- `[permissions.test]` の場所のリスト（ALS-R18）は、テストの実行でだけ
+  `[permissions]` のリストに足される。`almide run` では、そこにだけ書いた場所は
+  リストの外である。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-477。
+
+## ALS-R17 許可を書くコマンド
+
+`almide grant` は、`almide check` と同じ判定をして、拒否が示した行を
+`almide.toml` に書く。`almide grant --dry-run` は行を表示するだけで、ファイルを
+変えない。`almide check`・`almide build`・`almide run` は `almide.toml` を
+書き換えない。
+
+- 書くのは末端のカテゴリ（`Time`、`Env.read`）で、親のカテゴリ（`Env`、`FS`）と
+  `"*"` は書かない。すでにあるリストには足す。
+- 依存パッケージの行は `[permissions.of.<パッケージ>]` に、テストだけが届くものは
+  `[permissions.test]` に書く。
+- 場所は、ソースに文字列リテラルで書いてあるものを書く。
+- 書いたあとは `almide check`・`almide run`・`almide test` が通る。もう一度
+  実行すると `Nothing to grant` と表示し、ファイルは変わらない。
+- 依存パッケージが実行時に決める場所は、そのパッケージ自身の `almide.toml` の
+  `[permissions]` が同じ種類の場所を並べていれば、それを提案する。出力は
+  ``as stated by `<パッケージ>` in its own almide.toml`` と示すので、ソースから
+  読んだ場所ではないことが分かる。そのリストが `"*"` を含むときは提案しない。
+  行は人が書くものとして残し
+  （`[permissions.of.<パッケージ>] net is yours to finish`）、コマンドは 0 以外で
+  終わる。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-478。
+
+## ALS-R18 許可の場所
+
+場所を持つカテゴリは、場所のリストと一緒に許可する。リストを書かずに許可すると
+拒否する（``[permissions] grants a kind that has a place and writes no `env` ``）。
+「すべての場所」は `"*"` と書く。
+
+| キー | カテゴリ | 1 つの項目 |
+|---|---|---|
+| `fs` | `FS.read`・`FS.write` | ディレクトリまたはファイル。`fs = [..]` は読み書きの両方、`fs = { read = [..], write = [..] }` は片方ずつ |
+| `net` | `Net.fetch` | `ホスト` または `ホスト:ポート` |
+| `env` | `Env.read`・`Env.write` | 環境変数の名前 |
+| `proc` | `Proc` | コマンド |
+| `kv` | `KV` | 置き場の名前（ALS-R20） |
+
+```toml
+[permissions]
+allow = ["IO.stdout", "FS.read", "Env.read"]
+fs    = { read = ["./data"] }
+env   = ["HOME"]
+```
+
+**呼び出しに書いた場所。** 場所が文字列リテラルのとき、ビルドが判定する。
+拒否は `almide check`・`almide check --json`・`almide run`（native と wasm）・
+`almide build` で同じである。
+
+```text
+fs.read_text("secret.txt") (line 4): `secret.txt` is not in [permissions] fs.read
+env.get("AWS_SECRET_ACCESS_KEY") (line 5): `AWS_SECRET_ACCESS_KEY` is not in [permissions] env
+```
+
+リストは、呼び出しを書いたパッケージのリスト（`[permissions.of.<パッケージ>]`）、
+次にアプリケーションのリストの順に判定する。依存パッケージのリストに無ければ
+`… is not in [permissions.of.conf] env`、アプリケーションのリストに無ければ
+`… is not in [permissions] env` である。
+
+**実行時に決まる場所。** 場所が実行時に決まるとき、使う場所でプログラムが
+判定する。native と埋め込みの wasm ホストで同じ答えになる。拒否は、その
+呼び出し自身の失敗として返る。`Result` を返す呼び出しは `err`、`Option` を
+返す呼び出しは `none`、`Bool` を返す呼び出しは `false` である。
+
+- **環境変数。** リストに無い名前は、設定されていないものとして読める。
+  `env.get` は `none` を返し、`env.vars()` はリストにある名前だけを返す。
+  `env.set` は ``err("env.set(\"NAME\"): `NAME` is not in [permissions] env")`` を
+  返す。依存パッケージは、自分のリストにある名前だけを読める。
+- **ホスト。** `http` の呼び出しと `net.tcp_connect` は、相手のホストとポートを
+  判定してから接続する。リストに無い相手には何も送らない。拒否は
+  ``http.get("<URL>"): `<ホスト>:<ポート>` is not in [permissions] net`` である。
+  URL は `scheme://host[:port]` の形で読み、ポートが無ければスキームの既定
+  （`http` は 80、`https` は 443）である。ユーザー部（`@` の前）を持つ URL は
+  拒否する（`the url is not one [permissions] net can read`）。
+- **パス。** パスは、行き着く先で判定する（C-393）。読むだけのディレクトリへの
+  書き込みは `fs: "<パス>" is outside [permissions] fs.write`、書くだけの
+  ディレクトリからの読み取りは `… fs.read`、どのリストにも無いパスは
+  `fs: "<パス>" is outside [permissions] fs` である。`copy` は元を読み、先に
+  書く。`rename`・`remove`・`mkdir_p` は書き込みである。
+- **依存パッケージのパス。** 依存パッケージのリストは、パスの文字列で判定し、
+  そのあとアプリケーションのリストを上のとおり判定する。リストに無いパスは
+  `… is not in [permissions.of.<パッケージ>] fs.read`（書き込みは `fs.write`）で
+  ある。名前のあとに `..` があるパスと、リストにあるディレクトリ以下で
+  シンボリックリンクを通るパスは拒否する。この判定はシンボリックリンクか
+  どうかを調べるので、アプリケーションの `allow` に `FS.read` が要る。
+
+テスト: `tests/package_grants_test.rs`、`tests/fs_scope_test.rs`。
+Contracts: C-479, C-480。
+
+## ALS-R19 場所の例外
+
+`[permissions.except]` は、リストが許可していても拒否する場所を並べる。キーは
+`fs`・`net`・`env` である。例外は許可より優先する。
+
+```toml
+[permissions]
+allow = ["IO.stdout", "Net.fetch", "FS.read"]
+net   = ["*"]
+fs    = { read = ["."] }
+
+[permissions.except]
+net = ["169.254.169.254"]
+fs  = [".env"]
+```
+
+- リテラルの場所はビルドが拒否する
+  （``fs.read_text(".env") (line 4): `.env` is excepted by [permissions.except]``）。
+- 実行時に決まる場所は使う場所で拒否し、文面は
+  `… is excepted by [permissions.except] <キー>` を含む。
+- **ホスト。** 例外は、名前が解決されたアドレスで判定する。接続するのは判定した
+  アドレスだけである。`127.0.0.1` を例外にすると、`localhost`、
+  `::ffff:127.0.0.1`、`0.0.0.0`、`2130706433`、`127.1` のどの綴りでも届かない。
+  プロキシ（`HTTP_PROXY` など）を通る要求は、ホストの例外を書いたプロジェクトでは
+  拒否し、プロキシには何も送らない
+  （`… [permissions.except] net cannot be held on this route`）。
+- **パス。** 例外は、パスが行き着く先で判定する。シンボリックリンクや `..` を
+  通っても、例外の場所に行き着く読み書きは拒否する。例外の場所を含む
+  ディレクトリの `rename` と `remove_all` も拒否する。`fs.exists` は `false` を
+  返し、`fs.glob` は例外のディレクトリの中を並べない。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-481。
+
+## ALS-R20 置き場の一覧
+
+`KV` を許可するパッケージは、`kv` に、自分のソースが名前を書いた置き場
+（ALS-R12）をちょうど並べる。
+
+```toml
+[permissions]
+allow = ["IO.stdout", "KV"]
+kv    = ["sessions"]
+```
+
+| 書いたもの | 拒否 |
+|---|---|
+| `kv` が無い | ``[permissions] grants KV and writes no `kv` `` |
+| ソースにある名前がリストに無い（`kv = []` を含む） | `` `sessions` is not in [permissions] kv `` |
+| リストにある名前がソースに無い | ``[permissions] kv lists `audit`, which this package does not name`` |
+| `kv = ["*"]` | ``[permissions] kv holds `*` `` |
+
+依存パッケージの置き場は `[permissions.of.<パッケージ>]` の `kv` に並べる。
+アプリケーションの `kv` は、アプリケーション自身の置き場だけを並べる。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-482。
+
+## ALS-R21 ほかのホスト向けに作った wasm モジュールの場所
+
+`almide build --target wasm` が作るモジュールは、場所のリストを自分の中に持ち、
+場所を自分で判定する。ファイルシステム全体を渡すランタイム
+（`wasmtime run --dir=/`）の上でも、リストの外には届かない。
+
+- 環境変数は、リストに無い名前を設定されていないものとして読む（ALS-R18）。
+- パスは文字列で判定する。相対の場所は、モジュールを実行したディレクトリから
+  読む。相対パスは相対の場所と、絶対パスは絶対の場所と比べる。リストに無い
+  パスは ``<呼び出し>("<パス>"): `<パス>` is not in [permissions] fs.read``
+  （書き込みは `fs.write`）である。名前のあとに `..` があるパス
+  （``holds a `..` after a name``）と、シンボリックリンクを通るパス
+  （`passes the link`）は拒否する。
+- この判定はシンボリックリンクかどうかを調べるので、`fs` のリストを持つ
+  プロジェクトは `allow` に `FS.read` が要る。無ければビルドを拒否する
+  （`[permissions].allow must hold "FS.read"`）。
+- `[permissions.except]` に `fs` か `net` を書いたプロジェクトは、このビルドを
+  拒否する（`[permissions.except] fs and net cannot be carried into a wasm module
+  built for another host`）。モジュールは書き出されない。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-483。
