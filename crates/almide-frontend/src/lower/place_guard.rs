@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
 
 use almide_base::intern::{sym, Sym};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -64,10 +64,9 @@ pub struct PlaceGuards {
     pub wasm: LegGuards,
 }
 
-static INSTALLED: RwLock<Option<Arc<PlaceGuards>>> = RwLock::new(None);
-static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
 thread_local! {
+    static INSTALLED: std::cell::RefCell<Option<Arc<PlaceGuards>>> = const { std::cell::RefCell::new(None) };
+    static ERRORS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static WASM_LEG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -84,12 +83,12 @@ impl Drop for WasmLeg {
 }
 
 fn installed() -> Option<Arc<PlaceGuards>> {
-    INSTALLED.read().unwrap_or_else(|p| p.into_inner()).clone()
+    INSTALLED.with(|held| held.borrow().clone())
 }
 
 pub fn install(guards: Option<PlaceGuards>) {
-    *INSTALLED.write().unwrap_or_else(|p| p.into_inner()) = guards.map(Arc::new);
-    ERRORS.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    INSTALLED.with(|held| *held.borrow_mut() = guards.map(Arc::new));
+    ERRORS.with(|errors| errors.borrow_mut().clear());
 }
 
 pub fn installed_stamp() -> Option<String> {
@@ -114,11 +113,11 @@ pub fn inserted_fns(module: &str) -> Vec<String> {
 }
 
 pub fn refuse(error: String) {
-    ERRORS.lock().unwrap_or_else(|p| p.into_inner()).push(error);
+    ERRORS.with(|errors| errors.borrow_mut().push(error));
 }
 
 pub fn take_errors() -> Vec<String> {
-    let mut errors = std::mem::take(&mut *ERRORS.lock().unwrap_or_else(|p| p.into_inner()));
+    let mut errors = ERRORS.with(|errors| std::mem::take(&mut *errors.borrow_mut()));
     errors.sort();
     errors.dedup();
     errors
@@ -314,8 +313,8 @@ pub(super) fn apply(functions: &mut [IrFunction], top_lets: &mut [IrTopLet], var
     for t in top_lets.iter_mut() {
         guard.visit_expr_mut(&mut t.value);
     }
-    let errors = guard.errors;
-    if !errors.is_empty() {
-        ERRORS.lock().unwrap_or_else(|p| p.into_inner()).extend(errors);
+    let found = guard.errors;
+    if !found.is_empty() {
+        ERRORS.with(|errors| errors.borrow_mut().extend(found));
     }
 }
