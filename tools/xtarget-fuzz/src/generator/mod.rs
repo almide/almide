@@ -166,6 +166,12 @@ pub struct Project {
     pub entry: String,
 }
 
+pub fn harness_manifest(table: &str) -> String {
+    format!(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[{table}]\nallow = []\nfs = {{ read = [\"*\"], write = [\"*\"] }}\nnet = [\"*\"]\nenv = [\"*\"]\nproc = [\"*\"]\n"
+    )
+}
+
 impl Project {
     /// The entry file's text (what the fmt and interp rungs see).
     pub fn entry_source(&self) -> &str {
@@ -185,6 +191,32 @@ impl Project {
             std::fs::write(&p, text)?;
         }
         Ok(root.join(&self.entry))
+    }
+
+    pub fn write_granted(
+        &self,
+        root: &std::path::Path,
+        almide: &std::path::Path,
+    ) -> Result<std::path::PathBuf, String> {
+        let entry = self
+            .write_to(root)
+            .map_err(|e| format!("scratch write failed: {e}"))?;
+        for (rel, _) in self.files.iter().filter(|(rel, _)| rel.ends_with("almide.toml")) {
+            let manifest = root.join(rel);
+            let out = std::process::Command::new(almide)
+                .arg("grant")
+                .current_dir(manifest.parent().unwrap_or(root))
+                .env("NO_COLOR", "1")
+                .output()
+                .map_err(|e| format!("could not run almide grant: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "almide grant left {rel} unwritten: {}",
+                    String::from_utf8_lossy(&out.stderr).trim().replace('\n', " | ")
+                ));
+            }
+        }
+        Ok(entry)
     }
 
     /// Every file, each under a `// ==== <path> ====` header.

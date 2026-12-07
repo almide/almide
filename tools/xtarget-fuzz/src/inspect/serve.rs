@@ -219,8 +219,9 @@ fn diamond(ctx: &Ctx) -> String {
         PROBE_APP,
     )) {
         let root = ctx.dir.join(format!("diamond-serve-{p}"));
-        let Ok(entry) = project.write_to(&root) else {
-            return "SKIP: scratch write failed".into();
+        let entry = match project.write_granted(&root, &ctx.almide) {
+            Ok(entry) => entry,
+            Err(e) => return format!("SKIP: {e}"),
         };
         for (i, wasm) in [false, true].into_iter().enumerate() {
             let world = match World::for_program(&ctx.dir, "") {

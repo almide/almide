@@ -373,7 +373,7 @@ pub fn diamond_projects(fill: Fill) -> Vec<super::Project> {
                 files: vec![
                     (
                         "app/almide.toml".to_string(),
-                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n".to_string(),
+                        super::harness_manifest("permissions.test"),
                     ),
                     ("app/src/base.almd".to_string(), base.clone()),
                     ("app/src/left.almd".to_string(), path.clone()),

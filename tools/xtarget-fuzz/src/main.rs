@@ -108,6 +108,11 @@ fn print_usage() {
 /// Resolve the repo root: explicit `--repo`, else walk up from CWD until
 /// a `Cargo.toml` with `[workspace]` + a `stdlib/` dir is found.
 fn resolve_repo(args: &[String]) -> PathBuf {
+    let repo = repo_as_written(args);
+    std::path::absolute(&repo).unwrap_or(repo)
+}
+
+fn repo_as_written(args: &[String]) -> PathBuf {
     if let Some(p) = flag_value(args, "--repo") {
         return PathBuf::from(p);
     }

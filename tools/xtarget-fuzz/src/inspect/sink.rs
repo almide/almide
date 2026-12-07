@@ -160,7 +160,7 @@ fn diamond_project() -> Project {
     main.push_str("}\n");
     Project {
         files: vec![
-            ("app/almide.toml".into(), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n".into()),
+            ("app/almide.toml".into(), crate::generator::harness_manifest("permissions")),
             ("app/src/base.almd".into(), base),
             ("app/src/left.almd".into(), path.clone()),
             ("app/src/right.almd".into(), path),
@@ -172,8 +172,9 @@ fn diamond_project() -> Project {
 
 fn diamond(ctx: &Ctx) -> String {
     let root = ctx.dir.join("diamond-sink");
-    let Ok(entry) = diamond_project().write_to(&root) else {
-        return "SKIP: scratch write failed".into();
+    let entry = match diamond_project().write_granted(&root, &ctx.almide) {
+        Ok(entry) => entry,
+        Err(e) => return format!("SKIP: {e}"),
     };
     let (Ok(nat), Ok(was)) = (run_diamond(ctx, &root, &entry, false), run_diamond(ctx, &root, &entry, true)) else {
         return "SKIP: could not run almide".into();
