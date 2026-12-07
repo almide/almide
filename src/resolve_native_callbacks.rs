@@ -58,10 +58,10 @@ pub fn include_native_callback_modules(
         sources: &mut resolved.sources,
         root_requested_by: None,
         importer_is_dependency: false,
+        root_pkg: pkg.clone(),
     };
-    // The root module, unless the entry already imported it (under any alias).
     if src_dir.join("mod.almd").exists() && !ctx.loaded.iter().any(|m| m.3) {
-        resolve_self_import(&[crate::intern::sym("self")], None, Some(&root), &mut ctx)?;
+        resolve_self_import(&[crate::intern::sym("self")], Some(&root), &mut ctx)?;
     }
     // Every sub-module the native code names.
     for segs in self_module_paths(&src_dir) {
@@ -71,7 +71,7 @@ pub fn include_native_callback_modules(
             continue;
         }
         let mod_path: Vec<crate::intern::Sym> = segs.iter().map(|s| crate::intern::sym(s)).collect();
-        let canonical = self_module_canonical(&mod_path, ctx.dep_paths);
+        let canonical = sub_module_canonical(&mod_path, &ctx);
         if !ctx.loaded_names.contains(&canonical) {
             load_self_module(&canonical, &mod_path, &src_dir, &mut ctx, false)?;
         }
