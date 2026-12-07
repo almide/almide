@@ -302,6 +302,7 @@ carriers = [
 "Commands::Update" = "n.a.: dependency management; the supply-chain rows (trust.*, deps.*) cover it on their own cells"
 "Commands::Trust" = "n.a.: edits [trust] owners"
 "Commands::Grant" = "check: judges the project as `check` does and writes the lines its refusals propose into almide.toml (ADR-0041 D4); it produces and runs no code"
+"Commands::EntryReach" = "n.a.: the hidden child the exact-grant rule starts for each other entry of the project (grant_exact.rs::reach_of): it lowers one entry and prints the kinds and native code it reaches, judges nothing itself, and produces and runs no code; an entry it cannot read leaves the kind unjudged rather than refused, which the judging command says in a note"
 "Commands::Tool" = "n.a.: the Install subcommand is mapped on its own row"
 "Commands::TestRunCompile" = "test: internal leg of `almide test` (the batched harness compile)"
 "Commands::Test" = "test"
@@ -390,22 +391,22 @@ items = [
   "src/cli/mod.rs::enforce_project_permissions",
 ]
 keys = []
-decides = "absent `allow` = unchecked; explicit `allow = []` = no capability granted"
+decides = "a project's `allow` grants exactly the names it lists: `allow = []`, a `[permissions]` table without the key and a manifest with no table all grant no capability (ADR-0041 D12); a single file with no manifest at or above it is not judged"
 from = "declaration"
 unknown = "refuse"
-unknown_note = "the row's unknown item is a capability: `allow = []` grants no leaf, so every category a fresh fn reaches is refused (mod.rs:305-310). An absent `allow` is the declared choice to leave the program unchecked (#4101), not an unknown item. A manifest that does not parse is refused (#4829, project.rs:932-938)"
-routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs: proj.permissions.is_some()", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: produces no code", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
-tests = ["tests/manifest_permissions_test.rs::an_explicit_empty_allow_denies_every_capability", "tests/manifest_permissions_test.rs::an_absent_allow_stays_unchecked", "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"]
+unknown_note = "the row's unknown item is a capability: `allow = []` grants no leaf, so every category a fresh fn reaches is refused (mod.rs::check_permissions). An absent `allow` reads as the empty one since ADR-0041 D12 (it was the declared choice to leave the program unchecked, #4101): `Project::permissions` is the list itself, with no absent state for a route to read as \"unchecked\". A manifest that does not parse is refused (#4829, project.rs:932-938)"
+routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs: every project with a manifest", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: produces no code", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
+tests = ["tests/manifest_permissions_test.rs::an_explicit_empty_allow_denies_every_capability", "tests/manifest_permissions_test.rs::an_absent_allow_grants_nothing", "tests/permission_table_attack_test.rs::a_table_that_writes_everything_but_allow_grants_nothing", "tests/package_grants_test.rs::a_project_with_a_manifest_and_no_permissions_is_granted_nothing", "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"]
 control_note = "security-by-construction.md rows 17/18: reading `allow = []` as absent fails the test (exit 101)"
 issues = [4815, 4829]
 status = "STAMPED"
 reasons = []
-note = "mod.rs:305-310. unknown was `n.a.`; batch 1a sets `refuse` (see unknown_note) — a judgment, confirm. #4815 / #4829 closed."
+note = "mod.rs::check_permissions. unknown was `n.a.`; batch 1a sets `refuse` (see unknown_note) — a judgment, confirm. #4815 / #4829 closed. ADR-0041 D12 (2026-12-07): an absent `allow` grants nothing, so the control now reads an empty `allow` as unjudged, which is what an absent one was."
 novel = "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"
 control_test = "tests/decision_batch1a_test.rs::novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches"
 control_patch = "proofs/decision-controls/perm.empty-allow-deny-all.patch"
 probe = "tests/decision-probes/perm.empty-allow-deny-all"
-control_seen = "ca8423c6b1 2026-11-20 ds-2: base green, patched red (scripts/run-decision-controls.sh); probe observed on every route inside and outside the project"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for ADR-0041 D12 (an empty or absent `allow` read as unjudged); before it ca8423c6b1 2026-11-20 ds-2, probe observed on every route inside and outside the project"
 stamp = "ca8423c6b1 2026-11-20"
 draft = "STAMPABLE"
 
@@ -480,7 +481,7 @@ novel = "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dep
 control_test = "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant"
 control_patch = "proofs/decision-controls/perm.check-effects-gate.patch"
 probe = "tests/decision-probes/perm.check-effects-gate"
-control_seen = "c677dd2661 2026-11-27 bm-1: base green, patched red (scripts/run-decision-controls.sh); was DECORATIVE on land-failopen 6bc4acb43e because the per-fn report, inferred over the whole program, refused the reached-through-import test by itself"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for ADR-0041 D12; before it c677dd2661 2026-11-27 bm-1: base green, patched red (scripts/run-decision-controls.sh); was DECORATIVE on land-failopen 6bc4acb43e because the per-fn report, inferred over the whole program, refused the reached-through-import test by itself"
 
 [[site]]
 id = "perm.proc-allowlist-static"
@@ -1245,7 +1246,7 @@ status = "STAMPED"
 note = "C-460 (almide/als#271): every call whose declaration carries an FS leaf is judged and must carry a path mark. fs_scope.rs fs_category_symbols_from / fs_scope_refusals. Route cells observed 2026-11-23 ds-2 with the shared probe (bench, test and emit now run: #4831, #4833, #4843 are no longer skips)."
 probe = "tests/decision-probes/fsscope.native-guard-map"
 stamp = "76dbf40d2f 2026-11-23"
-control_seen = "76dbf40d2f 2026-11-23 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut where fs_category_symbols_from reads the declarations; before it 76dbf40d2f 2026-11-23 ds-2"
 novel = "crates/almide-codegen/tests/fs_category_scope_test.rs::novel_an_fs_category_call_with_no_path_mark_is_refused"
 control_patch = "proofs/decision-controls/fsscope.native-guard-map.patch"
 control_test = "crates/almide-codegen/tests/fs_category_scope_test.rs::novel_an_fs_category_call_with_no_path_mark_is_refused"
@@ -1789,7 +1790,7 @@ items = [
   "src/cli/test_wasm.rs::WasmTestRunner::from_env",
 ]
 keys = []
-decides = "ALMIDE_TEST_WASM_RUNNER=wasmtime runs the wasm test lane on the wasmtime CLI; that lane preopens exactly the test file's [permissions] fs roots (wasmtime_fs_args with file_fs_scope, #4842), never `/`, so the fs scope bounds it as it bounds the embedded lane; any other value runs the embedded host"
+decides = "ALMIDE_TEST_WASM_RUNNER=wasmtime runs the wasm test lane on the wasmtime CLI; that lane preopens exactly the test file's [permissions] fs roots (wasmtime_fs_args with file_fs_scope, #4842), never `/`, so the fs scope bounds it as it bounds the embedded lane; a root listed for one kind only is preopened when the other kind is not granted (the runtime opens a directory for reading and writing alike), and a file whose project grants FS.read and FS.write with different places, or lists an fs exception, is not run on this lane and runs on native; any other value runs the embedded host"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "Stale draft (`--dir=/` on the CLI lane) superseded by #4842: test_wasm.rs passes file_fs_scope(test_file) to wasmtime_fs_args, which preopens only the granted roots, so a read outside them finds no preopen and is refused. An unrecognised switch value keeps the embedded host. The switch stays scope Tool (not held by the lock): the lane it selects is bounded instead. Out of this row: the stock artifact has no process spawn, and the CLI is not given network"
@@ -1798,13 +1799,13 @@ tests = ["tests/fs_scope_routes_test.rs::the_wasmtime_test_runner_is_bounded_by_
 control_note = "NONE"
 issues = [4842]
 status = "STAMPED"
-note = "env.rs:241 (Tool); test_wasm.rs:276-281 from_env, :631-633 the CLI lane (wasmtime_fs_args with file_fs_scope); run.rs:652-658 preopens exactly the granted roots under a scope (#4842). Before #4842 the lane preopened `/` (secaudit P7)."
+note = "env.rs:241 (Tool); test_wasm.rs:276-281 from_env, :631-633 the CLI lane (wasmtime_fs_args with file_fs_scope); run.rs::wasmtime_fs_args preopens exactly the granted roots under a scope (#4842). Before #4842 the lane preopened `/` (secaudit P7). ADR-0041 D14 (2026-12-07): a project that only reads writes `fs = { read = [..] }`, and the lane was handed the encoded one-kind entry as a directory name; wasmtime_fs_args now takes which of FS.read and FS.write the file's tables grant (test_wasm.rs::file_fs_kinds) and refuses the lists the runtime cannot hold (tests/fs_scope_routes_test.rs::the_wasmtime_test_runner_is_bounded_by_the_fs_scope)."
 probe = "tests/decision-probes/env.test-wasm-runner"
 novel = "tests/decision_wasmtime_lane_novel_test.rs::novel_the_wasmtime_lane_refuses_a_read_outside_a_fresh_grant"
 control_patch = "proofs/decision-controls/env.test-wasm-runner.patch"
 control_test = "tests/decision_wasmtime_lane_novel_test.rs::novel_the_wasmtime_lane_refuses_a_read_outside_a_fresh_grant"
 stamp = "9894977bda 2026-11-21"
-control_seen = "9894977bda 2026-11-21 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for the kinds wasmtime_fs_args takes; before it 9894977bda 2026-11-21 ds-2"
 
 [[site]]
 id = "env.run-project-dir"
@@ -3051,9 +3052,9 @@ control_note = "row 25 (2026-10-26): resolve_cached_deps online -> lsp_didopen_n
 issues = []
 status = "UNSTAMPED"
 reasons = ["c3:the probe cannot hold a fetchable git source, so a route that fetched looks like one that did not; from outside the project MCP does not read the dependency at all (#4830 shape). Control verified (control_seen)"]
-note = "Offline mode takes fetch_dep_in_chain's (None, true) ref path (project_fetch.rs:518-520), so no ls-remote runs. Option-shaped git sources (#4810) are not run in this mode because populate_cache_dir refuses before the clone closure. bugs-final: unchanged."
+note = "Offline mode takes fetch_dep_in_chain's (None, true) ref path (project_fetch.rs:518-520), so no ls-remote runs. Option-shaped git sources (#4810) are not run in this mode because populate_cache_dir refuses before the clone closure. bugs-final: unchanged. ADR-0041 D12 (2026-12-07): parsing a file installs the place lists of its project, which resolves its dependencies, so `almide fmt` and `almide query outline/doc/stdlib` fetched and wrote the lock; they and `almide lsp` set this mode for the process where the command is dispatched (dispatch.rs → cli::only_look → project_fetch::set_cache_only) and install no place lists (tests/ide_cache_only_test.rs::fmt_never_fetches_or_writes_the_lock)."
 draft = "STAMPABLE"
-control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
+control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (scripts/run-decision-controls.sh), the patch re-cut for the process-wide mode; before it 3ac0714c94 2026-11-19 ds-1"
 
 [[site]]
 id = "native.grant-survey"

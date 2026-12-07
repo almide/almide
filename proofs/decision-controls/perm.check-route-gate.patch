@@ -3,12 +3,12 @@
 diff --git a/src/cli/check.rs b/src/cli/check.rs
 --- a/src/cli/check.rs
 +++ b/src/cli/check.rs
-@@ -305,7 +305,7 @@
-         if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
+@@ -306,7 +306,7 @@
              std::process::exit(1);
          }
--        if proj.is_judged() {
-+        if false && proj.is_judged() {
-             let ir = whole_ir.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
-             if super::enforce_project_permissions_as(&ir, &proj, super::run_kind_of_entry(file)).is_err() {
-                 std::process::exit(1);
+         let ir = whole_ir.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
+-        if super::enforce_project_permissions_as(&ir, &proj, super::run_kind_of_entry(file)).is_err() {
++        if false && super::enforce_project_permissions_as(&ir, &proj, super::run_kind_of_entry(file)).is_err() {
+             std::process::exit(1);
+         }
+     }

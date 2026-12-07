@@ -3,10 +3,10 @@
 diff --git a/src/cli/mod.rs b/src/cli/mod.rs
 --- a/src/cli/mod.rs
 +++ b/src/cli/mod.rs
-@@ -185,7 +185,7 @@ pub(crate) fn epoch15_category_note(
+@@ -186,7 +186,7 @@
+ 
  pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(), String> {
-     let Some(allow) = &proj.permissions else { return Ok(()) };
-     let Ok(allowed) = crate::project::allowed_effects(allow) else { return Ok(()) };
+     let Ok(allowed) = crate::project::allowed_effects(&proj.permissions) else { return Ok(()) };
 -    if !allowed.contains(&almide::ir::effect::Effect::Proc) || !every_command(proj.proc_allow.as_deref()) {
 +    if true || !allowed.contains(&almide::ir::effect::Effect::Proc) || !every_command(proj.proc_allow.as_deref()) {
          return Ok(());
