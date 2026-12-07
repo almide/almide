@@ -1143,25 +1143,30 @@ almide trust bob                # github.com/bob と同じ
 
 ### `almide grant`
 
-プログラムが届くのに `almide.toml` が許していないものを、`check` と同じ判定で調べ、許可の行を
-`almide.toml` に書く(ADR-0041 D4)。`check`・`build`・`run`・`test` は設定ファイルを書き換えない。
+プログラムが届くものと `almide.toml` が許しているものを、`check` と同じ判定で比べ、許可の行を
+届くものとちょうど同じになるように `almide.toml` に書く(ADR-0041 D4・D14)。足りない行は足し、
+どの入口も届かない行は消す。`check`・`build`・`run`・`test` は設定ファイルを書き換えない。
 書き換えるのはこのコマンドだけで、書いたあと差分を人が確かめる。
 
 ```bash
-almide grant                    # src/main.almd(または src/mod.almd)とテストのあるファイルを判定して書く
+almide grant                    # プロジェクトの入口を全部判定して書く(main のあるファイル・src/mod.almd・テストのあるファイル)
 almide grant src/main.almd      # 入口を名指す
 almide grant --dry-run          # 書く内容を出すだけで、書かない
 ```
 
 - 書くのは葉(`Net.fetch` など)と、ソースに文字列リテラルで書かれた場所。親(`Net`)と `"*"` は書かない。
 - 表は届いたパッケージごと: プログラムは `[permissions]`、依存は `[permissions.of.<package>]`、テストだけが届く分は
-  `[permissions.test]`。すでにある一覧には足す。
+  `[permissions.test]`。すでにある一覧には足し、どの入口も届かない種類は消す。種類が消えた場所の一覧も消す。
+  `native` の一覧は消さない。
+- 入口が複数あるときは、先に `[permissions]` と `[permissions.of.<package>]` を書き、書いたあとの表でテストを判定し直してから
+  `[permissions.test]` を書く。プログラムの表が持つ種類を `[permissions.test]` に書いて消すことはしない。
+  `--dry-run` では、先に書く行を出し、`[permissions.test] is judged again once the lines above are written` と出す。
 - 実行時に決まる場所は人が書く。コマンドは `… is yours to finish` と出して非ゼロで終わる。
 - 依存の場所が実行時に決まるとき、その依存の `almide.toml` が同じ種類の場所を書いていれば、それを提案に入れ、
   `as stated by <package> in its own almide.toml` と出す(D17)。`"*"` は入れない。
-- 何も足りなければ `Nothing to grant` と出して 0 で終わる。
+- 足す行も消す行もなければ `Nothing to grant` と出して 0 で終わる。
 
-テスト: `tests/package_grants_test.rs`
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`
 
 ---
 

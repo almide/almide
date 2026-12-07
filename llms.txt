@@ -62,7 +62,11 @@ read here is what the current compiler accepts.
   `[permissions] native = ["lib"]` (#4093) — a bare name grants only your own
   dependency entry; a package pulled in by another is granted by its git
   source or directory, as the refusal's hint writes it (#4834).
-- Permissions live in `almide.toml` (dialect epoch 18, ADR-0041).
+- Permissions live in `almide.toml` (dialect epoch 18, ADR-0041). A project
+  that has an `almide.toml` and writes no `[permissions]` table is granted
+  nothing: printing a line needs `allow = ["IO.stdout"]`. `allow` lists
+  exactly the kinds the program reaches: a kind nothing reaches is refused
+  until it is removed, and a place list is removed with its kind.
   `[permissions] allow = [...]` names the kinds the program may perform, and a
   kind that has a place also lists where: `fs = { read = ["./data"], write =
   ["./out"] }` (or `fs = ["./data"]` for both), `net = ["api.example.com:443"]`,
@@ -72,7 +76,7 @@ read here is what the current compiler accepts.
   with the same keys. `[permissions.test]` grants what only the tests reach,
   `[permissions.except]` lists places refused though a list allows them. When
   a build stops with `error: capability violation: …`, the refusal ends with
-  the lines to write and `almide grant` writes them; never widen a list to
+  the table as it should read and `almide grant` writes it; never widen a list to
   `"*"` to get past a refusal. A place outside a list fails as the call's own
   `err` / `none` / `false`; under a place list pass `(p) => fs.read_text(p)`
   rather than the bare function.
