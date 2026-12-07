@@ -835,7 +835,9 @@ Contracts: C-477。
   カテゴリは消して、届いている末端を書く（`IO.stdout` と `Time` だけに届く
   プログラムの `allow = ["IO"]` は `allow = ["IO.stdout", "Time"]` になる）。
 - 依存パッケージの行は `[permissions.of.<パッケージ>]` に、テストだけが届くものは
-  `[permissions.test]` に書く。
+  `[permissions.test]` に書く。プログラムのファイルとテストのファイルが同じ
+  カテゴリに届くときは `[permissions]` にだけ書き、`[permissions.test]` には
+  何も書かない。
 - 場所は、ソースに文字列リテラルで書いてあるものを書く。
 - 書いたあとは `almide check`・`almide run`・`almide test` が通る。もう一度
   実行すると `Nothing to grant` と表示し、ファイルは変わらない。
@@ -847,7 +849,7 @@ Contracts: C-477。
   （`[permissions.of.<パッケージ>] net is yours to finish`）、コマンドは 0 以外で
   終わる。
 
-テスト: `tests/package_grants_test.rs`。
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`。
 Contracts: C-478。
 
 ## ALS-R18 許可の場所
@@ -904,15 +906,19 @@ env.get("AWS_SECRET_ACCESS_KEY") (line 5): `AWS_SECRET_ACCESS_KEY` is not in [pe
   書き込みは `fs: "<パス>" is outside [permissions] fs.write`、書くだけの
   ディレクトリからの読み取りは `… fs.read`、どのリストにも無いパスは
   `fs: "<パス>" is outside [permissions] fs` である。`copy` は元を読み、先に
-  書く。`rename`・`remove`・`mkdir_p` は書き込みである。
+  書く。`rename`・`remove`・`mkdir_p` は書き込みである。`remove` と
+  `remove_all` は、消す相手がディレクトリかどうかを書き込みとして調べる。
+  書くだけのディレクトリの中に作ったディレクトリは消せる。同じパスの
+  `fs.exists` と `fs.is_dir` は読み取りであり、`false` を返す。
 - **依存パッケージのパス。** 依存パッケージのリストは、パスの文字列で判定し、
   そのあとアプリケーションのリストを上のとおり判定する。リストに無いパスは
   `… is not in [permissions.of.<パッケージ>] fs.read`（書き込みは `fs.write`）で
   ある。名前のあとに `..` があるパスと、リストにあるディレクトリ以下で
   シンボリックリンクを通るパスは拒否する。この判定はシンボリックリンクか
-  どうかを調べるので、アプリケーションの `allow` に `FS.read` が要る。
+  どうかを調べる。その読み取りは、どの `allow` にも数えない（ALS-R23）。
 
-テスト: `tests/package_grants_test.rs`、`tests/fs_scope_test.rs`。
+テスト: `tests/package_grants_test.rs`、`tests/fs_scope_test.rs`、
+`tests/permission_table_attack_test.rs`。
 Contracts: C-479, C-480。
 
 ## ALS-R19 場所の例外
@@ -986,14 +992,15 @@ Contracts: C-482。
   （書き込みは `fs.write`）である。名前のあとに `..` があるパス
   （``holds a `..` after a name``）と、シンボリックリンクを通るパス
   （`passes the link`）は拒否する。
-- この判定はシンボリックリンクかどうかを調べるので、`fs` のリストを持つ
-  プロジェクトは `allow` に `FS.read` が要る。無ければビルドを拒否する
-  （`[permissions].allow must hold "FS.read"`）。
+- この判定はシンボリックリンクかどうかを調べる。その読み取りは `allow` に
+  数えない（ALS-R23）。書き込みだけをするプロジェクト
+  （`allow = ["FS.write"]`）もこのビルドが通り、プログラム自身のコードの
+  読み取りは `FS.read is not in [permissions].allow` で拒否する。
 - `[permissions.except]` に `fs` か `net` を書いたプロジェクトは、このビルドを
   拒否する（`[permissions.except] fs and net cannot be carried into a wasm module
   built for another host`）。モジュールは書き出されない。
 
-テスト: `tests/package_grants_test.rs`。
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`。
 Contracts: C-483。
 
 ## ALS-R22 `[permissions]` を書かないプロジェクト
@@ -1063,9 +1070,17 @@ error: capability violation: [permissions] allows what the program does not reac
 - 1 つのプロジェクトに入口が複数あるとき（`main` のあるファイル、テストのある
   ファイル）、どの入口も届かないカテゴリだけを拒否する。
 - `native` のリストは、この判定の対象にしない。
+- ツールチェーンが足すコードが届くカテゴリは、どの `allow` にも数えない。
+  テストの実行でテストの名前を出力するランナー（`IO.stdout`）と、場所の判定が
+  シンボリックリンクかどうかを調べる読み取り（`FS.read`、ALS-R18、ALS-R21）が
+  それである。どのカテゴリにも届かないテストは、テーブルが無くても native と
+  wasm で通る。自分で出力するテストは
+  `IO.stdout is not in [permissions].allow or [permissions.test].allow` で
+  拒否する。書き込みだけをするプログラムは `allow = ["FS.write"]` で native と
+  wasm の両方で動く。
 
 拒否の最後に示すテーブルは、直したあとの全部の行である。`almide grant` は
 そのとおりに書き直す（ALS-R17）。
 
-テスト: `tests/package_grants_test.rs`。
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`。
 Contracts: C-485。
