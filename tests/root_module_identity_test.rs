@@ -206,6 +206,32 @@ fn a_submodule_named_like_the_package_is_not_the_root() {
 }
 
 #[test]
+fn a_submodule_named_like_the_package_is_found_when_the_package_has_no_root_module() {
+    let root = scratch("subname-no-root");
+    for package in ["foo", "path", "json"] {
+        let dir = root.join(format!("pkg-{package}"));
+        manifest(&dir, package, "[\"IO.stdout\"]");
+        write(dir.join(format!("src/{package}.almd")), "fn who() -> String = \"sub\"\n");
+        write(dir.join(format!("src/{package}/bar.almd")), "fn who() -> String = \"nested\"\n");
+        write(dir.join("src/bar.almd"), &format!("import self.{package} as sibling\n\nfn who() -> String = \"bar+\" + sibling.who()\n"));
+        write(
+            dir.join("src/main.almd"),
+            &format!(
+                "import self.{package} as sub\nimport self.bar\nimport self.{package}.bar as nested\n\neffect fn main() -> Unit = println(sub.who() + \" \" + bar.who() + \" \" + nested.who())\n"
+            ),
+        );
+        for target in [&["check", "src/main.almd"][..], &["run", "src/main.almd"][..], &["run", "src/main.almd", "--target", "wasm"][..]] {
+            let o = almide(&dir, &root, target);
+            assert!(o.status.success(), "`{package}` {target:?}:\n{}", stderr(&o));
+            if target[0] == "run" {
+                assert_eq!(stdout(&o), "sub bar+sub nested\n", "`{package}` {target:?}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_record_is_built_with_parentheses_through_any_binding_name() {
     let root = scratch("paren");
     let dep = root.join("shape");

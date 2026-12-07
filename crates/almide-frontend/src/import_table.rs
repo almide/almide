@@ -331,11 +331,13 @@ fn resolve_import_canonical(path: &[Sym], module_name: Option<&str>, user_module
             // A project module whose path is a stdlib module's name keeps
             // its written `self.` key (#2864, `self_module_canonical`).
             let spelled = format!("self.{}", suffix);
+            let first = path[1].as_str();
+            let under_package_name = [format!("{first}.{suffix}"), format!("self.{first}.{suffix}")];
             canonical = match fqn {
                 Some(fqn) if user_modules.contains(&sym(&fqn)) => fqn,
                 _ if user_modules.contains(&sym(&spelled)) => spelled,
                 _ if user_modules.contains(&sym(&suffix)) => suffix,
-                _ => leaf,
+                _ => under_package_name.into_iter().find(|name| user_modules.contains(&sym(name))).unwrap_or(leaf),
             };
         }
     }
