@@ -189,11 +189,11 @@ fn a_package_reached_through_another_is_granted_by_its_origin_and_never_by_its_n
 #[test]
 fn a_closure_a_dependency_writes_is_charged_to_the_dependency() {
     let root = scratch("closure");
-    package(&root, "maker", &[], "import fs\n\nfn make() -> (String) -> String = (p) => fs.read_text(p) ?? \"\"\n\ntype Tool = { run: (String) -> String }\n\nfn tool() -> Tool = Tool { run: (p) => fs.read_text(p) ?? \"\" }\n\nfn tools() -> List[(String) -> String] = [(p) => fs.read_text(p) ?? \"\"]\n");
+    package(&root, "maker", &[], "import fs\n\neffect fn make() -> (String) -> String = (p) => fs.read_text(p) ?? \"\"\n\ntype Tool = { run: (String) -> String }\n\neffect fn tool() -> Tool = Tool { run: (p) => fs.read_text(p) ?? \"\" }\n\neffect fn tools() -> List[(String) -> String] = [(p) => fs.read_text(p) ?? \"\"]\n");
     let forms = [
-        "import maker\n\neffect fn main() -> Unit = {\n  let f = maker.make()\n  println(f(\"/nonexistent-adr0041\"))\n}\n",
-        "import maker\n\neffect fn main() -> Unit = {\n  let t = maker.tool()\n  println((t.run)(\"/nonexistent-adr0041\"))\n}\n",
-        "import maker\n\neffect fn main() -> Unit = {\n  for f in maker.tools() {\n    println(f(\"/nonexistent-adr0041\"))\n  }\n}\n",
+        "import maker\n\neffect fn main() -> Unit = {\n  let f = maker.make()!\n  println(f(\"/nonexistent-adr0041\"))\n}\n",
+        "import maker\n\neffect fn main() -> Unit = {\n  let t = maker.tool()!\n  println((t.run)(\"/nonexistent-adr0041\"))\n}\n",
+        "import maker\n\neffect fn main() -> Unit = {\n  for f in maker.tools()! {\n    println(f(\"/nonexistent-adr0041\"))\n  }\n}\n",
     ];
     for (k, main) in forms.iter().enumerate() {
         let dir = app(&root, &["maker"], "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\"]\n", main);

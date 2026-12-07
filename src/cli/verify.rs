@@ -84,7 +84,12 @@ fn delegate(verifier: &Path, args: &[String]) -> i32 {
 /// caps witness able to reject. An explicit `allow = []` grants nothing (#4101).
 fn manifest_allow(file: &str) -> Option<Vec<String>> {
     // #4829: a manifest that does not parse is refused, never "no allow".
-    crate::project::permissions_project_for(file).and_then(|p| p.permissions)
+    let proj = crate::project::permissions_project_for(file)?;
+    let mut allow = proj.permissions?;
+    if super::run_kind_of_entry(file) == super::RunKind::Tests {
+        allow.extend(proj.test_allow.unwrap_or_default());
+    }
+    Some(allow)
 }
 
 /// What the bundle is pinned to: the shipped file, if one is named or
