@@ -95,12 +95,15 @@ pub(crate) struct PlaceUse {
     pub line: Option<usize>,
 }
 
-const MARKS: &[(&str, usize)] = &[("fs_path", 0), ("fs_path", 1), ("env_name", 0), ("net_host", 0)];
+const MARKS: &[(&str, usize)] = &[("fs_path", 0), ("fs_path", 1), ("env_name", 0), ("net_host", 0), ("spawns_process", 0)];
+
+const SIGNAL_COMMAND: &str = "kill";
 
 fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
     match mark {
         "env_name" => vec![PlaceKind::Env],
         "net_host" => vec![PlaceKind::Net],
+        "spawns_process" => vec![PlaceKind::Proc],
         _ => {
             let effects = almide::ir::effect::stdlib_call_effect(module, func);
             let mut kinds: Vec<PlaceKind> = Vec::new();
@@ -134,6 +137,9 @@ struct Uses {
 
 impl Uses {
     fn record(&mut self, module: &str, func: &str, args: Option<&[IrExpr]>, line: Option<usize>) {
+        if almide_types::stdlib_info::is_signals_process_stdlib_fn(module, func) {
+            self.found.push(PlaceUse { kind: PlaceKind::Proc, place: Some(SIGNAL_COMMAND.to_string()), callee: format!("{module}.{func}"), line });
+        }
         for (mark, index) in MARKS {
             let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
             let place = args.and_then(|args| at.as_ref().and_then(|at| literal_at(at, args))).map(str::to_string);
@@ -295,48 +301,78 @@ fn written(kind: PlaceKind, place: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WantedPlace {
+    pub kind: PlaceKind,
+    pub items: Vec<String>,
+    pub open: bool,
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct PlaceVerdict {
     pub items: Vec<String>,
-    pub wanted: Vec<(PlaceKind, Vec<String>)>,
+    pub wanted: Vec<WantedPlace>,
 }
 
 pub(crate) struct Bound<'a> {
     pub table: String,
     pub granted: Vec<PlaceKind>,
     pub places: &'a Places,
+    pub commands: bool,
+}
+
+fn with_fs_sides(mut wanted: Vec<WantedPlace>, places: &Places) -> Vec<WantedPlace> {
+    for (kind, other) in [(PlaceKind::FsRead, PlaceKind::FsWrite), (PlaceKind::FsWrite, PlaceKind::FsRead)] {
+        let has = |k: PlaceKind| wanted.iter().any(|w| w.kind == k);
+        if has(kind) && !has(other) {
+            if let Some(held) = other.list(places) {
+                wanted.push(WantedPlace { kind: other, items: held.clone(), open: false });
+            }
+        }
+    }
+    wanted.sort_by_key(|w| w.kind);
+    wanted
 }
 
 pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, except: &Exceptions, uses: &[PlaceUse]) -> PlaceVerdict {
     let mut verdict = PlaceVerdict::default();
     for kind in PlaceKind::ALL {
         let mine: Vec<&PlaceUse> = uses.iter().filter(|u| u.kind == kind).collect();
-        let literals: Vec<String> = {
-            let mut seen: Vec<String> = Vec::new();
+        let list = kind.list(bound.places);
+        let open = mine.iter().any(|u| u.place.is_none());
+        let wanted = || {
+            let mut items: Vec<String> = list.cloned().unwrap_or_default();
             for place in mine.iter().filter_map(|u| u.place.as_deref()).map(|p| written(kind, p)) {
-                if !seen.contains(&place) {
-                    seen.push(place);
+                if !items.iter().any(|e| covers(kind, root, e, &place)) {
+                    items.push(place);
                 }
             }
-            seen
+            WantedPlace { kind, items, open }
         };
-        let list = kind.list(bound.places);
         if bound.granted.contains(&kind) && list.is_none() {
-            let unread = mine.iter().any(|u| u.place.is_none());
             verdict.items.push(format!(
                 "  [{}] grants a kind that has a place and writes no `{}`: every place is `{}`, never what silence means",
                 bound.table,
                 kind.shown(),
                 kind.line(&[EVERY_PLACE.to_string()])
             ));
-            if unread {
+            if open {
                 verdict.items.push(format!("  note: a {} place of this package is computed when it runs, so the list is yours to write", kind.shown()));
             }
-            verdict.wanted.push((kind, literals.clone()));
+            verdict.wanted.push(wanted());
         }
+        if kind == PlaceKind::Proc && !bound.commands {
+            continue;
+        }
+        let every = list.is_some_and(|l| l.iter().any(|e| e == EVERY_PLACE));
         for u in &mine {
-            let Some(place) = u.place.as_deref() else { continue };
             let at = u.line.map_or(String::new(), |l| format!(" (line {l})"));
+            let Some(place) = u.place.as_deref() else {
+                if kind == PlaceKind::Proc && list.is_some() && !every {
+                    verdict.items.push(format!("  {}{at}: the command is not a string literal, so [{}] proc cannot check it", u.callee, bound.table));
+                }
+                continue;
+            };
             if let Some(excepted) = kind.excepted(except).iter().find(|e| covers(kind, root, e, place)) {
                 verdict.items.push(format!("  {}(\"{place}\"){at}: `{excepted}` is excepted by [permissions.except]", u.callee));
                 continue;
@@ -344,14 +380,15 @@ pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, ex
             let outside = |places: &Places| kind.list(places).is_some_and(|l| !l.iter().any(|e| covers(kind, root, e, place)));
             if outside(bound.places) {
                 verdict.items.push(format!("  {}(\"{place}\"){at}: `{}` is not in [{}] {}", u.callee, written(kind, place), bound.table, kind.shown()));
-                if !verdict.wanted.iter().any(|(k, _)| *k == kind) {
-                    verdict.wanted.push((kind, literals.clone()));
+                if !verdict.wanted.iter().any(|w| w.kind == kind) {
+                    verdict.wanted.push(wanted());
                 }
-            } else if program.is_some_and(outside) {
+            } else if kind != PlaceKind::Proc && program.is_some_and(outside) {
                 verdict.items.push(format!("  {}(\"{place}\"){at}: `{}` is not in [permissions] {}", u.callee, written(kind, place), kind.shown()));
             }
         }
     }
+    verdict.wanted = with_fs_sides(verdict.wanted, bound.places);
     verdict
 }
 

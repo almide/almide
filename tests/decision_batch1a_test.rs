@@ -165,7 +165,7 @@ fn novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module() {
             refused(&what, &o, &["capability violation", "FS.read"]);
         }
     }
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\n"), &files);
+    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"), &files);
     admitted("check with FS granted", &inside(&t, &["check", "{main}"]));
 }
 
@@ -227,7 +227,7 @@ fn novel_check_effects_refuses_a_fresh_dependency_with_no_grant() {
     let main = fill("import @D@\n\neffect fn main() -> Unit = println(@D@.@F@(\"x\")!)\n", &[("@D@", &dep), ("@F@", &f)]);
     let module = fill("import fs\n\neffect fn @F@(p: String) -> String = fs.read_text(p)!\n", &[("@F@", &f)]);
     let app = |grant: &str| {
-        manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n\n[permissions]\nallow = [\"IO\", \"FS\"]\n{grant}"))
+        manifest(&format!("\n[dependencies]\n{dep} = {{ path = \"{dep}\" }}\n\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n{grant}"))
     };
     let build = |grant: &str| {
         let t = tree(&app(grant), &[("src/main.almd", main.clone())]);
@@ -240,6 +240,10 @@ fn novel_check_effects_refuses_a_fresh_dependency_with_no_grant() {
         refused(&what, &o, &["capability violation", &format!("FS.read is not in [permissions.of.{dep}].allow")]);
     }
     let t = build(&format!("\n[permissions.of.{dep}]\nallow = [\"FS.read\"]\n"));
+    for (what, o) in both_sides(&t, &["check", "--effects", "{main}"]) {
+        refused(&what, &o, &["capability violation", &format!("[permissions.of.{dep}] grants a kind that has a place and writes no `fs.read`")]);
+    }
+    let t = build(&format!("\n[permissions.of.{dep}]\nallow = [\"FS.read\"]\nfs = {{ read = [\"*\"] }}\n"));
     let o = inside(&t, &["check", "--effects", "{main}"]);
     admitted("check --effects with the dependency granted", &o);
     assert!(text(&o).contains("Permissions OK"), "{}", text(&o));
@@ -252,7 +256,7 @@ fn novel_check_effects_refuses_a_capability_of_a_fresh_imported_module() {
     for (what, o) in both_sides(&t, &["check", "--effects", "{main}"]) {
         refused(&what, &o, &["capability violation", "FS.read"]);
     }
-    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\n"), &files);
+    let t = tree_owned(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"), &files);
     let o = inside(&t, &["check", "--effects", "{main}"]);
     admitted("check --effects with FS granted", &o);
     assert!(text(&o).contains("Permissions OK"), "{}", text(&o));
@@ -317,7 +321,7 @@ fn novel_the_nearest_manifest_above_a_fresh_entry_governs_it() {
     let entry = format!("src/{a}/{b}/main.almd");
     let prog = "import fs\n\neffect fn main() -> Unit = println(fs.read_text(\"s.txt\")!)\n".to_string();
     let t = tree(&manifest("\n[permissions]\nallow = [\"IO\"]\n"), &[(entry.as_str(), prog.clone())]);
-    put(&t.root.join("almide.toml"), &manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\n"));
+    put(&t.root.join("almide.toml"), &manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"));
     put(&t.root.join("s.txt"), "outer\n");
     let outside = format!("proj/{entry}");
     for args in [
@@ -370,7 +374,7 @@ fn novel_a_manifest_that_does_not_parse_refuses_every_route_from_outside() {
     }
     let t = tree(&manifest(perm), &[("src/main.almd", prog.clone()), ("s.txt", secret.clone())]);
     refused("a manifest that parses", &run(&t.root, &["check", "proj/src/main.almd"]), &["capability violation"]);
-    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\n"), &[("src/main.almd", prog), ("s.txt", secret.clone())]);
+    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\", \"FS\"]\nfs = [\"*\"]\n"), &[("src/main.almd", prog), ("s.txt", secret.clone())]);
     let o = run(&t.root, &["run", "proj/src/main.almd"]);
     admitted("granted", &o);
     assert!(text(&o).contains(&secret), "{}", text(&o));
@@ -573,22 +577,22 @@ fn novel_every_declared_signalling_fn_needs_kill_on_the_list() {
     assert!(judged > 0, "no declared signalling fn could be called with scalar arguments");
 }
 
-/// perm.proc-grant-without-list (#4815): granting `Proc` with no command list
-/// is refused under `--profile critical` by check and (now) check --json;
-/// without the profile it is a warning. Control: a list naming a fresh
-/// command passes the profile.
 #[test]
-fn novel_proc_granted_without_a_list_is_refused_under_critical() {
+fn novel_proc_granted_for_every_command_is_refused_under_critical() {
     let main = "fn main() -> Unit = println(\"hi\")\n".to_string();
     let t = tree(&manifest("\n[permissions]\nallow = [\"IO\", \"Proc\"]\n"), &[("src/main.almd", main.clone())]);
-    for a in [&["check", "--profile", "critical", "{main}"][..], &["check", "--json", "--profile", "critical", "{main}"][..]] {
+    for a in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--profile", "critical", "{main}"][..]] {
         for (what, o) in both_sides(&t, a) {
-            refused(&what, &o, &["grants `Proc` with no `proc = [...]` command list"]);
+            refused(&what, &o, &["[permissions] grants a kind that has a place and writes no `proc`"]);
         }
     }
-    let o = inside(&t, &["check", "{main}"]);
-    admitted("without the profile (a warning)", &o);
-    assert!(text(&o).contains("warning: [permissions].allow grants `Proc`"), "{}", text(&o));
+    let t = tree(&manifest("\n[permissions]\nallow = [\"IO\", \"Proc\"]\nproc = [\"*\"]\n"), &[("src/main.almd", main.clone())]);
+    for a in [&["check", "--profile", "critical", "{main}"][..], &["check", "--json", "--profile", "critical", "{main}"][..]] {
+        for (what, o) in both_sides(&t, a) {
+            refused(&what, &o, &["[permissions] proc = [\"*\"] lets the program start any command"]);
+        }
+    }
+    admitted("every command, written, without the profile", &inside(&t, &["check", "{main}"]));
     let t = tree(&manifest(&format!("\n[permissions]\nallow = [\"IO\", \"Proc\"]\nproc = [\"{}\"]\n", novel::ident("cmd"))), &[("src/main.almd", main)]);
     admitted("a listed command under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
 }
@@ -600,7 +604,7 @@ fn novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kin
     let (f, dep, mid, g) = (novel::ident("tpl"), novel::ident("dep"), novel::ident("mid"), novel::ident("through"));
     let entry = |attr: &str| fill("@A@fn @F@(n: Int) -> Int = n\n\neffect fn main() -> Unit = println(int.to_string(@F@(1)))\n", &[("@A@", attr), ("@F@", &f)]);
     let tpl = "@inline_rust(\"{ {n} }\")\n";
-    let every = "allow = [\"FS\", \"Net\", \"IO\", \"Env\", \"Proc\", \"Time\", \"Rand\", \"Fan\", \"Abort\", \"KV\"]\n";
+    let every = "allow = [\"FS\", \"Net\", \"IO\", \"Env\", \"Proc\", \"Time\", \"Rand\", \"Fan\", \"Abort\", \"KV\"]\nfs = [\"*\"]\nnet = [\"*\"]\nenv = [\"*\"]\nproc = [\"*\"]\n";
     let routes = [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..], &["emit", "{main}", "--target", "rust"][..]];
     let t = tree(&manifest(&format!("\n[permissions]\n{every}")), &[("src/main.almd", entry(tpl))]);
     for a in routes {

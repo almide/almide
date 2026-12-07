@@ -164,26 +164,19 @@ pub(crate) fn epoch15_category_note(
     }
 }
 
-/// `[permissions].allow` granting `Proc` with no `proc = [...]` command list
-/// (#4155): the program may start any command, and through it reach every
-/// other capability. A warning on every route; refused when `refuse` (the
-/// `--profile critical` check).
-pub fn proc_grant_without_list(proj: &crate::project::Project, refuse: bool) -> Result<(), String> {
+pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(), String> {
     let Some(allow) = &proj.permissions else { return Ok(()) };
     let Ok(allowed) = crate::project::allowed_effects(allow) else { return Ok(()) };
-    if !allowed.contains(&almide::ir::effect::Effect::Proc) || proj.proc_allow.is_some() {
+    if !allowed.contains(&almide::ir::effect::Effect::Proc) || !every_command(proj.proc_allow.as_deref()) {
         return Ok(());
     }
-    let level = if refuse { "error" } else { "warning" };
-    err(&format!(
-        "{level}: [permissions].allow grants `Proc` with no `proc = [...]` command list: the program may start \
-         any command, and a started command can reach every other capability"
-    ));
+    err("error: [permissions] proc = [\"*\"] lets the program start any command, and a started command can reach every other capability");
     err("  hint: list the commands it may start — `proc = [\"git\"]` under [permissions] (ADR-0025)");
-    if refuse {
-        return Err("`Proc` granted without a `proc` list under --profile critical".to_string());
-    }
-    Ok(())
+    Err("`Proc` granted for every command under --profile critical".to_string())
+}
+
+fn every_command(list: Option<&[String]>) -> bool {
+    list.is_some_and(|l| l.iter().any(|c| c == crate::project::EVERY_PLACE))
 }
 
 /// The command a `@signals_process` stdlib fn (#4125: it starts no child but
@@ -308,7 +301,6 @@ pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &
     almide_rt_core::fs_beneath_core::fs_scope_platform_check(proj.fs_allow.is_some())?;
     almide_wasm_run::set_fs_scope(proj.fs_allow.clone());
     check_permissions(ir, proj, kind)?;
-    proc_grant_without_list(proj, false)?;
     enforce_proc_allowlist(ir, proj.proc_allow.as_deref())
 }
 
@@ -387,6 +379,7 @@ pub(crate) fn check_media_grants_or_exit(entry: &str) {
 }
 
 pub fn enforce_proc_allowlist(ir: &almide::ir::IrProgram, allow: Option<&[String]>) -> Result<(), String> {
+    let allow = allow.filter(|_| !every_command(allow));
     almide_wasm_run::set_proc_allowlist(allow.map(<[String]>::to_vec));
     match allow {
         Some(list) => check_proc_allowlist(ir, list),

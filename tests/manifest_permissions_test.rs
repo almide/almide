@@ -23,7 +23,7 @@ fn project(tag: &str, allow: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).expect("mkdir");
     std::fs::write(
         dir.join("almide.toml"),
-        format!("[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n"),
+        format!("[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = [\"*\"]\nnet = [\"*\"]\nenv = [\"*\"]\n"),
     )
     .expect("write manifest");
     std::fs::write(dir.join("main.almd"), READS_A_FILE).expect("write program");
@@ -154,7 +154,7 @@ fn a_multi_line_allow_is_the_narrow_grant_it_spells() {
     let _ = std::fs::remove_dir_all(&dir);
 
     // The same grant widened to FS and IO on their own lines admits it.
-    let dir = raw_project("narrow-io", "allow = [\n  \"Net\",\n  \"FS\",\n  \"IO\",\n]", READS_A_FILE);
+    let dir = raw_project("narrow-io", "allow = [\n  \"Net\",\n  \"FS\",\n  \"IO\",\n]\nfs = [\"*\"]\nnet = [\"*\"]", READS_A_FILE);
     let (ok, stderr) = almide(&dir, &["check", "main.almd"]);
     assert!(ok, "a multi-line grant naming IO refused the read:\n{stderr}");
     let _ = std::fs::remove_dir_all(&dir);

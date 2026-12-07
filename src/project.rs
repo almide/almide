@@ -1322,6 +1322,10 @@ fn places_of(path: &Path, content: &str, table: &toml::de::DeTable<'_>, site: &s
     let (fs_read, fs_write) = match spanned_entry(table, "fs").and_then(|v| v.get_ref().as_table()) {
         Some(fs) => {
             let fs_site = format!("{site}.fs");
+            if let Some((other, _)) = fs.iter().find(|(k, _)| !FS_PLACE_KEYS.contains(&k.get_ref().as_ref())) {
+                let shape = format!("{site}.fs must be an array of strings, like `fs = [\"…\"]`, or `fs = {{ read = [\"…\"], write = [\"…\"] }}`");
+                return Err(located(path, content, other.span().start, &shape));
+            }
             (place_list(path, content, fs, &fs_site, "read")?, place_list(path, content, fs, &fs_site, "write")?)
         }
         None => {
@@ -1942,7 +1946,7 @@ fn list_entry(key: &[&str], items: &[String]) -> String {
     }
 }
 
-pub fn add_to_manifest_list(path: &Path, table: &[String], key: &[&str], items: &[String]) -> Result<Vec<String>, String> {
+pub fn add_to_manifest_list(path: &Path, table: &[String], key: &[&str], items: &[String]) -> Result<Option<Vec<String>>, String> {
     let content = read_project_file(path)?;
     let by_hand = || {
         format!(
@@ -1954,15 +1958,13 @@ pub fn add_to_manifest_list(path: &Path, table: &[String], key: &[&str], items: 
     };
     let manifest = read_manifest(path, &content)?;
     let (edited, added) = with_list_added(&content, &manifest.spans, table, key, items).ok_or_else(by_hand)?;
-    if added.is_empty() {
-        return Ok(added);
+    if edited == content {
+        return Ok(None);
     }
     std::fs::write(path, &edited).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-    let reread = read_manifest(path, &edited).ok().and_then(|m| {
-        with_list_added(&edited, &m.spans, table, key, items).map(|(_, still_missing)| still_missing.is_empty())
-    });
-    if reread == Some(true) && check_manifest(path, &edited).is_ok() {
-        return Ok(added);
+    let settled = read_manifest(path, &edited).ok().and_then(|m| with_list_added(&edited, &m.spans, table, key, items)).is_some_and(|(again, _)| again == edited);
+    if settled && check_manifest(path, &edited).is_ok() {
+        return Ok(Some(added));
     }
     let _ = std::fs::write(path, &content);
     Err(by_hand())

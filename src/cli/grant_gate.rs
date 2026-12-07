@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use almide::ir::effect::{Effect, EffectMap, FunctionEffects};
 
-use super::place_gate::{self, PlaceKind, ScopedUses};
+use super::place_gate::{self, ScopedUses, WantedPlace};
 use crate::project::{FetchedDep, NativeGrant, PackageGrant, PackageOrigin, Places, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,21 +58,28 @@ pub(crate) struct Wanted {
     pub table: Vec<String>,
     pub allow: Option<Vec<String>>,
     pub native: Option<Vec<String>>,
-    pub places: Vec<(PlaceKind, Vec<String>)>,
+    pub places: Vec<WantedPlace>,
 }
+
+const YOURS: &str = "    <- the places the program computes are yours to write";
 
 impl Wanted {
     pub fn lines(&self) -> Vec<String> {
-        let list = |key: &str, items: &Vec<String>| format!("{key} = [{}]", items.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "));
+        let list = |key: &str, items: &[String]| format!("{key} = [{}]", items.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "));
+        let shown = |p: &WantedPlace| {
+            let items: Vec<String> = p.items.iter().cloned().chain(p.open.then(|| "…".to_string())).collect();
+            list(p.kind.key(), &items)
+        };
         let mut out = vec![format!("[{}]", crate::project::table_header(&self.table))];
         out.extend(self.allow.as_ref().map(|a| list("allow", a)));
         out.extend(self.native.as_ref().map(|n| list("native", n)));
-        for (kind, items) in &self.places {
-            if items.is_empty() {
-                out.push(format!("{}    <- the places are yours to write", kind.line(&["…".to_string()])));
-            } else {
-                out.push(kind.line(items));
-            }
+        let (fs, others): (Vec<&WantedPlace>, Vec<&WantedPlace>) = self.places.iter().partition(|p| !p.kind.table().is_empty());
+        if !fs.is_empty() {
+            let sides = fs.iter().map(|p| shown(p)).collect::<Vec<_>>().join(", ");
+            out.push(format!("fs = {{ {sides} }}{}", if fs.iter().any(|p| p.open) { YOURS } else { "" }));
+        }
+        for p in others {
+            out.push(format!("{}{}", shown(p), if p.open { YOURS } else { "" }));
         }
         out
     }
@@ -224,12 +231,18 @@ fn root_refusal(
     }
     let mut granted_now = allowed.clone();
     granted_now.extend(missing.iter().copied());
-    let program_bound = place_gate::Bound { table: "permissions".to_string(), granted: place_gate::kinds_granted(&granted_now), places: &proj.places };
+    let program_bound =
+        place_gate::Bound { table: "permissions".to_string(), granted: place_gate::kinds_granted(&granted_now), places: &proj.places, commands: false };
     let program_places = place_gate::judge(&pk.root_dir, &program_bound, None, &proj.except, &program_uses);
     let test_only: std::collections::HashSet<Effect> =
         crate::project::allowed_effects(&test_allow).unwrap_or_default().into_iter().chain(missing_in_tests.iter().copied()).collect();
     let test_places_joined = place_gate::joined(&proj.test_places, &proj.places);
-    let test_bound = place_gate::Bound { table: "permissions.test".to_string(), granted: place_gate::kinds_granted(&test_only), places: &test_places_joined };
+    let test_bound = place_gate::Bound {
+        table: "permissions.test".to_string(),
+        granted: place_gate::kinds_granted(&test_only),
+        places: &test_places_joined,
+        commands: false,
+    };
     let test_places = place_gate::judge(&pk.root_dir, &test_bound, None, &proj.except, &test_uses);
     items.extend(program_places.items.iter().cloned());
     items.extend(test_places.items.iter().cloned());
@@ -311,7 +324,7 @@ fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Ch
     let mut granted_now = allowed.clone();
     granted_now.extend(missing.iter().copied());
     let places = grants.iter().fold(Places::default(), |held, g| place_gate::joined(&held, &g.places));
-    let bound = place_gate::Bound { table: table.clone(), granted: place_gate::kinds_granted(&granted_now), places: &places };
+    let bound = place_gate::Bound { table: table.clone(), granted: place_gate::kinds_granted(&granted_now), places: &places, commands: true };
     let program = proj.permissions.as_ref().map(|_| &proj.places);
     let verdict = place_gate::judge(&pk.root_dir, &bound, program, &proj.except, &uses);
     items.extend(verdict.items.iter().cloned());

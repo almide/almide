@@ -302,9 +302,7 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
     // Security Layer 2: the `[permissions]` of the entry file's project
     // (the nearest almide.toml at or above it, else the working directory's).
     if let Some(proj) = project::permissions_project_for(file) {
-        // #4155: under `--profile critical`, granting `Proc` without a
-        // command list is refused (elsewhere it is a warning).
-        if critical.is_some() && super::proc_grant_without_list(&proj, true).is_err() {
+        if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
             std::process::exit(1);
         }
         if proj.is_judged() {
@@ -491,7 +489,7 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         // #4815: the `[permissions]` gate `check` runs (rows 17/18, 26), on
         // the same whole-program IR — `check --json` is the MCP `almide_check`.
         if let Some(proj) = project::permissions_project_for(file) {
-            if critical.is_some() && super::proc_grant_without_list(&proj, true).is_err() {
+            if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
                 clean = false;
             } else if proj.is_judged() {
                 clean &= super::enforce_project_permissions_as(whole.as_ref().unwrap_or(&ir), &proj, super::run_kind_of_entry(file)).is_ok();

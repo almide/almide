@@ -21,7 +21,7 @@ const READS_A_FILE: &str = "import fs\n\n\
 fn project(dir: &Path, allow: &str) {
     std::fs::write(
         dir.join("almide.toml"),
-        format!("[package]\nname = \"permtargets\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n"),
+        format!("[package]\nname = \"permtargets\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = [\"*\"]\nenv = [\"*\"]\n"),
     )
     .unwrap();
     std::fs::write(dir.join("main.almd"), READS_A_FILE).unwrap();

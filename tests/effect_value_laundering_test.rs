@@ -106,7 +106,7 @@ const SHAPES: &[(&str, &str, &str, &str)] = &[
 ];
 
 fn project(dir: &Path, allow: Option<&str>, program: &str) {
-    let permissions = allow.map(|a| format!("\n[permissions]\nallow = [{a}]\n")).unwrap_or_default();
+    let permissions = allow.map(|a| format!("\n[permissions]\nallow = [{a}]\nfs = [\"*\"]\n")).unwrap_or_default();
     std::fs::write(
         dir.join("almide.toml"),
         format!("[package]\nname = \"launder\"\nversion = \"0.1.0\"\n{permissions}"),

@@ -34,16 +34,35 @@ fn merge(into: &mut Vec<Wanted>, wanted: Wanted) {
     };
     join(&mut held.allow, wanted.allow);
     join(&mut held.native, wanted.native);
-    for (kind, items) in wanted.places {
-        match held.places.iter_mut().find(|(k, _)| *k == kind) {
-            Some((_, list)) => {
-                for item in items {
-                    if !list.contains(&item) {
-                        list.push(item);
+    for place in wanted.places {
+        match held.places.iter_mut().find(|p| p.kind == place.kind) {
+            Some(p) => {
+                p.open |= place.open;
+                for item in place.items {
+                    if !p.items.contains(&item) {
+                        p.items.push(item);
                     }
                 }
             }
-            None => held.places.push((kind, items)),
+            None => held.places.push(place),
+        }
+    }
+}
+
+fn written(manifest: &std::path::Path, header: &str, shown: &str, outcome: Result<Option<Vec<String>>, String>) -> bool {
+    match outcome {
+        Ok(None) => true,
+        Ok(Some(added)) if added.is_empty() => {
+            err(&format!("{}: [{header}] {shown} = [] written: no place", manifest.display()));
+            true
+        }
+        Ok(Some(added)) => {
+            err(&format!("{}: [{header}] {shown} gained {added:?}", manifest.display()));
+            true
+        }
+        Err(e) => {
+            err(&format!("error: {e}"));
+            false
         }
     }
 }
@@ -92,39 +111,28 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
                     err(&format!("{}: would write [{header}] {key} = {items:?}", manifest.display()));
                     continue;
                 }
-                match crate::project::add_to_manifest_list(manifest, &w.table, &[key], items) {
-                    Ok(added) if added.is_empty() => {}
-                    Ok(added) => err(&format!("{}: [{header}] {key} gained {added:?}", manifest.display())),
-                    Err(e) => {
-                        err(&format!("error: {e}"));
-                        failed = true;
-                    }
-                }
+                failed |= !written(manifest, &header, key, crate::project::add_to_manifest_list(manifest, &w.table, &[key], items));
             }
-            for (kind, items) in &w.places {
-                if items.is_empty() {
+            for place in &w.places {
+                let kind = place.kind;
+                if place.open {
                     err(&format!(
-                        "{}: [{header}] {} is yours to write: the program computes these places when it runs (every place is `{}`)",
+                        "{}: [{header}] {} is yours to finish: the program computes a place of this kind when it runs (every place is `{}`)",
                         manifest.display(),
                         kind.shown(),
                         kind.line(&[crate::project::EVERY_PLACE.to_string()])
                     ));
                     left_to_a_person = true;
-                    continue;
+                    if place.items.is_empty() {
+                        continue;
+                    }
                 }
                 if dry_run {
-                    err(&format!("{}: would write [{header}] {}", manifest.display(), kind.line(items)));
+                    err(&format!("{}: would write [{header}] {}", manifest.display(), kind.line(&place.items)));
                     continue;
                 }
                 let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
-                match crate::project::add_to_manifest_list(manifest, &w.table, &key, items) {
-                    Ok(added) if added.is_empty() => {}
-                    Ok(added) => err(&format!("{}: [{header}] {} gained {added:?}", manifest.display(), kind.shown())),
-                    Err(e) => {
-                        err(&format!("error: {e}"));
-                        failed = true;
-                    }
-                }
+                failed |= !written(manifest, &header, kind.shown(), crate::project::add_to_manifest_list(manifest, &w.table, &key, &place.items));
             }
         }
     }

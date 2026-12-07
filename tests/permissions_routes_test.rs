@@ -21,7 +21,7 @@ fn project(root: &Path, allow: &str) {
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
     std::fs::write(
         root.join("proj/almide.toml"),
-        format!("[package]\nname = \"routes\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n"),
+        format!("[package]\nname = \"routes\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = [\"*\"]\n"),
     )
     .unwrap();
     std::fs::write(root.join("proj/s.txt"), SECRET).unwrap();
