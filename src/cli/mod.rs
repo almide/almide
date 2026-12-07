@@ -52,6 +52,8 @@ pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
 mod native_extern_gate;
 pub(crate) mod grant_gate;
+mod grant_exact;
+pub use grant_exact::cmd_entry_reach;
 pub(crate) mod place_gate;
 mod place_guard;
 pub(crate) use grant_gate::RunKind;
@@ -137,20 +139,20 @@ pub(crate) fn permission_refusals(
     judged(ir, proj, kind).map(|(refused, _)| refused)
 }
 
-fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(Vec<grant_gate::Refusal>, Vec<String>), String> {
+pub(crate) fn effect_map_of(ir: &almide::ir::IrProgram) -> almide::ir::effect::EffectMap {
     use almide::codegen::pass_effect_inference::EffectInferencePass;
     use almide::codegen::pass::NanoPass;
 
-    let result = EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust);
-    let map = &result.program.effect_map;
+    EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust).program.effect_map
+}
+
+fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(Vec<grant_gate::Refusal>, Vec<String>), String> {
+    let map = &effect_map_of(ir);
     Ok((grant_gate::refusals(ir, map, proj, kind)?, grant_gate::unreached_past_the_grant(map, proj, kind)))
 }
 
 pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
     almide::wasm_leg::leave_out(Vec::new());
-    if proj.permissions.is_none() && proj.dependencies.is_empty() {
-        return Ok(());
-    }
     let (refused, unreached) = judged(ir, proj, kind).inspect_err(|e| err(e))?;
     if !refused.is_empty() {
         grant_gate::print(&refused, &proj.root.join("almide.toml"));
@@ -183,8 +185,7 @@ pub(crate) fn epoch15_category_note(
 }
 
 pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(), String> {
-    let Some(allow) = &proj.permissions else { return Ok(()) };
-    let Ok(allowed) = crate::project::allowed_effects(allow) else { return Ok(()) };
+    let Ok(allowed) = crate::project::allowed_effects(&proj.permissions) else { return Ok(()) };
     if !allowed.contains(&almide::ir::effect::Effect::Proc) || !every_command(proj.proc_allow.as_deref()) {
         return Ok(());
     }
@@ -313,9 +314,6 @@ pub(crate) fn install_place_guards(file: &str) {
 }
 
 pub(crate) fn places_held(proj: &crate::project::Project) -> Result<(), String> {
-    if !proj.is_judged() {
-        return Ok(());
-    }
     place_guard::held(proj, run_kind())
 }
 
@@ -704,25 +702,52 @@ pub(crate) fn load_native_build_config(file: &str) -> (Vec<crate::project::Nativ
 /// holding an `.almideignore` marker is not descended either: it holds `.almd`
 /// files that are not tests to run (answer corpora, deliberately broken
 /// diagnostics fixtures).
-fn collect_test_files_entry(path: &std::path::Path, files: &mut Vec<String>) {
+fn collect_test_files_entry(path: &std::path::Path, walk: &Walk, files: &mut Vec<String>) {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if path.is_dir() && !is_link {
-        if project_scope::has_ignore_marker(path) {
+        if project_scope::has_ignore_marker(path) || (walk.one_project && path.join("almide.toml").is_file()) {
             return;
         }
-        files.extend(collect_test_files(path));
+        files.extend(collect_almd_files(path, walk));
     } else if path.extension().map(|e| e == "almd").unwrap_or(false) {
         // Check if file contains a test block
         if let Ok(content) = almide::source_overlay::read_to_string(path) {
-            if content.contains("\ntest ") || content.starts_with("test ") {
+            if (walk.keep)(&content) {
                 files.push(path.to_string_lossy().to_string());
             }
         }
     }
 }
 
+struct Walk {
+    keep: fn(&str) -> bool,
+    one_project: bool,
+}
+
+pub(crate) fn has_test_block(content: &str) -> bool {
+    content.contains("\ntest ") || content.starts_with("test ")
+}
+
+fn has_main(content: &str) -> bool {
+    content.lines().any(|line| {
+        let line = line.strip_prefix("pub ").unwrap_or(line);
+        line.strip_prefix("effect ").unwrap_or(line).starts_with("fn main(")
+    })
+}
+
 /// Recursively collect .almd files that contain `test` blocks.
 fn collect_test_files(dir: &std::path::Path) -> Vec<String> {
+    collect_almd_files(dir, &Walk { keep: has_test_block, one_project: false })
+}
+
+pub(crate) fn collect_entry_files(root: &std::path::Path) -> Vec<String> {
+    fn is_entry(content: &str) -> bool {
+        has_test_block(content) || has_main(content)
+    }
+    collect_almd_files(root, &Walk { keep: is_entry, one_project: true })
+}
+
+fn collect_almd_files(dir: &std::path::Path, walk: &Walk) -> Vec<String> {
     let mut files = Vec::new();
     // Skip hidden directories, target/, node_modules/, etc.
     let dir_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -734,7 +759,7 @@ fn collect_test_files(dir: &std::path::Path) -> Vec<String> {
             if entry.file_type().is_ok_and(|t| t.is_symlink()) && entry.path().is_dir() {
                 continue;
             }
-            collect_test_files_entry(&entry.path(), &mut files);
+            collect_test_files_entry(&entry.path(), walk, &mut files);
         }
     }
     files

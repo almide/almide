@@ -85,7 +85,7 @@ fn delegate(verifier: &Path, args: &[String]) -> i32 {
 fn manifest_allow(file: &str) -> Option<Vec<String>> {
     // #4829: a manifest that does not parse is refused, never "no allow".
     let proj = crate::project::permissions_project_for(file)?;
-    let mut allow = proj.permissions?;
+    let mut allow = proj.permissions;
     if super::run_kind_of_entry(file) == super::RunKind::Tests {
         allow.extend(proj.test_allow.unwrap_or_default());
     }

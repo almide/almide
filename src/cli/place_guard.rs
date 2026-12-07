@@ -128,9 +128,9 @@ impl Held<'_> {
         PlaceKind::ALL.iter().map(|kind| (is_fs(*kind) || JUDGED.iter().any(|j| j.kind == *kind)).then(|| self.grant(*kind, own)).flatten()).collect()
     }
 
-    fn leg(&self, bounds: &std::collections::BTreeMap<String, (String, Places)>, judged_by_the_build: bool) -> LegGuards {
+    fn leg(&self, bounds: &std::collections::BTreeMap<String, (String, Places)>) -> LegGuards {
         LegGuards {
-            calls: calls(judged_by_the_build, self.route == Route::Native),
+            calls: calls(self.route == Route::Native),
             root: self.grants(None),
             packages: bounds.iter().map(|(key, own)| (sym(key), self.grants(Some(own)))).collect(),
         }
@@ -250,7 +250,7 @@ fn file_reaching_fns() -> Vec<(String, String)> {
     out
 }
 
-fn calls(judged_by_the_build: bool, reads_the_working_directory: bool) -> Calls {
+fn calls(reads_the_working_directory: bool) -> Calls {
     let mut out: Calls = HashMap::new();
     for judged in JUDGED {
         let guard = |at: Option<usize>, also: Option<usize>| CallGuard {
@@ -261,7 +261,7 @@ fn calls(judged_by_the_build: bool, reads_the_working_directory: bool) -> Calls 
             twin: None,
             judge: (sym(judged.module), sym(if also.is_some() { REFUSAL_WITH } else { REFUSAL })),
             carry: judged.carried.then(|| (sym(judged.module), sym(CARRY))),
-            literal_is_final: judged.literal_is_final && judged_by_the_build,
+            literal_is_final: judged.literal_is_final,
             unjudged: None,
         };
         for (key, at) in marked(judged.mark, 0) {
@@ -283,7 +283,7 @@ fn calls(judged_by_the_build: bool, reads_the_working_directory: bool) -> Calls 
                 twin: Some(sym(twin)),
                 judge: (sym(judged.module), sym(REFUSAL)),
                 carry: None,
-                literal_is_final: judged.literal_is_final && judged_by_the_build,
+                literal_is_final: judged.literal_is_final,
                 unjudged: None,
             }],
         );
@@ -301,16 +301,15 @@ fn guards(proj: &Project, kind: RunKind) -> Result<PlaceGuards, String> {
     let root = std::fs::canonicalize(&proj.root).unwrap_or_else(|_| proj.root.clone());
     let cwd: Option<PathBuf> = std::env::current_dir().ok().map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
     let held = |route| Held { root: &root, cwd: cwd.as_deref(), program: &program, except: &proj.except, route };
-    let judged_by_the_build = proj.permissions.is_some();
     Ok(PlaceGuards {
         stamp: stamp(proj, kind),
-        native: held(Route::Native).leg(&bounds, judged_by_the_build),
-        wasm: held(if super::stock_artifact() { Route::StockModule } else { Route::EmbeddedHost }).leg(&bounds, judged_by_the_build),
+        native: held(Route::Native).leg(&bounds),
+        wasm: held(if super::stock_artifact() { Route::StockModule } else { Route::EmbeddedHost }).leg(&bounds),
     })
 }
 
 pub(crate) fn install_for(file: &str) {
-    let Some(proj) = crate::project::permissions_project_for(file).filter(Project::is_judged) else {
+    let Some(proj) = crate::project::permissions_project_for(file) else {
         place_guard::install(None);
         return;
     };
@@ -354,7 +353,7 @@ mod tests {
     #[test]
     fn a_file_call_is_judged_at_its_path_or_cannot_be_called_under_a_list() {
         for from_cwd in [false, true] {
-            let calls = calls(true, from_cwd);
+            let calls = calls(from_cwd);
             let of = |module: &str, func: &str| calls.get(&(sym(module), sym(func))).cloned().unwrap_or_default();
             let at = |module: &str, func: &str| -> Vec<(usize, Option<usize>)> {
                 let mut found: Vec<_> = of(module, func).iter().map(|g| (g.kind, g.at)).collect();

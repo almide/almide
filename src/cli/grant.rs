@@ -1,14 +1,17 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use super::grant_gate::Wanted;
+use super::place_gate::PlaceKind;
 use crate::err;
+
+const ROUNDS: usize = 4;
 
 fn entries(files: &[String]) -> Vec<String> {
     if !files.is_empty() {
         return files.to_vec();
     }
-    let mut out: Vec<String> = ["src/main.almd", "src/mod.almd"].iter().filter(|f| std::path::Path::new(f).is_file()).map(|f| f.to_string()).collect();
+    let mut out: Vec<String> = ["src/main.almd", "src/mod.almd"].iter().filter(|f| Path::new(f).is_file()).map(|f| f.to_string()).collect();
     for file in super::commands::test_files_of_the_project() {
         let file = file.strip_prefix("./").unwrap_or(&file).to_string();
         if !out.contains(&file) {
@@ -18,53 +21,36 @@ fn entries(files: &[String]) -> Vec<String> {
     out
 }
 
+fn joined<T: PartialEq>(held: &mut Vec<T>, more: Vec<T>) {
+    for item in more {
+        if !held.contains(&item) {
+            held.push(item);
+        }
+    }
+}
+
 fn merge(into: &mut Vec<Wanted>, wanted: Wanted) {
     let Some(held) = into.iter_mut().find(|w| w.table == wanted.table) else {
         into.push(wanted);
         return;
     };
-    let join = |held: &mut Option<Vec<String>>, more: Option<Vec<String>>| {
-        let Some(more) = more else { return };
-        let list = held.get_or_insert_with(Vec::new);
-        for item in more {
-            if !list.contains(&item) {
-                list.push(item);
-            }
-        }
-    };
-    join(&mut held.allow, wanted.allow);
-    join(&mut held.native, wanted.native);
+    if let Some(more) = wanted.allow {
+        joined(held.allow.get_or_insert_with(Vec::new), more);
+    }
+    if let Some(more) = wanted.native {
+        joined(held.native.get_or_insert_with(Vec::new), more);
+    }
     for place in wanted.places {
         match held.places.iter_mut().find(|p| p.kind == place.kind) {
             Some(p) => {
                 p.open |= place.open;
-                for item in place.items {
-                    if !p.items.contains(&item) {
-                        p.items.push(item);
-                    }
-                }
+                joined(&mut p.items, place.items);
             }
             None => held.places.push(place),
         }
     }
-}
-
-fn written(manifest: &std::path::Path, header: &str, shown: &str, outcome: Result<Option<Vec<String>>, String>) -> bool {
-    match outcome {
-        Ok(None) => true,
-        Ok(Some(added)) if added.is_empty() => {
-            err(&format!("{}: [{header}] {shown} = [] written: no place", manifest.display()));
-            true
-        }
-        Ok(Some(added)) => {
-            err(&format!("{}: [{header}] {shown} gained {added:?}", manifest.display()));
-            true
-        }
-        Err(e) => {
-            err(&format!("error: {e}"));
-            false
-        }
-    }
+    joined(&mut held.dropped.allow, wanted.dropped.allow);
+    joined(&mut held.dropped.places, wanted.dropped.places);
 }
 
 struct Stated {
@@ -72,7 +58,7 @@ struct Stated {
     items: Vec<String>,
 }
 
-fn stated_by_the_dependency(proj: &crate::project::Project, table: &[String], kind: super::place_gate::PlaceKind) -> Option<Stated> {
+fn stated_by_the_dependency(proj: &crate::project::Project, table: &[String], kind: PlaceKind) -> Option<Stated> {
     let [_, of, entry] = table else { return None };
     if of != "of" {
         return None;
@@ -84,16 +70,16 @@ fn stated_by_the_dependency(proj: &crate::project::Project, table: &[String], ki
     (!items.is_empty()).then(|| Stated { package: fd.pkg_id.name.clone(), items })
 }
 
-pub fn cmd_grant(files: &[String], dry_run: bool) {
-    let entries = entries(files);
-    if entries.is_empty() {
-        err("error: no entry to judge\n  hint: name the file, as in `almide grant src/main.almd`");
-        std::process::exit(1);
-    }
-    let mut by_manifest: BTreeMap<PathBuf, Vec<Wanted>> = BTreeMap::new();
-    let mut projects: BTreeMap<PathBuf, crate::project::Project> = BTreeMap::new();
-    let mut unwritable = 0;
-    for file in &entries {
+#[derive(Default)]
+struct Judged {
+    by_manifest: BTreeMap<PathBuf, Vec<Wanted>>,
+    projects: BTreeMap<PathBuf, crate::project::Project>,
+    unwritable: Vec<String>,
+}
+
+fn judge(entries: &[String]) -> Judged {
+    let mut judged = Judged::default();
+    for file in entries {
         let Some(proj) = crate::project::permissions_project_for(file) else {
             err(&format!("error: {file}: no almide.toml governs this file, so there is nowhere to write a grant"));
             std::process::exit(1);
@@ -104,80 +90,174 @@ pub fn cmd_grant(files: &[String], dry_run: bool) {
             std::process::exit(1);
         });
         let manifest = proj.root.join("almide.toml");
-        projects.entry(manifest.clone()).or_insert_with(|| proj.clone());
+        judged.projects.entry(manifest.clone()).or_insert_with(|| proj.clone());
         for refusal in refused {
             if refusal.wanted.is_empty() {
-                err(&format!("error: {file}: {}", refusal.title));
-                unwritable += 1;
+                judged.unwritable.push(format!("error: {file}: {}", refusal.title));
             }
             for wanted in refusal.wanted {
-                merge(by_manifest.entry(manifest.clone()).or_default(), wanted);
+                merge(judged.by_manifest.entry(manifest.clone()).or_default(), wanted);
             }
         }
     }
-    if by_manifest.is_empty() && unwritable == 0 {
-        err(&format!("Nothing to grant: {} entr{} judged, every package is within its grant", entries.len(), if entries.len() == 1 { "y" } else { "ies" }));
-        return;
+    judged
+}
+
+#[derive(Default)]
+struct Written {
+    said: BTreeSet<String>,
+    changed: bool,
+    failed: bool,
+    left_to_a_person: bool,
+}
+
+impl Written {
+    fn say(&mut self, line: String) {
+        if self.said.insert(line.clone()) {
+            err(&line);
+        }
     }
-    let mut failed = unwritable > 0;
-    let mut left_to_a_person = false;
-    for (manifest, wanted) in &by_manifest {
-        for w in wanted {
-            let header = crate::project::table_header(&w.table);
-            for (key, items) in [("allow", &w.allow), ("native", &w.native)] {
-                let Some(items) = items else { continue };
-                if dry_run {
-                    err(&format!("{}: would write [{header}] {key} = {items:?}", manifest.display()));
-                    continue;
-                }
-                failed |= !written(manifest, &header, key, crate::project::add_to_manifest_list(manifest, &w.table, &[key], items));
+
+    fn fail(&mut self, error: String) {
+        self.failed = true;
+        self.say(format!("error: {error}"));
+    }
+
+    fn added(&mut self, manifest: &Path, header: &str, shown: &str, outcome: Result<Option<Vec<String>>, String>) {
+        match outcome {
+            Ok(None) => {}
+            Ok(Some(added)) => {
+                self.changed = true;
+                let what = if added.is_empty() { format!("{shown} = [] written: no place") } else { format!("{shown} gained {added:?}") };
+                self.say(format!("{}: [{header}] {what}", manifest.display()));
             }
-            for place in &w.places {
-                let kind = place.kind;
-                let mut items = place.items.clone();
-                if place.open {
-                    match projects.get(manifest).and_then(|proj| stated_by_the_dependency(proj, &w.table, kind)) {
-                        Some(stated) => {
-                            err(&format!(
-                                "{}: [{header}] {} takes {:?} as stated by `{}` in its own almide.toml: the build read none of them from its source",
-                                manifest.display(),
-                                kind.shown(),
-                                stated.items,
-                                stated.package
-                            ));
-                            for item in stated.items {
-                                if !items.contains(&item) {
-                                    items.push(item);
-                                }
-                            }
-                        }
-                        None => {
-                            err(&format!(
-                                "{}: [{header}] {} is yours to finish: the program computes a place of this kind when it runs (every place is `{}`)",
-                                manifest.display(),
-                                kind.shown(),
-                                kind.line(&[crate::project::EVERY_PLACE.to_string()])
-                            ));
-                            left_to_a_person = true;
-                            if items.is_empty() {
-                                continue;
-                            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn lists(&mut self, manifest: &Path, w: &Wanted, dry_run: bool) {
+        let header = crate::project::table_header(&w.table);
+        if !w.dropped.allow.is_empty() {
+            if dry_run {
+                self.say(format!("{}: would remove {:?} from [{header}] allow", manifest.display(), w.dropped.allow));
+            } else {
+                match crate::project::drop_from_manifest_list(manifest, &w.table, &["allow"], &w.dropped.allow) {
+                    Ok(removed) if removed.is_empty() => {}
+                    Ok(removed) => {
+                        self.changed = true;
+                        self.say(format!("{}: [{header}] allow lost {removed:?}", manifest.display()));
+                    }
+                    Err(e) => self.fail(e),
+                }
+            }
+        }
+        for (key, items) in [("allow", &w.allow), ("native", &w.native)] {
+            let Some(items) = items else { continue };
+            let items: Vec<String> = items.iter().filter(|name| key != "allow" || !w.dropped.allow.contains(name)).cloned().collect();
+            if dry_run {
+                self.say(format!("{}: would write [{header}] {key} = {items:?}", manifest.display()));
+                continue;
+            }
+            self.added(manifest, &header, key, crate::project::add_to_manifest_list(manifest, &w.table, &[key], &items));
+        }
+    }
+
+    fn dropped_places(&mut self, manifest: &Path, w: &Wanted, dry_run: bool) {
+        let header = crate::project::table_header(&w.table);
+        for kind in &w.dropped.places {
+            if dry_run {
+                self.say(format!("{}: would remove [{header}] {}", manifest.display(), kind.shown()));
+                continue;
+            }
+            let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
+            match crate::project::drop_manifest_key(manifest, &w.table, &key) {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.changed = true;
+                    self.say(format!("{}: [{header}] {} removed: no kind that has such a place is granted", manifest.display(), kind.shown()));
+                }
+                Err(e) => self.fail(e),
+            }
+        }
+    }
+
+    fn places(&mut self, manifest: &Path, proj: Option<&crate::project::Project>, w: &Wanted, dry_run: bool) {
+        let header = crate::project::table_header(&w.table);
+        for place in w.places.iter().filter(|place| !w.dropped.places.contains(&place.kind)) {
+            let kind = place.kind;
+            let mut items = place.items.clone();
+            if place.open {
+                match proj.and_then(|proj| stated_by_the_dependency(proj, &w.table, kind)) {
+                    Some(stated) => {
+                        self.say(format!(
+                            "{}: [{header}] {} takes {:?} as stated by `{}` in its own almide.toml: the build read none of them from its source",
+                            manifest.display(),
+                            kind.shown(),
+                            stated.items,
+                            stated.package
+                        ));
+                        joined(&mut items, stated.items);
+                    }
+                    None => {
+                        self.say(format!(
+                            "{}: [{header}] {} is yours to finish: the program computes a place of this kind when it runs (every place is `{}`)",
+                            manifest.display(),
+                            kind.shown(),
+                            kind.line(&[crate::project::EVERY_PLACE.to_string()])
+                        ));
+                        self.left_to_a_person = true;
+                        if items.is_empty() {
+                            continue;
                         }
                     }
                 }
-                if dry_run {
-                    err(&format!("{}: would write [{header}] {}", manifest.display(), kind.line(&items)));
-                    continue;
-                }
-                let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
-                failed |= !written(manifest, &header, kind.shown(), crate::project::add_to_manifest_list(manifest, &w.table, &key, &items));
             }
+            if dry_run {
+                self.say(format!("{}: would write [{header}] {}", manifest.display(), kind.line(&items)));
+                continue;
+            }
+            let key: Vec<&str> = kind.table().iter().copied().chain([kind.key()]).collect();
+            self.added(manifest, &header, kind.shown(), crate::project::add_to_manifest_list(manifest, &w.table, &key, &items));
         }
     }
-    if !dry_run && !failed {
-        err("Review the change to almide.toml before you keep it: each line is something a package may now do");
+}
+
+pub fn cmd_grant(files: &[String], dry_run: bool) {
+    let entries = entries(files);
+    if entries.is_empty() {
+        err("error: no entry to judge\n  hint: name the file, as in `almide grant src/main.almd`");
+        std::process::exit(1);
     }
-    if failed || left_to_a_person {
+    let mut written = Written::default();
+    let mut wrote = false;
+    for _ in 0..ROUNDS {
+        let judged = judge(&entries);
+        written.changed = false;
+        written.left_to_a_person = false;
+        written.failed = !judged.unwritable.is_empty();
+        for line in &judged.unwritable {
+            written.say(line.clone());
+        }
+        for (manifest, wanted) in &judged.by_manifest {
+            for w in wanted {
+                written.lists(manifest, w, dry_run);
+                written.dropped_places(manifest, w, dry_run);
+                written.places(manifest, judged.projects.get(manifest), w, dry_run);
+            }
+        }
+        wrote |= written.changed;
+        if dry_run || written.failed || !written.changed {
+            break;
+        }
+    }
+    if !wrote && !written.failed && !written.left_to_a_person && written.said.is_empty() {
+        err(&format!("Nothing to grant: {} entr{} judged, every grant is exactly what is reached", entries.len(), if entries.len() == 1 { "y" } else { "ies" }));
+        return;
+    }
+    if wrote && !written.failed {
+        err("Review the change to almide.toml before you keep it: each line is something a package may or may no longer do");
+    }
+    if written.failed || written.left_to_a_person {
         std::process::exit(1);
     }
 }

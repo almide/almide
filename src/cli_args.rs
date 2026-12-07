@@ -742,6 +742,12 @@ pub(crate) enum Commands {
         cache: Option<String>,
         files: Vec<String>,
     },
+    /// Internal to the `[permissions]` gate (ADR-0041 D14): print what one
+    /// entry file of a project reaches, per package, one line per kind.
+    #[command(name = "entry-reach", hide = true)]
+    EntryReach {
+        file: String,
+    },
     /// Check canonical docs (llms.txt, etc.) against source-of-truth inputs
     /// (Cargo version, diagnostic code inventory, stdlib auto-import list).
     /// Fails CI when drift is detected.

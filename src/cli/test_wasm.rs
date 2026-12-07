@@ -475,12 +475,8 @@ fn lower_wasm_test_modules(program: &almide_lang::ast::Program, checker: &mut ch
 /// judged on the lowered program. The violations are printed by the gate;
 /// `true` refuses the file on this lane.
 fn wasm_test_permissions_refuse(test_file: &str, ir: &almide::ir::IrProgram) -> bool {
-    match crate::project::permissions_project_for(test_file) {
-        Some(proj) if proj.is_judged() => {
-            super::enforce_project_permissions_as(ir, &proj, super::RunKind::Tests).is_err()
-        }
-        _ => false,
-    }
+    crate::project::permissions_project_for(test_file)
+        .is_some_and(|proj| super::enforce_project_permissions_as(ir, &proj, super::RunKind::Tests).is_err())
 }
 
 fn wasm_test_places_unbounded(test_file: &str) -> bool {

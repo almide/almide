@@ -224,15 +224,6 @@ impl Dependency {
 }
 
 impl Project {
-    pub fn is_judged(&self) -> bool {
-        self.permissions.is_some()
-            || self.proc_allow.is_some()
-            || !self.dependencies.is_empty()
-            || self.places != Places::default()
-            || self.test_places != Places::default()
-            || self.except != Exceptions::default()
-    }
-
     pub fn fs_scope(&self, tests: bool) -> Option<Vec<String>> {
         if !tests || (self.test_places.fs_read.is_none() && self.test_places.fs_write.is_none()) {
             return self.fs_allow.clone();
@@ -273,10 +264,10 @@ pub struct Project {
     /// `[permissions] allow = [...]`: the effect capabilities this package
     /// may use (Security Layer 2), e.g. `["IO", "Net"]`. Each name is an
     /// `Effect` category (`allowed_effects`); any other name is refused
-    /// (#3247). `None` (no `allow` key) leaves capabilities unchecked;
-    /// `Some([])` (an explicit empty list) allows none, so every capability
-    /// use is refused (#4101). An empty list used to mean "allow all".
-    pub permissions: Option<Vec<String>>,
+    /// (#3247). A manifest that writes no `allow` key grants nothing, as one
+    /// that writes `allow = []` does (#4101, ADR-0041 D12): every capability
+    /// use is refused until its kind is listed.
+    pub permissions: Vec<String>,
     /// `[permissions] proc = [...]` (#2589, ADR-0025): the commands the
     /// subprocess family may start. `None` (no key) = any command.
     pub proc_allow: Option<Vec<String>>,
@@ -1615,7 +1606,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
     let names = |key: &str| -> Result<Option<Vec<String>>, String> {
         Ok(manifest.permission_list(path, &content, key)?.map(|l| l.into_iter().map(|(n, _)| n).collect()))
     };
-    let permissions = names("allow")?;
+    let permissions = names("allow")?.unwrap_or_default();
     let proc_allow = names("proc")?;
     let trust_owners = manifest.trust_owners(path, &content)?;
     let media_grants = manifest.media_grants(path, &content)?;
@@ -2075,4 +2066,100 @@ pub fn add_to_manifest_list(path: &Path, table: &[String], key: &[&str], items: 
     }
     let _ = std::fs::write(path, &content);
     Err(by_hand())
+}
+
+fn value_slot<'a>(values: &'a mut toml::Table, path: &[&str]) -> Option<&'a mut toml::Table> {
+    path.iter().try_fold(values, |at, segment| at.get_mut(*segment)?.as_table_mut())
+}
+
+fn entry_at<'a, 'i>(spans: &'a toml::de::DeTable<'i>, path: &[&str]) -> Option<(std::ops::Range<usize>, &'a SpannedValue<'i>)> {
+    let (leaf, parents) = path.split_last()?;
+    let table = parents.iter().try_fold(spans, |t, segment| spanned_entry(t, segment)?.get_ref().as_table())?;
+    table.iter().find(|(k, _)| k.get_ref().as_ref() == *leaf).map(|(k, v)| (k.span(), v))
+}
+
+fn without_entry(content: &str, spans: &toml::de::DeTable<'_>, path: &[&str]) -> Option<String> {
+    let (key, value) = entry_at(spans, path)?;
+    let (start, end) = (key.start, value.span().end);
+    let line_start = content[..start].rfind('\n').map_or(0, |at| at + 1);
+    let line_end = content[end..].find('\n').map_or(content.len(), |at| end + at + 1);
+    let tail = content[end..line_end].trim();
+    if content[line_start..start].trim().is_empty() && (tail.is_empty() || tail.starts_with('#')) {
+        return Some(format!("{}{}", &content[..line_start], &content[line_end..]));
+    }
+    let after = &content[end..];
+    let before = content[..start].trim_end();
+    if let Some(rest) = after.trim_start().strip_prefix(',') {
+        let resumed = content.len() - rest.trim_start_matches(' ').len();
+        return Some(format!("{}{}", &content[..start], &content[resumed..]));
+    }
+    if before.ends_with(',') {
+        return Some(format!("{}{}", &content[..before.len() - 1], after));
+    }
+    let (_, parents) = path.split_last()?;
+    if before.ends_with('{') && after.trim_start().starts_with('}') && !parents.is_empty() {
+        return without_entry(content, spans, parents);
+    }
+    None
+}
+
+fn settled(path: &Path, edited: &str, expected: &toml::Table, by_hand: impl Fn() -> String) -> Result<(), String> {
+    let read = read_manifest(path, edited).map_err(|_| by_hand())?;
+    if read.values != *expected || check_manifest(path, edited).is_err() {
+        return Err(by_hand());
+    }
+    std::fs::write(path, edited).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+pub fn drop_from_manifest_list(path: &Path, table: &[String], key: &[&str], items: &[String]) -> Result<Vec<String>, String> {
+    let content = read_project_file(path)?;
+    let by_hand = || {
+        format!(
+            "{}: cannot write this automatically\n  hint: remove it by hand from [{}] {}: {}",
+            path.display(),
+            table_header(table),
+            key.join("."),
+            list_text(items)
+        )
+    };
+    let manifest = read_manifest(path, &content)?;
+    let whole: Vec<&str> = table.iter().map(String::as_str).chain(key.iter().copied()).collect();
+    let Some((_, list)) = entry_at(&manifest.spans, &whole) else { return Ok(Vec::new()) };
+    let have: Vec<String> = list.get_ref().as_array().ok_or_else(by_hand)?.into_iter().filter_map(|v| v.get_ref().as_str().map(str::to_string)).collect();
+    let removed: Vec<String> = have.iter().filter(|h| items.contains(h)).cloned().collect();
+    if removed.is_empty() {
+        return Ok(removed);
+    }
+    let kept: Vec<String> = have.iter().filter(|h| !items.contains(h)).cloned().collect();
+    let span = list.span();
+    let edited = format!("{}{}{}", &content[..span.start], list_text(&kept), &content[span.end..]);
+    let mut expected = manifest.values.clone();
+    let (leaf, parents) = whole.split_last().ok_or_else(by_hand)?;
+    let slot = value_slot(&mut expected, parents).ok_or_else(by_hand)?;
+    slot.insert(leaf.to_string(), toml::Value::Array(kept.into_iter().map(toml::Value::String).collect()));
+    settled(path, &edited, &expected, by_hand)?;
+    Ok(removed)
+}
+
+pub fn drop_manifest_key(path: &Path, table: &[String], key: &[&str]) -> Result<bool, String> {
+    let content = read_project_file(path)?;
+    let by_hand = || format!("{}: cannot write this automatically\n  hint: remove `{}` from [{}] by hand", path.display(), key.join("."), table_header(table));
+    let manifest = read_manifest(path, &content)?;
+    let whole: Vec<&str> = table.iter().map(String::as_str).chain(key.iter().copied()).collect();
+    if entry_at(&manifest.spans, &whole).is_none() {
+        return Ok(false);
+    }
+    let edited = without_entry(&content, &manifest.spans, &whole).ok_or_else(by_hand)?;
+    let mut expected = manifest.values.clone();
+    for depth in (table.len() + 1..=whole.len()).rev() {
+        let (leaf, parents) = whole[..depth].split_last().ok_or_else(by_hand)?;
+        let slot = value_slot(&mut expected, parents).ok_or_else(by_hand)?;
+        let emptied = depth == whole.len() || slot.get(*leaf).and_then(toml::Value::as_table).is_some_and(toml::Table::is_empty);
+        if !emptied {
+            break;
+        }
+        slot.remove(*leaf);
+    }
+    settled(path, &edited, &expected, by_hand)?;
+    Ok(true)
 }

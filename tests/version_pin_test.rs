@@ -23,7 +23,7 @@ fn mk_project(almide_min: Option<&str>) -> Project {
             almide_min: almide_min.map(String::from),
         },
         dependencies: vec![],
-        permissions: None,
+        permissions: vec![],
         proc_allow: None,
         fs_allow: None,
         native_grants: vec![],

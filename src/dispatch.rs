@@ -706,6 +706,7 @@ fn dispatch_tooling(command: Commands) {
         }
         Commands::SurviveTestLeg { file } => cli::cmd_survive_test_leg(&file),
         Commands::TestRunCompile { out, cache, files } => cli::cmd_test_run_compile(&out, cache.as_deref(), &files),
+        Commands::EntryReach { file } => cli::cmd_entry_reach(&file),
         Commands::Emit { file, target, emit_ast, emit_ir, emit_dialect, no_check, repr_c, trace_map, locked: _ } => {
             cli::cmd_emit(cli::EmitArgs { file: &file, target: &target, emit_ast, emit_ir, emit_dialect, no_check, repr_c, trace_map });
         }
@@ -837,7 +838,9 @@ fn command_entries(command: &Commands) -> Vec<String> {
         | Commands::Test { file, .. }
         | Commands::Check { file, .. }
         | Commands::Fix { file, .. } => file.iter().cloned().collect(),
-        Commands::Emit { file, .. } | Commands::Apply { file, .. } | Commands::SurviveTestLeg { file, .. } => vec![file.clone()],
+        Commands::Emit { file, .. } | Commands::Apply { file, .. } | Commands::SurviveTestLeg { file, .. } | Commands::EntryReach { file } => {
+            vec![file.clone()]
+        }
         Commands::Grant { file, .. } => file.clone(),
         Commands::TestRunCompile { files, .. } => files.iter().filter_map(|f| f.split_once('=').map(|(_, f)| f.to_string())).collect(),
         // A module is named by file (`x.almd`) or by name (the cwd package's).
@@ -896,6 +899,7 @@ fn refuse_older_compiler(command: &Commands, path: &std::path::Path) {
             | Commands::Apply { .. }
             | Commands::SurviveTestLeg { .. }
             | Commands::TestRunCompile { .. }
+            | Commands::EntryReach { .. }
             | Commands::Emit { .. }
             | Commands::Verify { .. }
     );
@@ -918,7 +922,7 @@ fn refuse_older_compiler(command: &Commands, path: &std::path::Path) {
 /// `survive-test-leg` is a child of `apply`, and `test-run-compile` of
 /// `test`, which already warned.
 fn report_manifest_warnings(command: &Commands, path: &std::path::Path, content: &str) {
-    if matches!(command, Commands::SurviveTestLeg { .. } | Commands::TestRunCompile { .. }) {
+    if matches!(command, Commands::SurviveTestLeg { .. } | Commands::TestRunCompile { .. } | Commands::EntryReach { .. }) {
         return;
     }
     let json = matches!(command, Commands::Check { json: true, .. });
