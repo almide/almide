@@ -121,7 +121,8 @@ fn granted_preopens(entries: &[String]) -> Result<Vec<Preopen>, String> {
     let mut out = Vec::new();
     for (_, dir) in &kinds {
         if !within(dir, &|kind| kind != "w") {
-            return Err(format!("[permissions] fs lists \"{dir}\" for writing only, which cannot be held on this route: the program runs as a component, whose host opens a directory for reading or for both"));
+            let dir = almide_base::err_text::almide_rt_errtext_quote(dir);
+            return Err(format!("[permissions] fs lists {dir} for writing only, which cannot be held on this route: the program runs as a component, whose host opens a directory for reading or for both"));
         }
         out.push(Preopen { dir: dir.to_string(), write: within(dir, &|kind| kind != "r") });
     }
