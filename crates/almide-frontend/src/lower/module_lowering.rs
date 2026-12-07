@@ -328,8 +328,12 @@ pub fn lower_module(
     versioned_name: Option<String>,
     package: Option<String>,
 ) -> IrModule {
+    let library = package.is_none() && versioned_name.is_none() && crate::stdlib::is_any_stdlib(name);
     let mut module = lower_module_with(name, prog, env, type_map, versioned_name, false);
     module.package = package.map(|p| sym(&p));
+    if !library {
+        place_guard::apply(&mut module.functions, &mut module.top_lets, &mut module.var_table, module.package);
+    }
     module
 }
 
@@ -337,7 +341,9 @@ pub fn lower_module(
 /// run's one program (#4441): its `test` blocks are what the run is for, so
 /// they are kept. Every other module's are dropped as before (#2550).
 pub fn lower_test_module(name: &str, prog: &ast::Program, env: &TypeEnv, type_map: &TypeMap) -> IrModule {
-    lower_module_with(name, prog, env, type_map, None, true)
+    let mut module = lower_module_with(name, prog, env, type_map, None, true);
+    place_guard::apply(&mut module.functions, &mut module.top_lets, &mut module.var_table, None);
+    module
 }
 
 fn lower_module_with(

@@ -214,7 +214,7 @@ pub fn cmd_emit(args: EmitArgs) {
             }
             // `[permissions]` of the entry file's project, as the build applies them.
             if let Some(proj) = crate::project::permissions_project_for(file)
-                && (super::enforce_project_permissions(ir, &proj).is_err() || super::guard_places(ir, &proj).is_err())
+                && (super::enforce_project_permissions(ir, &proj).is_err() || super::places_held(&proj).is_err())
             {
                 std::process::exit(1);
             }

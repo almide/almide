@@ -10,6 +10,7 @@ use crate::{ast, canonicalize, check, codegen, diagnostic, diagnostic_render, er
 use crate::{cli, warnings_suppressed};
 
 pub(crate) fn parse_file(file: &str) -> (ast::Program, String, Vec<diagnostic::Diagnostic>) {
+    cli::install_place_guards(file);
     let input = almide::source_overlay::read_to_string(file)
         .unwrap_or_else(|e| { err(&format!("Error reading {}: {}", file, e)); std::process::exit(1); });
 
@@ -305,7 +306,7 @@ pub(crate) fn optimize_gate_and_link(
     verify(ir)?;
     if let Some(proj) = proj {
         cli::enforce_project_permissions(ir, proj)?;
-        cli::guard_places(ir, proj)?;
+        cli::places_held(proj)?;
     } else {
         almide_wasm_run::set_fs_scope(None);
     }
@@ -805,6 +806,7 @@ pub(crate) fn compile_test_batch(ctx: &TestRunContext, batch: &[PlannedTestFile]
 fn compile_test_batch_inner(plan: &TestRunContext, batch: &[PlannedTestFile], resolved_files: ResolvedBatch) -> Result<TestRunProgram, BatchFailure> {
     let unattributed = |message: String| BatchFailure { message, culprits: vec![] };
     let first = batch.first().map(|p| p.file.clone()).ok_or_else(|| unattributed("no test file".into()))?;
+    cli::install_place_guards(&first);
     // Every module any file of the batch reaches, once each, in an order
     // that keeps each file's own resolution order (leaves first).
     let mut modules: Vec<(String, ast::Program, Option<project::PkgId>, bool)> = Vec::new();

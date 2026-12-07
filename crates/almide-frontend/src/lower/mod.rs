@@ -34,6 +34,7 @@ mod auto_try;
 mod declared_repr;
 mod secret_eq;
 mod effect_slot_sweep;
+pub mod place_guard;
 
 use expressions::lower_expr;
 pub(crate) use calls::{qualify_callee_module_idents, substitute_call_params};
@@ -295,7 +296,11 @@ impl<'a> LowerCtx<'a> {
 /// compiled on its own, whose `__` fns ARE that space.
 pub fn lower_program(prog: &ast::Program, env: &TypeEnv, type_map: &TypeMap) -> IrProgram {
     let escaped = if env.entry_bundled_module.is_none() { escaped_entry_fns(prog) } else { Default::default() };
-    lower_program_with_prefix(prog, env, type_map, None, escaped, false)
+    let mut program = lower_program_with_prefix(prog, env, type_map, None, escaped, false);
+    if env.entry_bundled_module.is_none() {
+        place_guard::apply(&mut program.functions, &mut program.top_lets, &mut program.var_table, None);
+    }
+    program
 }
 
 /// Lower a stdlib source (a self-host registry body) as an entry program,

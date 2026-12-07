@@ -483,8 +483,8 @@ fn wasm_test_permissions_refuse(test_file: &str, ir: &almide::ir::IrProgram) -> 
     }
 }
 
-fn wasm_test_places_unbounded(test_file: &str, ir: &mut almide::ir::IrProgram) -> bool {
-    crate::project::permissions_project_for(test_file).is_some_and(|proj| super::guard_places_as(ir, &proj, super::RunKind::Tests).is_err())
+fn wasm_test_places_unbounded(test_file: &str) -> bool {
+    crate::project::permissions_project_for(test_file).is_some_and(|proj| super::places_held(&proj).is_err())
 }
 
 pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::PathBuf, run_filter: Option<&str>) -> WasmTestOutcome {
@@ -540,7 +540,7 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
         Ok(ir) => ir,
         Err(detail) => return compile_error(detail),
     };
-    if wasm_test_permissions_refuse(test_file, &ir_program) || wasm_test_places_unbounded(test_file, &mut ir_program) {
+    if wasm_test_permissions_refuse(test_file, &ir_program) || wasm_test_places_unbounded(test_file) {
         return compile_error("[permissions] refuse this program".to_string());
     }
     mark(prof, &mut marks, "lower_modules");
@@ -909,9 +909,10 @@ fn run_one_program(batch: &[String], dep_paths: &[(project::PkgId, std::path::Pa
         .iter()
         .map(|f| almide::source_overlay::read_to_string(f).map(|s| (f.clone(), s)).map_err(|e| e.to_string()))
         .collect::<Result<_, _>>()?;
-    let (mut ir, counts) = almide::wasm_leg::lower_test_run_to_ir(&sources, dep_paths, run_filter)?;
+    super::install_place_guards(&batch[0]);
+    let (ir, counts) = almide::wasm_leg::lower_test_run_to_ir(&sources, dep_paths, run_filter)?;
     t.lap("wasm lower");
-    if wasm_test_permissions_refuse(&batch[0], &ir) || wasm_test_places_unbounded(&batch[0], &mut ir) {
+    if wasm_test_permissions_refuse(&batch[0], &ir) || wasm_test_places_unbounded(&batch[0]) {
         return Err("[permissions] refuse the program".into());
     }
     if let Some(op) = almide::codegen::program_uses_native_only_matrix_on_wasm(&ir) {

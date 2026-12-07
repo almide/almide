@@ -280,18 +280,16 @@ fn grants_of<'a>(proj: &'a Project, fd: &FetchedDep) -> Vec<&'a PackageGrant> {
     proj.package_grants.iter().filter(|g| g.package.covers(&proj.dependencies, &fd.origin)).collect()
 }
 
-pub(crate) fn dependency_bounds(proj: &Project, keys: &BTreeSet<String>) -> Result<BTreeMap<String, (String, Places)>, String> {
-    if keys.is_empty() {
+pub(crate) fn dependency_bounds(proj: &Project) -> Result<BTreeMap<String, (String, Places)>, String> {
+    if proj.dependencies.is_empty() {
         return Ok(BTreeMap::new());
     }
     let fetched = crate::project_fetch::fetch_all_deps(proj)?;
-    let pk = Packages::new(proj, &fetched);
     let mut out = BTreeMap::new();
-    for key in keys {
-        let Some(fd) = pk.dep(key) else { continue };
+    for fd in &fetched {
         let table = crate::project::table_header(&["permissions".to_string(), "of".to_string(), crate::native_grant::entry_for(proj, fd)]);
         let places = grants_of(proj, fd).iter().fold(Places::default(), |held, g| place_gate::joined(&held, &g.places));
-        out.insert(key.clone(), (table, places));
+        out.insert(fd.pkg_id.mod_name(), (table, places));
     }
     Ok(out)
 }

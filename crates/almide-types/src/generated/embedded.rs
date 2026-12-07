@@ -5424,6 +5424,7 @@ effect fn __place_vars(grant: String) -> Map[String, String] = __vars_of(__place
 
 effect fn __place_environ(grant: String) -> List[String] = __environ() |> list.filter((entry) => __place_refusal(grant, "env.vars", __vars_step(entry).0) == "")
 
+@category
 fn __place_refusal(grant: String, call: String, name: String) -> String = {
   let sections = string.split(grant, "\u{1e}")
   let section = (i: Int) => list.get(sections, i) ?? ""

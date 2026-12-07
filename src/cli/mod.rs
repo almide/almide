@@ -291,15 +291,15 @@ pub fn enforce_project_permissions(ir: &almide::ir::IrProgram, proj: &crate::pro
     enforce_project_permissions_as(ir, proj, run_kind())
 }
 
-pub(crate) fn guard_places(ir: &mut almide::ir::IrProgram, proj: &crate::project::Project) -> Result<(), String> {
-    guard_places_as(ir, proj, run_kind())
+pub(crate) fn install_place_guards(file: &str) {
+    place_guard::install_for(file)
 }
 
-pub(crate) fn guard_places_as(ir: &mut almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
+pub(crate) fn places_held(proj: &crate::project::Project) -> Result<(), String> {
     if !proj.is_judged() {
         return Ok(());
     }
-    place_guard::guard(ir, proj, kind)
+    place_guard::held(proj, run_kind())
 }
 
 pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
