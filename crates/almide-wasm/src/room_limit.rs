@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
@@ -56,6 +56,7 @@ struct Scan {
     windows: BTreeSet<(VarId, u8)>,
     refused: BTreeSet<VarId>,
     handed: Vec<(VarId, CallTarget, usize)>,
+    exits: HashSet<usize>,
     opaque: bool,
 }
 
@@ -89,7 +90,7 @@ impl IrVisitor for Scan {
                 self.visit_expr(index);
                 return;
             }
-            IrExprKind::Var { id } => {
+            IrExprKind::Var { id } if !self.exits.contains(&(std::ptr::from_ref(expr) as usize)) => {
                 self.refused.insert(*id);
             }
             k if crate::cow_hoist::is_opaque(k) => self.opaque = true,
@@ -114,6 +115,7 @@ impl IrVisitor for Scan {
                 self.refused.insert(*dst);
                 self.refused.insert(*src);
             }
+            IrStmtKind::Guard { else_, .. } => crate::cow_hoist::exit_leaves(else_, &mut self.exits),
             _ => {}
         }
         walk_stmt(self, stmt);

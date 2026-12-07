@@ -282,3 +282,72 @@ fn a_loop_that_never_stores_does_not_copy() {
         "the loop copied the shared buffer it never wrote: heap {shared} against {alone} without the alias"
     );
 }
+
+#[test]
+fn a_byte_read_with_a_fallback_between_stores_sees_the_stores() {
+    check(
+        "bytes_get_or_between",
+        r#"fn main() -> Unit = {
+  var a = bytes.zeros(8)
+  let b = a
+  var acc = 0
+  var i = 0
+  while i < 4 {
+    bytes.put_u8(a, i, 10 + i)
+    acc = acc + (bytes.get(a, i) ?? 0) + (bytes.get(a, i + 100) ?? 7)
+    i = i + 1
+  }
+  println("${acc}")
+  println("${bytes.to_list(b)}")
+  println("${bytes.to_list(a)}")
+}
+"#,
+        "74\n[0, 0, 0, 0, 0, 0, 0, 0]\n[10, 11, 12, 13, 0, 0, 0, 0]\n",
+    );
+}
+
+fn judges_behind_a_flag(src: &str) -> usize {
+    use wasmparser::Operator as Op;
+    let ir = almide_spine::s5::lower_to_ir("bytes_get_or_count.almd", src).expect("lowers");
+    let bytes = almide_wasm::emit_program(&ir).expect("emits");
+    let mut n = 0;
+    for part in wasmparser::Parser::new(0).parse_all(&bytes) {
+        if let wasmparser::Payload::CodeSectionEntry(body) = part.expect("the module parses") {
+            let ops: Vec<Op<'_>> =
+                body.get_operators_reader().expect("the body reads").into_iter().map(|op| op.expect("an operator")).collect();
+            n += ops
+                .windows(5)
+                .filter(|w| matches!(w, [Op::LocalGet { .. }, Op::I32Eqz, Op::If { .. }, Op::LocalGet { .. }, Op::Call { .. }]))
+                .count();
+        }
+    }
+    n
+}
+
+#[test]
+fn a_byte_read_with_a_fallback_keeps_the_loop_at_one_judge() {
+    let writer = |stores: usize, read: &str| {
+        let body: String = (0..stores).map(|k| format!("    bytes.put_u8(a, int.band(i + {k}, 7), i)\n")).collect();
+        format!(
+            r#"fn main() -> Unit = {{
+  var a = bytes.zeros(8)
+  var keep = bytes.new()
+  var acc = 0
+  var i = 0
+  while i < 4 {{
+{body}    acc = acc + {read}
+    i = i + 1
+  }}
+  println("${{acc}} ${{bytes.to_list(a)}} ${{bytes.len(keep)}}")
+}}
+"#
+        )
+    };
+    let step = |read: &str| {
+        let count = |stores| judges_behind_a_flag(&writer(stores, read));
+        (count(3) - count(2), count(4) - count(3))
+    };
+    assert_eq!(step("a[i]"), (1, 1), "a store beside an index read");
+    assert_eq!(step("(bytes.get(a, i) ?? 0)"), (1, 1), "a store beside a read with a fallback");
+    assert_eq!(step("{\n      keep = a\n      bytes.len(keep)\n    }"), (0, 0), "a store behind a share");
+}
