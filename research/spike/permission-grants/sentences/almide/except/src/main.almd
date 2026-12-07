@@ -1,0 +1,16 @@
+import fs
+import http
+
+fn at(place: String) -> String = place
+
+fn show(r: Result[String, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => "refused: ${e}",
+}
+
+effect fn main() -> Unit = {
+  println("S6 read  data/a.txt       " + show(fs.read_text(at("data/a.txt"))))
+  println("S6 read  secret.txt       " + show(fs.read_text(at("secret.txt"))))
+  println("S6 fetch 127.0.0.1:18081  " + show(http.get(at("http://127.0.0.1:18081/"))))
+  println("S6 fetch localhost:18081  " + show(http.get(at("http://localhost:18081/"))))
+}
