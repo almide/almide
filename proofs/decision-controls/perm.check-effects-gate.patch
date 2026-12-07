@@ -1,5 +1,5 @@
-# Negative control of perm.check-effects-gate (proofs/decision-sites.toml): check --effects skips the whole-program gate and judges the entry's own fns alone again (#4815)
-# control_test: tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls
+# Negative control of perm.check-effects-gate (proofs/decision-sites.toml): check --effects skips the whole-program gate and judges the entry's own fns alone again, so a dependency with no grant passes under the program's allow (#4815)
+# control_test: tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant
 diff --git a/src/cli/check.rs b/src/cli/check.rs
 --- a/src/cli/check.rs
 +++ b/src/cli/check.rs

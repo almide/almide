@@ -346,7 +346,7 @@ from = "mixed:reach+name"
 unknown = "refuse"
 unknown_note = "a new user fn is judged by reach (effect_flow over the whole program's IR); a capability reached only through an imported module is refused on every judging route, check --json and check --effects included (#4815). A runtime symbol is classified by its `almide_rt_<module>_` prefix (effect.rs:325-346), and a plain fn of a Pure-classified module that reaches a prim host op is charged nothing (`prim` Pure, effect.rs:231; #4827)"
 routes = { check = "runs: check_one whole-program IR (check.rs:230-241)", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs (observed 2026-11-20, inside and outside the project)", run = "runs: compile_driver::optimize_gate_and_link", build = "runs", test = "runs: native check_through_link + batch (batch judged by first file's project #4833); wasm lane wasm_test_permissions_refuse", bench = "runs: try_compile / compile_to_wasm_bytes", native = "runs", wasm = "runs: wasm_compile.rs:164", wasi = "runs", component = "runs: build_wasm -> compile_to_wasm_bytes_surfaced", lsp = "n.a.: produces no code", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs: emit.rs:209" }
-tests = ["tests/permissions_routes_test.rs::every_route_applies_the_entry_files_permissions", "tests/permissions_both_targets_test.rs::a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike", "tests/effect_category_flow_test.rs::permissions_refuse_the_runner_with_a_path_through_the_parameter", "tests/effect_value_laundering_test.rs::permissions_see_a_category_carried_by_a_fn_value", "tests/effect_permissions_test.rs::a_plain_fn_extern_is_every_category", "tests/proc_category_test.rs::env_does_not_grant_starting_a_process", "tests/decision_batch1a_test.rs::novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module"]
+tests = ["tests/permissions_routes_test.rs::every_route_applies_the_entry_files_permissions", "tests/permissions_both_targets_test.rs::a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike", "tests/effect_category_flow_test.rs::permissions_refuse_the_runner_with_a_path_through_the_parameter", "tests/effect_value_laundering_test.rs::permissions_see_a_category_carried_by_a_fn_value", "tests/effect_permissions_test.rs::an_extern_fn_is_native_code_and_no_list_of_kinds_grants_it", "tests/proc_category_test.rs::env_does_not_grant_starting_a_process", "tests/decision_batch1a_test.rs::novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module"]
 control_note = "docs/roadmap/active/security-by-construction.md row 26: permissions_routes_test 0/2 on the v0.68.0-rc2 binary (ALMIDE_CONTROL_BIN, 2026-10-26)"
 issues = [4815, 4827, 4829, 4833]
 status = "UNSTAMPED"
@@ -468,16 +468,16 @@ keys = []
 decides = "check --effects refuses a program whose [permissions] the program does not keep, with two deciders: the whole-program [permissions] gate (src/cli/mod.rs::enforce_project_permissions, the one `check` runs, #4815) over every user fn of every module, then the per-fn report (enforce_effect_permissions) over the entry's own fns, whose transitive sets are inferred over the whole program"
 from = "mixed:reach+name"
 unknown = "refuse"
-unknown_note = "check --effects runs effect inference over the whole program and reports the entry's own fns (check.rs cmd_check_effects), so the per-fn report refuses a capability an entry fn reaches through an imported module by itself. A capability in an imported fn no entry fn reaches is outside every reported set: only the whole-program gate refuses it, and the novel test and control observe that case (the control removes the whole-program gate; the reached-through-import test stays refused by both). The whole-program lowering falls back to the entry's IR when it fails (check.rs, issue draft issue-check-whole-ir-fallback)."
+unknown_note = "check --effects runs effect inference over the whole program and reports the entry's own fns (check.rs cmd_check_effects), so the per-fn report refuses a capability an entry fn reaches through an imported module by itself. The per-fn report knows only the program's `allow`: a dependency an entry fn reaches that has no `[permissions.of.<package>]` table is inside every reported set, so only the whole-program gate refuses it, and the novel test and control observe that case (the control removes the whole-program gate; the reached-through-import test stays refused by both). A fn nothing reaches is not judged since dialect epoch 18 (ADR-0041 D6; novel_a_fresh_imported_fn_the_entry_never_calls_is_not_judged). The whole-program lowering falls back to the entry's IR when it fails (check.rs, issue draft issue-check-whole-ir-fallback)."
 routes = { check = "runs (observed 2026-11-20, inside and outside the project)", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs (whole program and the entry fns' report, #4815)", run = "runs (observed 2026-11-20, inside and outside the project)", build = "runs (observed 2026-11-20, inside and outside the project)", test = "runs (observed 2026-11-20, inside and outside the project)", bench = "runs (observed 2026-11-20, inside and outside the project)", native = "runs (observed 2026-11-20, inside and outside the project)", wasm = "runs (observed 2026-11-20, inside and outside the project)", wasi = "runs (observed 2026-11-20, inside and outside the project)", component = "runs (observed 2026-11-20, inside and outside the project)", lsp = "n.a.", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs (observed 2026-11-20, inside and outside the project)" }
-tests = ["tests/effect_permissions_test.rs::check_effects_reports_the_extern_and_its_caller", "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_capability_of_a_fresh_imported_module", "tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls"]
+tests = ["tests/effect_permissions_test.rs::check_effects_reports_the_extern_and_its_caller", "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_capability_of_a_fresh_imported_module", "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant"]
 control_note = "NONE"
 issues = [4815]
 status = "UNSTAMPED"
 reasons = ["c1: the categories come from the shared classification (runtime symbol prefix, module rows; #4827)", "c2: the whole-program lowering falls back to the entry's IR when it fails (check.rs:527-528; issue draft issue-check-whole-ir-fallback)"]
 note = "#4815 closed (a0dc3ae5c1). unknown was `allow` (imported module unseen); now `refuse` (failopen count -1)."
-novel = "tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls"
-control_test = "tests/decision_batch1a_test.rs::novel_check_effects_judges_a_fresh_imported_fn_the_entry_never_calls"
+novel = "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant"
+control_test = "tests/decision_batch1a_test.rs::novel_check_effects_refuses_a_fresh_dependency_with_no_grant"
 control_patch = "proofs/decision-controls/perm.check-effects-gate.patch"
 probe = "tests/decision-probes/perm.check-effects-gate"
 control_seen = "c677dd2661 2026-11-27 bm-1: base green, patched red (scripts/run-decision-controls.sh); was DECORATIVE on land-failopen 6bc4acb43e because the per-fn report, inferred over the whole program, refused the reached-through-import test by itself"
@@ -494,7 +494,7 @@ from = "reach"
 unknown = "refuse"
 unknown_note = "Stale draft (PROC_SPAWNING name table) superseded by #4817: the spawning fns are read off @spawns_process and reach (src/cli/proc_spawn.rs). Driven 2026-11-21 (ds-2): every route but lsp refuses the probe inside and outside the project."
 routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs (only bound on native)", wasm = "runs (+ host bound perm.proc-host-bound)", wasi = "runs", component = "runs", lsp = "n.a.: produces and runs no code", mcp = "runs", emit = "runs" }
-tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_no_key_bounds_nothing"]
+tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing"]
 control_note = "NONE"
 issues = [4817, 4815]
 status = "STAMPED"
@@ -566,7 +566,7 @@ unknown = "refuse"
 unknown_note = "each spawning op calls allowed(); ALLOW is process-global (set by enforce_proc_allowlist), sibling of #4833 for multi-project test runs; native has no run-time bound (static gate only)"
 routes = { check = "n.a.", check_json = "n.a.", check_effects = "n.a.", run = "runs on --target wasm", build = "n.a.: a built module run under another host is unbounded", test = "runs on wasm lane", bench = "runs on wasm", native = "n.a.: static only", wasm = "runs", wasi = "n.a.: built artifact", component = "n.a.: built artifact", lsp = "n.a.", mcp = "n.a.", emit = "n.a." }
 tests = [
-  "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_no_key_bounds_nothing",
+  "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing",
 ]
 control_note = "NONE"
 issues = []
@@ -1701,7 +1701,7 @@ from = "declaration"
 unknown = "refuse"
 unknown_note = "unknown op -> Err(\"unknown process op\"); ALLOW None (no proc key) admits every command"
 routes = { check = "n.a.", check_json = "n.a.", check_effects = "n.a.", run = "runs (--target wasm)", build = "n.a.: stock runtime refuses almide:process/spawn at load", test = "runs when the file's manifest has allow/proc (test_wasm.rs:455)", bench = "runs (wasm)", native = "n.a.: no run-time list (proc.native-no-runtime-list)", wasm = "runs", wasi = "n.a.", component = "unknown", lsp = "n.a.", mcp = "via almide_test", emit = "n.a." }
-tests = ["tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_no_key_bounds_nothing", "tests/proc_allowlist_test.rs::signalling_needs_kill_on_the_list"]
+tests = ["tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing", "tests/proc_allowlist_test.rs::signalling_needs_kill_on_the_list"]
 control_note = "NONE"
 issues = [4829]
 status = "UNSTAMPED"
