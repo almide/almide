@@ -1162,6 +1162,9 @@ almide grant --dry-run          # 書く内容を出すだけで、書かない
   書く。プログラムの表が持つ種類を `[permissions.test]` に書いて消すことはしない。プログラムの表からテストの表へ移す種類
   (`only tests reach it`)は、場所の一覧と一緒に 1 度で書く。`--dry-run` では、先に書く行を出し、
   `[permissions.test] is judged again once the lines above are written` と出す。
+- 入口を名指さないとき、コンパイルできない入口は判定から外し、`note: <file> does not compile, so no line is written
+  or removed on its account` と出して続ける。その入口が届くものは分からないので、どの種類も「届かない」とは判定しない
+  (`check` の決まりと同じ)。名指した入口がコンパイルできなければ、そのエラーで止まる。
 - 実行時に決まる場所は人が書く。コマンドは `… is yours to finish` と出して非ゼロで終わる。
 - 依存の場所が実行時に決まるとき、その依存の `almide.toml` が同じ種類の場所を書いていれば、それを提案に入れ、
   `as stated by <package> in its own almide.toml` と出す(D17)。`"*"` は入れない。
