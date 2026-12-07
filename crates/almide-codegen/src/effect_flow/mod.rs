@@ -236,14 +236,7 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
     match info.func {
         Some(func) => {
             let in_stdlib = info.table > 0 && crate::pass_effect_inference::is_stdlib_module(&program.modules[info.table - 1]);
-            let declared = match foreign_code(func, in_stdlib) {
-                ForeignCode::None => 0,
-                ForeignCode::Unbounded => Effect::ALL.into_iter().fold(0, |m, c| m | graph::bit(c)),
-                ForeignCode::OfPackage => {
-                    let slot = scan.g.native_slot(&package_of(program, info.table));
-                    graph::native_bit(slot)
-                }
-            };
+            let declared = declared_by_foreign_code(scan.g, program, info.table, foreign_code(func, in_stdlib));
             if declared != 0 {
                 let kind = if func.extern_attrs.is_empty() { "@inline_rust" } else { "@extern" };
                 let label = format!("{kind} {}", func.name);
@@ -275,19 +268,29 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
                 }
             }
         }
-        None => {
-            // A variable table's top-level `let`s.
-            let lets = match info.table {
-                0 => &program.top_lets,
-                t => &program.modules[t - 1].top_lets,
-            };
-            for l in lets {
-                let v = scan.flow(&l.value);
-                match (v, ix.toplets[info.table].get(&l.var)) {
-                    (Some(v), Some(&n)) => scan.g.copy(n, v),
-                    (v, _) => scan.escape(v, &l.ty),
-                }
-            }
+        None => scan_top_lets(&mut scan, program, ix, info.table),
+    }
+}
+
+fn declared_by_foreign_code(g: &mut Graph, program: &IrProgram, table: usize, code: ForeignCode) -> u64 {
+    match code {
+        ForeignCode::None => 0,
+        ForeignCode::Unbounded => Effect::ALL.into_iter().fold(0, |m, c| m | graph::bit(c)),
+        ForeignCode::OfPackage => graph::native_bit(g.native_slot(&package_of(program, table))),
+    }
+}
+
+// A variable table's top-level `let`s.
+fn scan_top_lets(scan: &mut Scan<'_, '_>, program: &IrProgram, ix: &Index<'_>, table: usize) {
+    let lets = match table {
+        0 => &program.top_lets,
+        t => &program.modules[t - 1].top_lets,
+    };
+    for l in lets {
+        let v = scan.flow(&l.value);
+        match (v, ix.toplets[table].get(&l.var)) {
+            (Some(v), Some(&n)) => scan.g.copy(n, v),
+            (v, _) => scan.escape(v, &l.ty),
         }
     }
 }

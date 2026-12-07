@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use almide_base::intern::{sym, Sym};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
-use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrStmt, IrStmtKind, IrTopLet, Mutability, Span, VarTable};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmt, IrStmtKind, IrTopLet, Mutability, Span, VarTable};
 use almide_lang::types::Ty;
 
 #[derive(Debug, Clone)]
@@ -161,7 +161,7 @@ impl<'a> Guard<'a> {
         args.insert(0, text(grant, span));
     }
 
-    fn judged(&self, guard: &CallGuard, grant: &str, callee: &str, place: IrExpr, also: Option<IrExpr>, span: Option<Span>) -> IrExpr {
+    fn judged(guard: &CallGuard, grant: &str, callee: &str, place: IrExpr, also: Option<IrExpr>, span: Option<Span>) -> IrExpr {
         let call = |ty: Ty| {
             expr(
                 IrExprKind::Call {
@@ -229,7 +229,7 @@ impl<'a> Guard<'a> {
         let mut body = std::mem::replace(e, expr(IrExprKind::Unit, Ty::Unit, span));
         for ((guard, _, grant), (place, also)) in held.iter().zip(places).rev() {
             let message = self.vars.alloc_fresh("__place_message", Ty::String, Mutability::Let, span);
-            let judged = self.judged(guard, grant, callee, place, also, span);
+            let judged = Self::judged(guard, grant, callee, place, also, span);
             let Some(refused) = refusal_value(&ty, read(message, &Ty::String), span) else { return };
             let admitted = expr(
                 IrExprKind::BinOp { op: BinOp::Eq, left: Box::new(read(message, &Ty::String)), right: Box::new(text("", span)) },
@@ -294,6 +294,13 @@ impl IrMutVisitor for Guard<'_> {
             _ => {}
         }
     }
+}
+
+pub(super) fn apply_to_entry(mut program: IrProgram, entry_is_bundled: bool) -> IrProgram {
+    if !entry_is_bundled {
+        apply(&mut program.functions, &mut program.top_lets, &mut program.var_table, None);
+    }
+    program
 }
 
 pub(super) fn apply(functions: &mut [IrFunction], top_lets: &mut [IrTopLet], vars: &mut VarTable, package: Option<Sym>) {

@@ -729,10 +729,8 @@ fn least_bounds(
         declared.get(&j).map(|(_, d)| match d {
             Declared::Pure => PURE_BOUND.iter().copied().collect::<BTreeSet<u32>>(),
             // An `effect fn` admits whatever a plain `fn` does ([`PURE_BOUND`]):
-            // the console output of an abort's message, which no manifest
-            // name spells, and FOREIGN, no host effect of its own (what an
-            // effect extern does is FOREIGN_EFFECT, which the manifest
-            // governs). The manifest bounds what lies past that floor.
+            // an abort's console output, which no manifest name spells, and
+            // FOREIGN, no host effect of its own. The manifest bounds the rest.
             Declared::Effect => EFFECT_BOUND
                 .iter()
                 .copied()
@@ -794,8 +792,7 @@ mod manifest_bound_tests {
         assert!(of(&["FS"]).contains(&FS_READ) && of(&["FS"]).contains(&FS_WRITE));
         assert_eq!(of(&["FS.read"]), vec![FS_READ]);
         assert_eq!(of(&["Env.read"]), vec![ENV]);
-        assert_eq!(of(&["Env.write"]), vec![ENV]);
-        assert_eq!(of(&["IO.stderr"]), vec![STDOUT]);
+        assert_eq!((of(&["Env.write"]), of(&["IO.stderr"])), (vec![ENV], vec![STDOUT]));
         assert_eq!(of(&["Proc"]), vec![PROC]);
         assert!(!of(&["Env"]).contains(&PROC), "Env does not grant processes");
         assert!(of(&["Nonsense"]).is_empty());
