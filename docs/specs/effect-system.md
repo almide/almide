@@ -569,9 +569,11 @@ no longer admits starting a process (it is `Proc`), and the output and abort
 builtins carry `IO.stdout` / `IO.stderr` / `Abort`. A refused leaf the old
 name would have covered prints a `note:` naming the new one.
 
-`[permissions].allow` granting `Proc` with no `proc = [...]` command list
-(ADR-0025) is a warning on every route — the program may start any command —
-and an error under `almide check --profile critical`.
+`[permissions].allow` granting `Proc` writes its command list (`proc = [...]`,
+ADR-0025): with no list the project is refused, as every kind that has a place
+is (Places, below). Every command is written `proc = ["*"]`, which is an error
+under `almide check --profile critical`. It was a warning before dialect
+epoch 18.
 
 Tests: `tests/effect_permissions_test.rs`, `tests/proc_category_test.rs`; the
 table's gate is the `classification_gate` module in `crates/almide-ir/src/effect.rs`.
