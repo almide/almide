@@ -95,8 +95,8 @@ impl Emitter<'_> {
                 self.f.instructions().f64_convert_i64_s();
                 Some(Lowered::scalar(FLOAT))
             }
-            ("int", "band" | "bor" | "bxor" | "bshl" | "bshr" | "wrap_add" | "wrap_mul"
-                | "bnot", _) => {
+            ("int", "band" | "bor" | "bxor" | "bshl" | "bshr" | "wrap_add" | "wrap_sub"
+                | "wrap_mul" | "bnot", _) => {
                 return self.lower_int_bitops(func.as_str(), args).map(Some);
             }
             ("int", "bshr_logical", [a, n]) => {
@@ -104,6 +104,13 @@ impl Emitter<'_> {
                 self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
                 self.f.instructions().i64_shr_u();
                 Some(Lowered::scalar(INT))
+            }
+            // A sized type's bit and wrapping family, one instruction each
+            // instead of a call to its self-hosted body.
+            (m, f @ ("band" | "bor" | "bxor" | "bnot" | "bshl" | "bshr" | "wrap_add" | "wrap_sub" | "wrap_mul"), _)
+                if sized_width(m).is_some() =>
+            {
+                return self.lower_sized_int_ops(m, f, args).map(Some);
             }
             ("int", "count_leading_zeros", [a]) => {
                 self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
@@ -356,18 +363,120 @@ impl Emitter<'_> {
                 self.f.instructions().i64_const(-1).i64_xor();
                 Ok(Some(Lowered::scalar(INT)))
             }
-            // The 64-bit register (R-int-12): i64.add / i64.mul already wrap.
-            ("wrap_add" | "wrap_mul", [a, b]) => {
+            // The 64-bit register (R-int-12): i64.add / i64.sub / i64.mul
+            // already wrap (wrap_sub's body is two wrap_adds over bnot(b)).
+            ("wrap_add" | "wrap_sub" | "wrap_mul", [a, b]) => {
                 self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
                 self.lower_arg(b, Some(INT), ArgMode::Borrow)?;
-                if func == "wrap_mul" {
-                    self.f.instructions().i64_mul();
-                } else {
-                    self.f.instructions().i64_add();
-                }
+                let mut i = self.f.instructions();
+                match func {
+                    "wrap_mul" => i.i64_mul(),
+                    "wrap_sub" => i.i64_sub(),
+                    _ => i.i64_add(),
+                };
                 Ok(Some(Lowered::scalar(INT)))
             }
             _ => unsup(&format!("call:int.{func}")),
         }
+    }
+
+    /// A sized type's bit and wrapping family (R-sized-10), split from
+    /// lower_scalar_ext for the complexity budget. The i64 slot already
+    /// holds the value in its width (sign-extended for a signed type,
+    /// zero-extended for an unsigned one, the bit pattern for a 64-bit one),
+    /// so and / or / xor of two such values, a signed not, and a right shift
+    /// stay in it; a left shift, an unsigned not and the wrapping arithmetic
+    /// are re-wrapped to the width, as the bodies' `int.__to_*` does. A shift
+    /// count is taken mod the width: for a power-of-two width that is
+    /// `n & (width - 1)`, a negative n included (i64.shl / i64.shr_* take it
+    /// mod 64 themselves). The right shift sign-fills a signed type and
+    /// zero-fills an unsigned one, UInt64 included.
+    fn lower_sized_int_ops(&mut self, module: &str, func: &str, args: &[IrExpr]) -> ArmResult {
+        let Some((width, signed)) = sized_width(module) else {
+            return unsup(&format!("call:{module}.{func}"));
+        };
+        match (func, args) {
+            ("bnot", [a]) => {
+                self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+                self.f.instructions().i64_const(-1).i64_xor();
+                if !signed {
+                    self.emit_width_wrap(width, signed);
+                }
+            }
+            ("band" | "bor" | "bxor" | "wrap_add" | "wrap_sub" | "wrap_mul", [a, b]) => {
+                self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+                self.lower_arg(b, Some(INT), ArgMode::Borrow)?;
+                let mut i = self.f.instructions();
+                match func {
+                    "band" => i.i64_and(),
+                    "bor" => i.i64_or(),
+                    "bxor" => i.i64_xor(),
+                    "wrap_add" => i.i64_add(),
+                    "wrap_sub" => i.i64_sub(),
+                    _ => i.i64_mul(),
+                };
+                if func.starts_with("wrap_") {
+                    self.emit_width_wrap(width, signed);
+                }
+            }
+            ("bshl" | "bshr", [a, n]) => {
+                self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+                self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
+                let mut i = self.f.instructions();
+                if width < 64 {
+                    i.i64_const(i64::from(width) - 1).i64_and();
+                }
+                match (func, signed) {
+                    ("bshl", _) => {
+                        i.i64_shl();
+                        self.emit_width_wrap(width, signed);
+                    }
+                    (_, true) => {
+                        i.i64_shr_s();
+                    }
+                    (_, false) => {
+                        i.i64_shr_u();
+                    }
+                }
+            }
+            _ => return unsup(&format!("call:{module}.{func}")),
+        }
+        Ok(Some(Lowered::scalar(INT)))
+    }
+
+    /// Re-wrap the i64 on the stack to a sized type's width: sign-extend a
+    /// signed one, mask an unsigned one; a 64-bit one is already its width.
+    fn emit_width_wrap(&mut self, width: u32, signed: bool) {
+        let mut i = self.f.instructions();
+        match (width, signed) {
+            (64, _) => {}
+            (8, true) => {
+                i.i64_extend8_s();
+            }
+            (16, true) => {
+                i.i64_extend16_s();
+            }
+            (_, true) => {
+                i.i64_extend32_s();
+            }
+            (_, false) => {
+                i.i64_const(((1u64 << width) - 1) as i64).i64_and();
+            }
+        }
+    }
+}
+
+/// (bits, signed) of a sized integer module's type.
+fn sized_width(module: &str) -> Option<(u32, bool)> {
+    match module {
+        "int8" => Some((8, true)),
+        "int16" => Some((16, true)),
+        "int32" => Some((32, true)),
+        "int64" => Some((64, true)),
+        "uint8" => Some((8, false)),
+        "uint16" => Some((16, false)),
+        "uint32" => Some((32, false)),
+        "uint64" => Some((64, false)),
+        _ => None,
     }
 }
