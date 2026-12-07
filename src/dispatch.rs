@@ -721,6 +721,7 @@ fn dispatch_packages(command: Commands) {
         Commands::Add { pkg, git, tag, subdir, trust, dry_run, json: _ } => dispatch_add(AddCmd { pkg, git, tag, subdir, trust, dry_run }),
         Commands::Remove { name, json: _ } => cli::cmd_remove(&name),
         Commands::Trust { owner, json: _ } => dispatch_trust(owner),
+        Commands::Grant { file, dry_run, json: _ } => cli::cmd_grant(&file, dry_run),
         Commands::Update { dep, json: _ } => dispatch_update(dep),
         Commands::Deps { path: Some(name), json } => dispatch_dep_path(name, json),
         Commands::Deps { path: None, json: _ } => dispatch_deps(),
@@ -837,6 +838,7 @@ fn command_entries(command: &Commands) -> Vec<String> {
         | Commands::Check { file, .. }
         | Commands::Fix { file, .. } => file.iter().cloned().collect(),
         Commands::Emit { file, .. } | Commands::Apply { file, .. } | Commands::SurviveTestLeg { file, .. } => vec![file.clone()],
+        Commands::Grant { file, .. } => file.clone(),
         Commands::TestRunCompile { files, .. } => files.iter().filter_map(|f| f.split_once('=').map(|(_, f)| f.to_string())).collect(),
         // A module is named by file (`x.almd`) or by name (the cwd package's).
         Commands::Compile { module, .. } | Commands::Query { cmd: QueryCommand::Interface { module, .. } } => {
@@ -1188,6 +1190,7 @@ fn json_shape(cmd: &Commands) -> Option<Shape> {
         | Commands::Remove { json: true, .. }
         | Commands::Update { json: true, .. }
         | Commands::Trust { json: true, .. }
+        | Commands::Grant { json: true, .. }
         | Commands::Deps { json: true, path: None }
         | Commands::Clean { json: true }
         | Commands::Upgrade { json: true, .. }

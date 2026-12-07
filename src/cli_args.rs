@@ -580,6 +580,20 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Write into almide.toml the grants the program needs and does not
+    /// have: for each package, the kinds it reaches and the native packages
+    /// it reaches, as leaves — never a parent, never `"*"`. Review the diff
+    Grant {
+        /// Entry files. Omitted inside a package: `src/main.almd` (or
+        /// `src/mod.almd`) and every file with tests
+        file: Vec<String>,
+        /// Print what would be written and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Report as the --json envelope
+        #[arg(long)]
+        json: bool,
+    },
     /// List dependencies, or print one's cached source directory (--path)
     Deps {
         /// Print the cached source directory of this dependency (as declared

@@ -54,8 +54,8 @@ fn a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike() {
     for (route, o) in [("build", &native), ("build --target wasm", &wasm)] {
         assert!(!o.status.success(), "`almide {route}` built a program that reads a file under allow = [\"Env\"]:\n{}", stderr(o));
         assert!(
-            stderr(o).contains("error: capability violation in `main`") && stderr(o).contains("FS.read is not in [permissions].allow"),
-            "`almide {route}` should name the fn and the capability:\n{}",
+            stderr(o).contains("error: capability violation") && stderr(o).contains("FS.read is not in [permissions].allow") && stderr(o).contains("path: main → "),
+            "`almide {route}` should name the capability and the path from main:\n{}",
             stderr(o)
         );
     }

@@ -137,7 +137,7 @@ fn a_named_fn_taken_as_a_value_charges_its_taker() {
     let dir = project("fnref-perm", Some("\"Env\""), NAMED_FN_VALUE);
     let (ok, stderr) = almide(&dir, &["check", "--effects", "main.almd"]);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(!ok && stderr.contains("capability violation in `main`"), "{stderr}");
+    assert!(!ok && stderr.contains("capability violation") && stderr.contains("path: main → "), "{stderr}");
 }
 
 /// A grant without FS still refuses both programs, and names the function
@@ -150,9 +150,8 @@ fn permissions_refuse_the_runner() {
             let (ok, stderr) = almide(&dir, args);
             assert!(!ok, "`almide {}` admitted a file read under allow = [\"Env\"]:\n{stderr}", args.join(" "));
             assert!(stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
-            if args.contains(&"--effects") {
-                assert!(stderr.contains(&format!("capability violation in `{runner}`")), "{stderr}");
-            }
+            let path = stderr.lines().find(|l| l.trim_start().starts_with("path: ")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
+            assert!(path.contains(&format!("{runner} → ")), "{stderr}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

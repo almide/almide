@@ -609,6 +609,20 @@ fn enforce_effect_permissions(
     err(&format!("\nPermissions OK: all effects within [permissions].allow = {:?}", proj.permissions.as_deref().unwrap_or_default()));
 }
 
+pub(super) fn whole_program_ir_or_exit(file: &str) -> almide::ir::IrProgram {
+    let (mut program, source_text, parse_errors) = parse_file(file);
+    let (diagnostics, checker, whole) = resolve_and_typecheck_for_check(file, &mut program, &source_text, None, WholeIr::Always);
+    let errors: Vec<_> = parse_errors.iter().chain(diagnostics.iter().filter(|d| d.level == diagnostic::Level::Error)).collect();
+    if !errors.is_empty() {
+        for d in &errors {
+            err(&format!("{}", crate::diagnostic_render::display_with_source(d, &source_text)));
+        }
+        err(&format!("\n{} error(s) found", errors.len()));
+        std::process::exit(1);
+    }
+    whole.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map))
+}
+
 pub fn cmd_check_effects(file: &str) {
     let (mut program, source_text, parse_errors) = parse_file(file);
 

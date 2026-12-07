@@ -1710,3 +1710,92 @@ pub fn add_trust_owner(path: &Path, owner: &str) -> Result<bool, String> {
         }
     }
 }
+
+pub fn table_key(segment: &str) -> String {
+    let bare = !segment.is_empty() && segment.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if bare { segment.to_string() } else { toml_quoted(segment) }
+}
+
+pub fn table_header(table: &[String]) -> String {
+    table.iter().map(|s| table_key(s)).collect::<Vec<_>>().join(".")
+}
+
+fn header_segments(line: &str) -> Option<Vec<String>> {
+    let inner = line.trim().strip_prefix('[')?.strip_suffix(']')?;
+    if inner.starts_with('[') {
+        return None;
+    }
+    let probe = format!("{inner} = 0\n");
+    let table: toml::Table = probe.parse().ok()?;
+    let mut out = Vec::new();
+    let mut at = &toml::Value::Table(table);
+    while let Some(t) = at.as_table() {
+        let (k, v) = t.iter().next()?;
+        out.push(k.clone());
+        at = v;
+    }
+    Some(out)
+}
+
+fn list_text(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|i| toml_quoted(i)).collect::<Vec<_>>().join(", "))
+}
+
+fn with_list_added(content: &str, spans: &toml::de::DeTable<'_>, table: &[String], key: &str, items: &[String]) -> Option<(String, Vec<String>)> {
+    let mut at = Some(spans);
+    for segment in table {
+        at = at.and_then(|t| spanned_entry(t, segment)).and_then(|v| v.get_ref().as_table());
+    }
+    let written = at.and_then(|t| spanned_entry(t, key));
+    if let Some(list) = written {
+        let have: Vec<String> = list.get_ref().as_array()?.into_iter().filter_map(|v| v.get_ref().as_str().map(str::to_string)).collect();
+        let missing: Vec<String> = items.iter().filter(|i| !have.contains(i)).cloned().collect();
+        if missing.is_empty() {
+            return Some((content.to_string(), missing));
+        }
+        let span = list.span();
+        let text = &content[span.start..span.end];
+        let close = span.start + text.rfind(']')?;
+        let before = content[span.start + 1..close].trim_end();
+        let added = missing.iter().map(|i| toml_quoted(i)).collect::<Vec<_>>().join(", ");
+        let insert = if have.is_empty() || before.ends_with(',') { added } else { format!(", {added}") };
+        return Some((format!("{}{}{}", &content[..close], insert, &content[close..]), missing));
+    }
+    let line = format!("{key} = {}\n", list_text(items));
+    let mut offset = 0;
+    for text in content.split_inclusive('\n') {
+        offset += text.len();
+        if header_segments(text).is_some_and(|s| s == table) {
+            let nl = if content[..offset].ends_with('\n') { "" } else { "\n" };
+            return Some((format!("{}{nl}{line}{}", &content[..offset], &content[offset..]), items.to_vec()));
+        }
+    }
+    let sep = if content.ends_with('\n') || content.is_empty() { "" } else { "\n" };
+    Some((format!("{content}{sep}\n[{}]\n{line}", table_header(table)), items.to_vec()))
+}
+
+pub fn add_to_manifest_list(path: &Path, table: &[String], key: &str, items: &[String]) -> Result<Vec<String>, String> {
+    let content = read_project_file(path)?;
+    let by_hand = || {
+        format!(
+            "{}: cannot write this automatically\n  hint: write it by hand:\n    [{}]\n    {key} = {}",
+            path.display(),
+            table_header(table),
+            list_text(items)
+        )
+    };
+    let manifest = read_manifest(path, &content)?;
+    let (edited, added) = with_list_added(&content, &manifest.spans, table, key, items).ok_or_else(by_hand)?;
+    if added.is_empty() {
+        return Ok(added);
+    }
+    std::fs::write(path, &edited).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    let reread = read_manifest(path, &edited).ok().and_then(|m| {
+        with_list_added(&edited, &m.spans, table, key, items).map(|(_, still_missing)| still_missing.is_empty())
+    });
+    if reread == Some(true) && check_manifest(path, &edited).is_ok() {
+        return Ok(added);
+    }
+    let _ = std::fs::write(path, &content);
+    Err(by_hand())
+}

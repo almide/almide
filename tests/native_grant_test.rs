@@ -158,8 +158,13 @@ fn a_transitive_ungranted_native_dependency_is_refused() {
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert_eq!(o.status.code(), Some(1), "a transitive package was granted by its name:\n{}", stderr(&o));
     assert!(stderr(&o).contains("names only this manifest's own dependency of that name"), "{}", stderr(&o));
-    // Granting its directory builds.
     let dir = app(&root, "app", &["mid"], Some(&["../nat"]), "mid.twice()", "84");
+    let o = almide(&dir, &root, &["run", "src/main.almd"]);
+    assert_eq!(o.status.code(), Some(1), "the package between reached native code it was not granted:\n{}", stderr(&o));
+    assert!(stderr(&o).contains("the native code of `nat` is not in [permissions.of.mid].native"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("[permissions.of.mid]\n    native = [\"../nat\"]"), "{}", stderr(&o));
+    let manifest = std::fs::read_to_string(dir.join("almide.toml")).expect("read manifest");
+    write(dir.join("almide.toml"), &format!("{manifest}\n[permissions.of.mid]\nnative = [\"../nat\"]\n"));
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert!(o.status.success(), "granted transitive run failed:\n{}", stderr(&o));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "84\n");

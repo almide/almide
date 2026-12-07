@@ -169,8 +169,8 @@ fn permissions_refuse_the_runner_with_a_path_through_the_parameter() {
     for args in [&["check", "main.almd"][..], &["check", "--effects", "main.almd"][..]] {
         let (ok, stderr) = almide(&dir, args);
         assert!(!ok, "`almide {}` admitted a file read under allow = [\"Env\"]:\n{stderr}", args.join(" "));
-        assert!(stderr.contains("capability violation in `main`"), "{stderr}");
-        assert!(!stderr.contains("capability violation in `make`"), "the builder runs nothing:\n{stderr}");
+        assert!(stderr.contains("capability violation") && stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
+        assert!(!stderr.lines().any(|l| l.trim_start().starts_with("path: make")), "the builder runs nothing:\n{stderr}");
         let path = stderr.lines().find(|l| l.trim_start().starts_with("path: main")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
         assert!(path.contains("main → use_it → f (arg 1 of use_it) → closure (line 3:"), "{path}");
         assert!(path.contains("in make) → fs.read_text (line 3:"), "{path}");
@@ -199,8 +199,8 @@ fn a_path_names_the_parameter_when_the_value_is_not_known() {
     let (ok, stderr) = almide(&dir, &["check", "--effects", "main.almd"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!ok, "{stderr}");
-    assert!(stderr.contains("capability violation in `call_box`"), "{stderr}");
-    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: call_box")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
+    assert!(stderr.contains("capability violation") && stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
+    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: main → call_box")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
     assert!(path.contains("call_box → field `run` → f (arg 1 of wrap) → e.g. closure ("), "{path}");
 }
 

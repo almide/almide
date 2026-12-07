@@ -110,6 +110,7 @@ pub(super) struct Shared {
     pub fields: HashMap<Sym, NodeId>,
     pub calls: Vec<(FnIx, FnIx)>,
     pub unknown: Vec<FnIx>,
+    pub lambdas: Vec<(FnIx, NodeId)>,
 }
 
 pub(super) struct Scan<'g, 'a> {
@@ -443,6 +444,7 @@ impl Scan<'_, '_> {
     fn lambda(&mut self, body: &IrExpr, span: Option<Span>) -> NodeId {
         let label = format!("closure ({} in {})", loc(span), self.g.fn_names[self.scope]);
         let l = self.g.node(Some(label));
+        self.sh.lambdas.push((self.scope, l));
         let saved = (self.performer, self.ret_target.take());
         self.performer = l;
         let tail = self.flow(body);

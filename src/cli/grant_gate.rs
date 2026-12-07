@@ -7,6 +7,7 @@ use crate::project::{FetchedDep, NativeGrant, PackageGrant, PackageOrigin, Proje
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunKind {
     Program,
+    Module,
     Tests,
 }
 
@@ -22,6 +23,15 @@ impl Reach {
             self.kinds.entry(*e).or_insert_with(|| fe.paths.get(e).cloned().unwrap_or_default());
         }
         for (key, path) in &fe.native {
+            self.natives.entry(key.clone()).or_insert_with(|| path.clone());
+        }
+        if fe.package.is_empty() {
+            return;
+        }
+        for (e, path) in &fe.closures {
+            self.kinds.entry(*e).or_insert_with(|| path.clone());
+        }
+        for (key, path) in &fe.closure_native {
             self.natives.entry(key.clone()).or_insert_with(|| path.clone());
         }
     }
@@ -44,7 +54,7 @@ struct Charged {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Wanted {
-    pub table: String,
+    pub table: Vec<String>,
     pub allow: Option<Vec<String>>,
     pub native: Option<Vec<String>>,
 }
@@ -52,7 +62,7 @@ pub(crate) struct Wanted {
 impl Wanted {
     pub fn lines(&self) -> Vec<String> {
         let list = |key: &str, items: &Vec<String>| format!("{key} = [{}]", items.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "));
-        let mut out = vec![format!("[{}]", self.table)];
+        let mut out = vec![format!("[{}]", crate::project::table_header(&self.table))];
         out.extend(self.allow.as_ref().map(|a| list("allow", a)));
         out.extend(self.native.as_ref().map(|n| list("native", n)));
         out
@@ -85,16 +95,17 @@ fn charges(map: &EffectMap, kind: RunKind) -> BTreeMap<String, Charged> {
 }
 
 pub(crate) fn judged_in_tests(fe: &FunctionEffects, kind: RunKind) -> Option<bool> {
-    match (kind, fe.reached, fe.test_reached) {
-        (RunKind::Program, true, _) => Some(false),
-        (RunKind::Program, false, true) | (RunKind::Tests, true, _) | (RunKind::Tests, _, true) => Some(true),
+    let by_program = match kind {
+        RunKind::Program => fe.reached || fe.unentered_reached,
+        RunKind::Module => fe.reached,
+        RunKind::Tests => false,
+    };
+    match (by_program, kind) {
+        (true, _) => Some(false),
+        (false, RunKind::Tests) if fe.reached || fe.test_reached => Some(true),
+        (false, _) if fe.test_reached => Some(true),
         _ => None,
     }
-}
-
-fn table_key(entry: &str) -> String {
-    let bare = !entry.is_empty() && entry.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if bare { entry.to_string() } else { format!("\"{}\"", entry.replace('\\', "\\\\").replace('"', "\\\"")) }
 }
 
 struct Packages<'a> {
@@ -198,14 +209,14 @@ fn root_refusal(proj: &Project, pk: &Packages<'_>, charged: &BTreeMap<String, Ch
     let mut wanted = Vec::new();
     if !missing.is_empty() || !missing_native.is_empty() {
         wanted.push(Wanted {
-            table: "permissions".to_string(),
+            table: vec!["permissions".to_string()],
             allow: (!missing.is_empty()).then(|| with_added(allow, missing.iter().map(|e| e.to_string()))),
             native: (!missing_native.is_empty()).then(|| with_added(&written_native, missing_native)),
         });
     }
     if !missing_in_tests.is_empty() {
         wanted.push(Wanted {
-            table: "permissions.test".to_string(),
+            table: vec!["permissions".to_string(), "test".to_string()],
             allow: Some(with_added(&test_allow, missing_in_tests.iter().map(|e| e.to_string()))),
             native: None,
         });
@@ -238,7 +249,8 @@ fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Ch
     };
     let grants = grants_of(proj, fd);
     let entry = crate::native_grant::entry_for(proj, fd);
-    let table = format!("permissions.of.{}", table_key(&entry));
+    let path = vec!["permissions".to_string(), "of".to_string(), entry];
+    let table = crate::project::table_header(&path);
     let allowed: HashSet<Effect> =
         grants.iter().flat_map(|g| crate::project::allowed_effects(&g.allow).unwrap_or_default()).collect();
     let native: Vec<(String, NativeGrant)> = grants.iter().flat_map(|g| g.native.iter().cloned()).collect();
@@ -276,7 +288,7 @@ fn dependency_refusal(proj: &Project, pk: &Packages<'_>, key: &str, charged: &Ch
         ),
         items,
         wanted: vec![Wanted {
-            table,
+            table: path,
             allow: (!missing.is_empty()).then(|| with_added(&written_allow, missing.iter().map(|e| e.to_string()))),
             native: (!missing_native.is_empty()).then(|| with_added(&written_native, missing_native)),
         }],

@@ -106,10 +106,14 @@ fn a_dependency_named_like_a_library_module_is_its_own_native_code() {
                 &format!("import {package}.sub{alias}\n\nfn main() -> Unit = println(int.to_string({call}.touch(\"{}\")))\n", marker.display()),
             );
             app("");
-            for args in [&["check", "src/main.almd"][..], &["run", "src/main.almd"][..]] {
+            let refusals = [
+                (&["check", "src/main.almd"][..], format!("the native code of `{package}` is not in [permissions].native")),
+                (&["run", "src/main.almd"][..], format!("dependency `{package}` brings native code")),
+            ];
+            for (args, refusal) in refusals {
                 let o = almide(&dir, &root, args);
                 assert_eq!(o.status.code(), Some(1), "dependency `{package}` as `{call}` was taken for the library module:\n{}", stderr(&o));
-                assert!(stderr(&o).contains(&format!("dependency `{package}` brings native code")), "{}", stderr(&o));
+                assert!(stderr(&o).contains(&refusal), "{}", stderr(&o));
                 assert!(!marker.exists(), "the template of dependency `{package}` ran with no grant");
             }
             app(&format!("native = [\"{package}\"]\n"));

@@ -46,6 +46,7 @@ struct Solved<'a> {
     ix: Index<'a>,
     paths: paths::Paths,
     reached: Reach,
+    lambdas: Vec<Vec<usize>>,
 }
 
 fn solve_program(program: &IrProgram) -> Solved<'_> {
@@ -63,7 +64,11 @@ fn solve_program(program: &IrProgram) -> Solved<'_> {
     g.solve();
     let paths = paths::Paths::compute(&g);
     let reached = reached_from_the_entries(program, &ix, &sh);
-    Solved { g, ix, paths, reached }
+    let mut lambdas: Vec<Vec<usize>> = vec![Vec::new(); ix.fns.len()];
+    for &(f, l) in &sh.lambdas {
+        lambdas[f].push(l);
+    }
+    Solved { g, ix, paths, reached, lambdas }
 }
 
 pub(crate) fn package_key(module: &IrModule) -> String {
@@ -80,6 +85,7 @@ fn is_own_table(program: &IrProgram, ix: &Index<'_>, f: FnIx) -> bool {
 
 struct Reach {
     program: Vec<bool>,
+    unentered: Vec<bool>,
     tests: Vec<bool>,
 }
 
@@ -116,16 +122,19 @@ fn reached_from_the_entries(program: &IrProgram, ix: &Index<'_>, sh: &Shared) ->
             match info.func {
                 None => true,
                 Some(func) if func.is_test => false,
-                Some(func) => {
-                    (info.table == 0 && named_main(func))
-                        || !func.export_attrs.is_empty()
-                        || (!has_main && is_own_table(program, ix, f))
-                }
+                Some(func) => (info.table == 0 && named_main(func)) || !func.export_attrs.is_empty(),
             }
         })
         .collect();
+    let unentered_roots: Vec<FnIx> = (0..n)
+        .filter(|&f| !has_main && ix.fns[f].func.is_some_and(|func| !func.is_test) && is_own_table(program, ix, f))
+        .collect();
     let test_roots: Vec<FnIx> = (0..n).filter(|&f| ix.fns[f].func.is_some_and(|func| func.is_test)).collect();
-    Reach { program: closure_of(program_roots, &next, &unknown), tests: closure_of(test_roots, &next, &unknown) }
+    Reach {
+        program: closure_of(program_roots, &next, &unknown),
+        unentered: closure_of(unentered_roots, &next, &unknown),
+        tests: closure_of(test_roots, &next, &unknown),
+    }
 }
 
 /// A pure function (or a top-level `let`) that runs an `effect fn` reached
@@ -171,7 +180,7 @@ pub fn effect_value_violations(program: &IrProgram) -> Vec<EffectValueViolation>
 
 /// Solves the category sets of every function of `program`.
 pub fn infer(program: &IrProgram) -> EffectMap {
-    let Solved { g, ix, paths, reached } = solve_program(program);
+    let Solved { g, ix, paths, reached, lambdas } = solve_program(program);
     let mut direct: HashMap<usize, u64> = HashMap::new();
     for e in &g.edges {
         if let Edge::Const { to, cats, .. } = e {
@@ -184,7 +193,20 @@ pub fn infer(program: &IrProgram) -> EffectMap {
         fe.package = package_of(program, info.table);
         fe.library = ix.is_stdlib_fn(f);
         fe.reached = reached.program[f];
+        fe.unentered_reached = reached.unentered[f];
         fe.test_reached = reached.tests[f];
+        for &l in &lambdas[f] {
+            let cats = g.nodes[l].value.cats;
+            for c in cats_of(cats) {
+                fe.closures.entry(c).or_insert_with(|| paths.render(&g, l, c).unwrap_or_default());
+            }
+            for slot in graph::natives_of(cats) {
+                let path = paths.render_bit(&g, l, graph::native_bit(slot)).unwrap_or_default();
+                for key in g.native_keys_of(graph::native_bit(slot)) {
+                    fe.closure_native.entry(key).or_insert_with(|| path.clone());
+                }
+            }
+        }
         match info.func {
             Some(_) => map.functions.insert(info.name.clone(), fe),
             None => map.top_levels.insert(info.name.clone(), fe),

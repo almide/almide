@@ -65,8 +65,12 @@ fn parsed(tag: &str, text: &str) -> String {
     let _ = std::fs::remove_dir_all(&dir);
     // `root` and each `declared_at` name the scratch directory, which differs
     // per tag; only what the keys say is compared.
-    format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}", p.package, p.dependencies, p.permissions, p.proc_allow, p.fs_allow, p.native_grants, p.trust_owners, p.media_grants, p.native_deps)
-        .replace(&dir.display().to_string(), "<dir>")
+    let grants: Vec<_> = p.package_grants.iter().map(|g| (&g.entry, &g.allow, &g.native)).collect();
+    format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        p.package, p.dependencies, p.permissions, p.proc_allow, p.fs_allow, p.native_grants, p.trust_owners, p.media_grants, p.native_deps, grants, p.test_allow
+    )
+    .replace(&dir.display().to_string(), "<dir>")
 }
 
 #[test]

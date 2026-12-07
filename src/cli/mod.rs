@@ -53,6 +53,8 @@ mod native_target;
 mod native_extern_gate;
 pub(crate) mod grant_gate;
 pub(crate) use grant_gate::RunKind;
+mod grant;
+pub use grant::cmd_grant;
 mod std_split;
 mod js_host;
 mod wasm_debug;
@@ -102,7 +104,17 @@ pub(crate) fn run_kind() -> RunKind {
 
 pub(crate) fn run_kind_of_entry(file: &str) -> RunKind {
     let test_file = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("_test"));
-    if test_file { RunKind::Tests } else { run_kind() }
+    if test_file {
+        return RunKind::Tests;
+    }
+    if run_kind() == RunKind::Program && is_module_of_an_application(file) { RunKind::Module } else { run_kind() }
+}
+
+fn is_module_of_an_application(file: &str) -> bool {
+    let Some(proj) = crate::project::permissions_project_for(file) else { return false };
+    let (Ok(src), Ok(file)) = (proj.root.join("src").canonicalize(), std::path::Path::new(file).canonicalize()) else { return false };
+    let main = src.join("main.almd");
+    main.is_file() && file != main && file.starts_with(&src)
 }
 
 pub(crate) fn permission_refusals(
