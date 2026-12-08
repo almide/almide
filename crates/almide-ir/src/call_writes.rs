@@ -395,7 +395,7 @@ fn writes_no_variable(module: &str, func: &str, args: &[IrExpr]) -> bool {
 
 fn bind_first(vars: &mut VarTable, name: &str, a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     let (ty, span) = (a.ty.clone(), a.span);
-    let id = vars.alloc(sym(name), ty.clone(), Mutability::Let, span);
+    let id = vars.alloc_fresh(name, ty.clone(), Mutability::Let, span);
     let value = std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
     binds.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
 }
