@@ -343,10 +343,11 @@ fn walled_cells_name_real_declarations() {
 }
 
 /// End to end (#3792): a function making testing.assert_aborts's two site
-/// calls is certified, not walled, and its caps witness names Process (10)
-/// for the child run and CliArgs (2) for the site selector.
+/// calls is certified, not walled, and its caps witness names CliArgs (2) for
+/// the site selector. The child run is the runner's own (ADR-0041 review): its
+/// row subsumes Process, so the witness does not count it.
 #[test]
-fn the_caps_witness_of_an_abort_site_caller_names_process_and_env() {
+fn the_caps_witness_of_an_abort_site_caller_names_env_and_not_the_runners_child() {
     let src = r#"import testing
 effect fn main() -> Unit = {
   let k = testing.__abort_site_selected()
@@ -357,7 +358,7 @@ effect fn main() -> Unit = {
     let w = almide_mir::pipeline::program_witnesses(src, &[], None).expect("the program lowers");
     let main = w.functions.iter().find(|f| f.name == "main").expect("main is certified, not walled");
     let used: Vec<&str> = main.caps.split_once('|').map(|(_, u)| u).unwrap_or("").split_whitespace().collect();
-    assert!(used.contains(&"10"), "Process (10) missing from main's used caps: `{}`", main.caps);
+    assert!(!used.contains(&"10"), "Process (10) counted for the runner's own child: `{}`", main.caps);
     assert!(used.contains(&"2"), "CliArgs (2) missing from main's used caps: `{}`", main.caps);
 }
 
