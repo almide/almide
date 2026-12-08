@@ -41,7 +41,9 @@ const [jsPath, hostPath] = process.argv.slice(2);
 const mod = await import(pathToFileURL(jsPath).href);
 const host = hostPath ? await import(pathToFileURL(hostPath).href) : {};
 await mod.init(undefined, { ...(host.init ?? {}), js: host.js ?? {} });
-await mod.run();
+// #5027: exports called between init() and run(); a module with no main has no run().
+if (host.before) await host.before(mod);
+if (mod.run) await mod.run();
 if (host.after) await host.after(mod);
 JS
 
@@ -100,7 +102,7 @@ for f in "$FIXTURE_DIR"/*.almd; do
       echo "FAIL $f: the sequential twin's stdout differs from $stem.expected"; diff "$expected" "$WORK/$stem.seq.out" | head -20; fail=1; continue
     fi
   fi
-  if ! grep -q '@extern(wasm' "$f"; then
+  if ! grep -q '@extern(wasm' "$f" && grep -qE '^(effect )?fn main\b' "$f"; then
     ncwd="$PWD"
     if grep -q '^// @native-cwd: empty' "$f"; then ncwd="$WORK/$stem.cwd"; mkdir -p "$ncwd"; fi
     fabs="$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"
@@ -119,12 +121,18 @@ for f in "$FIXTURE_DIR"/*.almd; do
     echo "FAIL $f: listed in proofs/incomplete-verification.toml but its build is no longer INCOMPLETE — delete the row and lower the ceiling"; fail=1; continue
   fi
   extra="$(comm -13 <(exports_of "$WORK/$stem.plain.wasm" | tr ' ' '\n') <(exports_of "$WORK/$stem.wasm" | tr ' ' '\n') | tr '\n' ' ' | sed 's/ $//')"
+  # #5027: a module with a top-level let also gets their initialiser, which init() calls.
+  init_export=0
+  case " $extra " in *" __almide_init "*) init_export=1; extra="$(printf '%s' " $extra " | sed 's/ __almide_init / /; s/^ //; s/ $//')" ;; esac
+  if [ "$init_export" -eq 1 ] && ! grep -q 'instance.exports.__almide_init()' "$WORK/$stem.js"; then
+    echo "FAIL $f: the module exports __almide_init but the glue's init() does not call it"; fail=1; continue
+  fi
   if grep -q '^function allocString(' "$WORK/$stem.js"; then
     if [ "$extra" != "__alloc __release" ]; then
       echo "FAIL $f: the glue marshals a String, so the module must add exactly __alloc and __release; it adds: '$extra'"; fail=1; continue
     fi
   else
-    if [ -n "$extra" ] || ! cmp -s "$WORK/$stem.plain.wasm" "$WORK/$stem.wasm"; then
+    if [ -n "$extra" ] || { [ "$init_export" -eq 0 ] && ! cmp -s "$WORK/$stem.plain.wasm" "$WORK/$stem.wasm"; }; then
       echo "FAIL $f: no String on the host surface, so --host js must leave the module byte-identical; extra exports: '$extra'"; fail=1; continue
     fi
   fi

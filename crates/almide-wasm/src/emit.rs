@@ -467,12 +467,34 @@ fn emit_program_pass(
         self_index: None,
         param_owned: None,
     };
+    let main_plan_for_init = main_plan.clone();
     let main_lambdas_from = work.lifted.borrow().len();
     crate::decline_site::reset_pending();
     let (main_lowered, frame) = debug_lines::framed(|| lower_fn(&[], main_plan, main_body, &init_lets, &ctx, &mut pool));
-    let (main_fn, main_calls) =
+    let (main_fn, mut main_calls) =
         main_lowered.inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))?;
     dbg.record(debug_lines::Body::Main, "main".into(), 0, &main_fn, frame);
+    // #5027: on `--host js` an export can be called before `run()`, or in a
+    // module with no `main` at all, so the top-level lets get a frame of their
+    // own the glue calls from `init()`: `__almide_init`, main's prologue with
+    // an empty body. `main` keeps its prologue (wasmtime and `run()` start
+    // there), so `run()` initialises them again, as it does on every run.
+    // The lambdas the prologue lifts count as main's.
+    let init_fn = if crate::host_exports::js_host() && !init_lets.is_empty() {
+        let plan = FnPlan {
+            name: crate::host_exports::INIT_EXPORT.to_string(),
+            witness_name: Some(crate::host_exports::INIT_EXPORT.to_string()),
+            charge_entry: false,
+            ..main_plan_for_init
+        };
+        crate::decline_site::reset_pending();
+        let (f, calls) = lower_fn(&[], plan, &empty_main, &init_lets, &ctx, &mut pool)
+            .inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))?;
+        main_calls.extend(calls);
+        Some(f)
+    } else {
+        None
+    };
     let main_lambdas = main_lambdas_from..work.lifted.borrow().len();
     display_helper_calls.extend(display::build_display_helpers(&table, &types, &work, &mut pool)?);
 
@@ -722,7 +744,13 @@ fn emit_program_pass(
     // Extra functions (ok-wrap adapters + lifted lambdas) resolve BEFORE
     // the type section is built — their call_indirect/type interning must
     // land inside it. Indices start right after main.
-    let (extra_fns, entry_fn_indices) = resolve_extras(&table, &work, &lifted_fns);
+    let (mut extra_fns, entry_fn_indices) = resolve_extras(&table, &work, &lifted_fns);
+    // #5027: the top-level lets' own frame goes last among the extras, so no
+    // index promised during lowering moves.
+    if let Some(f) = init_fn {
+        export_fns.push((crate::host_exports::INIT_EXPORT.to_string(), main_index + 1 + extra_fns.len() as u32));
+        extra_fns.push((work.itype(Vec::new(), None), f));
+    }
 
     let total = lowered.len();
     let bytes = assemble_module(AssembleIn {
