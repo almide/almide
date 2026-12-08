@@ -291,7 +291,7 @@
 7542	spec/wasm_cross/fs_append_bytes_true_append.almd
 17249	spec/wasm_cross/fs_call_head_family.almd
 13767	spec/wasm_cross/fs_composition_family.almd
-2306	spec/wasm_cross/fs_error_path_escape.almd
+2302	spec/wasm_cross/fs_error_path_escape.almd
 12188	spec/wasm_cross/fs_fallible_stream_callback.almd
 12303	spec/wasm_cross/fs_fallible_walker_call_head.almd
 7068	spec/wasm_cross/fs_glob_segments.almd
