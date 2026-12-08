@@ -302,6 +302,12 @@ pub(crate) fn covers(kind: PlaceKind, root: &Path, entry: &str, place: &str) -> 
     }
 }
 
+/// A network place as a host reads it: `host` or `host:port`, lower case, a
+/// url read for its host and port; `"*"` as it is.
+pub(crate) fn net_place_written(place: &str) -> String {
+    if place == EVERY_PLACE { place.to_string() } else { written(PlaceKind::Net, place) }
+}
+
 fn written(kind: PlaceKind, place: &str) -> String {
     match kind {
         PlaceKind::Net => {
