@@ -981,6 +981,9 @@ written:
   drain(r)`) carries the slot up to its own callers. When the type at a call
   is not known — the function taken as a value, or a binding the call does not
   fix — the call is charged with every conformer, as before.
+  Tests: `tests/effect_category_flow_test.rs`
+  (`a_requirement_called_through_a_type_variable_is_charged_by_the_type_each_call_passes`,
+  `a_stream_read_through_two_generic_layers_and_a_closure_is_still_charged`).
 
 ```
   call_box  → {FS.read}
