@@ -145,7 +145,7 @@ fn update_advances_a_branch_pin_but_never_a_tag_pin() {
     ).expect("write toml");
     std::fs::write(
         dir.join("almide.lock"),
-        "# almide.lock — auto-generated, do not edit\n\npinned = { git = \"https://github.com/almide/base64.git\", ref = \"v0.1.0\", commit = \"0000000000000000000000000000000000000000\" }\n",
+        "# almide.lock — auto-generated, do not edit\n\npinned = { git = \"https://github.com/almide/base64.git\", ref = \"v0.1.0\", commit = \"0000000000000000000000000000000000000000\", sum = \"h1:VH/000Gq8cfO+7r0jMmLL6qlPCbm2ngd4G30fdTGqnI=\" }\n",
     ).expect("write lock");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_almide"))
         .args(["update"])
