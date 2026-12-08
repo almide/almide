@@ -67,14 +67,19 @@ fn refused_on(dir: &Path, routes: &[&[&str]], what: &str) {
 fn a_table_that_writes_everything_but_allow_grants_nothing() {
     for (what, permissions) in [
         ("an empty table", "\n[permissions]\n"),
-        ("an inline table", "\npermissions = { fs = [\"*\"] }\n"),
-        ("a dotted key", "\npermissions.fs = [\"*\"]\n"),
         ("a quoted header", "\n[\"permissions\"]\nfs = [\"*\"]\n"),
         ("every key but allow", "\n[permissions]\nfs = [\"*\"]\nnet = [\"*\"]\nenv = [\"*\"]\nproc = [\"*\"]\nnative = [\".\"]\n"),
         ("only a table for a package", "\n[permissions.of.nobody]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"*\"] }\n"),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
         reading_project(dir.path(), permissions);
+        refused_on(dir.path(), &PROGRAM_ROUTES, what);
+        refused_on(dir.path(), &TEST_ROUTES, what);
+    }
+    for (what, top) in [("an inline table", "permissions = { fs = [\"*\"] }\n"), ("a dotted key", "permissions.fs = [\"*\"]\n")] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        reading_project(dir.path(), "");
+        write(&dir.path().join("almide.toml"), &format!("{top}{PACKAGE}"));
         refused_on(dir.path(), &PROGRAM_ROUTES, what);
         refused_on(dir.path(), &TEST_ROUTES, what);
     }
@@ -113,7 +118,7 @@ fn a_dependency_with_no_table_of_its_own_cannot_turn_the_root_table_off() {
     for args in PROGRAM_ROUTES {
         let (ok, text) = almide(&app, args);
         assert!(!ok && !text.contains(SECRET), "a dependency read past the root table: `almide {}`:\n{text}", args.join(" "));
-        assert!(text.contains("dependency dep reaches what"), "`almide {}` did not name the dependency:\n{text}", args.join(" "));
+        assert!(text.contains("dependency `dep` reaches what"), "`almide {}` did not name the dependency:\n{text}", args.join(" "));
     }
 }
 
