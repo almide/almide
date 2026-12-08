@@ -27,6 +27,7 @@ fn mk_project(almide_min: Option<&str>) -> Project {
         proc_allow: None,
         fs_allow: None,
         native_grants: vec![],
+        permissions_written: false,
         package_grants: vec![],
         test_places: Default::default(),
         places: Default::default(),
