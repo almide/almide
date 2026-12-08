@@ -506,7 +506,7 @@ mod runner_grant_tests {
         let mut needed = almide_mir::certificate::manifest_caps(&report);
         assert!(!needed.is_empty() && needed.iter().all(|c| granted.contains(c)), "the runner's report reaches {needed:?}, which its grants {granted:?} do not cover");
         for o in testing {
-            for c in o.caps.iter().chain(o.subsumed.iter().map(|(c, _)| c)) {
+            for c in o.caps {
                 assert!(granted.contains(c), "testing.{} reaches {c:?}, which the runner grants do not cover", o.func);
                 if !needed.contains(c) {
                     needed.push(*c);
