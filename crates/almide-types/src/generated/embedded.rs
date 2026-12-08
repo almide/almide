@@ -8051,18 +8051,25 @@ local fn __root_dir(root: FsRoot) -> String = match root {
 
 local fn __root_segments(path: String) -> List[String]? =
   if string.starts_with(path, "/") then none
-  else string.split(path, "/") |> list.fold(
-    some([]),
-    (acc, seg) => match acc {
-      none => none,
-      some(segs) => match seg {
-        "" => some(segs),
-        "." => some(segs),
-        ".." => if list.len(segs) == 0 then none else some(list.take(segs, list.len(segs) - 1)),
-        _ => some(segs + [seg]),
+  else __root_stack(string.split(path, "/"))
+
+local fn __root_stack(segs: List[String]) -> List[String]? = {
+  var stack: List[String] = []
+  var escaped = false
+  for seg in segs {
+    match seg {
+      "" => (),
+      "." => (),
+      ".." => if list.len(stack) == 0 then {
+        escaped = true
+      } else {
+        let _ = list.pop(stack)
       },
-    },
-  )
+      _ => list.push(stack, seg),
+    }
+  }
+  if escaped then none else some(stack)
+}
 
 
 
@@ -8331,7 +8338,9 @@ local fn __place_stack(base: List[String], segs: List[String]) -> List[String] =
     match seg {
       "" => (),
       "." => (),
-      ".." => {
+      ".." => if list.len(stack) > 1 then {
+        let _ = list.pop(stack)
+      } else {
         stack = __place_up(stack)
       },
       _ => list.push(stack, seg),

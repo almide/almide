@@ -303,6 +303,52 @@ fn head_reads_in_a_loop_borrow_both_arms() {
     }
 }
 
+/// #5105: a head read whose `??` fallback is `panic(..)`. The `none` arm of
+/// the borrowed match is the panic itself, never a field read on it
+/// (`panic!(..).f` is E0282). `almide emit` is the standard codegen, which
+/// `almide run` ships only when the verified render walls, so its Rust is
+/// built here directly and compared with wasm, the panicking call included.
+#[test]
+fn head_read_with_a_panic_fallback_builds_on_the_standard_codegen() {
+    const PANIC_HEAD: &str = r#"type Inner = { tags: List[String] }
+type Tool = { name: String, native: List[String], inner: Inner }
+fn first_native(tools: List[Tool]) -> List[String] = (list.first(tools) ?? panic("no tool")).native
+fn tag_at(tools: List[Tool], i: Int) -> String = list.get((list.get(tools, i) ?? panic("no tool ${i}")).inner.tags, 1) ?? "-"
+fn count(xs: List[String]) -> Int = list.len(xs)
+fn head_name(pairs: List[(String, List[String])]) -> String = (list.first(pairs) ?? panic("no pair")).0
+fn main() -> Unit = {
+  let tools = [Tool { name: "git", native: ["git", "log"], inner: Inner { tags: ["a", "b", "c"] } }, Tool { name: "make", native: ["make", "test"], inner: Inner { tags: ["d"] } }]
+  let pairs = [("left", ["x", "y"])]
+  println(list.get((list.first(tools) ?? panic("no tool")).native, 1) ?? "")
+  println("${first_native(tools)} ${count((list.first(tools) ?? panic("no tool")).native)}")
+  println("${tag_at(tools, 0)} ${tag_at(tools, 1)}")
+  println("${head_name(pairs)} ${list.len((list.first(pairs) ?? panic("no pair")).1)}")
+  println("${first_native([])}")
+}
+"#;
+    let rust = emit_fn_bodies(PANIC_HEAD);
+    for name in ["first_native", "tag_at"] {
+        let body = fn_body(&rust, name);
+        assert!(body.contains("almide_list_get_ref!"), "{name} must borrow the head: {body}");
+        assert!(!body.contains(")."), "{name}: no read may follow the panic: {body}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (rs, exe) = (dir.path().join("main.rs"), dir.path().join("main"));
+    std::fs::write(&rs, &rust).unwrap();
+    let built = Command::new("rustc").arg("--edition=2021").arg(&rs).arg("-o").arg(&exe).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let native = Command::new(&exe).output().unwrap();
+    let source = dir.path().join("main.almd");
+    std::fs::write(&source, PANIC_HEAD).unwrap();
+    let wasm = Command::new(almide_bin()).arg("run").arg(&source).args(["--target", "wasm"]).output().unwrap();
+    let expected = "log\n[\"git\", \"log\"] 2\nb -\nleft 2\n";
+    for (leg, out) in [("standard codegen", &native), ("wasm", &wasm)] {
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{leg}");
+        assert_eq!(out.status.code(), Some(1), "{leg}: the empty list panics");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no tool"), "{leg}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 /// #3453 perf cell: 20k head reads per shape. With the element borrowed the
 /// time does not grow with the element; before, every read copied it, so a
 /// 16x larger element took several times longer. One release binary, two

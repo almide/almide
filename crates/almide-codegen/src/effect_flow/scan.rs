@@ -500,6 +500,19 @@ impl Scan<'_, '_> {
                     self.store_args(&vals, args);
                     return self.untracked(&e.ty);
                 }
+                // A sibling of a stdlib fn the program does not hold — a
+                // foreign-bodied `@intrinsic` such as `value.__value_to_bytes`'s
+                // `__stringify` (#5108): its declaration answers, as it does
+                // for the same fn called `value.__stringify`.
+                if builtin.is_none()
+                    && let Some(m) = self.ix.stdlib_module(self.table).map(str::to_string)
+                    && almide_ir::effect::stdlib_declares(&m, name)
+                {
+                    self.perform(module_to_effect(&m, name), label.clone());
+                    self.perform_effect_fn(almide_ir::effect::stdlib_fn_is_effect(&m, name), label);
+                    self.store_args(&vals, args);
+                    return self.untracked(&e.ty);
+                }
                 let cats = if builtin.is_some() {
                     builtin
                 } else if almide_ir::effect::runtime_symbol_classified(name) {

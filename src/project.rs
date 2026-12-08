@@ -282,6 +282,7 @@ pub struct Project {
     /// grant. Each entry names a dependency by its origin ([`NativeGrant`]).
     /// See `crate::native_grant`.
     pub native_grants: Vec<(String, NativeGrant)>,
+    pub permissions_written: bool,
     pub package_grants: Vec<PackageGrant>,
     pub test_allow: Option<Vec<String>>,
     pub test_places: Places,
@@ -1643,6 +1644,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         package,
         dependencies: anchor_relative_dep_paths(deps, &root),
         permissions,
+        permissions_written: permissions_table(&manifest.spans).is_some(),
         proc_allow,
         fs_allow,
         native_grants,

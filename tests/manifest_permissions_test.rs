@@ -235,16 +235,46 @@ fn an_explicit_empty_allow_denies_every_capability() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn almide_enforced(dir: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_almide"))
+        .args(args)
+        .current_dir(dir)
+        .env("ALMIDE_ENFORCE_PERMISSIONS", "1")
+        .output()
+        .expect("spawn almide");
+    (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
+}
+
+#[test]
+fn a_manifest_with_no_table_is_told_what_to_write_and_is_not_refused_yet() {
+    let dir = project("no-table-read", "");
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "hello\n").unwrap();
+    for args in [&["check", "main.almd"][..], &["check", "--effects", "main.almd"][..], &["run", "main.almd"][..]] {
+        let (ok, stderr) = almide(&dir, args);
+        assert!(ok, "`almide {}` refused under a manifest with no table:\n{stderr}", args.join(" "));
+        assert!(
+            stderr.contains("warning: capability violation")
+                && stderr.contains("FS.read is not in [permissions].allow")
+                && stderr.contains("writes no [permissions] table")
+                && stderr.contains("`almide grant` writes"),
+            "`almide {}` did not say what the table should read:\n{stderr}",
+            args.join(" ")
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_absent_allow_grants_nothing() {
-    for (tag, manifest) in [
-        ("no-table", "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n"),
-        ("no-key", "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\n"),
+    for (tag, manifest, enforced) in [
+        ("no-table", "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n", true),
+        ("no-key", "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\n", false),
     ] {
         let dir = project(tag, "");
         std::fs::write(dir.join("almide.toml"), manifest).unwrap();
         for args in [&["check", "main.almd"][..], &["build", "main.almd", "--target", "wasm", "-o", "out.wasm"][..], &["run", "main.almd"][..]] {
-            let (ok, stderr) = almide(&dir, args);
+            let (ok, stderr) = if enforced { almide_enforced(&dir, args) } else { almide(&dir, args) };
             assert!(!ok, "{tag}: `almide {}` read a file under a manifest that allows nothing:\n{stderr}", args.join(" "));
             assert!(stderr.contains("FS.read is not in [permissions].allow"), "{tag}: `almide {}`:\n{stderr}", args.join(" "));
         }

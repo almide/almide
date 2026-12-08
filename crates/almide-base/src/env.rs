@@ -149,6 +149,7 @@ pub const SWITCHES: &[Switch] = &[
     sw("ALMIDE_DUMP_VERIFY", Flag, Dbg, "print the native render's verification transcript"),
     sw("ALMIDE_DUMP_WMIR", Value, Dbg, "print the lowered wasm-leg op stream of every fn whose name contains the value"),
     sw("ALMIDE_DWARF_FIXTURES", Value, Harness, "the DWARF line-table span-resolution measurement (`crates/almide-wasm/tests/dwarf_lines.rs`, ignored test): the `.almd` files to measure, comma-separated (#1315)"),
+    sw("ALMIDE_ENFORCE_PERMISSIONS", Flag, Tool, "refuse a project whose almide.toml writes no `[permissions]` table, as the next release does, where this release warns with the table to write (ADR-0041 review answer 7); it only makes the build stricter"),
     sw("ALMIDE_EXPECT_BASELINE", Flag, Harness, "make tests/net_wasm_default_route_test.rs fail instead of skipping the byte comparison when ALMIDE_BASELINE_BIN is unset"),
     sw("ALMIDE_EXPECT_TOOLS", Flag, Harness, "make a harness test FAIL instead of skipping when an external tool (wasmtime, wasm-tools) is missing; CI sets it"),
     sw("ALMIDE_F32_SWEEP_N", Value, Harness, "how many xorshift32 bit patterns the Float32 printer sweep prints (`${x}` and `float32.to_string`) and compares with Rust f32 Display on each leg (default 100000; tests/float32_to_string_cross_target_test.rs)"),

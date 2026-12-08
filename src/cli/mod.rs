@@ -151,9 +151,38 @@ fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunK
     Ok((grant_gate::refusals(ir, map, proj, kind)?, grant_gate::unreached_past_the_grant(map, proj, kind)))
 }
 
+pub(crate) const ENFORCE_UNWRITTEN_ENV: &str = "ALMIDE_ENFORCE_PERMISSIONS";
+
+pub(crate) fn permissions_enforced(proj: &crate::project::Project) -> bool {
+    proj.permissions_written || almide_base::env::flag(ENFORCE_UNWRITTEN_ENV)
+}
+
+fn warn_unwritten_table(refused: &[grant_gate::Refusal], proj: &crate::project::Project, kind: RunKind) {
+    if refused.is_empty() {
+        return;
+    }
+    static WARNED: std::sync::Mutex<Vec<(std::path::PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = WARNED.lock().unwrap_or_else(|p| p.into_inner());
+    let key = (proj.root.clone(), kind == RunKind::Tests);
+    if seen.contains(&key) {
+        return;
+    }
+    seen.push(key);
+    let manifest = proj.root.join("almide.toml");
+    grant_gate::print_as(&refused, &manifest, "warning");
+    err(&format!(
+        "\nwarning: {} writes no [permissions] table, so what is above is reported and not enforced in this release; the next release refuses it. `almide grant` writes the table (set {ENFORCE_UNWRITTEN_ENV}=1 to be refused now)",
+        manifest.display(),
+    ));
+}
+
 pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
     almide::wasm_leg::leave_out(Vec::new());
     let (refused, unreached) = judged(ir, proj, kind).inspect_err(|e| err(e))?;
+    if !permissions_enforced(proj) {
+        warn_unwritten_table(&refused, proj, kind);
+        return Ok(());
+    }
     if !refused.is_empty() {
         grant_gate::print(&refused, &proj.root.join("almide.toml"));
         err(&format!("\n{} capability violation(s)", refused.len()));
