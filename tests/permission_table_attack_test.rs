@@ -393,6 +393,20 @@ fn a_path_of_very_many_names_is_answered_in_time_linear_in_its_length() {
     write(&app.join("almide.toml"), &format!("{PACKAGE}{DEPENDENCY}{READS_DATA}{DEPENDENCY_READS_DATA}"));
     write(&app.join("src/main.almd"), &format!("import dep\n\n{VERY_MANY_NAMES}\neffect fn main() -> Unit = match dep.slurp(deep()) {SAYS_HOW_IT_ENDED}"));
     answered_in_time(&app, "a read by a dependency");
+
+    write(&app.join("almide.toml"), &format!("{PACKAGE}{READS_DATA}"));
+    for (what, path) in [
+        ("a rooted read of very many names", "string.repeat(\"a/\", 400000) + \"x\""),
+        ("a rooted read that climbs back down as far", "string.repeat(\"a/\", 200000) + string.repeat(\"../\", 200000) + \"x\""),
+    ] {
+        write(
+            &app.join("src/main.almd"),
+            &format!("import fs\n\nfn deep() -> String = {path}\n\neffect fn main() -> Unit = match fs.open_root(\"data\") {{\n  err(why) => println(\"no root: \" + why),\n  ok(root) => match fs.root_read_text(root, deep()) {SAYS_HOW_IT_ENDED}}}\n"),
+        );
+        answered_in_time(&app, what);
+    }
+    write(&app.join("src/main.almd"), &format!("import fs\n\nfn deep() -> String = \"data/\" + string.repeat(\"a/\", 200000) + string.repeat(\"../\", 200000) + \"x\"\n\neffect fn main() -> Unit = match fs.read_text(deep()) {SAYS_HOW_IT_ENDED}"));
+    answered_in_time(&app, "a read that climbs back down as far");
 }
 
 const STARTS: &str = "import process\n\npub effect fn echo() -> String = process.exec(\"echo\", [\"hi\"]) ?? \"refused\"\n\n\
