@@ -29,6 +29,7 @@ mod graph;
 mod index;
 mod paths;
 mod scan;
+mod typeslots;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use almide_ir::effect::{Effect, EffectMap, FunctionEffects};
@@ -59,6 +60,7 @@ fn solve_program(program: &IrProgram) -> Solved<'_> {
     for f in 0..ix.fns.len() {
         scan_function(program, &ix, &pools, &callees, &mut sh, &mut g, f);
     }
+    sh.types.resolve(&mut g);
     wire_taken(&ix, &pools, &sh.taken, &mut g);
     pools.finish(&mut g);
     g.solve();
@@ -191,7 +193,7 @@ pub fn infer(program: &IrProgram) -> EffectMap {
     }
     let mut map = EffectMap::default();
     for (f, info) in ix.fns.iter().enumerate() {
-        let mut fe = summarize(&g, &paths, &direct, info);
+        let mut fe = summarize(&g, &paths, &direct, f, info);
         fe.package = package_of(program, info.table);
         fe.library = ix.is_stdlib_fn(f);
         fe.reached = reached.program[f];
@@ -351,12 +353,13 @@ fn set_of(mask: u64) -> HashSet<Effect> {
     cats_of(mask).collect()
 }
 
-fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, info: &index::FnInfo<'_>) -> FunctionEffects {
+fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, f: usize, info: &index::FnInfo<'_>) -> FunctionEffects {
     let own = &g.nodes[info.own].value;
     let ret = &g.nodes[info.ret].value;
     let direct = direct.get(&info.own).copied().unwrap_or(0);
     let params = info.func.map_or(&[][..], |func| func.params.as_slice());
-    let arg = |i: &usize| params.get(*i).map_or_else(|| format!("arg {}", i + 1), |p| format!("{} (arg {})", p.name, i + 1));
+    let slot = |i: usize| g.param_names[f].get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("arg {}", i + 1));
+    let arg = |i: &usize| params.get(*i).map_or_else(|| slot(*i), |p| format!("{} (arg {})", p.name, i + 1));
     let native = graph::natives_of(own.cats)
         .flat_map(|slot| {
             let path = paths.render_bit(g, info.own, graph::native_bit(slot)).unwrap_or_default();

@@ -65,13 +65,13 @@ pub(super) struct Callees {
     /// by bare names.
     declared: HashMap<String, BTreeSet<String>>,
     /// Conformer sets already computed, by requirement name.
-    memo: RefCell<HashMap<String, Vec<Conformer>>>,
+    memo: RefCell<HashMap<String, Vec<(Option<String>, Conformer)>>>,
     /// Every scanned fn by its qualified key (`m.f`, or `f` at the root),
     /// with its module's name and its own declared name.
     keys: Vec<(String, Option<String>, String, FnIx)>,
 }
 
-fn last(s: &str) -> &str {
+pub(super) fn last(s: &str) -> &str {
     s.rsplit_once('.').map_or(s, |(_, b)| b)
 }
 
@@ -236,7 +236,7 @@ impl Callees {
     /// to a bound, or that declares no protocol at all, and every built-in
     /// type — the function monomorphisation would rewrite the call to, when
     /// one exists.
-    pub(super) fn conformers(&self, ix: &Index<'_>, table: usize, method: &str, bounds: &[String]) -> Vec<Conformer> {
+    pub(super) fn conformers(&self, ix: &Index<'_>, table: usize, method: &str, bounds: &[String]) -> Vec<(Option<String>, Conformer)> {
         let memo_key = format!("{method}:{}", bounds.join(","));
         if let Some(c) = self.memo.borrow().get(&memo_key) {
             return c.clone();
@@ -248,9 +248,10 @@ impl Callees {
                 _ => true,
             }
         };
-        let mut out: BTreeSet<Conformer> = BTreeSet::new();
+        let mut out: BTreeSet<(Option<String>, Conformer)> = BTreeSet::new();
         let public = almide_lang::stdlib_info::requirement_public_name(method);
         for (owner, name) in self.types.iter().filter(|(_, n)| may_conform(n)) {
+            let of = name.as_deref().map(|n| last(n).to_string());
             if let Some(module) = owner {
                 let func = match name {
                     Some(n) => almide_lang::stdlib_info::requirement_fn_name(n, method),
@@ -259,10 +260,10 @@ impl Callees {
                 let stdlib = Some((module.to_string(), func.clone()));
                 match ix.resolve(table, &format!("{module}.{func}")) {
                     Some(f) => {
-                        out.insert(Conformer::Scanned { f, stdlib });
+                        out.insert((of, Conformer::Scanned { f, stdlib }));
                     }
                     None if almide_ir::effect::stdlib_declares(module, &func) => {
-                        out.insert(Conformer::Declared { module: module.to_string(), func });
+                        out.insert((of, Conformer::Declared { module: module.to_string(), func }));
                     }
                     None => {}
                 }
@@ -272,11 +273,11 @@ impl Callees {
             let bare = last(n).to_string();
             for (t, f) in self.methods.get(public).into_iter().flatten() {
                 if *t == bare {
-                    out.insert(Conformer::Scanned { f: *f, stdlib: None });
+                    out.insert((Some(bare.clone()), Conformer::Scanned { f: *f, stdlib: None }));
                 }
             }
         }
-        let out: Vec<Conformer> = out.into_iter().collect();
+        let out: Vec<(Option<String>, Conformer)> = out.into_iter().collect();
         self.memo.borrow_mut().insert(memo_key, out.clone());
         out
     }
@@ -284,7 +285,7 @@ impl Callees {
 
 /// The name a concrete type is dispatched by (monomorphisation's
 /// `ty_to_name`).
-fn ty_name(ty: &Ty) -> Option<String> {
+pub(super) fn ty_name(ty: &Ty) -> Option<String> {
     Some(match ty {
         Ty::Named(name, _) => name.to_string(),
         Ty::Int => "Int".into(),
