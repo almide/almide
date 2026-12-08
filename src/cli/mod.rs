@@ -198,108 +198,6 @@ fn every_command(list: Option<&[String]>) -> bool {
     list.is_some_and(|l| l.iter().any(|c| c == crate::project::EVERY_PLACE))
 }
 
-/// The command a `@signals_process` stdlib fn (#4125: it starts no child but
-/// signals or probes a pid) is bounded as by `[permissions] proc` — the one
-/// it used to run. The embedded host applies the same rule at run time
-/// (host_process.rs, ops 87 / 88).
-const PROC_SIGNAL_COMMAND: &str = "kill";
-/// The subprocess fns that START a child, and which argument of a call names
-/// its command (#2589, R-process-02), are read off what each stdlib fn
-/// reaches (#4817: a name list missed the `__os_*` leaves): `proc_spawn`.
-use proc_spawn::CommandAt as ProcCommandAt;
-
-/// The command literal a spawning call names, if it names one.
-fn proc_command_literal<'a>(at: &ProcCommandAt, args: &'a [almide::ir::IrExpr]) -> Option<&'a str> {
-    use almide::ir::IrExprKind;
-    let cmd = match at {
-        ProcCommandAt::Arg(i) => &args.get(*i)?.kind,
-        ProcCommandAt::Field(i, f) => match &args.get(*i)?.kind {
-            IrExprKind::Record { fields, .. } => &fields.iter().find(|(n, _)| n.as_str() == f)?.1.kind,
-            _ => return None,
-        },
-    };
-    match cmd {
-        IrExprKind::LitStr { value } => Some(value.as_str()),
-        _ => None,
-    }
-}
-
-/// `[permissions] proc` (#2589, ADR-0025), statically: every call that starts
-/// a child must name its command as a string literal on the list. A command
-/// computed at run time, or a spawning fn passed as a value, cannot be checked
-/// here and is refused too — so a program that compiles never starts a
-/// command outside the list, on any target.
-pub fn check_proc_allowlist(ir: &almide::ir::IrProgram, allow: &[String]) -> Result<(), String> {
-    use almide::ir::visit::IrVisitor;
-    use almide::ir::{CallTarget, IrExpr, IrExprKind};
-    struct Scan<'a> {
-        allow: &'a [String],
-        bad: Vec<String>,
-    }
-    impl IrVisitor for Scan<'_> {
-        fn visit_expr(&mut self, e: &IrExpr) {
-            match &e.kind {
-                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } => {
-                    if almide_types::stdlib_info::is_signals_process_stdlib_fn(module.as_str(), func.as_str())
-                        && !self.allow.iter().any(|c| c == PROC_SIGNAL_COMMAND)
-                    {
-                        let line = e.span.map_or(String::new(), |s| format!(" (line {})", s.line));
-                        self.bad.push(format!(
-                            "{module}.{func}(\"{PROC_SIGNAL_COMMAND}\"){line}: `{PROC_SIGNAL_COMMAND}` is not in [permissions] proc"
-                        ));
-                    }
-                    if let Some(at) = proc_spawn::spawning().get(&(module.to_string(), func.to_string())) {
-                        let line = e.span.map_or(String::new(), |s| format!(" (line {})", s.line));
-                        match at.as_ref().and_then(|at| proc_command_literal(at, args)) {
-                            Some(value) if self.allow.iter().any(|c| c == value) => {}
-                            Some(value) => {
-                                self.bad.push(format!("{module}.{func}(\"{value}\"){line}: `{value}` is not in [permissions] proc"))
-                            }
-                            None => self.bad.push(format!(
-                                "{module}.{func}{line}: the command is not a string literal{}, so [permissions] proc cannot check it",
-                                if matches!(at, Some(ProcCommandAt::Field(..))) { " in a `process.ProcessCommand { cmd: \"…\", … }` written at the call" } else { "" }
-                            )),
-                        }
-                    }
-                }
-                IrExprKind::FnRef { name } => {
-                    let n = name.as_str();
-                    if let Some((m, f)) = n.split_once('.').filter(|(m, f)| proc_spawn::spawning().contains_key(&(m.to_string(), f.to_string()))) {
-                        self.bad.push(format!("{m}.{f} passed as a value: [permissions] proc cannot check its command"));
-                    }
-                    if let Some(f) = n.strip_prefix("process.").filter(|f| almide_types::stdlib_info::is_signals_process_stdlib_fn("process", f)) {
-                        if !self.allow.iter().any(|c| c == PROC_SIGNAL_COMMAND) {
-                            self.bad.push(format!(
-                                "process.{f} passed as a value: `{PROC_SIGNAL_COMMAND}` is not in [permissions] proc"
-                            ));
-                        }
-                    }
-                }
-                _ => {}
-            }
-            almide::ir::visit::walk_expr(self, e);
-        }
-    }
-    let mut scan = Scan { allow, bad: Vec::new() };
-    // The bundled stdlib's own bodies (a wrapper handing its record's `cmd`
-    // to its leaf) are judged at the program's calls into them, not here.
-    let user_modules = ir.modules.iter().filter(|m| !almide_types::stdlib_info::BUNDLED_MODULES.contains(&m.name.as_str()));
-    for f in ir.functions.iter().chain(user_modules.flat_map(|m| m.functions.iter())) {
-        scan.visit_expr(&f.body);
-    }
-    if scan.bad.is_empty() {
-        return Ok(());
-    }
-    for b in &scan.bad {
-        err(&format!("error: {b}"));
-    }
-    err(&format!("  hint: [permissions] proc = {allow:?} in almide.toml lists the commands process.* may start"));
-    Err(format!("{} [permissions] proc violation(s)", scan.bad.len()))
-}
-
-/// Apply `[permissions] proc`: the static gate above, and the same list as
-/// the embedded wasm host's run-time bound (`almide:process/spawn` answers a
-/// command outside it with an err naming the command).
 /// The whole `[permissions]` gate: the capability allow-list (`allow`, via
 /// [`check_permissions`]) and the subprocess allow-list (`proc`, #2589).
 /// `[permissions]` is a property of the program, not of the target (#3275):
@@ -339,7 +237,8 @@ pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &
     almide_rt_core::fs_beneath_core::fs_scope_platform_check(fs_scope.is_some())?;
     almide_wasm_run::set_fs_scope(fs_scope);
     check_permissions(ir, proj, kind)?;
-    enforce_proc_allowlist(ir, proj.proc_allow.as_deref())
+    enforce_proc_allowlist(proj.proc_allow.as_deref());
+    Ok(())
 }
 
 /// `[permissions] native` (#4093): `Err` with the refusal when a fetched
@@ -416,13 +315,9 @@ pub(crate) fn check_media_grants_or_exit(entry: &str) {
     enforce_media_grants_or_exit(&proj, &fetched);
 }
 
-pub fn enforce_proc_allowlist(ir: &almide::ir::IrProgram, allow: Option<&[String]>) -> Result<(), String> {
+pub fn enforce_proc_allowlist(allow: Option<&[String]>) {
     let allow = allow.filter(|_| !every_command(allow));
     almide_wasm_run::set_proc_allowlist(allow.map(<[String]>::to_vec));
-    match allow {
-        Some(list) => check_proc_allowlist(ir, list),
-        None => Ok(()),
-    }
 }
 
 /// `[permissions].allow` → the categories it grants, via the one shared

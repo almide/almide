@@ -485,9 +485,10 @@ control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (script
 
 [[site]]
 id = "perm.proc-allowlist-static"
-at = "src/cli/mod.rs::check_proc_allowlist"
+at = "src/cli/place_gate.rs::judge"
 items = [
-  "src/cli/mod.rs::check_proc_allowlist",
+  "src/cli/place_gate.rs::judge",
+  "src/cli/place_gate.rs::Uses::record",
 ]
 keys = []
 decides = "every call that reaches a process spawn must name its command as a string literal on [permissions] proc; the spawning fns are read off the @spawns_process leaves and what each bundled fn reaches (src/cli/proc_spawn.rs, #4817); a computed command, or a spawning fn passed as a value, is refused"
@@ -500,7 +501,7 @@ control_note = "NONE"
 issues = [4817, 4815]
 status = "STAMPED"
 stamp = "edd22e2812 2026-11-21"
-note = "Listed in proofs/name-keyed-sites.toml (src/cli/mod.rs::PROC_SPAWNING::table). #4815 closed: check --json and check --effects run this gate (check.rs:394-402, 525-531), so the draft cells skipped #4815 are stale (VM). Batch 1a wrote no evidence: c1 / c2 need the declaration fix first (#4817)."
+note = "Moved 2026-12-08 from the whole-program scan src/cli/mod.rs::check_proc_allowlist to the place gate of ADR-0041: each package's reached calls are judged against its own table and the root's, so a command in a dependency's code the program never reaches is no longer refused, and the table almide grant writes is the one check holds the program to (tests/permission_table_attack_test.rs::the_table_the_command_writes_for_commands_is_the_one_check_holds_the_program_to). Listed in proofs/name-keyed-sites.toml (src/cli/mod.rs::PROC_SPAWNING::table). #4815 closed: check --json and check --effects run this gate (check.rs:394-402, 525-531), so the draft cells skipped #4815 are stale (VM). Batch 1a wrote no evidence: c1 / c2 need the declaration fix first (#4817)."
 probe = "tests/decision-probes/perm.proc-allowlist-static"
 novel = "tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest"
 control_patch = "proofs/decision-controls/perm.proc-allowlist-static.patch"
@@ -509,22 +510,22 @@ control_seen = "edd22e2812 2026-11-21 ds-2: base green, patched red (scripts/run
 
 [[site]]
 id = "perm.proc-signal-kill"
-at = "src/cli/mod.rs::check_proc_allowlist"
+at = "src/cli/place_gate.rs::Uses::record"
 items = [
-  "src/cli/mod.rs::check_proc_allowlist",
+  "src/cli/place_gate.rs::Uses::record",
 ]
 keys = []
 decides = "a @signals_process stdlib fn (call or value) needs `kill` on [permissions] proc"
 from = "declaration"
 unknown = "refuse"
-unknown_note = "the signalling set is the stdlib's @signals_process declarations (is_signals_process_stdlib_fn, crates/almide-types/src/stdlib_info.rs:682-684): a newly declared fn is covered with no code change. The call arm is reached for a CallTarget::Module whose module is `process` (mod.rs:230-233); a @signals_process fn declared in another module would pass — none exists, and the novel test enumerates every declaration"
+unknown_note = "the signalling set is the stdlib's @signals_process declarations (is_signals_process_stdlib_fn, crates/almide-types/src/stdlib_info.rs:682-684): a newly declared fn is covered with no code change. Uses::record is reached for every CallTarget::Module call and every fn named as a value, so a @signals_process fn in any module is charged; the novel test enumerates every declaration"
 routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs (observed 2026-11-20, inside and outside the project)", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs (+ host op 87)", wasi = "runs", component = "runs", lsp = "n.a.: the LSP produces and runs no code and judges no [permissions] list (observed 2026-11-20, route matrix ds-2: the probe is not refused there)", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
 tests = ["tests/proc_allowlist_test.rs::signalling_needs_kill_on_the_list", "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list"]
 control_note = "NONE"
 issues = [4815]
 status = "STAMPED"
 reasons = []
-note = "mod.rs:230-266. #4815 closed: check --json / --effects run it."
+note = "place_gate.rs Uses::record (moved 2026-12-08 from mod.rs check_proc_allowlist; the place gate charges a signalling call as the command `kill`). #4815 closed: check --json / --effects run it."
 novel = "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list"
 control_test = "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list"
 control_patch = "proofs/decision-controls/perm.proc-signal-kill.patch"

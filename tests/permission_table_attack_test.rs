@@ -344,3 +344,44 @@ fn a_path_of_very_many_names_is_answered_in_time_linear_in_its_length() {
     write(&app.join("src/main.almd"), &format!("import dep\n\n{VERY_MANY_NAMES}\neffect fn main() -> Unit = match dep.slurp(deep()) {SAYS_HOW_IT_ENDED}"));
     answered_in_time(&app, "a read by a dependency");
 }
+
+const STARTS: &str = "import process\n\npub effect fn echo() -> String = process.exec(\"echo\", [\"hi\"]) ?? \"refused\"\n\n\
+    pub effect fn unused() -> String = {\n  let _ = process.kill(1, 0)\n  process.exec(\"sh\", [\"-c\", \"true\"]) ?? \"refused\"\n}\n";
+
+#[test]
+fn the_table_the_command_writes_for_commands_is_the_one_check_holds_the_program_to() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write(&dir.path().join("dep/almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n");
+    write(&dir.path().join("dep/src/mod.almd"), STARTS);
+    write(&app.join("almide.toml"), &format!("{PACKAGE}{DEPENDENCY}"));
+    write(&app.join("src/main.almd"), "import dep\n\neffect fn main() -> Unit = println(dep.echo()!)\n");
+    let (ok, text) = almide(&app, &["grant"]);
+    assert!(ok, "{text}");
+    let written = std::fs::read_to_string(app.join("almide.toml")).expect("manifest");
+    assert!(written.contains("proc = [\"echo\"]") && !written.contains("\"sh\"") && !written.contains("\"kill\""), "{written}");
+    for args in BUILT_ROUTES {
+        let (ok, text) = almide(&app, args);
+        assert!(ok, "`almide {}` refused the commands the command wrote, for code the program never reaches:\n{text}\n{written}", args.join(" "));
+    }
+
+    write(&app.join("src/main.almd"), "import process\n\neffect fn main() -> Unit = println(process.exec(string.to_lower(\"ECHO\"), [\"hi\"]) ?? \"refused\")\n");
+    write(&app.join("almide.toml"), PACKAGE);
+    let (_, text) = almide(&app, &["grant"]);
+    assert!(text.contains("proc is yours to finish"), "a command computed when the program runs was not handed to a person:\n{text}");
+    let (ok, text) = almide(&app, &["check", "src/main.almd"]);
+    assert!(!ok && text.contains("`proc`"), "a computed command was admitted before a person wrote its line:\n{text}");
+    let manifest = std::fs::read_to_string(app.join("almide.toml")).expect("manifest");
+    let named: String = manifest.lines().flat_map(|l| if l.starts_with("allow = ") { vec![l.to_string(), "proc = [\"echo\"]".to_string()] } else { vec![l.to_string()] }).collect::<Vec<_>>().join("\n") + "\n";
+    write(&app.join("almide.toml"), &named);
+    let (ok, text) = almide(&app, &["check", "src/main.almd"]);
+    assert!(!ok && text.contains("the command is not a string literal"), "a computed command was admitted under a list of names:\n{text}");
+    let (_, text) = almide(&app, &["grant", "--dry-run"]);
+    assert!(text.contains("proc is yours to finish"), "under a list of names, the computed command was not handed to a person:\n{text}");
+    let manifest = std::fs::read_to_string(app.join("almide.toml")).expect("manifest");
+    let kept: Vec<&str> = manifest.lines().filter(|l| !l.starts_with("proc = ")).collect();
+    let finished: String = kept.iter().flat_map(|l| if l.starts_with("allow = ") { vec![l.to_string(), "proc = [\"*\"]".to_string()] } else { vec![l.to_string()] }).collect::<Vec<_>>().join("\n") + "\n";
+    write(&app.join("almide.toml"), &finished);
+    let (ok, text) = almide(&app, &["check", "src/main.almd"]);
+    assert!(ok, "the line a person finishes with every command is still refused:\n{text}\n{finished}");
+}

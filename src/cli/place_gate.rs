@@ -329,7 +329,6 @@ pub(crate) struct Bound<'a> {
     pub table: String,
     pub granted: Vec<PlaceKind>,
     pub places: &'a Places,
-    pub commands: bool,
     pub stores: Stores<'a>,
 }
 
@@ -425,15 +424,15 @@ pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, ex
             }
             verdict.wanted.push(wanted());
         }
-        if kind == PlaceKind::Proc && !bound.commands {
-            continue;
-        }
         let every = list.is_some_and(|l| l.iter().any(|e| e == EVERY_PLACE));
         for u in &mine {
             let at = u.line.map_or(String::new(), |l| format!(" (line {l})"));
             let Some(place) = u.place.as_deref() else {
                 if kind == PlaceKind::Proc && list.is_some() && !every {
                     verdict.items.push(format!("  {}{at}: the command is not a string literal, so [{}] proc cannot check it", u.callee, bound.table));
+                    if !verdict.wanted.iter().any(|w| w.kind == kind) {
+                        verdict.wanted.push(wanted());
+                    }
                 }
                 continue;
             };
