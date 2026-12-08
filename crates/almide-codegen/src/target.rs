@@ -47,6 +47,7 @@ use super::pass_concretize_types::ConcretizeTypesPass;
 use super::pass_resolve_calls::ResolveCallsPass;
 use super::pass_region_window::RegionWindowPass;
 use super::pass_list_pattern::ListPatternLoweringPass;
+use super::pass_own_place_operands::OwnPlaceOperandsPass;
 use super::pass_unify_var_tables::UnifyVarTablesPass;
 use super::pass_top_let_storage::TopLetStoragePass;
 use super::pass_var_storage::VarStoragePass;
@@ -98,6 +99,7 @@ fn build_pipeline(target: Target) -> Pipeline {
     match target {
         Target::Rust => {
             Pipeline::new()
+                .add(OwnPlaceOperandsPass)
                 // Merge every `IrModule.var_table` into `program.var_table` up
                 // front so downstream passes see a single unified table.
                 // See `active/var-table-unification.md`.
