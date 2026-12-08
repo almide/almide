@@ -1,0 +1,18 @@
+// #5027: an export reads the module's top-level lets from `init()` on, before
+// `run()` has returned: they are set up by `init()`, not by `main`. The host
+// calls the exports before `run()` (`before`), and again after it (`after`).
+let SIZE = 2048
+
+let TABLE = [1, 2, 3]
+
+let GREETING = "hi " + string.repeat("!", 2)
+
+fn size() -> Int = SIZE
+
+fn third() -> Int = list.get(TABLE, 2) ?? -1
+
+fn room() -> Int = bytes.len(bytes.zeros(SIZE))
+
+fn greet(name: String) -> String = "${GREETING} ${name}"
+
+fn main() -> Unit = println("${size()} ${third()} ${room()} ${greet("main")}")
