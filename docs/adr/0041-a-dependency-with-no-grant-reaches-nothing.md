@@ -512,9 +512,31 @@ fs  = [".env"]
 
 **Seen on the organisation's projects** ([`research/spike/permission-grants/README.md`](../../research/spike/permission-grants/README.md), the second pass). A library whose tests print needs three lines (`[permissions.test] allow = ["IO.stdout"]`), and the released compiler (0.70.2) refuses that table in the project's own manifest as an unknown key, while it reads the same manifest as a dependency's without complaint: a project changes its manifest when it changes its compiler, and a library that has changed does not break the projects that have not. A project the playground exports is written with `[package]` only and is refused until `almide grant` is run on it. The projects the Acceptance Ring pins do not compile under develop for reasons older than this change, and the ring ends green all the same (#5072), so the ring said nothing about this change either way.
 
+**Seen again, 2026-12-08.** The ring's leg now fails when its script fails, and its three projects were brought to tables and to the language as it is (#5089; almide/dfa#3, almide/parsegen#2, almide/svg#4); the ring reports `ring leg OK` for each. The two projects the second pass could not reach were blocked by their dependencies (almai, nn), which no longer compiled under dialect 16 for reasons older than this change; once those were fixed, running the command on them found one more defect: **two gates judged commands and they disagreed**. The place gate, which the command writes from, judges each package's reached calls against its own table; an older scan judged every function of every module against the root's list, reached or not, so it refused the table the command wrote (a dependency's unreached code started `sh` and signalled with `kill`). The scan is gone and the place gate judges the root's commands too, a command computed when the program runs is handed to a person as a line to finish, and the root's list stays the bound of the whole program and the list the embedded host checks at run time (#5094). On each project's head that day, 9 of the 10 build with the table the command wrote and the lines it handed to a person, every one of them `"*"`: nautra 4, tves 1, dojo 6, lander 1, porta 3, bonsai 3 (one of them `native = ["nn"]`, which the command does not write, see above), teastia 3, parsegen 0, vscode-almide 0. The tenth, famulus6, pins 0.70.0-rc3 and stays there: since 0.70.0 a command run on the terminal can no longer hand its exit code back, which the launcher needs (#5096).
+
+## The review (2026-12-07 and 12-08)
+
+The owner answered each question on the built version, one at a time. Every answer took the recommended side. They are rulings; none is built yet.
+
+- **D2 stays as built.** 61% of the place lists the command wrote are `"*"`, past the falsifier's line (below). Most of them are places the program computes when it runs, for which the command has nothing to write. D2 is kept; what a place can say of a computed value is the next question, not a reason to make the list optional.
+- **A stock wasm build with an exception keeps being refused** (D10 with D15), until the host that runs the artifact can read and enforce its lists (Open 17, below).
+- **A place that covers everything is a line a person writes**, as `"*"` is: the command does not write `"/"` or any other spelling of everything, it hands it over.
+- **A parent name (`IO`, `FS`, `Env`) cannot be written.** A grant names leaves; a parent is answered with the line of the leaves that are reached.
+- **Every form of call can be refused at run time**, a fn passed as a value included, so a list never forces a rewrite of the code.
+- **What a test helper does inside is not charged**: `testing.assert_aborts` starting its own child asks for no `Proc`.
+- **The table is read before it is enforced.** A release first reads the new tables without enforcing them, so projects can write them on the compiler they use; the release after enforces. The playground's export writes a table from the first.
+- Open 11: **the lock keeps only what the manifest cannot show**: the places actually used inside a `"*"`, and the fingerprint of a dependency's native code.
+- Open 8: **a bound can be written in code**, on a function or a test, and it can only narrow the manifest, never widen it.
+- Open 9: **a single file is judged when it carries a table** at its top, which `almide grant` writes there; a file with none is run as today.
+- Open 17: **the artifact states its lists for the host** in a standard form, and a host that reads them checks where an operation ends up; the artifact's own check stays.
+- Open 15: **native code runs inside a bound** where it can be (as a component), and is granted whole where it cannot.
+- Open 13: **operating on a handle that was passed in needs no table**; the package that opens the store names it.
+- Open 14: **a command shows, per dependency and per entry, what is reached and where each grant comes from**, without writing the manifest.
+- Open 16: **the native build writes a record of what it reaches** that a separate checker holds against the manifest, as the wasm certificate is held.
+
 ## Open
 
-Each is a question for the owner. They wait for the first implementation (above); the order is the order in which they were going to be put.
+Each is a question for the owner. They wait for the first implementation (above); the order is the order in which they were going to be put. Questions 8, 9, 11, 13, 14, 15, 16 and 17 were answered in the review (above); they stay listed until what was answered is built.
 
 1. **What is charged to a dependency**: ruled, D3.
 2. **A dependency of a dependency**: ruled, D5. What stays open is listed there.
