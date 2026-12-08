@@ -3227,6 +3227,16 @@ Declared, not probed (host-capability): the Int is the calling process's own
 OS pid, strictly positive on every supported host.
 """
 
+[[process.fn]]
+name = "run_code"
+index_unit = "value"
+probe = "1"
+expect = "1"
+note = """
+Declared, not probed (host-capability): the Int answered is the child's EXIT
+CODE, -1 when a signal ended it.
+"""
+
 [testing]
 default_index_unit = "value"
 
