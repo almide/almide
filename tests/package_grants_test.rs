@@ -40,9 +40,15 @@ fn app(root: &Path, deps: &[&str], permissions: &str, main: &str) -> PathBuf {
     dir
 }
 
+thread_local! {
+    static ENFORCE_UNWRITTEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn almide(dir: &Path, root: &Path, args: &[&str]) -> Output {
+    let enforce = if ENFORCE_UNWRITTEN.with(|e| e.get()) { "1" } else { "0" };
     Command::new(env!("CARGO_BIN_EXE_almide"))
         .current_dir(dir)
+        .env("ALMIDE_ENFORCE_PERMISSIONS", enforce)
         .env("ALMIDE_RUN_PROJECT_DIR", root.join(".run"))
         .env("NO_COLOR", "1")
         .env_remove("RUSTFLAGS")
@@ -115,10 +121,16 @@ fn the_projects_allow_is_not_handed_to_a_dependency_and_still_bounds_it() {
 
 #[test]
 fn dependencies_are_bounded_in_a_project_that_writes_no_permissions() {
+    ENFORCE_UNWRITTEN.with(|e| e.set(true));
     let root = scratch("d11");
     package(&root, "clock", &[], CLOCK);
     let dir = app(&root, &["clock"], "", USES_CLOCK);
     refused_everywhere(&dir, &root, "Time is not in [permissions.of.clock].allow");
+    ENFORCE_UNWRITTEN.with(|e| e.set(false));
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(o.status.success() && text(&o).contains("warning: capability violation") && text(&o).contains("Time is not in [permissions.of.clock].allow"), "{}", text(&o));
+    let o = almide(&dir, &root, &["run", "src/main.almd"]);
+    assert!(o.status.success(), "a dependency of a project with no table did not run in this release:\n{}", text(&o));
     let dir = app(&root, &["clock"], "\n[permissions]\nallow = [\"IO.stdout\", \"Time\"]\n\n[permissions.of.clock]\nallow = [\"Time\"]\n", USES_CLOCK);
     runs_on_both_targets(&dir, &root, "42\n");
     let _ = std::fs::remove_dir_all(&root);
@@ -126,6 +138,7 @@ fn dependencies_are_bounded_in_a_project_that_writes_no_permissions() {
 
 #[test]
 fn a_project_with_a_manifest_and_no_permissions_is_granted_nothing() {
+    ENFORCE_UNWRITTEN.with(|e| e.set(true));
     let root = scratch("d12");
     package(&root, "clock", &[], CLOCK);
     let dir = app(&root, &["clock"], "", USES_CLOCK);

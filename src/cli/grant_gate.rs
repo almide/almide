@@ -606,8 +606,12 @@ pub(crate) fn unreached_past_the_grant(map: &EffectMap, proj: &Project, kind: Ru
 }
 
 pub(crate) fn print(refusals: &[Refusal], manifest: &std::path::Path) {
+    print_as(refusals, manifest, "error");
+}
+
+pub(crate) fn print_as(refusals: &[Refusal], manifest: &std::path::Path, level: &str) {
     for r in refusals {
-        super::err(&format!("error: capability violation: {}", r.title));
+        super::err(&format!("{level}: capability violation: {}", r.title));
         for item in &r.items {
             super::err(item);
         }

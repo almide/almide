@@ -300,12 +300,20 @@ fn novel_a_fresh_capability_name_is_refused_on_every_route() {
 fn novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches() {
     let f = novel::ident("say");
     let main = fill("effect fn @F@() -> Unit = println(\"hi\")\n\neffect fn main() -> Unit = @F@()!\n", &[("@F@", &f)]);
-    for extra in ["\n[permissions]\nallow = []\n", "\n[permissions]\n", ""] {
+    for extra in ["\n[permissions]\nallow = []\n", "\n[permissions]\n"] {
         let t = tree(&manifest(extra), &[("src/main.almd", main.clone())]);
         for args in [&["check", "{main}"][..], &["check", "--json", "{main}"][..], &["check", "--effects", "{main}"][..], &["run", "{main}"][..]] {
             for (what, o) in both_sides(&t, args) {
                 refused(&format!("{what} with `{}`", extra.trim()), &o, &["capability violation"]);
             }
+        }
+    }
+    let t = tree(&manifest(""), &[("src/main.almd", main.clone())]);
+    for args in [&["check", "{main}"][..], &["check", "--effects", "{main}"][..], &["run", "{main}"][..]] {
+        for (what, o) in both_sides(&t, args) {
+            admitted(&format!("{what} with no table"), &o);
+            let t = text(&o);
+            assert!(t.contains("warning: capability violation") && t.contains("writes no [permissions] table"), "{what} with no table:\n{t}");
         }
     }
     let t = tree(&manifest(PRINTS), &[("src/main.almd", main.clone())]);

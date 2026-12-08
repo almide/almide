@@ -11,4 +11,4 @@ diff --git a/src/cli/check.rs b/src/cli/check.rs
 +        if false && super::enforce_project_permissions_as(&whole, &proj, super::run_kind_of_entry(file)).is_err() {
              std::process::exit(1);
          }
-         enforce_effect_permissions(&proj, &entries, super::run_kind_of_entry(file));
+         if super::permissions_enforced(&proj) {
