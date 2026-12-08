@@ -469,9 +469,24 @@ fn emit_program_pass(
     };
     let main_lambdas_from = work.lifted.borrow().len();
     crate::decline_site::reset_pending();
-    let (main_lowered, frame) = debug_lines::framed(|| lower_fn(&[], main_plan, main_body, &init_lets, &ctx, &mut pool));
-    let (main_fn, main_calls) =
+    let init_own_export = crate::host_exports::js_host() && !init_lets.is_empty();
+    let init_fn = if init_own_export {
+        let init_plan = FnPlan { name: crate::host_exports::INIT_EXPORT.to_string(), witness_name: None, ..main_plan.clone() };
+        Some(
+            lower_fn(&[], init_plan, &empty_main, &init_lets, &ctx, &mut pool)
+                .inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))?,
+        )
+    } else {
+        None
+    };
+    let main_prelude: &[crate::InitLet] = if init_own_export { &[] } else { &init_lets };
+    let (main_lowered, frame) = debug_lines::framed(|| lower_fn(&[], main_plan, main_body, main_prelude, &ctx, &mut pool));
+    let (main_fn, mut main_calls) =
         main_lowered.inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))?;
+    let init_fn = init_fn.map(|(f, calls)| {
+        main_calls.extend(calls);
+        f
+    });
     dbg.record(debug_lines::Body::Main, "main".into(), 0, &main_fn, frame);
     let main_lambdas = main_lambdas_from..work.lifted.borrow().len();
     display_helper_calls.extend(display::build_display_helpers(&table, &types, &work, &mut pool)?);
@@ -732,6 +747,7 @@ fn emit_program_pass(
         lowered: &lowered,
         reachable: &visited,
         main_fn: &main_fn,
+        init_fn: init_fn.as_ref(),
         entry_fn_indices: &entry_fn_indices,
         extra_fns: &extra_fns,
         global_decls: &global_decls,

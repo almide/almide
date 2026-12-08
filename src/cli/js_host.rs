@@ -784,6 +784,10 @@ pub(crate) fn generate(
         .replace("{STRING_HELPERS}", &string_helpers)
         .replace("{FS_INIT}", if fs_on { fs::FS_INIT_JS } else { "" })
         .replace("{WASI_OBJECT}", &wasi_object_js(&sigs, fs_on))
+        .replace(
+            "{INIT_CALL}",
+            if sigs.exports.contains_key(almide_wasm::host_exports::INIT_EXPORT) { "  instance.exports.__almide_init();\n" } else { "" },
+        )
         .replace("{JSPI_CHECK}", &jspi::init_check(&suspension))
         .replace("{JSPI_PROMISED}", &jspi::init_promised(&suspension));
     js.push_str(&runtime);
@@ -924,7 +928,7 @@ export async function init(source, h = {}) {
   }
   instance = await WebAssembly.instantiate(module, imports());
   memory = instance.exports.memory;
-{JSPI_PROMISED}}
+{INIT_CALL}{JSPI_PROMISED}}
 "#;
 
 /// The String marshalling helpers: shipped only for a surface that

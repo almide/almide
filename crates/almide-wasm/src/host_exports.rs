@@ -169,6 +169,9 @@ pub fn set_string_abi(on: bool) {
 pub const ALLOC_EXPORT: &str = "__alloc";
 /// The export name of the flat release (`(block: i32)`).
 pub const RELEASE_EXPORT: &str = "__release";
+/// The module-level `let` initializer of a JS-host build (`() -> ()`), which
+/// the glue's `init()` calls once after instantiating (#5027).
+pub const INIT_EXPORT: &str = "__almide_init";
 /// The WASI command entry `to_wasi` adds (the `main` export, re-exported).
 pub const START_EXPORT: &str = "_start";
 /// The canonical-ABI allocator `to_wasi` adds when a host op lands a list.

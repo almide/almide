@@ -25,6 +25,7 @@ pub(crate) struct AssembleIn<'a> {
     /// registry graph stays fully loaded for resolution.
     pub(crate) reachable: &'a std::collections::HashSet<usize>,
     pub(crate) main_fn: &'a Function,
+    pub(crate) init_fn: Option<&'a Function>,
     pub(crate) entry_fn_indices: &'a [u32],
     pub(crate) extra_fns: &'a [(u32, Function)],
     pub(crate) global_decls: &'a [(almide_ir::VarId, SliceTy)],
@@ -140,6 +141,7 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         lowered,
         reachable,
         main_fn,
+        init_fn,
         entry_fn_indices,
         extra_fns,
         global_decls,
@@ -173,6 +175,7 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
                 _ => None,
             })
             .chain(std::iter::once(main_fn))
+            .chain(init_fn)
             .chain(extra_fns.iter().map(|(_, f)| f))
             .chain(adapters.iter())
             .chain(release.iter()),
@@ -289,6 +292,9 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     }
     if release.is_some() {
         functions.function(1); // __region_release ((i32) -> ())
+    }
+    if init_fn.is_some() {
+        functions.function(T_MAIN);
     }
 
     let mut memories = MemorySection::new();
@@ -451,6 +457,10 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     if release.is_some() {
         exports.export(crate::region_export::RELEASE_EXPORT, ExportKind::Func, adapter_base + adapters.len() as u32);
     }
+    if init_fn.is_some() {
+        let at = adapter_base + adapters.len() as u32 + u32::from(release.is_some());
+        exports.export(crate::host_exports::INIT_EXPORT, ExportKind::Func, at);
+    }
     // #2265: the JS host allocates the `String` blocks it passes in and
     // releases the ones it takes out through the module's own runtime —
     // both helpers ship unconditionally (the proven core), so exporting
@@ -510,7 +520,7 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     for (_, f) in extra_fns {
         code.function(f);
     }
-    for f in adapters.iter().chain(release.iter()) {
+    for f in adapters.iter().chain(release.iter()).chain(init_fn) {
         code.function(f);
     }
 
