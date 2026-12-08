@@ -973,6 +973,14 @@ written:
   `list.map(paths, fs.read_text)` failed to charge the filesystem-read
   capability. In the current leaf vocabulary it must charge `FS.read`;
   taking a stdlib fn as a value preserves that category.
+- **A protocol requirement called through a type variable is charged by the
+  type each call passes** (#5064). `drain[H: Read](h: H)` calling `io.read(h, n)`
+  is reported as `whatever the read of H does`; a call `drain(stream)` with a
+  `TcpStream` is charged `Net.fetch`, a call `drain(io.stdin()!)` `IO.stdin`.
+  A generic that passes its own type variable on (`relay[R: Read](r) =
+  drain(r)`) carries the slot up to its own callers. When the type at a call
+  is not known — the function taken as a value, or a binding the call does not
+  fix — the call is charged with every conformer, as before.
 
 ```
   call_box  → {FS.read}
