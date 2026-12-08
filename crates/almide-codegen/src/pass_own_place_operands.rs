@@ -2,7 +2,7 @@ use almide_ir::IrProgram;
 use super::pass::{NanoPass, PassResult, Target};
 
 #[derive(Debug)]
-pub struct OwnPlaceOperandsPass;
+pub(crate) struct OwnPlaceOperandsPass;
 
 impl NanoPass for OwnPlaceOperandsPass {
     fn name(&self) -> &str { "OwnPlaceOperands" }
