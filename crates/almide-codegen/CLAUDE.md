@@ -14,7 +14,7 @@ are retired; MIR still serves the native verified-renderer subset.
 ### 1. Nanopass Pipeline (`pass_*.rs`)
 
 25+ semantic transformation passes, each doing one thing, composed per target
-in `target.rs::build_pipeline`. The Rust pipeline (in order): UnifyVarTables →
+in `target.rs::build_pipeline`. The Rust pipeline (in order): OwnPlaceOperands → UnifyVarTables →
 ListPatternLowering → LambdaTypeResolve → ConcretizeTypes → MeteredRegionDelegate → MeterCharge →
 PatternLiteralGuard → ResolveCalls → RegionWindow → BoxDeref → LICM → EggSaturation →
 MatrixShapeSpec → ConstFold → IntrinsicLowering → BorrowInsertion →
