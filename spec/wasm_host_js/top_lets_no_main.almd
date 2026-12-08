@@ -1,0 +1,15 @@
+// #5027: a library module, public fns and no `main`, so no `run()`. Its
+// exports read the top-level lets on every call: `init()` sets them up.
+let SIZE = 2048
+
+let TABLE = [1, 2, 3]
+
+let NAMES = list.map(["a", "b"], (s) => string.to_upper(s))
+
+fn size() -> Int = SIZE
+
+fn third() -> Int = list.get(TABLE, 2) ?? -1
+
+fn room() -> Int = bytes.len(bytes.zeros(SIZE))
+
+fn names() -> String = list.join(NAMES, ",")

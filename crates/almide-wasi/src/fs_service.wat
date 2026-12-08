@@ -470,9 +470,12 @@
     (global.set $pre_n (local.get $n)))
 
   ;; A guest path -> (dirfd, relative remainder). A relative path joins onto
-  ;; the cwd first; the longest preopen prefix at a '/' boundary wins; an
-  ;; unclaimed path takes fd 3 with one leading '/' stripped (the incumbent's
-  ;; `$path_norm` rule, render_wasm_fs_preopen.rs). An empty remainder is ".".
+  ;; the cwd first; the longest preopen prefix at a '/' boundary wins. An
+  ;; absolute path no preopen claims names nothing the guest can reach, so it
+  ;; fails as wasi-libc's does (#5115): it resolves to ".." under fd 3, which
+  ;; every host refuses as leaving the preopen (ENOTCAPABLE; EPERM on the JS
+  ;; host). Stripping its '/' put `/x.txt` inside the first preopen. An
+  ;; unclaimed relative path takes fd 3 as it is. An empty remainder is ".".
   (func $resolve (param $p i32) (param $l i32) (result i32 i32 i32)
     (local $cp i32) (local $cl i32) (local $i i32) (local $rec i32) (local $nfd i32) (local $np i32)
     (local $nl i32) (local $ok i32) (local $rem i32) (local $reml i32)
@@ -512,7 +515,14 @@
                   (local.set $rem (local.get $p))
                   (local.set $reml (local.get $l)))))
             (else
-              ;; a named preopen matches only at a '/' component boundary
+              ;; a named preopen matches only at a '/' component boundary,
+              ;; or the whole path: "/work" is the preopen "/work" itself
+              (if (i32.and (i32.eq (local.get $l) (local.get $nl))
+                           (call $memeq (local.get $p) (local.get $np) (local.get $nl)))
+                (then
+                  (local.set $ok (i32.const 1))
+                  (local.set $rem (local.get $p))
+                  (local.set $reml (i32.const 0))))
               (if (i32.gt_u (local.get $l) (local.get $nl))
                 (then
                   (if (i32.eq (i32.load8_u (i32.add (local.get $p) (local.get $nl))) (i32.const 47))
@@ -537,9 +547,7 @@
         (local.set $brem (local.get $p))
         (local.set $breml (local.get $l))
         (if (i32.and (i32.gt_u (local.get $l) (i32.const 0)) (i32.eq (i32.load8_u (local.get $p)) (i32.const 47)))
-          (then
-            (local.set $brem (i32.add (local.get $p) (i32.const 1)))
-            (local.set $breml (i32.sub (local.get $l) (i32.const 1)))))))
+          (then (call $s_dotdot) (local.set $breml) (local.set $brem)))))
     (if (i32.eqz (local.get $breml)) (then (call $s_dot) (local.set $breml) (local.set $brem)))
     (local.get $bfd) (local.get $brem) (local.get $breml))
 

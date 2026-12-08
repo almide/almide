@@ -316,6 +316,7 @@ The Wgsl arm is the four rows marked W. Class:
 
 | # | Pass (`name()`) | File(s) | Targets | Class | Does | Structural wasm leg |
 |---|---|---|---|---|---|---|
+| 0 | `OwnPlaceOperands` | `pass_own_place_operands.rs` | Rust | Rust by design | an operand of `r.f = v` / `xs[i] = v` / `m[k] = v` that can write the statement's own target is bound first (#5024, the statement half of `almide_ir::call_writes`); otherwise `m.insert(k, grow(&mut m))` borrows `m` twice | the same rule, `call_writes::hoist_operands_before_mut_places` (`mut_param.rs`) |
 | 1 | `UnifyVarTables` | `pass_unify_var_tables.rs` | all, W | enabler | merge every `IrModule.var_table` into the program table | reads per-module tables (`build_globals`) |
 | 2 | `ListPatternLowering` | `pass_list_pattern.rs`, `pass_list_pattern_nested.rs` | all | enabler | list patterns → length checks + indexing; a list below a constructor / option / record position is rewritten in place (#3413) | lowers `IrPattern::List` natively (`patterns.rs`) |
 | 3 | `LambdaTypeResolve` | `pass_lambda_type_resolve.rs`, `pass_lambda_type_lookup.rs` | all, W | enabler | closure param types from the stdlib callee signature (top-down) | `TypeTable` (`types_table.rs`) |

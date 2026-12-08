@@ -189,6 +189,12 @@ fn unwrap_or_base(e: &IrExpr) -> Option<&IrExpr> {
 
 /// The read chain `e` rebuilt over `base` in place of its `??`.
 fn reproject(e: &IrExpr, base: IrExpr) -> IrExpr {
+    // A fallback that never yields (`?? panic(..)`) has nothing to read a
+    // field of: the arm is the fallback itself. Rendered as `panic!(..).f`,
+    // rustc cannot type the field read (E0282, #5105).
+    if matches!(base.ty, Ty::Never) {
+        return base;
+    }
     let kind = match &e.kind {
         IrExprKind::Member { object, field } => IrExprKind::Member { object: Box::new(reproject(object, base)), field: *field },
         IrExprKind::TupleIndex { object, index } => IrExprKind::TupleIndex { object: Box::new(reproject(object, base)), index: *index },

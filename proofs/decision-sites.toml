@@ -391,7 +391,7 @@ items = [
   "src/cli/mod.rs::enforce_project_permissions",
 ]
 keys = []
-decides = "a project's `allow` grants exactly the names it lists: `allow = []`, a `[permissions]` table without the key and a manifest with no table all grant no capability (ADR-0041 D12); a single file with no manifest at or above it is not judged"
+decides = "a project's `allow` grants exactly the names it lists: `allow = []` and a `[permissions]` table without the key grant no capability (ADR-0041 D12); a manifest with no `[permissions]` table is judged the same and told what to write, as a warning, until the release after the one that reads the tables (`ALMIDE_ENFORCE_PERMISSIONS=1` refuses it now); a single file with no manifest at or above it is not judged"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the row's unknown item is a capability: `allow = []` grants no leaf, so every category a fresh fn reaches is refused (mod.rs::check_permissions). An absent `allow` reads as the empty one since ADR-0041 D12 (it was the declared choice to leave the program unchecked, #4101): `Project::permissions` is the list itself, with no absent state for a route to read as \"unchecked\". A manifest that does not parse is refused (#4829, project.rs:932-938)"

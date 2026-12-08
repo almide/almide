@@ -519,7 +519,19 @@ nothing else** (ADR-0041 D12, dialect epoch 18). If `[permissions]` is absent,
 or it has no `allow` key, nothing is allowed, to the program's own code as to
 its dependencies: the manifest reads as `allow = []` does (#4101), and every
 function that reaches a capability is a capability violation. Before epoch 18
-an absent key left the program's own capabilities unchecked. Output counts:
+an absent key left the program's own capabilities unchecked.
+
+The table is read before it is enforced. In the release that first reads the
+tables, a manifest that writes no `[permissions]` table at all is judged as
+above, and what is refused is printed as `warning: capability violation: …`
+with the table to write; the command goes on, with no place bound on its
+dependencies at run time. The release after refuses it. The environment
+variable `ALMIDE_ENFORCE_PERMISSIONS=1` refuses it already. A manifest that
+writes any `[permissions]` table, `[permissions.of.<package>]` and
+`[permissions.test]` included, is held to it in full. Test:
+`tests/manifest_permissions_test.rs::a_manifest_with_no_table_is_told_what_to_write_and_is_not_refused_yet`.
+
+Output counts:
 `println` is `IO.stdout` (the table below), so a program that prints is refused
 until the table grants it, even though a plain `fn` may call `println`
 (ADR-0022). `almide init` writes the table of the program it writes
@@ -732,7 +744,8 @@ is not handed down. Each dependency is judged by what its own reached code
 does, against its own table, and what it does must also be inside the
 program's `[permissions]`. A dependency of a dependency has its own table,
 named by its origin (D5). A project that writes no `[permissions]` at all
-grants nothing to a dependency either (D11, D12).
+grants nothing to a dependency either (D11, D12); until the release after the
+one that reads the tables, that is a warning (above).
 
 ```toml
 [permissions]

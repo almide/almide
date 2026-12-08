@@ -243,7 +243,15 @@ impl WasmPackage {
     /// Turn the renderer's `almide.*` module into the artifact that ships,
     /// with, for a core module, where each defined body of `bytes` ships in
     /// it (`to_wasi_mapped`'s map; `None` for a component).
+    ///
+    /// The artifact ends with the permissions the gate checked it against
+    /// (ADR-0042), when the gate passed this entry.
     fn package(&self, file: &str, bytes: &[u8], host_ops: &[i32]) -> ShippedCore {
+        let (shipped, fmap) = self.package_bare(file, bytes, host_ops);
+        (super::permission_section::sealed(file, shipped), fmap)
+    }
+
+    fn package_bare(&self, file: &str, bytes: &[u8], host_ops: &[i32]) -> ShippedCore {
         use almide_wasm_run::{wasi, wasi_p2, wasi_p3};
         if self.serve_export {
             return (or_almide_bug(wasi_p3::to_p3_service(bytes, host_ops), "p3 serve export transform"), None);

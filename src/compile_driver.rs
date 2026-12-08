@@ -304,9 +304,16 @@ pub(crate) fn optimize_gate_and_link(
     enforce_effect_values(ir, entry)?;
     almide_driver::optimize_half(ir);
     verify(ir)?;
+    cli::permission_section::forget();
     if let Some(proj) = proj {
         cli::enforce_project_permissions(ir, proj)?;
         cli::places_held(proj)?;
+        // ADR-0042: what the program was just judged against, for the wasm
+        // artifact to state. Only the program's own run is stated; a test
+        // run's grants never reach an artifact (ADR-0041 D13).
+        if cli::run_kind() == cli::RunKind::Program {
+            cli::permission_section::record_checked(entry.0, proj);
+        }
     } else {
         almide_wasm_run::set_fs_scope(None);
     }

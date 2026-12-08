@@ -15,10 +15,16 @@ fn write(path: &Path, text: &str) {
 }
 
 fn almide(dir: &Path, args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_almide"))
-        .args(args)
-        .current_dir(dir)
-        .env("ALMIDE_RUN_PROJECT_DIR", dir.join(".run"))
+    almide_with(dir, args, None)
+}
+
+fn almide_with(dir: &Path, args: &[&str], enforce: Option<&str>) -> (bool, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
+    cmd.args(args).current_dir(dir).env("ALMIDE_RUN_PROJECT_DIR", dir.join(".run")).env_remove("ALMIDE_ENFORCE_PERMISSIONS");
+    if let Some(v) = enforce {
+        cmd.env("ALMIDE_ENFORCE_PERMISSIONS", v);
+    }
+    let out = cmd
         .output()
         .expect("spawn almide");
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
@@ -60,8 +66,8 @@ fn refused_on(dir: &Path, routes: &[&[&str]], what: &str) {
 #[test]
 fn a_table_that_writes_everything_but_allow_grants_nothing() {
     for (what, permissions) in [
-        ("no table", ""),
         ("an empty table", "\n[permissions]\n"),
+        ("a quoted header", "\n[\"permissions\"]\nfs = [\"*\"]\n"),
         ("every key but allow", "\n[permissions]\nfs = [\"*\"]\nnet = [\"*\"]\nenv = [\"*\"]\nproc = [\"*\"]\nnative = [\".\"]\n"),
         ("only a table for a package", "\n[permissions.of.nobody]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"*\"] }\n"),
     ] {
@@ -69,6 +75,50 @@ fn a_table_that_writes_everything_but_allow_grants_nothing() {
         reading_project(dir.path(), permissions);
         refused_on(dir.path(), &PROGRAM_ROUTES, what);
         refused_on(dir.path(), &TEST_ROUTES, what);
+    }
+    for (what, top) in [("an inline table", "permissions = { fs = [\"*\"] }\n"), ("a dotted key", "permissions.fs = [\"*\"]\n")] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        reading_project(dir.path(), "");
+        write(&dir.path().join("almide.toml"), &format!("{top}{PACKAGE}"));
+        refused_on(dir.path(), &PROGRAM_ROUTES, what);
+        refused_on(dir.path(), &TEST_ROUTES, what);
+    }
+}
+
+#[test]
+fn a_manifest_with_no_table_is_refused_by_any_value_of_the_switch_but_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    reading_project(dir.path(), "");
+    for value in ["1", "true", "yes", "enforce"] {
+        for args in PROGRAM_ROUTES.iter().chain(TEST_ROUTES.iter()) {
+            let (ok, text) = almide_with(dir.path(), args, Some(value));
+            assert!(!ok, "ALMIDE_ENFORCE_PERMISSIONS={value}: `almide {}` was admitted:\n{text}", args.join(" "));
+            assert!(text.contains(NOT_ALLOWED) && !text.contains(SECRET), "ALMIDE_ENFORCE_PERMISSIONS={value}: `almide {}`:\n{text}", args.join(" "));
+        }
+    }
+    for value in [None, Some("0"), Some("")] {
+        let (ok, text) = almide_with(dir.path(), &["check", "src/main.almd"], value);
+        assert!(ok && text.contains("warning: capability violation") && text.contains(NOT_ALLOWED), "{value:?}: a manifest with no table is warned, not refused, in this release:\n{text}");
+    }
+}
+
+#[test]
+fn a_dependency_with_no_table_of_its_own_cannot_turn_the_root_table_off() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let dep = dir.path().join("dep");
+    write(&dep.join("almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n");
+    write(&dep.join("src/mod.almd"), "import fs\n\npub effect fn peek() -> String = fs.read_text(\"secret.txt\") ?? \"none\"\n");
+    let app = dir.path().join("app");
+    write(
+        &app.join("almide.toml"),
+        &format!("{PACKAGE}\n[dependencies]\ndep = {{ path = \"../dep\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
+    );
+    write(&app.join("secret.txt"), SECRET);
+    write(&app.join("src/main.almd"), "import dep\n\neffect fn main() -> Unit = println(dep.peek()!)\n");
+    for args in PROGRAM_ROUTES {
+        let (ok, text) = almide(&app, args);
+        assert!(!ok && !text.contains(SECRET), "a dependency read past the root table: `almide {}`:\n{text}", args.join(" "));
+        assert!(text.contains("dependency `dep` reaches what"), "`almide {}` did not name the dependency:\n{text}", args.join(" "));
     }
 }
 
@@ -82,7 +132,7 @@ fn what_the_tests_are_allowed_is_not_what_the_program_is_allowed() {
 #[test]
 fn the_manifest_above_an_entry_governs_it_wherever_the_entry_sits() {
     let dir = tempfile::tempdir().expect("tempdir");
-    write(&dir.path().join("almide.toml"), PACKAGE);
+    write(&dir.path().join("almide.toml"), &format!("{PACKAGE}\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(&dir.path().join("tools/deep/secret.txt"), SECRET);
     write(&dir.path().join("tools/deep/main.almd"), READS);
     for (cwd, entry) in [(dir.path().to_path_buf(), "tools/deep/main.almd"), (dir.path().join("tools/deep"), "main.almd")] {
@@ -125,7 +175,7 @@ fn what_the_test_runner_prints_is_not_charged_and_what_a_test_prints_is() {
     }
 
     let loud = tempfile::tempdir().expect("tempdir");
-    test_project(loud.path(), "", true);
+    test_project(loud.path(), "\n[permissions]\n", true);
     for args in [&["test"][..], &["test", "--target", "wasm"][..], &["test", "--target", "native"][..], &["test", "tests/c_test.almd"][..], &["test", "tests/c_test.almd", "--target", "wasm"][..], &["test", "tests/c_test.almd", "--target", "native"][..]] {
         let (ok, text) = almide(loud.path(), args);
         assert!(!ok, "a printing test ran with nothing allowed on `almide {}`:\n{text}", args.join(" "));
@@ -343,6 +393,20 @@ fn a_path_of_very_many_names_is_answered_in_time_linear_in_its_length() {
     write(&app.join("almide.toml"), &format!("{PACKAGE}{DEPENDENCY}{READS_DATA}{DEPENDENCY_READS_DATA}"));
     write(&app.join("src/main.almd"), &format!("import dep\n\n{VERY_MANY_NAMES}\neffect fn main() -> Unit = match dep.slurp(deep()) {SAYS_HOW_IT_ENDED}"));
     answered_in_time(&app, "a read by a dependency");
+
+    write(&app.join("almide.toml"), &format!("{PACKAGE}{READS_DATA}"));
+    for (what, path) in [
+        ("a rooted read of very many names", "string.repeat(\"a/\", 400000) + \"x\""),
+        ("a rooted read that climbs back down as far", "string.repeat(\"a/\", 200000) + string.repeat(\"../\", 200000) + \"x\""),
+    ] {
+        write(
+            &app.join("src/main.almd"),
+            &format!("import fs\n\nfn deep() -> String = {path}\n\neffect fn main() -> Unit = match fs.open_root(\"data\") {{\n  err(why) => println(\"no root: \" + why),\n  ok(root) => match fs.root_read_text(root, deep()) {SAYS_HOW_IT_ENDED}}}\n"),
+        );
+        answered_in_time(&app, what);
+    }
+    write(&app.join("src/main.almd"), &format!("import fs\n\nfn deep() -> String = \"data/\" + string.repeat(\"a/\", 200000) + string.repeat(\"../\", 200000) + \"x\"\n\neffect fn main() -> Unit = match fs.read_text(deep()) {SAYS_HOW_IT_ENDED}"));
+    answered_in_time(&app, "a read that climbs back down as far");
 }
 
 const STARTS: &str = "import process\n\npub effect fn echo() -> String = process.exec(\"echo\", [\"hi\"]) ?? \"refused\"\n\n\

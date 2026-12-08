@@ -467,12 +467,14 @@ fn emit_program_pass(
         self_index: None,
         param_owned: None,
     };
+    let main_plan_for_init = main_plan.clone();
     let main_lambdas_from = work.lifted.borrow().len();
     crate::decline_site::reset_pending();
     let (main_lowered, frame) = debug_lines::framed(|| lower_fn(&[], main_plan, main_body, &init_lets, &ctx, &mut pool));
-    let (main_fn, main_calls) =
+    let (main_fn, mut main_calls) =
         main_lowered.inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))?;
     dbg.record(debug_lines::Body::Main, "main".into(), 0, &main_fn, frame);
+    let init_fn = crate::emit_top_lets_init::lower(main_plan_for_init, &init_lets, &ctx, &mut pool, &mut main_calls)?;
     let main_lambdas = main_lambdas_from..work.lifted.borrow().len();
     display_helper_calls.extend(display::build_display_helpers(&table, &types, &work, &mut pool)?);
 
@@ -722,7 +724,8 @@ fn emit_program_pass(
     // Extra functions (ok-wrap adapters + lifted lambdas) resolve BEFORE
     // the type section is built — their call_indirect/type interning must
     // land inside it. Indices start right after main.
-    let (extra_fns, entry_fn_indices) = resolve_extras(&table, &work, &lifted_fns);
+    let (mut extra_fns, entry_fn_indices) = resolve_extras(&table, &work, &lifted_fns);
+    crate::emit_top_lets_init::place(init_fn, main_index, &work, &mut extra_fns, &mut export_fns);
 
     let total = lowered.len();
     let bytes = assemble_module(AssembleIn {
