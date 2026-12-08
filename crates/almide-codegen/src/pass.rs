@@ -625,6 +625,7 @@ impl NanoPass for FanLoweringPass {
 
     /// Strips the auto-`Try` inside fan arms, so the `Try` has to be there.
     fn depends_on(&self) -> Vec<&'static str> { vec!["ResultPropagation"] }
+    fn run_before(&self) -> Vec<&'static str> { vec!["NormalizeRuntimeCalls"] }
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
         super::pass_fan_lowering::strip_fan_auto_try(&mut program);
         super::pass_fan_lowering::mark_inline_fans(&mut program);
