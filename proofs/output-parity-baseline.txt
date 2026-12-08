@@ -1193,3 +1193,4 @@ spec/wasm_host_js/println_only.almd
 spec/wasm_host_js/region_export_address.almd
 spec/wasm_host_js/region_export_lease.almd
 spec/wasm_host_js/region_export_push.almd
+spec/wasm_host_js/top_lets_before_run.almd
