@@ -880,7 +880,7 @@ fn locked_mode() -> bool {
 /// lock entry for its name, source and ref, and every entry has a `sum`
 /// (ADR-0035 D4: a lock written before the tree hash pins a commit only).
 fn refuse_unlocked_direct_deps(project: &Project, locked: &[LockedDep]) -> Result<(), String> {
-    let entry = |d: &Dependency| d.git.as_ref().and_then(|g| pin_of(locked, g, &dep_ref_name(d), &d.subdir));
+    let entry = |d: &Dependency| d.git.as_ref().and_then(|g| pin_of(locked, g, dep_ref_name(d), &d.subdir));
     let missing: Vec<String> = project
         .dependencies
         .iter()
@@ -1055,7 +1055,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String]) 
     // (#2532), so an entry raised by a transitive requirement names the ref
     // that requirement asked for.
     let want_ref = dep_ref_name(dep);
-    let pin = dep.git.as_ref().and_then(|g| pin_of(locked, g, &want_ref, &dep.subdir).map(|l| (l.commit.clone(), l.sum)));
+    let pin = dep.git.as_ref().and_then(|g| pin_of(locked, g, want_ref, &dep.subdir).map(|l| (l.commit.clone(), l.sum)));
     let shown: Vec<String> = std::iter::once(walk.root.to_string()).chain(chain.iter().cloned()).collect();
     if let (Some(src), None, true) = (&dep.git, &pin, locked_mode()) {
         return Err(format!(
