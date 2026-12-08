@@ -34,6 +34,8 @@ pub(super) struct Index<'a> {
     /// Per variable table: is it a stdlib module's (bundled, no package
     /// identity)? Its functions carry their declarations' categories.
     stdlib_table: Vec<bool>,
+    /// Per variable table: the module's name (empty for the root program).
+    table_module: Vec<String>,
 }
 
 impl<'a> Index<'a> {
@@ -41,7 +43,8 @@ impl<'a> Index<'a> {
         let stdlib_table = std::iter::once(false)
             .chain(program.modules.iter().map(crate::pass_effect_inference::is_stdlib_module))
             .collect();
-        let mut ix = Index { fns: Vec::new(), root: HashMap::new(), in_module: HashMap::new(), toplets: Vec::new(), top_scope: Vec::new(), stdlib_table };
+        let table_module = std::iter::once(String::new()).chain(program.modules.iter().map(|m| m.name.to_string())).collect();
+        let mut ix = Index { fns: Vec::new(), root: HashMap::new(), in_module: HashMap::new(), toplets: Vec::new(), top_scope: Vec::new(), stdlib_table, table_module };
         for func in &program.functions {
             let f = ix.add(g, Some(func), func.name.to_string(), 0);
             ix.root.insert(func.name.to_string(), f);
@@ -85,6 +88,11 @@ impl<'a> Index<'a> {
     /// Is `f` a function of a stdlib module the program carries?
     pub(crate) fn is_stdlib_fn(&self, f: FnIx) -> bool {
         self.stdlib_table.get(self.fns[f].table).copied().unwrap_or(false)
+    }
+
+    /// The stdlib module whose variable table `table` is, if it is one's.
+    pub(crate) fn stdlib_module(&self, table: usize) -> Option<&str> {
+        self.stdlib_table.get(table).copied().unwrap_or(false).then(|| self.table_module[table].as_str())
     }
 
     /// The function `name` calls from variable table `table`: a sibling in
