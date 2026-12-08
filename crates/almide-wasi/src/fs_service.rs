@@ -175,6 +175,7 @@ pub fn service_wat_ext(fsp: u32, ops: &[i32], extra_arms: &str) -> String {
         ("tmpdir", b"TMPDIR"),
         ("slash_tmp", b"/tmp"),
         ("dot", b"."),
+        ("dotdot", b".."),
         ("root_escape", b"fs: path escapes root"),
         ("slash", b"/"),
         ("wasi", b"wasi"),
