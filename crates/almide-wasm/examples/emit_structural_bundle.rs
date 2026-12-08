@@ -160,7 +160,7 @@ fn produce(rel: &str, text: &str, tests: bool) -> Produced {
     use almide::wasm_route::{render_wasm_routed, route_wasm_tests, ModuleSource, RouteOptions};
     almide_wasm::witness::start_collecting();
     let routed = if tests {
-        let routed = route_wasm_tests(rel, text, &[], None, true, &|_| Ok(()))
+        let routed = route_wasm_tests(rel, text, &[], None, &|_| Ok(()))
             .unwrap_or_else(|(stage, e)| fail(&format!("{rel} does not build on the structural leg ({stage}): {e}")));
         if let Some(op) = routed.host_ops.iter().find(|op| !almide_wasm_run::wasi::P1_SERVED_OPS.contains(op)) {
             let _ = writeln!(std::io::stderr(), "{rel}: host op {op} needs the embedded host — no stock artifact to judge");
