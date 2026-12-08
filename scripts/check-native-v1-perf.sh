@@ -1,56 +1,4 @@
 #!/usr/bin/env bash
-# NATIVE v1-vs-v0 PERF GATE (#4006, the no-perf-loss rule).
-#
-# The certified native render (v1, MIR → typed Rust) replaces the standard
-# codegen (v0) one program at a time, and a program moved onto it must not run
-# slower. check-perf-ratio.sh watches a handful of benchmarks against
-# handwritten Rust; it never compared the two Almide renders, and missed a
-# `list.push` that allocated a one-element Vec per push and a swap that copied
-# the whole list twice per round (2.7x).
-#
-# What it checks: every program on proofs/native-verified-floor.txt, plus the
-# curated shape benches in research/benchmark/perf/v1-shapes/, is built twice —
-# `almide build` (v1 when the program renders certified) and
-# `almide build --no-verified` (v0) — and both binaries run under
-# `valgrind --tool=cachegrind --fair-sched=yes --cache-sim=no` (round-robin
-# threads, so a fan program's waits count the same on every run). The gated number is the ratio of
-# their total instruction counts (I refs): deterministic, and the same on any
-# runner (GitHub and GCE e2 machines expose no PMU, so `perf stat` cannot count
-# there). A program whose v0 run is under NATIVE_V1_PERF_MIN_IR instructions is
-# reported but not gated: process startup dominates it.
-#
-# Fails when v1/v0 > NATIVE_V1_PERF_MAX_RATIO (default 1.03) on a gated program
-# that proofs/native-v1-perf-ledger.txt does not list, when a listed program
-# reads above its recorded ratio, and when a listed program reads clean (its
-# row must go: the ledger only shrinks). The ledger is a DEBT list — each row
-# carries the date it was found and the plan that removes it — not an
-# allowance.
-#
-# Instruction counts miss memory locality (a change can cut instructions and
-# run slower), so every gated program at or above NATIVE_V1_PERF_TIME_IR
-# (default 20M) instructions is also timed: the min of NATIVE_V1_PERF_RUNS (9)
-# interleaved runs of each binary. A wall-time ratio above 1.10 is a WARNING
-# in the summary; it never fails the gate (shared runners are noisy).
-#
-# A shape bench that does not render certified is reported as UNCERTIFIED and
-# not compared (both builds would be v0).
-#
-# A time-bound program (proofs/native-v1-perf-time-bound.txt: its loop runs
-# until a clock has advanced, so its pass count is whatever fits in that wall
-# time) is compared PER PASS instead: the instructions inside its `main`
-# (scripts/lib/native-v1-perf-in-main.sh, each leg's empty-`main` glue taken
-# off) over the passes its row declares how to count — a syscall every pass
-# makes, counted in the same run's valgrind trace. The ratio of the two
-# per-pass costs meets the same 1.03 and the same ledger, whatever its size,
-# and is never timed (its wall time is fixed by construction). Negative
-# control: scripts/check-native-v1-perf-time-bound-negative.sh (a pass made
-# 5% dearer reads as a loss; the same binary twice does not).
-#
-# Negative control: ALMIDE_NATIVE_DRILL_NO_MOVES=1 in the environment makes
-# the v1 render keep its pre-#4006 copies (no in-place push, a clone for every
-# last-use Dup/SetLocal); with it the push_swap shape bench must read over the
-# ratio and this script exit 1 (proofs/gate-verification.toml); the nightly
-# runs that control over the shape benches alone (NATIVE_V1_PERF_ONLY_SHAPES=1).
 set -uo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
@@ -70,13 +18,12 @@ ir() {
   timeout 900 valgrind --tool=cachegrind --fair-sched=yes --cache-sim=no --cachegrind-out-file=/dev/null "$1" </dev/null 2>&1 >/dev/null \
     | awk '/I *refs:/ { gsub(",", "", $NF); print $NF }'
 }
-best_time() { # min wall seconds of one run of $1, over the caller's loop
+best_time() {
   local t
   t=$( { TIMEFORMAT=%R; time "$1" </dev/null >/dev/null 2>&1; } 2>&1 )
   echo "$t"
 }
 
-# NATIVE_V1_PERF_ONLY_SHAPES=1: the shape benches alone (the negative control's run).
 programs() {
   if [ -n "${NATIVE_V1_PERF_ONLY_SHAPES:-}" ]; then
     native_v1_perf_programs --shapes-only
@@ -93,8 +40,6 @@ while IFS=$'\t' read -r prog sc reads _why; do
   tb_sc["$prog"]="$sc"; tb_reads["$prog"]="$reads"
 done < proofs/native-v1-perf-time-bound.txt
 declare -A glue empty_calls
-# The empty program's `main` glue and syscall counts per leg, for the
-# time-bound rows (built once, on the first such row).
 time_bound_glue() {
   [ -n "${glue[v0]:-}" ] && return 0
   command -v callgrind_annotate >/dev/null || { echo "native-v1-perf: callgrind_annotate is not installed"; exit 2; }
@@ -126,8 +71,6 @@ while read -r f; do
   if ! grep -q "native: v1 trust-spine render" <<<"$log"; then
     rows+=("UNCERTIFIED $f"); continue
   fi
-  # A program the standard codegen cannot build (fuel and time programs are
-  # built on the trust spine only) has nothing to compare against.
   if ! ALMIDE_NO_VERIFIED_OK=1 timeout 600 "$ALMIDE" build "$f" --no-verified -o "$WORK/$n.v0" >/dev/null 2>&1; then
     rows+=("v1-only $f"); continue
   fi
@@ -191,8 +134,6 @@ for w in "${warns[@]}"; do echo "$w"; done
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ "${#warns[@]}" -gt 0 ]; then
   printf '%s\n' "${warns[@]}" >> "$GITHUB_STEP_SUMMARY"
 fi
-# Most certified programs run under the gating size; the few that do not, plus
-# the shape benches, are the measurement. Fewer than 5 means the scan broke.
 if [ -z "${NATIVE_V1_PERF_ONLY_SHAPES:-}" ] && [ "$gated" -lt 5 ]; then echo "native-v1-perf: only $gated gated programs — the scan is blind"; exit 1; fi
 if [ "$fail" != 0 ]; then echo "native-v1-perf: FAILED ($gated gated)"; exit 1; fi
 echo "native-v1-perf: ok ($gated gated, ${#warns[@]} wall-time warning(s))"

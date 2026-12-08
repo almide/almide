@@ -544,7 +544,7 @@ category), the native code it brings and whether that code is granted:
 ```text
 nat = path ../nat
   version: 0.1.0
-  capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, Net.fetch, Net.listen, Proc, Rand, Time
+  capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, KV, Net.fetch, Net.listen, Proc, Rand, Time
   native code: native/natval.rs; [native-deps] itoa; @extern fn `number` (src/mod.almd:2) (granted by [permissions].native)
 ```
 

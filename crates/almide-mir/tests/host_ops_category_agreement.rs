@@ -14,28 +14,13 @@ use almide_mir::host_ops::HOST_OPS;
 use almide_mir::Capability;
 use std::collections::BTreeSet;
 
-/// The capability a category leaf is counted as, `None` for a leaf the
-/// certificate has no capability for (a fan, an abort: neither is a host op
-/// row).
-fn leaf_capability(e: Effect) -> Option<Capability> {
-    Some(match e {
-        Effect::FsRead => Capability::FsRead,
-        Effect::FsWrite => Capability::FsWrite,
-        Effect::NetFetch | Effect::NetListen => Capability::Net,
-        Effect::IoStdin => Capability::Stdin,
-        // stderr rides the output capability (host_ops.rs: `io.eprint`).
-        Effect::IoStdout | Effect::IoStderr => Capability::Stdout,
-        Effect::EnvRead | Effect::EnvWrite => Capability::CliArgs,
-        Effect::Proc => Capability::Process,
-        Effect::Time => Capability::Clock,
-        Effect::Rand => Capability::Entropy,
-        Effect::Fan | Effect::Abort => return None,
-    })
-}
-
-/// The capabilities the checker's categories for `module.func` stand for.
+/// The capabilities the checker's categories for `module.func` stand for:
+/// what a manifest granting exactly those leaves declares on the certificate
+/// (`certificate::manifest_caps`), so a grant of exactly what a call reaches
+/// is a grant its certificate accepts.
 fn checker_caps(module: &str, func: &str) -> BTreeSet<Capability> {
-    stdlib_call_effect(module, func).into_iter().filter_map(leaf_capability).collect()
+    let leaves: Vec<String> = stdlib_call_effect(module, func).into_iter().map(|e: Effect| e.name().to_string()).collect();
+    almide_mir::certificate::manifest_caps(&leaves).into_iter().collect()
 }
 
 /// Every disagreement between the two tables, one line each.
@@ -81,6 +66,7 @@ fn a_row_whose_capabilities_drift_from_its_categories_is_caught() {
     let all = [
         Capability::Stdout, Capability::Entropy, Capability::CliArgs, Capability::FsRead,
         Capability::FsWrite, Capability::Clock, Capability::Stdin, Capability::Net, Capability::Process,
+        Capability::Kv,
     ];
     for (i, (m, f, caps)) in rows.iter().enumerate() {
         let extra = all.iter().copied().find(|c| !caps.contains(c)).expect("a capability the row lacks");

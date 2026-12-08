@@ -92,7 +92,7 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::create_dir_all(root.join("tests")).unwrap();
     std::fs::create_dir_all(&tmp).unwrap();
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"onecrate\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"onecrate\"\nversion = \"0.1.0\"\n\n[permissions.test]\nallow = [\"Proc\"]\nproc = []\n").unwrap();
     std::fs::write(root.join("src/shared.almd"), SHARED).unwrap();
     for (name, src) in [("a_test", A_TEST), ("b_test", B_TEST), ("c_test", C_TEST), ("d_test", D_TEST)] {
         std::fs::write(root.join("tests").join(format!("{name}.almd")), src).unwrap();

@@ -71,7 +71,7 @@ fn check_dependency_type_cell(name: &str, use_ty: &str) -> String {
     write(&dep.join("src/shadow.almd"), &format!("type {name} = {{ text: String }}\n\nfn one() -> Int = 1\n"));
     write(&dep.join("src/user.almd"), &format!("fn use_it(x: {use_ty}) -> Int = 0\n\nfn two() -> Int = 2\n"));
     write(&dep.join("src/mod.almd"), "import self.shadow\nimport self.user\n\nfn run() -> Int = shadow.one() + user.two()\n");
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&app.join("src/main.almd"), "import dep\n\neffect fn main() -> Unit = {\n  println(int.to_string(dep.run()))\n}\n");
     check(&app)
 }
@@ -81,7 +81,7 @@ fn check_dependency_type_cell(name: &str, use_ty: &str) -> String {
 fn check_entry_type_cell(name: &str, use_ty: &str) -> String {
     let root = tempfile::tempdir().expect("tempdir");
     let pkg = root.path();
-    write(&pkg.join("almide.toml"), "[package]\nname = \"one\"\nversion = \"0.1.0\"\n");
+    write(&pkg.join("almide.toml"), "[package]\nname = \"one\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&pkg.join("src/shadow.almd"), &format!("type {name} = {{ text: String }}\n\nfn one() -> Int = 1\n"));
     write(&pkg.join("src/other.almd"), "import self.shadow\n\nfn two() -> Int = shadow.one() + 1\n");
     write(
@@ -129,7 +129,7 @@ fn check_dependency_protocol_cell(proto: &str) -> String {
     );
     write(&dep.join("src/user.almd"), &format!("fn pick[T: {proto}](a: T) -> T = a\n\nfn two() -> Int = 2\n"));
     write(&dep.join("src/mod.almd"), "import self.proto\nimport self.user\n\nfn run() -> Int = proto.get() + user.two()\n");
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&app.join("src/main.almd"), "import dep\n\neffect fn main() -> Unit = {\n  println(int.to_string(dep.run()))\n}\n");
     check(&app)
 }

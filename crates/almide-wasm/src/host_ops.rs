@@ -39,7 +39,7 @@ pub enum OpCaps {
     PerOp(fn(i32) -> Option<&'static [u32]>),
 }
 
-use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, NET, PROC as CAP_PROC, STDIN, STDOUT};
+use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT};
 
 /// The first block's ops (fs.rs, fs_meta.rs).
 fn fs_core_caps(op: i32) -> Option<&'static [u32]> {
@@ -166,6 +166,10 @@ op_families! {
     UDP = 140..=145 => OpCaps::All(&[NET]);
     /// The `process.start` child (#4308): the WIT cases after `run-with`.
     PROC_CHILD = 146..=151 => OpCaps::All(&[CAP_PROC]);
+    /// `kv`'s get / put / delete / begin / commit and the test runner's
+    /// per-block reset (ADR-0020 §4, ADR-0040, #2699): the embedded host
+    /// keeps the stores; no stock artifact carries them.
+    KV = 152..=157 => OpCaps::All(&[CAP_KV]);
 }
 
 /// The call [`FS_APPEND_BYTES`] answers for: every leg's error names it,

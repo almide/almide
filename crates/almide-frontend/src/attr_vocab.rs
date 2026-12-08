@@ -44,6 +44,14 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // appended as one element, so a loop that only appends to a list it holds
     // keeps the length local (crates/almide-mir `render_native_appends`)
     "appends",
+    // What an `@intrinsic` stdlib fn does with a `Bytes` parameter (#5013):
+    // `@writes_within(b)` writes bytes of its `mut b` inside the length it
+    // has and leaves that length alone, so a loop of such calls judges
+    // copy-on-write once; `@reads_only(p, …)` only reads `p`, so a caller's
+    // block may be lent to it. Read from the bundled stdlib only
+    // (crates/almide-wasm bytes_decl.rs)
+    "writes_within",
+    "reads_only",
     // A self-hosted body names the stdlib fn it implements (crates/almide-types: `implements`)
     "implements",
     // A representation-specialized self-hosted body (`map.set_skv`) names the
@@ -73,6 +81,15 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // `http.serve`; crates/almide-frontend concurrent_reach.rs
     // `stdlib_closed_slots`). Read from the bundled stdlib only
     "instance_closed",
+    // ADR-0020 §5.5 and §5.7, the stdlib's alone (E085). An instance-closed
+    // parameter the native backends hand the runtime a FACTORY for, so each
+    // worker thread builds its own instance: the parameter and the stem of
+    // the runtime's registration hooks (crates/almide-codegen
+    // pass_instance_factory.rs; crates/almide-mir native_hof). A fn whose
+    // call is lowered to the named sibling with a record parameter's fields
+    // in its place (crates/almide-frontend lower/calls_spread_record.rs)
+    "instance_factory",
+    "spread_record",
     // A stdlib fn whose effect on process-local state a sibling fan arm could
     // read (ADR-0024 D3): a fan reaching one runs its arms sequentially
     "ordered",
@@ -81,6 +98,7 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // A stdlib fn's effect categories when they differ from its module's
     // default (ADR-0026 D2 leaves, #4155; crates/almide-ir `effect`)
     "category",
+    "halts",
     // Outside the memory-safety guarantee (#4008): `--profile critical`
     // refuses a call (E100); crates/almide-types `memory_unsafe_stdlib_fns`
     "memory_unsafe",
@@ -102,6 +120,13 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // shared-memory region's file is made in. The native guards are read off
     // these (crates/almide-codegen fs_scope.rs)
     "fs_path",
+    "env_name",
+    "net_host",
+    "net_url",
+    "placed_by",
+    "place_judge",
+    "fs_reads",
+    "fs_rooted",
     "fs_glob",
     "fs_temp",
     "fs_root",
@@ -125,6 +150,17 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "media_table",
     "media_owns",
     "script_capable",
+    // ADR-0040 (kv), read by crates/almide-frontend check/store_rules.rs: a
+    // parameter taken only as a literal store name (E123); a fn whose calls
+    // are lowered to the named sibling with the calling package first
+    // (lower/calls_caller_package.rs), so it is never named as a value
+    // (E123); a read of one key and a write of one key that does not read
+    // it, by the parameters holding the store and the key (E124). Read from
+    // the bundled stdlib only
+    "store_name",
+    "caller_package",
+    "key_read",
+    "key_overwrite",
     // Scheduling and placement
     "schedule",
     "location",

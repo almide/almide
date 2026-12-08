@@ -128,6 +128,11 @@ breaks = [
   "`@pure` is checked — a `@pure` fn that is an effect fn or an extern, or that reaches `println` / `eprintln` / `panic` / `assert*`, a stdlib call with an effect category, or an `@extern`, is E092; move that call to a caller, or remove `@pure`",
   "`[permissions].allow` counts `random` as `Rand` and `io` as `IO`, and an `@extern` fn as every category — a project whose allow list omits one of those now fails `almide build` with a capability violation; add the category it names (an extern needs all six until a bound can be declared)",
 ]
+# The reach of an existing break, not a new epoch: "an `@extern` fn as every
+# category" holds as written, and the categories are one more.
+notes = [
+  "2026-12-03, after 0.70.2 (#2699, ADR-0040): `KV`, the leaf the `kv` stores carry, is one of the categories native code counts as. A project whose `[permissions].allow` lists every capability for an `@extern` fn or an `@inline_rust` fn outside the stdlib (epoch 15) adds `\"KV\"`; the capability violation names it. No parent grants `KV`, and an absent `allow` stays unchecked",
+]
 
 [[epoch]]
 n = 9
@@ -841,6 +846,25 @@ breaks = [
   "host Rust code (a package's `native/*.rs`, or a host calling an Almide package) sees a `List` field of a program record or variant as `AlmideList<T>`, the native shared list block (ADR-0037), where it was `Vec<T>`: build such a field with `vec![..].into()`. Function parameters and returns stay `&[T]` / `Vec<T>` with copies at the boundary",
   "a stdlib call that reaches a file entry carries its `FS` leaf in `[permissions].allow` (C-460, #4825): `unix.connect` is `Net.fetch` and `FS.read`, `unix.listen` `Net.listen` and `FS.write`, `unix.shm_create` `FS.write` (it was `Net.fetch` and `Net.listen`) — a project whose allow list grants `Net` but not that leaf now fails `almide check` / `build` / `run` with a capability violation: add `FS.read` / `FS.write` (or `FS`). `fs.temp_dir` touches no entry and is `Env.read` (it was `FS.read`): add `Env.read` where only `FS` was granted",
   "an `http.serve` handler can no longer replace `X-Content-Type-Options` (C-407, owner ruling 2026-11-25): the field is the server's, as `Connection` is, so a handler's own (any case, any value) is dropped and every response carries `X-Content-Type-Options: nosniff`; a handler that wrote `nosniff` itself still says `nosniff`, in the server's spelling after the handler's other fields",
+]
+
+[[epoch]]
+n = 18
+since = "0.71.0"
+name = "a-grant-names-who-and-where"
+summary = "A permission says who it is for and where it reaches (ADR-0041, first implementation): a kind that has a place is granted with its place list, a dependency is granted in its own table and reaches nothing without one, what only the tests reach is granted to the tests, and a package's own native code is granted like any other. A project with a manifest is granted what its table writes and nothing else, and a table lists exactly what is reached. `almide grant` writes what a refusal proposes, in either direction."
+breaks = [
+  "a `[permissions]` table whose `allow` grants a kind that has a place writes that kind's place list (ADR-0041 D2): `fs` for `FS.read` / `FS.write` (`fs = [..]` for both, or `fs = { read = [..], write = [..] }`), `net` for `Net.fetch`, `env` for `Env.read` / `Env.write`, `proc` for `Proc`, `kv` for `KV`. A granted kind with no list is refused on every command with `grants a kind that has a place and writes no <key>`; every place is written `\"*\"`, none `[]`. A granted `Proc` with no `proc` list was a warning; it is this refusal now",
+  "a place the source writes as a string literal is judged by the build against the list (D9): `fs.read_text(\"/etc/hosts\")` under `fs = [\"./data\"]` is refused when it is checked, with `is not in [permissions] fs.read`, where it failed when it ran",
+  "a dependency is no longer granted by the root `[permissions].allow` (D1, D5, D11): a dependency whose reached code performs an effect needs `[permissions.of.<package>]` with that kind in `allow` and its place list, in every project, including one that writes no `[permissions]`. The refusal is `error: capability violation: dependency <name> reaches what <almide.toml> does not grant it`, and it ends with the lines to write",
+  "a package's own foreign code needs a grant as a dependency's does (D7): a project with `native/`, `[native-deps]`, an `@extern` or an `@inline_rust` of its own, and a `[permissions]` table, writes `native = [\".\"]`",
+  "a `KV` grant lists exactly the stores the package names (D16): `kv = [\"sessions\"]` for `kv.store(\"sessions\")`, `kv = []` for a package that only uses a store it is handed. A store the list lacks and a name the package does not use are both refused, and `\"*\"` is not read in `kv`",
+  "under a place list that is judged in the program — a dependency's `fs`, `net` or `env` list, the program's `net` or `env` list, and every list of a `--target wasm` build — a place-taking stdlib function cannot be passed as a value (`list.map(paths, fs.read_text)`: write `(p) => fs.read_text(p)`), and a call whose result is not a `Result`, an `Option` or a `Bool` cannot be made, because neither can report a refusal",
+  "a url handed to `http` under a `net` list is read only in the form `scheme://host[:port]/…` with no user part (D9): `http://user@host/`, a url with no `//`, or one with a `\\` in its authority is an `err` before anything is sent",
+  "the capability refusal's first line is `error: capability violation: the program reaches what [permissions] does not allow` (or `dependency <name> reaches what …`), one per package, where it was `error: capability violation in <function>`, one per function: a tool that reads the old line reads the new one",
+  "a package whose declared name is a stdlib module's is judged as itself (#5044): `import self as fs` in a package named `fs` binds that package, and its functions are charged what their bodies do instead of the stdlib module's categories",
+  "a project that has an `almide.toml` and writes no `[permissions].allow` is granted nothing (ADR-0041 D12): a program that prints, reads a file or reaches any other kind is refused on every command with `<leaf> is not in [permissions].allow` until the table lists it, where an absent key left the program's own code unchecked. `almide grant` writes the table, `almide init` writes it for the program it creates, and a single file with no manifest is not judged",
+  "a table lists exactly the kinds that are reached (ADR-0041 D14): a kind in `[permissions].allow` that the program does not reach, in a dependency's table that the program and its tests do not reach in that dependency, or in `[permissions.test].allow` that no test reaches (or that `allow` already holds for the program), is refused on every command with `<leaf> is in [<table>].allow and … so remove it`; a parent (`FS`, `IO`, `Net`, `Env`) is refused when one of its leaves is not reached; a place list whose kind is not granted is refused with it; a kind only tests reach moves to `[permissions.test]`. The refusal ends with the table as it should read, and `almide grant` removes as it adds",
 ]
 
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them

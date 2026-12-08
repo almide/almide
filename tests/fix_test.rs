@@ -679,11 +679,11 @@ fn dep_project(name: &str, common_src: &str, main: &str) -> std::path::PathBuf {
     let (dep, app) = (root.join("dep"), root.join("app"));
     std::fs::create_dir_all(dep.join("src")).unwrap();
     std::fs::create_dir_all(&app).unwrap();
-    std::fs::write(dep.join("almide.toml"), "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dep.join("almide.toml"), "[package]\nname = \"deplib\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dep.join("src").join("common.almd"), common_src).unwrap();
     std::fs::write(
         app.join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndeplib = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     std::fs::write(app.join("main.almd"), main).unwrap();
@@ -837,7 +837,7 @@ fn self_alias_project(label: &str, main: &str) -> std::path::PathBuf {
     write("dep/src/mod.almd", "pub fn twice(n: Int) -> Int = n * 2\n");
     write(
         "app/almide.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write("app/src/table.almd", "pub let CODES = \"0123\"\n");
     write("app/src/other.almd", "pub let NAME = \"other\"\n");
@@ -919,4 +919,16 @@ fn fix_deletes_the_lines_of_adjacent_unused_imports() {
     assert_eq!(after, "fn main() -> Unit = println(\"hi\")\n");
     let fmt = Command::new(almide()).args(["fmt", "--check", "main.almd"]).current_dir(td.path()).output().unwrap();
     assert!(fmt.status.success(), "fmt --check fails after fix:\n{}{}\n{after}", String::from_utf8_lossy(&fmt.stdout), String::from_utf8_lossy(&fmt.stderr));
+}
+
+#[test]
+fn fix_keeps_every_comment_when_a_rewrite_would_reprint_the_file() {
+    let src = "fn g(x: Int) -> Int =\n  // why the body is x\n  // and a second line\n  x\n\nfn k(x: Option[Int]) -> Int = x |> option.unwrap_or(0)\n\nfn s(a: Int?, b: Int?) -> Int = a ?? 0 - b ?? 0\n";
+    let path = write_tmp("fix_keeps_comments.almd", src);
+    let out = Command::new(almide()).args(["fix", &path]).output().unwrap();
+    let after = std::fs::read_to_string(&path).unwrap();
+    for comment in ["// why the body is x", "// and a second line"] {
+        assert!(after.contains(comment), "fix dropped `{comment}`:\n{after}\nstderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    }
+    assert!(after.contains("(a ?? 0) - (b ?? 0)"), "the dialect-16 regrouping was not applied:\n{after}");
 }

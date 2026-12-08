@@ -53,7 +53,7 @@ fn scratch(name: &str) -> PathBuf {
     write(root.join("deps/c/src/mod.almd"), "import d\n\nfn from_c() -> String = \"C+\" + d.shared()\n");
     write(
         root.join("app/almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nb = { path = \"../deps/b\" }\nc = { path = \"../deps/c\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nb = { path = \"../deps/b\" }\nc = { path = \"../deps/c\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(
         root.join("app/src/main.almd"),

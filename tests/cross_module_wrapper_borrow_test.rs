@@ -53,7 +53,7 @@ fn emitted_package() -> String {
     let tmp = tempfile::Builder::new().prefix("almide-xmod-borrow-").tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"xmod\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"xmod\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dir.join("src/other.almd"), OTHER).unwrap();
     std::fs::write(dir.join("src/main.almd"), MAIN).unwrap();
     let output = Command::new(almide_bin())

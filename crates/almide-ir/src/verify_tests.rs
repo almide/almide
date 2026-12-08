@@ -225,6 +225,7 @@ mod tests {
             modules: vec![IrModule {
                 name: "mymod".into(),
                 versioned_name: None,
+                package: None,
                 type_decls: vec![],
                 functions: vec![make_fn("helper", mod_body)],
                 top_lets: vec![],
@@ -472,6 +473,7 @@ mod tests {
             modules: vec![IrModule {
                 name: "mymod".into(),
                 versioned_name: None,
+                package: None,
                 type_decls: vec![],
                 functions: vec![mod_fn],
                 top_lets: vec![],
@@ -511,6 +513,7 @@ mod tests {
             modules: vec![IrModule {
                 name: "mymod".into(),
                 versioned_name: None,
+                package: None,
                 type_decls: vec![],
                 functions: vec![mod_fn],
                 top_lets: vec![],

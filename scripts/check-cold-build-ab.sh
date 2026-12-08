@@ -1,36 +1,4 @@
 #!/usr/bin/env bash
-# Cold native build: a same-runner A/B against the latest release (#3829).
-#
-# A cold `almide build` of a program pays for the runtime rlib (`almide_rt`,
-# compiled once per compiler + toolchain into `<temp>/almide-rtlib-<key>`) and
-# then for the program itself. The build-speed ledger
-# (docs/benchmarks/build-speed.txt) is stamped by hand on one machine class, so
-# nothing re-measured it between 0.59.1 and 0.68: the cold row went from 635 ms
-# to 4.8 s unseen. Most of that was `almide clean` starting to empty the rlib
-# dirs (8cddfe4d6, so the bench's "cold" began to include the runtime build);
-# the rest was the runtime build itself growing 41% with the runtime source.
-#
-# The verdict here does not depend on the machine: both binaries build the
-# same program on this runner, interleaved, min of runs, each run in a fresh
-# empty TMPDIR — so every run is cold by construction (no almide-run cache, no
-# rlib) and the user's own caches are never touched. Fails when this tree's
-# cold build is slower than the baseline's by more than the band.
-#
-# Two programs, one per native build path:
-#   - examples/lisp.almd takes the runtime-rlib fast path. A cold build must
-#     leave exactly ONE `almide-rtlib-*` dir: a key that drifts within a build
-#     would compile the runtime twice and could still pass a loose band.
-#   - scripts/lib/cold-build-matrix.almd calls the matrix runtime, so it never
-#     takes the fast path: its cold build is a cargo build of the inlined
-#     runtime, and it must leave NO rlib dir (a matrix program that started
-#     compiling the shared rlib too would pay for both).
-#
-#   ALMIDE_BIN=target/release/almide COLD_BUILD_BASELINE_BIN=/path/to/release/almide \
-#     bash scripts/check-cold-build-ab.sh
-#
-#   env: COLD_BUILD_TARGETS ("examples/lisp.almd:1 scripts/lib/cold-build-matrix.almd:0",
-#        each <program>:<rlib dirs one cold build leaves>)
-#        COLD_BUILD_ROUNDS (3)  COLD_BUILD_BAND_PCT (30)
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.." || exit 2
@@ -40,13 +8,10 @@ TARGETS="${COLD_BUILD_TARGETS:-examples/lisp.almd:1 scripts/lib/cold-build-matri
 ROUNDS="${COLD_BUILD_ROUNDS:-3}"
 BAND="${COLD_BUILD_BAND_PCT:-30}"
 [ -x "$BIN" ] || { echo "::error::cold-build: ALMIDE_BIN not executable: $BIN"; exit 2; }
-# No baseline, no verdict — and a gate that quietly turns informational is the
-# hole #2143 closed, so a missing baseline is a failure, not a skip.
 [ -n "$BASE" ] && [ -x "$BASE" ] || { echo "::error::cold-build: COLD_BUILD_BASELINE_BIN not executable: '${BASE}' (the latest release binary)"; exit 2; }
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
-# One cold build of $2 in a fresh TMPDIR; prints "<ms> <rlib dirs>", or FAIL.
 cold_build() {
   local bin="$1" target="$2" tmp
   tmp="$(mktemp -d "$SCRATCH/run.XXXXXX")"
@@ -67,11 +32,6 @@ PY
 
 echo "cold-build: tree $("$BIN" --version) vs baseline $("$BASE" --version), $ROUNDS interleaved rounds, band ${BAND}%"
 
-# The program the baseline builds. While an unshipped dialect epoch renames
-# stdlib functions, the tree's copy of a target may use spellings the latest
-# release does not know yet. The baseline then builds the release's OWN copy
-# of the target, taken from the release's tag, so the A/B still compares one
-# program per build path. A target the release has no copy of fails, as before.
 base_tag="v$("$BASE" --version | awk '{print $2}')"
 baseline_target() {
   local target="$1" copy="$SCRATCH/baseline-src/$1"

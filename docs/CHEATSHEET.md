@@ -47,6 +47,29 @@ import self.classifier as cls                   // alias
 
 A dependency that brings native code (`native/`, `[native-deps]`, `@extern`) builds only when the root `almide.toml` grants it in `[permissions] native`: a bare name (`"nat"`) grants your own `[dependencies]` entry of that name; a package pulled in by another dependency is granted by its git source or directory (`"https://github.com/alice/fastmath"`, `"../vendor/nat"`) — copy the entry the refusal's hint prints.
 
+**Permissions (`almide.toml`).** A project that has an `almide.toml` and writes no `[permissions]` table is granted nothing: printing a line needs `allow = ["IO.stdout"]`. `allow` lists exactly the kinds the program reaches: a kind nothing reaches is refused until it is removed, and a place list is removed with its kind. A build refused with `error: capability violation: …` ends with the table as it should read; copy it, or let `almide grant` write it (review the diff). The shape:
+
+```toml
+[permissions]
+allow = ["IO.stdout", "FS.read", "Net.fetch", "Env.read"]  # kinds
+fs    = { read = ["./data"] }      # a kind that has a place lists it: fs / net / env / proc / kv
+net   = ["api.example.com:443"]    # "*" is every place, [] none; a missing list is refused
+env   = ["HOME"]
+
+[permissions.of.fetcher]           # a dependency reaches nothing without its own table
+allow = ["Net.fetch"]
+net   = ["api.example.com:443"]
+
+[permissions.test]                 # what only the tests reach (same keys)
+allow = ["FS.write"]
+fs    = { write = ["./tmp"] }
+
+[permissions.except]               # refused though a list allows it: fs / net / env
+net = ["169.254.169.254"]
+```
+
+A place outside a list fails as the call's own `err(…)` / `none` / `false` (or at build, for a literal). Under a place list write `(p) => fs.read_text(p)`, not the bare `fs.read_text`, where a function is passed as a value. `kv` lists exactly the stores the package names (`kv = ["sessions"]`, never `"*"`). A package's own native code is `native = ["."]`.
+
 ## Types
 ```
 type Name = { field: Type, ... }                     // record
@@ -1346,6 +1369,82 @@ effect fn main() -> Unit = {
   println(if input.password == secret.new("hunter2") then "ok" else "denied")
 }
 ```
+
+## A server and its state: `http.serve` + `kv`
+
+`http.serve(port, app)` runs the handler for many requests **at once**:
+natively up to 64, each on its own worker with its own instance of `app`; on
+`almide run --target wasm` one at a time, with the same answers. So requests
+share nothing in memory:
+
+- the app reads top-level items only — a local of `main` is E095;
+- a handler reaches no top-level `var` — E008;
+- what outlives a request lives in a **`kv` store**: `let s = kv.store("name")`
+  at top level (the name is a string literal, E123), and every read and write
+  is an effect call that takes `!`.
+
+```almide check
+import http
+import kv
+
+let counts = kv.store("counts")
+
+effect fn hit(req: HttpRequest) -> HttpResponse = {
+  let n = kv.incr(counts, "hits", 1)!
+  http.response(200, "n=${n}")
+}
+
+let app = http.router([http.route("GET /hit", hit)])
+
+effect fn main() -> Unit = http.serve(8080, app!)!
+
+test "two hits count to two" {
+  let h = app!
+  let _ = h(http.new_request("GET", "/hit", "", []))!
+  let r = h(http.new_request("GET", "/hit", "", []))!
+  assert_eq(http.body(r), "n=2")
+}
+```
+
+| To do this | Write |
+|---|---|
+| read | `kv.get(s, k)!` → `String?` |
+| write, whatever is there | `kv.set(s, k, v)!` |
+| count | `kv.incr(s, k, 1)!` → the new count |
+| change a value by what it holds | `kv.update(s, k, (cur) => some(...))!` — `cur` is `String?`; returning `none` removes the key |
+| store only if absent | `kv.update(s, k, (cur) => some(cur ?? v))!` |
+| read once and remove | `kv.take(s, k)!` |
+| remove | `kv.delete(s, k)!` |
+
+**Never `kv.get` then `kv.set` the same key** (E124): another request writes in
+between. `update`, `incr` and `take` are one step, so 64 requests each calling
+`kv.incr(s, k, 1)` end at exactly 64. Values are `String`s. A store holds up to
+65536 keys and 64 MiB unless `kv.store_with_limits(name, { ...kv.limits(),
+max_keys: 1000, ttl_ms: 60000 })` says otherwise, and a write past a limit is
+an `err` that changes nothing. Tokens go in `kv.secrets(name)`
+(`kv.set_secret` / `kv.get_secret`; the values are `Secret[String]`). Each
+`test` block starts with every store empty. A store lives as long as the
+process; `almide build --target wasm` refuses a program that uses one (E081) —
+run it natively or with `almide run --target wasm`.
+
+`http.serve` listens on every interface (`0.0.0.0`), reads at most 1 MiB of
+body (`413` beyond it), answers `503` at 30 s and runs up to 64 handlers at
+once. `http.serve_with_limits` changes those:
+
+```almide check
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, "hello ${http.path(req)}")
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), host: "127.0.0.1", max_body_bytes: 65536 }
+  http.serve_with_limits(8080, hello, limits)!
+}
+```
+
+`host` is an IP address (`"127.0.0.1"`: this machine only), never a name: a
+`host` such as `"localhost"` stops the program before it serves. The other two
+fields are `max_in_flight` and `request_timeout_ms`.
 
 ## Verifying a webhook signature (HMAC)
 

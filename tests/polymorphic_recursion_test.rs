@@ -171,7 +171,7 @@ fn module_fns_are_judged_the_same() {
     let dir = std::env::temp_dir().join(format!("almide-polyrec-{}-module", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"modp\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"modp\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     let main = dir.join("src/main.almd");
     std::fs::write(&main, "import self.util\n\neffect fn main() -> Unit = {\n  println(int.to_string(util.alt(1, \"x\", 5)))\n}\n").unwrap();
     let util = dir.join("src/util.almd");

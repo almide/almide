@@ -88,6 +88,7 @@ pub(crate) struct Emitter<'a> {
     /// The window an enclosing unit `if` just tested (bytes_rw.rs
     /// `proven_room`): (buffer var, position var, width), taken by the set.
     pub(crate) room_proven: Option<(VarId, VarId, i64)>,
+    pub(crate) room_held: Option<(VarId, VarId, i64)>,
     /// The frame variable a top-level `${part}` reads (set by
     /// `lower_interp_part`, taken by `emit_display_value`): a declared repr
     /// that owns its param takes a share of it, recorded on that variable.
@@ -195,6 +196,7 @@ pub(crate) struct Emitter<'a> {
     /// count is cached — the block ADDRESS is re-read every time, so a COW
     /// copy under an element store stays correct.
     pub(crate) hoisted_counts: HashMap<VarId, u32>,
+    pub(crate) room_limits: HashMap<(VarId, u8), u32>,
     /// #2150: VarId → the i32 flag a loop cleared before entry for a list
     /// it reaches only through element reads and stores (cow_hoist.rs). A
     /// store judges copy-on-write only while the flag is clear, then sets it.
@@ -202,12 +204,14 @@ pub(crate) struct Emitter<'a> {
     /// #2980: lists a counting loop judged copy-on-write in its preheader
     /// (cow_hoist.rs, the pre-judge) — their stores inside it skip the judge.
     pub(crate) cow_prejudged: HashSet<VarId>,
+    pub(crate) judged_global: Option<VarId>,
     /// #3345: bounds facts (bounds_facts.rs; `None` = off), payload pointers (payload_ptr.rs).
     pub(crate) bounds_facts: Option<Vec<(VarId, VarId, i64)>>,
     pub(crate) payload_ptrs: HashMap<VarId, u32>,
     /// #4611: integer range facts (int_range.rs) — `Int` locals' known
     /// intervals where the code being lowered runs.
     pub(crate) int_ranges: HashMap<VarId, crate::int_range::Range>,
+    pub(crate) len_floors: HashMap<VarId, i64>,
     /// #4611: the entry ranges a `while` statement hands its loop, keyed
     /// by the address of the loop's condition (int_range.rs).
     pub(crate) loop_entry_ranges: Option<(usize, HashMap<VarId, crate::int_range::Range>)>,
@@ -317,7 +321,7 @@ impl Emitter<'_> {
         let known = list_var.is_some_and(|id| self.bounds_known(id, index));
         let elem = match self.lower(object, None)? {
             SliceTy::List(h) => self.types.el(h),
-            crate::bytes::BYTES => return self.lower_bytes_index(index),
+            crate::bytes::BYTES => return self.lower_bytes_index(index, hoisted),
             other => return Err(EmitError::Unsupported(format!("index-of:{other:?}"))),
         };
         let stride = elem.slot_size();
@@ -629,7 +633,11 @@ impl Emitter<'_> {
                 self.lower_block_stmts(stmts, expr.as_deref())?;
                 let Some(t) = expr else { return unsup("expr:Block-no-tail") };
                 self.in_tail = tail;
-                self.lower(t, want)?
+                let outer = self.judged_global;
+                self.judged_global = self.judged_after(stmts.last(), t).or(outer);
+                let got = self.lower(t, want);
+                self.judged_global = outer;
+                got?
             }
             IrExprKind::If { .. } | IrExprKind::Match { .. } => {
                 self.lower_control(e, want, tail)?

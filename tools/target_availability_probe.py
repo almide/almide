@@ -137,6 +137,10 @@ NOMINAL = {
     "Deque": ("deque.from_list([{0}])", "deque.from_list", None),
     "Heap": ("heap.from_list([{0}])", "heap.from_list", None),
     "ProcessChild": ('process.start(process.ProcessCommand { cmd: "true", args: [] })!', "process.start", "process"),
+    # ADR-0040: a store handle is opaque; only `kv.store` / `kv.secrets`
+    # (a literal name, E123) make one.
+    "KvStore": ('kv.store("probe")', "kv.store", "kv"),
+    "KvSecrets": ('kv.secrets("probe")', "kv.secrets", "kv"),
     # ADR-0031: a writable Region is a fresh allocation; only `ffi.alloc`
     # (and the read-only `ffi.region` over a Bytes) makes one.
     "Region": ("ffi.alloc(8)!", "ffi.alloc", "ffi"),

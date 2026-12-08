@@ -1093,6 +1093,8 @@ fn contains(b: Bytes, needle: Bytes) -> Bool = _
 
 /// Copies len bytes of src into b; clamped to fit.
 @intrinsic("almide_rt_bytes_copy_from")
+@writes_within(b)
+@reads_only(src)
 fn copy_from(mut b: Bytes, src: Bytes, dst_off: Int, src_off: Int, len: Int) -> Unit = _
 
 /// True if b ends with suffix, or suffix is empty.
@@ -1105,6 +1107,7 @@ fn is_eof(b: Bytes, pos: Int) -> Bool = _
 
 /// Sets every byte to x's low 8 bits in place.
 @intrinsic("almide_rt_bytes_fill")
+@writes_within(b)
 fn fill(mut b: Bytes, x: Int) -> Unit = _
 
 /// xs as bytes, low 8 bits each; -1 becomes 255.
@@ -1138,6 +1141,7 @@ fn is_valid_utf8(b: Bytes) -> Bool = _
 
 /// Byte count; 0 for an empty buffer.
 @intrinsic("almide_rt_bytes_len")
+@reads_only(b)
 fn len(b: Bytes) -> Int = _
 
 /// f applied per byte; results cut to low 8 bits.
@@ -1164,6 +1168,7 @@ fn push(mut b: Bytes, x: Int) -> Unit = _
 
 /// Copies src_start..src_end to dst; no-op if it won't fit.
 @intrinsic("almide_rt_bytes_copy_within")
+@writes_within(b)
 fn copy_within(mut b: Bytes, src_start: Int, src_end: Int, dst: Int) -> Unit = _
 
 /// Byte at pos != 0; false if out of range.
@@ -5353,6 +5358,7 @@ effect fn args() -> List[String] = _
 
 /// Value of name, or none if unset.
 @intrinsic("almide_rt_env_get")
+@env_name(name)
 effect fn get(name: String) -> String? = _
 
 
@@ -5395,6 +5401,7 @@ local fn __set_refusal(name: String, value: String) -> String? =
 @ordered
 @intrinsic("almide_rt_env___set")
 @category("Env.write")
+@env_name(name)
 effect fn __set(name: String, value: String) -> Unit = _
 
 /// Removes name for this process and later spawns; ok if unset; err if name is empty or holds `=` or NUL.
@@ -5410,7 +5417,37 @@ effect fn remove(name: String) -> Result[Unit, String] = match __set_refusal(nam
 
 /// Every environment variable of this process, keyed and ordered by name.
 /// Holds secrets as plain values: read a credential by name with `env.secret` instead.
+@placed_by(__place_vars)
 effect fn vars() -> Map[String, String] = __vars_of(__environ())
+
+effect fn __place_vars(grant: String) -> Map[String, String] = __vars_of(__place_kept(grant, __environ()))
+
+effect fn __place_environ(grant: String) -> List[String] = __place_kept(grant, __environ())
+
+local fn __place_kept(grant: String, entries: List[String]) -> List[String] = entries |> list.filter((entry) => __place_refusal(grant, "env.vars", __vars_step(entry).0) == "")
+
+@category
+fn __place_refusal(grant: String, call: String, name: String) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let shown = call + "(\"" + string.__err_text(name) + "\"): `" + string.__err_text(name) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", name) then shown + " is excepted by [permissions.except] env"
+  else if not __place_admitted(list.get(sections, 1) ?? "", name) then shown + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] env"
+  else if not __place_admitted(list.get(sections, 0) ?? "", name) then shown + " is not in [permissions] env"
+  else ""
+}
+
+local fn __place_admitted(listed: String, name: String) -> Bool = listed == "*" or __place_listed(
+  listed,
+  name,
+)
+
+local fn __place_listed(listed: String, name: String) -> Bool = listed != "" and (string.split(
+  listed,
+  "\u{1f}",
+) |> list.contains(name))
 
 
 local fn __vars_of(entries: List[String]) -> Map[String, String] = entries |> list.filter((entry) => string.contains(entry, "=")) |> list.map(__vars_step) |> list.sort_by(__vars_name) |> map.from_list |> map.filter(__vars_kept)
@@ -5434,6 +5471,7 @@ local fn __vars_kept(entry: (String, String)) -> Bool = entry.1 != "\u{0}"
 
 
 @intrinsic("almide_rt_env___environ")
+@placed_by(__place_environ)
 effect fn __environ() -> List[String] = _
 
 /// Absolute current directory; err if unreadable.
@@ -6014,10 +6052,23 @@ fn ffi_address(b: Bytes) -> Handle = {
   if prim.load32(h + 4) == 0 then prim.int_to_ptr(0) else prim.int_to_ptr(h + 12)
 }
 
-fn __ffi_copy(dst: Int, src: Int, n: Int, i: Int) -> Int = if i >= n then 0
-else {
-  prim.store8(dst + i, prim.load8(src + i))
-  __ffi_copy(dst, src, n, i + 1)
+fn __ffi_copy(dst: Int, src: Int, n: Int) -> Unit = {
+  var i = 0
+  while i + 32 <= n {
+    prim.store64(dst + i, prim.load64(src + i))
+    prim.store64(dst + i + 8, prim.load64(src + i + 8))
+    prim.store64(dst + i + 16, prim.load64(src + i + 16))
+    prim.store64(dst + i + 24, prim.load64(src + i + 24))
+    i = i + 32
+  }
+  while i + 8 <= n {
+    prim.store64(dst + i, prim.load64(src + i))
+    i = i + 8
+  }
+  while i < n {
+    prim.store8(dst + i, prim.load8(src + i))
+    i = i + 1
+  }
 }
 
 @implements("ffi.__load")
@@ -6027,7 +6078,7 @@ fn ffi_load(base: Handle, off: Int, n: Int) -> Bytes = {
   else {
     let out = prim.alloc_bytes(n)
     let oh = prim.handle(out)
-    let _c = __ffi_copy(oh + 12, src + off, n, 0)
+    __ffi_copy(oh + 12, src + off, n)
     out
   }
 }
@@ -6037,8 +6088,7 @@ fn ffi_store(base: Handle, off: Int, b: Bytes) -> Unit = {
   let dst = prim.ptr_to_int(base)
   let h = prim.handle(b)
   let n = if dst == 0 then 0 else prim.load32(h + 4)
-  let _c = __ffi_copy(dst + off, h + 12, n, 0)
-  ()
+  __ffi_copy(dst + off, h + 12, n)
 }
 "#;
 pub const SRC_FLOAT: &str = r#"
@@ -7719,6 +7769,8 @@ pub const SRC_FS: &str = r#"
 
 
 
+import env
+
 /// Path metadata; modified is Unix seconds.
 type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
 
@@ -7906,6 +7958,7 @@ effect fn is_file(path: String) -> Bool = _
 @ordered
 @intrinsic("almide_rt_fs_copy")
 @fs_path(src, dst)
+@fs_reads(src)
 @category("FS.read", "FS.write")
 effect fn copy(src: String, dst: String) -> Result[Unit, String] = _
 
@@ -8055,12 +8108,14 @@ effect fn __root_write_text(at: String, content: String) -> Result[Unit, String]
 effect fn __root_remove(at: String) -> Result[Unit, String] = _
 
 /// read_text of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_read_text(root: FsRoot, path: String) -> Result[String, String] = __root_answer(
   __root_read_text(__root_at(root, path)!),
   path,
 )
 
 /// read_bytes of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_read_bytes(root: FsRoot, path: String) -> Result[Bytes, String] = __root_answer(
   __root_read_bytes(__root_at(root, path)!),
   path,
@@ -8069,18 +8124,21 @@ effect fn root_read_bytes(root: FsRoot, path: String) -> Result[Bytes, String] =
 /// write of content to path inside root; err if it escapes.
 @ordered
 @category("FS.write")
+@fs_rooted(root, path)
 effect fn root_write_text(root: FsRoot, path: String, content: String) -> Result[Unit, String] = __root_answer(
   __root_write_text(__root_at(root, path)!, content),
   path,
 )
 
 /// list_dir of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_list_dir(root: FsRoot, path: String) -> Result[List[String], String] = __root_answer(
   __root_list_dir(__root_at(root, path)!),
   path,
 )
 
 /// exists of path inside root; err if it escapes.
+@fs_rooted(root, path)
 effect fn root_exists(root: FsRoot, path: String) -> Result[Bool, String] = match __root_answer(
   __root_exists(__root_at(root, path)!),
   path,
@@ -8092,10 +8150,225 @@ effect fn root_exists(root: FsRoot, path: String) -> Result[Bool, String] = matc
 /// remove of path inside root; err if it escapes.
 @ordered
 @category("FS.write")
+@fs_rooted(root, path)
 effect fn root_remove(root: FsRoot, path: String) -> Result[Unit, String] = __root_answer(
   __root_remove(__root_at(root, path)!),
   path,
 )
+
+@place_judge(fs_path)
+@category("FS.read")
+local effect fn __place_refusal(grant: String, call: String, path: String) -> String = __place_judged(
+  grant,
+  call,
+  path,
+  path,
+  ["."],
+)!
+
+@place_judge(fs_path, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_cwd(grant: String, call: String, path: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  path,
+  path,
+)!
+
+@place_judge(fs_glob)
+@category("FS.read")
+local effect fn __place_refusal_glob(grant: String, call: String, pattern: String) -> String = __place_judged(
+  grant,
+  call,
+  pattern,
+  __place_glob_base(pattern),
+  ["."],
+)!
+
+@place_judge(fs_glob, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_glob_cwd(grant: String, call: String, pattern: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  pattern,
+  __place_glob_base(pattern),
+)!
+
+@place_judge(fs_temp)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_temp(grant: String, call: String, prefix: String) -> String = {
+  let made = fs.temp_dir() + "/" + prefix
+  __place_judged(grant, call, made, made, ["."])!
+}
+
+@place_judge(fs_temp, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_temp_cwd(grant: String, call: String, prefix: String) -> String = {
+  let made = fs.temp_dir() + "/" + prefix
+  __place_judged_cwd(grant, call, made, made)!
+}
+
+@place_judge(fs_rooted, pair)
+@category("FS.read")
+local effect fn __place_refusal_rooted(grant: String, call: String, root: FsRoot, path: String) -> String = match __root_segments(path) {
+  none => "",
+  some(segs) => __place_judged(grant, call, path, list.join([__root_dir(root)] + segs, "/"), ["."])!,
+}
+
+@place_judge(fs_rooted, pair, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_rooted_cwd(grant: String, call: String, root: FsRoot, path: String) -> String = match __root_segments(path) {
+  none => "",
+  some(segs) => __place_judged_cwd(grant, call, path, list.join([__root_dir(root)] + segs, "/"))!,
+}
+
+@place_judge(fs_root)
+@category("FS.read")
+local effect fn __place_refusal_root_at(grant: String, call: String, at: String) -> String = __place_judged(
+  grant,
+  call,
+  __place_root_shown(at),
+  __place_root_path(at),
+  ["."],
+)!
+
+@place_judge(fs_root, cwd)
+@category("FS.read", "Env.read")
+local effect fn __place_refusal_root_at_cwd(grant: String, call: String, at: String) -> String = __place_judged_cwd(
+  grant,
+  call,
+  __place_root_shown(at),
+  __place_root_path(at),
+)!
+
+local fn __place_root_shown(at: String) -> String = list.get(string.split(at, "\u{0}"), 1) ?? ""
+
+local fn __place_root_path(at: String) -> String = {
+  let parts = string.split(at, "\u{0}")
+  let dir = list.get(parts, 0) ?? ""
+  let rel = list.get(parts, 1) ?? ""
+  if rel == "" then dir else dir + "/" + rel
+}
+
+local fn __place_head(call: String, shown: String) -> String = call + "(\"" + shown + "\"): `" + shown + "` "
+
+local fn __place_glob_base(pattern: String) -> String = {
+  let plain = string.split(pattern, "/") |> list.take_while((seg) => not (string.contains(seg, "*") or string.contains(seg, "?") or string.contains(seg, "[")))
+  let base = list.join(plain, "/")
+  if base != "" then base
+  else if string.starts_with(pattern, "/") then "/"
+  else "."
+}
+
+@category("FS.read", "Env.read")
+local effect fn __place_judged_cwd(grant: String, call: String, shown: String, path: String) -> String = match env.cwd() {
+  err(_) => __place_head(call, shown) + "cannot be placed: the working directory cannot be read",
+  ok(cwd) => if string.starts_with(cwd, "/") and not string.contains(cwd, "\\") then __place_judged(
+    grant,
+    call,
+    shown,
+    path,
+    ["/"] + __place_names(cwd),
+  )!
+  else __place_head(call, shown) + "cannot be placed: the working directory is not written with `/`",
+}
+
+@category("FS.read")
+local effect fn __place_judged(grant: String, call: String, shown: String, path: String, base: List[String]) -> String = {
+  let parts = string.split(grant, "\u{1e}")
+  let head = __place_head(call, shown)
+  let kind = list.get(parts, 4) ?? "fs"
+  match __place_of(base, path) {
+    err(why) => head + why,
+    ok(at) => {
+      let own = __place_side(
+        head,
+        "[" + (list.get(parts, 3) ?? "permissions") + "] " + kind,
+        list.get(parts, 1) ?? "*",
+        base,
+        at,
+      )!
+      if own != "" then own
+      else __place_side(head, "[permissions] " + kind, list.get(parts, 0) ?? "*", base, at)!
+    },
+  }
+}
+
+local fn __place_of(base: List[String], path: String) -> Result[List[String], String] =
+  if string.contains(path, "\\") or string.contains(path, "\u{0}") then err("holds a character that is not read as part of a path here")
+  else if __place_steps_back(string.split(path, "/")) then err("holds a `..` after a name, which is not read here")
+  else ok(__place_entry(base, path))
+
+local fn __place_entry(base: List[String], path: String) -> List[String] = {
+  let from: List[String] = if string.starts_with(path, "/") then ["/"]
+  else base
+  __place_stack(from, string.split(path, "/"))
+}
+
+local fn __place_text(names: List[String]) -> String = match list.get(names, 0) ?? "." {
+  "/" => "/" + list.join(list.drop(names, 1), "/"),
+  _ => list.join(names, "/"),
+}
+
+local fn __place_names(path: String) -> List[String] = string.split(path, "/") |> list.filter((seg) => seg != "")
+
+local fn __place_steps_back(segs: List[String]) -> Bool = {
+  let state = segs |> list.fold(
+    0,
+    (seen, seg) => match seg {
+      "" => seen,
+      "." => seen,
+      ".." => if seen == 0 then 0 else 2,
+      _ => if seen == 2 then 2 else 1,
+    },
+  )
+  state == 2
+}
+
+local fn __place_stack(base: List[String], segs: List[String]) -> List[String] = {
+  var stack = base
+  for seg in segs {
+    match seg {
+      "" => (),
+      "." => (),
+      ".." => {
+        stack = __place_up(stack)
+      },
+      _ => list.push(stack, seg),
+    }
+  }
+  stack
+}
+
+local fn __place_up(stack: List[String]) -> List[String] =
+  if list.len(stack) > 1 then list.take(stack, list.len(stack) - 1)
+  else match list.get(stack, 0) ?? "/" {
+    "/" => stack,
+    "." => [".."],
+    above => [above + "/.."],
+  }
+
+@category("FS.read")
+local effect fn __place_side(head: String, table: String, items: String, base: List[String], at: List[String]) -> String =
+  if items == "*" then ""
+  else {
+    let dirs = string.split(items, "\u{1f}") |> list.filter((entry) => entry != "") |> list.map((entry) => __place_entry(base, entry))
+    match dirs |> list.find((dir) => list.take(at, list.len(dir)) == dir) {
+      none => head + "is not in " + table,
+      some(dir) => {
+        let link = __place_link(at, list.len(dir))!
+        if link == "" then "" else head + "passes the link `" + link + "`, which is not followed under " + table
+      },
+    }
+  }
+
+@category("FS.read")
+local effect fn __place_link(names: List[String], k: Int) -> Result[String, String] = {
+  let here = __place_text(list.take(names, k))
+  if k > 1 and fs.is_symlink(here) then ok(here)
+  else if k >= list.len(names) or not fs.exists(here) then ok("")
+  else __place_link(names, k + 1)
+}
 "#;
 pub const SRC_FS_APPEND: &str = r#"
 
@@ -10355,7 +10628,7 @@ fn __safe_html_media_type(h: SafeHtml) -> String = "text/html; charset=utf-8"
 
 fn __safe_html_to_bytes(h: SafeHtml) -> Bytes = bytes.from_string(to_string(h))
 "##;
-pub const SRC_HTTP: &str = r#"
+pub const SRC_HTTP: &str = r##"
 
 
 
@@ -10383,12 +10656,53 @@ pub const SRC_HTTP: &str = r#"
 import json
 import url
 
-/// Serves 0.0.0.0:port forever; handler err is a 500.
+/// Serves 0.0.0.0:port until a stop signal; handler err is a 500. Up to 64 requests run at once natively.
 @intrinsic("almide_rt_http_serve")
 @concurrent(handler)
 @instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
 @category("Net.listen")
 effect fn serve(port: Int, handler: HttpHandler) -> Unit = _
+
+
+
+
+
+
+
+
+
+/// The bounds of a server: requests in flight, ms per request, body bytes, the address bound.
+type ServeLimits = { max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String }
+
+/// What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
+fn serve_limits() -> ServeLimits = {
+  max_in_flight: 64,
+  request_timeout_ms: 30000,
+  max_body_bytes: 1048576,
+  host: "0.0.0.0",
+}
+
+/// `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
+@concurrent(handler)
+@instance_closed(handler)
+@spread_record(limits, "__serve_with")
+@category("Net.listen")
+effect fn serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit = http.__serve_with(
+  port,
+  handler,
+  limits.max_in_flight,
+  limits.request_timeout_ms,
+  limits.max_body_bytes,
+  limits.host,
+)
+
+@intrinsic("almide_rt_http___serve_with")
+@concurrent(handler)
+@instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
+@category("Net.listen")
+local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = _
 
 
 
@@ -10650,6 +10964,7 @@ fn query_params(req: HttpRequest) -> Result[List[(String, String)], String] = ma
 
 /// Body even for a 404; err only on transport.
 @intrinsic("almide_http_get")
+@net_url(url)
 effect fn get(url: String) -> Result[String, String] = _
 
 /// Reply body for any method; any status is ok.
@@ -10663,14 +10978,17 @@ effect fn request(method: String, url: String, body: String, headers: List[(Stri
 
 @intrinsic("almide_http_request")
 @borrow_ref(flat)
+@net_url(url)
 effect fn __request(method: String, url: String, body: String, flat: List[String]) -> Result[String, String] = _
 
 /// Whole reply, 404 included; redirects not followed.
 @intrinsic("almide_http_get_response")
+@net_url(url)
 effect fn get_response(url: String) -> Result[HttpResponse, String] = _
 
 /// Sends req to the URL its target names; the whole reply, any status; redirects not followed.
 @category("Net.fetch")
+@placed_by(__place_send)
 effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__request_response(
   http.method(req),
   http.path(req),
@@ -10682,6 +11000,7 @@ effect fn send(req: HttpRequest) -> Result[HttpResponse, String] = http.__reques
 
 @intrinsic("almide_http_request_response")
 @borrow_ref(flat)
+@net_url(url)
 effect fn __request_response(method: String, url: String, body: Bytes, flat: List[String]) -> Result[HttpResponse, String] = _
 
 
@@ -10705,6 +11024,7 @@ type HttpLimits = { total_ms: Int, idle_ms: Int }
 
 /// Begins sending req; returns at once with a handle.
 @category("Net.fetch")
+@placed_by(__place_start)
 effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String] = __call_start(
   http.method(req),
   http.path(req),
@@ -10716,7 +11036,135 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
 
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
+@net_url(url)
 effect fn __call_start(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = _
+
+effect fn __place_send(grant: String, req: HttpRequest) -> Result[HttpResponse, String] = {
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.send", url)
+  if refusal == "" then send(http.__with_path(req, __place_with(grant, url)))
+  else err(refusal)
+}
+
+effect fn __place_start(grant: String, req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String] = {
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.start", url)
+  if refusal == "" then start(http.__with_path(req, __place_with(grant, url)), limits)
+  else err(refusal)
+}
+
+@category
+fn __place_with(grant: String, url: String) -> String = {
+  let excepted = list.get(string.split(grant, "\u{1e}"), 2) ?? ""
+  if excepted == "" then url
+  else url + "\u{1e}" + excepted
+}
+
+@category
+fn __place_refusal(grant: String, call: String, url: String) -> String = {
+  let shown = call + "(\"" + string.__err_text(url) + "\")"
+  let (host, port) = __place_authority(url)
+  if host == "" then shown + ": the url is not one [permissions] net can read: write scheme://host[:port]/… with no user part"
+  else __place_judged(grant, shown, host, port)
+}
+
+local fn __place_authority(url: String) -> (String, Int) = match string.index_of(url, "://") {
+  none => ("", -2),
+  some(i) => {
+    let default = __place_scheme_port(string.to_lower(string.slice(url, 0, i)))
+    let authority = __place_cut(
+      __place_cut(__place_cut(string.slice(url, i + 3, string.len(url)), "/"), "?"),
+      "#",
+    )
+    let (host, port) = __place_entry(string.to_lower(authority))
+    if default < 0 or host == "" or port == -2 or not __place_host_text(host, 0) then ("", -2)
+    else if string.contains(host, ":") and not string.starts_with(authority, "[") then ("", -2)
+    else (host, if port == -1 then default else port)
+  },
+}
+
+local fn __place_scheme_port(scheme: String) -> Int = match scheme {
+  "https" => 443,
+  "wss" => 443,
+  "http" => 80,
+  "ws" => 80,
+  _ => -1,
+}
+
+local fn __place_cut(s: String, stop: String) -> String = match string.index_of(s, stop) {
+  some(i) => string.slice(s, 0, i),
+  none => s,
+}
+
+local fn __place_host_text(host: String, i: Int) -> Bool =
+  if i >= string.len(host) then true
+  else if not string.contains(
+    "abcdefghijklmnopqrstuvwxyz0123456789.-_:",
+    string.slice(host, i, i + 1),
+  ) then false
+  else __place_host_text(host, i + 1)
+
+local fn __place_digits(text: String, i: Int) -> Bool =
+  if i >= string.len(text) then text != ""
+  else if not string.contains("0123456789", string.slice(text, i, i + 1)) then false
+  else __place_digits(text, i + 1)
+
+local fn __place_judged(grant: String, shown: String, host: String, port: Int) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let place = "`" + host + ":" + int.to_string(port) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
+  else ""
+}
+
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(
+  listed,
+  host,
+  port,
+)
+
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool = listed != "" and __place_any(
+  string.split(listed, "\u{1f}"),
+  0,
+  host,
+  port,
+)
+
+local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
+  if i >= list.len(entries) then false
+  else if __place_covers(list.get(entries, i) ?? "", host, port) then true
+  else __place_any(entries, i + 1, host, port)
+
+local fn __place_covers(entry: String, host: String, port: Int) -> Bool = {
+  let (named, at) = __place_entry(string.to_lower(entry))
+  named == host and at != -2 and (at == -1 or at == port)
+}
+
+local fn __place_entry(entry: String) -> (String, Int) =
+  if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
+    some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
+    none => ("", -2),
+  } else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(
+      entry,
+      0,
+      colon,
+    ), __place_port(string.slice(entry, colon, string.len(entry))))
+    else (entry, -1),
+    none => (entry, -1),
+  }
+
+local fn __place_port(tail: String) -> Int =
+  if tail == "" then -1
+  else if string.starts_with(tail, ":") and __place_digits(
+    string.slice(tail, 1, string.len(tail)),
+    0,
+  ) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
+  else -2
 
 /// Never blocks: none while running, then the result.
 @intrinsic("almide_http_call_poll")
@@ -11125,7 +11573,7 @@ fn decode_json[T: Decode](req: HttpRequest) -> Result[T, HttpResponse] = match j
   },
   err(e) => err(http.response(400, "Bad Request: the body is not JSON (" + e + ")")),
 }
-"#;
+"##;
 pub const SRC_HTTP_CALL: &str = r#"
 
 
@@ -11862,8 +12310,25 @@ fn __hs_request_id(raw: List[String]) -> String = string.pad_start(
 
 
 
-effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = {
-  match __http_serve_bind(int.to_string(port)) {
+effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = __hs_serve(
+  int.to_string(port),
+  f,
+)!
+
+
+
+
+
+
+
+@implements("http.__serve_with")
+effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = __hs_serve(
+  "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
+  f,
+)!
+
+effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
+  match __http_serve_bind(bind) {
     ok(_) => (),
     err(e) => prim.die(prim.handle("Error: ${e}\n")),
   }
@@ -12500,17 +12965,12 @@ fn bxor(a: Int16, b: Int16) -> Int16 = int.__to_int16(int.bxor(int.__from_int16(
 /// Bitwise complement of all 16 bits.
 fn bnot(x: Int16) -> Int16 = int.__to_int16(int.bnot(int.__from_int16(x)))
 
+
 /// a shifted left by n bits; n is taken mod 16.
-fn bshl(a: Int16, n: Int) -> Int16 = int.__to_int16(int.bshl(int.__from_int16(a), shift_count(n)))
+fn bshl(a: Int16, n: Int) -> Int16 = int.__to_int16(int.bshl(int.__from_int16(a), int.band(n, 15)))
 
 /// Sign-filling right shift; n is taken mod 16.
-fn bshr(a: Int16, n: Int) -> Int16 = int.__to_int16(int.bshr(int.__from_int16(a), shift_count(n)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 16
-  if r < 0 then r + 16 else r
-}
+fn bshr(a: Int16, n: Int) -> Int16 = int.__to_int16(int.bshr(int.__from_int16(a), int.band(n, 15)))
 
 /// Zero bits above the highest set bit, counted in 16 bits; 16 for 0.
 fn count_leading_zeros(x: Int16) -> Int = int.count_leading_zeros(int.band(int.__from_int16(x), 65535)) - 48
@@ -12717,17 +13177,12 @@ fn bxor(a: Int32, b: Int32) -> Int32 = int.__to_int32(int.bxor(int.__from_int32(
 /// Bitwise complement of all 32 bits.
 fn bnot(x: Int32) -> Int32 = int.__to_int32(int.bnot(int.__from_int32(x)))
 
+
 /// a shifted left by n bits; n is taken mod 32.
-fn bshl(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshl(int.__from_int32(a), shift_count(n)))
+fn bshl(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshl(int.__from_int32(a), int.band(n, 31)))
 
 /// Sign-filling right shift; n is taken mod 32.
-fn bshr(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshr(int.__from_int32(a), shift_count(n)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 32
-  if r < 0 then r + 32 else r
-}
+fn bshr(a: Int32, n: Int) -> Int32 = int.__to_int32(int.bshr(int.__from_int32(a), int.band(n, 31)))
 
 /// Zero bits above the highest set bit, counted in 32 bits; 32 for 0.
 fn count_leading_zeros(x: Int32) -> Int = int.count_leading_zeros(int.band(int.__from_int32(x), 4294967295)) - 32
@@ -12933,17 +13388,12 @@ fn bxor(a: Int64, b: Int64) -> Int64 = int.__to_int64(int.bxor(int.__from_int64(
 /// Bitwise complement of all 64 bits.
 fn bnot(x: Int64) -> Int64 = int.__to_int64(int.bnot(int.__from_int64(x)))
 
+
 /// a shifted left by n bits; n is taken mod 64.
-fn bshl(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshl(int.__from_int64(a), shift_count(n)))
+fn bshl(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshl(int.__from_int64(a), n))
 
 /// Sign-filling right shift; n is taken mod 64.
-fn bshr(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshr(int.__from_int64(a), shift_count(n)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 64
-  if r < 0 then r + 64 else r
-}
+fn bshr(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshr(int.__from_int64(a), n))
 
 /// Zero bits above the highest set bit, counted in 64 bits; 64 for 0.
 fn count_leading_zeros(x: Int64) -> Int = int.count_leading_zeros(int.__from_int64(x))
@@ -13137,17 +13587,12 @@ fn bxor(a: Int8, b: Int8) -> Int8 = int.__to_int8(int.bxor(int.__from_int8(a), i
 /// Bitwise complement of all 8 bits.
 fn bnot(x: Int8) -> Int8 = int.__to_int8(int.bnot(int.__from_int8(x)))
 
+
 /// a shifted left by n bits; n is taken mod 8.
-fn bshl(a: Int8, n: Int) -> Int8 = int.__to_int8(int.bshl(int.__from_int8(a), shift_count(n)))
+fn bshl(a: Int8, n: Int) -> Int8 = int.__to_int8(int.bshl(int.__from_int8(a), int.band(n, 7)))
 
 /// Sign-filling right shift; n is taken mod 8.
-fn bshr(a: Int8, n: Int) -> Int8 = int.__to_int8(int.bshr(int.__from_int8(a), shift_count(n)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 8
-  if r < 0 then r + 8 else r
-}
+fn bshr(a: Int8, n: Int) -> Int8 = int.__to_int8(int.bshr(int.__from_int8(a), int.band(n, 7)))
 
 /// Zero bits above the highest set bit, counted in 8 bits; 8 for 0.
 fn count_leading_zeros(x: Int8) -> Int = int.count_leading_zeros(int.band(int.__from_int8(x), 255)) - 56
@@ -13588,22 +14033,12 @@ pub const SRC_INT_SIZED: &str = r#"
 
 
 
-fn __sext(low: Int, half: Int, full: Int) -> Int = if low >= half then low - full else low
 
-fn int_to_int8(n: Int) -> Int = {
-  let low = prim.band(n, 255)
-  __sext(low, 128, 256)
-}
+fn int_to_int8(n: Int) -> Int = prim.bshr(prim.bshl(n, 56), 56)
 
-fn int_to_int16(n: Int) -> Int = {
-  let low = prim.band(n, 65535)
-  __sext(low, 32768, 65536)
-}
+fn int_to_int16(n: Int) -> Int = prim.bshr(prim.bshl(n, 48), 48)
 
-fn int_to_int32(n: Int) -> Int = {
-  let low = prim.band(n, 4294967295)
-  __sext(low, 2147483648, 4294967296)
-}
+fn int_to_int32(n: Int) -> Int = prim.bshr(prim.bshl(n, 32), 32)
 
 fn int_to_int64(n: Int) -> Int = n
 
@@ -15428,6 +15863,330 @@ fn value_set_path_steps(v: Value, steps: List[(Bool, String, Int)], x: Value) ->
   v,
   steps,
   x,
+)
+"#;
+pub const SRC_KV: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
+type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
+
+/// A named key-value store of String values; `kv.store(name)` makes the handle.
+mod type KvStore = { at: String }
+
+/// A named key-value store of Secret values; `kv.secrets(name)` makes the handle.
+mod type KvSecrets = { secret_at: String }
+
+/// The default bounds: 65536 keys, 1 KiB a key, 1 MiB a value, 64 MiB in all, no expiry, 30 s an update.
+fn limits() -> KvLimits = {
+  max_keys: 65536,
+  max_key_bytes: 1024,
+  max_value_bytes: 1048576,
+  max_bytes: 67108864,
+  ttl_ms: 0,
+  max_update_ms: 30000,
+}
+
+/// The calling package's store called name (a literal), under kv.limits(). Pure: a top-level `let` can hold it.
+@store_name(name)
+@caller_package("__store_of")
+fn store(name: String) -> KvStore = panic("kv.store: not lowered to kv.__store_of")
+
+/// The calling package's store called name (a literal), under limits.
+@store_name(name)
+@caller_package("__store_with_limits_of")
+fn store_with_limits(name: String, limits: KvLimits) -> KvStore = panic("kv.store_with_limits: not lowered to kv.__store_with_limits_of")
+
+/// The calling package's secret store called name (a literal), under kv.limits(). Its values are Secrets, and it is not the kv.store of the same name.
+@store_name(name)
+@caller_package("__secrets_of")
+fn secrets(name: String) -> KvSecrets = panic("kv.secrets: not lowered to kv.__secrets_of")
+
+/// The calling package's secret store called name (a literal), under limits.
+@store_name(name)
+@caller_package("__secrets_with_limits_of")
+fn secrets_with_limits(name: String, limits: KvLimits) -> KvSecrets = panic("kv.secrets_with_limits: not lowered to kv.__secrets_with_limits_of")
+
+/// The value at key, or none: absent, or past the ttl_ms it was written under.
+@ordered
+@key_read(s, key)
+effect fn get(s: KvStore, key: String) -> String? = __read(kv.__get(s.at + key, "")!)
+
+/// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+@ordered
+@key_overwrite(s, key)
+effect fn set(s: KvStore, key: String, value: String) -> Unit = {
+  let _ = kv.__put(s.at + key, value)!
+  ()
+}
+
+/// Removes key; nothing happens if it is absent.
+@ordered
+@key_overwrite(s, key)
+effect fn delete(s: KvStore, key: String) -> Unit = {
+  let _ = kv.__delete(s.at + key, "")!
+  ()
+}
+
+/// Removes key and returns the value it held, or none. Atomic: of two callers, one gets the value.
+@ordered
+effect fn take(s: KvStore, key: String) -> String? = {
+  let at = s.at + key
+  let cur = __read(kv.__begin(at, "")!)
+  let _ = kv.__commit(at, "0")!
+  cur
+}
+
+/// Atomic per key: f gets the value (none if absent); its result is stored (none removes the key) and returned. Err, with the value as it was, when a limit refuses the result or the update ran past max_update_ms.
+@ordered
+effect fn update(s: KvStore, key: String, f: (String?) -> String?) -> String? = {
+  let at = s.at + key
+  let next = f(__read(kv.__begin(at, "")!))
+  let _ = kv.__commit(at, __written(next))!
+  next
+}
+
+/// Adds delta to the Int at key (absent counts as 0) and returns the sum; err, with the value as it was, when it is not an Int or the sum does not fit in one.
+@ordered
+effect fn incr(s: KvStore, key: String, delta: Int) -> Int = {
+  let at = s.at + key
+  let cur = __read(kv.__begin(at, "")!)
+  match __incr_sum(cur, delta) {
+    ok(n) => {
+      let _ = kv.__commit(at, "1" + int.to_string(n))!
+      n
+    },
+    err(e) => {
+      let _ = kv.__commit(at, "")!
+      err(e)!
+    },
+  }
+}
+
+/// The Secret at key, or none: absent, or past the ttl_ms it was written under.
+@ordered
+@key_read(s, key)
+effect fn get_secret(s: KvSecrets, key: String) -> Secret[String]? = __read(kv.__get(s.secret_at + key, "")!) |> option.map((v) => secret.new(v))
+
+/// Stores value at key, replacing any value there; err, with nothing changed, when a limit refuses it.
+@ordered
+@key_overwrite(s, key)
+effect fn set_secret(s: KvSecrets, key: String, value: Secret[String]) -> Unit = {
+  let plain: String = secret.reveal(value)
+  let _ = kv.__put(s.secret_at + key, plain)!
+  ()
+}
+
+/// Removes key; nothing happens if it is absent.
+@ordered
+@key_overwrite(s, key)
+effect fn delete_secret(s: KvSecrets, key: String) -> Unit = {
+  let _ = kv.__delete(s.secret_at + key, "")!
+  ()
+}
+
+/// Removes key and returns the Secret it held, or none. Atomic: of two callers, one gets the value.
+@ordered
+effect fn take_secret(s: KvSecrets, key: String) -> Secret[String]? = {
+  let at = s.secret_at + key
+  let cur = __read(kv.__begin(at, "")!)
+  let _ = kv.__commit(at, "0")!
+  cur |> option.map((v) => secret.new(v))
+}
+
+/// Atomic per key, as kv.update: f gets the Secret (none if absent); its result is stored (none removes the key) and returned.
+@ordered
+effect fn update_secret(s: KvSecrets, key: String, f: (Secret[String]?) -> Secret[String]?) -> Secret[String]? = {
+  let at = s.secret_at + key
+  let next = f(__read(kv.__begin(at, "")!) |> option.map((v) => secret.new(v)))
+  let _ = kv.__commit(at, __written(next |> option.map((v) => secret.reveal(v))))!
+  next
+}
+
+
+
+
+
+local fn __store_of(owner: String, name: String) -> KvStore = { at: __at("s", owner, name, kv.limits()) }
+
+local fn __store_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvStore = { at: __at("s", owner, name, limits) }
+
+local fn __secrets_of(owner: String, name: String) -> KvSecrets = { secret_at: __at("x", owner, name, kv.limits()) }
+
+local fn __secrets_with_limits_of(owner: String, name: String, limits: KvLimits) -> KvSecrets = { secret_at: __at("x", owner, name, limits) }
+
+
+
+
+
+
+local fn __at(kind: String, owner: String, name: String, l: KvLimits) -> String = {
+  let id = "${kind}/${owner}/${name}"
+  let spec = "${l.max_keys},${l.max_key_bytes},${l.max_value_bytes},${l.max_bytes},${l.ttl_ms},${l.max_update_ms}"
+  "${spec};${string.len(id)}\n${id}"
+}
+
+
+
+local fn __read(answer: String) -> String? =
+  if string.starts_with(answer, "1") then some(string.drop(answer, 1))
+  else none
+
+
+
+local fn __written(next: String?) -> String = match next {
+  some(v) => "1" + v,
+  none => "0",
+}
+
+
+
+local fn __incr_sum(cur: String?, delta: Int) -> Result[Int, String] = match cur {
+  none => ok(delta),
+  some(t) => match int.parse(t) {
+    ok(n) => if __sum_fits(n, delta) then ok(n + delta) else err("kv.incr: the sum does not fit in an Int"),
+    err(_) => err("kv.incr: the stored value is not an Int"),
+  },
+}
+
+local fn __sum_fits(n: Int, delta: Int) -> Bool =
+  if delta >= 0 then n <= 9223372036854775807 - delta
+  else n >= -9223372036854775807 - 1 - delta
+
+@ordered
+@intrinsic("almide_rt_kv___get")
+local effect fn __get(at: String, unused: String) -> Result[String, String] = _
+
+@ordered
+@intrinsic("almide_rt_kv___put")
+local effect fn __put(at: String, value: String) -> Result[String, String] = _
+
+@ordered
+@intrinsic("almide_rt_kv___delete")
+local effect fn __delete(at: String, unused: String) -> Result[String, String] = _
+
+
+
+@ordered
+@intrinsic("almide_rt_kv___begin")
+local effect fn __begin(at: String, unused: String) -> Result[String, String] = _
+
+
+
+@ordered
+@intrinsic("almide_rt_kv___commit")
+local effect fn __commit(at: String, written: String) -> Result[String, String] = _
+
+
+
+
+
+
+
+@ordered
+local effect fn __almd_test_enter() -> Unit = {
+  let _ = kv.__scope("", "")!
+  ()
+}
+
+
+@ordered
+@intrinsic("almide_rt_kv___scope")
+local effect fn __scope(unused: String, unused2: String) -> Result[String, String] = _
+"#;
+pub const SRC_KV_WASM: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+effect fn __kv_get(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_put(at: String, value: String) -> Result[String, String] = _
+
+effect fn __kv_delete(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_begin(at: String, unused: String) -> Result[String, String] = _
+
+effect fn __kv_commit(at: String, written: String) -> Result[String, String] = _
+
+
+effect fn __kv_scope(unused: String, unused2: String) -> Result[String, String] = _
+
+@implements("kv.__get")
+effect fn __kv_get_impl(at: String, unused: String) -> Result[String, String] = __kv_get(at, unused)
+
+@implements("kv.__put")
+effect fn __kv_put_impl(at: String, value: String) -> Result[String, String] = __kv_put(at, value)
+
+@implements("kv.__delete")
+effect fn __kv_delete_impl(at: String, unused: String) -> Result[String, String] = __kv_delete(
+  at,
+  unused,
+)
+
+@implements("kv.__begin")
+effect fn __kv_begin_impl(at: String, unused: String) -> Result[String, String] = __kv_begin(
+  at,
+  unused,
+)
+
+@implements("kv.__commit")
+effect fn __kv_commit_impl(at: String, written: String) -> Result[String, String] = __kv_commit(
+  at,
+  written,
+)
+
+@implements("kv.__scope")
+effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, String] = __kv_scope(
+  unused,
+  unused2,
 )
 "#;
 pub const SRC_LIST: &str = r#"
@@ -29309,6 +30068,105 @@ effect fn __tcp_listener_close(h: TcpListener) -> Result[Unit, String] = net.__o
 
 effect fn __udp_socket_close(h: UdpSocket) -> Result[Unit, String] = net.__os_udp_close(__udp(h))
 
+@category
+fn __place_refusal(grant: String, call: String, host: String) -> String = __place_refusal_at(
+  grant,
+  call,
+  host,
+  -1,
+)
+
+@category
+fn __place_refusal_at(grant: String, call: String, host: String, port: Int) -> String = {
+  let named = string.to_lower(__place_bare(host))
+  let shown = call + "(\"" + string.__err_text(host) + "\"" + (if port < 0 then "" else ", " + int.to_string(port)) + ")"
+  if named == "" or not __place_host_text(named, 0) then shown + ": the host is not one [permissions] net can read: write a name or an address"
+  else __place_judged(grant, shown, named, port)
+}
+
+@category
+fn __place_with(grant: String, host: String) -> String = {
+  let excepted = list.get(string.split(grant, "\u{1e}"), 2) ?? ""
+  if excepted == "" then host
+  else host + "\u{1e}" + excepted
+}
+
+local fn __place_bare(host: String) -> String =
+  if string.starts_with(host, "[") and string.ends_with(host, "]") then string.slice(
+    host,
+    1,
+    string.len(host) - 1,
+  )
+  else host
+
+local fn __place_host_text(host: String, i: Int) -> Bool =
+  if i >= string.len(host) then true
+  else if not string.contains(
+    "abcdefghijklmnopqrstuvwxyz0123456789.-_:",
+    string.slice(host, i, i + 1),
+  ) then false
+  else __place_host_text(host, i + 1)
+
+local fn __place_digits(text: String, i: Int) -> Bool =
+  if i >= string.len(text) then text != ""
+  else if not string.contains("0123456789", string.slice(text, i, i + 1)) then false
+  else __place_digits(text, i + 1)
+
+local fn __place_judged(grant: String, shown: String, host: String, port: Int) -> String = {
+  let sections = string.split(grant, "\u{1e}")
+  let place = "`" + host + (if port < 0 then "" else ":" + int.to_string(port)) + "`"
+  if __place_listed(list.get(sections, 2) ?? "", host, port) then shown + ": " + place + " is excepted by [permissions.except] net"
+  else if not __place_admitted(list.get(sections, 1) ?? "", host, port) then shown + ": " + place + " is not in [" + (list.get(
+    sections,
+    3,
+  ) ?? "") + "] net"
+  else if not __place_admitted(list.get(sections, 0) ?? "", host, port) then shown + ": " + place + " is not in [permissions] net"
+  else ""
+}
+
+local fn __place_admitted(listed: String, host: String, port: Int) -> Bool = listed == "*" or __place_listed(
+  listed,
+  host,
+  port,
+)
+
+local fn __place_listed(listed: String, host: String, port: Int) -> Bool = listed != "" and __place_any(
+  string.split(listed, "\u{1f}"),
+  0,
+  host,
+  port,
+)
+
+local fn __place_any(entries: List[String], i: Int, host: String, port: Int) -> Bool =
+  if i >= list.len(entries) then false
+  else if __place_covers(list.get(entries, i) ?? "", host, port) then true
+  else __place_any(entries, i + 1, host, port)
+
+local fn __place_covers(entry: String, host: String, port: Int) -> Bool = {
+  let lower = string.to_lower(entry)
+  let (named, at) = __place_entry(lower)
+  named == host and at != -2 and (at == -1 or port < 0 or at == port)
+}
+
+local fn __place_entry(entry: String) -> (String, Int) =
+  if string.starts_with(entry, "[") then match string.index_of(entry, "]") {
+    some(close) => (string.slice(entry, 1, close), __place_port(string.slice(entry, close + 1, string.len(entry)))),
+    none => (entry, -1),
+  } else match string.index_of(entry, ":") {
+    some(colon) => if __place_digits(string.slice(entry, colon + 1, string.len(entry)), 0) then (string.slice(
+      entry,
+      0,
+      colon,
+    ), __place_port(string.slice(entry, colon, string.len(entry))))
+    else (entry, -1),
+    none => (entry, -1),
+  }
+
+local fn __place_port(tail: String) -> Int =
+  if string.starts_with(tail, ":") and __place_digits(string.slice(tail, 1, string.len(tail)), 0) then int.parse(string.slice(tail, 1, string.len(tail))) ?? -2
+  else if tail == "" then -1
+  else -2
+
 local fn __tcp(s: TcpStream) -> Int = match s {
   TcpStream(n) => n
 }
@@ -29399,6 +30257,7 @@ local fn __zero_run(gs: List[Int], i: Int, cs: Int, cl: Int, bs: Int, bl: Int) -
 
 @intrinsic("almide_rt_net___os_tcp_connect")
 @category("Net.fetch")
+@net_host(host, port)
 effect fn __os_tcp_connect(host: String, port: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_read")
@@ -29445,6 +30304,7 @@ effect fn __os_udp_bind(host: String, port: Int) -> Result[Int, String] = _
 effect fn __os_udp_local_port(sock: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_udp_send_to")
+@net_host(host, port)
 effect fn __os_udp_send_to(sock: Int, data: Bytes, host: String, port: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_udp_recv_from")
@@ -29455,6 +30315,7 @@ effect fn __os_udp_close(sock: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_lookup_host")
 @category("Net.fetch")
+@net_host(host)
 effect fn __os_lookup_host(host: String) -> Result[List[String], String] = _
 "#;
 pub const SRC_NET_WASM: &str = r#"
@@ -40777,7 +41638,8 @@ pub const SRC_TESTING: &str = r#"
 
 
 /// Fails unless f, run alone in a child, aborts with text containing expected.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_aborts[A](expected: String, f: () -> A) -> Unit = panic("testing.assert_aborts runs only as a direct call in a test block (E099)")
 
 
@@ -40829,7 +41691,8 @@ local fn child_section(name: String, text: String) -> String = {
 }
 
 
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn __assert_aborts_check(expected: String, child: List[String], line: Int) -> Unit = {
   let status = int.parse(list.get(child, 0) ?? "-1") ?? -1
   let stdout = list.get(child, 1) ?? ""
@@ -40845,12 +41708,14 @@ fn __assert_aborts_check(expected: String, child: List[String], line: Int) -> Un
 }
 
 /// Fails unless needle is in haystack; "" passes.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_contains")
 fn assert_contains(haystack: String, needle: String) -> Unit = _
 
 /// Fails unless abs(a - b) < tolerance (strict).
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_approx")
 fn assert_approx(a: Float, b: Float, tolerance: Float) -> Unit = _
 
@@ -40859,33 +41724,39 @@ fn assert_approx(a: Float, b: Float, tolerance: Float) -> Unit = _
 
 
 /// Fails unless a > b; equal fails.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_gt[A](a: A, b: A) -> Unit = if a > b then () else panic("assert_gt failed")
 
 /// Fails unless a < b; equal fails.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_lt[A](a: A, b: A) -> Unit = if a < b then () else panic("assert_lt failed")
 
 /// Fails when o is none.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_some")
 @borrow_ref(o)
 fn assert_some[A](o: A?) -> Unit = _
 
 /// Fails when r is an err.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_ok")
 @borrow_ref(r)
 fn assert_ok[A, B](r: Result[A, B]) -> Unit = _
 
 /// Fails when o is some.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_none")
 @borrow_ref(o)
 fn assert_none[A](o: A?) -> Unit = _
 
 /// Fails when r is ok.
-@category("Abort", "IO.stderr")
+@category
+@halts
 @intrinsic("almide_rt_test_assert_err")
 @borrow_ref(r)
 fn assert_err[A, B](r: Result[A, B]) -> Unit = _
@@ -40898,7 +41769,8 @@ fn assert_err[A, B](r: Result[A, B]) -> Unit = _
 
 
 /// Fails unless actual == expected; --update-snapshots rewrites.
-@category("Abort", "IO.stderr")
+@category
+@halts
 fn assert_snapshot(actual: String, expected: String) -> Unit = if actual == expected then ()
 else panic("snapshot mismatch\n  expected: ${expected}\n  found: ${actual}")
 "#;
@@ -41017,17 +41889,12 @@ fn bxor(a: UInt16, b: UInt16) -> UInt16 = int.__to_uint16(int.bxor(int.__from_ui
 /// Bitwise complement of all 16 bits.
 fn bnot(x: UInt16) -> UInt16 = int.__to_uint16(int.bnot(int.__from_uint16(x)))
 
+
 /// a shifted left by n bits; n is taken mod 16.
-fn bshl(a: UInt16, n: Int) -> UInt16 = int.__to_uint16(int.bshl(int.__from_uint16(a), shift_count(n)))
+fn bshl(a: UInt16, n: Int) -> UInt16 = int.__to_uint16(int.bshl(int.__from_uint16(a), int.band(n, 15)))
 
 /// Zero-filling right shift; n is taken mod 16.
-fn bshr(a: UInt16, n: Int) -> UInt16 = int.__to_uint16(int.bshr(int.__from_uint16(a), shift_count(n)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 16
-  if r < 0 then r + 16 else r
-}
+fn bshr(a: UInt16, n: Int) -> UInt16 = int.__to_uint16(int.bshr(int.__from_uint16(a), int.band(n, 15)))
 
 /// Zero bits above the highest set bit, counted in 16 bits; 16 for 0.
 fn count_leading_zeros(x: UInt16) -> Int = int.count_leading_zeros(int.__from_uint16(x)) - 48
@@ -41213,17 +42080,12 @@ fn bxor(a: UInt32, b: UInt32) -> UInt32 = int.__to_uint32(int.bxor(int.__from_ui
 /// Bitwise complement of all 32 bits.
 fn bnot(x: UInt32) -> UInt32 = int.__to_uint32(int.bnot(int.__from_uint32(x)))
 
+
 /// a shifted left by n bits; n is taken mod 32.
-fn bshl(a: UInt32, n: Int) -> UInt32 = int.__to_uint32(int.bshl(int.__from_uint32(a), shift_count(n)))
+fn bshl(a: UInt32, n: Int) -> UInt32 = int.__to_uint32(int.bshl(int.__from_uint32(a), int.band(n, 31)))
 
 /// Zero-filling right shift; n is taken mod 32.
-fn bshr(a: UInt32, n: Int) -> UInt32 = int.__to_uint32(int.bshr(int.__from_uint32(a), shift_count(n)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 32
-  if r < 0 then r + 32 else r
-}
+fn bshr(a: UInt32, n: Int) -> UInt32 = int.__to_uint32(int.bshr(int.__from_uint32(a), int.band(n, 31)))
 
 /// Zero bits above the highest set bit, counted in 32 bits; 32 for 0.
 fn count_leading_zeros(x: UInt32) -> Int = int.count_leading_zeros(int.__from_uint32(x)) - 32
@@ -41434,21 +42296,12 @@ fn bxor(a: UInt64, b: UInt64) -> UInt64 = int.__to_uint64(int.bxor(int.__from_ui
 /// Bitwise complement of all 64 bits.
 fn bnot(x: UInt64) -> UInt64 = int.__to_uint64(int.bnot(int.__from_uint64(x)))
 
+
 /// a shifted left by n bits; n is taken mod 64.
-fn bshl(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(int.bshl(int.__from_uint64(a), shift_count(n)))
+fn bshl(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(int.bshl(int.__from_uint64(a), n))
 
 /// Zero-filling right shift; n is taken mod 64.
-fn bshr(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(shift_right_zero(int.__from_uint64(a), shift_count(n)))
-
-
-local fn shift_right_zero(v: Int, k: Int) -> Int = if k == 0 then v
-else int.band(int.bshr(v, k), int.bnot(int.bshl(-1, 64 - k)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 64
-  if r < 0 then r + 64 else r
-}
+fn bshr(a: UInt64, n: Int) -> UInt64 = int.__to_uint64(int.bshr_logical(int.__from_uint64(a), n))
 
 /// Zero bits above the highest set bit, counted in 64 bits; 64 for 0.
 fn count_leading_zeros(x: UInt64) -> Int = int.count_leading_zeros(int.__from_uint64(x))
@@ -41740,17 +42593,12 @@ fn bxor(a: UInt8, b: UInt8) -> UInt8 = int.__to_uint8(int.bxor(int.__from_uint8(
 /// Bitwise complement of all 8 bits.
 fn bnot(x: UInt8) -> UInt8 = int.__to_uint8(int.bnot(int.__from_uint8(x)))
 
+
 /// a shifted left by n bits; n is taken mod 8.
-fn bshl(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshl(int.__from_uint8(a), shift_count(n)))
+fn bshl(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshl(int.__from_uint8(a), int.band(n, 7)))
 
 /// Zero-filling right shift; n is taken mod 8.
-fn bshr(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshr(int.__from_uint8(a), shift_count(n)))
-
-
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 8
-  if r < 0 then r + 8 else r
-}
+fn bshr(a: UInt8, n: Int) -> UInt8 = int.__to_uint8(int.bshr(int.__from_uint8(a), int.band(n, 7)))
 
 /// Zero bits above the highest set bit, counted in 8 bits; 8 for 0.
 fn count_leading_zeros(x: UInt8) -> Int = int.count_leading_zeros(int.__from_uint8(x)) - 56
@@ -45978,6 +46826,8 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "json_get_typed" => Some(SRC_JSON_GET_TYPED),
         "json_parse" => Some(SRC_JSON_PARSE),
         "json_path" => Some(SRC_JSON_PATH),
+        "kv" => Some(SRC_KV),
+        "kv_wasm" => Some(SRC_KV_WASM),
         "list" => Some(SRC_LIST),
         "list_anyall" => Some(SRC_LIST_ANYALL),
         "list_chunk" => Some(SRC_LIST_CHUNK),

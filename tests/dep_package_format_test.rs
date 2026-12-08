@@ -43,11 +43,11 @@ fn text(o: &Output) -> String {
 
 fn app(dir: &Path, url: &str) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = {{ git = \"{url}\", tag = \"v0.1.0\" }}\n")).unwrap();
+    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = {{ git = \"{url}\", tag = \"v0.1.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n")).unwrap();
     std::fs::write(dir.join("src/main.almd"), "import lib\neffect fn main() -> Unit = println(lib.word())\n").unwrap();
 }
 
-const LIB_TOML: &str = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n";
+const LIB_TOML: &str = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 
 fn trees(root: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(root.join("home/.almide/cache/trees"))

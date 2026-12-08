@@ -24,6 +24,7 @@
 66816	spec/wasm_cross/assign_mut_callee_consumes_var.almd
 66640	spec/wasm_cross/assign_nested_call_release.almd
 66288	spec/wasm_cross/assign_nested_mut_writeback_release.almd
+74224	spec/wasm_cross/assign_operand_writes_own_target.almd
 240976	spec/wasm_cross/assign_self_call_release.almd
 66064	spec/wasm_cross/autotry_construction.almd
 65792	spec/wasm_cross/autotry_result_first_arg.almd
@@ -44,10 +45,13 @@
 66672	spec/wasm_cross/branch_lift_stdlib_mut_arg.almd
 66064	spec/wasm_cross/branch_lift_user_fn_named_like_stdlib.almd
 66448	spec/wasm_cross/bundled_pure_modules.almd
+92192	spec/wasm_cross/bytes_access_under_a_length_floor.almd
 66192	spec/wasm_cross/bytes_alloc_ceiling_domain.almd
 131664	spec/wasm_cross/bytes_array_count_domain.almd
 66176	spec/wasm_cross/bytes_clear_mut_param.almd
 66672	spec/wasm_cross/bytes_copy_from_negative_len.almd
+69024	spec/wasm_cross/bytes_copy_literal_length.almd
+68160	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 66176	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 72208	spec/wasm_cross/bytes_cursor_read_domain.almd
 67280	spec/wasm_cross/bytes_display.almd
@@ -70,9 +74,12 @@
 74544	spec/wasm_cross/bytes_rawptr.almd
 66000	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 66000	spec/wasm_cross/bytes_repeat_size_ceiling.almd
+72816	spec/wasm_cross/bytes_room_boundary_matrix.almd
+68224	spec/wasm_cross/bytes_room_limit_in_loops.almd
 67888	spec/wasm_cross/bytes_search_edit_family.almd
 68048	spec/wasm_cross/bytes_set_on_record_field.almd
 66096	spec/wasm_cross/bytes_set_value_semantics.almd
+68336	spec/wasm_cross/bytes_store_reads_its_own_window.almd
 68752	spec/wasm_cross/bytes_temp_receiver.almd
 67024	spec/wasm_cross/bytes_to_string_err_release.almd
 66576	spec/wasm_cross/bytes_walk_reduction_fused.almd
@@ -95,7 +102,7 @@
 66432	spec/wasm_cross/closure_captured_map_key_write.almd
 66320	spec/wasm_cross/closure_captured_map_records.almd
 67120	spec/wasm_cross/closure_captured_record_field_mutation.almd
-66160	spec/wasm_cross/closure_mut_arg_in_nested_match.almd
+66128	spec/wasm_cross/closure_mut_arg_in_nested_match.almd
 66304	spec/wasm_cross/closure_reads_var_written_by_mut_call.almd
 66560	spec/wasm_cross/closure_rich_list_capture.almd
 66928	spec/wasm_cross/closure_scalar_captures.almd
@@ -132,6 +139,7 @@
 69200	spec/wasm_cross/compound_repr_interp.almd
 69536	spec/wasm_cross/compound_repr_records_interp.almd
 68016	spec/wasm_cross/compound_repr_recursive_interp.almd
+67104	spec/wasm_cross/condition_and_chain_branches.almd
 66080	spec/wasm_cross/cons_map_rebuild_swap.almd
 66432	spec/wasm_cross/const_fold_nonfinite_float.almd
 65968	spec/wasm_cross/container_alias_return.almd
@@ -400,6 +408,7 @@
 68768	spec/wasm_cross/inplace_clear_family.almd
 66096	spec/wasm_cross/inplace_mutator_statement.almd
 65856	spec/wasm_cross/int8_div_overflow.almd
+89696	spec/wasm_cross/int_bit_counts_every_position.almd
 68464	spec/wasm_cross/int_bit_family.almd
 65728	spec/wasm_cross/int_clamp_inverted.almd
 65744	spec/wasm_cross/int_div_by_zero.almd
@@ -420,6 +429,7 @@
 66752	spec/wasm_cross/int_rem_pow2_zero.almd
 66336	spec/wasm_cross/int_rotate_negative_count.almd
 65744	spec/wasm_cross/int_wrap_rotate_width.almd
+67056	spec/wasm_cross/interp_bytes_arg_reassigned_by_operand.almd
 65776	spec/wasm_cross/interp_diverging_part.almd
 65952	spec/wasm_cross/interp_effect_unwrap_arg.almd
 66128	spec/wasm_cross/interp_mut_call_part_order.almd
@@ -446,7 +456,7 @@
 70800	spec/wasm_cross/json_value.almd
 66096	spec/wasm_cross/kernel_conformance.almd
 70624	spec/wasm_cross/koka_hqueens.almd
-66112	spec/wasm_cross/lambda_captures_mut_param.almd
+66080	spec/wasm_cross/lambda_captures_mut_param.almd
 67872	spec/wasm_cross/lambda_failure_channel.almd
 66416	spec/wasm_cross/leak_free_list_rest_exit.almd
 66688	spec/wasm_cross/leak_free_map_walk_exit.almd
@@ -601,10 +611,10 @@
 65872	spec/wasm_cross/module_global_const.almd
 66544	spec/wasm_cross/module_var_alias_cow.almd
 67328	spec/wasm_cross/mut_call_hoisted_args_distinct.almd
-66096	spec/wasm_cross/mut_call_hoisted_args_in_branch.almd
+66064	spec/wasm_cross/mut_call_hoisted_args_in_branch.almd
 67408	spec/wasm_cross/mut_call_nested_read_before.almd
 66160	spec/wasm_cross/mut_call_two_mut_args_read.almd
-67232	spec/wasm_cross/mut_heap_param.almd
+67200	spec/wasm_cross/mut_heap_param.almd
 66544	spec/wasm_cross/mut_list_param_read_by_range_ops.almd
 66272	spec/wasm_cross/mut_map_param.almd
 135328	spec/wasm_cross/mut_param_alias_cow.almd
@@ -629,10 +639,11 @@
 66960	spec/wasm_cross/mut_param_interpolated.almd
 83168	spec/wasm_cross/mut_param_loop_stays_in_place.almd
 67728	spec/wasm_cross/mut_param_move_mode_gaps.almd
-68704	spec/wasm_cross/mut_param_nested_place_writeback.almd
+68640	spec/wasm_cross/mut_param_nested_place_writeback.almd
 67536	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
 75552	spec/wasm_cross/mut_param_reassign_from_hof.almd
 65760	spec/wasm_cross/mut_param_spread_reassign.almd
+69984	spec/wasm_cross/mut_param_stores_behind_branches.almd
 74640	spec/wasm_cross/mut_param_tail_recursion.almd
 68208	spec/wasm_cross/mut_param_typed_err_propagates.almd
 66256	spec/wasm_cross/mut_param_writeback_growth.almd

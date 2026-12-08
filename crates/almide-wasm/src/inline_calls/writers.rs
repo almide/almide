@@ -92,7 +92,7 @@ fn write_back_arm(e: &IrExpr, buf: VarId) -> Option<&IrExpr> {
 /// body `if guard then write else out_of_range`, the module's own `Named`
 /// calls respelled `module.fn` (they resolve to the same declarations from
 /// any space), or None.
-pub(super) fn writer_body(f: &IrFunction, fns: &HashSet<String>, module: &str) -> Option<(usize, IrExpr)> {
+pub(super) fn writer_body(f: &IrFunction, fns: &HashSet<String>, module: &str, decls: &[IrFunction]) -> Option<(usize, IrExpr)> {
     let muts: Vec<usize> = f.params.iter().enumerate().filter(|(_, p)| p.is_mut).map(|(k, _)| k).collect();
     let [k] = muts.as_slice() else { return None };
     let buf = &f.params[*k];
@@ -111,7 +111,7 @@ pub(super) fn writer_body(f: &IrFunction, fns: &HashSet<String>, module: &str) -
         return None;
     }
     let mut body = IrExpr {
-        kind: IrExprKind::If { cond: cond.clone(), then: Box::new(then.clone()), else_: Box::new(else_.clone()) },
+        kind: IrExprKind::If { cond: Box::new(super::readers::room_guard(cond, decls)), then: Box::new(then.clone()), else_: Box::new(else_.clone()) },
         ty: Ty::Unit,
         span: body.span,
         def_id: None,

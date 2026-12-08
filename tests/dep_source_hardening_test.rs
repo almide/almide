@@ -63,7 +63,7 @@ fn text(o: &Output) -> String {
 }
 
 fn app(dir: &Path, deps: &str, main: &str) {
-    write(dir.join("almide.toml"), &format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}"));
+    write(dir.join("almide.toml"), &format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(dir.join("src/main.almd"), main);
 }
 

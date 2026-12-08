@@ -1,43 +1,19 @@
-# Sourced by scripts/gen-{ast,check,run}-manifest.sh. The oracle every parity
-# golden is recorded from is the CLI built from THIS tree (#2183): there is no
-# pinned old binary, and scripts/check-parity-goldens.sh regenerates the
-# goldens from the same commit's release binary in CI and fails on any diff.
-#
-# `oracle_header` prints the one `# oracle:` line each manifest starts with —
-# the generator's `almide --version` with any stamped build SHA dropped. No
-# commit is written (2026-10-12): it was informational (the gate diffs the ROWS and
-# ignores the line, `git diff -I '^# oracle: '`), and as the one line every
-# regeneration changed it made any two PRs that regenerated the manifests
-# conflict, each needing a replay. The VERSION and build kind in it are
-# not: every parity test reads them back through
-# `almide_corpus::verify_oracle_header` and refuses a manifest recorded by a
-# binary that is not `almide <Cargo.toml version> (dev…)` (#2405). Requires
-# $ORACLE to be set.
-export LC_ALL=C   # the refusal below sorts (#1031); every sourcing script pins it too
+export LC_ALL=C
 oracle_header() {
   printf '# oracle: %s — the CLI built from this tree; informational (scripts/check-parity-goldens.sh regenerates the rows and diffs them)\n' \
     "$("$ORACLE" --version | head -1 | sed 's/(\([a-z]*\), [0-9a-f]*)/(\1)/')"
 }
 
-# Prepend the header to a finished (sorted) manifest in place.
 stamp_oracle_header() {
   local tmp
   tmp="$(mktemp)"
   { oracle_header; cat "$1"; } > "$tmp" && mv "$tmp" "$1"
 }
 
-# The `[package]` version of the root Cargo.toml — the one `almide --version`
-# prints. `[workspace.package]` comes first in the file and carries a
-# different number, so this reads the line AFTER `[package]`, never the first
-# `version =` (the release-seal trap, f84bb6aae).
 tree_version() {
   awk '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^version *=/{gsub(/[" ]/,"",$3); print $3; exit}' Cargo.toml
 }
 
-# #2405: the committed header is READ before a gate regenerates over it. The
-# SHA stays informational (a rebase changes it), but the version and build
-# kind must name the CLI built from this tree — the same predicate every
-# parity test applies (almide_corpus::verify_oracle_header).
 verify_committed_header() {
   local m="$1" want line
   want="$(tree_version)"
@@ -49,36 +25,6 @@ verify_committed_header() {
   return 1
 }
 
-# #2405: refuse to RECORD goldens from a tree the rows would not reproduce on.
-#
-# The generators wrote happily from any tree — an ORACLE older than the
-# sources, a released binary off PATH, a worktree behind develop, an untracked
-# fixture — and the only trace was the `# oracle:` line the gate skips. A row
-# recorded that way is a golden from a build that exists on no branch, and the
-# gate would compare against it forever. So the failure moves to write time,
-# in front of the one person who can fix it cheaply. Nothing is written when
-# this refuses: it runs before the generator truncates its outputs.
-#
-# ALMIDE_MANIFEST_TREE_CHECK selects the mode:
-#   strict (default)  every check below
-#   gate              the untracked-fixture check only — the caller vouches for
-#                     the binary (scripts/check-parity-goldens.sh: CI's artifact
-#                     is built from this very commit, and its checkout is
-#                     detached, so "behind upstream" has no meaning there)
-#   off               the deliberate override; says what it overrode
-#
-# What identifies the binary, in order of strength (#2384 gives the stamp):
-#   1. `almide --version` = `<version> (<kind>[, <sha>])`. The version must be
-#      this tree's Cargo.toml version and the kind `dev` — a `(release)`
-#      binary came from the release workflow, never from this tree.
-#   2. A stamped sha (`make install` passes ALMIDE_BUILD_SHA) must be HEAD.
-#      Version alone is not identification: a develop build names the coming
-#      release for the whole window between bump and tag.
-#   3. An unstamped binary is accepted only from THIS tree's target/, and only
-#      when no compiler source is newer than it (mtime: what `cargo build`
-#      itself keys on). A checkout gives every file a fresh mtime, so a binary
-#      from another worktree cannot be told apart from a stale one — stamp it
-#      or build here.
 refuse_stale_tree() {
   local mode="${ALMIDE_MANIFEST_TREE_CHECK:-strict}"
   case "$mode" in
@@ -88,10 +34,6 @@ refuse_stale_tree() {
   esac
   local bad=0
 
-  # -- untracked fixtures (both modes) ---------------------------------------
-  # `find` sweeps them into the rows; CI regenerates from committed files
-  # only, so those rows can never reproduce there — and a fixture forgotten
-  # this way was the memory that named the hole. `git add` is the fix.
   local untracked
   untracked="$(git ls-files --others --exclude-standard -- spec 2>/dev/null | grep '\.almd$' || true)"
   if [ -n "$untracked" ]; then
@@ -105,7 +47,6 @@ refuse_stale_tree() {
     return 0
   fi
 
-  # -- the binary --------------------------------------------------------------
   local vline ver kind sha want head
   vline="$("$ORACLE" --version 2>/dev/null | head -1)"
   ver="$(printf '%s' "$vline" | awk '{print $2}')"
@@ -125,8 +66,6 @@ refuse_stale_tree() {
       echo "::error::ORACLE was built at $sha (\`$vline\`) but this tree is at $head — rebuild (make install) before recording goldens: $ORACLE" >&2
     fi
   else
-    # Unstamped: mtime, and only for a binary built in this tree. Both sides
-    # physical (`pwd -P`): a symlinked tmp or home would otherwise never match.
     local oracle_phys
     oracle_phys="$(cd "$(dirname "$ORACLE")" 2>/dev/null && pwd -P)/$(basename "$ORACLE")"
     case "$oracle_phys" in
@@ -147,13 +86,6 @@ refuse_stale_tree() {
     esac
   fi
 
-  # -- the tree ----------------------------------------------------------------
-  # Behind the tracked upstream (or origin/develop when the branch has none —
-  # a worktree cut for one fix rarely has one, and that is exactly the case
-  # the issue met: 22 commits behind, two of them in the emitter). Local refs
-  # only: a `git fetch` makes the answer current. The message names the
-  # intervening commits that touch compiler sources, which is what separates
-  # urgent from pedantic.
   local ref behind touching
   ref="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
   [ -n "$ref" ] || { git rev-parse --verify --quiet origin/develop >/dev/null 2>&1 && ref="origin/develop"; }

@@ -581,6 +581,163 @@ fn a_room_test_without_its_lower_bound_is_refused() {
     assert!(bounds(&body, "c0 a0", "1:13 1:21").is_err());
 }
 
+const SPAN: &str = "local.get 1
+  local.get 0 i32.load offset=4 i64.extend_i32_u i64.const 4 i64.sub
+  local.get 1 i64.sub i64.or i64.const 32 i64.shr_u i64.eqz
+  i32.eqz (if (then i32.const 0 drop unreachable))
+  local.get 0 local.get 1 i32.wrap_i64 i32.add i64.load32_u offset=12 drop";
+
+#[test]
+fn a_window_read_under_the_one_compare_room_test_is_accepted() -> Result<(), String> {
+    let r = bounds(SPAN, "c0 a0", "1:14 1:22")?;
+    assert_eq!(r.bounds_operands, 1);
+    Ok(())
+}
+
+#[test]
+fn a_test_that_is_not_the_one_compare_room_test_is_refused() {
+    let signed = SPAN.replace("i64.shr_u", "i64.shr_s");
+    let narrow = SPAN.replace("i64.const 32 i64.shr_u", "i64.const 33 i64.shr_u");
+    let masked = SPAN.replace("i64.or", "i64.and");
+    let added = SPAN.replace("local.get 1 i64.sub i64.or", "local.get 1 i64.add i64.or");
+    let no_width = SPAN.replace("i64.const 4 i64.sub", "i64.const 0 i64.sub");
+    let grown = SPAN.replace("i64.const 4 i64.sub", "i64.const -4 i64.sub");
+    for body in [signed, narrow, masked, added, no_width, grown] {
+        assert!(bounds(&body, "c0 a0", "1:14 1:22").is_err(), "accepted: {body}");
+    }
+}
+
+#[test]
+fn a_one_compare_room_test_covers_its_own_window_only() {
+    let wide = SPAN.replace("i64.load32_u", "i64.load");
+    assert!(bounds(&wide, "c0 a0", "1:14 1:22").unwrap_err().contains("room"));
+    let other_block = SPAN.replace("local.get 0 i32.load offset=4", "local.get 3 i32.load offset=4");
+    let other_index = SPAN.replace("local.get 1 i64.sub i64.or", "local.get 2 i64.sub i64.or");
+    let other_access = SPAN.replace("local.get 0 local.get 1 i32.wrap_i64 i32.add", "local.get 0 local.get 2 i32.wrap_i64 i32.add");
+    let off_by_one = SPAN.replace("i64.load32_u offset=12", "i64.load32_u offset=13");
+    for (body, why) in [
+        (other_block, "the check counts"),
+        (other_index, "different indices"),
+        (other_access, "different indices"),
+        (off_by_one, "covers [1, 5)"),
+    ] {
+        let e = bounds(&body, "c0 a0", "1:14 1:22").unwrap_err();
+        assert!(e.contains(why), "refused, but not for `{why}`: {e}");
+    }
+}
+
+/// `b[i]` on Bytes with the ONE-BYTE room test (#5021), `i <u len(b)`:
+/// `i32.eqz` at 5 (const 7), the byte load at 15.
+const BYTE1: &str = "local.get 1 local.get 0 i32.load offset=4 i64.extend_i32_u i64.lt_u
+  i32.eqz (if (then i32.const 0 drop unreachable))
+  local.get 0 local.get 1 i32.wrap_i64 i32.add i64.load8_u offset=12 drop";
+
+#[test]
+fn a_one_compare_room_tested_byte_read_is_accepted() -> Result<(), String> {
+    let r = bounds(BYTE1, "c0 a0", "1:7 1:15")?;
+    assert_eq!(r.bounds_operands, 1);
+    Ok(())
+}
+
+/// Signed, the one compare lets a negative index through: it is not the test.
+#[test]
+fn a_signed_one_compare_room_test_is_refused() {
+    let body = BYTE1.replace("i64.lt_u", "i64.lt_s");
+    assert!(bounds(&body, "c0 a0", "1:7 1:15").unwrap_err().contains("room test"));
+}
+
+/// One compare covers one byte, no more; and it is about the block it read
+/// the length of and the index it compared.
+#[test]
+fn a_one_compare_room_test_covers_its_own_byte_only() {
+    let wide = BYTE1.replace("i64.load8_u", "i64.load16_u");
+    assert!(bounds(&wide, "c0 a0", "1:7 1:15").unwrap_err().contains("room"));
+    // Local 3 is another block, local 2 another index (i32 and i64 in the
+    // harness's frame, so each variant is still a valid module).
+    let other_block = BYTE1.replace("local.get 1 local.get 0 i32.load offset=4", "local.get 1 local.get 3 i32.load offset=4");
+    let other_index = BYTE1.replace("local.get 0 local.get 1 i32.wrap_i64 i32.add", "local.get 0 local.get 2 i32.wrap_i64 i32.add");
+    let off_by_one = BYTE1.replace("i64.load8_u offset=12", "i64.load8_u offset=13");
+    for (body, why) in [(other_block, "the check counts"), (other_index, "different indices"), (off_by_one, "covers [1, 2)")] {
+        let e = bounds(&body, "c0 a0", "1:7 1:15").unwrap_err();
+        assert!(e.contains(why), "refused, but not for `{why}`: {e}");
+    }
+}
+
+/// The length read ONCE before a loop (len_hoist.rs, now for a byte buffer
+/// the loop only indexes): the compare reads the local.
+#[test]
+fn a_one_compare_room_test_against_a_hoisted_length_is_accepted() -> Result<(), String> {
+    let body = "local.get 0 i32.load offset=4 i64.extend_i32_u local.set 4
+      (block (loop
+        local.get 1 local.get 4 i64.lt_u i32.eqz (if (then i32.const 0 drop unreachable))
+        local.get 0 local.get 1 i32.wrap_i64 i32.add i64.load8_u offset=12 drop
+        local.get 1 i64.const 1 i64.add local.set 1
+        br 0))";
+    let r = bounds(body, "c0 a0", "1:11 1:19")?;
+    assert_eq!(r.bounds_operands, 1);
+    // A call handed the buffer inside the loop may resize it: the length
+    // read before the loop no longer speaks for it.
+    let resized = body.replace("local.get 1 i64.const 1 i64.add local.set 1", "local.get 0 call $alloc local.set 0 local.get 1 i64.const 1 i64.add local.set 1");
+    let e = bounds(&resized, "c0 a0", "1:11 1:19").unwrap_err();
+    assert!(e.contains("handed"), "{e}");
+    Ok(())
+}
+
+const LIMIT: &str = "local.get 0 i32.load offset=4 i64.extend_i32_u local.tee 4 i64.const 3 i64.sub
+  i64.const 0
+  local.get 4 i64.const 4 i64.ge_u select local.set 4
+  (block (loop
+    local.get 1 local.get 4 i64.lt_u i32.eqz (if (then i32.const 0 drop unreachable))
+    local.get 0 local.get 1 i32.wrap_i64 i32.add i64.load32_u offset=12 drop
+    local.get 1 i64.const 1 i64.add local.set 1
+    br 0))";
+
+#[test]
+fn a_window_read_under_a_limit_read_before_the_loop_is_accepted() -> Result<(), String> {
+    let r = bounds(LIMIT, "c0 a0", "1:19 1:27")?;
+    assert_eq!(r.bounds_operands, 1);
+    Ok(())
+}
+
+#[test]
+fn a_limit_that_is_not_the_clamped_room_is_refused() {
+    let short = LIMIT.replace("i64.const 3 i64.sub", "i64.const 2 i64.sub");
+    let long = LIMIT.replace("i64.const 4 i64.ge_u", "i64.const 3 i64.ge_u");
+    let unclamped = LIMIT.replace("i64.sub\n  i64.const 0", "i64.sub\n  i64.const 1");
+    let strict = LIMIT.replace("i64.ge_u", "i64.gt_u");
+    let signed_fit = LIMIT.replace("i64.ge_u", "i64.ge_s");
+    let signed_test = LIMIT.replace("i64.lt_u", "i64.lt_s");
+    let loose_test = LIMIT.replace("i64.lt_u", "i64.le_u");
+    let added = LIMIT.replace("i64.const 3 i64.sub", "i64.const 3 i64.add");
+    let one_wide = LIMIT.replace("i64.const 3 i64.sub", "i64.const 0 i64.sub").replace("i64.const 4 i64.ge_u", "i64.const 1 i64.ge_u");
+    for body in [short, long, unclamped, strict, signed_fit, signed_test, loose_test, added, one_wide] {
+        assert_ne!(body, LIMIT);
+        assert!(bounds(&body, "c0 a0", "1:19 1:27").is_err(), "accepted: {body}");
+    }
+}
+
+#[test]
+fn a_limit_covers_its_own_window_of_its_own_block_only() {
+    let wide = LIMIT.replace("i64.load32_u", "i64.load");
+    assert!(bounds(&wide, "c0 a0", "1:19 1:27").unwrap_err().contains("room"));
+    let other_block = LIMIT.replace("local.get 0 i32.load offset=4", "local.get 3 i32.load offset=4");
+    let other_index = LIMIT.replace("local.get 0 local.get 1 i32.wrap_i64 i32.add", "local.get 0 local.get 2 i32.wrap_i64 i32.add");
+    let off_by_one = LIMIT.replace("i64.load32_u offset=12", "i64.load32_u offset=13");
+    let handed = LIMIT.replace("local.get 1 i64.const 1 i64.add local.set 1", "local.get 0 call $alloc local.set 0 local.get 1 i64.const 1 i64.add local.set 1");
+    let rewritten = LIMIT.replace("local.get 1 i64.const 1 i64.add local.set 1", "local.get 4 i64.const 1 i64.add local.set 4 local.get 1 i64.const 1 i64.add local.set 1");
+    for (body, why) in [
+        (other_block, "the check counts"),
+        (other_index, "different indices"),
+        (off_by_one, "covers [1, 5)"),
+        (handed, "handed"),
+        (rewritten, "room test"),
+    ] {
+        assert_ne!(body, LIMIT);
+        let e = bounds(&body, "c0 a0", "1:19 1:27").unwrap_err();
+        assert!(e.contains(why), "refused, but not for `{why}`: {e}");
+    }
+}
+
 #[test]
 fn a_flag_judged_store_against_a_hoisted_count_is_accepted() -> Result<(), String> {
     // The loop's first store judges the list behind a flag (`if` with no

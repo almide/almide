@@ -38,7 +38,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(root.join("src")).expect("mkdir src");
     std::fs::write(
         root.join("almide.toml"),
-        "[package]\nname = \"kwpkg\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"kwpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write toml");
     std::fs::write(

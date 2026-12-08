@@ -31,7 +31,11 @@ impl Emitter<'_> {
             IrExprKind::Block { stmts, expr } => {
                 self.lower_block_stmts(stmts, expr.as_deref())?;
                 if let Some(tail) = expr {
-                    self.lower_stmt_expr(tail)?;
+                    let outer = self.judged_global;
+                    self.judged_global = self.judged_after(stmts.last(), tail).or(outer);
+                    let done = self.lower_stmt_expr(tail);
+                    self.judged_global = outer;
+                    done?;
                 }
                 Ok(())
             }
@@ -118,7 +122,25 @@ impl Emitter<'_> {
         then: &IrExpr,
         else_: &IrExpr,
     ) -> Result<(), EmitError> {
-        self.lower(cond, Some(BOOL))?;
+        let mut tests = Vec::new();
+        if matches!(else_.kind, IrExprKind::Unit) {
+            crate::equal_run::flatten(cond, &mut tests);
+        }
+        match tests.split_first() {
+            Some((first, rest)) => self.lower_stmt_if_tests(first, rest, cond, then, else_),
+            None => self.lower_stmt_if_tests(cond, &[], cond, then, else_),
+        }
+    }
+
+    fn lower_stmt_if_tests(
+        &mut self,
+        test: &IrExpr,
+        rest: &[&IrExpr],
+        cond: &IrExpr,
+        then: &IrExpr,
+        else_: &IrExpr,
+    ) -> Result<(), EmitError> {
+        self.lower(test, Some(BOOL))?;
         self.f.instructions().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
         if let Some((extra, _)) = self.loop_ctl.as_mut() {
@@ -129,10 +151,14 @@ impl Emitter<'_> {
         let arms = (|| {
             self.witness_branch_arm();
             self.witness_branch_anchor(then_at);
-            self.room_proven = self.proven_room(cond, then);
-            let then_ok = self.lower_stmt_expr(then);
-            self.room_proven = None;
-            then_ok?;
+            if let Some((next, more)) = rest.split_first() {
+                self.lower_stmt_if_tests(next, more, cond, then, else_)?;
+            } else {
+                self.room_proven = self.proven_room(cond, then);
+                let then_ok = self.lower_stmt_expr(then);
+                self.room_proven = None;
+                then_ok?;
+            }
             self.f.instructions().else_();
             let else_at = self.arm_anchor_here();
             self.witness_branch_arm();
@@ -160,6 +186,19 @@ impl Emitter<'_> {
         if self.region_repair.is_some() {
             return unsup("guard-in-region-arm");
         }
+        let mut tests = Vec::new();
+        if scalar_literal(else_) {
+            crate::equal_run::flatten(cond, &mut tests);
+        } else {
+            tests.push(cond);
+        }
+        for test in tests {
+            self.lower_guard_test(test, else_)?;
+        }
+        Ok(())
+    }
+
+    fn lower_guard_test(&mut self, cond: &IrExpr, else_: &IrExpr) -> Result<(), EmitError> {
         self.lower(cond, Some(BOOL))?;
         self.f.instructions().i32_eqz().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
@@ -440,6 +479,7 @@ impl Emitter<'_> {
                         Ok(())
                     })?;
                     let ptrs = self.hoist_payload_ptrs(None, body, &pre)?; // #3345
+                    let limits = self.hoist_room_limits(None, body)?;
                     self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                     self.emit_det_charge_const(1);
                     self.range_exit_test(var_idx, floor, stop, *inclusive);
@@ -456,6 +496,7 @@ impl Emitter<'_> {
                         .br(0)
                         .end()
                         .end();
+                    self.drop_room_limits(limits);
                     self.drop_payload_ptrs(ptrs);
                     self.drop_prejudged(pre);
                     self.drop_cow_flags(flags);
@@ -483,6 +524,7 @@ impl Emitter<'_> {
                             Ok(())
                         })?;
                         let ptrs = self.hoist_payload_ptrs(None, body, &pre)?; // #3345
+                        let limits = self.hoist_room_limits(None, body)?;
                         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                         self.emit_det_charge_const(1);
                         self.range_exit_test(var_idx, sl, el, inclusive);
@@ -499,6 +541,7 @@ impl Emitter<'_> {
                             .br(0)
                             .end()
                             .end();
+                        self.drop_room_limits(limits);
                         self.drop_payload_ptrs(ptrs);
                     self.drop_prejudged(pre);
                         self.drop_cow_flags(flags);
@@ -638,6 +681,7 @@ impl Emitter<'_> {
                     .local_set(count)
                     .i32_const(0)
                     .local_set(cur);
+                let limits = self.hoist_room_limits(None, body)?;
                 self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                 self.emit_det_charge_const(1);
                 // #4280: the exit test guards the element read below; the
@@ -691,6 +735,7 @@ impl Emitter<'_> {
                     .br(0)
                     .end()
                     .end();
+                self.drop_room_limits(limits);
                 self.rc_owned.remove(&base);
                 self.owned_ty.remove(&base);
                 self.f.instructions().local_get(base).call(drop_list);
@@ -703,6 +748,16 @@ impl Emitter<'_> {
                 Ok(())
                 }
 
+}
+
+fn scalar_literal(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::Unit | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. } => true,
+        IrExprKind::UnOp { operand, .. } => {
+            matches!(operand.kind, IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. })
+        }
+        _ => false,
+    }
 }
 
 #[path = "stmts_assign.rs"]

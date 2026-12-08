@@ -134,13 +134,7 @@ impl Checker {
     /// its file.
     fn user_opaque_visible_here(&self, owner: Sym, vis: crate::ast::Visibility) -> bool {
         let caller = self.current_module_prefix.clone();
-        let pkg_of = |m: Option<&str>| -> String {
-            let Some(m) = m else { return String::new() };
-            if let Some((root, _)) = m.split_once('.') {
-                return root.to_string();
-            }
-            if self.env.dep_root_modules.contains(&sym(m)) { m.to_string() } else { String::new() }
-        };
+        let pkg_of = |m: Option<&str>| self.env.package_of(m);
         match vis {
             crate::ast::Visibility::Public => true,
             crate::ast::Visibility::Local => caller.as_deref() == Some(owner.as_str()),

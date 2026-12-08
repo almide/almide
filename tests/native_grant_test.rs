@@ -50,9 +50,10 @@ fn app(root: &Path, name: &str, deps: &[&str], grants: Option<&[&str]>, expr: &s
     for d in deps {
         toml.push_str(&format!("{d} = {{ path = \"../{d}\" }}\n"));
     }
+    toml.push_str("\n[permissions]\nallow = [\"IO.stdout\"]\n");
     if let Some(g) = grants {
         let list = g.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
-        toml.push_str(&format!("\n[permissions]\nnative = [{list}]\n"));
+        toml.push_str(&format!("native = [{list}]\n"));
     }
     write(dir.join("almide.toml"), &toml);
     let imports: String = deps.iter().map(|d| format!("import {d}\n")).collect();
@@ -158,8 +159,13 @@ fn a_transitive_ungranted_native_dependency_is_refused() {
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert_eq!(o.status.code(), Some(1), "a transitive package was granted by its name:\n{}", stderr(&o));
     assert!(stderr(&o).contains("names only this manifest's own dependency of that name"), "{}", stderr(&o));
-    // Granting its directory builds.
     let dir = app(&root, "app", &["mid"], Some(&["../nat"]), "mid.twice()", "84");
+    let o = almide(&dir, &root, &["run", "src/main.almd"]);
+    assert_eq!(o.status.code(), Some(1), "the package between reached native code it was not granted:\n{}", stderr(&o));
+    assert!(stderr(&o).contains("the native code of `nat` is not in [permissions.of.mid].native"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("[permissions.of.mid]\n    native = [\"../nat\"]"), "{}", stderr(&o));
+    let manifest = std::fs::read_to_string(dir.join("almide.toml")).expect("read manifest");
+    write(dir.join("almide.toml"), &format!("{manifest}\n[permissions.of.mid]\nnative = [\"../nat\"]\n"));
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert!(o.status.success(), "granted transitive run failed:\n{}", stderr(&o));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "84\n");
@@ -206,18 +212,23 @@ fn an_extern_in_any_source_directory_the_resolver_loads_is_native_code() {
 }
 
 #[test]
-fn the_root_packages_own_native_code_needs_no_grant() {
+fn the_root_packages_own_native_code_is_granted_as_the_root() {
     let root = scratch("own");
     write(root.join("pure/almide.toml"), "[package]\nname = \"pure\"\nversion = \"0.1.0\"\n");
     write(root.join("pure/src/mod.almd"), "fn add(a: Int, b: Int) -> Int = a + b\n");
     let dir = root.join("app");
-    write(dir.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\npure = { path = \"../pure\" }\n");
+    let manifest = |native: &str| format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\npure = {{ path = \"../pure\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n{native}");
+    write(dir.join("almide.toml"), &manifest(""));
     write(dir.join("native/own.rs"), "pub fn seven() -> i64 { 7 }\n");
     write(
         dir.join("src/main.almd"),
         "import pure\n\n@extern(rust, \"crate::own\", \"seven\")\nfn seven() -> Int = _\n\n\
          effect fn main() -> Unit = {\n  println(int.to_string(pure.add(seven(), 1)))\n}\n",
     );
+    let o = almide(&dir, &root, &["run", "src/main.almd"]);
+    assert_eq!(o.status.code(), Some(1), "the root's own native code ran without its grant:\n{}", stderr(&o));
+    assert!(stderr(&o).contains("native = [\".\"]"), "the refusal does not give the line:\n{}", stderr(&o));
+    write(dir.join("almide.toml"), &manifest("native = [\".\"]\n"));
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert!(o.status.success(), "the root's own native code was refused:\n{}", stderr(&o));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "8\n");
@@ -234,14 +245,13 @@ fn deps_lists_capabilities_native_code_and_grant() {
     let o = almide(&dir, &root, &["deps"]);
     let out = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(o.status.success(), "deps failed:\n{}", stderr(&o));
-    let every = "capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, Net.fetch, Net.listen, Proc, Rand, Time";
     let expected = [
         "mid = path ../mid\n  version: 0.1.0\n".to_string(),
-        format!("  {every}\n  native code: none\n"),
+        "  capabilities: the native code of `nat`\n  native code: none\n".to_string(),
         "pure = path ../pure\n  version: 0.2.0\n  capabilities: none\n  native code: none\n".to_string(),
         "crates = path ../crates\n  version: 0.1.0\n  capabilities: none\n  native code: [native-deps] itoa (granted by [permissions].native)\n".to_string(),
         "nat (required by another dependency) = ".to_string(),
-        format!("  version: 0.3.0\n  {every}\n  native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (NOT granted: build, run and test refuse it until [permissions].native names \"nat\")\n"),
+        "  version: 0.3.0\n  capabilities: none\n  native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (NOT granted: build, run and test refuse it until [permissions].native names \"nat\")\n".to_string(),
     ];
     for piece in &expected {
         assert!(out.contains(piece.as_str()), "`almide deps` is missing\n{piece}\n--- got ---\n{out}");

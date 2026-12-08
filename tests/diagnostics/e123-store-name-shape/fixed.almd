@@ -1,0 +1,7 @@
+import kv
+
+let s = kv.store("tenant.a")
+
+effect fn main() -> Unit = {
+  println("${kv.get(s, "k")!}")
+}

@@ -1,0 +1,726 @@
+{
+  "resources": {
+    "express>accepts": {
+      "packages": {
+        "express>mime-types": true,
+        "express>accepts>negotiator": true
+      }
+    },
+    "axios>https-proxy-agent>agent-base": {
+      "builtin": {
+        "events.EventEmitter": true
+      },
+      "globals": {
+        "clearTimeout": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "express>debug": true
+      }
+    },
+    "axios>form-data>asynckit": {
+      "globals": {
+        "process": true,
+        "setImmediate": true,
+        "setTimeout": true
+      }
+    },
+    "axios": {
+      "builtin": {
+        "crypto.randomFillSync": true,
+        "events.EventEmitter": true,
+        "http": true,
+        "http2.connect": true,
+        "http2.constants": true,
+        "https": true,
+        "path.isAbsolute": true,
+        "path.relative": true,
+        "path.resolve": true,
+        "stream.Duplex": true,
+        "stream.Readable": true,
+        "stream.Transform": true,
+        "stream.finished": true,
+        "stream.pipeline": true,
+        "url.URLSearchParams": true,
+        "url.domainToASCII": true,
+        "util.TextEncoder": true,
+        "util.isDeepStrictEqual": true,
+        "util.promisify": true,
+        "zlib.constants.BROTLI_OPERATION_FLUSH": true,
+        "zlib.constants.ZSTD_e_flush": true,
+        "zlib.constants.Z_SYNC_FLUSH": true,
+        "zlib.createBrotliDecompress": true,
+        "zlib.createUnzip": true,
+        "zlib.createZstdDecompress": true
+      },
+      "globals": {
+        "AbortController": true,
+        "Blob": true,
+        "Buffer": true,
+        "FormData": true,
+        "ReadableStream": true,
+        "TextEncoder": true,
+        "URL": true,
+        "WorkerGlobalScope": true,
+        "XMLHttpRequest": true,
+        "btoa": true,
+        "clearTimeout": true,
+        "console.warn": true,
+        "cookieStore": true,
+        "document": true,
+        "fetch": true,
+        "importScripts": true,
+        "location.href": true,
+        "navigator": true,
+        "performance": true,
+        "process": true,
+        "queueMicrotask": true,
+        "setImmediate": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "axios>follow-redirects": true,
+        "axios>form-data": true,
+        "axios>https-proxy-agent": true
+      }
+    },
+    "express>body-parser": {
+      "builtin": {
+        "node:zlib": true
+      },
+      "packages": {
+        "express>body-parser>bytes": true,
+        "express>content-type": true,
+        "express>debug": true,
+        "express>http-errors": true,
+        "express>body-parser>iconv-lite": true,
+        "express>on-finished": true,
+        "express>qs": true,
+        "express>body-parser>raw-body": true,
+        "express>type-is": true
+      }
+    },
+    "axios>form-data>es-set-tostringtag>get-intrinsic>call-bind-apply-helpers": {
+      "packages": {
+        "lavamoat>resolve>es-errors": true,
+        "axios>form-data>hasown>function-bind": true
+      }
+    },
+    "lavamoat>lavamoat-core>json-stable-stringify>call-bound": {
+      "packages": {
+        "axios>form-data>es-set-tostringtag>get-intrinsic>call-bind-apply-helpers": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic": true
+      }
+    },
+    "axios>form-data>combined-stream": {
+      "builtin": {
+        "stream.Stream": true,
+        "util.inherits": true
+      },
+      "globals": {
+        "Buffer.isBuffer": true
+      },
+      "packages": {
+        "axios>form-data>combined-stream>delayed-stream": true
+      }
+    },
+    "express>cookie-signature": {
+      "builtin": {
+        "crypto.createHmac": true,
+        "crypto.timingSafeEqual": true
+      },
+      "globals": {
+        "Buffer.from": true
+      }
+    },
+    "express>debug": {
+      "builtin": {
+        "tty.isatty": true,
+        "util.deprecate": true,
+        "util.formatWithOptions": true,
+        "util.inspect": true
+      },
+      "globals": {
+        "console": true,
+        "document": true,
+        "localStorage": true,
+        "navigator": true,
+        "process": true
+      },
+      "packages": {
+        "express>send>ms": true,
+        "lavamoat>@babel/highlight>chalk>supports-color": true
+      }
+    },
+    "axios>form-data>combined-stream>delayed-stream": {
+      "builtin": {
+        "stream.Stream": true,
+        "util.inherits": true
+      }
+    },
+    "express>depd": {
+      "builtin": {
+        "path.relative": true
+      },
+      "globals": {
+        "process": true
+      }
+    },
+    "dotenv": {
+      "builtin": {
+        "fs.readFileSync": true,
+        "os.homedir": true,
+        "path.join": true,
+        "path.relative": true,
+        "path.resolve": true,
+        "url.URL": true,
+        "url.fileURLToPath": true
+      },
+      "globals": {
+        "console.error": true,
+        "console.log": true,
+        "process.cwd": true,
+        "process.env": true
+      }
+    },
+    "axios>form-data>es-set-tostringtag>get-intrinsic>get-proto>dunder-proto": {
+      "packages": {
+        "axios>form-data>es-set-tostringtag>get-intrinsic>call-bind-apply-helpers": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic>gopd": true
+      }
+    },
+    "axios>form-data>es-set-tostringtag": {
+      "packages": {
+        "lavamoat>resolve>es-errors": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic": true,
+        "axios>form-data>es-set-tostringtag>has-tostringtag": true,
+        "axios>form-data>hasown": true
+      }
+    },
+    "express>etag": {
+      "builtin": {
+        "crypto.createHash": true,
+        "fs.Stats": true
+      },
+      "globals": {
+        "Buffer.byteLength": true,
+        "Buffer.isBuffer": true
+      }
+    },
+    "express": {
+      "builtin": {
+        "node:buffer.Buffer.byteLength": true,
+        "node:buffer.Buffer.from": true,
+        "node:buffer.Buffer.isBuffer": true,
+        "node:events.EventEmitter.prototype": true,
+        "node:fs.statSync": true,
+        "node:http.IncomingMessage.prototype": true,
+        "node:http.METHODS.map": true,
+        "node:http.ServerResponse.prototype": true,
+        "node:http.createServer": true,
+        "node:net.isIP": true,
+        "node:path.basename": true,
+        "node:path.dirname": true,
+        "node:path.extname": true,
+        "node:path.isAbsolute": true,
+        "node:path.join": true,
+        "node:path.resolve": true,
+        "node:querystring.parse": true
+      },
+      "globals": {
+        "console.error": true,
+        "process.env.NODE_ENV": true,
+        "process.nextTick": true,
+        "setImmediate": true
+      },
+      "packages": {
+        "express>accepts": true,
+        "express>body-parser": true,
+        "express>content-disposition": true,
+        "express>content-type": true,
+        "express>cookie-signature": true,
+        "express>cookie": true,
+        "express>debug": true,
+        "express>depd": true,
+        "express>encodeurl": true,
+        "express>escape-html": true,
+        "express>etag": true,
+        "express>finalhandler": true,
+        "express>fresh": true,
+        "express>http-errors": true,
+        "express>merge-descriptors": true,
+        "express>mime-types": true,
+        "express>on-finished": true,
+        "express>once": true,
+        "express>parseurl": true,
+        "express>proxy-addr": true,
+        "express>qs": true,
+        "express>range-parser": true,
+        "express>router": true,
+        "express>send": true,
+        "express>serve-static": true,
+        "express>statuses": true,
+        "express>type-is": true,
+        "express>vary": true
+      }
+    },
+    "express>finalhandler": {
+      "globals": {
+        "Buffer.byteLength": true,
+        "process.env.NODE_ENV": true,
+        "setImmediate": true
+      },
+      "packages": {
+        "express>debug": true,
+        "express>encodeurl": true,
+        "express>escape-html": true,
+        "express>on-finished": true,
+        "express>parseurl": true,
+        "express>statuses": true
+      }
+    },
+    "axios>follow-redirects": {
+      "builtin": {
+        "assert": true,
+        "http": true,
+        "https": true,
+        "stream.Writable.call": true,
+        "stream.Writable.prototype": true,
+        "url.URL": true,
+        "url.format": true,
+        "url.parse": true,
+        "url.resolve": true
+      },
+      "globals": {
+        "clearTimeout": true,
+        "console.warn": true,
+        "document": true,
+        "process": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "express>debug": true
+      }
+    },
+    "axios>form-data": {
+      "builtin": {
+        "crypto.randomBytes": true,
+        "fs.stat": true,
+        "http.request": true,
+        "https.request": true,
+        "path.basename": true,
+        "path.normalize": true,
+        "stream.Stream": true,
+        "url.parse": true,
+        "util.inherits": true
+      },
+      "globals": {
+        "Buffer.alloc": true,
+        "Buffer.byteLength": true,
+        "Buffer.concat": true,
+        "Buffer.from": true,
+        "Buffer.isBuffer": true,
+        "process.nextTick": true
+      },
+      "packages": {
+        "axios>form-data>asynckit": true,
+        "axios>form-data>combined-stream": true,
+        "axios>form-data>es-set-tostringtag": true,
+        "axios>form-data>hasown": true,
+        "axios>form-data>mime-types": true
+      }
+    },
+    "axios>form-data>es-set-tostringtag>get-intrinsic": {
+      "globals": {
+        "AggregateError": true,
+        "FinalizationRegistry": true,
+        "Float16Array": true,
+        "Float32Array": true,
+        "Float64Array": true,
+        "WeakRef": true
+      },
+      "packages": {
+        "axios>form-data>es-set-tostringtag>get-intrinsic>call-bind-apply-helpers": true,
+        "express>qs>es-define-property": true,
+        "lavamoat>resolve>es-errors": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic>es-object-atoms": true,
+        "axios>form-data>hasown>function-bind": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic>get-proto": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic>gopd": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic>has-symbols": true,
+        "axios>form-data>hasown": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic>math-intrinsics": true
+      }
+    },
+    "axios>form-data>es-set-tostringtag>get-intrinsic>get-proto": {
+      "packages": {
+        "axios>form-data>es-set-tostringtag>get-intrinsic>get-proto>dunder-proto": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic>es-object-atoms": true
+      }
+    },
+    "lavamoat>@babel/highlight>chalk>supports-color>has-flag": {
+      "globals": {
+        "process.argv": true
+      }
+    },
+    "axios>form-data>es-set-tostringtag>has-tostringtag": {
+      "packages": {
+        "axios>form-data>es-set-tostringtag>get-intrinsic>has-symbols": true
+      }
+    },
+    "axios>form-data>hasown": {
+      "packages": {
+        "axios>form-data>hasown>function-bind": true
+      }
+    },
+    "express>http-errors": {
+      "packages": {
+        "express>depd": true,
+        "express>http-errors>inherits": true,
+        "express>http-errors>setprototypeof": true,
+        "express>statuses": true,
+        "express>http-errors>toidentifier": true
+      }
+    },
+    "axios>https-proxy-agent": {
+      "builtin": {
+        "assert": true,
+        "net": true,
+        "tls": true,
+        "url": true
+      },
+      "globals": {
+        "Buffer.concat": true,
+        "Buffer.from": true
+      },
+      "packages": {
+        "axios>https-proxy-agent>agent-base": true,
+        "express>debug": true
+      }
+    },
+    "express>body-parser>iconv-lite": {
+      "builtin": {
+        "stream": true,
+        "string_decoder.StringDecoder": true
+      },
+      "globals": {
+        "console.error": true
+      },
+      "packages": {
+        "express>body-parser>iconv-lite>safer-buffer": true
+      }
+    },
+    "express>http-errors>inherits": {
+      "builtin": {
+        "util.inherits": true
+      }
+    },
+    "express>mime-types": {
+      "builtin": {
+        "path.extname": true
+      },
+      "packages": {
+        "express>mime-types>mime-db": true
+      }
+    },
+    "axios>form-data>mime-types": {
+      "builtin": {
+        "path.extname": true
+      },
+      "packages": {
+        "axios>form-data>mime-types>mime-db": true
+      }
+    },
+    "express>accepts>negotiator": {
+      "packages": {
+        "express>content-type": true
+      }
+    },
+    "express>qs>side-channel>object-inspect": {
+      "builtin": {
+        "util.inspect": true
+      },
+      "globals": {
+        "Float32Array": true,
+        "Float64Array": true,
+        "HTMLElement": true,
+        "WeakRef": true
+      }
+    },
+    "pino>on-exit-leak-free": {
+      "globals": {
+        "FinalizationRegistry": true,
+        "WeakRef": true,
+        "process.on": true,
+        "process.removeListener": true
+      }
+    },
+    "express>on-finished": {
+      "builtin": {
+        "async_hooks": true
+      },
+      "globals": {
+        "process.nextTick": true,
+        "setImmediate": true
+      },
+      "packages": {
+        "express>on-finished>ee-first": true
+      }
+    },
+    "express>once": {
+      "packages": {
+        "express>once>wrappy": true
+      }
+    },
+    "express>parseurl": {
+      "builtin": {
+        "url.Url": true,
+        "url.parse": true
+      }
+    },
+    "pino": {
+      "builtin": {
+        "module.createRequire": true,
+        "node:diagnostics_channel.tracingChannel": true,
+        "node:events.EventEmitter.prototype": true,
+        "node:fs.existsSync": true,
+        "node:os.hostname": true,
+        "node:path.isAbsolute": true,
+        "node:path.join": true,
+        "node:path.sep": true,
+        "node:url.fileURLToPath": true,
+        "node:util.getCallSite": true,
+        "node:util.getCallSites": true,
+        "worker_threads.isMainThread": true
+      },
+      "globals": {
+        "__bundlerPathsOverrides": true,
+        "__dirname": true,
+        "process.cwd": true,
+        "process.emitWarning": true,
+        "process.env": true,
+        "process.execArgv": true,
+        "process.hrtime.bigint": true,
+        "process.on": true,
+        "process.pid": true,
+        "process.removeListener": true,
+        "process.stdout": true,
+        "process.versions.node.split": true
+      },
+      "packages": {
+        "pino>@pinojs/redact": true,
+        "pino>atomic-sleep": true,
+        "pino>on-exit-leak-free": true,
+        "pino>pino-std-serializers": true,
+        "pino>quick-format-unescaped": true,
+        "pino>safe-stable-stringify": true,
+        "pino>sonic-boom": true,
+        "pino>thread-stream": true
+      }
+    },
+    "express>proxy-addr": {
+      "packages": {
+        "express>proxy-addr>forwarded": true,
+        "express>proxy-addr>ipaddr.js": true
+      }
+    },
+    "express>qs": {
+      "packages": {
+        "express>qs>es-define-property": true,
+        "express>qs>side-channel": true
+      }
+    },
+    "express>body-parser>raw-body": {
+      "builtin": {
+        "async_hooks": true
+      },
+      "globals": {
+        "Buffer.concat": true,
+        "process.nextTick": true
+      },
+      "packages": {
+        "express>body-parser>bytes": true,
+        "express>http-errors": true,
+        "express>body-parser>iconv-lite": true,
+        "express>body-parser>raw-body>unpipe": true
+      }
+    },
+    "express>router": {
+      "builtin": {
+        "node:diagnostics_channel.tracingChannel": true,
+        "node:http.METHODS.map": true
+      },
+      "globals": {
+        "Buffer.byteLength": true,
+        "setImmediate": true
+      },
+      "packages": {
+        "express>debug": true,
+        "express>depd": true,
+        "express>router>is-promise": true,
+        "express>parseurl": true,
+        "express>router>path-to-regexp": true
+      }
+    },
+    "express>body-parser>iconv-lite>safer-buffer": {
+      "builtin": {
+        "buffer": true
+      },
+      "globals": {
+        "process.binding": true
+      }
+    },
+    "express>send": {
+      "builtin": {
+        "fs.createReadStream": true,
+        "fs.stat": true,
+        "path.extname": true,
+        "path.join": true,
+        "path.normalize": true,
+        "path.resolve": true,
+        "path.sep": true,
+        "stream": true,
+        "util.inherits": true
+      },
+      "globals": {
+        "Buffer.byteLength": true
+      },
+      "packages": {
+        "express>debug": true,
+        "express>encodeurl": true,
+        "express>escape-html": true,
+        "express>etag": true,
+        "express>fresh": true,
+        "express>http-errors": true,
+        "express>mime-types": true,
+        "express>send>ms": true,
+        "express>on-finished": true,
+        "express>range-parser": true,
+        "express>statuses": true
+      }
+    },
+    "express>serve-static": {
+      "builtin": {
+        "path.resolve": true,
+        "url.format": true
+      },
+      "globals": {
+        "Buffer.byteLength": true
+      },
+      "packages": {
+        "express>encodeurl": true,
+        "express>escape-html": true,
+        "express>parseurl": true,
+        "express>send": true
+      }
+    },
+    "express>qs>side-channel>side-channel-list": {
+      "packages": {
+        "lavamoat>resolve>es-errors": true,
+        "express>qs>side-channel>object-inspect": true
+      }
+    },
+    "express>qs>side-channel>side-channel-map": {
+      "packages": {
+        "lavamoat>lavamoat-core>json-stable-stringify>call-bound": true,
+        "lavamoat>resolve>es-errors": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic": true,
+        "express>qs>side-channel>object-inspect": true
+      }
+    },
+    "express>qs>side-channel>side-channel-weakmap": {
+      "packages": {
+        "lavamoat>lavamoat-core>json-stable-stringify>call-bound": true,
+        "lavamoat>resolve>es-errors": true,
+        "axios>form-data>es-set-tostringtag>get-intrinsic": true,
+        "express>qs>side-channel>object-inspect": true,
+        "express>qs>side-channel>side-channel-map": true
+      }
+    },
+    "express>qs>side-channel": {
+      "packages": {
+        "lavamoat>resolve>es-errors": true,
+        "express>qs>side-channel>object-inspect": true,
+        "express>qs>side-channel>side-channel-list": true,
+        "express>qs>side-channel>side-channel-map": true,
+        "express>qs>side-channel>side-channel-weakmap": true
+      }
+    },
+    "pino>sonic-boom": {
+      "builtin": {
+        "assert": true,
+        "events": true,
+        "fs.close": true,
+        "fs.fsync": true,
+        "fs.fsyncSync": true,
+        "fs.mkdir": true,
+        "fs.mkdirSync": true,
+        "fs.open": true,
+        "fs.openSync": true,
+        "fs.write": true,
+        "fs.writeSync": true,
+        "path.dirname": true,
+        "util.inherits": true
+      },
+      "globals": {
+        "Buffer.allocUnsafe": true,
+        "Buffer.byteLength": true,
+        "Buffer.concat": true,
+        "Buffer.from": true,
+        "Buffer.isBuffer": true,
+        "clearInterval": true,
+        "process.nextTick": true,
+        "process.versions.node": true,
+        "setInterval": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "pino>atomic-sleep": true
+      }
+    },
+    "lavamoat>@babel/highlight>chalk>supports-color": {
+      "builtin": {
+        "os.release": true
+      },
+      "globals": {
+        "process.env": true,
+        "process.platform": true,
+        "process.stderr": true,
+        "process.stdout": true,
+        "process.versions.node.split": true
+      },
+      "packages": {
+        "lavamoat>@babel/highlight>chalk>supports-color>has-flag": true
+      }
+    },
+    "pino>thread-stream": {
+      "builtin": {
+        "assert": true,
+        "buffer.constants.MAX_STRING_LENGTH": true,
+        "events.EventEmitter": true,
+        "path.join": true,
+        "url.pathToFileURL": true,
+        "worker_threads.Worker": true
+      },
+      "globals": {
+        "Buffer.from": true,
+        "Buffer.isBuffer": true,
+        "FinalizationRegistry": true,
+        "WeakRef": true,
+        "__bundlerPathsOverrides": true,
+        "__dirname": true,
+        "process.emitWarning": true,
+        "process.env.NODE_V8_COVERAGE": true,
+        "process.nextTick": true,
+        "setImmediate": true
+      }
+    },
+    "express>type-is": {
+      "packages": {
+        "express>content-type": true,
+        "express>type-is>media-typer": true,
+        "express>mime-types": true
+      }
+    }
+  }
+}

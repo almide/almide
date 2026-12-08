@@ -38,7 +38,7 @@ fn run_prints(name: &str, files: &[(&str, &str)], expected: &str) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"pins\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"pins\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     for (rel, src) in files {

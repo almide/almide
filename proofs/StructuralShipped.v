@@ -171,7 +171,7 @@ Fixpoint sdecode_go (fuel : nat) (nm : naming) (bs : list Z)
           | _ => None
           end
       | 15 :: r => (* return *)
-          sdecode_go f nm r stk (SRet :: acc) ro
+          (match stk with [] => sdecode_go f nm r stk (SRet :: acc) ro | _ :: _ => None end)
       | 32 :: i :: r => (* local.get *)
           match n_get nm i with
           | Some e => sdecode_go f nm r (e :: stk) acc ro
@@ -179,7 +179,7 @@ Fixpoint sdecode_go (fuel : nat) (nm : naming) (bs : list Z)
           end
       | 33 :: i :: r => (* local.set *)
           match n_set nm i, stk with
-          | Some mk, v :: stk' => sdecode_go f nm r stk' (mk v :: acc) ro
+          | Some mk, v :: stk' => (match stk' with [] => sdecode_go f nm r stk' (mk v :: acc) ro | _ :: _ => None end)
           | _, _ => None
           end
       | 35 :: g :: r => (* global.get: read as $line_end, the index reported *)
@@ -193,13 +193,13 @@ Fixpoint sdecode_go (fuel : nat) (nm : naming) (bs : list Z)
       | 54 :: 2 :: off :: r => (* i32.store align=2 *)
           match stk with
           | v :: a :: stk' =>
-              sdecode_go f nm r stk' (SStore (fold_off a off) v :: acc) ro
+              (match stk' with [] => sdecode_go f nm r stk' (SStore (fold_off a off) v :: acc) ro | _ :: _ => None end)
           | _ => None
           end
       | 65 :: 1 :: 16 :: x :: 0 :: r =>
           (* i32.const 1; call x; unreachable — the trap as it ships *)
-          sdecode_go f nm r stk (STrap :: acc)
-            (mkRoles (r_floor ro) (r_free ro) (x :: r_exit ro))
+          (match stk with [] => sdecode_go f nm r stk (STrap :: acc)
+            (mkRoles (r_floor ro) (r_free ro) (x :: r_exit ro)) | _ :: _ => None end)
       | 65 :: b :: r =>
           (* i32.const, single-byte SLEB. A byte of 128 or more has the
              continuation bit set: in the binary format the constant goes on
@@ -219,7 +219,7 @@ Fixpoint sdecode_go (fuel : nat) (nm : naming) (bs : list Z)
           | _ => None
           end
       | 0 :: r => (* unreachable — the trap as it is emitted *)
-          sdecode_go f nm r stk (STrap :: acc) ro
+          (match stk with [] => sdecode_go f nm r stk (STrap :: acc) ro | _ :: _ => None end)
       | 73 :: r => (* i32.lt_u *)
           match stk with
           | b :: a :: stk' => sdecode_go f nm r (ELtU a b :: stk') acc ro
@@ -258,8 +258,8 @@ Fixpoint sdecode_go (fuel : nat) (nm : naming) (bs : list Z)
       | 16 :: x :: r => (* call x with the block: read as $free, x reported *)
           match stk with
           | EBlk :: stk' =>
-              sdecode_go f nm r stk' (SCallFree :: acc)
-                (mkRoles (r_floor ro) (x :: r_free ro) (r_exit ro))
+              (match stk' with [] => sdecode_go f nm r stk' (SCallFree :: acc)
+                (mkRoles (r_floor ro) (x :: r_free ro) (r_exit ro)) | _ :: _ => None end)
           | _ => None
           end
       | 4 :: 64 :: r => (* if — ONE statement, or an inlined loop tree *)
@@ -267,11 +267,11 @@ Fixpoint sdecode_go (fuel : nat) (nm : naming) (bs : list Z)
           | cnd :: stk' =>
               match ldecode_go f r [] [] with
               | Some (s0 :: ss, [], 15, 11 :: rest) =>
-                  sdecode_go f nm rest stk' (SIf cnd (SLRun (s0 :: ss)) :: acc) ro
+                  (match stk' with [] => sdecode_go f nm rest stk' (SIf cnd (SLRun (s0 :: ss)) :: acc) ro | _ :: _ => None end)
               | _ =>
               match sdecode_go f nm r [] [] ro with
               | Some ([s], rest, ro') =>
-                  sdecode_go f nm rest stk' (SIf cnd s :: acc) ro'
+                  (match stk' with [] => sdecode_go f nm rest stk' (SIf cnd s :: acc) ro' | _ :: _ => None end)
               | _ => None
               end
               end
@@ -366,7 +366,7 @@ Fixpoint sldecode_go (fuel : nat) (bs : list Z) (stk : list LargeTree.lexpr)
       | 15 :: r =>
           match stk with
           | [] => Some (rev acc, [], 15, r, hs)
-          | v :: stk' => sldecode_go f r stk' (LargeTree.LRet v :: acc) hs
+          | v :: stk' => (match stk' with [] => sldecode_go f r stk' (LargeTree.LRet v :: acc) hs | _ :: _ => None end)
           end
       | 32 :: i :: r =>
           if andb (0 <=? i) (i <? 16)
@@ -376,14 +376,14 @@ Fixpoint sldecode_go (fuel : nat) (bs : list Z) (stk : list LargeTree.lexpr)
           match stk with
           | v :: stk' =>
               if andb (0 <=? i) (i <? 16)
-              then sldecode_go f r stk' (LargeTree.LSet (Z.to_nat i) v :: acc) hs
+              then (match stk' with [] => sldecode_go f r stk' (LargeTree.LSet (Z.to_nat i) v :: acc) hs | _ :: _ => None end)
               else None
           | [] => None
           end
       | 35 :: g :: r => sldecode_go f r (LargeTree.LG :: stk) acc (g :: hs)
       | 36 :: g :: r =>
           match stk with
-          | v :: stk' => sldecode_go f r stk' (LargeTree.LSetG v :: acc) (g :: hs)
+          | v :: stk' => (match stk' with [] => sldecode_go f r stk' (LargeTree.LSetG v :: acc) (g :: hs) | _ :: _ => None end)
           | [] => None
           end
       | 40 :: 2 :: off :: r =>
@@ -396,8 +396,8 @@ Fixpoint sldecode_go (fuel : nat) (bs : list Z) (stk : list LargeTree.lexpr)
       | 54 :: 2 :: off :: r =>
           match stk with
           | v :: a :: stk' =>
-              sldecode_go f r stk'
-                (LargeTree.LStore (LargeTree.LAdd a (LargeTree.LC off)) v :: acc) hs
+              (match stk' with [] => sldecode_go f r stk'
+                (LargeTree.LStore (LargeTree.LAdd a (LargeTree.LC off)) v :: acc) hs | _ :: _ => None end)
           | _ => None
           end
       | 65 :: r =>
@@ -410,7 +410,7 @@ Fixpoint sldecode_go (fuel : nat) (bs : list Z) (stk : list LargeTree.lexpr)
           | Some ([], [cnd], 13, r1, hs1) =>
               match sldecode_go f r1 [] [] hs1 with
               | Some (body, [], 12, r2, hs2) =>
-                  sldecode_go f r2 stk (LargeTree.LWhile cnd body :: acc) hs2
+                  (match stk with [] => sldecode_go f r2 stk (LargeTree.LWhile cnd body :: acc) hs2 | _ :: _ => None end)
               | _ => None
               end
           | _ => None
@@ -420,11 +420,11 @@ Fixpoint sldecode_go (fuel : nat) (bs : list Z) (stk : list LargeTree.lexpr)
           | cnd :: stk' =>
               match sldecode_go f r [] [] hs with
               | Some (th, [], 11, r1, hs1) =>
-                  sldecode_go f r1 stk' (LargeTree.LIf cnd th [] :: acc) hs1
+                  (match stk' with [] => sldecode_go f r1 stk' (LargeTree.LIf cnd th [] :: acc) hs1 | _ :: _ => None end)
               | Some (th, [], 5, r1, hs1) =>
                   match sldecode_go f r1 [] [] hs1 with
                   | Some (el, [], 11, r2, hs2) =>
-                      sldecode_go f r2 stk' (LargeTree.LIf cnd th el :: acc) hs2
+                      (match stk' with [] => sldecode_go f r2 stk' (LargeTree.LIf cnd th el :: acc) hs2 | _ :: _ => None end)
                   | _ => None
                   end
               | _ => None
@@ -484,13 +484,15 @@ Definition heaped (ro : aroles) (g : Z) : aroles :=
 Definition with_heap (ro : aroles) (hs : list Z) : aroles :=
   mkARoles hs (a_eprint ro) (a_exit0 ro) (a_exit ro) (a_oom ro).
 
-(* The grow arm's body up to its die: the page computation, `memory.grow`,
-   and the test of its result against the constant 0 (NOT the message's
-   address: runtime_alloc.rs emits `i32.const 0; i32.lt_s`). *)
+(* The grow arm's body up to its die: the page computation, the
+   `memory.grow` for those pages plus an eighth of the current size, the
+   `memory.grow` for exactly those pages when the first is refused, and the
+   test of each result against the constant 0 (NOT the message's address:
+   runtime_alloc.rs emits `i32.const 0; i32.lt_s`). *)
 Definition grow_head : list Z :=
-  [32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;63;0;
-   75;27;64;0;65;0;72;4;64].
+  [32;2;63;0;65;16;116;107;65;255;255;3;106;65;16;118;33;5;
+   32;5;63;0;65;3;118;106;64;0;65;0;72;4;64;
+   32;5;64;0;65;0;72;4;64].
 
 (* StructuralDecode.adecode_go, with the die read by `die` (so the message's
    address is no parameter) and the bump frontier's global bound. *)
@@ -502,10 +504,10 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
   | S f =>
       match strip_prefix (4 :: 64 :: grow_head) bs with
       | Some r0 =>
-          (* the grow arm: its die, the inner `end`, the arm's `end` *)
+          (* the grow arm: its die, the two inner `end`s, the arm's `end` *)
           match die r0, stk with
-          | Some (z, fe, fx, px, 11 :: 11 :: r), cnd :: stk' =>
-              sadecode_go f r stk' (AIf cnd [SGrow] :: acc) (died ro z fe fx px)
+          | Some (z, fe, fx, px, 11 :: 11 :: 11 :: r), cnd :: stk' =>
+              (match stk' with [] => sadecode_go f r stk' (AIf cnd [SGrow] :: acc) (died ro z fe fx px) | _ :: _ => None end)
           | _, _ => None
           end
       | None =>
@@ -521,7 +523,7 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
           (* a wrap guard: its whole body is the die *)
           match stk with
           | cnd :: stk' =>
-              sadecode_go f r stk' (AIf cnd [SOom] :: acc) (died ro z fe fx px)
+              (match stk' with [] => sadecode_go f r stk' (AIf cnd [SOom] :: acc) (died ro z fe fx px) | _ :: _ => None end)
           | [] => None
           end
       | None =>
@@ -539,7 +541,7 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
           end
       | 15 :: r =>
           match stk with
-          | v :: stk' => sadecode_go f r stk' (ARetV v :: acc) ro
+          | v :: stk' => (match stk' with [] => sadecode_go f r stk' (ARetV v :: acc) ro | _ :: _ => None end)
           | [] => None
           end
       | 32 :: i :: r =>
@@ -549,19 +551,19 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
           end
       | 33 :: i :: r =>
           match a_set i, stk with
-          | Some mk, v :: stk' => sadecode_go f r stk' (mk v :: acc) ro
+          | Some mk, v :: stk' => (match stk' with [] => sadecode_go f r stk' (mk v :: acc) ro | _ :: _ => None end)
           | _, _ => None
           end
       | 34 :: i :: r =>
           match a_set i, a_get i, stk with
           | Some mk, Some rd, v :: stk' =>
-              sadecode_go f r (rd :: stk') (mk v :: acc) ro
+              (match stk' with [] => sadecode_go f r (rd :: stk') (mk v :: acc) ro | _ :: _ => None end)
           | _, _, _ => None
           end
       | 35 :: g :: r => sadecode_go f r (AGHeap :: stk) acc (heaped ro g)
       | 36 :: g :: r =>
           match stk with
-          | v :: stk' => sadecode_go f r stk' (ASetGHeap v :: acc) (heaped ro g)
+          | v :: stk' => (match stk' with [] => sadecode_go f r stk' (ASetGHeap v :: acc) (heaped ro g) | _ :: _ => None end)
           | [] => None
           end
       | 63 :: 0 :: r => sadecode_go f r (AMemSize :: stk) acc ro
@@ -575,8 +577,8 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
       | 54 :: 2 :: off :: r =>
           match stk with
           | v :: a :: stk' =>
-              sadecode_go f r stk'
-                (AStore (if off =? 0 then a else AAdd a (AC off)) v :: acc) ro
+              (match stk' with [] => sadecode_go f r stk'
+                (AStore (if off =? 0 then a else AAdd a (AC off)) v :: acc) ro | _ :: _ => None end)
           | _ => None
           end
       | 65 :: r =>
@@ -637,12 +639,12 @@ Fixpoint sadecode_go (fuel : nat) (bs : list Z)
                   (* the else arm: the inlined large-list take *)
                   match sldecode_go f r1 [] [] (a_heap ro1) with
                   | Some (ss, [], 11, r2, hs) =>
-                      sadecode_go f r2 stk'
-                        (AIfElse cnd body [SLTake ss] :: acc) (with_heap ro1 hs)
+                      (match stk' with [] => sadecode_go f r2 stk'
+                        (AIfElse cnd body [SLTake ss] :: acc) (with_heap ro1 hs) | _ :: _ => None end)
                   | _ => None
                   end
               | Some (body, rest, ro1) =>
-                  sadecode_go f rest stk' (AIf cnd body :: acc) ro1
+                  (match stk' with [] => sadecode_go f rest stk' (AIf cnd body :: acc) ro1 | _ :: _ => None end)
               | None => None
               end
           | [] => None
@@ -709,7 +711,7 @@ Definition alloc_form (d : list Z) (h : Z) : list Z :=
    32;3;65;128;128;4;77;4;64;32;1;32;3;106;33;2;11;
    32;2;32;1;73;4;64] ++ d ++ [11;
    32;2;63;0;65;16;116;75;
-   4;64] ++ grow_head ++ d ++ [11;11;
+   4;64] ++ grow_head ++ d ++ [11;11;11;
    32;1;65;1;54;2;0;
    32;1;32;0;54;2;4;
    32;1;32;3;65;12;107;54;2;8;
@@ -897,5 +899,38 @@ Example the_untouched_shipped_dec_has_its_verdict :
      32;1;65;127;70;4;64;65;1;16;1;0;11;
      32;0;32;1;54;2;0;
      32;1;69;4;64;32;0;16;12;11;
+     11] = Some (dec_body, [3], true).
+Proof. reflexivity. Qed.
+
+(* The readers keep EXPRESSIONS on their stack and read them when a statement
+   is made of them: `local.get 1` is "the count's local", read when the store
+   runs. The instruction reads when it is pushed. The two agree only when
+   nothing is done between the push and the statement -- so a statement is
+   made only when NOTHING IS LEFT on the stack below its operands (each
+   reader's statement arms: `match stk with [] => ... | _ :: _ => None end`).
+   Without it this body was read as the proven release: the store's two
+   operands are pushed first, the count is read and lowered after, and the
+   store then writes what local 1 held when it was pushed -- 0 -- where the
+   tree says the lowered count. The module validates: an `if` does not touch
+   what lies below its condition. Every routine as it ships pushes an operand
+   right before the instruction that takes it, and is read as before. *)
+Example a_store_whose_operands_were_pushed_early_has_no_verdict :
+  dec_verdict 33 (-1)
+    [32;0;35;3;73;4;64;15;11;
+     32;0;32;1;
+     32;0;40;2;0;65;1;107;33;1;
+     32;1;65;127;70;4;64;0;11;
+     54;2;0;
+     32;1;69;4;64;32;0;16;33;11;
+     11] = None.
+Proof. reflexivity. Qed.
+
+Example the_same_instructions_in_the_emitted_order_have_their_verdict :
+  dec_verdict 33 (-1)
+    [32;0;35;3;73;4;64;15;11;
+     32;0;40;2;0;65;1;107;33;1;
+     32;1;65;127;70;4;64;0;11;
+     32;0;32;1;54;2;0;
+     32;1;69;4;64;32;0;16;33;11;
      11] = Some (dec_body, [3], true).
 Proof. reflexivity. Qed.

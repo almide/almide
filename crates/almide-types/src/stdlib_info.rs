@@ -12,6 +12,8 @@ pub const STDLIB_MODULES: &[&str] = &[
     "bigint",
     // Never auto-imported: `import secret` is the opt-in (#4107).
     "secret",
+    // Cross-request state (ADR-0020 §4). Never auto-imported: `import kv`.
+    "kv",
     // Sized numeric types (Stage 3 of the sized-numeric-types arc).
     // Each hosts its conversions (`int32.from(x)`, ...). Auto-imported
     // alongside `int` / `float` so users never need `import int32`.
@@ -39,6 +41,9 @@ pub const BUNDLED_MODULES: &[&str] = &[
     // named `secret` is common exactly where the module is used, so the
     // `import secret` line is the visible opt-in.
     "secret",
+    // Cross-request state for `http.serve` handlers (ADR-0020 §4, #2699).
+    // Never auto-imported: `kv` is a common local name.
+    "kv",
     "int8", "int16", "int32", "int64",
     "uint8", "uint16", "uint32", "uint64",
     "float32", "float64",
@@ -241,6 +246,14 @@ pub fn stdlib_owned_type_key(name: &str) -> &str {
 /// requirement's own name (`bigint.add`, `int8.__trunc`).
 pub const PER_TYPE_REQUIREMENT_PREFIX: &str = "__self_";
 
+/// A bundled module that keeps state OUTSIDE its top-lets per `test` block
+/// declares an `effect fn __almd_test_enter() -> Unit`; the test runner calls
+/// it before every test (`almide_driver::test_runner`), and a test build
+/// keeps it live in every module it loads (`bundled_reach::live`). `kv` is
+/// the one today (ADR-0020 §4.4). Read off the module's own declaration:
+/// neither side names a module.
+pub const MODULE_TEST_ENTER_FN: &str = "__almd_test_enter";
+
 /// The name a type declared OUTSIDE the stdlib writes for the protocol
 /// requirement `method`: the requirement with its internal per-type marker
 /// dropped (`__self_media_type` → `media_type`, `__self_close` → `close`), so
@@ -420,6 +433,7 @@ fn bundled_source_sized_numeric(name: &str) -> Option<&'static str> {
         "unix" => Some(crate::embedded::SRC_UNIX),
         "uuid" => Some(crate::embedded::SRC_UUID),
         "bigint" => Some(crate::embedded::SRC_BIGINT),
+        "kv" => Some(crate::embedded::SRC_KV),
         // The v1 primitive floor (raw memory + fd_write). v1 maps `prim.*` to MIR
         // primitive ops by module name; the @intrinsic symbols are v0 placeholders.
         "prim" => Some(crate::embedded::SRC_PRIM),
@@ -797,7 +811,16 @@ mod ordered_tests {
         assert!(!super::is_ordered_stdlib_fn("unix", "shm_read"));
         assert!(!super::is_ordered_stdlib_fn("unix", "connect"));
         assert!(!super::is_ordered_runtime_symbol("almide_rt_env_get"));
-        assert_eq!(t.len(), 32, "{t:?}");
+        // Every `kv` function that reads or writes a store is ordered, a read
+        // included: it can observe a sibling arm's write (ADR-0020 §4).
+        // Naming a store reaches nothing.
+        for f in ["get", "set", "delete", "take", "update", "incr", "get_secret", "set_secret", "delete_secret", "take_secret", "update_secret"] {
+            assert!(super::is_ordered_stdlib_fn("kv", f), "kv.{f}");
+        }
+        assert!(super::is_ordered_runtime_symbol("almide_rt_kv___commit"));
+        assert!(!super::is_ordered_stdlib_fn("kv", "store"));
+        assert!(!super::is_ordered_stdlib_fn("kv", "limits"));
+        assert_eq!(t.len(), 50, "{t:?}");
     }
 
     #[test]

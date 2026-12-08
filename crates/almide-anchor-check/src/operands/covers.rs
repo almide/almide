@@ -40,6 +40,57 @@ fn room_of(room: &T) -> Option<(&T, &T, (&T, usize), i64)> {
     Some((i1, i2, len(l)?, cst(w)?))
 }
 
+fn room_span_of(room: &T) -> Option<(&T, &T, (&T, usize), i64)> {
+    let [high] = op(room, "i64.eqz")? else { return None };
+    let [spread, by] = op(high, "i64.shr_u")? else { return None };
+    if cst(by)? != 32 {
+        return None;
+    }
+    let [i1, left] = op(spread, "i64.or")? else { return None };
+    let [limit, i2] = op(left, "i64.sub")? else { return None };
+    let [e, w] = op(limit, "i64.sub")? else { return None };
+    let [l] = op(e, "i64.extend_i32_u")? else { return None };
+    let w = cst(w)?;
+    (1..=i64::from(u32::MAX)).contains(&w).then_some(())?;
+    Some((i1, i2, len(l)?, w))
+}
+
+struct Limit {
+    index: T,
+    block: T,
+    count_at: usize,
+    width: i64,
+}
+
+fn room_limit_of(fl: &Flow<'_, '_>, room: &T) -> Option<Limit> {
+    let [i, limit] = op(room, "i64.lt_u")? else { return None };
+    let T::Opaque(at) = pl(limit) else { return None };
+    if !matches!(fl.b.ops[*at], Op::Select) {
+        return None;
+    }
+    let (spare, zero, fits) = (fl.arg(*at, 0, FUEL), fl.arg(*at, 1, FUEL), fl.arg(*at, 2, FUEL));
+    let [e1, k] = op(&spare, "i64.sub")? else { return None };
+    let [e2, w] = op(&fits, "i64.ge_u")? else { return None };
+    let (k, w) = (cst(k)?, cst(w)?);
+    if cst(&zero)? != 0 || !(2..=i64::from(u32::MAX)).contains(&w) || k != w - 1 {
+        return None;
+    }
+    let [l1] = op(e1, "i64.extend_i32_u")? else { return None };
+    let [l2] = op(e2, "i64.extend_i32_u")? else { return None };
+    let ((b, at1), (_, at2)) = (len(l1)?, len(l2)?);
+    (at1 == at2).then(|| Limit { index: i.clone(), block: b.clone(), count_at: at1, width: w })
+}
+
+/// `I <u len(B)` — the ONE-BYTE room test (#5021): `(I, (B, its count's
+/// load))`. Unsigned, so a negative `I` reads as 2^63 or more, above every
+/// length: it is `0 <= I && I <= len(B) - 1` in one compare. A signed
+/// compare is not this test (a negative index passes it).
+fn room1_of(room: &T) -> Option<(&T, (&T, usize))> {
+    let [i, e] = op(room, "i64.lt_u")? else { return None };
+    let [l] = op(e, "i64.extend_i32_u")? else { return None };
+    Some((i, len(l)?))
+}
+
 /// `len(B) / S` as the count operand: `((B, its count's load), S)`.
 fn count_of(t: &T) -> Option<((&T, usize), i64)> {
     if let Some([d]) = op(t, "i64.extend_i32_u") {
@@ -266,7 +317,8 @@ fn suffix_byte(fl: &Flow<'_, '_>, ix: &T, cnt: &T, adds: &[&T], acc: usize) -> R
     Err(last)
 }
 
-/// The room test `i32.eqz` at `cmp` (module header, BYTES), or the empty
+/// The room test `i32.eqz` at `cmp` (module header, BYTES) — the window
+/// form `0 <= i <= len(B) - w`, or for one byte `i <u len(B)` — or the empty
 /// test `len(B) == 0`.
 fn room_test(fl: &Flow<'_, '_>, cmp: usize, a: &Access) -> Result<(), String> {
     let (addr, off, width, acc) = (&a.addr, a.off, a.width, a.at);
@@ -274,7 +326,13 @@ fn room_test(fl: &Flow<'_, '_>, cmp: usize, a: &Access) -> Result<(), String> {
     if let Some((cb, count_at)) = len(&room) {
         return empty_test(fl, cmp, a, (cb, count_at));
     }
-    let (i1, i2, (cb, count_at), w) = room_of(&room).ok_or_else(|| format!("the room test is not `0 <= i <= len - w`: {room:?}"))?;
+    let limit = room_limit_of(fl, &room);
+    let (i1, i2, (cb, count_at), w) = match (room_of(&room).or_else(|| room_span_of(&room)), room1_of(&room), &limit) {
+        (Some(two), _, _) => two,
+        (None, Some((i, count)), _) => (i, i, count, 1),
+        (None, None, Some(l)) => (&l.index, &l.index, (&l.block, l.count_at), l.width),
+        (None, None, None) => return Err(format!("the room test is neither `0 <= i <= len - w` nor `i <u len`: {room:?}")),
+    };
     if !fl.same(i1, i2) {
         return Err("the room test's two bounds test different indices".into());
     }

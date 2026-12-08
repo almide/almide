@@ -3422,6 +3422,22 @@ to 127.0.0.1:8791, so the Int is a TCP PORT NUMBER, not a status and not a
 backlog size or a timeout.
 """
 
+[[http.fn]]
+name = "serve_with_limits"
+index_unit = "port"
+probe = "1"
+expect = "1"
+note = """
+Declared, not probed, as serve is: it blocks on the accept loop. Its Int is
+the TCP PORT NUMBER, serve's unit. The limits' Ints carry their units in the
+field names of ServeLimits and are measured by
+tests/http_serve_with_limits_test.rs on native and the embedded lane
+(2026-12-02): under max_body_bytes 16 a 16-byte body is 200 and a 17-byte one
+413 (bytes of the body, not characters), under request_timeout_ms 500 a
+handler that sleeps 1.5 s is answered 503 (milliseconds from accept), and
+max_in_flight counts connections.
+"""
+
 # index_unit vocabulary — net (HOST_CAPABILITY on the wasm leg — net is an OS
 # socket API, named as such in proofs/wasm-fallback-baseline.txt for
 # spec/stdlib/net_test.almd — so every entry is DECLARED with a non-calling

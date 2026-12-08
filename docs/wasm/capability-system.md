@@ -8,7 +8,7 @@ arbitrary native code or subprocesses.
 
 ## Capability Categories
 
-The current vocabulary is the 14 leaves in
+The current vocabulary is the 15 leaves in
 `crates/almide-ir/src/effect.rs` (`Effect::ALL`):
 
 | Parent | Leaves |
@@ -17,7 +17,7 @@ The current vocabulary is the 14 leaves in
 | `Net` | `Net.fetch`, `Net.listen` |
 | `IO` | `IO.stdin`, `IO.stdout`, `IO.stderr` |
 | `Env` | `Env.read`, `Env.write` |
-| — | `Proc`, `Time`, `Rand`, `Fan`, `Abort` |
+| — | `Proc`, `Time`, `Rand`, `Fan`, `Abort`, `KV` |
 
 A parent grants its listed leaves. `IO` does **not** grant filesystem access;
 `Proc` has no parent. `All` is not a grant name. Unknown names are rejected by

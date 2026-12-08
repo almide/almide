@@ -60,14 +60,15 @@ fn host_leaf(name: &str) -> Option<HostLeaf> {
         "__http_call_read_raw" => CallId(OP_HTTP_CALL_READ),
         "__http_call_cancel_raw" => CallId(OP_HTTP_CALL_CANCEL),
         "__http_call_step_raw" => CallId(OP_HTTP_CALL_STEP),
-        // The subprocess leaves (#2589, ADR-0025), then the tcp family's
-        // (#3620).
+        // The subprocess leaves (#2589, ADR-0025) and kv's (ADR-0020 §4),
+        // then the tcp family's (#3620).
         _ => {
             return PROC_LEAVES
                 .iter()
                 .find(|(l, _)| *l == name)
                 .map(|&(_, op)| op)
                 .or_else(|| crate::fs_meta::proc_child_op(name))
+                .or_else(|| crate::kv_call::leaf_op(name))
                 .map(Two)
                 .or_else(|| crate::net_call::leaf_op(name).map(Net));
         }

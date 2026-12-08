@@ -11,7 +11,7 @@ use std::process::Command;
 
 fn check_project(main: &str, extra: &[(&str, &str)]) -> (bool, String) {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"m\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"m\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("manifest");
     std::fs::create_dir_all(dir.path().join("src")).expect("src");
     for (name, text) in extra {
         std::fs::write(dir.path().join("src").join(name), text).expect("module");

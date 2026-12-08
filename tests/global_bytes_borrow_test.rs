@@ -113,7 +113,7 @@ effect fn main() -> Unit = {
 fn run_module(target: Option<&str>) -> String {
     let dir = std::env::temp_dir().join(format!("almide-global-bytes-module-{}", target.unwrap_or("native")));
     let _ = std::fs::create_dir_all(dir.join("src"));
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"globalbytes\"\nversion = \"0.0.1\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"globalbytes\"\nversion = \"0.0.1\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dir.join("src/buf.almd"), MODULE_SRC).unwrap();
     std::fs::write(dir.join("main.almd"), MODULE_MAIN).unwrap();
     let mut cmd = Command::new(almide_bin());

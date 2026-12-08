@@ -16,7 +16,7 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-const TOML: &str = "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n";
+const TOML: &str = "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 const MOD: &str = "fn greet(who: String) -> String = \"hi ${who}\"\n";
 const MAIN_OK: &str = "import self as pkg\neffect fn main() -> Unit = println(pkg.greet(\"a\"))\n";
 // One argument short: mod.almd's signature moved and this entry did not.

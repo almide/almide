@@ -215,7 +215,7 @@ fn package_module_with_fs_and_value_path_builds_natively_and_agrees_with_wasm() 
     let dir = std::env::temp_dir().join(format!("almd_4282_pkg_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"p4282\"\nversion = \"0.0.1\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"p4282\"\nversion = \"0.0.1\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\".\"] }\n").unwrap();
     std::fs::write(
         dir.join("src/a.almd"),
         "import fs\n\ntype Arg = | Str(String) | Path(String)\n\nfn name(a: Arg) -> String = match a {\n  Path(s) => s,\n  Str(s) => s,\n}\n\neffect fn here() -> Bool = fs.exists(\".\")\n\nfn dig() -> Int = {\n  let v = value.object([(\"a\", value.int(7))])\n  let got = value.get_path(v, value.key(value.root(), \"a\")) ?? value.int(0)\n  value.as_int(got) ?? -1\n}\n",

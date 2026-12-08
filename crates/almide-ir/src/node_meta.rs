@@ -599,6 +599,8 @@ pub struct IrModule {
     /// Versioned name for diamond dependency aliases (PkgId.mod_name()), if any
     #[serde(skip_serializing_if = "Option::is_none")]
     pub versioned_name: Option<Sym>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<Sym>,
     /// Type declarations in this module
     pub type_decls: Vec<IrTypeDecl>,
     /// Functions in this module

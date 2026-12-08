@@ -151,7 +151,7 @@ fn fan_map_route(symbol: &str, twin: String, schema: (Vec<DTy>, DTy), items: Vec
     let (dparams, ret) = schema;
     Hof { symbol: symbol.into(), twin,
         params: dparams.into_iter().map(|d| (d, false)).collect(),
-        mutable: vec![false; 2], matrix_ref_lists: vec![false; 2], ret, items, bounds: Vec::new(), owned: None }
+        mutable: vec![false; 2], matrix_ref_lists: vec![false; 2], ret, items, bounds: Vec::new(), owned: None, factory: None }
 }
 
 fn parallel_map_hof() -> Result<Hof, String> {
@@ -260,7 +260,7 @@ fn parallel_declared_hof(module: &str, func: &str, symbol: &str) -> Result<Hof, 
     if !agrees { return Err("parallel runtime callback bounds disagree".into()); }
     Ok(Hof { symbol: symbol.into(), twin: symbol.into(),
         params: dparams.into_iter().enumerate().map(|(i, d)| (d, i == 0 && borrowed)).collect(),
-        mutable: vec![false; 2], matrix_ref_lists: vec![false; 2], ret, items, bounds: Vec::new(), owned: None })
+        mutable: vec![false; 2], matrix_ref_lists: vec![false; 2], ret, items, bounds: Vec::new(), owned: None, factory: None })
 }
 
 #[cfg(test)]

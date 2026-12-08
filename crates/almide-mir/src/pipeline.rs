@@ -498,6 +498,7 @@ fn program_to_ir_mode(
             &checker.env,
             &checker.type_map,
             None,
+            None,
         );
         checker.env.import_table = saved_table;
         checker.env.self_module_name = saved_self;

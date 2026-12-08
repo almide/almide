@@ -49,7 +49,8 @@ fn run(dir: &Path, wasm: bool) -> String {
 #[test]
 fn a_command_name_runs_what_the_launch_path_finds_on_both_legs() {
     let expected = "exit=Some(0)\nstdout:\nlaunch\n\nnot found\n";
-    for manifest in [None, Some("[permissions]\nproc = [\"echo\", \"chmod\", \"almide-c459-planted\"]\n")] {
+    let listed = "[permissions]\nallow = [\"FS.write\", \"Env.write\", \"Proc\", \"IO.stdout\", \"Env.read\"]\nfs = { write = [\"*\"] }\nenv = [\"PATH\"]\nproc = [\"echo\", \"chmod\", \"almide-c459-planted\"]\n";
+    for manifest in [None, Some(listed)] {
         let td = tempfile::tempdir().expect("tempdir");
         std::fs::write(td.path().join("app.almd"), PROGRAM).expect("write program");
         if let Some(m) = manifest {

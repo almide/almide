@@ -25,7 +25,8 @@
 //!     itself, arity matches; neither side is a `scoped` fn or an outlined
 //!     `scoped { … }` block (#1997: the region window around a call there is
 //!     an obligation, and inlining would take the call away);
-//!   - params and result are Int / Float / Bool, and the body is built only
+//!   - params and result are Int / Float / Bool or a fixed-width integer
+//!     (Int8 .. UInt64, an i64 slot like Int), and the body is built only
 //!     from literals, variables, unary/binary operators, `if`, blocks of
 //!     immutable scalar `let`s, and calls (a `Named` call of the same space,
 //!     or a scalar `prim.*` op) whose arguments and result are scalars —
@@ -53,6 +54,14 @@
 //!     generic conversion's specialization is (`float.from[S: Numeric]` is
 //!     `x.__to_float()`, which mono makes `int.__to_float(x)` for an Int),
 //!     so the wrapper stops costing a call at every conversion site.
+//!     A body that is calls and nothing else — module calls nested over
+//!     params and literals, `int.__to_uint8(int.band(a, b))` — is admitted
+//!     the same way: its copy makes the same calls the callee makes. A
+//!     self-hosted body also inlines at the surface it implements
+//!     (`int.__from_uint64(x)` for `int_from_uint64`), the self-host
+//!     registry's row read as the emitter reads it. The fixed-width
+//!     integers' bit, shift and wrapping functions reach the loop that calls
+//!     them as `int.*` operations this way.
 //!
 //! A scalar-returning body with a List param that forwards EVERY argument
 //! once, in order, to one module call admits a List-producing call argument.
@@ -64,7 +73,11 @@
 //! fresh `let` — except where the shared speculation rule
 //! ([`almide_ir::speculation::is_speculation_safe`], #2958) says moving it is
 //! unobservable: a speculation-safe argument whose param is read at most once
-//! (or that is a bare variable or literal) is substituted instead of bound.
+//! (or that is a bare variable or literal) is substituted instead of bound,
+//! and so is an argument whose param the body reads once, first, before it
+//! does anything else, when every later argument is trivial. A substituted
+//! argument is read as its param's type, and the inlined value keeps the
+//! call's type.
 //! A `tail` call inside the callee becomes a plain call: it is no longer the
 //! frame's last act (the emitter still returns through a call in the
 //! caller's own tail position).
@@ -82,7 +95,9 @@ use almide_ir::visit_mut::IrMutVisitor as _;
 use almide_types::types::Ty;
 
 mod readers;
+mod shapes;
 mod writers;
+use shapes::{first_read, has_scalar_module_call, is_call_tree, is_forwarder, is_ordered_forwarder, is_portable};
 pub use readers::reader_sites;
 pub use writers::writer_sites;
 use readers::reader_body;
@@ -111,8 +126,24 @@ const PURE_PRIMS: &[&str] = &[
     "fcopysign", "fnearest", "fmin", "fmax",
 ];
 
+/// A value that rides one wasm scalar slot. The fixed-width integers are
+/// i64 slots like Int: every operator node keeps its own type through the
+/// copy, so a signed/unsigned distinction a body relies on moves with it.
 fn is_scalar(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Float | Ty::Bool)
+    matches!(
+        ty,
+        Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Int8
+            | Ty::Int16
+            | Ty::Int32
+            | Ty::Int64
+            | Ty::UInt8
+            | Ty::UInt16
+            | Ty::UInt32
+            | Ty::UInt64
+    )
 }
 
 /// The one heap shape a candidate may take as a param (#4550): a byte buffer
@@ -275,82 +306,16 @@ struct Callee {
     reader: bool,
 }
 
-/// A module call with scalar arguments that reads no byte view: admitted only
-/// in a FORWARDER (see `is_forwarder`).
-fn has_scalar_module_call(body: &IrExpr) -> bool {
-    let mut found = false;
-    visit(body, &mut |x| {
-        if let IrExprKind::Call { target: CallTarget::Module { module, .. }, args, .. }
-        | IrExprKind::TailCall { target: CallTarget::Module { module, .. }, args } = &x.kind
-            && module.as_str() != "prim"
-            && !args.iter().any(is_byte_view_var)
-        {
-            found = true;
-        }
-    });
-    found
-}
-
-/// A body that is ONE module call whose arguments are the params or literals
-/// (`float.from[S]`'s specialization is `int.__to_float(x)`): inlining it
-/// trades a call for a call, so the module never grows for it, and the call
-/// it forwards to may be an inline arm.
-fn is_forwarder(body: &IrExpr, params: &[VarId]) -> bool {
-    let (IrExprKind::Call { target: CallTarget::Module { .. }, args, .. }
-    | IrExprKind::TailCall { target: CallTarget::Module { .. }, args }) = &body.kind
-    else {
-        return false;
-    };
-    args.iter().all(|a| match &a.kind {
-        IrExprKind::Var { id } => params.contains(id),
-        IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. } => true,
-        _ => false,
-    })
-}
-
-/// A transparent forwarding body: f(a, b) = module.g(a, b), with no
-/// omitted, duplicated or reordered parameter and no other computation.
-/// Unlike general inlining this admits collection arguments: evaluating
-/// g's arguments still evaluates exactly the original argument expressions,
-/// once and in order. Exposing the original collection expression lets its
-/// consumer fuse a chain (e.g. Numeric's sum wrappers), without a name list.
-fn is_ordered_forwarder(body: &IrExpr, params: impl ExactSizeIterator<Item = VarId>) -> bool {
-    let (IrExprKind::Call { target: CallTarget::Module { .. }, args, .. }
-    | IrExprKind::TailCall { target: CallTarget::Module { .. }, args }) = &body.kind else {
-        return false;
-    };
-    args.len() == params.len() && args.iter().zip(params).all(|(a, p)| {
-        matches!(&a.kind, IrExprKind::Var { id } if *id == p)
-    })
-}
-
-/// Whether a body names nothing of its own space — every variable is one of
-/// its `params` (a module's top-level `let` is a var of that space too) — and
-/// does not call `key` (its own `module.fn` spelling) again.
-fn is_portable(body: &IrExpr, key: &str, params: &[VarId]) -> bool {
-    let mut ok = true;
-    visit(body, &mut |x| match &x.kind {
-        IrExprKind::Var { id } if !params.contains(id) => ok = false,
-        IrExprKind::Call { target: CallTarget::Named { .. }, .. }
-        | IrExprKind::TailCall { target: CallTarget::Named { .. }, .. } => ok = false,
-        IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
-        | IrExprKind::TailCall { target: CallTarget::Module { module, func, .. }, .. }
-            if format!("{}.{}", module.as_str(), func.as_str()) == key =>
-        {
-            ok = false
-        }
-        IrExprKind::Block { stmts, .. } if !stmts.is_empty() => ok = false,
-        _ => {}
-    });
-    ok
-}
-
 /// Copy `e` with every bound var renamed to a fresh one of `vt` (`env` maps
 /// the callee's vars to their replacement expressions); tail calls become
 /// plain calls.
 fn instantiate(e: &IrExpr, env: &mut HashMap<VarId, IrExpr>, vt: &mut VarTable) -> IrExpr {
     let kind = match &e.kind {
-        IrExprKind::Var { id } => return env.get(id).cloned().unwrap_or_else(|| e.clone()),
+        // The replacement is read as this node's type: an earlier inlining
+        // may have retyped the read (a `UInt64` param read as `Int`).
+        IrExprKind::Var { id } => {
+            return env.get(id).map(|r| IrExpr { ty: e.ty.clone(), ..r.clone() }).unwrap_or_else(|| e.clone());
+        }
         IrExprKind::BinOp { op, left, right } => IrExprKind::BinOp {
             op: *op,
             left: Box::new(instantiate(left, env, vt)),
@@ -396,13 +361,33 @@ fn instantiate(e: &IrExpr, env: &mut HashMap<VarId, IrExpr>, vt: &mut VarTable) 
 fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: &mut VarTable) -> (Vec<IrStmt>, IrExpr) {
     let mut env = HashMap::new();
     let mut stmts = Vec::new();
-    for (k, ((pv, pty), a)) in c.params.iter().zip(args).enumerate() {
-        let trivial = matches!(
+    let trivial = |a: &IrExpr| {
+        matches!(
             a.kind,
             IrExprKind::Var { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. }
-        );
-        if c.ordered_forwarder || trivial || (almide_ir::speculation::is_speculation_safe(a) && reads_of(&c.body, *pv) <= 1) {
-            env.insert(*pv, a.clone());
+        )
+    };
+    // The body's first act is reading this param, once: the argument may
+    // stand there instead of in a `let`, provided every later argument is
+    // trivial, so nothing that ran before it in the call runs after it now.
+    let leading = match first_read(&c.body) {
+        Some(v) if reads_of(&c.body, v) == 1 => c.params.iter().position(|(pv, _)| *pv == v),
+        _ => None,
+    }
+    .filter(|&k| args[k + 1..].iter().all(trivial));
+    for (k, ((pv, pty), a)) in c.params.iter().zip(args).enumerate() {
+        let once = reads_of(&c.body, *pv) <= 1;
+        let sinks = c.writer.is_some() && once && crate::bytes_rw::is_total_read_expr(a);
+        if c.ordered_forwarder
+            || trivial(a)
+            || sinks
+            || leading == Some(k)
+            || (almide_ir::speculation::is_speculation_safe(a) && once)
+        {
+            // Where the param stood, the argument is read as the param's
+            // type: a self-hosted lane body takes `Int` where its surface
+            // takes `UInt64`, and the operators reading it go by that type.
+            env.insert(*pv, IrExpr { ty: pty.clone(), ..a.clone() });
         } else {
             let info = c.infos[k].clone();
             let fresh = vt.alloc(info.name, pty.clone(), Mutability::Let, info.span);
@@ -423,9 +408,11 @@ fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: 
 }
 
 /// The inlined form of one call in expression position: a block, or the bare
-/// body when nothing needed binding.
+/// body when nothing needed binding. The value keeps the call's type (a lane
+/// body's `Int` tail stands for the `UInt64` its surface returns).
 fn inline_site(c: &Callee, args: &[IrExpr], site: &IrExpr, vt: &mut VarTable) -> IrExpr {
     let (stmts, tail) = inline_parts(c, args, site.span, vt);
+    let tail = IrExpr { ty: site.ty.clone(), ..tail };
     if stmts.is_empty() {
         return IrExpr { span: site.span, ..tail };
     }
@@ -520,7 +507,7 @@ impl Rewriter<'_> {
                 let (pre, tail) = inline_parts(&c, &args, value.span, self.vt);
                 out.extend(pre);
                 out.push(IrStmt {
-                    kind: IrStmtKind::Bind { var: *var, mutability: *mutability, ty: ty.clone(), value: IrExpr { span: value.span, ..tail } },
+                    kind: IrStmtKind::Bind { var: *var, mutability: *mutability, ty: ty.clone(), value: IrExpr { span: value.span, ty: value.ty.clone(), ..tail } },
                     span: st.span,
                 });
                 self.changed = true;
@@ -595,7 +582,7 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         }
         if let Some(m) = module
             && !calls_itself(&f.body, name)
-            && let Some((k, body)) = writer_body(f, &names, m)
+            && let Some((k, body)) = writer_body(f, &names, m, fns)
         {
             let params = f.params.iter().map(|p| (p.var, p.ty.clone())).collect();
             let infos = f.params.iter().map(|p| vt.get(p.var).clone()).collect();
@@ -638,10 +625,15 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
             continue;
         }
         let pvars: Vec<VarId> = f.params.iter().map(|p| p.var).collect();
-        // A scalar module call is admitted only as a whole forwarding body:
-        // anywhere else its copies would grow the module (measured: +0.9 KB
-        // on a 175 KB app with every small body admitted).
-        if has_scalar_module_call(&f.body) && !is_forwarder(&f.body, &pvars) {
+        // A scalar module call is admitted only in a body that is calls and
+        // nothing else: a forwarder, or a tree of calls in a module body that
+        // means the same in every space (a stdlib wrapper such as
+        // `int8.band`). Anywhere else its copies would grow the module
+        // (measured: +0.9 KB on a 175 KB app with every small body admitted;
+        // a main-program hash step called at 47 sites grew 591 B as a tree).
+        let tree = is_call_tree(&f.body)
+            && module.is_some_and(|m| is_portable(&f.body, &format!("{m}.{name}"), &pvars));
+        if has_scalar_module_call(&f.body) && !is_forwarder(&f.body, &pvars) && !tree {
             continue;
         }
         let params = f.params.iter().map(|p| (p.var, p.ty.clone())).collect();
@@ -650,6 +642,42 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         out.insert(name.to_string(), Callee { params, infos, body: f.body.clone(), portable, ordered_forwarder, writer: None, reader: false });
     }
     out
+}
+
+/// The surfaces (`int.__to_uint64`) a self-hosted body implements, by the
+/// body's own name (`int_to_uint64`): the self-host registry's rows, read
+/// the way `Emitter::resolve_qualified` reads them, and only for an
+/// implementation the emitter would call through its surface.
+fn linked_surfaces(impl_fn: &str) -> Vec<&'static str> {
+    if !crate::whitelist::registry_impl_admitted(impl_fn) {
+        return Vec::new();
+    }
+    almide_types::self_host_registry::self_host_runtime()
+        .iter()
+        .flat_map(|(_, maps)| maps.iter())
+        .filter(|(f, _)| *f == impl_fn)
+        .map(|(_, surface)| *surface)
+        .collect()
+}
+
+/// A call spelled by a self-hosted body's surface (`int.__from_uint64(x)`)
+/// lowers to a call of that body, so a portable body inlines there as it
+/// does at its own `module.fn` spelling. Declined (the call stays) where
+/// the emitter would not pick that body: a function of the program spells
+/// the surface itself, or more than one module defines the body's name.
+fn add_linked_surfaces(cross: &mut HashMap<String, Callee>, linked: Vec<(&'static str, String, Callee)>, ir: &IrProgram) {
+    for (surface, impl_fn, c) in linked {
+        let Some((module, func)) = surface.split_once('.') else { continue };
+        let spelled = ir
+            .modules
+            .iter()
+            .any(|m| m.name.as_str() == module && m.functions.iter().any(|f| f.name.as_str() == func));
+        let defs = ir.modules.iter().flat_map(|m| m.functions.iter()).filter(|f| f.name.as_str() == impl_fn).count();
+        if spelled || defs != 1 || cross.contains_key(surface) {
+            continue;
+        }
+        cross.insert(surface.to_string(), c);
+    }
 }
 
 /// Inline every admitted call in every var space; None when nothing changed
@@ -671,14 +699,19 @@ pub(crate) fn inline_small_scalar_calls(ir: &IrProgram) -> Option<IrProgram> {
         let mut changed = false;
         // Every module's portable callees, by the `module.fn` a site spells.
         let mut cross: HashMap<String, Callee> = HashMap::new();
+        let mut linked: Vec<(&'static str, String, Callee)> = Vec::new();
         for m in &out.modules {
             let mname = m.name.as_str();
             for (name, c) in callees_of(&m.functions, &entry_names, &m.var_table, Some(mname)) {
                 if c.portable {
+                    for surface in linked_surfaces(&name) {
+                        linked.push((surface, name.clone(), c.clone()));
+                    }
                     cross.insert(format!("{mname}.{name}"), c);
                 }
             }
         }
+        add_linked_surfaces(&mut cross, linked, &out);
         let callees = callees_of(&out.functions, &HashSet::new(), &out.var_table, None);
         changed |= rewrite_space(&mut out.functions, &callees, &cross, &mut out.var_table, false);
         for m in out.modules.iter_mut() {

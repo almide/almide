@@ -28,8 +28,10 @@ use crate::*;
 pub(crate) fn emit_alloc(oom_msg: u32, counters: Option<u32>, canonical: bool, oom_probe: bool) -> Function {
     // params: 0=len i32; locals: 1=base i32, 2=next i32 (class scratch
     // before the bump path claims it), 3=want i32, 4=head i32, 5..=9 the
-    // large-list walk (pp, p, q, z, r — runtime_large.rs)
+    // large-list walk (pp, p, q, z, r — runtime_large.rs); 5 again, once
+    // the walk is over, for the pages a growth needs
     let (len, base, next, want, head) = (0u32, 1u32, 2u32, 3u32, 4u32);
+    let needed = 5u32;
     let word = |offset: u32| MemArg { offset: u64::from(offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
     let mut f = Function::new([(9, ValType::I32)]);
     let mut i = f.instructions();
@@ -135,11 +137,13 @@ pub(crate) fn emit_alloc(oom_msg: u32, counters: Option<u32>, canonical: bool, o
     i.local_get(next).local_get(base).i32_lt_u().if_(BlockType::Empty);
     emit_oom_die(&mut i, oom_msg, oom_probe);
     i.end();
-    // if next > memory.size * 64Ki: grow GEOMETRICALLY — max(needed,
-    // current) pages, i.e. at least doubling. Grow-just-enough produced
+    // if next > memory.size * 64Ki: grow GEOMETRICALLY — the pages needed
+    // plus an eighth of the current size, and exactly the pages needed when
+    // the host refuses that (#5062: a request for at least the current size
+    // aborted a program at half the memory the host allows, and doubled the
+    // footprint for one small block). Grow-just-enough produced
     // thousands of one-page grows on allocation-heavy kernels (~53ms of
-    // the str_build micro-profile, stage 54); memory.size is not
-    // observable from the language, so the policy is behavior-free.
+    // the str_build micro-profile, stage 54).
     i.local_get(next).memory_size(0).i32_const(16).i32_shl().i32_gt_u().if_(BlockType::Empty);
     i.local_get(next)
         .memory_size(0)
@@ -149,22 +153,12 @@ pub(crate) fn emit_alloc(oom_msg: u32, counters: Option<u32>, canonical: bool, o
         .i32_const(65535)
         .i32_add()
         .i32_const(16)
-        .i32_shr_u();
-    {
-        // needed pages on stack; select(needed, current, needed > current)
-        i.memory_size(0);
-        i.local_get(next)
-            .memory_size(0)
-            .i32_const(16)
-            .i32_shl()
-            .i32_sub()
-            .i32_const(65535)
-            .i32_add()
-            .i32_const(16)
-            .i32_shr_u();
-        i.memory_size(0).i32_gt_u().select();
-    }
-    i.memory_grow(0)
+        .i32_shr_u()
+        .local_set(needed);
+    i.local_get(needed).memory_size(0).i32_const(3).i32_shr_u().i32_add();
+    i.memory_grow(0).i32_const(0).i32_lt_s().if_(BlockType::Empty);
+    i.local_get(needed)
+        .memory_grow(0)
         .i32_const(0)
         .i32_lt_s()
         .if_(BlockType::Empty)
@@ -176,6 +170,7 @@ pub(crate) fn emit_alloc(oom_msg: u32, counters: Option<u32>, canonical: bool, o
         .call(F_EXIT_IMPORT)
         .unreachable()
         .end();
+    i.end();
     i.end();
     // header: rc = 1, len, cap = want - PAYLOAD (physical); advance the bump head
     i.local_get(base).i32_const(1).i32_store(word(almide_layout::RC.offset));
@@ -644,7 +639,7 @@ pub(crate) fn emit_drop_fn(ti: u32) -> Function {
 // The helper ABI (params, result, body dispatch) lives in runtime_alloc_helpers.rs.
 #[path = "runtime_alloc_helpers.rs"]
 mod helpers;
-pub(crate) use helpers::{helper_body, helper_params, helper_result};
+pub(crate) use helpers::{drop_layout_of, drop_shape_items, helper_body, helper_params, helper_result};
 
 // `$map_reserve` and `$cow` live in runtime_alloc_cow.rs (the file budget).
 #[path = "runtime_alloc_cow.rs"]
@@ -692,13 +687,14 @@ mod tests {
         let got = h.finish();
         // Recorded at the StructuralRuntime.v landing; moved by #4023
         // ($dec_flat's double-free sentinel, dec_body's
-        // `SIf (EEq ETmp (EC (-1))) STrap`), and by #4396 ($alloc's
+        // `SIf (EEq ETmp (EC (-1))) STrap`), by #4396 ($alloc's
         // length-wrap guard, `AIf (ALtU AWant ALen) [SOom]` in
-        // proofs/StructuralAlloc.v). A mismatch means the emitted
-        // trees moved: update proofs/StructuralRuntime.v to the new trees
-        // (re-proving what changed), then this constant.
+        // proofs/StructuralAlloc.v), and by #5062 ($alloc's grow arm, the
+        // span proofs/StructuralDecode.v reads as `SGrow`). A mismatch means
+        // the emitted trees moved: update proofs/StructuralRuntime.v to the
+        // new trees (re-proving what changed), then this constant.
         assert_eq!(
-            got, 0xbfcb37f9a80fb934,
+            got, 0xd460cbdc3997f0f5,
             "runtime tree bytes drifted from the proofs/StructuralRuntime.v transcription (got {got:#x})"
         );
     }

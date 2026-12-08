@@ -24,7 +24,7 @@ fn write_dependency(root: &Path) -> PathBuf {
     std::fs::create_dir_all(dep.join("src")).unwrap();
     std::fs::write(
         dep.join("almide.toml"),
-        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     // The light sub-module: no imports of its own.
@@ -66,7 +66,7 @@ fn consumer(root: &Path, files: &[(&str, &str)]) -> PathBuf {
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(
         app.join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
     for (name, body) in files {
@@ -141,7 +141,7 @@ fn update_advances_a_branch_pin_but_never_a_tag_pin() {
     std::fs::create_dir_all(&dir).expect("tempdir");
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"probe\"\n\n[dependencies]\npinned = { git = \"https://github.com/almide/base64.git\", tag = \"v0.1.0\" }\n",
+        "[package]\nname = \"probe\"\n\n[dependencies]\npinned = { git = \"https://github.com/almide/base64.git\", tag = \"v0.1.0\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     ).expect("write toml");
     std::fs::write(
         dir.join("almide.lock"),

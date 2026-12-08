@@ -1,0 +1,3 @@
+expects_code = "E123"
+expects_error = "it is named as a value here"
+hint_substring = "write the store where it is named"

@@ -72,6 +72,12 @@ pub mod net_unix_core {
     include!("generated/err_text.rs");
     include!("net_unix_core.rs");
 }
+/// The key-value store behind `kv` (ADR-0020 §4, #2699):
+/// `runtime/rs/src/kv.rs` includes it and keeps one table per process, the
+/// embedded host serves its kv ops with it and keeps one per run.
+pub mod kv_core {
+    include!("kv_core.rs");
+}
 /// The rooted fs family by descriptor (#4084): `runtime/rs/src/fs.rs`
 /// includes it, the embedded host serves its rooted ops 120..=125 with it.
 /// Its syscall module (fs_beneath_sys.rs, included) is the crate's second

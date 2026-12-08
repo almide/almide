@@ -85,6 +85,16 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     // arms inline (eta.rs) — one HOF lowering, never a second call path.
     let expanded = eta::eta_expand_callbacks(ir);
     let ir = expanded.as_ref().unwrap_or(ir);
+    // #5013: a `mut` fn called from a loop runs in the loop (mut_inline.rs);
+    // elsewhere its scalar answer rides a module-level register, not a heap
+    // tuple (scalar_answer.rs) — both before arg_temps names the tuple.
+    let spliced = crate::mut_inline::inline_mut_loop_sites(ir);
+    let ir = spliced.as_ref().unwrap_or(ir);
+    let answered = crate::scalar_answer::answer_scalars_by_register(ir);
+    let ir = answered.as_ref().unwrap_or(ir);
+    // #5021: a loop over two byte windows while they agree takes 8 steps at once.
+    let run = crate::equal_run::prefix_equal_runs(ir);
+    let ir = run.as_ref().unwrap_or(ir);
     // #2004: a call result consumed by a module op's argument gets an
     // owner — bound first, released by the frame's exit plan.
     let bound = crate::arg_temps::bind_native_temporaries(ir);
@@ -290,7 +300,12 @@ fn emit_program_pass(
     // Function-VALUE work shared by every lowering below (funcref table,
     // call_indirect types, lifted lambdas).
     let reach = crate::global_reach::global_reach(&program_fns, &table, &global_map);
-    let work = FnWork { region_pure: std::cell::RefCell::new(region_pure), global_reach: reach.into(), ..FnWork::default() };
+    let work = FnWork {
+        region_pure: std::cell::RefCell::new(region_pure),
+        global_reach: reach.into(),
+        frozen_globals: crate::program_tables::frozen_globals(ir),
+        ..FnWork::default()
+    };
     work.deep_global_base.set(crate::deep_walk::global_base(global_decls.len()));
     work.bounded_lines.set(bounded_lines);
     work.split_search_linked.set(crate::string_ext::needs_split_search(

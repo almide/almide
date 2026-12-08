@@ -318,6 +318,7 @@ pub fn test_leg(file: &str, source: &str, overlay: Option<&OverlayEnv>, timeout:
 /// reads the verdicts from `output`; this process only exists so a compiler
 /// `exit` or panic on the proposed text ends a child, not the verdict.
 pub fn cmd_survive_test_leg(file: &str) {
+    super::mark_test_run();
     let args = vec!["--test-threads=1".to_string()];
     let line = match super::run::compile_to_binary(file, false, true, false, None) {
         Ok(bin) => {

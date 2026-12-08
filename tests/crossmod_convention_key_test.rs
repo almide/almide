@@ -45,7 +45,7 @@ fn scratch(name: &str, modules: &[(&str, &str)], main: &str) -> std::path::PathB
     std::fs::create_dir_all(dir.join("src")).expect("mkdir scratch");
     std::fs::write(
         dir.join("almide.toml"),
-        "[package]\nname = \"convpkg\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"convpkg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write toml");
     for (file, body) in modules {

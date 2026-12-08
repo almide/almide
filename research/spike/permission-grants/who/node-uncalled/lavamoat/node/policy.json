@@ -1,0 +1,9 @@
+{
+  "resources": {
+    "netkit": {
+      "builtin": {
+        "https.get": true
+      }
+    }
+  }
+}

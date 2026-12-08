@@ -55,7 +55,7 @@ const PASSING: &str = "test \"quiet pass\" {\n\
 
 fn run(files: &[(&str, &str)], args: &[&str]) -> (i32, String) {
     let dir = tempfile::Builder::new().prefix("t2538").tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n")
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n\n[permissions.test]\nallow = [\"IO.stdout\", \"IO.stderr\"]\n")
         .expect("manifest");
     for (name, body) in files {
         std::fs::write(dir.path().join(name), body).expect("fixture");

@@ -257,7 +257,14 @@ schema = 3
 # activation scale, round-half-away quants, the exact integer dot, the f32
 # product of the scales). Parity evidence:
 # spec/wasm_cross/matrix_packed_weight_family.almd.
-pending_self_host_ceiling = 0
+# 2026-12-03 (#2829, #4997, owner ruling 2026-12-03): 0 -> 1. NEW surface, not
+# a regression: `http.serve_with_limits` (ADR-0020 §5.7, C-475) is served
+# natively and on the embedded lane, and the stock build refuses it (E081)
+# until the serve export carries a `ServeLimits` — `max_body_bytes` kept by
+# the guest shell, the address, the admission and the timeout left to the
+# export host (#4997). Evidence of the refusal:
+# tests/diagnostics/e081-serve-with-limits-stock-wasm.
+pending_self_host_ceiling = 1
 # 2026-09-25 (#2631): 56 -> 64. NEW surface, not a regression: the http call
 # handle (start / poll / read_new / wait / cancel) and the three *_with_limits
 # streaming twins land native-first; each is refused at check time on the
@@ -381,7 +388,16 @@ pending_self_host_ceiling = 0
 # lose their stock-p1 leg, their last; evidence: tests/http_call_handle_test.rs's
 # p3 leg, tests/http_call_p3_cross_test.rs, tests/http_response_cross_test.rs
 # (C-328, C-330, C-366).
-pending_port_ceiling = 0
+# 2026-12-03 (#2699, #2702, owner ruling 2026-12-03): 0 -> 11. NEW surface,
+# not a regression: the eleven readers and writers of `kv` (get / set / delete
+# / take / update / incr and the five `_secret` twins; ADR-0020 §4, ADR-0040)
+# are served natively and by the embedded host (ops 152..=157), and the stock
+# build refuses them (E081, C-473): no stock host keeps a store that passes
+# the conformance of ADR-0020 §4.4, and a component gets no private host op
+# for one (owner ruling 2026-10-01). The rows close with the stock
+# wasi:keyvalue binding (#2702). Evidence of the refusal:
+# tests/diagnostics/e081-kv-stock-wasm.
+pending_port_ceiling = 11
 
 # The unprobed class (#1827), per leg. Empty since #2588: the five
 # HttpRequest readers (http.query_params / req_body / req_header / req_method /
@@ -569,6 +585,90 @@ class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
 issue = "#4308"
+
+[[unavailable]]
+fn = "kv.get"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.set"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.delete"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.take"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.update"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.incr"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.get_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.set_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.delete_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.take_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "kv.update_secret"
+legs = ["stock-p1"]
+class = "pending-port"
+reason-stock-p1 = "no stock host keeps a kv store that passes its conformance — a concurrent first write, a compare-and-swap retry, values kept across requests (ADR-0020 §4.4) — and an artifact whose store starts again at every request or loses an update is not built; run natively or with `almide run --target wasm`"
+issue = "#2702"
+
+[[unavailable]]
+fn = "http.serve_with_limits"
+legs = ["stock-p1"]
+class = "pending-self-host"
+reason-stock-p1 = "the stock wasm artifact of a server is a wasi:http handler whose host owns the address, the admission and the timeout, and the build takes that shape from `http.serve(port, app)` alone (C-375): it does not carry a `ServeLimits` yet — write `http.serve(port, app)` for the stock build, or run natively or with `almide run --target wasm`, where the limits hold (C-475)"
+issue = "#4997"
 
 [[unavailable]]
 fn = "process.child_pid"

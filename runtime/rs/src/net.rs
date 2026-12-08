@@ -70,7 +70,7 @@ fn almide_net_stream_io<R>(h: i64, f: impl FnOnce(&mut AlmideNetTables) -> Resul
 }
 
 fn almide_net_tcp_connect_unlocked(host: &str, port: i64) -> Result<i64, String> {
-    let s = almide_net_each("tcp_connect", host, port, |a| std::net::TcpStream::connect(a))?;
+    let s = almide_net_each_out("tcp_connect", host, port, |a| std::net::TcpStream::connect(a))?;
     Ok(almide_net(|t| almide_net_slot(&mut t.streams, s)))
 }
 

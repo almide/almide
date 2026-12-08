@@ -55,7 +55,7 @@ fn run(dir: &Path, args: &[&str]) -> (i32, String) {
 
 fn case_dir(name: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::Builder::new().prefix(name).tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n")
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n")
         .expect("manifest");
     for (name, body) in files {
         std::fs::write(dir.path().join(name), body).expect("fixture");

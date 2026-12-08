@@ -55,6 +55,48 @@ pub(crate) fn helper_result(h: &Helper) -> Option<ValType> {
     }
 }
 
+/// What `emit_drop_shape(slots, tagged)` hands on at the last reference: the
+/// plain slots in order, then each tag's slots under its test. Offsets are
+/// from the block's address, as the body loads them.
+pub(crate) fn drop_shape_items(
+    slots: &[(u32, u32)],
+    tagged: Option<&(u32, Vec<(u32, Vec<(u32, u32)>)>)>,
+) -> Vec<crate::witness::rc::DropItem> {
+    use crate::witness::rc::DropItem;
+    let at = |off: u32| almide_layout::PAYLOAD + off;
+    let mut items: Vec<DropItem> = slots.iter().map(|&(off, dec)| DropItem::Field(at(off), dec)).collect();
+    if let Some((tag_off, cases)) = tagged {
+        for (tag, cslots) in cases {
+            items.push(DropItem::Case(at(*tag_off), *tag, cslots.iter().map(|&(off, dec)| (at(off), dec)).collect()));
+        }
+    }
+    items
+}
+
+/// What a release helper built from its own fields hands on at its last
+/// reference (the anchor file's `droplayouts` line). A `DropShape`'s is
+/// recorded where its slots are computed (rc_shape.rs `shape_helper`); a
+/// helper with another body (`DropFn`, `DropHttpCall`, the deep walk) has
+/// none.
+pub(crate) fn drop_layout_of(h: &Helper) -> Option<Vec<crate::witness::rc::DropItem>> {
+    use crate::witness::rc::DropItem;
+    Some(match h {
+        Helper::DropList { elem_dec } => vec![DropItem::Elems(4, vec![(0, *elem_dec)])],
+        Helper::DropMapSpine { side_clear } => vec![DropItem::Side(crate::G_MAPIDX, *side_clear)],
+        Helper::DropEntries { stride, slots, side_clear } => {
+            vec![
+                DropItem::Elems(*stride, slots.iter().flatten().copied().collect()),
+                DropItem::Side(crate::G_MAPIDX, *side_clear),
+            ]
+        }
+        Helper::DropEnv { slots } => drop_shape_items(slots, None),
+        Helper::DropCell { elem_dec } => {
+            drop_shape_items(&elem_dec.map(|d| (0, d)).into_iter().collect::<Vec<_>>(), None)
+        }
+        _ => return None,
+    })
+}
+
 /// The rc-glue helper bodies; a `DropShape` body was built at registration
 /// (`work.drop_bodies`) — a missing one is a loud stub.
 pub(crate) fn helper_body(h: &Helper, work: &FnWork) -> Option<Function> {

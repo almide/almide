@@ -1,55 +1,4 @@
 #!/usr/bin/env bash
-# #1423 stages 2+3 / #1710 increment 2 / #1827 — the PER-LEG
-# target-availability gate: the declared unavailable surface of each
-# service leg (proofs/target-availability.toml, schema 2) diffed
-# BIDIRECTIONALLY against the measured reality (tools/target_availability_probe.py
-# --leg <leg> — the renderer's / run path's own verdict per public stdlib
-# fn, enumerated from the compiler's own module interface so the WHOLE
-# surface is swept, #1827). Per leg:
-#
-#   measured wall, leg not declared → FAIL (declare it, with a reason)
-#   declared leg, measures ok       → FAIL (stale — remove the leg; the
-#                                     shrink direction, a leg that
-#                                     started serving)
-#   leg without a reason            → FAIL (mandatory-stability rule)
-#   class missing / unknown         → FAIL (schema 3: every row names its
-#                                     closure class — pending-self-host,
-#                                     pending-port, native-only-forever,
-#                                     host-capability; a `class-<leg>`
-#                                     override likewise, on a declared leg)
-#   pending-self-host row count     → shrink-only ratchet vs the ceiling
-#   pending-port row count          → shrink-only ratchet vs its ceiling
-#   native-only-forever /
-#   host-capability row             → FAIL without a `justification`
-#                                     sentence; a pending row → FAIL
-#                                     without an `issue`
-#   reason tag vs class             → FAIL when `reason = "pending-self-host"`
-#                                     sits on a row of another class
-#   probe `error` line              → FAIL (a public fn the synthesizer
-#                                     could not build a probe for — the
-#                                     probe is the thing to fix; a silent
-#                                     skip is how #1827 hid 515 fns)
-#   probe `unprobed` lines          → printed per leg, held to the leg's
-#                                     unprobed_ceiling_<leg> both ways
-#                                     (the leg walled on an argument
-#                                     CONSTRUCTOR the probe injected, so
-#                                     the fn itself is claimed neither
-#                                     way — never allowed to grow silently)
-#
-# Legs swept here: structural, stock-p1, embedded. The p3-component leg
-# joins with the wasi:http@0.3 port (#1710) — no sweep, no rows yet. The
-# rustc-wasip1 leg (`--target wasi`, #4913) has rows but no sweep: each is
-# pinned by tests/wasi_rustc_availability_test.rs.
-# The EMBEDDED sweep EXECUTES probes (slower); CI-only by default is
-# deliberate: locally set AVAIL_EMBEDDED=1 to include it, or =0 in CI to
-# skip it while iterating.
-#
-# Tool policy (#921): locally a missing binary is an honest skip; in CI a
-# failure. The probe needs the built almide binary (ALMIDE env or
-# target/release/almide). AVAIL_TSV_DIR=<dir> reuses a previous sweep's
-# per-leg TSVs (written there when the dir is empty) so the declaration
-# side can be iterated — or forged, for the negative test — without
-# re-probing ~1000 fns per leg.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -74,9 +23,6 @@ if [ "${AVAIL_EMBEDDED:-}" = "1" ] || [ "${CI:-}" = "true" ] && [ "${AVAIL_EMBED
 else
   LEGS="structural stock-p1"
 fi
-# The probe exits non-zero when a fn could not be probed; its `error`
-# lines are in the TSV and the diff below reports them by name, so the
-# sweep continues to the report instead of dying on set -e here.
 for leg in $LEGS; do
   if [ -n "${AVAIL_TSV_DIR:-}" ] && [ -s "$tmp/$leg.tsv" ]; then
     echo "check-target-availability: reusing $tmp/$leg.tsv"
@@ -105,7 +51,6 @@ def unprobed_ceiling(leg):
     return int(m.group(1))
 
 
-# declared[leg] = {fn}; reasons[(fn, leg)] = reason; classes[fn] = class
 declared = {leg: set() for leg in legs}
 reasons = {}
 classes = {}
@@ -133,8 +78,6 @@ for block in re.findall(r"\[\[unavailable\]\]\n(?:[a-z0-9_-]+ = .*\n)+", toml):
         print(f"::error::row {fn}: {cls} without an `issue` — a pending row names where it closes")
         fail = 1
     row_legs = re.findall(r'"([a-z0-9-]+)"', re.search(r"legs = \[(.*)\]", block).group(1))
-    # #4913: `class-<leg>` overrides `class` on one leg; it names a class of
-    # the vocabulary and a leg the row declares.
     for leg_name, leg_cls in re.findall(r'^class-([a-z0-9-]+) = "([^"]*)"$', block, re.M):
         if leg_cls not in CLASSES:
             print(f"::error::row {fn}: class-{leg_name} {leg_cls!r} is not one of {'/'.join(CLASSES)}")

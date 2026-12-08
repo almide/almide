@@ -61,6 +61,7 @@ pub(crate) fn helper_body_unsigned(h: &Helper, work: &FnWork, helper_snapshot: &
     Helper::ScanF64 => runtime::emit_scan_f64(false),
     Helper::ScanF64Key => runtime::emit_scan_f64(true),
     Helper::MapReserve => runtime_alloc::emit_map_reserve(),
+    Helper::WindowMove => crate::bytes_copy::emit_window_move(),
     Helper::BytesToString { inv_pre, inv_mid, inc_pre } => {
         utf8_helpers::emit_bytes_to_string_helper(*inv_pre, *inv_mid, *inc_pre)
     }
@@ -108,19 +109,23 @@ pub(crate) fn resolve_extras(
                 vec![ValType::I32, ValType::I32, ValType::I32, ValType::I32]
             }
             Helper::NamedOp { op: crate::work::NamedOp::HashTy, .. } => vec![ValType::I32],
-            Helper::JsonValuePretty { .. } => {
+            Helper::JsonValuePretty { .. } | Helper::WindowMove => {
                 vec![ValType::I32, ValType::I32, ValType::I32]
             }
             _ => vec![ValType::I32, ValType::I32],
             },
         };
         let ret = match h {
+            Helper::WindowMove => None,
             _ if runtime_line::helper_is_void(h) => None,
             _ => crate::fan::js_async::helper_result(h).unwrap_or_else(|| runtime_alloc::helper_result(h)),
         };
         let ti = work.itype(params, ret);
         let (f, sig) = helper_body(h, work, helper_snapshot.as_slice(), hpos);
         sig.iter().for_each(|s| crate::witness::rc::helper(extra_base + extra_fns.len() as u32, s));
+        if let Some(items) = runtime_alloc::drop_layout_of(h) {
+            crate::witness::rc::drop_layout(extra_base + extra_fns.len() as u32, items);
+        }
         extra_fns.push((ti, f));
     }
     let mut entry_fn_indices: Vec<u32> = Vec::new();

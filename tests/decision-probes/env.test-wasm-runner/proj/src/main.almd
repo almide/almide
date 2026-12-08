@@ -1,3 +1,5 @@
 import fs
 
-effect fn main() -> Unit = println(fs.read_text("secret.txt") ?? "refused")
+fn at(p: String) -> String = p
+
+effect fn main() -> Unit = println(fs.read_text(at("secret.txt")) ?? "refused")

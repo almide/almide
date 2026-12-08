@@ -21,7 +21,7 @@ fn run_package(tag: &str, almd: &str, host: &str, args: &[&str]) -> (bool, Strin
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("native")).unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"ffi_host_boundary\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"ffi_host_boundary\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n").unwrap();
     std::fs::write(dir.join("src/main.almd"), almd).unwrap();
     std::fs::write(dir.join("native/host.rs"), host).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_almide"))

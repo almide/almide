@@ -38,7 +38,7 @@ fn cheatsheet_package() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(
         root.join("src/t.almd"),
         "type T =\n  | V(Int)\n  | A(T, T)\n\nfn size(t: T) -> Int = match t {\n  V(_) => 1,\n  A(f, a) => size(f) + size(a),\n}\n",
@@ -161,7 +161,7 @@ fn a_package_selective_fn_import_passes_as_a_value() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(root.join("src/common.almd"), "fn items() -> List[Int] = [1, 2, 3]\n").unwrap();
     std::fs::write(
         root.join("src/main.almd"),

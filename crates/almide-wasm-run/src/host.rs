@@ -122,6 +122,9 @@ struct Host {
     /// The run's tcp and udp handles and unix / shm descriptors (ops
     /// 91..=116, #3620; 140..=145, #4306) — closed when the run ends.
     net: Arc<Mutex<crate::net_host::NetRun>>,
+    /// The run's `kv` stores (ops 152..=157, ADR-0020 §4) — gone when the run
+    /// ends, as a native process's are at exit.
+    kv: Arc<Mutex<crate::kv_host::KvRun>>,
     /// The children `process.start` made on this run (#4308).
     procs: Arc<crate::host_process::RunChildren>,
     /// The product runner's LIVE streams (#2650): stdout through a 64 KiB
@@ -712,6 +715,7 @@ fn run_compiled(engine: &wasmtime::Engine, module: &wasmtime::Module, launch: La
             calls: Arc::default(),
             serve: Arc::new(Mutex::new(crate::host_serve::ServeState::default())),
             net: Arc::default(),
+            kv: Arc::default(),
             procs: Arc::default(),
             live_out: live.then(|| Arc::new(Mutex::new(std::io::BufWriter::with_capacity(65536, std::io::stdout())))),
             err_last: Arc::new(Mutex::new(String::new())),
@@ -1011,6 +1015,14 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
             {
                 let net = caller.data().net.clone();
                 let (ret, buf) = crate::net_host::dispatch(&net, op, &a, &b);
+                *caller.data().fs_buf.lock().expect("fs buf") = buf;
+                return Ok(ret);
+            }
+            // ops 152..=157 = kv (ADR-0020 §4): the store native runs, on the
+            // run's own table.
+            if (crate::kv_host::OP_FIRST..=crate::kv_host::OP_LAST).contains(&op) {
+                let kv = caller.data().kv.clone();
+                let (ret, buf) = crate::kv_host::dispatch(&kv, op, &a, &b);
                 *caller.data().fs_buf.lock().expect("fs buf") = buf;
                 return Ok(ret);
             }

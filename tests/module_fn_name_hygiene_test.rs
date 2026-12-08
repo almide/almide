@@ -99,9 +99,9 @@ fn twin(src: &str) -> String {
 }
 
 /// Build the two-module package on one leg and run it; the stdout.
-fn run(util: &str, main: &str, target: &str) -> String {
+fn run(util: &str, main: &str, allow: &str, target: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"hyg\"\nversion = \"0.1.0\"\n").expect("toml");
+    std::fs::write(dir.path().join("almide.toml"), format!("[package]\nname = \"hyg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n")).expect("toml");
     std::fs::create_dir(dir.path().join("src")).expect("src");
     std::fs::write(dir.path().join("src/util.almd"), util).expect("util");
     std::fs::write(dir.path().join("src/main.almd"), main).expect("main");
@@ -128,14 +128,17 @@ fn run(util: &str, main: &str, target: &str) -> String {
 
 /// The twin answers `expected` (the harness is sound), then the `__`-spelled
 /// package answers the same.
-fn check(util: &str, main: &str, expected: &str, target: &str) {
-    assert_eq!(run(&twin(util), &twin(main), target), expected, "the neutral twin on {target}");
-    assert_eq!(run(util, main, target), expected, "the `__`-spelled module fns on {target}");
+const PRINTS: &str = "\"IO.stdout\"";
+const PRINTS_AND_FANS: &str = "\"IO.stdout\", \"Fan\"";
+
+fn check(util: &str, main: &str, expected: &str, allow: &str, target: &str) {
+    assert_eq!(run(&twin(util), &twin(main), allow, target), expected, "the neutral twin on {target}");
+    assert_eq!(run(util, main, allow, target), expected, "the `__`-spelled module fns on {target}");
 }
 
 #[test]
 fn a_module_fn_spelling_a_codec_helper_answers_like_its_twin_on_native() {
-    check(CODEC_UTIL, CODEC_MAIN, CODEC_EXPECTED, "rust");
+    check(CODEC_UTIL, CODEC_MAIN, CODEC_EXPECTED, PRINTS, "rust");
 }
 
 #[test]
@@ -144,12 +147,12 @@ fn a_module_fn_spelling_a_codec_helper_answers_like_its_twin_on_wasm() {
         eprintln!("skipping: wasmtime not on PATH");
         return;
     }
-    check(CODEC_UTIL, CODEC_MAIN, CODEC_EXPECTED, "wasm");
+    check(CODEC_UTIL, CODEC_MAIN, CODEC_EXPECTED, PRINTS, "wasm");
 }
 
 #[test]
 fn a_module_fn_spelling_a_fan_chunk_answers_like_its_twin_on_native() {
-    check(FAN_UTIL, FAN_MAIN, FAN_EXPECTED, "rust");
+    check(FAN_UTIL, FAN_MAIN, FAN_EXPECTED, PRINTS_AND_FANS, "rust");
 }
 
 #[test]
@@ -158,5 +161,5 @@ fn a_module_fn_spelling_a_fan_chunk_answers_like_its_twin_on_wasm() {
         eprintln!("skipping: wasmtime not on PATH");
         return;
     }
-    check(FAN_UTIL, FAN_MAIN, FAN_EXPECTED, "wasm");
+    check(FAN_UTIL, FAN_MAIN, FAN_EXPECTED, PRINTS_AND_FANS, "wasm");
 }

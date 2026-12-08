@@ -106,7 +106,7 @@ fn lower_module(checker: &mut Checker, name: &str, mut program: Program) -> Resu
     );
     let saved = std::mem::replace(&mut checker.env.import_table, table);
     let module = almide_frontend::lower::lower_module(
-        name, &program, &checker.env, &checker.type_map, None,
+        name, &program, &checker.env, &checker.type_map, None, None,
     );
     checker.env.import_table = saved;
     Ok(module)

@@ -36,18 +36,65 @@
 //! after it, every variable it assigns at all — so a fact never survives an
 //! assignment it did not see, and a fact made inside a nested list (an `if`
 //! arm's block) is forgotten when that list ends ([`Emitter::ranges_leave_list`]),
-//! so nothing flows across a join. A loop forgets every variable it assigns
+//! so nothing flows across a join. One kind of fact outlives its list's
+//! statements: that of a `let` the list binds once and neither the list nor
+//! its tail expression writes again. Its value cannot change while it is in
+//! scope, and the block's tail — lowered after the list — still reads it (an
+//! inlined reader binds its index this way). A loop forgets every variable it assigns
 //! before any of its code is lowered (the unrolled lane and the pre-judge
 //! included), and its induction facts live only inside it.
 
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
-use almide_ir::{BinOp, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, VarId};
+use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrPattern, IrStmt, IrStmtKind, Mutability, VarId};
 use almide_types::types::Ty;
 
 use crate::emitter::Emitter;
 use crate::SliceTy;
+
+#[derive(Default)]
+struct Writes(HashMap<VarId, usize>);
+
+impl Writes {
+    fn note(&mut self, v: VarId) {
+        *self.0.entry(v).or_insert(0) += 1;
+    }
+}
+
+impl IrVisitor for Writes {
+    fn visit_stmt(&mut self, s: &IrStmt) {
+        if let IrStmtKind::Bind { var, .. } | IrStmtKind::Assign { var, .. } = &s.kind {
+            self.note(*var);
+        }
+        walk_stmt(self, s);
+    }
+
+    fn visit_expr(&mut self, e: &IrExpr) {
+        match &e.kind {
+            IrExprKind::ForIn { var, var_tuple, .. } => {
+                self.note(*var);
+                for v in var_tuple.iter().flatten() {
+                    self.note(*v);
+                }
+            }
+            IrExprKind::Lambda { params, .. } => {
+                for (v, _) in params {
+                    self.note(*v);
+                }
+            }
+            _ => {}
+        }
+        walk_expr(self, e);
+    }
+
+    fn visit_pattern(&mut self, p: &IrPattern) {
+        if let IrPattern::Bind { var, .. } | IrPattern::As { var, .. } = p {
+            self.note(*var);
+        }
+        walk_pattern(self, p);
+    }
+}
 
 /// An inclusive interval.
 pub(crate) type Range = (i64, i64);
@@ -147,7 +194,21 @@ impl Emitter<'_> {
         }
         match &e.kind {
             IrExprKind::LitInt { value } => Some((i128::from(*value), i128::from(*value))),
-            IrExprKind::Var { id } => self.int_ranges.get(id).map(|&(lo, hi)| (i128::from(lo), i128::from(hi))),
+            IrExprKind::Var { id } => match self.int_ranges.get(id) {
+                Some(&(lo, hi)) => Some((i128::from(lo), i128::from(hi))),
+                None if !self.locals.contains_key(id) => {
+                    self.global_constants.get(&(self.var_space, *id)).map(|&v| (i128::from(v.min(0)), i128::from(v.max(0))))
+                }
+                None => None,
+            },
+            IrExprKind::IndexAccess { object, .. } if object.ty == Ty::Bytes => Some((0, 255)),
+            IrExprKind::Block { expr: Some(tail), .. } => self.range128(tail),
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } if module.as_str() == "int" => {
+                self.bit_range(func.as_str(), args)
+            }
+            IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } if module.as_str() == "bytes" => {
+                self.read_range(func.as_str(), args)
+            }
             IrExprKind::BinOp { op, left, right } => {
                 let (a, b) = self.range128(left)?;
                 match op {
@@ -185,6 +246,51 @@ impl Emitter<'_> {
         }
     }
 
+    fn bit_range(&self, func: &str, args: &[IrExpr]) -> Option<(i128, i128)> {
+        let [a, b] = args else { return None };
+        let by = lit(b).filter(|k| (0..=63).contains(k));
+        match func {
+            "band" => {
+                let cap = |e: &IrExpr| self.range128(e).filter(|(lo, _)| *lo >= 0).map(|(_, hi)| hi);
+                match (cap(a), cap(b)) {
+                    (Some(x), Some(y)) => Some((0, x.min(y))),
+                    (Some(x), None) | (None, Some(x)) => Some((0, x)),
+                    (None, None) => None,
+                }
+            }
+            "bshr_logical" => {
+                let k = by?;
+                match self.range128(a).filter(|(lo, _)| *lo >= 0) {
+                    Some((lo, hi)) => Some((lo >> k, hi >> k)),
+                    None if k >= 1 => Some((0, (1i128 << (64 - k)) - 1)),
+                    None => None,
+                }
+            }
+            "bshr" => {
+                let k = by?;
+                let (lo, hi) = self.range128(a).unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
+                Some((lo >> k, hi >> k))
+            }
+            "bshl" => {
+                let k = by?;
+                let (lo, hi) = self.range128(a)?;
+                fits(lo << k, hi << k)
+            }
+            _ => None,
+        }
+    }
+
+    fn read_range(&self, func: &str, args: &[IrExpr]) -> Option<(i128, i128)> {
+        let (span, fallback) = match args {
+            [_, _] if !func.contains('#') => return crate::bytes_rw::read_span(func),
+            [_, _, d] if func == crate::emit::front_desugar::BYTES_GET_OR => ((0, 255), d),
+            [_, _, _, d] => (crate::bytes_rw::read_span(func.strip_suffix(crate::bytes::READ_OR_SUFFIX)?)?, d),
+            _ => return None,
+        };
+        let (lo, hi) = self.range128(fallback)?;
+        Some((span.0.min(lo), span.1.max(hi)))
+    }
+
     /// `e` is provably `>= 0`.
     pub(crate) fn int_nonneg(&self, e: &IrExpr) -> bool {
         self.int_range(e).is_some_and(|(lo, _)| lo >= 0)
@@ -197,18 +303,23 @@ impl Emitter<'_> {
         if let IrStmtKind::Expr { expr } = &s.kind
             && let IrExprKind::While { cond, body } = &expr.kind
         {
-            let mut a = Assigned::default();
-            a.visit_expr(cond);
-            for st in body {
-                a.visit_stmt(st);
+            let mut entry: HashMap<VarId, Range> = HashMap::new();
+            if !self.int_ranges.is_empty() {
+                let mut a = Assigned::default();
+                a.visit_expr(cond);
+                for st in body {
+                    a.visit_stmt(st);
+                }
+                entry = a.0.iter().filter_map(|v| self.int_ranges.get(v).map(|&r| (*v, r))).collect();
             }
-            let entry: HashMap<VarId, Range> =
-                a.0.iter().filter_map(|v| self.int_ranges.get(v).map(|&r| (*v, r))).collect();
             self.loop_entry_ranges = Some((std::ptr::from_ref::<IrExpr>(&**cond) as usize, entry));
         }
-        for v in nested_assigned(s) {
-            self.int_ranges.remove(&v);
+        if !self.int_ranges.is_empty() {
+            for v in nested_assigned(s) {
+                self.int_ranges.remove(&v);
+            }
         }
+        self.end_floors_in(s);
     }
 
     /// After statement `s` was lowered: forget what it assigned, then learn
@@ -220,20 +331,51 @@ impl Emitter<'_> {
             }
             _ => None,
         };
-        for v in assigned_in(std::slice::from_ref(s)) {
-            self.int_ranges.remove(&v);
+        if !self.int_ranges.is_empty() {
+            for v in assigned_in(std::slice::from_ref(s)) {
+                self.int_ranges.remove(&v);
+            }
         }
         if let Some((v, r)) = learned {
             self.int_ranges.insert(v, r);
         }
+        self.end_floors_in(s);
+        self.learn_floor(s);
     }
 
     /// A statement list ended: what it assigned is forgotten, so no fact
     /// made inside it reaches past its join.
-    pub(crate) fn ranges_leave_list(&mut self, stmts: &[IrStmt]) {
-        for v in assigned_in(stmts) {
-            self.int_ranges.remove(&v);
+    pub(crate) fn ranges_leave_list(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
+        if !self.int_ranges.is_empty() {
+            let mut writes = Writes::default();
+            for s in stmts {
+                writes.visit_stmt(s);
+            }
+            let assigned: Vec<VarId> = writes.0.keys().copied().collect();
+            let mut kept: Vec<VarId> = stmts
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    IrStmtKind::Bind { var, mutability: Mutability::Let, .. }
+                        if writes.0.get(var) == Some(&1) && self.int_ranges.contains_key(var) =>
+                    {
+                        Some(*var)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !kept.is_empty()
+                && let Some(t) = tail
+            {
+                writes.visit_expr(t);
+                kept.retain(|v| writes.0.get(v) == Some(&1));
+            }
+            for v in assigned {
+                if !kept.contains(&v) {
+                    self.int_ranges.remove(&v);
+                }
+            }
         }
+        self.drop_floors_of(stmts);
     }
 
     /// `lower_while`'s first act: take the entry ranges the statement hook

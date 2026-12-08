@@ -43,7 +43,7 @@ fn write(path: PathBuf, body: &str) {
 fn package(tag: &str, with_root: bool, root_imports_sub: bool) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue4551-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    write(root.join("almide.toml"), "[package]\nname = \"selfsub\"\nversion = \"0.1.0\"\n");
+    write(root.join("almide.toml"), "[package]\nname = \"selfsub\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     if with_root {
         let back = if root_imports_sub { "import self.sub\n\nfn via_sub() -> Int = sub.f() + 1\n\n" } else { "" };
         write(root.join("src/mod.almd"), &format!("{back}fn g() -> Int = 42\n"));

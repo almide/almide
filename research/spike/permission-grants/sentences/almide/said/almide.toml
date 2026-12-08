@@ -1,0 +1,10 @@
+[package]
+name = "said"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout", "FS.read", "FS.write", "Net.fetch", "Env.read", "Proc"]
+fs = { read = ["./data"], write = ["./out"] }
+net = ["127.0.0.1:18081"]
+env = ["PROBE_OK"]
+proc = ["git"]

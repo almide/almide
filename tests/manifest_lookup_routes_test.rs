@@ -31,7 +31,7 @@ fn write(p: &Path, s: &str) {
 
 /// #4846: `proj` pins `almide = "<pin>"`; `main.almd` prints, `main_test.almd` tests.
 fn pinned(root: &Path, pin: &str) {
-    write(&root.join("proj/almide.toml"), &format!("[package]\nname = \"probe\"\nversion = \"0.1.0\"\nalmide = \"{pin}\"\n"));
+    write(&root.join("proj/almide.toml"), &format!("[package]\nname = \"probe\"\nversion = \"0.1.0\"\nalmide = \"{pin}\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(&root.join("proj/src/main.almd"), "effect fn main() -> Unit = println(\"probe ran\")\n");
     write(&root.join("proj/src/main_test.almd"), "test \"t\" {\n  assert_eq(1, 1)\n}\n");
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();

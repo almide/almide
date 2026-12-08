@@ -87,6 +87,45 @@ enum ModuleReinit {
 /// The per-module re-init fn's name (`ModuleReinit::PerModuleFn`).
 pub const MODULE_REINIT_FN: &str = "__almd_test_reinit";
 
+/// A module that keeps state OUTSIDE its top-lets per `test` block declares
+/// an `effect fn __almd_test_enter() -> Unit`, and the runner calls it before
+/// every test, after the top-let re-inits. `kv` is the one today (ADR-0020
+/// §4.4: a block starts with every store empty — the stores live in the
+/// host, where no re-assign reaches them). Read off the module's own
+/// declaration: the runner names no module.
+pub use almide_lang::stdlib_info::MODULE_TEST_ENTER_FN;
+
+/// The call of `module`'s [`MODULE_TEST_ENTER_FN`], as a statement: the
+/// stmt-position effect call in the shape the frontend gives user code.
+fn test_enter_stmt(module: almide_lang::intern::Sym) -> almide_ir::IrStmt {
+    use almide_ir::{CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind};
+    use almide_lang::types::Ty;
+    let call = IrExpr {
+        kind: IrExprKind::Call {
+            target: CallTarget::Module { module, func: almide_lang::intern::sym(MODULE_TEST_ENTER_FN), def_id: None },
+            args: Vec::new(),
+            type_args: Vec::new(),
+        },
+        ty: Ty::result(Ty::Unit, Ty::String),
+        span: None,
+        def_id: None,
+    };
+    IrStmt {
+        kind: IrStmtKind::Expr { expr: IrExpr { kind: IrExprKind::Try { expr: Box::new(call) }, ty: Ty::Unit, span: None, def_id: None } },
+        span: None,
+    }
+}
+
+/// Every module of `ir` that declares [`MODULE_TEST_ENTER_FN`], in
+/// `ir.modules` order, with the call of it.
+fn test_enter_stmts(ir: &IrProgram) -> Vec<(almide_lang::intern::Sym, almide_ir::IrStmt)> {
+    ir.modules
+        .iter()
+        .filter(|m| m.functions.iter().any(|f| f.name.as_str() == MODULE_TEST_ENTER_FN))
+        .map(|m| (m.name, test_enter_stmt(m.name)))
+        .collect()
+}
+
 fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, module_reinit: ModuleReinit) -> Result<(), NotTestable> {
     use almide_ir::{CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind};
     use almide_lang::intern::sym;
@@ -177,6 +216,7 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, module_reinit: Modul
         }
     }
     reinit_stmts.extend(inline_stmts);
+    reinit_stmts.extend(test_enter_stmts(ir).into_iter().map(|(_, s)| s));
     let println_stmt = |text: String| IrStmt {
         kind: IrStmtKind::Expr {
             expr: IrExpr {
@@ -427,6 +467,8 @@ pub fn synthesize_test_run_main(
         m.functions.push(runner_fn(sym(MODULE_REINIT_FN), body, false));
         reinit.push((m.name, stmt(module_call(m.name, MODULE_REINIT_FN, Vec::new(), Ty::Unit))));
     }
+    // Then each module's own per-test entry ([`MODULE_TEST_ENTER_FN`]).
+    reinit.extend(test_enter_stmts(ir));
     let selected_now = || module_call(sym("testing"), "__abort_site_selected", Vec::new(), Ty::Int);
     let int = |v: i64| mk(IrExprKind::LitInt { value: v }, Ty::Int);
     let binop = |op: BinOp, l: IrExpr, r: IrExpr, ty: Ty| mk(IrExprKind::BinOp { op, left: Box::new(l), right: Box::new(r) }, ty);

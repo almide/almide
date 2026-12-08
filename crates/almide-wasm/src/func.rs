@@ -331,6 +331,7 @@ pub(crate) fn lower_fn(
             owned_call_marks: Default::default(),
             if_sites: Default::default(),
             room_proven: None,
+            room_held: None,
             display_src: None,
             borrowed_temps: Vec::new(),
             region_site: None,
@@ -354,11 +355,12 @@ pub(crate) fn lower_fn(
             scr_f64_local,
             key_eq: false,
             loop_ctl: None,
-            hoisted_counts: HashMap::new(),
+            hoisted_counts: HashMap::new(), room_limits: HashMap::new(),
             cow_flags: HashMap::new(),
             cow_prejudged: HashSet::new(),
+            judged_global: None,
             bounds_facts: None, payload_ptrs: HashMap::new(), // #3345
-            int_ranges: HashMap::new(), loop_entry_ranges: None, // #4611
+            int_ranges: HashMap::new(), len_floors: HashMap::new(), loop_entry_ranges: None, // #4611
             in_tail: false,
             try_see_through: false,
             branch_depth: 0,
@@ -489,6 +491,7 @@ pub(crate) fn lower_fn(
         if charge_entry {
             em.emit_det_charge_const(1);
         }
+        em.prejudge_frame_stores(body);
         match (ret, effect_raw) {
             (None, _) => em.lower_stmt_expr(body)?,
             (Some(want), None) => {

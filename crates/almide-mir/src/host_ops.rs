@@ -116,7 +116,7 @@ const REMOVE_KIND_STAT: &[(Capability, &str)] = &[(FsRead, "the kind lookup of t
 /// only the created path, never the random value, and cannot draw on it.
 const TEMP_NAME_ENTROPY: &[(Capability, &str)] = &[(Entropy, "the random name is part of creating the temp entry; the program sees only the created path")];
 
-use Capability::{CliArgs, Clock, Entropy, FsRead, FsWrite, Net, Process, Stdin, Stdout};
+use Capability::{CliArgs, Clock, Entropy, FsRead, FsWrite, Kv, Net, Process, Stdin, Stdout};
 
 const ENV: &[Capability] = &[CliArgs];
 const CLOCK: &[Capability] = &[Clock];
@@ -130,6 +130,7 @@ const NET: &[Capability] = &[Net];
 const NET_READ: &[Capability] = &[Net, FsRead];
 const NET_WRITE: &[Capability] = &[Net, FsWrite];
 const PROCESS: &[Capability] = &[Process];
+const KV: &[Capability] = &[Kv];
 
 /// Every admitted host op. Adding one is adding a row; the contract gate then
 /// checks it against the stdlib declaration and the runtime signature.
@@ -164,6 +165,17 @@ pub const HOST_OPS: &[HostOp] = &[
     // `uuid.v7`'s process-wide stamp: the clock it was handed, made strictly
     // increasing by the runtime's last-stamp cell.
     op("uuid", "__v7_stamp", "almide_rt_uuid___v7_stamp", CLOCK),
+    // ── kv: the five leaves every public function is an Almide body over
+    // (ADR-0020 §4, ADR-0040). `__begin` takes a key for an update and the
+    // `__commit` that follows gives it back. Each answers a Result: a write
+    // a limit refuses is an err ──
+    op("kv", "__get", "almide_rt_kv___get", KV).result(),
+    op("kv", "__put", "almide_rt_kv___put", KV).result(),
+    op("kv", "__delete", "almide_rt_kv___delete", KV).result(),
+    op("kv", "__begin", "almide_rt_kv___begin", KV).result(),
+    op("kv", "__commit", "almide_rt_kv___commit", KV).result(),
+    // The test runner's per-block reset (`kv.__almd_test_enter`).
+    op("kv", "__scope", "almide_rt_kv___scope", KV).result(),
     // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),
     // stderr rides the output capability, as the eprintln self-host does.
@@ -239,6 +251,8 @@ pub const HOST_OPS: &[HostOp] = &[
     op("http", "cancel", "almide_http_call_cancel", NET),
     // The listener invokes an effect-typed callback; its own return is Unit.
     op("http", "serve", "almide_rt_http_serve", NET).by_value(&[1]),
+    // `http.serve_with_limits`, its `ServeLimits` as the record's fields (C-475).
+    op("http", "__serve_with", "almide_rt_http___serve_with", NET).by_value(&[1]),
     // ── process and sockets: borrowed inputs, freshly owned results ──
     op("process", "exec", "almide_rt_process_exec", PROCESS).result(),
     op("process", "kill", "almide_rt_process_kill", PROCESS).result(),
@@ -455,7 +469,7 @@ pub fn native_host_id(symbol: &str) -> Option<usize> {
 /// the audited matrix; a stdlib module outside this list must be wholly pure
 /// (`crate::purity::PURE_MODULES` — the contract test checks the partition).
 pub const CAP_MODULES: &[&str] =
-    &["args", "datetime", "env", "ffi", "fs", "http", "io", "net", "process", "random", "testing", "unix", "uuid", "zlib"];
+    &["args", "datetime", "env", "ffi", "fs", "http", "io", "kv", "net", "process", "random", "testing", "unix", "uuid", "zlib"];
 
 /// The capability-module intrinsics that are NEITHER a host op NOR pure: they
 /// are refused by the lowering outright, so they never reach a certificate.

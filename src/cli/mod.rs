@@ -51,6 +51,14 @@ mod crate_inputs;
 pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
 mod native_extern_gate;
+pub(crate) mod grant_gate;
+mod grant_exact;
+pub use grant_exact::cmd_entry_reach;
+pub(crate) mod place_gate;
+mod place_guard;
+pub(crate) use grant_gate::RunKind;
+mod grant;
+pub use grant::cmd_grant;
 mod std_split;
 mod js_host;
 mod wasm_debug;
@@ -88,50 +96,70 @@ pub use docs_gen::cmd_docs_gen;
 use std::hash::{Hash, Hasher};
 use crate::err;
 
-/// Check that all effects used in the program are allowed by [permissions].allow in almide.toml.
-/// Returns Ok(()) if no violations, or Err with a description of violations.
-pub fn check_permissions(ir: &almide::ir::IrProgram, permissions: &[String]) -> Result<(), String> {
+static TEST_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn mark_test_run() {
+    TEST_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+static STOCK_ARTIFACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn mark_stock_artifact() {
+    STOCK_ARTIFACT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn stock_artifact() -> bool {
+    STOCK_ARTIFACT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn run_kind() -> RunKind {
+    if TEST_RUN.load(std::sync::atomic::Ordering::Relaxed) { RunKind::Tests } else { RunKind::Program }
+}
+
+pub(crate) fn run_kind_of_entry(file: &str) -> RunKind {
+    let test_file = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("_test"));
+    if test_file {
+        return RunKind::Tests;
+    }
+    if run_kind() == RunKind::Program && is_module_of_an_application(file) { RunKind::Module } else { run_kind() }
+}
+
+fn is_module_of_an_application(file: &str) -> bool {
+    let Some(proj) = crate::project::permissions_project_for(file) else { return false };
+    let (Ok(src), Ok(file)) = (proj.root.join("src").canonicalize(), std::path::Path::new(file).canonicalize()) else { return false };
+    let main = src.join("main.almd");
+    main.is_file() && file != main && file.starts_with(&src)
+}
+
+pub(crate) fn permission_refusals(
+    ir: &almide::ir::IrProgram,
+    proj: &crate::project::Project,
+    kind: RunKind,
+) -> Result<Vec<grant_gate::Refusal>, String> {
+    judged(ir, proj, kind).map(|(refused, _)| refused)
+}
+
+pub(crate) fn effect_map_of(ir: &almide::ir::IrProgram) -> almide::ir::effect::EffectMap {
     use almide::codegen::pass_effect_inference::EffectInferencePass;
     use almide::codegen::pass::NanoPass;
 
-    let allowed = allowed_permissions_or_report(permissions)?;
-    let result = EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust);
-    let ir_after = result.program;
+    EffectInferencePass.run(ir.clone(), almide::codegen::pass::Target::Rust).program.effect_map
+}
 
-    // Report in name order so the same program prints the same report on every run and route.
-    // A stdlib function is judged where the program uses it: its set is
-    // charged to every caller. Judging it as a root refused a program for the
-    // `panic` inside an unused `list.range_step` (#4155: `Abort` is a leaf).
-    let is_stdlib_fn = |name: &str| {
-        name.split_once('.').is_some_and(|(m, _)| almide::stdlib::is_stdlib_module(m) || almide::stdlib::is_bundled_module(m))
-    };
-    let mut functions: Vec<_> = ir_after.effect_map.functions.iter().filter(|(n, _)| !is_stdlib_fn(n)).collect();
-    functions.sort_by(|a, b| a.0.cmp(b.0));
-    let mut violations = 0;
-    for (name, fe) in functions {
-        let mut forbidden: Vec<_> = fe.transitive.iter()
-            .filter(|e| !allowed.contains(e))
-            .collect();
-        forbidden.sort_by_key(|e| e.to_string());
-        if !forbidden.is_empty() {
-            err(&format!("error: capability violation in `{}`", name));
-            for e in &forbidden {
-                err(&format!("  {} is not in [permissions].allow", e));
-                // ADR-0026 D4: the path the category reaches this function by.
-                if let Some(path) = fe.paths.get(*e) {
-                    err(&format!("  path: {path}"));
-                }
-                if let Some(note) = epoch15_category_note(**e, &allowed) {
-                    err(&format!("  note: {note}"));
-                }
-            }
-            violations += 1;
-        }
+fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(Vec<grant_gate::Refusal>, Vec<String>), String> {
+    let map = &effect_map_of(ir);
+    Ok((grant_gate::refusals(ir, map, proj, kind)?, grant_gate::unreached_past_the_grant(map, proj, kind)))
+}
+
+pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
+    almide::wasm_leg::leave_out(Vec::new());
+    let (refused, unreached) = judged(ir, proj, kind).inspect_err(|e| err(e))?;
+    if !refused.is_empty() {
+        grant_gate::print(&refused, &proj.root.join("almide.toml"));
+        err(&format!("\n{} capability violation(s)", refused.len()));
+        return Err(format!("{} capability violation(s)", refused.len()));
     }
-    if violations > 0 {
-        err(&format!("\n{} capability violation(s)", violations));
-        return Err(format!("{} capability violation(s)", violations));
-    }
+    almide::wasm_leg::leave_out(unreached);
     Ok(())
 }
 
@@ -156,26 +184,18 @@ pub(crate) fn epoch15_category_note(
     }
 }
 
-/// `[permissions].allow` granting `Proc` with no `proc = [...]` command list
-/// (#4155): the program may start any command, and through it reach every
-/// other capability. A warning on every route; refused when `refuse` (the
-/// `--profile critical` check).
-pub fn proc_grant_without_list(proj: &crate::project::Project, refuse: bool) -> Result<(), String> {
-    let Some(allow) = &proj.permissions else { return Ok(()) };
-    let Ok(allowed) = crate::project::allowed_effects(allow) else { return Ok(()) };
-    if !allowed.contains(&almide::ir::effect::Effect::Proc) || proj.proc_allow.is_some() {
+pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(), String> {
+    let Ok(allowed) = crate::project::allowed_effects(&proj.permissions) else { return Ok(()) };
+    if !allowed.contains(&almide::ir::effect::Effect::Proc) || !every_command(proj.proc_allow.as_deref()) {
         return Ok(());
     }
-    let level = if refuse { "error" } else { "warning" };
-    err(&format!(
-        "{level}: [permissions].allow grants `Proc` with no `proc = [...]` command list: the program may start \
-         any command, and a started command can reach every other capability"
-    ));
+    err("error: [permissions] proc = [\"*\"] lets the program start any command, and a started command can reach every other capability");
     err("  hint: list the commands it may start — `proc = [\"git\"]` under [permissions] (ADR-0025)");
-    if refuse {
-        return Err("`Proc` granted without a `proc` list under --profile critical".to_string());
-    }
-    Ok(())
+    Err("`Proc` granted for every command under --profile critical".to_string())
+}
+
+fn every_command(list: Option<&[String]>) -> bool {
+    list.is_some_and(|l| l.iter().any(|c| c == crate::project::EVERY_PLACE))
 }
 
 /// The command a `@signals_process` stdlib fn (#4125: it starts no child but
@@ -286,6 +306,28 @@ pub fn check_proc_allowlist(ir: &almide::ir::IrProgram, allow: &[String]) -> Res
 /// the build routes reach it through `compile_driver::optimize_gate_and_link`,
 /// and `check` calls it directly. Each violation is printed as it is found.
 pub fn enforce_project_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project) -> Result<(), String> {
+    enforce_project_permissions_as(ir, proj, run_kind())
+}
+
+static ONLY_LOOKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn only_look() {
+    ONLY_LOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::project_fetch::set_cache_only(true);
+}
+
+pub(crate) fn install_place_guards(file: &str) {
+    if ONLY_LOOKS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    place_guard::install_for(file)
+}
+
+pub(crate) fn places_held(proj: &crate::project::Project) -> Result<(), String> {
+    place_guard::held(proj, run_kind())
+}
+
+pub(crate) fn enforce_project_permissions_as(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
     // `[permissions] fs` (#4022): the directories the program may touch. Paths
     // are run-time values, so the bound is enforced where they are used: the
     // embedded wasm host checks every fs op and preopens only these roots, and
@@ -293,14 +335,10 @@ pub fn enforce_project_permissions(ir: &almide::ir::IrProgram, proj: &crate::pro
     // A platform whose build has no descriptor-relative fs calls cannot hold
     // the bound against a concurrent rewrite: the key is refused here, before
     // anything is built or run, rather than enforced by a racy path check.
-    almide_rt_core::fs_beneath_core::fs_scope_platform_check(proj.fs_allow.is_some())?;
-    almide_wasm_run::set_fs_scope(proj.fs_allow.clone());
-    // An absent `allow` is unchecked; an explicit `allow = []` allows no
-    // capability at all (#4101).
-    if let Some(allow) = &proj.permissions {
-        check_permissions(ir, allow)?;
-        proc_grant_without_list(proj, false)?;
-    }
+    let fs_scope = proj.fs_scope(kind == RunKind::Tests);
+    almide_rt_core::fs_beneath_core::fs_scope_platform_check(fs_scope.is_some())?;
+    almide_wasm_run::set_fs_scope(fs_scope);
+    check_permissions(ir, proj, kind)?;
     enforce_proc_allowlist(ir, proj.proc_allow.as_deref())
 }
 
@@ -379,6 +417,7 @@ pub(crate) fn check_media_grants_or_exit(entry: &str) {
 }
 
 pub fn enforce_proc_allowlist(ir: &almide::ir::IrProgram, allow: Option<&[String]>) -> Result<(), String> {
+    let allow = allow.filter(|_| !every_command(allow));
     almide_wasm_run::set_proc_allowlist(allow.map(<[String]>::to_vec));
     match allow {
         Some(list) => check_proc_allowlist(ir, list),
@@ -635,7 +674,7 @@ pub(crate) fn dep_paths_for(entry: &str) -> Vec<(crate::project::PkgId, std::pat
 /// what a native build of `file` bakes in (#4833: it read the process-wide
 /// copy, which a parallel check of another file could have set).
 pub(crate) fn fs_scope_for(file: &str) -> Option<Vec<String>> {
-    crate::project::permissions_project_for(file).and_then(|p| p.fs_allow)
+    crate::project::permissions_project_for(file).and_then(|p| p.fs_scope(run_kind() == RunKind::Tests))
 }
 
 /// Load `[native-deps]` and dependency-presence info from the `almide.toml`
@@ -673,37 +712,68 @@ pub(crate) fn load_native_build_config(file: &str) -> (Vec<crate::project::Nativ
 /// holding an `.almideignore` marker is not descended either: it holds `.almd`
 /// files that are not tests to run (answer corpora, deliberately broken
 /// diagnostics fixtures).
-fn collect_test_files_entry(path: &std::path::Path, files: &mut Vec<String>) {
+fn collect_test_files_entry(path: &std::path::Path, walk: &Walk, files: &mut Vec<String>) {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if path.is_dir() && !is_link {
-        if project_scope::has_ignore_marker(path) {
+        if project_scope::has_ignore_marker(path) || (walk.one_project && path.join("almide.toml").is_file()) {
             return;
         }
-        files.extend(collect_test_files(path));
+        files.extend(collect_almd_files(path, walk));
     } else if path.extension().map(|e| e == "almd").unwrap_or(false) {
         // Check if file contains a test block
         if let Ok(content) = almide::source_overlay::read_to_string(path) {
-            if content.contains("\ntest ") || content.starts_with("test ") {
+            if (walk.keep)(&content) {
                 files.push(path.to_string_lossy().to_string());
             }
         }
     }
 }
 
+struct Walk {
+    keep: fn(&str) -> bool,
+    one_project: bool,
+}
+
+pub(crate) fn has_test_block(content: &str) -> bool {
+    content.contains("\ntest ") || content.starts_with("test ")
+}
+
+fn has_main(content: &str) -> bool {
+    content.lines().any(|line| {
+        let line = line.strip_prefix("pub ").unwrap_or(line);
+        line.strip_prefix("effect ").unwrap_or(line).starts_with("fn main(")
+    })
+}
+
 /// Recursively collect .almd files that contain `test` blocks.
 fn collect_test_files(dir: &std::path::Path) -> Vec<String> {
-    let mut files = Vec::new();
+    collect_almd_files(dir, &Walk { keep: has_test_block, one_project: false })
+}
+
+pub(crate) fn collect_entry_files(root: &std::path::Path) -> Vec<String> {
+    fn is_entry(content: &str) -> bool {
+        has_test_block(content) || has_main(content)
+    }
+    collect_almd_files_under(root, &Walk { keep: is_entry, one_project: true })
+}
+
+fn collect_almd_files(dir: &std::path::Path, walk: &Walk) -> Vec<String> {
     // Skip hidden directories, target/, node_modules/, etc.
     let dir_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if project_scope::is_skipped_dir(dir_name) {
-        return files;
+        return Vec::new();
     }
+    collect_almd_files_under(dir, walk)
+}
+
+fn collect_almd_files_under(dir: &std::path::Path, walk: &Walk) -> Vec<String> {
+    let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             if entry.file_type().is_ok_and(|t| t.is_symlink()) && entry.path().is_dir() {
                 continue;
             }
-            collect_test_files_entry(&entry.path(), &mut files);
+            collect_test_files_entry(&entry.path(), walk, &mut files);
         }
     }
     files

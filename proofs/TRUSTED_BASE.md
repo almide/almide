@@ -1122,7 +1122,7 @@ fixtures, not proven.
 
 **Native row host calls.** (Decision row verify.native-calls-hosts, 2026-11-26.)
 Every other capability module's host ops (`process`, `http`, `net`, `env`,
-`io`, `datetime`, `random`, `testing`, `uuid`) are called by a program on the
+`io`, `kv`, `datetime`, `random`, `testing`, `uuid`) are called by a program on the
 certified native render as the runtime functions their host-op rows name —
 the code the standard native build compiles, carried as ordinary floor
 bodies. NEWLY TRUSTED is nothing the project did not already trust: these

@@ -1,0 +1,4 @@
+check_target = "wasm"
+expects_code = "E081"
+expects_error = "`kv.incr` is not available on --target wasm"
+hint_substring = "ADR-0020 §4.4"

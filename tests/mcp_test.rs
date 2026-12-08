@@ -377,7 +377,7 @@ fn check_never_fetches_or_writes_the_lock() {
     for d in [&repo.join("src"), &home, &app] {
         std::fs::create_dir_all(d).unwrap();
     }
-    std::fs::write(repo.join("almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(repo.join("almide.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(repo.join("src/mod.almd"), "fn f() -> Int = 1\n").unwrap();
     let git = |args: &[&str]| {
         let ok = Command::new("git")
@@ -396,7 +396,7 @@ fn check_never_fetches_or_writes_the_lock() {
     std::fs::write(
         app.join("almide.toml"),
         format!(
-            "[package]\nname = \"mcp_offline_probe\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
+            "[package]\nname = \"mcp_offline_probe\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
             git_host::shared().url_of(&repo)
         ),
     )

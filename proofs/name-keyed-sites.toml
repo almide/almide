@@ -276,7 +276,7 @@ names = 38
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::MODULE_DESCRIPTIONS::table"
 class = "legacy"
-names = 49
+names = 50
 
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::comparison_operator_of::or-pattern"
@@ -381,7 +381,7 @@ names = 5
 [[site]]
 id = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS::table"
 class = "legacy"
-names = 49
+names = 50
 
 [[site]]
 id = "crates/almide-ir/src/fusion.rs::TOTAL_MODULES::table"
@@ -416,7 +416,7 @@ names = 6
 [[site]]
 id = "crates/almide-mir/src/host_ops.rs::CAP_MODULES::table"
 class = "legacy"
-names = 14
+names = 15
 
 [[site]]
 id = "crates/almide-mir/src/lower/binds_p2_c.rs::seed_call_module_heap_read_shape::or-pattern"
@@ -721,7 +721,7 @@ names = 25
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::BUNDLED_MODULES::table"
 class = "legacy"
-names = 49
+names = 50
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::RUNTIME_BACKED_TYPES::table"
@@ -731,7 +731,7 @@ names = 1
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::STDLIB_MODULES::table"
 class = "legacy"
-names = 43
+names = 44
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::TIER1_ALWAYS_ACCESSIBLE::table"
@@ -1008,7 +1008,7 @@ names = 5
 [[site]]
 id = "crates/almide-wasm/src/whitelist.rs::HTTP_SERVE_SUM::table"
 class = "legacy"
-names = 5
+names = 6
 
 [[site]]
 id = "crates/almide-wasm/src/whitelist.rs::MATH_VERIFIED::table"
@@ -1272,6 +1272,36 @@ id = "crates/almide-frontend/src/attr_vocab.rs::KNOWN_ATTRS::table"
 class = "justified"
 names = 2
 why = "KNOWN_ATTRS is the attribute vocabulary the parser accepts (`@region`, `@fs_glob`, ...), not a group of stdlib functions: two attribute names happen to spell stdlib names (`region`, and `fs_glob` for the fs runtime symbol). Each attribute is the declaration the other legs read (#4825 reads @fs_path / @fs_glob / @fs_temp / @fs_root off the intrinsics), so this list is where declarations are admitted, not a copy of a property."
+
+[[site]]
+id = "src/project.rs::PERMISSION_KEYS::table"
+class = "justified"
+names = 4
+why = "PERMISSION_KEYS is the set of keys the `[permissions]` table of almide.toml may hold (ADR-0041 D2, D15, D16), not a group of stdlib functions: the place kinds `fs`, `net`, `env` and `kv` are spelled as the manifest spells them, and four of those keys happen to be stdlib module names. No function's property is read off this list; a call's kind comes from its declaration's `@category`."
+
+[[site]]
+id = "src/project.rs::PACKAGE_GRANT_KEYS::table"
+class = "justified"
+names = 4
+why = "PACKAGE_GRANT_KEYS is the set of keys a `[permissions.of.<package>]` table of almide.toml may hold (ADR-0041 D1, D2), not a group of stdlib functions: `fs`, `net`, `env` and `kv` are the manifest's place keys, which happen to be stdlib module names. No function's property is read off this list."
+
+[[site]]
+id = "src/project.rs::TEST_GRANT_KEYS::table"
+class = "justified"
+names = 4
+why = "TEST_GRANT_KEYS is the set of keys the `[permissions.test]` table of almide.toml may hold (ADR-0041 D13), not a group of stdlib functions: `fs`, `net`, `env` and `kv` are the manifest's place keys, which happen to be stdlib module names. No function's property is read off this list."
+
+[[site]]
+id = "src/project.rs::EXCEPT_KEYS::table"
+class = "justified"
+names = 3
+why = "EXCEPT_KEYS is the set of keys the `[permissions.except]` table of almide.toml may hold (ADR-0041 D15), not a group of stdlib functions: `fs`, `net` and `env` are the kinds an exception can be written for, which happen to be stdlib module names. No function's property is read off this list."
+
+[[site]]
+id = "src/project.rs::FS_PLACE_KEYS::table"
+class = "justified"
+names = 2
+why = "FS_PLACE_KEYS is the two sides of `fs = { read = [...], write = [...] }` in almide.toml (ADR-0041 D2), not a group of stdlib functions: `read` and `write` are the manifest's words for the two file kinds and only happen to spell stdlib function names. Which side a call is held to comes from its declaration's `@category` and `@fs_reads`."
 
 [[site]]
 id = "src/cli/js_host.rs::JS_RESERVED::table"

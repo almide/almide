@@ -23,22 +23,12 @@ import zipfile
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 MAX_ZIP = 128 * 1024 * 1024
 MAX_BINARY = 256 * 1024 * 1024
-# Every file here was audited for readers outside the prose lane's own checks
-# (include_str!, Rust/Almide tests, gates in jobs the lane skips). A reader
-# found later is a reason to remove the path, not to widen the lane's checks.
 ROOT_DOCS = {"README.md", "README.ja.md", "README.zh-CN.md", "CLAUDE.md", "CHANGELOG.md",
              "SUPPORT.md", "SECURITY.md"}
-# docs/GRAMMAR.md is not here: crates/almide-syntax/tests/grammar_assign_rule.rs
-# parses its `assign` rule.
 TOP_DOCS = {"SPEC.md", "CHEATSHEET.md", "ARCHITECTURE.md",
             "status.md", "how-it-works.md", "written-in-almide.md"}
-# Hand-written pages whose generated blocks are re-derived by Emit & Format.
-# A change touching a block or a marker leaves the lane (structured_change).
 DOCS_PAGES = {"docs/benchmarks/README.md"}
-# docs/stdlib is not here: its pages are generated signature indexes that Rust
-# tests parse (native_result_ownership, stdlib_inspection, name_keyed_sites).
 DOCS_DIRS = {"roadmap", "specs", "design", "project"}
-# HTML comments carry generated-block markers and roadmap metadata.
 COMMENT = re.compile(r"<!--|-->")
 BLOCK_START = re.compile(r"<!--.*(generated:start|BEGIN GENERATED|:\s*begin\s*-->)")
 BLOCK_END = re.compile(r"<!--.*(generated:end|END GENERATED|:\s*end\s*-->)")
@@ -52,17 +42,17 @@ def prose_path(path):
     if path in ROOT_DOCS or path in DOCS_PAGES:
         return True
     if len(p.parts) == 3 and p.parts[:2] == (".claude", "commands") and p.suffix == ".md":
-        return True  # agent slash-command prompts; nothing in the build reads them
+        return True
     if p.suffix != ".md" or not p.parts or p.parts[0] != "docs":
         return False
     if len(p.parts) == 2:
         return p.name in TOP_DOCS
     if path == "docs/project/CLAUDE_TEMPLATE.md" or path == "docs/specs/cli.md":
-        return False  # compiled template / Rust-test-consumed toolchain text
+        return False
     if path == "docs/roadmap/README.md":
-        return False  # generated whole by docs/roadmap/generate-readme.sh
+        return False
     if path.startswith("docs/specs/als/"):
-        return False  # normative contract surfaces stay outside the narrow lane
+        return False
     return p.parts[1] in DOCS_DIRS
 
 
@@ -196,7 +186,6 @@ class GitHub:
         if (url.scheme != "https" or url.username or url.password or
                 not host.endswith((".blob.core.windows.net", ".amazonaws.com", ".actions.githubusercontent.com"))):
             raise ValueError("unexpected artifact download host")
-        # Never forward the GitHub token to the signed storage URL. No second redirect.
         req = urllib.request.Request(location, headers={"User-Agent": "almide-prose-ci"})
         with self.opener.open(req, timeout=60) as r:
             blob = r.read(MAX_ZIP + 1)
@@ -276,7 +265,6 @@ def main():
             ok, reason = classify_reason(base)
         except (OSError, ValueError, KeyError):
             base, ok, reason = "", False, "event unreadable"
-        # json.dumps: a path cannot smuggle a newline-led workflow command.
         print("prose lane: " + json.dumps(reason))
         output("prose_only", str(ok).lower())
         output("base_sha", base if ok else "")
@@ -285,7 +273,6 @@ def main():
             api = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"])
             artifact = reuse(api, args.base, args.output)
         except Exception as e:
-            # No signed URLs, authorization headers, or token-bearing exception text.
             print(f"prose compiler reuse unavailable ({type(e).__name__}); normal build remains required")
             output("reused", "false")
         else:

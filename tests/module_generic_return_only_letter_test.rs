@@ -30,7 +30,7 @@ fn write(path: &Path, content: &str) {
     std::fs::write(path, content).expect("write");
 }
 
-const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 
 /// A project with `src/util.almd` beside the entry `src/main.almd`.
 fn project(tag: &str, util: &str, main: &str) -> PathBuf {
@@ -50,7 +50,7 @@ fn with_dependency(tag: &str, dep_mod: &str, main: &str) -> PathBuf {
     write(&root.join("dep").join("src").join("mod.almd"), dep_mod);
     write(
         &root.join("app").join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(&root.join("app").join("src").join("main.almd"), main);
     root.join("app")

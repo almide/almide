@@ -37,8 +37,9 @@ pub(super) struct Paths {
     per_cat: Vec<HashMap<NodeId, Hop>>,
 }
 
-fn searched_bits() -> impl Iterator<Item = u32> {
-    Effect::ALL.iter().map(|&c| bit(c)).chain(std::iter::once(EFFECT_FN))
+fn searched_bits(g: &Graph) -> impl Iterator<Item = u64> {
+    let natives = g.native_keys.len().min(super::graph::NATIVE_SLOTS);
+    Effect::ALL.iter().map(|&c| bit(c)).chain(std::iter::once(EFFECT_FN)).chain((0..natives).map(super::graph::native_bit))
 }
 
 /// Longest path rendered; a longer one is cut with `…`.
@@ -69,7 +70,7 @@ impl Paths {
                 }
             }
         }
-        let per_cat = searched_bits().map(|b| search(g, &out, b)).collect();
+        let per_cat = searched_bits(g).map(|b| search(g, &out, b)).collect();
         Paths { per_cat }
     }
 
@@ -80,15 +81,15 @@ impl Paths {
 
     /// The first step from `start` toward the operation that set `b`: the
     /// edge's source site, where a diagnostic anchors.
-    pub fn first_site(&self, g: &Graph, start: NodeId, b: u32) -> Option<almide_base::span::Span> {
-        let parents = &self.per_cat[searched_bits().position(|x| x == b)?];
+    pub fn first_site(&self, g: &Graph, start: NodeId, b: u64) -> Option<almide_base::span::Span> {
+        let parents = &self.per_cat[searched_bits(g).position(|x| x == b)?];
         let hop = parents.get(&start)?;
         g.sites.get(hop.edge).copied().flatten()
     }
 
     /// [`Paths::render`] for one bit of the mask (a category or the effect bit).
-    pub fn render_bit(&self, g: &Graph, start: NodeId, b: u32) -> Option<String> {
-        let parents = &self.per_cat[searched_bits().position(|x| x == b)?];
+    pub fn render_bit(&self, g: &Graph, start: NodeId, b: u64) -> Option<String> {
+        let parents = &self.per_cat[searched_bits(g).position(|x| x == b)?];
         let mut steps = Steps::default();
         steps.push(g.nodes[start].label.as_deref());
         let mut n = start;
@@ -129,7 +130,7 @@ impl Steps {
     }
 }
 
-fn search(g: &Graph, out: &[Vec<(usize, Role)>], c: u32) -> HashMap<NodeId, Hop> {
+fn search(g: &Graph, out: &[Vec<(usize, Role)>], c: u64) -> HashMap<NodeId, Hop> {
     let mut parent: HashMap<NodeId, Hop> = HashMap::new();
     let mut queue = VecDeque::new();
     for (ei, e) in g.edges.iter().enumerate() {

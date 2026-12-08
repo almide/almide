@@ -1,21 +1,21 @@
 diff --git a/crates/almide-wasm/src/bytes_in_place.rs b/crates/almide-wasm/src/bytes_in_place.rs
-index 5138e3e3cf..8dd57b4f35 100644
+index b946908836..d946e7df73 100644
 --- a/crates/almide-wasm/src/bytes_in_place.rs
 +++ b/crates/almide-wasm/src/bytes_in_place.rs
-@@ -105,11 +105,9 @@ impl Emitter<'_> {
-             // s < e (unsigned: a negative s is enormous and fails)
-             //   && d >= 0 && d <= len - (e - s)
-             i.local_get(hs).local_get(he).i64_lt_u();
--            i.local_get(hd).i64_const(0).i64_ge_s().i32_and();
--            i.local_get(hd);
-+            i.local_get(hd).local_get(he).i64_add().local_get(hs).i64_sub();
-             len(&mut i);
--            i.local_get(he).local_get(hs).i64_sub().i64_sub();
--            i.i64_le_s();
-+            i.i64_le_u();
-             i.i32_and().if_(wasm_encoder::BlockType::Empty);
-             payload(&mut i, hd);
-             payload(&mut i, hs);
+@@ -113,11 +113,9 @@ impl Emitter<'_> {
+                 // s < e (unsigned: a negative s is enormous and fails)
+                 //   && d >= 0 && d <= len - (e - s)
+                 i.local_get(hs).local_get(he).i64_lt_u();
+-                i.local_get(hd).i64_const(0).i64_ge_s().i32_and();
+-                i.local_get(hd);
++                i.local_get(hd).local_get(he).i64_add().local_get(hs).i64_sub();
+                 len(&mut i);
+-                i.local_get(he).local_get(hs).i64_sub().i64_sub();
+-                i.i64_le_s();
++                i.i64_le_u();
+                 i.i32_and().if_(wasm_encoder::BlockType::Empty);
+                 // #5014: `e` is not read again, so its hold becomes the length.
+                 // The move is overlap-safe at every length (bytes_copy.rs).
 diff --git a/stdlib/bytes_mutate.almd b/stdlib/bytes_mutate.almd
 index 73429cbb5c..4c1304612f 100644
 --- a/stdlib/bytes_mutate.almd

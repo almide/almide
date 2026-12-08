@@ -231,6 +231,14 @@ def instructions(b, start, end):
                 _, p = uleb(b, p, end)
             else:
                 raise Unread(f"instruction 0xfc {sub}")
+        elif op == 0xFD:
+            sub, p = uleb(b, p, end)
+            if sub not in (0x00, 0x0B):
+                raise Unread(f"instruction 0xfd {sub}")
+            align, p = uleb(b, p, end)
+            if align >= 64:
+                raise Unread("an access that names a memory")
+            _, p = uleb(b, p, end)
         else:
             raise Unread(f"instruction 0x{op:02x}")
         if p > end:

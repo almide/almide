@@ -1,4 +1,5 @@
-// fixed.toml spells the capability `IO`; the program is unchanged.
+// fixed.toml names what the program reaches (`FS.read`, `IO.stdout`); the
+// program is unchanged.
 import fs
 
 effect fn main() -> Unit = {

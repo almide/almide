@@ -204,7 +204,9 @@ impl Emitter<'_> {
     ) -> Result<(), crate::EmitError> {
         let mut settle: Option<MoveIn> = None;
         let outer = self.moves.move_in.take();
+        let outer_judged = self.judged_global;
         for (i, s) in stmts.iter().enumerate() {
+            self.judged_global = i.checked_sub(1).and_then(|p| self.judged_run(&stmts[p], s)).or(outer_judged);
             let site = move_in_site(stmts, tail, i);
             if let Some(m) = &site
                 && m.subject.is_some()
@@ -221,8 +223,9 @@ impl Emitter<'_> {
                 self.settle_subject(settle.take().and_then(|m| m.subject));
             }
         }
+        self.judged_global = outer_judged;
         self.moves.move_in = outer;
-        self.ranges_leave_list(stmts);
+        self.ranges_leave_list(stmts, tail);
         Ok(())
     }
 

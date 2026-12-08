@@ -301,6 +301,8 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
         .arg(&ctx.almide)
         .arg("--out")
         .arg(ctx.dir.join("findings"))
+        .arg("--repo")
+        .arg(super::resolve_repo(args))
         .output();
     let Ok(out) = out else {
         return "SKIP: could not start the campaign".into();
@@ -940,8 +942,9 @@ fn diamond(ctx: &Ctx, t: &Target, n: u64) -> String {
     let root = ctx.dir.join("diamond");
     let mut legs = [Vec::new(), Vec::new()];
     for project in projects {
-        let Ok(entry) = project.write_to(&root) else {
-            return "SKIP: scratch write failed".into();
+        let entry = match project.write_granted(&root, &ctx.almide) {
+            Ok(entry) => entry,
+            Err(e) => return format!("SKIP: {e}"),
         };
         for (i, wasm) in [false, true].into_iter().enumerate() {
             let Ok(out) = run_diamond(ctx, &root, &entry, wasm) else {

@@ -41,6 +41,7 @@ impl Checker {
         self.check_abort_sites(program);
         self.check_regex_literals(program);
         self.check_body_rules(program);
+        self.check_store_rules(program);
         self.check_media_ownership(program);
         self.check_scoped(program);
         self.check_pure_attrs(program);
@@ -589,7 +590,7 @@ impl Checker {
             // the native build (rustc: cannot find function; sweep finding
             // 2026-08-18, the acceptance-parity class).
             ast::Decl::Fn { name, body: None, extern_attrs, attrs, span, .. } => {
-                self.reject_user_intrinsic(name.as_str(), attrs, *span);
+                self.reject_user_intrinsic(name.as_str(), attrs, extern_attrs, *span);
                 let declared_extern = !extern_attrs.is_empty()
                     || attrs.iter().any(|a| a.name.as_str() == "intrinsic");
                 if !declared_extern {
@@ -609,8 +610,8 @@ impl Checker {
                     self.emit(d);
                 }
             }
-            ast::Decl::Fn { name, params, return_type, body: Some(body), effect, generics, attrs, span, .. } => {
-                self.reject_user_intrinsic(name.as_str(), attrs, *span);
+            ast::Decl::Fn { name, params, return_type, body: Some(body), effect, generics, attrs, extern_attrs, span, .. } => {
+                self.reject_user_intrinsic(name.as_str(), attrs, extern_attrs, *span);
                 self.check_fn_decl(name, FnToCheck {
                     params, return_type, body, effect, generics, span: *span,
                 });

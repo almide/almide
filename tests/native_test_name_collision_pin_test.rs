@@ -29,7 +29,7 @@ fn same_skeleton_nonascii_test_names_build_and_pass_native() {
     let dir = std::env::temp_dir().join(format!("almd_1721_pin_{}", std::process::id()));
     std::fs::create_dir_all(dir.join("tests")).unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"pin1721\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"pin1721\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dir.join("src/mod.almd"), "fn ident(n: Int) -> Int = n\n").unwrap();
     // The issue's exact pair: same ASCII prefix, same non-ASCII length.
     std::fs::write(

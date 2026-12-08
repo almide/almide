@@ -1577,6 +1577,7 @@ include!("bounded.rs");
 include!("concurrent_reach_check.rs");
 include!("regex_literal_check.rs");
 include!("body_rules.rs");
+include!("store_rules.rs");
 include!("abort_site_check.rs");
 include!("scoped.rs");
 include!("scoped_walk.rs");

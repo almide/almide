@@ -1,30 +1,8 @@
 #!/usr/bin/env python3
-"""The memory surface of the public stdlib stays closed (R-L0-45, #4008, #4013, ADR-0031).
-
-After ADR-0031 a pointer a program can read through carries its provenance:
-the opaque foreign token `Handle` is only passed back to an `@extern` fn, and
-the bounds-checked view `Region` belongs to `ffi`. This gate reads the
-machine-owned signature index in docs/stdlib/*.md (CI keeps it fresh from the
-compiler's own module interface) and asserts:
-
-  1. no public stdlib function has `Handle` (or its removed spelling `RawPtr`)
-     in its signature — not even in `ffi`: no stdlib function mints, reads
-     through, or converts an address (ADR-0031 D1, D4, D7);
-  2. every public function with `Region` in its signature is in `ffi`;
-  3. `ffi`'s public surface is exactly FFI_SURFACE. Adding one to `ffi` fails
-     until this list and R-L0-45's list of memory-touching functions are
-     updated in the same PR.
-
-usage: check-rawptr-surface.py [--self-test]
-"""
 import os, re, sys, glob
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# ADR-0031. `read` / `write` / `to_bytes` touch memory, after the region's
-# bounds check (R-L0-45 rule 1); `region` / `alloc` mint one; `slice`
-# narrows one inside its parent's bounds (the 2026-10-29 amendment) without
-# touching memory; `len` / `is_writable` read its header.
 FFI_SURFACE = {'ffi.region', 'ffi.alloc', 'ffi.slice', 'ffi.len', 'ffi.is_writable', 'ffi.read', 'ffi.write', 'ffi.to_bytes'}
 
 SIG = re.compile(r'^(?:effect\s+)?(?:fn\s+)?(?P<mod>[a-z][a-z0-9_]*)\.(?P<name>[a-z_][a-z0-9_]*)(?:\[[^\]]*\])?\((?P<params>.*)\)\s*->\s*(?P<ret>.+?)\s*(?:\(deprecated[^)]*\))?$')

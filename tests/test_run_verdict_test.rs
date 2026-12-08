@@ -29,7 +29,7 @@ fn almide_bin() -> String {
 /// (exit code, stdout + stderr).
 fn almide_test(name: &str, source: &str, extra: &[&str]) -> (i32, String) {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"z\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("manifest");
     std::fs::write(dir.path().join(name), source).expect("write fixture");
     let out = Command::new(almide_bin())
         .arg("test")

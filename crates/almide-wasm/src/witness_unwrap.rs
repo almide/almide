@@ -17,6 +17,14 @@
 //! - `!` on none builds a fresh `err("none")` block that leaves (`im`); a
 //!   pure Option fn's `!` returns NULL (nothing leaves).
 //!
+//! - the carrier a top-level `let` holds (#5004) is no credit of this frame's:
+//!   the global took it once in main's prelude and nothing writes that global
+//!   again, so the block outlives the frame. The propagation's `$inc` is a
+//!   view's share and the shared block leaves (`am` on a line of its own);
+//!   the exit releases nothing for it. A module-level `var` is not this: a
+//!   writer may release its block while a reader still holds the payload, so
+//!   it declines as any carrier the recorder cannot name.
+//!
 //! The payload read out of a BORROWED carrier is a view: the frame holds no
 //! credit of it, and a consumer that keeps it takes one (`bind_view`,
 //! `view_share_move`). One read out of an owned carrier carries the
@@ -44,6 +52,13 @@ pub(crate) enum WCarrier {
     Local(u32),
     /// An owned temporary born at the site.
     Temp(u32),
+    /// The block a top-level `let` holds for the program's life (#5004):
+    /// read here, never held.
+    Frozen,
+    /// A borrowed carrier the recorder cannot name (a module-level `var`, a
+    /// slot read, a borrowed join): the frame has declined at the site, so
+    /// its later hooks record nothing and disagree with nothing.
+    Unnamed,
 }
 
 /// What leaves the frame on the propagating arm.
@@ -128,6 +143,13 @@ pub(crate) fn is_extraction_view(e: &almide_ir::IrExpr) -> bool {
 }
 
 impl Emitter<'_> {
+    /// Is `e` a Var naming a top-level `let` (no local, and a global no
+    /// statement writes after main's prelude)?
+    pub(crate) fn witness_frozen_top_let(&self, e: &almide_ir::IrExpr) -> bool {
+        let almide_ir::IrExprKind::Var { id } = &e.kind else { return false };
+        self.witness_top_let_ty(e).is_some() && self.work.frozen_globals.contains(&(self.var_space, *id))
+    }
+
     /// The site opens, right before its `if_`: the carrier is named and
     /// the propagating arm begins.
     pub(crate) fn witness_unwrap_open(
@@ -140,6 +162,7 @@ impl Emitter<'_> {
             almide_ir::IrExprKind::Var { id } => self.locals.get(id).map(|&(l, _)| l),
             _ => None,
         };
+        let frozen = self.witness_frozen_top_let(operand);
         let Some(w) = self.witness.as_mut() else { return WCarrier::None };
         let c = match (owned_carrier, src) {
             // A none carrier has no block on the arm that propagates; its
@@ -147,9 +170,10 @@ impl Emitter<'_> {
             (true, _) if !is_result => WCarrier::None,
             (true, _) => WCarrier::Temp(w.temp_born()),
             (false, Some(l)) => WCarrier::Local(l),
+            (false, None) if frozen => WCarrier::Frozen,
             (false, None) => {
                 w.decline("unwrap:borrowed-temp");
-                WCarrier::None
+                WCarrier::Unnamed
             }
         };
         w.branch_open();
@@ -164,6 +188,10 @@ impl Emitter<'_> {
         if shared {
             match c {
                 WCarrier::Local(l) if w.share_local(l) => {}
+                // The `$inc` shares a block the frame does not hold, and
+                // that share is what leaves: both on the view's own line.
+                WCarrier::Frozen => w.view_share_move(),
+                WCarrier::Unnamed => {}
                 _ => w.poison(),
             }
         }
@@ -180,6 +208,8 @@ impl Emitter<'_> {
                 }
             }
             (Leaves::Carrier, WCarrier::Temp(o)) => w.temp_ops(o, "m"),
+            // Its share already left (`witness_unwrap_propagate`).
+            (Leaves::Carrier, WCarrier::Frozen | WCarrier::Unnamed) => {}
             (Leaves::Carrier, WCarrier::None) => w.poison(),
             (Leaves::Fresh, _) => w.temp_move(),
             (Leaves::Nothing, _) => {}

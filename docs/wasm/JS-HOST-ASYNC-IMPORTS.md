@@ -162,6 +162,10 @@ almide: hooks.js.kv_get returned a Promise; mark its @extern with returns: promi
     value, encoded like the hook's own return through the same helpers. A
     rejection is the err of a fallible extern and abandons the instance for
     an infallible one, exactly as a direct call does (#3356).
+  - A program cannot declare an import of that module itself: `almide:…` is
+    the namespace the hosts keep for the compiler's own calls, and an
+    `@extern(wasm, "almide:fan", …)` outside the stdlib is E085 at check time
+    (docs/specs/module-system.md).
 - The module starts every element in arm order, suspends once, and takes the
   values in arm order. Every element runs (D1), and the first err in arm
   order is the result (D6), so the observation is the sequential lowering's.

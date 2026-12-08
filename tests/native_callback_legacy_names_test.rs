@@ -61,7 +61,7 @@ pub fn call_both(x: i64) -> i64 {
 /// `native/host.rs`, which calls the root's `entry` and `calc.double` back.
 /// `via_native(3)` is `entry(3) * 100 + double(3)` = 706.
 fn tf_package(dir: &Path, host: &str) {
-    write(dir.join("almide.toml"), "[package]\nname = \"tf\"\nversion = \"0.1.0\"\n");
+    write(dir.join("almide.toml"), "[package]\nname = \"tf\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n");
     write(
         dir.join("src/mod.almd"),
         "import self.calc\n\n@extern(rs, \"host\", \"call_both\")\nfn call_both(x: Int) -> Int\n\n\
@@ -76,7 +76,7 @@ fn tf_package(dir: &Path, host: &str) {
 fn app_package(dir: &Path, dep: &str, dep_dir: &Path, expr: &str) {
     write(
         dir.join("almide.toml"),
-        &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = {{ path = \"{}\" }}\n\n[permissions]\nnative = [\"{dep}\"]\n", dep_dir.display()),
+        &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = {{ path = \"{}\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\"{dep}\"]\n", dep_dir.display()),
     );
     write(dir.join("src/main.almd"), &format!("import {dep}\n\nfn main() -> Unit = println(int.to_string({expr}))\n"));
 }
@@ -200,7 +200,7 @@ fn a_colliding_old_spelling_gets_no_alias() {
         return;
     }
     let cz = scratch("collide");
-    write(cz.join("almide.toml"), "[package]\nname = \"cz\"\nversion = \"0.1.0\"\n");
+    write(cz.join("almide.toml"), "[package]\nname = \"cz\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n");
     write(
         cz.join("src/mod.almd"),
         "import self.a.b\nimport self.a_b\n\n@extern(rs, \"host\", \"call_both\")\nfn call_both() -> Int\n\n\

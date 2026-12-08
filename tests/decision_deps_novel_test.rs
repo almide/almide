@@ -48,10 +48,10 @@ fn fresh_host() -> String {
     format!("{}.invalid", novel::ident("host").replace('_', "-"))
 }
 
-/// A project in `dir` depending on `deps` (TOML lines), with `extra` TOML
-/// after the dependencies, whose main imports `import` (when not empty).
+/// A project in `dir` depending on `deps` (TOML lines), with `extra` keys
+/// in its `[permissions]`, whose main imports `import` (when not empty).
 fn app(dir: &Path, deps: &str, extra: &str, import: &str) -> PathBuf {
-    write(dir.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n{extra}"));
+    write(dir.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n\n[permissions]\nallow = [\"IO.stdout\"]\n{extra}"));
     let main = match import {
         "" => "effect fn main() -> Unit = println(\"app\")\n".to_string(),
         m => format!("import {m}\n\neffect fn main() -> Unit = println({m}.hello())\n"),
@@ -380,7 +380,7 @@ fn novel_install_a_planted_directory_named_like_a_fresh_source_is_not_installed(
     let (host, owner, repo) = (fresh_host(), novel::ident("owner"), novel::ident("repo"));
     let spec = format!("{host}/{owner}/{repo}");
     let marker = novel::ident("planted");
-    write(td.path().join(&spec).join("almide.toml"), &format!("[package]\nname = \"{repo}\"\nversion = \"0.1.0\"\n"));
+    write(td.path().join(&spec).join("almide.toml"), &format!("[package]\nname = \"{repo}\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(td.path().join(&spec).join("src/main.almd"), &format!("effect fn main() -> Unit = println(\"{marker}\")\n"));
     let bin = td.path().join("bin");
     let bin = bin.to_str().unwrap();
@@ -471,7 +471,7 @@ fn novel_an_installed_package_file_the_native_scan_cannot_parse_needs_allow_nati
     let home = home(&td);
     let (tool, f, m, file) = (novel::ident("tool"), novel::ident("number"), novel::ident("natmod"), novel::module());
     let p = td.path().join(&tool);
-    write(p.join("almide.toml"), &format!("[package]\nname = \"{tool}\"\nversion = \"0.1.0\"\n"));
+    write(p.join("almide.toml"), &format!("[package]\nname = \"{tool}\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(p.join("src/main.almd"), "effect fn main() -> Unit = println(\"hi\")\n");
     write(p.join(format!("src/{file}.almd")), &unscannable_module(&f, &m));
     let bin = td.path().join("bin");
@@ -539,7 +539,7 @@ fn novel_a_transitive_package_declaring_a_granted_fresh_name_is_not_granted() {
     write(n.join("almide.toml"), &format!("[package]\nname = \"{nat}\"\nversion = \"0.1.0\"\n"));
     write(n.join("src/mod.almd"), &format!("@extern(rust, \"std::process\", \"id\")\nfn {f}() -> Int = _\n"));
     let dir = td.path().join("app");
-    let by_name = format!("\n[permissions]\nnative = [\"{nat}\"]\n");
+    let by_name = format!("native = [\"{nat}\"]\n");
     let a = app(&dir, &format!("{mid} = {{ path = \"../{mid}\" }}"), &by_name, &mid);
     let o = almide(&a, &home, &["emit", "src/main.almd", "--target", "rust"]);
     let t = text(&o);
@@ -547,7 +547,7 @@ fn novel_a_transitive_package_declaring_a_granted_fresh_name_is_not_granted() {
     assert!(t.contains(&format!("dependency `{nat}` (required by another dependency)")), "{t}");
     assert!(t.contains("names only this manifest's own dependency of that name") && t.contains(&format!("\"../{nat}\"")), "no origin entry in the refusal:\n{t}");
     // Control: the entry naming the package's directory grants it.
-    let a = app(&dir, &format!("{mid} = {{ path = \"../{mid}\" }}"), &format!("\n[permissions]\nnative = [\"../{nat}\"]\n"), &mid);
+    let a = app(&dir, &format!("{mid} = {{ path = \"../{mid}\" }}"), &format!("native = [\"../{nat}\"]\n"), &mid);
     let o = almide(&a, &home, &["emit", "src/main.almd", "--target", "rust"]);
     assert!(o.status.success(), "control: the origin grant did not grant it:\n{}", text(&o));
 }

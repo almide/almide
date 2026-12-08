@@ -37,7 +37,7 @@ fn scratch(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     std::fs::create_dir_all(root.join("src")).expect("mkdir");
     std::fs::write(
         root.join("almide.toml"),
-        "[package]\nname = \"agree\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"agree\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .expect("write toml");
     for (file, body) in files {

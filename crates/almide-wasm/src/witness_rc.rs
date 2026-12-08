@@ -19,6 +19,25 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
+/// What a release routine hands on at its last reference, as the emitter
+/// built it (runtime_alloc.rs `emit_drop_shape` / `emit_drop_list` /
+/// `emit_drop_entries` / `emit_drop_map_spine`): one item of the anchor
+/// file's `droplayouts` line. Offsets are from the block's address; a
+/// routine is its emitted function index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DropItem {
+    /// The word at `offset`, to the release routine.
+    Field(u32, u32),
+    /// When the word at the tag's offset is the tag: each `(offset, routine)`.
+    Case(u32, u32, Vec<(u32, u32)>),
+    /// At every place from the payload, `stride` apart, below the payload's
+    /// length: each `(offset from the place, routine)`.
+    Elems(u32, Vec<(u32, u32)>),
+    /// Under the index side table's flag (that global, as emitted): the
+    /// block's entry cleared by the routine.
+    Side(u32, u32),
+}
+
 #[derive(Default)]
 struct State {
     pass: usize,
@@ -44,6 +63,9 @@ struct State {
     /// (#4278 B1, helper_sig.rs): its emitted function index, its `rc-sig`
     /// record and its body's anchor events.
     helpers: HashMap<usize, Vec<(u32, String, String)>>,
+    /// Per pass, each release routine built from a list of slots: its emitted
+    /// function index and what it hands on (the `droplayouts` line).
+    layouts: HashMap<usize, Vec<(u32, Vec<DropItem>)>>,
 }
 
 fn state() -> &'static Mutex<Option<State>> {
@@ -221,6 +243,70 @@ pub(crate) fn helper(f: u32, sig: &crate::helper_sig::HelperSig) {
     });
 }
 
+/// The release routine at emitted index `f` hands `items` on at its last
+/// reference, in that order, and nothing else.
+pub(crate) fn drop_layout(f: u32, items: Vec<DropItem>) {
+    with(|s| {
+        s.layouts.entry(s.pass).or_default().push((f, items));
+    });
+}
+
+/// The `droplayouts` tokens: per release routine built from a list of slots
+/// (`$drop_<shape>`, `$drop_list`, `$drop_entries`, a map's spine, a
+/// closure's environment, a cell), `<shipped function index>:<items>`. The
+/// items are comma-separated numbers, in the order the routine hands them
+/// on at its last reference:
+///
+/// ```text
+/// 1,<offset>,<routine>                         the word at block+offset, to the routine
+/// 2,<tag offset>,<tag>,<n>,(<offset>,<routine>)*   under `word at block+tag offset == tag`
+/// 3,<stride>,<n>,(<offset>,<routine>)*         at every place of the payload, stride apart
+/// 4,<global>,<routine>                         under that global, the index side table's entry cleared
+/// ```
+///
+/// `-` is a routine that hands nothing on. Routines are shipped function
+/// indices and the global its shipped index; a routine that did not ship, or
+/// that names a routine or a global with no shipped index, has no token.
+pub(crate) fn drop_layouts(
+    layouts: &[(u32, Vec<DropItem>)],
+    ship: impl Fn(u32) -> Option<u32>,
+    ship_global: impl Fn(u32) -> Option<u32>,
+) -> String {
+    let pairs = |fs: &[(u32, u32)]| -> Option<Vec<String>> {
+        let mut out = vec![fs.len().to_string()];
+        for &(off, dec) in fs {
+            out.push(off.to_string());
+            out.push(ship(dec)?.to_string());
+        }
+        Some(out)
+    };
+    let mut tokens = std::collections::BTreeMap::new();
+    for (f, items) in layouts {
+        let Some(j) = ship(*f) else { continue };
+        let code = items.iter().try_fold(Vec::<String>::new(), |mut acc, item| {
+            match item {
+                DropItem::Field(off, dec) => acc.extend(["1".to_string(), off.to_string(), ship(*dec)?.to_string()]),
+                DropItem::Case(tag_off, tag, fs) => {
+                    acc.extend(["2".to_string(), tag_off.to_string(), tag.to_string()]);
+                    acc.extend(pairs(fs)?);
+                }
+                DropItem::Elems(stride, fs) => {
+                    acc.extend(["3".to_string(), stride.to_string()]);
+                    acc.extend(pairs(fs)?);
+                }
+                DropItem::Side(flag, clear) => {
+                    acc.extend(["4".to_string(), ship_global(*flag)?.to_string(), ship(*clear)?.to_string()])
+                }
+            }
+            Some(acc)
+        });
+        if let Some(code) = code {
+            tokens.insert(j, if code.is_empty() { "-".to_string() } else { code.join(",") });
+        }
+    }
+    tokens.into_iter().map(|(j, c)| format!("{j}:{c}")).collect::<Vec<_>>().join(" ")
+}
+
 /// `f` was handed out as a release routine.
 pub(crate) fn release_fn(f: u32) {
     with(|s| {
@@ -230,19 +316,21 @@ pub(crate) fn release_fn(f: u32) {
 
 /// One pass's RC record: its frames `(serial, name, events)`, its release
 /// routines, its arm windows and its compound-routine windows, each
-/// `(serial, from, to)`, the windows by the id an `m` event names, and its
-/// signed runtime helpers `(emitted index, rc-sig record, events)`.
-pub type Taken = (
+/// `(serial, from, to)`, the windows by the id an `m` event names, its
+/// signed runtime helpers `(emitted index, rc-sig record, events)`, and its
+/// release routines' layouts `(emitted index, what it hands on)`.
+pub(crate) type Taken = (
     Vec<(u64, String, String)>,
     BTreeSet<u32>,
     Vec<(u64, usize, usize)>,
     Vec<(u64, usize, usize)>,
     HashMap<u64, (u64, usize, usize)>,
     Vec<(u32, String, String)>,
+    Vec<(u32, Vec<DropItem>)>,
 );
 
 /// The shipped pass's RC record.
-pub fn take(pass: usize) -> Taken {
+pub(crate) fn take(pass: usize) -> Taken {
     let Some(mut s) = state().lock().expect("rc sink").take() else { return Default::default() };
     let frames = s.frames.into_iter().filter(|f| f.0 == pass).map(|(_, k, n, e)| (k, n, e)).collect();
     // `$dec_flat` is the runtime's own release, in every module whether or
@@ -258,5 +346,6 @@ pub fn take(pass: usize) -> Taken {
         s.routines.remove(&pass).unwrap_or_default(),
         s.window_ids.remove(&pass).unwrap_or_default(),
         s.helpers.remove(&pass).unwrap_or_default(),
+        s.layouts.remove(&pass).unwrap_or_default(),
     )
 }

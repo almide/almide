@@ -1,31 +1,4 @@
 #!/usr/bin/env bash
-# The qualification dossier (#571): the trust-layer receipts REFORMATTED
-# into one versioned bundle per release — never an independent deliverable
-# (an independently-authored dossier is certification theater; this one is
-# assembled verbatim from the artifacts CI already derives and gates).
-#
-# Contents (each section names its generating instrument):
-#   1. the trust receipt          — proofs/receipt.sh (fingerprint-honest)
-#   2. the release seal           — proofs/releases/<tag>.toml (audit freeze)
-#   3. the formal-credit table    — proofs/FORMAL-CREDIT.md (#575)
-#   4. the derived stage block    — proofs/STAGE-STATUS.md (gen-claims)
-#   5. gate-verification summary  — proofs/gate-verification.toml counts
-#   6. contract-ledger summary    — docs/contracts/contracts.toml counts +
-#                                   the flagged-for-revision list (the
-#                                   KNOWN PROBLEMS section, never hidden)
-#   7. the MC/DC ledger state     — proofs/mcdc-ledger.toml (#566)
-#   8. an input manifest          — sha256 of every source artifact, so the
-#                                   bundle is REPRODUCIBLE and externally
-#                                   checkable (regenerate, byte-compare)
-#
-# SIGNING: the release workflow attests the dossier with GitHub artifact
-# attestation (Sigstore keyless) — verify externally with
-#   gh attestation verify almide-dossier-<tag>.md -R almide/almide
-# Key-based signing beyond that is #1534's scope.
-#
-# Usage: bash scripts/gen-dossier.sh vX.Y.Z [--no-receipt] > dossier.md
-#   --no-receipt: skip the receipt run (local smoke without Rocq); the
-#   section then states MISSING loudly rather than silently.
 
 set -uo pipefail
 export LC_ALL=C

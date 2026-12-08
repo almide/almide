@@ -45,7 +45,7 @@ fn project(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     std::fs::write(
         app.join("almide.toml"),
         format!(
-            "[package]\nname = \"ide_offline_probe\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
+            "[package]\nname = \"ide_offline_probe\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = {{ git = \"{}\", tag = \"v0.1.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
             git_host::shared().url_of(&repo)
         ),
     )
@@ -80,4 +80,18 @@ fn ide_outline_and_doc_never_fetch_or_write_the_lock() {
         "control: a plain `almide check` must fetch and lock (stderr: {})",
         String::from_utf8_lossy(&control.stderr)
     );
+}
+
+#[test]
+fn fmt_never_fetches_or_writes_the_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, home) = project(root.path());
+    for args in [&["fmt", "--check", "main.almd"][..], &["fmt", "main.almd"][..], &["fmt", "--dry-run", "main.almd"][..]] {
+        let mut cmd = Command::new(almide());
+        cmd.args(args).current_dir(&app).env("HOME", &home);
+        let o = git_host::shared().env(&mut cmd).output().expect("run almide fmt");
+        let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!app.join("almide.lock").exists(), "`almide {}` wrote almide.lock:\n{text}", args.join(" "));
+        assert!(!cloned(&home), "`almide {}` cloned into the dependency cache:\n{text}", args.join(" "));
+    }
 }

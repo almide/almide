@@ -27,23 +27,8 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
-fn almide_bin() -> String {
-    if let Ok(bin) = std::env::var("ALMIDE_BIN") {
-        return bin;
-    }
-    let cargo_bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/almide");
-    if cargo_bin.exists() {
-        return cargo_bin.to_str().expect("utf8 path").to_string();
-    }
-    "almide".to_string()
-}
+include!("http_serve_test_parts/driver.rs");
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_replay.almd")
@@ -69,63 +54,6 @@ const SCRIPT: &[&[u8]] = &[
     b"GET /fail-bidi HTTP/1.1\r\nHost: a\r\n\r\n",
 ];
 
-/// The ports the servers of this suite are handed: below every ephemeral
-/// range (Linux starts at 32768, macOS at 49152), so no `bind(0)` and no
-/// client connection anywhere in the run is given one of them.
-const SERVER_PORTS: std::ops::Range<u32> = 20000..30000;
-
-/// A port for one server, handed to no other server of this suite (#4605).
-///
-/// It used to be `bind(0)` then drop: the kernel could hand the same
-/// ephemeral port to a second test (each test is its own process under
-/// nextest) or to a fixture's own listener (`held` below), and a request
-/// meant for one server reached the other — `GET /hello` answered by a
-/// socket that closed without a byte. Ports now come from a counter in a
-/// file every test process locks, below the ephemeral range, and a port is
-/// handed out only when nothing is bound to it.
-fn free_port() -> u16 {
-    use std::io::Seek;
-    let floor = ephemeral_floor();
-    assert!(SERVER_PORTS.end <= floor, "server ports {SERVER_PORTS:?} reach the ephemeral range at {floor}");
-    let path = std::env::temp_dir().join("almide-serve-cross-ports");
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .expect("open the port counter");
-    file.lock().expect("lock the port counter");
-    let mut text = String::new();
-    file.read_to_string(&mut text).expect("read the port counter");
-    let mut next: u32 = text.trim().parse().unwrap_or(0);
-    let span = SERVER_PORTS.end - SERVER_PORTS.start;
-    let port = (0..span)
-        .map(|_| {
-            let port = (SERVER_PORTS.start + next % span) as u16;
-            next = next.wrapping_add(1);
-            port
-        })
-        .find(|&port| TcpListener::bind(("0.0.0.0", port)).is_ok() && TcpListener::bind(("127.0.0.1", port)).is_ok())
-        .expect("every server port is bound");
-    file.set_len(0).expect("truncate the port counter");
-    file.rewind().expect("rewind the port counter");
-    file.write_all(next.to_string().as_bytes()).expect("write the port counter");
-    port
-}
-
-/// The lowest port the kernel hands out for `bind(0)` or a client connection.
-/// Unknown is refused: a floor that cannot be read is not assumed.
-fn ephemeral_floor() -> u32 {
-    if cfg!(target_os = "linux") {
-        let range = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").expect("read the ephemeral port range");
-        range.split_whitespace().next().and_then(|s| s.parse().ok()).expect("the ephemeral range's floor")
-    } else {
-        let out = Command::new("sysctl").args(["-n", "net.inet.ip.portrange.first"]).output().expect("sysctl runs");
-        String::from_utf8_lossy(&out.stdout).trim().parse().expect("the ephemeral range's floor")
-    }
-}
-
 /// #4605: two servers are never handed one port, and no port a server is
 /// handed lies in the ephemeral range (the old `bind(0)` pick failed both:
 /// every port it returned was ephemeral).
@@ -138,73 +66,11 @@ fn server_ports_are_distinct_and_below_the_ephemeral_range() {
     assert!(ports.iter().all(|&p| u32::from(p) < floor), "a port in the ephemeral range (from {floor}): {ports:?}");
 }
 
-// Keep compilation diagnostics out of the runtime transcript, and require
-// the native leg to exercise the certified renderer for every fixture.
-fn server_command(fixture: &Path, wasm: bool) -> (Command, Option<tempfile::TempDir>) {
-    if wasm {
-        let mut cmd = Command::new(almide_bin());
-        cmd.arg("run").arg(fixture).args(["--target", "wasm", "--"]);
-        (cmd, None)
-    } else {
-        let dir = tempfile::tempdir().expect("server build directory");
-        let app = dir.path().join("server");
-        let built = Command::new(almide_bin()).arg("build").arg(fixture).arg("-o").arg(&app)
-            .env("ALMIDE_VERIFIED_DEBUG", "1").output().unwrap();
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        assert!(String::from_utf8_lossy(&built.stderr).contains("native: v1 trust-spine render"),
-            "HTTP listener must use v1: {}", String::from_utf8_lossy(&built.stderr));
-        (Command::new(app), Some(dir))
-    }
-}
-
-fn spawn_server(mut c: Command, _build_dir: Option<tempfile::TempDir>) -> Child {
-    // Unix keeps the spawned executable alive after the temp directory drops.
-    c.spawn().expect("almide runs")
-}
-
 fn start(wasm: bool, port: u16) -> Child {
     let (mut c, dir) = server_command(&fixture(), wasm);
     c.arg(port.to_string());
     c.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     spawn_server(c, dir)
-}
-
-fn kill_group(child: &mut Child) {
-    // `-9 -- -<pgid>`, the one spelling both kills agree on (measured in
-    // ubuntu:24.04): procps `kill -9 -<pgid>` exits 0 and kills NOTHING, and
-    // `-s KILL -- -<pgid>` is a usage error there — either left the server
-    // running and the wait below hung the CI job until its timeout.
-    let group = Command::new("kill").args(["-9", "--", &format!("-{}", child.id())]).status();
-    assert!(group.as_ref().is_ok_and(|s| s.success()), "could not kill the server's process group: {group:?}");
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-/// A connection to `port`, retried while the server binds (its "ready" line
-/// is printed just before `http.serve`).
-fn connect_when_bound(port: u16) -> TcpStream {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(c) => return c,
-            Err(e) => {
-                assert!(Instant::now() < deadline, "server on {port} never accepted: {e}");
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-    }
-}
-
-/// One request on a fresh connection; the answer is everything up to the
-/// server's close. Connection attempts retry while the server binds (its
-/// "ready" line is printed just before `http.serve`).
-fn ask(port: u16, raw: &[u8]) -> Vec<u8> {
-    let mut conn = connect_when_bound(port);
-    conn.set_read_timeout(Some(Duration::from_secs(60))).expect("timeout");
-    conn.write_all(raw).expect("send request");
-    let mut out = Vec::new();
-    conn.read_to_end(&mut out).expect("read response to close");
-    out
 }
 
 /// A response as C-367 observes it. Two responses answer the same exactly
@@ -471,8 +337,13 @@ fn boot_at(fixture: &Path, wasm: bool) -> Leg {
 
 /// [`boot_at`] with program arguments after the port.
 fn boot_with(fixture: &Path, wasm: bool, extra: &[String]) -> Leg {
+    boot_as(fixture, wasm, extra, NativeRender::Certified)
+}
+
+/// [`boot_with`] for a fixture whose native build is held to `render`.
+fn boot_as(fixture: &Path, wasm: bool, extra: &[String], render: NativeRender) -> Leg {
     let port = free_port();
-    let (mut c, dir) = server_command(fixture, wasm);
+    let (mut c, dir) = server_command_as(fixture, wasm, render);
     c.arg(port.to_string()).args(extra);
     c.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = spawn_server(c, dir);
@@ -1474,5 +1345,100 @@ fn a_bytes_body_is_served_byte_for_byte_on_native_and_the_embedded_lane() {
             assert_eq!(after_head(&resp), want.as_slice(), "wasm={wasm} {path}: the body was rewritten");
         }
         leg.stop();
+    }
+}
+
+// ── An app kept in a top-level `let` (#5004) ──
+//
+// The program below serves the table `http.router` answers, a Result kept in
+// a top-level `let` and unwrapped where it is served (`app!`): the spelling
+// ADR-0020 §4.3 teaches. Every server fixture hands `http.serve` a lambda or
+// a fn, so this is the one program that runs that spelling on the embedded
+// lane, which refused it until #5004 (the structural witness could not name
+// the carrier of a `!` over a top-level `let`, so the module's certificate
+// was incomplete).
+//
+// Natively the certified renderer still refuses `main` (#5005: the `!` is a
+// match over a subject it does not track, and the ok arm calls), so the
+// standard codegen builds it and the refusal's reason is pinned here. That
+// is why the program is written in this file and is not a fixture under
+// `spec/serve_cross/`: the corpus under `spec/` holds no program the
+// certified native renderer walls (proofs/native-walls.txt takes no new
+// row). It moves there with #5005.
+
+/// Why the certified native renderer refuses the router program (#5005).
+const ROUTER_NATIVE_WALL: &str = "match over an UNTRACKED subject with a call- or assignment-bearing arm";
+
+/// `GET /hit` adds one to a counter kept in a kv store and answers
+/// `n=<count>`; `GET /users/{id}` answers `user <id>`; anything else is the
+/// router's own 404, or its 405 with `Allow`.
+const ROUTER_PROGRAM: &str = r#"import env
+import http
+import kv
+
+let counts = kv.store("counts")
+
+effect fn hit(req: HttpRequest) -> HttpResponse = {
+  let n = kv.incr(counts, "hits", 1)!
+  http.response(200, "n=${n}")
+}
+
+effect fn user(req: HttpRequest) -> HttpResponse = http.response(
+  200,
+  "user ${http.param(req, "id") ?? "-"}",
+)
+
+let app = http.router([http.route("GET /hit", hit), http.route("GET /users/{id}", user)])
+
+effect fn main() -> Unit = {
+  let port = env.args() |> list.get(0) ?? "0"
+  eprintln("ready")
+  http.serve(int.parse(port) ?? 0, app!)!
+}
+"#;
+
+#[cfg_attr(debug_assertions, ignore = "serve-cross net is release-only (CI: release-shape job)")]
+#[test]
+fn a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_lane() {
+    const SCRIPT: &[&[u8]] = &[
+        b"GET /hit HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /hit HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /users/42 HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET /nowhere HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"POST /hit HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n",
+        b"GET /hit HTTP/1.1\r\nHost: a\r\n\r\n",
+    ];
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let file = dir.path().join("serve_router.almd");
+    std::fs::write(&file, ROUTER_PROGRAM).expect("write the program");
+    let answers = |wasm: bool| -> Vec<Vec<u8>> {
+        let leg = boot_as(&file, wasm, &[], NativeRender::Walled(ROUTER_NATIVE_WALL));
+        let got = SCRIPT.iter().map(|raw| ask(leg.port, raw)).collect();
+        leg.stop();
+        got
+    };
+    let (native, lane) = (answers(false), answers(true));
+    for (leg, got) in [("native", &native), ("wasm", &lane)] {
+        let seen: Vec<(u16, String)> = got
+            .iter()
+            .map(|raw| {
+                let o = observe(raw).unwrap_or_else(|e| panic!("{leg}: {e}: {:?}", String::from_utf8_lossy(raw)));
+                (o.status, String::from_utf8_lossy(&o.body).into_owned())
+            })
+            .collect();
+        // The store outlives a request, and the router answers what no route does.
+        assert_eq!(seen[0], (200, "n=1".to_string()), "{leg}");
+        assert_eq!(seen[1], (200, "n=2".to_string()), "{leg}");
+        assert_eq!(seen[2], (200, "user 42".to_string()), "{leg}");
+        assert_eq!(seen[3].0, 404, "{leg}: {:?}", seen[3]);
+        assert_eq!(seen[4].0, 405, "{leg}: {:?}", seen[4]);
+        assert_eq!(observe(&got[4]).expect("parsed above").headers.get("allow"), Some(&vec!["GET, HEAD".to_string()]), "{leg}");
+        // The refused POST did not reach the handler.
+        assert_eq!(seen[5], (200, "n=3".to_string()), "{leg}");
+    }
+    for (i, (a, b)) in native.iter().zip(&lane).enumerate() {
+        if let Err(diff) = same_answer(a, b) {
+            panic!("answer {i} differs across the legs:\n{diff}");
+        }
     }
 }

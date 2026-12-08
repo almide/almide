@@ -9,7 +9,7 @@
 
 ## Implemented baseline and remaining design
 
-`crates/almide-ir/src/effect.rs` defines 14 leaves and four parents (`FS`,
+`crates/almide-ir/src/effect.rs` defines 15 leaves and four parents (`FS`,
 `Net`, `IO`, `Env`). `IO` contains only stdin/stdout/stderr, not filesystem
 access; `Abort` is a leaf. This replaces the original 13-category sketch.
 `src/cli/check.rs` and `src/cli/mod.rs` enforce project permissions against
@@ -42,7 +42,7 @@ trust boundary, not a catch-all proof of safety.
    - Stored as a static table in `almide-frontend`
 
 2. Parse `[permissions]` from almide.toml
-   - `allow = ["FS.read", "IO.stdout"]` → the planned `CapabilitySet` representation (current registry has 14 leaves)
+   - `allow = ["FS.read", "IO.stdout"]` → the planned `CapabilitySet` representation (current registry has 15 leaves)
    - Default when `[permissions]` absent: all capabilities allowed (backward compat)
 
 3. Capability checking pass in the type checker
@@ -110,6 +110,34 @@ trust boundary, not a catch-all proof of safety.
 ### Phase 3: Proposed per-dependency category restriction
 
 **Goal**: Restrict what capabilities a dependency package is allowed to use.
+
+> **2026-12-05**: [ADR-0041](../../adr/0041-a-dependency-with-no-grant-reaches-nothing.md)
+> (Proposed) rules the default: in a project that writes `[permissions]`, a
+> dependency with no grant of its own reaches nothing, and a category that has
+> a place (a directory, a host, a variable, a command) is granted with it, for
+> the project and for a dependency alike. Since 2026-12-06 it also rules who
+> writes the grant: a command writes the line the build found, and a person
+> reads the diff. The spelling below and
+> its `deny` key are the original sketch; the ADR's Open list holds what is
+> still to be decided, and nothing here is implemented.
+>
+> **2026-12-06, the order of work**: ADR-0041 now holds seventeen rulings
+> (D1–D17). They are built once as one feature, in the stages below, and the
+> design is taken up again when that exists and has been used. The numbered
+> steps and the file list under the sketch predate the ADR and are kept as
+> they were.
+>
+> | Stage | What it builds | Rulings |
+> |---|---|---|
+> | 0. Before any code | The spellings, measured on models before they are fixed (grammar-lab): the place keys, a grant for a package the root does not list, the list for tests, exceptions, the command's name | — |
+> | 1. How reach is counted | Reach from the program's entry; native code as a kind of its own; a panic or a failing assert charged with nothing; one refusal per package, with the line to write | D3, D6, D7, D8, D4 (the refusal) |
+> | 2. Who is granted | A grant per package at any depth, in every project with a dependency; the command that writes and removes lines; exact grants; a list for tests | D1, D5, D11, D4 (the command), D14, D13 |
+> | 3. Where | Place lists for files, hosts, variable names and stores; the build's judgement of a literal place and the check at use; exceptions; the places a dependency states; the check carried by a stock wasm artifact | D2, D9, D15, D16, D17, D10 |
+> | 4. On its condition | A project with a manifest and no table allows nothing, once the rate at which models complete modifications has been measured with and without it (almide-dojo) | D12 |
+>
+> Each stage ends with the programs written to break it run against it, as the
+> ADR's falsifiers ask (D6, D9, D10, D15), and stages 2 to 4 are dialect
+> entries. The review of the design follows stage 3.
 
 ```toml
 [dependencies.json_parser]

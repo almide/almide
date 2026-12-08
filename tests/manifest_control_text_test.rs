@@ -145,7 +145,7 @@ fn the_refusal_shows_the_text_escaped() {
 fn an_ordinary_manifest_is_read_as_before() {
     let dir = project(
         "ordinary",
-        "[package]\nname = \"app\"\ndescription = \"日本語 \\\"q\\\" C:\\\\dir\"\n",
+        "[package]\nname = \"app\"\ndescription = \"日本語 \\\"q\\\" C:\\\\dir\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     let out = run(&dir, &["run", "main.almd"]);
     assert!(

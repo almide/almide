@@ -1,30 +1,4 @@
 #!/usr/bin/env bash
-# Negative controls for the ratchet-separation gate's range form. They prove
-# which law judges which commit:
-#
-#   * a commit already on the protected line is judged by the law at its
-#     parent — a rule never binds a change made before it existed;
-#   * a commit of the change set must satisfy the protected tip's law and its
-#     parent's — a change set cannot loosen the gate for its own commits (gut,
-#     commit the mix, restore) and a stale branch meets today's rules;
-#   * editing the gate, or the disposition ledger, is itself a
-#     verification-artifact move;
-#   * a merge is judged by the edits it made itself (remerge-diff), under the
-#     law at every parent; an octopus merge, which has no remerge-diff, is
-#     refused;
-#   * a disposition closes only a commit already on the protected line, only
-#     with exactly the flagged files, only with a real author and a different
-#     real reviewer, only once per commit;
-#   * a bad head or an empty range is an error, never a pass.
-#
-# The gate reads its laws from GIT HISTORY, so every case is a commit in a
-# throwaway repository. The OLD law is the real July version of the gate
-# (71fc60536, before the parity goldens were verification artifacts); the NEW
-# law is the working tree's gate. The real tree is never touched.
-#
-# RATCHET_GATE points the controls at another copy of the driver: the
-# pre-replay driver (every commit judged by the newest law) must FAIL the
-# non-retroactivity control.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -48,9 +22,6 @@ fail() { if run "${@:2}"; then echo "FAIL: $1 — expected red" >&2; cat "$tmp/o
 golden=crates/almide-syntax/tests/golden/m.txt
 
 g init -q -b main
-# No background gc/maintenance in the scratch repo: a detached auto-gc still
-# writing .git/objects when the EXIT trap runs made `rm -rf` fail and turned
-# an all-behaved run red (PR #3830's CI, 2026-10-19).
 g config gc.auto 0
 g config gc.autoDetach false
 g config maintenance.auto false
@@ -66,7 +37,6 @@ c1=$(commit "implementation and a golden together, before goldens were artifacts
 cp "$root/scripts/check-ratchet-separation.sh" "$repo/scripts/check-ratchet-separation.sh"
 c2=$(commit "install the new law (a gate-only change)")
 
-# ── which law judges a commit ──────────────────────────────────────────────
 RATCHET_PROTECTED="$c2" pass "a commit on the protected line made before a rule existed is judged by its parent's law" "$c0" "$c2"
 RATCHET_PROTECTED="$c1" pass "installing the new law is judged by the law it replaces" "$c1" "$c2"
 g checkout -q -b after "$c2"
@@ -115,7 +85,6 @@ edit crates/x/src/a.rs "fn d() {}"
 d1=$(commit "weaken the gate inside an implementation commit")
 RATCHET_PROTECTED="$c2" fail "a gate edit cannot ride inside an implementation commit" "$c2" "$d1"
 
-# ── merges are judged by their own edits ───────────────────────────────────
 g checkout -q -b side "$c2"
 edit crates/x/src/a.rs "fn side() {}"
 commit "implementation on a side branch" >/dev/null
@@ -152,18 +121,16 @@ edit "$golden" "row z"
 m4=$(commit "a merge whose first parent predates the gate, mixing in its own edits")
 RATCHET_PROTECTED="$m4" fail "a merge is bound by the law its other parent carries" "$c2" "$m4"
 
-# ── a range that judges nothing is not a pass ──────────────────────────────
 fail "a head that is not a commit" "$c2" no-such-ref
 fail "an empty range" "$c2" "$c2"
 
-# ── dispositions ───────────────────────────────────────────────────────────
 g checkout -q -b disp "$c2"
 edit crates/x/src/a.rs "fn e() {}"
 edit "$golden" "row 3"
 e1=$(commit "a violation that reached the protected line")
 full=$(g rev-parse "$e1")
 line() { printf '%s %s %s %s the move was re-measured and is not a regression' "$@"; }
-disposed() { # <label> <pass|fail> <protected or empty> <ledger text>
+disposed() {
     g checkout -q -B case "$e1"
     mkdir -p "$repo/proofs"
     printf '%s' "$4" > "$repo/proofs/ratchet-dispositions.txt"

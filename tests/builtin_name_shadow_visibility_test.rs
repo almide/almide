@@ -59,7 +59,7 @@ fn a_dependency_module_named_after_a_builtin_type_does_not_hide_the_builtin() {
             &dep.join("src").join("mod.almd"),
             &format!("import self.{module}\nimport self.user\n\nfn run() -> String = \"${{{module}.build(\"ok\").text}} ${{user.go()}}\"\n"),
         );
-        write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
+        write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
         write(&app.join("src").join("main.almd"), "import dep\n\neffect fn main() -> Unit = {\n  println(dep.run())\n}\n");
         let (ok, out) = run(&app);
         assert!(ok && out.contains("ok 1"), "builtin `{ty}` in a dependency with module `{module}`:\n{out}");
@@ -73,7 +73,7 @@ fn a_package_module_declaring_a_builtin_named_type_does_not_hide_the_builtin() {
     for (ty, _, user) in CELLS {
         let root = tempfile::tempdir().expect("tempdir");
         let pkg = root.path();
-        write(&pkg.join("almide.toml"), "[package]\nname = \"one\"\nversion = \"0.1.0\"\n");
+        write(&pkg.join("almide.toml"), "[package]\nname = \"one\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
         write(&pkg.join("src").join("repomap.almd"), &shadow_module(ty));
         write(&pkg.join("src").join("user.almd"), user);
         write(
@@ -98,7 +98,7 @@ fn protocol_project(root: &Path, name: &str, builtin: &str) -> std::path::PathBu
     );
     write(&dep.join("src").join("user.almd"), &format!("type C: {builtin} = Red | Green\n\nfn same(a: C, b: C) -> Bool = a == b\n"));
     write(&dep.join("src").join("mod.almd"), "import self.proto\nimport self.user\n\nfn run() -> String = int.to_string(proto.get())\n");
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&app.join("src").join("main.almd"), "import dep\n\neffect fn main() -> Unit = {\n  println(dep.run())\n}\n");
     app
 }
@@ -140,7 +140,7 @@ fn a_dependency_module_protocol_under_its_own_name_leaves_the_builtin_conformanc
 fn a_non_builtin_name_only_an_unimported_module_declares_is_still_e029() {
     let root = tempfile::tempdir().expect("tempdir");
     let pkg = root.path();
-    write(&pkg.join("almide.toml"), "[package]\nname = \"one\"\nversion = \"0.1.0\"\n");
+    write(&pkg.join("almide.toml"), "[package]\nname = \"one\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&pkg.join("src").join("repomap.almd"), &shadow_module("Grid"));
     write(&pkg.join("src").join("user.almd"), "fn use_it(x: Grid) -> Int = 0\n");
     write(

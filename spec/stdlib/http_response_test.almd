@@ -117,3 +117,34 @@ test "a request reads and replaces headers and body through the same functions" 
   assert_eq(http.method(req2), "POST")
   assert_eq(http.path(req2), "/p")
 }
+
+// `http.serve_limits` and `ServeLimits` (ADR-0020 §5.7, C-475): the limits
+// `http.serve` runs under, as a value a program changes one field of. The
+// server that takes one, `http.serve_with_limits`, never returns, so it is
+// driven by tests/http_serve_with_limits_test.rs.
+test "http.serve_limits is what http.serve runs under" {
+  let d = http.serve_limits()
+  assert_eq(d.max_in_flight, 64)
+  assert_eq(d.request_timeout_ms, 30000)
+  assert_eq(d.max_body_bytes, 1048576)
+  assert_eq(d.host, "0.0.0.0")
+}
+
+test "a ServeLimits with one field changed keeps the others" {
+  let loopback = { ...http.serve_limits(), host: "127.0.0.1" }
+  assert_eq(loopback.host, "127.0.0.1")
+  assert_eq(loopback.max_in_flight, 64)
+  assert_eq(loopback.request_timeout_ms, 30000)
+  assert_eq(loopback.max_body_bytes, 1048576)
+}
+
+test "a ServeLimits is built field by field too" {
+  let tight: ServeLimits = {
+    max_in_flight: 4,
+    request_timeout_ms: 500,
+    max_body_bytes: 16,
+    host: "::1",
+  }
+  assert_eq(tight.max_in_flight + tight.request_timeout_ms + tight.max_body_bytes, 520)
+  assert_eq(tight.host, "::1")
+}

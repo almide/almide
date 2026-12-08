@@ -39,7 +39,7 @@ fn scratch(tag: &str, dep_mod: &str, app_main: &str) -> PathBuf {
     write(&root.join("dep").join("src").join("mod.almd"), dep_mod);
     write(
         &root.join("app").join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     write(&root.join("app").join("src").join("main.almd"), app_main);
     root.join("app")

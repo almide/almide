@@ -70,17 +70,12 @@ fn bxor(a: Int64, b: Int64) -> Int64 = int.__to_int64(int.bxor(int.__from_int64(
 /// Bitwise complement of all 64 bits.
 fn bnot(x: Int64) -> Int64 = int.__to_int64(int.bnot(int.__from_int64(x)))
 
+// int.bshl and int.bshr already take n mod 64, a negative n included.
 /// a shifted left by n bits; n is taken mod 64.
-fn bshl(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshl(int.__from_int64(a), shift_count(n)))
+fn bshl(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshl(int.__from_int64(a), n))
 
 /// Sign-filling right shift; n is taken mod 64.
-fn bshr(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshr(int.__from_int64(a), shift_count(n)))
-
-// n reduced into 0..63, a negative n included.
-local fn shift_count(n: Int) -> Int = {
-  let r = n % 64
-  if r < 0 then r + 64 else r
-}
+fn bshr(a: Int64, n: Int) -> Int64 = int.__to_int64(int.bshr(int.__from_int64(a), n))
 
 /// Zero bits above the highest set bit, counted in 64 bits; 64 for 0.
 fn count_leading_zeros(x: Int64) -> Int = int.count_leading_zeros(int.__from_int64(x))

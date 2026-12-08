@@ -247,7 +247,20 @@ fn lower_place_write(
         chain.push((holder, *step, tmp, step_ty.clone()));
         (holder, holder_ty) = (tmp, step_ty);
     }
-    stmts.push(IrStmt { kind: write(ctx, holder), span });
+    let mut innermost = write(ctx, holder);
+    let mut operands_first = Vec::new();
+    for operand in almide_ir::call_writes::own_place_operands(&mut innermost).map_or_else(Vec::new, |(_, o)| o) {
+        if almide_ir::call_writes::only_reads(operand) {
+            continue;
+        }
+        let ty = operand.ty.clone();
+        let tmp = ctx.var_table.alloc_fresh("__place_operand", ty.clone(), Mutability::Let, span);
+        let value = std::mem::replace(operand, mk(IrExprKind::Var { id: tmp }, ty.clone()));
+        operands_first.push(IrStmt { kind: IrStmtKind::Bind { var: tmp, mutability: Mutability::Let, ty, value }, span });
+    }
+    operands_first.append(&mut stmts);
+    let mut stmts = operands_first;
+    stmts.push(IrStmt { kind: innermost, span });
     for (holder, field, tmp, ty) in chain.into_iter().rev() {
         let value = mk(IrExprKind::Var { id: tmp }, ty);
         stmts.push(IrStmt { kind: IrStmtKind::FieldAssign { target: holder, field, value }, span });

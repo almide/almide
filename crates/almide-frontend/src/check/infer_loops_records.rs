@@ -119,7 +119,10 @@ impl Checker {
         // Record TYPE? (resolve through the same canonicalization annotations use)
         let is_record_type = ctor_payload_record.is_none() && {
             let key = match n.as_str().rsplit_once('.') {
-                Some(_) => sym(n.as_str()),
+                Some((written, bare)) => match self.env.import_table.resolve(written) {
+                    Some(module) => sym(&format!("{}.{}", module.as_str(), bare)),
+                    None => sym(n.as_str()),
+                },
                 None => crate::canonicalize::resolve::canonical_user_type_sym(
                     n.as_str(), &self.env.types, self.current_module_prefix.as_deref(),
                 ).unwrap_or(n),
@@ -578,17 +581,7 @@ impl Checker {
         // old module-equality rule wrongly rejected a same-project
         // cross-file `mod fn` call.
         let caller = self.current_module_prefix.clone();
-        let pkg_of = |m: Option<&str>| -> String {
-            let Some(m) = m else { return String::new() };
-            if let Some((root, _)) = m.split_once('.') {
-                return root.to_string();
-            }
-            if self.env.dep_root_modules.contains(&sym(m)) {
-                m.to_string()
-            } else {
-                String::new()
-            }
-        };
+        let pkg_of = |m: Option<&str>| self.env.package_of(m);
         match vis {
             ast::Visibility::Public => return,
             ast::Visibility::Local => {

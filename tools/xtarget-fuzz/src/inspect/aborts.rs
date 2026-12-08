@@ -478,8 +478,9 @@ fn diamond(ctx: &Ctx, fill: Fill) -> String {
         let root = ctx
             .dir
             .join(format!("diamond-aborts-{}-{p}", vars_dir(fill)));
-        let Ok(entry) = project.write_to(&root) else {
-            return "SKIP: scratch write failed".into();
+        let entry = match project.write_granted(&root, &ctx.almide) {
+            Ok(entry) => entry,
+            Err(e) => return format!("SKIP: {e}"),
         };
         for (i, wasm) in [false, true].into_iter().enumerate() {
             match run_transcript(ctx, &entry, wasm, Some(&root.join("app"))) {

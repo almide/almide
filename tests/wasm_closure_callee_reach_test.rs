@@ -82,7 +82,7 @@ fn closure_callees_survive_an_extern_in_another_dependency_package() {
     let app = root.join("app");
     write(
         &app.join("almide.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
     // `make` is a NAMED fn (the issue's `root`): the closures are built
     // inside the dependency, reached only through it.
@@ -97,7 +97,7 @@ fn closure_callees_survive_an_extern_in_another_dependency_package() {
 fn closure_callees_survive_an_extern_in_the_same_module() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = dir.path().join("app");
-    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(&app.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(&app.join("src/lib.almd"), &format!("{EXTERN}\n{HANDLERS}"));
     write(
         &app.join("src/main.almd"),

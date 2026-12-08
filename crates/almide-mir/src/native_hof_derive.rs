@@ -11,6 +11,7 @@ fn derive_explained(impl_fn: &str) -> Result<Hof, String> {
         _ => None,
     });
     let (effect, attrs, generics, params, ret) = decls.next().ok_or_else(|| format!("no declaration of `{target}`"))?;
+    let params_decl = params;
     if decls.next().is_some() {
         return Err("declared twice".into());
     }
@@ -76,11 +77,36 @@ fn derive_explained(impl_fn: &str) -> Result<Hof, String> {
     // A combinator takes its closure statically (`static_twin`); a call with
     // no function-typed param calls the runtime body as it is.
     if params.iter().zip(&generic_callbacks).all(|((d, _), generic)| !matches!(d, DTy::Fn(..)) || *generic) {
-        return Ok(Hof { twin: symbol.clone(), symbol, params, mutable, matrix_ref_lists, ret: dret, items, bounds, owned: None });
+        return Ok(Hof { twin: symbol.clone(), symbol, params, mutable, matrix_ref_lists, ret: dret, items, bounds, owned: None, factory: None });
     }
     let (twin, mut items) = static_runtime_closure(&symbol, items).ok_or("the runtime body has no static callback route")?;
     let owned = reuse_route(&symbol, &params, &dret, &mut items);
-    Ok(Hof { symbol, params, mutable, matrix_ref_lists, ret: dret, items, twin, bounds, owned })
+    let factory = declared_factory(attrs, params_decl, &mut items)?;
+    Ok(Hof { symbol, params, mutable, matrix_ref_lists, ret: dret, items, twin, bounds, owned, factory })
+}
+
+/// The declaration's `@instance_factory(<param>, "<stem>")`: the param's
+/// position and the stem, with the runtime's `<stem>_factory_scope` and what
+/// it reaches added to the items the call carries. A declaration that names
+/// no param, no stem or no such runtime fn is refused, not served without
+/// its factory.
+fn declared_factory(attrs: &[almide_lang::ast::Attribute], params: &[almide_lang::ast::Param], items: &mut Vec<&'static str>) -> Result<Option<(usize, String)>, String> {
+    let Some(attr) = attrs.iter().find(|a| a.name.as_str() == "instance_factory") else { return Ok(None) };
+    let at = attr.args.iter().find_map(|a| match &a.value {
+        AttrValue::Ident { name } => params.iter().position(|p| p.name == *name),
+        _ => None,
+    }).ok_or("@instance_factory names no param")?;
+    let stem = attr.args.iter().find_map(|a| match &a.value {
+        AttrValue::String { value } => Some(value.to_string()),
+        _ => None,
+    }).ok_or("@instance_factory names no hook stem")?;
+    let (_, _, more) = crate::native_floor::runtime_body(&format!("{stem}_factory_scope")).ok_or("@instance_factory names a stem the runtime has no scope fn for")?;
+    for i in more {
+        if !items.contains(&i) {
+            items.push(i);
+        }
+    }
+    Ok(Some((at, stem)))
 }
 
 /// The static route of `symbol`'s `@reuse` owned twin: the reused param and

@@ -7,7 +7,7 @@
 
 ## Active
 
-100 items
+102 items
 
 | Item | Description |
 |------|-------------|
@@ -30,6 +30,7 @@
 | [Continuous improvement ledger](active/continuous-improvement.md) |  |
 | [Correctness Guarantee Gaps](active/correctness-guarantee-gaps.md) | Which layers of the well-typed-source-to-correct-binary chain still lack a mechanical or mathematical proof |
 | [Cross-Target Completeness (the Lid)](active/cross-target-completeness.md) | Historical cross-target drain strategy, dated catalogue and limits of differential evidence |
+| [依存を確かめて入れる言語 — 残る信頼を数えて出す](active/dependencies-checked-not-trusted.md) | Charter for dependencies that are checked rather than trusted: the stance (nothing a program is built from enters, is swapped, grows or ages in silence, and what stays trusted is counted per program), five promises, a measurement of where other package tools stop, twelve rows with gates, and the decisions still open |
 | [The Determinism / Purity Belt](active/determinism-belt.md) | Historical determinism belt design, retired type-state boundary and current evidence limits |
 | [Deterministic Bounds — legalising a bound on computation under byte-identity](active/deterministic-bounds.md) | Legalising fan.timeout under byte-identity — fuel, deterministic allocation, winner order, effect isolation |
 | [edit-locality theory — the theorem Almide exists to prove](active/edit-locality-theory.md) | Turn bounded edit blast radius from design instinct into a proven theorem |
@@ -69,6 +70,7 @@
 | [Protocols: declared conformance + opt-in `any P`](active/protocol-any-existentials.md) | Declared conformance + opt-in `any P` existentials — take Go's interface-value ergonomics without its implicit-satisfaction and nil-interface traps; the one Swift idea worth stealing, none of the rest |
 | [Receipt Logic — 受領書の論理](active/receipt-logic.md) | Formal foundation for the trust layer — receipt logic: claim types, threat model, trust bases, falsification procedures, completeness relative to use-case |
 | [reconciliation follow-up — v0.28.0 で見送った develop 側の残件](active/reconciliation-followup.md) | v0.28.0 reconciliation follow-up: deferred develop commits for 0.28.1 |
+| [暗号を差し替えられる言語 — 移行を方言の版上げにする](active/replaceable-cryptography.md) | Charter for replaceable cryptography: the stance (the language holds the opinion on what is safe now and moves it with the dialect epoch, without silent change or silent breakage), what a language can cover when algorithms age, the state measured on 2026-12-05, eight rows with now / end state / gate, the fourteen decisions taken on 2026-12-06, and the order of work |
 | [result-family-from-type — layout is a function of the type, names only choose code](active/result-family-from-type.md) | Derive call-result layout from the type, not from module/func name tables |
 | [Return-op eradication: one desugar for `!`, position zoo deleted](active/return-op-eradication.md) | One desugar for the ! operator, deleting the per-position return-op zoo |
 | [rot-eradication — the decay map and its reference-backed cures](active/rot-eradication.md) | The decay map of compiler rot and its reference-backed cures |

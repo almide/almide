@@ -68,7 +68,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-030 | hex.encode / hex.decode are byte-identical incl. positional error detail | 0.24.0 | active | fixture | 2 |
 | C-031 | value get/set/remove_path edge cases match the native oracle, which never fails on a path edge case | 0.24.0 | active | fixture | 3 |
 | C-032 | Regex engine is byte-identical to the native engine over a fuzzed grammar | 0.24.0 | active | fuzz(220) | 7 |
-| C-033 | [Value semantics for aliased mutables (copy-on-write)](C-033-cow-truth-table.md) | 0.24.0 | active | fixture | 26 |
+| C-033 | [Value semantics for aliased mutables (copy-on-write)](C-033-cow-truth-table.md) | 0.24.0 | active | fixture | 27 |
 | C-034 | Out-of-range list ops clamp / no-op gracefully (no OOB heap access) | 0.24.0 | active | fixture | 8 |
 | C-035 | Effect-main errors terminate uniformly: Error: <msg> + exit 1 | 0.24.0 | active | fixture | 6 |
 | C-036 | Records, variants, and pattern matching are byte-identical | 0.24.0 | active | fixture | 10 |
@@ -167,7 +167,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-129 | list.chunk / list.window non-positive sizes: negative keeps the promoted norm, zero aborts in the T6 form | 0.28.4 | active | fixture | 5 |
 | C-130 | option/map combinators hand back OWNED heap results (no bare pass-through handles) | 0.28.5 | active | fixture | 2 |
 | C-131 | Loop-rebuilt buffers are O(n): COW guards only LIVE aliases, and LICM never hoists heap allocations | 0.28.6 | active | fixture | 3 |
-| C-132 | mut parameters of reallocating containers persist to the caller at every call position | 0.28.6 | active | fixture | 33 |
+| C-132 | mut parameters of reallocating containers persist to the caller at every call position | 0.28.6 | active | fixture | 36 |
 | C-133 | env.get observes the host environment identically on native and wasm | 0.29.0 | active | fixture | 1 |
 | C-134 | Vendored-libm atan / tanh are byte-identical cross-target | 0.30.0 | active | fuzz(3000) | 1 |
 | C-135 | Declared-Unit effect fn ABI agrees between def and every call site | 0.30.0 | active | fixture | 2 |
@@ -248,7 +248,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-210 | NaN observation is canonical — the deterministic-profile conformance law | 0.53.0 | active | fixture | 3 |
 | C-211 | ! propagates in pure Result/Option-returning fns, byte-identical across targets | 0.53.5 | active | fixture | 1 |
 | C-212 | Two self-host modules with same-named private helpers link cleanly or wall — never an invalid module | 0.52.0 | active | fixture | 1 |
-| C-213 | The bytes byte-level writers encode the same buffer on both targets, out-of-range writes included | 0.53.5 | active | fixture | 6 |
+| C-213 | The bytes byte-level writers encode the same buffer on both targets, out-of-range writes included | 0.53.5 | active | fixture | 9 |
 | C-214 | process.exec_status_timeout: the fire-path error is pinned; whether it fires is the host's | 0.53.6 | active | fixture | 0 |
 | C-215 | fs content readers: absence is ok(none) via the _if_exists family, classified by the runtime | 0.53.7 | active | fixture | 4 |
 | C-216 | explicit ! on a declared-Option effect call is the implicit strip's identical twin | 0.54.1 | active | fixture | 1 |
@@ -264,7 +264,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-226 | A mut parameter crossing a call boundary mutates the caller's data on both targets | 0.56.2 | active | fixture | 17 |
 | C-227 | The fs metadata and composition family answers identically on both targets | 0.56.2 | active | fixture | 1 |
 | C-228 | The fs composition family and the matrix row selectors answer identically on both targets | 0.56.2 | active | fixture | 4 |
-| C-229 | A selected row past the byte buffer is the all-zero row on both targets | 0.57.1 | active | fixture | 5 |
+| C-229 | A selected row past the byte buffer is the all-zero row on both targets | 0.57.1 | active | fixture | 9 |
 | C-230 | The flight reference PID kernel runs identically on both targets | 0.57.1 | active | fixture | 1 |
 | C-231 | Integer and boolean literal forms evaluate identically on both targets | 0.57.1 | active | fixture | 1 |
 | C-232 | Boolean literals and their display form are identical on both targets | 0.57.1 | active | fixture | 1 |
@@ -279,7 +279,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-241 | Binding statements: let shadowing, var reassignment, and their check-time guards are identical on both targets | 0.57.1 | active | fixture | 1 |
 | C-242 | Conditional expressions evaluate the taken arm only, identically on both targets | 0.57.1 | active | fixture | 1 |
 | C-243 | Block expressions yield their tail value identically on both targets | 0.57.1 | active | fixture | 1 |
-| C-244 | While loops iterate their condition-tested body identically on both targets | 0.57.1 | active | fixture | 1 |
+| C-244 | While loops iterate their condition-tested body identically on both targets | 0.57.1 | active | fixture | 2 |
 | C-245 | String interpolation embeds each segment's canonical display identically on both targets | 0.57.1 | active | fixture | 2 |
 | C-246 | Identifiers resolve to their nearest binding; unresolved names are check-time E003 naming the identifier | 0.57.1 | active | fixture | 2 |
 | C-247 | Match expressions select the first matching arm identically on both targets; non-exhaustive is check-time E010 | 0.57.1 | active | fixture | 1 |
@@ -288,12 +288,12 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-250 | Pipe and composition evaluate as plain application in order, identically on both targets | 0.57.1 | active | fixture | 2 |
 | C-251 | if let implicitly unwraps an Option scrutinee with a bare binder, identically on both targets | 0.57.1 | active | fixture | 1 |
 | C-252 | Expression statements and comments: Unit calls execute, discards are explicit, comments are invisible | 0.57.1 | active | fixture | 1 |
-| C-253 | Place assignments and type ascription behave identically on both targets | 0.57.1 | active | fixture | 1 |
+| C-253 | Place assignments and type ascription behave identically on both targets | 0.57.1 | active | fixture | 2 |
 | C-254 | Type ascription supplies an expected type without changing the value on either target | 0.57.1 | active | fixture | 1 |
 | C-255 | Record literals, member reads, and spread updates preserve value semantics identically on both targets | 0.57.1 | active | fixture | 2 |
 | C-256 | break and continue take effect at their statement position, identically on both targets and the interp | 0.57.1 | active | fixture | 2 |
 | C-257 | The scalar error operators evaluate identically on both targets | 0.57.1 | active | fixture | 1 |
-| C-258 | Named calls and lambdas evaluate identically on both targets | 0.57.1 | active | fixture | 12 |
+| C-258 | Named calls and lambdas evaluate identically on both targets | 0.57.1 | active | fixture | 13 |
 | C-259 | Variant constructor references build values eliminated identically by match on both targets | 0.57.1 | active | fixture | 1 |
 | C-260 | The declaration family compiles and runs identically on both targets | 0.57.1 | active | fixture | 5 |
 | C-261 | Canonical float values including the negative-zero sign display identically on both targets | 0.57.1 | active | fixture | 1 |
@@ -302,7 +302,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-264 | Scalar-field optional chains yield some/none identically on both targets | 0.57.1 | active | fixture | 1 |
 | C-265 | The guard statement's pass and raise paths behave identically on both targets | 0.57.1 | active | fixture | 3 |
 | C-266 | guard let binds the success payload and raises on the failing polarity, identically on both targets | 0.57.1 | active | fixture | 6 |
-| C-267 | The binary operator surface evaluates identically on both targets, including the signed division rulings | 0.57.1 | active | fixture | 1 |
+| C-267 | The binary operator surface evaluates identically on both targets, including the signed division rulings | 0.57.1 | active | fixture | 2 |
 | C-268 | A `_` in call-argument position is a check-time E046, identically on both targets | 0.57.1 | active | fixture | 0 |
 | C-269 | A nested variant match bound to a let executes identically on both targets; a constructor pattern the subject lacks is a check-time E048 on both | 0.57.1 | active | fixture | 1 |
 | C-270 | A stdlib spelling removed at dialect epoch 14 is a check-time error that names where it went | 0.57.1 | active | fixture | 0 |
@@ -373,11 +373,11 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-335 | path.extension treats a leading dot as a hidden-file marker, not an extension, on both targets | 0.62.0 | active | fixture | 2 |
 | C-336 | Each test starts from re-initialized mutable module globals, on both targets | 0.57.1 | active | fixture | 0 |
 | C-337 | The bytes search, edit and predicate family answers identically on every leg | 0.62.0 | active | fixture | 2 |
-| C-338 | The int bit family, float32.from_bits and the Int -> Float32 convert agree on every leg | 0.62.0 | active | fixture | 2 |
+| C-338 | The int bit family, float32.from_bits and the Int -> Float32 convert agree on every leg | 0.62.0 | active | fixture | 3 |
 | C-339 | testing.assert_snapshot mismatches abort in the T18 form on both targets, inside test blocks too | 0.62.0 | active | fixture | 1 |
 | C-340 | The eager *_or family — option/result.unwrap_or — evaluates its default before the selection on both targets | 0.62.0 | active | fixture | 2 |
 | C-341 | matrix.from_bytes_f16_le / _f32_le / _f64_le answer none when the data does not fit, judged on the buffer side so an offset near i64::MAX is none | 0.62.0 | active | fixture | 2 |
-| C-342 | bytes.copy_from with a negative length or offset copies nothing on both targets | 0.62.0 | active | fixture | 1 |
+| C-342 | bytes.copy_from with a negative length or offset copies nothing on both targets | 0.62.0 | active | fixture | 3 |
 | C-343 | A tail `!` over a declared-Result plain callee yields the payload in a lifted effect fn | 0.63.0 | active | fixture | 1 |
 | C-344 | guard-else-err inside a call-argument block after a Result bind runs on every leg | 0.63.0 | active | fixture | 1 |
 | C-345 | A Result passed as a call argument keeps its Result at every parameter index, generic parameters included | 0.63.0 | active | fixture | 3 |
@@ -402,7 +402,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-364 | A shape outside the scoped fragment is refused at check time, identically on both targets | 0.64.0 | active | fixture | 0 |
 | C-365 | A generic protocol with explicit conformance dispatches to the one declared implementation, identically on both targets | 0.64.0 | active | fixture | 1 |
 | C-366 | http call handle: per-call limits name themselves when they fire, cancel closes the connection, poll never blocks | 0.64.0 | active | fixture | 0 |
-| C-367 | http.serve runs on the embedded wasm lane with native's one-instance, sequential semantics and the same status, header set and body | 0.64.0 | active | fixture | 0 |
+| C-367 | http.serve answers every request with the same status, header set and body on native and the embedded wasm lane | 0.64.0 | active | fixture | 0 |
 | C-368 | http router: a handler is a function, the most specific route answers, a broken table is refused, 404/405/400 come from the router, identically on both targets | 0.64.0 | active | fixture | 0 |
 | C-369 | a lambda's failure channel carries the error type its ! operands agree on; a String channel carries a typed error as its interpolation text, identically on both targets | 0.65.0 | active | fixture | 1 |
 | C-370 | An http header that would split the request, or that the client manages, is refused with the same err on every lane | 0.66.0 | active | fixture | 0 |
@@ -502,4 +502,23 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-464 | The native build route refuses an @extern(rust) fn returning a Region (E090) and a Set whose element holds a nested Float (E081) before anything is rendered | 0.70.0 | active | fixture | 0 |
 | C-465 | http.typed takes only a media type from the stdlib's closed non-script table or one the application grants itself under [trust] media \"self\", a script-capable one only by its exact name; anything else is E117 | 0.70.0 | active | fixture | 0 |
 | C-466 | A Set element and a Map key compare with the collection key equality: every NaN is one key and -0.0 is the key 0.0, through every nested component, while == stays IEEE | 0.70.0 | active | fixture | 1 |
+| C-467 | A kv store is a named map from String keys to String values that answers the same on every leg, with update, incr and take atomic per key | 0.71.0 | active | fixture | 0 |
+| C-468 | Every write to a kv store is held to its handle's limits, a refused write is a fixed err that changes nothing, and an entry past its ttl_ms is absent | 0.71.0 | active | fixture | 0 |
+| C-469 | A kv store's name is a string literal of a fixed shape (E123), the store belongs to the package whose source names it, and its handle is opaque | 0.71.0 | active | fixture | 0 |
+| C-470 | An overwrite of a kv key after a read of the same key whose value the function kept is refused at check time (E124) | 0.71.0 | active | fixture | 0 |
+| C-471 | A kv secret store takes and answers Secrets, is a type of its own, and is not the store of the same name | 0.71.0 | active | fixture | 0 |
+| C-472 | A test block starts with every kv store empty | 0.71.0 | active | fixture | 0 |
+| C-473 | A stock wasm build refuses a program that reads or writes a kv store (E081) | 0.71.0 | active | fixture | 0 |
+| C-474 | Native http.serve runs handlers for requests in flight at once, one app instance per worker, and one print call's bytes are never split | 0.71.0 | active | fixture | 0 |
+| C-475 | http.serve_with_limits serves under a ServeLimits: a body over max_body_bytes is 413 without the handler, a late answer is 503, and host is the address bound | 0.71.0 | active | fixture | 0 |
+| C-476 | A dependency with no grant reaches nothing: each package the program reaches is judged against its own [permissions.of.<package>] table, and the program's allow is not handed down | 0.71.0 | active | fixture | 0 |
+| C-477 | What only the tests reach is granted in [permissions.test], which a test run adds to the program's lists and run and build never read | 0.71.0 | active | fixture | 0 |
+| C-478 | almide grant writes what a refusal proposes — leaves and the places the source spells, never a parent or `*`, and the removal of what is granted and not reached — and check, build and run never change the manifest | 0.71.0 | active | fixture | 0 |
+| C-479 | A granted kind that has a place is refused without its place list, and a place written at the call is judged by the build against the list of the package that writes it and the program's | 0.71.0 | active | fixture | 0 |
+| C-480 | A place computed when the program runs is judged where it is used, alike on native and the embedded wasm host: an env name, a host and port, a path, each refused as the call's own failure | 0.71.0 | active | fixture | 0 |
+| C-481 | [permissions.except] outranks every list: an excepted name, address or path is refused by every way that ends there | 0.71.0 | active | fixture | 0 |
+| C-482 | kv lists exactly the stores a package names: a store it names and the list lacks is refused, and so are a listed name it does not name and `*` | 0.71.0 | active | fixture | 0 |
+| C-483 | A wasm module built for another host carries the place lists and judges every place itself, on a runtime handed the whole file system | 0.71.0 | active | fixture | 0 |
+| C-484 | A project that has an almide.toml and writes no [permissions].allow is granted nothing, and a single file with no manifest is not judged | 0.71.0 | active | fixture | 0 |
+| C-485 | A table lists exactly the kinds that are reached: a kind that is granted and not reached is refused with the line to remove, for the program, for a dependency and for the tests | 0.71.0 | active | fixture | 0 |
 

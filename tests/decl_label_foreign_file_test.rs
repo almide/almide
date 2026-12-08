@@ -63,7 +63,7 @@ fn a_stdlib_fn_is_not_labelled_over_the_callers_file() {
 #[test]
 fn another_modules_fn_is_not_labelled_over_the_callers_file() {
     let dir = scratch("module");
-    write(&dir.join("almide.toml"), "[package]\nname = \"p4271\"\nversion = \"0.1.0\"\n");
+    write(&dir.join("almide.toml"), "[package]\nname = \"p4271\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(
         &dir.join("src").join("util.almd"),
         &format!("{}fn shout(s: String) -> String = s + \"!\"\n", filler()),

@@ -56,7 +56,8 @@ fn lower_one_wasm_module(
     let import_table_name = self_name.as_deref().unwrap_or(name);
     let (mod_table, _) = almide::import_table::build_import_table(mod_prog, Some(import_table_name), &checker.env.user_modules);
     let saved_table = std::mem::replace(&mut checker.env.import_table, mod_table);
-    let mod_ir_module = almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned);
+    let package = pkg_id.as_ref().map(|pid| pid.mod_name());
+    let mod_ir_module = almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned, package);
     checker.env.import_table = saved_table;
     checker.env.self_module_name = saved_self;
     ir_program.modules.push(mod_ir_module);
@@ -349,6 +350,8 @@ fn scan_unavailable(
         serves: bool,
         derived: &'a BTreeMap<String, String>,
         derived_hits: BTreeMap<String, String>,
+        /// [`spread_siblings`]: the row of a lowered leaf is its declaring fn's.
+        spread: &'a BTreeMap<String, String>,
     }
     impl IrVisitor for Scan<'_> {
         fn visit_expr(&mut self, e: &almide::ir::IrExpr) {
@@ -357,6 +360,7 @@ fn scan_unavailable(
             } = &e.kind
             {
                 let key = format!("{}.{}", module.as_str(), func.as_str());
+                let key = self.spread.get(&key).cloned().unwrap_or(key);
                 self.serves |= key == "http.serve" && !self.own.contains(&key);
                 if let Some(row) = self.table.get(&key)
                     && row.walls(self.leg)
@@ -373,7 +377,8 @@ fn scan_unavailable(
             almide::ir::visit::walk_expr(self, e);
         }
     }
-    let mut scan = Scan { table, own: &own, leg, hits: BTreeMap::new(), serves: false, derived, derived_hits: BTreeMap::new() };
+    let spread = spread_siblings(ir_program);
+    let mut scan = Scan { table, own: &own, leg, hits: BTreeMap::new(), serves: false, derived, derived_hits: BTreeMap::new(), spread: &spread };
     // Only REACHABLE bodies are scanned — the same reachability the wasm
     // emitter prunes by (`reachability::reachable_fn_names`), so the
     // check-time diagnostic and the emit agree: a call the emitter never
@@ -394,6 +399,27 @@ fn scan_unavailable(
         }
     }
     (scan.hits, scan.serves, scan.derived_hits)
+}
+
+/// `module.<sibling>` -> `module.<fn>` for every `@spread_record(<param>,
+/// "<sibling>")` fn (`http.serve_with_limits`): lowering calls the sibling
+/// (lower/calls_spread_record.rs), and a row is keyed by what was written.
+fn spread_siblings(ir_program: &almide::ir::IrProgram) -> std::collections::BTreeMap<String, String> {
+    use almide::ast::AttrValue;
+    let mut out = std::collections::BTreeMap::new();
+    for m in &ir_program.modules {
+        for f in &m.functions {
+            let Some(attr) = f.attrs.iter().find(|a| a.name.as_str() == "spread_record") else { continue };
+            let sibling = attr.args.iter().find_map(|a| match &a.value {
+                AttrValue::String { value } => Some(value.as_str()),
+                _ => None,
+            });
+            if let Some(sibling) = sibling {
+                out.insert(format!("{}.{sibling}", m.name.as_str()), format!("{}.{}", m.name.as_str(), f.name.as_str()));
+            }
+        }
+    }
+    out
 }
 
 /// #1423 stage 3 — the check-time availability diagnostic. The declared

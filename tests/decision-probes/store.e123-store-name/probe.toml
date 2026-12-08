@@ -1,0 +1,3 @@
+# The probe of store.e123-store-name (ADR-0040 D2): a store named by a
+# computed text. Every route that checks the program refuses it with E123.
+expect = "the store's name must be a string literal"

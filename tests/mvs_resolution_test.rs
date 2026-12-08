@@ -48,7 +48,7 @@ fn scratch(name: &str, alib_first: bool) -> PathBuf {
     let a_line = format!("alib = {{ git = \"{url}\", tag = \"v1.2.0\" }}\n");
     let b_line = format!("blib = {{ path = \"{}\" }}\n", root.join("b").display());
     let deps = if alib_first { format!("{a_line}{b_line}") } else { format!("{b_line}{a_line}") };
-    write(&root.join("app/almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}"));
+    write(&root.join("app/almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(&root.join("app/src/main.almd"), "import alib\neffect fn main() -> Unit = println(alib.version())\n");
     root
 }

@@ -35,6 +35,7 @@ pub struct AlmideHttpUrl {
     pub userinfo: Option<(std::vec::Vec<u8>, std::vec::Vec<u8>)>,
     /// The URL as the program passed it: the operand every error names.
     pub url: String,
+    pub except: std::vec::Vec<String>,
 }
 
 impl AlmideHttpUrl {
@@ -65,6 +66,10 @@ fn http_url_error(url: &str, why: &str) -> String {
 /// dial its canonical form; and `.` / `..` path segments, `%2e` spellings
 /// included, are removed before the target is sent.
 pub fn http_parse_url(url: &str) -> Result<AlmideHttpUrl, String> {
+    let (url, except) = match url.split_once('\u{1e}') {
+        Some((url, listed)) => (url, listed.split('\u{1f}').filter(|e| !e.is_empty()).map(str::to_string).collect()),
+        None => (url, std::vec::Vec::new()),
+    };
     let bad = |why: String| http_url_error(url, &why);
     let cleaned = http_url_clean(url).map_err(bad)?;
     let (https, rest) = http_url_scheme(&cleaned).map_err(bad)?;
@@ -84,7 +89,7 @@ pub fn http_parse_url(url: &str) -> Result<AlmideHttpUrl, String> {
         (http_percent_decode_bytes(user), http_percent_decode_bytes(pass))
     });
     let target = http_url_target(tail);
-    Ok(AlmideHttpUrl { https, host, port, authority, target, userinfo, url: url.to_string() })
+    Ok(AlmideHttpUrl { https, host, port, authority, target, userinfo, url: url.to_string(), except })
 }
 
 /// url.parse's cleaning (C-402): strip leading and trailing C0 control or
@@ -544,6 +549,30 @@ fn http_head_too_large(url: &str) -> String {
     http_error_text(HttpErrorClass::Protocol, url)
 }
 
+fn http_dial_same_place(ip: std::net::IpAddr) -> std::net::IpAddr {
+    match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(std::net::IpAddr::V6(v6), std::net::IpAddr::V4),
+        v4 => v4,
+    }
+}
+
+fn http_dial_excepted(addr: &std::net::SocketAddr, except: &[String]) -> Option<String> {
+    let ip = http_dial_same_place(addr.ip());
+    except.iter().find_map(|entry| {
+        let (host, port) = match entry.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+            Some((host, tail)) => (host, tail.strip_prefix(':')),
+            None => match entry.rsplit_once(':') {
+                Some((host, port)) if !host.contains(':') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => (host, Some(port)),
+                _ => (entry.as_str(), None),
+            },
+        };
+        let listed = http_dial_same_place(host.parse::<std::net::IpAddr>().ok()?);
+        let same = listed == ip || (ip.is_unspecified() && listed.is_loopback());
+        let port_same = port.is_none_or(|p| p.parse::<u16>().ok() == Some(addr.port()));
+        (same && port_same).then(|| entry.clone())
+    })
+}
+
 /// Resolve and dial `host:port`, each address in turn, every attempt bounded
 /// by `timeout()` (asked afresh per address, so a wall clock can clip it).
 /// A name that resolves to nothing is `Resolve`; otherwise the last
@@ -551,9 +580,14 @@ fn http_head_too_large(url: &str) -> String {
 fn http_dial(
     host: &str,
     port: u16,
+    except: &[String],
     timeout: &dyn Fn() -> Option<std::time::Duration>,
 ) -> Result<std::net::TcpStream, HttpDialError> {
-    let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|_| HttpDialError::Resolve)?;
+    let addrs: std::vec::Vec<std::net::SocketAddr> =
+        std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|_| HttpDialError::Resolve)?.collect();
+    if let Some((ip, entry)) = addrs.iter().find_map(|a| http_dial_excepted(a, except).map(|entry| (a.ip(), entry))) {
+        return Err(HttpDialError::Excepted(format!("it resolves to `{ip}`, and `{entry}` is excepted by [permissions.except] net")));
+    }
     let mut last: Option<std::io::Error> = None;
     for addr in addrs {
         let dialed = match timeout() {
@@ -576,7 +610,7 @@ fn http_client_open(u: &AlmideHttpUrl, read_default_secs: u64) -> Result<(std::n
     let connect_timeout = client_read_timeout(30);
     let io_timeout = client_read_timeout(read_default_secs);
     http_open_route(u, &mut |host, port| {
-        let s = http_dial(host, port, &|| connect_timeout).map_err(|e| http_dial_error_text(&u.url, &e))?;
+        let s = http_dial(host, port, &u.except, &|| connect_timeout).map_err(|e| http_dial_error_text(&u.url, &e))?;
         s.set_read_timeout(io_timeout).ok();
         s.set_write_timeout(io_timeout).ok();
         Ok(s)
@@ -609,9 +643,11 @@ fn http_tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
                 return Err(format!("TLS error: could not load the CA certificates {} names: {}", named.join(" / "), why));
             }
             roots.add_parsable_certificates(native.certs);
-            Ok(std::sync::Arc::new(
-                rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth(),
-            ))
+            // What the handshake offers is the table in http_kx_core.rs, not
+            // the TLS library's defaults.
+            https_client_config(roots)
+                .map(std::sync::Arc::new)
+                .map_err(|e| format!("TLS error: the client configuration was refused: {e}"))
         })
         .clone()
 }

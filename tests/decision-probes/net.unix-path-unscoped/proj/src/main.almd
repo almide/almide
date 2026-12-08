@@ -1,6 +1,8 @@
 import unix
 
-effect fn main() -> Unit = match unix.listen("/almide-probe-outside.sock") {
+fn at(p: String) -> String = p
+
+effect fn main() -> Unit = match unix.listen(at("/almide-probe-outside.sock")) {
   ok(_) => println("listen: ok"),
   err(e) => println("listen: err ${e}"),
 }

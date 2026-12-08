@@ -1,11 +1,16 @@
 //! The crates.io crates the inlined runtime modules are written against (#3346).
 
 /// The TLS crates the `http` runtime module (and `sse`, whose streaming
-/// transport is `http`) is written against.
+/// transport is `http`) is written against. rustls from 0.23.43: the hybrid
+/// key exchange group (almide-rt-core's http_kx_core.rs) is written against
+/// its `hybrid_component` hooks. libcrux-ml-kem is that group's ML-KEM-768 —
+/// pure Rust, so the set still asks a build machine for nothing beyond what
+/// ring already does.
 const TLS_CRATES: &[(&str, &str)] = &[
-    ("rustls", r#"{ version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }"#),
+    ("rustls", r#"{ version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }"#),
     ("webpki-roots", "0.26"),
     ("rustls-native-certs", "0.8"),
+    ("libcrux-ml-kem", r#"{ version = "0.0.12", default-features = false, features = ["mlkem768"] }"#),
 ];
 
 /// Every runtime module whose source uses a crates.io crate, with those crates

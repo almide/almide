@@ -2,7 +2,8 @@
 
 - **Status**: Accepted. The maintainer set the direction on 2026-09-27 (the four
   pillars below). This record makes the direction precise, backs it with
-  evidence, and gives the implementation order. None of it is implemented yet.
+  evidence, and gives the implementation order. Steps 0 to 8 are implemented
+  (the entries below and the dated status notes in §5); step 9 remains.
   Refinements that the evidence forced are marked **[refined]** where they
   appear, and are listed together in §9.
 - **Amended 2026-09-28**: §5.3 "Which export shape" (P2 `incoming-handler@0.2`)
@@ -21,6 +22,31 @@
   `spec/serve_cross/http_serve_replay.almd` draws `/boot` and reads the clock
   in the handler. The rejection is dialect epoch 11
   (`served-app-is-instance-closed`).
+- **Step 3 implemented (#2699)**: the `kv` module of §4, on native and on the
+  embedded lane, with the protections of
+  [ADR-0040](./0040-a-key-value-store-is-bounded-owned-and-typed-by-what-it-holds.md) (bounded by
+  default, owned by the naming package, no read-then-overwrite, secret
+  stores). Contracts C-467 to C-473; `spec/embedded_cross/kv_*.almd`. A stock
+  wasm build of a program that uses a store is E081 with §4.4 as the reason
+  (the stock binding is step 9, #2702).
+- **Step 4 implemented (#2665, #2829)**: §5.5 and §5.7, contracts C-474 and
+  C-475. Natively the handler runs on worker threads, up to `max_in_flight`,
+  each with an app instance of its own. The factory of §5.5 is a closure
+  that evaluates the served expression again (it captures nothing, so it is
+  `Send`), declared on the serving parameter (`@instance_factory`) and written
+  where the expression stands: the standard route by
+  `crates/almide-codegen/src/pass_instance_factory.rs`, the certified route by
+  `crates/almide-mir/src/native_hof_callbacks.rs`. An app handed to a fn that
+  serves its parameter (§3.1's wrapper) is offered with the app itself and
+  found by the serve call that receives that very `Rc`. stdout is one buffer
+  for the process; a forced stop flushes it from the watcher thread, on
+  Windows too. `http.serve_with_limits` and `ServeLimits` (with `host`) are
+  served by both socket hosts, and the `503` of `request_timeout_ms` is sent
+  at the deadline, not when the handler returns. The per-worker RNG seed of
+  §5.5 had landed with #4122.
+- **Step 8 implemented (#2701)**: `docs/CHEATSHEET.md`, `llms.txt`,
+  `docs/stdlib/http.md` and `docs/stdlib/kv.md` teach the model of this
+  record with checked examples, §4.3's program among them.
 - **Date**: 2026-09-27
 - **Scope**: `http.serve` and the `http` router family, `fan` bodies, a new `kv`
   stdlib module, the `almide build --target wasm` shape of a server, and the
@@ -653,6 +679,17 @@ the order requests arrive whole: the per-worker app factory, the
 process-global stdout and the per-worker RNG seed of §5.5 are still #2665. So
 a slow client no longer stalls the server on either socket host, and a slow
 handler still does.
+
+**Status (2026-12-02, #2665, #2829, C-474, C-475).** The handler runs on
+worker threads natively, one app instance per worker, up to `max_in_flight`;
+the embedded lane keeps one instance and one request at a time. `ServeLimits`
+and `serve_with_limits` are served by both socket hosts, the limits passed to
+the shared core (the embedded lane sends them with its bind operand). At
+`request_timeout_ms` the connection's own thread answers `503` and closes,
+whatever the handler is doing, and that connection's slot stays taken until
+its handler has ended, so the handlers running never outnumber
+`max_in_flight`. A stock wasm build of a program that calls
+`serve_with_limits` is refused; the export host's limits stay the host's.
 
 **The listening address (#2826, #2829).** `http.serve` keeps binding
 `0.0.0.0:<port>`. C-367 states that address, and a server deployed in a

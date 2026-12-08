@@ -1,0 +1,10 @@
+import kv
+
+effect fn open(name: String) -> Unit = {
+  let s = kv.store(name)
+  println("${kv.get(s, "k")!}")
+}
+
+effect fn main() -> Unit = {
+  open("counts")!
+}

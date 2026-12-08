@@ -1,39 +1,4 @@
 #!/usr/bin/env bash
-# gen-readme-stats.sh — regenerate the machine-derived stats blocks on the
-# measurements page, docs/benchmarks/README.md (README_TARGETS in
-# scripts/lib/readme-targets.sh; the front-page README links there).
-#
-# Hand-written counts fossilize: the README carried "164-contract" while the
-# ledger held 311, "310 test files" while spec/ held 421, and a 703 B Hello,
-# world measured on a compiler four releases back. Nothing read those numbers,
-# so nothing noticed. Everything between the stats markers is DERIVED here:
-#
-#   stats:generated      the derived-count rows ("Derived counts") — stdlib
-#                        functions/modules (summed from the signature indexes
-#                        tools/gen-stdlib-doc-index.py regenerates from the
-#                        compiler and CI checks), `.almd` test files under spec/,
-#                        contracts in the ledger. Every cell is a TOTAL, so the
-#                        rows render from the stamped record in
-#                        proofs/ledger-counts.toml (a dated `counts:generated`
-#                        block inside this one) — a fixture or contract PR never
-#                        rewrites them; `--counts` (or scripts/gen-ledger-counts.sh)
-#                        re-measures and restamps
-#   wasm-size:generated  the Hello, world size table, rendered from the COMMITTED,
-#                        stamped baseline docs/benchmarks/wasm-size.txt —
-#                        measuring and publishing are separate acts (the
-#                        build-speed block's rule): `--measure` rebuilds Hello,
-#                        world on the wasm leg and restamps the baseline.
-#
-#   bash scripts/gen-readme-stats.sh            # rewrite the page in place
-#   bash scripts/gen-readme-stats.sh --check    # exit 1 if a block is stale; with a
-#                                               # compiler at hand, also rebuild Hello,
-#                                               # world and demand the baseline's bytes
-#   bash scripts/gen-readme-stats.sh --measure  # rebuild Hello, world, restamp, rewrite
-#   bash scripts/gen-readme-stats.sh --counts   # restamp proofs/ledger-counts.toml, rewrite
-#
-# ALMIDE_BIN names the compiler (default target/release/almide, then PATH).
-# scripts/check-readme-numbers.sh is the other half: it fails on any count the
-# gated pages still write by hand outside these blocks without a measurement date.
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
@@ -41,7 +6,6 @@ cd "$(dirname "$0")/.." || exit 2
 readme_fanout "$0" "$@"
 
 README="${README_GEN_TARGET:-${README_TARGETS[0]}}"
-# Links inside a block are rendered relative to the page that holds it.
 ROOT_LINK="$(readme_root_prefix "$README")"
 LEDGER="docs/contracts/contracts.toml"
 BASELINE="docs/benchmarks/wasm-size.txt"
@@ -72,10 +36,6 @@ almide_bin() {
   command -v almide 2>/dev/null || true
 }
 
-# Build Hello, world and print "<bytes> <leg>" exactly as the compiler's own
-# `Built …` line names them — a size that does not name the leg that produced
-# it is the ambiguity the Built line was added to remove. One wasm leg since
-# #2752.
 measure_leg() {
   local bin="$1" dir out line
   dir="$(mktemp -d)"
@@ -89,7 +49,7 @@ measure_leg() {
 
 kv() { grep -E "^$1[[:space:]]*=" "$BASELINE" | head -1 | sed -E 's/^[^=]*=[[:space:]]*//'; }
 
-measure_both() { # sets S_BYTES from a fresh build
+measure_both() {
   local bin s
   bin="$(almide_bin)"
   [ -n "$bin" ] || { echo "::error::no compiler binary — set ALMIDE_BIN or build target/release/almide"; return 2; }
@@ -98,17 +58,7 @@ measure_both() { # sets S_BYTES from a fresh build
   BIN_VERSION="$("$bin" --version 2>/dev/null | head -1)"
 }
 
-# Which build a version line names, in words a reader cannot misread (#2384).
-# A develop build carries the number of the last Cargo.toml bump, so
-# "almide 0.66.0 (dev)" is NOT the 0.66.0 release — it may be days of commits
-# after it (or, between a bump and its tag, before it). Stamped as bare
-# "almide 0.66.0 (dev)", the README read as "the 0.66.0 release ships 325 B"
-# while the release shipped 953 B. So the stamp records the build's identity:
-#   release → "almide X (release, sha)", as `almide --version` prints it
-#   dev     → "the develop build at <sha>, after|before the vX release"
-# and a version line that names neither (a pre-#2384 binary) is refused: a
-# number that cannot say which compiler produced it is not a measurement.
-describe_build() { # $1 = `almide --version` line → one phrase on stdout
+describe_build() {
   local line="$1" num sha tag p
   num="$(printf '%s' "$line" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
   case "$line" in
@@ -117,14 +67,8 @@ describe_build() { # $1 = `almide --version` line → one phrase on stdout
     *) echo "::error::'$line' names no build provenance (release/dev) — measure with a binary built by this tree's Makefile or the release workflow" >&2; return 1 ;;
   esac
   sha="$(printf '%s' "$line" | grep -oE '\(dev, [0-9a-f]+\)' | grep -oE '[0-9a-f]{7,}' || true)"
-  # A dev binary built without ALMIDE_BUILD_SHA (plain `cargo build`) has no
-  # sha; --check still re-verifies the committed bytes against this tree's own
-  # build on every CI run, so the tree's HEAD is the build being stamped.
   [ -n "$sha" ] || sha="$(git rev-parse --short=9 HEAD)"
   tag="v$num"
-  # The release tag sits on main's merge commit, so "after" means: the tag's
-  # commit or one of its parents (the develop tip that was merged) is an
-  # ancestor of this build.
   if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
     for p in $(git rev-parse "$tag^{commit}") $(git rev-parse "$tag^{commit}^@"); do
       if git merge-base --is-ancestor "$p" "$sha" 2>/dev/null; then
@@ -140,9 +84,6 @@ describe_build() { # $1 = `almide --version` line → one phrase on stdout
 if [ "$MODE" = "--measure" ]; then
   measure_both
   BUILD_DESC="$(describe_build "$BIN_VERSION")" || exit 2
-  # The released row: README_RELEASE_BIN names a binary from a release asset
-  # (`gh release download vX.Y.Z -R almide/almide`); without it the previous
-  # stamp is carried over — a release's bytes are immutable once shipped.
   if [ -n "${README_RELEASE_BIN:-}" ]; then
     R_VERSION="$("$README_RELEASE_BIN" --version 2>/dev/null | head -1)"
     case "$R_VERSION" in *"(release"*) ;; *) echo "::error::README_RELEASE_BIN is '$R_VERSION', not a release build"; exit 2 ;; esac
@@ -183,7 +124,6 @@ fi
 
 thousands() { printf '%s' "$1" | awk '{ n=$1; s=""; while (length(n) > 3) { s="," substr(n, length(n)-2) s; n=substr(n, 1, length(n)-3) } print n s }'; }
 
-# The stamped totals, as recorded (the measurement recipes: scripts/lib/ledger-counts.sh).
 stdlib_fns="$(counts_get stdlib_functions)"
 stdlib_mods="$(counts_get stdlib_modules)"
 test_files="$(counts_get spec_test_files)"
@@ -196,17 +136,10 @@ trap 'rm -f "$stats_body" "$size_body" "$rt_body" "$rendered"' EXIT
 
 counts_render_stats > "$stats_body"
 
-# The develop and released columns come from ONE stamp each; the develop
-# column's label is the stamped `build` phrase, never the bare version number a
-# develop binary carries (describe_build above). A baseline stamped before the
-# `build` key existed is refused rather than rendered as if it were a release.
 size_build="$(kv build || true)"
 [ -n "$size_build" ] || { echo "::error::$BASELINE has no 'build' line — restamp with: bash scripts/gen-readme-stats.sh --measure"; exit 2; }
 rel_version="$(kv release_version || true)"; rel_bytes="$(kv release_bytes || true)"; rel_date="$(kv release_date || true)"
 if [ -n "$rel_bytes" ]; then
-  # The tag the asset came from: release_tag when stamped (a prerelease binary
-  # carries the final's version number, so the number alone would name a
-  # release that may not exist yet), else the number in the version line.
   rel_tag="$(kv release_tag 2>/dev/null || true)"
   [ -n "$rel_tag" ] || rel_tag="v$(printf '%s' "$rel_version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
   rel_head=" released ${rel_tag} |"; rel_rule="---:|"; rel_cell=" **$(thousands "$rel_bytes") B** |"
@@ -222,9 +155,7 @@ cat > "$size_body" <<EOF
 The develop column is ${size_build} (\`almide --version\`: \`${size_version}\`), measured ${size_date}; CI rebuilds it on every push and fails if the bytes move without a restamp of \`docs/benchmarks/wasm-size.txt\`.${rel_line} No post-hoc optimizer touches the shipped bytes (\`--wasm-opt\` is opt-in and its output is not the renderer's own module).
 EOF
 
-# A ledger stamped by a develop binary records `almide X (dev)`, which reads as
-# the X release to anyone who does not know #2384. Say what it is.
-say_version() { # $1 = a recorded `almide --version` line
+say_version() {
   local num
   num="$(printf '%s' "$1" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
   case "$1" in
@@ -233,9 +164,6 @@ say_version() { # $1 = a recorded `almide --version` line
   esac
 }
 
-# The wasm-runtime block (#1701), rendered from the committed ledger — the
-# gate (scripts/check-wasm-runtime-ratio.sh) re-measures the ratios; this
-# renderer only formats what is committed, same rule as the size block.
 rt_version="$(grep -E '^version' "$RT_LEDGER" | head -1 | sed -E 's/^[^=]*=[[:space:]]*//')"
 rt_date="$(grep -E '^date' "$RT_LEDGER" | head -1 | sed -E 's/^[^=]*=[[:space:]]*//')"
 rt_machine="$(grep -E '^machine' "$RT_LEDGER" | head -1 | sed -E 's/^[^=]*=[[:space:]]*//')"
@@ -254,10 +182,6 @@ rt_machine="$(grep -E '^machine' "$RT_LEDGER" | head -1 | sed -E 's/^[^=]*=[[:sp
     ' — each re-measured every gate run, so a cell that starts benching fails the gate until its row is promoted. Ledger: `docs/benchmarks/wasm-runtime.txt` ('"$(say_version "${rt_version}"), ${rt_date}, measured on ${rt_machine}"').' 
 } > "$rt_body"
 
-# The native-victory block (#1330), rendered from the committed ledger — the
-# gate (scripts/check-perf-ratio.sh, VICTORY rows) re-measures the claim
-# (ratio < 1.0) and the ablation every CI round; this renderer only formats
-# what is committed, same rule as the two blocks above.
 vic_kv() { grep -E "^$1[[:space:]]*=" "$VIC_LEDGER" | head -1 | sed -E 's/^[^=]*=[[:space:]]*//'; }
 vic_version="$(vic_kv version)"; vic_binary="$(vic_kv binary)"; vic_date="$(vic_kv date)"
 vic_x86="$(vic_kv x86)"; vic_arm="$(vic_kv arm)"; vic_rustc="$(vic_kv rustc)"
@@ -277,7 +201,7 @@ vic_body=$(mktemp -t readme-vic.XXXXXX)
     'Measured '"${vic_date}"' with '"${vic_binary}"' (`'"${vic_version}"'`) on x86 = '"${vic_x86}"' and arm = '"${vic_arm}"'; the reference: '"${vic_rustc}"'. Two ratios per cell are the two input sizes (the size is in each cell); the Rust side is the ordinary program a person writes for it — a `Box` per node, one thread, no arena, no `unsafe`, no SIMD — compiled with the same `rustc` flags as the Almide side, and the "without it" column is the same Almide source with that one optimization turned off, at the larger size. The `perf-ratchet` job fails if a row reaches 1.0 or the ablation stops paying. Declaration and methodology: [docs/project/BENCHMARKS.md]('"${ROOT_LINK}"'/docs/project/BENCHMARKS.md#faster-than-ordinary-rust-1330). Ledger: `docs/benchmarks/native-victory.txt`.'
 } > "$vic_body"
 
-splice() { # $1 start marker, $2 end marker, $3 body file; stdin → stdout
+splice() {
   awk -v S="$1" -v E="$2" -v B="$3" '
     $0 == S { print; while ((getline l < B) > 0) print l; close(B); skip = 1; next }
     $0 == E { skip = 0 }

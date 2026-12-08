@@ -81,6 +81,26 @@ fn room_test(f: &IrFunction) -> Option<(usize, usize, usize)> {
     (reads_len && param(p1)? == pi).then_some((bi, pi, wi))
 }
 
+pub(super) fn room_guard(cond: &IrExpr, decls: &[IrFunction]) -> IrExpr {
+    let mut cond: IrExpr = cond.clone();
+    if let IrExprKind::Call { target: CallTarget::Named { name }, args, .. } = &cond.kind
+        && let Some((bi, pi, wi)) = decls.iter().find(|d| d.name == *name).and_then(room_test)
+        && matches!(args.get(wi).map(|a| &a.kind), Some(IrExprKind::LitInt { .. }))
+    {
+        let args = vec![args[bi].clone(), args[pi].clone(), args[wi].clone()];
+        cond.kind = IrExprKind::Call {
+            target: CallTarget::Module {
+                module: almide_base::intern::sym("bytes"),
+                func: almide_base::intern::sym(crate::emit::front_desugar::BYTES_ROOM),
+                def_id: None,
+            },
+            args,
+            type_args: Vec::new(),
+        };
+    }
+    cond
+}
+
 /// The body of a checked reader (see the module doc) as the scalar `if guard
 /// then read else none`, the `none` a placeholder each site replaces, the
 /// module's own `Named` calls respelled `module.fn` (they resolve to the same
@@ -103,24 +123,8 @@ pub(super) fn reader_body(f: &IrFunction, fns: &HashSet<String>, module: &str, d
     if read.ty != *payload_ty || admissible_size(cond, fns)? + admissible_size(read, fns)? > WRITER_MAX {
         return None;
     }
-    let mut cond: IrExpr = (**cond).clone();
-    if let IrExprKind::Call { target: CallTarget::Named { name }, args, .. } = &cond.kind
-        && let Some((bi, pi, wi)) = decls.iter().find(|d| d.name == *name).and_then(room_test)
-        && matches!(args.get(wi).map(|a| &a.kind), Some(IrExprKind::LitInt { .. }))
-    {
-        let args = vec![args[bi].clone(), args[pi].clone(), args[wi].clone()];
-        cond.kind = IrExprKind::Call {
-            target: CallTarget::Module {
-                module: almide_base::intern::sym("bytes"),
-                func: almide_base::intern::sym(crate::emit::front_desugar::BYTES_ROOM),
-                def_id: None,
-            },
-            args,
-            type_args: Vec::new(),
-        };
-    }
     let mut body = IrExpr {
-        kind: IrExprKind::If { cond: Box::new(cond), then: read.clone(), else_: else_.clone() },
+        kind: IrExprKind::If { cond: Box::new(room_guard(cond, decls)), then: read.clone(), else_: else_.clone() },
         ty: payload_ty.clone(),
         span: body.span,
         def_id: None,
@@ -161,6 +165,10 @@ fn option_arms(arms: &[IrMatchArm]) -> Option<(SomeBind, IrExpr, IrExpr)> {
         (_, Some(bind)) if matches!(a.pattern, IrPattern::None) => Some((bind, b.body.clone(), a.body.clone())),
         _ => None,
     }
+}
+
+fn never_returns(d: &IrExpr) -> bool {
+    d.ty == Ty::Never || matches!(&d.kind, IrExprKind::Call { target, .. } if crate::emitter::diverge::is_diverging_call(target))
 }
 
 /// The `(b, pos, w)` of a room op call (`front_desugar::BYTES_ROOM`).
@@ -211,6 +219,7 @@ impl Rewriter<'_> {
         }
         if let Use::Or(d) = &usage
             && Some(&d.ty) != option_payload(&call.ty)
+            && !never_returns(d)
         {
             return false;
         }

@@ -18,7 +18,7 @@ re-measured 2026-08-12) and `proofs/TOR.md` (the operational contract).
 > scalar-read 71 arms / 0 UNGUARDED;
 > platform-libm 1 sites classified. New entries cannot land unclassified.
 >
-> **Stage 2 (translation validation): 1057/1068 fixtures cast a real 3-way vote (98%)** —
+> **Stage 2 (translation validation): 1058/1069 fixtures cast a real 3-way vote (98%)** —
 > the abstain remainder is classified and shrink-only (the interp-heap arc, #1226).
 >
 > **Stage 3 (semantics freeze): 466/466 contracts spec-keyed; syntax-element coverage
@@ -27,7 +27,7 @@ re-measured 2026-08-12) and `proofs/TOR.md` (the operational contract).
 > **Stage 4 (durability): fuzz true-green streak = 0 day(s)** (dated meter;
 > the correctness-only night verdict shipped 2026-08-12 — 90 days is the milestone).
 >
-> **Stage 5 (auditability): 23 release seal(s); 167 verification gates classified
+> **Stage 5 (auditability): 24 release seal(s); 169 verification gates classified
 > (0 UNVERIFIED under a shrink-only ceiling); TOR with 10 enforced rows;
 > gap analysis consolidated in proofs/DO330-GAP.md (reference-gated).**
 <!-- counts:generated:end -->

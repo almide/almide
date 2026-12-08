@@ -504,6 +504,7 @@ fn lower_function_all_impl(
     // reach them on this rung (#2739: `env.sleep_ms`, the http client) — the structural leg's
     // `EFFECT_BOUND` (almide-wasm cert_project.rs) already declares both for an effect fn.
     // Process joins with testing.assert_aborts's child run (#3792); EFFECT_BOUND holds PROC.
+    // Kv joins with the `kv` host ops (ADR-0020 §4); EFFECT_BOUND holds KV.
     let mut declared_caps = if func.is_effect {
         vec![
             crate::Capability::Stdout,
@@ -515,6 +516,7 @@ fn lower_function_all_impl(
             crate::Capability::Stdin,
             crate::Capability::Net,
             crate::Capability::Process,
+            crate::Capability::Kv,
         ]
     } else {
         Vec::new()

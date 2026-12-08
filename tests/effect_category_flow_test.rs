@@ -17,9 +17,10 @@ fn project(tag: &str, allow: Option<&str>, main: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-adr26-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
-    let permissions = allow.map(|a| format!("\n[permissions]\nallow = [{a}]\n")).unwrap_or_default();
-    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"effflow\"\nversion = \"0.1.0\"\n{permissions}"))
-        .expect("write manifest");
+    if let Some(a) = allow {
+        std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"effflow\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{a}]\n"))
+            .expect("write manifest");
+    }
     std::fs::write(dir.join("main.almd"), main).expect("write program");
     dir
 }
@@ -165,12 +166,12 @@ fn a_parameter_handed_to_list_map_is_transparent() {
 /// operation (D4). `almide check` and `check --effects` agree.
 #[test]
 fn permissions_refuse_the_runner_with_a_path_through_the_parameter() {
-    let dir = project("perm", Some("\"Env\""), RETURN);
+    let dir = project("perm", Some("\"IO.stdout\""), RETURN);
     for args in [&["check", "main.almd"][..], &["check", "--effects", "main.almd"][..]] {
         let (ok, stderr) = almide(&dir, args);
-        assert!(!ok, "`almide {}` admitted a file read under allow = [\"Env\"]:\n{stderr}", args.join(" "));
-        assert!(stderr.contains("capability violation in `main`"), "{stderr}");
-        assert!(!stderr.contains("capability violation in `make`"), "the builder runs nothing:\n{stderr}");
+        assert!(!ok, "`almide {}` admitted a file read under allow = [\"IO.stdout\"]:\n{stderr}", args.join(" "));
+        assert!(stderr.contains("capability violation") && stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
+        assert!(!stderr.lines().any(|l| l.trim_start().starts_with("path: make")), "the builder runs nothing:\n{stderr}");
         let path = stderr.lines().find(|l| l.trim_start().starts_with("path: main")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
         assert!(path.contains("main → use_it → f (arg 1 of use_it) → closure (line 3:"), "{path}");
         assert!(path.contains("in make) → fs.read_text (line 3:"), "{path}");
@@ -195,12 +196,12 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_path_names_the_parameter_when_the_value_is_not_known() {
-    let dir = project("stored", Some("\"Env\""), STORED_PARAM);
+    let dir = project("stored", Some("\"IO.stdout\""), STORED_PARAM);
     let (ok, stderr) = almide(&dir, &["check", "--effects", "main.almd"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!ok, "{stderr}");
-    assert!(stderr.contains("capability violation in `call_box`"), "{stderr}");
-    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: call_box")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
+    assert!(stderr.contains("capability violation") && stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
+    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: main → call_box")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
     assert!(path.contains("call_box → field `run` → f (arg 1 of wrap) → e.g. closure ("), "{path}");
 }
 
@@ -234,10 +235,11 @@ fn a_closure_in_a_list_a_tuple_or_an_option_is_charged_where_it_runs() {
     assert_eq!(line_of(&r, "call_pair"), "call_pair  → {FS.read} (effect fn)", "{r}");
     assert_eq!(line_of(&r, "pick"), "pick  → {} + whatever o (arg 1) does", "{r}");
     assert_eq!(line_of(&r, "main"), "main  → {FS.read, IO.stdout} (effect fn)", "{r}");
-    let dir = project("untracked-perm", Some("\"Env\""), UNTRACKED);
+    let through_the_list = "import fs\n\neffect fn run_all(hs: List[(String) -> String], p: String) -> List[String] = hs |> list.map((h) => h(p))\n\neffect fn main() -> Unit = {\n  println(list.join(run_all([(p: String) => fs.read_text(p) ?? \"\"], \"/etc/hosts\")!, \",\"))\n}\n";
+    let dir = project("untracked-perm", Some("\"IO.stdout\""), through_the_list);
     let (ok, stderr) = almide(&dir, &["check", "--effects", "main.almd"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!ok, "{stderr}");
-    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: run_all")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
+    let path = stderr.lines().find(|l| l.trim_start().starts_with("path: main → run_all")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
     assert!(path.contains("an untracked closure value → e.g. closure ("), "{path}");
 }

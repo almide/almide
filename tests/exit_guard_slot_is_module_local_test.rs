@@ -39,13 +39,13 @@ fn tools_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-fn scratch(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+fn scratch(name: &str, permissions: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue2374-{}", name));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("mkdir");
     std::fs::write(
         root.join("almide.toml"),
-        "[package]\nname = \"exitslot\"\nversion = \"0.1.0\"\n",
+        format!("[package]\nname = \"exitslot\"\nversion = \"0.1.0\"\n\n[permissions]\n{permissions}"),
     )
     .expect("write toml");
     for (file, body) in files {
@@ -85,6 +85,7 @@ fn a_module_level_exit_does_not_borrow_the_programs_var_table() {
     }
     let dir = scratch(
         "module-exit",
+        "allow = [\"IO.stdout\", \"IO.stderr\", \"Abort\"]\n",
         &[
             ("runner.almd", RUNNER),
             ("main.almd", "import self.runner\neffect fn main() -> Unit = runner.run(0)!\n"),
@@ -109,6 +110,7 @@ fn the_range_rule_still_holds_from_a_module() {
     }
     let dir = scratch(
         "module-exit-range",
+        "allow = [\"IO.stdout\", \"IO.stderr\", \"Env.read\", \"Abort\"]\nenv = []\n",
         &[
             ("runner.almd", RUNNER),
             (
@@ -172,6 +174,7 @@ fn an_in_range_literal_is_still_left_alone() {
     }
     let dir = scratch(
         "module-exit-literal",
+        "allow = [\"IO.stdout\", \"Abort\"]\n",
         &[
             (
                 "runner.almd",

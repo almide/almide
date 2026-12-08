@@ -110,6 +110,9 @@ pub(crate) enum Helper {
     /// `$split_byte(str, byte) -> i32` — `$split` for a separator that is
     /// one byte at compile time (#4612; value_helpers.rs).
     StringSplitByte,
+    /// `$move(dst, src, n)` — a byte window copy of 17..=128 bytes, in
+    /// 16-byte vectors (#5022; bytes_copy.rs). Returns nothing.
+    WindowMove,
     /// `$display_<ti>(block, cursor) -> cursor` — the runtime-recursive
     /// display of a RECURSIVE Named type (emit-time inlining follows the
     /// type shape and cycles are cut here; the body is Emitter-built in
@@ -371,6 +374,9 @@ pub(crate) struct FnWork {
     pub(crate) region_pure: crate::region::RegionPure,
     /// #3103: the globals each table fn can reach (global_reach.rs).
     pub(crate) global_reach: std::cell::RefCell<Vec<crate::global_reach::Reach>>,
+    /// #5004: the globals nothing writes after main's prelude — top-level
+    /// `let`s (program_tables.rs `frozen_globals`).
+    pub(crate) frozen_globals: std::collections::HashSet<crate::GVar>,
     /// Set once any region window was emitted (exports `__heap_high`).
     pub(crate) region_used: std::cell::Cell<bool>,
     /// #3041: the fuel meter's wall-clock reads (the deadline test of

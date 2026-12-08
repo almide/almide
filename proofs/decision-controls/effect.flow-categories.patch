@@ -1,14 +1,13 @@
-# Negative control of effect.flow-categories (proofs/decision-sites.toml): a call no rule answers for charges nothing again
+# Negative control of effect.flow-categories (proofs/decision-sites.toml): a call no rule answers for charges no category again
 # control_test: tests/decision_novel_test.rs::novel_an_unknown_callee_is_charged_every_category
 diff --git a/crates/almide-codegen/src/effect_flow/scan.rs b/crates/almide-codegen/src/effect_flow/scan.rs
 --- a/crates/almide-codegen/src/effect_flow/scan.rs
 +++ b/crates/almide-codegen/src/effect_flow/scan.rs
-@@ -290,7 +290,7 @@ impl Scan<'_, '_> {
-     /// The current performer runs a call no rule answers for (decision row
+@@ -295,7 +295,6 @@ impl Scan<'_, '_> {
      /// effect.flow-categories): every category, ⊤, as an `@extern`.
      fn perform_unknown(&mut self, label: String) {
--        self.perform(almide_ir::effect::unknown_call_effects(), format!("unclassified call {label}"));
-+        let _ = label;
+         let label = format!("unclassified call {label}");
+-        self.perform(almide_ir::effect::unknown_call_effects(), label.clone());
+         self.g.push(Edge::Const { to: self.performer, cats: super::graph::EVERY_NATIVE, sym: None, label: Some(label) });
+         self.sh.unknown.push(self.scope);
      }
- 
-     /// A protocol requirement `method` called through a type variable: the

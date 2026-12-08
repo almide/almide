@@ -106,7 +106,6 @@ pub fn stdlib_fn_reaches_category(module: &str, func: &str) -> bool {
 /// Does fn `name` of `prog`, a source of stdlib `module`, reach a floor host
 /// op, directly or through a fn of the same source or a stdlib call it
 /// names? A name it spells that resolves to nothing contributes nothing.
-#[cfg(test)]
 pub(crate) fn fn_reaches_host(prog: &Program, module: &str, name: &str) -> bool {
     let mut seen = HashSet::new();
     reaches_in(prog, module, name, &mut seen, Mode::HOST)

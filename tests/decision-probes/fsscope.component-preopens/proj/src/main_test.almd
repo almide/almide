@@ -1,5 +1,7 @@
 import fs
 
+fn at(p: String) -> String = p
+
 test "secret" {
-  assert_eq(fs.read_text("secret/b.txt") ?? "refused", "LEAKED\n")
+  assert_eq(fs.read_text(at("secret/b.txt")) ?? "refused", "LEAKED\n")
 }

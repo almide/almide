@@ -23,7 +23,7 @@ fn project(tag: &str, allow: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).expect("mkdir");
     std::fs::write(
         dir.join("almide.toml"),
-        format!("[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n"),
+        format!("[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nfs = {{ read = [\"notes.txt\"] }}\n"),
     )
     .expect("write manifest");
     std::fs::write(dir.join("main.almd"), READS_A_FILE).expect("write program");
@@ -72,13 +72,15 @@ fn log_is_not_a_capability() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The negative control: every name of the vocabulary passes, and the
-/// program is then judged against it as before.
+/// The negative control: every name of the vocabulary passes the name gate,
+/// and the program is then judged against it — a grant is exact (ADR-0041
+/// D14), so the names the program does not reach are refused as unused.
 #[test]
 fn every_valid_name_still_passes() {
     let dir = project("valid", "\"FS\", \"Net\", \"IO\", \"Env\", \"Time\", \"Rand\", \"Fan\", \"Abort\"");
     let (ok, stderr) = almide(&dir, &["check", "main.almd"]);
-    assert!(ok, "the parents and the parentless leaves were refused:\n{stderr}");
+    assert!(!stderr.contains("unknown capability"), "a name of the vocabulary was refused as unknown:\n{stderr}");
+    assert!(!ok && stderr.contains("[permissions] allows what the program does not reach"), "a grant wider than the reach was accepted:\n{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 
     // The leaves the program reaches, named one by one (ADR-0026 D2, #4155).
@@ -89,7 +91,7 @@ fn every_valid_name_still_passes() {
 
     // A valid manifest that does not grant FS still refuses the read — the
     // enforcement itself is unchanged.
-    let dir = project("valid-narrow", "\"Net\"");
+    let dir = project("valid-narrow", "\"IO.stdout\"");
     let (ok, stderr) = almide(&dir, &["check", "main.almd"]);
     assert!(!ok && stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
     assert!(!stderr.contains("unknown capability"), "{stderr}");
@@ -97,9 +99,9 @@ fn every_valid_name_still_passes() {
 
     // `proc` (#2589) lists commands, not capabilities: the name gate leaves
     // it alone.
-    let dir = project("valid-proc", "\"FS\", \"IO\"]\nproc = [\"git\", \"my-tool\"");
-    let (ok, stderr) = almide(&dir, &["check", "main.almd"]);
-    assert!(ok, "a proc list was judged as capability names:\n{stderr}");
+    let dir = project("valid-proc", "\"FS.read\", \"IO.stdout\"]\nproc = [\"git\", \"my-tool\"");
+    let (_, stderr) = almide(&dir, &["check", "main.almd"]);
+    assert!(!stderr.contains("unknown capability"), "a proc list was judged as capability names:\n{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -153,10 +155,10 @@ fn a_multi_line_allow_is_the_narrow_grant_it_spells() {
     assert!(stderr.contains("FS.read is not in [permissions].allow"), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 
-    // The same grant widened to FS and IO on their own lines admits it.
-    let dir = raw_project("narrow-io", "allow = [\n  \"Net\",\n  \"FS\",\n  \"IO\",\n]", READS_A_FILE);
+    // The grant the program reaches, each name on its own line, admits it.
+    let dir = raw_project("narrow-io", "allow = [\n  \"FS.read\",\n  \"IO.stdout\",\n]\nfs = { read = [\"notes.txt\"] }", READS_A_FILE);
     let (ok, stderr) = almide(&dir, &["check", "main.almd"]);
-    assert!(ok, "a multi-line grant naming IO refused the read:\n{stderr}");
+    assert!(ok, "a multi-line grant naming FS.read and IO.stdout refused the read:\n{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -181,7 +183,7 @@ fn an_unknown_name_in_a_multi_line_allow_is_refused_on_its_line() {
 /// static gate, `make` is refused by name.
 #[test]
 fn a_multi_line_proc_list_is_the_list_it_spells() {
-    let permissions = "allow = [\"Proc\", \"IO\"]\nproc = [\n  \"git\",  # version control\n  \"cargo\",\n]";
+    let permissions = "allow = [\"Proc\", \"IO.stdout\"]\nproc = [\n  \"git\",  # version control\n  \"cargo\",\n]";
     let listed = "import process\n\neffect fn main() -> Unit = {\n  let out = process.exec(\"git\", [\"--version\"])!\n  println(out)\n}\n";
     let dir = raw_project("proc-ok", permissions, listed);
     let (ok, stderr) = almide(&dir, &["check", "main.almd"]);
@@ -211,10 +213,10 @@ fn a_manifest_that_is_not_toml_is_refused_on_its_line() {
 /// #4101: an explicit `allow = []` allows NO capability. It used to read the
 /// same as an absent key, "every capability", so a manifest written to lock a
 /// program down granted it everything without a word. An absent key (or no
-/// `[permissions]` table) stays unchecked.
+/// `[permissions]` table) reads the same: nothing is allowed (ADR-0041 D12).
 #[test]
 fn an_explicit_empty_allow_denies_every_capability() {
-    let dir = project("empty-allow", "");
+    let dir = raw_project("empty-allow", "allow = []", READS_A_FILE);
     for args in [&["check", "main.almd"][..], &["check", "--effects", "main.almd"][..], &["build", "main.almd", "--target", "wasm", "-o", "out.wasm"][..], &["run", "main.almd"][..]] {
         let (ok, stderr) = almide(&dir, args);
         assert!(!ok, "`almide {}` ran a file read under allow = []:\n{stderr}", args.join(" "));
@@ -234,15 +236,21 @@ fn an_explicit_empty_allow_denies_every_capability() {
 }
 
 #[test]
-fn an_absent_allow_stays_unchecked() {
+fn an_absent_allow_grants_nothing() {
     for (tag, manifest) in [
         ("no-table", "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n"),
-        ("no-key", "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\nproc = []\n"),
+        ("no-key", "[package]\nname = \"permfx\"\nversion = \"0.1.0\"\n\n[permissions]\n"),
     ] {
         let dir = project(tag, "");
         std::fs::write(dir.join("almide.toml"), manifest).unwrap();
+        for args in [&["check", "main.almd"][..], &["build", "main.almd", "--target", "wasm", "-o", "out.wasm"][..], &["run", "main.almd"][..]] {
+            let (ok, stderr) = almide(&dir, args);
+            assert!(!ok, "{tag}: `almide {}` read a file under a manifest that allows nothing:\n{stderr}", args.join(" "));
+            assert!(stderr.contains("FS.read is not in [permissions].allow"), "{tag}: `almide {}`:\n{stderr}", args.join(" "));
+        }
+        std::fs::write(dir.join("main.almd"), "fn total() -> Int = 1 + 2\n\nfn main() -> Unit = {\n  let _ = total()\n}\n").unwrap();
         let (ok, stderr) = almide(&dir, &["check", "main.almd"]);
-        assert!(ok, "{tag}: an absent `allow` refused a file read:\n{stderr}");
+        assert!(ok, "{tag}: a program that performs nothing was refused:\n{stderr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

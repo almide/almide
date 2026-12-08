@@ -1,13 +1,7 @@
-//! `[permissions].allow` sees the categories the stdlib actually touches
-//! (#3246) and treats an `@extern` call as every category (#3245).
-//!
 //! Before: `random` was never `Rand`, `io` was nothing, `path` / `url` were
 //! `IO` / `Net`, and a plain-fn `@extern` counted as pure — so a project that
 //! denied `Rand` used randomness freely, and a foreign call reached the host
 //! with no category at all.
-//!
-//! Since #4155 the names are ADR-0026 D2's leaves and parents: `println` is
-//! `IO.stdout`, `io.read_line` `IO.stdin`, and ⊤ is all fourteen leaves.
 use std::path::Path;
 use std::process::Command;
 
@@ -15,9 +9,13 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-fn project(dir: &Path, allow: &[&str], main: &str) {
-    let allow = allow.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
-    let toml = format!("[package]\nname = \"perm\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n");
+fn list(names: &[&str]) -> String {
+    names.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ")
+}
+
+fn project(dir: &Path, allow: &[&str], native: Option<&[&str]>, main: &str) {
+    let native = native.map(|n| format!("native = [{}]\n", list(n))).unwrap_or_default();
+    let toml = format!("[package]\nname = \"perm\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{}]\n{native}", list(allow));
     std::fs::write(dir.join("almide.toml"), toml).unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("src/main.almd"), main).unwrap();
@@ -25,8 +23,12 @@ fn project(dir: &Path, allow: &[&str], main: &str) {
 
 /// `almide check` from the project root: `(passed, stderr+stdout)`.
 fn check(allow: &[&str], main: &str, extra: &[&str]) -> (bool, String) {
+    check_native(allow, None, main, extra)
+}
+
+fn check_native(allow: &[&str], native: Option<&[&str]>, main: &str, extra: &[&str]) -> (bool, String) {
     let dir = tempfile::tempdir().unwrap();
-    project(dir.path(), allow, main);
+    project(dir.path(), allow, native, main);
     let out = Command::new(almide())
         .current_dir(dir.path())
         .arg("check")
@@ -58,7 +60,7 @@ fn the_io_module_is_io() {
     assert!(!ok && text.contains("IO.stdin is not in [permissions].allow"), "{text}");
     let (ok, text) = check(&["IO.stdout"], STDIN, &[]);
     assert!(!ok && text.contains("IO.stdin is not in [permissions].allow"), "{text}");
-    let (ok, text) = check(&["IO"], STDIN, &[]);
+    let (ok, text) = check(&["IO.stdin", "IO.stdout"], STDIN, &[]);
     assert!(ok, "{text}");
 }
 
@@ -74,26 +76,32 @@ fn datetime_calendar_math_is_not_the_clock() {
     assert!(ok, "{text}");
 }
 
-const EVERY: [&str; 9] = ["FS", "Net", "IO", "Env", "Proc", "Time", "Rand", "Fan", "Abort"];
+const EVERY: [&str; 10] = ["FS", "Net", "IO", "Env", "Proc", "Time", "Rand", "Fan", "Abort", "KV"];
 
-/// ⊤ is every leaf: granting all but one is still a violation, and the
-/// missing one is named.
 #[test]
-fn a_plain_fn_extern_is_every_category() {
-    let (ok, text) = check(&EVERY[..8], EXTERN, &[]);
-    assert!(!ok && text.contains("Abort is not in [permissions].allow"), "{text}");
-    let (ok, text) = check(&["FS", "Net", "IO", "Env", "Time", "Rand", "Fan", "Abort"], EXTERN, &[]);
-    assert!(!ok && text.contains("Proc is not in [permissions].allow"), "{text}");
-    // Every leaf granted: the only remark is the warning that `Proc` comes
-    // with no command list.
+fn an_extern_fn_is_native_code_and_no_list_of_kinds_grants_it() {
     let (ok, text) = check(&EVERY, EXTERN, &[]);
-    assert!(ok && text.contains("warning: [permissions].allow grants `Proc`"), "{text}");
+    assert!(!ok && text.contains("the native code of this package is not in [permissions].native"), "{text}");
+    assert!(text.contains("path: main") && text.contains("@extern push"), "{text}");
+    assert!(text.contains("native = [\".\"]"), "{text}");
+    let (ok, text) = check_native(&[], Some(&["."]), EXTERN, &[]);
+    assert!(ok, "{text}");
+    let (ok, text) = check_native(&[], Some(&[]), EXTERN, &[]);
+    assert!(!ok && text.contains("is not in [permissions].native"), "{text}");
+}
+
+#[test]
+fn naming_native_code_does_not_widen_what_the_almide_code_may_do() {
+    let main = "@extern(rust, \"host\", \"push\")\nfn push(x: Int) -> Unit\n\nfn main() -> Unit = {\n  push(1)\n  println(\"x\")\n}\n";
+    let (ok, text) = check_native(&[], Some(&["."]), main, &[]);
+    assert!(!ok && text.contains("IO.stdout is not in [permissions].allow"), "{text}");
+    let (ok, text) = check_native(&["IO.stdout"], Some(&["."]), main, &[]);
+    assert!(ok, "{text}");
 }
 
 #[test]
 fn check_effects_reports_the_extern_and_its_caller() {
-    let (_, text) = check(&EVERY, EXTERN, &["--effects"]);
-    let top = "{FS.read, FS.write, Net.fetch, Net.listen, IO.stdin, IO.stdout, IO.stderr, Env.read, Env.write, Proc, Time, Rand, Fan, Abort}";
-    assert!(text.contains(&format!("push  → {top}")), "{text}");
-    assert!(text.contains(&format!("main  → {top}")), "{text}");
+    let (_, text) = check_native(&[], Some(&["."]), EXTERN, &["--effects"]);
+    assert!(text.contains("push  → {} + the native code of this package"), "{text}");
+    assert!(text.contains("main  → {} + the native code of this package"), "{text}");
 }

@@ -143,6 +143,58 @@ fn fn_arg_with_values(cx: &FnArgCx<'_>, env: &mut Env, (dps, dret): (&[DTy], &DT
     Some(closure)
 }
 
+/// `@instance_factory` (ADR-0020 §5.5, C-474): the statement that hands the
+/// runtime the served app's FACTORY for the call that follows — the adapter
+/// `closure` built again on a worker's thread, so each worker runs an
+/// instance of its own. `None` (the call is not served here) unless building
+/// it again there is the same app:
+///
+/// - the callback is a lambda this fn names, whose env is scalars: the
+///   factory holds its own copy of the env's words, in place of the env the
+///   adapter reads here (an app is instance-closed, E095, so it holds nothing
+///   of the calling fn but what those words copy);
+/// - a worker can give itself the program's slot-held top-level bindings
+///   ([`thread_slot_init`]).
+fn app_factory(cx: &FnArgCx<'_>, stem: &str, a: &CallArg, closure: &str) -> Option<String> {
+    let (CallArg::Handle(blk) | CallArg::Scalar(blk)) = a else { return None };
+    let slots = env_slots(cx, Some(cx.origins.get(blk)?))?;
+    let init = thread_slot_init(cx.user_fns)?;
+    if !closure.starts_with('|') {
+        return None;
+    }
+    // The adapter names its env `__env_<at>_<n>`; the factory's copy takes
+    // that name's place in the adapter's text.
+    let (held, own) = (format!("__env_{}_", cx.at), format!("__app_env_{}_", cx.at));
+    let n: String = closure.split(&held).nth(1)?.chars().take_while(char::is_ascii_digit).collect();
+    let closure = closure.replace(&held, &own);
+    Some(format!(
+        "let {own}{n}: [i64; {}] = [{}]; let __app_factory_{} = {stem}_factory_scope(move || {{ {init}Ok(std::rc::Rc::new(move {closure})) }});",
+        slots.len(),
+        slots.join(", "),
+        cx.at,
+    ))
+}
+
+/// What a worker thread runs before it builds its app, so the top-level
+/// bindings its handler reads exist on that thread: nothing when the program
+/// holds none in a slot, else the program's own `__mg_init`. A heap slot is a
+/// cell of the thread that stored it, so the worker's run fills the worker's;
+/// a scalar slot is the process's, and the run stores it again. That is the
+/// same value when nothing else ever stores one (an initializer calls no
+/// effect fn, E006). `None` when some fn stores a scalar slot — a top-level
+/// `var` the program assigns — which a worker's run would put back.
+fn thread_slot_init(user_fns: &BTreeMap<&str, &MirFunction>) -> Option<String> {
+    const INIT: &str = "__mg_init";
+    if !user_fns.contains_key(INIT) {
+        return Some(String::new());
+    }
+    let stores_a_slot = |f: &MirFunction| f.ops.iter().any(|op| matches!(op, Op::Prim { kind: crate::PrimKind::NativeSlotStore { .. }, .. }));
+    if user_fns.iter().any(|(name, f)| *name != INIT && stores_a_slot(f)) {
+        return None;
+    }
+    Some(format!("{}(); ", crate::render_native::mangle(INIT)))
+}
+
 /// The params a table-dispatched callback hands on owned: each heap value
 /// the runtime gives the adapter by value (not lent, not a lent `&str`).
 fn handed_positions(ps: &[NativeSigKind], bits: &[Lane], lent: &[bool], strs: &[bool]) -> Vec<bool> {

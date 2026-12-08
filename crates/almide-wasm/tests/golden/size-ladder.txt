@@ -3,17 +3,17 @@
 # shipped<TAB>rung<TAB>program; the last row is the ladder's total.
 325	T0 nothing	research/benchmark/perf/wasm-size/hello.almd
 543	T1 Int print	research/benchmark/perf/wasm-size/fibonacci.almd
-7437	T1 Int print	research/benchmark/perf/binarytrees/binarytrees.almd
-9353	T2 Float print	research/benchmark/perf/spectralnorm/spectralnorm.almd
-6325	T3 String	research/benchmark/perf/strchurn/strchurn.almd
-6048	T3 String	research/benchmark/perf/strbuild/strbuild_append.almd
-13977	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
-18631	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
-18962	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
-11895	T5 Map	research/benchmark/perf/mapbuild/mapbuild.almd
-12843	T5 Map	research/benchmark/perf/wordfreq/wordfreq.almd
-12446	T5 Map	research/benchmark/perf/wordfreq/wordfreq_group.almd
-43132	T6 JSON	research/benchmark/perf/decode/decode.almd
-37043	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
-43225	T7 regex	spec/wasm_cross/regex_engine.almd
-242185	Σ	total
+7435	T1 Int print	research/benchmark/perf/binarytrees/binarytrees.almd
+9368	T2 Float print	research/benchmark/perf/spectralnorm/spectralnorm.almd
+6323	T3 String	research/benchmark/perf/strchurn/strchurn.almd
+6046	T3 String	research/benchmark/perf/strbuild/strbuild_append.almd
+13959	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
+18629	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
+18960	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
+11893	T5 Map	research/benchmark/perf/mapbuild/mapbuild.almd
+12841	T5 Map	research/benchmark/perf/wordfreq/wordfreq.almd
+12444	T5 Map	research/benchmark/perf/wordfreq/wordfreq_group.almd
+43122	T6 JSON	research/benchmark/perf/decode/decode.almd
+37033	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
+43217	T7 regex	spec/wasm_cross/regex_engine.almd
+242138	Σ	total

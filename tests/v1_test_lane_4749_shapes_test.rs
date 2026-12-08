@@ -162,7 +162,7 @@ test "the same, with a propagating call in the branch" {
 ];
 
 fn write_project(dir: &Path) {
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::create_dir_all(dir.join("tests")).unwrap();
     for (name, src) in [("lib.almd", LIB), ("own.almd", OWN), ("load.almd", LOAD), ("main.almd", MAIN)] {
@@ -449,7 +449,7 @@ test "assert_eq over lists of results and nested heap literals (#4806)" {
 #[test]
 fn shapes_5_and_6_pass_on_the_native_test_lane_and_on_wasm() {
     let dir = tempfile::tempdir().expect("scratch");
-    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"shapes56\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"shapes56\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::create_dir_all(dir.path().join("tests")).unwrap();
     std::fs::write(dir.path().join("src/wf.almd"), WF).unwrap();

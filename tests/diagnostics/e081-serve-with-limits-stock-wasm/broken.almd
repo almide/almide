@@ -1,0 +1,15 @@
+// `http.serve_with_limits` on `--target wasm`: the stock artifact of a server
+// is a wasi:http handler whose host owns the address, the admission and the
+// timeout, and the build takes that shape from `http.serve(port, app)` alone
+// (C-375). A `ServeLimits` is not carried there yet, so the stock build route
+// refuses the call at check time (E081) instead of building a server that
+// drops the limits it was given.
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, http.path(req))
+
+effect fn main() -> Unit = http.serve_with_limits(
+  8080,
+  hello,
+  { ...http.serve_limits(), host: "127.0.0.1" },
+)!

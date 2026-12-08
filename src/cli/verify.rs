@@ -82,9 +82,25 @@ fn delegate(verifier: &Path, args: &[String]) -> i32 {
 /// `project::manifest_for_entry`; #4830: it read `./almide.toml`), when the
 /// key is written — the same manifest `almide check` enforces; it makes the
 /// caps witness able to reject. An explicit `allow = []` grants nothing (#4101).
+/// A module that judges file places itself (a stock module's own lists, a
+/// dependency's lists) asks whether a name on the path is a link, and that
+/// read joins the list ([`super::place_guard::wasm_judge_grants`]): it is the
+/// compiler's code, as the test runner is, and the program's own calls were
+/// already held to the manifest by the front gate. Read after the build, on
+/// the thread that lowered the program.
 fn manifest_allow(file: &str) -> Option<Vec<String>> {
     // #4829: a manifest that does not parse is refused, never "no allow".
-    crate::project::permissions_project_for(file).and_then(|p| p.permissions)
+    let proj = crate::project::permissions_project_for(file)?;
+    let mut allow = proj.permissions;
+    if super::run_kind_of_entry(file) == super::RunKind::Tests {
+        allow.extend(proj.test_allow.unwrap_or_default());
+    }
+    for grant in super::place_guard::wasm_judge_grants() {
+        if !allow.contains(&grant) {
+            allow.push(grant);
+        }
+    }
+    Some(allow)
 }
 
 /// What the bundle is pinned to: the shipped file, if one is named or
@@ -178,13 +194,15 @@ pub(super) fn certified(file: &str, make: impl FnOnce() -> Result<(Vec<u8>, Vec<
 }
 
 /// The grants the test runner's own calls need (#4836): its abort-site
-/// selector reads how the run was launched (`Env.read`) and a site's child
+/// selector reads how the run was launched (`Env.read`), a site's child
 /// run starts a fresh instance (`Proc`) — the `testing` host ops the
-/// compiler's runner `main` makes, not the program's. The program's own
-/// calls were already held to `[permissions]` by the front gate.
-/// `the_test_runner_grants_cover_the_testing_host_ops` ties this to the
-/// host-op table.
-pub(super) const TEST_RUNNER_GRANTS: &[&str] = &["Env.read", "Proc"];
+/// compiler's runner `main` makes, not the program's — and the runner
+/// prints each test's name (`IO.stdout`). The program's own calls were
+/// already held to `[permissions]` by the front gate, which judges the
+/// program before the runner is added to it.
+/// `the_test_runner_grants_cover_what_the_runner_does` ties this to the
+/// host-op table and to what `println` reaches.
+pub(super) const TEST_RUNNER_GRANTS: &[&str] = &["Env.read", "Proc", "IO.stdout"];
 
 /// [`certified`] for a test lane's module: the runner's grants
 /// ([`TEST_RUNNER_GRANTS`]) join the manifest's allow when it has one.
@@ -477,13 +495,16 @@ pub fn cmd_verify(args: &[String]) -> i32 {
 #[cfg(test)]
 mod runner_grant_tests {
     /// The runner's grants cover every capability a `testing` host op
-    /// reaches, and nothing a non-`testing` op needs beyond them.
+    /// reaches and the one its `println` of a test's name reaches, and
+    /// nothing beyond them.
     #[test]
-    fn the_test_runner_grants_cover_the_testing_host_ops() {
+    fn the_test_runner_grants_cover_what_the_runner_does() {
         let granted = almide_mir::certificate::manifest_caps(&super::TEST_RUNNER_GRANTS.iter().map(|g| g.to_string()).collect::<Vec<_>>());
         let testing: Vec<_> = almide_mir::host_ops::HOST_OPS.iter().filter(|o| o.module == "testing").collect();
         assert!(!testing.is_empty(), "no testing host op in the table");
-        let mut needed = Vec::new();
+        let report: Vec<String> = almide::ir::effect::builtin_call_effects("println").expect("println is a builtin").iter().map(|e| e.name().to_string()).collect();
+        let mut needed = almide_mir::certificate::manifest_caps(&report);
+        assert!(!needed.is_empty() && needed.iter().all(|c| granted.contains(c)), "the runner's report reaches {needed:?}, which its grants {granted:?} do not cover");
         for o in testing {
             for c in o.caps {
                 assert!(granted.contains(c), "testing.{} reaches {c:?}, which the runner grants do not cover", o.func);

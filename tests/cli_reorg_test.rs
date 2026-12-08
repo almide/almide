@@ -31,7 +31,7 @@ fn write(path: PathBuf, body: &str) {
 
 /// A tiny project: a library entry with one test, in `dir`.
 fn project(dir: &Path) {
-    write(dir.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(dir.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(
         dir.join("src/main.almd"),
         "fn double(x: Int) -> Int = x * 2\n\neffect fn main() -> Unit = println(int.to_string(double(2)))\n\ntest \"double\" {\n  assert(double(2) == 4)\n}\n",

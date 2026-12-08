@@ -401,6 +401,9 @@ fn dependency_chain(len: usize) -> PathBuf {
         if i + 1 < len {
             manifest.push_str(&format!("\n[dependencies]\np{} = {{ path = \"../p{}\" }}\n", i + 1, i + 1));
         }
+        if i == 0 {
+            manifest.push_str("\n[permissions]\nallow = [\"IO.stdout\"]\n");
+        }
         std::fs::write(dir.join("almide.toml"), manifest).unwrap();
         let src = if i == 0 {
             "import p1\n\neffect fn main() -> Unit = println(p1.name())\n".to_string()

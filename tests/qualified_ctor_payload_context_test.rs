@@ -96,7 +96,7 @@ fn write(root: &Path, files: &[(&str, String)]) {
 fn qualified_ctor_payload_types_its_arguments_in_a_package_module() {
     let root = tempfile::tempdir().unwrap();
     write(root.path(), &[
-        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n".to_string()),
+        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n".to_string()),
         ("app/src/tree.almd", TYPES.to_string()),
         ("app/src/main.almd", main_src("import self.tree as tree", "tree")),
     ]);
@@ -109,7 +109,7 @@ fn qualified_ctor_payload_types_its_arguments_in_a_dependency() {
     write(root.path(), &[
         ("shapes/almide.toml", "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\n".to_string()),
         ("shapes/src/mod.almd", TYPES.to_string()),
-        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshapes = { path = \"../shapes\" }\n".to_string()),
+        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshapes = { path = \"../shapes\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n".to_string()),
         ("app/src/main.almd", main_src("import shapes", "shapes")),
     ]);
     assert_checks_and_agrees(&root.path().join("app"));
@@ -122,7 +122,7 @@ fn bare_ctor_payload_still_types_its_arguments() {
     let root = tempfile::tempdir().unwrap();
     let body = BODY.replace("M.", "");
     write(root.path(), &[
-        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n".to_string()),
+        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n".to_string()),
         ("app/src/main.almd", format!("{}\neffect fn main() -> Unit = {{\n{}}}\n", TYPES, body)),
     ]);
     assert_checks_and_agrees(&root.path().join("app"));
@@ -135,7 +135,7 @@ fn bare_ctor_payload_still_types_its_arguments() {
 fn qualified_ctor_wrong_payload_is_one_e005_per_argument() {
     let root = tempfile::tempdir().unwrap();
     write(root.path(), &[
-        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n".to_string()),
+        ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n".to_string()),
         ("app/src/tree.almd", TYPES.to_string()),
         ("app/src/main.almd", "import self.tree as tree\n\neffect fn main() -> Unit = {\n  println(int.to_string(tree.count(tree.Node(1, []))))\n}\n".to_string()),
     ]);

@@ -1,0 +1,6 @@
+import kv
+
+effect fn main() -> Unit = {
+  let stores = ["a", "b"] |> list.map(kv.store)
+  println("${list.len(stores)}")
+}

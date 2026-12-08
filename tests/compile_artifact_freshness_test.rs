@@ -35,7 +35,7 @@ fn contains(hay: &[u8], needle: &str) -> bool {
 fn a_version_bump_alone_rewrites_the_artifact_and_an_unchanged_build_does_not() {
     let dir = std::env::temp_dir().join(format!("almide-issue3096-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    write(dir.join("almide.toml"), "[package]\nname = \"lib3096\"\nversion = \"0.1.0\"\n");
+    write(dir.join("almide.toml"), "[package]\nname = \"lib3096\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(dir.join("src/mod.almd"), "fn add(a: Int, b: Int) -> Int = a + b\n");
 
     let (_, first) = compile(&dir);
@@ -47,7 +47,7 @@ fn a_version_bump_alone_rewrites_the_artifact_and_an_unchanged_build_does_not() 
     assert_eq!(first, again);
 
     // Only the package version changes; the module source is untouched.
-    write(dir.join("almide.toml"), "[package]\nname = \"lib3096\"\nversion = \"0.2.0\"\n");
+    write(dir.join("almide.toml"), "[package]\nname = \"lib3096\"\nversion = \"0.2.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     let (stderr, bumped) = compile(&dir);
     assert!(!stderr.contains("is up to date"), "a version bump was reported up to date\n{stderr}");
     assert!(contains(&bumped, "\"version\":\"0.2.0\""), "the artifact kept the old version");

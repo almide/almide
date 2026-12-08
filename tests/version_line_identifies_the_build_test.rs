@@ -115,7 +115,7 @@ fn the_package_version_pin_still_matches_a_dev_build() {
     std::fs::create_dir_all(dir.join("src")).expect("mkdir");
     std::fs::write(
         dir.join("almide.toml"),
-        format!("[package]\nname = \"pinned\"\nversion = \"0.1.0\"\nalmide = \"{version}\"\n"),
+        format!("[package]\nname = \"pinned\"\nversion = \"0.1.0\"\nalmide = \"{version}\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
     )
     .expect("write almide.toml");
     std::fs::write(dir.join("src/main.almd"), "fn main() -> Unit = println(\"ok\")\n")

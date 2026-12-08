@@ -1,6 +1,6 @@
 # ALS — 実行時規範（Runtime）
 
-> Last updated: 2026-10-26
+> Last updated: 2026-12-07
 
 プログラム実行の観測規範（エラー終了・文字列補間の表示形・並行コンビネータ）。
 参照方法は [strings.md](strings.md) 冒頭と同じ。
@@ -144,9 +144,13 @@ dialect epoch 14 でパッケージ almide/llm に移った（C-270）。
 テスト: `spec/stdlib/http_call_test.almd`、`spec/embedded_cross/http_call_handle_errs.almd`
 
 `http.serve(port, handler)` は埋め込み wasm レーン（`almide run --target wasm`）でも
-native と同じ意味で動く。1 回の実行のすべての要求を 1 つのインスタンスが、受理順に
-1 件ずつ処理する。main は 1 回だけ走り、native と同じく `http.serve` を呼ぶ。
-ホストは `0.0.0.0:<port>` に bind し、解析済みの要求を 1 件ずつゲストに渡す。
+native と同じ答えを返す。埋め込みレーンでは、1 回の実行のすべての要求を 1 つの
+インスタンスが、受理順に 1 件ずつ処理し、ホストは解析済みの要求を 1 件ずつゲストに
+渡す。native では、ハンドラは最大 `max_in_flight` 件の要求について同時に走り、
+ワーカーのスレッドごとにアプリのインスタンスを 1 つ持つ（下の「同時に処理する要求と
+出力」、C-474）。1 件の要求への答えはどちらでも同じで、同時に処理中の要求が
+答えられる順序と時間は規定しない。main は 1 回だけ走り、どちらのレーンでも
+`http.serve` を呼ぶ。ホストは `0.0.0.0:<port>` に bind する。
 `serve` の前の main の効果は 1 回だけ起こる。`serve` に渡すアプリはインスタンスに
 閉じている（main の局所変数を読まない。almide/almide#2698）。したがって main が
 `serve` の前に計算した値については何も規定せず、アプリを評価するインスタンスの数は
@@ -179,17 +183,18 @@ err を返さない型なので、呼び出し側の `!` は何もしない（�
 記録に含まない）。stdout は端末なら書き込みごとに、それ以外は行を終える書き込みごとに flush する（C-162）。
 ソケットホストでは、シグナルはサーバーの出力を失わせずに止める（almide/almide#2692）。`http.serve` が
 動いている間に最初の SIGTERM か SIGINT（Windows では Ctrl-C か Ctrl-Break）が届くと、
-ホストは受理をやめ（まだ受理していない接続は答えずに閉じる）、処理中の要求を最後まで
-処理して答え、stdout を flush し、`http.serve` から戻る。したがって後続の文が走り、
-終了コードは main のものになる。二つ目のシグナル（この後始末の間でも、`serve` が
-戻った後でもよい）、または要求タイムアウト（30 秒）を過ぎても後始末が待っている
+ホストは受理をやめ（まだ受理していない接続は答えずに閉じる）、処理中の要求をすべて
+最後まで処理して答え、stdout を flush し、`http.serve` から戻る。したがって後続の
+文が走り、終了コードは main のものになる。二つ目のシグナル（この後始末の間でも、
+`serve` が戻った後でもよい）、または要求タイムアウト（`http.serve` は 30 秒、
+`http.serve_with_limits` は `request_timeout_ms`）を過ぎても後始末が待っている
 ことは、stdout を flush して終了コード 1 で終わらせ、処理中の要求には答えない。
+stdout はプロセス全体で 1 つのバッファなので、どのワーカーが書いた行もこの flush で
+ストリームに出る。
 ここで述べた serve の停止は 128+シグナル番号では終わらない。
 一般の `process.exit` の範囲と preview-1 の制限は ALS-R9 / C-350 を参照。
 対象外: HTTP のフレーミングと接続の再利用（ホストが決める）。その他のシグナル。
-native の Windows では、強制停止は stdout を flush せずに終了コード 1 で終わる。
-stdout のバッファには serve しているスレッドしか触れず、stdout がプロセス全体で
-一つのバッファになる（almide/almide の ADR-0020 §5.5）まではそうなる。標準の成果物（`almide build --target wasm`）は待ち受けソケットを持たない。
+標準の成果物（`almide build --target wasm`）は待ち受けソケットを持たない。
 serve 形のプログラムは `wasi:http/handler@0.3.0` を export するコンポーネントになり、
 その形は次の段落（C-375）が記述する。それ以外の `http.serve` に届くプログラムは、
 標準の成果物では check 時にもビルド時にも拒否される（E081。どちらも
@@ -203,6 +208,90 @@ stderr の記録を比べ、使用中のポートで起動して中断を比べ�
 SIGTERM を 1 回送ると、その要求に答え、`http.serve` の後に main が書く行まで
 すべての行をファイルに残し、終了コード 0 で終わる。止まった要求の最中に SIGTERM を
 2 回送ると、停止前に書いたすべての行を残して終了コード 1 で終わる）
+
+**同時に処理する要求と出力**（C-474、almide/almide#2665）。native では、
+`http.serve` と `http.serve_with_limits` はハンドラを最大 `max_in_flight` 件
+（`http.serve` は 64 件）の要求について同時に走らせる。ワーカーのスレッドは
+それぞれ、`serve` に渡した式を自分で 1 回評価して、アプリのインスタンスを持つ。
+そのため、眠っているハンドラや計算中のハンドラは、そのあいだに届いた要求を
+待たせない。`/slow` で 2 秒眠るサーバーに `/slow` を送り、0.3 秒後に `/fast` を
+送ると、`/fast` の答えが先に返る。埋め込みレーンではハンドラは 1 件ずつ走るので、
+後から来た要求は前の要求を待つ。答えは同じで、違うのは時間だけである。
+
+アプリはインスタンスに閉じていて `var` に届かない（E095、E008）ので、インスタンスが
+いくつあるかは観測できない。要求どうしが共有できるのは `kv` の置き場に置いた値で、
+その `update`・`incr`・`take` は不可分である（ALS-R10）。同時に処理中の 64 件の
+要求がそれぞれ `kv.incr(s, k, 1)` を呼ぶと、どちらのレーンでも値は 64 になる。
+
+出力には次の規則がある。
+
+- `print`・`println`・`eprint`・`eprintln` の 1 回の呼び出しが書くバイト列は、
+  途切れずにストリームへ届く。ほかの要求の出力が 1 行の途中に割り込むことはない。
+- 1 件の要求が書く行は、プログラムの順序を保つ。
+- 同時に処理中の別々の要求が書く行どうしの順序は規定しない。
+- stdout はプロセス全体で 1 つのバッファである。どのワーカーが書いた行も、
+  `http.serve` が戻るまでに、また実行が終わるまでに（強制停止を含む）ストリームへ出る。
+
+ハンドラの中の `random.*` は、ワーカーごとに違う種から始まる。2 つのワーカーが
+同じ乱数列を引くことはない（乱数は再現性を約束しない）。
+
+対象外: どのワーカーがどの要求を処理するか、同時に処理中の要求が答えられる順序、
+上の `/slow` と `/fast` の例より細かい時間、export ホスト（並行度はホストの設定。
+C-375）。
+テスト: `spec/serve_cross/http_serve_concurrent.almd`（終了しないサーバー fixture
+で、汎用ランナーは実行しない。実装側のドライバ `tests/http_serve_concurrent_test.rs`
+が native と埋め込みレーンで起動し、要求を同時に送る。native で `/slow` の最中に
+送った `/fast` が先に返ること、同時の 64 件の `/hit` のあとカウンタが 64 であること、
+同時の `/log/<tag>` が書いた行がどれも途中で切れず、tag ごとに順序を保つこと、
+同時の 2 件の `/rand` が違う数を返すことを確かめる）
+
+**上限と待ち受けアドレス**（C-475、almide/almide#2829）。
+`http.serve_with_limits(port, app, limits)` は、`ServeLimits` の値のもとで
+`http.serve(port, app)` と同じように serve する。
+
+```almide
+import http
+
+effect fn handle(req: HttpRequest) -> HttpResponse = http.response(200, "ok")
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), host: "127.0.0.1", max_body_bytes: 65536 }
+  http.serve_with_limits(8080, (req) => handle(req)!, limits)!
+}
+```
+
+| 項目 | 意味 | `http.serve_limits()` の値 |
+|---|---|---|
+| `max_in_flight` | 受理してまだ閉じていない接続の上限。native では同時に走るハンドラの上限でもある。それを超える接続は待ち受けソケットのバックログで待つ | 64 |
+| `request_timeout_ms` | 受理から数える。そのあいだに読み終わらない要求は `503`。ハンドラがそれより遅く答えると、その答えは `503` に置き換わる | 30000 |
+| `max_body_bytes` | 本文がこれより長い要求（`Content-Length` の宣言でも chunked でも）は `413`。ハンドラは呼ばれない | 1048576 |
+| `host` | 待ち受けるアドレス。IPv4 か IPv6 のアドレスをそのまま書く | `"0.0.0.0"` |
+
+- `http.serve(port, app)` は `http.serve_with_limits(port, app, http.serve_limits())`
+  と同じである。待ち受けは `0.0.0.0:<port>` のままである。
+- `host` が `"127.0.0.1"` なら、同じ機械からしか届かない。名前の解決はしない。
+  アドレスでない `host` は bind の失敗と同じ扱いで、何も serve する前に、stderr に
+  `Error: bind failed: the host is not an IP address: <引用した host>` を書いて
+  終了コード 1 で終わる。
+- `max_in_flight` と `request_timeout_ms` は 1 未満なら 1、`max_body_bytes` は
+  負なら 0 として扱う。
+- 要求の頭部の締め切りは、10 秒と `request_timeout_ms` の短いほうである（C-389）。
+  停止のシグナルのあとの後始末も `request_timeout_ms` まで待つ。
+- `serve` に渡すアプリは `http.serve` と同じくインスタンスに閉じている（E095、
+  E008）。`limits` は main が 1 回計算するふつうの値である。
+- native と埋め込みレーンは同じ答えを返す。埋め込みレーンではハンドラは 1 件ずつ
+  走る。
+
+対象外: `503` が出る正確な瞬間（スケジューラのゆとりの範囲）、
+`http.serve_with_limits` を呼ぶプログラムの標準 wasm ビルド、export ホスト
+（アドレス・受理・タイムアウトはホストの設定）。
+テスト: `spec/serve_cross/http_serve_with_limits.almd`（終了しないサーバー fixture
+で、汎用ランナーは実行しない。実装側のドライバ
+`tests/http_serve_with_limits_test.rs` が上限を引数で渡して native と埋め込み
+レーンで起動する。`max_body_bytes` が 16 のとき 17 バイトの本文が `413` で
+ハンドラの行が出ないこと、`request_timeout_ms` が 500 のとき 1.5 秒眠る `/nap` が
+`503` になること、`host` が `127.0.0.1` のとき loopback 以外のアドレスからは
+届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）
 
 serve の形のプログラム（`main` の本体がちょうど 1 つの `http.serve(port, app)`
 呼び出しで、その前には `port` だけが読む `let` しか置かない）を
@@ -399,3 +488,599 @@ effect fn main() -> Unit = process.exit(256)
 `tests/diagnostics/e084-exit-code-domain/fixed.almd`,
 `tests/exit_literal_check_test.rs`。
 Contracts: C-350, C-351。
+
+## ALS-R10 キー・バリューの置き場（kv）
+
+`kv` は、1 件の要求より長く残る状態を置く場所である（ADR-0020 §4）。置き場は
+名前の付いた、String のキーから String の値への対応で、プロセス（埋め込み
+ホストでは 1 回の実行）が終わるまで残る。`import kv` が要る。
+
+```almide
+import kv
+
+let counts = kv.store("counts")
+
+effect fn main() -> Unit = {
+  println("${kv.incr(counts, "hits", 1)!}")
+}
+```
+
+`kv.store(name)` は置き場の handle を返す。副作用が無いので最上位の `let` に
+置ける。同じパッケージの中で同じ名前を渡した handle は同じ置き場を指す。名前が
+違えば別の置き場で、同じ置き場の違うキーは互いに影響しない。
+
+読み書きの関数はどれも `effect fn` で、native・埋め込みホスト
+（`almide run --target wasm`）・参照評価器で同じ値を返す。
+
+| 関数 | 返す値 |
+|---|---|
+| `kv.get(s, key)` | キーの値を `some(v)` で返す。値の無いキーは `none`。空文字列は値であり、`some("")` になる |
+| `kv.set(s, key, value)` | 値を置く。すでに値があれば置き換える |
+| `kv.delete(s, key)` | キーを消す。値の無いキーには何もしない |
+| `kv.take(s, key)` | キーを消し、消す前の値を `get` と同じ形で返す |
+| `kv.update(s, key, f)` | いまの値（無ければ `none`）に `f` を 1 回だけ適用する。`f` が `some(v)` を返せば `v` を置き、`none` を返せばキーを消す。返すのは `f` の結果 |
+| `kv.incr(s, key, delta)` | キーの値を Int として読み、`delta` を足した数を 10 進で置いて、その数を返す。値の無いキーは 0 として扱う |
+
+空文字列はキーとしても使える。
+
+`kv.incr` は、置いてある値が Int として読めないとき
+`kv.incr: the stored value is not an Int` の err、足した結果が Int に収まらない
+とき `kv.incr: the sum does not fit in an Int` の err を返す。どちらの場合も値は
+そのまま残る。Int として読めるかどうかは `int.parse` と同じである。
+
+`update`・`incr`・`take` は 1 つのキーについて不可分である。あるキーへの
+`update` が値を読んでから書くまでのあいだ、同じキーへのほかの書き込みは待つ。
+同じキーに `kv.incr(s, key, 1)` を N 回、同時に呼んでも、最後の値は N になる。
+`get` は待たずに、その時点で置いてある値を返す。`f` は副作用の無い関数で
+ある（`kv.update` の引数は `effect` でない関数の型を持つ）。
+
+`test` ブロックは、どの置き場も空の状態で始まる。あるブロックの書き込みは
+ほかのブロックから見えない。
+
+`almide build --target wasm` が作る stock の成果物では、置き場を読み書きする
+関数（上の 6 つと ALS-R14 の 5 つ）を使えない。その呼び出しに届くプログラムは
+`almide check --target wasm` と `almide build --target wasm` が **E081** で
+断る。メッセージは関数の名前を挙げ（`kv.incr` なら
+`` `kv.incr` is not available on --target wasm ``）、理由として
+ADR-0020 §4.4 を示す。成果物は作らない。
+
+要求をまたいで値を保ち、同時の書き込みを不可分に扱う置き場を持つ stock の
+ホストがまだ無い。要求のたびに 0 へ戻るカウンタや、更新を失う成果物を黙って
+作らないための拒否である。同じプログラムは native と
+`almide run --target wasm` で動く。
+
+テスト: `spec/embedded_cross/kv_store.almd`, `spec/stdlib/kv_test.almd`,
+`tests/diagnostics/e081-kv-stock-wasm/broken.almd`,
+`tests/diagnostics/e081-kv-stock-wasm/fixed.almd`。
+Contracts: C-467, C-472, C-473。
+
+## ALS-R11 置き場の上限と期限
+
+置き場への書き込みは、通ってきた handle が持つ上限を必ず受ける。上限は
+`KvLimits` の 6 つの Int である。
+
+| 項目 | 意味 | `kv.limits()` の値 |
+|---|---|---|
+| `max_keys` | 置き場が持てるキーの数 | 65536 |
+| `max_key_bytes` | 1 つのキーの長さ（UTF-8 のバイト数） | 1024 |
+| `max_value_bytes` | 1 つの値の長さ（UTF-8 のバイト数） | 1048576 |
+| `max_bytes` | すべてのキーと値のバイト数の合計 | 67108864 |
+| `ttl_ms` | 書き込んでから値が残る時間（ミリ秒）。0 は消すまで残る | 0 |
+| `max_update_ms` | 1 回の更新がキーを持っていられる時間（ミリ秒） | 30000 |
+
+`kv.store(name)` の handle は `kv.limits()` の上限を持つ。
+`kv.store_with_limits(name, limits)` は渡した上限を持つ handle を返す。
+
+```almide
+import kv
+
+let sessions = kv.store_with_limits("sessions", { ...kv.limits(), ttl_ms: 1800000 })
+```
+
+上限を超える書き込みは err を返し、**何も変えない**。キーは書き込みの前の値
+（値が無かったなら無いまま）を保つ。err の文面は次の 4 つに固定で、置き場の
+名前・キー・値を含まない。判定はこの順に行う。
+
+| 条件 | err の文面 |
+|---|---|
+| キーが `max_key_bytes` より長い | `kv: the key is longer than the store's max_key_bytes` |
+| 値が `max_value_bytes` より長い | `kv: the value is longer than the store's max_value_bytes` |
+| 書いたあとのキーの数が `max_keys` を超える | `kv: the store is full (max_keys)` |
+| 書いたあとのバイト数の合計が `max_bytes` を超える | `kv: the store is full (max_bytes)` |
+
+- すでに値のあるキーの置き換えは、キーの数を増やさない。バイト数は置き換えた
+  あとの値で数える。
+- `set`・`update`・`incr` は同じ上限を受ける。`update` と `incr` が上限で
+  断られたとき、キーの値は呼び出しの前のままである。
+- `update`・`incr`・`take` は、キーが `max_key_bytes` より長いとき、値を読む
+  前に 1 行目の err を返す（`update` の `f` は呼ばれない）。
+- `get` と `delete` は上限を受けない。どの書き込みも通らない長さのキーには、
+  値の無いキーと同じ答え（`none`、何もしない）を返す。
+- 値の無いキーへの `update`・`incr`・`take` は、終わるまでそのキーを持つ。
+  置き場がこの形で持てるキーは `max_keys` 個までである。その数だけ持たれていて、
+  どれも `max_update_ms` を過ぎていないとき、もう 1 つは値を読む前に 3 行目の
+  err を返す。`max_update_ms` を過ぎたものは、場所を空けるために捨てる。
+  終わらない `update` が、上限の数えないものを置き場に残すことはない。
+- 負の上限は 0 として扱う。何も入らない置き場になる。
+- 上限は handle のものである。同じ置き場を指す 2 つの handle が違う上限を
+  持つとき、書き込みは通ってきた handle の上限で判定する。
+
+`ttl_ms` が 1 以上の handle を通して書いた値は、その書き込みから `ttl_ms`
+ミリ秒を過ぎると無いものになる。`get` は `none` を返し、`update` の `f` は
+`none` を受け取る。期限の切れた値はキーの数にもバイト数にも数えない。値を
+書き直すと期限は書き直した時点から数え直す。`ttl_ms` が 0 以下の handle を
+通して書いた値に期限は無い。
+
+テスト: `spec/embedded_cross/kv_limits.almd`。
+Contracts: C-468。
+
+## ALS-R12 置き場の名前と持ち主
+
+`kv.store`・`kv.store_with_limits`・`kv.secrets`・`kv.secrets_with_limits` の
+名前の引数は**文字列リテラル**でなければならない。使える文字は英数字と
+`_`・`-`・`.` で、長さは 1〜64 文字である。計算した名前、条件を満たさない
+リテラルは **E123** で拒否する。したがってプログラムが持つ置き場は、ソースに
+書いてある名前の分だけである。
+
+```almide check-fail=E123
+import kv
+effect fn open(name: String) -> Unit = {
+  let s = kv.store(name)
+  println("${kv.get(s, "k")!}")
+}
+effect fn main() -> Unit = {
+  open("counts")!
+}
+```
+
+これらの関数を値として名前で渡すこと、パイプの右辺に置くことも E123 である
+（名前のリテラルが呼び出しの場所に書かれないため）。
+
+置き場は、その名前を書いたパッケージのものである。同じリテラルを 2 つの
+パッケージが書くと、2 つの別の置き場になる。アプリケーション自身のモジュールは
+すべて 1 つのパッケージである。
+
+handle（`KvStore`・`KvSecrets`）は不透明である。`kv` モジュールの外では、
+フィールドを読むことも、フィールドに代入することも（直接でも、`mut` の引数でも、
+長いパスの先でも）、レコードとして組み立てることもできない（E033）。
+したがって、あるパッケージの置き場をほかのパッケージが使えるのは、handle を
+引数として渡されたときだけである。`kv` が作っていない handle は存在しない。
+
+テスト: `tests/diagnostics/e123-store-name-computed/broken.almd`,
+`tests/diagnostics/e123-store-name-computed/fixed.almd`,
+`tests/diagnostics/e123-store-name-shape/broken.almd`,
+`tests/diagnostics/e123-store-name-shape/fixed.almd`,
+`tests/diagnostics/e123-store-named-as-value/broken.almd`,
+`tests/diagnostics/e123-store-named-as-value/fixed.almd`,
+`tests/diagnostics/e033-store-handle-built-outside-kv/broken.almd`,
+`tests/diagnostics/e033-store-handle-built-outside-kv/fixed.almd`,
+`tests/diagnostics/e033-store-handle-field-assigned-outside-kv/broken.almd`,
+`tests/diagnostics/e033-store-handle-field-assigned-outside-kv/fixed.almd`。
+Contracts: C-469。
+
+## ALS-R13 読んだキーの上書き
+
+`kv.set`・`kv.delete`（と `kv.set_secret`・`kv.delete_secret`）は、値を読まずに
+キーを書く。1 つの関数の本体の中で、同じ置き場・同じキーへの `kv.get`
+（`kv.get_secret`）のあとにこれらを呼び、しかも読んだ値をプログラムが
+**手元に残している**とき、checker は書き込みを **E124** で拒否する。読んでから
+書くまでのあいだにほかの要求が値を変えていると、その変更が失われるからである。
+
+読んだ値を手元に残すとは、次のどれかである。
+
+- 読み取りが書き込みの引数の中にある（`kv.set(s, k, f(kv.get(s, k)!))`）。
+- 読んだ値を名前に束縛している（`let`・`var`・代入の右辺）。
+- 読み取りが条件の中にある（`if`・`match`・`guard`・`while`）。
+
+```almide check-fail=E124
+import kv
+let counts = kv.store("counts")
+effect fn main() -> Unit = {
+  let n = int.parse(kv.get(counts, "hits")! ?? "0") ?? 0
+  kv.set(counts, "hits", int.to_string(n + 1))!
+}
+```
+
+- 表示・assert・関数の引数として使うだけの読み取りは、手元に残した値では
+  ない。`kv.set` → `assert_eq(kv.get(…)!, …)` → `kv.set` と続くテストは通る。
+- 同じ `if` や `match` の別の腕にある読み取りと書き込みは、同じ実行では
+  続けて起こらない。E124 にならない。
+- 置き場とキーが同じかどうかは、引数の書かれ方で判定する（名前、リテラル、
+  フィールド、それらの文字列補間と関数呼び出し）。
+- メソッドの形（`s.get(k)`）とパイプの形（`s |> kv.get(k)`）も、`kv.get(s, k)`
+  と同じに読む。
+- `kv.update`・`kv.incr`・`kv.take` は自分で値を読むので、対象でない。
+
+拒否されるプログラムには、同時に呼ばれても正しい書き方がある。
+
+| したいこと | 書き方 |
+|---|---|
+| いまの値から次の値を決める | `kv.update(s, k, (cur) => …)` |
+| 数える | `kv.incr(s, k, n)` |
+| 読んで消す | `kv.take(s, k)` |
+| 無いときだけ置く | `kv.update(s, k, (cur) => some(cur ?? v))` |
+
+テスト: `tests/diagnostics/e124-read-then-set/broken.almd`,
+`tests/diagnostics/e124-read-then-set/fixed.almd`,
+`tests/diagnostics/e124-read-then-delete/broken.almd`,
+`tests/diagnostics/e124-read-then-delete/fixed.almd`,
+`tests/diagnostics/e124-read-in-condition-then-set/broken.almd`,
+`tests/diagnostics/e124-read-in-condition-then-set/fixed.almd`,
+`spec/embedded_cross/kv_store.almd`。
+Contracts: C-470。
+
+## ALS-R14 秘密の値の置き場
+
+`kv.secrets(name)` と `kv.secrets_with_limits(name, limits)` は、値が
+`Secret[String]` である置き場の handle（`KvSecrets`）を返す。
+
+| 関数 | 違い |
+|---|---|
+| `kv.get_secret(s, key)` | `Secret[String]?` を返す |
+| `kv.set_secret(s, key, value)` | `value` は `Secret[String]` |
+| `kv.delete_secret(s, key)` | — |
+| `kv.take_secret(s, key)` | `Secret[String]?` を返す |
+| `kv.update_secret(s, key, f)` | `f` は `Secret[String]?` を受けて `Secret[String]?` を返す |
+
+答えは ALS-R10 の同名の関数と同じで、上限と期限は ALS-R11 と同じである。
+`incr` に当たる関数は無い。
+
+- 取り出した値は `Secret` なので `Secret(***)` と表示され、中身は
+  `secret.reveal` でだけ読める。
+- `KvSecrets` は `KvStore` と別の型である。`kv.get` に `KvSecrets` を渡す
+  プログラムは型が合わない。
+- `kv.secrets("tokens")` と `kv.store("tokens")` は別の置き場である。片方への
+  書き込みはもう片方から見えない。
+
+テスト: `spec/embedded_cross/kv_secrets.almd`,
+`tests/diagnostics/e033-secret-store-through-plain-get/broken.almd`,
+`tests/diagnostics/e033-secret-store-through-plain-get/fixed.almd`。
+Contracts: C-471。
+
+## ALS-R15 依存パッケージごとの許可
+
+`almide.toml` の `[permissions]` の `allow` は、アプリケーション自身のコードが
+届いてよい効果のカテゴリを並べる。この許可は依存パッケージに引き継がれない。
+依存パッケージが届いてよいカテゴリは、パッケージごとのテーブル
+`[permissions.of.<パッケージ>]` に書く。テーブルの無い依存パッケージは、どの
+カテゴリにも届けない。
+
+```toml
+[permissions]
+allow = ["IO.stdout", "Time"]
+
+[permissions.of.clock]
+allow = ["Time"]
+```
+
+判定するのは、プログラムが `main`、エクスポートした関数、最上位の `let` から
+届くコードである。どこからも届かない関数に許可は要らない。関数を値として
+取り出した場所（引数に渡す、リストに入れる）は、その関数に届いた場所である。
+
+- 依存パッケージのコードが届くカテゴリは、そのパッケージのテーブルの `allow` に
+  入っていなければならない。アプリケーションの `allow` にも入っていなければ
+  ならない。
+- `[permissions]` を書いていないプロジェクトでも、依存パッケージは同じように
+  判定する。そのプロジェクトは自分のコードにも何も許可していない（ALS-R22）。
+- ほかの依存パッケージを通して届くカテゴリは、間に立つパッケージにも数える。
+- 依存パッケージの依存パッケージも、ビルドするプロジェクトの `almide.toml` が
+  許可する。上のパッケージのテーブルから下へは引き継がれない。テーブルの名前は、
+  ルートの `[dependencies]` に書いた名前、git の取得元、ルートから見た
+  ディレクトリ（`[permissions.of."../clock"]`）のどれかである。ルートの
+  `[dependencies]` に無いパッケージは、パッケージ名では指せない。
+- パッケージは解決した場所で区別する。アプリケーションと同じ名前を名乗る
+  依存パッケージは、その依存パッケージとして判定する。
+- 依存パッケージが書いたクロージャは、どこで呼ばれてもそのパッケージに数える。
+  アプリケーションが渡したクロージャは、アプリケーションに数える。
+- ネイティブコード（`@extern` など）は、それを持ち込むパッケージを `native` に
+  書いて許可する。依存パッケージの最上位の `let` が届くものも判定する。
+
+拒否は `almide check`、`almide check --json`、`almide run`（native と wasm）、
+`almide build` で同じであり、何も実行する前に出る。アプリケーションに 1 件、
+依存パッケージごとに 1 件で、足りないカテゴリごとに 1 行と、そこへ届く経路を
+1 本示し、最後に、直したあとのテーブルを全部の行で示す。
+
+```text
+error: capability violation: dependency `clock` reaches what <almide.toml のパス> does not grant it
+  Time is not in [permissions.of.clock].allow
+  path: clock.stamp → datetime.now
+```
+
+アプリケーション自身の拒否は `error: capability violation: the program reaches
+what [permissions] does not allow` で始まり、行は
+`<カテゴリ> is not in [permissions].allow` である。ほかの依存パッケージを通して
+入ったパッケージの見出しは ``dependency `clock` (required by another dependency)``
+で始まる。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-476。
+
+## ALS-R16 テストだけが届くものの許可
+
+テストだけが届くカテゴリと場所は `[permissions.test]` に書く。キーは
+`[permissions]` と同じである。テストの実行（`almide test`、native と wasm）は、
+`[permissions]` に `[permissions.test]` を足したものに対して判定する。
+`almide run` と `almide build` は `[permissions.test]` を読まない。
+
+```toml
+[permissions]
+allow = ["IO.stdout"]
+
+[permissions.test]
+allow = ["Time"]
+```
+
+- テストだけが届くカテゴリがどちらにも無いとき、`almide check` と `almide test`
+  は `Time is not in [permissions].allow or [permissions.test].allow (only tests reach it)`
+  で拒否し、`[permissions.test]` の行を示す。
+- プログラムが `main` から届くカテゴリは、`[permissions.test]` にあっても
+  `[permissions]` の `allow` に無ければ拒否する。`_test.almd` という名前の
+  ファイルを `almide run` や `almide build` に渡しても、プログラムとして判定する。
+- `[permissions.test]` の場所のリスト（ALS-R18）は、テストの実行でだけ
+  `[permissions]` のリストに足される。`almide run` では、そこにだけ書いた場所は
+  リストの外である。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-477。
+
+## ALS-R17 許可を書くコマンド
+
+`almide grant` は、`almide check` と同じ判定をして、拒否が示したとおりに
+`almide.toml` を書き直す。足りない行は足し、使われていない行は消す（ALS-R23）。
+`almide grant --dry-run` は書き直す内容を表示するだけで、ファイルを変えない。
+`almide check`・`almide build`・`almide run` は `almide.toml` を書き換えない。
+
+- 書くのは末端のカテゴリ（`Time`、`Env.read`）で、親のカテゴリ（`Env`、`FS`）と
+  `"*"` は書かない。すでにあるリストには足す。末端のどれかに届いていない親の
+  カテゴリは消して、届いている末端を書く（`IO.stdout` と `Time` だけに届く
+  プログラムの `allow = ["IO"]` は `allow = ["IO.stdout", "Time"]` になる）。
+- 依存パッケージの行は `[permissions.of.<パッケージ>]` に、テストだけが届くものは
+  `[permissions.test]` に書く。プログラムのファイルとテストのファイルが同じ
+  カテゴリに届くときは `[permissions]` にだけ書き、`[permissions.test]` には
+  何も書かない。
+- 場所は、ソースに文字列リテラルで書いてあるものを書く。
+- 書いたあとは `almide check`・`almide run`・`almide test` が通る。もう一度
+  実行すると `Nothing to grant` と表示し、ファイルは変わらない。
+- 依存パッケージが実行時に決める場所は、そのパッケージ自身の `almide.toml` の
+  `[permissions]` が同じ種類の場所を並べていれば、それを提案する。出力は
+  ``as stated by `<パッケージ>` in its own almide.toml`` と示すので、ソースから
+  読んだ場所ではないことが分かる。そのリストが `"*"` を含むときは提案しない。
+  行は人が書くものとして残し
+  （`[permissions.of.<パッケージ>] net is yours to finish`）、コマンドは 0 以外で
+  終わる。
+
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`。
+Contracts: C-478。
+
+## ALS-R18 許可の場所
+
+場所を持つカテゴリは、場所のリストと一緒に許可する。リストを書かずに許可すると
+拒否する（``[permissions] grants a kind that has a place and writes no `env` ``）。
+「すべての場所」は `"*"` と書く。
+
+| キー | カテゴリ | 1 つの項目 |
+|---|---|---|
+| `fs` | `FS.read`・`FS.write` | ディレクトリまたはファイル。`fs = [..]` は読み書きの両方、`fs = { read = [..], write = [..] }` は片方ずつ |
+| `net` | `Net.fetch` | `ホスト` または `ホスト:ポート` |
+| `env` | `Env.read`・`Env.write` | 環境変数の名前 |
+| `proc` | `Proc` | コマンド |
+| `kv` | `KV` | 置き場の名前（ALS-R20） |
+
+```toml
+[permissions]
+allow = ["IO.stdout", "FS.read", "Env.read"]
+fs    = { read = ["./data"] }
+env   = ["HOME"]
+```
+
+**呼び出しに書いた場所。** 場所が文字列リテラルのとき、ビルドが判定する。
+拒否は `almide check`・`almide check --json`・`almide run`（native と wasm）・
+`almide build` で同じである。
+
+```text
+fs.read_text("secret.txt") (line 4): `secret.txt` is not in [permissions] fs.read
+env.get("AWS_SECRET_ACCESS_KEY") (line 5): `AWS_SECRET_ACCESS_KEY` is not in [permissions] env
+```
+
+リストは、呼び出しを書いたパッケージのリスト（`[permissions.of.<パッケージ>]`）、
+次にアプリケーションのリストの順に判定する。依存パッケージのリストに無ければ
+`… is not in [permissions.of.conf] env`、アプリケーションのリストに無ければ
+`… is not in [permissions] env` である。
+
+**実行時に決まる場所。** 場所が実行時に決まるとき、使う場所でプログラムが
+判定する。native と埋め込みの wasm ホストで同じ答えになる。拒否は、その
+呼び出し自身の失敗として返る。`Result` を返す呼び出しは `err`、`Option` を
+返す呼び出しは `none`、`Bool` を返す呼び出しは `false` である。
+
+- **環境変数。** リストに無い名前は、設定されていないものとして読める。
+  `env.get` は `none` を返し、`env.vars()` はリストにある名前だけを返す。
+  `env.set` は ``err("env.set(\"NAME\"): `NAME` is not in [permissions] env")`` を
+  返す。依存パッケージは、自分のリストにある名前だけを読める。
+- **ホスト。** `http` の呼び出しと `net.tcp_connect` は、相手のホストとポートを
+  判定してから接続する。リストに無い相手には何も送らない。拒否は
+  ``http.get("<URL>"): `<ホスト>:<ポート>` is not in [permissions] net`` である。
+  URL は `scheme://host[:port]` の形で読み、ポートが無ければスキームの既定
+  （`http` は 80、`https` は 443）である。ユーザー部（`@` の前）を持つ URL は
+  拒否する（`the url is not one [permissions] net can read`）。
+- **パス。** パスは、行き着く先で判定する（C-393）。読むだけのディレクトリへの
+  書き込みは `fs: "<パス>" is outside [permissions] fs.write`、書くだけの
+  ディレクトリからの読み取りは `… fs.read`、どのリストにも無いパスは
+  `fs: "<パス>" is outside [permissions] fs` である。`copy` は元を読み、先に
+  書く。`rename`・`remove`・`mkdir_p` は書き込みである。`remove` と
+  `remove_all` は、消す相手がディレクトリかどうかを書き込みとして調べる。
+  書くだけのディレクトリの中に作ったディレクトリは消せる。同じパスの
+  `fs.exists` と `fs.is_dir` は読み取りであり、`false` を返す。
+- **依存パッケージのパス。** 依存パッケージのリストは、パスの文字列で判定し、
+  そのあとアプリケーションのリストを上のとおり判定する。リストに無いパスは
+  `… is not in [permissions.of.<パッケージ>] fs.read`（書き込みは `fs.write`）で
+  ある。名前のあとに `..` があるパスと、リストにあるディレクトリ以下で
+  シンボリックリンクを通るパスは拒否する。この判定はシンボリックリンクか
+  どうかを調べる。その読み取りは、どの `allow` にも数えない（ALS-R23）。
+
+テスト: `tests/package_grants_test.rs`、`tests/fs_scope_test.rs`、
+`tests/permission_table_attack_test.rs`。
+Contracts: C-479, C-480。
+
+## ALS-R19 場所の例外
+
+`[permissions.except]` は、リストが許可していても拒否する場所を並べる。キーは
+`fs`・`net`・`env` である。例外は許可より優先する。
+
+```toml
+[permissions]
+allow = ["IO.stdout", "Net.fetch", "FS.read"]
+net   = ["*"]
+fs    = { read = ["."] }
+
+[permissions.except]
+net = ["169.254.169.254"]
+fs  = [".env"]
+```
+
+- リテラルの場所はビルドが拒否する
+  （``fs.read_text(".env") (line 4): `.env` is excepted by [permissions.except]``）。
+- 実行時に決まる場所は使う場所で拒否し、文面は
+  `… is excepted by [permissions.except] <キー>` を含む。
+- **ホスト。** 例外は、名前が解決されたアドレスで判定する。接続するのは判定した
+  アドレスだけである。`127.0.0.1` を例外にすると、`localhost`、
+  `::ffff:127.0.0.1`、`0.0.0.0`、`2130706433`、`127.1` のどの綴りでも届かない。
+  プロキシ（`HTTP_PROXY` など）を通る要求は、ホストの例外を書いたプロジェクトでは
+  拒否し、プロキシには何も送らない
+  （`… [permissions.except] net cannot be held on this route`）。
+- **パス。** 例外は、パスが行き着く先で判定する。シンボリックリンクや `..` を
+  通っても、例外の場所に行き着く読み書きは拒否する。例外の場所を含む
+  ディレクトリの `rename` と `remove_all` も拒否する。`fs.exists` は `false` を
+  返し、`fs.glob` は例外のディレクトリの中を並べない。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-481。
+
+## ALS-R20 置き場の一覧
+
+`KV` を許可するパッケージは、`kv` に、自分のソースが名前を書いた置き場
+（ALS-R12）をちょうど並べる。
+
+```toml
+[permissions]
+allow = ["IO.stdout", "KV"]
+kv    = ["sessions"]
+```
+
+| 書いたもの | 拒否 |
+|---|---|
+| `kv` が無い | ``[permissions] grants KV and writes no `kv` `` |
+| ソースにある名前がリストに無い（`kv = []` を含む） | `` `sessions` is not in [permissions] kv `` |
+| リストにある名前がソースに無い | ``[permissions] kv lists `audit`, which this package does not name`` |
+| `kv = ["*"]` | ``[permissions] kv holds `*` `` |
+
+依存パッケージの置き場は `[permissions.of.<パッケージ>]` の `kv` に並べる。
+アプリケーションの `kv` は、アプリケーション自身の置き場だけを並べる。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-482。
+
+## ALS-R21 ほかのホスト向けに作った wasm モジュールの場所
+
+`almide build --target wasm` が作るモジュールは、場所のリストを自分の中に持ち、
+場所を自分で判定する。ファイルシステム全体を渡すランタイム
+（`wasmtime run --dir=/`）の上でも、リストの外には届かない。
+
+- 環境変数は、リストに無い名前を設定されていないものとして読む（ALS-R18）。
+- パスは文字列で判定する。相対の場所は、モジュールを実行したディレクトリから
+  読む。相対パスは相対の場所と、絶対パスは絶対の場所と比べる。リストに無い
+  パスは ``<呼び出し>("<パス>"): `<パス>` is not in [permissions] fs.read``
+  （書き込みは `fs.write`）である。名前のあとに `..` があるパス
+  （``holds a `..` after a name``）と、シンボリックリンクを通るパス
+  （`passes the link`）は拒否する。
+- この判定はシンボリックリンクかどうかを調べる。その読み取りは `allow` に
+  数えない（ALS-R23）。書き込みだけをするプロジェクト
+  （`allow = ["FS.write"]`）もこのビルドが通り、プログラム自身のコードの
+  読み取りは `FS.read is not in [permissions].allow` で拒否する。
+- `[permissions.except]` に `fs` か `net` を書いたプロジェクトは、このビルドを
+  拒否する（`[permissions.except] fs and net cannot be carried into a wasm module
+  built for another host`）。モジュールは書き出されない。
+
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`。
+Contracts: C-483。
+
+## ALS-R22 `[permissions]` を書かないプロジェクト
+
+`almide.toml` のあるプロジェクトは、`[permissions]` の `allow` に書いた
+カテゴリだけに届ける。`[permissions]` が無いとき、`allow` のキーが無いときは、
+`allow = []` と同じで、何も許可していない。アプリケーション自身のコードにも、
+依存パッケージ（ALS-R15）にも同じである。
+
+```toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]
+```
+
+- `println` は `IO.stdout` である。1 行出力するだけのプログラムも、`allow` に
+  `IO.stdout` が無ければ `IO.stdout is not in [permissions].allow` で拒否する。
+  拒否は `almide check`、`almide check --json`、`almide run`（native と wasm）、
+  `almide build` で同じであり、何も実行する前に出る。
+- 拒否の最後に、直したあとのテーブルを示す。`almide grant` はそれを書く
+  （ALS-R17）。
+- どのカテゴリにも届かないプログラムは、テーブルが無くても通る。
+- `almide.toml` が自分の場所にも上のディレクトリにも無い 1 つのファイルは、
+  判定しない。
+
+テスト: `tests/package_grants_test.rs`。
+Contracts: C-484。
+
+## ALS-R23 許可は届くものとちょうど同じ
+
+テーブルの `allow` に並べるカテゴリは、そのテーブルの相手が届くカテゴリと
+ちょうど同じである。届くのに書いていないカテゴリは拒否する（ALS-R15、ALS-R16、
+ALS-R22）。書いてあるのに届かないカテゴリも拒否し、消す行を示す。
+
+```text
+error: capability violation: [permissions] allows what the program does not reach
+  Net.fetch is in [permissions].allow and nothing the program reaches uses it: a grant lists exactly what is reached, so remove it
+  [permissions] `net` lists places and no kind that has them is granted: a place list goes with its kind, so remove it
+```
+
+- `[permissions]` の `allow` は、プログラムが届くカテゴリとちょうど同じである。
+  テストだけが届くカテゴリは `… and only tests reach it` で拒否し、
+  `[permissions.test]` へ移す形を示す。場所のリストも一緒に移す。
+- `[permissions.of.<パッケージ>]` の `allow` は、プログラムとテストがその
+  パッケージの中で届くカテゴリとちょうど同じである。届かないカテゴリは
+  ``<カテゴリ> is in [permissions.of.<パッケージ>].allow and nothing the program or its tests reach in `<パッケージ>` uses it``
+  で拒否する。依存パッケージが届くものを減らしたときも、その行を消すまで
+  拒否する。プログラムのどのパッケージも指さないテーブルは
+  `names no package of this program` で拒否する。
+- `[permissions.test]` の `allow` は、テストが `[permissions]` の先で届く
+  カテゴリとちょうど同じである。どのテストも届かないカテゴリは
+  `… and no test reaches it` で、プログラムが届いていて `[permissions]` の
+  `allow` にもあるカテゴリは
+  `… and [permissions].allow holds it for the program` で拒否する。
+- 親のカテゴリ（`IO`、`FS`、`Net`、`Env`）は、末端のどれかに届いていなければ
+  拒否する。
+- 場所のリスト（ALS-R18）の項目は、使われているかどうかを判定しない。場所は
+  実行時に決まることがあるからである。カテゴリを許可していない場所のリストは、
+  カテゴリと一緒に拒否する。
+- プログラムの実行（`almide check`・`almide run`・`almide build`）は
+  `[permissions]` と `[permissions.of.<パッケージ>]` を判定し、テストの実行は
+  `[permissions.test]` を判定する。プログラムは、テストのために書いた許可を
+  判定しない。
+- 1 つのプロジェクトに入口が複数あるとき（`main` のあるファイル、テストのある
+  ファイル）、どの入口も届かないカテゴリだけを拒否する。
+- `native` のリストは、この判定の対象にしない。
+- ツールチェーンが足すコードが届くカテゴリは、どの `allow` にも数えない。
+  テストの実行でテストの名前を出力するランナー（`IO.stdout`）と、場所の判定が
+  シンボリックリンクかどうかを調べる読み取り（`FS.read`、ALS-R18、ALS-R21）が
+  それである。どのカテゴリにも届かないテストは、テーブルが無くても native と
+  wasm で通る。自分で出力するテストは
+  `IO.stdout is not in [permissions].allow or [permissions.test].allow` で
+  拒否する。書き込みだけをするプログラムは `allow = ["FS.write"]` で native と
+  wasm の両方で動く。
+
+拒否の最後に示すテーブルは、直したあとの全部の行である。`almide grant` は
+そのとおりに書き直す（ALS-R17）。
+
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`。
+Contracts: C-485。

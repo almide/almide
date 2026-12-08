@@ -275,6 +275,7 @@ fn compile_in_child(batch: &[crate::compile_driver::PlannedTestFile], scratch: &
 /// "prefixes":[…]}` with the Rust in FILE, or `{"ok":false,"message":…,
 /// "culprits":[…]}`.
 pub fn cmd_test_run_compile(out: &str, cache: Option<&str>, files: &[String]) {
+    super::mark_test_run();
     crate::resolve::parse_cache::enable();
     let batch: Vec<crate::compile_driver::PlannedTestFile> = files
         .iter()

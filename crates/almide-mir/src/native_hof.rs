@@ -98,6 +98,10 @@ pub(crate) struct Hof {
     /// the last reader of that argument hands it over instead of the
     /// borrowing body copying it into its result.
     owned: Option<(usize, String)>,
+    /// The `@instance_factory` declaration (ADR-0020 §5.5): the serving param
+    /// and the stem of the runtime's hooks. The call hands the runtime a
+    /// factory that builds that argument again on a worker's thread.
+    factory: Option<(usize, String)>,
 }
 
 include!("native_hof_decl_types.rs");

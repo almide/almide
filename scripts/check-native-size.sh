@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-# NATIVE BINARY SIZE RATCHET (#2092).
-#
-# `almide build --release` of a program that touches the heap links the
-# precompiled runtime rlib with a bare rustc (the fast path in
-# src/cli/cargo_build.rs). Cargo strips debug info from a release binary by
-# default; a bare rustc does not, so std's DWARF rode along and every such
-# binary shipped at ~2.0 MB where the code was ~0.4 MB — while hello (built
-# through cargo) stayed at 0.37 MB, so nothing that measured hello saw it.
-#
-# What it checks, per program in PROGRAMS (all heap-using):
-#   1. the release binary carries no `.debug_*` section, and
-#   2. its size stays under scripts/native-size-baseline.txt + BUDGET_PCT.
-# A size below 80% of the baseline also fails: a shrink that large is a build
-# that lost something until proven otherwise. A deliberate change (a runtime
-# that grew or shrank on purpose) rewrites the baseline in the SAME change:
-#   NATIVE_SIZE_WRITE_BASELINE=1 scripts/check-native-size.sh
-#
-# Linux x86_64 only: the baseline is bytes of an ELF built by the toolchain
-# CI's perf job installs. Elsewhere the script says so and exits 0.
 set -euo pipefail
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"

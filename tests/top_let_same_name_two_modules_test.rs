@@ -14,7 +14,7 @@ fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("scratch");
     let p = dir.path();
     std::fs::create_dir_all(p.join("src")).expect("src");
-    std::fs::write(p.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(p.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("manifest");
     std::fs::write(p.join("src/m0.almd"), "fn apply1(f: () -> Int, x: Int) -> Int = f() + x\nlet cell = apply1\n").expect("m0");
     std::fs::write(p.join("src/m1.almd"), "let cell = matrix.zeros(2, 3)\n").expect("m1");
     std::fs::write(

@@ -23,7 +23,7 @@ fn package(tag: &str, main: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-proto-qual-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"pq\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(dir.join("almide.toml"), "[package]\nname = \"pq\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dir.join("src/ports.almd"), PORTS).unwrap();
     std::fs::write(dir.join("src/main.almd"), main).unwrap();
     dir

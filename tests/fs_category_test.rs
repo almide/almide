@@ -9,14 +9,12 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn project(dir: &Path, allow: &str, program: &str) {
-    std::fs::write(
-        dir.join("almide.toml"),
-        format!("[package]\nname = \"fscat\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n"),
-    )
-    .unwrap();
+fn project(dir: &Path, permissions: &str, program: &str) {
+    std::fs::write(dir.join("almide.toml"), format!("[package]\nname = \"fscat\"\nversion = \"0.1.0\"\n\n[permissions]\n{permissions}")).unwrap();
     std::fs::write(dir.join("main.almd"), program).unwrap();
 }
+
+const WRITES_A_FILE: &str = "allow = [\"FS.write\", \"IO.stdout\"]\nfs = { write = [\"*\"] }\n";
 
 /// `ALMIDE_CONTROL_BIN` points the assertions at another build (the negative
 /// control: a compiler whose unix calls carry only `Net` passes them not).
@@ -45,7 +43,7 @@ const TEMP_DIR: &str = "import fs\neffect fn main() -> Unit = println(\"tmp=${fs
 fn a_call_that_reaches_a_file_needs_its_fs_leaf_on_every_route() {
     for (program, leaf) in [(LISTENS, "FS.write"), (CONNECTS, "FS.read"), (SHM, "FS.write")] {
         let td = tempfile::TempDir::new().unwrap();
-        project(td.path(), "\"Net\", \"IO\"", program);
+        project(td.path(), "allow = [\"Net\", \"IO\"]\nnet = [\"*\"]\n", program);
         for args in ROUTES {
             let o = almide(td.path(), args);
             let t = text(&o);
@@ -57,7 +55,7 @@ fn a_call_that_reaches_a_file_needs_its_fs_leaf_on_every_route() {
     }
     // fs.temp_dir reads the environment: `Env.read`, not `FS.read`.
     let td = tempfile::TempDir::new().unwrap();
-    project(td.path(), "\"FS\", \"IO\"", TEMP_DIR);
+    project(td.path(), "allow = [\"FS\", \"IO\"]\nfs = [\"*\"]\n", TEMP_DIR);
     for args in ROUTES {
         let o = almide(td.path(), args);
         let t = text(&o);
@@ -69,13 +67,15 @@ fn a_call_that_reaches_a_file_needs_its_fs_leaf_on_every_route() {
 /// the ones that touch nothing outside the project run on both legs.
 #[test]
 fn the_granted_leaf_admits_the_same_calls_on_both_legs() {
-    for program in [LISTENS, CONNECTS, SHM] {
+    let listens = "allow = [\"Net.listen\", \"FS.write\", \"IO.stdout\"]\nfs = { write = [\"*\"] }\n";
+    let connects = "allow = [\"Net.fetch\", \"FS.read\", \"IO.stdout\"]\nfs = { read = [\"*\"] }\nnet = []\n";
+    for (program, permissions) in [(LISTENS, listens), (CONNECTS, connects), (SHM, WRITES_A_FILE)] {
         let td = tempfile::TempDir::new().unwrap();
-        project(td.path(), "\"Net\", \"FS\", \"IO\"", program);
+        project(td.path(), permissions, program);
         let o = almide(td.path(), &["check", "main.almd"]);
         assert!(o.status.success(), "{program}\n{}", text(&o));
     }
-    for (program, allow, want) in [(SHM, "\"FS.write\", \"IO\"", "touched-4825"), (TEMP_DIR, "\"Env.read\", \"IO\"", "tmp=true")] {
+    for (program, allow, want) in [(SHM, WRITES_A_FILE, "touched-4825"), (TEMP_DIR, "allow = [\"Env.read\", \"IO.stdout\"]\nenv = [\"*\"]\n", "tmp=true")] {
         let td = tempfile::TempDir::new().unwrap();
         project(td.path(), allow, program);
         for args in [&["run", "main.almd"][..], &["run", "main.almd", "--target", "wasm"]] {

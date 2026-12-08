@@ -1,0 +1,10 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+nat = { path = "../nat" }
+
+[permissions]
+allow = ["IO.stdout"]
+native = ["nat"]

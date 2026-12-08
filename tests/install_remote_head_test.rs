@@ -42,7 +42,7 @@ fn git(repo: &Path, args: &[&str]) {
 
 fn commit_version(repo: &Path, version: &str) {
     std::fs::create_dir_all(repo.join("src")).expect("mkdir");
-    std::fs::write(repo.join("almide.toml"), "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n").expect("write");
+    std::fs::write(repo.join("almide.toml"), "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("write");
     std::fs::write(
         repo.join("src").join("main.almd"),
         format!("effect fn main() -> Unit = println(\"{version}\")\n"),

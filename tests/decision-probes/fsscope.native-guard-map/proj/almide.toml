@@ -3,4 +3,5 @@ name = "fsprobe"
 version = "0.1.0"
 
 [permissions]
-fs = ["./data"]
+allow = ["FS.read", "IO.stdout"]
+fs = { read = ["./data"] }

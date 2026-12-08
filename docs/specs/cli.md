@@ -1,6 +1,6 @@
 # CLI Specification
 
-> Last updated: 2026-11-07
+> Last updated: 2026-12-07
 
 ## Overview
 
@@ -18,7 +18,7 @@ lists the commands in four groups (#4590):
 | Group | Commands |
 |---|---|
 | Daily | `init` `run` `build` `test` `check` `fmt` `fix` `bench` `explain` |
-| Dependencies | `add` `remove` `update` `trust` `deps` (`deps --path NAME`) |
+| Dependencies | `add` `remove` `update` `trust` `grant` `deps` (`deps --path NAME`) |
 | Agents | `apply` `query` `mcp` `lsp` |
 | Toolchain | `upgrade` `tool` `verify` `clean` `repl` |
 
@@ -1141,6 +1141,39 @@ almide trust bob                # github.com/bob と同じ
 
 ---
 
+### `almide grant`
+
+プログラムが届くものと `almide.toml` が許しているものを、`check` と同じ判定で比べ、許可の行を
+届くものとちょうど同じになるように `almide.toml` に書く(ADR-0041 D4・D14)。足りない行は足し、
+どの入口も届かない行は消す。`check`・`build`・`run`・`test` は設定ファイルを書き換えない。
+書き換えるのはこのコマンドだけで、書いたあと差分を人が確かめる。
+
+```bash
+almide grant                    # プロジェクトの入口を全部判定して書く(main のあるファイル・src/mod.almd・テストのあるファイル)
+almide grant src/main.almd      # 入口を名指す
+almide grant --dry-run          # 書く内容を出すだけで、書かない
+```
+
+- 書くのは葉(`Net.fetch` など)と、ソースに文字列リテラルで書かれた場所。親(`Net`)と `"*"` は書かない。
+- 表は届いたパッケージごと: プログラムは `[permissions]`、依存は `[permissions.of.<package>]`、テストだけが届く分は
+  `[permissions.test]`。すでにある一覧には足し、どの入口も届かない種類は消す。種類が消えた場所の一覧も消す。
+  `native` の一覧は消さない。
+- 入口が複数あるとき、テストのファイルが `[permissions.test]` に求める行は、ほかの行を書いたあとの表でテストを判定し直してから
+  書く。プログラムの表が持つ種類を `[permissions.test]` に書いて消すことはしない。プログラムの表からテストの表へ移す種類
+  (`only tests reach it`)は、場所の一覧と一緒に 1 度で書く。`--dry-run` では、先に書く行を出し、
+  `[permissions.test] is judged again once the lines above are written` と出す。
+- 入口を名指さないとき、コンパイルできない入口は判定から外し、`note: <file> does not compile, so no line is written
+  or removed on its account` と出して続ける。その入口が届くものは分からないので、どの種類も「届かない」とは判定しない
+  (`check` の決まりと同じ)。名指した入口がコンパイルできなければ、そのエラーで止まる。
+- 実行時に決まる場所は人が書く。コマンドは `… is yours to finish` と出して非ゼロで終わる。
+- 依存の場所が実行時に決まるとき、その依存の `almide.toml` が同じ種類の場所を書いていれば、それを提案に入れ、
+  `as stated by <package> in its own almide.toml` と出す(D17)。`"*"` は入れない。
+- 足す行も消す行もなければ `Nothing to grant` と出して 0 で終わる。
+
+テスト: `tests/package_grants_test.rs`、`tests/permission_table_attack_test.rs`
+
+---
+
 ### `almide remove`
 
 Undoes `almide add` (#4590): drops the dependency NAME (the key as declared in
@@ -1223,7 +1256,7 @@ almide deps
 #   native code: none
 # nat = path ../nat
 #   version: 0.1.0
-#   capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, Net.fetch, Net.listen, Proc, Rand, Time
+#   capabilities: Abort, Env.read, Env.write, FS.read, FS.write, Fan, IO.stderr, IO.stdin, IO.stdout, KV, Net.fetch, Net.listen, Proc, Rand, Time
 #   native code: native/natval.rs; @extern fn `number` (src/mod.almd:2) (granted by [permissions].native)
 # ceangal = https://github.com/almide-graphics/ceangal2 (v0.1.0) subdir ceangal
 #   ...

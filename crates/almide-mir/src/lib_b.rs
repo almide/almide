@@ -646,6 +646,12 @@ pub enum Capability {
     Foreign,
     /// An effect-declared foreign function (shared wasm id 11).
     ForeignEffect,
+    /// Reading or writing a key-value STORE — the `kv` host ops (`crate::host_ops`,
+    /// ADR-0020 §4), the manifest's `KV`. State that outlives a request and that every
+    /// worker of a server shares: neither the environment nor a file, so it is a DISTINCT
+    /// capability with its own id (13, `cap::KV` in almide-wasm's cert projection; 12 is
+    /// that projection's PARAMETRIC). Counted at the `CallFn`, as `Net` is.
+    Kv,
 }
 
 impl Capability {
@@ -654,7 +660,8 @@ impl Capability {
     /// no per-capability enumeration), so it needs no edit to admit a new id — only
     /// this mapping must stay injective + stable (Stdout = 0, Entropy = 1, CliArgs = 2,
     /// FsRead = 3, FsWrite = 4, Clock = 5, Stdin = 6, Net = 7, Foreign = 8,
-    /// Process = 10, ForeignEffect = 11; 9 is the wasm projection's SENTINEL).
+    /// Process = 10, ForeignEffect = 11, Kv = 13; 9 is the wasm projection's SENTINEL
+    /// and 12 its PARAMETRIC).
     pub const fn id(self) -> u32 {
         match self {
             Capability::Stdout => 0,
@@ -668,6 +675,7 @@ impl Capability {
             Capability::Process => 10,
             Capability::Foreign => 8,
             Capability::ForeignEffect => 11,
+            Capability::Kv => 13,
         }
     }
 }

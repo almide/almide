@@ -126,6 +126,12 @@ fn i32_ge_u(a: u64, b: u64) -> Result<u64, Trap> {
 fn i64_eqz(a: u64) -> u64 {
     bool_cell(a == 0)
 }
+fn i64_clz(a: u64) -> u64 {
+    u64::from(a.leading_zeros())
+}
+fn i64_ctz(a: u64) -> u64 {
+    u64::from(a.trailing_zeros())
+}
 fn i64_add(a: u64, b: u64) -> Result<u64, Trap> {
     Ok(a.wrapping_add(b))
 }
@@ -336,6 +342,8 @@ pub static NUMERIC: &[NumericOp] = &[
     bin(0x73, "i32.xor", I32, I32, i32_xor),
     bin(0x74, "i32.shl", I32, I32, i32_shl),
     bin(0x76, "i32.shr_u", I32, I32, i32_shr_u),
+    un(0x79, "i64.clz", I64, I64, i64_clz),
+    un(0x7A, "i64.ctz", I64, I64, i64_ctz),
     bin(0x7C, "i64.add", I64, I64, i64_add),
     bin(0x7D, "i64.sub", I64, I64, i64_sub),
     bin(0x7E, "i64.mul", I64, I64, i64_mul),
@@ -420,6 +428,13 @@ mod tests {
         assert_eq!(b(0x74, 1, 33), Ok(2), "i32 shift count is taken mod 32");
         assert_eq!(b(0x87, (-8i64) as u64, 65), Ok((-4i64) as u64), "i64 shift count mod 64");
         assert_eq!(u(0x67, 0), 32);
+        assert_eq!(u(0x79, 0), 64, "clz of zero is the width");
+        assert_eq!(u(0x79, 1), 63);
+        assert_eq!(u(0x79, 1 << 63), 0);
+        assert_eq!(u(0x79, 0xff00), 48);
+        assert_eq!(u(0x7A, 0), 64, "ctz of zero is the width");
+        assert_eq!(u(0x7A, 1 << 63), 63);
+        assert_eq!(u(0x7A, 0xff00), 8);
         assert_eq!(b(0x6A, 0xffff_ffff, 1), Ok(0), "i32 add wraps within 32 bits");
         assert_eq!(u(0xAC, 0x8000_0000), 0xffff_ffff_8000_0000);
         assert_eq!(u(0xC2, 0x80), (-128i64) as u64);

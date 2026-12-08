@@ -1,48 +1,18 @@
 #!/usr/bin/env bash
-# scripts/lib/readme-freshness.sh — how old a MEASURED README claim is.
-#
-# Sourced, never run. Two gates read the same answer from here so they cannot
-# disagree about which sections are measured or where the line is:
-#
-#   scripts/check-readme-numbers.sh   the PR gate — the MSR row (#2146 item 4):
-#                                     "a stale number is a red gate, not a
-#                                     footnote"
-#   scripts/check-readme-freshness.sh the nightly — the same reading delivered
-#                                     to the issue that owns the
-#                                     re-measurement (#1617), because a number
-#                                     goes stale on a calendar, not in a diff,
-#                                     and a gate is finished when it reaches
-#                                     someone who acts on it (#2391)
-#
-# Neither needs a key or the network: the measurement date is on the
-# measurements page (README_MEASURED_PAGE in scripts/lib/readme-targets.sh,
-# docs/benchmarks/README.md since the README was slimmed).
-# Keeping the constant and the section list in one file is the point — the
-# 90-day line written down twice is the "second place to remember" bug class.
 
-# The page. Both callers cd to the repo root before sourcing this file.
 # shellcheck source=readme-targets.sh
 . scripts/lib/readme-targets.sh
 
-# The line. Override for a one-off reading, never in a gate.
 README_FRESHNESS_MAX_DAYS="${MAX_DAYS:-90}"
 
-# Section heading → the measurement it owns. A section is scanned from its
-# heading to the next heading of the same or higher level; the FIRST
-# YYYY-MM-DD in it is the measurement date, so the dated sentence that states
-# the measurement goes first and any older comparison date goes after it.
-# Add a row when a section starts carrying a measured claim; never remove one
-# — retire it by measuring.
 README_MEASURED_SECTIONS=(
   '## LLM writability'
 )
 
-# YYYY-MM-DD -> seconds since the epoch (GNU date and BSD date).
 readme_to_epoch() {
   date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d' "$1" +%s
 }
 
-# The first YYYY-MM-DD inside a section, or the empty string.
 readme_section_date() {
   awk -v h="$1" -v lvl="$2" '
     $0 == h { on = 1; next }
@@ -51,27 +21,12 @@ readme_section_date() {
   ' "$README_MEASURED_PAGE"
 }
 
-# Whole days between a YYYY-MM-DD and today (UTC).
 readme_days_since() {
   local now
   now=$(readme_to_epoch "$(date -u +%Y-%m-%d)")
   echo $(( (now - $(readme_to_epoch "$1")) / 86400 ))
 }
 
-# The MSR scorecard's reading, anchored to the CITATION rather than to the
-# section.
-#
-# Every line that cites an almide-dojo run must carry that run's own
-# YYYY-MM-DD, and every cited run must be inside the line. Anchoring on the
-# section instead would let a DIFFERENT measurement standing in the same
-# section supply the date: drop the MSR date from `### LLM writability` and
-# the section still holds the MiniGit bench's date, so the gate would go on
-# reading a number that is no longer the one it is aging. Tying the date to
-# the sha also means a re-measurement cannot land as a date edit — the sha
-# has to move with it.
-#
-# Every cited run is aged, not just the newest, so a fresh row cannot carry a
-# fossil alongside it.
 readme_msr_report() {
   local fail=0 n=0 hit lineno text d age
   while IFS= read -r hit; do
@@ -99,9 +54,6 @@ readme_msr_report() {
   return "$fail"
 }
 
-# Age every measured section. Prints one ::error:: per offender and one
-# informational line per fresh section; returns 1 when anything is stale or
-# undated. The caller decides what a non-zero return means.
 readme_freshness_report() {
   local fail=0 heading level d age
   for heading in "${README_MEASURED_SECTIONS[@]}"; do

@@ -1,0 +1,13 @@
+import kv
+
+let tokens = kv.store("tokens")
+
+effect fn redeem(id: String) -> String? = {
+  let t = kv.get(tokens, "t:${id}")!
+  kv.delete(tokens, "t:${id}")!
+  t
+}
+
+effect fn main() -> Unit = {
+  println("${redeem("1")!}")
+}

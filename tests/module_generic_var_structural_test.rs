@@ -27,7 +27,7 @@ const FILES: &[(&str, &str)] = &[
     ("cells/almide.toml", "[package]\nname = \"cells\"\nversion = \"0.1.0\"\n"),
     ("cells/src/cell.almd", "type Cell[T] = { _val: T, _id: Int }\n\nfn cell[T](v: T) -> Cell[T] = { _val: v, _id: 0 }\n\nfn get[T](c: Cell[T]) -> T = c._val\n"),
     ("cells/src/mod.almd", "import self.cell as cl\n\nvar counter: cl.Cell[Int] = cl.cell(3)\n\nfn counter_value() -> Int = cl.get(counter)\n"),
-    ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncells = { path = \"../cells\" }\n"),
+    ("app/almide.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncells = { path = \"../cells\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
     ("app/src/boxes.almd", "type Box[T] = { v: T, id: Int }\n\nfn box[T](x: T) -> Box[T] = { v: x, id: 0 }\n"),
     ("app/src/store.almd", "import self.boxes as bx\nimport cells.cell as cl\n\nvar n: bx.Box[Int] = bx.box(7)\n\nvar names: bx.Box[List[String]] = bx.box([\"a\", \"b\"])\n\nvar todos: cl.Cell[List[String]] = cl.cell([\"write\", \"test\"])\n\nfn count() -> Int = n.v\n\nfn names_joined() -> String = list.join(names.v, \",\")\n\nfn todo_count() -> Int = list.len(cl.get(todos))\n"),
     ("app/src/main.almd", "import self.store as st\nimport cells\n\neffect fn main() -> Unit = {\n  println(int.to_string(st.count()))\n  println(st.names_joined())\n  println(int.to_string(st.todo_count()))\n  println(int.to_string(cells.counter_value()))\n}\n"),

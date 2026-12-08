@@ -1,0 +1,10 @@
+// E085: `@spread_record` has the compiler rewrite a call into a call of a
+// sibling; only the stdlib declares it.
+type Bounds = { low: Int, high: Int }
+
+fn clamp_to(n: Int, low: Int, high: Int) -> Int = int.clamp(n, low, high)
+
+@spread_record(b, "clamp_to")
+fn clamp(n: Int, b: Bounds) -> Int = clamp_to(n, b.low, b.high)
+
+fn main() -> Unit = println(int.to_string(clamp(12, { low: 0, high: 9 })))

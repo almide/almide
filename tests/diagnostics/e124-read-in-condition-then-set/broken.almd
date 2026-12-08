@@ -1,0 +1,16 @@
+import kv
+
+let seen = kv.store("seen")
+
+effect fn first(id: String) -> Bool = {
+  if kv.get(seen, id)! == none then {
+    kv.set(seen, id, "1")!
+    true
+  } else {
+    false
+  }
+}
+
+effect fn main() -> Unit = {
+  println("${first("a")!}")
+}

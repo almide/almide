@@ -40,7 +40,7 @@ fn write(path: &Path, content: &str) {
 fn scratch() -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue1957-entry-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    write(&root.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(&root.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n");
     write(
         &root.join("src").join("vault.almd"),
         "type Entry = { id: Int, body: String }\nfn make(id: Int) -> Entry = Entry { id: id, body: \"b${int.to_string(id)}\" }\n",

@@ -42,7 +42,7 @@ fn fixture(tag: &str) -> (PathBuf, PathBuf) {
     write(
         app.join("almide.toml"),
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nnd = { path = \"../nd\" }\n\n\
-         [permissions]\nnative = [\"nd\"]\n",
+         [permissions]\nallow = [\"IO.stdout\"]\nnative = [\"nd\"]\n",
     );
     write(
         app.join("src/main.almd"),

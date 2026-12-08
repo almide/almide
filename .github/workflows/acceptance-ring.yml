@@ -114,16 +114,16 @@ jobs:
           # a project earns a documented exception.
           - project: dfa
             repo: almide/dfa
-            ref: f5c4784558a0c1ab18e7ae8f79627bfbdb82921c
+            ref: c7ad59cbc6ce82af8b55137adc05859d356e6f7a
             min_tests: 3
           - project: parsegen
             repo: almide/parsegen
-            ref: 03506fde781f829fa0b095c1d8843152d30a9b9b
+            ref: 3dd636237ca4e7767d8a5ec74cd750aa5f4d9dbf
             min_tests: 3
           - project: svg
             repo: almide/svg
-            ref: 63e8e3b899a6ae07efca61dc5cac4039afc8930f
-            min_tests: 2
+            ref: 124914473c9c82279f062d9cf6ddaab83db6b749
+            min_tests: 3
     steps:
       # The compiler repo, for the leg driver script only.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,6 +189,7 @@ jobs:
 
       - name: Ring leg
         if: needs.prose-changes.outputs.prose_only != 'true'
+        shell: bash
         run: |
           almide --version
           bash compiler/scripts/ci-acceptance-ring.sh project ${{ matrix.min_tests }} 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

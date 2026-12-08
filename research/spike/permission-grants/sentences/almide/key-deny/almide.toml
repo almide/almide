@@ -1,0 +1,7 @@
+[package]
+name = "key_deny"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO", "FS", "Net"]
+deny = ["FS.write"]

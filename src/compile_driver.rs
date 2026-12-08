@@ -10,6 +10,7 @@ use crate::{ast, canonicalize, check, codegen, diagnostic, diagnostic_render, er
 use crate::{cli, warnings_suppressed};
 
 pub(crate) fn parse_file(file: &str) -> (ast::Program, String, Vec<diagnostic::Diagnostic>) {
+    cli::install_place_guards(file);
     let input = almide::source_overlay::read_to_string(file)
         .unwrap_or_else(|e| { err(&format!("Error reading {}: {}", file, e)); std::process::exit(1); });
 
@@ -257,7 +258,7 @@ pub(crate) fn lower_user_module_ir(
     let mod_ir_module = if is_test_file {
         almide::lower::lower_test_module(name, mod_prog, &checker.env, &checker.type_map)
     } else {
-        almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned)
+        almide::lower::lower_module(name, mod_prog, &checker.env, &checker.type_map, versioned, pkg_id.map(|pid| pid.mod_name()))
     };
     // Stdlib Declarative Unification arc complete: stdlib/defs/ is
     // gone, every stdlib fn lives in `stdlib/<m>.almd`. Fns with
@@ -305,6 +306,7 @@ pub(crate) fn optimize_gate_and_link(
     verify(ir)?;
     if let Some(proj) = proj {
         cli::enforce_project_permissions(ir, proj)?;
+        cli::places_held(proj)?;
     } else {
         almide_wasm_run::set_fs_scope(None);
     }
@@ -525,9 +527,11 @@ pub(crate) fn dependency_capabilities(entry: &str) -> Result<std::collections::H
     for module in &ir.modules {
         let Some(pkg) = package_of.get(&module.name.to_string()) else { continue };
         let set = caps.entry(pkg.clone()).or_default();
+        let own = module.package.map(|p| p.to_string()).unwrap_or_default();
         for func in &module.functions {
             if let Some(fe) = ir.effect_map.functions.get(&format!("{}.{}", module.name, func.name)) {
                 set.extend(fe.transitive.iter().map(|e| e.to_string()));
+                set.extend(fe.native.keys().filter(|key| **key != own).map(|key| format!("the native code of {}", almide::ir::effect::package_shown(key))));
             }
         }
     }
@@ -802,6 +806,7 @@ pub(crate) fn compile_test_batch(ctx: &TestRunContext, batch: &[PlannedTestFile]
 fn compile_test_batch_inner(plan: &TestRunContext, batch: &[PlannedTestFile], resolved_files: ResolvedBatch) -> Result<TestRunProgram, BatchFailure> {
     let unattributed = |message: String| BatchFailure { message, culprits: vec![] };
     let first = batch.first().map(|p| p.file.clone()).ok_or_else(|| unattributed("no test file".into()))?;
+    cli::install_place_guards(&first);
     // Every module any file of the batch reaches, once each, in an order
     // that keeps each file's own resolution order (leaves first).
     let mut modules: Vec<(String, ast::Program, Option<project::PkgId>, bool)> = Vec::new();
@@ -870,7 +875,7 @@ fn compile_test_batch_inner(plan: &TestRunContext, batch: &[PlannedTestFile], re
         Some(ir) => host_source(ir, &codegen::CodegenOptions::default(), &native_text),
         None => Box::new(String::new),
     };
-    let fs_scope = plan.project.as_ref().and_then(|p| p.fs_allow.clone());
+    let fs_scope = plan.project.as_ref().and_then(|p| p.fs_scope(true));
     let rs_code = match render_native_tests("", native_text, host, native_input, fs_scope).map_err(unattributed)? {
         TestRender::Rendered(rust) => rust,
         // #4956: the standard codegen builds a walled batch, as v0.69.1 did.

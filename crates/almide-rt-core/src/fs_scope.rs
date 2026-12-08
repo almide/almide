@@ -25,7 +25,21 @@
 
 /// The refusal for a path outside every granted root, on every leg.
 pub fn fs_scope_refusal(path: &str) -> String {
-    format!("fs: \"{path}\" is outside [permissions] fs")
+    match FS_SCOPE_WHY.with(|w| w.replace(FS_SCOPE_WHY_OUTSIDE)) {
+        FS_SCOPE_WHY_READ => format!("fs: \"{path}\" is outside [permissions] fs.read"),
+        FS_SCOPE_WHY_WRITE => format!("fs: \"{path}\" is outside [permissions] fs.write"),
+        FS_SCOPE_WHY_EXCEPTED => format!("fs: \"{path}\" is excepted by [permissions.except] fs"),
+        _ => format!("fs: \"{path}\" is outside [permissions] fs"),
+    }
+}
+
+pub const FS_SCOPE_WHY_OUTSIDE: u8 = 0;
+pub const FS_SCOPE_WHY_READ: u8 = 1;
+pub const FS_SCOPE_WHY_WRITE: u8 = 2;
+pub const FS_SCOPE_WHY_EXCEPTED: u8 = 3;
+
+thread_local! {
+    static FS_SCOPE_WHY: std::cell::Cell<u8> = const { std::cell::Cell::new(FS_SCOPE_WHY_OUTSIDE) };
 }
 
 /// A granted root as the comparison needs it: absolute against the cwd and,
@@ -60,29 +74,65 @@ pub fn fs_scope_resolve_parts(path: &str) -> Option<(std::path::PathBuf, Option<
             Ok(_) => None,
         }
     });
-    let mut k = comps.len();
-    while k > 0 {
-        let prefix: PathBuf = comps[..k].iter().collect();
-        if let Ok(mut out) = std::fs::canonicalize(&prefix) {
-            for c in &comps[k..] {
-                match c {
-                    Component::CurDir => {}
-                    Component::ParentDir => {
-                        out.pop();
-                    }
-                    other => {
-                        out.push(other.as_os_str());
-                        if std::fs::symlink_metadata(&out).is_ok_and(|m| m.file_type().is_symlink()) {
-                            return None;
-                        }
+    let (k, mut out) = fs_scope_longest_resolved(&comps)?;
+    let mut missing = 0usize;
+    for c in &comps[k..] {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+                missing = missing.saturating_sub(1);
+            }
+            other => {
+                out.push(other.as_os_str());
+                if missing > 0 {
+                    missing += 1;
+                } else {
+                    match std::fs::symlink_metadata(&out) {
+                        Ok(m) if m.file_type().is_symlink() => return None,
+                        Ok(_) => {}
+                        Err(_) => missing = 1,
                     }
                 }
             }
-            return Some((out, dotdot));
         }
-        k -= 1;
     }
-    None
+    Some((out, dotdot))
+}
+
+fn fs_scope_longest_resolved(comps: &[std::path::Component<'_>]) -> Option<(usize, std::path::PathBuf)> {
+    let resolved = |k: usize| std::fs::canonicalize(comps[..k].iter().collect::<std::path::PathBuf>()).ok();
+    let top = comps.len();
+    if top == 0 {
+        return None;
+    }
+    if !cfg!(unix) {
+        return (1..=top).rev().find_map(|k| resolved(k).map(|out| (k, out)));
+    }
+    let mut fails = top + 1;
+    let mut back = 0usize;
+    let (mut holds, mut out) = loop {
+        let k = top.saturating_sub(back).max(1);
+        match resolved(k) {
+            Some(out) => break (k, out),
+            None if k == 1 => return None,
+            None => {
+                fails = k;
+                back = back * 2 + 1;
+            }
+        }
+    };
+    while fails - holds > 1 {
+        let mid = holds + (fails - holds) / 2;
+        match resolved(mid) {
+            Some(found) => {
+                holds = mid;
+                out = found;
+            }
+            None => fails = mid,
+        }
+    }
+    Some((holds, out))
 }
 
 /// Whether `path` lands under one of `roots` (each from [`fs_scope_root`]).

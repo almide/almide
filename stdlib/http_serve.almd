@@ -149,8 +149,25 @@ fn __hs_request_id(raw: List[String]) -> String = string.pad_start(
 // The loop ends only on a shutdown signal (ADR-0020 §5.6, #2692): the host
 // answers `next` with no request once the one in flight has been answered,
 // and `http.serve` returns, as natively.
-effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = {
-  match __http_serve_bind(int.to_string(port)) {
+effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Unit = __hs_serve(
+  int.to_string(port),
+  f,
+)!
+
+// `http.serve_with_limits` (ADR-0020 §5.7, C-475), its `ServeLimits` as the
+// record's fields. The limits ride the bind operand, `<port> <max_in_flight>
+// <request_timeout_ms> <max_body_bytes> <host>`: the host's server core reads
+// them where native's does, so the 413 / 503 answers and the address are the
+// same code. `host` is last, and the host takes the rest of the operand as
+// it, so a `host` holding a space is refused as the non-address it is.
+@implements("http.__serve_with")
+effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = __hs_serve(
+  "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
+  f,
+)!
+
+effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
+  match __http_serve_bind(bind) {
     ok(_) => (),
     err(e) => prim.die(prim.handle("Error: ${e}\n")),
   }

@@ -146,6 +146,14 @@ fn http_open_route(
     let Some(p) = http_proxy_for(u)? else {
         return Ok((dial(&u.host, u.port)?, direct));
     };
+    if !u.except.is_empty() {
+        return Err(format!(
+            "{}{}: the proxy {} resolves the host itself, so [permissions.except] net cannot be held on this route",
+            HTTP_ERR_URL_HEAD,
+            http_quote_url(&u.url),
+            p.shown
+        ));
+    }
     let mut s = dial(&p.host, p.port).map_err(|e| format!("{} (proxy {})", e, p.shown))?;
     match p.kind {
         AlmideHttpProxyKind::Socks5 { remote_dns } => {

@@ -12,7 +12,9 @@ use crate::*;
 /// A byte buffer's scalar READ on the structural leg (#4944): a position
 /// read of the typed byte IO matrix (`bytes.__read_*`, not the `_at` /
 /// `_array` forms, which answer a block), its fused `?? d` form
-/// (`bytes.__read_*#or`) and the room test (`front_desugar::BYTES_ROOM`).
+/// (`bytes.__read_*#or`), the one-byte read with a fallback
+/// (`front_desugar::BYTES_GET_OR`) and the room test
+/// (`front_desugar::BYTES_ROOM`).
 /// Each takes the buffer by borrow, answers a scalar and writes nothing, so a
 /// call site may hand the buffer to a `mut` param right after it
 /// (writeback_move.rs `other_arg_holds`).
@@ -20,8 +22,70 @@ pub(crate) fn is_scalar_buffer_read(module: &str, func: &str) -> bool {
     let read = |f: &str| f.starts_with("__read_") && !f.ends_with("_at") && !f.ends_with("_array");
     module == "bytes"
         && (func == crate::emit::front_desugar::BYTES_ROOM
+            || func == crate::emit::front_desugar::BYTES_GET_OR
             || func.strip_suffix(crate::bytes::READ_OR_SUFFIX).is_some_and(read)
             || (read(func) && !func.contains('#')))
+}
+
+pub(crate) fn read_span(func: &str) -> Option<(i128, i128)> {
+    let read = func.strip_prefix("__read_")?;
+    let bits = if read.contains("16") {
+        16
+    } else if read.contains("32") {
+        32
+    } else {
+        return None;
+    };
+    let half = 1i128 << (bits - 1);
+    match read.as_bytes().first() {
+        Some(b'u') => Some((0, 2 * half - 1)),
+        Some(b'i') => Some((-half, half - 1)),
+        _ => None,
+    }
+}
+
+/// A byte buffer's scalar STORE in place: a position write of the typed
+/// byte IO matrix (`bytes.__set_*`). It writes through the receiver without
+/// replacing its block (`lower_bytes_set`), so a loop that reaches a buffer
+/// only through these and the reads above judges copy-on-write once
+/// (cow_hoist.rs).
+pub(crate) fn is_scalar_buffer_store(module: &str, func: &str) -> bool {
+    module == "bytes" && func.starts_with("__set_")
+}
+
+/// A byte buffer's WINDOW store in place: a fn declared `@writes_within` its
+/// receiver (bytes_decl.rs — a copy into it, a copy inside it, a fill). Each
+/// reads its receiver through the COW gate first and then writes the block
+/// it holds without replacing it (the receiver protocol, bytes_recv.rs), so
+/// like a scalar store it leaves the buffer uniquely held and counts as a
+/// store for the once-per-entry judge (cow_hoist.rs).
+pub(crate) fn is_window_store(module: &str, func: &str) -> bool {
+    crate::bytes_decl::writes_within(module, func) == Some(0)
+}
+
+/// Argument `k` of an op is only BORROWED and read: the buffer of a scalar
+/// read, and a buffer the fn is declared to `@reads_only` (bytes_decl.rs —
+/// the buffer whose length is asked, a window copy's source). The arm takes
+/// no credit of it, writes nothing through it and keeps no handle to it, so
+/// a caller's block may be lent to it (param_borrow.rs) and a loop may read
+/// a buffer through it without sharing it (cow_hoist.rs).
+pub(crate) fn borrows_buffer(module: &str, func: &str, k: usize) -> bool {
+    (k == 0 && is_scalar_buffer_read(module, func)) || crate::equal_run::lends(module, func, k) || crate::bytes_decl::reads_only(module, func, k)
+}
+
+pub(crate) fn is_total_read_expr(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. } | IrExprKind::Var { .. } => true,
+        IrExprKind::UnOp { operand, .. } => is_total_read_expr(operand),
+        IrExprKind::BinOp { op, left, right } => {
+            !almide_ir::speculation::binop_may_trap(*op, right) && is_total_read_expr(left) && is_total_read_expr(right)
+        }
+        IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, args, .. } => {
+            is_scalar_buffer_read(module.as_str(), func.as_str())
+                && args.iter().all(|a| matches!(a.kind, IrExprKind::Var { .. } | IrExprKind::LitInt { .. }))
+        }
+        _ => false,
+    }
 }
 
 impl Emitter<'_> {
@@ -94,7 +158,7 @@ impl Emitter<'_> {
     /// (`Error: index out of bounds`, exit 1) — native's checked index into
     /// the same buffer. Not C-229's defaulting read: the index syntax traps
     /// on every leg.
-    pub(crate) fn lower_bytes_index(&mut self, index: &IrExpr) -> Result<SliceTy, EmitError> {
+    pub(crate) fn lower_bytes_index(&mut self, index: &IrExpr, count: Option<u32>) -> Result<SliceTy, EmitError> {
         let bh = self.hold_i32()?;
         self.f.instructions().local_set(bh);
         self.lower_arg(index, Some(INT), ArgMode::Borrow)?;
@@ -102,7 +166,7 @@ impl Emitter<'_> {
         self.f.instructions().local_set(ih);
         // #4005: a Bytes index is never a fact candidate (a loose slot).
         let site = crate::witness::bounds::site(None);
-        self.bytes_room(bh, ih, 1);
+        self.bytes_room_one(bh, ih, count);
         let msg = self.pool.intern("index out of bounds");
         self.f.instructions().i32_eqz().if_(BlockType::Empty).i32_const(msg as i32);
         crate::witness::bounds::check(site, self.f);
@@ -119,17 +183,34 @@ impl Emitter<'_> {
     }
     /// C-229 totality: a read DEFAULTS and a write NO-OPS when the window
     /// [pos, pos+width) leaves the buffer — negative pos included, never a
-    /// trap. The room test SUBTRACTS (`pos <= len - width`): the
-    /// `pos + width` sum wraps for a pos near the top of i64 and once let
-    /// a store land back inside the buffer (fuzz seed 510754018593).
+    /// trap.
     /// Leaves the in-room boolean (i32) on the stack.
     pub(crate) fn bytes_room(&mut self, bh: u32, ih: u32, width: u8) {
+        if width == 1 {
+            return self.bytes_room_one(bh, ih, None);
+        }
         let mut i = self.f.instructions();
-        i.local_get(ih).i64_const(0).i64_ge_s();
         i.local_get(ih);
         i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u();
         i.i64_const(i64::from(width)).i64_sub();
-        i.i64_le_s().i32_and();
+        i.local_get(ih).i64_sub().i64_or();
+        i.i64_const(32).i64_shr_u().i64_eqz();
+    }
+    /// ONE BYTE asks one question (#5021): `0 <= pos <= len - 1` is
+    /// `pos <u len` — a negative pos reads as 2^63 or more, above every
+    /// length, the empty buffer's included — so a byte-compare loop's two
+    /// reads per byte compare once each. `count`: the length the enclosing loop
+    /// read once (len_hoist.rs), when the buffer is a local it hoisted;
+    /// else the length is loaded here. almide-anchor-check holds this shape
+    /// to the access (`operands/covers.rs`, `room1_of`).
+    pub(crate) fn bytes_room_one(&mut self, bh: u32, ih: u32, count: Option<u32>) {
+        let mut i = self.f.instructions();
+        i.local_get(ih);
+        match count {
+            Some(c) => i.local_get(c),
+            None => i.local_get(bh).i32_load(len_memarg()).i64_extend_i32_u(),
+        };
+        i.i64_lt_u();
     }
     /// The whole scalar-read family as ONE shape: guard → window bits as
     /// i64 (sign-extended per the surface), out of room → 0. Floats, bool
@@ -161,7 +242,7 @@ impl Emitter<'_> {
         if proven {
             self.f.instructions().i32_const(1);
         } else {
-            self.bytes_room(bh, ih, width);
+            self.room_at(b, pos, bh, ih, width);
         }
         let mut i = self.f.instructions();
         i.if_(BlockType::Result(ValType::I64));
@@ -235,7 +316,16 @@ impl Emitter<'_> {
             && let Some((var_idx, var_ty, vglob)) = self.mut_var(id)
             && var_ty == BYTES
         {
-            self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
+            if !vglob && self.cow_hoisted(*id) {
+                // #3345: this loop judges the buffer once (cow_hoist.rs) —
+                // the route `b[i] = v` takes, with the same rebind event.
+                let scr = self.scr_i32_local;
+                self.emit_local_cow(*id, F_COW, scr);
+                self.witness_mut_rebind(*id, false);
+                self.f.instructions().local_get(scr);
+            } else {
+                self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
+            }
         } else if !self.emit_read_field_bytes_cow(b)? {
             if matches!(b.kind, almide_ir::IrExprKind::Member { .. } | almide_ir::IrExprKind::IndexAccess { .. } | almide_ir::IrExprKind::TupleIndex { .. }) {
                 return unsup("bytes-set-nonvar");
@@ -253,13 +343,21 @@ impl Emitter<'_> {
             self.lower_arg(v, Some(FLOAT), ArgMode::Borrow)?;
             self.emit_float_obs_bits(u32::from(width))?;
         } else {
-            self.lower_arg(v, Some(INT), ArgMode::Borrow)?;
+            self.room_held = match (proven, &b.kind, &pos.kind) {
+                (true, IrExprKind::Var { id: bid }, IrExprKind::Var { id: pid }) if is_total_read_expr(v) => {
+                    Some((*bid, *pid, i64::from(width)))
+                }
+                _ => None,
+            };
+            let value = self.lower_arg(v, Some(INT), ArgMode::Borrow);
+            self.room_held = None;
+            value?;
         }
         let hv = self.hold_i64()?;
         let ha = self.hold_i32()?;
         self.f.instructions().local_set(hv);
         if !proven {
-            self.bytes_room(bh, ih, width);
+            self.room_at(b, pos, bh, ih, width);
             self.f.instructions().if_(BlockType::Empty);
         }
         let mut i = self.f.instructions();
@@ -370,6 +468,21 @@ impl Emitter<'_> {
         let [b, pos, w, d] = args else { return unsup("bytes-read-or-arity") };
         let Some(ty) = crate::ty::slice_ty_of(&d.ty, self.types) else { return unsup("bytes-read-or-type") };
         let IrExprKind::LitInt { value: width } = w.kind else { return unsup("bytes-read-or-width") };
+        let held = match (self.room_held, &b.kind, &pos.kind) {
+            (Some((hb, hp, hw)), IrExprKind::Var { id: bid }, IrExprKind::Var { id: pid }) if hb == *bid && hp == *pid && width <= hw => {
+                Some((*bid, *pid, width))
+            }
+            _ => None,
+        };
+        if held.is_some() {
+            self.room_proven = held;
+            let lowered = self.lower_bytes_rw(read, &args[..2]);
+            self.room_proven = None;
+            if !matches!(lowered?, Some(Some(_))) {
+                return unsup("bytes-read-or-read");
+            }
+            return Ok(Some(Lowered::scalar(ty)));
+        }
         // The original argument nodes, never copies: the module-call audit
         // (`witness_module_result`) looks for the hook each one fired.
         self.lower_bytes_room_test(b, pos, w)?;
@@ -391,8 +504,7 @@ impl Emitter<'_> {
 
     /// A unit `if` whose condition is the room test of a byte window and
     /// whose then-arm is exactly one in-place set of that window — what a
-    /// checked writer becomes once inlined (inline_calls.rs `writer_body`):
-    /// `if p >= 0 and p <= bytes.len(b) - W then bytes.__set_*(b, p, x)`.
+    /// checked writer becomes once inlined (inline_calls.rs `writer_body`).
     /// The set's own room test (`bytes_room`) asks the same question of the
     /// same block, so the arm's set may skip it: Some((b, p, W)), taken by
     /// `lower_bytes_set`, which checks its receiver and position are those
@@ -409,7 +521,7 @@ impl Emitter<'_> {
         // checked reader's `if` becomes once inlined (inline_calls/readers.rs).
         let f = func.as_str();
         let read = f.starts_with("__read_") && !f.ends_with("_at") && !f.ends_with("_array");
-        if module.as_str() != "bytes" || !(f.starts_with("__set_") || read) {
+        if module.as_str() != "bytes" || !(is_scalar_buffer_store("bytes", f) || read) {
             return None;
         }
         let (Some(IrExprKind::Var { id: b }), Some(IrExprKind::Var { id: p })) =

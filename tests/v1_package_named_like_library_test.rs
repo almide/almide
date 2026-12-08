@@ -11,7 +11,7 @@ fn the_package_fn_answers_on_both_legs() {
     let root = dir.path().join("base64");
     std::fs::create_dir_all(root.join("src")).expect("src");
     std::fs::create_dir_all(root.join("spec")).expect("spec");
-    std::fs::write(root.join("almide.toml"), "[package]\nname = \"base64\"\nversion = \"0.1.0\"\n").expect("manifest");
+    std::fs::write(root.join("almide.toml"), "[package]\nname = \"base64\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("manifest");
     std::fs::write(root.join("src/mod.almd"), "fn encode(input: String) -> String =\n  \"U:\" + input\n").expect("module");
     std::fs::write(
         root.join("spec/b_test.almd"),

@@ -61,18 +61,12 @@ FN_DEF = re.compile(
     re.M,
 )
 SPLIT_STEM = re.compile(r"_(?:[a-f]|p\d+|part\d+|tail|\d+)$")
-# Names every type implements or the toolchain calls: one occurrence is normal.
 CONVENTIONAL_FNS = frozenset(
     ["main", "new", "default", "fmt", "from", "drop", "eq", "hash", "clone", "next"]
 )
 EXPORT_ATTR = re.compile(r"#\[(?:test|no_mangle|export_name|wasm_bindgen|bench)")
-# Where a name may be referenced from besides Rust under crates/, src/, tests/.
 REFERENCE_TREES = ("stdlib", "runtime", "scripts", "spec", "proofs", "tools", ".github")
-# Code only. A ledger (.toml, .txt) that lists a name does not use it — and this
-# gate's own ledger lists every orphan by name, so reading it back would hide
-# each finding on the run after it was pinned.
 REFERENCE_EXTS = (".almd", ".rs", ".sh", ".py", ".v", ".tmpl", ".yml", ".yaml")
-# This gate's own sources name the findings they were written about.
 OWN_SOURCES = frozenset(
     ["scripts/lib/structure-enumerate.py", "tools/almide-gates/src/structure.almd"]
 )
@@ -168,10 +162,6 @@ def split_files(tree, crate):
 
 def orphan_files(tree):
     out = []
-    # A file is pulled in by a `mod` declaration, or by name through `#[path = ...]`
-    # / `include!(...)`. A mention in a comment, a ledger or a document includes
-    # nothing: pass_lambda_type_lookup.rs was cited by ARCHITECTURE.md and by three
-    # ledger rows, and edited in three later commits, while no `mod` reached it.
     included = collections.Counter()
     for text in tree.rust.values():
         for line in text.split("\n"):
@@ -272,7 +262,6 @@ def main():
         rows.append(("orphan-file", rel, n))
     for rel, name, size in orphan_fns(tree):
         rows.append(("orphan-fn", f"{rel}::{name}", size))
-    # A row the gate can refuse a blinded run on: how much Rust was actually read.
     rows.append(("scanned", "rust-files", len(tree.rust)))
     for kind, key, value in rows:
         print(f"{kind}\t{key}\t{value}")
