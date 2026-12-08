@@ -17,7 +17,7 @@ fn assert_aborts[A](expected: String, f: () -> A) -> Unit = panic("testing.asser
 // the native test binary, a fresh instance of the wasm module on the embedded
 // host — and answers [status, stdout, stderr]. The verdict below is the one
 // comparison every leg shares (D4), and its failure block is D5's.
-@category("Proc")
+@category
 @intrinsic("almide_rt_test_abort_site_run")
 effect fn __abort_site_run(site: Int) -> List[String] = _
 

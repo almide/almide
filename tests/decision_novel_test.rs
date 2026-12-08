@@ -568,7 +568,7 @@ fn novel_every_native_host_call_is_judged_and_a_fresh_one_rejected() {
     for module in ["fs".to_string(), "process".to_string(), novel::module()] {
         let symbol: &'static str = Box::leak(novel::runtime_symbol().into_boxed_str());
         let m: &'static str = Box::leak(module.into_boxed_str());
-        let fresh = HostOp { module: m, func: "f", intrinsic_fn: "f", symbol, caps: &[], by_value: &[], routed: false, returns_result: false, subsumed: &[] };
+        let fresh = HostOp { module: m, func: "f", intrinsic_fn: "f", symbol, caps: &[], by_value: &[], routed: false, returns_result: false, subsumed: &[], runner: None };
         let id = native_host_id_of_call(&fresh, Some(symbol));
         assert_eq!(id, native_host_call_count(), "a fresh host symbol `{symbol}` in `{m}` was named");
         assert!(!verify(id), "the verifier admitted the out-of-range host id {id}");

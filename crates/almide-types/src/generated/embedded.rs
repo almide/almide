@@ -41657,7 +41657,7 @@ fn assert_aborts[A](expected: String, f: () -> A) -> Unit = panic("testing.asser
 
 
 
-@category("Proc")
+@category
 @intrinsic("almide_rt_test_abort_site_run")
 effect fn __abort_site_run(site: Int) -> List[String] = _
 

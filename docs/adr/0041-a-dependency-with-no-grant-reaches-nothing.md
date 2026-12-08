@@ -516,14 +516,14 @@ fs  = [".env"]
 
 ## The review (2026-12-07 and 12-08)
 
-The owner answered each question on the built version, one at a time. Every answer took the recommended side. They are rulings; none is built yet.
+The owner answered each question on the built version, one at a time. Every answer took the recommended side. They are rulings; where one is built, the line says so.
 
 - **D2 stays as built.** 61% of the place lists the command wrote are `"*"`, past the falsifier's line (below). Most of them are places the program computes when it runs, for which the command has nothing to write. D2 is kept; what a place can say of a computed value is the next question, not a reason to make the list optional.
 - **A stock wasm build with an exception keeps being refused** (D10 with D15), until the host that runs the artifact can read and enforce its lists (Open 17, below).
-- **A place that covers everything is a line a person writes**, as `"*"` is: the command does not write `"/"` or any other spelling of everything, it hands it over.
-- **A parent name (`IO`, `FS`, `Env`) cannot be written.** A grant names leaves; a parent is answered with the line of the leaves that are reached.
-- **Every form of call can be refused at run time**, a fn passed as a value included, so a list never forces a rewrite of the code.
-- **What a test helper does inside is not charged**: `testing.assert_aborts` starting its own child asks for no `Proc`.
+- **A place that covers everything is a line a person writes**, as `"*"` is: the command does not write `"/"` or any other spelling of everything, it hands it over. Built: a literal is "everything" when it covers two unrelated absolute paths, so `"/"` and a relative path that climbs to it are handed over alike; the list keeps every narrower place the command found.
+- **A parent name (`IO`, `FS`, `Env`) cannot be written.** A grant names leaves; a parent is answered with the line of the leaves that are reached. Built: every run that judges a table refuses a parent in it (the root's `allow`, `[permissions.test]`, a dependency's `[permissions.of]`) and proposes the leaves reached; the manifest reader still reads a parent, so that `almide grant` can rewrite it. `check --profile critical --allow` is a separate surface and keeps taking one.
+- **Every form of call can be refused at run time**, a fn passed as a value included, so a list never forces a rewrite of the code. Built: a marked stdlib function taken as a value is replaced at lowering by a lambda that makes the call, and that call is wrapped like any other; a call whose return type has no failure value is refused by aborting with the refusal's text (`panic`, which charges no kind). The place lists of a package's own source are unchanged.
+- **What a test helper does inside is not charged**: `testing.assert_aborts` starting its own child asks for no `Proc`. Built: the child run is declared with no category, so no table is charged; its host op row is marked as the test runner's own with its reason, the certificate keeps counting `Process` for it and the test lane grants it, and what the site's own body does is charged as written. (Counting nothing on the certificate was tried first: the native build then took the standard codegen for abort sites with a fallible lambda inside, and that route does not build them.)
 - **The table is read before it is enforced.** A release first reads the new tables without enforcing them, so projects can write them on the compiler they use; the release after enforces. The playground's export writes a table from the first.
 - Open 11: **the lock keeps only what the manifest cannot show**: the places actually used inside a `"*"`, and the fingerprint of a dependency's native code.
 - Open 8: **a bound can be written in code**, on a function or a test, and it can only narrow the manifest, never widen it.
