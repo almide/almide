@@ -41,6 +41,7 @@ const [jsPath, hostPath] = process.argv.slice(2);
 const mod = await import(pathToFileURL(jsPath).href);
 const host = hostPath ? await import(pathToFileURL(hostPath).href) : {};
 await mod.init(undefined, { ...(host.init ?? {}), js: host.js ?? {} });
+if (host.before) await host.before(mod);
 await mod.run();
 if (host.after) await host.after(mod);
 JS
@@ -119,12 +120,14 @@ for f in "$FIXTURE_DIR"/*.almd; do
     echo "FAIL $f: listed in proofs/incomplete-verification.toml but its build is no longer INCOMPLETE — delete the row and lower the ceiling"; fail=1; continue
   fi
   extra="$(comm -13 <(exports_of "$WORK/$stem.plain.wasm" | tr ' ' '\n') <(exports_of "$WORK/$stem.wasm" | tr ' ' '\n') | tr '\n' ' ' | sed 's/ $//')"
+  has_init=0
+  case " $extra " in *" __almide_init "*) has_init=1; extra="$(printf '%s\n' $extra | grep -vx '__almide_init' | tr '\n' ' ' | sed 's/ $//')" ;; esac
   if grep -q '^function allocString(' "$WORK/$stem.js"; then
     if [ "$extra" != "__alloc __release" ]; then
       echo "FAIL $f: the glue marshals a String, so the module must add exactly __alloc and __release; it adds: '$extra'"; fail=1; continue
     fi
   else
-    if [ -n "$extra" ] || ! cmp -s "$WORK/$stem.plain.wasm" "$WORK/$stem.wasm"; then
+    if [ -n "$extra" ] || { [ "$has_init" -eq 0 ] && ! cmp -s "$WORK/$stem.plain.wasm" "$WORK/$stem.wasm"; }; then
       echo "FAIL $f: no String on the host surface, so --host js must leave the module byte-identical; extra exports: '$extra'"; fail=1; continue
     fi
   fi

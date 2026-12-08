@@ -500,3 +500,33 @@ fn a_pub_fn_the_module_cannot_export_is_refused_by_name() {
     let (ok, stderr) = build(dir.path(), "fn memory(x: Int) -> Int = x\nfn main() -> Unit = {}\n", &["--target", "wasm", "-o", "plain.wasm"]);
     assert!(ok, "{stderr}");
 }
+
+const TOP_LETS: &str = "let SIZE = 2048\nlet TABLE = [1, 2, 3]\n\npub fn size() -> Int = SIZE\n\npub fn third() -> Int = list.get(TABLE, 2) ?? -1\n\npub fn room() -> Int = bytes.len(bytes.zeros(SIZE))\n";
+
+#[test]
+fn an_export_reads_the_module_level_lets_before_run_and_in_a_module_with_no_main() {
+    for (what, src) in [("with main", format!("{TOP_LETS}\nfn main() -> Unit = println(\"${{size()}} ${{third()}} ${{room()}}\")\n")), ("with no main", TOP_LETS.to_string())] {
+        let dir = tempfile::tempdir().unwrap();
+        let (ok, stderr) = build(dir.path(), &src, &["--target", "wasm", "--host", "js", "-o", "lib.wasm"]);
+        assert!(ok, "{what}: {stderr}");
+        let wasm = std::fs::read(dir.path().join("lib.wasm")).unwrap();
+        let mut exports: Vec<String> = Vec::new();
+        for payload in wasmparser::Parser::new(0).parse_all(&wasm) {
+            if let wasmparser::Payload::ExportSection(r) = payload.unwrap() {
+                exports.extend(r.into_iter().map(|e| e.unwrap().name.to_string()));
+            }
+        }
+        assert!(exports.iter().any(|e| e == "__almide_init"), "{what}: no initializer export: {exports:?}");
+        if Command::new("node").arg("--version").output().is_err() {
+            continue;
+        }
+        std::fs::write(
+            dir.path().join("run.mjs"),
+            "import { pathToFileURL } from \"node:url\";\nconst m = await import(pathToFileURL(process.argv[2]).href);\nawait m.init();\nconsole.log(m.size(), m.third(), m.room());\nconsole.log(m.size(), m.third(), m.room());\n",
+        )
+        .unwrap();
+        let run = Command::new("node").current_dir(dir.path()).args(["run.mjs", "lib.js"]).output().unwrap();
+        assert!(run.status.success(), "{what}: {}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "2048 3 2048\n2048 3 2048\n", "{what}");
+    }
+}

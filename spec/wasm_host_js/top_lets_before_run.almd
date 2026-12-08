@@ -1,0 +1,11 @@
+// @leg: structural
+let SIZE = 2048
+let TABLE = [1, 2, 3]
+
+fn size() -> Int = SIZE
+
+fn third() -> Int = list.get(TABLE, 2) ?? -1
+
+fn room() -> Int = bytes.len(bytes.zeros(SIZE))
+
+fn main() -> Unit = println("${size()} ${third()} ${room()}")
