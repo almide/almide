@@ -154,7 +154,7 @@ fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunK
 pub(crate) const ENFORCE_UNWRITTEN_ENV: &str = "ALMIDE_ENFORCE_PERMISSIONS";
 
 pub(crate) fn permissions_enforced(proj: &crate::project::Project) -> bool {
-    proj.permissions_written || std::env::var(ENFORCE_UNWRITTEN_ENV).is_ok_and(|v| !v.is_empty() && v != "0")
+    proj.permissions_written || almide_base::env::flag(ENFORCE_UNWRITTEN_ENV)
 }
 
 fn warn_unwritten_table(refused: &[grant_gate::Refusal], proj: &crate::project::Project, kind: RunKind) {
