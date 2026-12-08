@@ -304,7 +304,7 @@
 8177	spec/wasm_cross/fs_read_non_regular.almd
 8991	spec/wasm_cross/fs_read_text_utf8.almd
 2678	spec/wasm_cross/fs_relative_path.almd
-9448	spec/wasm_cross/fs_root_escape.almd
+9474	spec/wasm_cross/fs_root_escape.almd
 8416	spec/wasm_cross/fs_write_errno.almd
 3015	spec/wasm_cross/fuel_bare_result.almd
 2414	spec/wasm_cross/fuel_block_body.almd
