@@ -39,6 +39,8 @@ use almide_lang::types::Ty;
 use super::graph::FnIx;
 use super::index::Index;
 
+pub(super) type TypedConformer = (Option<String>, Conformer);
+
 /// One conformer a dispatch may run.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Conformer {
@@ -65,7 +67,7 @@ pub(super) struct Callees {
     /// by bare names.
     declared: HashMap<String, BTreeSet<String>>,
     /// Conformer sets already computed, by requirement name.
-    memo: RefCell<HashMap<String, Vec<(Option<String>, Conformer)>>>,
+    memo: RefCell<HashMap<String, Vec<TypedConformer>>>,
     /// Every scanned fn by its qualified key (`m.f`, or `f` at the root),
     /// with its module's name and its own declared name.
     keys: Vec<(String, Option<String>, String, FnIx)>,
@@ -236,7 +238,7 @@ impl Callees {
     /// to a bound, or that declares no protocol at all, and every built-in
     /// type — the function monomorphisation would rewrite the call to, when
     /// one exists.
-    pub(super) fn conformers(&self, ix: &Index<'_>, table: usize, method: &str, bounds: &[String]) -> Vec<(Option<String>, Conformer)> {
+    pub(super) fn conformers(&self, ix: &Index<'_>, table: usize, method: &str, bounds: &[String]) -> Vec<TypedConformer> {
         let memo_key = format!("{method}:{}", bounds.join(","));
         if let Some(c) = self.memo.borrow().get(&memo_key) {
             return c.clone();
@@ -248,7 +250,7 @@ impl Callees {
                 _ => true,
             }
         };
-        let mut out: BTreeSet<(Option<String>, Conformer)> = BTreeSet::new();
+        let mut out: BTreeSet<TypedConformer> = BTreeSet::new();
         let public = almide_lang::stdlib_info::requirement_public_name(method);
         for (owner, name) in self.types.iter().filter(|(_, n)| may_conform(n)) {
             let of = name.as_deref().map(|n| last(n).to_string());
@@ -277,7 +279,7 @@ impl Callees {
                 }
             }
         }
-        let out: Vec<(Option<String>, Conformer)> = out.into_iter().collect();
+        let out: Vec<TypedConformer> = out.into_iter().collect();
         self.memo.borrow_mut().insert(memo_key, out.clone());
         out
     }

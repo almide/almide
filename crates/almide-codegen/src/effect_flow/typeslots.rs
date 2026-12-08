@@ -139,10 +139,10 @@ fn label(method: &str, tv: &str) -> String {
 pub(super) fn type_vars_of(func: &almide_ir::IrFunction) -> Vec<String> {
     let mut out: Vec<String> = func.generics.iter().flatten().map(|g| g.name.as_str().to_string()).collect();
     fn walk(t: &Ty, out: &mut Vec<String>) {
-        if let Ty::TypeVar(tv) = t {
-            if !out.iter().any(|o| o == tv.as_str()) {
-                out.push(tv.to_string());
-            }
+        if let Ty::TypeVar(tv) = t
+            && !out.iter().any(|o| o == tv.as_str())
+        {
+            out.push(tv.to_string());
         }
         for c in t.children() {
             walk(c, out);
