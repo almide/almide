@@ -127,7 +127,7 @@ fn what_the_tests_are_allowed_is_not_what_the_program_is_allowed() {
 #[test]
 fn the_manifest_above_an_entry_governs_it_wherever_the_entry_sits() {
     let dir = tempfile::tempdir().expect("tempdir");
-    write(&dir.path().join("almide.toml"), PACKAGE);
+    write(&dir.path().join("almide.toml"), &format!("{PACKAGE}\n[permissions]\nallow = [\"IO.stdout\"]\n"));
     write(&dir.path().join("tools/deep/secret.txt"), SECRET);
     write(&dir.path().join("tools/deep/main.almd"), READS);
     for (cwd, entry) in [(dir.path().to_path_buf(), "tools/deep/main.almd"), (dir.path().join("tools/deep"), "main.almd")] {
@@ -170,7 +170,7 @@ fn what_the_test_runner_prints_is_not_charged_and_what_a_test_prints_is() {
     }
 
     let loud = tempfile::tempdir().expect("tempdir");
-    test_project(loud.path(), "", true);
+    test_project(loud.path(), "\n[permissions]\n", true);
     for args in [&["test"][..], &["test", "--target", "wasm"][..], &["test", "--target", "native"][..], &["test", "tests/c_test.almd"][..], &["test", "tests/c_test.almd", "--target", "wasm"][..], &["test", "tests/c_test.almd", "--target", "native"][..]] {
         let (ok, text) = almide(loud.path(), args);
         assert!(!ok, "a printing test ran with nothing allowed on `almide {}`:\n{text}", args.join(" "));
