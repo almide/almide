@@ -62,7 +62,7 @@ pub mod pass_owned_source_hoist;
 pub mod pass_fan_lowering;
 pub mod pass_list_pattern;
 mod pass_list_pattern_nested;
-pub mod pass_own_place_operands;
+mod pass_own_place_operands;
 pub mod pass_match_subject;
 pub mod pass_pattern_literal_guard;
 pub mod pass_result_propagation;
