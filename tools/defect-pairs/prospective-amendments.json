@@ -1,0 +1,6 @@
+{
+ "amends_conditions_sha256": "6ce5b33d6c8b4ab71cf25b1373b6ffe77288325dabd7c3075e208c5721b7dfe8",
+ "amendment_1_sha256": "0fd60bd7cd5f99e29037d8148aa8c91588e3807d65428d69bfb584f3a0e0be03",
+ "amendment_2_sha256": "705b68d443f002637897d9df3e753e4af7a65182ea871c461d53375c44888d89",
+ "note": "hashes of two dated amendments to the analysis plan; this file starts no collection"
+}
