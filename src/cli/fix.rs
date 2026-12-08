@@ -591,7 +591,11 @@ fn apply_ast_family(file: &str, source: &str) -> (String, Vec<String>, usize) {
         // fixes don't reformat things they shouldn't.
         return (source.to_string(), import_messages, operator_count);
     }
-    (format_program(&program), import_messages, operator_count)
+    let formatted = format_program(&program);
+    if formatted != source && almide::fmt::verify_format(source, &program, &formatted).is_err() {
+        return (source.to_string(), Vec::new(), 0);
+    }
+    (formatted, import_messages, operator_count)
 }
 
 pub fn cmd_fix(file: &str, dry_run: bool, json: bool) {

@@ -920,3 +920,15 @@ fn fix_deletes_the_lines_of_adjacent_unused_imports() {
     let fmt = Command::new(almide()).args(["fmt", "--check", "main.almd"]).current_dir(td.path()).output().unwrap();
     assert!(fmt.status.success(), "fmt --check fails after fix:\n{}{}\n{after}", String::from_utf8_lossy(&fmt.stdout), String::from_utf8_lossy(&fmt.stderr));
 }
+
+#[test]
+fn fix_keeps_every_comment_when_a_rewrite_would_reprint_the_file() {
+    let src = "fn g(x: Int) -> Int =\n  // why the body is x\n  // and a second line\n  x\n\nfn k(x: Option[Int]) -> Int = x |> option.unwrap_or(0)\n\nfn s(a: Int?, b: Int?) -> Int = a ?? 0 - b ?? 0\n";
+    let path = write_tmp("fix_keeps_comments.almd", src);
+    let out = Command::new(almide()).args(["fix", &path]).output().unwrap();
+    let after = std::fs::read_to_string(&path).unwrap();
+    for comment in ["// why the body is x", "// and a second line"] {
+        assert!(after.contains(comment), "fix dropped `{comment}`:\n{after}\nstderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    }
+    assert!(after.contains("(a ?? 0) - (b ?? 0)"), "the dialect-16 regrouping was not applied:\n{after}");
+}
