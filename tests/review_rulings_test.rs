@@ -106,7 +106,26 @@ fn a_narrower_place_is_still_written_by_the_command() {
     assert!(written.contains("\"data/a.txt\""), "the command did not write the narrow place:\n{written}");
 }
 
-const ABORTS: &str = "import testing\n\ntest \"aborts\" {\n  testing.assert_aborts(\"boom\", () => panic(\"boom\"))\n}\n";
+const MAPS_A_READER: &str = "import fs\n\neffect fn main() -> Unit = {\n  let names = [\"data/a.txt\", \"sec\" + \"ret.txt\"]\n  let got = names |> list.map(fs.read_text)\n  println(got |> list.map((r) => match r {\n    ok(t) => t,\n    err(_) => \"refused\",\n  }) |> list.join(\",\"))\n}\n";
+
+#[test]
+fn a_place_taking_fn_passed_as_a_value_is_judged_at_each_call() {
+    for target in ["native", "wasm"] {
+        let dir = project(
+            &format!("value-{target}"),
+            "\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"data\"] }\n",
+            &[("src/main.almd", MAPS_A_READER), ("data/a.txt", "A"), ("secret.txt", "LEAK")],
+        );
+        let args: &[&str] = if target == "wasm" { &["run", "src/main.almd", "--target", "wasm"] } else { &["run", "src/main.almd"] };
+        let (ok, text) = almide(&dir, args);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok, "{target}: the program was refused where the list can judge each call:\n{text}");
+        assert!(text.contains("A,refused"), "{target}: the read outside the list was not refused:\n{text}");
+        assert!(!text.contains("LEAK"), "{target}: a read outside the list returned the file:\n{text}");
+    }
+}
+
+const ABORTS: &str ="import testing\n\ntest \"aborts\" {\n  testing.assert_aborts(\"boom\", () => panic(\"boom\"))\n}\n";
 
 #[test]
 fn an_abort_site_asks_for_no_proc_on_either_lane() {
