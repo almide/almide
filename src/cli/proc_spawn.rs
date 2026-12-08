@@ -29,9 +29,11 @@ pub enum CommandAt {
 /// but its command cannot be traced.
 pub type SpawnTable = HashMap<(String, String), Option<CommandAt>>;
 
+#[cfg(test)]
 const MARK: &str = "spawns_process";
 
 /// The table for the bundled stdlib.
+#[cfg(test)]
 pub fn spawning() -> &'static SpawnTable {
     marked(MARK, 0)
 }

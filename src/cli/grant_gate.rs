@@ -368,7 +368,6 @@ fn root_refusal(
         table: "permissions".to_string(),
         granted: place_gate::kinds_granted(&granted_now),
         places: &proj.places,
-        commands: false,
         stores: place_gate::Stores { exact: proj.places.kv.as_deref().filter(|_| kind != RunKind::Tests), also_named: &[] },
     };
     let past_program = if kind == RunKind::Program { lists_past_their_kind("permissions", &proj.places, &program_bound.granted, &mut items) } else { Vec::new() };
@@ -382,7 +381,6 @@ fn root_refusal(
         table: "permissions.test".to_string(),
         granted: place_gate::kinds_granted(&test_only),
         places: &test_places_joined,
-        commands: false,
         stores: place_gate::Stores { exact: proj.test_places.kv.as_deref(), also_named: &program_uses },
     };
     let held_by_tests: Vec<PlaceKind> = place_gate::kinds_granted(&test_only.iter().chain(&granted_now).copied().collect());
@@ -520,7 +518,6 @@ fn dependency_refusal(
         table: table.clone(),
         granted: place_gate::kinds_granted(&granted_now),
         places: &places,
-        commands: true,
         stores: place_gate::Stores { exact: places.kv.as_deref(), also_named: &[] },
     };
     let past = if kind == RunKind::Program { lists_past_their_kind(&table, &places, &bound.granted, &mut items) } else { Vec::new() };
