@@ -308,7 +308,10 @@ pub const HOST_OPS: &[HostOp] = &[
     // fresh instance on the embedded host (op 117) — so it counts Process. The
     // selector reads how this run was launched (ALMIDE_ABORT_SITE natively,
     // op 118 on the embedded host): an environment read.
-    op("testing", "__abort_site_run", "almide_rt_test_abort_site_run", PROCESS),
+    op("testing", "__abort_site_run", "almide_rt_test_abort_site_run", &[]).subsumes(&[(
+        Capability::Process,
+        "the test runner's own child, which runs only the site the test wrote; ADR-0041's review charges a test helper's inside to no table, and the test lane's certificate grants it (TEST_RUNNER_GRANTS)",
+    )]),
     op("testing", "__abort_site_selected", "almide_rt_test_abort_site_selected", ENV),
 ];
 
@@ -562,7 +565,7 @@ mod tests {
         for (i, a) in HOST_OPS.iter().enumerate() {
             assert!(!crate::purity::is_pure(a.module, a.func), "{}.{} is a host op and pure", a.module, a.func);
             assert!(CAP_MODULES.contains(&a.module), "{}.{}: module not in CAP_MODULES", a.module, a.func);
-            assert!(!a.caps.is_empty(), "{}.{} reaches no capability", a.module, a.func);
+            assert!(!a.caps.is_empty() || !a.subsumed.is_empty(), "{}.{} reaches no capability", a.module, a.func);
             for b in &HOST_OPS[i + 1..] {
                 assert!(!(a.module == b.module && a.func == b.func), "{}.{} listed twice", a.module, a.func);
             }
@@ -587,7 +590,8 @@ mod tests {
     fn the_abort_site_pair_is_admitted_and_counted() {
         assert_eq!(classify("testing", "__abort_site_run"), Cell::HostOp);
         assert_eq!(classify("testing", "__abort_site_selected"), Cell::HostOp);
-        assert_eq!(host_op_capabilities("testing.__abort_site_run"), &[Capability::Process]);
+        assert_eq!(host_op_capabilities("testing.__abort_site_run"), &[] as &[Capability]);
+        assert!(HOST_OPS.iter().any(|o| o.func == "__abort_site_run" && o.subsumed.iter().any(|(c, _)| *c == Capability::Process)));
         assert_eq!(host_op_capabilities("testing.__abort_site_selected"), &[Capability::CliArgs]);
         assert_eq!(Capability::Process.id(), 10, "the wasm projection's cap::PROC");
         assert!(!is_uncounted_host_call("testing.__abort_site_run"));
