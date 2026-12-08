@@ -804,10 +804,12 @@ by the build, with the refusal ``<call>("<place>") (line N): `<place>` is not in
 A place computed when the program runs is judged where it
 is used, in the program, and the refusal comes back as that call's own failure:
 `err` with the same text for a call that returns a `Result`, `none` for an
-`Option`, `false` for a `Bool`. A call that returns none of these, and a
-place-taking function passed as a value (`list.map(paths, fs.read_text)`),
-cannot report a refusal: the build refuses it where a list bounds it, and says
-to write the call (`(p) => fs.read_text(p)`). The list a place is held to is
+`Option`, `false` for a `Bool`. A call that returns none of these is refused
+by aborting the program with that text, since it has no failure value to give
+back. A place-taking function passed as a value (`list.map(paths, fs.read_text)`)
+is judged at each call it makes, as if written `(p) => fs.read_text(p)` (ADR-0041
+review: a list never forces a rewrite of the code). Tests:
+`tests/review_rulings_test.rs` (`a_place_taking_fn_passed_as_a_value_is_judged_at_each_call`). The list a place is held to is
 the list of the package whose source writes the call, then the program's.
 
 | Key | Kind | An entry | Judged at use by |

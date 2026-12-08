@@ -68,7 +68,7 @@ fs    = { write = ["./tmp"] }
 net = ["169.254.169.254"]
 ```
 
-A place outside a list fails as the call's own `err(…)` / `none` / `false` (or at build, for a literal). Under a place list write `(p) => fs.read_text(p)`, not the bare `fs.read_text`, where a function is passed as a value. `kv` lists exactly the stores the package names (`kv = ["sessions"]`, never `"*"`). A package's own native code is `native = ["."]`.
+A place outside a list fails as the call's own `err(…)` / `none` / `false` (or at build, for a literal); a function passed as a value (`list.map(paths, fs.read_text)`) is judged at each call it makes. `kv` lists exactly the stores the package names (`kv = ["sessions"]`, never `"*"`). A package's own native code is `native = ["."]`.
 
 ## Types
 ```
