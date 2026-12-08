@@ -1,5 +1,6 @@
 // @leg: structural
 let SIZE = 2048
+
 let TABLE = [1, 2, 3]
 
 fn size() -> Int = SIZE
