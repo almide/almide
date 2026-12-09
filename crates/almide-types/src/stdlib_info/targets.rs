@@ -143,7 +143,7 @@ impl Targets {
 
 /// One stdlib function's declaration: its module, its name, and the
 /// declaration as parsed (or why it does not parse).
-pub type DeclaredTargets = (&'static str, String, Result<Targets, String>);
+pub(crate) type DeclaredTargets = (&'static str, String, Result<Targets, String>);
 
 /// Every bundled stdlib function that declares `@targets(...)`, as
 /// `(module, fn, declaration)`, read from the module sources the compiler
