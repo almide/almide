@@ -1,15 +1,15 @@
 # Negative control of witness.native-route-refusals (proofs/decision-sites.toml): the native route's refusals are dropped, so a fresh wasm-only hook, a fresh Rust Region return and a fresh Set of a nested-Float record reach the render
 # control_test: tests/decision_fixes_test.rs::novel_native_route_refuses_what_no_native_form_exists_for
 diff --git a/src/cli/native_extern_gate.rs b/src/cli/native_extern_gate.rs
-index f95c87990f..cbb073dc3d 100644
+index ee6e8a17f..c9cbc0362 100644
 --- a/src/cli/native_extern_gate.rs
 +++ b/src/cli/native_extern_gate.rs
-@@ -230,7 +230,8 @@ pub(crate) fn refusals(ir: &IrProgram, file: &str) -> Vec<(&'static str, String)
-             at(line)
-         ))
+@@ -239,7 +239,8 @@ pub(crate) fn refusals(ir: &IrProgram, file: &str) -> Vec<(&'static str, String)
+         let d = almide_frontend::attr_vocab::declared_targets(&f.attrs)?;
+         (!matches!(d, Ok(t) if t.native)).then(|| ("E081", super::wasm_compile::declared_refusal(&name, &d, "the native target")))
      });
--    unbound.chain(regions).chain(sets).collect()
-+    let _ = unbound.chain(regions).chain(sets);
+-    unbound.chain(regions).chain(sets).chain(declared).collect()
++    let _ = unbound.chain(regions).chain(sets).chain(declared);
 +    Vec::new()
  }
  

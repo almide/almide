@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
+use almide::stdlib_info::targets::{Targets, Wasm};
 use serde_json::Value;
 
 const LEDGER: &str = "proofs/stdlib-inspection.toml";
@@ -123,6 +124,93 @@ fn surface() -> BTreeMap<String, (String, &'static str, bool)> {
 }
 
 const EVIDENCE: &[&str] = &["stamp", "order", "parity", "complexity", "diamond", "alloc"];
+
+/// The targets `name` exists on: its `@targets(...)` in its module source,
+/// else every target (crates/almide-types `stdlib_info::targets`).
+fn declared_targets(name: &str) -> Targets {
+    let (module, func) = name.split_once('.').unwrap_or((name, ""));
+    almide::stdlib_info::targets::stdlib_fn_targets(module, func)
+}
+
+/// The alloc verdict of a declaration with no wasm target: the criterion's
+/// meter is the wasm allocator's.
+const ALLOC_NO_WASM: &str = "n/a: no wasm target declared";
+
+/// What is wrong with a row's evidence for its declared targets (the owner's
+/// ruling of 2026-12-09, in the ledger's header), if anything. A function
+/// declared on every target keeps the two-leg evidence as written; one
+/// declared on fewer is stamped with evidence that names exactly its
+/// declaration, `PASS (targets: <declaration>): ...`.
+fn declared_targets_problem(declared: Targets, inspected: bool, field: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    const MEASURED: &[&str] = &["parity", "complexity", "diamond", "alloc"];
+    if declared.is_all() {
+        return MEASURED
+            .iter()
+            .find(|k| field(k).is_some_and(|v| v.contains("(targets: ") || v == ALLOC_NO_WASM))
+            .map(|k| format!("`{k}` names a target set, and the function declares no `@targets`: it is inspected on every target"));
+    }
+    if !inspected {
+        return None;
+    }
+    let pass = format!("PASS (targets: {}): ", declared.spelling());
+    let passes = |k: &str| field(k).is_some_and(|v| v.starts_with(&pass));
+    for k in ["parity", "complexity", "diamond"] {
+        if !passes(k) {
+            return Some(format!("declared `@targets({})`, so `{k}` must read \"{pass}...\"", declared.spelling()));
+        }
+    }
+    let parity = field("parity").unwrap_or_default();
+    if !(parity.contains("seed") && parity.contains("program")) {
+        return Some("`parity` must name its fuzz seed and program count".into());
+    }
+    let alloc_ok = if declared.wasm == Wasm::None { field("alloc").as_deref() == Some(ALLOC_NO_WASM) } else { passes("alloc") };
+    if !alloc_ok {
+        return Some(if declared.wasm == Wasm::None {
+            format!("declared with no wasm target, so `alloc` is \"{ALLOC_NO_WASM}\"")
+        } else {
+            format!("`alloc` must read \"{pass}...\", measured on its wasm target")
+        });
+    }
+    None
+}
+
+#[test]
+fn the_declared_targets_rule_refuses_its_negative_controls() {
+    let row = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
+    let native = Targets::parse_args("native").unwrap();
+    let host = Targets::parse_args("native, embedded").unwrap();
+    let good_native: &[(&str, &str)] = &[
+        ("parity", "PASS (targets: native): self-check, seed 7, 200 programs"),
+        ("complexity", "PASS (targets: native): n (instructions:u)"),
+        ("diamond", "PASS (targets: native): direct = via left = via right"),
+        ("alloc", "n/a: no wasm target declared"),
+    ];
+    assert_eq!(declared_targets_problem(native, true, &row(good_native)), None);
+    let good_host: &[(&str, &str)] = &[
+        ("parity", "PASS (targets: native, embedded): seed 7, 200 programs"),
+        ("complexity", "PASS (targets: native, embedded): n"),
+        ("diamond", "PASS (targets: native, embedded): ok"),
+        ("alloc", "PASS (targets: native, embedded): call live=0"),
+    ];
+    assert_eq!(declared_targets_problem(host, true, &row(good_host)), None);
+    // An ordinary row keeps its evidence; a target set on it is refused.
+    assert_eq!(declared_targets_problem(Targets::ALL, true, &row(&[("parity", "PASS: seed 1, 200 programs")])), None);
+    assert!(declared_targets_problem(Targets::ALL, false, &row(good_native)).is_some());
+    // Evidence that covers fewer targets than declared, or other ones.
+    assert!(declared_targets_problem(host, true, &row(good_native)).is_some());
+    assert!(declared_targets_problem(native, true, &row(good_host)).is_some());
+    // Two-leg evidence on a row declared on fewer targets.
+    assert!(declared_targets_problem(native, true, &row(&[("parity", "PASS: seed 1, 200 programs"), ("complexity", "PASS: n"), ("diamond", "PASS: ok"), ("alloc", "PASS: live=0")])).is_some());
+    // A weaker verdict, a parity without its seed, an alloc in another shape.
+    let skipped: &[(&str, &str)] = &[("parity", "PASS (targets: native): seed 7, 200 programs"), ("complexity", "not stampable: no PMU (targets: native)"), ("diamond", "PASS (targets: native): ok"), ("alloc", "n/a: no wasm target declared")];
+    assert!(declared_targets_problem(native, true, &row(skipped)).is_some());
+    let seedless: &[(&str, &str)] = &[("parity", "PASS (targets: native): self-check"), ("complexity", "PASS (targets: native): n"), ("diamond", "PASS (targets: native): ok"), ("alloc", "n/a: no wasm target declared")];
+    assert!(declared_targets_problem(native, true, &row(seedless)).is_some());
+    let alloc: &[(&str, &str)] = &[("parity", "PASS (targets: native): seed 7, 200 programs"), ("complexity", "PASS (targets: native): n"), ("diamond", "PASS (targets: native): ok"), ("alloc", "PASS: call live=0")];
+    assert!(declared_targets_problem(native, true, &row(alloc)).is_some());
+    let host_na: &[(&str, &str)] = &[("parity", "PASS (targets: native, embedded): seed 7, 200 programs"), ("complexity", "PASS (targets: native, embedded): n"), ("diamond", "PASS (targets: native, embedded): ok"), ("alloc", "n/a: no wasm target declared")];
+    assert!(declared_targets_problem(host, true, &row(host_na)).is_some());
+}
 
 /// The criteria the harness measures once per instantiation of a generic.
 const HEAP_EVIDENCE: &[&str] = &["complexity", "alloc", "diamond"];
@@ -471,6 +559,10 @@ fn every_public_stdlib_function_has_one_ledger_row_and_stamps_carry_evidence() {
                 stale_sig.push(name.clone());
             }
             _ => {}
+        }
+        let field = |k: &str| r.get(k).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
+        if let Some(p) = declared_targets_problem(declared_targets(&name), status == "inspected", &field) {
+            problems.push(format!("{name}: {p}"));
         }
         match status {
             "uninspected" => uninspected += 1,

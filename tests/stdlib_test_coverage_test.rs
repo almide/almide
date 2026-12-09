@@ -45,6 +45,15 @@
 //! `issue`, so a missing wasm test and a declared missing wasm service cannot
 //! drift apart.
 //!
+//! DECLARED TARGETS (owner ruling, 2026-12-09). "Both legs" is the default:
+//! a function exists on every target unless its declaration in
+//! `stdlib/<module>.almd` says otherwise (`@targets(...)`, crates/almide-types
+//! `stdlib_info::targets`). A function declared on fewer targets needs a test
+//! on each leg its declaration includes (native for `native`, the wasm leg for
+//! `embedded` or `wasm`) and none on a leg it leaves out, where the check
+//! refuses the call (E081). A missing declared leg is a row as for every
+//! function; a test on a leg outside the declaration fails.
+//!
 //! `ALMIDE_STDLIB_COVERAGE_REPORT=<path>` writes the per-function table
 //! (function → native / wasm, with the first program that covers each leg);
 //! `ALMIDE_UPDATE_STDLIB_COVERAGE=1` rewrites the ledger's rows from the
@@ -674,6 +683,17 @@ fn embedded_unavailable(root: &Path) -> BTreeMap<String, String> {
     out
 }
 
+/// Whether `f`'s declared targets include `leg` (crates/almide-types
+/// `stdlib_info::targets`; no declaration means every target).
+fn declared_on(f: &str, leg: Leg) -> bool {
+    let (module, func) = f.split_once('.').unwrap_or((f, ""));
+    let t = almide::stdlib_info::targets::stdlib_fn_targets(module, func);
+    match leg {
+        Leg::Native => t.native,
+        Leg::Wasm => t.wasm != almide::stdlib_info::targets::Wasm::None,
+    }
+}
+
 fn cites_issue(why: &str) -> bool {
     why.split('#').skip(1).any(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit()))
 }
@@ -746,12 +766,24 @@ fn every_public_stdlib_fn_is_tested_on_both_legs() {
         report(&path, &stdlib, &cov, &unlowered, programs);
     }
 
+    // A function needs a test on each leg its declared targets include, and
+    // only there (the owner's ruling of 2026-12-09).
     let missing: BTreeMap<&str, &str> = stdlib
         .iter()
         .filter_map(|f| {
             let c = cov.get(f);
-            let has = |leg| c.is_some_and(|c| c.contains_key(&leg));
+            let has = |leg| c.is_some_and(|c| c.contains_key(&leg)) || !declared_on(f, leg);
             legs_word(has(Leg::Native), has(Leg::Wasm)).map(|w| (f.as_str(), w))
+        })
+        .collect();
+    let outside: Vec<String> = stdlib
+        .iter()
+        .flat_map(|f| {
+            let c = cov.get(f);
+            [(Leg::Native, "native"), (Leg::Wasm, "wasm")].into_iter().filter_map(move |(leg, word)| {
+                let p = c.and_then(|c| c.get(&leg))?;
+                (!declared_on(f, leg)).then(|| format!("  ! {f} is tested on the {word} leg (`{p}`), which its `@targets` leaves out"))
+            })
         })
         .collect();
 
@@ -775,7 +807,7 @@ fn every_public_stdlib_fn_is_tested_on_both_legs() {
         panic!("ledger rewritten with {} row(s) — review the diff and set MAX_ROWS", missing.len());
     }
 
-    let mut problems = Vec::new();
+    let mut problems = outside;
     for (f, legs) in &missing {
         match listed.get(*f) {
             None => problems.push(format!("  + {f} has no test on {} and no ledger row", match *legs {

@@ -74,7 +74,7 @@ impl<'a> RuntimeReach<'a> {
     fn of(attrs: &'a [Attribute], extern_attrs: &'a [ExternAttr]) -> Option<Self> {
         let attr = attrs
             .iter()
-            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record"));
+            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record" | "targets"));
         let host_import = extern_attrs
             .iter()
             .find(|a| a.target.as_str() == "wasm" && almide_lang::types::extern_abi::is_host_import_module(a.module.as_str()));
@@ -112,6 +112,11 @@ impl<'a> RuntimeReach<'a> {
              once per worker and its limits as plain arguments (`http.serve`, `http.serve_with_limits`, ADR-0020); \
              a declaration of your own would name runtime hooks only the stdlib's runtime has. Remove it: a fn of \
              yours that passes its parameter on to `http.serve` already serves at once"
+                .to_string()
+        } else if attr.name.as_str() == "targets" {
+            "`@targets` is the stdlib's declaration of the targets a function exists on, read by the build's \
+             availability check (E081). A function of your own exists on every target the program is built for: \
+             remove it"
                 .to_string()
         } else if attr.name.as_str() == "sized_by" {
             "`@sized_by` is the stdlib's declaration of which parameters bound a result's size, read by the \
