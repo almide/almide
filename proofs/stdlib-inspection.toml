@@ -17202,3 +17202,17 @@ sig = "effect (s: KvSecrets, key: String, f: (Option[Secret[String]]) -> Option[
 class = "effect"
 status = "uninspected"
 blocked = "new in #2699 (ADR-0040). The generator's catalogue admits no `KvStore` / `KvSecrets` argument (a store is named by a literal at the call, E123, and owned by the package that names it), and criterion 1's stock WASI leg does not serve kv (E081, ADR-0020 §4.4): the row needs the catalogue recipe and the legs that judge it stated: #5000"
+
+[[fn]]
+name = "jsonschema.check"
+sig = "(schema: Value) -> Result[Unit, String]"
+class = "pure"
+status = "uninspected"
+blocked = "new in #5126: a pure-Almide check that a JSON Schema draft 2020-12 schema is one jsonschema.errors can use. Declared order n in the schema's nodes (each node is visited once, $id resources once each). Parity on native and wasm was checked against the jsonschema crate 0.56 over the JSON-Schema-Test-Suite schemas when it was written; the counted run needs a PMU host."
+
+[[fn]]
+name = "jsonschema.errors"
+sig = "(schema: Value, instance: Value) -> Result[List[SchemaError], String]"
+class = "pure"
+status = "uninspected"
+blocked = "new in #5126: a pure-Almide JSON Schema draft 2020-12 validator that lists every error. Declared order n in the instance for a fixed schema. Parity on native and wasm was checked against the jsonschema crate 0.56 over 1,021 JSON-Schema-Test-Suite cases when it was written, and spec/wasm_cross/jsonschema_tool_arguments.almd votes on every leg; the counted run needs a PMU host."

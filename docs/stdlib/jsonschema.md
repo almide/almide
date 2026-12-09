@@ -63,3 +63,27 @@ no fraction. `format` is an annotation, as 2020-12 makes it by default, and is
 not checked. A reference to anything outside the document is refused by
 `check`: nothing is fetched. A schema that refers to itself without reading
 deeper into the instance stops with an `err` after 1000 nested schemas.
+
+<!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
+
+## Signature index (2 functions)
+
+```
+// ok when `schema` is a JSON Schema this module can use; err names the first thing that is not.
+// @since unreleased
+jsonschema.check(schema: Value) -> Result[Unit, String]
+
+// Every way `instance` does not meet `schema`, in document order; [] when it meets it. err when the schema is not one `check` accepts.
+// @since unreleased
+jsonschema.errors(schema: Value, instance: Value) -> Result[List[SchemaError], String]
+```
+
+## Type index (1 types)
+
+```
+// One way an instance does not meet a schema: where (a JSON Pointer into the instance, "" for all of it), and what.
+// @since unreleased
+type jsonschema.SchemaError = { path: String, message: String }
+```
+
+<!-- END GENERATED SIGNATURE INDEX -->
