@@ -695,7 +695,12 @@ Under `--locked`, a walked git package with no entry is refused before it is
 fetched, naming the chain that requires it. An entry with no `sum` (a lock
 written before tree sums, which pins a commit only) is not read on any
 command (decision K of #5057): the lock is refused, naming the entry and the
-way out — delete the entry or the lock and run the command again.
+way out: `almide update --sums`. That command moves nothing: for each entry
+with no `sum` it fetches the pinned commit from its remote, re-hashes every
+object against the pin, and writes the tree's sum. An entry that already has
+a sum is left as it is, an owner the project does not trust is refused as on
+every fetch, and a commit the remote does not have is refused; when any entry
+fails, the lock is not written.
 
 The writer never emits a key twice. A lock that holds a name twice (written by a compiler before #2583
 from a manifest that declared the dependency twice) is refused with the two

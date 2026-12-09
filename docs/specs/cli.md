@@ -1093,6 +1093,13 @@ almide update            # tag 固定でない全依存
 
 出力は `name <old12> -> <new12>`(初回ロックは `name -> <new12>`)。
 
+`almide update --sums` は何も前進させない。tree sum 以前に書かれた lock の `sum` のない entry それぞれについて、
+pin されたコミットを remote から取得し(キャッシュは読まない)、すべてのオブジェクトを pin に対して再ハッシュし、
+その tree の `sum` を書く。ソース・ref・コミットは変えない。`sum` のある entry はそのまま、信頼していない所有者は
+通常のフェッチと同じく拒否、remote にないコミットも拒否。どれか 1 つでも失敗すれば lock は書かない。
+`sum` のない entry は他のすべてのコマンドで拒否され、そのエラーがこのコマンドを案内する(#5102、[package-system.md §7](./package-system.md))。
+出力は entry ごとに `name sum = <sum>`。
+
 ### `almide add`
 
 依存パッケージを追加する。順序は「解決 → ソースの型付き読み取り(ADR-0035 D1)→ 所有者の信頼確認 → 存在確認(ref 一覧)→ フェッチ →

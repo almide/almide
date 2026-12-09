@@ -401,7 +401,7 @@ fn a_package_required_through_another_is_locked_and_held_to_its_entry() {
     let unsummed: String = String::from_utf8(first.clone()).unwrap().lines().map(|l| if l.contains(&leaf_url) { format!("{}\n", l.split(", sum = ").next().unwrap().to_string() + " }") } else { format!("{l}\n") }).collect();
     std::fs::write(proj.join("almide.lock"), &unsummed).expect("write lock");
     let (ok, text) = run_with(&proj, &root.join("home-1"), false);
-    assert!(!ok && text.contains("has no `sum`") && text.contains("delete the entry"), "an entry with no sum was read:\n{text}");
+    assert!(!ok && text.contains("has no `sum`") && text.contains("almide update --sums"), "an entry with no sum was read:\n{text}");
 
     let _ = std::fs::remove_dir_all(&root);
 }

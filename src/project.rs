@@ -1728,6 +1728,21 @@ pub struct LockedDep {
 /// the network (#1465). The one-entry-per-line shape — the property that keeps
 /// lock merges conflict-friendly — is untouched; only the reader changed.
 pub fn parse_lock_file(path: &Path) -> Result<Vec<LockedDep>, String> {
+    read_lock_file(path, false)
+}
+
+/// The command that writes the sum of each lock entry written before tree
+/// sums (#5102 refuses such an entry on every other command).
+pub const ADD_LOCK_SUMS: &str = "almide update --sums";
+
+/// [`parse_lock_file`] for `almide update --sums` only: an entry with no
+/// `sum` is read (with `sum: None`) instead of refused, so that its pinned
+/// commit can be fetched and its sum written. Every other check is the same.
+pub fn parse_lock_file_for_sums(path: &Path) -> Result<Vec<LockedDep>, String> {
+    read_lock_file(path, true)
+}
+
+fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, String> {
     let content = read_project_file(path)?;
     // A lock written by a compiler that accepted a duplicated dependency in
     // almide.toml holds the same entry twice (#2583). The `toml` crate refuses
@@ -1782,13 +1797,13 @@ pub fn parse_lock_file(path: &Path) -> Result<Vec<LockedDep>, String> {
             format!("{}: lock entry '{}' has a `commit` that is not a hex commit hash: {e}\n  {regenerate}", path.display(), name)
         })?;
         let sum = match entry.get("sum") {
+            None if sumless_ok => None,
             None => {
                 return Err(format!(
                     "{}: lock entry '{}' has no `sum`: a lock written before tree sums pins a commit only, and an entry that does not pin the content is not read\n  \
-                     hint: delete the entry (or {}) and run the command again; it writes the entry with its sum, which you review and commit",
+                     hint: run `{ADD_LOCK_SUMS}`: it fetches the commit each entry pins and writes its sum, which you review and commit",
                     path.display(),
                     name,
-                    path.display()
                 ));
             }
             Some(v) => Some(
