@@ -89,7 +89,7 @@ lsp-server = "0.10"
 crossbeam-channel = "0.5"
 lsp-types = "0.97"
 wit-component = "0.264"
-wasi-preview1-component-adapter-provider = "50.0.1"
+wasi-preview1-component-adapter-provider = "51.0.1"
 # The dependency fetch's in-process git client (ADR-0035 D2): a pack's zlib
 # streams inflated by miniz_oxide (pure Rust, no unsafe), and every object id
 # recomputed with sha1 (or sha2 for sha256 repositories). Its https half
