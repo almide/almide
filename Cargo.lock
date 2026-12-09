@@ -400,7 +400,6 @@ dependencies = [
  "http",
  "http-body-util",
  "rustix",
- "sha2 0.10.9",
  "tokio",
  "wasm-encoder 0.263.0",
  "wasmparser 0.263.0",
