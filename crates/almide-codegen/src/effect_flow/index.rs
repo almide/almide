@@ -213,73 +213,25 @@ fn may_match(a: &Ty, b: &Ty) -> bool {
 }
 
 /// What each side's type variables stood for so far in one [`may_match`].
-#[derive(Default, Clone)]
+/// A short list: a fn type names a few variables, and a reading that fails
+/// is undone by cutting the lists back.
+#[derive(Default)]
 struct Binds {
-    left: HashMap<Sym, Ty>,
-    right: HashMap<Sym, Ty>,
+    left: Vec<(Sym, Ty)>,
+    right: Vec<(Sym, Ty)>,
 }
 
 impl Binds {
     fn may_match(&mut self, a: &Ty, b: &Ty) -> bool {
-        fn open(t: &Ty) -> bool {
-            matches!(t, Ty::TypeVar(_) | Ty::Unknown | Ty::Never | Ty::OpenRecord { .. } | Ty::Union(_) | Ty::ConstParam { .. } | Ty::ConstValue { .. })
-        }
-        fn last(s: &str) -> &str {
-            s.rsplit_once('.').map_or(s, |(_, n)| n)
-        }
-        fn carried(t: &Ty) -> &Ty {
-            match t {
-                Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && args[1] == Ty::String => &args[0],
-                _ => t,
-            }
-        }
-        fn nominal_form(t: &Ty) -> bool {
-            matches!(t, Ty::Named(..) | Ty::Record { .. } | Ty::Variant { .. })
-        }
-        // A type variable met before must meet this side's other type too.
-        // The two types it met are compared on their own (their variables
-        // free), which only adds pairs.
-        if let Ty::TypeVar(v) = a {
-            return match self.left.get(v) {
-                Some(seen) => may_match(seen, b),
-                None => {
-                    self.left.insert(*v, b.clone());
-                    true
-                }
-            };
-        }
-        if let Ty::TypeVar(v) = b {
-            return match self.right.get(v) {
-                Some(seen) => may_match(a, seen),
-                None => {
-                    self.right.insert(*v, a.clone());
-                    true
-                }
-            };
+        if let Some(met) = self.bound(a, b) {
+            return met;
         }
         match (a, b) {
             _ if open(a) || open(b) => true,
             (Ty::Named(x, xs), Ty::Named(y, ys)) => last(x.as_str()) == last(y.as_str()) && self.all(xs, ys),
-            (Ty::Named(..), _) | (_, Ty::Named(..)) => {
-                let named = if matches!(a, Ty::Named(..)) { a } else { b };
-                match super::scan::aliases::target(named) {
-                    Some(t) if matches!(a, Ty::Named(..)) => self.may_match(&t, b),
-                    Some(t) => self.may_match(a, &t),
-                    None => nominal_form(a) && nominal_form(b),
-                }
-            }
-            (Ty::Fn { params: p, ret: r, .. }, Ty::Fn { params: q, ret: s, .. }) => {
-                // Each reading of the result starts from the bindings the
-                // parameters made, so one that fails binds nothing for the next.
-                self.all(p, q) && [(r.as_ref(), s.as_ref()), (carried(r), s.as_ref()), (r.as_ref(), carried(s))].into_iter().any(|(x, y)| {
-                    let mut tried = self.clone();
-                    let met = tried.may_match(x, y);
-                    if met {
-                        *self = tried;
-                    }
-                    met
-                })
-            }
+            (Ty::Named(..), _) => self.named(a, b, true),
+            (_, Ty::Named(..)) => self.named(b, a, false),
+            (Ty::Fn { params: p, ret: r, .. }, Ty::Fn { params: q, ret: s, .. }) => self.all(p, q) && self.results(r, s),
             (Ty::Applied(c, xs), Ty::Applied(d, ys)) => c == d && self.all(xs, ys),
             (Ty::Tuple(xs), Ty::Tuple(ys)) => self.all(xs, ys),
             (Ty::Record { fields: f }, Ty::Record { fields: g }) => {
@@ -291,8 +243,64 @@ impl Binds {
         }
     }
 
+    /// A type variable on either side: the first type it meets is kept, and
+    /// a later occurrence must meet that type too. The two types are
+    /// compared on their own (their variables free), which only adds pairs.
+    fn bound(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
+        let (seen, v, other) = match (a, b) {
+            (Ty::TypeVar(v), _) => (&mut self.left, v, b),
+            (_, Ty::TypeVar(v)) => (&mut self.right, v, a),
+            _ => return None,
+        };
+        Some(match seen.iter().find(|(w, _)| w == v) {
+            Some((_, first)) => may_match(first, other),
+            None => {
+                seen.push((*v, other.clone()));
+                true
+            }
+        })
+    }
+
+    /// `named` against a type that is not `Named` (`named_left`: on the
+    /// left). An alias is compared through its target; any other `Named` is
+    /// a record or a variant, and meets only their forms.
+    fn named(&mut self, named: &Ty, other: &Ty, named_left: bool) -> bool {
+        match super::scan::aliases::target(named) {
+            Some(t) if named_left => self.may_match(&t, other),
+            Some(t) => self.may_match(other, &t),
+            None => matches!(other, Ty::Record { .. } | Ty::Variant { .. }),
+        }
+    }
+
+    /// Two fn results, plain or with either side's `Result[B, String]`
+    /// carrier. Each reading starts from the bindings the parameters made,
+    /// so one that fails binds nothing for the next.
+    fn results(&mut self, r: &Ty, s: &Ty) -> bool {
+        let (left, right) = (self.left.len(), self.right.len());
+        [(r, s), (carried(r), s), (r, carried(s))].into_iter().any(|(x, y)| {
+            self.left.truncate(left);
+            self.right.truncate(right);
+            self.may_match(x, y)
+        })
+    }
+
     fn all(&mut self, xs: &[Ty], ys: &[Ty]) -> bool {
         xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.may_match(x, y))
+    }
+}
+
+fn open(t: &Ty) -> bool {
+    matches!(t, Ty::TypeVar(_) | Ty::Unknown | Ty::Never | Ty::OpenRecord { .. } | Ty::Union(_) | Ty::ConstParam { .. } | Ty::ConstValue { .. })
+}
+
+fn last(s: &str) -> &str {
+    s.rsplit_once('.').map_or(s, |(_, n)| n)
+}
+
+fn carried(t: &Ty) -> &Ty {
+    match t {
+        Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && args[1] == Ty::String => &args[0],
+        _ => t,
     }
 }
 
