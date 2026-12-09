@@ -43,7 +43,8 @@ impl LowerCtx {
                 // identical `LoadHandle(container + offset)`. This closes the asymmetry that left a
                 // match-bound record payload's String field (`match o { some(r) => r.k }`) falling to
                 // the container-grain `Dup` (which read the record HEADER as a String = garbage).
-                if !self.materialized_aggregates.contains(&src) && !self.param_values.contains(&src) {
+                let slot = crate::native_inout::is_lowering_inout_var(*id);
+                if !slot && !self.materialized_aggregates.contains(&src) && !self.param_values.contains(&src) {
                     return None;
                 }
                 let h = self.fresh_value();
