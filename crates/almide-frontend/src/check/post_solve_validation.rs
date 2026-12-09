@@ -253,6 +253,10 @@ impl Checker {
         }
         // Search env.types for record types with this field.
         // Only unify if exactly one candidate exists (unambiguous).
+        // Only a record this code can see is a candidate (#5161): every
+        // bundled module's types are registered on every compile, so a
+        // `local type` of a module nobody imported captured a user's
+        // anonymous record through one shared field name.
         let field_sym = almide_base::intern::sym(field);
         let mut candidates: Vec<(almide_base::intern::Sym, Ty)> = Vec::new();
         for (_name, reg_ty) in &self.env.types {
@@ -265,6 +269,7 @@ impl Checker {
                 _ => {}
             }
         }
+        candidates.retain(|(name, _)| self.record_visible_for_field_guess(*name));
         // Deduplicate: prefixed (`mod.Todo`) and unprefixed (`Todo`)
         // aliases resolve to the same record definition; keep one.
         // Sort first so dedup_by can catch non-adjacent duplicates.
@@ -309,6 +314,51 @@ impl Checker {
             }
             Ty::Unknown
         }
+    }
+
+    /// Whether the registered record `name` may be guessed from a field name
+    /// in the code being checked (#5161). A `mod type` / `local type` record
+    /// outside its visibility never is (its fields are not readable here),
+    /// and neither is a record of a module this file does not import: the
+    /// code cannot spell that type, so a value of it only arrives through a
+    /// signature that already names it. A bare key that mirrors a module's
+    /// `m.T` (a dual registration) is visible when one of its mirrors is; a
+    /// bare key with no mirror is the entry program's own.
+    fn record_visible_for_field_guess(&self, name: almide_base::intern::Sym) -> bool {
+        if self.foreign_opaque_record(&Ty::Named(name, Default::default())).is_some() {
+            return false;
+        }
+        let key = name.as_str();
+        if let Some((owner, _)) = key.rsplit_once('.') {
+            return self.module_in_scope_here(owner);
+        }
+        let Some(shape) = self.env.types.get(&name) else { return true };
+        let suffix = format!(".{key}");
+        let mut mirrors = self.env.types.iter()
+            .filter(|(k, t)| *t == shape && k.as_str().ends_with(&suffix))
+            .map(|(k, _)| k.as_str().strip_suffix(&suffix).unwrap_or_default())
+            .peekable();
+        if mirrors.peek().is_none() {
+            return true;
+        }
+        mirrors.any(|owner| self.module_in_scope_here(owner))
+    }
+
+    /// Whether the module `owner` is the one being checked, or one this file
+    /// reaches through its imports (an auto-imported one included). `self`
+    /// is the entry program's shadow scope (#1828).
+    fn module_in_scope_here(&self, owner: &str) -> bool {
+        if owner == "self" || self.current_module_prefix.as_deref() == Some(owner) {
+            return true;
+        }
+        if self.current_module_prefix.is_none()
+            && self.env.entry_bundled_module.is_some_and(|m| m.as_str() == owner)
+        {
+            return true;
+        }
+        let table = &self.env.import_table;
+        let o = almide_base::intern::sym(owner);
+        table.stdlib.contains(&o) || table.accessible.contains(&o) || table.aliases.values().any(|c| *c == o)
     }
 
     /// #3755: the map-key sweep's twin for every `Set[T]` in the solved type
