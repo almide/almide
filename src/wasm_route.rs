@@ -284,8 +284,8 @@ pub fn render_wasm_routed(
 }
 
 /// The TEST lane's module (#2179): a file that declares tests lowers with the
-/// shared `__test_runner` synthesis (`lower_to_ir_tests_with_deps`), a
-/// main-only file as its program, through the same structural leg, emitted
+/// shared `__test_runner` synthesis (`lower_to_ir_tests_with_deps`) through
+/// the same structural leg, emitted
 /// and validated. `gate` judges the lowered program before emission (the
 /// CLI's `[permissions]` refusal). `almide test --target wasm` renders
 /// through here, and so does the stdlib-test leg of proofs/structural-wall.sh
@@ -297,20 +297,12 @@ pub fn route_wasm_tests(
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
     run_filter: Option<&str>,
-    tests: bool,
     gate: &dyn Fn(&IrProgram) -> Result<(), String>,
 ) -> Result<RoutedWasm, (&'static str, String)> {
     let refused = std::cell::Cell::new(false);
     let judged = |ir: &IrProgram| gate(ir).inspect_err(|_| refused.set(true));
-    let lowered = if tests {
-        crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter, &judged)
-    } else {
-        crate::wasm_leg::lower_to_ir_with_deps(file, source_text, dep_paths)
-    };
+    let lowered = crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter, &judged);
     let ir = lowered.map_err(|e| (if refused.get() { "permissions" } else { "lower" }, e))?;
-    if !tests {
-        gate(&ir).map_err(|e| ("permissions", e))?;
-    }
     let (bytes, host_ops) = almide_wasm::emit_program_with_ops(&ir).map_err(|e| ("emit", format!("{e:?}")))?;
     wasmparser::validate(&bytes).map_err(|e| ("validate", e.to_string()))?;
     Ok(RoutedWasm { bytes, host_ops: host_ops.iter().copied().collect() })

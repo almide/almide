@@ -295,6 +295,9 @@ struct Hoister<'a, 'b> {
     /// Left where it was, the place was copied ahead of the operand and the
     /// write landed in the copy (#4668).
     raise_reads: HashSet<VarId>,
+    /// Bind only the operands of `r.f = v`, `xs[i] = v` and `m[k] = v`
+    /// statements, never a call's ([`hoist_operands_before_own_places`]).
+    own_places_only: bool,
 }
 
 /// Can evaluating `e` propagate an err out of the fn — a `!` / `?` outside
@@ -427,6 +430,9 @@ impl IrMutVisitor for Hoister<'_, '_> {
             }
             return;
         }
+        if self.own_places_only {
+            return;
+        }
         let IrExprKind::Call { target, args, .. } = &e.kind else { return };
         let Some(pos) = call_mut_positions(target, self.writes.module, self.writes.user) else { return };
         let places: Vec<(usize, VarId)> =
@@ -463,11 +469,25 @@ impl IrMutVisitor for Hoister<'_, '_> {
 /// The `mut`-place rule over the whole program (module doc). Returns whether
 /// anything was rewritten.
 pub fn hoist_operands_before_mut_places(program: &mut IrProgram) -> bool {
+    hoist(program, false)
+}
+
+/// Only the statement half of the place rule: the operands of `r.f = v`,
+/// `xs[i] = v` and `m[k] = v` are bound first when one of them can write the
+/// statement's own target. The standard native codegen needs this half alone
+/// (#5024): it passes a `mut` argument as `&mut`, so a call argument is never
+/// copied ahead of the call, but `m.insert(k, grow(&mut m))` borrows `m`
+/// twice and does not build.
+pub fn hoist_operands_before_own_places(program: &mut IrProgram) -> bool {
+    hoist(program, true)
+}
+
+fn hoist(program: &mut IrProgram, own_places_only: bool) -> bool {
     let user = mut_positions(program);
     let mut changed = false;
     {
         let writes = CallWrites::new(None, &program.functions, &program.top_lets, &user);
-        let mut h = Hoister { writes: &writes, vars: &mut program.var_table, changed: false, raise_reads: HashSet::new() };
+        let mut h = Hoister { writes: &writes, vars: &mut program.var_table, changed: false, raise_reads: HashSet::new(), own_places_only };
         for f in program.functions.iter_mut() {
             h.raise_reads = mut_param_vars(f);
             h.visit_expr_mut(&mut f.body);
@@ -480,7 +500,7 @@ pub fn hoist_operands_before_mut_places(program: &mut IrProgram) -> bool {
     }
     for m in program.modules.iter_mut() {
         let writes = CallWrites::new(Some(m.name), &m.functions, &m.top_lets, &user);
-        let mut h = Hoister { writes: &writes, vars: &mut m.var_table, changed: false, raise_reads: HashSet::new() };
+        let mut h = Hoister { writes: &writes, vars: &mut m.var_table, changed: false, raise_reads: HashSet::new(), own_places_only };
         for f in m.functions.iter_mut() {
             h.raise_reads = mut_param_vars(f);
             h.visit_expr_mut(&mut f.body);

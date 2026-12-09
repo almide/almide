@@ -693,7 +693,12 @@ fn hooks_dts(surface: &HostSurface) -> String {
 const REGION_RELEASE_JS: &str = "\n/** Give back the share a Region export handed out with `ptr`. */\nexport function regionRelease(ptr) {\n  ready();\n  instance.exports.__region_release(ptr);\n}\n";
 const REGION_RELEASE_DTS: &str = "/** Give back the share a Region export handed out with `ptr`; a second release traps. */\nexport function regionRelease(ptr: number): void;\n";
 
-const RUN_JS: &str = "\n/** Run `main` (the module's `_start`); a non-zero exit throws AlmideExit. */\nexport function run() {\n  ready();\n  try {\n    instance.exports._start();\n  } catch (e) {\n    if (e instanceof AlmideExit && e.code === 0) return;\n    throw e;\n  } finally {\n    flush();\n  }\n}\n";
+/// The top-level lets are set up in `init()` (#5027), so an export reads them
+/// before `run()`, and in a module with no `main`. Shipped only when the
+/// module exports the initialiser (it has a top-level `let`).
+const TOP_LETS_INIT_JS: &str = "  try {\n    instance.exports.__almide_init();\n  } finally {\n    flush();\n  }\n";
+
+const RUN_JS: &str ="\n/** Run `main` (the module's `_start`); a non-zero exit throws AlmideExit. */\nexport function run() {\n  ready();\n  try {\n    instance.exports._start();\n  } catch (e) {\n    if (e instanceof AlmideExit && e.code === 0) return;\n    throw e;\n  } finally {\n    flush();\n  }\n}\n";
 
 /// What the emitter recorded about each export (#2265, #3352, #3354), keyed
 /// by export name: which params the callee owns, and the boundary layout of
@@ -785,7 +790,8 @@ pub(crate) fn generate(
         .replace("{FS_INIT}", if fs_on { fs::FS_INIT_JS } else { "" })
         .replace("{WASI_OBJECT}", &wasi_object_js(&sigs, fs_on))
         .replace("{JSPI_CHECK}", &jspi::init_check(&suspension))
-        .replace("{JSPI_PROMISED}", &jspi::init_promised(&suspension));
+        .replace("{JSPI_PROMISED}", &jspi::init_promised(&suspension))
+        .replace("{TOP_LETS_INIT}", if sigs.exports.contains_key(almide_wasm::host_exports::INIT_EXPORT) { TOP_LETS_INIT_JS } else { "" });
     js.push_str(&runtime);
     js.push_str(&imports::import_object_js(&sigs, surface, &suspension, import_rets)?);
 
@@ -924,7 +930,7 @@ export async function init(source, h = {}) {
   }
   instance = await WebAssembly.instantiate(module, imports());
   memory = instance.exports.memory;
-{JSPI_PROMISED}}
+{JSPI_PROMISED}{TOP_LETS_INIT}}
 "#;
 
 /// The String marshalling helpers: shipped only for a surface that

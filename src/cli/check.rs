@@ -700,6 +700,8 @@ pub fn cmd_check_effects(file: &str) {
         if super::enforce_project_permissions_as(&whole, &proj, super::run_kind_of_entry(file)).is_err() {
             std::process::exit(1);
         }
-        enforce_effect_permissions(&proj, &entries, super::run_kind_of_entry(file));
+        if super::permissions_enforced(&proj) {
+            enforce_effect_permissions(&proj, &entries, super::run_kind_of_entry(file));
+        }
     }
 }

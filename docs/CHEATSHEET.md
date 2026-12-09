@@ -47,7 +47,7 @@ import self.classifier as cls                   // alias
 
 A dependency that brings native code (`native/`, `[native-deps]`, `@extern`) builds only when the root `almide.toml` grants it in `[permissions] native`: a bare name (`"nat"`) grants your own `[dependencies]` entry of that name; a package pulled in by another dependency is granted by its git source or directory (`"https://github.com/alice/fastmath"`, `"../vendor/nat"`) — copy the entry the refusal's hint prints.
 
-**Permissions (`almide.toml`).** A project that has an `almide.toml` and writes no `[permissions]` table is granted nothing: printing a line needs `allow = ["IO.stdout"]`. `allow` lists exactly the kinds the program reaches: a kind nothing reaches is refused until it is removed, and a place list is removed with its kind. A build refused with `error: capability violation: …` ends with the table as it should read; copy it, or let `almide grant` write it (review the diff). The shape:
+**Permissions (`almide.toml`).** A project that has an `almide.toml` and writes no `[permissions]` table is granted nothing: printing a line needs `allow = ["IO.stdout"]`. In this release a project with no table at all gets the refusal as a warning, with the table to write, and still builds; the next release refuses it (`ALMIDE_ENFORCE_PERMISSIONS=1` refuses it now). A project that writes a table is held to it. `allow` lists exactly the kinds the program reaches: a kind nothing reaches is refused until it is removed, and a place list is removed with its kind. A build refused with `error: capability violation: …` ends with the table as it should read; copy it, or let `almide grant` write it (review the diff). The shape:
 
 ```toml
 [permissions]

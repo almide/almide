@@ -64,7 +64,11 @@ read here is what the current compiler accepts.
   source or directory, as the refusal's hint writes it (#4834).
 - Permissions live in `almide.toml` (dialect epoch 18, ADR-0041). A project
   that has an `almide.toml` and writes no `[permissions]` table is granted
-  nothing: printing a line needs `allow = ["IO.stdout"]`. `allow` lists
+  nothing: printing a line needs `allow = ["IO.stdout"]`. In this release a
+  project with no table at all gets the refusal as a warning, with the table
+  to write, and still builds; the next release refuses it
+  (`ALMIDE_ENFORCE_PERMISSIONS=1` refuses it now). A project that writes a
+  table is held to it. `allow` lists
   exactly the kinds the program reaches: a kind nothing reaches is refused
   until it is removed, and a place list is removed with its kind.
   `[permissions] allow = [...]` names the kinds the program may perform, and a
