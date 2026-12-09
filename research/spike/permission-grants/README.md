@@ -537,6 +537,36 @@ What the second pass showed about the command:
   dry run (617 s before the worker pool), the others 1 to 7 s. `almide-dojo`
   took 179 s to find that 991 of its 1004 entries do not compile.
 
+## The two projects the second pass could not reach (2026-12-08, third pass)
+
+The second pass stopped at `almide-dojo` and `bonsai-almide` on errors in
+their dependencies, not in the command. The dependencies were fixed in their
+own repositories (`almai` and `nn`, with `nn` v0.2.1 tagged, then the locks of
+`bonsai-almide` and `almide-dojo`), and the eight that build were run again on
+develop after almide#5094.
+
+| Project | Written by hand | Check and build |
+|---|---|---|
+| `nautra` | 4 | pass |
+| `porta` | 3 | pass |
+| `tves` | 1 | pass |
+| `almide-dojo` | 6 | pass |
+| `bonsai-almide` | 3, the `native` line among them | pass |
+| `almide-lander` | 1 | pass |
+| `parsegen`, `vscode-almide` | 0 | pass |
+
+Eighteen lines were written by hand, in six projects. `teastia` was carried
+by its own fix (Aid-On/teastia#722, a function a later dialect renamed) and
+`famulus6` builds as the second pass shows; its repository stays on the
+release it pins, because the newer `process.run` loses the exit status it
+reads (almide#5096). Every one of the ten projects builds with the table the
+command writes and the lines above.
+
+What the third pass showed about the command: a `proc` list that `almide
+grant` wrote was refused by `almide check`, because the check judged every
+command literal in the source and the command only those the program reaches.
+almide#5094 made both read what is reached.
+
 ## The nine sentences on the first implementation (2026-12-07)
 
 `sentences/almide/said` is the program of `scoped` with every place computed,
