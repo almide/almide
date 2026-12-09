@@ -86,6 +86,14 @@ fn rows() -> Vec<(&'static str, String)> {
             format!("process.run(\".\", {MISSING:?}):"),
         ),
         (
+            "let _ = process.run_code(process.ProcessCommand { cmd: \"almide-no-such-binary-2090\", args: [] })!",
+            format!("process.run_code({MISSING:?}):"),
+        ),
+        (
+            "let _ = process.run_code(process.ProcessCommand { cmd: \"almide-no-such-binary-2090\", args: [], dir: \".\" })!",
+            format!("process.run_code(\".\", {MISSING:?}):"),
+        ),
+        (
             "let _ = process.exec(\"almide-no-such-binary-2090\", [])!",
             format!("process.exec({MISSING:?}):"),
         ),
@@ -273,12 +281,13 @@ fn the_subprocess_family_has_every_cell() {
         ("exec", "exec", "exec", "process.exec"),
         ("output", "output", "output", "__os_output"),
         ("run", "run-with", "run_cmd", "__os_run"),
+        ("run_code", "run-with", "run_cmd", "__os_run"),
         ("kill", "kill", "kill", "process.kill"),
         ("pid", "pid", "pid", "process.pid"),
     ];
     const HANDLE: &[&str] = &["start", "poll", "wait", "stop", "read_new_stdout", "read_new_stderr", "child_pid"];
     // (fn, the declaration that starts the child: itself or its runtime leaf)
-    const STARTS_A_CHILD: &[(&str, &str)] = &[("exec", "exec"), ("output", "__os_output"), ("run", "__os_run"), ("start", "__os_start")];
+    const STARTS_A_CHILD: &[(&str, &str)] = &[("exec", "exec"), ("output", "__os_output"), ("run", "__os_run"), ("run_code", "__os_run"), ("start", "__os_start")];
     let root = env!("CARGO_MANIFEST_DIR");
     let read = |p: &str| std::fs::read_to_string(format!("{root}/{p}")).unwrap_or_else(|e| panic!("{p}: {e}"));
     let stdlib = read("stdlib/process.almd");

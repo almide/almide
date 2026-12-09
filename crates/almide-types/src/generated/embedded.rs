@@ -32776,6 +32776,22 @@ effect fn run(c: ProcessCommand) -> Result[Unit, String] = match __os_run(
   err(e) => err(e),
 }
 
+/// Runs c on this terminal as run does and answers its exit code: ok(code) for any exit, ok(-1) for a signal; err only if it cannot start or passes its deadline.
+@ordered
+effect fn run_code(c: ProcessCommand) -> Result[Int, String] = match __os_run(
+  c.cmd,
+  c.args,
+  c.dir,
+  c.stdin,
+  c.timeout_ms,
+) {
+  ok(code) => ok(code),
+  err(e) => err(match string.strip_prefix(e, "process.run(") {
+    some(rest) => "process.run_code(${rest}",
+    none => e,
+  }),
+}
+
 
 
 
