@@ -46917,7 +46917,7 @@ local fn __dir_readonly(dirs: List[fs.Preopen]) -> List[Bool] = {
 /// Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
 @ordered
 effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
-  let (kind, code, said, written, warned) = wasmhost.__os_run(
+  let f = wasmhost.__os_run(
     wasm,
     c.args,
     c.env |> list.map((pair) => pair.0),
@@ -46933,19 +46933,36 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
     c.fuel,
     c.timeout_ms,
   )!
-  let ended: GuestEnd = match kind {
-    0 => Exited(code),
+  let (kind, p1) = __cell_at(f, 0)
+  let (code, p2) = __cell_at(f, p1)
+  let (said, p3) = __cell_at(f, p2)
+  let (written, p4) = __cell_at(f, p3)
+  let (warned, _) = __cell_at(f, p4)
+  let text = bytes.to_string(said) ?? ""
+  let ended: GuestEnd = match __cell_number(kind) {
+    0 => Exited(__cell_number(code)),
     1 => PastDeadline,
     2 => OutOfFuel,
-    _ => Trapped(said),
+    _ => Trapped(text),
   }
   ok(GuestRun { ended: ended, stdout: written, stderr: warned })
 }
 
+
+
+
+
+local fn __cell_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+local fn __cell_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")
 @category("Wasm")
-local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = _
+local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = _
 "#;
 pub const SRC_WASMHOST_WASM: &str = r#"
 
@@ -46988,7 +47005,11 @@ fn __wasmhost_texts(xs: List[String]) -> Bytes = list.fold(
 fn __wasmhost_dirs(hosts: List[String], guests: List[String], readonly: List[Bool]) -> Bytes = list.fold(
   list.zip(list.zip(hosts, guests), readonly),
   __wasmhost_int(list.len(hosts)),
-  (acc, d) => acc + __wasmhost_cell(bytes.from_string((d.0).0)) + __wasmhost_cell(bytes.from_string((d.0).1)) + __wasmhost_flag(d.1),
+  (acc, d) => {
+    let (place, readonly) = d
+    let (host, guest) = place
+    acc + __wasmhost_cell(bytes.from_string(host)) + __wasmhost_cell(bytes.from_string(guest)) + __wasmhost_flag(readonly)
+  },
 )
 
 fn __wasmhost_pairs(names: List[String], values: List[String]) -> Bytes = list.fold(
@@ -46998,29 +47019,15 @@ fn __wasmhost_pairs(names: List[String], values: List[String]) -> Bytes = list.f
 )
 
 
-fn __wasmhost_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
-  let n = bytes.get_i64_le(f, pos) ?? 0
-  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
-}
-
-fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
-
-
 local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
 
 @implements("wasmhost.__os_run")
-effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = {
+effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = {
   let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,
   ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
-  let f = __wasmhost_run(frame)!
-  let (kind, p1) = __wasmhost_at(f, 0)
-  let (code, p2) = __wasmhost_at(f, p1)
-  let (said, p3) = __wasmhost_at(f, p2)
-  let (written, p4) = __wasmhost_at(f, p3)
-  let (warned, _) = __wasmhost_at(f, p4)
-  ok((__wasmhost_number(kind), __wasmhost_number(code), bytes.to_string(said) ?? "", written, warned))
+  __wasmhost_run(frame)
 }
 "#;
 pub const SRC_ZLIB: &str = r#"

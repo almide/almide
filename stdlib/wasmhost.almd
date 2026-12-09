@@ -55,7 +55,7 @@ local fn __dir_readonly(dirs: List[fs.Preopen]) -> List[Bool] = {
 /// Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
 @ordered
 effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
-  let (kind, code, said, written, warned) = wasmhost.__os_run(
+  let f = wasmhost.__os_run(
     wasm,
     c.args,
     c.env |> list.map((pair) => pair.0),
@@ -71,16 +71,33 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
     c.fuel,
     c.timeout_ms,
   )!
-  let ended: GuestEnd = match kind {
-    0 => Exited(code),
+  let (kind, p1) = __cell_at(f, 0)
+  let (code, p2) = __cell_at(f, p1)
+  let (said, p3) = __cell_at(f, p2)
+  let (written, p4) = __cell_at(f, p3)
+  let (warned, _) = __cell_at(f, p4)
+  let text = bytes.to_string(said) ?? ""
+  let ended: GuestEnd = match __cell_number(kind) {
+    0 => Exited(__cell_number(code)),
     1 => PastDeadline,
     2 => OutOfFuel,
-    _ => Trapped(said),
+    _ => Trapped(text),
   }
   ok(GuestRun { ended: ended, stdout: written, stderr: warned })
 }
 
+// The run's end is one frame of cells (each an i64 LE length and that many
+// bytes) on both legs: the kind and the exit code as eight-byte i64 LE cells,
+// then the trap text, stdout and stderr. The cell at pos and the position
+// after it:
+local fn __cell_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+local fn __cell_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")
 @category("Wasm")
-local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = _
+local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = _

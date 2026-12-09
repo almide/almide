@@ -12,9 +12,12 @@
 
 include!("../../../crates/almide-rt-core/src/wasmhost_core.rs");
 
-/// `wasmhost.__os_run`: the run's operands spread out, its end as (kind,
-/// exit code, trap text, stdout, stderr). Kind 0 is an exit, 1 the deadline,
-/// 2 the fuel, 3 a trap.
+/// `wasmhost.__os_run`: the run's operands spread out, its end as one frame
+/// of cells (each an i64 LE length and that many bytes): the kind (0 an
+/// exit, 1 the deadline, 2 the fuel, 3 a trap) and the exit code as
+/// eight-byte i64 LE cells, then the trap text, stdout and stderr. The frame
+/// is the one the embedded host answers on wasm, read by stdlib/wasmhost.almd
+/// on both legs.
 #[allow(clippy::too_many_arguments)]
 pub fn almide_rt_wasmhost___os_run(
     wasm: &AlmideList<u8>,
@@ -31,8 +34,8 @@ pub fn almide_rt_wasmhost___os_run(
     memory_bytes: i64,
     fuel: i64,
     timeout_ms: i64,
-) -> Result<(i64, i64, AlmideString, AlmideList<u8>, AlmideList<u8>), AlmideString> {
-    let __almide_r: Result<(i64, i64, String, std::vec::Vec<u8>, std::vec::Vec<u8>), String> = (|| {
+) -> Result<AlmideList<u8>, AlmideString> {
+    let __almide_r: Result<std::vec::Vec<u8>, String> = (|| {
         let dirs = dir_hosts
             .iter()
             .zip(dir_guests)
@@ -58,7 +61,12 @@ pub fn almide_rt_wasmhost___os_run(
         }
         let outcome = almide_wasmhost::run(wasm, settings)?;
         let (kind, code, text) = outcome.ended.parts();
-        Ok((kind, code, text, outcome.stdout, outcome.stderr))
+        let mut frame = std::vec::Vec::new();
+        for cell in [&kind.to_le_bytes()[..], &code.to_le_bytes()[..], text.as_bytes(), &outcome.stdout, &outcome.stderr] {
+            frame.extend_from_slice(&(cell.len() as i64).to_le_bytes());
+            frame.extend_from_slice(cell);
+        }
+        Ok(frame)
     })();
-    __almide_r.map(|(kind, code, text, out, err)| (kind, code, text.into(), AlmideList::from(out), AlmideList::from(err))).map_err(Into::into)
+    __almide_r.map(AlmideList::from).map_err(Into::into)
 }
