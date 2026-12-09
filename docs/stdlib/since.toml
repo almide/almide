@@ -988,6 +988,7 @@
 "process.read_new_stdout" = "unreleased"
 "process.run" = "unreleased"
 "process.run_code" = "unreleased"
+"process.spawn_detached" = "unreleased"
 "process.start" = "unreleased"
 "process.stop" = "unreleased"
 "process.wait" = "unreleased"

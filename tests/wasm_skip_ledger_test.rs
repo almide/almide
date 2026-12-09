@@ -54,8 +54,9 @@ const GENUINE_SKIPS: &[(&str, SkipReason)] = &[
     // the private almide:process/spawn capability, ADR-0025, and they run
     // the wasm leg.)
     ("spec/stdlib/net_test.almd", SkipReason::NativeOnlyApi),
-    // process.current_exe and output_bytes are declared `@targets(native)`
-    // (#5127, #5129): the wasm leg refuses them at check time (E081).
+    // process.current_exe, output_bytes and spawn_detached are declared
+    // `@targets(native)` (#5127, #5128, #5129): the wasm leg refuses them
+    // at check time (E081).
     ("spec/stdlib/process_native_test.almd", SkipReason::NativeOnlyApi),
     // The status twins run on the embedded lane (#1710 increment 3,
     // spec/embedded_cross pins them) but the TEST harness's wasm lane is

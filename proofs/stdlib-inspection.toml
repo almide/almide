@@ -17410,3 +17410,16 @@ parity = "PASS (targets: native): self-check on native, seed 1796920002, 200 pro
 complexity = "PASS (targets: native): call(n=stdin bytes, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=16..32 6.140e7/6.523e7/7.292e7/8.832e7/1.191e8 fit n (rms 0.0%) moved 1.233e6/2.193e6/4.113e6/7.953e6/1.563e7B fit n (rms 0.0%) wall 0.081/0.086/0.086/0.086/0.086s (order n ok)"
 alloc = "n/a: no wasm target declared"
 diamond = "PASS (targets: native): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "process.spawn_detached"
+sig = "effect (c: ProcessCommand, log: String) -> Int ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:2e06727146dbf6b5"
+stamp = "almide 0.71.1 (dev, 727ec97a5) at process-spawn-detached 727ec97a54c72520d8e3c8ed09df0dfb7a645d77 (first inspection: process.spawn_detached is new in #5128, declared @targets(native); its counted complexity reads the calling task alone, perf stat --no-inherit, since the child it starts outlives the program and its reaper thread waits on it); xtarget-fuzz inspect at the same sha (the declared-targets probes of generator/declared_process.rs), seed 1796920006, 200 programs, --order 1; GCE c4-standard-8 Spot almide-inspect-s2 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time, us-central1-a), Ubuntu 26.10, rustc 1.97.1, wasmtime 51.0.1; 2026-12-10; codopsy: no scored crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: native): self-check on native, seed 1796920006, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: native): call(n=stdin bytes, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=4096..8192 5.627e7/5.515e7/5.605e7/5.515e7/5.611e7 fit 1 (rms 0.9%) moved 2.935e6/2.937e6/2.915e6/2.932e6/2.917e6B fit 1 (rms 0.0%) wall 2.533/2.565/2.515/2.524/2.525s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: native): direct = via left = via right (3 line(s) each) on native, each the expected line"

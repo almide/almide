@@ -34010,6 +34010,11 @@ effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[Proc
   ok(ProcessBytes { code: t.0, stdout: t.1, stderr: t.2, cut: t.3 })
 }
 
+/// Starts c detached and returns its pid at once: the child has its own process group (a Ctrl-C at this terminal does not reach it), an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
+@ordered
+@targets(native)
+effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(log, c.cmd, c.args, c.dir, c.stdin, c.timeout_ms)
+
 /// The path of the executable file this program runs from.
 @targets(native)
 @intrinsic("almide_rt_process_current_exe")
@@ -34057,6 +34062,12 @@ effect fn __os_child_pid(h: Int) -> Int = _
 @spawns_process(cmd)
 local effect fn __os_output_bytes(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = _
 
+@ordered
+@intrinsic("almide_rt_process___os_spawn_detached")
+@spawns_process(cmd)
+@fs_path(log)
+@category("Proc", "FS.write")
+local effect fn __os_spawn_detached(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _
 "#;
 pub const SRC_PROCESS_WASM: &str = r#"
 
