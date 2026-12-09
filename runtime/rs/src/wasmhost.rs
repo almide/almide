@@ -241,10 +241,10 @@ pub fn almide_rt_wasmhost___os_run_with(
     timeout_ms: i64,
     sockets: bool,
     lookups: bool,
-    socket: AlmideWasmhostSocketFn,
-    lookup: AlmideWasmhostLookupFn,
-    request: AlmideWasmhostRequestFn,
-    sent: AlmideWasmhostSentFn,
+    socket: std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<bool, AlmideString>>,
+    lookup: std::rc::Rc<dyn Fn(AlmideString) -> Result<Option<AlmideList<AlmideString>>, AlmideString>>,
+    request: std::rc::Rc<dyn Fn(AlmideWasmhostAsked) -> Result<AlmideWasmhostReply, AlmideString>>,
+    sent: std::rc::Rc<dyn Fn(AlmideWasmhostAsked, AlmideWasmhostSent) -> Result<(), AlmideString>>,
 ) -> Result<AlmideList<u8>, AlmideString> {
     let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms);
     let policy = AlmideWasmhostPolicy { sockets, lookups, socket, lookup, request, sent };
