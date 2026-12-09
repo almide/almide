@@ -41,9 +41,9 @@ pub const RUNTIME_MODULE_CRATES: &[(&str, &[(&str, &str)])] = &[
 /// guest's request leaves only as the program's policy says, to the
 /// addresses it gives. sha2 finds a guest compiled before.
 const WASMHOST_CRATES: &[(&str, &str)] = &[
-    ("wasmtime", r#"{ version = "50.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }"#),
-    ("wasmtime-wasi", r#"{ version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"] }"#),
-    ("wasmtime-wasi-http", r#"{ version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }"#),
+    ("wasmtime", r#"{ version = "51.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }"#),
+    ("wasmtime-wasi", r#"{ version = "51.0.0", default-features = false, features = ["p1", "p2", "p3"] }"#),
+    ("wasmtime-wasi-http", r#"{ version = "51.0.0", default-features = false, features = ["p2", "p3", "component-model-async"] }"#),
     ("tokio", r#"{ version = "1", features = ["rt-multi-thread", "time", "net", "macros", "sync"] }"#),
     ("http", "1"),
     ("http-body-util", "0.1"),
