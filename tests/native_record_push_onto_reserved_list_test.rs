@@ -4,7 +4,7 @@ fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-const SRC: &str = r#"type Node = { kind: Int, field: Int, size: Int }
+const SRC: &str = r#"type Node = { kind: Int, field: Int, size: Int, kids: List[Node] }
 
 fn take_from(mut out: List[Node], mark: Int) -> List[Node] = {
   var rev: List[Node] = list.with_capacity(list.len(out) - mark)
@@ -25,7 +25,7 @@ effect fn main() -> Unit = {
   var i = 0
   var total = 0
   while i < 300 {
-    list.push(out, Node { kind: i, field: 0 - 1, size: i % 7 })
+    list.push(out, Node { kind: i, field: 0 - 1, size: i % 7, kids: [] })
     if i % 5 == 4 then {
       let kids = take_from(out, list.len(out) - 3)
       total = total + list.fold(kids, 0, (a, n) => a + n.kind)
