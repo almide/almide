@@ -14,14 +14,25 @@ fn lines_of(scope: &str, package: &str, reach: &Reach) -> Vec<String> {
     let package = written(package);
     let kinds = reach.kinds.keys().map(|kind| format!("{scope} kind {package} {kind}"));
     let natives = reach.natives.keys().map(|native| format!("{scope} native {package} {}", written(native)));
-    kinds.chain(natives).collect()
+    let stores = reach.stores.iter().map(|store| format!("{scope} store {package} {store}"));
+    kinds.chain(natives).chain(stores).collect()
 }
 
 pub fn cmd_entry_reach(file: &str) {
     let ir = super::check::whole_program_ir_or_exit(file);
     let map = super::effect_map_of(&ir);
     let mut lines = Vec::new();
-    for (package, charged) in super::grant_gate::charges(&map, super::run_kind_of_entry(file)) {
+    let kind = super::run_kind_of_entry(file);
+    let mut charged = super::grant_gate::charges(&map, kind);
+    for (package, scoped) in super::place_gate::uses(&ir, &map, kind) {
+        let named = |uses: &[super::place_gate::PlaceUse]| -> Vec<String> {
+            uses.iter().filter(|u| u.kind == super::place_gate::PlaceKind::Kv).filter_map(|u| u.place.clone()).filter(|n| !n.contains(char::is_whitespace)).collect()
+        };
+        let entry = charged.entry(package).or_default();
+        entry.program.stores.extend(named(&scoped.program));
+        entry.tests.stores.extend(named(&scoped.tests));
+    }
+    for (package, charged) in charged {
         lines.extend(lines_of("program", &package, &charged.program));
         lines.extend(lines_of("tests", &package, &charged.tests));
     }
@@ -52,6 +63,9 @@ fn read(text: &str) -> Option<BTreeMap<String, Charged>> {
             }
             "native" => {
                 reach.natives.entry(key(name)).or_default();
+            }
+            "store" => {
+                reach.stores.insert(name.to_string());
             }
             _ => return None,
         }
@@ -184,6 +198,22 @@ impl<'a> Others<'a> {
             }
         }
         if unknown { Elsewhere::Unknown } else { Elsewhere::Unreached }
+    }
+
+    /// The kv stores `package` names in `scope` across the entries, or None
+    /// when an entry does not compile and what it names is not known.
+    pub fn stores(&mut self, scope: Scope, package: &str) -> Option<std::collections::BTreeSet<String>> {
+        let root = std::fs::canonicalize(&self.proj.root).unwrap_or_else(|_| self.proj.root.clone());
+        let entries = self.entries.get_or_insert_with(|| entries(&root));
+        let mut out = std::collections::BTreeSet::new();
+        for entry in entries.iter_mut().filter(|entry| entry.holds(scope)) {
+            let reach = entry.reach.get_or_insert_with(|| reach_of(&entry.file)).as_ref()?;
+            if let Some(charged) = reach.get(package) {
+                let held = if scope == Scope::Tests { &charged.tests } else { &charged.program };
+                out.extend(held.stores.iter().cloned());
+            }
+        }
+        Some(out)
     }
 
     pub fn unread(&self) -> Vec<String> {
