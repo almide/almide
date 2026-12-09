@@ -231,13 +231,11 @@ effect fn main() -> Unit = {
 "#,
     )
     .unwrap();
-    let want = concat!(
-        "read-only inside the read scope: made; the run: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
+    let want = "read-only inside the read scope: made; the run: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
          read-write inside the read scope only: fs: \"data\" is outside [permissions] fs.write\n\
          read-write inside the write scope only: fs: \"out\" is outside [permissions] fs.read\n\
          read-write inside both scopes: made; the run: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
-         read-only outside every scope: fs: \"elsewhere\" is outside [permissions] fs\n"
-    );
+         read-only outside every scope: fs: \"elsewhere\" is outside [permissions] fs\n";
     for leg in LEGS {
         let out = Command::new(almide()).current_dir(root).arg("run").arg("src/main.almd").args(*leg).output().expect("run the host");
         let (stdout, stderr) = text(&out);
