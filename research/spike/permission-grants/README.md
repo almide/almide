@@ -537,35 +537,51 @@ What the second pass showed about the command:
   dry run (617 s before the worker pool), the others 1 to 7 s. `almide-dojo`
   took 179 s to find that 991 of its 1004 entries do not compile.
 
-## The two projects the second pass could not reach (2026-12-08, third pass)
+## All ten projects in one run (2026-12-09, third pass)
 
 The second pass stopped at `almide-dojo` and `bonsai-almide` on errors in
-their dependencies, not in the command. The dependencies were fixed in their
-own repositories (`almai` and `nn`, with `nn` v0.2.1 tagged, then the locks of
-`bonsai-almide` and `almide-dojo`), and the eight that build were run again on
-develop after almide#5094.
+their dependencies; an earlier note of a third pass (2026-12-08) left
+`teastia` and `famulus6` unbuilt. This pass runs all ten in one go, on develop
+at 2569a70723 (Linux x86-64), from each project's default branch as it stood
+that day. `in-use/c6-run.sh` does, per project: remove every `[permissions…]`
+table (`c6-strip.py`); `almide grant`; for each kind the command leaves as
+"yours to finish", write the line a person would, `"*"`, in place of any
+line of that key (`c6-hand.py`); when a build is refused because a dependency
+brings native code, write the `native` line (`c6-native.py`); then `almide
+grant --dry-run`, `almide check` and `almide build` of every entry.
 
-| Project | Written by hand | Check and build |
-|---|---|---|
-| `nautra` | 4 | pass |
-| `porta` | 3 | pass |
-| `tves` | 1 | pass |
-| `almide-dojo` | 6 | pass |
-| `bonsai-almide` | 3, the `native` line among them | pass |
-| `almide-lander` | 1 | pass |
-| `parsegen`, `vscode-almide` | 0 | pass |
+Three copies needed a change outside the table first, each now a pull request
+to its project: `tves`, `almide-lander` and `teastia` lock their dependencies
+without the content sum develop requires (#5102), written with `almide
+update --sums` (Aid-On/tves#1, almide/almide-lander#3, Aid-On/teastia#724);
+`famulus6` returns the exit code of the program it launches, which
+`process.run` stopped answering in 0.70.0, and reads it with
+`process.run_code` (Aid-On/famulus6#2, almide#5096). `teastia` is taken from
+its `develop` branch, where Aid-On/teastia#722 renamed a removed function.
 
-Eighteen lines were written by hand, in six projects. `teastia` was carried
-by its own fix (Aid-On/teastia#722, a function a later dialect renamed) and
-`famulus6` builds as the second pass shows; its repository stays on the
-release it pins, because the newer `process.run` loses the exit status it
-reads (almide#5096). Every one of the ten projects builds with the table the
-command writes and the lines above.
+| Project | Lines written by the command | Written by hand | Grant again | Check and build |
+|---|---|---|---|---|
+| `nautra` | 9 | 4: `env`, `fs`, `net`, the dependency's `env` | nothing to change | pass |
+| `porta` | 10 | 3: `fs`, `env`, the dependency's `env` | nothing to change | pass |
+| `teastia` | 5 | 3: `fs`, `net`, `env` | nothing to change | pass |
+| `famulus6` | 4 | 3: `fs`, `env`, `proc` | nothing to change | pass |
+| `almide-dojo` | 11 | 6: `fs`, `env`, `net`, `proc`, the dependency's `net` and `env` | nothing to change | pass |
+| `bonsai-almide` | 6 | 3: `fs`, the dependency's `fs`, `native` | nothing to change | pass |
+| `tves` | 4 | 1: `fs` | nothing to change | pass |
+| `almide-lander` | 5 | 1: `fs` | nothing to change | pass |
+| `parsegen` | 3 | 0 | nothing to change | pass |
+| `vscode-almide` | 3 | 0 | nothing to change | pass |
 
-What the third pass showed about the command: a `proc` list that `almide
-grant` wrote was refused by `almide check`, because the check judged every
-command literal in the source and the command only those the program reaches.
-almide#5094 made both read what is reached.
+All ten build. The command wrote 60 lines; 24 were written by hand, in eight
+projects. Every hand line but one is a place list of `"*"`, a place the
+program computes when it runs; the other is `bonsai-almide`'s `native`, which
+D7 leaves to a person. After them the command has nothing left to change in
+any of the ten.
+
+What an earlier run of this pass showed about the command: a `proc` list
+that `almide grant` wrote was refused by `almide check`, because the check
+judged every command literal in the source and the command only those the
+program reaches. almide#5094 made both read what is reached.
 
 ## The nine sentences on the first implementation (2026-12-07)
 
