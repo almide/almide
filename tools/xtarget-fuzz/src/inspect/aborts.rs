@@ -758,6 +758,7 @@ mod tests {
             memshim: None,
             max_k: 1,
             calibrate_scale: 1.0,
+            targets: almide::stdlib_info::targets::Targets::ALL,
         };
         let art = Path::new("/tmp/d/p00ab.nativetest.bin");
         assert_eq!(test_art_leg(art), Some(false));
