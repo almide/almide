@@ -34,7 +34,22 @@ fn disagreements(rows: &[(&str, &str, BTreeSet<Capability>)]) -> Vec<String> {
 }
 
 fn host_op_rows() -> Vec<(&'static str, &'static str, BTreeSet<Capability>)> {
-    HOST_OPS.iter().map(|r| (r.module, r.func, r.caps.iter().copied().collect())).collect()
+    HOST_OPS.iter().filter(|r| r.runner.is_none()).map(|r| (r.module, r.func, r.caps.iter().copied().collect())).collect()
+}
+
+/// A test runner's own op (ADR-0041 review) counts its capabilities on the
+/// certificate and is charged to no table: its declaration names no category,
+/// its row carries the written reason, and it is a `testing` op.
+#[test]
+fn a_runner_op_declares_no_category_and_carries_its_reason() {
+    let runners: Vec<_> = HOST_OPS.iter().filter(|r| r.runner.is_some()).collect();
+    assert!(!runners.is_empty(), "no runner row: the field went unread");
+    for r in runners {
+        assert_eq!(r.module, "testing", "{}.{}: only the test runner's ops are its own", r.module, r.func);
+        assert!(checker_caps(r.module, r.func).is_empty(), "{}.{}: a runner op's declaration charges a category", r.module, r.func);
+        assert!(!r.caps.is_empty(), "{}.{}: a runner op counts nothing on the certificate", r.module, r.func);
+        assert!(r.runner.is_some_and(|why| why.split_whitespace().count() >= 5), "{}.{}: no written reason", r.module, r.func);
+    }
 }
 
 #[test]

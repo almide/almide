@@ -122,7 +122,7 @@ jobs:
             min_tests: 3
           - project: svg
             repo: almide/svg
-            ref: 124914473c9c82279f062d9cf6ddaab83db6b749
+            ref: 91271db093d925f8aba0d5ee1c10ac8e26e9283c
             min_tests: 3
     steps:
       # The compiler repo, for the leg driver script only.

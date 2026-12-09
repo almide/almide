@@ -142,6 +142,16 @@ fn refusal_value(ty: &Ty, message: IrExpr, span: Option<Span>) -> Option<IrExpr>
     }
 }
 
+fn refused_at_run_time(ty: &Ty, message: IrExpr, span: Option<Span>) -> IrExpr {
+    refusal_value(ty, message.clone(), span).unwrap_or_else(|| {
+        expr(
+            IrExprKind::Call { target: CallTarget::Named { name: sym("panic") }, args: vec![message], type_args: Vec::new() },
+            Ty::Never,
+            span,
+        )
+    })
+}
+
 struct Guard<'a> {
     vars: &'a mut VarTable,
     guards: &'a LegGuards,
@@ -191,12 +201,7 @@ impl<'a> Guard<'a> {
             .copied()
             .filter(|(guard, at, _)| args.get(*at).is_some_and(|place| !(guard.literal_is_final && matches!(place.kind, IrExprKind::LitStr { .. }))))
             .collect();
-        let Some((first, _, _)) = held.first() else { return };
-        if refusal_value(&ty, text("", span), span).is_none() {
-            self.errors.push(format!(
-                "{callee}: a call that returns no Result, Option or Bool cannot report a refusal, so [permissions] {} cannot bound it here",
-                first.shown
-            ));
+        if held.is_empty() {
             return;
         }
         let read = |id, ty: &Ty| expr(IrExprKind::Var { id }, ty.clone(), span);
@@ -230,7 +235,7 @@ impl<'a> Guard<'a> {
         for ((guard, _, grant), (place, also)) in held.iter().zip(places).rev() {
             let message = self.vars.alloc_fresh("__place_message", Ty::String, Mutability::Let, span);
             let judged = Self::judged(guard, grant, callee, place, also, span);
-            let Some(refused) = refusal_value(&ty, read(message, &Ty::String), span) else { return };
+            let refused = refused_at_run_time(&ty, read(message, &Ty::String), span);
             let admitted = expr(
                 IrExprKind::BinOp { op: BinOp::Eq, left: Box::new(read(message, &Ty::String)), right: Box::new(text("", span)) },
                 Ty::Bool,
@@ -264,16 +269,28 @@ impl<'a> Guard<'a> {
         }
     }
 
-    fn value(&mut self, module: &str, func: &str) {
+    fn value(&mut self, e: &mut IrExpr, module: &str, func: &str) {
         let Some(found) = self.guards.calls.get(&(sym(module), sym(func))) else { return };
-        for guard in found {
-            if self.grant(guard.kind).is_some() {
-                self.errors.push(format!(
-                    "{module}.{func} passed as a value: [permissions] {} cannot bound a place it is handed later; write the call, as in `(x) => {module}.{func}(x)`",
-                    guard.shown
-                ));
-            }
-        }
+        let Some(guard) = found.iter().find(|guard| self.grant(guard.kind).is_some()) else { return };
+        let span = e.span;
+        let Ty::Fn { params: param_tys, ret, .. } = &e.ty else {
+            self.errors.push(format!(
+                "{module}.{func} passed as a value: its type is not a function's, so [permissions] {} cannot bound the call it makes later",
+                guard.shown
+            ));
+            return;
+        };
+        let params: Vec<(almide_ir::VarId, Ty)> =
+            param_tys.iter().map(|t| (self.vars.alloc_fresh("__place_param", t.clone(), Mutability::Let, span), t.clone())).collect();
+        let args: Vec<IrExpr> = params.iter().map(|(v, t)| expr(IrExprKind::Var { id: *v }, t.clone(), span)).collect();
+        let mut body = expr(
+            IrExprKind::Call { target: CallTarget::Module { module: sym(module), func: sym(func), def_id: None }, args, type_args: vec![] },
+            ret.as_ref().clone(),
+            span,
+        );
+        self.call(&mut body, sym(module), sym(func));
+        let ty = e.ty.clone();
+        *e = expr(IrExprKind::Lambda { params, body: Box::new(body), lambda_id: None }, ty, span);
     }
 }
 
@@ -288,7 +305,7 @@ impl IrMutVisitor for Guard<'_> {
             IrExprKind::FnRef { name } => {
                 if let Some((module, func)) = name.as_str().split_once('.') {
                     let (module, func) = (module.to_string(), func.to_string());
-                    self.value(&module, &func);
+                    self.value(e, &module, &func);
                 }
             }
             _ => {}

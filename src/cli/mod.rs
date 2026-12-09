@@ -55,6 +55,7 @@ pub(crate) mod grant_gate;
 mod grant_exact;
 pub use grant_exact::cmd_entry_reach;
 pub(crate) mod place_gate;
+pub(crate) mod permission_section;
 mod place_guard;
 pub(crate) use grant_gate::RunKind;
 mod grant;

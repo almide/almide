@@ -302,6 +302,12 @@ pub(crate) fn covers(kind: PlaceKind, root: &Path, entry: &str, place: &str) -> 
     }
 }
 
+/// A network place as a host reads it: `host` or `host:port`, lower case, a
+/// url read for its host and port; `"*"` as it is.
+pub(crate) fn net_place_written(place: &str) -> String {
+    if place == EVERY_PLACE { place.to_string() } else { written(PlaceKind::Net, place) }
+}
+
 fn written(kind: PlaceKind, place: &str) -> String {
     match kind {
         PlaceKind::Net => {
@@ -317,6 +323,15 @@ pub(crate) struct WantedPlace {
     pub kind: PlaceKind,
     pub items: Vec<String>,
     pub open: bool,
+    pub everything: Vec<String>,
+}
+
+pub(crate) fn covers_everything(kind: PlaceKind, root: &Path, entry: &str) -> bool {
+    let probes: &[&str] = match kind {
+        PlaceKind::FsRead | PlaceKind::FsWrite => &["/almide-every-place-probe-a/x", "/almide-every-place-probe-b/y"],
+        _ => return entry == EVERY_PLACE,
+    };
+    probes.iter().all(|p| covers(kind, root, entry, p))
 }
 
 #[derive(Debug, Default, Clone)]
@@ -375,7 +390,7 @@ fn judge_stores(bound: &Bound<'_>, mine: &[&PlaceUse], verdict: &mut PlaceVerdic
     if verdict.items.len() > before {
         let held_elsewhere = |name: &str| listed(name) && !exact.iter().any(|e| e == name);
         let items = named.iter().filter(|name| !held_elsewhere(name)).map(|name| name.to_string()).collect();
-        verdict.wanted.push(WantedPlace { kind: PlaceKind::Kv, items, open: false });
+        verdict.wanted.push(WantedPlace { kind: PlaceKind::Kv, items, open: false, everything: Vec::new() });
     }
 }
 
@@ -386,7 +401,7 @@ fn with_fs_sides(mut wanted: Vec<WantedPlace>, places: &Places) -> Vec<WantedPla
             && !has(other)
             && let Some(held) = other.list(places)
         {
-            wanted.push(WantedPlace { kind: other, items: held.clone(), open: false });
+            wanted.push(WantedPlace { kind: other, items: held.clone(), open: false, everything: Vec::new() });
         }
     }
     wanted.sort_by_key(|w| w.kind);
@@ -405,12 +420,20 @@ pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, ex
         let open = mine.iter().any(|u| u.place.is_none());
         let wanted = || {
             let mut items: Vec<String> = list.cloned().unwrap_or_default();
+            let mut everything = Vec::new();
             for place in mine.iter().filter_map(|u| u.place.as_deref()).map(|p| written(kind, p)) {
-                if !items.iter().any(|e| covers(kind, root, e, &place)) {
+                if items.iter().any(|e| covers(kind, root, e, &place)) {
+                    continue;
+                }
+                if covers_everything(kind, root, &place) {
+                    if !everything.contains(&place) {
+                        everything.push(place);
+                    }
+                } else {
                     items.push(place);
                 }
             }
-            WantedPlace { kind, items, open }
+            WantedPlace { kind, items, open, everything }
         };
         if bound.granted.contains(&kind) && list.is_none() {
             verdict.items.push(format!(
