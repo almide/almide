@@ -105,5 +105,6 @@ Contracts: C-062, C-090。
 日時 4 種類は RFC 3339 の書き方の文字列（日付と時刻の間は `T`、`Z` は大文字）。
 TOML 1.0.0 が認めない文書（表の二重定義、作られ方と違う方法での表への追加、
 範囲外の整数や日付、不正なエスケープ）は `toml: <内容> at line L, column C` の
-err になり、部分的な `Value` は返さない。
+err になり、部分的な `Value` は返さない（`spec/wasm_cross/toml_parse_document.almd`、
+`spec/stdlib/toml_test.almd`）。
 Contracts: C-486。
