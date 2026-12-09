@@ -22,7 +22,7 @@
 //! err with native's text. A directory comes as an `fs.Preopen`, judged by
 //! `[permissions] fs` when the program made it.
 
-include!("../../almide-rt-core/src/wasmhost_core.rs");
+use almide_rt_core::wasmhost_core as almide_wasmhost;
 
 /// The run operation's host op (`host_ops::WASMHOST`).
 pub(crate) const OP_RUN: i32 = *almide_wasm::host_ops::WASMHOST.start();

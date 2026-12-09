@@ -24,6 +24,19 @@ libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["ml
 # openssl-probe (Linux/BSD), security-framework (macOS) or schannel (Windows) —
 # pure Rust on musl.
 rustls-native-certs = "0.8"
+# wasmhost's engine (ADR-0043, src/wasmhost_core.rs), behind the `wasmhost`
+# feature: almide-wasm-run turns it on; the native runtime includes the file
+# and its generated crate names the same crates (codegen's runtime_crates.rs).
+# The same specs almide-wasm-run gives them, so one wasmtime is built.
+wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "wat", "profiling", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "coredump", "debug-builtins", "runtime", "component-model", "component-model-async", "threads", "stack-switching", "std", "debug", "compile-time-builtins", "wit-parser"], optional = true }
+wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"], optional = true }
+wasmtime-wasi-http = { version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time"], optional = true }
+sha2 = { version = "0.10", optional = true }
+http = { version = "1", optional = true }
+
+[features]
+wasmhost = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:wasmtime-wasi-http", "dep:tokio", "dep:sha2", "dep:http"]
 
 [dev-dependencies]
 # Test-only: the audit tests (tests/http_client_audit.rs) mint a throwaway CA

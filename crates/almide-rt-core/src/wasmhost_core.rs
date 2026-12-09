@@ -4,11 +4,11 @@
 // limits, preopens and captured streams.
 //
 // `include!`d verbatim by runtime/rs/src/wasmhost.rs (the native runtime,
-// spliced flat into the generated crate) and by
-// crates/almide-wasm-run/src/host_wasmhost.rs (the embedded host behind
-// `almide run --target wasm`, which serves `wasmhost.run` to a program
-// compiled to wasm). almide-rt-core's own library does not compile it: it
-// carries no wasmtime, and each includer brings the crates below.
+// spliced flat into the generated crate, which brings the crates below), and
+// compiled as almide-rt-core's `wasmhost_core` module under its `wasmhost`
+// feature for crates/almide-wasm-run/src/host_wasmhost.rs (the embedded host
+// behind `almide run --target wasm`, which serves `wasmhost.run` to a program
+// compiled to wasm).
 //
 // A run is described whole by its operands: the guest's bytes, its
 // arguments and environment, its standard streams, the directories it sees

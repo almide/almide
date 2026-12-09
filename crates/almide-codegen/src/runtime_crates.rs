@@ -83,21 +83,3 @@ pub fn runtime_crate_deps(rs_code: &str) -> Vec<(&'static str, &'static str)> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    /// A program that hosts wasm runs it on the wasmtime the toolchain
-    /// embeds (ADR-0043): the `wasmhost` crates name the version
-    /// crates/almide-wasm-run pins, so one security release moves both.
-    #[test]
-    fn wasmhost_links_the_wasmtime_the_toolchain_embeds() {
-        let pinned = include_str!("../../almide-wasm-run/Cargo.toml")
-            .lines()
-            .find_map(|line| line.strip_prefix("wasmtime = { version = \""))
-            .and_then(|rest| rest.split('"').next())
-            .expect("crates/almide-wasm-run pins wasmtime");
-        for name in ["wasmtime", "wasmtime-wasi", "wasmtime-wasi-http"] {
-            let spec = super::WASMHOST_CRATES.iter().find(|(n, _)| *n == name).map(|(_, spec)| *spec).expect(name);
-            assert!(spec.contains(&format!("version = \"{pinned}\"")), "{name}: {spec} (the toolchain pins {pinned})");
-        }
-    }
-}

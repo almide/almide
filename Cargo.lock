@@ -277,12 +277,18 @@ name = "almide-rt-core"
 version = "0.12.2"
 dependencies = [
  "almide-str",
+ "http",
  "libc",
  "libcrux-ml-kem",
  "rcgen",
  "rustls",
  "rustls-native-certs",
+ "sha2 0.10.9",
  "tempfile",
+ "tokio",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wasmtime-wasi-http",
  "webpki-roots",
 ]
 
