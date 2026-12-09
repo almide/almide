@@ -17,6 +17,8 @@
 // includes it natively, and a program compiled to wasm asks its host over
 // the private `almide:wasmhost/run` import (stdlib/wasmhost_wasm.almd), which
 // `almide run --target wasm` serves and a stock runtime refuses at load.
+import fs
+
 /// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
 type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[fs.Preopen] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0 }
 
