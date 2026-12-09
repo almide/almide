@@ -183,13 +183,13 @@ fn __js_ctx(schema: Value) -> SchemaScope = {
   let root_id = __js_no_fragment(value.get_string(schema, "$id") ?? "")
   var ids: List[(String, Value)] = [(root_id, schema)]
   var anchors: List[(String, Value)] = []
-  // A walk with a list of (schema, base) still to visit, not recursion.
+  // A walk over a list of (schema, base) that grows as it goes, not
+  // recursion: each subschema is visited once.
   var pending: List[(Value, String)] = [(schema, root_id)]
-  var seen = 0
-  while list.len(pending) > 0 and seen < 100000 {
-    let (s, base0) = list.first(pending) ?? (value.null(), "")
-    pending = list.drop(pending, 1)
-    seen = seen + 1
+  var next = 0
+  while next < list.len(pending) {
+    let (s, base0) = list.get(pending, next) ?? (value.null(), "")
+    next = next + 1
     let base = match value.get_string(s, "$id") {
       some(id) => {
         let here = __js_no_fragment(__js_resolve(base0, id))

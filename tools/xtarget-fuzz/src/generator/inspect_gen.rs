@@ -278,6 +278,22 @@ const SHAPE_RECIPES: &[Recipe] = &[
     },
     // 2n hex digits.
     Recipe { func: "hex.decode", size: "s", args: &[("s", "hex.encode(bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 256)))")] },
+    // A schema of n properties, each a small schema: `check` reads every one.
+    Recipe {
+        func: "jsonschema.check",
+        size: "schema",
+        args: &[("schema", "value.object([(\"type\", value.string(\"object\")), (\"properties\", value.object(list.range(0, {n}) |> list.map((i) => (\"p\" + int.to_string(100000000 + i), value.object([(\"type\", value.string(\"integer\")), (\"minimum\", value.int(0))])))))])")],
+    },
+    // An array of n integers under a fixed schema that checks each item:
+    // every item is evaluated and meets it, so the whole walk runs.
+    Recipe {
+        func: "jsonschema.errors",
+        size: "instance",
+        args: &[
+            ("schema", "value.object([(\"type\", value.string(\"array\")), (\"items\", value.object([(\"type\", value.string(\"integer\")), (\"minimum\", value.int(0))]))])"),
+            ("instance", "value.array(list.range(0, {n}) |> list.map((i) => value.int(100000000 + i)))"),
+        ],
+    },
     // A JSON array of n fixed-width ints: its length is a·n + b.
     Recipe {
         func: "json.parse",

@@ -180,6 +180,23 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
+    // A plain record: built as written, observed by its two fields.
+    Nominal {
+        name: "SchemaError",
+        module: "jsonschema",
+        small: "SchemaError { path: \"/a\", message: \"1 is not of type \\\"string\\\"\" }",
+        sized: "SchemaError { path: \"/\" + string.repeat(\"aé\", {n}), message: \"m\" }",
+        leaves: &[
+            "SchemaError { path: \"\", message: \"m\" }",
+            "SchemaError { path: \"/0/k\", message: \"\\\"k\\\" is a required property\" }",
+        ],
+        observe: "{v}.path + \"|\" + {v}.message",
+        observed: string,
+        digest: "string.len({v}.path) + string.len({v}.message)",
+        observe_calls_effect: false,
+        refuses_var: false,
+        in_flight: false,
+    },
     // `url.parse` is the only constructor; these inputs parse.
     Nominal {
         name: "Url",
