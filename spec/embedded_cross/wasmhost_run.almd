@@ -54,11 +54,11 @@ effect fn main() -> Unit = {
   show("trap", TRAP, wasmhost.GuestCommand {})!
   show("not a guest", "00010203", wasmhost.GuestCommand {})!
   show("memory ceiling", HELLO, wasmhost.GuestCommand { memory_bytes: 1024, capture: 1024 })!
-  match fs.preopen_read("no-such-directory-for-wasmhost", "/d") {
-    ok(d) => show("missing directory", HELLO, wasmhost.GuestCommand { dirs: [d], capture: 1024 })!,
-    err(why) => println("missing directory: not opened: ${why}"),
-  }
+  // A directory that is not there is refused when its preopen is made.
+  let missing: Result[fs.Preopen, String] = fs.preopen_read("no-such-directory-for-wasmhost", "/d")
+  println("missing directory: " + (missing |> result.map((_) => "opened") |> result.map_err((why) => "not opened: " + why) |> result.unwrap_or_else((e) => e)))
   let here = fs.preopen_read(".", "/d")!
-  show("a directory", HELLO, wasmhost.GuestCommand { dirs: [here], capture: 1024 })!
+  let at_here = wasmhost.GuestCommand { dirs: [here], capture: 1024 }
+  show("a directory", HELLO, at_here)!
   show("inherited", HELLO, wasmhost.GuestCommand {})!
 }
