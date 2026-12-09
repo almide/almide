@@ -141,14 +141,18 @@ impl Targets {
     }
 }
 
+/// One stdlib function's declaration: its module, its name, and the
+/// declaration as parsed (or why it does not parse).
+pub type DeclaredTargets = (&'static str, String, Result<Targets, String>);
+
 /// Every bundled stdlib function that declares `@targets(...)`, as
 /// `(module, fn, declaration)`, read from the module sources the compiler
 /// embeds: an attribute block, then the fn it annotates. A declaration that
 /// does not parse keeps its error (`every_shipped_declaration_parses` pins
 /// that each one the stdlib ships parses).
-pub fn declared_stdlib_targets() -> &'static [(&'static str, String, Result<Targets, String>)] {
+pub fn declared_stdlib_targets() -> &'static [DeclaredTargets] {
     use std::sync::OnceLock;
-    static TABLE: OnceLock<Vec<(&'static str, String, Result<Targets, String>)>> = OnceLock::new();
+    static TABLE: OnceLock<Vec<DeclaredTargets>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut out = Vec::new();
         for &module in super::BUNDLED_MODULES {
