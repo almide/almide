@@ -524,4 +524,5 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-486 | toml.parse reads a TOML 1.0.0 document into the same Value on every leg, and refuses what TOML 1.0.0 does not allow with the line and column | 0.72.0 | active | fixture | 1 |
 | C-487 | wasm.surface reads what a WebAssembly binary imports, exports and defines as memory, the same on every leg, and refuses a damaged binary at the byte where it is damaged | 0.72.0 | active | fixture | 1 |
 | C-488 | jsonschema.errors lists every place a Value does not meet a JSON Schema draft 2020-12 schema, the same on every leg, and jsonschema.check refuses a schema it cannot use | 0.72.0 | active | fixture | 1 |
+| C-489 | net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg | 0.72.0 | active | fixture | 0 |
 

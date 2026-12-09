@@ -197,6 +197,27 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
+    // An address range: `net.parse_range` makes one, `net.range_to_string`
+    // reads it back. A range has no size.
+    Nominal {
+        name: "IpRange",
+        module: "net",
+        small: "(match net.parse_range(\"10.0.0.0/8\") { ok(r) => r, err(e) => panic(e) })",
+        sized: "(match net.parse_range(\"10.0.0.0/8\") { ok(r) => r, err(e) => panic(e) })",
+        leaves: &[
+            "(match net.parse_range(\"10.0.0.0/8\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"0.0.0.0/0\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"fc00::/7\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"::ffff:0:0/96\") { ok(r) => r, err(e) => panic(e) })",
+            "(match net.parse_range(\"192.168.1.20/32\") { ok(r) => r, err(e) => panic(e) })",
+        ],
+        observe: "net.range_to_string({v})",
+        observed: string,
+        digest: "{v}.bits",
+        observe_calls_effect: false,
+        refuses_var: false,
+        in_flight: false,
+    },
     // `wasm.surface` is the only constructor; these binaries are read whole.
     Nominal {
         name: "WasmSurface",
