@@ -909,7 +909,10 @@ with the directory the program is started from.
   (C-460) is judged, read off the declaration's category, and its
   declaration says how its path is judged (`@fs_path`, `@fs_glob`,
   `@fs_temp`, `@fs_root`, `@fs_shm_dir`). A program that reaches one with no
-  such mark is refused before it is built. The gate
+  such mark is refused before it is built. `@fs_dirs(hosts, readonly)` marks
+  a call that hands directories on (`wasmhost`'s preopens): each is judged as
+  a read for a read-only one and as a write too otherwise, before the call
+  does anything. The gate
   `every_file_touching_runtime_fn_declares_an_fs_category`
   (`crates/almide-codegen/src/fs_scope.rs`) enumerates the runtime fns that
   touch a file entry from the runtime source and refuses one whose

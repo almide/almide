@@ -86,13 +86,7 @@ fn operands(frame: &[u8]) -> Result<(Vec<u8>, almide_wasmhost::Settings), String
 /// for a read-only one, read and write otherwise.
 fn within_scope(dirs: &[almide_wasmhost::Dir]) -> Result<(), String> {
     use almide_rt_core::fs_beneath_core as fb;
-    for dir in dirs {
-        let _writing = (!dir.readonly).then(fb::fs_scoped_writing);
-        if !fb::fs_scoped_admits(&dir.host) {
-            return Err(fb::fs_scope_refusal(&dir.host));
-        }
-    }
-    Ok(())
+    almide_wasmhost::judge_dirs(dirs, &|path, write| if fb::fs_scoped_admits_as(path, write) { Ok(()) } else { Err(fb::fs_scope_refusal(path)) })
 }
 
 fn cell(out: &mut Vec<u8>, bytes: &[u8]) {

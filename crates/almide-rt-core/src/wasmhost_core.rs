@@ -107,6 +107,17 @@ mod almide_wasmhost {
         }
     }
 
+    /// Each directory a guest is to see judged by `admit` (the path, and
+    /// whether the guest may write there), before the guest is compiled: a
+    /// read-only directory needs the read scope, a read-write one the write
+    /// scope too. The first refusal ends the run before it starts.
+    pub fn judge_dirs(dirs: &[Dir], admit: &dyn Fn(&str, bool) -> Result<(), String>) -> Result<(), String> {
+        for dir in dirs {
+            admit(&dir.host, !dir.readonly)?;
+        }
+        Ok(())
+    }
+
     /// How a run that started ended.
     pub enum Ended {
         Exited(i64),

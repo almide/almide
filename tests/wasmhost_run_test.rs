@@ -185,3 +185,61 @@ fn a_stock_build_carries_the_private_import_and_says_a_stock_runtime_refuses_it(
     let (stdout, stderr) = text(&out);
     assert!(!out.status.success() && stderr.contains("error[E081]: wasmhost.* (host op 158) needs the private almide:wasmhost/run capability"), "{stdout}{stderr}");
 }
+
+/// `[permissions] fs` holds a guest's directories on both legs alike: a
+/// read-only one needs the read scope, a read-write one the write scope too,
+/// and a refused one ends the run before the guest is compiled (these bytes
+/// are no guest, so an admitted directory reaches the compile and fails
+/// there). A program declares an fs scope for what it reaches itself, so
+/// this one writes and reads a file of its own as well.
+#[test]
+fn a_guest_s_directories_are_held_to_the_programs_fs_scope_on_both_legs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("almide.toml"),
+        "[package]\nname = \"host\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"Wasm\", \"FS.read\", \"FS.write\"]\nfs = { read = [\"./data\", \"./both\"], write = [\"./out\", \"./both\"] }\n",
+    )
+    .unwrap();
+    for d in ["src", "data", "out", "both", "elsewhere"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    std::fs::write(
+        root.join("src/main.almd"),
+        r#"import fs
+import wasmhost
+
+local effect fn show(label: String, host: String, readonly: Bool) -> Unit = {
+  let c = wasmhost.GuestCommand { dirs: [wasmhost.GuestDir { host: host, guest: "/d", readonly: readonly }] }
+  match wasmhost.run(bytes.from_list([0, 1, 2, 3]), c) {
+    ok(_) => println("${label}: ran"),
+    err(why) => println("${label}: ${why}"),
+  }
+}
+
+effect fn main() -> Unit = {
+  fs.write_text("out/mark.txt", "the program reaches its own scope too")!
+  println("data there: ${fs.exists("data")}")
+  show("read-only inside the read scope", "data", true)!
+  show("read-write inside the read scope only", "data", false)!
+  show("read-write inside the write scope only", "out", false)!
+  show("read-write inside both scopes", "both", false)!
+  show("read-only outside every scope", "elsewhere", true)!
+}
+"#,
+    )
+    .unwrap();
+    let want = concat!(
+        "data there: true\n",
+        "read-only inside the read scope: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
+         read-write inside the read scope only: fs: \"data\" is outside [permissions] fs.write\n\
+         read-write inside the write scope only: fs: \"out\" is outside [permissions] fs.read\n\
+         read-write inside both scopes: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
+         read-only outside every scope: fs: \"elsewhere\" is outside [permissions] fs\n"
+    );
+    for leg in LEGS {
+        let out = Command::new(almide()).current_dir(root).arg("run").arg("src/main.almd").args(*leg).output().expect("run the host");
+        let (stdout, stderr) = text(&out);
+        assert_eq!(stdout, want, "{leg:?} stderr:\n{stderr}");
+    }
+}

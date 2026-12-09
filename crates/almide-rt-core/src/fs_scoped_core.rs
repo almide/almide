@@ -159,6 +159,17 @@ thread_local! {
     static FS_SCOPED_WRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether `path` (its symlinks followed) lands under a root that grants
+/// reading, or writing when `write` — the decision a directory handed on
+/// whole needs (wasmhost's preopens): a read-only one needs the read scope,
+/// a read-write one the read scope and the write scope. A refusal leaves its
+/// reason for [`fs_scope_refusal`] (`fs.read`, `fs.write`, an exception, or
+/// outside every root).
+pub fn fs_scoped_admits_as(path: &str, write: bool) -> bool {
+    let Some(sc) = fs_scoped_current() else { return true };
+    sc.place(path, true, Some(false)).is_ok() && (!write || sc.place(path, true, Some(true)).is_ok())
+}
+
 pub struct FsScopedWriting(bool);
 
 pub fn fs_scoped_writing() -> FsScopedWriting {

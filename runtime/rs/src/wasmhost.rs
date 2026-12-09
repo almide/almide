@@ -12,6 +12,17 @@
 
 include!("../../../crates/almide-rt-core/src/wasmhost_core.rs");
 
+/// The program's `[permissions] fs` scope, as the `@fs_dirs` guard hands it
+/// over (crates/almide-codegen fs_scope.rs) when the build has a scope: the
+/// path, and whether the guest may write there. Unset, every directory is
+/// admitted, as every fs call is.
+static ALMIDE_WASMHOST_DIR_GATE: std::sync::OnceLock<fn(&str, bool) -> Result<(), String>> = std::sync::OnceLock::new();
+
+/// Called by the `@fs_dirs` guard before each run.
+pub fn almide_wasmhost_dir_gate(gate: fn(&str, bool) -> Result<(), String>) {
+    let _ = ALMIDE_WASMHOST_DIR_GATE.set(gate);
+}
+
 /// `wasmhost.__os_run`: the run's operands spread out, its end as (kind,
 /// exit code, trap text, stdout, stderr). Kind 0 is an exit, 1 the deadline,
 /// 2 the fuel, 3 a trap.
@@ -51,6 +62,11 @@ pub fn almide_rt_wasmhost___os_run(
             fuel,
             timeout_ms,
         );
+        // `[permissions] fs`: each directory is judged as the embedded host
+        // judges it, before the guest is compiled.
+        if let Some(gate) = ALMIDE_WASMHOST_DIR_GATE.get() {
+            almide_wasmhost::judge_dirs(&settings.dirs, &|path, write| gate(path, write))?;
+        }
         // A guest that shares this program's stdout writes after what the
         // program wrote before the run.
         if settings.capture == 0 {

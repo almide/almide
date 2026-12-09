@@ -74,9 +74,12 @@ Running a guest is the `Wasm` capability, granted in `[permissions] allow`. It
 has no parent and no other grant implies it: a guest reaches what its command
 opens to it, so granting `Wasm` grants that much.
 
-A directory handed to a guest is a directory the program reaches: on the
-embedded wasm host, one outside its `[permissions] fs` is refused before the
-guest is compiled, with the refusal any fs call there gives.
+A directory handed to a guest is a directory the program reaches. Under
+`[permissions] fs`, a read-only directory needs the read scope and a
+read-write one the write scope too, as `fs.read_*` and `fs.write_*` do; one
+outside is refused before the guest is compiled, with the refusal any fs call
+gives (`fs: "<dir>" is outside [permissions] fs.write`), on native and on wasm
+alike.
 
 **Targets.** Native and wasm, on one engine. A program compiled to wasm runs
 its guest on its host's wasmtime: it asks over the private

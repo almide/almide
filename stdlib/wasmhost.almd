@@ -60,4 +60,5 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")
 @category("Wasm")
+@fs_dirs(dir_hosts, dir_readonly)
 local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = _
