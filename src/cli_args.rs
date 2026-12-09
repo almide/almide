@@ -523,6 +523,11 @@ pub(crate) enum Commands {
     Update {
         /// Dependency name (default: every non-tag-pinned dependency)
         dep: Option<String>,
+        /// Move nothing: write the tree sum of each almide.lock entry written
+        /// before tree sums, from the commit it already pins (fetched and
+        /// re-hashed). Review and commit the diff
+        #[arg(long, conflicts_with = "dep")]
+        sums: bool,
         /// Report as the --json envelope
         #[arg(long)]
         json: bool,

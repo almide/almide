@@ -1362,6 +1362,44 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
     Ok(changed)
 }
 
+/// `almide update --sums`: write the tree sum of every `almide.lock` entry
+/// written before tree sums, which every other command refuses (#5102,
+/// decision K of #5057): the one command that upgrades such a lock.
+///
+/// Nothing moves: each entry keeps its source, ref and commit, and the sum
+/// written is the one of the tree that commit names. The commit is fetched
+/// from its remote, never read from the cache, and every object is re-hashed
+/// against it (`fetch::fetch_commit`), so the sum only states what the
+/// commit pin already identified. An entry that already has a sum is left
+/// as it is; a source whose owner the project does not trust is refused, as
+/// on every fetch; a commit the remote does not have is refused. When any
+/// entry fails, the lock is not written. Returns `(name, sum)` per entry
+/// written.
+pub fn add_lock_sums(project: &Project) -> Result<Vec<(String, String)>, String> {
+    let lock_path = project.root.join("almide.lock");
+    if !lock_path.exists() {
+        return Ok(Vec::new());
+    }
+    let mut locked = crate::project::parse_lock_file_for_sums(&lock_path)?;
+    let mut added = Vec::new();
+    for entry in locked.iter_mut().filter(|l| l.sum.is_none()) {
+        if !crate::trust::is_trusted(&project.trust_owners, &entry.git) {
+            return Err(crate::trust::fetch_refusal(std::slice::from_ref(&entry.name), &entry.git));
+        }
+        err(&format!("Fetching {} from {} ({}) to write its sum", entry.name, entry.git, entry.commit.short()));
+        let tree = fetch::fetch_commit(&entry.git, &entry.commit).map_err(|e| fetch_failure(&entry.name, &e))?;
+        let sum = tree.sum();
+        populate_cache_dir(&tree_dir(&sum), |tmp| tree.write_to(tmp))?;
+        write_index(&index_commit_file(&entry.git, &entry.commit), &format!("{sum}\n"));
+        entry.sum = Some(sum);
+        added.push((entry.name.clone(), sum.to_string()));
+    }
+    if !added.is_empty() {
+        write_lock_file(&lock_path, &locked)?;
+    }
+    Ok(added)
+}
+
 /// Why [`probe_source`] could not list a repository.
 #[derive(Debug)]
 pub enum ProbeFailure {

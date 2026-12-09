@@ -91,6 +91,9 @@ std::thread_local! {
     static ALMIDE_BOX_DROP_Q: std::cell::Cell<*mut Vec<AlmideBoxDropStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static ALMIDE_BOX_CLONE_Q: std::cell::Cell<*mut Vec<AlmideBoxCloneStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static ALMIDE_BOX_EQ_Q: std::cell::Cell<*mut Vec<AlmideBoxEqStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+    // The drops held while a clone walk runs (#5165): non-null exactly when
+    // ALMIDE_BOX_CLONE_Q is, pointing at the outermost clone's list.
+    static ALMIDE_BOX_HELD_DROPS: std::cell::Cell<*mut Vec<AlmideBoxDropStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
 }
 
 /// Restores a queue slot to "no walk running" however the walk ends.
@@ -131,20 +134,31 @@ unsafe fn almide_box_free<T>(p: *mut u8) {
     drop(std::boxed::Box::from_raw(p as *mut T));
 }
 
+/// Frees one box's cell: queued behind the drop walk already running on this
+/// thread, or as the outermost walk that drains what its nested drops queue.
+fn almide_box_drop_walk(step: AlmideBoxDropStep) {
+    let Some(step) = almide_box_q_push(&ALMIDE_BOX_DROP_Q, step) else { return };
+    let mut work: Vec<AlmideBoxDropStep> = Vec::new();
+    ALMIDE_BOX_DROP_Q.with(|q| q.set(&mut work));
+    let _reset = AlmideBoxQueueReset(&ALMIDE_BOX_DROP_Q);
+    // SAFETY: step is one box's own cell with its almide_box_free::<T>, handed
+    // here once per box; the queued steps are popped (taken) once each.
+    unsafe { (step.1)(step.0) };
+    while let Some((p, f)) = almide_box_q_pop(&ALMIDE_BOX_DROP_Q) {
+        // SAFETY: a step a nested drop queued: its own cell and free fn, popped once.
+        unsafe { f(p) };
+    }
+}
+
 impl<T> Drop for AlmideBox<T> {
     fn drop(&mut self) {
         let step: AlmideBoxDropStep = (self.almide_p.as_ptr() as *mut u8, almide_box_free::<T>);
-        let Some(step) = almide_box_q_push(&ALMIDE_BOX_DROP_Q, step) else { return };
-        let mut work: Vec<AlmideBoxDropStep> = Vec::new();
-        ALMIDE_BOX_DROP_Q.with(|q| q.set(&mut work));
-        let _reset = AlmideBoxQueueReset(&ALMIDE_BOX_DROP_Q);
-        // SAFETY: step is this box's own cell with almide_box_free::<T>; Drop runs
-        // once per box, and the queued steps are popped (taken) once each.
-        unsafe { (step.1)(step.0) };
-        while let Some((p, f)) = almide_box_q_pop(&ALMIDE_BOX_DROP_Q) {
-            // SAFETY: a step a nested drop queued: its own cell and free fn, popped once.
-            unsafe { f(p) };
-        }
+        // While a clone walk runs on this thread, a box dropped in it may be
+        // one of its copies whose cell no step has written yet: a marking
+        // window's list clone drops each element's clone at once (#5165).
+        // Its drop is held until the outermost clone has written every cell.
+        let Some(step) = almide_box_q_push(&ALMIDE_BOX_HELD_DROPS, step) else { return };
+        almide_box_drop_walk(step);
     }
 }
 
@@ -157,19 +171,30 @@ unsafe fn almide_box_clone_into<T: Clone>(src: *const u8, dst: *mut u8) {
 impl<T: Clone> Clone for AlmideBox<T> {
     fn clone(&self) -> Self {
         // The copy's cell is written by the step, before anything reads it:
-        // the outermost clone drains every queued step before it returns.
+        // the outermost clone drains every queued step before it returns, and
+        // frees a copy dropped in the meantime only after that (#5165).
         let cell = std::ptr::NonNull::from(std::boxed::Box::leak(std::boxed::Box::new(std::mem::MaybeUninit::<T>::uninit()))).cast::<T>();
         let step: AlmideBoxCloneStep = (self.almide_p.as_ptr() as *const u8, cell.as_ptr() as *mut u8, almide_box_clone_into::<T>);
         if let Some(step) = almide_box_q_push(&ALMIDE_BOX_CLONE_Q, step) {
-            let mut work: Vec<AlmideBoxCloneStep> = Vec::new();
-            ALMIDE_BOX_CLONE_Q.with(|q| q.set(&mut work));
-            let _reset = AlmideBoxQueueReset(&ALMIDE_BOX_CLONE_Q);
-            // SAFETY: step.0 is self's live cell, step.1 the fresh cell above, written
-            // once here; each queued step is popped and run once before return.
-            unsafe { (step.2)(step.0, step.1) };
-            while let Some((s, d, f)) = almide_box_q_pop(&ALMIDE_BOX_CLONE_Q) {
-                // SAFETY: a step a nested clone queued: its live source and fresh cell, popped once.
-                unsafe { f(s, d) };
+            let mut held: Vec<AlmideBoxDropStep> = Vec::new();
+            {
+                let mut work: Vec<AlmideBoxCloneStep> = Vec::new();
+                ALMIDE_BOX_CLONE_Q.with(|q| q.set(&mut work));
+                ALMIDE_BOX_HELD_DROPS.with(|q| q.set(&mut held));
+                let _reset = AlmideBoxQueueReset(&ALMIDE_BOX_CLONE_Q);
+                let _reset_held = AlmideBoxQueueReset(&ALMIDE_BOX_HELD_DROPS);
+                // SAFETY: step.0 is self's live cell, step.1 the fresh cell above, written
+                // once here; each queued step is popped and run once before return.
+                unsafe { (step.2)(step.0, step.1) };
+                while let Some((s, d, f)) = almide_box_q_pop(&ALMIDE_BOX_CLONE_Q) {
+                    // SAFETY: a step a nested clone queued: its live source and fresh cell, popped once.
+                    unsafe { f(s, d) };
+                }
+            }
+            // Every cell is written now and no walk is running: the drops the
+            // walk held run as ordinary drops.
+            for step in held {
+                almide_box_drop_walk(step);
             }
         }
         AlmideBox { almide_p: cell, almide_m: std::marker::PhantomData }

@@ -140,7 +140,19 @@ test "ffi err texts stay valid on invalid input" {
 fn wasm_named(name: Bytes) -> Bytes = {
   let n = bytes.to_list(name)
   let entry = [list.len(n)] + n + [2, 0]
-  bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7, list.len(entry) + 1, 1] + entry)
+  bytes.from_list([
+    0,
+    97,
+    115,
+    109,
+    1,
+    0,
+    0,
+    0,
+    7,
+    list.len(entry) + 1,
+    1
+  ] + entry)
 }
 
 test "wasm.surface reads names as UTF-8 or refuses them" {

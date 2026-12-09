@@ -180,7 +180,7 @@ pub fn cmd_fmt(files: &[String], mode: FmtMode, no_import_edit: bool) {
         // keeps the import list byte-for-byte — the stdlib's splice-context
         // sources would be corrupted by an inserted import line.
         if !no_import_edit {
-            let import_changes = fmt::auto_imports(&mut program, &source_text, &dep_names, &dep_submodules);
+            let import_changes = fmt::auto_imports_in(&mut program, &source_text, &dep_names, &dep_submodules, fmt::stdlib_source_module(file).as_deref());
             for msg in &import_changes {
                 err(&format!("{}: {}", file, msg));
             }
