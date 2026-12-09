@@ -278,6 +278,14 @@ const SHAPE_RECIPES: &[Recipe] = &[
     },
     // 2n hex digits.
     Recipe { func: "hex.decode", size: "s", args: &[("s", "hex.encode(bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 256)))")] },
+    // A TOML document of n keys in one table, each a fixed-width integer:
+    // every key goes in through value.set_path, which copies the table, so
+    // the declared order is n² in the keys of one table.
+    Recipe {
+        func: "toml.parse",
+        size: "text",
+        args: &[("text", "list.range(0, {n}) |> list.map((i) => \"k\" + int.to_string(100000000 + i) + \" = \" + int.to_string(100000000 + i)) |> list.join(\"\\n\")")],
+    },
     // A JSON array of n fixed-width ints: its length is a·n + b.
     Recipe {
         func: "json.parse",
