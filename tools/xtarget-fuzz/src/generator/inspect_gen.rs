@@ -278,6 +278,17 @@ const SHAPE_RECIPES: &[Recipe] = &[
     },
     // 2n hex digits.
     Recipe { func: "hex.decode", size: "s", args: &[("s", "hex.encode(bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 256)))")] },
+    // A core module exporting n memories by name: the export section is the
+    // one that grows, each export read whole. The section's length and count
+    // are LEB128 numbers padded to five bytes, which the format allows.
+    Recipe {
+        func: "wasm.surface",
+        size: "b",
+        args: &[(
+            "b",
+            "((leb) => bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7] + leb(13 * {n} + 5) + leb({n}) + (list.range(0, {n}) |> list.flat_map((i) => [10] + bytes.to_list(bytes.from_string(\"e\" + int.to_string(100000000 + i))) + [2, 0]))))((x: Int) => [x % 128 + 128, x / 128 % 128 + 128, x / 16384 % 128 + 128, x / 2097152 % 128 + 128, x / 268435456])",
+        )],
+    },
     // A JSON array of n fixed-width ints: its length is a·n + b.
     Recipe {
         func: "json.parse",
