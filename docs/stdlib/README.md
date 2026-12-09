@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1343 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1344 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -60,7 +60,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [url](#url) | 9 | 1 |
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
-| [wasmhost](#wasmhost) | 1 | 3 |
+| [wasmhost](#wasmhost) | 2 | 11 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
@@ -1659,6 +1659,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 [wasmhost.md](wasmhost.md)
 
 - `effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun` — Runs the guest `wasm` to its end under `c`.
+- `effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun` — Runs the guest `wasm` as `run` does, with the network `policy` decides.
 
 ## zlib
 

@@ -46972,6 +46972,7 @@ type GuestPolicy = { sockets: Bool, lookups: Bool, socket: effect (String, Strin
 
 /// Runs the guest `wasm` as `run` does, with the network `policy` decides. The runtime sends a request the policy forwards, so a program that uses this holds Net.fetch as well as Wasm.
 @ordered
+@targets(native, embedded)
 effect fn run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[GuestRun, String] = {
   let f = wasmhost.__os_run_with(
     wasm,
