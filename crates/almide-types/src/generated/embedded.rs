@@ -41875,6 +41875,1022 @@ fn testing_assert_err_sc(r: Result[Int, String]) -> Unit = {
   if prim.load32(h + 4) != 0 then () else prim.die(prim.handle("assert_err failed\n"))
 }
 "#;
+pub const SRC_TOML: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// The TOML 1.0.0 document `text` as a Value; err names what is wrong, and the line and column.
+fn parse(text: String) -> Result[Value, String] = {
+  let b = bytes.from_string(text)
+  let n = bytes.len(b)
+  var kinds: Map[String, Int] = [:]
+  var counts: Map[String, Int] = [:]
+  var entries: List[TomlEntry] = []
+  var here: List[(String, Int)] = []
+  var failure = ""
+  var p = if n >= 3 and __tm_at(b, 0) == 239 and __tm_at(b, 1) == 187 and __tm_at(b, 2) == 191 then 3 else 0
+  while failure == "" and p < n {
+    p = __tm_ws(b, n, p)
+    let c = __tm_at(b, p)
+    if c == 10 or c == 13 or c == 35 or c < 0 then match __tm_eol(b, n, p) {
+      ok(q) => {
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else if c == 91 then {
+      __tm_header(b, n, p, kinds, counts, entries, here, failure)
+    } else match __tm_keyval(b, n, p, 0) {
+      ok((keys, v, q)) => {
+        __tm_put(kinds, counts, entries, failure, here, keys, v, b, p)
+        if failure != "" then ()
+        else match __tm_eol(b, n, q) {
+          ok(r) => {
+            p = r
+          },
+          err(e) => {
+            failure = e
+          },
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok(__tm_build(entries, counts)) else err(failure)
+}
+
+
+fn __tm_max_depth() -> Int = 1000
+
+
+fn __tm_at(b: Bytes, p: Int) -> Int = bytes.get(b, p) ?? -1
+
+
+fn __tm_err(b: Bytes, p: Int, what: String) -> String = {
+  var line = 1
+  var col = 1
+  var i = 0
+  while i < p {
+    let c = __tm_at(b, i)
+    if c == 10 then {
+      line = line + 1
+      col = 1
+    } else if c < 128 or c >= 192 then {
+      col = col + 1
+    } else ()
+    i = i + 1
+  }
+  "toml: ${what} at line ${int.to_string(line)}, column ${int.to_string(col)}"
+}
+
+
+fn __tm_ws(b: Bytes, n: Int, p0: Int) -> Int = {
+  var p = p0
+  while p < n and (__tm_at(b, p) == 32 or __tm_at(b, p) == 9) {
+    p = p + 1
+  }
+  p
+}
+
+
+
+fn __tm_control(c: Int) -> Bool = (c >= 0 and c < 32 and c != 9) or c == 127
+
+
+
+
+fn __tm_eol(b: Bytes, n: Int, p0: Int) -> Result[Int, String] = {
+  var p = __tm_ws(b, n, p0)
+  var failure = ""
+  if __tm_at(b, p) == 35 then {
+    p = p + 1
+    while failure == "" and p < n and __tm_at(b, p) != 10 and __tm_at(b, p) != 13 {
+      if __tm_control(__tm_at(b, p)) then {
+        failure = __tm_err(b, p, "a control character in a comment")
+      } else {
+        p = p + 1
+      }
+    }
+  } else ()
+  let c = __tm_at(b, p)
+  if failure != "" then err(failure)
+  else if c < 0 then ok(n)
+  else if c == 10 then ok(p + 1)
+  else if c == 13 and __tm_at(b, p + 1) == 10 then ok(p + 2)
+  else if c == 13 then err(__tm_err(b, p, "a carriage return not followed by a line feed"))
+  else err(__tm_err(b, p, "expected the end of the line"))
+}
+
+
+
+fn __tm_blank(b: Bytes, n: Int, p0: Int) -> Result[Int, String] = {
+  var p = p0
+  var failure = ""
+  var going = true
+  while going and failure == "" {
+    p = __tm_ws(b, n, p)
+    let c = __tm_at(b, p)
+    if c == 10 or c == 13 or c == 35 then match __tm_eol(b, n, p) {
+      ok(q) => {
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else {
+      going = false
+    }
+  }
+  if failure == "" then ok(p) else err(failure)
+}
+
+
+fn __tm_bare(c: Int) -> Bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or c == 45
+
+
+fn __tm_key(b: Bytes, n: Int, p0: Int) -> Result[(List[String], Int), String] = {
+  var keys: List[String] = []
+  var p = __tm_ws(b, n, p0)
+  var failure = ""
+  var going = true
+  while going and failure == "" {
+    match __tm_simple_key(b, n, p) {
+      ok((k, q)) => {
+        keys = keys + [k]
+        let r = __tm_ws(b, n, q)
+        if __tm_at(b, r) == 46 then {
+          p = __tm_ws(b, n, r + 1)
+        } else {
+          p = r
+          going = false
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok((keys, p)) else err(failure)
+}
+
+fn __tm_simple_key(b: Bytes, n: Int, p: Int) -> Result[(String, Int), String] = {
+  let c = __tm_at(b, p)
+  if c == 34 then {
+    if __tm_at(b, p + 1) == 34 and __tm_at(b, p + 2) == 34 then err(__tm_err(
+      b,
+      p,
+      "a key cannot be a multi-line string",
+    ))
+    else __tm_basic(b, n, p)
+  } else if c == 39 then {
+    if __tm_at(b, p + 1) == 39 and __tm_at(b, p + 2) == 39 then err(__tm_err(
+      b,
+      p,
+      "a key cannot be a multi-line string",
+    ))
+    else __tm_literal(b, n, p)
+  } else {
+    var q = p
+    while q < n and __tm_bare(__tm_at(b, q)) {
+      q = q + 1
+    }
+    if q == p then err(__tm_err(b, p, "expected a key"))
+    else ok((__tm_text(b, p, q), q))
+  }
+}
+
+
+fn __tm_text(b: Bytes, from: Int, to: Int) -> String = bytes.to_string(bytes.slice(b, from, to)) ?? ""
+
+
+fn __tm_keyval(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(List[String], Value, Int), String] = {
+  let (keys, q) = __tm_key(b, n, p)!
+  if __tm_at(b, q) != 61 then err(__tm_err(b, q, "expected = after the key"))
+  else {
+    let (v, r) = __tm_value(b, n, __tm_ws(b, n, q + 1), depth)!
+    ok((keys, v, r))
+  }
+}
+
+
+
+
+
+
+
+
+
+
+local type TomlEntry = { tm_depth: Int, tm_parent: String, tm_seq: Int, tm_key: String, tm_name: String, tm_kind: Int, tm_v: Value }
+
+
+
+fn __tm_name(place: List[(String, Int)]) -> String = list.fold(
+  place,
+  "",
+  (acc, (k, i)) => if i < 0 then acc + "k" + int.to_string(string.len(k)) + ":" + k else acc + "i" + int.to_string(i) + ";",
+)
+
+fn __tm_dotted(keys: List[String]) -> String = list.join(keys, ".")
+
+fn __tm_kind_name(kind: Int) -> String = if kind == 6 then "value"
+else if kind == 7 or kind == 5 then "array" else "table"
+
+fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: String, kind: Int, v: Value) -> Unit = {
+  let seq = list.len(entries)
+  list.push(
+    entries,
+    TomlEntry {
+      tm_depth: list.len(parent),
+      tm_parent: __tm_name(parent),
+      tm_seq: seq,
+      tm_key: key,
+      tm_name: __tm_name(parent + [(key, -1)]),
+      tm_kind: kind,
+      tm_v: v,
+    },
+  )
+}
+
+
+
+
+fn __tm_build(entries: List[TomlEntry], counts: Map[String, Int]) -> Value = {
+  let sorted = entries |> list.sort_by((e) => (0 - e.tm_depth, e.tm_parent, e.tm_seq))
+  var built: Map[String, Value] = [:]
+  var pairs: List[(String, Value)] = []
+  var current = ""
+  var started = false
+  for e in sorted {
+    if started and e.tm_parent != current then {
+      built[current] = value.object(pairs)
+      pairs = []
+    } else ()
+    started = true
+    current = e.tm_parent
+    let v = if e.tm_kind == 5 then value.array(list.range(0, counts[e.tm_name] ?? 0) |> list.map((i) => built[e.tm_name + "i" + int.to_string(i) + ";"] ?? value.object([])))
+    else if e.tm_kind <= 3 then built[e.tm_name] ?? value.object([])
+    else e.tm_v
+    list.push(pairs, (e.tm_key, v))
+  }
+  if started then {
+    built[current] = value.object(pairs)
+  } else ()
+  built[""] ?? value.object([])
+}
+
+
+
+
+
+
+
+
+fn __tm_descend(kinds: Map[String, Int], counts: Map[String, Int], start: List[(String, Int)], keys: List[String], dotted: Bool, b: Bytes, at: Int) -> (List[(String, Int)], String, List[(List[(String, Int)], String, Int)]) = {
+  var place = start
+  var failure = ""
+  var made: List[(List[(String, Int)], String, Int)] = []
+  var walked: List[String] = []
+  for k in keys {
+    if failure == "" then {
+      walked = walked + [k]
+      let child = place + [(k, -1)]
+      let name = __tm_name(child)
+      let kind = kinds[name] ?? 0
+      if kind == 0 then {
+        made = made + [
+          (place, k, if dotted then 2 else 1)
+        ]
+        place = child
+      } else if kind == 5 and dotted then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is an array of tables; dotted keys cannot add to it",
+        )
+      } else if kind == 5 then {
+        place = child + [
+          ("", (counts[name] ?? 0) - 1)
+        ]
+      } else if kind == 4 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is an inline table, complete as written",
+        )
+      } else if kind >= 6 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is a ${__tm_kind_name(kind)}, not a table",
+        )
+      } else if dotted and kind == 3 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is defined by a header; dotted keys cannot add to it",
+        )
+      } else {
+        place = child
+      }
+    } else ()
+  }
+  (place, failure, made)
+}
+
+
+
+
+
+fn __tm_header(b: Bytes, n: Int, mut pos: Int, mut kinds: Map[String, Int], mut counts: Map[String, Int], mut entries: List[TomlEntry], mut here: List[(String, Int)], mut failure: String) -> Unit = {
+  let p = pos
+  let many = __tm_at(b, p + 1) == 91
+  match __tm_key(b, n, if many then p + 2 else p + 1) {
+    err(e) => {
+      failure = e
+    },
+    ok((keys, q)) => if __tm_at(b, q) != 93 then {
+      failure = __tm_err(b, q, "expected ] to end the table header")
+    } else if many and __tm_at(b, q + 1) != 93 then {
+      failure = __tm_err(b, q + 1, "expected ]] to end the header of an array of tables")
+    } else match __tm_eol(b, n, if many then q + 2 else q + 1) {
+      err(e) => {
+        failure = e
+      },
+      ok(next) => {
+        let count = list.len(keys)
+        let (parent, wrong, made) = __tm_descend(
+          kinds,
+          counts,
+          [],
+          list.take(keys, count - 1),
+          false,
+          b,
+          p,
+        )
+        for (at, k, kind) in made {
+          __tm_add(entries, at, k, kind, value.null())
+          kinds[__tm_name(at + [(k, -1)])] = kind
+        }
+        let last = list.last(keys) ?? ""
+        let place = parent + [(last, -1)]
+        let name = __tm_name(place)
+        let shown = __tm_dotted(keys)
+        let kind = kinds[name] ?? 0
+        if wrong != "" then {
+          failure = wrong
+        } else if many and kind == 0 then {
+          __tm_add(entries, parent, last, 5, value.null())
+          kinds[name] = 5
+          counts[name] = 1
+          kinds[__tm_name(place + [("", 0)])] = 3
+          here = place + [("", 0)]
+          pos = next
+        } else if many and kind == 5 then {
+          let count2 = counts[name] ?? 0
+          counts[name] = count2 + 1
+          kinds[__tm_name(place + [("", count2)])] = 3
+          here = place + [("", count2)]
+          pos = next
+        } else if many then {
+          failure = __tm_err(
+            b,
+            p,
+            "`${shown}` is a ${__tm_kind_name(kind)}, not an array of tables",
+          )
+        } else if kind == 0 then {
+          __tm_add(entries, parent, last, 3, value.null())
+          kinds[name] = 3
+          here = place
+          pos = next
+        } else if kind == 1 then {
+          kinds[name] = 3
+          here = place
+          pos = next
+        } else if kind == 5 then {
+          failure = __tm_err(b, p, "`${shown}` is an array of tables; [[${shown}]] adds to it")
+        } else if kind == 2 then {
+          failure = __tm_err(
+            b,
+            p,
+            "`${shown}` is defined by dotted keys; a header cannot define it again",
+          )
+        } else if kind == 3 then {
+          failure = __tm_err(b, p, "the table `${shown}` is defined twice")
+        } else {
+          failure = __tm_err(b, p, "`${shown}` is a ${__tm_kind_name(kind)}, not a table")
+        }
+      },
+    },
+  }
+}
+
+
+
+fn __tm_put(mut kinds: Map[String, Int], counts: Map[String, Int], mut entries: List[TomlEntry], mut failure: String, here: List[(String, Int)], keys: List[String], v: Value, b: Bytes, at: Int) -> Unit = {
+  let count = list.len(keys)
+  let (parent, wrong, made) = __tm_descend(
+    kinds,
+    counts,
+    here,
+    list.take(keys, count - 1),
+    true,
+    b,
+    at,
+  )
+  for (place, k, kind) in made {
+    __tm_add(entries, place, k, kind, value.null())
+    kinds[__tm_name(place + [(k, -1)])] = kind
+  }
+  if wrong != "" then {
+    failure = wrong
+  } else ()
+  let last = list.last(keys) ?? ""
+  let name = __tm_name(parent + [(last, -1)])
+  if failure == "" and (kinds[name] ?? 0) != 0 then {
+    failure = __tm_err(b, at, "the key `${__tm_dotted(keys)}` is defined twice")
+  } else if failure == "" then {
+    let kind = match value.as_object(v) {
+      ok(_) => 4,
+      err(_) => match value.as_array(v) {
+        ok(_) => 7,
+        err(_) => 6,
+      },
+    }
+    __tm_add(entries, parent, last, kind, v)
+    kinds[name] = kind
+  } else ()
+}
+
+
+fn __tm_value(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(Value, Int), String] = {
+  let c = __tm_at(b, p)
+  if c == 34 then {
+    if __tm_at(b, p + 1) == 34 and __tm_at(b, p + 2) == 34 then __tm_ml(b, n, p, 34) |> __tm_as_string
+    else __tm_basic(b, n, p) |> __tm_as_string
+  } else if c == 39 then {
+    if __tm_at(b, p + 1) == 39 and __tm_at(b, p + 2) == 39 then __tm_ml(b, n, p, 39) |> __tm_as_string
+    else __tm_literal(b, n, p) |> __tm_as_string
+  } else if c == 91 or c == 123 then {
+    if depth >= __tm_max_depth() then err(__tm_err(b, p, "nesting deeper than 1000"))
+    else if c == 91 then __tm_array(b, n, p, depth + 1)
+    else __tm_inline(b, n, p, depth + 1)
+  } else if __tm_word(b, p, "true") then ok((value.bool(true), p + 4))
+  else if __tm_word(b, p, "false") then ok((value.bool(false), p + 5))
+  else if (c >= 48 and c <= 57) or c == 43 or c == 45 or c == 105 or c == 110 then __tm_scalar(
+    b,
+    n,
+    p,
+  )
+  else if c < 0 or c == 10 or c == 13 then err(__tm_err(b, p, "expected a value"))
+  else err(__tm_err(b, p, "expected a value"))
+}
+
+fn __tm_as_string(r: Result[(String, Int), String]) -> Result[(Value, Int), String] = match r {
+  ok((s, q)) => ok((value.string(s), q)),
+  err(e) => err(e),
+}
+
+
+fn __tm_word(b: Bytes, p: Int, word: String) -> Bool = {
+  let w = bytes.from_string(word)
+  let k = bytes.len(w)
+  var i = 0
+  var same = true
+  while same and i < k {
+    if __tm_at(b, p + i) != __tm_at(w, i) then {
+      same = false
+    } else ()
+    i = i + 1
+  }
+  same and not __tm_bare(__tm_at(b, p + k))
+}
+
+fn __tm_array(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), String] = {
+  var items: List[Value] = []
+  var p = __tm_blank(b, n, p0 + 1)!
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    if __tm_at(b, p) == 93 then {
+      p = p + 1
+      done = true
+    } else match __tm_value(b, n, p, depth) {
+      ok((v, q)) => {
+        items = items + [v]
+        match __tm_blank(b, n, q) {
+          ok(r) => {
+            let c = __tm_at(b, r)
+            if c == 44 then match __tm_blank(b, n, r + 1) {
+              ok(s) => {
+                p = s
+              },
+              err(e) => {
+                failure = e
+              },
+            } else if c == 93 then {
+              p = r + 1
+              done = true
+            } else {
+              failure = __tm_err(b, r, "expected , or ] in an array")
+            }
+          },
+          err(e) => {
+            failure = e
+          },
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok((value.array(items), p)) else err(failure)
+}
+
+
+fn __tm_inline(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), String] = {
+  var kinds: Map[String, Int] = [:]
+  var counts: Map[String, Int] = [:]
+  var entries: List[TomlEntry] = []
+  var p = __tm_ws(b, n, p0 + 1)
+  var failure = ""
+  var done = false
+  if __tm_at(b, p) == 125 then {
+    p = p + 1
+    done = true
+  } else ()
+  while not done and failure == "" {
+    match __tm_keyval(b, n, p, depth) {
+      ok((keys, v, q)) => {
+        __tm_put(kinds, counts, entries, failure, [], keys, v, b, p)
+        if failure != "" then ()
+        else {
+          let r = __tm_ws(b, n, q)
+          let c = __tm_at(b, r)
+          if c == 44 then {
+            p = __tm_ws(b, n, r + 1)
+            if __tm_at(b, p) == 125 then {
+              failure = __tm_err(b, p, "a comma after the last pair of an inline table")
+            } else ()
+          } else if c == 125 then {
+            p = r + 1
+            done = true
+          } else {
+            failure = __tm_err(b, r, "expected , or } in an inline table")
+          }
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    }
+  }
+  if failure == "" then ok((__tm_build(entries, counts), p)) else err(failure)
+}
+
+
+
+
+fn __tm_basic(b: Bytes, n: Int, p0: Int) -> Result[(String, Int), String] = {
+  var out = bytes.new()
+  var p = p0 + 1
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    let c = __tm_at(b, p)
+    if c < 0 or c == 10 or c == 13 then {
+      failure = __tm_err(b, p0, "a string not closed on its line")
+    } else if c == 34 then {
+      p = p + 1
+      done = true
+    } else if c == 92 then match __tm_escape(b, p, out) {
+      ok(q) => {
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else if __tm_control(c) then {
+      failure = __tm_err(b, p, "a control character in a string")
+    } else {
+      bytes.push(out, c)
+      p = p + 1
+    }
+  }
+  if failure == "" then ok((__tm_utf8(out), p)) else err(failure)
+}
+
+fn __tm_utf8(out: Bytes) -> String = bytes.to_string(out) ?? ""
+
+
+fn __tm_escape(b: Bytes, p: Int, mut out: Bytes) -> Result[Int, String] = {
+  let e = __tm_at(b, p + 1)
+  if e == 98 then {
+    bytes.push(out, 8)
+    ok(p + 2)
+  } else if e == 116 then {
+    bytes.push(out, 9)
+    ok(p + 2)
+  } else if e == 110 then {
+    bytes.push(out, 10)
+    ok(p + 2)
+  } else if e == 102 then {
+    bytes.push(out, 12)
+    ok(p + 2)
+  } else if e == 114 then {
+    bytes.push(out, 13)
+    ok(p + 2)
+  } else if e == 34 then {
+    bytes.push(out, 34)
+    ok(p + 2)
+  } else if e == 92 then {
+    bytes.push(out, 92)
+    ok(p + 2)
+  } else if e == 117 or e == 85 then {
+    let digits = if e == 117 then 4 else 8
+    var cp = 0
+    var i = 0
+    var bad = false
+    while not bad and i < digits {
+      let h = __tm_hex(__tm_at(b, p + 2 + i))
+      if h < 0 then {
+        bad = true
+      } else {
+        cp = cp * 16 + h
+      }
+      i = i + 1
+    }
+    if bad then err(__tm_err(b, p, "\\u needs 4 hex digits and \\U 8"))
+    else if (cp >= 55296 and cp <= 57343) or cp > 1114111 then err(__tm_err(
+      b,
+      p,
+      "an escape that is not a Unicode scalar value",
+    ))
+    else {
+      __tm_put_cp(out, cp)
+      ok(p + 2 + digits)
+    }
+  } else err(__tm_err(b, p, "an unknown escape"))
+}
+
+fn __tm_hex(c: Int) -> Int =
+  if c >= 48 and c <= 57 then c - 48
+  else if c >= 65 and c <= 70 then c - 55
+  else if c >= 97 and c <= 102 then c - 87
+  else -1
+
+
+fn __tm_put_cp(mut out: Bytes, cp: Int) -> Unit =
+  if cp < 128 then bytes.push(out, cp)
+  else if cp < 2048 then {
+    bytes.push(out, 192 + cp / 64)
+    bytes.push(out, 128 + cp % 64)
+  } else if cp < 65536 then {
+    bytes.push(out, 224 + cp / 4096)
+    bytes.push(out, 128 + cp / 64 % 64)
+    bytes.push(out, 128 + cp % 64)
+  } else {
+    bytes.push(out, 240 + cp / 262144)
+    bytes.push(out, 128 + cp / 4096 % 64)
+    bytes.push(out, 128 + cp / 64 % 64)
+    bytes.push(out, 128 + cp % 64)
+  }
+
+
+fn __tm_literal(b: Bytes, n: Int, p0: Int) -> Result[(String, Int), String] = {
+  var p = p0 + 1
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    let c = __tm_at(b, p)
+    if c < 0 or c == 10 or c == 13 then {
+      failure = __tm_err(b, p0, "a string not closed on its line")
+    } else if c == 39 then {
+      done = true
+    } else if __tm_control(c) then {
+      failure = __tm_err(b, p, "a control character in a string")
+    } else {
+      p = p + 1
+    }
+  }
+  if failure == "" then ok((__tm_text(b, p0 + 1, p), p + 1))
+  else err(failure)
+}
+
+
+
+
+
+fn __tm_ml(b: Bytes, n: Int, p0: Int, q: Int) -> Result[(String, Int), String] = {
+  var out = bytes.new()
+  var p = p0 + 3
+  if __tm_at(b, p) == 10 then {
+    p = p + 1
+  } else if __tm_at(b, p) == 13 and __tm_at(b, p + 1) == 10 then {
+    p = p + 2
+  } else ()
+  var failure = ""
+  var done = false
+  while not done and failure == "" {
+    let c = __tm_at(b, p)
+    if c < 0 then {
+      failure = __tm_err(b, p0, "a multi-line string not closed")
+    } else if c == q then {
+      var run = 0
+      while __tm_at(b, p + run) == q {
+        run = run + 1
+      }
+      if run >= 3 then {
+        if run > 5 then {
+          failure = __tm_err(b, p, "too many quotes at the end of a multi-line string")
+        } else {
+          for _ in 0..<(run - 3) {
+            bytes.push(out, q)
+          }
+          p = p + run
+          done = true
+        }
+      } else {
+        for _ in 0..<run {
+          bytes.push(out, q)
+        }
+        p = p + run
+      }
+    } else if c == 10 then {
+      bytes.push(out, 10)
+      p = p + 1
+    } else if c == 13 then {
+      if __tm_at(b, p + 1) == 10 then {
+        bytes.push(out, 10)
+        p = p + 2
+      } else {
+        failure = __tm_err(b, p, "a carriage return not followed by a line feed")
+      }
+    } else if c == 92 and q == 34 then {
+      let s = __tm_ws(b, n, p + 1)
+      let d = __tm_at(b, s)
+      if d == 10 or d == 13 then {
+
+
+        var r = s
+        while __tm_at(b, r) == 32 or __tm_at(b, r) == 9 or __tm_at(b, r) == 10 or (__tm_at(b, r) == 13 and __tm_at(
+          b,
+          r + 1,
+        ) == 10) {
+          r = r + 1
+        }
+        p = r
+      } else match __tm_escape(b, p, out) {
+        ok(r) => {
+          p = r
+        },
+        err(e) => {
+          failure = e
+        },
+      }
+    } else if __tm_control(c) then {
+      failure = __tm_err(b, p, "a control character in a string")
+    } else {
+      bytes.push(out, c)
+      p = p + 1
+    }
+  }
+  if failure == "" then ok((__tm_utf8(out), p)) else err(failure)
+}
+
+
+fn __tm_digit(c: Int) -> Bool = c >= 48 and c <= 57
+
+
+
+fn __tm_token_end(b: Bytes, n: Int, p0: Int) -> Int = {
+  var p = p0
+  var going = true
+  while going and p < n {
+    let c = __tm_at(b, p)
+    if __tm_bare(c) or c == 43 or c == 46 or c == 58 then {
+      p = p + 1
+    } else if c == 32 and p - p0 == 10 and __tm_date_at(b, p0) and __tm_digit(__tm_at(b, p + 1)) then {
+      p = p + 1
+    } else {
+      going = false
+    }
+  }
+  p
+}
+
+
+fn __tm_date_at(b: Bytes, p: Int) -> Bool = __tm_digit(__tm_at(b, p)) and __tm_digit(__tm_at(b, p + 1)) and __tm_digit(__tm_at(b, p + 2)) and __tm_digit(__tm_at(b, p + 3)) and __tm_at(
+  b,
+  p + 4,
+) == 45 and __tm_digit(__tm_at(b, p + 5)) and __tm_digit(__tm_at(b, p + 6)) and __tm_at(b, p + 7) == 45 and __tm_digit(__tm_at(b, p + 8)) and __tm_digit(__tm_at(b, p + 9))
+
+
+fn __tm_time_at(b: Bytes, p: Int) -> Bool = __tm_digit(__tm_at(b, p)) and __tm_digit(__tm_at(b, p + 1)) and __tm_at(
+  b,
+  p + 2,
+) == 58 and __tm_digit(__tm_at(b, p + 3)) and __tm_digit(__tm_at(b, p + 4))
+
+fn __tm_scalar(b: Bytes, n: Int, p: Int) -> Result[(Value, Int), String] = {
+  let end = __tm_token_end(b, n, p)
+  if __tm_date_at(b, p) then __tm_datetime(b, p, end)
+  else if __tm_time_at(b, p) then match __tm_time(b, p, end) {
+    ok(q) => if q == end then ok((value.string(__tm_text(b, p, end)), end))
+    else err(__tm_err(b, p, "not a time")),
+    err(e) => err(e),
+  } else __tm_number(b, p, end)
+}
+
+fn __tm_two(b: Bytes, p: Int) -> Int = (__tm_at(b, p) - 48) * 10 + __tm_at(b, p + 1) - 48
+
+fn __tm_days(year: Int, month: Int) -> Int =
+  if month == 2 then {
+    if (year % 4 == 0 and year % 100 != 0) or year % 400 == 0 then 29 else 28
+  } else if month == 4 or month == 6 or month == 9 or month == 11 then 30
+  else 31
+
+
+fn __tm_time(b: Bytes, p: Int, end: Int) -> Result[Int, String] =
+  if not (__tm_time_at(b, p) and __tm_at(b, p + 5) == 58 and __tm_digit(__tm_at(b, p + 6)) and __tm_digit(__tm_at(b, p + 7))) then err(__tm_err(
+    b,
+    p,
+    "a time is HH:MM:SS",
+  ))
+  else if __tm_two(b, p) > 23 or __tm_two(b, p + 3) > 59 or __tm_two(b, p + 6) > 60 then err(__tm_err(
+    b,
+    p,
+    "a time out of range",
+  ))
+  else if __tm_at(b, p + 8) == 46 then {
+    var q = p + 9
+    while q < end and __tm_digit(__tm_at(b, q)) {
+      q = q + 1
+    }
+    if q == p + 9 then err(__tm_err(b, p, "a fraction of a second needs a digit"))
+    else ok(q)
+  } else ok(p + 8)
+
+
+fn __tm_datetime(b: Bytes, p: Int, end: Int) -> Result[(Value, Int), String] = {
+  let year = __tm_two(b, p) * 100 + __tm_two(b, p + 2)
+  let month = __tm_two(b, p + 5)
+  let day = __tm_two(b, p + 8)
+  if month < 1 or month > 12 or day < 1 or day > __tm_days(year, month) then err(__tm_err(
+    b,
+    p,
+    "a date out of range",
+  ))
+  else if end == p + 10 then ok((value.string(__tm_text(b, p, end)), end))
+  else {
+    let t = __tm_at(b, p + 10)
+    if t != 84 and t != 116 and t != 32 then err(__tm_err(b, p, "not a date"))
+    else {
+      let q = __tm_time(b, p + 11, end)!
+      let z = __tm_at(b, q)
+      let date = __tm_text(b, p, p + 10) + "T" + __tm_text(b, p + 11, q)
+      if q == end then ok((value.string(date), end))
+      else if (z == 90 or z == 122) and q + 1 == end then ok((value.string(date + "Z"), end))
+      else if (z == 43 or z == 45) and q + 6 == end and __tm_time_at(b, q + 1) then {
+        if __tm_two(b, q + 1) > 23 or __tm_two(b, q + 4) > 59 then err(__tm_err(
+          b,
+          q,
+          "an offset out of range",
+        ))
+        else ok((value.string(date + __tm_text(b, q, end)), end))
+      } else err(__tm_err(b, q, "not a date-time"))
+    }
+  }
+}
+
+
+fn __tm_digits(b: Bytes, from: Int, to: Int, radix: Int) -> Bool = {
+  var ok_so_far = to > from
+  var i = from
+  var last_digit = false
+  while ok_so_far and i < to {
+    let c = __tm_at(b, i)
+    if c == 95 then {
+      if not last_digit or i + 1 >= to then {
+        ok_so_far = false
+      } else ()
+      last_digit = false
+    } else {
+      let h = __tm_hex(c)
+      if h < 0 or h >= radix then {
+        ok_so_far = false
+      } else ()
+      last_digit = true
+    }
+    i = i + 1
+  }
+  ok_so_far
+}
+
+
+fn __tm_plain(b: Bytes, from: Int, to: Int) -> String = {
+  var out = bytes.new()
+  for i in from..<to {
+    let c = __tm_at(b, i)
+    if c != 95 then bytes.push(out, c) else ()
+  }
+  __tm_utf8(out)
+}
+
+fn __tm_number(b: Bytes, p: Int, end: Int) -> Result[(Value, Int), String] = {
+  let c = __tm_at(b, p)
+  let signed = c == 43 or c == 45
+  let s = if signed then p + 1 else p
+  let minus = c == 45
+  let rest = __tm_text(b, s, end)
+  if rest == "inf" then ok((value.float(if minus then 0.0 - float.infinity() else float.infinity()), end))
+  else if rest == "nan" then ok((value.float(float.nan()), end))
+  else if __tm_at(b, s) == 48 and (__tm_at(b, s + 1) == 120 or __tm_at(b, s + 1) == 111 or __tm_at(
+    b,
+    s + 1,
+  ) == 98) then {
+    let x = __tm_at(b, s + 1)
+    let radix = if x == 120 then 16
+    else if x == 111 then 8 else 2
+    if signed then err(__tm_err(b, p, "a hexadecimal, octal or binary integer takes no sign"))
+    else if not __tm_digits(b, s + 2, end, radix) then err(__tm_err(b, p, "not an integer"))
+    else match int.parse_radix(__tm_plain(b, s + 2, end), radix) {
+      ok(v) => ok((value.int(v), end)),
+      err(_) => err(__tm_err(b, p, "an integer out of range")),
+    }
+  } else {
+
+    var i = s
+    while i < end and (__tm_digit(__tm_at(b, i)) or __tm_at(b, i) == 95) {
+      i = i + 1
+    }
+    let int_end = i
+    var bad = not __tm_digits(b, s, int_end, 10) or (__tm_at(b, s) == 48 and int_end > s + 1)
+    var is_float = false
+    if not bad and __tm_at(b, i) == 46 then {
+      is_float = true
+      let f = i + 1
+      i = f
+      while i < end and (__tm_digit(__tm_at(b, i)) or __tm_at(b, i) == 95) {
+        i = i + 1
+      }
+      if not __tm_digits(b, f, i, 10) then {
+        bad = true
+      } else ()
+    } else ()
+    if not bad and (__tm_at(b, i) == 101 or __tm_at(b, i) == 69) then {
+      is_float = true
+      i = i + 1
+      if __tm_at(b, i) == 43 or __tm_at(b, i) == 45 then {
+        i = i + 1
+      } else ()
+      let e = i
+      while i < end and (__tm_digit(__tm_at(b, i)) or __tm_at(b, i) == 95) {
+        i = i + 1
+      }
+      if not __tm_digits(b, e, i, 10) then {
+        bad = true
+      } else ()
+    } else ()
+    if bad or i != end then err(__tm_err(b, p, "not a number"))
+    else if is_float then match float.parse(__tm_plain(b, p, end)) {
+      ok(v) => ok((value.float(v), end)),
+      err(_) => err(__tm_err(b, p, "not a number")),
+    } else match int.parse(__tm_plain(b, s, end)) {
+      ok(v) => ok((value.int(if minus then 0 - v else v), end)),
+      err(_) => {
+
+        if minus and __tm_plain(b, s, end) == "9223372036854775808" then ok((value.int(-9223372036854775807 - 1), end))
+        else err(__tm_err(b, p, "an integer out of range"))
+      },
+    }
+  }
+}
+"#;
 pub const SRC_UINT16: &str = r#"/// Decimal digits; never a sign.
 fn to_string(x: UInt16) -> String = int.to_string(int.__from_uint16(x))
 
@@ -47035,6 +48051,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "string_trim" => Some(SRC_STRING_TRIM),
         "testing" => Some(SRC_TESTING),
         "testing_assert" => Some(SRC_TESTING_ASSERT),
+        "toml" => Some(SRC_TOML),
         "uint16" => Some(SRC_UINT16),
         "uint16_convert" => Some(SRC_UINT16_CONVERT),
         "uint32" => Some(SRC_UINT32),

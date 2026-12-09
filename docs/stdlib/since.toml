@@ -1160,6 +1160,7 @@
 "testing.assert_ok" = "<=0.6.0"
 "testing.assert_snapshot" = "0.62.0"
 "testing.assert_some" = "<=0.6.0"
+"toml.parse" = "unreleased"
 "uint16.band" = "unreleased"
 "uint16.bit_length" = "unreleased"
 "uint16.bnot" = "unreleased"

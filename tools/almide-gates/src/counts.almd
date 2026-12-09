@@ -5,7 +5,7 @@
 // or contract PR rewrite the same "N contracts / N fixtures" lines and conflict at the merge
 // queue. Refresh is `bash scripts/gen-ledger-counts.sh`, a release step.
 import fs
-import toml
+import ledger_toml
 
 // The record's lines. A missing file reads as no lines, so every `get` is "" — the caller
 // renders an empty total rather than inventing one (the bash `counts_get` exits 2 there).
@@ -14,8 +14,8 @@ effect fn load(path: String) -> List[String] = fs.read_lines(path) ?? []
 // `key = value` → value, quotes stripped; "" when absent. Comment lines never match: a `#`
 // line has no bare-identifier key.
 fn get(lines: List[String], key: String) -> String = {
-  let line = (lines |> list.filter((l) => not string.starts_with(string.trim(l), "#")) |> list.find((l) => toml.scalar_key(l) == key)) ?? ""
-  if line == "" then "" else toml.scalar_value(line)
+  let line = (lines |> list.filter((l) => not string.starts_with(string.trim(l), "#")) |> list.find((l) => ledger_toml.scalar_key(l) == key)) ?? ""
+  if line == "" then "" else ledger_toml.scalar_value(line)
 }
 
 // The note every start marker carries — the same bytes as COUNTS_NOTE in the bash library.

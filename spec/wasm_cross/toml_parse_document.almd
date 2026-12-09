@@ -1,0 +1,48 @@
+// @contract: C-486
+// toml.parse (#5124): one document with every kind of value and every way a
+// table is made, then the refusals that hold a table to the way it was made.
+// Pure Almide, so the native, wasm and interpreter legs read the same Value.
+import json
+import toml
+
+fn show(text: String) -> String = match toml.parse(text) {
+  ok(v) => json.stringify(v),
+  err(e) => "err: ${e}",
+}
+
+effect fn main() -> Unit = {
+  let doc = """
+# a service
+name = "svc"
+port = 8_080
+ratio = -1.5e-3
+on = true
+when = 1979-05-27 07:32:00.5-07:00
+day = 1979-05-27
+path = 'C:\\Users'
+text = \"\"\"
+two \\
+   lines\"\"\"
+hex = 0xff
+list = [ 1, "two", [3.0], { x = 4 }, ]
+inline = { a.b = 1, c = [] }
+[server.tls]
+cert = "c.pem"
+[server]
+host = "0.0.0.0"
+[[tool]]
+name = "a"
+[tool.limits]
+calls = 3
+[[tool]]
+name = "b"
+"""
+  println(show(doc))
+  println(show("[a]\n[a]"))
+  println(show("[fruit]\napple.color = 'red'\n[fruit.apple]"))
+  println(show("[[a.b]]\n[a]\nb.y = 2"))
+  println(show("p = { x = 1 }\np.y = 2"))
+  println(show("a = 9223372036854775808"))
+  println(show("s = \"\\uD800\""))
+  println(show("x = 1\ny = [1,,2]"))
+}

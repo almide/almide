@@ -39,6 +39,9 @@ use almide::parser::Parser;
 const DIGITS: &str = "one frame per decimal digit of an Int (n / 10 per level): at most 19";
 /// Nested JSON: one frame per level of array/object nesting in the text.
 const JSON_NESTING: &str = "one frame per level of array/object nesting in the JSON text, not per element";
+/// Nested TOML values: one frame per level of array/inline-table nesting,
+/// which `toml.parse` refuses past 1000 (`__tm_max_depth`).
+const TOML_NESTING: &str = "one frame per level of array/inline-table nesting in the TOML text, not per element; refused past 1000";
 /// Nested `Value`: one frame per level of array/object nesting.
 const VALUE_NESTING: &str = "one frame per level of array/object nesting in the Value, not per element";
 /// A JSON path: one frame per segment of the path.
@@ -76,6 +79,9 @@ const BOUNDED: &[(&str, &str, &str, &str)] = &[
         "one frame per 64 MiB chunk of the requested length"),
     ("json_parse.almd", "__jp_array", "__jp_value", JSON_NESTING),
     ("json_parse.almd", "__jp_object", "__jp_value", JSON_NESTING),
+    ("toml.almd", "__tm_array", "__tm_value", TOML_NESTING),
+    ("toml.almd", "__tm_inline", "__tm_keyval", TOML_NESTING),
+    ("toml.almd", "__tm_keyval", "__tm_value", TOML_NESTING),
     ("json_path.almd", "__jpr_items", "json_path_rm_go", PATH_SEGMENTS),
     ("json_path.almd", "__jpr_pairs", "json_path_rm_go", PATH_SEGMENTS),
     ("json_path.almd", "json_path_rm_field", "__jpr_pairs", PATH_SEGMENTS),

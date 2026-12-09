@@ -283,6 +283,7 @@ pub const PURE_MODULES: &[&str] = &[
     "string_to_upper",
     "string_trim",
     "testing_assert",
+    "toml",
     "uint16",
     "uint16_convert",
     "uint32",

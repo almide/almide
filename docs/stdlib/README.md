@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 52 stdlib modules, 1339 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 53 stdlib modules, 1340 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -51,6 +51,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [set](#set) | 42 | 0 |
 | [string](#string) | 87 | 0 |
 | [testing](#testing) | 10 | 0 |
+| [toml](#toml) | 1 | 0 |
 | [uint16](#uint16) | 35 | 0 |
 | [uint32](#uint32) | 35 | 0 |
 | [uint64](#uint64) | 35 | 0 |
@@ -1408,6 +1409,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `testing.assert_none(o: Option[A]) -> Unit` — Fails when o is some.
 - `testing.assert_err(r: Result[A, B]) -> Unit` — Fails when r is ok.
 - `testing.assert_snapshot(actual: String, expected: String) -> Unit` — Fails unless actual == expected; --update-snapshots rewrites.
+
+## toml
+
+[toml.md](toml.md)
+
+- `toml.parse(text: String) -> Result[Value, String]` — The TOML 1.0.0 document `text` as a Value; err names what is wrong, and the line and column.
 
 ## uint16
 

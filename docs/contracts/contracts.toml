@@ -6501,3 +6501,14 @@ evidence  = [
   { path = "tests/permission_table_attack_test.rs", name = "what_the_test_runner_prints_is_not_charged_and_what_a_test_prints_is", class = "fixture" },
   { path = "tests/permission_table_attack_test.rs", name = "a_program_that_only_writes_is_built_for_every_target_and_reads_nothing", class = "fixture" },
 ]
+[[contract]]
+id        = "C-486"
+spec      = "ALS-D8"
+title     = "toml.parse reads a TOML 1.0.0 document into the same Value on every leg, and refuses what TOML 1.0.0 does not allow with the line and column"
+statement = "ALS-D8 (almide/almide#5124): `toml.parse(text)` answers the document as a `Value` whose root is an object, with tables as objects in document order, arrays as arrays, the four kinds of string as strings, integers in any base as Int, floats (`inf` and `nan` included) as Float, booleans as Bool, and the four kinds of date and time as strings written as RFC 3339 writes them (`T` between date and time, `Z` in capitals, the rest as written). A document TOML 1.0.0 does not allow is an err `toml: <what> at line L, column C`, the column counted in characters, and never a partial Value; a table is added to only the way it was made (a header defines it once, a header's parent may be defined later, dotted keys do not add to a header's table or to an array of tables, an inline table is complete as written). Native, wasm and the reference evaluator answer the same Value and the same err text. Evidence: spec/wasm_cross/toml_parse_document.almd prints a document with every kind of value and every refusal kind on every leg; spec/stdlib/toml_test.almd pins each rule."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/toml_parse_document.almd", class = "fixture" },
+  { path = "spec/stdlib/toml_test.almd", class = "fixture" },
+]
