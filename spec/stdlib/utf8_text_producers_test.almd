@@ -1,8 +1,9 @@
 // The UTF-8 producer evidence for the text formats: url, json and value,
 // jsonschema, html, path, regex and toml (#4005 A4,
 // proofs/utf8-producers.toml). The decoders (percent escapes, JSON and TOML
-// \u escapes) are fed every escape that spells an invalid sequence; the rest are fed the invalid-byte corpus through the
-// validating front door and the valid text beside every boundary.
+// \u escapes) are fed every escape that spells an invalid sequence; the rest
+// are fed the invalid-byte corpus through the validating front door and the
+// valid text beside every boundary.
 import hex
 import html
 import json
