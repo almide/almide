@@ -139,10 +139,10 @@ FS.read and `fs.preopen_write` FS.read and FS.write, granted and judged by
 `[permissions] fs` like any fs call, with the same refusal, on native and on
 wasm alike. A program that hands a guest no directory needs only `Wasm`.
 
-**Targets.** `run`: native and wasm, on one engine. `run_with`: native; on
-wasm its hooks are calls from the host back into the program, the design
-ADR-0043 records, which the embedded host is still to make. A program
-compiled to wasm runs its guest on its host's wasmtime: it asks over the private
+**Targets.** Native and wasm, on one engine, `run` and `run_with` alike. On
+wasm the program itself answers `run_with`'s policy: it asks the host for
+the run's next question and hands each answer back, on its own thread, one
+at a time (ADR-0043). A program compiled to wasm runs its guest on its host's wasmtime: it asks over the private
 `almide:wasmhost/run` import, and the host answers with the code native runs
 (`crates/almide-rt-core/src/wasmhost_core.rs`), so exit codes, trap texts,
 fuel, deadlines, memory ceilings, directories and captured output are the same

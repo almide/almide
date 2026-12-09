@@ -27,7 +27,12 @@ interface run {
   // ok: cells — the kind (0 exit, 1 deadline, 2 fuel, 3 trap), the exit
   // code, the trap text, stdout, stderr. err: the run could not start, with
   // native's text.
-  call: func(frame: list<u8>) -> result<list<u8>, string>;
+  //
+  // op: 0 run; 1 run_with's start (the frame, then sockets and lookups; ok
+  // the run's handle); 2 its next question or (kind 4) its end, for the
+  // handle; 3 the program's answer to that question, after the handle
+  // (stdlib/wasmhost_wasm.almd). Host op = 158 + op.
+  call: func(op: u32, frame: list<u8>) -> result<list<u8>, string>;
 }
 
 world wasmhost-host {

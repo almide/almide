@@ -2,7 +2,9 @@
 //! and outgoing `wasi:http` requests are decided by Almide functions the
 //! program hands over, called on the thread that started the run. The
 //! guests are WASI 0.3 components this compiler builds; the far end is a
-//! loopback server in this test, which records what reached it.
+//! loopback server in this test, which records what reached it. The host
+//! runs natively and compiled to wasm (the embedded host, where the program
+//! answers its own policy's questions), and both print the same text.
 #![cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -171,35 +173,38 @@ fn a_policy_written_in_almide_decides_sockets_lookups_and_outgoing_requests() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let recorder = seen.clone();
     std::thread::spawn(move || serve(listener, recorder));
-    let out = Command::new(almide()).current_dir(root).arg("run").arg("host.almd").env("SERVER_PORT", port.to_string()).output().expect("run the host");
-    let stdout = String::from_utf8_lossy(&out.stdout).replace(&port.to_string(), "PORT");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(
-        stdout,
-        "  POST http://server.test:PORT/echo: read the body\n\
-         \x20 POST server.test: body payload, forwarded\n\
-         \x20 server.test: 200 from 127.0.0.1, kept 12 bytes\n\
-         forwarded: exited 0: 200 echo payload\n\
-         \x20 answer.test: answered from a nested run\n\
-         answered: exited 0: 203 nested run had no network\n\
-         \x20 elsewhere.test: refused\n\
-         refused: exited 1 (refused)\n\
-         \x20 lookup server.test\n\
-         \x20 socket TcpConnect 127.0.0.1:PORT allowed\n\
-         by name: exited 0: connected\n\
-         \x20 socket TcpConnect 127.0.0.1:PORT allowed\n\
-         by address: exited 0: connected\n\
-         \x20 socket TcpConnect 10.0.0.1:80 refused\n\
-         not granted: exited 1 (refused)\n\
-         \x20 lookup other.test\n\
-         unknown name: exited 1\n",
-        "stderr:\n{stderr}"
-    );
-    assert!(out.status.success(), "stderr:\n{stderr}");
-    let seen = seen.lock().unwrap();
-    // The forwarded request carries the policy's headers, not the guest's.
-    assert_eq!(seen[0], "post /echo http/1.1 | x-policy: yes", "{seen:?}");
-    assert_eq!(seen.len(), 3, "the request and the two dials, nothing else: {seen:?}");
+    for leg in [&[][..], &["--target", "wasm"][..]] {
+        seen.lock().unwrap().clear();
+        let out = Command::new(almide()).current_dir(root).arg("run").arg("host.almd").args(leg).env("SERVER_PORT", port.to_string()).output().expect("run the host");
+        let stdout = String::from_utf8_lossy(&out.stdout).replace(&port.to_string(), "PORT");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stdout,
+            "  POST http://server.test:PORT/echo: read the body\n\
+             \x20 POST server.test: body payload, forwarded\n\
+             \x20 server.test: 200 from 127.0.0.1, kept 12 bytes\n\
+             forwarded: exited 0: 200 echo payload\n\
+             \x20 answer.test: answered from a nested run\n\
+             answered: exited 0: 203 nested run had no network\n\
+             \x20 elsewhere.test: refused\n\
+             refused: exited 1 (refused)\n\
+             \x20 lookup server.test\n\
+             \x20 socket TcpConnect 127.0.0.1:PORT allowed\n\
+             by name: exited 0: connected\n\
+             \x20 socket TcpConnect 127.0.0.1:PORT allowed\n\
+             by address: exited 0: connected\n\
+             \x20 socket TcpConnect 10.0.0.1:80 refused\n\
+             not granted: exited 1 (refused)\n\
+             \x20 lookup other.test\n\
+             unknown name: exited 1\n",
+            "{leg:?} stderr:\n{stderr}"
+        );
+        assert!(out.status.success(), "{leg:?} stderr:\n{stderr}");
+        let seen = seen.lock().unwrap();
+        // The forwarded request carries the policy's headers, not the guest's.
+        assert_eq!(seen[0], "post /echo http/1.1 | x-policy: yes", "{leg:?} {seen:?}");
+        assert_eq!(seen.len(), 3, "{leg:?}: the request and the two dials, nothing else: {seen:?}");
+    }
 }
 
 #[test]

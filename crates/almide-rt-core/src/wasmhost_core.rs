@@ -208,7 +208,7 @@ pub(crate) mod almide_wasmhost {
     }
 
     /// One question for the policy, asked from the guest's side.
-    enum Call {
+    pub enum Call {
         Socket(&'static str, SocketAddr),
         Lookup(String),
         Request(Arc<Head>, Arc<Seen>),
@@ -216,7 +216,7 @@ pub(crate) mod almide_wasmhost {
     }
 
     /// The policy's answer.
-    enum Answer {
+    pub enum Answer {
         Allowed(bool),
         Addresses(Option<Vec<IpAddr>>),
         Reply(Reply),
@@ -973,26 +973,59 @@ pub(crate) mod almide_wasmhost {
         }
     }
 
-    /// Runs `bytes` to its end under `settings`, its network decided by
-    /// `policy` (none: no network). `Err` is a run that could not start:
-    /// bytes that are not a guest, a directory that cannot be opened, a
-    /// guest that is not a WASI command.
-    pub fn run(bytes: &[u8], settings: Settings, policy: Option<&dyn Policy>) -> Result<Outcome, String> {
+    /// A run started and not yet ended: its questions for the policy, then
+    /// its end, come out of [`StartedRun::next`].
+    pub struct StartedRun {
+        rx: mpsc::Receiver<Message>,
+        capture: Option<Capture>,
+        // Held until the run ends: dropping it stops the run.
+        _task: wasmtime_wasi::runtime::AbortOnDropJoinHandle<()>,
+    }
+
+    /// What a run says next: a question for the policy, answered with the
+    /// sender (on the thread that started the run), or how it ended.
+    pub enum Step {
+        Ask(Call, tokio::sync::oneshot::Sender<Answer>),
+        Done(Result<Outcome, String>),
+    }
+
+    impl StartedRun {
+        /// Waits for the run's next question or its end.
+        pub fn next(&self) -> Step {
+            match self.rx.recv() {
+                Ok(Message::Ask(call, reply)) => Step::Ask(call, reply),
+                Ok(Message::Done(reached)) => Step::Done(reached.map(|result| {
+                    let (stdout, stderr) = match &self.capture {
+                        Some(capture) => (capture.out.contents().to_vec(), capture.err.contents().to_vec()),
+                        None => (Vec::new(), Vec::new()),
+                    };
+                    Outcome { ended: ended(result), stdout, stderr }
+                })),
+                Err(_) => Step::Done(Err("wasmhost.run: the run stopped without an outcome".to_string())),
+            }
+        }
+    }
+
+    /// Starts `bytes` under `settings`. `net` is the policy's two switches
+    /// (sockets, lookups) when the run has a policy, whose questions then
+    /// come out of [`StartedRun::next`]; without one the guest has no network.
+    /// `Err` is a run that could not start: bytes that are not a guest, a
+    /// directory that cannot be opened, a guest that is not a WASI command.
+    pub fn start(bytes: &[u8], settings: Settings, net: Option<(bool, bool)>) -> Result<StartedRun, String> {
         let ceilings = Ceilings { fuel: settings.fuel > 0, epoch: settings.timeout_ms > 0 };
         let engine = shared_engine(ceilings)?;
         let capture = (settings.capture > 0).then(|| Capture { out: MemoryOutputPipe::new(settings.capture), err: MemoryOutputPipe::new(settings.capture) });
         let (tx, rx) = mpsc::channel::<Message>();
-        let asker = policy.map(|_| Asker(tx.clone()));
-        let net = match (&asker, policy) {
-            (Some(asker), Some(policy)) => Some((asker, policy.sockets(), policy.lookups())),
+        let asker = net.map(|_| Asker(tx.clone()));
+        let switches = match (&asker, net) {
+            (Some(asker), Some((sockets, lookups))) => Some((asker, sockets, lookups)),
             _ => None,
         };
-        let mut wasi = wasi_builder(&settings, capture.as_ref(), net)?;
+        let mut wasi = wasi_builder(&settings, capture.as_ref(), switches)?;
         let limits = store_limits(&settings);
         let settings = Arc::new(settings);
         let deadline = Deadline::arm(settings.timeout_ms);
-        // Held until the run ends: dropping it would stop the run.
-        let _task = if is_component(bytes) {
+        let task = if is_component(bytes) {
             static COMPONENTS: Cache<Component> = LazyLock::new(Default::default);
             let component = compiled(&COMPONENTS, ceilings, bytes, || Component::from_binary(&engine, bytes).map_err(|error| format!("wasmhost.run: not a runnable component: {error}")))?;
             let ctx = ComponentCtx {
@@ -1015,24 +1048,46 @@ pub(crate) mod almide_wasmhost {
                 let _ = tx.send(Message::Done(run_module(engine, module, wasi, limits, settings, deadline).await));
             })
         };
-        let reached = loop {
-            match rx.recv() {
-                Ok(Message::Done(reached)) => break reached,
-                Ok(Message::Ask(call, reply)) => {
+        Ok(StartedRun { rx, capture, _task: task })
+    }
+
+    /// Runs `bytes` to its end under `settings`, its network decided by
+    /// `policy` (none: no network), each question answered on this thread.
+    pub fn run(bytes: &[u8], settings: Settings, policy: Option<&dyn Policy>) -> Result<Outcome, String> {
+        let running = start(bytes, settings, policy.map(|policy| (policy.sockets(), policy.lookups())))?;
+        loop {
+            match running.next() {
+                Step::Ask(call, reply) => {
                     let answered = match policy {
                         Some(policy) => answer(policy, call),
                         None => Answer::Allowed(false),
                     };
                     let _ = reply.send(answered);
                 }
-                Err(_) => break Err("wasmhost.run: the run stopped without an outcome".to_string()),
+                Step::Done(outcome) => return outcome,
             }
-        };
-        let ended = ended(reached?);
-        let (stdout, stderr) = match capture {
-            Some(capture) => (capture.out.contents().to_vec(), capture.err.contents().to_vec()),
-            None => (Vec::new(), Vec::new()),
-        };
-        Ok(Outcome { ended, stdout, stderr })
+        }
+    }
+
+    /// Addresses as a policy writes them, `[` `]` around an IPv6 one
+    /// allowed; text that is no address is left out.
+    pub fn addresses_of(items: &[String]) -> Vec<IpAddr> {
+        items.iter().filter_map(|address| address.trim_start_matches('[').trim_end_matches(']').parse().ok()).collect()
+    }
+
+    /// A reply as a policy function gives it: kind (0 refuse, 1 name not
+    /// found, 2 fail, 3 read the body, 4 forward, 5 answer), a number (the
+    /// body limit, or the answer's status), a message, the addresses, the
+    /// headers, keep, and the answer's body.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reply_of(kind: i64, number: i64, message: String, addresses: &[String], headers: Vec<(String, String)>, keep: bool, body: Vec<u8>) -> Reply {
+        match kind {
+            1 => Reply::NameNotFound,
+            2 => Reply::Fail(message),
+            3 => Reply::ReadBody(usize::try_from(number.max(0)).unwrap_or(usize::MAX)),
+            4 => Reply::Forward { addresses: addresses_of(addresses), headers, keep },
+            5 => Reply::Answer { status: u16::try_from(number).unwrap_or(500), headers, body },
+            _ => Reply::Refuse,
+        }
     }
 }

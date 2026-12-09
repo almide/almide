@@ -176,29 +176,22 @@ impl almide_wasmhost::Policy for AlmideWasmhostPolicy {
 
     fn lookup(&self, name: &str) -> Option<std::vec::Vec<std::net::IpAddr>> {
         let answered = (self.lookup)(name.into()).ok()??;
-        Some(answered.iter().filter_map(|address| address.to_string().trim_start_matches('[').trim_end_matches(']').parse().ok()).collect())
+        Some(almide_wasmhost::addresses_of(&answered.iter().map(|address| address.to_string()).collect::<std::vec::Vec<String>>()))
     }
 
     fn request(&self, head: &almide_wasmhost::Head, seen: &almide_wasmhost::Seen) -> almide_wasmhost::Reply {
         let Ok((kind, number, message, addresses, names, values, keep, body)) = (self.request)(almide_wasmhost_asked(head, seen)) else {
             return almide_wasmhost::Reply::Refuse;
         };
-        match kind {
-            1 => almide_wasmhost::Reply::NameNotFound,
-            2 => almide_wasmhost::Reply::Fail(message.to_string()),
-            3 => almide_wasmhost::Reply::ReadBody(number.max(0) as usize),
-            4 => almide_wasmhost::Reply::Forward {
-                addresses: addresses.iter().filter_map(|address| address.to_string().trim_start_matches('[').trim_end_matches(']').parse().ok()).collect(),
-                headers: almide_wasmhost_pairs(&names, &values),
-                keep,
-            },
-            5 => almide_wasmhost::Reply::Answer {
-                status: u16::try_from(number).unwrap_or(500),
-                headers: almide_wasmhost_pairs(&names, &values),
-                body: body.iter().copied().collect(),
-            },
-            _ => almide_wasmhost::Reply::Refuse,
-        }
+        almide_wasmhost::reply_of(
+            kind,
+            number,
+            message.to_string(),
+            &addresses.iter().map(|address| address.to_string()).collect::<std::vec::Vec<String>>(),
+            almide_wasmhost_pairs(&names, &values),
+            keep,
+            body.iter().copied().collect(),
+        )
     }
 
     fn sent(&self, head: &almide_wasmhost::Head, seen: &almide_wasmhost::Seen, sent: &almide_wasmhost::Sent) {

@@ -65,6 +65,11 @@ fn host_leaf(name: &str) -> Option<HostLeaf> {
         "__http_call_step_raw" => CallId(OP_HTTP_CALL_STEP),
         // `wasmhost.run`'s leaf (ADR-0043): the run's frame in, its end out.
         "__wasmhost_run" => Frame(*crate::host_ops::WASMHOST.start()),
+        // `run_with`'s three: start the run, its next question or its end,
+        // the policy's answer — each a frame in, a frame out.
+        "__wasmhost_start" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 1)),
+        "__wasmhost_next" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 2)),
+        "__wasmhost_answer" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 3)),
         // The subprocess leaves (#2589, ADR-0025) and kv's (ADR-0020 §4),
         // then the tcp family's (#3620).
         _ => {

@@ -71,13 +71,15 @@ pub(crate) fn wants_wasmhost(host_ops: &[i32]) -> bool {
     host_ops.iter().copied().any(is_wasmhost_op)
 }
 
-/// The `wasmhost.run` forwarder: `(op, a_ptr, a_len, b_ptr, b_len) -> i64`
-/// over `almide:wasmhost/run.call(frame_ptr, frame_len, retptr)` — the
-/// canonical-ABI lowering of `call: func(frame: list<u8>) -> result<list<u8>,
-/// string>`, the frame in b — answered as [`shim_proc`] answers.
+/// The `wasmhost` forwarder: `(op, a_ptr, a_len, b_ptr, b_len) -> i64` over
+/// `almide:wasmhost/run.call(op - 158, frame_ptr, frame_len, retptr)` — the
+/// canonical-ABI lowering of `call: func(op: u32, frame: list<u8>) ->
+/// result<list<u8>, string>`, the frame in b — answered as [`shim_proc`]
+/// answers.
 pub(crate) fn shim_wasmhost(park: u64, g_plen: u32, g_ppos: u32, i_call: u32) -> Function {
     let mut f = Function::new([]);
     let mut i = f.instructions();
+    i.local_get(0).i32_const(*almide_wasm::host_ops::WASMHOST.start()).i32_sub();
     i.local_get(3).local_get(4);
     i.i32_const((park + PROC_RET) as i32).call(i_call);
     i.i32_const(park as i32).i32_load(crate::mem(PROC_RET + 4)).global_set(g_ppos);

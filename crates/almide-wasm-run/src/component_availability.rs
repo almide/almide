@@ -95,6 +95,9 @@ pub const P3_EXCLUDED_P1_OPS: &[(i32, &str)] = &[
     (150, PROC_EXCLUDED),
     (151, PROC_EXCLUDED),
     (158, WASMHOST_EXCLUDED),
+    (159, WASMHOST_EXCLUDED),
+    (160, WASMHOST_EXCLUDED),
+    (161, WASMHOST_EXCLUDED),
 ];
 /// `wasmhost.run` (ADR-0043): the p1 core module carries it as the private
 /// `almide:wasmhost/run` import, which no component world declares.
@@ -243,7 +246,7 @@ fn operation_name(op: i32) -> &'static str {
             // sockets nor shared memory; they retire at ADR-0023 step 7.
             104..=116 => "the unix-socket and shared-memory core (net.unix_* / net.shm_*)",
             140..=145 => "the net core's udp and name lookup (net.udp_* / net.lookup_host)",
-            158 => "wasmhost.run",
+            158..=161 => "wasmhost.run / wasmhost.run_with",
             _ => "unknown operation",
         })
 }

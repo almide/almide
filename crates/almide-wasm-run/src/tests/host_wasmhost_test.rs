@@ -125,5 +125,5 @@ fn the_wit_names_the_call_shape_the_import_lowers() {
     let wit = include_str!("../../wit/wasmhost/run.wit");
     let mut resolve = wit_parser::Resolve::default();
     resolve.push_str("run.wit", wit).expect("run.wit parses");
-    assert!(wit.contains("call: func(frame: list<u8>) -> result<list<u8>, string>;"));
+    assert!(wit.contains("call: func(op: u32, frame: list<u8>) -> result<list<u8>, string>;"));
 }

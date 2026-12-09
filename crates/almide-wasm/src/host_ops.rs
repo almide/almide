@@ -104,6 +104,13 @@ fn fs_root_caps(op: i32) -> Option<&'static [u32]> {
     Some(if op >= 124 { &[FS_WRITE] } else { &[FS_READ] })
 }
 
+/// `run_with`'s start (159) lets the host send what the policy forwards, so
+/// it reaches the network beside running the guest; the rest of the family
+/// runs the guest only.
+fn wasmhost_caps(op: i32) -> Option<&'static [u32]> {
+    Some(if op == 159 { &[WASM, NET] } else { &[WASM] })
+}
+
 /// The capabilities `op` reaches, from its family's declaration; `None` for
 /// an op no family declares (or one its family leaves unassigned).
 pub fn caps_of(op: i32) -> Option<&'static [u32]> {
@@ -170,11 +177,12 @@ op_families! {
     /// per-block reset (ADR-0020 §4, ADR-0040, #2699): the embedded host
     /// keeps the stores; no stock artifact carries them.
     KV = 152..=157 => OpCaps::All(&[CAP_KV]);
-    /// `wasmhost.run` (ADR-0043): a WebAssembly guest run on the host's own
-    /// wasmtime, the engine native runs. A stock artifact carries it as the
-    /// private `almide:wasmhost/run` import, which a stock runtime refuses at
-    /// load.
-    WASMHOST = 158..=158 => OpCaps::All(&[WASM]);
+    /// `wasmhost` (ADR-0043): a WebAssembly guest run on the host's own
+    /// wasmtime, the engine native runs — `run` (158), and `run_with`'s start
+    /// (159), next question (160) and answer (161). A stock artifact carries
+    /// them as the private `almide:wasmhost/run` import, which a stock runtime
+    /// refuses at load.
+    WASMHOST = 158..=161 => OpCaps::PerOp(wasmhost_caps);
 }
 
 /// The call [`FS_APPEND_BYTES`] answers for: every leg's error names it,
