@@ -819,6 +819,7 @@ call:value.remove_path
 call:value.root
 call:value.set_path
 call:value.string
+call:wasm.surface
 call:zlib.compress
 call:zlib.compress_level
 call:zlib.decompress
