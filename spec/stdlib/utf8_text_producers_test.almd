@@ -1,11 +1,12 @@
 // The UTF-8 producer evidence for the text formats: url, json and value,
-// html, path and regex (#4005 A4, proofs/utf8-producers.toml). The decoders
-// (percent escapes, JSON \u escapes) are fed every escape that spells an
+// jsonschema, html, path and regex (#4005 A4, proofs/utf8-producers.toml).
+// The decoders (percent escapes, JSON \u escapes) are fed every escape that spells an
 // invalid sequence; the rest are fed the invalid-byte corpus through the
 // validating front door and the valid text beside every boundary.
 import hex
 import html
 import json
+import jsonschema
 import path
 import regex
 import url
@@ -186,6 +187,32 @@ test "json.parse refuses escapes of unpaired surrogates and passes valid text" {
       ok(v) => assert(utf8_ok(json.stringify(v)) and utf8_ok(json.stringify_pretty(v))),
       err(e) => assert(utf8_ok(e)),
     }
+  }
+}
+
+fn schema_ok(r: Result[List[SchemaError], String]) -> Bool = match r {
+  ok(es) => list.all(es, (e) => utf8_ok(e.path) and utf8_ok(e.message)),
+  err(e) => utf8_ok(e),
+}
+
+test "jsonschema keeps paths and messages valid whatever the pointers spell" {
+  let refs = (invalid_corpus() |> list.map((b) => "#/" + percent(b))) + ["#/%", "#/%G0", "#/%e9", "#/a%2Fb"]
+  for r in refs {
+    let schema = value.object([("$ref", value.string(r))])
+    assert(err_ok(jsonschema.check(schema)))
+    assert(schema_ok(jsonschema.errors(schema, value.int(1))))
+  }
+  for s in adversary() {
+    let prop = value.object([("type", value.string("integer"))])
+    let schema = value.object([
+      ("type", value.string("object")),
+      ("properties", value.object([(s, prop)])),
+      ("required", value.array([value.string(s), value.string(s + "x")]))
+    ])
+    assert(err_ok(jsonschema.check(schema)))
+    assert(schema_ok(jsonschema.errors(schema, value.object([(s, value.string(s))]))))
+    let konst = value.object([("const", value.string(s))])
+    assert(schema_ok(jsonschema.errors(konst, value.string(s + "x"))))
   }
 }
 
