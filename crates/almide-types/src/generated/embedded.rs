@@ -30063,6 +30063,77 @@ fn is_loopback(ip: IpAddr) -> Bool = match ip {
   ],
 }
 
+/// An address range: the first `bits` bits of `addr` are fixed and the rest are free (`10.0.0.0/8` is V4(10, 0, 0, 0) and 8).
+type IpRange = { addr: IpAddr, bits: Int }
+
+/// The range s spells: an address, `/`, and its prefix length (0..=32 for IPv4, 0..=128 for IPv6); err if a bit after the prefix is set.
+@category
+fn parse_range(s: String) -> Result[IpRange, String] = match string.split_once(s, "/") {
+  none => err("net.parse_range: no prefix length: \"${s}\""),
+  some((head, tail)) => match parse_ip(head) {
+    err(_) => err("net.parse_range: not an IP address: \"${s}\""),
+    ok(ip) => match __prefix(tail, __width(ip)) {
+      none => err("net.parse_range: not a prefix length for this address: \"${s}\""),
+      some(bits) => if __masked(ip, bits) == ip then ok(IpRange { addr: ip, bits: bits })
+      else err("net.parse_range: bits set after the prefix: \"${s}\""),
+    },
+  },
+}
+
+/// True when ip is in r. An IPv4 address and its IPv4-mapped IPv6 form (`::ffff:10.0.0.1`) are the same address here.
+@category
+fn range_holds(r: IpRange, ip: IpAddr) -> Bool = {
+  let it = match (r.addr, ip) {
+    (V4(_, _, _, _), V6(_)) => canonical(ip),
+    (V6(_), V4(a, b, c, d)) => V6([0, 0, 0, 0, 0, 65535, a * 256 + b, c * 256 + d]),
+    _ => ip,
+  }
+  let bits = int.clamp(r.bits, 0, __width(r.addr))
+  __width(r.addr) == __width(it) and __masked(r.addr, bits) == __masked(it, bits)
+}
+
+/// r as text: its address as ip_to_string writes it, `/`, and its prefix length.
+@category
+fn range_to_string(r: IpRange) -> String = "${ip_to_string(r.addr)}/${r.bits}"
+
+/// The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
+@category
+fn canonical(ip: IpAddr) -> IpAddr = match ip {
+  V6([0, 0, 0, 0, 0, 65535, hi, lo]) => V4(hi / 256, hi % 256, lo / 256, lo % 256),
+  _ => ip,
+}
+
+
+local fn __width(ip: IpAddr) -> Int = match ip {
+  V4(_, _, _, _) => 32,
+  V6(_) => 128,
+}
+
+
+local fn __prefix(t: String, width: Int) -> Int? =
+  if string.len(t) == 0 or string.len(t) > 3 or (string.len(t) > 1 and string.starts_with(t, "0")) then none
+  else if not (string.to_list(t) |> list.all((c) => string.contains("0123456789", c))) then none
+  else match int.parse(t) {
+    ok(n) => if n <= width then some(n) else none,
+    err(_) => none,
+  }
+
+
+
+local fn __keep(v: Int, at: Int, width: Int, bits: Int) -> Int =
+  if bits <= at then 0
+  else if bits >= at + width then v
+  else {
+    let drop = int.pow(2, at + width - bits)
+    v / drop * drop
+  }
+
+
+local fn __masked(ip: IpAddr, bits: Int) -> IpAddr = match ip {
+  V4(a, b, c, d) => V4(__keep(a, 0, 8, bits), __keep(b, 8, 8, bits), __keep(c, 16, 8, bits), __keep(d, 24, 8, bits)),
+  V6(gs) => V6(list.range(0, list.len(gs)) |> list.map((i) => __keep(list.get(gs, i) ?? 0, i * 16, 16, bits))),
+}
+
 
 @category("Net.fetch")
 effect fn __tcp_stream_read(h: TcpStream, max: Int) -> Result[Bytes, String] = ok(net.__os_tcp_read(
