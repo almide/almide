@@ -703,3 +703,12 @@ justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn is decla
 reason-stock-p1 = "process.output_bytes is declared @targets(native): run it natively; --target wasm refuses it at check time (E081)"
 reason-embedded = "process.output_bytes is declared @targets(native): run it natively; `almide run --target wasm` refuses it at check time (E081)"
 issue = "#5129"
+
+[[unavailable]]
+fn = "process.spawn_detached"
+legs = ["stock-p1", "embedded"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn is declared @targets(native) and runs natively only: a child that outlives its parent has no operation in the private almide:process/spawn capability yet, so the embedded host refuses it at check time as the stock build does (#5128)"
+reason-stock-p1 = "process.spawn_detached is declared @targets(native): run it natively; --target wasm refuses it at check time (E081)"
+reason-embedded = "process.spawn_detached is declared @targets(native): run it natively; `almide run --target wasm` refuses it at check time (E081)"
+issue = "#5128"

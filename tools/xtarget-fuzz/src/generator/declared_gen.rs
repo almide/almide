@@ -23,7 +23,7 @@ use crate::rng::SplitMix64;
 
 /// The functions this module has probes for. A function declared on fewer
 /// targets that is not here is reported as not inspectable, never passed.
-pub const RECIPES: &[&str] = &["wasmhost.run", "wasmhost.run_with", "process.current_exe", "process.output_bytes"];
+pub const RECIPES: &[&str] = &["wasmhost.run", "wasmhost.run_with", "process.current_exe", "process.output_bytes", "process.spawn_detached"];
 
 /// Where the guest's message is placed in its memory: directly before the
 /// payload, so one iovec covers the message and the payload's first bytes.

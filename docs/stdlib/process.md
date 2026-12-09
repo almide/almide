@@ -311,14 +311,14 @@ effect fn main() -> Unit = {
 
 ## Native only
 
-These two are declared `@targets(native)`: a native build runs them, and
+These three are declared `@targets(native)`: a native build runs them, and
 `--target wasm` (stock or `almide run --target wasm`) refuses them at check
 time with E081.
 
 ### `process.current_exe() -> Result[String, String]`
 
 The path of the executable file this program runs from, for starting this
-same program again (a helper mode, a copy of itself). A wasm
+same program again (a background copy of itself, a helper mode). A wasm
 module has no executable file of its own, so no wasm target has it.
 
 ```almd check
@@ -352,9 +352,29 @@ effect fn main() -> Unit = {
 }
 ```
 
+### `process.spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String]`
+
+Starts `c` detached and returns its pid at once. The child has its own
+process group, so a Ctrl-C at this terminal does not reach it; its stdin is
+empty, and its stdout and stderr are appended to the file `log` (made if
+missing). It runs on after this program ends; stop it with `process.kill`.
+An `err` when it cannot start, when `log` cannot be opened, or when `c` sets
+`stdin` or `timeout_ms` (a detached child reads no input and has no deadline).
+It needs `Proc` for `c.cmd` and `FS.write` for `log`.
+
+```almd check
+import process
+
+effect fn main() -> Unit = {
+  let me = process.current_exe()!
+  let pid = process.spawn_detached(process.ProcessCommand { cmd: me, args: ["serve"] }, "serve.log")!
+  println("started ${pid}")
+}
+```
+
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (16 functions)
+## Signature index (17 functions)
 
 ```
 // Stdout on exit 0; else err with stderr text.
@@ -416,6 +436,10 @@ effect process.pid() -> Int
 // Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none). At most max bytes of stdout and of stderr are kept (0 keeps everything); the rest is read and dropped and the child runs on. The input is written while the output is read, so a child that writes before it reads never stops on a full pipe.
 // @since unreleased
 effect process.output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> ProcessBytes
+
+// Starts c detached and returns its pid at once: the child has its own process group (a Ctrl-C at this terminal does not reach it), an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
+// @since unreleased
+effect process.spawn_detached(c: ProcessCommand, log: String) -> Int
 
 // The path of the executable file this program runs from.
 // @since unreleased

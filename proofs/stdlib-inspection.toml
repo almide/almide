@@ -17296,3 +17296,9 @@ complexity = "PASS (targets: native): call(n=stdin bytes, k=calls) meter=instruc
 alloc = "n/a: no wasm target declared"
 diamond = "PASS (targets: native): direct = via left = via right (3 line(s) each) on native, each the expected line"
 
+[[fn]]
+name = "process.spawn_detached"
+sig = "effect (c: ProcessCommand, log: String) -> Int ! String"
+class = "effect"
+status = "uninspected"
+blocked = "parity (200 of 200 programs, seeds 1796920003 to 1796920005) and the diamond pass on its declared target (native), but the counted complexity is not stampable: each call starts a process and a reaper thread, and the marginal instructions:u over k..2k calls varies by up to 10% between sizes (1.081e8 to 1.187e8 at k=16..32), which the fitter reads as order n or as no class within 3%. It is stamped when the probe measures the call without that noise (#5128)"
