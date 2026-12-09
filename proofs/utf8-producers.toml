@@ -1691,6 +1691,12 @@ how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::character iteration hands out whole characters"
 
 [[fn]]
+id = "toml.parse"
+how = "validates"
+why = "the \\u and \\U escapes are Unicode scalar values or err, and every string and key is made by bytes.to_string, which refuses invalid bytes (stdlib/toml.almd)"
+evidence = "spec/stdlib/utf8_text_producers_test.almd::toml.parse refuses escapes that are not scalar values and passes valid text"
+
+[[fn]]
 id = "uint16.parse"
 how = "construction"
 evidence = "spec/stdlib/utf8_format_producers_test.almd::sized int formatting and parsing stay valid"
