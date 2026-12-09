@@ -1,0 +1,91 @@
+// net.parse_range, net.range_holds, net.range_to_string and net.canonical
+// (#5131): address ranges in pure Almide, so native and wasm answer the same.
+import net
+
+fn ip(s: String) -> net.IpAddr = match net.parse_ip(s) {
+  ok(a) => a,
+  err(e) => panic(e),
+}
+
+fn range(s: String) -> net.IpRange = match net.parse_range(s) {
+  ok(r) => r,
+  err(e) => panic(e),
+}
+
+fn holds(r: String, a: String) -> Bool = net.range_holds(range(r), ip(a))
+
+fn text(s: String) -> String = match net.parse_range(s) {
+  ok(r) => net.range_to_string(r),
+  err(e) => e,
+}
+
+test "parse_range reads IPv4 and IPv6 ranges and writes them back" {
+  assert_eq(text("10.0.0.0/8"), "10.0.0.0/8")
+  assert_eq(text("0.0.0.0/0"), "0.0.0.0/0")
+  assert_eq(text("192.168.1.20/32"), "192.168.1.20/32")
+  assert_eq(text("FC00::/7"), "fc00::/7")
+  assert_eq(text("::/0"), "::/0")
+  assert_eq(text("::1/128"), "::1/128")
+  assert_eq(text("::ffff:0.0.0.0/96"), "::ffff:0:0/96")
+  let r = range("172.16.0.0/12")
+  assert_eq(r.bits, 12)
+  assert_eq(r.addr, net.V4(172, 16, 0, 0))
+}
+
+test "parse_range refuses what is not a range" {
+  assert_eq(text("10.0.0.0"), "net.parse_range: no prefix length: \"10.0.0.0\"")
+  assert_eq(text("10.0.0/8"), "net.parse_range: not an IP address: \"10.0.0/8\"")
+  assert_eq(text("10.0.0.0/33"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/33\"")
+  assert_eq(text("::/129"), "net.parse_range: not a prefix length for this address: \"::/129\"")
+  assert_eq(text("10.0.0.0/08"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/08\"")
+  assert_eq(text("10.0.0.0/"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/\"")
+  assert_eq(text("10.0.0.0/-1"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/-1\"")
+  assert_eq(text("10.0.0.0/8/8"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/8/8\"")
+  assert_eq(text("10.0.0.1/8"), "net.parse_range: bits set after the prefix: \"10.0.0.1/8\"")
+  assert_eq(text("fc00::1/7"), "net.parse_range: bits set after the prefix: \"fc00::1/7\"")
+}
+
+test "range_holds at zero bits, every bit, and in between" {
+  assert(holds("0.0.0.0/0", "255.255.255.255"))
+  assert(holds("0.0.0.0/0", "0.0.0.0"))
+  assert(holds("::/0", "2001:db8::1"))
+  assert(holds("10.1.2.3/32", "10.1.2.3"))
+  assert(not holds("10.1.2.3/32", "10.1.2.4"))
+  assert(holds("::1/128", "::1"))
+  assert(not holds("::1/128", "::2"))
+  assert(holds("10.0.0.0/8", "10.255.255.255"))
+  assert(not holds("10.0.0.0/8", "11.0.0.0"))
+  assert(holds("172.16.0.0/12", "172.31.255.255"))
+  assert(not holds("172.16.0.0/12", "172.32.0.0"))
+  assert(holds("169.254.0.0/16", "169.254.169.254"))
+  assert(holds("fc00::/7", "fdff:ffff::1"))
+  assert(not holds("fc00::/7", "fe00::"))
+  assert(holds("fe80::/10", "febf::1"))
+  assert(not holds("fe80::/10", "fec0::"))
+}
+
+test "range_holds treats an IPv4-mapped IPv6 address as its IPv4 address" {
+  assert(holds("10.0.0.0/8", "::ffff:10.0.0.1"))
+  assert(not holds("10.0.0.0/8", "::ffff:11.0.0.1"))
+  assert(holds("::ffff:0:0/96", "10.0.0.1"))
+  assert(holds("::ffff:10.0.0.0/104", "10.0.0.1"))
+  assert(not holds("::ffff:10.0.0.0/104", "11.0.0.1"))
+  assert(holds("0.0.0.0/0", "::ffff:1.2.3.4"))
+  assert(not holds("0.0.0.0/0", "::1"))
+  assert(not holds("::1/128", "127.0.0.1"))
+  assert(holds("::/0", "1.2.3.4"))
+}
+
+test "canonical turns an IPv4-mapped address into IPv4 and keeps the rest" {
+  assert_eq(net.canonical(ip("::ffff:10.0.0.1")), net.V4(10, 0, 0, 1))
+  assert_eq(net.canonical(ip("::ffff:ffff:ffff")), net.V4(255, 255, 255, 255))
+  assert_eq(net.canonical(ip("::1")), ip("::1"))
+  assert_eq(net.canonical(ip("::10.0.0.1")), ip("::10.0.0.1"))
+  assert_eq(net.canonical(ip("10.0.0.1")), net.V4(10, 0, 0, 1))
+}
+
+test "range_holds clamps a prefix length written outside the address's width" {
+  assert(net.range_holds(net.IpRange { addr: net.V4(10, 0, 0, 0), bits: -3 }, ip("192.0.2.1")))
+  assert(net.range_holds(net.IpRange { addr: net.V4(10, 0, 0, 1), bits: 99 }, ip("10.0.0.1")))
+  assert(not net.range_holds(net.IpRange { addr: net.V4(10, 0, 0, 1), bits: 99 }, ip("10.0.0.2")))
+}
