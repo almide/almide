@@ -1320,3 +1320,9 @@ id = "src/cli/survive_legs.rs::contract_leg::table"
 class = "justified"
 names = 2
 why = "The array is the argv of an `almide run <fixture> --target wasm` subprocess for the wasm leg, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."
+
+[[site]]
+id = "crates/almide-base/src/profile.rs::PHASE_NAMES::table"
+class = "justified"
+names = 2
+why = "PHASE_NAMES is the compiler's own phase labels for `--timings` (lex, parse, check), not a group of stdlib functions: `parse` and, since #5126, `check` (jsonschema.check) only happen to spell stdlib names. No property of any stdlib function is read from the list."
