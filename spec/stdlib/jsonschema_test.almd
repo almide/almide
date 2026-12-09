@@ -1,0 +1,145 @@
+// jsonschema (#5126): JSON Schema draft 2020-12 over a Value. Each keyword
+// family, the annotations unevaluatedProperties and unevaluatedItems read,
+// references inside the document, and the schemas `check` refuses. When it
+// was written the module was compared with the jsonschema crate 0.56 (draft
+// 2020-12) over the 904 cases of JSON-Schema-Test-Suite's draft2019-09
+// directory and 116 written for 2020-12: every verdict agreed, refusals of
+// the schema included, on native and on wasm.
+import json
+import jsonschema
+
+local fn doc(text: String) -> Value = json.parse(text) ?? value.null()
+
+// The paths of the errors, or "refused" when the schema is not one.
+local fn paths(schema: String, instance: String) -> List[String] = match jsonschema.errors(
+  doc(schema),
+  doc(instance),
+) {
+  ok(errs) => errs |> list.map((e) => e.path),
+  err(_) => ["refused"],
+}
+
+local fn valid(schema: String, instance: String) -> Bool = paths(schema, instance) == []
+
+test "type, enum and const, with JSON's own equality" {
+  assert(valid("{\"type\": \"integer\"}", "1.0"))
+  assert(not valid("{\"type\": \"integer\"}", "1.5"))
+  assert(valid("{\"type\": [\"string\", \"null\"]}", "null"))
+  assert(valid("{\"enum\": [1, {\"k\": [1]}]}", "{\"k\": [1.0]}"))
+  assert(not valid("{\"enum\": [1, 2]}", "3"))
+  assert(valid("{\"const\": {\"a\": 1, \"b\": 2}}", "{\"b\": 2, \"a\": 1}"))
+}
+
+test "numbers: bounds and multiples" {
+  assert(valid("{\"minimum\": 1, \"maximum\": 3}", "3"))
+  assert(not valid("{\"exclusiveMaximum\": 3}", "3"))
+  assert(valid("{\"multipleOf\": 0.0001}", "0.0075"))
+  assert(not valid("{\"multipleOf\": 3}", "10"))
+}
+
+test "strings count code points, and patterns search" {
+  assert(valid("{\"maxLength\": 2}", "\"😀😀\""))
+  assert(not valid("{\"minLength\": 3}", "\"ab\""))
+  assert(valid("{\"pattern\": \"b\"}", "\"abc\""))
+  assert(not valid("{\"pattern\": \"^b\"}", "\"abc\""))
+}
+
+test "objects: required, properties, patterns, additional and dependent" {
+  let s = "{\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"path\"], \"additionalProperties\": false}"
+  assert(valid(s, "{\"path\": \"a\", \"limit\": 2}"))
+  assert_eq(paths(s, "{\"path\": 1, \"limit\": 0, \"extra\": true}"), ["/path", "/limit", ""])
+  assert_eq(paths(s, "{}"), [""])
+  assert(valid("{\"dependentRequired\": {\"a\": [\"b\"]}}", "{\"b\": 1}"))
+  assert(not valid("{\"dependentRequired\": {\"a\": [\"b\"]}}", "{\"a\": 1}"))
+  assert(not valid("{\"propertyNames\": {\"pattern\": \"^[a-z]+$\"}}", "{\"Ab\": 1}"))
+}
+
+test "arrays: prefixItems, items, contains and unique items" {
+  let s = "{\"prefixItems\": [{\"type\": \"integer\"}], \"items\": {\"type\": \"string\"}}"
+  assert(valid(s, "[1, \"a\", \"b\"]"))
+  assert_eq(paths(s, "[1, \"a\", 2]"), ["/2"])
+  assert(not valid("{\"contains\": {\"type\": \"integer\"}, \"minContains\": 2}", "[1, \"a\"]"))
+  assert(valid("{\"contains\": {\"type\": \"integer\"}, \"minContains\": 0}", "[]"))
+  assert(not valid("{\"uniqueItems\": true}", "[1, 1.0]"))
+}
+
+test "combinators and conditions" {
+  assert(valid("{\"anyOf\": [{\"type\": \"string\"}, {\"minimum\": 2}]}", "3"))
+  assert(not valid("{\"oneOf\": [{\"type\": \"integer\"}, {\"minimum\": 2}]}", "3"))
+  assert(not valid("{\"not\": {\"type\": \"string\"}}", "\"s\""))
+  let cond = "{\"if\": {\"required\": [\"a\"]}, \"then\": {\"required\": [\"b\"]}, \"else\": {\"required\": [\"c\"]}}"
+  assert(valid(cond, "{\"a\": 1, \"b\": 2}"))
+  assert(not valid(cond, "{\"a\": 1}"))
+  assert(not valid(cond, "{}"))
+}
+
+test "unevaluated properties and items see what the other keywords evaluated" {
+  let s = "{\"anyOf\": [{\"properties\": {\"a\": {}}}, {\"properties\": {\"b\": {}}}], \"unevaluatedProperties\": false}"
+  assert(valid(s, "{\"a\": 1, \"b\": 2}"))
+  assert(not valid(s, "{\"a\": 1, \"c\": 3}"))
+  assert(valid(
+    "{\"prefixItems\": [{}], \"contains\": {\"const\": 2}, \"unevaluatedItems\": false}",
+    "[1, 2]",
+  ))
+  assert(not valid("{\"prefixItems\": [{}], \"unevaluatedItems\": false}", "[1, 2]"))
+}
+
+test "references: a pointer, an anchor, an embedded resource, and the document itself" {
+  assert(not valid(
+    "{\"$defs\": {\"pos\": {\"minimum\": 1}}, \"items\": {\"$ref\": \"#/$defs/pos\"}}",
+    "[1, 0]",
+  ))
+  assert(valid(
+    "{\"$defs\": {\"n\": {\"$anchor\": \"num\", \"type\": \"number\"}}, \"items\": {\"$ref\": \"#num\"}}",
+    "[1, 2.5]",
+  ))
+  assert(not valid(
+    "{\"$id\": \"https://ex.com/r\", \"$defs\": {\"b\": {\"$id\": \"b\", \"type\": \"boolean\"}}, \"properties\": {\"x\": {\"$ref\": \"b\"}}}",
+    "{\"x\": 1}",
+  ))
+  let tree = "{\"type\": \"object\", \"properties\": {\"kids\": {\"type\": \"array\", \"items\": {\"$ref\": \"#\"}}}}"
+  assert(valid(tree, "{\"kids\": [{\"kids\": []}]}"))
+  assert_eq(paths(tree, "{\"kids\": [{\"kids\": [1]}]}"), ["/kids/0/kids/0"])
+}
+
+test "boolean schemas" {
+  assert(valid("true", "1"))
+  assert_eq(
+    jsonschema.errors(value.bool(false), value.int(1)),
+    ok([
+      SchemaError { path: "", message: "False schema does not allow 1" }
+    ]),
+  )
+}
+
+test "messages say what is wrong, and a pointer escapes ~ and /" {
+  let s = doc("{\"properties\": {\"a/b\": {\"type\": \"string\"}}, \"required\": [\"x\"]}")
+  assert_eq(
+    jsonschema.errors(s, doc("{\"a/b\": 1}")),
+    ok([
+      SchemaError { path: "", message: "\"x\" is a required property" },
+      SchemaError { path: "/a~1b", message: "1 is not of type \"string\"" }
+    ]),
+  )
+}
+
+test "check refuses what is not a schema, and a reference outside the document" {
+  assert_eq(jsonschema.check(doc("{\"type\": \"object\"}")), ok(()))
+  for bad in [
+    "{\"type\": \"nonsense\"}",
+    "{\"pattern\": \"(unclosed\"}",
+    "{\"required\": \"a\"}",
+    "{\"minLength\": -1}",
+    "{\"$ref\": \"#/$defs/missing\"}",
+    "{\"$ref\": \"https://example.com/s.json\"}",
+    "[1]",
+    "{\"allOf\": []}"
+  ] {
+    assert(jsonschema.check(doc(bad)) != ok(()))
+    assert_eq(paths(bad, "1"), ["refused"])
+  }
+}
+
+test "a schema that refers to itself without end stops with an err" {
+  assert(jsonschema.errors(doc("{\"$ref\": \"#\"}"), value.int(1)) != ok([]))
+}

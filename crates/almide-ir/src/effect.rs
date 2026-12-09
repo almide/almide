@@ -211,6 +211,7 @@ pub const STDLIB_MODULE_EFFECTS: &[(&str, ModuleEffects)] = &[
     ("html", ModuleEffects::Pure),
     // Codecs.
     ("json", ModuleEffects::Pure),
+    ("jsonschema", ModuleEffects::Pure),
     ("value", ModuleEffects::Pure),
     ("base64", ModuleEffects::Pure),
     ("hex", ModuleEffects::Pure),

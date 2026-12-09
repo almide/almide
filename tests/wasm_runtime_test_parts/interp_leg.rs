@@ -88,7 +88,10 @@ fn lower_for_interp(source: &str) -> Result<almide_ir::IrProgram, String> {
         //          fixtures are on the embedded lane (spec/embedded_cross —
         //          no stock artifact carries a store), read by
         //          tests/embedded_cross_test.rs.
-        const INTERP_BUNDLED_MODULES: &[&str] = &["args", "bigint", "env", "hash", "html", "http", "kv", "path", "secret", "url", "uuid"];
+        //   jsonschema — #5126: pure Almide over value and regex; a
+        //          module that needs `import jsonschema` has no body in the
+        //          registry pool.
+        const INTERP_BUNDLED_MODULES: &[&str] = &["args", "bigint", "env", "hash", "html", "http", "jsonschema", "kv", "path", "secret", "url", "uuid"];
         let mut bundled: Vec<(String, almide_lang::ast::Program)> = Vec::new();
         for imp in &prog.imports {
             let almide_lang::ast::Decl::Import { path, .. } = imp else { continue };

@@ -72,6 +72,7 @@ const MODULE_DESCRIPTIONS: &[(&str, &str)] = &[
     ("env", "environment variables"),
     ("map", "hash map operations"),
     ("json", "JSON parsing and querying"),
+    ("jsonschema", "JSON Schema (draft 2020-12) validation of a Value"),
     ("http", "HTTP client"),
     ("process", "process execution"),
     ("math", "mathematical functions"),

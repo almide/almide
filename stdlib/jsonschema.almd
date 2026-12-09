@@ -1,0 +1,1009 @@
+// jsonschema — JSON Schema (draft 2020-12) validation of a Value (#5126), in
+// pure Almide.
+//
+// `errors` walks the schema over the instance and returns every place the
+// instance does not meet it, each with its JSON Pointer (`/items/0/name`, ""
+// for the whole instance) and a sentence that says what is wrong: a caller
+// that has the schema can fix every problem at once from them. `check` says
+// whether a schema is one this module can use.
+//
+// Covered: every keyword of the validation vocabulary, the applicators
+// (allOf, anyOf, oneOf, not, if / then / else, properties, patternProperties,
+// additionalProperties, propertyNames, dependentSchemas, prefixItems, items,
+// contains with minContains / maxContains), unevaluatedProperties and
+// unevaluatedItems, boolean schemas, and references inside the document:
+// `$ref` to `#`, to a JSON Pointer, to an `$anchor`, and to a resource an
+// `$id` in the document names. `$dynamicRef` is read as `$ref`. `format` is
+// an annotation, as 2020-12 makes it by default. A reference outside the
+// document is refused by `check`: nothing is fetched.
+//
+// A schema can refer to itself; evaluation stops with an err past 1000
+// nested schemas, which no instance of a sane depth needs.
+import regex
+
+/// One way an instance does not meet a schema: where (a JSON Pointer into the instance, "" for all of it), and what.
+type SchemaError = { path: String, message: String }
+
+// What one schema says about one instance: its errors, and the properties
+// and items it evaluated (for unevaluatedProperties / unevaluatedItems).
+// `all_items`: every item was evaluated.
+local type SchemaEval = { errs: List[SchemaError], props: List[String], items: List[Int], all_items: Bool }
+
+// What a reference is resolved against: the document's root, the resources
+// its `$id`s name (absolute URI to schema), its anchors (URI#name), and the
+// base URI and resource the walk is in.
+local type SchemaScope = { root: Value, ids: List[(String, Value)], anchors: List[(String, Value)], base: String, resource: Value, depth: Int }
+
+/// ok when `schema` is a JSON Schema this module can use; err names the first thing that is not.
+fn check(schema: Value) -> Result[Unit, String] = {
+  let ctx = __js_ctx(schema)
+  __js_check(ctx, schema, "", 0)
+}
+
+/// Every way `instance` does not meet `schema`, in document order; [] when it meets it. err when the schema is not one `check` accepts.
+fn errors(schema: Value, instance: Value) -> Result[List[SchemaError], String] = {
+  let ctx = __js_ctx(schema)
+  __js_check(ctx, schema, "", 0)!
+  let r = __js_eval(ctx, schema, instance, "")!
+  ok(r.errs)
+}
+
+// ── values ──
+fn __js_kind(v: Value) -> String = match value.as_object(v) {
+  ok(_) => "object",
+  err(_) => match value.as_array(v) {
+    ok(_) => "array",
+    err(_) => match value.as_string(v) {
+      ok(_) => "string",
+      err(_) => match value.as_bool(v) {
+        ok(_) => "boolean",
+        err(_) => match value.as_int(v) {
+          ok(_) => "integer",
+          err(_) => match value.as_float(v) {
+            ok(_) => "number",
+            err(_) => "null",
+          },
+        },
+      },
+    },
+  },
+}
+
+fn __js_is_number(v: Value) -> Bool = {
+  let k = __js_kind(v)
+  k == "integer" or k == "number"
+}
+
+fn __js_num(v: Value) -> Float = value.as_float(v) ?? 0.0
+
+// Whether `v` has the JSON Schema type `t`: an integer is any number with no
+// fraction, 1.0 included.
+fn __js_has_type(v: Value, t: String) -> Bool = {
+  let k = __js_kind(v)
+  if t == k then true
+  else if t == "number" then k == "integer"
+  else if t == "integer" and k == "number" then {
+    let f = __js_num(v)
+    float.is_finite(f) and float.floor(f) == f
+  } else false
+}
+
+// JSON equality: numbers by value (1 is 1.0), objects whatever their order.
+fn __js_eq(a: Value, b: Value) -> Bool = {
+  let ka = __js_kind(a)
+  let kb = __js_kind(b)
+  if __js_is_number(a) and __js_is_number(b) then {
+    if ka == "integer" and kb == "integer" then (value.as_int(a) ?? 0) == (value.as_int(b) ?? 0)
+    else __js_num(a) == __js_num(b)
+  } else if ka != kb then false
+  else if ka == "array" then {
+    let xs = value.as_array(a) ?? []
+    let ys = value.as_array(b) ?? []
+    list.len(xs) == list.len(ys) and list.all(list.zip(xs, ys), ((x, y)) => __js_eq(x, y))
+  } else if ka == "object" then {
+    let xs = value.as_object(a) ?? []
+    let ys = value.as_object(b) ?? []
+    list.len(xs) == list.len(ys) and list.all(
+      xs,
+      ((k, x)) => match value.get(b, k) {
+        some(y) => __js_eq(x, y),
+        none => false,
+      },
+    )
+  } else a == b
+}
+
+fn __js_show(v: Value) -> String = value.__stringify(v)
+
+fn __js_quote(s: String) -> String = value.__stringify(value.string(s))
+
+// A JSON Pointer token: `~` as `~0`, `/` as `~1`.
+fn __js_token(s: String) -> String = string.replace(string.replace(s, "~", "~0"), "/", "~1")
+
+fn __js_at(path: String, key: String) -> String = path + "/" + __js_token(key)
+
+fn __js_err(path: String, message: String) -> SchemaError = SchemaError {
+  path: path,
+  message: message,
+}
+
+fn __js_pass() -> SchemaEval = SchemaEval { errs: [], props: [], items: [], all_items: false }
+
+fn __js_fail(path: String, message: String) -> SchemaEval = { ...__js_pass(), errs: [__js_err(
+  path,
+  message,
+)] }
+
+// Both results: errors in order, annotations joined.
+fn __js_join(a: SchemaEval, b: SchemaEval) -> SchemaEval = SchemaEval {
+  errs: a.errs + b.errs,
+  props: a.props + b.props,
+  items: a.items + b.items,
+  all_items: a.all_items or b.all_items,
+}
+
+// Annotations count only from a schema the instance met.
+fn __js_annotations(r: SchemaEval) -> SchemaEval = if list.is_empty(r.errs) then { ...r, errs: [] } else __js_pass()
+
+// ── references ──
+// `base` with `ref` resolved against it, as far as a schema needs: an
+// absolute URI stands as it is, a fragment keeps the base's document, a
+// path replaces the base's last segment.
+fn __js_resolve(base: String, ref: String) -> String = {
+  let doc = match string.index_of(base, "#") {
+    some(i) => string.slice(base, 0, i),
+    none => base,
+  }
+  if string.contains(ref, ":") then ref
+  else if string.starts_with(ref, "#") then doc + ref
+  else if string.starts_with(ref, "/") then {
+    match string.index_of(doc, "://") {
+      some(i) => {
+        let rest = string.slice(doc, i + 3, string.len(doc))
+        match string.index_of(rest, "/") {
+          some(j) => string.slice(doc, 0, i + 3 + j) + ref,
+          none => doc + ref,
+        }
+      },
+      none => ref,
+    }
+  } else match string.last_index_of(doc, "/") {
+    some(i) => string.slice(doc, 0, i + 1) + ref,
+    none => ref,
+  }
+}
+
+fn __js_no_fragment(uri: String) -> String = match string.index_of(uri, "#") {
+  some(i) => string.slice(uri, 0, i),
+  none => uri,
+}
+
+// Every `$id` and `$anchor` in the document, under the URI it makes.
+fn __js_ctx(schema: Value) -> SchemaScope = {
+  let root_id = __js_no_fragment(value.get_string(schema, "$id") ?? "")
+  var ids: List[(String, Value)] = [(root_id, schema)]
+  var anchors: List[(String, Value)] = []
+  // A walk with a list of (schema, base) still to visit, not recursion.
+  var pending: List[(Value, String)] = [(schema, root_id)]
+  var seen = 0
+  while list.len(pending) > 0 and seen < 100000 {
+    let (s, base0) = list.first(pending) ?? (value.null(), "")
+    pending = list.drop(pending, 1)
+    seen = seen + 1
+    let base = match value.get_string(s, "$id") {
+      some(id) => {
+        let here = __js_no_fragment(__js_resolve(base0, id))
+        ids = ids + [(here, s)]
+        here
+      },
+      none => base0,
+    }
+    for key in ["$anchor", "$dynamicAnchor"] {
+      match value.get_string(s, key) {
+        some(name) => {
+          anchors = anchors + [(base + "#" + name, s)]
+        },
+        none => (),
+      }
+    }
+    for (k, child) in value.as_object(s) ?? [] {
+      if k == "enum" or k == "const" or k == "examples" or k == "default" then ()
+      else match value.as_object(child) {
+        ok(_) => {
+          pending = pending + [(child, base)]
+        },
+        err(_) => {
+          for item in value.as_array(child) ?? [] {
+            match value.as_object(item) {
+              ok(_) => {
+                pending = pending + [(item, base)]
+              },
+              err(_) => (),
+            }
+          }
+        },
+      }
+    }
+  }
+  SchemaScope {
+    root: schema,
+    ids: ids,
+    anchors: anchors,
+    base: root_id,
+    resource: schema,
+    depth: 0,
+  }
+}
+
+// A JSON Pointer (after `#`) into `doc`, its tokens percent-decoded and
+// unescaped.
+fn __js_pointer(doc: Value, pointer: String) -> Value? = {
+  if pointer == "" then some(doc)
+  else {
+    let tokens = list.drop(string.split(pointer, "/"), 1)
+    var at: Value? = some(doc)
+    for raw in tokens {
+      let t = string.replace(string.replace(__js_unpercent(raw), "~1", "/"), "~0", "~")
+      at = match at {
+        some(v) => match value.as_array(v) {
+          ok(xs) => match int.parse(t) {
+            ok(i) => list.get(xs, i),
+            err(_) => none,
+          },
+          err(_) => value.get(v, t),
+        },
+        none => none,
+      }
+    }
+    at
+  }
+}
+
+// `%XX` sequences as the bytes they stand for; text that does not decode to
+// UTF-8 is kept as written.
+fn __js_unpercent(raw: String) -> String = {
+  if not string.contains(raw, "%") then raw
+  else {
+    let b = bytes.from_string(raw)
+    let n = bytes.len(b)
+    var out = bytes.new()
+    var i = 0
+    while i < n {
+      let c = bytes.get(b, i) ?? 0
+      let hi = __js_hex(bytes.get(b, i + 1) ?? -1)
+      let lo = __js_hex(bytes.get(b, i + 2) ?? -1)
+      if c == 37 and hi >= 0 and lo >= 0 then {
+        bytes.push(out, hi * 16 + lo)
+        i = i + 3
+      } else {
+        bytes.push(out, c)
+        i = i + 1
+      }
+    }
+    bytes.to_string(out) ?? raw
+  }
+}
+
+fn __js_hex(c: Int) -> Int =
+  if c >= 48 and c <= 57 then c - 48
+  else if c >= 65 and c <= 70 then c - 55
+  else if c >= 97 and c <= 102 then c - 87
+  else -1
+
+// The schema `ref` names from where `ctx` is, and the base URI it is under.
+fn __js_target(ctx: SchemaScope, ref: String) -> (Value, String)? = {
+  let uri = __js_resolve(ctx.base, ref)
+  let doc_uri = __js_no_fragment(uri)
+  let fragment = match string.index_of(uri, "#") {
+    some(i) => string.slice(uri, i + 1, string.len(uri)),
+    none => "",
+  }
+  let doc = match list.find(ctx.ids, ((id, _)) => id == doc_uri) {
+    some((_, s)) => some(s),
+    none => if doc_uri == "" or doc_uri == __js_no_fragment(ctx.base) then some(ctx.resource)
+    else none,
+  }
+  match doc {
+    none => none,
+    some(d) => {
+      if fragment == "" or string.starts_with(fragment, "/") then match __js_pointer(d, fragment) {
+        some(s) => some((s, doc_uri)),
+        none => none,
+      } else match list.find(ctx.anchors, ((name, _)) => name == doc_uri + "#" + fragment) {
+        some((_, s)) => some((s, doc_uri)),
+        none => none,
+      }
+    },
+  }
+}
+
+// ── checking a schema ──
+fn __js_types() -> List[String] = [
+  "null",
+  "boolean",
+  "object",
+  "array",
+  "number",
+  "integer",
+  "string"
+]
+
+fn __js_check(ctx: SchemaScope, s: Value, where: String, depth: Int) -> Result[Unit, String] = {
+  guard depth < 1000 else err("jsonschema: the schema nests deeper than 1000")
+  match value.as_bool(s) {
+    ok(_) => ok(()),
+    err(_) => match value.as_object(s) {
+      err(_) => err("jsonschema: the schema at '${where}' is neither an object nor a boolean"),
+      ok(pairs) => {
+        // A schema with an `$id` is a resource of its own: references in it
+        // resolve against it.
+        let inner = match value.get_string(s, "$id") {
+          some(id) => { ...ctx, base: __js_no_fragment(__js_resolve(ctx.base, id)), resource: s },
+          none => ctx,
+        }
+        for (k, v) in pairs {
+          __js_check_keyword(inner, k, v, where, depth)!
+        }
+        ok(())
+      },
+    },
+  }
+}
+
+fn __js_check_keyword(ctx: SchemaScope, k: String, v: Value, where: String, depth: Int) -> Result[Unit, String] = {
+  let here = __js_at(where, k)
+  let bad = (what: String) => err("jsonschema: '${here}' ${what}")
+  let nonneg = __js_kind(v) == "integer" and (value.as_int(v) ?? -1) >= 0
+  if k == "type" then {
+    let names = match value.as_string(v) {
+      ok(t) => [t],
+      err(_) => (value.as_array(v) ?? [value.null()]) |> list.map((x) => value.as_string(x) ?? ""),
+    }
+    if list.is_empty(names) or not list.all(names, (t) => list.contains(__js_types(), t)) then bad("must name types among null, boolean, object, array, number, integer and string")
+    else ok(())
+  } else if k == "properties" or k == "patternProperties" or k == "$defs" or k == "dependentSchemas" then match value.as_object(v) {
+    ok(pairs) => {
+      let not_regex = (name: String) => match regex.compile(name) {
+        ok(_) => false,
+        err(_) => true,
+      }
+      match list.find(pairs, ((name, _)) => k == "patternProperties" and not_regex(name)) {
+        some((name, _)) => bad("holds a pattern that is not a regular expression: ${__js_quote(name)}"),
+        none => {
+          for (name, sub) in pairs {
+            __js_check(ctx, sub, __js_at(here, name), depth + 1)!
+          }
+          ok(())
+        },
+      }
+    },
+    err(_) => bad("must be an object of schemas"),
+  } else if k == "allOf" or k == "anyOf" or k == "oneOf" or k == "prefixItems" then match value.as_array(v) {
+    ok(subs) => {
+      if list.is_empty(subs) and k != "prefixItems" then bad("must hold at least one schema")
+      else {
+        for (i, sub) in list.enumerate(subs) {
+          __js_check(ctx, sub, here + "/" + int.to_string(i), depth + 1)!
+        }
+        ok(())
+      }
+    },
+    err(_) => bad("must be an array of schemas"),
+  } else if k == "not" or k == "if" or k == "then" or k == "else" or k == "items" or k == "contains" or k == "additionalProperties" or k == "propertyNames" or k == "unevaluatedProperties" or k == "unevaluatedItems" then __js_check(
+    ctx,
+    v,
+    here,
+    depth + 1,
+  )
+  else if k == "required" then match value.as_array(v) {
+    ok(xs) => if list.all(xs, (x) => __js_kind(x) == "string") then ok(()) else bad("must be an array of strings"),
+    err(_) => bad("must be an array of strings"),
+  } else if k == "dependentRequired" then match value.as_object(v) {
+    ok(pairs) => if list.all(
+      pairs,
+      ((_, xs)) => list.all(value.as_array(xs) ?? [value.null()], (x) => __js_kind(x) == "string"),
+    ) then ok(()) else bad("must map names to arrays of strings"),
+    err(_) => bad("must map names to arrays of strings"),
+  } else if k == "enum" then match value.as_array(v) {
+    ok(_) => ok(()),
+    err(_) => bad("must be an array"),
+  } else if k == "minLength" or k == "maxLength" or k == "minItems" or k == "maxItems" or k == "minProperties" or k == "maxProperties" or k == "minContains" or k == "maxContains" then {
+    // An integer written as a float (2.0) counts as one.
+    let f = __js_num(v)
+    if nonneg or (__js_kind(v) == "number" and f >= 0.0 and float.floor(f) == f) then ok(()) else bad("must be a non-negative integer")
+  } else if k == "minimum" or k == "maximum" or k == "exclusiveMinimum" or k == "exclusiveMaximum" then {
+    if __js_is_number(v) then ok(()) else bad("must be a number")
+  } else if k == "multipleOf" then {
+    if __js_is_number(v) and __js_num(v) > 0.0 then ok(()) else bad("must be a number greater than 0")
+  } else if k == "pattern" then match value.as_string(v) {
+    ok(p) => match regex.compile(p) {
+      ok(_) => ok(()),
+      err(e) => bad("is not a regular expression: ${e}"),
+    },
+    err(_) => bad("must be a string"),
+  } else if k == "uniqueItems" then {
+    if __js_kind(v) == "boolean" then ok(()) else bad("must be a boolean")
+  } else if k == "$ref" or k == "$dynamicRef" then match value.as_string(v) {
+    ok(ref) => match __js_target(ctx, ref) {
+      some(_) => ok(()),
+      none => bad("refers to ${__js_quote(ref)}, which is not in this document; nothing outside it is fetched"),
+    },
+    err(_) => bad("must be a string"),
+  } else ok(())
+}
+
+// ── evaluating ──
+fn __js_eval(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[SchemaEval, String] = {
+  guard ctx.depth < 1000 else err("jsonschema: evaluation went deeper than 1000 schemas; the schema refers to itself without end")
+  match value.as_bool(s) {
+    ok(true) => ok(__js_pass()),
+    ok(false) => ok(__js_fail(path, "False schema does not allow ${__js_show(inst)}")),
+    err(_) => {
+      // A schema with an `$id` is a resource of its own: references in it
+      // resolve against it.
+      let inner = match value.get_string(s, "$id") {
+        some(id) => {
+          let base = __js_no_fragment(__js_resolve(ctx.base, id))
+          { ...ctx, base: base, resource: s, depth: ctx.depth + 1 }
+        },
+        none => { ...ctx, depth: ctx.depth + 1 },
+      }
+      var r = __js_pass()
+      for key in ["$ref", "$dynamicRef"] {
+        match value.get_string(s, key) {
+          some(ref) => match __js_target(inner, ref) {
+            some((target, base)) => {
+              let doc = match list.find(inner.ids, ((id, _)) => id == base) {
+                some((_, d)) => d,
+                none => inner.resource,
+              }
+              let sub = __js_eval({ ...inner, base: base, resource: doc }, target, inst, path)!
+              r = __js_join(r, sub)
+            },
+            none => {
+              r = __js_join(r, __js_fail(path, "the reference ${__js_quote(ref)} names nothing"))
+            },
+          },
+          none => (),
+        }
+      }
+      r = __js_join(r, __js_generic(s, inst, path))
+      r = __js_join(r, __js_logic(inner, s, inst, path)!)
+      let k = __js_kind(inst)
+      if k == "object" then {
+        r = __js_join(r, __js_object(inner, s, inst, path, r)!)
+      } else if k == "array" then {
+        r = __js_join(r, __js_array(inner, s, inst, path, r)!)
+      } else if k == "string" then {
+        r = __js_join(r, __js_string(s, inst, path))
+      } else if k == "integer" or k == "number" then {
+        r = __js_join(r, __js_number(s, inst, path))
+      } else ()
+      ok(r)
+    },
+  }
+}
+
+// type, enum, const.
+fn __js_generic(s: Value, inst: Value, path: String) -> SchemaEval = {
+  var errs: List[SchemaError] = []
+  match value.get(s, "type") {
+    some(t) => {
+      let names = match value.as_string(t) {
+        ok(one) => [one],
+        err(_) => (value.as_array(t) ?? []) |> list.map((x) => value.as_string(x) ?? ""),
+      }
+      if not list.any(names, (n) => __js_has_type(inst, n)) then {
+        let shown = list.join(names |> list.map(__js_quote), ", ")
+        errs = errs + [
+          __js_err(
+            path,
+            if list.len(names) == 1 then "${__js_show(inst)} is not of type ${shown}"
+            else "${__js_show(inst)} is not of types ${shown}",
+          )
+        ]
+      } else ()
+    },
+    none => (),
+  }
+  match value.get(s, "enum") {
+    some(e) => {
+      let options = value.as_array(e) ?? []
+      if not list.any(options, (o) => __js_eq(o, inst)) then {
+        errs = errs + [
+          __js_err(path, "${__js_show(inst)} is not one of ${__js_show(e)}")
+        ]
+      } else ()
+    },
+    none => (),
+  }
+  match value.get(s, "const") {
+    some(c) => if not __js_eq(c, inst) then {
+      errs = errs + [__js_err(path, "${__js_show(c)} was expected")]
+    } else (),
+    none => (),
+  }
+  { ...__js_pass(), errs: errs }
+}
+
+// allOf, anyOf, oneOf, not, if / then / else.
+fn __js_logic(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[SchemaEval, String] = {
+  var r = __js_pass()
+  match value.get_array(s, "allOf") {
+    some(subs) => {
+      for sub in subs {
+        r = __js_join(r, __js_eval(ctx, sub, inst, path)!)
+      }
+    },
+    none => (),
+  }
+  match value.get_array(s, "anyOf") {
+    some(subs) => {
+      var passed = __js_pass()
+      var any = false
+      for sub in subs {
+        let one = __js_eval(ctx, sub, inst, path)!
+        if list.is_empty(one.errs) then {
+          any = true
+          passed = __js_join(passed, one)
+        } else ()
+      }
+      r = __js_join(
+        r,
+        if any then passed
+        else __js_fail(
+          path,
+          "${__js_show(inst)} is not valid under any of the schemas listed in the 'anyOf' keyword",
+        ),
+      )
+    },
+    none => (),
+  }
+  match value.get_array(s, "oneOf") {
+    some(subs) => {
+      var passed: List[SchemaEval] = []
+      for sub in subs {
+        let one = __js_eval(ctx, sub, inst, path)!
+        if list.is_empty(one.errs) then {
+          passed = passed + [one]
+        } else ()
+      }
+      let n = list.len(passed)
+      r = __js_join(
+        r,
+        if n == 1 then list.first(passed) ?? __js_pass()
+        else if n == 0 then __js_fail(
+          path,
+          "${__js_show(inst)} is not valid under any of the schemas listed in the 'oneOf' keyword",
+        )
+        else __js_fail(
+          path,
+          "${__js_show(inst)} is valid under more than one of the schemas listed in the 'oneOf' keyword",
+        ),
+      )
+    },
+    none => (),
+  }
+  match value.get(s, "not") {
+    some(sub) => {
+      let one = __js_eval(ctx, sub, inst, path)!
+      if list.is_empty(one.errs) then {
+        r = __js_join(
+          r,
+          __js_fail(path, "${__js_show(inst)} should not be valid under ${__js_show(sub)}"),
+        )
+      } else ()
+    },
+    none => (),
+  }
+  match value.get(s, "if") {
+    some(cond) => {
+      let tested = __js_eval(ctx, cond, inst, path)!
+      if list.is_empty(tested.errs) then {
+        r = __js_join(r, tested)
+        match value.get(s, "then") {
+          some(t) => {
+            r = __js_join(r, __js_eval(ctx, t, inst, path)!)
+          },
+          none => (),
+        }
+      } else match value.get(s, "else") {
+        some(e) => {
+          r = __js_join(r, __js_eval(ctx, e, inst, path)!)
+        },
+        none => (),
+      }
+    },
+    none => (),
+  }
+  ok(__js_keep(r))
+}
+
+// A result whose annotations count only if it holds no error.
+fn __js_keep(r: SchemaEval) -> SchemaEval = if list.is_empty(r.errs) then r
+else { ...__js_pass(), errs: r.errs }
+
+fn __js_count(s: Value, key: String) -> Int? = match value.get(s, key) {
+  some(v) => some(value.as_int(v) ?? int.from_saturating(__js_num(v))),
+  none => none,
+}
+
+fn __js_object(ctx: SchemaScope, s: Value, inst: Value, path: String, before: SchemaEval) -> Result[SchemaEval, String] = {
+  let pairs = value.as_object(inst) ?? []
+  let names = pairs |> list.map((p) => p.0)
+  var r = __js_pass()
+  var evaluated: List[String] = []
+  match value.get_array(s, "required") {
+    some(req) => {
+      for x in req {
+        let name = value.as_string(x) ?? ""
+        if not list.contains(names, name) then {
+          r = __js_join(r, __js_fail(path, "${__js_quote(name)} is a required property"))
+        } else ()
+      }
+    },
+    none => (),
+  }
+  match __js_count(s, "minProperties") {
+    some(m) => if list.len(pairs) < m then {
+      r = __js_join(
+        r,
+        __js_fail(path, "${__js_show(inst)} has less than ${int.to_string(m)} properties"),
+      )
+    } else (),
+    none => (),
+  }
+  match __js_count(s, "maxProperties") {
+    some(m) => if list.len(pairs) > m then {
+      r = __js_join(
+        r,
+        __js_fail(path, "${__js_show(inst)} has more than ${int.to_string(m)} properties"),
+      )
+    } else (),
+    none => (),
+  }
+  match value.get_object(s, "dependentRequired") {
+    some(deps) => {
+      for (name, needs) in deps {
+        if list.contains(names, name) then {
+          for x in value.as_array(needs) ?? [] {
+            let need = value.as_string(x) ?? ""
+            if not list.contains(names, need) then {
+              r = __js_join(
+                r,
+                __js_fail(
+                  path,
+                  "${__js_quote(need)} is a required property when ${__js_quote(name)} is present",
+                ),
+              )
+            } else ()
+          }
+        } else ()
+      }
+    },
+    none => (),
+  }
+  let props = value.get_object(s, "properties") ?? []
+  let patterns = value.get_object(s, "patternProperties") ?? []
+  var unexpected: List[String] = []
+  for (name, v) in pairs {
+    var matched = false
+    match list.find(props, (p) => p.0 == name) {
+      some((_, sub)) => {
+        matched = true
+        r = __js_join(r, __js_eval(ctx, sub, v, __js_at(path, name))!)
+      },
+      none => (),
+    }
+    for (pattern, sub) in patterns {
+      if regex.is_match(regex.new(pattern), name) then {
+        matched = true
+        r = __js_join(r, __js_eval(ctx, sub, v, __js_at(path, name))!)
+      } else ()
+    }
+    if matched then {
+      evaluated = evaluated + [name]
+    } else match value.get(s, "additionalProperties") {
+      some(extra) => {
+        evaluated = evaluated + [name]
+        if extra == value.bool(false) then {
+          unexpected = unexpected + [name]
+        } else {
+          r = __js_join(r, __js_eval(ctx, extra, v, __js_at(path, name))!)
+        }
+      },
+      none => (),
+    }
+  }
+  if not list.is_empty(unexpected) then {
+    r = __js_join(
+      r,
+      __js_fail(
+        path,
+        "Additional properties are not allowed (${__js_listed(unexpected)} ${if list.len(unexpected) == 1 then "was" else "were"} unexpected)",
+      ),
+    )
+  } else ()
+  match value.get(s, "propertyNames") {
+    some(sub) => {
+      for name in names {
+        let one = __js_eval(ctx, sub, value.string(name), path)!
+        r = __js_join(r, { ...__js_pass(), errs: one.errs })
+      }
+    },
+    none => (),
+  }
+  match value.get_object(s, "dependentSchemas") {
+    some(deps) => {
+      for (name, sub) in deps {
+        if list.contains(names, name) then {
+          r = __js_join(r, __js_eval(ctx, sub, inst, path)!)
+        } else ()
+      }
+    },
+    none => (),
+  }
+  r = { ...r, props: r.props + evaluated }
+  match value.get(s, "unevaluatedProperties") {
+    some(sub) => {
+      let seen = before.props + r.props
+      var left: List[String] = []
+      for (name, v) in pairs {
+        if not list.contains(seen, name) then {
+          if sub == value.bool(false) then {
+            left = left + [name]
+          } else {
+            r = __js_join(r, __js_eval(ctx, sub, v, __js_at(path, name))!)
+          }
+          r = { ...r, props: r.props + [name] }
+        } else ()
+      }
+      if not list.is_empty(left) then {
+        r = __js_join(
+          r,
+          __js_fail(
+            path,
+            "Unevaluated properties are not allowed (${__js_listed(left)} ${if list.len(left) == 1 then "was" else "were"} unexpected)",
+          ),
+        )
+      } else ()
+    },
+    none => (),
+  }
+  ok(__js_keep(r))
+}
+
+fn __js_listed(names: List[String]) -> String = list.join(
+  names |> list.map((n) => "'" + n + "'"),
+  ", ",
+)
+
+fn __js_array(ctx: SchemaScope, s: Value, inst: Value, path: String, before: SchemaEval) -> Result[SchemaEval, String] = {
+  let items = value.as_array(inst) ?? []
+  let n = list.len(items)
+  var r = __js_pass()
+  match __js_count(s, "minItems") {
+    some(m) => if n < m then {
+      r = __js_join(
+        r,
+        __js_fail(
+          path,
+          "${__js_show(inst)} has less than ${int.to_string(m)} item${if m == 1 then "" else "s"}",
+        ),
+      )
+    } else (),
+    none => (),
+  }
+  match __js_count(s, "maxItems") {
+    some(m) => if n > m then {
+      r = __js_join(
+        r,
+        __js_fail(
+          path,
+          "${__js_show(inst)} has more than ${int.to_string(m)} item${if m == 1 then "" else "s"}",
+        ),
+      )
+    } else (),
+    none => (),
+  }
+  if value.get(s, "uniqueItems") == some(value.bool(true)) then {
+    var dup = false
+    for (i, a) in list.enumerate(items) {
+      for (j, b) in list.enumerate(items) {
+        if i < j and __js_eq(a, b) then {
+          dup = true
+        } else ()
+      }
+    }
+    if dup then {
+      r = __js_join(r, __js_fail(path, "${__js_show(inst)} has non-unique elements"))
+    } else ()
+  } else ()
+  let prefix = value.get_array(s, "prefixItems") ?? []
+  var done: List[Int] = []
+  for (i, sub) in list.enumerate(prefix) {
+    match list.get(items, i) {
+      some(v) => {
+        r = __js_join(r, __js_eval(ctx, sub, v, path + "/" + int.to_string(i))!)
+        done = done + [i]
+      },
+      none => (),
+    }
+  }
+  var all = false
+  match value.get(s, "items") {
+    some(sub) => {
+      for (i, v) in list.enumerate(items) {
+        if i >= list.len(prefix) then {
+          r = __js_join(r, __js_eval(ctx, sub, v, path + "/" + int.to_string(i))!)
+        } else ()
+      }
+      all = true
+    },
+    none => (),
+  }
+  match value.get(s, "contains") {
+    some(sub) => {
+      var hits: List[Int] = []
+      for (i, v) in list.enumerate(items) {
+        let one = __js_eval(ctx, sub, v, path + "/" + int.to_string(i))!
+        if list.is_empty(one.errs) then {
+          hits = hits + [i]
+        } else ()
+      }
+      let least = __js_count(s, "minContains") ?? 1
+      let most = __js_count(s, "maxContains")
+      let found = list.len(hits)
+      if found < least then {
+        r = __js_join(
+          r,
+          __js_fail(
+            path,
+            if least == 1 then "None of ${__js_show(inst)} are valid under the given schema"
+            else "${__js_show(inst)} has less than ${int.to_string(least)} items valid under the given schema",
+          ),
+        )
+      } else ()
+      match most {
+        some(m) => if found > m then {
+          r = __js_join(
+            r,
+            __js_fail(
+              path,
+              "${__js_show(inst)} has more than ${int.to_string(m)} items valid under the given schema",
+            ),
+          )
+        } else (),
+        none => (),
+      }
+      done = done + hits
+    },
+    none => (),
+  }
+  r = { ...r, items: r.items + done, all_items: r.all_items or all }
+  match value.get(s, "unevaluatedItems") {
+    some(sub) => {
+      if not (before.all_items or r.all_items) then {
+        let seen = before.items + r.items
+        var left = false
+        for (i, v) in list.enumerate(items) {
+          if not list.contains(seen, i) then {
+            if sub == value.bool(false) then {
+              left = true
+            } else {
+              r = __js_join(r, __js_eval(ctx, sub, v, path + "/" + int.to_string(i))!)
+            }
+          } else ()
+        }
+        if left then {
+          r = __js_join(r, __js_fail(path, "Unevaluated items are not allowed"))
+        } else ()
+        r = { ...r, all_items: true }
+      } else ()
+    },
+    none => (),
+  }
+  ok(__js_keep(r))
+}
+
+fn __js_string(s: Value, inst: Value, path: String) -> SchemaEval = {
+  let text = value.as_string(inst) ?? ""
+  let len = string.len(text)
+  var errs: List[SchemaError] = []
+  match __js_count(s, "minLength") {
+    some(m) => if len < m then {
+      errs = errs + [
+        __js_err(
+          path,
+          "${__js_show(inst)} is shorter than ${int.to_string(m)} character${if m == 1 then "" else "s"}",
+        )
+      ]
+    } else (),
+    none => (),
+  }
+  match __js_count(s, "maxLength") {
+    some(m) => if len > m then {
+      errs = errs + [
+        __js_err(
+          path,
+          "${__js_show(inst)} is longer than ${int.to_string(m)} character${if m == 1 then "" else "s"}",
+        )
+      ]
+    } else (),
+    none => (),
+  }
+  match value.get_string(s, "pattern") {
+    some(p) => if not regex.is_match(regex.new(p), text) then {
+      errs = errs + [
+        __js_err(path, "${__js_show(inst)} does not match ${__js_quote(p)}")
+      ]
+    } else (),
+    none => (),
+  }
+  { ...__js_pass(), errs: errs }
+}
+
+fn __js_number(s: Value, inst: Value, path: String) -> SchemaEval = {
+  let x = __js_num(inst)
+  var errs: List[SchemaError] = []
+  let shown = __js_show(inst)
+  let bound = (key: String) => value.get(s, key)
+  match bound("minimum") {
+    some(m) => if __js_less(inst, m) then {
+      errs = errs + [
+        __js_err(path, "${shown} is less than the minimum of ${__js_show(m)}")
+      ]
+    } else (),
+    none => (),
+  }
+  match bound("maximum") {
+    some(m) => if __js_less(m, inst) then {
+      errs = errs + [
+        __js_err(path, "${shown} is greater than the maximum of ${__js_show(m)}")
+      ]
+    } else (),
+    none => (),
+  }
+  match bound("exclusiveMinimum") {
+    some(m) => if not __js_less(m, inst) then {
+      errs = errs + [
+        __js_err(path, "${shown} is less than or equal to the minimum of ${__js_show(m)}")
+      ]
+    } else (),
+    none => (),
+  }
+  match bound("exclusiveMaximum") {
+    some(m) => if not __js_less(inst, m) then {
+      errs = errs + [
+        __js_err(path, "${shown} is greater than or equal to the maximum of ${__js_show(m)}")
+      ]
+    } else (),
+    none => (),
+  }
+  match bound("multipleOf") {
+    some(m) => if not __js_multiple(inst, m) then {
+      errs = errs + [
+        __js_err(path, "${shown} is not a multiple of ${__js_show(m)}")
+      ]
+    } else (),
+    none => (),
+  }
+  { ...__js_pass(), errs: errs }
+}
+
+// a < b for two numbers, exactly when both are integers.
+fn __js_less(a: Value, b: Value) -> Bool =
+  if __js_kind(a) == "integer" and __js_kind(b) == "integer" then (value.as_int(a) ?? 0) < (value.as_int(b) ?? 0)
+  else __js_num(a) < __js_num(b)
+
+// Whether x is a whole number of m: exactly for integers; for floats the
+// quotient is whole, or within a rounding of the nearest whole number.
+fn __js_multiple(x: Value, m: Value) -> Bool =
+  if __js_kind(x) == "integer" and __js_kind(m) == "integer" then {
+    let d = value.as_int(m) ?? 1
+    d != 0 and (value.as_int(x) ?? 0) % d == 0
+  } else {
+    let q = __js_num(x) / __js_num(m)
+    if not float.is_finite(q) then false
+    else float.abs(q - float.round(q)) <= 0.000000001 * float.abs(q) + 0.0
+  }
