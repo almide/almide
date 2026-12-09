@@ -14,6 +14,9 @@ pub const STDLIB_MODULES: &[&str] = &[
     "secret",
     // Cross-request state (ADR-0020 §4). Never auto-imported: `import kv`.
     "kv",
+    // What a WebAssembly binary is, read without compiling it (#5125).
+    // Never auto-imported: `import wasm`.
+    "wasm",
     // Sized numeric types (Stage 3 of the sized-numeric-types arc).
     // Each hosts its conversions (`int32.from(x)`, ...). Auto-imported
     // alongside `int` / `float` so users never need `import int32`.
@@ -44,6 +47,8 @@ pub const BUNDLED_MODULES: &[&str] = &[
     // Cross-request state for `http.serve` handlers (ADR-0020 §4, #2699).
     // Never auto-imported: `kv` is a common local name.
     "kv",
+    // What a WebAssembly binary is (#5125). Never auto-imported.
+    "wasm",
     "int8", "int16", "int32", "int64",
     "uint8", "uint16", "uint32", "uint64",
     "float32", "float64",
@@ -408,6 +413,7 @@ fn bundled_source_io(name: &str) -> Option<&'static str> {
         "http" => Some(crate::embedded::SRC_HTTP),
         "html" => Some(crate::embedded::SRC_HTML),
         "json" => Some(crate::embedded::SRC_JSON),
+        "wasm" => Some(crate::embedded::SRC_WASM),
         "matrix" => Some(crate::embedded::SRC_MATRIX),
         "math" => Some(crate::embedded::SRC_MATH),
         "datetime" => Some(crate::embedded::SRC_DATETIME),

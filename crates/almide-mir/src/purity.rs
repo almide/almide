@@ -292,6 +292,7 @@ pub const PURE_MODULES: &[&str] = &[
     "uint8",
     "uint8_convert",
     "url",
+    "wasm",
     "value",
     "value_core",
     "value_utils",
