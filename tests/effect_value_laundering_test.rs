@@ -269,6 +269,30 @@ fn heap_is_not_blamed_for_a_closure_it_never_receives_4522() {
     assert!(o.status.success() && !t.contains("E109"), "#4522 repro without heap: `almide check` refused it:\n{t}");
 }
 
+/// #5154: a two-argument effect closure stored in a record is not a value of
+/// the heap comparator's type `(A, A) -> Int`. Its two parameters differ
+/// (one `A` cannot be both), and a record result (`Reply`) is not an `Int`.
+#[test]
+fn heap_is_not_blamed_for_a_two_argument_closure_of_another_type_5154() {
+    let hooks = |first: &str, ret: &str, body: &str| {
+        format!(
+            "type Reply = {{ code: Int }}\n\
+             type Hooks = {{ answer: effect ({first}, Int) -> {ret} }}\n\
+             effect fn answer(s: {first}, n: Int) -> {ret} = {{\n  println(\"${{s}}\")\n  {body}\n}}\n\
+             effect fn main() -> Unit = {{\n  let hooks: Hooks = {{ answer: answer }}\n  let r = hooks.answer({arg}, 1)!\n  println(\"${{r}}\")\n  println(\"${{top([3, 1]) ?? 0}}\")\n}}\n",
+            arg = if first == "String" { "\"a\"" } else { "2" }
+        )
+    };
+    for (shape, program) in [
+        ("(String, Int) -> Reply", hooks("String", "Reply", "{ code: n }")),
+        ("(String, Int) -> Int", hooks("String", "Int", "n")),
+        ("(Int, Int) -> Reply", hooks("Int", "Reply", "{ code: n }")),
+    ] {
+        let (o, t) = check_with_heap(&program);
+        assert!(o.status.success() && !t.contains("E109"), "#5154 {shape}: `almide check` refused it:\n{t}");
+    }
+}
+
 #[test]
 fn a_pure_fn_running_an_effectful_closure_stays_e109_with_heap_in_the_program() {
     // Every shape is judged before failing, so a control names each one.
