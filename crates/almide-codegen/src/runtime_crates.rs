@@ -52,6 +52,9 @@ const WASMHOST_CRATES: &[(&str, &str)] = &[
     ("rustls", r#"{ version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }"#),
     ("webpki-roots", "0.26"),
     ("sha2", "0.10"),
+    // The outgoing TLS offer is http's (http_kx_core.rs, included by
+    // wasmhost_core.rs): its hybrid group's ML-KEM-768.
+    ("libcrux-ml-kem", r#"{ version = "0.0.12", default-features = false, features = ["mlkem768"] }"#),
 ];
 
 /// The crates.io dependencies (name, Cargo spec) generated Rust `rs_code`

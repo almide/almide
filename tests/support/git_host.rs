@@ -223,7 +223,7 @@ fn leaf_for(s: &Shared, host: &str) -> Option<Arc<rustls::ServerConfig>> {
     // one included, so which group a handshake lands on is the client's doing.
     let provider = rustls::crypto::CryptoProvider {
         kx_groups: almide_rt_core::http_client_core::https_kx_groups(),
-        ..rustls::crypto::ring::default_provider()
+        ..almide_rt_core::http_client_core::https_crypto_provider()
     };
     let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()

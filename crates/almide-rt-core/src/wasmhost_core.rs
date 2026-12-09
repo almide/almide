@@ -785,12 +785,10 @@ pub(crate) mod almide_wasmhost {
                 Some(ip) => rustls::pki_types::ServerName::from(ip),
                 None => rustls::pki_types::ServerName::try_from(host.clone()).map_err(|_| HttpError::HttpRequestUriInvalid)?,
             };
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(|error| HttpError::Tls(std::io::Error::other(error)))?
-                .with_root_certificates(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.into() })
-                .with_no_client_auth();
+            // The tree's one TLS offer (http_kx_core.rs, below): the
+            // hybrid post-quantum group first, the same as the `http` client.
+            let config = super::tls_offer::https_client_config(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.into() })
+                .map_err(|error| HttpError::Tls(std::io::Error::other(error)))?;
             let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
             Box::new(connector.connect(name, stream).await.map_err(HttpError::Tls)?)
         } else {
@@ -1090,4 +1088,13 @@ pub(crate) mod almide_wasmhost {
             _ => Reply::Refuse,
         }
     }
+}
+
+// The HTTPS offer and crypto provider the `http` client uses, so a guest's
+// outgoing TLS is the same handshake (rustls's ring provider, the table's
+// groups, X25519MLKEM768 first). Inlined at embed time like every runtime
+// `include!`.
+#[cfg(not(target_arch = "wasm32"))]
+mod tls_offer {
+include!("http_kx_core.rs");
 }

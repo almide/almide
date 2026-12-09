@@ -36,7 +36,7 @@ type Groups = Vec<&'static dyn rustls::crypto::SupportedKxGroup>;
 
 /// The classical groups only: what the TLS library's ring provider offers.
 fn classical_groups() -> Groups {
-    rustls::crypto::ring::default_provider().kx_groups
+    rustls::crypto::ring::DEFAULT_KX_GROUPS.to_vec()
 }
 
 // ── the table ──
@@ -216,7 +216,7 @@ fn tls_material(groups: Groups) -> Result<(String, rustls::pki_types::Certificat
     let leaf = leaf_params.signed_by(&leaf_key, &issuer)?;
     let chain = vec![leaf.der().clone()];
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into());
-    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..rustls::crypto::ring::default_provider() };
+    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..client::https_crypto_provider() };
     let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
@@ -308,7 +308,7 @@ fn child_request() {
 fn plain_get(port: u16, ca: rustls::pki_types::CertificateDer<'static>, groups: Groups) -> String {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca).expect("the test CA is a certificate");
-    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..rustls::crypto::ring::default_provider() };
+    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..client::https_crypto_provider() };
     let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .expect("the ring provider supports the default versions")
