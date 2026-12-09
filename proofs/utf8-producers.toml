@@ -263,6 +263,16 @@ how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
 
 [[fn]]
+id = "fs.preopen_read"
+how = "host"
+ops = [11]
+
+[[fn]]
+id = "fs.preopen_write"
+how = "host"
+ops = [11, 7]
+
+[[fn]]
 id = "map.group_by"
 how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
@@ -2031,6 +2041,11 @@ id = "wasm.surface"
 how = "validates"
 why = "every name is made by bytes.to_string, which refuses invalid bytes; the kind and the err texts are ASCII and int.to_string (stdlib/wasm.almd)"
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasm.surface reads names as UTF-8 or refuses them"
+
+[[fn]]
+id = "wasmhost.run"
+how = "host"
+ops = [158]
 
 [[fn]]
 id = "zlib.compress"
@@ -4201,3 +4216,11 @@ how = "construction"
 why = "character-index cuts"
 reached_by = ["string.slice"]
 evidence = ["spec/stdlib/utf8_string_producers_test.almd::index cuts land on character boundaries"]
+
+[[op]]
+id = 158
+name = "wasmhost.run"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "a guest run (ADR-0043): the answer is a frame of Bytes cells; its only text, the trap text, is a Rust String from wasmtime, and stdlib/wasmhost.almd reads it with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and the function is declared @targets(native, embedded)); no component world declares that interface"

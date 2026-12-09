@@ -23,6 +23,8 @@ pub const STDLIB_MODULES: &[&str] = &[
     // JSON Schema (draft 2020-12) validation of a Value (#5126). Never
     // auto-imported: `import jsonschema`.
     "jsonschema",
+    // Running a WebAssembly guest (ADR-0043). Never auto-imported: `import wasmhost`.
+    "wasmhost",
     // Sized numeric types (Stage 3 of the sized-numeric-types arc).
     // Each hosts its conversions (`int32.from(x)`, ...). Auto-imported
     // alongside `int` / `float` so users never need `import int32`.
@@ -59,6 +61,8 @@ pub const BUNDLED_MODULES: &[&str] = &[
     "wasm",
     // JSON Schema validation of a Value (#5126). Never auto-imported.
     "jsonschema",
+    // Running a WebAssembly guest (ADR-0043). Never auto-imported.
+    "wasmhost",
     "int8", "int16", "int32", "int64",
     "uint8", "uint16", "uint32", "uint64",
     "float32", "float64",
@@ -452,6 +456,7 @@ fn bundled_source_sized_numeric(name: &str) -> Option<&'static str> {
         "uuid" => Some(crate::embedded::SRC_UUID),
         "bigint" => Some(crate::embedded::SRC_BIGINT),
         "kv" => Some(crate::embedded::SRC_KV),
+        "wasmhost" => Some(crate::embedded::SRC_WASMHOST),
         // The v1 primitive floor (raw memory + fd_write). v1 maps `prim.*` to MIR
         // primitive ops by module name; the @intrinsic symbols are v0 placeholders.
         "prim" => Some(crate::embedded::SRC_PRIM),
@@ -843,7 +848,10 @@ mod ordered_tests {
         assert!(!super::is_ordered_stdlib_fn("kv", "store"));
         assert!(!super::is_ordered_stdlib_fn("kv", "limits"));
         assert!(super::is_ordered_stdlib_fn("process", "run_code"));
-        assert_eq!(t.len(), 51, "{t:?}");
+        // A guest can write what its directories open to it (ADR-0043).
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "run"));
+        assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run"));
+        assert_eq!(t.len(), 53, "{t:?}");
     }
 
     #[test]

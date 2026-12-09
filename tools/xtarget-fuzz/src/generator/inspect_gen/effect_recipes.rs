@@ -168,6 +168,10 @@ pub(super) const EFFECT_RECIPES: &[Recipe] = &[
     Recipe { func: "fs.root_list_dir", size: "path", args: &[("root", ROOT), ("path", dir_of_n_files!())] },
     Recipe { func: "fs.root_write_text", size: "content", args: &[("root", ROOT), ("path", "\"out.txt\""), ("content", "string.repeat(\"aé\\n\", {n})")] },
     Recipe { func: "fs.root_remove", size: "", args: &[("root", ROOT), ("path", fresh_file!("r"))] },
+    // A guest's directories (`fs.Preopen`, ADR-0043): the sandbox, judged as
+    // the fs calls it stands for are judged, and handed to no guest here.
+    Recipe { func: "fs.preopen_read", size: "", args: &[("host", "\".\""), ("guest", "\"/d\"")] },
+    Recipe { func: "fs.preopen_write", size: "", args: &[("host", "\".\""), ("guest", "\"/d\"")] },
     // The standard streams. A reader reads the probe's stdin (`stdin_for`);
     // `read_to_end` takes the whole k-fold input at its first call (as
     // `read_all`), so its size is the input's, named in the handle's operand.

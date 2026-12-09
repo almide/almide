@@ -180,6 +180,23 @@ pub fn guest_output(n: u64, fill: u8) -> Vec<u8> {
 /// A policy that refuses everything the guest could ask of the network.
 const REFUSING_POLICY: &str = "wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }";
 
+/// Whether `func` takes a policy. `wasmhost.run` takes none, and its probes
+/// bind a `Bool` where run_with's bind a policy, so they name no type that a
+/// tree without run_with lacks.
+fn takes_policy(func: &str) -> bool {
+    func == "wasmhost.run_with"
+}
+
+/// The type of the probes' policy binding.
+fn policy_ty(func: &str) -> &'static str {
+    if takes_policy(func) { "wasmhost.GuestPolicy" } else { "Bool" }
+}
+
+/// A policy that refuses everything, or `false` for a function with none.
+fn refusing(func: &str) -> &'static str {
+    if takes_policy(func) { REFUSING_POLICY } else { "false" }
+}
+
 /// The probed call on `wasm` and `command` (Almide expressions).
 fn call(func: &str, wasm: &str, command: &str, policy: &str) -> String {
     match func {
@@ -195,7 +212,7 @@ fn call(func: &str, wasm: &str, command: &str, policy: &str) -> String {
 pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
     let mut s = String::from("import hex\nimport wasmhost\n\neffect fn main() -> Unit = {\n");
     let _ = writeln!(s, "  let wasm = {}", guest_expr(n, b'a'));
-    let _ = writeln!(s, "  let policy = {REFUSING_POLICY}");
+    let _ = writeln!(s, "  let policy = {}", refusing(func));
     let _ = writeln!(s, "  var acc = 0\n  var i = 0\n  while i < {k} {{");
     if with_call {
         let _ = writeln!(
@@ -205,7 +222,8 @@ pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
             super::inspect_gen::ERR_PATH
         );
     }
-    s.push_str("    acc = acc + 1\n    i = i + 1\n  }\n  let _keep = bytes.len(wasm) + (if policy.sockets then 1 else 0)\n  println(\"${acc}\")\n}\n");
+    let flag = if takes_policy(func) { "policy.sockets" } else { "policy" };
+    let _ = write!(s, "    acc = acc + 1\n    i = i + 1\n  }}\n  let _keep = bytes.len(wasm) + (if {flag} then 1 else 0)\n  println(\"${{acc}}\")\n}}\n");
     s
 }
 
@@ -275,7 +293,8 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
         let n = *rng.pick(&[0u64, 1, 7, 8, 9, 127, 128, 300, 16383, 16384, 70000]);
         let fill = b'a' + rng.below(26) as u8;
         let (cmd, capture) = command(&mut rng);
-        let pol = policy(&mut rng);
+        let drawn = policy(&mut rng);
+        let pol = if takes_policy(func) { drawn.as_str() } else { "false" };
         let _ = writeln!(body, "  let w{c} = {}", guest_expr(n, fill));
         // Bound for both functions (the program's own `twice_len` takes it),
         // so a seed draws the same guests and commands for each.
@@ -325,7 +344,8 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
         }
     }
     let helper = format!(
-        "local effect fn twice_len(w: Bytes, p: wasmhost.GuestPolicy) -> Result[String, String] = {{\n  let a = {}!\n  let b = {}!\n  ok(\"${{bytes.len(a.stdout) + bytes.len(b.stdout)}}\")\n}}\n",
+        "local effect fn twice_len(w: Bytes, p: {}) -> Result[String, String] = {{\n  let a = {}!\n  let b = {}!\n  ok(\"${{bytes.len(a.stdout) + bytes.len(b.stdout)}}\")\n}}\n",
+        policy_ty(func),
         call(func, "w", "wasmhost.GuestCommand { capture: 64 }", "p"),
         call(func, "w", "wasmhost.GuestCommand { capture: 64 }", "p"),
     );
@@ -350,10 +370,11 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
 /// guests, printing each path's lines in turn.
 pub fn diamond_project(func: &str) -> Project {
     let base = format!(
-        "import wasmhost\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: wasmhost.GuestPolicy) -> Result[wasmhost.GuestRun, String] = {}\n",
+        "import wasmhost\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: {}) -> Result[wasmhost.GuestRun, String] = {}\n",
+        policy_ty(func),
         call(func, "w", "c", "p")
     );
-    let path = "import wasmhost\nimport self.base\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: wasmhost.GuestPolicy) -> Result[wasmhost.GuestRun, String] = base.call(w, c, p)\n".to_string();
+    let path = format!("import wasmhost\nimport self.base\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: {}) -> Result[wasmhost.GuestRun, String] = base.call(w, c, p)\n", policy_ty(func));
     let mut main = String::from("import hex\nimport wasmhost\nimport self.base\nimport self.left\nimport self.right\n\n");
     main.push_str(SHOW);
     main.push_str("\neffect fn main() -> Unit = {\n");
@@ -361,7 +382,7 @@ pub fn diamond_project(func: &str) -> Project {
     for (g, (n, fill)) in guests.iter().enumerate() {
         let _ = writeln!(main, "  let w{g} = {}", guest_expr(*n, *fill));
     }
-    let _ = writeln!(main, "  let p = {REFUSING_POLICY}");
+    let _ = writeln!(main, "  let p = {}", refusing(func));
     let _ = writeln!(main, "  let c = wasmhost.GuestCommand {{ capture: 64 }}");
     let direct = call(func, "w{g}", "c", "p");
     for (v, f) in [("d", None), ("l", Some("left.call")), ("r", Some("right.call"))] {

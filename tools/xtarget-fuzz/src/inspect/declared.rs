@@ -69,7 +69,15 @@ fn one_parity(ctx: &Ctx, src: &str) -> Option<String> {
         return Some("the program states no expected stdout".into());
     };
     for &leg in legs(ctx) {
-        match build(ctx, src, leg).and_then(|art| run_artifact(ctx, &art, leg)) {
+        // A parity program runs once: its artifact goes when it has run. A
+        // native wasmhost program links wasmtime, and 200 of them kept until
+        // the campaign ends filled a 96 GB disk.
+        let ran = build(ctx, src, leg).and_then(|art| {
+            let out = run_artifact(ctx, &art, leg);
+            let _ = std::fs::remove_file(&art);
+            out
+        });
+        match ran {
             Ok(out) if out == want => {}
             Ok(out) => return Some(format!("{}: expected {want:?}, printed {out:?}", tag(leg))),
             Err(e) => return Some(format!("{}: {e}", tag(leg))),

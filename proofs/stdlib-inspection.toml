@@ -17271,6 +17271,19 @@ alloc = "PASS: call live=0"
 diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
 
 [[fn]]
+name = "fs.preopen_read"
+sig = "effect (host: String, guest: String) -> Preopen ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:e0a41068ec66562b"
+stamp = "almide 0.71.0 (dev, 415922211) at an inspection tree of wasmhost-run 4159222118eb5e22727713df6d4181758b4de52e (wasmhost-run with #5149 merged in; the fs, wasmhost and runtime sources are this branch's, unchanged since); xtarget-fuzz inspect (fs.Preopen a nominal of the generator, the preopen recipes over the probe's sandbox), seed 1796819000, 200 programs; GCE c4-standard-8 almide-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, PMU architectural, us-central1-a, shared with another worker's builds), Ubuntu 24.04, rustc 1.97.1; 2026-12-09; codopsy: no crate code changed by this inspection"
+order = "1; rebind (loop, tail, fold) 1"
+parity = "PASS: seed 1796819000, 200 programs; 200 program(s) call it, 172 of them clean on every leg; unique findings 0; INCOMPLETE 0 program(s) judged INCOMPLETE (wasm legs ran under --allow-incomplete-verification)"
+complexity = "PASS: no size parameter — constant-size arguments only (the plain call is the parity campaign's)"
+alloc = "PASS: call live=0"
+diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
+
+[[fn]]
 name = "jsonschema.check"
 sig = "(schema: Value) -> Result[Unit, String]"
 class = "pure"
@@ -17294,3 +17307,22 @@ parity = "PASS: seed 1796800572, 200 programs; 200 program(s) call it, 159 of th
 complexity = "PASS: call meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=1..2 9.630e8/1.926e9/3.852e9/7.706e9/1.541e10 fit n (rms 0.0%) moved 3.728e7/7.458e7/1.492e8/2.985e8/5.972e8B fit n (rms 0.1%) wall 0.086/0.172/0.355/0.683/1.356s wasm k=1..2 8.596e8/1.720e9/3.439e9/6.881e9/1.377e10 fit n (rms 0.0%) moved 8.041e6/1.608e7/3.216e7/6.432e7/1.286e8B fit n (rms 0.0%) wall 0.086/0.186/0.370/0.754/1.474s (order n ok)"
 alloc = "PASS: call live=0"
 diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
+
+[[fn]]
+name = "fs.preopen_write"
+sig = "effect (host: String, guest: String) -> Preopen ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:65710ad66dd0bdfe"
+stamp = "almide 0.71.0 (dev, 415922211) at an inspection tree of wasmhost-run 4159222118eb5e22727713df6d4181758b4de52e (wasmhost-run with #5149 merged in; the fs, wasmhost and runtime sources are this branch's, unchanged since); xtarget-fuzz inspect (fs.Preopen a nominal of the generator, the preopen recipes over the probe's sandbox), seed 1796819151, 200 programs; GCE c4-standard-8 almide-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, PMU architectural, us-central1-a, shared with another worker's builds), Ubuntu 24.04, rustc 1.97.1; 2026-12-09; codopsy: no crate code changed by this inspection"
+order = "1; rebind (loop, tail, fold) 1"
+parity = "PASS: seed 1796819151, 200 programs; 200 program(s) call it, 158 of them clean on every leg; unique findings 0; INCOMPLETE 0 program(s) judged INCOMPLETE (wasm legs ran under --allow-incomplete-verification)"
+complexity = "PASS: no size parameter — constant-size arguments only (the plain call is the parity campaign's)"
+alloc = "PASS: call live=0"
+diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
+
+[[fn]]
+name = "wasmhost.run"
+sig = "effect (wasm: Bytes, c: GuestCommand) -> GuestRun ! String"
+class = "effect"
+status = "uninspected"

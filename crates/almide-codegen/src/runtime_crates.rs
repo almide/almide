@@ -29,6 +29,22 @@ const TLS_CRATES: &[(&str, &str)] = &[
 pub const RUNTIME_MODULE_CRATES: &[(&str, &[(&str, &str)])] = &[
     ("http", TLS_CRATES),
     ("zlib", &[("flate2", "1"), ("miniz_oxide", "0.8")]),
+    ("wasmhost", WASMHOST_CRATES),
+];
+
+/// The crates the `wasmhost` runtime module (ADR-0043) is written against:
+/// the wasmtime the toolchain embeds (crates/almide-wasm-run, same version
+/// and the features a guest run needs), WASI 0.1 to 0.3 and `wasi:http`, and
+/// the crates the outgoing-request path is written with. wasmtime-wasi-http
+/// is taken without `default-send-request`: a guest's request leaves only as
+/// the program's policy says. sha2 finds a guest compiled before.
+const WASMHOST_CRATES: &[(&str, &str)] = &[
+    ("wasmtime", r#"{ version = "50.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }"#),
+    ("wasmtime-wasi", r#"{ version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"] }"#),
+    ("wasmtime-wasi-http", r#"{ version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }"#),
+    ("tokio", r#"{ version = "1", features = ["rt-multi-thread", "time", "net", "macros"] }"#),
+    ("http", "1"),
+    ("sha2", "0.10"),
 ];
 
 /// The crates.io dependencies (name, Cargo spec) generated Rust `rs_code`
@@ -66,3 +82,4 @@ pub fn runtime_crate_deps(rs_code: &str) -> Vec<(&'static str, &'static str)> {
     }
     out
 }
+

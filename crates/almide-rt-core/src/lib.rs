@@ -85,3 +85,11 @@ pub mod kv_core {
 /// fs_scope.rs): every fs call under `[permissions] fs` made beneath the
 /// granted root's descriptor, through the `almide_sfs` facade.
 pub mod fs_beneath_core;
+/// The engine that runs a `wasmhost` guest (ADR-0043): `runtime/rs/src/wasmhost.rs`
+/// includes it, the embedded host serves `wasmhost.run` with it. Behind the
+/// `wasmhost` feature, which brings wasmtime.
+#[cfg(feature = "wasmhost")]
+pub mod wasmhost_core {
+    include!("wasmhost_core.rs");
+    pub use almide_wasmhost::*;
+}

@@ -45,6 +45,7 @@ fn novel_a_fresh_intrinsic_reaching_an_aborting_call_is_derived_unavailable() {
 const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
     ("process.pid", "process", "let _ = process.pid()"),
     ("unix.__os_shm_create", "unix", "let _ = unix.shm_create(4096)!"),
+    ("wasmhost.__os_run", "wasmhost", "let _ = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!"),
 ];
 
 /// Every derived fn is refused by `check --target wasi` through its public
