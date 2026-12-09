@@ -238,7 +238,7 @@ fn __tm_get(doc: Value, place: List[(String, Int)]) -> Value? = value.get_path(
   ),
 )
 
-fn __tm_set_at(doc: Value, place: List[(String, Int)], x: Value) -> Result[Value, String] = value.set_path(
+fn __tm_set(doc: Value, place: List[(String, Int)], x: Value) -> Result[Value, String] = value.set_path(
   doc,
   list.fold(
     place,
@@ -359,7 +359,7 @@ fn __tm_header(b: Bytes, n: Int, p: Int, mut doc: Value, mut kinds: Map[String, 
     let kind = kinds[name] ?? 0
     if many then match found {
       none => {
-        doc = __tm_set(doc, place, value.array([
+        doc = __tm_set_at(doc, place, value.array([
           value.object([])
         ]), b, p)!
         kinds[name] = 5
