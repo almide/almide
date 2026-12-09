@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn the_diamond_passes_only_on_the_expected_lines_on_every_leg() {
-        let want = gen::diamond_expected(name);
+        let want = gen::diamond_expected("wasmhost.run");
         let v = diamond_verdict(&[(Leg::Native, output(0, &want))], &want).unwrap();
         assert!(v.starts_with("direct = via left = via right (3 line(s) each) on native"), "{v}");
         assert!(!v.contains("both legs"), "{v}");
