@@ -46916,6 +46916,7 @@ local fn __dir_readonly(dirs: List[fs.Preopen]) -> List[Bool] = {
 
 /// Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
 @ordered
+@targets(native, embedded)
 effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
   let f = wasmhost.__os_run(
     wasm,
