@@ -1,3 +1,4 @@
+// @contract: C-487
 // wasm.surface (#5125): a core module, a component holding it, and binaries
 // cut or damaged on the way. Pure Almide, so the native, wasm and interpreter
 // legs read the same surface and refuse at the same byte.
