@@ -17,6 +17,11 @@ pub(crate) enum RunKind {
 pub(super) struct Reach {
     pub kinds: BTreeMap<Effect, String>,
     pub natives: BTreeMap<String, String>,
+    /// The kv stores named by a string literal (#5182): an entry's own
+    /// names, read by the other entries of its package through
+    /// `entry-reach`, since a store list is exact for the package, not for
+    /// one entry.
+    pub stores: BTreeSet<String>,
 }
 
 impl Reach {
@@ -45,6 +50,7 @@ impl Reach {
         for (key, path) in &other.natives {
             self.natives.entry(key.clone()).or_insert_with(|| path.clone());
         }
+        self.stores.extend(other.stores.iter().cloned());
     }
 }
 
@@ -312,6 +318,22 @@ fn carried_to_tests(moved: &[Effect], proj: &Project, wanted: &mut Vec<WantedPla
     wanted.sort_by_key(|w| w.kind);
 }
 
+/// The stores the program's own store list is judged exact against
+/// (#5182). Only a program entry judges it: a module of an application or a
+/// test file reaches a part of what the package names. The names the other
+/// program entries of the package reach count as named; when one of them
+/// does not compile, what it names is not known and the list is not judged.
+fn program_store_list<'a>(proj: &'a Project, kind: RunKind, others: &mut Others<'_>) -> (Option<&'a [String]>, Vec<place_gate::PlaceUse>) {
+    let Some(list) = proj.places.kv.as_deref().filter(|_| kind == RunKind::Program) else { return (None, Vec::new()) };
+    match others.stores(Scope::Program, "") {
+        Some(names) => {
+            let named = names.into_iter().map(|name| place_gate::PlaceUse { kind: PlaceKind::Kv, place: Some(name), callee: String::new(), line: None });
+            (Some(list), named.collect())
+        }
+        None => (None, Vec::new()),
+    }
+}
+
 fn root_refusal(
     proj: &Project,
     pk: &Packages<'_>,
@@ -382,11 +404,12 @@ fn root_refusal(
         test_uses.extend(scoped.tests.iter().filter(held_here).cloned());
     }
     let granted_now: HashSet<Effect> = allowed.iter().chain(&missing).filter(|e| !unused.gone.contains(e)).copied().collect();
+    let (program_exact, named_elsewhere) = program_store_list(proj, kind, others);
     let program_bound = place_gate::Bound {
         table: "permissions".to_string(),
         granted: place_gate::kinds_granted(&granted_now),
         places: &proj.places,
-        stores: place_gate::Stores { exact: proj.places.kv.as_deref().filter(|_| kind != RunKind::Tests), also_named: &[] },
+        stores: place_gate::Stores { exact: program_exact, also_named: &named_elsewhere },
     };
     let past_program = if kind == RunKind::Program { lists_past_their_kind("permissions", &proj.places, &program_bound.granted, &mut items) } else { Vec::new() };
     let program_places = place_gate::judge(&pk.root_dir, &program_bound, None, &proj.except, &program_uses);

@@ -1249,6 +1249,45 @@ fn a_store_named_in_a_top_level_let_is_in_its_list() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+const TELLS: &str = "import self.reach\n\neffect fn main() -> Unit = reach.tell(\"x\")!\n";
+const REACH: &str = "import kv\n\nlet TOLD = kv.store(\"told\")\n\neffect fn tell(addr: String) -> Unit = {\n  if (kv.incr(TOLD, addr, 1) ?? 1) == 1 then println(addr)\n}\n";
+const OTHER_MODULE: &str = "effect fn hello() -> Unit = println(\"other\")\n";
+const TALLY: &str = "import kv\n\nlet TALLY = kv.store(\"tally\")\n\neffect fn main() -> Unit = {\n  let _ = kv.incr(TALLY, \"n\", 1)\n  println(\"tally\")\n}\n";
+
+/// #5182: the store list is the package's. A module of the application that
+/// does not reach a store, and a second program that names another one, do
+/// not make a listed store an extra one; a name no entry reaches still is.
+#[test]
+fn a_store_list_is_judged_for_the_package_and_not_for_one_module() {
+    let root = scratch("d16-modules");
+    let allow = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\n";
+    let with = |list: &str, tally: bool| {
+        let dir = app(&root, &[], &format!("{allow}{list}"), TELLS);
+        write(dir.join("src/reach.almd"), REACH);
+        write(dir.join("src/other.almd"), OTHER_MODULE);
+        let _ = std::fs::remove_dir_all(dir.join("tools"));
+        if tally {
+            write(dir.join("tools/tally.almd"), TALLY);
+        }
+        dir
+    };
+    let dir = with("kv = [\"told\"]\n", false);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let dir = with("kv = []\n", false);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(!o.status.success() && text(&o).contains("`told` is not in [permissions] kv"), "{}", text(&o));
+    let dir = with("kv = [\"tally\", \"told\"]\n", true);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let dir = with("kv = [\"tally\", \"told\", \"nobody\"]\n", true);
+    let o = almide(&dir, &root, &["check"]);
+    assert!(text(&o).contains("[permissions] kv lists `nobody`, which this package does not name"), "{}", text(&o));
+    assert!(text(&o).contains("kv = [\"tally\", \"told\"]"), "{}", text(&o));
+    assert!(!text(&o).contains("lists `told`") && !text(&o).contains("lists `tally`"), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 const ON_EVERY_ROUTE: &str = r#"import env
 
 effect fn read(name: String) -> String = env.get(name) ?? "none"
