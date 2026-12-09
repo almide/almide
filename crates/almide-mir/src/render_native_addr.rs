@@ -129,6 +129,14 @@ fn pushes_onto_own_kind(func: &MirFunction, b: ValueId, alloc_rec: &BTreeMap<Val
     })
 }
 
+fn appended_to_untyped(func: &MirFunction, b: ValueId, alloc_rec: &BTreeMap<ValueId, u16>) -> Option<ValueId> {
+    (0..func.ops.len()).find_map(|j| {
+        crate::render_native_append::self_append_window(func, j).filter(|(s, x, d)| {
+            *x == b && !alloc_rec.contains_key(s) && func.ret != Some(*d) && crate::render_native_append::touches(func, *d) == 2
+        })
+    }).map(|(s, _, _)| s)
+}
+
 /// The list blocks a function allocates empty: a zero-length dynamic list
 /// or an empty literal.
 fn empty_list_blocks(func: &MirFunction) -> BTreeSet<ValueId> {
