@@ -449,3 +449,24 @@ fn the_table_the_command_writes_for_commands_is_the_one_check_holds_the_program_
     let (ok, text) = almide(&app, &["check", "src/main.almd"]);
     assert!(ok, "the line a person finishes with every command is still refused:\n{text}\n{finished}");
 }
+
+const RUNS_A_CODE: &str = "import process\nimport env\n\neffect fn main() -> Unit = {\n  let cmd = env.get(\"RUN_CODE_CMD\") ?? \"true\"\n  println(\"literal=${process.run_code(process.ProcessCommand { cmd: \"sh\", args: [\"-c\", \"exit 5\"] }) ?? 99}\")\n  println(\"computed=${process.run_code(process.ProcessCommand { cmd: cmd, args: [] }) ?? 99}\")\n}\n";
+
+#[test]
+fn a_command_run_for_its_code_is_held_to_the_proc_list_like_any_other_start() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(&root.join("src/main.almd"), RUNS_A_CODE);
+    write(&root.join("almide.toml"), &format!("{PACKAGE}\n[permissions]\nallow = [\"Env.read\", \"IO.stdout\", \"Proc\"]\nenv = [\"RUN_CODE_CMD\"]\nproc = [\"true\"]\n"));
+    let (ok, text) = almide(root, &["check", "src/main.almd"]);
+    assert!(!ok && text.contains("`sh` is not in [permissions"), "a literal command outside the list was admitted by check:\n{text}");
+    write(&root.join("almide.toml"), &format!("{PACKAGE}\n[permissions]\nallow = [\"Env.read\", \"IO.stdout\", \"Proc\"]\nenv = [\"RUN_CODE_CMD\"]\nproc = [\"sh\", \"true\"]\n"));
+    let (ok, text) = almide(root, &["check", "src/main.almd"]);
+    assert!(!ok && text.contains("capability violation"), "a computed command under a list that is not \"*\" was admitted by check:\n{text}");
+    write(&root.join("src/main.almd"), "import process\n\neffect fn main() -> Unit = println(\"literal=${process.run_code(process.ProcessCommand { cmd: \"sh\", args: [\"-c\", \"exit 5\"] }) ?? 99}\")\n");
+    write(&root.join("almide.toml"), &format!("{PACKAGE}\n[permissions]\nallow = [\"IO.stdout\", \"Proc\"]\nproc = [\"sh\"]\n"));
+    for route in [&["run", "src/main.almd"][..], &["run", "src/main.almd", "--target", "wasm"][..]] {
+        let (ok, text) = almide(root, route);
+        assert!(ok && text.contains("literal=5"), "`almide {}`: a listed command did not answer its code:\n{text}", route.join(" "));
+    }
+}

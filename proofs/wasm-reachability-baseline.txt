@@ -137,6 +137,7 @@ process.poll :: UNPROBEABLE :: parameter type outside the synthesizer (a protoco
 process.read_new_stderr :: UNPROBEABLE :: parameter type outside the synthesizer (a protocol-bound handle, an opaque handle or a record the sweep cannot build)
 process.read_new_stdout :: UNPROBEABLE :: parameter type outside the synthesizer (a protocol-bound handle, an opaque handle or a record the sweep cannot build)
 process.run :: UNPROBEABLE :: parameter type outside the synthesizer (a protocol-bound handle, an opaque handle or a record the sweep cannot build)
+process.run_code :: UNPROBEABLE :: parameter type outside the synthesizer (a protocol-bound handle, an opaque handle or a record the sweep cannot build)
 process.start :: UNPROBEABLE :: parameter type outside the synthesizer (a protocol-bound handle, an opaque handle or a record the sweep cannot build)
 process.stop :: UNPROBEABLE :: parameter type outside the synthesizer (a protocol-bound handle, an opaque handle or a record the sweep cannot build)
 process.wait :: UNPROBEABLE :: parameter type outside the synthesizer (a protocol-bound handle, an opaque handle or a record the sweep cannot build)

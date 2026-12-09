@@ -68,7 +68,7 @@ fn every_derived_fn_is_refused_by_check_on_the_wasi_route() {
 #[test]
 fn exec_and_output_are_not_refused_on_the_wasi_route() {
     let fns = wasip1_aborting_fns();
-    for f in ["process.exec", "process.output", "process.__os_output", "process.run", "process.__os_run"] {
+    for f in ["process.exec", "process.output", "process.__os_output", "process.run", "process.run_code", "process.__os_run"] {
         assert!(!fns.contains_key(f), "{f} derived as aborting: {fns:?}");
     }
     let (ok, text) = check_wasi("import process\n\neffect fn main() -> Unit = {\n  let r = process.exec(\"true\", [])!\n  let o = process.output(process.ProcessCommand { cmd: \"true\", args: [] })!\n  println(\"${r}${o.code}\")\n}\n");

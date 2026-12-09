@@ -1283,6 +1283,11 @@ how = "host"
 ops = [82]
 
 [[fn]]
+id = "process.run_code"
+how = "host"
+ops = [82]
+
+[[fn]]
 id = "process.start"
 how = "host"
 ops = [83]

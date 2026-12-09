@@ -159,9 +159,8 @@ fn a_direct_dep_after_one_with_transitive_deps_records_its_own_commit() {
          fizz_lib's commit ({lib_commit}) — the transitive dependency shifted the \
          positional pairing (#2529)"
     );
-    // A transitive dependency is not a direct one: the lock carries the two
-    // the manifest names, not the package fizz_mid pulled in.
-    assert_eq!(entries.len(), 2, "lock should carry exactly the direct deps: {entries:?}");
+    assert_eq!(commit_of(&entries, "fizz_lib"), lib_commit, "the package fizz_mid pulled in is locked at its own commit");
+    assert_eq!(entries.len(), 3, "the lock carries every walked package: {entries:?}");
 
     // The consequence, not just the record: a lock naming a commit its
     // repository does not contain cannot be fetched by anyone, including the
@@ -274,7 +273,9 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
     // An unraised dependency is locked at its own request, as before.
     let mid_entry = entry(&entries, "raise_mid");
     assert_eq!((mid_entry.ref_name.as_str(), mid_entry.commit.as_str()), ("v1.0.0", mid_commit.as_str()));
-    assert_eq!(entries.len(), 2, "the lock carries the direct deps only: {entries:?}");
+    let request = entry(&entries, "raise_foo@v1.0.0");
+    assert_eq!((request.ref_name.as_str(), request.commit.as_str()), ("v1.0.0", c10.as_str()), "the request MVS read and did not select is pinned too");
+    assert_eq!(entries.len(), 3, "the lock carries every walked fetch: {entries:?}");
     let first = std::fs::read(proj.join("almide.lock")).expect("read lock");
 
     // 2. A lock whose ref is ABOVE the manifest's request is not drift: a warm
@@ -289,10 +290,6 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
     assert!(ok, "a cold-cache re-run must resolve the lock it was given:\n{stderr}");
     assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), first, "cold re-run changed the lock");
 
-    // 3. A lock written before #2532 recorded the request (and, before
-    //    ADR-0035, no sum). It still reads (the entry simply does not pin the
-    //    fetch that is built) and the next run rewrites it to the resolved
-    //    record, sums included.
     std::fs::write(
         proj.join("almide.lock"),
         format!(
@@ -305,8 +302,11 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
     )
     .expect("write old lock");
     let (ok, stderr) = check(&proj, &home);
-    assert!(ok, "a pre-#2532 lock must still be accepted:\n{stderr}");
-    assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), first, "the old lock was not rewritten to the resolved record");
+    assert!(!ok && stderr.contains("has no `sum`"), "a lock entry that pins no content was read:\n{stderr}");
+    std::fs::remove_file(proj.join("almide.lock")).expect("remove lock");
+    let (ok, stderr) = check(&proj, &home);
+    assert!(ok, "the run after deleting the old lock:\n{stderr}");
+    assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), first, "the lock was not rewritten to the resolved record");
 
     // 4. Changing the manifest's request re-resolves. Above the transitive
     //    requirement there is no raise, and the lock names the request itself.
@@ -322,6 +322,86 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
     let (ok, stderr) = check(&proj, &home);
     assert!(ok, "the check after lowering the request should succeed:\n{stderr}");
     assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), first);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn run_with(proj: &Path, home: &Path, locked: bool) -> (bool, String) {
+    let mut cmd = Command::new(almide_bin());
+    cmd.arg("run");
+    if locked {
+        cmd.arg("--locked");
+    }
+    cmd.arg("src/main.almd").current_dir(proj).env("HOME", home);
+    let out = git_host::shared().env(&mut cmd).output().expect("spawn almide");
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+#[test]
+fn a_package_required_through_another_is_locked_and_held_to_its_entry() {
+    if !tools_available() {
+        eprintln!("skipping: almide or git not available");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("almide-issue5060-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let host = git_host::shared();
+    let leaf_url = format!("https://github.com/almide/leaf5060-{}", std::process::id());
+    let leaf_commit = host.publish(
+        &leaf_url,
+        &root.join("leaf-original"),
+        &[("almide.toml", "[package]\nname = \"leaf5060\"\nversion = \"1.0.0\"\n"), ("src/mod.almd", "fn word() -> String = \"original\"\n")],
+        &["v1.0.0"],
+    );
+    let mid_url = format!("https://github.com/almide/mid5060-{}", std::process::id());
+    host.publish(
+        &mid_url,
+        &root.join("mid"),
+        &[
+            ("almide.toml", &format!("[package]\nname = \"mid5060\"\nversion = \"1.0.0\"\n\n[dependencies]\nleaf5060 = {{ git = \"{leaf_url}\", tag = \"v1.0.0\" }}\n")),
+            ("src/mod.almd", "import leaf5060\n\nfn word() -> String = leaf5060.word()\n"),
+        ],
+        &["v1.0.0"],
+    );
+    let proj = root.join("proj");
+    std::fs::create_dir_all(proj.join("src")).expect("mkdir");
+    std::fs::write(proj.join("src/main.almd"), "import mid5060\n\neffect fn main() -> Unit = println(\"word=\" + mid5060.word())\n").expect("write entry");
+    std::fs::write(
+        proj.join("almide.toml"),
+        format!("[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid5060 = {{ git = \"{mid_url}\", tag = \"v1.0.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n"),
+    )
+    .expect("write manifest");
+
+    let (ok, text) = run_with(&proj, &root.join("home-1"), false);
+    assert!(ok && text.contains("word=original"), "the first run:\n{text}");
+    let entries = lock_entries(&proj);
+    let leaf = entries.iter().find(|l| l.git.to_string() == leaf_url).unwrap_or_else(|| panic!("the package required through mid5060 has no entry: {entries:?}"));
+    assert_eq!((leaf.ref_name.as_str(), leaf.commit.as_str()), ("v1.0.0", leaf_commit.as_str()));
+    assert!(leaf.sum.is_some(), "the entry pins no content: {leaf:?}");
+    let first = std::fs::read(proj.join("almide.lock")).expect("read lock");
+
+    host.publish(
+        &leaf_url,
+        &root.join("leaf-moved"),
+        &[("almide.toml", "[package]\nname = \"leaf5060\"\nversion = \"1.0.0\"\n"), ("src/mod.almd", "fn word() -> String = \"moved\"\n")],
+        &["v1.0.0"],
+    );
+    for (what, locked) in [("a run on an empty cache", false), ("a --locked run on an empty cache", true)] {
+        let home = root.join(format!("home-{what}").replace(' ', "-"));
+        let (_, text) = run_with(&proj, &home, locked);
+        assert!(!text.contains("word=moved"), "{what} built the tree the host now serves for the tag instead of the locked one:\n{text}");
+        assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), first, "{what} rewrote the lock");
+    }
+
+    let without_leaf: String = String::from_utf8(first.clone()).unwrap().lines().filter(|l| !l.contains(&leaf_url)).map(|l| format!("{l}\n")).collect();
+    std::fs::write(proj.join("almide.lock"), &without_leaf).expect("write lock");
+    let (ok, text) = run_with(&proj, &root.join("home-missing"), true);
+    assert!(!ok && text.contains("--locked: not in almide.lock: `leaf5060`") && text.contains("mid5060"), "a walked package the lock does not name was fetched under --locked:\n{text}");
+
+    let unsummed: String = String::from_utf8(first.clone()).unwrap().lines().map(|l| if l.contains(&leaf_url) { format!("{}\n", l.split(", sum = ").next().unwrap().to_string() + " }") } else { format!("{l}\n") }).collect();
+    std::fs::write(proj.join("almide.lock"), &unsummed).expect("write lock");
+    let (ok, text) = run_with(&proj, &root.join("home-1"), false);
+    assert!(!ok && text.contains("has no `sum`") && text.contains("delete the entry"), "an entry with no sum was read:\n{text}");
 
     let _ = std::fs::remove_dir_all(&root);
 }
