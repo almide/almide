@@ -839,7 +839,7 @@ mod ordered_tests {
         // A guest can write what its directories open to it (ADR-0043).
         assert!(super::is_ordered_stdlib_fn("wasmhost", "run"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run"));
-        assert_eq!(t.len(), 52, "{t:?}");
+        assert_eq!(t.len(), 53, "{t:?}");
     }
 
     #[test]
