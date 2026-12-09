@@ -1,3 +1,4 @@
+// @contract: C-488
 // jsonschema.errors (#5126): a tool's input schema, as an agent host checks a
 // call's arguments against it, over arguments that meet it and arguments
 // that miss it in several places at once. Pure Almide, so the native, wasm

@@ -6501,3 +6501,14 @@ evidence  = [
   { path = "tests/permission_table_attack_test.rs", name = "what_the_test_runner_prints_is_not_charged_and_what_a_test_prints_is", class = "fixture" },
   { path = "tests/permission_table_attack_test.rs", name = "a_program_that_only_writes_is_built_for_every_target_and_reads_nothing", class = "fixture" },
 ]
+[[contract]]
+id        = "C-488"
+spec      = "ALS-D10"
+title     = "jsonschema.errors lists every place a Value does not meet a JSON Schema draft 2020-12 schema, the same on every leg, and jsonschema.check refuses a schema it cannot use"
+statement = "ALS-D10 (almide/almide#5126): `jsonschema.errors(schema, instance)` answers `ok([])` when the instance meets the schema and otherwise every `SchemaError` with a JSON Pointer into the instance and a sentence, in the order the schema's keywords and the instance's members are written. It covers the draft 2020-12 validation vocabulary and applicators, `unevaluatedProperties` and `unevaluatedItems`, boolean schemas, and `$ref` to `#`, a JSON Pointer, an `$anchor` or an `$id` in the document. Numbers compare by value and `format` is an annotation. `jsonschema.check(schema)` answers `ok(())` for a schema the module can use and otherwise an err naming the first keyword it cannot use, including a reference outside the document; nothing is fetched. A schema that refers to itself without reading deeper into the instance stops with an err after 1000 nested schemas. Native, wasm and the reference evaluator answer the same errors in the same order and the same err text. Evidence: spec/wasm_cross/jsonschema_tool_arguments.almd prints a tool's input schema checked against arguments that meet it and miss it on every leg; spec/stdlib/jsonschema_test.almd pins each rule."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/wasm_cross/jsonschema_tool_arguments.almd", class = "fixture" },
+  { path = "spec/stdlib/jsonschema_test.almd", class = "fixture" },
+]
