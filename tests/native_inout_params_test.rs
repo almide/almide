@@ -176,11 +176,9 @@ effect fn main() -> Unit = {
 "#;
 
 #[test]
-fn a_branch_operand_beside_the_place_keeps_the_move_mode_convention() {
-    // The operand-order lowering would bind the place before the branch it
-    // lifts out of the argument list, so the write would land in that copy.
+fn a_branch_operand_beside_the_place_is_bound_first_and_the_place_is_edited_in_place() {
     let out = render(SNAPSHOT).expect("renders");
-    assert!(!header_of(&out, "put").contains("&mut"), "{out}");
+    assert!(header_of(&out, "put").contains("&mut"), "{out}");
     assert_eq!(run_native(SNAPSHOT), "7 xbca x\n");
 }
 

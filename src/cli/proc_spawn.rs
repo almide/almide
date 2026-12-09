@@ -239,7 +239,7 @@ mod tests {
         let t = spawning();
         let untraced: Vec<_> = t.iter().filter(|(_, at)| at.is_none()).map(|((m, f), _)| format!("{m}.{f}")).collect();
         assert!(untraced.is_empty(), "these stdlib fns reach a process spawn but hand it no traceable command: {untraced:?}");
-        for f in ["exec", "output", "run", "start", "__os_run"] {
+        for f in ["exec", "output", "run", "run_code", "start", "__os_run"] {
             assert!(t.contains_key(&("process".to_string(), f.to_string())), "process.{f} is not charged");
         }
         assert!(!t.contains_key(&("process".to_string(), "wait".to_string())));

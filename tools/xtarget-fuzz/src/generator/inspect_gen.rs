@@ -278,6 +278,14 @@ const SHAPE_RECIPES: &[Recipe] = &[
     },
     // 2n hex digits.
     Recipe { func: "hex.decode", size: "s", args: &[("s", "hex.encode(bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 256)))")] },
+    // A TOML document of n keys in one table, each a fixed-width integer:
+    // each key costs a map lookup and the tables are made once at the end,
+    // after a sort of the keys, so the declared order is n log n.
+    Recipe {
+        func: "toml.parse",
+        size: "text",
+        args: &[("text", "list.range(0, {n}) |> list.map((i) => \"k\" + int.to_string(100000000 + i) + \" = \" + int.to_string(100000000 + i)) |> list.join(\"\\n\")")],
+    },
     // A core module exporting n memories by name: the export section is the
     // one that grows, each export read whole. The section's length and count
     // are LEB128 numbers padded to five bytes, which the format allows.

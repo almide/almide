@@ -1227,6 +1227,28 @@ fn a_store_a_package_names_is_in_its_list_and_the_list_names_nothing_else() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+const KEEPS_AT_TOP: &str = "import kv\n\nlet s = kv.store(\"sessions\")\n\neffect fn main() -> Unit = {\n  kv.set(s, \"k\", \"v\")!\n  println(kv.get(s, \"k\")! ?? \"none\")\n}\n";
+const RATELIMIT_AT_TOP: &str = "import kv\n\nlet COUNTERS = kv.store(\"counters\")\n\neffect fn hit(key: String) -> Int = kv.incr(COUNTERS, key, 1)!\n";
+
+/// #5152: a store held by a top-level `let` (the way docs/stdlib/kv.md holds
+/// one) is a name the package names, in the application and in a dependency.
+#[test]
+fn a_store_named_in_a_top_level_let_is_in_its_list() {
+    let root = scratch("d16-top");
+    let allow = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\n";
+    let dir = app(&root, &[], &format!("{allow}kv = [\"sessions\"]\n"), KEEPS_AT_TOP);
+    runs_on_both_targets(&dir, &root, "v\n");
+    let dir = app(&root, &[], &format!("{allow}kv = []\n"), KEEPS_AT_TOP);
+    refused_everywhere(&dir, &root, "`sessions` is not in [permissions] kv");
+    package(&root, "ratelimit", &[], RATELIMIT_AT_TOP);
+    let of = "\n[permissions]\nallow = [\"IO.stdout\", \"KV\"]\nkv = []\n\n[permissions.of.ratelimit]\nallow = [\"KV\"]\n";
+    let dir = app(&root, &["ratelimit"], &format!("{of}kv = [\"counters\"]\n"), USES_RATELIMIT);
+    runs_on_both_targets(&dir, &root, "1\n");
+    let dir = app(&root, &["ratelimit"], &format!("{of}kv = []\n"), USES_RATELIMIT);
+    refused_everywhere(&dir, &root, "`counters` is not in [permissions.of.ratelimit] kv");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 const ON_EVERY_ROUTE: &str = r#"import env
 
 effect fn read(name: String) -> String = env.get(name) ?? "none"

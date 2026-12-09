@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 53 stdlib modules, 1339 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 53 stdlib modules, 1341 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -43,7 +43,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [net](#net) | 16 | 2 |
 | [option](#option) | 14 | 0 |
 | [path](#path) | 11 | 0 |
-| [process](#process) | 13 | 2 |
+| [process](#process) | 14 | 2 |
 | [random](#random) | 10 | 0 |
 | [regex](#regex) | 15 | 1 |
 | [result](#result) | 15 | 0 |
@@ -51,6 +51,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [set](#set) | 42 | 0 |
 | [string](#string) | 87 | 0 |
 | [testing](#testing) | 10 | 0 |
+| [toml](#toml) | 1 | 0 |
 | [uint16](#uint16) | 35 | 0 |
 | [uint32](#uint32) | 35 | 0 |
 | [uint64](#uint64) | 35 | 0 |
@@ -1182,6 +1183,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect process.exec(cmd: String, args: List[String]) -> String` — Stdout on exit 0; else err with stderr text.
 - `effect process.output(c: ProcessCommand) -> ProcessStatus` — Runs c to its end: any exit code is ok; err if it cannot start or passes its deadline.
 - `effect process.run(c: ProcessCommand) -> Unit` — Runs c on this terminal (its stdin too, unless c.stdin is set); ok on exit 0, err on any other exit, a signal, a failed start or the deadline.
+- `effect process.run_code(c: ProcessCommand) -> Int` — Runs c on this terminal as run does and answers its exit code: ok(code) for any exit, ok(-1) for a signal; err only if it cannot start or passes its deadline.
 - `effect process.start(c: ProcessCommand) -> ProcessChild` — Starts c in its own process group and returns at once; its output is captured.
 - `effect process.poll(c: ProcessChild) -> Option[Result[ProcessStatus, String]]` — Never blocks: none while c runs, then its outcome (err past its deadline).
 - `effect process.wait(c: ProcessChild) -> ProcessStatus` — Blocks until c ends; its outcome.
@@ -1408,6 +1410,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `testing.assert_none(o: Option[A]) -> Unit` — Fails when o is some.
 - `testing.assert_err(r: Result[A, B]) -> Unit` — Fails when r is ok.
 - `testing.assert_snapshot(actual: String, expected: String) -> Unit` — Fails unless actual == expected; --update-snapshots rewrites.
+
+## toml
+
+[toml.md](toml.md)
+
+- `toml.parse(text: String) -> Result[Value, String]` — The TOML 1.0.0 document `text` as a Value; err names what is wrong, and the line and column.
 
 ## uint16
 

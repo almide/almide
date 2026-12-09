@@ -10,7 +10,7 @@ import fs
 import env
 import process
 import mdmeta
-import toml
+import ledger_toml
 import contracts
 import conformance
 import counts
@@ -88,7 +88,7 @@ effect fn gen_roadmap_readme(root: String) -> String = {
 
 effect fn gen_contracts_readme(root: String) -> String = {
   let header = fs.read_text(root + "/.readme-header.md") ?? ""
-  let tables = toml.parse_tables(fs.read_text(root + "/contracts.toml")!)
+  let tables = ledger_toml.parse_tables(fs.read_text(root + "/contracts.toml")!)
   // The evidence-class vocabulary is READ, not restated: `scripts/lib/contract-classes.txt`
   // is shared with the rt-oracle-registry gate so the two enums cannot drift, and a copy
   // inside the tool that checks them would reintroduce exactly that drift.
@@ -108,7 +108,7 @@ effect fn gen_contracts_readme(root: String) -> String = {
 
 effect fn gen_conformance(root: String) -> String = {
   let header = fs.read_text(root + "/.conformance-header.md") ?? ""
-  let tables = toml.parse_tables(fs.read_text(root + "/contracts.toml")!)
+  let tables = ledger_toml.parse_tables(fs.read_text(root + "/contracts.toml")!)
   let record = counts.load("proofs/ledger-counts.toml")!
   header + conformance.report_body(tables, record)
 }
@@ -362,7 +362,7 @@ test "the roadmap index rendering is byte-identical to the committed docs/roadma
 }
 
 test "the ledger is well-formed under the subset reader — no block shape had to be recovered" {
-  assert_eq(toml.parse_doc(fs.read_text("docs/contracts/contracts.toml")!).problems, [])
+  assert_eq(ledger_toml.parse_doc(fs.read_text("docs/contracts/contracts.toml")!).problems, [])
 }
 
 test "first_divergence names the first differing line, and only that" {

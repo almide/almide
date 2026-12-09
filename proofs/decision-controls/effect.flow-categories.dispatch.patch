@@ -3,12 +3,12 @@
 diff --git a/crates/almide-codegen/src/effect_flow/scan.rs b/crates/almide-codegen/src/effect_flow/scan.rs
 --- a/crates/almide-codegen/src/effect_flow/scan.rs
 +++ b/crates/almide-codegen/src/effect_flow/scan.rs
-@@ -301,7 +301,7 @@ impl Scan<'_, '_> {
-     fn dispatch(&mut self, method: &str, bounds: &[String], vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
-         let label = format!("{} ({})", method, loc(e.span));
+@@ -313,7 +313,7 @@ impl Scan<'_, '_> {
          let mut rets = Vec::new();
--        for c in self.callees.conformers(self.ix, self.table, method, bounds) {
-+        for c in Vec::<Conformer>::new() {
+         let mut by_type = Vec::new();
+         let performer = self.performer;
+-        for (of, c) in self.callees.conformers(self.ix, self.table, method, bounds) {
++        for (of, c) in Vec::<(Option<String>, Conformer)>::new() {
+             let n = self.g.node(Some(label.clone()));
+             self.performer = n;
              match c {
-                 Conformer::Scanned { f, stdlib } => {
-                     if let Some((m, func)) = stdlib {

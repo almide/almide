@@ -5,13 +5,13 @@
 // implementations that find the same problems in a different sequence are not byte-identical,
 // and a CI log diff is how a regression in this gate would first be noticed.
 //
-// The checks themselves live next door as pure rules over `toml.Table` — [ledger_schema.almd]
+// The checks themselves live next door as pure rules over `ledger_toml.Table` — [ledger_schema.almd]
 // (per-contract schema, evidence shape, the active-evidence floor), [ledger_coverage.almd]
 // (id contiguity, the flagged ratchet, retired cited paths), [ledger_speckey.almd] (both
 // spec-key directions, the freshness messages), [contract_audit.almd] (link symmetry). This
 // module is the I/O and the sequencing, nothing else.
 import fs
-import toml
+import ledger_toml
 import contract_audit
 import ledger_schema
 import ledger_coverage
@@ -33,12 +33,12 @@ effect fn read_lines_of(path: String) -> List[String] = string.split(fs.read_tex
 effect fn fixture_files(dir: String) -> List[String] = (fs.list_dir(dir) ?? []) |> list.filter((n) => string.ends_with(n, ".almd")) |> list.sort |> list.map((n) => dir + "/" + n)
 
 // (e) schema, per contract, in ledger order.
-effect fn schema_pass(doc_dir: String, tables: List[toml.Table]) -> List[String] = {
+effect fn schema_pass(doc_dir: String, tables: List[ledger_toml.Table]) -> List[String] = {
   var out: List[String] = []
   for t in tables {
-    if toml.table_get(t, "id") == "" then ()
+    if ledger_toml.table_get(t, "id") == "" then ()
     else {
-      let doc = toml.table_get(t, "doc")
+      let doc = ledger_toml.table_get(t, "doc")
       let exists = if doc == "" then true else fs.exists(doc_dir + "/" + doc)
       out = out + ledger_schema.schema_errors(t, exists)
     }
@@ -47,17 +47,17 @@ effect fn schema_pass(doc_dir: String, tables: List[toml.Table]) -> List[String]
 }
 
 // (a) evidence exists + class/fuzz-n shape + the named-unit grep.
-effect fn evidence_pass(classes: List[String], tables: List[toml.Table]) -> List[String] = {
+effect fn evidence_pass(classes: List[String], tables: List[ledger_toml.Table]) -> List[String] = {
   var out: List[String] = []
   for t in tables {
-    let id = toml.table_get(t, "id")
+    let id = ledger_toml.table_get(t, "id")
     if id == "" then ()
     else {
       for item in t.array_items {
-        let path = toml.inline_get(item, "path")
-        let cls = toml.inline_get(item, "class")
-        let name = toml.inline_get(item, "name")
-        let n = toml.inline_num(item, "n")
+        let path = ledger_toml.inline_get(item, "path")
+        let cls = ledger_toml.inline_get(item, "class")
+        let name = ledger_toml.inline_get(item, "name")
+        let n = ledger_toml.inline_num(item, "n")
         out = out + ledger_schema.evidence_shape_errors(
           classes,
           id,
@@ -87,13 +87,13 @@ effect fn evidence_pass(classes: List[String], tables: List[toml.Table]) -> List
 }
 
 // (b) the active-evidence floor.
-fn floor_pass(classes: List[String], tables: List[toml.Table], fixture_rank: Int) -> List[String] = {
-  tables |> list.filter((t) => toml.table_get(t, "id") != "") |> list.flat_map((t) => {
-    let ranks = t.array_items |> list.map((it) => ledger_schema.rank_of(classes, toml.inline_get(it, "class")))
+fn floor_pass(classes: List[String], tables: List[ledger_toml.Table], fixture_rank: Int) -> List[String] = {
+  tables |> list.filter((t) => ledger_toml.table_get(t, "id") != "") |> list.flat_map((t) => {
+    let ranks = t.array_items |> list.map((it) => ledger_schema.rank_of(classes, ledger_toml.inline_get(it, "class")))
     let best = ranks |> list.fold(-1, (a, b) => if b > a then b else a)
     ledger_schema.active_floor_error(
-      toml.table_get(t, "id"),
-      toml.table_get(t, "status"),
+      ledger_toml.table_get(t, "id"),
+      ledger_toml.table_get(t, "status"),
       best,
       fixture_rank,
     )
@@ -114,9 +114,9 @@ fn basename_of(path: String) -> String = {
   list.get(parts, list.len(parts) - 1) ?? path
 }
 
-fn forward_edges(fixture_dir: String, tables: List[toml.Table]) -> List[String] = tables |> list.flat_map((t) => {
-  let id = toml.table_get(t, "id")
-  t.array_items |> list.map((it) => toml.inline_get(it, "path")) |> list.filter((p) => string.starts_with(p, fixture_dir + "/") and string.ends_with(p, ".almd")) |> list.map((p) => edge(id, basename_of(p)))
+fn forward_edges(fixture_dir: String, tables: List[ledger_toml.Table]) -> List[String] = tables |> list.flat_map((t) => {
+  let id = ledger_toml.table_get(t, "id")
+  t.array_items |> list.map((it) => ledger_toml.inline_get(it, "path")) |> list.filter((p) => string.starts_with(p, fixture_dir + "/") and string.ends_with(p, ".almd")) |> list.map((p) => edge(id, basename_of(p)))
 }) |> list.unique |> list.sort
 
 // A fixture with NO header and a fixture with a MALFORMED one are different findings: the
@@ -148,7 +148,7 @@ fn only_reverse_error(e: String) -> String = {
   base + " declares " + id + " but " + id + " does not list " + base + " as evidence (link must be symmetric)"
 }
 
-effect fn symmetry_pass(fixture_dir: String, fixtures: List[String], tables: List[toml.Table], ids: List[String]) -> (List[String], Int) = {
+effect fn symmetry_pass(fixture_dir: String, fixtures: List[String], tables: List[ledger_toml.Table], ids: List[String]) -> (List[String], Int) = {
   var with_header = 0
   var errs: List[String] = []
   var rev: List[String] = []
@@ -175,8 +175,8 @@ effect fn symmetry_pass(fixture_dir: String, fixtures: List[String], tables: Lis
   (errs + only_fwd + only_rev, with_header)
 }
 
-fn histogram(classes: List[String], tables: List[toml.Table]) -> List[String] = {
-  let all = tables |> list.flat_map((t) => t.array_items |> list.map((it) => toml.inline_get(it, "class")))
+fn histogram(classes: List[String], tables: List[ledger_toml.Table]) -> List[String] = {
+  let all = tables |> list.flat_map((t) => t.array_items |> list.map((it) => ledger_toml.inline_get(it, "class")))
   classes |> list.map((c) => ledger_coverage.histogram_line(c, all |> list.filter((x) => x == c) |> list.len))
 }
 
@@ -226,15 +226,15 @@ effect fn freshness_pass() -> List[String] = {
 effect fn run(root: String) -> Gate = {
   let classes = contracts.parse_classes(fs.read_text("scripts/lib/contract-classes.txt") ?? "")
   let fixture_rank = ledger_schema.rank_of(classes, "fixture")
-  let doc = toml.parse_doc(fs.read_text(root + "/contracts.toml") ?? "")
+  let doc = ledger_toml.parse_doc(fs.read_text(root + "/contracts.toml") ?? "")
   let tables = doc.tables
   // The document's own shape first (#1843): a block the reader had to RECOVER — an array
   // missing its `]`, a header-less contract pasted into another — is an error here, not a
   // fold. The bash has no counterpart (its awk recovers silently), so on a well-formed ledger
   // the output stays byte-identical; on a damaged one this is the only voice.
   let d_errs = doc.problems |> list.map((p) => root + "/contracts.toml " + p)
-  let real = tables |> list.filter((t) => toml.table_get(t, "id") != "")
-  let ids = real |> list.map((t) => toml.table_get(t, "id"))
+  let real = tables |> list.filter((t) => ledger_toml.table_get(t, "id") != "")
+  let ids = real |> list.map((t) => ledger_toml.table_get(t, "id"))
   let fixture_dir = "spec/wasm_cross"
   let fixtures = fixture_files(fixture_dir)!
   // (e) schema, then duplicate ids — the bash checks the shape per contract first, so a
@@ -295,9 +295,9 @@ effect fn cited_pass(root: String, fixtures: List[String]) -> List[String] = {
 effect fn scan_cited(path: String) -> List[String] = string.split(fs.read_text(path) ?? "", "\n") |> list.flat_map((l) => ledger_coverage.cited_paths_in(l, 0, []))
 
 // Both spec-key directions, returning (errors, informational lines).
-effect fn speckey_pass(real: List[toml.Table]) -> (List[String], List[String]) = {
-  let no_key = real |> list.filter((t) => toml.table_get(t, "spec") == "") |> list.map((t) => toml.table_get(t, "id"))
-  let keys = real |> list.map((t) => toml.table_get(t, "spec")) |> ledger_speckey.distinct_sorted
+effect fn speckey_pass(real: List[ledger_toml.Table]) -> (List[String], List[String]) = {
+  let no_key = real |> list.filter((t) => ledger_toml.table_get(t, "spec") == "") |> list.map((t) => ledger_toml.table_get(t, "id"))
+  let keys = real |> list.map((t) => ledger_toml.table_get(t, "spec")) |> ledger_speckey.distinct_sorted
   var heads: List[String] = []
   for f in (fs.walk("docs/specs/als") ?? []) |> list.filter((f) => string.ends_with(f, ".md")) |> list.sort {
     heads = heads + (string.split(fs.read_text(f) ?? "", "\n") |> list.map((l) => ledger_speckey.section_of_heading(l)))
@@ -341,9 +341,9 @@ test "the two asymmetries carry different messages, naming the side that is lyin
 test "only wasm_cross fixture evidence makes a forward edge" {
   // A contract may cite a `tests/*.rs` unit; that is evidence, not a fixture link, and
   // counting it would demand a `// @contract:` header in a Rust file.
-  let t = toml.Table {
+  let t = ledger_toml.Table {
     scalars: [
-      toml.Pair { key: "id", value: "C-001" }
+      ledger_toml.Pair { key: "id", value: "C-001" }
     ],
     array_key: "evidence",
     array_items: [
@@ -369,9 +369,9 @@ test "the histogram walks the class file's order, including classes with zero ev
   // A class with no evidence still prints its row — dropping it would make the histogram a
   // list of what happens to exist rather than a report against the vocabulary.
   let classes = ["doc-only", "fixture", "lean"]
-  let t = toml.Table {
+  let t = ledger_toml.Table {
     scalars: [
-      toml.Pair { key: "id", value: "C-001" }
+      ledger_toml.Pair { key: "id", value: "C-001" }
     ],
     array_key: "evidence",
     array_items: ["{ path = \"a\", class = \"fixture\" }", "{ path = \"b\", class = \"fixture\" }"],
@@ -384,10 +384,10 @@ test "the histogram walks the class file's order, including classes with zero ev
 
 test "the active floor reads the MAX rank across a contract's evidence, not the first" {
   let classes = ["doc-only", "by-construction", "fixture", "fuzz"]
-  let weak = toml.Table {
+  let weak = ledger_toml.Table {
     scalars: [
-      toml.Pair { key: "id", value: "C-001" },
-      toml.Pair { key: "status", value: "active" }
+      ledger_toml.Pair { key: "id", value: "C-001" },
+      ledger_toml.Pair { key: "status", value: "active" }
     ],
     array_key: "evidence",
     array_items: [
@@ -396,10 +396,10 @@ test "the active floor reads the MAX rank across a contract's evidence, not the 
   }
   // A contract whose FIRST evidence is weak but which also carries a fixture is fine — taking
   // the first would fail contracts that are properly certified.
-  let mixed = toml.Table {
+  let mixed = ledger_toml.Table {
     scalars: [
-      toml.Pair { key: "id", value: "C-002" },
-      toml.Pair { key: "status", value: "active" }
+      ledger_toml.Pair { key: "id", value: "C-002" },
+      ledger_toml.Pair { key: "status", value: "active" }
     ],
     array_key: "evidence",
     array_items: [

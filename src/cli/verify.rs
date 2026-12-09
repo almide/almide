@@ -87,10 +87,16 @@ fn delegate(verifier: &Path, args: &[String]) -> i32 {
 /// read joins the list ([`super::place_guard::wasm_judge_grants`]): it is the
 /// compiler's code, as the test runner is, and the program's own calls were
 /// already held to the manifest by the front gate. Read after the build, on
-/// the thread that lowered the program.
+/// the thread that lowered the program. A manifest whose table is not
+/// enforced (no `[permissions]` table, #5099) gives no allow, as no manifest
+/// does: the front gate only warned, so the caps witness may not refuse
+/// what it let through (#5119).
 fn manifest_allow(file: &str) -> Option<Vec<String>> {
     // #4829: a manifest that does not parse is refused, never "no allow".
     let proj = crate::project::permissions_project_for(file)?;
+    if !super::permissions_enforced(&proj) {
+        return None;
+    }
     let mut allow = proj.permissions;
     if super::run_kind_of_entry(file) == super::RunKind::Tests {
         allow.extend(proj.test_allow.unwrap_or_default());

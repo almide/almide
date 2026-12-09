@@ -72,6 +72,7 @@ const MODULE_DESCRIPTIONS: &[(&str, &str)] = &[
     ("env", "environment variables"),
     ("map", "hash map operations"),
     ("json", "JSON parsing and querying"),
+    ("toml", "TOML documents read into a Value"),
     ("wasm", "what a WebAssembly binary is, read without compiling it"),
     ("http", "HTTP client"),
     ("process", "process execution"),

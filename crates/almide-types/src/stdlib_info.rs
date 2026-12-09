@@ -14,6 +14,9 @@ pub const STDLIB_MODULES: &[&str] = &[
     "secret",
     // Cross-request state (ADR-0020 §4). Never auto-imported: `import kv`.
     "kv",
+    // TOML documents read into a Value (#5124). Never auto-imported:
+    // `import toml`, as for `json`.
+    "toml",
     // What a WebAssembly binary is, read without compiling it (#5125).
     // Never auto-imported: `import wasm`.
     "wasm",
@@ -47,6 +50,8 @@ pub const BUNDLED_MODULES: &[&str] = &[
     // Cross-request state for `http.serve` handlers (ADR-0020 §4, #2699).
     // Never auto-imported: `kv` is a common local name.
     "kv",
+    // TOML documents read into a Value (#5124). Never auto-imported.
+    "toml",
     // What a WebAssembly binary is (#5125). Never auto-imported.
     "wasm",
     "int8", "int16", "int32", "int64",
@@ -413,6 +418,7 @@ fn bundled_source_io(name: &str) -> Option<&'static str> {
         "http" => Some(crate::embedded::SRC_HTTP),
         "html" => Some(crate::embedded::SRC_HTML),
         "json" => Some(crate::embedded::SRC_JSON),
+        "toml" => Some(crate::embedded::SRC_TOML),
         "wasm" => Some(crate::embedded::SRC_WASM),
         "matrix" => Some(crate::embedded::SRC_MATRIX),
         "math" => Some(crate::embedded::SRC_MATH),
@@ -826,7 +832,8 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_kv___commit"));
         assert!(!super::is_ordered_stdlib_fn("kv", "store"));
         assert!(!super::is_ordered_stdlib_fn("kv", "limits"));
-        assert_eq!(t.len(), 50, "{t:?}");
+        assert!(super::is_ordered_stdlib_fn("process", "run_code"));
+        assert_eq!(t.len(), 51, "{t:?}");
     }
 
     #[test]

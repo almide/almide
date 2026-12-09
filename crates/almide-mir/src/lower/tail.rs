@@ -212,7 +212,8 @@ impl LowerCtx {
             let list = match &object.kind {
                 IrExprKind::Var { id } if is_heap_ty(&object.ty) => {
                     let v = self.value_or_global(*id).ok()?;
-                    if !self.materialized_lists.contains(&v) && !self.param_values.contains(&v) {
+                    let slot = crate::native_inout::is_lowering_inout_var(*id);
+                    if !slot && !self.materialized_lists.contains(&v) && !self.param_values.contains(&v) {
                         return None;
                     }
                     v

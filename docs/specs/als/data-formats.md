@@ -97,6 +97,18 @@ RawPtr / 線形メモリのバイト移動はバイト値をそのまま写す�
 実測。全 Int 域の無切り詰め規範は存在しない)。
 Contracts: C-062, C-090。
 
+## ALS-D8 TOML 文書の読み込み
+
+`toml.parse` は TOML 1.0.0 の文書を `Value` として読み、すべての脚で同じ
+`Value` か同じ err を返す。表はオブジェクト（キーは文書の順）、配列は配列、
+4 種類の文字列は文字列、整数は Int、浮動小数点は Float、真偽値は Bool、
+日時 4 種類は RFC 3339 の書き方の文字列（日付と時刻の間は `T`、`Z` は大文字）。
+TOML 1.0.0 が認めない文書（表の二重定義、作られ方と違う方法での表への追加、
+範囲外の整数や日付、不正なエスケープ）は `toml: <内容> at line L, column C` の
+err になり、部分的な `Value` は返さない（`spec/wasm_cross/toml_parse_document.almd`、
+`spec/stdlib/toml_test.almd`）。
+Contracts: C-486。
+
 ## ALS-D9 WebAssembly バイナリの表面の読み取り
 
 `wasm.surface` は WebAssembly のバイナリをコンパイルせずに読み、すべての脚で

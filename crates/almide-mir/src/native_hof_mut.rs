@@ -52,6 +52,9 @@ fn mutable_runtime_arg(code: &str, got: NTy) -> Option<String> {
 }
 
 fn mutable_place_arg(a: &CallArg, code: &str, got: NTy, tys: &BTreeMap<ValueId, NTy>) -> Option<String> {
+    if matches!(a, CallArg::Handle(v) if crate::native_inout::is_rendering_inout(*v)) && matches!(got, NTy::Str | NTy::Vec | NTy::VecStr | NTy::Rec(_)) {
+        return Some(format!("&mut *{code}"));
+    }
     if let Some(arg) = mutable_runtime_arg(code, got) { return Some(arg); }
     // A projected field is a read-only view, but the declared mutator lends
     // the actual field of its owned parent. Never mutate a cloned view.
