@@ -183,6 +183,7 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_test_abort_site_run",
     "almide_rt_test_abort_site_selected",
     "almide_rt_uuid___v7_stamp",
+    "almide_rt_wasmhost___os_run",
 ];
 
 /// `hosts_ok`: every host id names a function of `native_host_calls`, the
@@ -252,7 +253,7 @@ mod tests {
         assert!(c(b"||| 30 31\nid"));
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38 43 49\nid"));
-        assert!(c(b"||| 50 76 119\nid"));
-        assert!(!c(b"||| 120\nid"));
+        assert!(c(b"||| 50 76 120\nid"));
+        assert!(!c(b"||| 121\nid"));
     }
 }

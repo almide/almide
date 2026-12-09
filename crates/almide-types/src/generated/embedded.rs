@@ -46812,6 +46812,68 @@ fn __vu_refold(v: Value) -> Value = {
   else value.object(list.range(0, n) |> list.map((i) => __vu_pair(v, i)))
 }
 "#;
+pub const SRC_WASMHOST: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// A directory of this machine that a guest sees at `guest`; readonly keeps the guest from changing anything in it.
+type GuestDir = { host: String, guest: String, readonly: Bool = false }
+
+/// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory, no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
+type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[GuestDir] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0 }
+
+/// How a guest's run ended: its own exit code, its deadline, its fuel used up, or a trap and what it says.
+type GuestEnd = | Exited(Int) | PastDeadline | OutOfFuel | Trapped(String)
+
+/// A finished run: how it ended, and what the guest wrote when the command captured it (empty otherwise).
+type GuestRun = { ended: GuestEnd, stdout: Bytes, stderr: Bytes }
+
+/// Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
+@ordered
+effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
+  let (kind, code, said, written, warned) = wasmhost.__os_run(
+    wasm,
+    c.args,
+    c.env |> list.map((pair) => pair.0),
+    c.env |> list.map((pair) => pair.1),
+    c.inherit_stdin,
+    c.stdin != none,
+    c.stdin ?? bytes.new(),
+    c.capture,
+    c.dirs |> list.map((d) => d.host),
+    c.dirs |> list.map((d) => d.guest),
+    c.dirs |> list.map((d) => d.readonly),
+    c.memory_bytes,
+    c.fuel,
+    c.timeout_ms,
+  )!
+  let ended: GuestEnd = match kind {
+    0 => Exited(code),
+    1 => PastDeadline,
+    2 => OutOfFuel,
+    _ => Trapped(said),
+  }
+  ok(GuestRun { ended: ended, stdout: written, stderr: warned })
+}
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_run")
+@category("Wasm")
+local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = _
+"#;
 pub const SRC_ZLIB: &str = r#"
 
 
@@ -48068,6 +48130,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "value" => Some(SRC_VALUE),
         "value_core" => Some(SRC_VALUE_CORE),
         "value_utils" => Some(SRC_VALUE_UTILS),
+        "wasmhost" => Some(SRC_WASMHOST),
         "zlib" => Some(SRC_ZLIB),
         "zlib_deflate" => Some(SRC_ZLIB_DEFLATE),
         "zlib_inflate" => Some(SRC_ZLIB_INFLATE),

@@ -685,3 +685,14 @@ class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
 issue = "#4308"
+
+[[unavailable]]
+fn = "wasmhost.run"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "running a WebAssembly guest needs a wasm engine in the program, and a guest cannot carry one: wasmhost is native only by design (ADR-0043), the native runtime running the guest on the wasmtime the toolchain embeds"
+reason-structural = "a guest cannot host a guest: wasmhost runs on the native target only (ADR-0043)"
+reason-stock-p1 = "a guest cannot host a guest: wasmhost runs on the native target only (ADR-0043)"
+reason-embedded = "a guest cannot host a guest: wasmhost runs on the native target only (ADR-0043)"
+alt = "build the program for native (`almide build` / `almide run`), which runs the guest on the embedded wasmtime"
+issue = "#5135"

@@ -90,6 +90,11 @@ pub mod cap {
     /// The key-value stores of `kv` (ops 152..=157, ADR-0020 §4): state that
     /// outlives a request. `almide_mir::Capability::Kv` has this id.
     pub const KV: u32 = 13;
+    /// Running a WebAssembly guest with `wasmhost` (ADR-0043). No host op
+    /// carries it, since the wasm target refuses the module; a manifest that
+    /// grants `Wasm` bounds it all the same. `almide_mir::Capability::Wasm`
+    /// has this id.
+    pub const WASM: u32 = 14;
 }
 
 /// A host operation the projector cannot name: no function declares it, so
@@ -100,7 +105,7 @@ pub mod cap {
 pub const SENTINEL: u32 = 9;
 
 /// What an `effect fn` declares: every modeled capability.
-const EFFECT_BOUND: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, cap::PROC, cap::FOREIGN_EFFECT, cap::PARAMETRIC, cap::KV];
+const EFFECT_BOUND: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, cap::PROC, cap::FOREIGN_EFFECT, cap::PARAMETRIC, cap::KV, cap::WASM];
 /// What a plain `fn` declares: the console output. `println` is admitted in
 /// any function (ADR-0022: a plain `fn` writes and aborts, never reads).
 /// Stdin, files, the clock, entropy, the environment, the network and an
@@ -471,6 +476,7 @@ pub fn manifest_bound(allow: &[String]) -> BTreeSet<u32> {
             Effect::Rand => Some(ENTROPY),
             Effect::NetFetch | Effect::NetListen => Some(NET),
             Effect::Kv => Some(KV),
+            Effect::Wasm => Some(WASM),
             Effect::Fan | Effect::Abort => None,
         })
         .collect()

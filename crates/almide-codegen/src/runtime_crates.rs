@@ -29,6 +29,22 @@ const TLS_CRATES: &[(&str, &str)] = &[
 pub const RUNTIME_MODULE_CRATES: &[(&str, &[(&str, &str)])] = &[
     ("http", TLS_CRATES),
     ("zlib", &[("flate2", "1"), ("miniz_oxide", "0.8")]),
+    ("wasmhost", WASMHOST_CRATES),
+];
+
+/// The crates the `wasmhost` runtime module (ADR-0043) is written against:
+/// the wasmtime the toolchain embeds (crates/almide-wasm-run, same version
+/// and the features a guest run needs), WASI 0.1 to 0.3 and `wasi:http`, and
+/// the crates the outgoing-request path is written with. wasmtime-wasi-http
+/// is taken without `default-send-request`: a guest's request leaves only as
+/// the program's policy says. sha2 finds a guest compiled before.
+const WASMHOST_CRATES: &[(&str, &str)] = &[
+    ("wasmtime", r#"{ version = "50.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }"#),
+    ("wasmtime-wasi", r#"{ version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"] }"#),
+    ("wasmtime-wasi-http", r#"{ version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }"#),
+    ("tokio", r#"{ version = "1", features = ["rt-multi-thread", "time", "net", "macros"] }"#),
+    ("http", "1"),
+    ("sha2", "0.10"),
 ];
 
 /// The crates.io dependencies (name, Cargo spec) generated Rust `rs_code`
@@ -65,4 +81,23 @@ pub fn runtime_crate_deps(rs_code: &str) -> Vec<(&'static str, &'static str)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// A program that hosts wasm runs it on the wasmtime the toolchain
+    /// embeds (ADR-0043): the `wasmhost` crates name the version
+    /// crates/almide-wasm-run pins, so one security release moves both.
+    #[test]
+    fn wasmhost_links_the_wasmtime_the_toolchain_embeds() {
+        let pinned = include_str!("../../almide-wasm-run/Cargo.toml")
+            .lines()
+            .find_map(|line| line.strip_prefix("wasmtime = { version = \""))
+            .and_then(|rest| rest.split('"').next())
+            .expect("crates/almide-wasm-run pins wasmtime");
+        for name in ["wasmtime", "wasmtime-wasi", "wasmtime-wasi-http"] {
+            let spec = super::WASMHOST_CRATES.iter().find(|(n, _)| *n == name).map(|(_, spec)| *spec).expect(name);
+            assert!(spec.contains(&format!("version = \"{pinned}\"")), "{name}: {spec} (the toolchain pins {pinned})");
+        }
+    }
 }

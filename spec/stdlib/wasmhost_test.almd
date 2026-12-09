@@ -1,0 +1,29 @@
+// wasm:skip — `wasmhost` is native only: a guest cannot run a guest, and the
+// wasm target refuses the module at check time (E081,
+// proofs/target-availability.toml). spec/native_only/wasmhost_run.almd and
+// tests/wasmhost_run_test.rs cover the rest of the module.
+import hex
+import wasmhost
+
+// A WASI 0.1 command: writes "hello from guest\n" to stdout and exits 3.
+let HELLO = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a21011f004100411036020041044111" + "360200410141004101410810001a410310010b0b17010041100b1168656c6c6f2066726f" + "6d2067756573740a"
+
+// A WASI 0.1 command that loops forever.
+let SPIN = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a0901070003400c000b0b"
+
+test "a guest's exit code and captured stdout come back" {
+  let run = wasmhost.run(hex.decode(HELLO)!, wasmhost.GuestCommand { capture: 1024 })!
+  assert_eq(run.ended, wasmhost.Exited(3))
+  assert_eq(bytes.to_string_lossy(run.stdout), "hello from guest\n")
+  assert_eq(bytes.len(run.stderr), 0)
+}
+
+test "a guest past its deadline is stopped" {
+  let run = wasmhost.run(hex.decode(SPIN)!, wasmhost.GuestCommand { timeout_ms: 20 })!
+  assert_eq(run.ended, wasmhost.PastDeadline)
+}
+
+test "bytes that are not a guest do not start" {
+  let started = wasmhost.run(bytes.from_string("not wasm"), wasmhost.GuestCommand {})
+  assert(result.is_err(started))
+}

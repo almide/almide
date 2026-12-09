@@ -60,6 +60,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [url](#url) | 9 | 1 |
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
+| [wasmhost](#wasmhost) | 1 | 4 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
@@ -1650,6 +1651,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `value.get_path(v: Value, p: Path) -> Option[Value]` — Value at p, or none if a step misses.
 - `value.set_path(v: Value, p: Path, x: Value) -> Result[Value, String]` — v with x at p; missing keys are created, a missed index leaves v as is; err when the result would nest past 1000.
 - `value.remove_path(v: Value, p: Path) -> Value` — v minus the entry at p; unchanged if absent; null for the root.
+
+## wasmhost
+
+[wasmhost.md](wasmhost.md)
+
+- `effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun` — Runs the guest `wasm` to its end under `c`.
 
 ## zlib
 

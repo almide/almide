@@ -23,6 +23,10 @@ pub enum Effect {
     /// The key-value stores of `kv` (ADR-0020 §4): state that outlives a
     /// request. A leaf with no parent, so no other grant implies it.
     Kv,
+    /// Running a WebAssembly guest with `wasmhost` (ADR-0043). A leaf with no
+    /// parent, as `Proc` is: a guest reaches what its program opens to it, so
+    /// no other grant implies it.
+    Wasm,
 }
 
 impl std::fmt::Display for Effect {
@@ -47,11 +51,11 @@ impl Effect {
     /// A foreign body is opaque to inference and no bound can be declared on
     /// it yet (ADR-0027 §5), so `[permissions].allow` passes it only when it
     /// grants every leaf.
-    pub const ALL: [Effect; 15] = [
+    pub const ALL: [Effect; 16] = [
         Effect::FsRead, Effect::FsWrite, Effect::NetFetch, Effect::NetListen,
         Effect::IoStdin, Effect::IoStdout, Effect::IoStderr, Effect::EnvRead,
         Effect::EnvWrite, Effect::Proc, Effect::Time, Effect::Rand, Effect::Fan,
-        Effect::Abort, Effect::Kv,
+        Effect::Abort, Effect::Kv, Effect::Wasm,
     ];
 
     /// The leaf's name as `[permissions].allow`, `--effects` and diagnostics
@@ -74,6 +78,7 @@ impl Effect {
             Effect::Fan => "Fan",
             Effect::Abort => "Abort",
             Effect::Kv => "KV",
+            Effect::Wasm => "Wasm",
         }
     }
 
@@ -199,6 +204,8 @@ pub const STDLIB_MODULE_EFFECTS: &[(&str, ModuleEffects)] = &[
     // The key-value stores: every `effect fn` reads or writes one. `kv.store`
     // only names a store, so it is a plain fn and reaches nothing.
     ("kv", ModuleEffects::EffectFns(&[Effect::Kv])),
+    // Running a WebAssembly guest (ADR-0043); the types are plain data.
+    ("wasmhost", ModuleEffects::EffectFns(&[Effect::Wasm])),
     // `fan` is a language form, not a stdlib module; `fan.map` and friends
     // lower to Module calls on it.
     ("fan", ModuleEffects::All(&[Effect::Fan])),

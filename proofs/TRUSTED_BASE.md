@@ -40,7 +40,7 @@ but not listed fails, and so does a version listed but no longer used.
 | rustc (Ferrocene) | **1.95.0** | builds the generated Rust of the run-manifest corpus with stock rustc at the recorded Ferrocene upstream pin (#573) | compatibility evidence only; the qualified Ferrocene binary is not used by this lane |
 | rustc (stable, perf) | **1.99.1** (`RUST_STABLE_TOOLCHAIN`) | builds the handwritten-Rust side of the perf ratio in `perf-ratchet` and `perf-profile-arm`; nothing shipped is built with it | the ratio gates themselves; pinning it keeps their baseline still |
 | rustc nightly | **nightly-2026-08-01**, **nightly-2025-06-01** | coverage instrumentation (branch coverage, MC/DC) and Miri over `almide-str`; nothing shipped is built with them | — |
-| wasmtime (embedded crate) | **50.0.1** | `almide run` / `almide test` on wasm, the fan workers | the stock CLI runs below |
+| wasmtime (embedded crate) | **50.0.1** | `almide run` / `almide test` on wasm, the fan workers; linked into a native program that uses `wasmhost` (ADR-0043), with wasmtime-wasi and wasmtime-wasi-http of the same version | the stock CLI runs below |
 | wasmtime (stock CLI in CI) | **50.0.1** | runs built `.wasm` artifacts in the CI gates, one version everywhere | the runtime `tests/wasm_vm_parity_test.rs` (REQ-VM-9) compares `almide-wasm-vm` against |
 | almide-wasm-vm | this tree | a second, independent wasm interpreter (standard library only, no `unsafe`) for the Critical-profile surface | REQ-VM-9: every `spec/wasm_cross` fixture inside its five WASI imports runs equal to the stock runtime, and to native when it passes `--profile critical` |
 | OS, libc, CPU | the CI runners' and the user's | everything | accepted, not checked |
@@ -106,7 +106,8 @@ changes a trusted component, so before it lands:
    two versions. Write in the PR which of them the generated Rust or the
    emitted wasm can reach. The generated Rust keeps its `unsafe` to
    `runtime/rs` and two compiler-emitted preludes (the region arena and the
-   SIGPIPE setup, #4007), so a soundness bug in safe-Rust checking is the
+   SIGPIPE setup, #4007), and to wasmtime itself in a program that uses
+   `wasmhost`, so a soundness bug in safe-Rust checking is the
    case that matters most.
 2. Run the cross-target corpus and REQ-VM-9 on the new version. A difference
    is a finding, not noise.

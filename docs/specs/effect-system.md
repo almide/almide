@@ -566,6 +566,7 @@ Tests: `tests/review_rulings_test.rs` (`a_parent_name_is_refused_even_when_every
 | — | `Fan` | `fan` |
 | — | `Abort` | `panic`, a failing `assert*`, `process.exit` (`panic` and a failing assert also write `IO.stderr`) |
 | — | `KV` | `kv`: every operation on a store (`get`, `set`, `delete`, `take`, `update` and their `_secret` twins, and `incr`). Naming a store (`kv.store`, `kv.secrets`, the `_with_limits` forms, `kv.limits`) carries none. No parent grants it: a store outlives the request that wrote it (ADR-0040) |
+| — | `Wasm` | `wasmhost.run`: running a WebAssembly guest (ADR-0043). No parent grants it, and it grants nothing else: a guest reaches what its command opens to it |
 
 A module's row in `STDLIB_MODULE_EFFECTS` (`crates/almide-ir/src/effect.rs`)
 is its default; a function whose operation differs declares its own leaves on
@@ -576,7 +577,7 @@ and an `effect fn` of a classified module with no category.
 
 `path`, `url`, `json`, `regex`, `zlib`, the collections and numerics carry
 none. A call to an **`@extern` fn is every leaf** (⊤, #3245): its body is
-foreign, so it passes `[permissions]` only when `allow` grants all fifteen.
+foreign, so it passes `[permissions]` only when `allow` grants all sixteen.
 An **`@inline_rust` fn outside the stdlib is every leaf too** (#4100): the
 native build splices its Rust template in place of the Almide body, so the
 body inference reads is not the code that runs. The stdlib's own templates
@@ -598,7 +599,7 @@ table's gate is the `classification_gate` module in `crates/almide-ir/src/effect
 
 ### Unknown names
 
-`allow` reads the four parents and the fifteen leaves; a parent is read so that
+`allow` reads the four parents and the sixteen leaves; a parent is read so that
 the judgment can name it and propose its leaves (above). Any other
 name, including a different case (`io`), is an error on the manifest line that
 writes it, before any command runs (#3247):
