@@ -36,7 +36,7 @@
 | [ALS-C10](./collections.md#als-c10-空コレクションの型要件（静的規範）) | 空コレクションの型要件（静的規範） | C-052, C-058, C-277 |
 | [ALS-C11](./collections.md#als-c11-コレクションのキー等価) | コレクションのキー等価 | C-466 |
 
-## data-formats.md — 7 section(s)
+## data-formats.md — 9 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -47,6 +47,8 @@
 | [ALS-D5](./data-formats.md#als-d5-半精度浮動小数のデコード) | 半精度浮動小数のデコード | C-037 |
 | [ALS-D6](./data-formats.md#als-d6-codec-と-json-デコード) | Codec と JSON デコード | C-084, C-085, C-095, C-098, C-103, C-209, C-211, C-216, C-217, C-357, C-427, C-428, C-429, C-435 |
 | [ALS-D7](./data-formats.md#als-d7-バイト列ブリッジ) | バイト列ブリッジ | C-062, C-090, C-376, C-446, C-451, C-452, C-453, C-454, C-461 |
+| [ALS-D8](./data-formats.md#als-d8-toml-文書の読み込み) | TOML 文書の読み込み | C-486 |
+| [ALS-D9](./data-formats.md#als-d9-webassembly-バイナリの表面の読み取り) | WebAssembly バイナリの表面の読み取り | C-487 |
 
 ## deterministic-time.md — 5 section(s)
 
@@ -171,7 +173,7 @@
 | [ALS-S5](./strings.md#als-s5-split-の区切り規範) | split の区切り規範 | C-050 |
 | [ALS-S6](./strings.md#als-s6-規模不変性) | 規模不変性 | C-074 |
 
-## text-and-numbers.md — 31 section(s)
+## text-and-numbers.md — 32 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -206,5 +208,6 @@
 | [ALS-T29](./text-and-numbers.md#als-t29-float32-の表示) | Float32 の表示 | C-372 |
 | [ALS-T30](./text-and-numbers.md#als-t30-testingassert_aborts-—-子で走る-abort-表明) | testing.assert_aborts — 子で走る abort 表明 | C-384 |
 | [ALS-T31](./text-and-numbers.md#als-t31-hmac-と定数時間比較) | HMAC と定数時間比較 | C-422, C-423 |
+| [ALS-T32](./text-and-numbers.md#als-t32-ip-アドレスの範囲) | IP アドレスの範囲 | C-489 |
 
-154 sections across 11 chapters.
+157 sections across 11 chapters.

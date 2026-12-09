@@ -6523,3 +6523,13 @@ evidence  = [
   { path = "spec/wasm_cross/wasm_surface_binaries.almd", class = "fixture" },
   { path = "spec/stdlib/wasm_test.almd", class = "fixture" },
 ]
+[[contract]]
+id        = "C-489"
+spec      = "ALS-T32"
+title     = "net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg"
+statement = "ALS-T32 (almide/almide#5131): `net.parse_range(s)` reads an address as `net.parse_ip` does, `/`, and a decimal prefix length (0..=32 for IPv4, 0..=128 for IPv6, no leading zero) into `IpRange { addr, bits }`; a bit set after the prefix, a missing prefix length, a text that is not an address, and a length out of range or not decimal are each an err that starts `net.parse_range:` and quotes `s`, never a range rounded down. `net.range_holds(r, ip)` is true exactly when the first `r.bits` bits of `ip` are those of `r.addr`: a zero-bit range holds every address of its family and a full-width range only its address. An IPv4 address and its IPv4-mapped IPv6 form (`::ffff:a.b.c.d`) are the same address both ways (`10.0.0.0/8` holds `::ffff:10.0.0.1`, `::ffff:0:0/96` holds `10.0.0.1`), and no other IPv6 address is in an IPv4 range; a hand-built `bits` below 0 or past the width reads as the nearer end. `net.range_to_string(r)` is `net.ip_to_string(r.addr)`, `/` and `r.bits`, which `net.parse_range` reads back, and `net.canonical(ip)` turns an IPv4-mapped address into its IPv4 address and keeps every other address. All four are pure and answer the same on native and wasm. Evidence: spec/stdlib/net_range_test.almd pins the zero-bit and full-width ranges, IPv4 and IPv6 mixed, the IPv4-mapped cases and every refusal on both legs."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/net_range_test.almd", class = "fixture" },
+]
