@@ -56,3 +56,27 @@ choice (compact imports, component names with options).
 The nesting of components is walked with a list of section ends rather than
 by recursion, so a deeply nested binary uses memory in proportion to its
 depth and does not run out of stack.
+
+<!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
+
+## Signature index (1 functions)
+
+```
+// The surface of the WebAssembly binary `b`; err says what is wrong and at which byte.
+// @since unreleased
+wasm.surface(b: Bytes) -> Result[WasmSurface, String]
+```
+
+## Type index (2 types)
+
+```
+// One memory a binary defines: 64-bit or 32-bit, shared or not, its least and greatest size in pages.
+// @since unreleased
+type wasm.WasmMemory = { memory64: Bool, shared: Bool, min: Int, max: Option[Int] }
+
+// What a binary is: `kind` is "module" or "component"; the outer imports and exports; every memory it defines.
+// @since unreleased
+type wasm.WasmSurface = { kind: String, imports: List[String], exports: List[String], memories: List[WasmMemory] }
+```
+
+<!-- END GENERATED SIGNATURE INDEX -->

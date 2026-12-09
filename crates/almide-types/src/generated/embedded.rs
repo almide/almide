@@ -45766,6 +45766,488 @@ fn __vu_refold(v: Value) -> Value = {
   else value.object(list.range(0, n) |> list.map((i) => __vu_pair(v, i)))
 }
 "#;
+pub const SRC_WASM: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/// One memory a binary defines: 64-bit or 32-bit, shared or not, its least and greatest size in pages.
+type WasmMemory = { memory64: Bool, shared: Bool, min: Int, max: Int? }
+
+/// What a binary is: `kind` is "module" or "component"; the outer imports and exports; every memory it defines.
+type WasmSurface = { kind: String, imports: List[String], exports: List[String], memories: List[WasmMemory] }
+
+/// The surface of the WebAssembly binary `b`; err says what is wrong and at which byte.
+fn surface(b: Bytes) -> Result[WasmSurface, String] = {
+  let n = bytes.len(b)
+  let top = __wb_header(b, 0)!
+  var imports: List[String] = []
+  var exports: List[String] = []
+  var memories: List[WasmMemory] = []
+
+  var ends: List[Int] = [n]
+  var layers: List[Bool] = [top]
+
+  var ranks: List[Int] = [0]
+  var p = 8
+  var failure = ""
+  while failure == "" and list.len(ends) > 0 {
+    let end = list.last(ends) ?? n
+    let component = list.last(layers) ?? false
+    let outer = list.len(ends) == 1
+    if p == end then {
+      ends = list.take(ends, list.len(ends) - 1)
+      layers = list.take(layers, list.len(layers) - 1)
+      ranks = list.take(ranks, list.len(ranks) - 1)
+    } else if p > end then {
+      failure = __wb_err(p, "a section runs past the end of its layer")
+    } else match __wb_section(b, p, end) {
+      err(e) => {
+        failure = e
+      },
+      ok((id, body, next)) => {
+        let rank = __wb_rank(id, component)
+        let last = list.last(ranks) ?? 0
+        if id >= 128 then {
+          failure = __wb_err(p, "a malformed section id ${int.to_string(id)}")
+        } else if rank < 0 then {
+          p = next
+        } else if not component and id != 0 and rank <= last then {
+          failure = __wb_err(p, "section ${int.to_string(id)} out of order")
+        } else if component and (id == 1 or id == 4) then match __wb_header(b, body) {
+          ok(inner) => {
+            if inner != (id == 4) then {
+              failure = __wb_err(
+                body,
+                if id == 4 then "a component section that holds a core module"
+                else "a core module section that holds a component",
+              )
+            } else {
+              ends = ends + [next]
+              layers = layers + [inner]
+              ranks = ranks + [0]
+              p = body + 8
+            }
+          },
+          err(e) => {
+            failure = e
+          },
+        } else {
+          let read = if not component and id == 5 then __wb_memories(b, body, next)
+          else if outer and not component and id == 2 then __wb_core_imports(b, body, next)
+          else if outer and not component and id == 7 then __wb_core_exports(b, body, next)
+          else if outer and component and id == 10 then __wb_component_imports(b, body, next)
+          else if outer and component and id == 11 then __wb_component_exports(b, body, next)
+          else ok(__wb_nothing())
+          match read {
+            ok(found) => {
+              if not component and id != 0 then {
+                ranks = list.take(ranks, list.len(ranks) - 1) + [rank]
+              } else ()
+              imports = imports + found.imports
+              exports = exports + found.exports
+              memories = memories + found.memories
+              p = next
+            },
+            err(e) => {
+              failure = e
+            },
+          }
+        }
+      },
+    }
+  }
+  if failure != "" then err(failure)
+  else ok(WasmSurface {
+    kind: if top then "component" else "module",
+    imports: imports,
+    exports: exports,
+    memories: memories,
+  })
+}
+
+
+
+
+
+
+
+fn __wb_rank(id: Int, component: Bool) -> Int =
+  if component then {
+    if id >= 0 and id <= 12 then id else -1
+  } else match id {
+    0 => 0,
+    1 => 1,
+    2 => 2,
+    3 => 3,
+    4 => 4,
+    5 => 5,
+    13 => 6,
+    6 => 7,
+    7 => 8,
+    8 => 9,
+    9 => 10,
+    12 => 11,
+    10 => 12,
+    11 => 13,
+    _ => -1,
+  }
+
+fn __wb_nothing() -> WasmSurface = WasmSurface { kind: "", imports: [], exports: [], memories: [] }
+
+fn __wb_err(p: Int, what: String) -> String = "wasm: ${what} at byte ${int.to_string(p)}"
+
+fn __wb_at(b: Bytes, p: Int) -> Int = bytes.get(b, p) ?? -1
+
+
+fn __wb_header(b: Bytes, p: Int) -> Result[Bool, String] =
+  if __wb_at(b, p) != 0 or __wb_at(b, p + 1) != 97 or __wb_at(b, p + 2) != 115 or __wb_at(b, p + 3) != 109 then err(__wb_err(
+    p,
+    "not WebAssembly: missing the \\0asm header",
+  ))
+  else {
+    let version = __wb_at(b, p + 4) + __wb_at(b, p + 5) * 256
+    let layer = __wb_at(b, p + 6) + __wb_at(b, p + 7) * 256
+    if layer == 0 and version == 1 then ok(false)
+    else if layer == 1 and version == 13 then ok(true)
+    else if layer < 0 or version < 0 then err(__wb_err(p, "a header cut short"))
+    else err(__wb_err(
+      p + 4,
+      "an unknown version ${int.to_string(version)} of layer ${int.to_string(layer)}",
+    ))
+  }
+
+
+
+fn __wb_uleb(b: Bytes, p: Int, end: Int) -> Result[(Int, Int), String] = {
+  var value = 0
+  var shift = 1
+  var q = p
+  var going = true
+  var failure = ""
+  while going and failure == "" {
+    if q >= end then {
+      failure = __wb_err(q, "a number cut short")
+    } else {
+      let byte = __wb_at(b, q)
+      let low = byte % 128
+
+      if q - p == 9 then {
+        if byte != 0 then {
+          failure = __wb_err(p, "a number too large")
+        } else {
+          q = q + 1
+          going = false
+        }
+      } else {
+        value = value + low * shift
+        q = q + 1
+        if byte < 128 then {
+          going = false
+        } else {
+          shift = shift * 128
+        }
+      }
+    }
+  }
+  if failure == "" then ok((value, q)) else err(failure)
+}
+
+
+fn __wb_section(b: Bytes, p: Int, end: Int) -> Result[(Int, Int, Int), String] = {
+  let id = __wb_at(b, p)
+  let (size, body) = __wb_uleb(b, p + 1, end)!
+  if body + size > end then err(__wb_err(p, "section ${int.to_string(id)} runs past the end"))
+  else ok((id, body, body + size))
+}
+
+
+fn __wb_name(b: Bytes, p: Int, end: Int) -> Result[(String, Int), String] = {
+  let (len, q) = __wb_uleb(b, p, end)!
+  if q + len > end then err(__wb_err(p, "a name runs past the end of its section"))
+  else match bytes.to_string(bytes.slice(b, q, q + len)) {
+    ok(s) => ok((s, q + len)),
+    err(_) => err(__wb_err(p, "a name that is not UTF-8")),
+  }
+}
+
+
+fn __wb_count(b: Bytes, p: Int, end: Int) -> Result[(Int, Int), String] = __wb_uleb(b, p, end)
+
+
+fn __wb_skip_type(b: Bytes, p: Int, end: Int) -> Result[Int, String] = {
+  let t = __wb_at(b, p)
+  if t == 99 or t == 100 then {
+    let q = if __wb_at(b, p + 1) == 101 then p + 2 else p + 1
+    let (_, r) = __wb_uleb(b, q, end)!
+    ok(r)
+  } else if t < 0 then err(__wb_err(p, "a type cut short"))
+  else ok(p + 1)
+}
+
+
+
+fn __wb_limits(b: Bytes, p: Int, end: Int, flag_bits: Int) -> Result[(WasmMemory, Int), String] = {
+  let flags = __wb_at(b, p)
+  if flags < 0 or flags >= flag_bits then err(__wb_err(p, "limits with unknown flags"))
+  else {
+    let (min, q) = __wb_uleb(b, p + 1, end)!
+    let has_max = flags % 2 == 1
+    let (max, r) = if has_max then {
+      let (m, r2) = __wb_uleb(b, q, end)!
+      (some(m), r2)
+    } else (none, q)
+
+    let s = if flags / 8 % 2 == 1 then {
+      let (_, s2) = __wb_uleb(b, r, end)!
+      s2
+    } else r
+    ok((WasmMemory { memory64: flags / 4 % 2 == 1, shared: flags / 2 % 2 == 1, min: min, max: max }, s))
+  }
+}
+
+fn __wb_memories(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var found: List[WasmMemory] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_limits(b, p, end, 16) {
+      ok((m, q)) => {
+        found = found + [m]
+        p = q
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the memory section has bytes after its last memory"))
+  else ok({ ...__wb_nothing(), memories: found })
+}
+
+
+fn __wb_skip_core_desc(b: Bytes, p: Int, end: Int) -> Result[Int, String] = {
+  let kind = __wb_at(b, p)
+  if kind == 0 or kind == 32 then {
+    let (_, q) = __wb_uleb(b, p + 1, end)!
+    ok(q)
+  } else if kind == 1 then {
+    let q = __wb_skip_type(b, p + 1, end)!
+    let (_, r) = __wb_limits(b, q, end, 8)!
+    ok(r)
+  } else if kind == 2 then {
+    let (_, q) = __wb_limits(b, p + 1, end, 16)!
+    ok(q)
+  } else if kind == 3 then {
+    let q = __wb_skip_type(b, p + 1, end)!
+    if __wb_at(b, q) == 0 or __wb_at(b, q) == 1 then ok(q + 1) else err(__wb_err(
+      q,
+      "a global's mutability is 0 or 1",
+    ))
+  } else if kind == 4 then {
+    if __wb_at(b, p + 1) != 0 then err(__wb_err(p + 1, "a tag's attribute is 0"))
+    else {
+      let (_, q) = __wb_uleb(b, p + 2, end)!
+      ok(q)
+    }
+  } else err(__wb_err(p, "an unknown kind of import"))
+}
+
+fn __wb_core_imports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_name(b, p, end) {
+      ok((owner, q)) => match __wb_name(b, q, end) {
+        ok((field, r)) => {
+          let d = __wb_at(b, r)
+          if field == "" and (d == 127 or d == 126) then {
+            failure = __wb_err(r, "the compact import encoding is not supported")
+          } else match __wb_skip_core_desc(b, r, end) {
+            ok(s) => {
+              names = names + ["${owner}.${field}"]
+              p = s
+            },
+            err(e) => {
+              failure = e
+            },
+          }
+        },
+        err(e) => {
+          failure = e
+        },
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the import section has bytes after its last import"))
+  else ok({ ...__wb_nothing(), imports: names })
+}
+
+fn __wb_core_exports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_name(b, p, end) {
+      ok((name, q)) => {
+        let kind = __wb_at(b, q)
+        if kind < 0 or (kind > 4 and kind != 32) then {
+          failure = __wb_err(q, "an unknown kind of export")
+        } else match __wb_uleb(b, q + 1, end) {
+          ok((_, r)) => {
+            names = names + [name]
+            p = r
+          },
+          err(e) => {
+            failure = e
+          },
+        }
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the export section has bytes after its last export"))
+  else ok({ ...__wb_nothing(), exports: names })
+}
+
+
+fn __wb_component_name(b: Bytes, p: Int, end: Int) -> Result[(String, Int), String] = {
+  let lead = __wb_at(b, p)
+  if lead == 0 or lead == 1 then __wb_name(b, p + 1, end)
+  else if lead == 2 then err(__wb_err(p, "a component name with options is not supported"))
+  else err(__wb_err(p, "an unknown kind of component name"))
+}
+
+
+
+fn __wb_component_kind(b: Bytes, p: Int) -> Result[(Int, Int), String] = {
+  let k = __wb_at(b, p)
+  if k == 0 then {
+    if __wb_at(b, p + 1) == 17 then ok((0, p + 2)) else err(__wb_err(
+      p,
+      "an unknown kind of core item",
+    ))
+  } else if k >= 1 and k <= 5 then ok((k, p + 1))
+  else err(__wb_err(p, "an unknown kind of component item"))
+}
+
+
+fn __wb_skip_type_ref(b: Bytes, p: Int, end: Int) -> Result[Int, String] = {
+  let (kind, q) = __wb_component_kind(b, p)!
+  if kind == 2 then {
+
+    let t = __wb_at(b, q)
+    if t >= 64 and t <= 127 then ok(q + 1)
+    else {
+      let (_, r) = __wb_uleb(b, q, end)!
+      ok(r)
+    }
+  } else if kind == 3 then {
+    let bound = __wb_at(b, q)
+    if bound == 1 then ok(q + 1)
+    else if bound == 0 then {
+      let (_, r) = __wb_uleb(b, q + 1, end)!
+      ok(r)
+    } else err(__wb_err(q, "an unknown type bound"))
+  } else {
+    let (_, r) = __wb_uleb(b, q, end)!
+    ok(r)
+  }
+}
+
+fn __wb_component_imports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_component_name(b, p, end) {
+      ok((name, q)) => match __wb_skip_type_ref(b, q, end) {
+        ok(r) => {
+          names = names + [name]
+          p = r
+        },
+        err(e) => {
+          failure = e
+        },
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the import section has bytes after its last import"))
+  else ok({ ...__wb_nothing(), imports: names })
+}
+
+
+fn __wb_skip_export_type(b: Bytes, s: Int, end: Int) -> Result[Int, String] = {
+  let typed = __wb_at(b, s)
+  if typed == 0 then ok(s + 1)
+  else if typed == 1 then __wb_skip_type_ref(b, s + 1, end)
+  else err(__wb_err(s, "an export's type is 0, or 1 and a type"))
+}
+
+fn __wb_component_exports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (count, start) = __wb_count(b, p0, end)!
+  var p = start
+  var names: List[String] = []
+  var failure = ""
+  for _ in 0..<count {
+    if failure == "" then match __wb_component_name(b, p, end) {
+      ok((name, q)) => match __wb_component_kind(b, q) {
+        ok((_, r)) => match __wb_uleb(b, r, end) {
+          ok((_, s)) => match __wb_skip_export_type(b, s, end) {
+            ok(t) => {
+              names = names + [name]
+              p = t
+            },
+            err(e) => {
+              failure = e
+            },
+          },
+          err(e) => {
+            failure = e
+          },
+        },
+        err(e) => {
+          failure = e
+        },
+      },
+      err(e) => {
+        failure = e
+      },
+    } else ()
+  }
+  if failure != "" then err(failure)
+  else if p != end then err(__wb_err(p, "the export section has bytes after its last export"))
+  else ok({ ...__wb_nothing(), exports: names })
+}
+"#;
 pub const SRC_ZLIB: &str = r#"
 
 
@@ -47021,6 +47503,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "value" => Some(SRC_VALUE),
         "value_core" => Some(SRC_VALUE_CORE),
         "value_utils" => Some(SRC_VALUE_UTILS),
+        "wasm" => Some(SRC_WASM),
         "zlib" => Some(SRC_ZLIB),
         "zlib_deflate" => Some(SRC_ZLIB_DEFLATE),
         "zlib_inflate" => Some(SRC_ZLIB_INFLATE),
