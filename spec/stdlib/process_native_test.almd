@@ -1,4 +1,3 @@
-// wasm:skip — every function here is declared @targets(native)
 // process.current_exe, process.output_bytes and process.spawn_detached
 // (#5127, #5129, #5128): declared `@targets(native)`, so this file runs on
 // the native leg only.
