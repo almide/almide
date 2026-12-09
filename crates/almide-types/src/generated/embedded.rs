@@ -15903,12 +15903,15 @@ type SchemaError = { path: String, message: String }
 
 
 
-local type SchemaEval = { errs: List[SchemaError], props: List[String], items: List[Int], all_items: Bool }
+
+
+
+local type SchemaEval = { js_errs: List[SchemaError], js_props: List[String], js_items: List[Int], js_all_items: Bool }
 
 
 
 
-local type SchemaScope = { root: Value, ids: List[(String, Value)], anchors: List[(String, Value)], base: String, resource: Value, depth: Int }
+local type SchemaScope = { js_root: Value, js_ids: List[(String, Value)], js_anchors: List[(String, Value)], js_base: String, js_resource: Value, js_depth: Int }
 
 /// ok when `schema` is a JSON Schema this module can use; err names the first thing that is not.
 fn check(schema: Value) -> Result[Unit, String] = {
@@ -15921,7 +15924,7 @@ fn errors(schema: Value, instance: Value) -> Result[List[SchemaError], String] =
   let ctx = __js_ctx(schema)
   __js_check(ctx, schema, "", 0)!
   let r = __js_eval(ctx, schema, instance, "")!
-  ok(r.errs)
+  ok(r.js_errs)
 }
 
 
@@ -16003,23 +16006,29 @@ fn __js_err(path: String, message: String) -> SchemaError = SchemaError {
   message: message,
 }
 
-fn __js_pass() -> SchemaEval = SchemaEval { errs: [], props: [], items: [], all_items: false }
+fn __js_pass() -> SchemaEval = SchemaEval {
+  js_errs: [],
+  js_props: [],
+  js_items: [],
+  js_all_items: false,
+}
 
-fn __js_fail(path: String, message: String) -> SchemaEval = { ...__js_pass(), errs: [__js_err(
+fn __js_fail(path: String, message: String) -> SchemaEval = { ...__js_pass(), js_errs: [__js_err(
   path,
   message,
 )] }
 
 
 fn __js_join(a: SchemaEval, b: SchemaEval) -> SchemaEval = SchemaEval {
-  errs: a.errs + b.errs,
-  props: a.props + b.props,
-  items: a.items + b.items,
-  all_items: a.all_items or b.all_items,
+  js_errs: a.js_errs + b.js_errs,
+  js_props: a.js_props + b.js_props,
+  js_items: a.js_items + b.js_items,
+  js_all_items: a.js_all_items or b.js_all_items,
 }
 
 
-fn __js_annotations(r: SchemaEval) -> SchemaEval = if list.is_empty(r.errs) then { ...r, errs: [] } else __js_pass()
+fn __js_annotations(r: SchemaEval) -> SchemaEval =
+  if list.is_empty(r.js_errs) then { ...r, js_errs: [] } else __js_pass()
 
 
 
@@ -16102,12 +16111,12 @@ fn __js_ctx(schema: Value) -> SchemaScope = {
     }
   }
   SchemaScope {
-    root: schema,
-    ids: ids,
-    anchors: anchors,
-    base: root_id,
-    resource: schema,
-    depth: 0,
+    js_root: schema,
+    js_ids: ids,
+    js_anchors: anchors,
+    js_base: root_id,
+    js_resource: schema,
+    js_depth: 0,
   }
 }
 
@@ -16168,15 +16177,15 @@ fn __js_hex(c: Int) -> Int =
 
 
 fn __js_target(ctx: SchemaScope, ref: String) -> (Value, String)? = {
-  let uri = __js_resolve(ctx.base, ref)
+  let uri = __js_resolve(ctx.js_base, ref)
   let doc_uri = __js_no_fragment(uri)
   let fragment = match string.index_of(uri, "#") {
     some(i) => string.slice(uri, i + 1, string.len(uri)),
     none => "",
   }
-  let doc = match list.find(ctx.ids, ((id, _)) => id == doc_uri) {
+  let doc = match list.find(ctx.js_ids, ((id, _)) => id == doc_uri) {
     some((_, s)) => some(s),
-    none => if doc_uri == "" or doc_uri == __js_no_fragment(ctx.base) then some(ctx.resource)
+    none => if doc_uri == "" or doc_uri == __js_no_fragment(ctx.js_base) then some(ctx.js_resource)
     else none,
   }
   match doc {
@@ -16185,7 +16194,7 @@ fn __js_target(ctx: SchemaScope, ref: String) -> (Value, String)? = {
       if fragment == "" or string.starts_with(fragment, "/") then match __js_pointer(d, fragment) {
         some(s) => some((s, doc_uri)),
         none => none,
-      } else match list.find(ctx.anchors, ((name, _)) => name == doc_uri + "#" + fragment) {
+      } else match list.find(ctx.js_anchors, ((name, _)) => name == doc_uri + "#" + fragment) {
         some((_, s)) => some((s, doc_uri)),
         none => none,
       }
@@ -16214,7 +16223,7 @@ fn __js_check(ctx: SchemaScope, s: Value, where: String, depth: Int) -> Result[U
 
 
         let inner = match value.get_string(s, "$id") {
-          some(id) => { ...ctx, base: __js_no_fragment(__js_resolve(ctx.base, id)), resource: s },
+          some(id) => { ...ctx, js_base: __js_no_fragment(__js_resolve(ctx.js_base, id)), js_resource: s },
           none => ctx,
         }
         for (k, v) in pairs {
@@ -16310,7 +16319,7 @@ fn __js_check_keyword(ctx: SchemaScope, k: String, v: Value, where: String, dept
 
 
 fn __js_eval(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[SchemaEval, String] = {
-  guard ctx.depth < 1000 else err("jsonschema: evaluation went deeper than 1000 schemas; the schema refers to itself without end")
+  guard ctx.js_depth < 1000 else err("jsonschema: evaluation went deeper than 1000 schemas; the schema refers to itself without end")
   match value.as_bool(s) {
     ok(true) => ok(__js_pass()),
     ok(false) => ok(__js_fail(path, "False schema does not allow ${__js_show(inst)}")),
@@ -16319,21 +16328,21 @@ fn __js_eval(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[Sc
 
       let inner = match value.get_string(s, "$id") {
         some(id) => {
-          let base = __js_no_fragment(__js_resolve(ctx.base, id))
-          { ...ctx, base: base, resource: s, depth: ctx.depth + 1 }
+          let base = __js_no_fragment(__js_resolve(ctx.js_base, id))
+          { ...ctx, js_base: base, js_resource: s, js_depth: ctx.js_depth + 1 }
         },
-        none => { ...ctx, depth: ctx.depth + 1 },
+        none => { ...ctx, js_depth: ctx.js_depth + 1 },
       }
       var r = __js_pass()
       for key in ["$ref", "$dynamicRef"] {
         match value.get_string(s, key) {
           some(ref) => match __js_target(inner, ref) {
             some((target, base)) => {
-              let doc = match list.find(inner.ids, ((id, _)) => id == base) {
+              let doc = match list.find(inner.js_ids, ((id, _)) => id == base) {
                 some((_, d)) => d,
-                none => inner.resource,
+                none => inner.js_resource,
               }
-              let sub = __js_eval({ ...inner, base: base, resource: doc }, target, inst, path)!
+              let sub = __js_eval({ ...inner, js_base: base, js_resource: doc }, target, inst, path)!
               r = __js_join(r, sub)
             },
             none => {
@@ -16399,7 +16408,7 @@ fn __js_generic(s: Value, inst: Value, path: String) -> SchemaEval = {
     } else (),
     none => (),
   }
-  { ...__js_pass(), errs: errs }
+  { ...__js_pass(), js_errs: errs }
 }
 
 
@@ -16419,7 +16428,7 @@ fn __js_logic(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[S
       var any = false
       for sub in subs {
         let one = __js_eval(ctx, sub, inst, path)!
-        if list.is_empty(one.errs) then {
+        if list.is_empty(one.js_errs) then {
           any = true
           passed = __js_join(passed, one)
         } else ()
@@ -16440,7 +16449,7 @@ fn __js_logic(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[S
       var passed: List[SchemaEval] = []
       for sub in subs {
         let one = __js_eval(ctx, sub, inst, path)!
-        if list.is_empty(one.errs) then {
+        if list.is_empty(one.js_errs) then {
           passed = passed + [one]
         } else ()
       }
@@ -16463,7 +16472,7 @@ fn __js_logic(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[S
   match value.get(s, "not") {
     some(sub) => {
       let one = __js_eval(ctx, sub, inst, path)!
-      if list.is_empty(one.errs) then {
+      if list.is_empty(one.js_errs) then {
         r = __js_join(
           r,
           __js_fail(path, "${__js_show(inst)} should not be valid under ${__js_show(sub)}"),
@@ -16475,7 +16484,7 @@ fn __js_logic(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[S
   match value.get(s, "if") {
     some(cond) => {
       let tested = __js_eval(ctx, cond, inst, path)!
-      if list.is_empty(tested.errs) then {
+      if list.is_empty(tested.js_errs) then {
         r = __js_join(r, tested)
         match value.get(s, "then") {
           some(t) => {
@@ -16496,8 +16505,8 @@ fn __js_logic(ctx: SchemaScope, s: Value, inst: Value, path: String) -> Result[S
 }
 
 
-fn __js_keep(r: SchemaEval) -> SchemaEval = if list.is_empty(r.errs) then r
-else { ...__js_pass(), errs: r.errs }
+fn __js_keep(r: SchemaEval) -> SchemaEval = if list.is_empty(r.js_errs) then r
+else { ...__js_pass(), js_errs: r.js_errs }
 
 fn __js_count(s: Value, key: String) -> Int? = match value.get(s, key) {
   some(v) => some(value.as_int(v) ?? int.from_saturating(__js_num(v))),
@@ -16604,7 +16613,7 @@ fn __js_object(ctx: SchemaScope, s: Value, inst: Value, path: String, before: Sc
     some(sub) => {
       for name in names {
         let one = __js_eval(ctx, sub, value.string(name), path)!
-        r = __js_join(r, { ...__js_pass(), errs: one.errs })
+        r = __js_join(r, { ...__js_pass(), js_errs: one.js_errs })
       }
     },
     none => (),
@@ -16619,10 +16628,10 @@ fn __js_object(ctx: SchemaScope, s: Value, inst: Value, path: String, before: Sc
     },
     none => (),
   }
-  r = { ...r, props: r.props + evaluated }
+  r = { ...r, js_props: r.js_props + evaluated }
   match value.get(s, "unevaluatedProperties") {
     some(sub) => {
-      let seen = before.props + r.props
+      let seen = before.js_props + r.js_props
       var left: List[String] = []
       for (name, v) in pairs {
         if not list.contains(seen, name) then {
@@ -16631,7 +16640,7 @@ fn __js_object(ctx: SchemaScope, s: Value, inst: Value, path: String, before: Sc
           } else {
             r = __js_join(r, __js_eval(ctx, sub, v, __js_at(path, name))!)
           }
-          r = { ...r, props: r.props + [name] }
+          r = { ...r, js_props: r.js_props + [name] }
         } else ()
       }
       if not list.is_empty(left) then {
@@ -16723,7 +16732,7 @@ fn __js_array(ctx: SchemaScope, s: Value, inst: Value, path: String, before: Sch
       var hits: List[Int] = []
       for (i, v) in list.enumerate(items) {
         let one = __js_eval(ctx, sub, v, path + "/" + int.to_string(i))!
-        if list.is_empty(one.errs) then {
+        if list.is_empty(one.js_errs) then {
           hits = hits + [i]
         } else ()
       }
@@ -16756,11 +16765,11 @@ fn __js_array(ctx: SchemaScope, s: Value, inst: Value, path: String, before: Sch
     },
     none => (),
   }
-  r = { ...r, items: r.items + done, all_items: r.all_items or all }
+  r = { ...r, js_items: r.js_items + done, js_all_items: r.js_all_items or all }
   match value.get(s, "unevaluatedItems") {
     some(sub) => {
-      if not (before.all_items or r.all_items) then {
-        let seen = before.items + r.items
+      if not (before.js_all_items or r.js_all_items) then {
+        let seen = before.js_items + r.js_items
         var left = false
         for (i, v) in list.enumerate(items) {
           if not list.contains(seen, i) then {
@@ -16774,7 +16783,7 @@ fn __js_array(ctx: SchemaScope, s: Value, inst: Value, path: String, before: Sch
         if left then {
           r = __js_join(r, __js_fail(path, "Unevaluated items are not allowed"))
         } else ()
-        r = { ...r, all_items: true }
+        r = { ...r, js_all_items: true }
       } else ()
     },
     none => (),
@@ -16816,7 +16825,7 @@ fn __js_string(s: Value, inst: Value, path: String) -> SchemaEval = {
     } else (),
     none => (),
   }
-  { ...__js_pass(), errs: errs }
+  { ...__js_pass(), js_errs: errs }
 }
 
 fn __js_number(s: Value, inst: Value, path: String) -> SchemaEval = {
@@ -16864,7 +16873,7 @@ fn __js_number(s: Value, inst: Value, path: String) -> SchemaEval = {
     } else (),
     none => (),
   }
-  { ...__js_pass(), errs: errs }
+  { ...__js_pass(), js_errs: errs }
 }
 
 
