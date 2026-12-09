@@ -158,8 +158,12 @@ fn range_to_string(r: IpRange) -> String = "${ip_to_string(r.addr)}/${r.bits}"
 /// The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
 @category
 fn canonical(ip: IpAddr) -> IpAddr = match ip {
-  V6([0, 0, 0, 0, 0, 65535, hi, lo]) => V4(hi / 256, hi % 256, lo / 256, lo % 256),
-  _ => ip,
+  V4(a, b, c, d) => V4(a, b, c, d),
+  V6(gs) => if list.len(gs) == 8 and list.take(gs, 6) == [0, 0, 0, 0, 0, 65535] then {
+    let hi = list.get(gs, 6) ?? 0
+    let lo = list.get(gs, 7) ?? 0
+    V4(hi / 256, hi % 256, lo / 256, lo % 256)
+  } else V6(gs),
 }
 
 // ── Address ranges ──

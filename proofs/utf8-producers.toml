@@ -1143,6 +1143,16 @@ how = "construction"
 evidence = "spec/stdlib/utf8_format_producers_test.almd::ip text and the os name stay valid"
 
 [[fn]]
+id = "net.parse_range"
+how = "construction"
+evidence = "spec/stdlib/utf8_format_producers_test.almd::address range text stays valid"
+
+[[fn]]
+id = "net.range_to_string"
+how = "construction"
+evidence = "spec/stdlib/utf8_format_producers_test.almd::address range text stays valid"
+
+[[fn]]
 id = "net.tcp_accept"
 how = "host"
 ops = [92]

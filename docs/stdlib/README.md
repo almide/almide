@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1341 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1345 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -40,7 +40,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [map](#map) | 37 | 0 |
 | [math](#math) | 27 | 0 |
 | [matrix](#matrix) | 27 | 0 |
-| [net](#net) | 16 | 2 |
+| [net](#net) | 20 | 3 |
 | [option](#option) | 14 | 0 |
 | [path](#path) | 11 | 0 |
 | [process](#process) | 14 | 2 |
@@ -1140,6 +1140,10 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `net.parse_ip(s: String) -> Result[IpAddr, String]` — The IP address s spells: dotted IPv4, or IPv6 (`::` and an IPv4 tail allowed).
 - `net.ip_to_string(ip: IpAddr) -> String` — ip as text: dotted IPv4, or the RFC 5952 short IPv6 form.
 - `net.is_loopback(ip: IpAddr) -> Bool` — True for 127.0.0.0/8 and ::1.
+- `net.parse_range(s: String) -> Result[IpRange, String]` — The range s spells: an address, `/`, and its prefix length (0..=32 for IPv4, 0..=128 for IPv6); err if a bit after the prefix is set.
+- `net.range_holds(r: IpRange, ip: IpAddr) -> Bool` — True when ip is in r.
+- `net.range_to_string(r: IpRange) -> String` — r as text: its address as ip_to_string writes it, `/`, and its prefix length.
+- `net.canonical(ip: IpAddr) -> IpAddr` — The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
 
 ## option
 
