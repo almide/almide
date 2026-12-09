@@ -1,14 +1,15 @@
 # Negative control of perm.proc-allowlist-static (c2, proofs/decision-sites.toml): a call reaching a spawn is not judged against [permissions] proc
 # control_test: tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest
-diff --git a/src/cli/mod.rs b/src/cli/mod.rs
---- a/src/cli/mod.rs
-+++ b/src/cli/mod.rs
-@@ -226,7 +226,7 @@
-                             "{module}.{func}(\"{PROC_SIGNAL_COMMAND}\"){line}: `{PROC_SIGNAL_COMMAND}` is not in [permissions] proc"
-                         ));
-                     }
--                    if let Some(at) = proc_spawn::spawning().get(&(module.to_string(), func.to_string())) {
-+                    if let Some(at) = proc_spawn::spawning().get(&(module.to_string(), func.to_string())).filter(|_| false) {
-                         let line = e.span.map_or(String::new(), |s| format!(" (line {})", s.line));
-                         match at.as_ref().and_then(|at| proc_command_literal(at, args)) {
-                             Some(value) if self.allow.iter().any(|c| c == value) => {}
+diff --git a/src/cli/place_gate.rs b/src/cli/place_gate.rs
+index 67645b5c55..3c62bac0d0 100644
+--- a/src/cli/place_gate.rs
++++ b/src/cli/place_gate.rs
+@@ -173,7 +173,7 @@ impl Uses {
+         for (mark, index) in MARKS {
+             let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
+             let place = args.and_then(|args| at.as_ref().and_then(|at| literal_at(at, args))).map(str::to_string);
+-            for kind in kinds_of(mark, module, func) {
++            for kind in kinds_of(mark, module, func).into_iter().filter(|k| *k != PlaceKind::Proc) {
+                 self.found.push(PlaceUse { kind, place: place.clone(), callee: format!("{module}.{func}"), line });
+             }
+         }

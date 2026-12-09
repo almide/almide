@@ -212,18 +212,91 @@ fn the_lock_sum_is_enforced_and_locked_needs_one() {
     assert!(!o.status.success() && text(&o).contains("but almide.lock records"), "{}", text(&o));
     assert!(trees(&root).is_empty(), "content that failed the lock's sum was cached");
 
-    // A lock without sums: --locked refuses it, a plain build writes them.
     let old = lock.replace(&format!(", sum = \"h1:{sum}\""), "");
     assert!(!old.contains("sum ="), "{old}");
     std::fs::write(dir.join("almide.lock"), &old).unwrap();
-    let o = run(&["run", "--locked", "src/main.almd", "--target", "wasm"]);
-    assert!(!o.status.success() && text(&o).contains("has no `sum`"), "{}", text(&o));
-    assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), old, "--locked wrote the lock");
+    for args in [&["run", "--locked", "src/main.almd", "--target", "wasm"][..], &["run", "src/main.almd", "--target", "wasm"][..]] {
+        let o = run(args);
+        assert!(!o.status.success() && text(&o).contains("has no `sum`") && text(&o).contains("almide update --sums"), "`almide {}`: {}", args.join(" "), text(&o));
+        assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), old, "`almide {}` wrote the lock", args.join(" "));
+    }
+    std::fs::remove_file(dir.join("almide.lock")).unwrap();
     let o = run(&["run", "src/main.almd", "--target", "wasm"]);
     assert!(o.status.success(), "{}", text(&o));
-    assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), lock, "read old, write new");
+    assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), lock, "the lock written again is the one with sums");
     let o = run(&["run", "--locked", "src/main.almd", "--target", "wasm"]);
     assert!(o.status.success(), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A lock written before tree sums is refused on every command with one
+/// command named, and `almide update --sums` upgrades it: it writes the sum
+/// of the tree the pinned commit names (fetched, not read from the cache) and
+/// moves nothing. A second run changes nothing; an entry that already has a
+/// sum is never rewritten; a pin the remote does not have is refused and the
+/// lock is not written.
+#[test]
+fn a_lock_written_before_sums_is_upgraded_by_one_command() {
+    let root = scratch("sums");
+    let host = GitHost::start(&root);
+    let url = served_with(&host, &root, "sums", |_| {});
+    let dir = root.join("app");
+    app(&dir, &url);
+    let run = |args: &[&str]| almide(&dir, &root, &host, args, &[]);
+    let lock_path = dir.join("almide.lock");
+    let o = run(&["run", "src/main.almd", "--target", "wasm"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let lock = std::fs::read_to_string(&lock_path).unwrap();
+    let sum_at = lock.find(", sum = \"h1:").unwrap();
+    let sum_end = sum_at + lock[sum_at..].find("\"").unwrap() + 1;
+    let sum_end = sum_end + lock[sum_end..].find("\"").unwrap() + 1;
+    let old = format!("{}{}", &lock[..sum_at], &lock[sum_end..]);
+    assert!(!old.contains("sum =") && old.contains("commit = "), "{old}");
+
+    // Refused on a plain command, naming the one command; nothing written.
+    std::fs::write(&lock_path, &old).unwrap();
+    let o = run(&["check", "src/main.almd"]);
+    assert!(!o.status.success() && text(&o).contains("has no `sum`") && text(&o).contains("almide update --sums"), "{}", text(&o));
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), old, "check wrote the lock");
+
+    // A pin the remote does not have is refused, and the lock stays as it was.
+    let commit_at = old.find("commit = \"").unwrap() + 10;
+    let first = &old[commit_at..commit_at + 1];
+    let tampered = format!("{}{}{}", &old[..commit_at], if first == "0" { "1" } else { "0" }, &old[commit_at + 1..]);
+    std::fs::write(&lock_path, &tampered).unwrap();
+    let _ = std::fs::remove_dir_all(root.join("home/.almide/cache"));
+    let o = run(&["update", "--sums"]);
+    assert!(!o.status.success(), "a commit the remote does not have got a sum:\n{}", text(&o));
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), tampered, "a refused upgrade wrote the lock");
+
+    // The upgrade writes exactly the lock a fresh resolve writes, from an empty cache.
+    std::fs::write(&lock_path, &old).unwrap();
+    let _ = std::fs::remove_dir_all(root.join("home/.almide/cache"));
+    let o = run(&["update", "--sums"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock, "the upgraded lock is not the one with sums");
+
+    // Twice changes nothing.
+    let o = run(&["update", "--sums"]);
+    assert!(o.status.success() && text(&o).contains("Every almide.lock entry has its sum"), "{}", text(&o));
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock, "a second run changed the lock");
+
+    // The upgraded lock is read, also under --locked.
+    let o = run(&["run", "--locked", "src/main.almd", "--target", "wasm"]);
+    assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "ok", "{}", text(&o));
+
+    // An entry with a sum is never rewritten, even when the sum is wrong: the
+    // command only adds sums, and the build still refuses the wrong one.
+    let sum_val_at = lock.find("h1:").unwrap() + 3;
+    let c = &lock[sum_val_at..sum_val_at + 1];
+    let wrong = format!("{}{}{}", &lock[..sum_val_at], if c == "A" { "B" } else { "A" }, &lock[sum_val_at + 1..]);
+    std::fs::write(&lock_path, &wrong).unwrap();
+    let o = run(&["update", "--sums"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), wrong, "an entry that had a sum was rewritten");
+    let _ = std::fs::remove_dir_all(root.join("home/.almide/cache"));
+    let o = run(&["run", "src/main.almd", "--target", "wasm"]);
+    assert!(!o.status.success() && text(&o).contains("but almide.lock records"), "{}", text(&o));
     let _ = std::fs::remove_dir_all(&root);
 }
 

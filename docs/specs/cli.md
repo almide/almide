@@ -1093,6 +1093,13 @@ almide update            # tag 固定でない全依存
 
 出力は `name <old12> -> <new12>`(初回ロックは `name -> <new12>`)。
 
+`almide update --sums` は何も前進させない。tree sum 以前に書かれた lock の `sum` のない entry それぞれについて、
+pin されたコミットを remote から取得し(キャッシュは読まない)、すべてのオブジェクトを pin に対して再ハッシュし、
+その tree の `sum` を書く。ソース・ref・コミットは変えない。`sum` のある entry はそのまま、信頼していない所有者は
+通常のフェッチと同じく拒否、remote にないコミットも拒否。どれか 1 つでも失敗すれば lock は書かない。
+`sum` のない entry は他のすべてのコマンドで拒否され、そのエラーがこのコマンドを案内する(#5102、[package-system.md §7](./package-system.md))。
+出力は entry ごとに `name sum = <sum>`。
+
 ### `almide add`
 
 依存パッケージを追加する。順序は「解決 → ソースの型付き読み取り(ADR-0035 D1)→ 所有者の信頼確認 → 存在確認(ref 一覧)→ フェッチ →
@@ -1497,6 +1504,7 @@ almide app.almd --emit-ir               # 型付き IR を JSON で出力
 | `ALMIDE_DUMP_VERIFY` | debug | print the native render's verification transcript |
 | `ALMIDE_DUMP_WMIR=value` | debug | print the lowered wasm-leg op stream of every fn whose name contains the value |
 | `ALMIDE_DWARF_FIXTURES=value` | harness | the DWARF line-table span-resolution measurement (`crates/almide-wasm/tests/dwarf_lines.rs`, ignored test): the `.almd` files to measure, comma-separated (#1315) |
+| `ALMIDE_ENFORCE_PERMISSIONS` | tool | refuse a project whose almide.toml writes no `[permissions]` table, as the next release does, where this release warns with the table to write (ADR-0041 review answer 7); it only makes the build stricter |
 | `ALMIDE_EXPECT_BASELINE` | harness | make tests/net_wasm_default_route_test.rs fail instead of skipping the byte comparison when ALMIDE_BASELINE_BIN is unset |
 | `ALMIDE_EXPECT_TOOLS` | harness | make a harness test FAIL instead of skipping when an external tool (wasmtime, wasm-tools) is missing; CI sets it |
 | `ALMIDE_F32_SWEEP_N=value` | harness | how many xorshift32 bit patterns the Float32 printer sweep prints (`${x}` and `float32.to_string`) and compares with Rust f32 Display on each leg (default 100000; tests/float32_to_string_cross_target_test.rs) |

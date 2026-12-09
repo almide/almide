@@ -13,20 +13,20 @@
 import fs
 
 effect fn main() -> Unit = {
-  let p = "/almide-c419-missing/a\nb\u{1b}[31mc\u{7f}d\u{85}e\u{202e}fg\t\r\u{2069}h\\i\"j\u{9f}k\u{a0}l\u{61c}m\u{1}n\u{200e}o"
+  let p = "almide-c419-missing/a\nb\u{1b}[31mc\u{7f}d\u{85}e\u{202e}fg\t\r\u{2069}h\\i\"j\u{9f}k\u{a0}l\u{61c}m\u{1}n\u{200e}o"
   match fs.read_text(p) {
     ok(_) => println("unexpected ok"),
     err(e) => println(e),
   }
-  match fs.copy(p, "/almide-c419-missing/\u{1b}]0;title\u{7}") {
+  match fs.copy(p, "almide-c419-missing/\u{1b}]0;title\u{7}") {
     ok(_) => println("unexpected ok"),
     err(e) => println(e),
   }
-  match fs.read_text("/almide-c419-missing/a\u{2028}b\u{2029}c\u{200b}d\u{2060}e\u{feff}f\u{e0041}\u{e0042}g\u{ad}h\u{200a}i\u{301}") {
+  match fs.read_text("almide-c419-missing/a\u{2028}b\u{2029}c\u{200b}d\u{2060}e\u{feff}f\u{e0041}\u{e0042}g\u{ad}h\u{200a}i\u{301}") {
     ok(_) => println("unexpected ok"),
     err(e) => println(e),
   }
-  match fs.read_text("/almide-c419-missing/plain C:\\dir\\file \"q\".txt") {
+  match fs.read_text("almide-c419-missing/plain C:\\dir\\file \"q\".txt") {
     ok(_) => println("unexpected ok"),
     err(e) => println(e),
   }

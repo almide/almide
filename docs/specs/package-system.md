@@ -673,13 +673,36 @@ as an `h1:` tree sum. Any other value refuses the lock and names the entry.
 
 An entry for a `subdir` dependency (§6.1) records the normalized `subdir`, so
 the lock names the package exactly; entries without one are written exactly as
-before. Two packages of one repository may share `(git, ref, commit)` — the
-pin is a fact about the repository at that ref, so it is looked up by
-`(git, ref)` as for any dependency, and both packages build from the same
-commit.
+before. Two packages of one repository may share `(git, ref, commit)`; each
+has its own entry, and both build from the same commit.
 
-One entry per direct dependency, one line each; the writer never emits a name
-twice. A lock that holds a name twice (written by a compiler before #2583
+**The lock names every package the walk fetched from git** (#5060, decision A
+of #5057): the root's direct dependencies, every package required through
+another one, and every version MVS read for its requirements without selecting
+it. An entry is keyed by its source — `(git, ref, subdir)` — and that is what a
+fetch is looked up by, whoever in the graph asks for it. The TOML key is the
+package name for a direct dependency (its selected fetch, below) and for the
+first other fetch of a name; a later fetch of a name already in the lock is
+keyed `"<name>@<ref>"` (and `"<name>@<ref>#<subdir>"` should that be taken
+too), so two majors of one package, or a request and the version that raised
+it, are two lines. On a machine whose cache has never seen a package, every
+fetch is still the locked commit and tree: nothing in the graph is resolved
+by name from the host while the lock names it. A walked branch is pinned like
+a tag; `almide update <name>` advances a direct dependency, and deleting the
+lock re-resolves the rest.
+
+Under `--locked`, a walked git package with no entry is refused before it is
+fetched, naming the chain that requires it. An entry with no `sum` (a lock
+written before tree sums, which pins a commit only) is not read on any
+command (decision K of #5057): the lock is refused, naming the entry and the
+way out: `almide update --sums`. That command moves nothing: for each entry
+with no `sum` it fetches the pinned commit from its remote, re-hashes every
+object against the pin, and writes the tree's sum. An entry that already has
+a sum is left as it is, an owner the project does not trust is refused as on
+every fetch, and a commit the remote does not have is refused; when any entry
+fails, the lock is not written.
+
+The writer never emits a key twice. A lock that holds a name twice (written by a compiler before #2583
 from a manifest that declared the dependency twice) is refused with the two
 lines and the way out — delete one of them, keeping the one whose `git`
 matches `almide.toml`, or delete the lock and let the next run rewrite it.
@@ -696,23 +719,23 @@ own `(git, ref, commit)`, so it is always a triple that was true together.
 
 A pin applies to any request for the same source at the same ref, whoever in
 the graph makes it, so the locked commit is exactly what the next build
-compiles. A request that was walked but not selected (the `v1.0.0` above) is
-resolved from its ref — MVS reads its manifest for requirements, it does not
-build it. Changing a request in `almide.toml` re-resolves as before, and the
-lock is rewritten from the new selection. A lock written before #2532, which
-recorded the root's request, still reads; the next run rewrites the raised
-entries to the resolved record.
+compiles. A request that was walked but not selected (the `v1.0.0` above) has
+an entry of its own, `"foo@v1.0.0"`: MVS reads its manifest for requirements
+and does not build it, but what it requires decides the selection, so its tree
+is pinned too. Changing a request in `almide.toml` re-resolves as before, and
+the lock is rewritten from the new walk.
 
 Test: `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
 `tests/dep_lock_pairing_test.rs`
-(`a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built`).
+(`a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built`,
+`a_package_required_through_another_is_locked_and_held_to_its_entry`).
 
 ## 8. Resolution Algorithm
 
 ```text
 1. Parse almide.toml → direct dependencies
 2. For each dep:
-   a. If almide.lock has an entry for this (git, ref) → use its exact commit,
+   a. If almide.lock has an entry for this (git, ref, subdir) → use its exact commit,
       and its sum: the cached tree named by the sum (no network), re-hashed
    b. Else a tag → its commit from the index (tags never move), else from one
       ref listing; then that commit's tree, cached or fetched
@@ -731,7 +754,8 @@ Test: `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
    - Different major: both coexist with versioned names
 6. Detect impossible constraints → error with explanation
 7. Write almide.lock: per direct dependency, the (git, ref, commit, sum) of
-   the version step 5 selected for its package
+   the version step 5 selected for its package; then one entry for every
+   other git fetch the walk made (§7)
 ```
 
 ## 9. Error Messages

@@ -111,6 +111,7 @@ pub(super) struct Shared {
     pub calls: Vec<(FnIx, FnIx)>,
     pub unknown: Vec<FnIx>,
     pub lambdas: Vec<(FnIx, NodeId)>,
+    pub types: super::typeslots::TypeSlots,
 }
 
 pub(super) struct Scan<'g, 'a> {
@@ -300,15 +301,21 @@ impl Scan<'_, '_> {
         self.sh.unknown.push(self.scope);
     }
 
-    /// A protocol requirement `method` called through a type variable: the
-    /// call of every conformer the program may pick
-    /// ([`Callees::conformers`]), each a call with the same arguments; what
-    /// it returns is the join of theirs. With no conformer the dispatch can
-    /// never run (no value of a conforming type exists).
-    fn dispatch(&mut self, method: &str, bounds: &[String], vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
+    /// A protocol requirement `method` called through the type variable `tv`
+    /// of the enclosing generic: each conformer the program may pick
+    /// ([`Callees::conformers`]) is a call with the same arguments, charged
+    /// to a node of its own, and the function's TYPE SLOT for `(tv, method)`
+    /// is what the dispatch performs — each call site supplies the
+    /// conformers of the type it passes (typeslots.rs, #5064). What it
+    /// returns is the join of every conformer's.
+    fn dispatch(&mut self, tv: &str, method: &str, bounds: &[String], vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
         let label = format!("{} ({})", method, loc(e.span));
         let mut rets = Vec::new();
-        for c in self.callees.conformers(self.ix, self.table, method, bounds) {
+        let mut by_type = Vec::new();
+        let performer = self.performer;
+        for (of, c) in self.callees.conformers(self.ix, self.table, method, bounds) {
+            let n = self.g.node(Some(label.clone()));
+            self.performer = n;
             match c {
                 Conformer::Scanned { f, stdlib } => {
                     if let Some((m, func)) = stdlib {
@@ -322,7 +329,12 @@ impl Scan<'_, '_> {
                     self.perform_effect_fn(is_effect, label.clone());
                 }
             }
+            by_type.push((of, n));
         }
+        self.performer = performer;
+        let base = self.g.param_in[self.scope].len();
+        let pos = self.sh.types.slot(self.scope, base, tv, method, by_type);
+        self.g.push(Edge::Const { to: self.performer, cats: 0, sym: Some(pos), label: Some(label) });
         self.opaque_call_vals(&vals, args, &e.ty);
         rets.push(self.untracked(&e.ty));
         self.join(&rets)
@@ -468,7 +480,7 @@ impl Scan<'_, '_> {
                 // enclosing generic: every conformer the program may pick.
                 if let Some((tv, method)) = dispatch_var(name, self.ix.fns[self.scope].func) {
                     let bounds = bounds_of(tv, self.ix.fns[self.scope].func);
-                    return self.dispatch(method, &bounds, vals, args, e);
+                    return self.dispatch(tv, method, &bounds, vals, args, e);
                 }
                 // An output or abort builtin (`println`, `panic`, …) carries
                 // its D2 leaves (ADR-0026, #4155); a classified runtime symbol
@@ -497,6 +509,19 @@ impl Scan<'_, '_> {
                     }
                     self.perform(module_to_effect(m, base), label.clone());
                     self.perform_effect_fn(almide_ir::effect::stdlib_fn_is_effect(m, base), label);
+                    self.store_args(&vals, args);
+                    return self.untracked(&e.ty);
+                }
+                // A sibling of a stdlib fn the program does not hold — a
+                // foreign-bodied `@intrinsic` such as `value.__value_to_bytes`'s
+                // `__stringify` (#5108): its declaration answers, as it does
+                // for the same fn called `value.__stringify`.
+                if builtin.is_none()
+                    && let Some(m) = self.ix.stdlib_module(self.table).map(str::to_string)
+                    && almide_ir::effect::stdlib_declares(&m, name)
+                {
+                    self.perform(module_to_effect(&m, name), label.clone());
+                    self.perform_effect_fn(almide_ir::effect::stdlib_fn_is_effect(&m, name), label);
                     self.store_args(&vals, args);
                     return self.untracked(&e.ty);
                 }
@@ -581,7 +606,7 @@ impl Scan<'_, '_> {
                 if let Ty::TypeVar(tv) = &object.ty {
                     let requirement = method.as_str().strip_prefix(&format!("{tv}.")).unwrap_or(method.as_str()).to_string();
                     let bounds = bounds_of(tv.as_str(), self.ix.fns[self.scope].func);
-                    return self.dispatch(&requirement, &bounds, vals, &all, e);
+                    return self.dispatch(tv.as_str(), &requirement, &bounds, vals, &all, e);
                 }
                 self.perform_unknown(format!("{} ({})", method, loc(e.span)));
                 self.opaque_call_vals(&vals, &all, &e.ty)
@@ -643,9 +668,18 @@ impl Scan<'_, '_> {
             }
         }
         let (own, ret) = (self.ix.fns[f].own, self.ix.fns[f].ret);
+        let mut binds = std::collections::HashMap::new();
+        if let Some(func) = self.ix.fns[f].func {
+            for (p, a) in func.params.iter().zip(args) {
+                super::typeslots::bind(&p.ty, &a.ty, &mut binds);
+            }
+        }
+        let caller_generics = self.ix.fns[self.scope].func.map(super::typeslots::type_vars_of).unwrap_or_default();
+        let first = self.g.edges.len();
         self.g.push(Edge::Inst { to: self.performer, src: own, callee: f, args: vals.clone() });
         let t = self.g.node(None);
-        self.g.push(Edge::Inst { to: t, src: ret, callee: f, args: vals });
+        self.g.push(Edge::Inst { to: t, src: ret, callee: f, args: vals.clone() });
+        self.sh.types.calls.push(super::typeslots::GenericCall { caller: self.scope, caller_generics, callee: f, edges: vec![first, first + 1], args: vals, binds });
         // A generic result read back at the call's concrete type.
         if self.ix.fns[f].func.is_some_and(|func| super::index::is_bare_typevar(&func.ret_ty))
             && let Some(p) = self.untracked(&e.ty)

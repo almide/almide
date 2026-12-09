@@ -282,6 +282,7 @@ pub struct Project {
     /// grant. Each entry names a dependency by its origin ([`NativeGrant`]).
     /// See `crate::native_grant`.
     pub native_grants: Vec<(String, NativeGrant)>,
+    pub permissions_written: bool,
     pub package_grants: Vec<PackageGrant>,
     pub test_allow: Option<Vec<String>>,
     pub test_places: Places,
@@ -1643,6 +1644,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         package,
         dependencies: anchor_relative_dep_paths(deps, &root),
         permissions,
+        permissions_written: permissions_table(&manifest.spans).is_some(),
         proc_allow,
         fs_allow,
         native_grants,
@@ -1726,6 +1728,21 @@ pub struct LockedDep {
 /// the network (#1465). The one-entry-per-line shape — the property that keeps
 /// lock merges conflict-friendly — is untouched; only the reader changed.
 pub fn parse_lock_file(path: &Path) -> Result<Vec<LockedDep>, String> {
+    read_lock_file(path, false)
+}
+
+/// The command that writes the sum of each lock entry written before tree
+/// sums (#5102 refuses such an entry on every other command).
+pub const ADD_LOCK_SUMS: &str = "almide update --sums";
+
+/// [`parse_lock_file`] for `almide update --sums` only: an entry with no
+/// `sum` is read (with `sum: None`) instead of refused, so that its pinned
+/// commit can be fetched and its sum written. Every other check is the same.
+pub fn parse_lock_file_for_sums(path: &Path) -> Result<Vec<LockedDep>, String> {
+    read_lock_file(path, true)
+}
+
+fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, String> {
     let content = read_project_file(path)?;
     // A lock written by a compiler that accepted a duplicated dependency in
     // almide.toml holds the same entry twice (#2583). The `toml` crate refuses
@@ -1780,7 +1797,15 @@ pub fn parse_lock_file(path: &Path) -> Result<Vec<LockedDep>, String> {
             format!("{}: lock entry '{}' has a `commit` that is not a hex commit hash: {e}\n  {regenerate}", path.display(), name)
         })?;
         let sum = match entry.get("sum") {
-            None => None,
+            None if sumless_ok => None,
+            None => {
+                return Err(format!(
+                    "{}: lock entry '{}' has no `sum`: a lock written before tree sums pins a commit only, and an entry that does not pin the content is not read\n  \
+                     hint: run `{ADD_LOCK_SUMS}`: it fetches the commit each entry pins and writes its sum, which you review and commit",
+                    path.display(),
+                    name,
+                ));
+            }
             Some(v) => Some(
                 v.as_str()
                     .ok_or_else(|| "not a string".to_string())
@@ -1821,9 +1846,10 @@ pub fn write_lock_file(path: &Path, locked: &[LockedDep]) -> Result<(), String> 
         // dependencies stays byte-identical to what earlier compilers wrote.
         let subdir = dep.subdir.as_deref().map(|s| format!(", subdir = {}", toml_quoted(s))).unwrap_or_default();
         let sum = dep.sum.map(|s| format!(", sum = {}", toml_quoted(&s.to_string()))).unwrap_or_default();
+        let bare = !dep.name.is_empty() && dep.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         content.push_str(&format!(
             "{} = {{ git = {}, ref = {}, commit = {}{}{} }}\n",
-            dep.name,
+            if bare { dep.name.clone() } else { toml_quoted(&dep.name) },
             toml_quoted(&dep.git.to_string()),
             toml_quoted(&dep.ref_name),
             toml_quoted(dep.commit.as_str()),

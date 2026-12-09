@@ -161,6 +161,7 @@ mod set_insert;
 mod program_tables;
 pub(crate) use program_tables::{build_globals, collect_program_fns};
 mod emit;
+mod emit_top_lets_init;
 pub use emit::{debug_lines, emit_library_with_ops, emit_program, emit_program_with_ops, package_keys};
 mod emitter;
 mod emitter_values;

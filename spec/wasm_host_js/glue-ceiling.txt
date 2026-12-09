@@ -43,7 +43,8 @@ region_export_push 11700
 # #4354: two Region hooks (a lent alloc the host fills, a lent slice it reads).
 region_extern_pull 6200
 # #4376: one wrapper per scalar effect export, no Result or String helpers.
-effect_export_scalar 5700
+# #5027: +76 B, init() runs the initialiser of its top-level `var inbox`.
+effect_export_scalar 5800
 # #4438: the in-memory filesystem (js_host_fs.js: the tree, the fd table, the
 # walk, ~7 KB) and the fs variants of its 15 shims, plus argv / environ from
 # init(); shipped only to a module that imports an fs op.
@@ -51,3 +52,7 @@ fs_preopens 27500
 # #4943: pub fns named like the glue's own bindings, platform globals and JS reserved
 # words, each a `$<name>` binding exported under its own name (11 wrappers).
 glue_names 6750
+# #5027: init() sets up the top-level lets, so an export reads them before run()
+# and in a module with no main (the try/finally around the initialiser call).
+top_lets_before_run 5800
+top_lets_no_main 5450

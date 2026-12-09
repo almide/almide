@@ -773,7 +773,27 @@ fn resolved_lock_entries(deps: &[Dependency], resolved: &[Resolution], fetched: 
             locked.push(LockedDep { name: dep.name.clone(), ..selected.lock.clone() });
         }
     }
+    for r in resolved {
+        let same_fetch = |l: &LockedDep| l.git == r.lock.git && l.ref_name == r.lock.ref_name && l.subdir == r.lock.subdir;
+        if locked.iter().any(same_fetch) {
+            continue;
+        }
+        let name = if locked.iter().any(|l| l.name == r.lock.name) { lock_key_beside(&r.lock, &locked) } else { r.lock.name.clone() };
+        locked.push(LockedDep { name, ..r.lock.clone() });
+    }
     locked
+}
+
+fn lock_key_beside(lock: &LockedDep, taken: &[LockedDep]) -> String {
+    let at_ref = format!("{}@{}", lock.name, lock.ref_name);
+    if !taken.iter().any(|l| l.name == at_ref) {
+        return at_ref;
+    }
+    format!("{at_ref}#{}", lock.subdir.as_deref().unwrap_or(""))
+}
+
+fn pin_of<'l>(locked: &'l [LockedDep], git: &crate::git_source::GitSource, ref_name: &str, subdir: &Option<String>) -> Option<&'l LockedDep> {
+    locked.iter().find(|l| l.git == *git && l.ref_name == ref_name && l.subdir == *subdir)
 }
 
 fn resolve_dep_version(dep: &Dependency) -> String {
@@ -860,7 +880,7 @@ fn locked_mode() -> bool {
 /// lock entry for its name, source and ref, and every entry has a `sum`
 /// (ADR-0035 D4: a lock written before the tree hash pins a commit only).
 fn refuse_unlocked_direct_deps(project: &Project, locked: &[LockedDep]) -> Result<(), String> {
-    let entry = |d: &Dependency| locked.iter().find(|l| l.name == d.name && Some(&l.git) == d.git.as_ref() && l.ref_name == dep_ref_name(d));
+    let entry = |d: &Dependency| d.git.as_ref().and_then(|g| pin_of(locked, g, dep_ref_name(d), &d.subdir));
     let missing: Vec<String> = project
         .dependencies
         .iter()
@@ -873,15 +893,6 @@ fn refuse_unlocked_direct_deps(project: &Project, locked: &[LockedDep]) -> Resul
              note: --locked fetches nothing the lock does not name, and writes no lock\n  \
              hint: run the command once without --locked to lock it, review the almide.lock diff, and commit it",
             missing.join(", ")
-        ));
-    }
-    let unsummed: Vec<String> = locked.iter().filter(|l| l.sum.is_none()).map(|l| format!("`{}`", l.name)).collect();
-    if !unsummed.is_empty() {
-        return Err(format!(
-            "error: --locked: almide.lock has no `sum` for {}\n  \
-             note: a lock written before tree sums pins a commit only; --locked needs the content hash too\n  \
-             hint: run the command once without --locked to add the sums, review the almide.lock diff, and commit it",
-            unsummed.join(", ")
         ));
     }
     Ok(())
@@ -1044,10 +1055,17 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String]) 
     // (#2532), so an entry raised by a transitive requirement names the ref
     // that requirement asked for.
     let want_ref = dep_ref_name(dep);
-    let pin = dep.git.as_ref().and_then(|g| {
-        locked.iter().find(|l| l.git == *g && l.ref_name == want_ref).map(|l| (l.commit.clone(), l.sum))
-    });
+    let pin = dep.git.as_ref().and_then(|g| pin_of(locked, g, want_ref, &dep.subdir).map(|l| (l.commit.clone(), l.sum)));
     let shown: Vec<String> = std::iter::once(walk.root.to_string()).chain(chain.iter().cloned()).collect();
+    if let (Some(src), None, true) = (&dep.git, &pin, locked_mode()) {
+        return Err(format!(
+            "error: --locked: not in almide.lock: `{}` ({src} {want_ref}), required through {}\n  \
+             note: --locked fetches nothing the lock does not name, a package required by another one included, and writes no lock\n  \
+             hint: run the command once without --locked to lock it, review the almide.lock diff, and commit it",
+            dep.name,
+            shown.join(" → "),
+        ));
+    }
     let Fetched { dir: path, lockable } = fetch_dep_in_chain(dep, pin, &shown)?;
     let declaring_dir = path.clone();
     let (fetched, resolved) = (&mut walk.fetched, &mut walk.resolved);
@@ -1342,6 +1360,44 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
         }
     }
     Ok(changed)
+}
+
+/// `almide update --sums`: write the tree sum of every `almide.lock` entry
+/// written before tree sums, which every other command refuses (#5102,
+/// decision K of #5057): the one command that upgrades such a lock.
+///
+/// Nothing moves: each entry keeps its source, ref and commit, and the sum
+/// written is the one of the tree that commit names. The commit is fetched
+/// from its remote, never read from the cache, and every object is re-hashed
+/// against it (`fetch::fetch_commit`), so the sum only states what the
+/// commit pin already identified. An entry that already has a sum is left
+/// as it is; a source whose owner the project does not trust is refused, as
+/// on every fetch; a commit the remote does not have is refused. When any
+/// entry fails, the lock is not written. Returns `(name, sum)` per entry
+/// written.
+pub fn add_lock_sums(project: &Project) -> Result<Vec<(String, String)>, String> {
+    let lock_path = project.root.join("almide.lock");
+    if !lock_path.exists() {
+        return Ok(Vec::new());
+    }
+    let mut locked = crate::project::parse_lock_file_for_sums(&lock_path)?;
+    let mut added = Vec::new();
+    for entry in locked.iter_mut().filter(|l| l.sum.is_none()) {
+        if !crate::trust::is_trusted(&project.trust_owners, &entry.git) {
+            return Err(crate::trust::fetch_refusal(std::slice::from_ref(&entry.name), &entry.git));
+        }
+        err(&format!("Fetching {} from {} ({}) to write its sum", entry.name, entry.git, entry.commit.short()));
+        let tree = fetch::fetch_commit(&entry.git, &entry.commit).map_err(|e| fetch_failure(&entry.name, &e))?;
+        let sum = tree.sum();
+        populate_cache_dir(&tree_dir(&sum), |tmp| tree.write_to(tmp))?;
+        write_index(&index_commit_file(&entry.git, &entry.commit), &format!("{sum}\n"));
+        entry.sum = Some(sum);
+        added.push((entry.name.clone(), sum.to_string()));
+    }
+    if !added.is_empty() {
+        write_lock_file(&lock_path, &locked)?;
+    }
+    Ok(added)
 }
 
 /// Why [`probe_source`] could not list a repository.

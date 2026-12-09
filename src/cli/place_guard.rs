@@ -297,7 +297,7 @@ fn stamp(proj: &Project, kind: RunKind) -> String {
 
 fn guards(proj: &Project, kind: RunKind) -> Result<PlaceGuards, String> {
     let program = if kind == RunKind::Tests { place_gate::joined(&proj.test_places, &proj.places) } else { proj.places.clone() };
-    let bounds = grant_gate::dependency_bounds(proj)?;
+    let bounds = if super::permissions_enforced(proj) { grant_gate::dependency_bounds(proj)? } else { Default::default() };
     let root = std::fs::canonicalize(&proj.root).unwrap_or_else(|_| proj.root.clone());
     let cwd: Option<PathBuf> = std::env::current_dir().ok().map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
     let held = |route| Held { root: &root, cwd: cwd.as_deref(), program: &program, except: &proj.except, route };

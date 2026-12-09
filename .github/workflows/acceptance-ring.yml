@@ -118,11 +118,11 @@ jobs:
             min_tests: 3
           - project: parsegen
             repo: almide/parsegen
-            ref: 3dd636237ca4e7767d8a5ec74cd750aa5f4d9dbf
+            ref: e92d8d2c37ba5cf5c4115e5d9fe992016322e881
             min_tests: 3
           - project: svg
             repo: almide/svg
-            ref: 124914473c9c82279f062d9cf6ddaab83db6b749
+            ref: 91271db093d925f8aba0d5ee1c10ac8e26e9283c
             min_tests: 3
     steps:
       # The compiler repo, for the leg driver script only.

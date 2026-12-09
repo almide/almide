@@ -172,11 +172,7 @@ impl TestModule {
     }
 }
 
-fn structural_test_render(test_file: &str, source_text: &str, ir_program: &almide::ir::IrProgram, declared_tests: usize, run_filter: Option<&str>, explain: bool) -> Option<TestModule> {
-    let has_main = ir_program.functions.iter().any(|f| f.name.as_str() == "main");
-    if !has_main && declared_tests == 0 {
-        return None;
-    }
+fn structural_test_render(test_file: &str, source_text: &str, run_filter: Option<&str>, explain: bool) -> Option<TestModule> {
     let wall = |stage: &str, detail: String| {
         if explain { err(&format!("[wall] {}: structural {}: {}", test_file, stage, detail)); }
     };
@@ -194,7 +190,7 @@ fn structural_test_render(test_file: &str, source_text: &str, ir_program: &almid
     // #4836: judged by the linked verifier like the module `build` writes.
     let mut walled: Option<(&'static str, String)> = None;
     let routed = super::verify::certified_test(test_file, || {
-        match almide::wasm_route::route_wasm_tests(test_file, source_text, &wasm_test_dep_paths(test_file), run_filter, declared_tests > 0, &gate) {
+        match almide::wasm_route::route_wasm_tests(test_file, source_text, &wasm_test_dep_paths(test_file), run_filter, &gate) {
             Ok(r) => Ok((r.bytes, r.host_ops)),
             Err(w) => {
                 walled = Some(w);
@@ -545,7 +541,7 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
     // decline, which the zero-test verdict rightly exempts; so the same file
     // exited 5 on native and 0 here (#2204). Decided after the checks above so
     // a file that does not compile still fails as one on both targets.
-    if declared_tests == 0 && !ir_program.functions.iter().any(|f| f.name.as_str() == "main") {
+    if declared_tests == 0 {
         return WasmTestOutcome::Empty { file: test_file.to_string() };
     }
     // Counted over the lowered test fns (`where` cases expanded), the set the
@@ -587,7 +583,7 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
 
     // The SAME leg `almide build --target wasm` uses (#2179): the test lane
     // and the product lane are one compiler.
-    let module_bytes = structural_test_render(test_file, &source_text, &ir_program, declared_tests, run_filter, explain);
+    let module_bytes = structural_test_render(test_file, &source_text, run_filter, explain);
     let runner = WasmTestRunner::from_env();
     let run_module = |module: &TestModule| -> WasmTestOutcome {
         // #4324: a declared `@extern(wasm, ..)` import no host here serves.

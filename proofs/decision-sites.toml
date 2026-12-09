@@ -391,7 +391,7 @@ items = [
   "src/cli/mod.rs::enforce_project_permissions",
 ]
 keys = []
-decides = "a project's `allow` grants exactly the names it lists: `allow = []`, a `[permissions]` table without the key and a manifest with no table all grant no capability (ADR-0041 D12); a single file with no manifest at or above it is not judged"
+decides = "a project's `allow` grants exactly the names it lists: `allow = []` and a `[permissions]` table without the key grant no capability (ADR-0041 D12); a manifest with no `[permissions]` table is judged the same and told what to write, as a warning, until the release after the one that reads the tables (`ALMIDE_ENFORCE_PERMISSIONS=1` refuses it now); a single file with no manifest at or above it is not judged"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "the row's unknown item is a capability: `allow = []` grants no leaf, so every category a fresh fn reaches is refused (mod.rs::check_permissions). An absent `allow` reads as the empty one since ADR-0041 D12 (it was the declared choice to leave the program unchecked, #4101): `Project::permissions` is the list itself, with no absent state for a route to read as \"unchecked\". A manifest that does not parse is refused (#4829, project.rs:932-938)"
@@ -485,9 +485,10 @@ control_seen = "fc35d96ca4 2026-12-07 adr0041-1: base green, patched red (script
 
 [[site]]
 id = "perm.proc-allowlist-static"
-at = "src/cli/mod.rs::check_proc_allowlist"
+at = "src/cli/place_gate.rs::judge"
 items = [
-  "src/cli/mod.rs::check_proc_allowlist",
+  "src/cli/place_gate.rs::judge",
+  "src/cli/place_gate.rs::Uses::record",
 ]
 keys = []
 decides = "every call that reaches a process spawn must name its command as a string literal on [permissions] proc; the spawning fns are read off the @spawns_process leaves and what each bundled fn reaches (src/cli/proc_spawn.rs, #4817); a computed command, or a spawning fn passed as a value, is refused"
@@ -500,7 +501,7 @@ control_note = "NONE"
 issues = [4817, 4815]
 status = "STAMPED"
 stamp = "edd22e2812 2026-11-21"
-note = "Listed in proofs/name-keyed-sites.toml (src/cli/mod.rs::PROC_SPAWNING::table). #4815 closed: check --json and check --effects run this gate (check.rs:394-402, 525-531), so the draft cells skipped #4815 are stale (VM). Batch 1a wrote no evidence: c1 / c2 need the declaration fix first (#4817)."
+note = "Moved 2026-12-08 from the whole-program scan src/cli/mod.rs::check_proc_allowlist to the place gate of ADR-0041: each package's reached calls are judged against its own table and the root's, so a command in a dependency's code the program never reaches is no longer refused, and the table almide grant writes is the one check holds the program to (tests/permission_table_attack_test.rs::the_table_the_command_writes_for_commands_is_the_one_check_holds_the_program_to). Listed in proofs/name-keyed-sites.toml (src/cli/mod.rs::PROC_SPAWNING::table). #4815 closed: check --json and check --effects run this gate (check.rs:394-402, 525-531), so the draft cells skipped #4815 are stale (VM). Batch 1a wrote no evidence: c1 / c2 need the declaration fix first (#4817)."
 probe = "tests/decision-probes/perm.proc-allowlist-static"
 novel = "tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest"
 control_patch = "proofs/decision-controls/perm.proc-allowlist-static.patch"
@@ -509,22 +510,22 @@ control_seen = "edd22e2812 2026-11-21 ds-2: base green, patched red (scripts/run
 
 [[site]]
 id = "perm.proc-signal-kill"
-at = "src/cli/mod.rs::check_proc_allowlist"
+at = "src/cli/place_gate.rs::Uses::record"
 items = [
-  "src/cli/mod.rs::check_proc_allowlist",
+  "src/cli/place_gate.rs::Uses::record",
 ]
 keys = []
 decides = "a @signals_process stdlib fn (call or value) needs `kill` on [permissions] proc"
 from = "declaration"
 unknown = "refuse"
-unknown_note = "the signalling set is the stdlib's @signals_process declarations (is_signals_process_stdlib_fn, crates/almide-types/src/stdlib_info.rs:682-684): a newly declared fn is covered with no code change. The call arm is reached for a CallTarget::Module whose module is `process` (mod.rs:230-233); a @signals_process fn declared in another module would pass — none exists, and the novel test enumerates every declaration"
+unknown_note = "the signalling set is the stdlib's @signals_process declarations (is_signals_process_stdlib_fn, crates/almide-types/src/stdlib_info.rs:682-684): a newly declared fn is covered with no code change. Uses::record is reached for every CallTarget::Module call and every fn named as a value, so a @signals_process fn in any module is charged; the novel test enumerates every declaration"
 routes = { check = "runs", check_json = "runs (observed 2026-11-20, inside and outside the project)", check_effects = "runs (observed 2026-11-20, inside and outside the project)", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs (+ host op 87)", wasi = "runs", component = "runs", lsp = "n.a.: the LSP produces and runs no code and judges no [permissions] list (observed 2026-11-20, route matrix ds-2: the probe is not refused there)", mcp = "runs (observed 2026-11-20, inside and outside the project)", emit = "runs" }
 tests = ["tests/proc_allowlist_test.rs::signalling_needs_kill_on_the_list", "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list"]
 control_note = "NONE"
 issues = [4815]
 status = "STAMPED"
 reasons = []
-note = "mod.rs:230-266. #4815 closed: check --json / --effects run it."
+note = "place_gate.rs Uses::record (moved 2026-12-08 from mod.rs check_proc_allowlist; the place gate charges a signalling call as the command `kill`). #4815 closed: check --json / --effects run it."
 novel = "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list"
 control_test = "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list"
 control_patch = "proofs/decision-controls/perm.proc-signal-kill.patch"
@@ -580,7 +581,7 @@ id = "effect.flow-categories"
 at = "crates/almide-codegen/src/effect_flow/scan.rs::Scan::call"
 items = ["crates/almide-codegen/src/effect_flow/scan.rs::Scan::call", "crates/almide-codegen/src/effect_flow/callee.rs::Callees::conformers"]
 keys = []
-decides = "which categories a call charges, by the KIND of callee: a scanned fn -> its body (a bundled stdlib module's also its declaration); a protocol requirement through a type variable (`T.__join`, `h.__self_read` on `h: H`) -> every conformer of a concrete type the program holds, resolved as monomorphisation does; a program fn spelled another way (another module's convention method, a derived helper named for a module's type) -> each fn it links to; an output/abort builtin -> its leaves; a declared @intrinsic / classified runtime symbol -> its declaration; a constructor (a declared variant case / the type's own name) -> nothing; a derived helper the self-host registry serves -> its bodies; a stdlib fn not held -> its declaration; anything else -> every category"
+decides = "which categories a call charges, by the KIND of callee: a scanned fn -> its body (a bundled stdlib module's also its declaration); a protocol requirement through a type variable (`T.__join`, `h.__self_read` on `h: H`) -> every conformer of a concrete type the program holds, resolved as monomorphisation does, each call of the generic charged with the conformer of the type it passes and with every conformer when that type is not known (#5064); a program fn spelled another way (another module's convention method, a derived helper named for a module's type) -> each fn it links to; an output/abort builtin -> its leaves; a declared @intrinsic / classified runtime symbol -> its declaration; a constructor (a declared variant case / the type's own name) -> nothing; a derived helper the self-host registry serves -> its bodies; a stdlib fn not held -> its declaration; anything else -> every category"
 from = "mixed:declaration+type+reach+name"
 unknown = "refuse"
 unknown_note = "a call no rule answers for is UNKNOWN and charged every category (Scan::perform_unknown, ⊤ as an @extern); a stdlib fn no source declares and an undeclared runtime symbol naming no module are ⊤ in the classification (purity.effect-classification). Corpus 2458 files (spec, examples, research/benchmark exercises + perf, stdlib, tools/almide-gates): unknown call sites 8495 on fail-open-zero -> 0, `almide check` newly refused 0. `check --effects` infers over the whole program when it has user modules (a call into one is judged by its body)"
