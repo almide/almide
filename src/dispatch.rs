@@ -561,6 +561,27 @@ fn dispatch_update(dep: Option<String>) {
     }
 }
 
+/// `almide update --sums`: write the tree sum of each lock entry written
+/// before tree sums, from the commit it pins; nothing else moves.
+fn dispatch_add_lock_sums() {
+    if !std::path::Path::new("almide.toml").exists() {
+        err(&format!("No almide.toml found"));
+        std::process::exit(1);
+    }
+    let proj = project::parse_toml(std::path::Path::new("almide.toml"))
+        .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
+    let added = project_fetch::add_lock_sums(&proj)
+        .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
+    if added.is_empty() {
+        out(&format!("Every almide.lock entry has its sum"));
+        return;
+    }
+    for (name, sum) in &added {
+        out(&format!("{} sum = {}", name, sum));
+    }
+    out(&format!("Wrote {} sum(s) to almide.lock: review the diff and commit it", added.len()));
+}
+
 /// `dispatch`'s `Commands::Deps` arm. Extracted verbatim.
 fn dispatch_deps() {
     if !std::path::Path::new("almide.toml").exists() {
@@ -723,7 +744,8 @@ fn dispatch_packages(command: Commands) {
         Commands::Remove { name, json: _ } => cli::cmd_remove(&name),
         Commands::Trust { owner, json: _ } => dispatch_trust(owner),
         Commands::Grant { file, dry_run, json: _ } => cli::cmd_grant(&file, dry_run),
-        Commands::Update { dep, json: _ } => dispatch_update(dep),
+        Commands::Update { sums: true, .. } => dispatch_add_lock_sums(),
+        Commands::Update { dep, json: _, .. } => dispatch_update(dep),
         Commands::Deps { path: Some(name), json } => dispatch_dep_path(name, json),
         Commands::Deps { path: None, json: _ } => dispatch_deps(),
         Commands::Tool { cmd: ToolCommand::Install { spec, tag, branch, name, bin_dir, target, force, trust, allow_native, json: _ } } => {
