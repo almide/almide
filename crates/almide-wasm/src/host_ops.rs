@@ -39,7 +39,7 @@ pub enum OpCaps {
     PerOp(fn(i32) -> Option<&'static [u32]>),
 }
 
-use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT};
+use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT, WASM};
 
 /// The first block's ops (fs.rs, fs_meta.rs).
 fn fs_core_caps(op: i32) -> Option<&'static [u32]> {
@@ -170,6 +170,11 @@ op_families! {
     /// per-block reset (ADR-0020 §4, ADR-0040, #2699): the embedded host
     /// keeps the stores; no stock artifact carries them.
     KV = 152..=157 => OpCaps::All(&[CAP_KV]);
+    /// `wasmhost.run` (ADR-0043): a WebAssembly guest run on the host's own
+    /// wasmtime, the engine native runs. A stock artifact carries it as the
+    /// private `almide:wasmhost/run` import, which a stock runtime refuses at
+    /// load.
+    WASMHOST = 158..=158 => OpCaps::All(&[WASM]);
 }
 
 /// The call [`FS_APPEND_BYTES`] answers for: every leg's error names it,

@@ -74,8 +74,24 @@ Running a guest is the `Wasm` capability, granted in `[permissions] allow`. It
 has no parent and no other grant implies it: a guest reaches what its command
 opens to it, so granting `Wasm` grants that much.
 
-**Targets.** Native only. A guest cannot run a guest, so a wasm build refuses
-this module at check time (E081).
+A directory handed to a guest is a directory the program reaches: on the
+embedded wasm host, one outside its `[permissions] fs` is refused before the
+guest is compiled, with the refusal any fs call there gives.
+
+**Targets.** Native and wasm, on one engine. A program compiled to wasm runs
+its guest on its host's wasmtime: it asks over the private
+`almide:wasmhost/run` import, and the host answers with the code native runs
+(`crates/almide-rt-core/src/wasmhost_core.rs`), so exit codes, trap texts,
+fuel, deadlines, memory ceilings, directories and captured output are the same
+on both.
+
+- `almide run --target wasm` and `almide test --target wasm` (the embedded
+  host) serve the import.
+- `almide build --target wasm` writes a core module that carries the import
+  and says so. A stock WASI runtime refuses it at load, before the program's
+  first line runs; a host that implements `almide:wasmhost/run` runs it.
+- A component build (`--component`) is refused at build time (E081): no
+  component world declares the import.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 

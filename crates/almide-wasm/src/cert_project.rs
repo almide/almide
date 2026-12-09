@@ -90,10 +90,8 @@ pub mod cap {
     /// The key-value stores of `kv` (ops 152..=157, ADR-0020 §4): state that
     /// outlives a request. `almide_mir::Capability::Kv` has this id.
     pub const KV: u32 = 13;
-    /// Running a WebAssembly guest with `wasmhost` (ADR-0043). No host op
-    /// carries it, since the wasm target refuses the module; a manifest that
-    /// grants `Wasm` bounds it all the same. `almide_mir::Capability::Wasm`
-    /// has this id.
+    /// Running a WebAssembly guest with `wasmhost` (op 158, ADR-0043), on
+    /// the host's own wasmtime. `almide_mir::Capability::Wasm` has this id.
     pub const WASM: u32 = 14;
 }
 

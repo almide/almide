@@ -38,9 +38,15 @@ wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow",
 # rustls): the transport is the `send_request` hook, which is almide-rt-core,
 # the client native runs (§2.2). Pinned in lockstep with wasmtime's major
 # (proofs/wasi-pin-policy.toml [runtime].crate_major).
-wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p3"] }
-wasmtime-wasi-http = { version = "50.0.1", default-features = false, features = ["p3"] }
-tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread"] }
+wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"] }
+wasmtime-wasi-http = { version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time"] }
+# wasmhost (ADR-0043): a program compiled to wasm runs a guest on this host's
+# wasmtime through almide-rt-core's wasmhost_core.rs, the engine native runs
+# (p1 for a core-module guest, p2 for a WASI 0.2 component, the deadline's
+# timer); the core finds a guest compiled before by its SHA-256, as native
+# does. sha2 0.10 is already in the lockfile.
+sha2 = "0.10"
 http = "1"
 http-body-util = "0.1"
 bytes = "1"
@@ -55,6 +61,11 @@ getrandom = "0.4"
 # (#4125: the syscall, never a `kill` on PATH). Already in the tree via wasmtime.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "time", "process"] }
+
+[dev-dependencies]
+# host_wasmhost's tests write their guest as text (already in the lockfile
+# through wasmtime's `wat` feature).
+wat = "1.263"
 
 [lints]
 workspace = true

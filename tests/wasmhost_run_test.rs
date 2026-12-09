@@ -1,15 +1,19 @@
 //! `wasmhost.run` (ADR-0043, #5135): an Almide program runs a WebAssembly
-//! guest on native. The module is native-only, so these build and run real
-//! programs instead of going through a cross-target runner:
+//! guest, natively and compiled to wasm on the embedded host, which runs the
+//! guest on the engine native runs. Each program below runs on both legs and
+//! must print the same text:
 //!
-//! - spec/native_only/wasmhost_run.almd: hand-written WASI 0.1 guests, for
-//!   the ways a run ends (exit, deadline, fuel, trap), captured and inherited
-//!   output, stdin, and bytes that are not a guest;
+//! - spec/embedded_cross/wasmhost_run.almd: hand-written WASI 0.1 guests, for
+//!   the ways a run ends (exit, deadline, fuel, trap), a memory ceiling, a
+//!   directory that cannot be opened, captured and inherited output, stdin,
+//!   and bytes that are not a guest;
 //! - guests this compiler builds from Almide: a core module, a WASI 0.2
 //!   component and a WASI 0.3 component, given arguments, an environment and
 //!   a directory, read-write and read-only;
 //! - the `Wasm` capability: a manifest that does not grant it refuses the
-//!   program.
+//!   program;
+//! - the stock build: the artifact carries the private `almide:wasmhost/run`
+//!   import, and the build says a stock runtime refuses it at load.
 #![cfg(unix)]
 use std::path::Path;
 use std::process::Command;
@@ -24,27 +28,34 @@ fn text(out: &std::process::Output) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+/// The legs a program runs on: native, and the embedded wasm host.
+const LEGS: &[&[&str]] = &[&[], &["--target", "wasm"]];
+
 #[test]
 fn a_guest_ends_by_exit_deadline_fuel_or_trap_and_its_output_is_kept_or_passed_on() {
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/native_only/wasmhost_run.almd");
-    let out = Command::new(almide()).arg("run").arg(file).output().expect("run almide");
-    let (stdout, stderr) = text(&out);
-    assert_eq!(
-        stdout,
-        "captured: exited 3; out [hello from guest]; err []\n\
-         again, compiled once: exited 3; out [hello from guest]; err []\n\
-         cut at the capture limit: exited 3; out [hello]; err []\n\
-         stdin given: exited 0; out [ping]; err [ping]\n\
-         stdin closed: exited 0; out []; err []\n\
-         deadline: past its deadline; out []; err []\n\
-         fuel: out of fuel; out []; err []\n\
-         trap: trapped at unreachable; out []; err []\n\
-         not a guest: not started: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
-         hello from guest\n\
-         inherited: exited 3; out []; err []\n",
-        "stderr:\n{stderr}"
-    );
-    assert!(out.status.success(), "stderr:\n{stderr}");
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/embedded_cross/wasmhost_run.almd");
+    for leg in LEGS {
+        let out = Command::new(almide()).arg("run").arg(file).args(*leg).output().expect("run almide");
+        let (stdout, stderr) = text(&out);
+        assert_eq!(
+            stdout,
+            "captured: exited 3; out [hello from guest]; err []\n\
+             again, compiled once: exited 3; out [hello from guest]; err []\n\
+             cut at the capture limit: exited 3; out [hello]; err []\n\
+             stdin given: exited 0; out [ping]; err [ping]\n\
+             stdin closed: exited 0; out []; err []\n\
+             deadline: past its deadline; out []; err []\n\
+             fuel: out of fuel; out []; err []\n\
+             trap: trapped at unreachable; out []; err []\n\
+             not a guest: not started: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
+             memory ceiling: not started: wasmhost.run: cannot instantiate: memory minimum size of 1 pages exceeds memory limits\n\
+             missing directory: not started: wasmhost.run: cannot open the directory no-such-directory-for-wasmhost: No such file or directory (os error 2)\n\
+             hello from guest\n\
+             inherited: exited 3; out []; err []\n",
+            "{leg:?} stderr:\n{stderr}"
+        );
+        assert!(out.status.success(), "{leg:?} stderr:\n{stderr}");
+    }
 }
 
 /// The guest: lists its arguments and environment, then copies the first
@@ -113,21 +124,23 @@ fn a_guest_sees_its_arguments_environment_and_directories_as_a_module_and_as_com
     build_guest(root, &["-o", "guest.wasm"], false);
     build_guest(root, &["--component", "-o", "guest.p2.wasm"], false);
     build_guest(root, &["--component", "-o", "guest.p3.wasm"], true);
-    let out = Command::new(almide()).current_dir(root).arg("run").arg("host.almd").env("WASMHOST_PROBE", "from the host").output().expect("run the host");
-    let (stdout, stderr) = text(&out);
-    let all = "args /data/in.txt /data/out.txt / A=1 PROBE=unset / copied";
-    assert_eq!(
-        stdout,
-        format!(
-            "core module: exited 0: {all}\n\
-             WASI 0.2 component: exited 0: {all}\n\
-             WASI 0.3 component: exited 0: {all}\n\
-             read-only: exited 1: args /data/in.txt /data/out.txt / A=1 PROBE=unset (write refused)\n\
-             out.txt there: false\n"
-        ),
-        "stderr:\n{stderr}"
-    );
-    assert_eq!(std::fs::read_to_string(root.join("data/in.txt")).unwrap(), "tide\n");
+    for leg in LEGS {
+        let out = Command::new(almide()).current_dir(root).arg("run").arg("host.almd").args(*leg).env("WASMHOST_PROBE", "from the host").output().expect("run the host");
+        let (stdout, stderr) = text(&out);
+        let all = "args /data/in.txt /data/out.txt / A=1 PROBE=unset / copied";
+        assert_eq!(
+            stdout,
+            format!(
+                "core module: exited 0: {all}\n\
+                 WASI 0.2 component: exited 0: {all}\n\
+                 WASI 0.3 component: exited 0: {all}\n\
+                 read-only: exited 1: args /data/in.txt /data/out.txt / A=1 PROBE=unset (write refused)\n\
+                 out.txt there: false\n"
+            ),
+            "{leg:?} stderr:\n{stderr}"
+        );
+        assert_eq!(std::fs::read_to_string(root.join("data/in.txt")).unwrap(), "tide\n");
+    }
 }
 
 fn check_with(allow: &[&str]) -> (bool, String) {
@@ -152,4 +165,23 @@ fn running_a_guest_is_the_wasm_capability_and_no_other_grant_implies_it() {
     assert!(!ok && said.contains("Wasm is not in [permissions].allow"), "{said}");
     let (ok, said) = check_with(&["IO.stdout", "Wasm"]);
     assert!(ok, "{said}");
+}
+
+#[test]
+fn a_stock_build_carries_the_private_import_and_says_a_stock_runtime_refuses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("host.almd"),
+        "import wasmhost\n\neffect fn main() -> Unit = {\n  let run = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!\n  println(\"${bytes.len(run.stdout)}\")\n}\n",
+    )
+    .unwrap();
+    let out = Command::new(almide()).current_dir(dir.path()).args(["build", "host.almd", "--target", "wasm", "-o", "host.wasm"]).output().expect("build");
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(stderr.contains("imports almide:wasmhost/run (wasmhost.*, ADR-0043): a stock WASI runtime refuses it at load"), "{stderr}");
+    let artifact = std::fs::read(dir.path().join("host.wasm")).unwrap();
+    assert!(artifact.windows(b"almide:wasmhost/run".len()).any(|w| w == b"almide:wasmhost/run"), "the artifact names its import");
+    let out = Command::new(almide()).current_dir(dir.path()).args(["build", "host.almd", "--target", "wasm", "--component", "-o", "host.c.wasm"]).output().expect("build");
+    let (stdout, stderr) = text(&out);
+    assert!(!out.status.success() && stderr.contains("error[E081]: wasmhost.* (host op 158) needs the private almide:wasmhost/run capability"), "{stdout}{stderr}");
 }

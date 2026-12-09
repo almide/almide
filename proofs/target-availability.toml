@@ -96,7 +96,8 @@
 #                        import that a stock runtime refuses at load (the
 #                        probe reads the import off the artifact). The
 #                        subprocess family over `almide:process/spawn`
-#                        (#2589, #4308, ADR-0025) is the only member. The row
+#                        (#2589, #4308, ADR-0025) and `wasmhost.run` over
+#                        `almide:wasmhost/run` (ADR-0043) are its members. The row
 #                        carries a `justification` sentence; no ceiling, and
 #                        a leg that starts serving is STALE as for every
 #                        class.
@@ -688,11 +689,8 @@ issue = "#4308"
 
 [[unavailable]]
 fn = "wasmhost.run"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "running a WebAssembly guest needs a wasm engine in the program, and a guest cannot carry one: wasmhost is native only by design (ADR-0043), the native runtime running the guest on the wasmtime the toolchain embeds"
-reason-structural = "a guest cannot host a guest: wasmhost runs on the native target only (ADR-0043)"
-reason-stock-p1 = "a guest cannot host a guest: wasmhost runs on the native target only (ADR-0043)"
-reason-embedded = "a guest cannot host a guest: wasmhost runs on the native target only (ADR-0043)"
-alt = "build the program for native (`almide build` / `almide run`), which runs the guest on the embedded wasmtime"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
 issue = "#5135"

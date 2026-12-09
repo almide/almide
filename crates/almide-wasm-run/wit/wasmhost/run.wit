@@ -1,0 +1,35 @@
+// almide:wasmhost/run — the PRIVATE capability to run a WebAssembly guest
+// (ADR-0043), on the host's own wasmtime.
+//
+// A guest cannot carry a wasm engine, so a program compiled to wasm runs a
+// guest by asking its host. The embedded host (`almide run --target wasm`)
+// answers with the engine native runs (almide-rt-core's wasmhost_core.rs), so
+// a run ends the same way on both. Bounded as `almide:process/spawn` is
+// (ADR-0025 §3):
+//
+// - it ships only when the program's op set names op 158 (`wasmhost.run`);
+// - a host that does not implement it refuses the module at load (stock
+//   wasmtime: "unknown import: `almide:wasmhost/run::call` has not been
+//   defined");
+// - running a guest is the `Wasm` capability, granted in `[permissions]
+//   allow`, and a directory handed to a guest is judged by the host's
+//   `[permissions] fs` before the guest is compiled.
+package almide:wasmhost;
+
+interface run {
+  // frame: cells, each an i64 LE length and that many bytes, a number an
+  // eight-byte i64 LE cell — the guest's bytes, stdin, inherit-stdin,
+  // given-stdin, capture, memory-bytes, fuel, timeout-ms, then the
+  // arguments, the environment's (name, value) pairs and the directories
+  // (host, guest, readonly), each list led by its length
+  // (stdlib/wasmhost_wasm.almd).
+  //
+  // ok: cells — the kind (0 exit, 1 deadline, 2 fuel, 3 trap), the exit
+  // code, the trap text, stdout, stderr. err: the run could not start, with
+  // native's text.
+  call: func(frame: list<u8>) -> result<list<u8>, string>;
+}
+
+world wasmhost-host {
+  import run;
+}

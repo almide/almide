@@ -46829,6 +46829,8 @@ pub const SRC_WASMHOST: &str = r#"
 
 
 
+
+
 /// A directory of this machine that a guest sees at `guest`; readonly keeps the guest from changing anything in it.
 type GuestDir = { host: String, guest: String, readonly: Bool = false }
 
@@ -46873,6 +46875,82 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
 @intrinsic("almide_rt_wasmhost___os_run")
 @category("Wasm")
 local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = _
+"#;
+pub const SRC_WASMHOST_WASM: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+fn __wasmhost_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __wasmhost_int(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __wasmhost_cell(out)
+}
+
+fn __wasmhost_flag(x: Bool) -> Bytes = __wasmhost_int(if x then 1 else 0)
+
+fn __wasmhost_texts(xs: List[String]) -> Bytes = list.fold(
+  xs,
+  __wasmhost_int(list.len(xs)),
+  (acc, x) => acc + __wasmhost_cell(bytes.from_string(x)),
+)
+
+fn __wasmhost_dirs(hosts: List[String], guests: List[String], readonly: List[Bool]) -> Bytes = list.fold(
+  list.zip(list.zip(hosts, guests), readonly),
+  __wasmhost_int(list.len(hosts)),
+  (acc, d) => acc + __wasmhost_cell(bytes.from_string((d.0).0)) + __wasmhost_cell(bytes.from_string((d.0).1)) + __wasmhost_flag(d.1),
+)
+
+fn __wasmhost_pairs(names: List[String], values: List[String]) -> Bytes = list.fold(
+  list.zip(names, values),
+  __wasmhost_int(list.len(names)),
+  (acc, p) => acc + __wasmhost_cell(bytes.from_string(p.0)) + __wasmhost_cell(bytes.from_string(p.1)),
+)
+
+
+fn __wasmhost_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
+
+local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("wasmhost.__os_run")
+effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+    env_names,
+    env_values,
+  ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
+  let f = __wasmhost_run(frame)!
+  let (kind, p1) = __wasmhost_at(f, 0)
+  let (code, p2) = __wasmhost_at(f, p1)
+  let (said, p3) = __wasmhost_at(f, p2)
+  let (written, p4) = __wasmhost_at(f, p3)
+  let (warned, _) = __wasmhost_at(f, p4)
+  ok((__wasmhost_number(kind), __wasmhost_number(code), bytes.to_string(said) ?? "", written, warned))
+}
 "#;
 pub const SRC_ZLIB: &str = r#"
 
@@ -48131,6 +48209,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "value_core" => Some(SRC_VALUE_CORE),
         "value_utils" => Some(SRC_VALUE_UTILS),
         "wasmhost" => Some(SRC_WASMHOST),
+        "wasmhost_wasm" => Some(SRC_WASMHOST_WASM),
         "zlib" => Some(SRC_ZLIB),
         "zlib_deflate" => Some(SRC_ZLIB_DEFLATE),
         "zlib_inflate" => Some(SRC_ZLIB_INFLATE),

@@ -1,0 +1,75 @@
+// wasmhost_wasm — the WASM lowering of `wasmhost.run` (ADR-0043). Native keeps
+// its direct intrinsic (runtime/rs/src/wasmhost.rs); this file only ever links
+// on the wasm legs through the self-host registry.
+//
+// A run is one call of the private `almide:wasmhost/run` capability (host op
+// 158): the run's operands as one frame in, its end as one frame out. The
+// embedded host serves it with the SAME engine native runs
+// (crates/almide-rt-core/src/wasmhost_core.rs), so exit codes, trap texts,
+// fuel, deadlines, memory limits, preopens and captured streams agree with
+// native by construction. A stock artifact carries the import and a stock
+// runtime refuses it at load.
+//
+// Both frames are cells: each an i64 LE length and that many bytes, a number
+// an eight-byte i64 LE cell. In: the guest's bytes, stdin, the stdin flags,
+// capture, the three limits, then the arguments, the environment's pairs and
+// the directories (host, guest, readonly), each list led by its length. Out:
+// the kind (0 exit, 1 deadline, 2 fuel, 3 trap), the exit code, the trap
+// text, stdout and stderr.
+fn __wasmhost_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __wasmhost_int(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __wasmhost_cell(out)
+}
+
+fn __wasmhost_flag(x: Bool) -> Bytes = __wasmhost_int(if x then 1 else 0)
+
+fn __wasmhost_texts(xs: List[String]) -> Bytes = list.fold(
+  xs,
+  __wasmhost_int(list.len(xs)),
+  (acc, x) => acc + __wasmhost_cell(bytes.from_string(x)),
+)
+
+fn __wasmhost_dirs(hosts: List[String], guests: List[String], readonly: List[Bool]) -> Bytes = list.fold(
+  list.zip(list.zip(hosts, guests), readonly),
+  __wasmhost_int(list.len(hosts)),
+  (acc, d) => acc + __wasmhost_cell(bytes.from_string((d.0).0)) + __wasmhost_cell(bytes.from_string((d.0).1)) + __wasmhost_flag(d.1),
+)
+
+fn __wasmhost_pairs(names: List[String], values: List[String]) -> Bytes = list.fold(
+  list.zip(names, values),
+  __wasmhost_int(list.len(names)),
+  (acc, p) => acc + __wasmhost_cell(bytes.from_string(p.0)) + __wasmhost_cell(bytes.from_string(p.1)),
+)
+
+// The cell at pos and the position after it.
+fn __wasmhost_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
+// The run (op 158): the frame in, the end's cells out.
+local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("wasmhost.__os_run")
+effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+    env_names,
+    env_values,
+  ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
+  let f = __wasmhost_run(frame)!
+  let (kind, p1) = __wasmhost_at(f, 0)
+  let (code, p2) = __wasmhost_at(f, p1)
+  let (said, p3) = __wasmhost_at(f, p2)
+  let (written, p4) = __wasmhost_at(f, p3)
+  let (warned, _) = __wasmhost_at(f, p4)
+  ok((__wasmhost_number(kind), __wasmhost_number(code), bytes.to_string(said) ?? "", written, warned))
+}

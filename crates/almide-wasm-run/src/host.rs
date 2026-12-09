@@ -868,6 +868,9 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
     // The private subprocess import (#2589): the canonical form a stock
     // artifact carries, served here with the same core as ops 80..=90.
     crate::host_process::link_spawn_import(&mut linker)?;
+    // The private guest-running import (ADR-0043), served with the engine
+    // op 158 runs.
+    crate::host_wasmhost::link_run_import(&mut linker)?;
     linker.func_wrap(
         "almide",
         "fs_call",
@@ -1004,6 +1007,20 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
                 };
                 let procs = caller.data().procs.clone();
                 let (ret, buf) = crate::host_process::dispatch(op, &a, &b, &flush, &procs);
+                *caller.data().fs_buf.lock().expect("fs buf") = buf;
+                return Ok(ret);
+            }
+            // op 158 = almide:wasmhost/run (ADR-0043): a guest run on the
+            // engine native runs; stdout flushed before a guest that shares it.
+            if crate::host_wasmhost::is_op(op) {
+                let live = caller.data().live_out.clone();
+                let flush = move || {
+                    if let Some(w) = &live {
+                        use std::io::Write as _;
+                        let _ = w.lock().expect("live stdout").flush();
+                    }
+                };
+                let (ret, buf) = crate::host_wasmhost::dispatch(op, &b, &flush);
                 *caller.data().fs_buf.lock().expect("fs buf") = buf;
                 return Ok(ret);
             }

@@ -12,9 +12,11 @@
 // It has no parent and no other grant implies it: a guest reaches what its
 // command opens to it, so granting `Wasm` grants that much.
 //
-// Native only. A guest cannot host a guest; the wasm target refuses this
-// module at check time (proofs/target-availability.toml). Every runtime body
-// is runtime/rs/src/wasmhost.rs.
+// Native and the embedded wasm host run a guest on one engine,
+// crates/almide-rt-core/src/wasmhost_core.rs: runtime/rs/src/wasmhost.rs
+// includes it natively, and a program compiled to wasm asks its host over
+// the private `almide:wasmhost/run` import (stdlib/wasmhost_wasm.almd), which
+// `almide run --target wasm` serves and a stock runtime refuses at load.
 /// A directory of this machine that a guest sees at `guest`; readonly keeps the guest from changing anything in it.
 type GuestDir = { host: String, guest: String, readonly: Bool = false }
 

@@ -1,7 +1,10 @@
-// wasmhost.run on native, the one leg that has it (ADR-0043, #5135). The
-// wasm legs refuse the module at check time (E081), so no cross-target
-// runner executes this file; tests/wasmhost_run_test.rs in almide/almide
-// runs it and pins its stdout.
+// wasmhost.run on native and on the embedded wasm host (ADR-0043, #5135):
+// both run the guest on one engine (crates/almide-rt-core/src/wasmhost_core.rs),
+// so tests/embedded_cross_test.rs finds `almide run` and `almide run --target
+// wasm` print this byte for byte alike, and tests/wasmhost_run_test.rs pins
+// the text: every way a run ends (exit, deadline, fuel, trap), a memory
+// ceiling the guest's own memory passes, a directory that cannot be opened,
+// captured and inherited output, and stdin.
 //
 // The guests are WASI 0.1 commands written out as bytes, so the file needs
 // no toolchain beyond the compiler:
@@ -49,5 +52,16 @@ effect fn main() -> Unit = {
   show("fuel", SPIN, wasmhost.GuestCommand { fuel: 100000 })!
   show("trap", TRAP, wasmhost.GuestCommand {})!
   show("not a guest", "00010203", wasmhost.GuestCommand {})!
+  show("memory ceiling", HELLO, wasmhost.GuestCommand { memory_bytes: 1024, capture: 1024 })!
+  show(
+    "missing directory",
+    HELLO,
+    wasmhost.GuestCommand {
+      dirs: [
+        wasmhost.GuestDir { host: "no-such-directory-for-wasmhost", guest: "/d" }
+      ],
+      capture: 1024,
+    },
+  )!
   show("inherited", HELLO, wasmhost.GuestCommand {})!
 }

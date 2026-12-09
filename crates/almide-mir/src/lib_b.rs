@@ -653,7 +653,7 @@ pub enum Capability {
     /// that projection's PARAMETRIC). Counted at the `CallFn`, as `Net` is.
     Kv,
     /// Running a WebAssembly guest — `wasmhost`, the manifest's `Wasm` (ADR-0043).
-    /// Native only: the wasm target refuses the module, so no host op carries it.
+    /// On wasm, host op 158 carries it (`almide:wasmhost/run`).
     /// Its id is 14, `cap::WASM` in almide-wasm's cert projection.
     Wasm,
 }

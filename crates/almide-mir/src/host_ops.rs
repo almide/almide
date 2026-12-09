@@ -187,7 +187,7 @@ pub const HOST_OPS: &[HostOp] = &[
     // The test runner's per-block reset (`kv.__almd_test_enter`).
     op("kv", "__scope", "almide_rt_kv___scope", KV).result(),
     // ── wasmhost: one run of a guest, its operands spread out (ADR-0043).
-    // Native only; an err is a run that could not start ──
+    // An err is a run that could not start ──
     op("wasmhost", "__os_run", "almide_rt_wasmhost___os_run", WASM).result(),
     // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),

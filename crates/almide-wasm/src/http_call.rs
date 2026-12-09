@@ -36,6 +36,9 @@ enum HostLeaf {
     CallId(i32),
     /// A net / udp / unix / shm leaf (net_call.rs).
     Net(i32),
+    /// One Bytes frame in b, a Result[Bytes, String] answer: `wasmhost.run`
+    /// (ADR-0043).
+    Frame(i32),
 }
 
 fn host_leaf(name: &str) -> Option<HostLeaf> {
@@ -60,6 +63,8 @@ fn host_leaf(name: &str) -> Option<HostLeaf> {
         "__http_call_read_raw" => CallId(OP_HTTP_CALL_READ),
         "__http_call_cancel_raw" => CallId(OP_HTTP_CALL_CANCEL),
         "__http_call_step_raw" => CallId(OP_HTTP_CALL_STEP),
+        // `wasmhost.run`'s leaf (ADR-0043): the run's frame in, its end out.
+        "__wasmhost_run" => Frame(*crate::host_ops::WASMHOST.start()),
         // The subprocess leaves (#2589, ADR-0025) and kv's (ADR-0020 §4),
         // then the tcp family's (#3620).
         _ => {
@@ -178,6 +183,22 @@ impl Emitter<'_> {
                 if op == OP_HTTP_CALL_WAIT { self.fs_result_string_list()? } else { self.fs_result_string()? }
             }
             (HostLeaf::Net(op), _) => self.lower_net_leaf(op, args)?,
+            // The frame crosses as Bytes in b, exactly; the answer's cells
+            // are Bytes too (stdlib/wasmhost_wasm.almd reads them).
+            (HostLeaf::Frame(op), [frame]) => {
+                self.note_host_op(op);
+                self.lower_arg(frame, Some(crate::bytes::BYTES), ArgMode::Borrow)?;
+                let hf = self.hold_i32()?;
+                let mut i = self.f.instructions();
+                i.local_set(hf);
+                i.i32_const(op).i32_const(0).i32_const(0);
+                i.local_get(hf).i32_const(almide_layout::PAYLOAD as i32).i32_add();
+                i.local_get(hf).i32_load(len_memarg());
+                i.call(F_FS_CALL);
+                let _ = i;
+                self.release_i32();
+                self.fs_result_bytes()?
+            }
             _ => return unsup("host-leaf-arity"),
         })
     }

@@ -17,6 +17,11 @@ The standard library gains a module for hosting wasm, backed by the wasmtime Alm
 
 - **Running a guest is a capability of its own**, `Wasm`, declared in `[permissions] allow`. Like `Proc` it has no parent and no other grant implies it: a guest reaches whatever its program hands it — a directory, a socket, a destination — so granting `Wasm` is granting that much. A program whose hooks let the runtime send a guest's requests on its behalf also holds `Net.fetch`, since the connection is the program's.
 - **The hooks run on the thread that started the run.** The guest runs on the runtime's threads; each hook call is passed back to the thread that called `run` and answered there, one at a time, while the guest waits. A hook therefore needs no rules for sharing across threads, and it may start another run of its own — a tool call starts a run of another guest — because that thread is not inside the runtime's scheduler when it answers.
+- **The module runs on wasm too, on the same engine.** A program compiled to wasm cannot carry wasmtime, so it asks its host to run the guest over one private import, `almide:wasmhost/run` (host op 158, `crates/almide-wasm-run/wit/wasmhost/run.wit`), shaped and bounded as ADR-0025 shapes `almide:process/spawn`:
+  - *One engine.* The engine is `crates/almide-rt-core/src/wasmhost_core.rs`. The native runtime (`runtime/rs/src/wasmhost.rs`) and the embedded host (`crates/almide-wasm-run/src/host_wasmhost.rs`) each `include!` it verbatim, so engine settings, compilation, the WASI context, the deadline, fuel, memory ceiling, capture and every text a run ends with come from one source. What each side adds is only how the operands arrive: native's from the generated code, the embedded host's from a frame.
+  - *The frame.* `stdlib/wasmhost_wasm.almd` implements `wasmhost.__os_run` on the wasm legs: it writes the operands into one `Bytes` frame of length-prefixed cells (the guest's bytes, stdin, flags, limits, arguments, environment, directories), the leaf `__wasmhost_run` hands it to the host as op 158, and the answer comes back as cells (kind, exit code, trap text, stdout, stderr). Bytes travel as bytes, so a guest's binary output reaches the program unchanged.
+  - *Who serves it.* The embedded host (`almide run --target wasm`, the wasm leg of `almide test`) answers op 158 through `almide.fs_call`, and defines the import itself for an artifact that carries it. A directory handed to the guest must lie inside the host's `[permissions] fs`, judged before the guest is compiled, with the refusal every fs call there gives. A guest that shares the program's stdout writes after what the program wrote before the run, on both legs: each flushes the program's stdout first.
+  - *Stock runtimes refuse at load.* `almide build --target wasm` adds the import, a forwarder behind `fs_call` and `cabi_realloc` only when the op set names op 158, and says so at build time; a stock runtime refuses the module before its first instruction. A component build is refused with E081, since no component world declares the import. `proofs/target-availability.toml` classes `wasmhost.run` `host-capability` on the stock-p1 leg, beside the subprocess family; the structural leg lowers the body like any other.
 - **The module leaves room for prepared guests** (#5137): compiling, linking and running are separate steps inside it, so a guest prepared once can later be instantiated per request without changing how a run is described or how it ends.
 
 ## Rationale
@@ -34,13 +39,18 @@ The standard library gains a module for hosting wasm, backed by the wasmtime Alm
 
 ## Consequences
 
-- The standard library grows by a module whose native leg is large and whose wasm leg is a refusal: a guest cannot host wasm (ADR-0025).
+- The standard library grows by a module whose engine is large and shared: native and the embedded host run the same file, and a cross fixture (`spec/embedded_cross/wasmhost_run.almd`) holds their output byte for byte.
+- A second private `almide:*` interface exists beside `almide:process/spawn`. It is admitted on ADR-0025 §3's four conditions: selected by the op set, loud at load, bounded by the manifest (`Wasm` in `[permissions] allow`, directories by `[permissions] fs`), and one closed interface.
+- The embedded host links wasmtime-wasi's preview 1 and 0.2 support and a timer, which it did not need before.
 - wasmtime's version becomes part of the language's surface for this module; a wasmtime release that changes behaviour is a change to Almide.
 - The runtime calls Almide functions from more places, always on the thread that handed them over.
 - Programs that use the module link wasmtime, so its `unsafe` and its Rust version floor become part of what such a program is built from (`proofs/TRUSTED_BASE.md`); a program that does not use the module links none of it.
 - The effect system gains a sixteenth leaf, `Wasm`.
 
 ## Falsifier
+
+- `spec/embedded_cross/wasmhost_run.almd`, or the component and directory runs of `tests/wasmhost_run_test.rs`, print differently on native and on the embedded host. The one-engine claim is then false.
+- A stock runtime runs an artifact that carries `almide:wasmhost/run` without defining it.
 
 - Nautra's `[invoke]` numbers (`bench/docker-comparison/` in Aid-On/nautra) are worse with the module than with its own Rust, and cannot be brought back without the program reaching past the module.
 - A program's policy cannot be written as these hooks and needs a callback the module does not have — then callbacks across `@extern` are the general answer, and this module is a special case of them.

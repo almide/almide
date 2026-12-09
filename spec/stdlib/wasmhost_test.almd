@@ -1,7 +1,8 @@
-// wasm:skip — `wasmhost` is native only: a guest cannot run a guest, and the
-// wasm target refuses the module at check time (E081,
-// proofs/target-availability.toml). spec/native_only/wasmhost_run.almd and
-// tests/wasmhost_run_test.rs cover the rest of the module.
+// wasmhost on every leg that serves it: native, and the embedded wasm host
+// over the private almide:wasmhost/run import (ADR-0043), both on the one
+// engine of crates/almide-rt-core/src/wasmhost_core.rs.
+// spec/embedded_cross/wasmhost_run.almd and tests/wasmhost_run_test.rs
+// cover the rest of the module.
 import hex
 import wasmhost
 
