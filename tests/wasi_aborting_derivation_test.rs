@@ -46,6 +46,11 @@ const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
     ("process.pid", "process", "let _ = process.pid()"),
     ("unix.__os_shm_create", "unix", "let _ = unix.shm_create(4096)!"),
     ("wasmhost.__os_run", "wasmhost", "let _ = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!"),
+    (
+        "wasmhost.__os_run_with",
+        "wasmhost",
+        "let _ = wasmhost.run_with(bytes.new(), wasmhost.GuestCommand {}, wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () })!",
+    ),
 ];
 
 /// Every derived fn is refused by `check --target wasi` through its public
