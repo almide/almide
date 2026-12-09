@@ -279,8 +279,8 @@ const SHAPE_RECIPES: &[Recipe] = &[
     // 2n hex digits.
     Recipe { func: "hex.decode", size: "s", args: &[("s", "hex.encode(bytes.from_list(list.range(0, {n}) |> list.map((i) => i % 256)))")] },
     // A TOML document of n keys in one table, each a fixed-width integer:
-    // every key goes in through value.set_path, which copies the table, so
-    // the declared order is n² in the keys of one table.
+    // each key costs a map lookup and the tables are made once at the end,
+    // after a sort of the keys, so the declared order is n log n.
     Recipe {
         func: "toml.parse",
         size: "text",

@@ -41870,15 +41870,13 @@ pub const SRC_TOML: &str = r#"
 
 
 
-
-
-
 /// The TOML 1.0.0 document `text` as a Value; err names what is wrong, and the line and column.
 fn parse(text: String) -> Result[Value, String] = {
   let b = bytes.from_string(text)
   let n = bytes.len(b)
-  var doc = value.object([])
   var kinds: Map[String, Int] = [:]
+  var counts: Map[String, Int] = [:]
+  var entries: List[TomlEntry] = []
   var here: List[(String, Int)] = []
   var failure = ""
   var p = if n >= 3 and __tm_at(b, 0) == 239 and __tm_at(b, 1) == 187 and __tm_at(b, 2) == 191 then 3 else 0
@@ -41892,34 +41890,27 @@ fn parse(text: String) -> Result[Value, String] = {
       err(e) => {
         failure = e
       },
-    } else if c == 91 then match __tm_header(b, n, p, doc, kinds) {
-      ok((target, q)) => {
-        here = target
-        p = q
-      },
-      err(e) => {
-        failure = e
-      },
+    } else if c == 91 then {
+      __tm_header(b, n, p, kinds, counts, entries, here, failure)
     } else match __tm_keyval(b, n, p, 0) {
-      ok((keys, v, q)) => match __tm_put(doc, kinds, here, keys, v, b, p) {
-        ok(_) => match __tm_eol(b, n, q) {
+      ok((keys, v, q)) => {
+        __tm_put(kinds, counts, entries, failure, here, keys, v, b, p)
+        if failure != "" then ()
+        else match __tm_eol(b, n, q) {
           ok(r) => {
             p = r
           },
           err(e) => {
             failure = e
           },
-        },
-        err(e) => {
-          failure = e
-        },
+        }
       },
       err(e) => {
         failure = e
       },
     }
   }
-  if failure == "" then ok(doc) else err(failure)
+  if failure == "" then ok(__tm_build(entries, counts)) else err(failure)
 }
 
 
@@ -42076,24 +42067,13 @@ fn __tm_keyval(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(List[String], Va
 }
 
 
-fn __tm_get(doc: Value, place: List[(String, Int)]) -> Value? = value.get_path(
-  doc,
-  list.fold(
-    place,
-    value.root(),
-    (path, (k, i)) => if i < 0 then value.key(path, k) else value.index(path, i),
-  ),
-)
 
-fn __tm_set(doc: Value, place: List[(String, Int)], x: Value) -> Result[Value, String] = value.set_path(
-  doc,
-  list.fold(
-    place,
-    value.root(),
-    (path, (k, i)) => if i < 0 then value.key(path, k) else value.index(path, i),
-  ),
-  x,
-)
+
+
+
+
+
+local type TomlEntry = { depth: Int, parent: String, seq: Int, key: String, name: String, kind: Int, v: Value }
 
 
 
@@ -42105,161 +42085,201 @@ fn __tm_name(place: List[(String, Int)]) -> String = list.fold(
 
 fn __tm_dotted(keys: List[String]) -> String = list.join(keys, ".")
 
-fn __tm_kind_of(v: Value) -> String = match value.as_object(v) {
-  ok(_) => "table",
-  err(_) => match value.as_array(v) {
-    ok(_) => "array",
-    err(_) => "value",
-  },
+fn __tm_kind_name(kind: Int) -> String = if kind == 6 then "value" else if kind == 7 or kind == 5 then "array" else "table"
+
+fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: String, kind: Int, v: Value) -> Unit = {
+  let seq = list.len(entries)
+  list.push(entries, TomlEntry {
+    depth: list.len(parent),
+    parent: __tm_name(parent),
+    seq: seq,
+    key: key,
+    name: __tm_name(parent + [(key, -1)]),
+    kind: kind,
+    v: v,
+  })
+}
+
+
+
+
+fn __tm_build(entries: List[TomlEntry], counts: Map[String, Int]) -> Value = {
+  let sorted = entries |> list.sort_by((e) => (0 - e.depth, e.parent, e.seq))
+  var built: Map[String, Value] = [:]
+  var pairs: List[(String, Value)] = []
+  var current = ""
+  var started = false
+  for e in sorted {
+    if started and e.parent != current then {
+      built[current] = value.object(pairs)
+      pairs = []
+    } else ()
+    started = true
+    current = e.parent
+    let v = if e.kind == 5 then value.array(
+      list.range(0, counts[e.name] ?? 0) |> list.map((i) => built[e.name + "i" + int.to_string(i) + ";"] ?? value.object([])),
+    ) else if e.kind <= 3 then built[e.name] ?? value.object([]) else e.v
+    list.push(pairs, (e.key, v))
+  }
+  if started then {
+    built[current] = value.object(pairs)
+  } else ()
+  built[""] ?? value.object([])
 }
 
 
 
 
 
-fn __tm_descend(mut doc: Value, mut kinds: Map[String, Int], start: List[(String, Int)], keys: List[String], dotted: Bool, b: Bytes, at: Int) -> Result[List[(String, Int)], String] = {
+
+
+
+fn __tm_descend(kinds: Map[String, Int], counts: Map[String, Int], start: List[(String, Int)], keys: List[String], dotted: Bool, b: Bytes, at: Int) -> (List[(String, Int)], String, List[(List[(String, Int)], String, Int)]) = {
   var place = start
   var failure = ""
+  var made: List[(List[(String, Int)], String, Int)] = []
   var walked: List[String] = []
   for k in keys {
     if failure == "" then {
       walked = walked + [k]
       let child = place + [(k, -1)]
       let name = __tm_name(child)
-      match __tm_get(doc, child) {
-        none => match __tm_set(doc, child, value.object([])) {
-          ok(d) => {
-            doc = d
-            kinds[name] = if dotted then 2 else 1
-            place = child
-          },
-          err(e) => {
-            failure = __tm_err(b, at, e)
-          },
-        },
-        some(v) => {
-          let kind = kinds[name] ?? 0
-          if kind == 5 and dotted then {
-            failure = __tm_err(
-              b,
-              at,
-              "`${__tm_dotted(walked)}` is an array of tables; dotted keys cannot add to it",
-            )
-          } else if kind == 5 then {
-            let count = list.len(value.as_array(v) ?? [])
-            place = child + [("", count - 1)]
-          } else if kind == 4 then {
-            failure = __tm_err(
-              b,
-              at,
-              "`${__tm_dotted(walked)}` is an inline table, complete as written",
-            )
-          } else if kind == 0 then {
-            failure = __tm_err(
-              b,
-              at,
-              "`${__tm_dotted(walked)}` is a ${__tm_kind_of(v)}, not a table",
-            )
-          } else if dotted and kind == 3 then {
-            failure = __tm_err(
-              b,
-              at,
-              "`${__tm_dotted(walked)}` is defined by a header; dotted keys cannot add to it",
-            )
-          } else {
-            place = child
-          }
-        },
+      let kind = kinds[name] ?? 0
+      if kind == 0 then {
+        made = made + [(place, k, if dotted then 2 else 1)]
+        place = child
+      } else if kind == 5 and dotted then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is an array of tables; dotted keys cannot add to it",
+        )
+      } else if kind == 5 then {
+        place = child + [("", (counts[name] ?? 0) - 1)]
+      } else if kind == 4 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is an inline table, complete as written",
+        )
+      } else if kind >= 6 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is a ${__tm_kind_name(kind)}, not a table",
+        )
+      } else if dotted and kind == 3 then {
+        failure = __tm_err(
+          b,
+          at,
+          "`${__tm_dotted(walked)}` is defined by a header; dotted keys cannot add to it",
+        )
+      } else {
+        place = child
       }
     } else ()
   }
-  if failure == "" then ok(place) else err(failure)
+  (place, failure, made)
 }
 
 
 
-fn __tm_header(b: Bytes, n: Int, p: Int, mut doc: Value, mut kinds: Map[String, Int]) -> Result[(List[(String, Int)], Int), String] = {
+
+
+fn __tm_header(b: Bytes, n: Int, mut pos: Int, mut kinds: Map[String, Int], mut counts: Map[String, Int], mut entries: List[TomlEntry], mut here: List[(String, Int)], mut failure: String) -> Unit = {
+  let p = pos
   let many = __tm_at(b, p + 1) == 91
-  let (keys, q) = __tm_key(b, n, if many then p + 2 else p + 1)!
-  if __tm_at(b, q) != 93 then err(__tm_err(b, q, "expected ] to end the table header"))
-  else if many and __tm_at(b, q + 1) != 93 then err(__tm_err(
-    b,
-    q + 1,
-    "expected ]] to end the header of an array of tables",
-  ))
-  else {
-    let next = __tm_eol(b, n, if many then q + 2 else q + 1)!
-    let count = list.len(keys)
-    let parent = __tm_descend(doc, kinds, [], list.take(keys, count - 1), false, b, p)!
-    let last = list.last(keys) ?? ""
-    let place = parent + [(last, -1)]
-    let name = __tm_name(place)
-    let shown = __tm_dotted(keys)
-    let found = __tm_get(doc, place)
-    let kind = kinds[name] ?? 0
-    if many then match found {
-      none => {
-        doc = __tm_set(doc, place, value.array([
-          value.object([])
-        ])) |> result.map_err((e) => __tm_err(b, p, e))!
-        kinds[name] = 5
-        kinds[__tm_name(place + [("", 0)])] = 3
-        ok((place + [("", 0)], next))
+  match __tm_key(b, n, if many then p + 2 else p + 1) {
+    err(e) => {
+      failure = e
+    },
+    ok((keys, q)) => if __tm_at(b, q) != 93 then {
+      failure = __tm_err(b, q, "expected ] to end the table header")
+    } else if many and __tm_at(b, q + 1) != 93 then {
+      failure = __tm_err(b, q + 1, "expected ]] to end the header of an array of tables")
+    } else match __tm_eol(b, n, if many then q + 2 else q + 1) {
+      err(e) => {
+        failure = e
       },
-      some(v) => if kind == 5 then {
-        let items = value.as_array(v) ?? []
-        let count2 = list.len(items)
-        doc = __tm_set(doc, place, value.array(items + [
-          value.object([])
-        ])) |> result.map_err((e) => __tm_err(b, p, e))!
-        kinds[__tm_name(place + [("", count2)])] = 3
-        ok((place + [("", count2)], next))
-      } else err(__tm_err(b, p, "`${shown}` is a ${__tm_kind_of(v)}, not an array of tables")),
-    } else match found {
-      none => {
-        doc = __tm_set(doc, place, value.object([])) |> result.map_err((e) => __tm_err(b, p, e))!
-        kinds[name] = 3
-        ok((place, next))
+      ok(next) => {
+        let count = list.len(keys)
+        let (parent, wrong, made) = __tm_descend(kinds, counts, [], list.take(keys, count - 1), false, b, p)
+        for (at, k, kind) in made {
+          __tm_add(entries, at, k, kind, value.null())
+          kinds[__tm_name(at + [(k, -1)])] = kind
+        }
+        let last = list.last(keys) ?? ""
+        let place = parent + [(last, -1)]
+        let name = __tm_name(place)
+        let shown = __tm_dotted(keys)
+        let kind = kinds[name] ?? 0
+        if wrong != "" then {
+          failure = wrong
+        } else if many and kind == 0 then {
+          __tm_add(entries, parent, last, 5, value.null())
+          kinds[name] = 5
+          counts[name] = 1
+          kinds[__tm_name(place + [("", 0)])] = 3
+          here = place + [("", 0)]
+          pos = next
+        } else if many and kind == 5 then {
+          let count2 = counts[name] ?? 0
+          counts[name] = count2 + 1
+          kinds[__tm_name(place + [("", count2)])] = 3
+          here = place + [("", count2)]
+          pos = next
+        } else if many then {
+          failure = __tm_err(b, p, "`${shown}` is a ${__tm_kind_name(kind)}, not an array of tables")
+        } else if kind == 0 then {
+          __tm_add(entries, parent, last, 3, value.null())
+          kinds[name] = 3
+          here = place
+          pos = next
+        } else if kind == 1 then {
+          kinds[name] = 3
+          here = place
+          pos = next
+        } else if kind == 5 then {
+          failure = __tm_err(b, p, "`${shown}` is an array of tables; [[${shown}]] adds to it")
+        } else if kind == 2 then {
+          failure = __tm_err(b, p, "`${shown}` is defined by dotted keys; a header cannot define it again")
+        } else if kind == 3 then {
+          failure = __tm_err(b, p, "the table `${shown}` is defined twice")
+        } else {
+          failure = __tm_err(b, p, "`${shown}` is a ${__tm_kind_name(kind)}, not a table")
+        }
       },
-      some(v) => if kind == 1 then {
-        kinds[name] = 3
-        ok((place, next))
-      } else if kind == 5 then err(__tm_err(
-        b,
-        p,
-        "`${shown}` is an array of tables; [[${shown}]] adds to it",
-      ))
-      else if kind == 2 then err(__tm_err(
-        b,
-        p,
-        "`${shown}` is defined by dotted keys; a header cannot define it again",
-      ))
-      else if kind == 3 then err(__tm_err(b, p, "the table `${shown}` is defined twice"))
-      else err(__tm_err(b, p, "`${shown}` is a ${__tm_kind_of(v)}, not a table")),
-    }
-  }
-}
-
-
-fn __tm_put(mut doc: Value, mut kinds: Map[String, Int], here: List[(String, Int)], keys: List[String], v: Value, b: Bytes, at: Int) -> Result[Unit, String] = {
-  let count = list.len(keys)
-  let parent = __tm_descend(doc, kinds, here, list.take(keys, count - 1), true, b, at)!
-  let place = parent + [
-    (list.last(keys) ?? "", -1)
-  ]
-  match __tm_get(doc, place) {
-    some(_) => err(__tm_err(b, at, "the key `${__tm_dotted(keys)}` is defined twice")),
-    none => {
-      doc = __tm_set(doc, place, v) |> result.map_err((e) => __tm_err(b, at, e))!
-      match value.as_object(v) {
-        ok(_) => {
-          kinds[__tm_name(place)] = 4
-        },
-        err(_) => (),
-      }
-      ok(())
     },
   }
+}
+
+
+
+fn __tm_put(mut kinds: Map[String, Int], counts: Map[String, Int], mut entries: List[TomlEntry], mut failure: String, here: List[(String, Int)], keys: List[String], v: Value, b: Bytes, at: Int) -> Unit = {
+  let count = list.len(keys)
+  let (parent, wrong, made) = __tm_descend(kinds, counts, here, list.take(keys, count - 1), true, b, at)
+  for (place, k, kind) in made {
+    __tm_add(entries, place, k, kind, value.null())
+    kinds[__tm_name(place + [(k, -1)])] = kind
+  }
+  if wrong != "" then {
+    failure = wrong
+  } else ()
+  let last = list.last(keys) ?? ""
+  let name = __tm_name(parent + [(last, -1)])
+  if failure == "" and (kinds[name] ?? 0) != 0 then {
+    failure = __tm_err(b, at, "the key `${__tm_dotted(keys)}` is defined twice")
+  } else if failure == "" then {
+    let kind = match value.as_object(v) {
+      ok(_) => 4,
+      err(_) => match value.as_array(v) {
+        ok(_) => 7,
+        err(_) => 6,
+      },
+    }
+    __tm_add(entries, parent, last, kind, v)
+    kinds[name] = kind
+  } else ()
 }
 
 
@@ -42350,8 +42370,9 @@ fn __tm_array(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), Str
 
 
 fn __tm_inline(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), String] = {
-  var t = value.object([])
   var kinds: Map[String, Int] = [:]
+  var counts: Map[String, Int] = [:]
+  var entries: List[TomlEntry] = []
   var p = __tm_ws(b, n, p0 + 1)
   var failure = ""
   var done = false
@@ -42361,8 +42382,10 @@ fn __tm_inline(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), St
   } else ()
   while not done and failure == "" {
     match __tm_keyval(b, n, p, depth) {
-      ok((keys, v, q)) => match __tm_put(t, kinds, [], keys, v, b, p) {
-        ok(_) => {
+      ok((keys, v, q)) => {
+        __tm_put(kinds, counts, entries, failure, [], keys, v, b, p)
+        if failure != "" then ()
+        else {
           let r = __tm_ws(b, n, q)
           let c = __tm_at(b, r)
           if c == 44 then {
@@ -42376,17 +42399,14 @@ fn __tm_inline(b: Bytes, n: Int, p0: Int, depth: Int) -> Result[(Value, Int), St
           } else {
             failure = __tm_err(b, r, "expected , or } in an inline table")
           }
-        },
-        err(e) => {
-          failure = e
-        },
+        }
       },
       err(e) => {
         failure = e
       },
     }
   }
-  if failure == "" then ok((t, p)) else err(failure)
+  if failure == "" then ok((__tm_build(entries, counts), p)) else err(failure)
 }
 
 
