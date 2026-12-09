@@ -74,7 +74,7 @@ impl<'a> RuntimeReach<'a> {
     fn of(attrs: &'a [Attribute], extern_attrs: &'a [ExternAttr]) -> Option<Self> {
         let attr = attrs
             .iter()
-            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record"));
+            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record" | "targets"));
         let host_import = extern_attrs
             .iter()
             .find(|a| a.target.as_str() == "wasm" && almide_lang::types::extern_abi::is_host_import_module(a.module.as_str()));
@@ -112,6 +112,11 @@ impl<'a> RuntimeReach<'a> {
              once per worker and its limits as plain arguments (`http.serve`, `http.serve_with_limits`, ADR-0020); \
              a declaration of your own would name runtime hooks only the stdlib's runtime has. Remove it: a fn of \
              yours that passes its parameter on to `http.serve` already serves at once"
+                .to_string()
+        } else if attr.name.as_str() == "targets" {
+            "`@targets` is the stdlib's declaration of the targets a function exists on, read by the build's \
+             availability check (E081). A function of your own exists on every target the program is built for: \
+             remove it"
                 .to_string()
         } else if attr.name.as_str() == "sized_by" {
             "`@sized_by` is the stdlib's declaration of which parameters bound a result's size, read by the \
@@ -232,6 +237,7 @@ impl Checker {
             return;
         };
         if self.stdlib_authority() != Some(false) {
+            self.check_targets_declaration(fn_name, attrs);
             return;
         }
         let mut diagnostic = err(
@@ -241,6 +247,27 @@ impl Checker {
         )
         .with_code("E085");
         if let Some(span) = reach.span().or(decl_span) {
+            diagnostic.file = self.source_file.clone();
+            diagnostic.line = Some(span.line);
+            diagnostic.col = Some(span.col);
+            diagnostic.end_col = Some(span.end_col);
+        }
+        self.emit(diagnostic);
+    }
+
+    /// A stdlib `@targets(...)` declaration reads as a set of targets
+    /// (crates/almide-types `stdlib_info::targets`); a word outside the
+    /// vocabulary is an error here, where the declaration is written.
+    fn check_targets_declaration(&mut self, fn_name: &str, attrs: &[Attribute]) {
+        let Some(attr) = attrs.iter().find(|a| a.name.as_str() == "targets") else { return };
+        let Some(Err(why)) = crate::attr_vocab::declared_targets(attrs) else { return };
+        let mut diagnostic = err(
+            format!("fn '{fn_name}': {why}"),
+            "write the targets the function exists on as bare words: `@targets(native)`, `@targets(native, embedded)`".to_string(),
+            format!("fn {fn_name}"),
+        )
+        .with_code("E085");
+        if let Some(span) = attr.span {
             diagnostic.file = self.source_file.clone();
             diagnostic.line = Some(span.line);
             diagnostic.col = Some(span.col);

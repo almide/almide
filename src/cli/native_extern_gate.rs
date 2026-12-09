@@ -18,6 +18,10 @@
 //! a wall became a build error, each known shape outside the corpus is
 //! rendered or refused here): an `@extern(rust)` fn returning a `Region`
 //! (E090) and a `Set` whose element holds a nested `Float` (E081).
+//!
+//! They also refuse a reachable call into a fn whose `@targets` declaration
+//! leaves out `native` (E081, owner ruling 2026-12-09; crates/almide-types
+//! `stdlib_info::targets`).
 
 use almide::ir::{IrExprKind, IrFunction, IrProgram};
 
@@ -229,7 +233,13 @@ pub(crate) fn refusals(ir: &IrProgram, file: &str) -> Vec<(&'static str, String)
             at(line)
         ))
     });
-    unbound.chain(regions).chain(sets).collect()
+    // A function declared on targets without `native` (`@targets`, owner
+    // ruling 2026-12-09) is refused here, before any render.
+    let declared = reachable_fns(ir).into_iter().filter_map(|(name, f, _)| {
+        let d = almide_frontend::attr_vocab::declared_targets(&f.attrs)?;
+        (!matches!(d, Ok(t) if t.native)).then(|| ("E081", super::wasm_compile::declared_refusal(&name, &d, "the native target")))
+    });
+    unbound.chain(regions).chain(sets).chain(declared).collect()
 }
 
 /// Print `ir`'s native refusals; `Err` when there was one.

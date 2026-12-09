@@ -321,8 +321,42 @@ mod availability_rows_tests {
 /// The reachable calls into a stdlib fn whose row walls `leg`, by key,
 /// whether a reachable body calls `http.serve` (#2659), row or no row, and
 /// the reachable calls into a fn `derived` names (key -> its runtime symbol;
-/// #4918) that no row walls.
-type UnavailableScan = (std::collections::BTreeMap<String, &'static AvailRow>, bool, std::collections::BTreeMap<String, String>);
+/// #4918) that no row walls, and the reachable calls into a fn whose
+/// `@targets` declaration leaves `leg` out (key -> the declaration).
+type UnavailableScan = (
+    std::collections::BTreeMap<String, &'static AvailRow>,
+    bool,
+    std::collections::BTreeMap<String, String>,
+    std::collections::BTreeMap<String, Declared>,
+);
+
+/// A fn's `@targets` declaration, or why it does not read.
+pub(crate) type Declared = Result<almide::stdlib_info::targets::Targets, String>;
+
+/// `module.fn` -> its `@targets` declaration, for every module fn of the
+/// program that carries one (owner ruling 2026-12-09). Read off the fn the
+/// call resolves to.
+pub(crate) fn declared_targets(ir_program: &almide::ir::IrProgram) -> std::collections::BTreeMap<String, Declared> {
+    ir_program
+        .modules
+        .iter()
+        .flat_map(|m| {
+            m.functions.iter().filter_map(move |f| {
+                almide_frontend::attr_vocab::declared_targets(&f.attrs).map(|t| (format!("{}.{}", m.name.as_str(), f.name.as_str()), t))
+            })
+        })
+        .collect()
+}
+
+/// The refusal of a call into `key` on a target its declaration leaves
+/// out. `route` names the target as the user asked for it.
+pub(crate) fn declared_refusal(key: &str, declared: &Declared, route: &str) -> String {
+    let (reason, note) = match declared {
+        Ok(t) => (t.reason(key), t.note(key)),
+        Err(why) => (format!("its `@targets` declaration does not read: {why}"), "the declaration is on the fn in its module source".to_string()),
+    };
+    format!("error[E081]: `{key}` is not available on {route}\n  reason: {reason}\n  note: {note}")
+}
 
 fn scan_unavailable(
     ir_program: &almide::ir::IrProgram,
@@ -352,6 +386,8 @@ fn scan_unavailable(
         derived_hits: BTreeMap<String, String>,
         /// [`spread_siblings`]: the row of a lowered leaf is its declaring fn's.
         spread: &'a BTreeMap<String, String>,
+        declared: &'a BTreeMap<String, Declared>,
+        declared_hits: BTreeMap<String, Declared>,
     }
     impl IrVisitor for Scan<'_> {
         fn visit_expr(&mut self, e: &almide::ir::IrExpr) {
@@ -362,6 +398,11 @@ fn scan_unavailable(
                 let key = format!("{}.{}", module.as_str(), func.as_str());
                 let key = self.spread.get(&key).cloned().unwrap_or(key);
                 self.serves |= key == "http.serve" && !self.own.contains(&key);
+                if let Some(d) = self.declared.get(&key)
+                    && !matches!(d, Ok(t) if t.on_leg(self.leg))
+                {
+                    self.declared_hits.entry(key.clone()).or_insert_with(|| d.clone());
+                }
                 if let Some(row) = self.table.get(&key)
                     && row.walls(self.leg)
                     && !self.own.contains(&key)
@@ -378,7 +419,19 @@ fn scan_unavailable(
         }
     }
     let spread = spread_siblings(ir_program);
-    let mut scan = Scan { table, own: &own, leg, hits: BTreeMap::new(), serves: false, derived, derived_hits: BTreeMap::new(), spread: &spread };
+    let declared = declared_targets(ir_program);
+    let mut scan = Scan {
+        table,
+        own: &own,
+        leg,
+        hits: BTreeMap::new(),
+        serves: false,
+        derived,
+        derived_hits: BTreeMap::new(),
+        spread: &spread,
+        declared: &declared,
+        declared_hits: BTreeMap::new(),
+    };
     // Only REACHABLE bodies are scanned — the same reachability the wasm
     // emitter prunes by (`reachability::reachable_fn_names`), so the
     // check-time diagnostic and the emit agree: a call the emitter never
@@ -398,7 +451,12 @@ fn scan_unavailable(
             scan.visit_expr(&f.body);
         }
     }
-    (scan.hits, scan.serves, scan.derived_hits)
+    // A call its declaration refuses is reported once, with the declaration.
+    let mut hits = scan.hits;
+    hits.retain(|k, _| !scan.declared_hits.contains_key(k));
+    let mut derived_hits = scan.derived_hits;
+    derived_hits.retain(|k, _| !scan.declared_hits.contains_key(k));
+    (hits, scan.serves, derived_hits, scan.declared_hits)
 }
 
 /// `module.<sibling>` -> `module.<fn>` for every `@spread_record(<param>,
@@ -441,7 +499,7 @@ fn check_wasm_availability(
         return Ok(!embedded_leg && serve_shape.is_ok() && reaches_http_serve(ir_program));
     }
     let leg = if embedded_leg { "embedded" } else { "stock-p1" };
-    let (mut hits, serves, _) = scan_unavailable(ir_program, package, leg, &std::collections::BTreeMap::new());
+    let (mut hits, serves, _, declared) = scan_unavailable(ir_program, package, leg, &std::collections::BTreeMap::new());
     // The p3 component (ALMIDE_COMPONENT_P3) is its own service leg, and
     // until ADR-0023 step 9 gives it rows, what it serves is exactly the
     // emitted-op audit (`component_availability::check`, p3). A stock-p1 row
@@ -468,7 +526,12 @@ fn check_wasm_availability(
              note: `almide run --target wasm` and the native target serve it as written"
         ));
     }
-    if hits.is_empty() {
+    // A function declared on fewer targets (`@targets`, owner ruling
+    // 2026-12-09) is refused on a leg its declaration leaves out.
+    for (key, d) in &declared {
+        route_refusal("E081", declared_refusal(key, d, "--target wasm"));
+    }
+    if hits.is_empty() && declared.is_empty() {
         return if shape_refusal.is_some() { Err(()) } else { Ok(serve_export) };
     }
     for (key, row) in &hits {
@@ -503,9 +566,12 @@ pub(crate) fn check_wasi_rustc_availability(
     }
     // #4918: a fn whose runtime reaches a call wasip1's std aborts on is
     // refused whether or not a row declares it (the row words the reason).
-    let (hits, _, derived) = scan_unavailable(ir_program, package, LEG, almide::codegen::runtime_reach::wasip1_aborting_fns());
-    if hits.is_empty() && derived.is_empty() {
+    let (hits, _, derived, declared) = scan_unavailable(ir_program, package, LEG, almide::codegen::runtime_reach::wasip1_aborting_fns());
+    if hits.is_empty() && derived.is_empty() && declared.is_empty() {
         return Ok(());
+    }
+    for (key, d) in &declared {
+        route_refusal("E081", declared_refusal(key, d, "--target wasi"));
     }
     for (key, symbol) in &derived {
         route_refusal("E081", format!(
