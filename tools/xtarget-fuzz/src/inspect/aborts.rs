@@ -759,6 +759,7 @@ mod tests {
             max_k: 1,
             calibrate_scale: 1.0,
             targets: almide::stdlib_info::targets::Targets::ALL,
+            own_task_only: false,
         };
         let art = Path::new("/tmp/d/p00ab.nativetest.bin");
         assert_eq!(test_art_leg(art), Some(false));
