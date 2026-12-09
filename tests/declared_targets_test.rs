@@ -105,11 +105,14 @@ fn the_declaration_is_the_stdlibs_and_reads_only_its_words() {
     assert_ne!(o.status.code(), Some(0), "{t}");
     assert!(t.contains("E085") && t.contains("@targets on fn 'f' outside the stdlib"), "{t}");
     let _ = std::fs::remove_dir_all(&root);
+    // A declaration that does not read refuses the call on every route.
     let root = project("typo", "nativ");
-    let o = almide(&root, true, &["check", "src/main.almd"]);
-    let t = text(&o);
-    assert_ne!(o.status.code(), Some(0), "{t}");
-    assert!(t.contains("`@targets` has no target `nativ`"), "{t}");
+    for args in [&["check", "src/main.almd", "--target", "wasm"][..], &["check", "src/main.almd", "--target", "native"][..]] {
+        let o = almide(&root, true, args);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(1), "{t}");
+        assert!(t.contains("its `@targets` declaration does not read: `@targets` has no target `nativ`"), "{t}");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

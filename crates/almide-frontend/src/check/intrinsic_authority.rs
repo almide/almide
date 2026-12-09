@@ -237,7 +237,6 @@ impl Checker {
             return;
         };
         if self.stdlib_authority() != Some(false) {
-            self.check_targets_declaration(fn_name, attrs);
             return;
         }
         let mut diagnostic = err(
@@ -247,27 +246,6 @@ impl Checker {
         )
         .with_code("E085");
         if let Some(span) = reach.span().or(decl_span) {
-            diagnostic.file = self.source_file.clone();
-            diagnostic.line = Some(span.line);
-            diagnostic.col = Some(span.col);
-            diagnostic.end_col = Some(span.end_col);
-        }
-        self.emit(diagnostic);
-    }
-
-    /// A stdlib `@targets(...)` declaration reads as a set of targets
-    /// (crates/almide-types `stdlib_info::targets`); a word outside the
-    /// vocabulary is an error here, where the declaration is written.
-    fn check_targets_declaration(&mut self, fn_name: &str, attrs: &[Attribute]) {
-        let Some(attr) = attrs.iter().find(|a| a.name.as_str() == "targets") else { return };
-        let Some(Err(why)) = crate::attr_vocab::declared_targets(attrs) else { return };
-        let mut diagnostic = err(
-            format!("fn '{fn_name}': {why}"),
-            "write the targets the function exists on as bare words: `@targets(native)`, `@targets(native, embedded)`".to_string(),
-            format!("fn {fn_name}"),
-        )
-        .with_code("E085");
-        if let Some(span) = attr.span {
             diagnostic.file = self.source_file.clone();
             diagnostic.line = Some(span.line);
             diagnostic.col = Some(span.col);
