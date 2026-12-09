@@ -42085,19 +42085,23 @@ fn __tm_name(place: List[(String, Int)]) -> String = list.fold(
 
 fn __tm_dotted(keys: List[String]) -> String = list.join(keys, ".")
 
-fn __tm_kind_name(kind: Int) -> String = if kind == 6 then "value" else if kind == 7 or kind == 5 then "array" else "table"
+fn __tm_kind_name(kind: Int) -> String = if kind == 6 then "value"
+else if kind == 7 or kind == 5 then "array" else "table"
 
 fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: String, kind: Int, v: Value) -> Unit = {
   let seq = list.len(entries)
-  list.push(entries, TomlEntry {
-    depth: list.len(parent),
-    parent: __tm_name(parent),
-    seq: seq,
-    key: key,
-    name: __tm_name(parent + [(key, -1)]),
-    kind: kind,
-    v: v,
-  })
+  list.push(
+    entries,
+    TomlEntry {
+      depth: list.len(parent),
+      parent: __tm_name(parent),
+      seq: seq,
+      key: key,
+      name: __tm_name(parent + [(key, -1)]),
+      kind: kind,
+      v: v,
+    },
+  )
 }
 
 
@@ -42116,9 +42120,9 @@ fn __tm_build(entries: List[TomlEntry], counts: Map[String, Int]) -> Value = {
     } else ()
     started = true
     current = e.parent
-    let v = if e.kind == 5 then value.array(
-      list.range(0, counts[e.name] ?? 0) |> list.map((i) => built[e.name + "i" + int.to_string(i) + ";"] ?? value.object([])),
-    ) else if e.kind <= 3 then built[e.name] ?? value.object([]) else e.v
+    let v = if e.kind == 5 then value.array(list.range(0, counts[e.name] ?? 0) |> list.map((i) => built[e.name + "i" + int.to_string(i) + ";"] ?? value.object([])))
+    else if e.kind <= 3 then built[e.name] ?? value.object([])
+    else e.v
     list.push(pairs, (e.key, v))
   }
   if started then {
@@ -42146,7 +42150,9 @@ fn __tm_descend(kinds: Map[String, Int], counts: Map[String, Int], start: List[(
       let name = __tm_name(child)
       let kind = kinds[name] ?? 0
       if kind == 0 then {
-        made = made + [(place, k, if dotted then 2 else 1)]
+        made = made + [
+          (place, k, if dotted then 2 else 1)
+        ]
         place = child
       } else if kind == 5 and dotted then {
         failure = __tm_err(
@@ -42155,7 +42161,9 @@ fn __tm_descend(kinds: Map[String, Int], counts: Map[String, Int], start: List[(
           "`${__tm_dotted(walked)}` is an array of tables; dotted keys cannot add to it",
         )
       } else if kind == 5 then {
-        place = child + [("", (counts[name] ?? 0) - 1)]
+        place = child + [
+          ("", (counts[name] ?? 0) - 1)
+        ]
       } else if kind == 4 then {
         failure = __tm_err(
           b,
@@ -42203,7 +42211,15 @@ fn __tm_header(b: Bytes, n: Int, mut pos: Int, mut kinds: Map[String, Int], mut 
       },
       ok(next) => {
         let count = list.len(keys)
-        let (parent, wrong, made) = __tm_descend(kinds, counts, [], list.take(keys, count - 1), false, b, p)
+        let (parent, wrong, made) = __tm_descend(
+          kinds,
+          counts,
+          [],
+          list.take(keys, count - 1),
+          false,
+          b,
+          p,
+        )
         for (at, k, kind) in made {
           __tm_add(entries, at, k, kind, value.null())
           kinds[__tm_name(at + [(k, -1)])] = kind
@@ -42229,7 +42245,11 @@ fn __tm_header(b: Bytes, n: Int, mut pos: Int, mut kinds: Map[String, Int], mut 
           here = place + [("", count2)]
           pos = next
         } else if many then {
-          failure = __tm_err(b, p, "`${shown}` is a ${__tm_kind_name(kind)}, not an array of tables")
+          failure = __tm_err(
+            b,
+            p,
+            "`${shown}` is a ${__tm_kind_name(kind)}, not an array of tables",
+          )
         } else if kind == 0 then {
           __tm_add(entries, parent, last, 3, value.null())
           kinds[name] = 3
@@ -42242,7 +42262,11 @@ fn __tm_header(b: Bytes, n: Int, mut pos: Int, mut kinds: Map[String, Int], mut 
         } else if kind == 5 then {
           failure = __tm_err(b, p, "`${shown}` is an array of tables; [[${shown}]] adds to it")
         } else if kind == 2 then {
-          failure = __tm_err(b, p, "`${shown}` is defined by dotted keys; a header cannot define it again")
+          failure = __tm_err(
+            b,
+            p,
+            "`${shown}` is defined by dotted keys; a header cannot define it again",
+          )
         } else if kind == 3 then {
           failure = __tm_err(b, p, "the table `${shown}` is defined twice")
         } else {
@@ -42257,7 +42281,15 @@ fn __tm_header(b: Bytes, n: Int, mut pos: Int, mut kinds: Map[String, Int], mut 
 
 fn __tm_put(mut kinds: Map[String, Int], counts: Map[String, Int], mut entries: List[TomlEntry], mut failure: String, here: List[(String, Int)], keys: List[String], v: Value, b: Bytes, at: Int) -> Unit = {
   let count = list.len(keys)
-  let (parent, wrong, made) = __tm_descend(kinds, counts, here, list.take(keys, count - 1), true, b, at)
+  let (parent, wrong, made) = __tm_descend(
+    kinds,
+    counts,
+    here,
+    list.take(keys, count - 1),
+    true,
+    b,
+    at,
+  )
   for (place, k, kind) in made {
     __tm_add(entries, place, k, kind, value.null())
     kinds[__tm_name(place + [(k, -1)])] = kind
