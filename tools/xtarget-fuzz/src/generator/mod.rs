@@ -21,6 +21,7 @@ pub mod aborts_gen;
 mod catalogue;
 pub mod composition;
 pub mod declared_gen;
+mod declared_process;
 mod denylist;
 pub mod identity;
 pub mod inspect_gen;

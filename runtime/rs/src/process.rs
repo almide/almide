@@ -218,6 +218,139 @@ pub fn almide_rt_process___os_child_pid(h: i64) -> i64 {
     almide_proc_with(h, |c| c.pid()).unwrap_or(-1)
 }
 
+/// `process.current_exe`: the executable this program runs from.
+pub fn almide_rt_process_current_exe() -> Result<AlmideString, AlmideString> {
+    let __almide_r: Result<String, String> = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| format!("process.current_exe: {e}"));
+    __almide_r.map(Into::into).map_err(Into::into)
+}
 
+/// Copy `r` into `buf` until it ends, keeping at most `max` bytes (0: all)
+/// and reading the rest away, so the child never waits on a full pipe;
+/// `cut` is set when anything was dropped.
+fn almide_process_capped_pump<R: std::io::Read + Send + 'static>(
+    r: Option<R>,
+    buf: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
+    max: usize,
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new().spawn(move || {
+        let Some(mut r) = r else { return };
+        let mut chunk = [0u8; 8192];
+        loop {
+            match r.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => {
+                    let mut held = buf.lock().unwrap_or_else(|p| p.into_inner());
+                    let room = if max == 0 { n } else { max.saturating_sub(held.len()).min(n) };
+                    held.extend_from_slice(&chunk[..room]);
+                    if room < n {
+                        cut.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    })
+}
 
-
+/// `process.output_bytes`: `process.output` with stdin as bytes, written on
+/// a thread of its own while both outputs are read, and each output kept up
+/// to `max` bytes.
+pub fn almide_rt_process___os_output_bytes(
+    cmd: &str,
+    args: &[AlmideString],
+    dir: &str,
+    stdin: &AlmideList<u8>,
+    timeout_ms: i64,
+    max: i64,
+) -> Result<(i64, AlmideList<u8>, AlmideList<u8>, bool), AlmideString> {
+    let __almide_r: Result<(i64, std::vec::Vec<u8>, std::vec::Vec<u8>, bool), String> = (|| {
+        almide_stdout_flush();
+        let _quiet = AlmideSigpipeIgnored::new();
+        let call = "process.output_bytes";
+        let operand = if dir.is_empty() { almide_proc_q(cmd) } else { format!("{}, {}", almide_proc_q(dir), almide_proc_q(cmd)) };
+        if max < 0 {
+            return Err(format!("{call}({operand}): max is {max}, below 0"));
+        }
+        let input: std::vec::Vec<u8> = AsRef::<[u8]>::as_ref(stdin).to_vec();
+        let mut command = almide_rt_launch_command(cmd);
+        command
+            .args(args.iter().map(|a| AsRef::<str>::as_ref(a)))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .stdin(if input.is_empty() { std::process::Stdio::null() } else { std::process::Stdio::piped() });
+        if !dir.is_empty() {
+            command.current_dir(dir);
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        let mut child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
+        almide_proc_take_killed(child.id());
+        let out = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
+        let err = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
+        let cut = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let limit = max as usize;
+        let mut threads = ::std::vec::Vec::new();
+        let started = almide_process_capped_pump(child.stdout.take(), out.clone(), limit, cut.clone())
+            .and_then(|o| almide_process_capped_pump(child.stderr.take(), err.clone(), limit, cut.clone()).map(|e| (o, e)));
+        match started {
+            Ok((o, e)) => threads.extend([o, e]),
+            Err(e) => {
+                almide_proc_stop_tree(&mut child);
+                return Err(almide_proc_call_err(call, &operand, e));
+            }
+        }
+        if let Some(mut w) = child.stdin.take() {
+            let writer = std::thread::Builder::new().spawn(move || {
+                let _ = std::io::Write::write_all(&mut w, &input);
+            });
+            match writer {
+                Ok(t) => threads.push(t),
+                Err(e) => {
+                    almide_proc_stop_tree(&mut child);
+                    return Err(almide_proc_call_err(call, &operand, e));
+                }
+            }
+        }
+        let deadline = (timeout_ms > 0).then(|| std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64));
+        let mut exited: Option<std::process::ExitStatus> = None;
+        loop {
+            if exited.is_none() {
+                match almide_process_poll_child(&mut child) {
+                    Ok(AlmideChildPoll::Running) => {}
+                    Ok(AlmideChildPoll::Exited(s)) => exited = Some(s),
+                    Ok(AlmideChildPoll::TerminalStop(sig)) => {
+                        almide_proc_stop_tree(&mut child);
+                        return Err(format!(
+                            "{call}({operand}): the child was stopped by {sig}: it tried to use the terminal from a \
+                             background process group; run terminal programs with process.run"
+                        ));
+                    }
+                    Err(e) => {
+                        almide_proc_stop_tree(&mut child);
+                        return Err(almide_proc_call_err(call, &operand, e));
+                    }
+                }
+            }
+            if let Some(status) = exited.filter(|_| threads.iter().all(|t| t.is_finished())) {
+                for t in threads.drain(..) {
+                    let _ = t.join();
+                }
+                let code = almide_proc_child_code(child.id(), Some(status));
+                let take = |b: &std::sync::Mutex<std::vec::Vec<u8>>| std::mem::take(&mut *b.lock().unwrap_or_else(|p| p.into_inner()));
+                return Ok((code, take(&out), take(&err), cut.load(std::sync::atomic::Ordering::Relaxed)));
+            }
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                almide_proc_stop_tree(&mut child);
+                return Err(format!("exec timed out after {timeout_ms}ms"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    })();
+    __almide_r.map(|(code, out, err, cut)| (code, AlmideList::from(out), AlmideList::from(err), cut)).map_err(Into::into)
+}
