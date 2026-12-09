@@ -484,6 +484,21 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
+    // A directory handed on to a guest (ADR-0043), over the run's sandbox:
+    // made, never opened here. Seen through its parts, as wasmhost reads it.
+    Nominal {
+        name: "Preopen",
+        module: "fs",
+        small: ok_or_panic!("fs.preopen_read(\".\", \"/d\")"),
+        sized: ok_or_panic!("fs.preopen_read(\".\", \"/d\")"),
+        leaves: &[ok_or_panic!("fs.preopen_read(\".\", \"/d\")"), ok_or_panic!("fs.preopen_write(\".\", \"/w\")")],
+        observe: "fs.__preopen_host({v}) + \" \" + fs.__preopen_guest({v}) + (if fs.__preopen_readonly({v}) then \" r\" else \" w\")",
+        observed: string,
+        digest: "1",
+        observe_calls_effect: false,
+        refuses_var: false,
+        in_flight: false,
+    },
     // A directory capability over the run's sandbox (its cwd).
     Nominal {
         name: "FsRoot",
