@@ -451,6 +451,14 @@ fn canonical_user_type_sym_bare(name: &str, types: &HashMap<Sym, Ty>, cur_mod: O
     if let Some(Ty::Named(k, _)) = types.get(&scoped_bare_type_key(cur_mod, name)) {
         return Some(*k);
     }
+    // A stdlib-owned name (`Secret`, `Value`) that no module this file
+    // imports declares is the stdlib's (#5153). Its key is the bare name, so
+    // the scan below never sees it as an owner, and it answered with a user
+    // module's same-named type the file does not import: `Secret[String]`
+    // after `import secret` became `keys.Secret` (E093).
+    if almide_lang::stdlib_info::stdlib_owned_type_owner(name).is_some() {
+        return None;
+    }
     let mut owners = types.iter().filter(|(k, v)| {
         matches!(v, Ty::Record { .. } | Ty::Variant { .. }) && user_module_owner(k)
     });
