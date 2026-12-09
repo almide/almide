@@ -654,6 +654,10 @@ fn resolve_ufcs_sized_numeric(method: &str) -> Vec<&'static str> {
     }
 }
 
+/// The targets each stdlib fn exists on, declared by `@targets(...)` on the
+/// fn in its module source (owner ruling 2026-12-09).
+pub mod targets;
+
 /// Every bundled stdlib fn declared `@ordered` (ADR-0024 D3): its effect on
 /// process-local state could be read by a sibling fan arm, so a fan whose
 /// arm reaches one runs its arms sequentially on every target. Derived from

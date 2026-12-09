@@ -45,6 +45,34 @@
 #      and also calls it directly) behaves exactly as the in-module call, on
 #      both legs. Evidence: `diamond`.
 #
+# DECLARED TARGETS (owner ruling, 2026-12-09). The criteria hold on every
+# target the function exists on, and that set is the function's own
+# declaration: `@targets(...)` on it in stdlib/<module>.almd, read by
+# crates/almide-types stdlib_info::targets. With no declaration it exists on
+# every target, and "both legs" above is native and wasm as written. A function
+# declared on fewer targets is inspected on exactly its declared ones
+# (`native`: the native leg; `embedded`: the wasm leg on Almide's host; `wasm`:
+# the wasm leg as for every row), as a declared property of the function, and
+# its evidence names the declaration in its canonical spelling (`native`,
+# `native, embedded`):
+#   parity      "PASS (targets: <declaration>): ..." naming its seed and its
+#               program count; each generated program also states its
+#               expected stdout, which every declared leg must print, so a
+#               declaration with one target is still checked against output
+#   complexity  criterion 2 on each declared leg, counted on a PMU host exactly
+#               as above: "PASS (targets: <declaration>): ..."
+#   diamond     criterion 5 on each declared leg: "PASS (targets: ...): ..."
+#   alloc       measured on the wasm leg when the declaration has a wasm
+#               target ("PASS (targets: ...): ..."), else
+#               "n/a: no wasm target declared"
+# Criterion 3 and the stamp, order and impl fields are as for every row; the
+# ceiling counts these rows as it counts every row and never rises. The
+# planned declarations are wasmhost.run and wasmhost.run_with (ADR-0043,
+# `native, embedded`) and the Linux first-process modules (#5140, #5141).
+# tests/stdlib_inspection_test.rs refuses a stamp of such a function whose
+# evidence names another set or reads weaker, and a target set in the evidence
+# of a function with no declaration.
+#
 # A defect found during an inspection is filed as its own issue and fixed;
 # the row stays `uninspected` until the fix lands and the run is repeated.
 #

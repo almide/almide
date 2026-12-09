@@ -28,8 +28,10 @@ use crate::generator::{
     Engine, Family,
 };
 use crate::oracle::sandbox::{self, World};
+use almide::stdlib_info::targets::{Targets, Wasm};
 
 mod aborts;
+mod declared;
 mod serve;
 mod sink;
 
@@ -56,6 +58,10 @@ struct Ctx {
     /// compile is the same in both programs and cancels, but its run-to-run
     /// jitter does not, so the call's own work must stand further above it.
     calibrate_scale: f64,
+    /// The targets the function is declared on (`@targets` in its stdlib
+    /// source; every target when it has none): the judges measure exactly
+    /// their legs ([`legs`]).
+    targets: Targets,
 }
 
 #[derive(Clone, Copy)]
@@ -91,7 +97,16 @@ pub fn cmd_inspect(args: &[String]) {
         } else {
             1.0
         },
+        targets: Targets::ALL,
     };
+    // A function declared on fewer than every target (`@targets`, owner
+    // ruling 2026-12-09) is inspected on exactly its declared legs, before
+    // the catalogue.
+    let declared = declared::declared_targets(&repo, &name);
+    if !declared.is_all() {
+        ctx.targets = declared;
+        return declared::inspect(&mut ctx, &name, args);
+    }
     let engine = Engine::with_family(&repo, Family::Synthesis);
     // A function that serves until stopped is inspected as sessions the
     // harness drives (`inspect/serve.rs`), not as calls a program makes.
@@ -471,16 +486,18 @@ fn judge_timed(
         // Both legs: a call one leg optimizes away must not drive k so high
         // that the other leg runs for hours (eight list.* runs hit the
         // 30-minute cap that way).
-        let dn = delta(ctx, &p, &b, Leg::Native).map_err(|e| format!("{label} {e}"))?;
-        let dw = delta(ctx, &p, &b, Leg::Wasm).map_err(|e| format!("{label} {e}"))?;
-        if dn.max(dw) >= CALIBRATE_TARGET || k >= ctx.max_k {
+        let mut most = Duration::ZERO;
+        for &leg in legs(ctx) {
+            most = most.max(delta(ctx, &p, &b, leg).map_err(|e| format!("{label} {e}"))?);
+        }
+        if most >= CALIBRATE_TARGET || k >= ctx.max_k {
             break;
         }
         k = (k * 4).min(ctx.max_k);
     }
     let mut line = format!("{label} k={k}");
     let mut worst: f64 = 0.0;
-    for leg in [Leg::Native, Leg::Wasm] {
+    for &leg in legs(ctx) {
         let mut ds = Vec::new();
         for m in [n, 2 * n, 4 * n] {
             let (p, b) = programs(m, k);
@@ -590,8 +607,12 @@ fn build_as(ctx: &Ctx, src: &str, leg: Leg, canonical: bool) -> Result<PathBuf, 
     // A served probe's wasm leg is the embedded lane too: the counted judge
     // has two legs, and the stock `wasmtime serve` leg is compared in the
     // served parity campaign (`serve::parity`).
+    // A function declared on Almide's host and no stock target
+    // (`@targets(.., embedded)`) has its wasm leg there too.
     if matches!(leg, Leg::Wasm)
-        && (crate::generator::needs_embedded(src) || serve_plan(src).is_some())
+        && (crate::generator::needs_embedded(src)
+            || serve_plan(src).is_some()
+            || ctx.targets.wasm == Wasm::Embedded)
     {
         let art = file.with_extension(if canonical {
             "canonical.embedded.almd"
@@ -1099,10 +1120,10 @@ fn judge_counted(
                 .map_err(|e| format!("{label} {} calibrating k={k} at n={m}: {e}", leg_tag(leg)))
         })
     };
-    let ks = [
-        (Leg::Native, calibrate(Leg::Native)?),
-        (Leg::Wasm, calibrate(Leg::Wasm)?),
-    ];
+    let mut ks = Vec::new();
+    for &leg in legs(ctx) {
+        ks.push((leg, calibrate(leg)?));
+    }
     // XF_SIZE_STEPS (doublings, default 5) and XF_REPS (median of R runs per
     // size, default 1) widen a series whose single run fits no class within
     // the tolerance (coordinator ruling 2026-11-16, fs.glob / fs.walk). The
@@ -1118,13 +1139,16 @@ fn judge_counted(
     let steps = env_u("XF_SIZE_STEPS", 5).max(5);
     let reps = env_u("XF_REPS", 1);
     let sizes: Vec<u64> = (0..steps).map(|i| n << i).collect();
-    let k_both = ks[0].1.min(ks[1].1);
-    for &m in &sizes {
+    let k_both = ks.iter().map(|(_, k)| *k).min().unwrap_or(1);
+    // With one declared leg there is nothing to agree with: each count still
+    // checks that its program prints the same on both of its runs.
+    for &m in sizes.iter().filter(|_| legs(ctx).len() == 2) {
         legs_agree(ctx, &programs(m, k_both).0)
             .map_err(|e| format!("{label} k={k_both} n={m}: {e}"))?;
     }
     let mut line = format!(
-        "{label} meter=instructions:u+bytes-moved alloc=canonical(wasm) n={n}..{}",
+        "{label} meter=instructions:u+bytes-moved{} n={n}..{}",
+        if legs(ctx).iter().any(|l| matches!(l, Leg::Wasm)) { " alloc=canonical(wasm)" } else { "" },
         n << (steps - 1)
     );
     if steps != 5 || reps != 1 {
@@ -1239,6 +1263,16 @@ fn judge_counted(
             "{line} (order {} exceeded: measured {measured})",
             CLASSES[declared].0
         )),
+    }
+}
+
+/// The legs the judges measure: those of the function's declared targets,
+/// native and wasm for every function with no declaration.
+fn legs(ctx: &Ctx) -> &'static [Leg] {
+    match (ctx.targets.native, ctx.targets.wasm != Wasm::None) {
+        (true, true) => &[Leg::Native, Leg::Wasm],
+        (true, false) => &[Leg::Native],
+        (false, _) => &[Leg::Wasm],
     }
 }
 

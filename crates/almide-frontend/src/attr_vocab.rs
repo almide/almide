@@ -161,6 +161,10 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "caller_package",
     "key_read",
     "key_overwrite",
+    // The targets a stdlib fn exists on (owner ruling 2026-12-09): a call
+    // from a program built for another target is E081 (crates/almide-types
+    // `stdlib_info::targets`); stdlib-only (E085)
+    "targets",
     // Scheduling and placement
     "schedule",
     "location",
@@ -196,6 +200,31 @@ pub const KNOWN_ATTRS: &[&str] = &[
 /// 0fbfb6c29 added the reverse desugar generator — both at build time, so no
 /// runtime code ever matches on the name.
 pub const DECLARED_BUT_UNREAD: &[&str] = &[];
+
+/// A declaration's `@targets(...)` read as the set of targets it exists on
+/// (crates/almide-types `stdlib_info::targets`), `None` when it has none.
+/// Each argument is one bare word; any other argument is part of the error.
+pub fn declared_targets(attrs: &[ast::Attribute]) -> Option<Result<almide_lang::stdlib_info::targets::Targets, String>> {
+    use ast::AttrValue;
+    let attr = attrs.iter().find(|a| a.name.as_str() == "targets")?;
+    let words: Vec<String> = attr
+        .args
+        .iter()
+        .map(|a| {
+            let value = match &a.value {
+                AttrValue::Ident { name } => name.to_string(),
+                AttrValue::String { value } => format!("\"{value}\""),
+                AttrValue::Int { value } => value.to_string(),
+                AttrValue::Bool { value } => value.to_string(),
+            };
+            match &a.name {
+                Some(n) => format!("{n} = {value}"),
+                None => value,
+            }
+        })
+        .collect();
+    Some(almide_lang::stdlib_info::targets::Targets::parse(words.iter().map(String::as_str)))
+}
 
 /// Closest known attribute by edit distance, for the did-you-mean. `None`
 /// when nothing is close enough to be worth suggesting — a wrong suggestion

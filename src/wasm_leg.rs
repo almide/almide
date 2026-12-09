@@ -1106,6 +1106,7 @@ pub fn infer_module_capturing(
         // cross-module call the checker cannot resolve here (args.almd had no
         // `import env`, so `env.args` was E003, not E006) is caught by the
         // context-free rule in scripts/check-cap-effect-consistency.sh.
+        bundled_self_import(name, mod_prog);
         let saved_bundled = checker.in_bundled_module;
         checker.in_bundled_module = true;
         let before = checker.diagnostics.len();
@@ -1134,4 +1135,36 @@ pub fn infer_module_capturing(
     if !produced.is_empty() {
         out.push((path.clone(), text.clone(), produced));
     }
+}
+
+/// A bundled stdlib module may qualify calls through its own public name
+/// (`wasmhost.__os_run(..)` written in wasmhost.almd) without importing
+/// itself. Give it that scope before it is checked, as the native bundled
+/// pipeline does (`almide_mir::pipeline_native_bundled::lower_module`).
+/// Without it the self-qualified call fell to UFCS with the module name as a
+/// receiver: every argument met the slot one to its right, and a lambda
+/// argument took the shifted slot's type as its expected result, so its
+/// body was typed from the wrong parameter (#5172). The errors are dropped for a
+/// bundled module, so only the wasm lowering saw the damage (E082).
+fn bundled_self_import(name: &str, prog: &mut crate::ast::Program) {
+    // Single-condition decisions: the module's own single-segment name.
+    if !crate::stdlib_info::is_bundled_module(name) {
+        return;
+    }
+    if name.contains('.') {
+        return;
+    }
+    let own = |d: &crate::ast::Decl| match d {
+        crate::ast::Decl::Import { path, alias: None, .. } => path.as_slice() == [crate::intern::sym(name)],
+        _ => false,
+    };
+    if prog.imports.iter().any(own) {
+        return;
+    }
+    prog.imports.push(crate::ast::Decl::Import {
+        path: vec![crate::intern::sym(name)],
+        names: None,
+        alias: None,
+        span: None,
+    });
 }

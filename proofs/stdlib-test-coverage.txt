@@ -10,7 +10,10 @@
 # `legs` is the leg with no test. The ledger is equality-pinned (a missing leg
 # with no row fails, a covered row fails as STALE) and shrink-only (MAX_ROWS).
 # A fn proofs/target-availability.toml declares unavailable on the embedded leg
-# cites that declaration's issue.
+# cites that declaration's issue. A fn declared on fewer targets
+# (`@targets(...)` in stdlib/<module>.almd, owner ruling 2026-12-09) needs a
+# test on each leg its declaration includes and none on a leg it leaves out;
+# a leg it leaves out needs no row.
 #
 # Empty since the merge of sec-post-rc1b (#4379), which serves uuid.v7 (#4307),
 # UDP and name resolution (#4306) and the process.start family (#4308) on the
