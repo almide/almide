@@ -29,7 +29,7 @@ impl FsScope {
             ));
         }
         guards.retain(|name, _| reached.contains(name.as_str()));
-        let entries = guards.iter().filter(|(_, g)| **g != "__almide_fs_root" && **g != "__almide_fs_dirs")
+        let entries = guards.iter().filter(|(_, g)| **g != "__almide_fs_root")
             .map(|(n, _)| n.clone()).collect();
         let writers = fs_write_only_symbols().into_iter().filter(|w| guards.contains_key(w)).collect();
         let (twin, twinned) = fs_scope_twin::scoped_twin(fs_runtime_source(), &entries, &writers, rt_use);
@@ -60,14 +60,11 @@ impl FsScope {
 /// scope's own items (`fs_scope_*`, `fs_scoped_*`, `almide_sfs`) are the
 /// runtime's: fs.rs includes them through almide-rt-core fs_beneath_core.rs.
 const FS_SCOPE_GUARDS: &str = r#"static __ALMIDE_FS_SCOPE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-fn __almide_fs_scope_install() {
+fn __almide_fs_scope_check(path: &str) -> Result<(), String> {
     __ALMIDE_FS_SCOPE.get_or_init(|| {
         let raw: Vec<String> = __ALMIDE_FS_SCOPE_ROOTS.iter().map(|r| r.to_string()).collect();
         __ALMIDE_RT::fs_scoped_install(Some(&raw));
     });
-}
-fn __almide_fs_scope_check(path: &str) -> Result<(), String> {
-    __almide_fs_scope_install();
     if __ALMIDE_RT::fs_scoped_admits(path) { Ok(()) } else { Err(__ALMIDE_RT::fs_scope_refusal(path)) }
 }
 fn __almide_fs_fix<T, E: std::ops::Deref<Target = str> + From<String>>(r: Result<T, E>, path: &str) -> Result<T, E> {
@@ -80,7 +77,6 @@ macro_rules! __almide_fs_glob { ($f:expr, $p:expr $(,)?) => {{ let __almide_p = 
 macro_rules! __almide_fs_root { ($f:expr, $p:expr $(, $a:expr)* $(,)?) => {{ let __almide_p = $p; let __almide_s = String::from((&*__almide_p).split('\0').next().unwrap_or("")); match __almide_fs_scope_check(&__almide_s) { Ok(()) => __almide_fs_fix(($f)(__almide_p $(, $a)*), &__almide_s), Err(e) => Err(e.into()) } }}; }
 macro_rules! __almide_fs_temp { ($f:expr, $p:expr $(,)?) => {{ let __almide_p = $p; let __almide_s = std::env::temp_dir().to_string_lossy().into_owned(); match __almide_fs_scope_check(&__almide_s) { Ok(()) => __almide_fs_fix(($f)(__almide_p), &__almide_s), Err(e) => Err(e.into()) } }}; }
 macro_rules! __almide_fs_shm_dir { ($f:expr $(, $a:expr)* $(,)?) => {{ let __almide_s = __ALMIDE_RT::almide_shm_dir().to_string_lossy().into_owned(); match __almide_fs_scope_check(&__almide_s) { Ok(()) => ($f)($($a),*), Err(e) => Err(e.into()) } }}; }
-macro_rules! __almide_fs_dirs { ($f:expr $(, $a:expr)* $(,)?) => {{ __ALMIDE_RT::almide_wasmhost_dir_gate(|path: &str, write: bool| { __almide_fs_scope_install(); if __ALMIDE_RT::fs_scoped_admits_as(path, write) { Ok(()) } else { Err(__ALMIDE_RT::fs_scope_refusal(path)) } }); ($f)($($a),*) }}; }
 "#;
 
 /// The fs runtime module's embedded source (includes inlined).
@@ -115,7 +111,7 @@ pub(crate) fn fs_runtime_guards() -> std::collections::HashMap<String, &'static 
 }
 
 /// The path marks [`fs_runtime_guards`] reads.
-pub(crate) const FS_PATH_MARKS: &[&str] = &["fs_path", "fs_glob", "fs_temp", "fs_root", "fs_shm_dir", "fs_dirs"];
+pub(crate) const FS_PATH_MARKS: &[&str] = &["fs_path", "fs_glob", "fs_temp", "fs_root", "fs_shm_dir"];
 
 /// [`fs_runtime_guards`] over `sources` (`(module, text)`).
 pub fn fs_runtime_guards_from(sources: &[(&str, &str)]) -> Result<std::collections::HashMap<String, &'static str>, String> {
@@ -153,14 +149,7 @@ pub fn fs_runtime_guards_from(sources: &[(&str, &str)]) -> Result<std::collectio
             let leading: Vec<&str> = params.iter().take(named.len()).map(|p| p.name.as_str()).collect();
             // `@fs_shm_dir` names no parameter: its directory is the runtime's.
             let pathless = mark.name.as_str() == "fs_shm_dir";
-            // `@fs_dirs(hosts, readonly)` names the directories a call hands
-            // on and whether each is read-only, wherever they sit: the runtime
-            // judges each one through the scope the guard hands it.
-            if mark.name.as_str() == "fs_dirs" {
-                if named.len() != 2 || !named.iter().all(|n| params.iter().any(|p| p.name.as_str() == n)) {
-                    return Err(at(&format!("names {named:?}; it takes the directories and their read-only flags, two parameters of the fn")));
-                }
-            } else if named.is_empty() != pathless || !named.iter().map(String::as_str).eq(leading.iter().copied()) {
+            if named.is_empty() != pathless || !named.iter().map(String::as_str).eq(leading.iter().copied()) {
                 return Err(at(&format!("names {named:?}, but a guard takes the leading parameters {leading:?}")));
             }
             let returns_bool = matches!(return_type, TypeExpr::Simple { name } if name.as_str() == "Bool");
@@ -172,7 +161,6 @@ pub fn fs_runtime_guards_from(sources: &[(&str, &str)]) -> Result<std::collectio
                 ("fs_temp", 1) if params.len() == 1 => "__almide_fs_temp",
                 ("fs_root", 1) => "__almide_fs_root",
                 ("fs_shm_dir", 0) if !returns_bool => "__almide_fs_shm_dir",
-                ("fs_dirs", 2) => "__almide_fs_dirs",
                 _ => return Err(at("has no guard of that shape")),
             };
             let mut entries = vec![symbol.clone()];
@@ -535,9 +523,7 @@ almide_rt_fs_write(x, y)
     /// C-460, the gate: every runtime fn that touches a filesystem entry and
     /// is an `@intrinsic` some declaration names carries an `FS` leaf — or
     /// is `Proc` (a child's program and working directory are bounded by
-    /// `[permissions] proc`, not `fs`) — or is `Wasm` (a guest's directories
-    /// are what its command opens, granted with `Wasm` (ADR-0043), and
-    /// `@fs_dirs` judges each against the program's fs scope when it has one). Enumerated from the runtime source,
+    /// `[permissions] proc`, not `fs`). Enumerated from the runtime source,
     /// so a new file-touching runtime fn whose declaration forgot its
     /// category fails here; calibrated by finding every guarded call.
     #[test]
@@ -557,7 +543,7 @@ almide_rt_fs_write(x, y)
             if !intrinsics.contains(f) { continue; }
             checked += 1;
             let effects = runtime_symbol_effect(f);
-            if !fs_syms.contains(f) && !effects.contains(&Effect::Proc) && !effects.contains(&Effect::Wasm) {
+            if !fs_syms.contains(f) && !effects.contains(&Effect::Proc) {
                 undeclared.push(format!("{f} ({module}: {effects:?})"));
             }
         }

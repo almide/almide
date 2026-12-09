@@ -12,6 +12,7 @@
 //   spin   loops forever
 //   trap   runs `unreachable`
 //   echo   reads up to 64 bytes of stdin and writes them to stdout and stderr
+import fs
 import hex
 import wasmhost
 
@@ -53,15 +54,11 @@ effect fn main() -> Unit = {
   show("trap", TRAP, wasmhost.GuestCommand {})!
   show("not a guest", "00010203", wasmhost.GuestCommand {})!
   show("memory ceiling", HELLO, wasmhost.GuestCommand { memory_bytes: 1024, capture: 1024 })!
-  show(
-    "missing directory",
-    HELLO,
-    wasmhost.GuestCommand {
-      dirs: [
-        wasmhost.GuestDir { host: "no-such-directory-for-wasmhost", guest: "/d" }
-      ],
-      capture: 1024,
-    },
-  )!
+  match fs.preopen_read("no-such-directory-for-wasmhost", "/d") {
+    ok(d) => show("missing directory", HELLO, wasmhost.GuestCommand { dirs: [d], capture: 1024 })!,
+    err(why) => println("missing directory: not opened: ${why}"),
+  }
+  let here = fs.preopen_read(".", "/d")!
+  show("a directory", HELLO, wasmhost.GuestCommand { dirs: [here], capture: 1024 })!
   show("inherited", HELLO, wasmhost.GuestCommand {})!
 }

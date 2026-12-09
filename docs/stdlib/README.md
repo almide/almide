@@ -22,7 +22,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [float](#float) | 26 | 0 |
 | [float32](#float32) | 24 | 0 |
 | [float64](#float64) | 24 | 0 |
-| [fs](#fs) | 37 | 1 |
+| [fs](#fs) | 39 | 1 |
 | [hash](#hash) | 11 | 0 |
 | [heap](#heap) | 16 | 0 |
 | [hex](#hex) | 3 | 0 |
@@ -60,7 +60,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [url](#url) | 9 | 1 |
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
-| [wasmhost](#wasmhost) | 1 | 4 |
+| [wasmhost](#wasmhost) | 1 | 3 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
@@ -563,6 +563,8 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.create_temp_dir(prefix: String) -> String` — New private dir, random name; its path.
 - `effect fs.is_symlink(path: String) -> Bool` — True for a symlink, even a dangling one.
 - `effect fs.open_root(dir: String) -> FsRoot` — dir as an FsRoot; err if dir is not a directory.
+- `effect fs.preopen_read(host: String, guest: String) -> Preopen` — host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
+- `effect fs.preopen_write(host: String, guest: String) -> Preopen` — host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
 - `effect fs.root_read_text(root: FsRoot, path: String) -> String` — read_text of path inside root; err if it escapes.
 - `effect fs.root_read_bytes(root: FsRoot, path: String) -> Bytes` — read_bytes of path inside root; err if it escapes.
 - `effect fs.root_write_text(root: FsRoot, path: String, content: String) -> Unit` — write of content to path inside root; err if it escapes.

@@ -8039,6 +8039,54 @@ effect fn open_root(dir: String) -> Result[FsRoot, String] =
   if fs.is_dir(dir) then ok(FsRoot(__root_trim(dir)))
   else err("fs.open_root(\"" + dir + "\"): not a directory")
 
+
+
+
+
+
+
+
+
+/// A directory of this machine as a guest sees it at its guest path; made by preopen_read or preopen_write.
+mod type Preopen = String
+
+/// host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
+effect fn preopen_read(host: String, guest: String) -> Result[Preopen, String] = {
+  let _ = fs.list_dir(host)!
+  ok(Preopen("r" + host + "\u{0}" + guest))
+}
+
+/// host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
+effect fn preopen_write(host: String, guest: String) -> Result[Preopen, String] = {
+  let _ = fs.list_dir(host)!
+  fs.mkdir_p(host)!
+  ok(Preopen("w" + host + "\u{0}" + guest))
+}
+
+
+
+
+
+
+local fn __preopen_text(p: Preopen) -> String = match p {
+  Preopen(t) => t
+}
+
+@category
+fn __preopen_host(p: Preopen) -> String = {
+  let t = string.drop(__preopen_text(p), 1)
+  string.take(t, string.index_of(t, "\u{0}") ?? string.len(t))
+}
+
+@category
+fn __preopen_guest(p: Preopen) -> String = {
+  let t = string.drop(__preopen_text(p), 1)
+  string.drop(t, (string.index_of(t, "\u{0}") ?? string.len(t)) + 1)
+}
+
+@category
+fn __preopen_readonly(p: Preopen) -> Bool = string.starts_with(__preopen_text(p), "r")
+
 local fn __root_trim(dir: String) -> String =
   if string.len(dir) > 1 and string.ends_with(dir, "/") then __root_trim(string.drop_end(dir, 1))
   else dir
@@ -46831,17 +46879,38 @@ pub const SRC_WASMHOST: &str = r#"
 
 
 
-/// A directory of this machine that a guest sees at `guest`; readonly keeps the guest from changing anything in it.
-type GuestDir = { host: String, guest: String, readonly: Bool = false }
-
-/// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory, no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
-type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[GuestDir] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0 }
+/// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
+type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[fs.Preopen] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0 }
 
 /// How a guest's run ended: its own exit code, its deadline, its fuel used up, or a trap and what it says.
 type GuestEnd = | Exited(Int) | PastDeadline | OutOfFuel | Trapped(String)
 
 /// A finished run: how it ended, and what the guest wrote when the command captured it (empty otherwise).
 type GuestRun = { ended: GuestEnd, stdout: Bytes, stderr: Bytes }
+
+local fn __dir_hosts(dirs: List[fs.Preopen]) -> List[String] = {
+  var out: List[String] = []
+  for d in dirs {
+    list.push(out, fs.__preopen_host(d))
+  }
+  out
+}
+
+local fn __dir_guests(dirs: List[fs.Preopen]) -> List[String] = {
+  var out: List[String] = []
+  for d in dirs {
+    list.push(out, fs.__preopen_guest(d))
+  }
+  out
+}
+
+local fn __dir_readonly(dirs: List[fs.Preopen]) -> List[Bool] = {
+  var out: List[Bool] = []
+  for d in dirs {
+    list.push(out, fs.__preopen_readonly(d))
+  }
+  out
+}
 
 /// Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
 @ordered
@@ -46855,9 +46924,9 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
     c.stdin != none,
     c.stdin ?? bytes.new(),
     c.capture,
-    c.dirs |> list.map((d) => d.host),
-    c.dirs |> list.map((d) => d.guest),
-    c.dirs |> list.map((d) => d.readonly),
+    __dir_hosts(c.dirs),
+    __dir_guests(c.dirs),
+    __dir_readonly(c.dirs),
     c.memory_bytes,
     c.fuel,
     c.timeout_ms,
@@ -46874,7 +46943,6 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")
 @category("Wasm")
-@fs_dirs(dir_hosts, dir_readonly)
 local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[(Int, Int, String, Bytes, Bytes), String] = _
 "#;
 pub const SRC_WASMHOST_WASM: &str = r#"

@@ -49,7 +49,8 @@ fn a_guest_ends_by_exit_deadline_fuel_or_trap_and_its_output_is_kept_or_passed_o
              trap: trapped at unreachable; out []; err []\n\
              not a guest: not started: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
              memory ceiling: not started: wasmhost.run: cannot instantiate: memory minimum size of 1 pages exceeds memory limits\n\
-             missing directory: not started: wasmhost.run: cannot open the directory no-such-directory-for-wasmhost: No such file or directory (os error 2)\n\
+             missing directory: not opened: fs.list_dir(\"no-such-directory-for-wasmhost\"): No such file or directory (os error 2)\n\
+             a directory: exited 3; out [hello from guest]; err []\n\
              hello from guest\n\
              inherited: exited 3; out []; err []\n",
             "{leg:?} stderr:\n{stderr}"
@@ -78,7 +79,7 @@ import wasmhost
 
 local effect fn show(label: String, path: String, readonly: Bool) -> Unit = {
   let wasm = fs.read_bytes(path)!
-  let dir = wasmhost.GuestDir { host: "data", guest: "/data", readonly: readonly }
+  let dir = if readonly then fs.preopen_read("data", "/data")! else fs.preopen_write("data", "/data")!
   let c = wasmhost.GuestCommand { args: ["guest", "/data/in.txt", "/data/out.txt"], env: [("A", "1")], dirs: [dir], capture: 4096 }
   let run = wasmhost.run(wasm, c)!
   let ended = match run.ended {
@@ -190,10 +191,10 @@ fn a_stock_build_carries_the_private_import_and_says_a_stock_runtime_refuses_it(
 /// read-only one needs the read scope, a read-write one the write scope too,
 /// and a refused one ends the run before the guest is compiled (these bytes
 /// are no guest, so an admitted directory reaches the compile and fails
-/// there). A program declares an fs scope for what it reaches itself, so
-/// this one writes and reads a file of its own as well.
+/// there). The program touches no file of its own: making the preopens is
+/// what reaches FS.read and FS.write.
 #[test]
-fn a_guest_s_directories_are_held_to_the_programs_fs_scope_on_both_legs() {
+fn a_preopen_is_judged_by_the_programs_fs_scope_when_it_is_made_on_both_legs() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -210,16 +211,17 @@ fn a_guest_s_directories_are_held_to_the_programs_fs_scope_on_both_legs() {
 import wasmhost
 
 local effect fn show(label: String, host: String, readonly: Bool) -> Unit = {
-  let c = wasmhost.GuestCommand { dirs: [wasmhost.GuestDir { host: host, guest: "/d", readonly: readonly }] }
-  match wasmhost.run(bytes.from_list([0, 1, 2, 3]), c) {
-    ok(_) => println("${label}: ran"),
+  let made = if readonly then fs.preopen_read(host, "/d") else fs.preopen_write(host, "/d")
+  match made {
+    ok(d) => match wasmhost.run(bytes.from_list([0, 1, 2, 3]), wasmhost.GuestCommand { dirs: [d] }) {
+      ok(_) => println("${label}: ran"),
+      err(why) => println("${label}: made; the run: ${why}"),
+    },
     err(why) => println("${label}: ${why}"),
   }
 }
 
 effect fn main() -> Unit = {
-  fs.write_text("out/mark.txt", "the program reaches its own scope too")!
-  println("data there: ${fs.exists("data")}")
   show("read-only inside the read scope", "data", true)!
   show("read-write inside the read scope only", "data", false)!
   show("read-write inside the write scope only", "out", false)!
@@ -230,11 +232,10 @@ effect fn main() -> Unit = {
     )
     .unwrap();
     let want = concat!(
-        "data there: true\n",
-        "read-only inside the read scope: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
+        "read-only inside the read scope: made; the run: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
          read-write inside the read scope only: fs: \"data\" is outside [permissions] fs.write\n\
          read-write inside the write scope only: fs: \"out\" is outside [permissions] fs.read\n\
-         read-write inside both scopes: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
+         read-write inside both scopes: made; the run: wasmhost.run: not a runnable module: failed to parse WebAssembly module\n\
          read-only outside every scope: fs: \"elsewhere\" is outside [permissions] fs\n"
     );
     for leg in LEGS {
@@ -242,4 +243,36 @@ effect fn main() -> Unit = {
         let (stdout, stderr) = text(&out);
         assert_eq!(stdout, want, "{leg:?} stderr:\n{stderr}");
     }
+}
+
+/// A program that hands a guest no directory needs only `Wasm`; one that
+/// makes a preopen reaches FS.read, and FS.write too for a read-write one,
+/// granted like any fs call.
+#[test]
+fn a_preopen_charges_the_fs_capability_it_stands_for() {
+    let check = |body: &str, allow: &[&str]| {
+        let dir = tempfile::tempdir().unwrap();
+        let places = if allow.contains(&"FS.write") {
+            "fs = [\"*\"]\n"
+        } else if allow.contains(&"FS.read") {
+            "fs = { read = [\"*\"] }\n"
+        } else {
+            ""
+        };
+        let allow: Vec<String> = allow.iter().map(|grant| format!("\"{grant}\"")).collect();
+        std::fs::write(dir.path().join("almide.toml"), format!("[package]\nname = \"host\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{}]\n{places}", allow.join(", "))).unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/main.almd"), format!("import fs\nimport wasmhost\n\neffect fn main() -> Unit = {{\n  let d = {body}\n  let run = wasmhost.run(bytes.new(), wasmhost.GuestCommand {{ dirs: [d] }})!\n  println(\"${{bytes.len(run.stdout)}}\")\n}}\n")).unwrap();
+        let out = Command::new(almide()).current_dir(dir.path()).arg("check").arg("src/main.almd").output().expect("run almide");
+        let (stdout, stderr) = text(&out);
+        (out.status.success(), format!("{stdout}{stderr}"))
+    };
+    let (ok, said) = check("fs.preopen_read(\"data\", \"/d\")!", &["IO.stdout", "Wasm"]);
+    assert!(!ok && said.contains("FS.read is not in [permissions].allow"), "{said}");
+    let (ok, said) = check("fs.preopen_read(\"data\", \"/d\")!", &["IO.stdout", "Wasm", "FS.read"]);
+    assert!(ok, "{said}");
+    let (ok, said) = check("fs.preopen_write(\"data\", \"/d\")!", &["IO.stdout", "Wasm", "FS.read"]);
+    assert!(!ok && said.contains("FS.write is not in [permissions].allow"), "{said}");
+    let (ok, said) = check("fs.preopen_write(\"data\", \"/d\")!", &["IO.stdout", "Wasm", "FS.read", "FS.write"]);
+    assert!(ok, "{said}");
 }

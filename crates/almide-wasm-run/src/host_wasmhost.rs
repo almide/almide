@@ -19,9 +19,8 @@
 //! environment and the directories, each list led by its length. The answer
 //! is cells too: the kind (0 exit, 1 deadline, 2 fuel, 3 trap), the exit
 //! code, the trap text, stdout and stderr. A run that cannot start answers
-//! err with native's text. A directory outside the host's `[permissions] fs`
-//! is refused before the guest is compiled, with the refusal every fs call
-//! of this host gives.
+//! err with native's text. A directory comes as an `fs.Preopen`, judged by
+//! `[permissions] fs` when the program made it.
 
 include!("../../almide-rt-core/src/wasmhost_core.rs");
 
@@ -82,13 +81,6 @@ fn operands(frame: &[u8]) -> Result<(Vec<u8>, almide_wasmhost::Settings), String
     Ok((wasm, settings))
 }
 
-/// Each directory a guest is to see must be one this host may reach: read
-/// for a read-only one, read and write otherwise.
-fn within_scope(dirs: &[almide_wasmhost::Dir]) -> Result<(), String> {
-    use almide_rt_core::fs_beneath_core as fb;
-    almide_wasmhost::judge_dirs(dirs, &|path, write| if fb::fs_scoped_admits_as(path, write) { Ok(()) } else { Err(fb::fs_scope_refusal(path)) })
-}
-
 fn cell(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as i64).to_le_bytes());
     out.extend_from_slice(bytes);
@@ -101,7 +93,6 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
         return Err(format!("unknown wasmhost op {op}"));
     }
     let (wasm, settings) = operands(frame)?;
-    within_scope(&settings.dirs)?;
     if settings.capture == 0 {
         flush();
     }

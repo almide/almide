@@ -117,9 +117,8 @@ pub const KNOWN_ATTRS: &[&str] = &[
     // touches, `@fs_glob(p)` a pattern judged by its literal base,
     // `@fs_temp(p)` a call that creates in the temp dir, `@fs_root(p)` a
     // rooted call's root, `@fs_shm_dir` a call judged by the directory a
-    // shared-memory region's file is made in, `@fs_dirs(hosts, readonly)` the
-    // directories a call hands on (wasmhost's preopens). The native guards are
-    // read off these (crates/almide-codegen fs_scope.rs)
+    // shared-memory region's file is made in. The native guards are read off
+    // these (crates/almide-codegen fs_scope.rs)
     "fs_path",
     "env_name",
     "net_host",
@@ -132,7 +131,6 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "fs_temp",
     "fs_root",
     "fs_shm_dir",
-    "fs_dirs",
     // Decodes untrusted input into its `Decode`-bounded type parameters
     // (row 22, C-436): each must bind an input type — a `: Decode` record
     // that is not also `Encode` — or the call is E110 (crates/almide-frontend

@@ -39,8 +39,9 @@ network and no limit.
 - `capture`: 0 gives the guest this process's stdout and stderr. Above 0, each
   is kept in memory, up to that many bytes, and returned in the `GuestRun`.
 - `dirs`: directories of this machine the guest sees, each at the path the
-  guest knows it by. `readonly: true` keeps the guest from changing anything
-  in it.
+  guest knows it by. Each is an `fs.Preopen`, which only `fs.preopen_read`
+  (the guest only reads it) and `fs.preopen_write` (the guest may change it)
+  make.
 - `memory_bytes`, `fuel`, `timeout_ms`: the ceilings. 0 is none. A guest that
   asks for memory past `memory_bytes` is refused it, as when a machine runs
   out. `fuel` counts the guest's work in wasmtime's units. A computing guest is
@@ -74,12 +75,11 @@ Running a guest is the `Wasm` capability, granted in `[permissions] allow`. It
 has no parent and no other grant implies it: a guest reaches what its command
 opens to it, so granting `Wasm` grants that much.
 
-A directory handed to a guest is a directory the program reaches. Under
-`[permissions] fs`, a read-only directory needs the read scope and a
-read-write one the write scope too, as `fs.read_*` and `fs.write_*` do; one
-outside is refused before the guest is compiled, with the refusal any fs call
-gives (`fs: "<dir>" is outside [permissions] fs.write`), on native and on wasm
-alike.
+A directory handed to a guest is a directory the program reaches, and the
+program reaches it when it makes the `fs.Preopen`: `fs.preopen_read` reaches
+FS.read and `fs.preopen_write` FS.read and FS.write, granted and judged by
+`[permissions] fs` like any fs call, with the same refusal, on native and on
+wasm alike. A program that hands a guest no directory needs only `Wasm`.
 
 **Targets.** Native and wasm, on one engine. A program compiled to wasm runs
 its guest on its host's wasmtime: it asks over the private
@@ -106,16 +106,12 @@ on both.
 effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun
 ```
 
-## Type index (4 types)
+## Type index (3 types)
 
 ```
-// A directory of this machine that a guest sees at `guest`; readonly keeps the guest from changing anything in it.
+// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
 // @since unreleased
-type wasmhost.GuestDir = { host: String, guest: String, readonly: Bool }
-
-// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory, no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
-// @since unreleased
-type wasmhost.GuestCommand = { args: List[String], env: List[(String, String)], stdin: Option[Bytes], inherit_stdin: Bool, capture: Int, dirs: List[GuestDir], memory_bytes: Int, fuel: Int, timeout_ms: Int }
+type wasmhost.GuestCommand = { args: List[String], env: List[(String, String)], stdin: Option[Bytes], inherit_stdin: Bool, capture: Int, dirs: List[Preopen], memory_bytes: Int, fuel: Int, timeout_ms: Int }
 
 // How a guest's run ended: its own exit code, its deadline, its fuel used up, or a trap and what it says.
 // @since unreleased
