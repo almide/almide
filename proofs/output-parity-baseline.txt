@@ -406,7 +406,6 @@ spec/wasm_cross/fold_heap_acc.almd
 spec/wasm_cross/fold_init_rebinds_source.almd
 spec/wasm_cross/for_in_forms.almd
 spec/wasm_cross/for_in_list_value_semantics.almd
-spec/wasm_cross/fs_error_path_escape.almd
 spec/wasm_cross/fs_fallible_walker_call_head.almd
 spec/wasm_cross/fs_relative_path.almd
 spec/wasm_cross/fuel_bare_result.almd
@@ -1097,6 +1096,7 @@ spec/wasm_cross/to_fixed_wide_precision.almd
 spec/wasm_cross/to_option_owned_carrier_release.almd
 spec/wasm_cross/to_result_custom_e.almd
 spec/wasm_cross/to_result_nested_share.almd
+spec/wasm_cross/toml_parse_document.almd
 spec/wasm_cross/top_let_case_distinct_names.almd
 spec/wasm_cross/top_let_closure_eager.almd
 spec/wasm_cross/top_let_closure_record.almd
