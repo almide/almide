@@ -328,7 +328,32 @@ fn carry_dropped_comment_slots(comment_map: &mut Vec<Vec<String>>, dropped_slots
     }
 }
 
+/// The stdlib module a file is the source of: `stdlib/<name>.almd` whose
+/// `<name>` is a bundled module. Such a file calls its own functions as
+/// `<name>.f`, and that use names the file itself, never a module to import.
+pub fn stdlib_source_module(file: &str) -> Option<String> {
+    let path = std::path::Path::new(file);
+    if path.extension()? != "almd" || path.parent()?.file_name()? != "stdlib" {
+        return None;
+    }
+    let name = path.file_stem()?.to_str()?;
+    almide_lang::stdlib_info::is_bundled_module(name).then(|| name.to_string())
+}
+
 pub fn auto_imports(program: &mut Program, source: &str, dep_names: &[String], dep_submodules: &std::collections::HashMap<String, String>) -> Vec<String> {
+    auto_imports_in(program, source, dep_names, dep_submodules, None)
+}
+
+/// [`auto_imports`] for a file that is itself the module `own` (a stdlib
+/// source, [`stdlib_source_module`]): `own` is never imported, since a module
+/// that imports itself has no end to its loading.
+pub fn auto_imports_in(
+    program: &mut Program,
+    source: &str,
+    dep_names: &[String],
+    dep_submodules: &std::collections::HashMap<String, String>,
+    own: Option<&str>,
+) -> Vec<String> {
     use std::collections::HashSet;
     let mut messages = Vec::new();
 
@@ -373,6 +398,7 @@ pub fn auto_imports(program: &mut Program, source: &str, dep_names: &[String], d
         .iter()
         .filter(|name| {
             !existing.contains(name.as_str())
+                && own != Some(name.as_str())
                 && !bound.contains(name.as_str())
                 && !auto_imported.contains(name.as_str())
                 && !tier1.contains(name.as_str())

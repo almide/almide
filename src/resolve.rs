@@ -345,6 +345,11 @@ fn load_bundled_module(name: &str, source: &'static str, ctx: &mut ResolveCtx) -
     if ctx.loaded_names.contains(name) {
         return Ok(());
     }
+    // A bundled module that imports itself, or a ring of them, is refused
+    // here: following the ring again would never end (a stack overflow).
+    if ctx.loading.contains(name) {
+        return Err(format!("circular import detected in bundled stdlib: {name}"));
+    }
 
     // Bundled stdlib sources are `&'static str` from `include_str!`,
     // so route through the shared AST cache. Subsequent visits to
@@ -362,6 +367,7 @@ fn load_bundled_module(name: &str, source: &'static str, ctx: &mut ResolveCtx) -
     // name is also a stdlib module, so a bundled module that calls another's
     // Almide bodies (`http.query_params` → `url.parse_query`, C-404) links it
     // whether or not the program imports it itself.
+    ctx.loading.insert(name.to_string());
     for import in &program.imports {
         if let ast::Decl::Import { path, .. } = import {
             let dep_name = &path[0];
@@ -372,6 +378,7 @@ fn load_bundled_module(name: &str, source: &'static str, ctx: &mut ResolveCtx) -
             }
         }
     }
+    ctx.loading.remove(name);
 
     ctx.loaded_names.insert(name.to_string());
     ctx.loaded.push((name.to_string(), program, None, false));
@@ -988,4 +995,37 @@ fn find_module_file(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, P
         local_candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
         hint,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bundled module that imports itself is refused, not followed until
+    /// the stack overflows (`almide fmt` once wrote `import fs` into
+    /// stdlib/fs.almd, after which `almide query interface fs` crashed).
+    #[test]
+    fn a_bundled_module_that_imports_itself_is_refused() {
+        let real = stdlib::get_bundled_source("fs").expect("fs is bundled");
+        let own: &'static str = Box::leak(format!("import fs\n{real}").into_boxed_str());
+        let (mut loaded, mut loaded_names, mut loading, mut sources) = (Vec::new(), HashSet::new(), HashSet::new(), Default::default());
+        let mut ctx = ResolveCtx {
+            base_dir: Path::new("."),
+            dep_paths: &[],
+            loaded: &mut loaded,
+            loaded_names: &mut loaded_names,
+            loading: &mut loading,
+            sources: &mut sources,
+            root_requested_by: None,
+            importer_is_dependency: false,
+            root_pkg: String::new(),
+        };
+        let refused = load_bundled_module("fs", own, &mut ctx).expect_err("a self-import must be refused");
+        assert!(refused.contains("circular import") && refused.contains("fs"), "{refused}");
+        // The fs source as shipped loads, and leaves nothing marked loading.
+        let (mut loaded_names, mut loading) = (HashSet::new(), HashSet::new());
+        let mut ctx = ResolveCtx { loaded_names: &mut loaded_names, loading: &mut loading, ..ctx };
+        load_bundled_module("fs", real, &mut ctx).expect("the fs source loads");
+        assert!(ctx.loading.is_empty(), "loading is left marked: {:?}", ctx.loading);
+    }
 }

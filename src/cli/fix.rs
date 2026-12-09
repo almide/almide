@@ -34,7 +34,7 @@
 
 use crate::{parse_file, project, project_fetch, out, err};
 use almide::ast::{self, Expr, ExprKind};
-use almide::fmt::{auto_imports, format_program};
+use almide::fmt::{auto_imports_in, format_program};
 use almide_base::diagnostic::Diagnostic;
 use almide_base::intern::sym;
 use serde::Serialize;
@@ -562,7 +562,8 @@ fn apply_ast_family(file: &str, source: &str) -> (String, Vec<String>, usize) {
 
     let (dep_names, dep_submodules) = dependency_names();
     // Auto-imports: adds missing `import json` / `import fs` / etc.
-    let import_messages = auto_imports(&mut program, source, &dep_names, &dep_submodules);
+    let own = almide::fmt::stdlib_source_module(file);
+    let import_messages = auto_imports_in(&mut program, source, &dep_names, &dep_submodules, own.as_deref());
     // AST-level rewrite: `int.gt(a, b)` / `.lt` / `.eq` / `.neq` / `.le` /
     // `.ge` etc. (on int/float/string/bool) → the corresponding operator.
     // Almide never defined these comparison functions; LLMs reach for them
