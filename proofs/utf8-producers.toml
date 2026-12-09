@@ -2030,6 +2030,11 @@ how = "host"
 ops = [158]
 
 [[fn]]
+id = "wasmhost.run_with"
+how = "host"
+ops = [159, 160, 161]
+
+[[fn]]
 id = "zlib.compress"
 how = "construction"
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::zlib err texts stay valid on invalid input"
@@ -4206,3 +4211,27 @@ embedded = "message"
 p1 = "message"
 component = "unserved"
 why = "a guest run (ADR-0043): the answer is a frame of Bytes cells; its only text, the trap text, is a Rust String from wasmtime, and stdlib/wasmhost.almd reads it with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and the function is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 159
+name = "wasmhost.run_with's start (the run's frame in, its handle out)"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 160
+name = "wasmhost.run_with's next question"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 161
+name = "wasmhost.run_with's answer"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
