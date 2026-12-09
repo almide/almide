@@ -238,7 +238,7 @@ fn __tm_get(doc: Value, place: List[(String, Int)]) -> Value? = value.get_path(
   ),
 )
 
-fn __tm_set(doc: Value, place: List[(String, Int)], x: Value) -> Result[Value, String] = value.set_path(
+fn __tm_set_at(doc: Value, place: List[(String, Int)], x: Value) -> Result[Value, String] = value.set_path(
   doc,
   list.fold(
     place,
@@ -247,6 +247,13 @@ fn __tm_set(doc: Value, place: List[(String, Int)], x: Value) -> Result[Value, S
   ),
   x,
 )
+
+// __tm_set, its err placed at `at` in the text.
+fn __tm_set_at(doc: Value, place: List[(String, Int)], x: Value, b: Bytes, at: Int) -> Result[Value, String] =
+  match __tm_set(doc, place, x) {
+    ok(d) => ok(d),
+    err(e) => err(__tm_err(b, at, e)),
+  }
 
 // The name of a place in the map of kinds: every key length-prefixed, so
 // that no two places share a name whatever their keys hold.
@@ -354,7 +361,7 @@ fn __tm_header(b: Bytes, n: Int, p: Int, mut doc: Value, mut kinds: Map[String, 
       none => {
         doc = __tm_set(doc, place, value.array([
           value.object([])
-        ])) |> result.map_err((e) => __tm_err(b, p, e))!
+        ]), b, p)!
         kinds[name] = 5
         kinds[__tm_name(place + [("", 0)])] = 3
         ok((place + [("", 0)], next))
@@ -362,15 +369,15 @@ fn __tm_header(b: Bytes, n: Int, p: Int, mut doc: Value, mut kinds: Map[String, 
       some(v) => if kind == 5 then {
         let items = value.as_array(v) ?? []
         let count2 = list.len(items)
-        doc = __tm_set(doc, place, value.array(items + [
+        doc = __tm_set_at(doc, place, value.array(items + [
           value.object([])
-        ])) |> result.map_err((e) => __tm_err(b, p, e))!
+        ]), b, p)!
         kinds[__tm_name(place + [("", count2)])] = 3
         ok((place + [("", count2)], next))
       } else err(__tm_err(b, p, "`${shown}` is a ${__tm_kind_of(v)}, not an array of tables")),
     } else match found {
       none => {
-        doc = __tm_set(doc, place, value.object([])) |> result.map_err((e) => __tm_err(b, p, e))!
+        doc = __tm_set_at(doc, place, value.object([]), b, p)!
         kinds[name] = 3
         ok((place, next))
       },
@@ -403,7 +410,7 @@ fn __tm_put(mut doc: Value, mut kinds: Map[String, Int], here: List[(String, Int
   match __tm_get(doc, place) {
     some(_) => err(__tm_err(b, at, "the key `${__tm_dotted(keys)}` is defined twice")),
     none => {
-      doc = __tm_set(doc, place, v) |> result.map_err((e) => __tm_err(b, at, e))!
+      doc = __tm_set_at(doc, place, v, b, at)!
       match value.as_object(v) {
         ok(_) => {
           kinds[__tm_name(place)] = 4
