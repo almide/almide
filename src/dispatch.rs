@@ -565,15 +565,15 @@ fn dispatch_update(dep: Option<String>) {
 /// before tree sums, from the commit it pins; nothing else moves.
 fn dispatch_add_lock_sums() {
     if !std::path::Path::new("almide.toml").exists() {
-        err(&format!("No almide.toml found"));
+        err("No almide.toml found");
         std::process::exit(1);
     }
     let proj = project::parse_toml(std::path::Path::new("almide.toml"))
-        .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
+        .unwrap_or_else(|e| { err(&e); std::process::exit(1); });
     let added = project_fetch::add_lock_sums(&proj)
-        .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
+        .unwrap_or_else(|e| { err(&e); std::process::exit(1); });
     if added.is_empty() {
-        out(&format!("Every almide.lock entry has its sum"));
+        out("Every almide.lock entry has its sum");
         return;
     }
     for (name, sum) in &added {
