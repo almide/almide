@@ -296,6 +296,7 @@ pub const PURE_MODULES: &[&str] = &[
     "value",
     "value_core",
     "value_utils",
+    "wasm",
     "zlib_inflate",
 ];
 

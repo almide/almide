@@ -276,7 +276,7 @@ names = 38
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::MODULE_DESCRIPTIONS::table"
 class = "legacy"
-names = 51
+names = 52
 
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::comparison_operator_of::or-pattern"
@@ -381,7 +381,7 @@ names = 5
 [[site]]
 id = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS::table"
 class = "legacy"
-names = 51
+names = 52
 
 [[site]]
 id = "crates/almide-ir/src/fusion.rs::TOTAL_MODULES::table"
@@ -671,7 +671,7 @@ names = 9
 [[site]]
 id = "crates/almide-mir/src/purity.rs::PURE_MODULES::table"
 class = "legacy"
-names = 138
+names = 139
 
 [[site]]
 id = "crates/almide-mir/src/render_native_shims.rs::SHIMS::table"
@@ -721,7 +721,7 @@ names = 25
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::BUNDLED_MODULES::table"
 class = "legacy"
-names = 51
+names = 52
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::RUNTIME_BACKED_TYPES::table"
@@ -731,7 +731,7 @@ names = 1
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::STDLIB_MODULES::table"
 class = "legacy"
-names = 45
+names = 46
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::TIER1_ALWAYS_ACCESSIBLE::table"
@@ -1308,3 +1308,15 @@ id = "src/cli/js_host.rs::JS_RESERVED::table"
 class = "justified"
 names = 2
 why = "JS_RESERVED is ECMAScript's list of words a binding in module code cannot take (ReservedWord plus the strict-mode and module-goal words), not a group of stdlib functions: `new` and `null` only happen to spell stdlib names. The `.d.ts` the JS host writes declares each pub fn and its parameters as TypeScript bindings, and Almide admits these words as fn and parameter names, so the typings escape exactly them (#4943). The `.js` glue needs no table: its wrappers are `$`-named bindings exported under any name. tests/js_host_test.rs checks the escaped typings, and tsc accepts them."
+
+[[site]]
+id = "src/cli/repl.rs::run_wasm_fast::table"
+class = "justified"
+names = 2
+why = "The array is the argv of an `almide run <file> --target wasm` subprocess, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."
+
+[[site]]
+id = "src/cli/survive_legs.rs::contract_leg::table"
+class = "justified"
+names = 2
+why = "The array is the argv of an `almide run <fixture> --target wasm` subprocess for the wasm leg, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."

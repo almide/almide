@@ -207,6 +207,7 @@ pub const STDLIB_MODULE_EFFECTS: &[(&str, ModuleEffects)] = &[
     ("path", ModuleEffects::Pure),
     ("toml", ModuleEffects::Pure),
     ("url", ModuleEffects::Pure),
+    ("wasm", ModuleEffects::Pure),
     ("string", ModuleEffects::Pure),
     ("regex", ModuleEffects::Pure),
     ("html", ModuleEffects::Pure),

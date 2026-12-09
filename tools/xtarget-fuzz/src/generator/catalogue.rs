@@ -413,6 +413,7 @@ const BUNDLED_MODULES: &[(&str, &str, bool)] = &[
     ("path", include_str!("../../../../stdlib/path.almd"), true),
     ("toml", include_str!("../../../../stdlib/toml.almd"), true),
     ("url", include_str!("../../../../stdlib/url.almd"), true),
+    ("wasm", include_str!("../../../../stdlib/wasm.almd"), true),
     ("regex", include_str!("../../../../stdlib/regex.almd"), true),
     ("json", include_str!("../../../../stdlib/json.almd"), true),
     ("fs", include_str!("../../../../stdlib/fs.almd"), true),

@@ -108,3 +108,16 @@ TOML 1.0.0 が認めない文書（表の二重定義、作られ方と違う方
 err になり、部分的な `Value` は返さない（`spec/wasm_cross/toml_parse_document.almd`、
 `spec/stdlib/toml_test.almd`）。
 Contracts: C-486。
+
+## ALS-D9 WebAssembly バイナリの表面の読み取り
+
+`wasm.surface` は WebAssembly のバイナリをコンパイルせずに読み、すべての脚で
+同じ `WasmSurface` か同じ err を返す。`kind` はコアモジュール（バージョン 1）なら
+`module`、コンポーネント（バージョン 13、レイヤー 1）なら `component`。`imports`
+と `exports` は一番外側のものの名前、`memories` はどの深さでも定義されたメモリ
+すべて（`memory64`、`shared`、ページ単位の `min` と `max`）。知らない 128 未満の
+セクション ID は読み飛ばす。ヘッダーの欠け、終わりを越えるセクションや名前、
+セクションの余り、コアモジュールのセクションの順序違いや重複、128 以上の
+セクション ID、UTF-8 でない名前は `wasm: <内容> at byte N` の err になり、
+部分的な結果は返さない。入れ子は再帰ではなくセクションの終わりの一覧でたどる。
+Contracts: C-487。
