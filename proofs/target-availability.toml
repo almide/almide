@@ -505,6 +505,14 @@ reason-stock-p1 = "the artifact imports the private almide:process/spawn capabil
 issue = "#2589"
 
 [[unavailable]]
+fn = "process.run_code"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host), and its stock artifact carries that import, which a stock runtime refuses at load (#2589, ADR-0025)"
+reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
+issue = "#5096"
+
+[[unavailable]]
 fn = "process.kill"
 legs = ["stock-p1"]
 class = "host-capability"

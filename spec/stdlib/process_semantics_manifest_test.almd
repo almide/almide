@@ -22,3 +22,7 @@ test "process.exit unit=value" {
 test "process.pid unit=value" {
   assert_eq("${1}", "1")
 }
+
+test "process.run_code unit=value" {
+  assert_eq("${1}", "1")
+}
