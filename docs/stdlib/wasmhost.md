@@ -47,8 +47,9 @@ network and no limit.
   out. `fuel` counts the guest's work in wasmtime's units. A computing guest is
   stopped within 10 ms of `timeout_ms`, and a waiting one at once.
 
-A guest has no network: a socket, a name lookup and an outgoing `wasi:http`
-request are all refused.
+With `wasmhost.run`, a guest has no network: a socket, a name lookup and an
+outgoing `wasi:http` request are all refused. `wasmhost.run_with` gives it a
+network that a `GuestPolicy` decides, below.
 
 ## How a run ends
 
@@ -69,11 +70,68 @@ be opened.
 A guest is compiled once per process and found again by the SHA-256 of its
 bytes, so running the same guest again starts without compiling it.
 
+## A network the program decides
+
+### `wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[GuestRun, String]`
+
+Runs the guest as `run` does, and asks `policy` about everything it tries to
+reach. The policy's functions are Almide functions: the runtime calls them on
+the thread that called `run_with`, one at a time, while the guest waits. A
+function may start a run of another guest, and one that fails is a refusal.
+
+- `sockets: true` lets the guest open TCP and UDP sockets, and each use is
+  asked of `socket(use, address, port)`. The use is wasmtime's name for it:
+  `TcpConnect`, `TcpBind`, `TcpListen`, `TcpAccept`, `UdpBind`, `UdpSend`,
+  `UdpReceive`. A connect starts with a bind to `0.0.0.0` port 0.
+- `lookups: true` lets the guest look names up, and each name is asked of
+  `lookup(name)`. `none` refuses it; `some(addresses)` is what the guest is
+  told. The policy finds the addresses itself, with `net.lookup_host` or any
+  other way, so a name is never looked up behind its back.
+- Every outgoing `wasi:http` request is asked of `request`, which answers with
+  a `GuestReply`:
+  - `Refuse`, `NameNotFound` or `Fail(message)`: the guest gets that error.
+  - `ReadBody(limit)`: the body is read whole and `request` is asked again
+    with it (`BodyRead`), or with `BodyTooLarge` past the limit.
+  - `Forward(f)`: the request is sent to `f.addresses` in order, never to the
+    name in its URL, which is used only for TLS (the server name and the
+    certificate), with `f.headers` in place of the guest's. With `f.keep` the
+    response is read whole before the guest sees it.
+  - `Answer(response)`: the guest gets `response`, and nothing is sent.
+- `sent` is told what became of a forwarded request: `Received` with the
+  address, status, headers and, when kept, the body; or `NotSent` and why.
+
+```almd check
+import fs
+import net
+import wasmhost
+
+effect fn socket(used: String, address: String, port: Int) -> Bool =
+  (used == "TcpBind" and port == 0) or (used == "TcpConnect" and port == 443)
+
+effect fn lookup(name: String) -> Option[List[String]] = none
+
+effect fn request(r: wasmhost.GuestRequest) -> wasmhost.GuestReply =
+  if r.host == "api.example.com" and r.scheme == "https" then {
+    let addresses = net.lookup_host(r.host)! |> list.map((ip) => net.ip_to_string(ip))
+    Forward(wasmhost.GuestForward { addresses: addresses, headers: r.headers, keep: false })
+  } else Refuse
+
+effect fn sent(r: wasmhost.GuestRequest, s: wasmhost.GuestSent) -> Unit = ()
+
+effect fn main() -> Unit = {
+  let policy = wasmhost.GuestPolicy { sockets: true, lookups: false, socket: socket, lookup: lookup, request: request, sent: sent }
+  let run = wasmhost.run_with(fs.read_bytes("agent.wasm")!, wasmhost.GuestCommand { timeout_ms: 30000 }, policy)!
+  println("${bytes.len(run.stdout)}")
+}
+```
+
 ## Permissions
 
 Running a guest is the `Wasm` capability, granted in `[permissions] allow`. It
 has no parent and no other grant implies it: a guest reaches what its command
-opens to it, so granting `Wasm` grants that much.
+opens to it, so granting `Wasm` grants that much. `run_with` also needs
+`Net.fetch`: the runtime sends what the policy forwards, so the connection is
+the program's.
 
 A directory handed to a guest is a directory the program reaches, and the
 program reaches it when it makes the `fs.Preopen`: `fs.preopen_read` reaches
@@ -81,8 +139,10 @@ FS.read and `fs.preopen_write` FS.read and FS.write, granted and judged by
 `[permissions] fs` like any fs call, with the same refusal, on native and on
 wasm alike. A program that hands a guest no directory needs only `Wasm`.
 
-**Targets.** Native and wasm, on one engine. A program compiled to wasm runs
-its guest on its host's wasmtime: it asks over the private
+**Targets.** Native and wasm, on one engine, `run` and `run_with` alike. On
+wasm the program itself answers `run_with`'s policy: it asks the host for
+the run's next question and hands each answer back, on its own thread, one
+at a time (ADR-0043). A program compiled to wasm runs its guest on its host's wasmtime: it asks over the private
 `almide:wasmhost/run` import, and the host answers with the code native runs
 (`crates/almide-rt-core/src/wasmhost_core.rs`), so exit codes, trap texts,
 fuel, deadlines, memory ceilings, directories and captured output are the same
@@ -98,15 +158,19 @@ on both.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (1 functions)
+## Signature index (2 functions)
 
 ```
 // Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
 // @since unreleased
 effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun
+
+// Runs the guest `wasm` as `run` does, with the network `policy` decides. The runtime sends a request the policy forwards, so a program that uses this holds Net.fetch as well as Wasm.
+// @since unreleased
+effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun
 ```
 
-## Type index (3 types)
+## Type index (11 types)
 
 ```
 // A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
@@ -120,6 +184,38 @@ type wasmhost.GuestEnd = Exited(Int) | PastDeadline | OutOfFuel | Trapped(String
 // A finished run: how it ended, and what the guest wrote when the command captured it (empty otherwise).
 // @since unreleased
 type wasmhost.GuestRun = { ended: GuestEnd, stdout: Bytes, stderr: Bytes }
+
+// A guest's outgoing HTTP request: what it asked for, and its body when the policy asked to read it.
+// @since unreleased
+type wasmhost.GuestRequest = { method: String, scheme: String, host: String, port: Int, path: String, query: String, headers: List[(String, String)], body: GuestBody }
+
+// A request's body as the policy has seen it: not read yet, read whole, or larger than the policy's limit.
+// @since unreleased
+type wasmhost.GuestBody = BodyNotRead | BodyRead(Bytes) | BodyTooLarge
+
+// A response the policy gives the guest itself.
+// @since unreleased
+type wasmhost.GuestResponse = { status: Int, headers: List[(String, String)], body: Bytes }
+
+// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest.
+// @since unreleased
+type wasmhost.GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool }
+
+// What a policy decides about one outgoing request: refuse it, fail it as a name that does not resolve or with a message, ask again with the body read whole up to a limit, send it on, or answer it.
+// @since unreleased
+type wasmhost.GuestReply = Refuse | NameNotFound | Fail(String) | ReadBody(Int) | Forward(GuestForward) | Answer(GuestResponse)
+
+// A response that arrived for a request sent on: the address it came from, and its body when the forward kept it.
+// @since unreleased
+type wasmhost.GuestReceived = { address: String, status: Int, headers: List[(String, String)], body: Option[Bytes] }
+
+// What became of a request sent on: its response arrived, or it was not sent and why.
+// @since unreleased
+type wasmhost.GuestSent = Received(GuestReceived) | NotSent(String)
+
+// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port); lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+// @since unreleased
+type wasmhost.GuestPolicy = { sockets: Bool, lookups: Bool, socket: (String, String, Int) -> Result[Bool, String], lookup: (String) -> Result[Option[List[String]], String], request: (GuestRequest) -> Result[GuestReply, String], sent: (GuestRequest, GuestSent) -> Result[Unit, String] }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

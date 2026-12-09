@@ -28,7 +28,7 @@ pub const DECLARED: &[(&str, &[(&str, &str)])] = &[
     (crate::embedded::SRC_UNIX_WASM, &[("__unix_impl_connect_impl", "unix.__os_connect"), ("__unix_impl_listen_impl", "unix.__os_listen"), ("__unix_impl_accept_impl", "unix.__os_accept"), ("__unix_impl_send_impl", "unix.__os_send"), ("__unix_impl_recv_impl", "unix.__os_recv"), ("__unix_impl_take_fds_impl", "unix.__os_take_fds"), ("__unix_impl_wait_impl", "unix.__os_wait"), ("__unix_impl_close_impl", "unix.__os_close"), ("__unix_impl_shm_create_impl", "unix.__os_shm_create"), ("__unix_impl_shm_resize_impl", "unix.__os_shm_resize"), ("__unix_impl_shm_write_impl", "unix.__os_shm_write"), ("__unix_impl_shm_read_impl", "unix.__os_shm_read")]),
     (crate::embedded::SRC_UUID_WASM, &[("uuid_v7_stamp", "uuid.__v7_stamp")]),
     (crate::embedded::SRC_VALUE_CORE, &[("list_eq_int", "list.__eq_int"), ("list_eq_float", "list.__eq_float"), ("list_eq_bool", "list.__eq_bool"), ("list_eq_str", "list.__eq_str"), ("list_eq_opt_int", "list.__eq_opt_int"), ("list_eq_res_int", "list.__eq_res_int"), ("list_eq_list_int", "list.__eq_list_int"), ("list_eq_list_float", "list.__eq_list_float")]),
-    (crate::embedded::SRC_WASMHOST_WASM, &[("__wasmhost_run_impl", "wasmhost.__os_run")]),
+    (crate::embedded::SRC_WASMHOST_WASM, &[("__wasmhost_run_impl", "wasmhost.__os_run"), ("__wasmhost_run_with_impl", "wasmhost.__os_run_with")]),
     (crate::embedded::SRC_ZLIB_INFLATE, &[("zlib_gunzip_max", "zlib.gunzip_max"), ("zlib_inflate_max", "zlib.inflate_max"), ("zlib_decompress_max", "zlib.decompress_max")]),
 ];
 
@@ -111,6 +111,7 @@ pub const PRIM_FREE: &[&str] = &[
     "__unix_impl_shm_read_impl",
     "uuid_v7_stamp",
     "__wasmhost_run_impl",
+    "__wasmhost_run_with_impl",
     "zlib_gunzip_max",
     "zlib_inflate_max",
     "zlib_decompress_max",

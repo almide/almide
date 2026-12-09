@@ -141,6 +141,7 @@ const NET_WRITE: &[Capability] = &[Net, FsWrite];
 const PROCESS: &[Capability] = &[Process];
 const KV: &[Capability] = &[Kv];
 const WASM: &[Capability] = &[Wasm];
+const WASM_NET: &[Capability] = &[Wasm, Net];
 
 /// Every admitted host op. Adding one is adding a row; the contract gate then
 /// checks it against the stdlib declaration and the runtime signature.
@@ -189,6 +190,9 @@ pub const HOST_OPS: &[HostOp] = &[
     // ── wasmhost: one run of a guest, its operands spread out (ADR-0043).
     // An err is a run that could not start ──
     op("wasmhost", "__os_run", "almide_rt_wasmhost___os_run", WASM).result(),
+    // A run whose network a policy decides: the runtime sends what the
+    // policy forwards, so the call reaches the network too (#5136).
+    op("wasmhost", "__os_run_with", "almide_rt_wasmhost___os_run_with", WASM_NET).result(),
     // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),
     // stderr rides the output capability, as the eprintln self-host does.

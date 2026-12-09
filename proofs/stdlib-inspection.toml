@@ -17326,3 +17326,9 @@ name = "wasmhost.run"
 sig = "effect (wasm: Bytes, c: GuestCommand) -> GuestRun ! String"
 class = "effect"
 status = "uninspected"
+
+[[fn]]
+name = "wasmhost.run_with"
+sig = "effect (wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun ! String"
+class = "effect"
+status = "uninspected"

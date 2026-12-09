@@ -303,7 +303,8 @@ Definition native_row_host_calls : list string :=
    "almide_rt_test_abort_site_run";
    "almide_rt_test_abort_site_selected";
    "almide_rt_uuid___v7_stamp";
-   "almide_rt_wasmhost___os_run"].
+   "almide_rt_wasmhost___os_run";
+   "almide_rt_wasmhost___os_run_with"].
 
 (* Every named host call, by witness id: the fs set, then the unix set
    (`host_ops::NATIVE_HOST_CLASSES`), then the row calls. *)
@@ -538,16 +539,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 50 (`almide_rt_datetime_now`)
-   through 120 (`almide_rt_wasmhost___os_run`) — ACCEPTED. *)
+   through 121 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 50 76 120
+  check_native_calls_cert "||| 50 76 121
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 121) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 122) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 121
+  check_native_calls_cert "||| 122
 id" = false.
 Proof. reflexivity. Qed.
 

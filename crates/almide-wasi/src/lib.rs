@@ -73,9 +73,9 @@ pub const P1_SERVED_OPS: &[i32] = &[
     80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
     // The `process.start` child (#4308): the same import, cases 11..=16.
     146, 147, 148, 149, 150, 151,
-    // `wasmhost.run` (ADR-0043): forwarded to the private
-    // `almide:wasmhost/run` import, which a stock runtime refuses at load.
-    158,
+    // `wasmhost` (ADR-0043): forwarded to the private `almide:wasmhost/run`
+    // import, which a stock runtime refuses at load.
+    158, 159, 160, 161,
     // The rooted fs family by descriptor (#4084): the fs service's segment
     // walk from the root, lookupflags 0 at every step.
     120, 121, 122, 123, 124, 125,
@@ -459,7 +459,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let t_fs = type_index(&mut types, &[ValType::I32; 5], &[ValType::I64]);
     let t_read = type_index(&mut types, &[ValType::I32], &[]);
     let t_proc = services.proc.then(|| type_index(&mut types, &[ValType::I32; 6], &[]));
-    let t_wasmhost = services.wasmhost.then(|| type_index(&mut types, &[ValType::I32; 3], &[]));
+    let t_wasmhost = services.wasmhost.then(|| type_index(&mut types, &[ValType::I32; 4], &[]));
     let t_realloc = services.realloc().then(|| type_index(&mut types, &[ValType::I32; 4], &[ValType::I32]));
     let fs_types = fs.as_ref().map(|f| f.register_types(&mut types));
 

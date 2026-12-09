@@ -40,7 +40,7 @@ wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow",
 # (proofs/wasi-pin-policy.toml [runtime].crate_major).
 wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"] }
 wasmtime-wasi-http = { version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }
-tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time"] }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time", "net", "macros", "sync"] }
 # wasmhost (ADR-0043): a program compiled to wasm runs a guest on this host's
 # wasmtime through almide-rt-core's wasmhost_core.rs (its `wasmhost` feature,
 # above), the engine native runs.

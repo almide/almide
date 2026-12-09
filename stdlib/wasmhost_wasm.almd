@@ -52,6 +52,14 @@ fn __wasmhost_pairs(names: List[String], values: List[String]) -> Bytes = list.f
   (acc, p) => acc + __wasmhost_cell(bytes.from_string(p.0)) + __wasmhost_cell(bytes.from_string(p.1)),
 )
 
+// The cell at pos and the position after it.
+fn __wasmhost_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
 // The run (op 158): the frame in, the end's cells out.
 local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
 
@@ -62,4 +70,116 @@ effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[S
     env_values,
   ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
   __wasmhost_run(frame)
+}
+
+// ── run_with (ADR-0043): the policy answered by the program itself ──
+//
+// The run starts on the host (op 159, the run's frame and the policy's two
+// switches in, the run's handle out). The program then asks for the run's
+// next question (op 160): a socket use, a name lookup, an outgoing request or
+// what became of one sent on, each answered here by the policy's function and
+// handed back (op 161), until the answer is the run's end. Every question is
+// asked and answered on this program's own thread, one at a time, while the
+// guest waits; a hook may start runs of its own. A function that fails
+// refuses, as on native; the conversions on the host side are native's
+// (wasmhost_core.rs `reply_of`, `addresses_of`).
+local effect fn __wasmhost_start(frame: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_next(handle: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_answer(frame: Bytes) -> Result[Bytes, String] = _
+
+fn __wasmhost_text_at(f: Bytes, pos: Int) -> (String, Int) = {
+  let (cell, next) = __wasmhost_at(f, pos)
+  (bytes.to_string(cell) ?? "", next)
+}
+
+fn __wasmhost_int_at(f: Bytes, pos: Int) -> (Int, Int) = {
+  let (cell, next) = __wasmhost_at(f, pos)
+  (__wasmhost_number(cell), next)
+}
+
+fn __wasmhost_texts_from(f: Bytes, pos: Int, left: Int, acc: List[String]) -> (List[String], Int) =
+  if left <= 0 then (acc, pos)
+  else {
+    let (t, next) = __wasmhost_text_at(f, pos)
+    __wasmhost_texts_from(f, next, left - 1, acc + [t])
+  }
+
+// A list of texts: its length, then each text.
+fn __wasmhost_list_at(f: Bytes, pos: Int) -> (List[String], Int) = {
+  let (n, next) = __wasmhost_int_at(f, pos)
+  __wasmhost_texts_from(f, next, n, [])
+}
+
+// An outgoing request as the policy functions take it, read from pos.
+fn __wasmhost_asked_at(f: Bytes, pos: Int) -> ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), Int) = {
+  let (method, p1) = __wasmhost_text_at(f, pos)
+  let (scheme, p2) = __wasmhost_text_at(f, p1)
+  let (host, p3) = __wasmhost_text_at(f, p2)
+  let (port, p4) = __wasmhost_int_at(f, p3)
+  let (path, p5) = __wasmhost_text_at(f, p4)
+  let (query, p6) = __wasmhost_text_at(f, p5)
+  let (names, p7) = __wasmhost_list_at(f, p6)
+  let (values, p8) = __wasmhost_list_at(f, p7)
+  let (state, p9) = __wasmhost_int_at(f, p8)
+  let (body, p10) = __wasmhost_at(f, p9)
+  ((method, scheme, host, port, path, query, names, values, state, body), p10)
+}
+
+// The answer to the question q (its kind in the first cell).
+effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Bytes = {
+  let (kind, p0) = __wasmhost_int_at(q, 0)
+  if kind == 0 then {
+    let (used, p1) = __wasmhost_text_at(q, p0)
+    let (address, p2) = __wasmhost_text_at(q, p1)
+    let (port, _) = __wasmhost_int_at(q, p2)
+    let allowed = match socket(used, address, port) {
+      ok(yes) => yes,
+      err(_) => false,
+    }
+    __wasmhost_flag(allowed)
+  } else if kind == 1 then {
+    let (name, _) = __wasmhost_text_at(q, p0)
+    match lookup(name) {
+      ok(some(addresses)) => __wasmhost_flag(true) + __wasmhost_texts(addresses),
+      _ => __wasmhost_flag(false),
+    }
+  } else if kind == 2 then {
+    let (asked, _) = __wasmhost_asked_at(q, p0)
+    let (k, number, message, addresses, names, values, keep, body) = match request(asked) {
+      ok(reply) => reply,
+      err(_) => (0, 0, "", [], [], [], false, bytes.new()),
+    }
+    __wasmhost_int(k) + __wasmhost_int(number) + __wasmhost_cell(bytes.from_string(message)) + __wasmhost_texts(addresses) + __wasmhost_texts(names) + __wasmhost_texts(values) + __wasmhost_flag(keep) + __wasmhost_cell(body)
+  } else {
+    let (asked, p1) = __wasmhost_asked_at(q, p0)
+    let (received, p2) = __wasmhost_int_at(q, p1)
+    let (text, p3) = __wasmhost_text_at(q, p2)
+    let (status, p4) = __wasmhost_int_at(q, p3)
+    let (names, p5) = __wasmhost_list_at(q, p4)
+    let (values, p6) = __wasmhost_list_at(q, p5)
+    let (kept, p7) = __wasmhost_int_at(q, p6)
+    let (body, _) = __wasmhost_at(q, p7)
+    let _ = sent(asked, (received != 0, text, status, names, values, kept != 0, body))
+    bytes.new()
+  }
+}
+
+@implements("wasmhost.__os_run_with")
+effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+    env_names,
+    env_values,
+  ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly) + __wasmhost_flag(sockets) + __wasmhost_flag(lookups)
+  let handle = __wasmhost_start(frame)!
+  var q = __wasmhost_next(handle)!
+  while __wasmhost_number(__wasmhost_at(q, 0).0) != 4 {
+    let answer = __wasmhost_answer_of(q, socket, lookup, request, sent)!
+    let _ = __wasmhost_answer(handle + answer)!
+    q = __wasmhost_next(handle)!
+  }
+  // Past the question kind (4, the end): the end's cells, as `run` answers.
+  let (_, p0) = __wasmhost_at(q, 0)
+  ok(bytes.slice(q, p0, bytes.len(q)))
 }

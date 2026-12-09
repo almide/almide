@@ -796,6 +796,7 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_value_stringify" => &[false],
         "almide_rt_value_tagged_variant" => &[false],
         "almide_rt_wasmhost___os_run" => &[false, false, false, false, false, false, false, false, false, false, false, false, false, false],
+        "almide_rt_wasmhost___os_run_with" => &[false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false],
         "almide_rt_zlib_compress" => &[false],
         "almide_rt_zlib_compress_level" => &[false, false],
         "almide_rt_zlib_decompress" => &[false],
