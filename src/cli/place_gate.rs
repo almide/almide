@@ -395,7 +395,12 @@ fn judge_stores(bound: &Bound<'_>, mine: &[&PlaceUse], verdict: &mut PlaceVerdic
     }
     if verdict.items.len() > before {
         let held_elsewhere = |name: &str| listed(name) && !exact.iter().any(|e| e == name);
-        let items = named.iter().filter(|name| !held_elsewhere(name)).map(|name| name.to_string()).collect();
+        let mut items: Vec<String> = named.iter().filter(|name| !held_elsewhere(name)).map(|name| name.to_string()).collect();
+        for entry in exact.iter().filter(|e| !named.contains(e.as_str()) && known(e.as_str())) {
+            items.push(entry.clone());
+        }
+        items.sort();
+        items.dedup();
         verdict.wanted.push(WantedPlace { kind: PlaceKind::Kv, items, open: false, everything: Vec::new() });
     }
 }
