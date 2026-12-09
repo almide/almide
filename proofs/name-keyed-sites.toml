@@ -158,7 +158,7 @@ names = 3
 [[site]]
 id = "crates/almide-codegen/src/runtime_crates.rs::RUNTIME_MODULE_CRATES::table"
 class = "legacy"
-names = 2
+names = 3
 
 [[site]]
 id = "crates/almide-codegen/src/walker/expressions.rs::render_expr_index_access::table"
@@ -416,7 +416,7 @@ names = 6
 [[site]]
 id = "crates/almide-mir/src/host_ops.rs::CAP_MODULES::table"
 class = "legacy"
-names = 15
+names = 16
 
 [[site]]
 id = "crates/almide-mir/src/lower/binds_p2_c.rs::seed_call_module_heap_read_shape::or-pattern"
