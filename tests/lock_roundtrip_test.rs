@@ -20,6 +20,10 @@ fn cid(marker: &str) -> CommitId {
     CommitId::parse(&marker.repeat(40 / marker.len())).unwrap()
 }
 
+fn tsum() -> Option<almide::package_tree::TreeSum> {
+    Some(almide::package_tree::TreeSum::of(std::iter::once(("a", [1u8; 32]))))
+}
+
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-issue1465-{}", name));
     let _ = std::fs::remove_dir_all(&dir);
@@ -37,7 +41,7 @@ fn hostile_ref_round_trips() {
             git: src("https://github.com/almide/plain"),
             ref_name: "v0.1.0".into(),
             commit: cid("aaaa1111"),
-            sum: None,
+            sum: tsum(),
             subdir: None,
         },
         // A comma, a closing brace, a quote and a space — each one broke the
@@ -47,7 +51,7 @@ fn hostile_ref_round_trips() {
             git: src("https://github.com/almide/hostile"),
             ref_name: "feat/x,y}z\"w v2".into(),
             commit: cid("bbbb2222"),
-            sum: None,
+            sum: tsum(),
             subdir: None,
         },
         // #3381: a package in a subdirectory of the repository.
@@ -77,7 +81,7 @@ fn hostile_ref_round_trips() {
     // An entry without `subdir` is written exactly as before #3381.
     let text = std::fs::read_to_string(&path).expect("read");
     assert!(
-        text.contains(&format!("plain = {{ git = \"https://github.com/almide/plain\", ref = \"v0.1.0\", commit = \"{}\" }}\n", cid("aaaa1111"))),
+        text.contains(&format!("plain = {{ git = \"https://github.com/almide/plain\", ref = \"v0.1.0\", commit = \"{}\", sum = \"{}\" }}\n", cid("aaaa1111"), tsum().unwrap())),
         "{text}"
     );
 }
@@ -105,7 +109,7 @@ fn one_dep(commit: &str) -> Vec<LockedDep> {
         git: src("https://github.com/almide/almai"),
         ref_name: "main".into(),
         commit: cid(commit),
-        sum: None,
+        sum: tsum(),
         subdir: None,
     }]
 }

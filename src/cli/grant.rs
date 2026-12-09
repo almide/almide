@@ -260,6 +260,19 @@ impl Written {
                     }
                 }
             }
+            if !place.everything.is_empty() {
+                self.say(format!(
+                    "{}: [{header}] {} is yours to finish: the program names {}, which covers every place of this kind, and a line that covers everything is written by a person, as `{}` is",
+                    manifest.display(),
+                    kind.shown(),
+                    place.everything.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", "),
+                    crate::project::EVERY_PLACE
+                ));
+                self.left_to_a_person = true;
+                if items.is_empty() {
+                    continue;
+                }
+            }
             if dry_run {
                 self.would(format!("{}: would write [{header}] {}", manifest.display(), kind.line(&items)));
                 continue;

@@ -212,16 +212,18 @@ fn the_lock_sum_is_enforced_and_locked_needs_one() {
     assert!(!o.status.success() && text(&o).contains("but almide.lock records"), "{}", text(&o));
     assert!(trees(&root).is_empty(), "content that failed the lock's sum was cached");
 
-    // A lock without sums: --locked refuses it, a plain build writes them.
     let old = lock.replace(&format!(", sum = \"h1:{sum}\""), "");
     assert!(!old.contains("sum ="), "{old}");
     std::fs::write(dir.join("almide.lock"), &old).unwrap();
-    let o = run(&["run", "--locked", "src/main.almd", "--target", "wasm"]);
-    assert!(!o.status.success() && text(&o).contains("has no `sum`"), "{}", text(&o));
-    assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), old, "--locked wrote the lock");
+    for args in [&["run", "--locked", "src/main.almd", "--target", "wasm"][..], &["run", "src/main.almd", "--target", "wasm"][..]] {
+        let o = run(args);
+        assert!(!o.status.success() && text(&o).contains("has no `sum`") && text(&o).contains("delete the entry"), "`almide {}`: {}", args.join(" "), text(&o));
+        assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), old, "`almide {}` wrote the lock", args.join(" "));
+    }
+    std::fs::remove_file(dir.join("almide.lock")).unwrap();
     let o = run(&["run", "src/main.almd", "--target", "wasm"]);
     assert!(o.status.success(), "{}", text(&o));
-    assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), lock, "read old, write new");
+    assert_eq!(std::fs::read_to_string(dir.join("almide.lock")).unwrap(), lock, "the lock written again is the one with sums");
     let o = run(&["run", "--locked", "src/main.almd", "--target", "wasm"]);
     assert!(o.status.success(), "{}", text(&o));
     let _ = std::fs::remove_dir_all(&root);

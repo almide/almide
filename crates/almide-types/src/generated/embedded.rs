@@ -29969,9 +29969,11 @@ type IpAddr = | V4(Int, Int, Int, Int) | V6(List[Int])
 effect fn tcp_connect(host: String, port: Int) -> Result[TcpStream, String] = ok(TcpStream(net.__os_tcp_connect(host, port)!))
 
 /// False after io.close; a peer close is not seen.
+@category("Net.fetch")
 effect fn tcp_is_open(stream: TcpStream) -> Bool = net.__os_tcp_is_open(__tcp(stream))
 
 /// Up to len bytes within timeout_ms (> 0); the stream's own timeout holds again after.
+@category("Net.fetch")
 effect fn tcp_read_timeout(stream: TcpStream, len: Int, timeout_ms: Int) -> Result[Bytes, String] = ok(net.__os_tcp_read_timeout(
   __tcp(stream),
   len,
@@ -29979,12 +29981,14 @@ effect fn tcp_read_timeout(stream: TcpStream, len: Int, timeout_ms: Int) -> Resu
 )!)
 
 /// Sets read/write timeout; <= 0 clears it.
+@category("Net.fetch")
 effect fn tcp_set_timeout(stream: TcpStream, timeout_ms: Int) -> Result[Unit, String] = net.__os_tcp_set_timeout(
   __tcp(stream),
   timeout_ms,
 )
 
 /// Bytes readable now, capped at 65536; 0 if none.
+@category("Net.fetch")
 effect fn tcp_available(stream: TcpStream) -> Result[Int, String] = net.__os_tcp_available(__tcp(stream))
 
 /// A listener bound to host:port; err if in use. Port 0 lets the OS choose.
@@ -30060,16 +30064,19 @@ fn is_loopback(ip: IpAddr) -> Bool = match ip {
 }
 
 
+@category("Net.fetch")
 effect fn __tcp_stream_read(h: TcpStream, max: Int) -> Result[Bytes, String] = ok(net.__os_tcp_read(
   __tcp(h),
   max,
 )!)
 
+@category("Net.fetch")
 effect fn __tcp_stream_write(h: TcpStream, data: Bytes) -> Result[Unit, String] = net.__os_tcp_write(
   __tcp(h),
   data,
 )
 
+@category("Net.fetch")
 effect fn __tcp_stream_close(h: TcpStream) -> Result[Unit, String] = net.__os_tcp_close(__tcp(h))
 
 @category("Net.listen")
@@ -30270,24 +30277,31 @@ local fn __zero_run(gs: List[Int], i: Int, cs: Int, cl: Int, bs: Int, bl: Int) -
 effect fn __os_tcp_connect(host: String, port: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_read")
+@category("Net.fetch")
 effect fn __os_tcp_read(stream: Int, len: Int) -> Result[Bytes, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_write")
+@category("Net.fetch")
 effect fn __os_tcp_write(stream: Int, data: Bytes) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_close")
+@category("Net.fetch")
 effect fn __os_tcp_close(stream: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_is_open")
+@category("Net.fetch")
 effect fn __os_tcp_is_open(stream: Int) -> Bool = _
 
 @intrinsic("almide_rt_net___os_tcp_read_timeout")
+@category("Net.fetch")
 effect fn __os_tcp_read_timeout(stream: Int, len: Int, timeout_ms: Int) -> Result[Bytes, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_set_timeout")
+@category("Net.fetch")
 effect fn __os_tcp_set_timeout(stream: Int, timeout_ms: Int) -> Result[Unit, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_available")
+@category("Net.fetch")
 effect fn __os_tcp_available(stream: Int) -> Result[Int, String] = _
 
 @intrinsic("almide_rt_net___os_tcp_listen")
@@ -32774,6 +32788,22 @@ effect fn run(c: ProcessCommand) -> Result[Unit, String] = match __os_run(
   ok(0) => ok(()),
   ok(code) => err("process.run(${__run_operand(c)}): ${__run_ended(code)}"),
   err(e) => err(e),
+}
+
+/// Runs c on this terminal as run does and answers its exit code: ok(code) for any exit, ok(-1) for a signal; err only if it cannot start or passes its deadline.
+@ordered
+effect fn run_code(c: ProcessCommand) -> Result[Int, String] = match __os_run(
+  c.cmd,
+  c.args,
+  c.dir,
+  c.stdin,
+  c.timeout_ms,
+) {
+  ok(code) => ok(code),
+  err(e) => err(match string.strip_prefix(e, "process.run(") {
+    some(rest) => "process.run_code(${rest}",
+    none => e,
+  }),
 }
 
 
@@ -41657,7 +41687,7 @@ fn assert_aborts[A](expected: String, f: () -> A) -> Unit = panic("testing.asser
 
 
 
-@category("Proc")
+@category
 @intrinsic("almide_rt_test_abort_site_run")
 effect fn __abort_site_run(site: Int) -> List[String] = _
 

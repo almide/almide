@@ -1,4 +1,4 @@
-> Last updated: 2026-12-07
+> Last updated: 2026-12-08
 
 # Effect System
 
@@ -476,7 +476,7 @@ The `[permissions]` section in `almide.toml` restricts which effect categories a
 
 ```toml
 [permissions]
-allow = ["FS.read", "IO", "Net.fetch"]
+allow = ["FS.read", "IO.stdout", "Net.fetch"]
 fs    = { read = ["./data"] }
 net   = ["api.example.com:443"]
 ```
@@ -546,9 +546,13 @@ A multi-line array used to read as empty, which permitted everything.
 ### Effect categories
 
 Categories are ADR-0026 D2's closed two-level hierarchy (#4155). Inference and
-`[permissions]` work in **leaves**; a manifest may grant a **parent**, which
-means the leaves listed under it here — a leaf added later does not join a
-parent on its own.
+`[permissions]` work in **leaves**. A **parent** groups the leaves listed under
+it here, and a grant does not name one (ADR-0041 review): a table that writes
+`IO` is refused on every run that judges it, and the refusal's hint and
+`almide grant` write the leaves of it that are reached. The `--allow` flag of
+`check --profile critical` still takes a parent.
+Tests: `tests/review_rulings_test.rs` (`a_parent_name_is_refused_even_when_every_leaf_is_reached_and_the_command_writes_the_leaves`,
+`a_parent_name_in_the_test_table_is_refused_on_the_test_run`, `every_parent_spelling_is_refused`).
 
 | Parent | Leaves | What carries them |
 |--------|--------|-------------------|
@@ -594,7 +598,8 @@ table's gate is the `classification_gate` module in `crates/almide-ir/src/effect
 
 ### Unknown names
 
-`allow` accepts exactly the four parents and the fifteen leaves. Any other
+`allow` reads the four parents and the fifteen leaves; a parent is read so that
+the judgment can name it and propose its leaves (above). Any other
 name, including a different case (`io`), is an error on the manifest line that
 writes it, before any command runs (#3247):
 
@@ -687,8 +692,8 @@ is always right.
 - `[permissions.test].allow` is exact for what tests reach past the program's
   list: a kind no test reaches, and a kind the program's `allow` already holds
   for the program, are refused.
-- A parent (`FS`, `IO`, …) is refused when one of its leaves is not reached, and
-  the hint writes the leaves that are.
+- A parent (`FS`, `IO`, …) is refused, and the hint writes the leaves of it that
+  are reached.
 - A place list is not judged for unused entries, since a place may be computed
   when the program runs. A place list whose kind is not granted goes with the
   kind.
@@ -726,7 +731,11 @@ direction: it adds the kinds that are reached and not granted, and removes the
 kinds and the place lists that are granted and not reached. It writes leaves,
 never a parent or `"*"`; it writes the places the source spells as literals,
 and appends to a list that exists. It judges again after it writes, until
-nothing changes. A place the program computes
+nothing changes. A literal that covers every place of its kind (`"/"`, or a
+relative path that climbs to it) is not written either: like `"*"`, it is a
+line a person writes, and the command says so and exits non-zero
+(`tests/review_rulings_test.rs::the_command_hands_a_place_that_covers_everything_to_a_person`).
+A place the program computes
 when it runs is left to a person, and the command says so and exits non-zero —
 except for a dependency whose own `almide.toml` states places of that kind:
 those are proposed, and the command prints that they are `as stated by` the
@@ -776,9 +785,12 @@ a fresh instance was started for — is the runner's and is charged to no table,
 so the same `[permissions.test]` serves the native lane and the wasm lane, one
 file at a time or many files as one program: tests that reach nothing need no
 table, and a test that prints needs `IO.stdout` on every lane.
-`testing.assert_aborts` is charged as written: it starts a child, so a test
-that calls it needs `Proc` with a `proc` list (which may be empty, since the
-child is the test itself and no command is named).
+What `testing.assert_aborts` does inside is the runner's too (ADR-0041
+review): starting the child that runs the site asks for no `Proc`, and the test
+lane's certificate grants it. What the site's own body does is charged as
+written, so a site that starts a process needs `Proc` like any other test
+(`tests/review_rulings_test.rs`: `an_abort_site_asks_for_no_proc_on_either_lane`,
+`what_the_abort_site_itself_starts_is_still_charged`).
 
 Test: `tests/package_grants_test.rs` (`what_only_the_tests_reach_is_granted_in_the_test_list`,
 `the_test_list_does_not_widen_what_the_program_may_do`,
@@ -792,10 +804,12 @@ by the build, with the refusal ``<call>("<place>") (line N): `<place>` is not in
 A place computed when the program runs is judged where it
 is used, in the program, and the refusal comes back as that call's own failure:
 `err` with the same text for a call that returns a `Result`, `none` for an
-`Option`, `false` for a `Bool`. A call that returns none of these, and a
-place-taking function passed as a value (`list.map(paths, fs.read_text)`),
-cannot report a refusal: the build refuses it where a list bounds it, and says
-to write the call (`(p) => fs.read_text(p)`). The list a place is held to is
+`Option`, `false` for a `Bool`. A call that returns none of these is refused
+by aborting the program with that text, since it has no failure value to give
+back. A place-taking function passed as a value (`list.map(paths, fs.read_text)`)
+is judged at each call it makes, as if written `(p) => fs.read_text(p)` (ADR-0041
+review: a list never forces a rewrite of the code). Tests:
+`tests/review_rulings_test.rs` (`a_place_taking_fn_passed_as_a_value_is_judged_at_each_call`). The list a place is held to is
 the list of the package whose source writes the call, then the program's.
 
 | Key | Kind | An entry | Judged at use by |
@@ -986,6 +1000,17 @@ written:
   `list.map(paths, fs.read_text)` failed to charge the filesystem-read
   capability. In the current leaf vocabulary it must charge `FS.read`;
   taking a stdlib fn as a value preserves that category.
+- **A protocol requirement called through a type variable is charged by the
+  type each call passes** (#5064). `drain[H: Read](h: H)` calling `io.read(h, n)`
+  is reported as `whatever the read of H does`; a call `drain(stream)` with a
+  `TcpStream` is charged `Net.fetch`, a call `drain(io.stdin()!)` `IO.stdin`.
+  A generic that passes its own type variable on (`relay[R: Read](r) =
+  drain(r)`) carries the slot up to its own callers. When the type at a call
+  is not known — the function taken as a value, or a binding the call does not
+  fix — the call is charged with every conformer, as before.
+  Tests: `tests/effect_category_flow_test.rs`
+  (`a_requirement_called_through_a_type_variable_is_charged_by_the_type_each_call_passes`,
+  `a_stream_read_through_two_generic_layers_and_a_closure_is_still_charged`).
 
 ```
   call_box  → {FS.read}

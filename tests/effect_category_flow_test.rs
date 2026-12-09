@@ -243,3 +243,100 @@ fn a_closure_in_a_list_a_tuple_or_an_option_is_charged_where_it_runs() {
     let path = stderr.lines().find(|l| l.trim_start().starts_with("path: main → run_all")).unwrap_or_else(|| panic!("no path:\n{stderr}"));
     assert!(path.contains("an untracked closure value → e.g. closure ("), "{path}");
 }
+
+const STREAM_CLOSE: &str = "import io\nimport net\n\neffect fn main() -> Unit = match net.tcp_connect(\"127.0.0.1\", 9) {\n  ok(s) => {\n    let _ = io.close(s)\n    println(\"closed\")\n  },\n  err(e) => println(e),\n}\n";
+const STREAM_READ: &str = "import io\nimport net\n\neffect fn main() -> Unit = match net.tcp_connect(\"127.0.0.1\", 9) {\n  ok(s) => {\n    let _ = io.read(s, 16)\n    println(\"read\")\n  },\n  err(e) => println(e),\n}\n";
+const STREAM_WRITE: &str = "import io\nimport net\n\neffect fn main() -> Unit = match net.tcp_connect(\"127.0.0.1\", 9) {\n  ok(s) => {\n    let _ = io.write(s, bytes.from_string(\"x\"))\n    println(\"wrote\")\n  },\n  err(e) => println(e),\n}\n";
+const STDIN_READ: &str = "import io\n\neffect fn main() -> Unit = {\n  let _ = io.read(io.stdin()!, 16)\n  println(\"read\")\n}\n";
+const GENERIC_HELPER: &str = r#"import io
+import net
+
+effect fn drain[H: Read](h: H) -> Int = match io.read(h, 16) {
+  ok(b) => bytes.len(b),
+  err(_) => 0,
+}
+
+effect fn from_stream() -> Int = match net.tcp_connect("127.0.0.1", 9) {
+  ok(s) => drain(s)!,
+  err(_) => 0,
+}
+
+effect fn from_stdin() -> Int = drain(io.stdin()!)!
+
+effect fn main() -> Unit = {
+  println(int.to_string(from_stream()!))
+  println(int.to_string(from_stdin()!))
+}
+"#;
+const TAKEN_AS_VALUE: &str = r#"import io
+import net
+
+effect fn shut(c: (TcpStream) -> Result[Unit, String], s: TcpStream) -> Unit = {
+  let _ = c(s)
+}
+
+effect fn main() -> Unit = match net.tcp_connect("127.0.0.1", 9) {
+  ok(s) => {
+    shut((x) => io.close(x), s)!
+    println("closed")
+  },
+  err(e) => println(e),
+}
+"#;
+
+#[test]
+fn a_requirement_called_through_a_type_variable_is_charged_by_the_type_each_call_passes() {
+    for (tag, src) in [("close", STREAM_CLOSE), ("read", STREAM_READ), ("write", STREAM_WRITE)] {
+        let r = report(&format!("stream-{tag}"), src);
+        assert_eq!(line_of(&r, "main"), "main  → {Net.fetch, IO.stdout} (effect fn)", "{tag}:\n{r}");
+        let dir = project(&format!("stream-{tag}-allow"), None, src);
+        std::fs::write(
+            dir.join("almide.toml"),
+            "[package]\nname = \"effflow\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"Net.fetch\"]\nnet = [\"*\"]\n",
+        )
+        .expect("write manifest");
+        let (ok, text) = almide(&dir, &["check", "main.almd"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok, "{tag}: a TCP client was refused under allow = [IO.stdout, Net.fetch]:\n{text}");
+    }
+    let r = report("stdin-read", STDIN_READ);
+    assert!(line_of(&r, "main").contains("IO.stdin") && !line_of(&r, "main").contains("Net."), "{r}");
+    let r = report("generic-helper", GENERIC_HELPER);
+    assert!(line_of(&r, "from_stream").contains("Net.fetch") && !line_of(&r, "from_stream").contains("IO.stdin"), "{r}");
+    assert!(line_of(&r, "from_stdin").contains("IO.stdin") && !line_of(&r, "from_stdin").contains("Net."), "{r}");
+    let r = report("taken-as-value", TAKEN_AS_VALUE);
+    assert!(line_of(&r, "main").contains("Net.fetch"), "{r}");
+}
+
+const GENERIC_CHAIN: &str = r#"import io
+import net
+
+effect fn drain[H: Read](h: H) -> Int = match io.read(h, 16) {
+  ok(b) => bytes.len(b),
+  err(_) => 0,
+}
+
+effect fn relay[R: Read](r: R) -> Int = drain(r)!
+
+effect fn each(xs: List[TcpStream]) -> List[Int] = xs |> list.map((x) => relay(x)!)!
+
+effect fn main() -> Unit = match net.tcp_connect("127.0.0.1", 9) {
+  ok(s) => {
+    println(int.to_string(relay(s)!))
+    println(int.to_string(list.len(each([s])!)))
+  },
+  err(e) => println(e),
+}
+"#;
+
+#[test]
+fn a_stream_read_through_two_generic_layers_and_a_closure_is_still_charged() {
+    let r = report("generic-chain", GENERIC_CHAIN);
+    assert_eq!(line_of(&r, "each"), "each  → {Net.fetch} (effect fn)", "{r}");
+    assert!(line_of(&r, "main").contains("Net.fetch"), "{r}");
+    for f in ["drain", "relay"] {
+        let line = line_of(&r, f);
+        assert!(line.contains("the read of") && !line.contains("arg 2"), "{f}: {line}\n{r}");
+    }
+}
+

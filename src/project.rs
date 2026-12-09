@@ -1782,7 +1782,15 @@ pub fn parse_lock_file(path: &Path) -> Result<Vec<LockedDep>, String> {
             format!("{}: lock entry '{}' has a `commit` that is not a hex commit hash: {e}\n  {regenerate}", path.display(), name)
         })?;
         let sum = match entry.get("sum") {
-            None => None,
+            None => {
+                return Err(format!(
+                    "{}: lock entry '{}' has no `sum`: a lock written before tree sums pins a commit only, and an entry that does not pin the content is not read\n  \
+                     hint: delete the entry (or {}) and run the command again; it writes the entry with its sum, which you review and commit",
+                    path.display(),
+                    name,
+                    path.display()
+                ));
+            }
             Some(v) => Some(
                 v.as_str()
                     .ok_or_else(|| "not a string".to_string())
@@ -1823,9 +1831,10 @@ pub fn write_lock_file(path: &Path, locked: &[LockedDep]) -> Result<(), String> 
         // dependencies stays byte-identical to what earlier compilers wrote.
         let subdir = dep.subdir.as_deref().map(|s| format!(", subdir = {}", toml_quoted(s))).unwrap_or_default();
         let sum = dep.sum.map(|s| format!(", sum = {}", toml_quoted(&s.to_string()))).unwrap_or_default();
+        let bare = !dep.name.is_empty() && dep.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         content.push_str(&format!(
             "{} = {{ git = {}, ref = {}, commit = {}{}{} }}\n",
-            dep.name,
+            if bare { dep.name.clone() } else { toml_quoted(&dep.name) },
             toml_quoted(&dep.git.to_string()),
             toml_quoted(&dep.ref_name),
             toml_quoted(dep.commit.as_str()),

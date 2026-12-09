@@ -27,7 +27,8 @@ string through `sh -c`, so no argument is ever re-split or expanded. A
 |---|---|---|---|
 | `output(c)` | until it ends | captured | `ProcessStatus { code, stdout, stderr }` |
 | `start(c)` | no | captured, read as it arrives | a `ProcessChild` to `poll` / `wait` / `stop` |
-| `run(c)` | until it ends | on this terminal | the exit code |
+| `run(c)` | until it ends | on this terminal | `ok` on exit 0, else an `err` |
+| `run_code(c)` | until it ends | on this terminal | the exit code |
 
 and `exec(cmd, args)` is the one shortcut: stdout on exit 0, else an `err`
 with stderr's text.
@@ -149,8 +150,9 @@ stdout is flushed before the child starts. Nothing is captured. The answer is
   does not exist), and a passed `timeout_ms`.
 
 So `process.run(c)!` stops on a failed command, as `process.exec(cmd, args)!`
-does (#4148; before 0.70.0 any exit code was `ok`). To read the exit code
-itself, use `process.output(c)!.code`.
+does (#4148; before 0.70.0 any exit code was `ok`). To read the exit code of
+a child on the terminal, use `process.run_code(c)`; to read it with the output
+captured, `process.output(c)!.code`.
 
 `output` captures the output and returns it with the exit code; `run` attaches
 to the terminal and succeeds or fails.
@@ -161,6 +163,23 @@ import process
 effect fn main() -> Unit = {
   process.run(process.ProcessCommand { cmd: "cargo", args: ["test"], dir: "." })!
   println("tests passed")
+}
+```
+
+### `process.run_code(c: ProcessCommand) -> Result[Int, String]`
+
+Run `c` on this terminal exactly as `run` does, and answer its exit code as
+data: `ok(code)` for every exit, `ok(-1)` for a child ended by a signal. It is
+an `err` only when the child cannot start or passes `timeout_ms`, and the err
+names the call: `process.run_code("make"): …` (#5096). A launcher that hands
+the terminal to another program and ends with that program's code uses it:
+
+```almd check
+import process
+
+effect fn main() -> Unit = {
+  let code = process.run_code(process.ProcessCommand { cmd: "vim", args: ["notes.txt"] }) ?? 127
+  process.exit(code)
 }
 ```
 
@@ -292,7 +311,7 @@ effect fn main() -> Unit = {
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (13 functions)
+## Signature index (14 functions)
 
 ```
 // Stdout on exit 0; else err with stderr text.
@@ -306,6 +325,10 @@ effect process.output(c: ProcessCommand) -> ProcessStatus
 // Runs c on this terminal (its stdin too, unless c.stdin is set); ok on exit 0, err on any other exit, a signal, a failed start or the deadline.
 // @since unreleased
 effect process.run(c: ProcessCommand) -> Unit
+
+// Runs c on this terminal as run does and answers its exit code: ok(code) for any exit, ok(-1) for a signal; err only if it cannot start or passes its deadline.
+// @since unreleased
+effect process.run_code(c: ProcessCommand) -> Int
 
 // Starts c in its own process group and returns at once; its output is captured.
 // @since unreleased

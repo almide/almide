@@ -826,7 +826,8 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_kv___commit"));
         assert!(!super::is_ordered_stdlib_fn("kv", "store"));
         assert!(!super::is_ordered_stdlib_fn("kv", "limits"));
-        assert_eq!(t.len(), 50, "{t:?}");
+        assert!(super::is_ordered_stdlib_fn("process", "run_code"));
+        assert_eq!(t.len(), 51, "{t:?}");
     }
 
     #[test]
