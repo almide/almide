@@ -155,7 +155,10 @@ fn measured(func: &str) -> &'static str {
     match func {
         "process.current_exe" => "string.len(process.current_exe()!)",
         "process.output_bytes" => "bytes.len(process.output_bytes(process.ProcessCommand { cmd: \"/bin/cat\", args: [] }, input, 0)!.stdout)",
-        _ => "process.spawn_detached(process.ProcessCommand { cmd: \"/bin/echo\", args: [\"x\"] }, \"detached.log\")! * 0 + 1",
+        // The child drops the meter's preload before it runs (`env -u`
+        // execs, so env's own exit writes no count): a detached child may
+        // end after this program, and its count would replace the program's.
+        _ => "process.spawn_detached(process.ProcessCommand { cmd: \"/usr/bin/env\", args: [\"-u\", \"LD_PRELOAD\", \"-u\", \"MEMSHIM_OUT\", \"/bin/true\"] }, \"detached.log\")! * 0 + 1",
     }
 }
 
