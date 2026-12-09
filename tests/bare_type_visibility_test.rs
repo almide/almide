@@ -115,3 +115,31 @@ fn a_protocol_only_an_unimported_module_declares_is_e029() {
     assert!(!ok, "a protocol of an unimported module must not resolve, got success:\n{text}");
     assert!(text.contains("protocol 'Named' is not in scope here") && text.contains("`p.Named`"), "got:\n{text}");
 }
+
+/// #5153: a module `keys` declares types named like stdlib types (`Secret`,
+/// `Value`). A file that does not import `keys` spells them bare and means
+/// the stdlib's; a file that imports `keys` means `keys`'s.
+fn stdlib_names_beside_a_module_declaring_them(main_order: &[&str]) -> tempfile::TempDir {
+    package(&[
+        ("keys", "type Secret = { name: String }\ntype Value = { label: String }\n\
+                  fn make(n: String) -> Secret = { name: n }\nfn tag(l: String) -> Value = { label: l }\n".to_string()),
+        ("vault", "import secret\n\nfn wrap(s: String) -> Secret[String] = secret.new(s)\n\
+                   fn size(s: Secret[String]) -> Int = string.len(secret.reveal(s))\n".to_string()),
+        ("doc", "import json\n\nfn parse(s: String) -> Value = json.parse(s) ?? value.null()\n".to_string()),
+        ("named", "import self.keys\n\nfn both(s: Secret, v: Value) -> String = s.name + v.label\n".to_string()),
+        ("main", format!(
+            "import json\n{}\neffect fn main() -> Unit = {{\n  let k = keys.make(\"a\")\n  \
+             println(\"${{vault.size(vault.wrap(\\\"xyz\\\"))}} ${{json.stringify(doc.parse(\\\"[1]\\\"))}} ${{named.both(k, keys.tag(\\\"b\\\"))}}\")\n}}\n",
+            imports(main_order)
+        )),
+    ])
+}
+
+#[test]
+fn a_stdlib_type_name_means_the_stdlib_type_where_the_declaring_module_is_not_imported() {
+    for order in [["keys", "vault", "doc", "named"], ["named", "doc", "vault", "keys"]] {
+        let dir = stdlib_names_beside_a_module_declaring_them(&order);
+        let (ok, text) = run(dir.path(), &["run", "src/main.almd"]);
+        assert!(ok && text.ends_with("3 [1] ab\n"), "main {order:?}:\n{text}");
+    }
+}
