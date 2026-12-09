@@ -447,11 +447,9 @@ mod almide_wasmhost {
                 let _ = tx.send(Message::Done(run_module(engine, module, wasi, limits, settings, deadline).await));
             })
         };
-        let reached = loop {
-            match rx.recv() {
-                Ok(Message::Done(reached)) => break reached,
-                Err(_) => break Err("wasmhost.run: the run stopped without an outcome".to_string()),
-            }
+        let reached = match rx.recv() {
+            Ok(Message::Done(reached)) => reached,
+            Err(_) => Err("wasmhost.run: the run stopped without an outcome".to_string()),
         };
         let ended = ended(reached?);
         let (stdout, stderr) = match capture {
