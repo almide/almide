@@ -81,6 +81,11 @@ effect fn request(r: wasmhost.GuestRequest) -> wasmhost.GuestReply = match r.hos
     Answer(wasmhost.GuestResponse { status: 203, headers: [], body: bytes.from_string(if string.contains(said, "permission denied") or string.contains(said, "connect") then "nested run had no network" else said) })
   },
   "missing.test" => NameNotFound,
+  "failing.test" => {
+    // The hook fails (its file is not there): the request is refused.
+    let reason = fs.read_text("no-such-policy-file.txt")!
+    Fail(reason)
+  },
   _ => {
     println("  ${r.host}: refused")
     Refuse
@@ -111,6 +116,7 @@ effect fn main() -> Unit = {
   show("forwarded", "fetch.wasm", ["fetch", "http://server.test:${port}/echo"])!
   show("answered", "fetch.wasm", ["fetch", "http://answer.test/"])!
   show("refused", "fetch.wasm", ["fetch", "http://elsewhere.test/"])!
+  show("failing hook", "fetch.wasm", ["fetch", "http://failing.test/"])!
   show("by name", "dial.wasm", ["dial", "server.test", port])!
   show("by address", "dial.wasm", ["dial", "127.0.0.1", port])!
   show("not granted", "dial.wasm", ["dial", "10.0.0.1", "80"])!
@@ -188,6 +194,7 @@ fn a_policy_written_in_almide_decides_sockets_lookups_and_outgoing_requests() {
              answered: exited 0: 203 nested run had no network\n\
              \x20 elsewhere.test: refused\n\
              refused: exited 1 (refused)\n\
+             failing hook: exited 1 (refused)\n\
              \x20 lookup server.test\n\
              \x20 socket TcpConnect 127.0.0.1:PORT allowed\n\
              by name: exited 0: connected\n\
