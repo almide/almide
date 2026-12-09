@@ -123,3 +123,21 @@ test "fan record: same value as the plain record literal" {
   let q = { sum: add(3, 4)!, product: mul(3, 4)! }
   assert_eq(p, q)
 }
+
+// #5161: a field name a bundled module's private record also declares
+// (`kv`'s `mod type KvStore = { at: String }`, `heap`'s `mod type Heap[A]`
+// with `slots`) does not make this file's anonymous record that type: a
+// record private to another module, or of a module this file does not
+// import, is no candidate when a field read types the lambda's parameter.
+test "fan record: a field named like another module's private record field" {
+  let joined = fan {
+    k: label(2)!
+    at: add(1, 1)!
+  } |> (r) => r.k + ":" + int.to_string(r.at)
+  assert_eq(joined, "n=2:2")
+  let total = fan {
+    slots: add(1, 2)!
+    next: mul(2, 2)!
+  } |> (r) => r.slots + r.next
+  assert_eq(total, 7)
+}
