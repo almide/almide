@@ -289,6 +289,7 @@ pub const PURE_MODULES: &[&str] = &[
     "uint32_convert",
     "uint64",
     "uint64_convert",
+    "toml",
     "uint8",
     "uint8_convert",
     "url",

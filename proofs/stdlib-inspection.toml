@@ -82,7 +82,9 @@
 #   remainder adds (kv, http.serve_limits, http.serve_with_limits) and for http.serve,
 #   whose native server now runs handlers at once. Each row says in `blocked` what
 #   its inspection waits for (#5000); the ceiling falls as each is stamped.
-# uninspected_ceiling = "20"
+# History: 2026-12-09 (#5124, for the owner's ruling in its pull request): ceiling 20 -> 21
+#   for toml.parse, new and pure; its row says what its counted run waits for.
+# uninspected_ceiling = "21"
 
 [[fn]]
 name = "args.option"
@@ -17202,3 +17204,10 @@ sig = "effect (s: KvSecrets, key: String, f: (Option[Secret[String]]) -> Option[
 class = "effect"
 status = "uninspected"
 blocked = "new in #2699 (ADR-0040). The generator's catalogue admits no `KvStore` / `KvSecrets` argument (a store is named by a literal at the call, E123, and owned by the package that names it), and criterion 1's stock WASI leg does not serve kv (E081, ADR-0020 §4.4): the row needs the catalogue recipe and the legs that judge it stated: #5000"
+
+[[fn]]
+name = "toml.parse"
+sig = "(text: String) -> Result[Value, String]"
+class = "pure"
+status = "uninspected"
+blocked = "new in #5124: a pure-Almide TOML 1.0.0 reader. Its declared order is n² in the keys of one table (each key goes in through value.set_path, which copies the table), n in the rest of the text. Parity on native and wasm was checked against the whole toml-test 1.0.0 suite (208 valid, 501 invalid) when it was written, and spec/wasm_cross/toml_parse_document.almd votes on every leg; the counted run needs a PMU host."
