@@ -46879,6 +46879,9 @@ pub const SRC_WASMHOST: &str = r#"
 
 
 
+
+
+
 import fs
 
 /// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
@@ -46934,6 +46937,71 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
     c.fuel,
     c.timeout_ms,
   )!
+  ok(__run_of(f))
+}
+
+/// A guest's outgoing HTTP request: what it asked for, and its body when the policy asked to read it.
+type GuestRequest = { method: String, scheme: String, host: String, port: Int, path: String, query: String, headers: List[(String, String)], body: GuestBody }
+
+/// A request's body as the policy has seen it: not read yet, read whole, or larger than the policy's limit.
+type GuestBody = | BodyNotRead | BodyRead(Bytes) | BodyTooLarge
+
+/// A response the policy gives the guest itself.
+type GuestResponse = { status: Int, headers: List[(String, String)], body: Bytes }
+
+/// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest.
+type GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool }
+
+/// What a policy decides about one outgoing request: refuse it, fail it as a name that does not resolve or with a message, ask again with the body read whole up to a limit, send it on, or answer it.
+type GuestReply =
+  | Refuse
+  | NameNotFound
+  | Fail(String)
+  | ReadBody(Int)
+  | Forward(GuestForward)
+  | Answer(GuestResponse)
+
+/// A response that arrived for a request sent on: the address it came from, and its body when the forward kept it.
+type GuestReceived = { address: String, status: Int, headers: List[(String, String)], body: Bytes? }
+
+/// What became of a request sent on: its response arrived, or it was not sent and why.
+type GuestSent = | Received(GuestReceived) | NotSent(String)
+
+/// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port); lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+type GuestPolicy = { sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect (GuestRequest) -> GuestReply, sent: effect (GuestRequest, GuestSent) -> Unit }
+
+/// Runs the guest `wasm` as `run` does, with the network `policy` decides. The runtime sends a request the policy forwards, so a program that uses this holds Net.fetch as well as Wasm.
+@ordered
+effect fn run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[GuestRun, String] = {
+  let f = wasmhost.__os_run_with(
+    wasm,
+    c.args,
+    c.env |> list.map((pair) => pair.0),
+    c.env |> list.map((pair) => pair.1),
+    c.inherit_stdin,
+    c.stdin != none,
+    c.stdin ?? bytes.new(),
+    c.capture,
+    __dir_hosts(c.dirs),
+    __dir_guests(c.dirs),
+    __dir_readonly(c.dirs),
+    c.memory_bytes,
+    c.fuel,
+    c.timeout_ms,
+    policy.sockets,
+    policy.lookups,
+    policy.socket,
+    policy.lookup,
+    (asked) => __reply_of(policy.request(__request_of(asked))!),
+    (asked, outcome) => policy.sent(__request_of(asked), __sent_of(outcome))!,
+  )!
+  ok(__run_of(f))
+}
+
+
+
+
+local fn __run_of(f: Bytes) -> GuestRun = {
   let (kind, p1) = __cell_at(f, 0)
   let (code, p2) = __cell_at(f, p1)
   let (said, p3) = __cell_at(f, p2)
@@ -46946,11 +47014,8 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
     2 => OutOfFuel,
     _ => Trapped(text),
   }
-  ok(GuestRun { ended: ended, stdout: written, stderr: warned })
+  GuestRun { ended: ended, stdout: written, stderr: warned }
 }
-
-
-
 
 
 local fn __cell_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
@@ -46959,6 +47024,50 @@ local fn __cell_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
 }
 
 local fn __cell_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
+local fn __request_of(asked: (String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> GuestRequest = {
+  let (method, scheme, host, port, path, query, names, values, state, body) = asked
+  let seen: GuestBody = match state {
+    1 => BodyRead(body),
+    2 => BodyTooLarge,
+    _ => BodyNotRead,
+  }
+  GuestRequest {
+    method: method,
+    scheme: scheme,
+    host: host,
+    port: port,
+    path: path,
+    query: query,
+    headers: list.zip(names, values),
+    body: seen,
+  }
+}
+
+local fn __sent_of(outcome: (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> GuestSent = {
+  let (received, text, status, names, values, kept, body) = outcome
+  if received then Received(GuestReceived {
+    address: text,
+    status: status,
+    headers: list.zip(names, values),
+    body: if kept then some(body) else none,
+  })
+  else NotSent(text)
+}
+
+local fn __reply_of(reply: GuestReply) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes) = match reply {
+  Refuse => (0, 0, "", [], [], [], false, bytes.new()),
+  NameNotFound => (1, 0, "", [], [], [], false, bytes.new()),
+  Fail(message) => (2, 0, message, [], [], [], false, bytes.new()),
+  ReadBody(limit) => (3, limit, "", [], [], [], false, bytes.new()),
+  Forward(f) => (4, 0, "", f.addresses, f.headers |> list.map((h) => h.0), f.headers |> list.map((h) => h.1), f.keep, bytes.new()),
+  Answer(r) => (5, r.status, "", [], r.headers |> list.map((h) => h.0), r.headers |> list.map((h) => h.1), false, r.body),
+}
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_run_with")
+@category("Wasm", "Net.fetch")
+local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
 
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")

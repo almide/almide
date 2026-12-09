@@ -35,15 +35,22 @@ pub const RUNTIME_MODULE_CRATES: &[(&str, &[(&str, &str)])] = &[
 /// The crates the `wasmhost` runtime module (ADR-0043) is written against:
 /// the wasmtime the toolchain embeds (crates/almide-wasm-run, same version
 /// and the features a guest run needs), WASI 0.1 to 0.3 and `wasi:http`, and
-/// the crates the outgoing-request path is written with. wasmtime-wasi-http
-/// is taken without `default-send-request`: a guest's request leaves only as
-/// the program's policy says. sha2 finds a guest compiled before.
+/// the crates the outgoing-request path is written with (#5136): hyper's
+/// client over tokio-rustls, with rustls and webpki-roots as `http` names
+/// them. wasmtime-wasi-http is taken without `default-send-request`: a
+/// guest's request leaves only as the program's policy says, to the
+/// addresses it gives. sha2 finds a guest compiled before.
 const WASMHOST_CRATES: &[(&str, &str)] = &[
     ("wasmtime", r#"{ version = "50.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }"#),
     ("wasmtime-wasi", r#"{ version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"] }"#),
     ("wasmtime-wasi-http", r#"{ version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }"#),
-    ("tokio", r#"{ version = "1", features = ["rt-multi-thread", "time", "net", "macros"] }"#),
+    ("tokio", r#"{ version = "1", features = ["rt-multi-thread", "time", "net", "macros", "sync"] }"#),
     ("http", "1"),
+    ("http-body-util", "0.1"),
+    ("hyper", r#"{ version = "1", features = ["client", "http1"] }"#),
+    ("tokio-rustls", r#"{ version = "0.26", default-features = false, features = ["ring", "tls12"] }"#),
+    ("rustls", r#"{ version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }"#),
+    ("webpki-roots", "0.26"),
     ("sha2", "0.10"),
 ];
 

@@ -22,6 +22,9 @@
 //! err with native's text. A directory comes as an `fs.Preopen`, judged by
 //! `[permissions] fs` when the program made it.
 
+// The policy half of the engine (run_with's hooks, #5136) is compiled with
+// the rest and answered by native today; ADR-0043 records how this host will
+// call the hooks back into the program.
 use almide_rt_core::wasmhost_core as almide_wasmhost;
 
 /// The run operation's host op (`host_ops::WASMHOST`).
@@ -96,7 +99,7 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
     if settings.capture == 0 {
         flush();
     }
-    let outcome = almide_wasmhost::run(&wasm, settings)?;
+    let outcome = almide_wasmhost::run(&wasm, settings, None)?;
     let (kind, code, text) = outcome.ended.parts();
     let mut out = Vec::with_capacity(48 + text.len() + outcome.stdout.len() + outcome.stderr.len());
     cell(&mut out, &kind.to_le_bytes());

@@ -694,3 +694,14 @@ class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
 reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
 issue = "#5135"
+
+[[unavailable]]
+fn = "wasmhost.run_with"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "a policy's hooks are closures of the program, and on wasm the host answers each one by calling back into the program's own instance while the guest waits (ADR-0043); run_with runs on native until the embedded host makes that call, and wasmhost.run runs on both"
+reason-structural = "run_with runs on native: on wasm each hook is a call from the host back into the program, which ADR-0043 designs and the embedded host is still to make"
+reason-stock-p1 = "run_with runs on native: on wasm each hook is a call from the host back into the program, which ADR-0043 designs and the embedded host is still to make"
+reason-embedded = "run_with runs on native: on wasm each hook is a call from the host back into the program, which ADR-0043 designs and the embedded host is still to make"
+alt = "build the program for native (`almide build` / `almide run`); wasmhost.run, without a policy, runs on wasm too"
+issue = "#5136"

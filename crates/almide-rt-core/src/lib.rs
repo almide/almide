@@ -88,7 +88,10 @@ pub mod fs_beneath_core;
 /// The engine that runs a `wasmhost` guest (ADR-0043): `runtime/rs/src/wasmhost.rs`
 /// includes it, the embedded host serves `wasmhost.run` with it. Behind the
 /// `wasmhost` feature, which brings wasmtime.
+/// The embedded host runs no policy yet (run_with's hooks, #5136), so part
+/// of the engine is unused here.
 #[cfg(feature = "wasmhost")]
+#[allow(dead_code, unused_imports)]
 pub mod wasmhost_core {
     include!("wasmhost_core.rs");
     pub use almide_wasmhost::*;
