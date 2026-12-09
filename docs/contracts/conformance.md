@@ -14,8 +14,8 @@
 > block) and refreshed only by `bash scripts/gen-ledger-counts.sh` — a fixture
 > PR regenerates the rows and leaves it alone.
 
-<!-- counts:generated:start (as of 2026-11-30) — stamped totals from proofs/ledger-counts.toml; refreshed only by scripts/gen-ledger-counts.sh, never by a fixture/contract PR; DO NOT EDIT between the markers -->
-140 normative sections; 1311 distinct executable fixtures.
+<!-- counts:generated:start (as of 2026-12-09) — stamped totals from proofs/ledger-counts.toml; refreshed only by scripts/gen-ledger-counts.sh, never by a fixture/contract PR; DO NOT EDIT between the markers -->
+155 normative sections; 1348 distinct executable fixtures.
 <!-- counts:generated:end -->
 
 | Section | Contracts | Fixtures (how CI runs each) |
