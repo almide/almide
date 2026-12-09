@@ -94,14 +94,15 @@ impl Wanted {
         if self.dropped.places.contains(&kind) {
             return None;
         }
-        let held = || kind.list(&self.held.places).map(|items| WantedPlace { kind, items: items.clone(), open: false });
+        let held = || kind.list(&self.held.places).map(|items| WantedPlace { kind, items: items.clone(), open: false, everything: Vec::new() });
         self.places.iter().find(|p| p.kind == kind).cloned().or_else(held)
     }
 
     pub fn lines(&self) -> Vec<String> {
         let list = |key: &str, items: &[String]| format!("{key} = [{}]", items.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "));
+        let yours = |p: &WantedPlace| p.open || !p.everything.is_empty();
         let shown = |p: &WantedPlace| {
-            let items: Vec<String> = p.items.iter().cloned().chain(p.open.then(|| "…".to_string())).collect();
+            let items: Vec<String> = p.items.iter().cloned().chain(yours(p).then(|| "…".to_string())).collect();
             list(p.kind.key(), &items)
         };
         let mut out = vec![format!("[{}]", crate::project::table_header(&self.table))];
@@ -115,10 +116,10 @@ impl Wanted {
         let (fs, others): (Vec<&WantedPlace>, Vec<&WantedPlace>) = places.iter().partition(|p| !p.kind.table().is_empty());
         if !fs.is_empty() {
             let sides = fs.iter().map(|p| shown(p)).collect::<Vec<_>>().join(", ");
-            out.push(format!("fs = {{ {sides} }}{}", if fs.iter().any(|p| p.open) { YOURS } else { "" }));
+            out.push(format!("fs = {{ {sides} }}{}", if fs.iter().any(|p| yours(p)) { YOURS } else { "" }));
         }
         for p in others {
-            out.push(format!("{}{}", shown(p), if p.open { YOURS } else { "" }));
+            out.push(format!("{}{}", shown(p), if yours(p) { YOURS } else { "" }));
         }
         out
     }
@@ -207,12 +208,29 @@ fn with_added(written: &[String], added: impl IntoIterator<Item = String>) -> Ve
     out
 }
 
+fn is_parent(name: &str) -> bool {
+    Effect::from_name(name).is_none() && Effect::granted_by(name).is_some()
+}
+
+fn parents_written(table: &str, written: &[String], items: &mut Vec<String>) -> bool {
+    let mut any = false;
+    for name in written.iter().filter(|n| is_parent(n)) {
+        let leaves: Vec<String> = Effect::granted_by(name).unwrap_or_default().iter().map(|e| format!("\"{e}\"")).collect();
+        items.push(format!(
+            "  `{name}` in [{table}].allow names a group, and a grant names kinds: write the ones reached instead (`{name}` holds {})",
+            leaves.join(", ")
+        ));
+        any = true;
+    }
+    any
+}
+
 fn exact(written: &[String], unused: &[Effect], added: &[Effect]) -> (Vec<String>, Vec<String>) {
     let mut out: Vec<String> = Vec::new();
     let mut dropped = Vec::new();
     for name in written {
         let leaves = Effect::granted_by(name).unwrap_or_default();
-        let kept: Vec<String> = if leaves.iter().any(|leaf| unused.contains(leaf)) {
+        let kept: Vec<String> = if is_parent(name) || leaves.iter().any(|leaf| unused.contains(leaf)) {
             dropped.push(name.clone());
             leaves.iter().filter(|leaf| !unused.contains(leaf)).map(|leaf| leaf.to_string()).collect()
         } else {
@@ -288,7 +306,7 @@ fn carried_to_tests(moved: &[Effect], proj: &Project, wanted: &mut Vec<WantedPla
     for place in moved.iter().filter_map(|e| PlaceKind::of(*e)) {
         let held = place.list(&proj.test_places).is_some() || wanted.iter().any(|w| w.kind == place);
         if let Some(items) = place.list(&proj.places).filter(|_| !held) {
-            wanted.push(WantedPlace { kind: place, items: items.clone(), open: false });
+            wanted.push(WantedPlace { kind: place, items: items.clone(), open: false, everything: Vec::new() });
         }
     }
     wanted.sort_by_key(|w| w.kind);
@@ -390,6 +408,8 @@ fn root_refusal(
     let narrow = narrow || !program_places.items.is_empty() || !test_places.items.is_empty();
     items.extend(program_places.items.iter().cloned());
     items.extend(test_places.items.iter().cloned());
+    let program_parents = kind == RunKind::Program && parents_written("permissions", allow, &mut items);
+    let test_parents = kind == RunKind::Tests && parents_written("permissions.test", &test_allow, &mut items);
     if items.is_empty() {
         return Ok(None);
     }
@@ -397,7 +417,7 @@ fn root_refusal(
     let (allow_now, allow_dropped) = exact(allow, &unused.gone, &missing);
     let program = Wanted {
         table: vec!["permissions".to_string()],
-        allow: (!missing.is_empty() || !unused.gone.is_empty()).then_some(allow_now),
+        allow: (!missing.is_empty() || !unused.gone.is_empty() || program_parents).then_some(allow_now),
         native: (!missing_native.is_empty()).then(|| with_added(&written_native, missing_native)),
         places: program_places.wanted,
         dropped: Dropped { allow: allow_dropped, places: past_program },
@@ -406,14 +426,16 @@ fn root_refusal(
     let (test_now, test_dropped) = exact(&test_allow, &unused_in_tests, &added_to_tests);
     let tests = Wanted {
         table: vec!["permissions".to_string(), "test".to_string()],
-        allow: (!added_to_tests.is_empty() || !unused_in_tests.is_empty()).then_some(test_now),
+        allow: (!added_to_tests.is_empty() || !unused_in_tests.is_empty() || test_parents).then_some(test_now),
         native: None,
         places: test_places.wanted,
         dropped: Dropped { allow: test_dropped, places: past_tests },
         held: Held { allow: proj.test_allow.clone(), native: Vec::new(), places: proj.test_places.clone() },
     };
+    let only_parents = unused.gone.is_empty() && unused_in_tests.is_empty() && (program_parents || test_parents);
     let title = match (narrow, kind) {
         (true, _) => "the program reaches what [permissions] does not allow",
+        (false, _) if only_parents => "[permissions] names a group where a grant names kinds",
         (false, RunKind::Tests) => "[permissions.test] allows what no test reaches",
         (false, _) => "[permissions] allows what the program does not reach",
     };
@@ -524,10 +546,11 @@ fn dependency_refusal(
     let verdict = place_gate::judge(&pk.root_dir, &bound, Some(&proj.places), &proj.except, &uses);
     let narrow = narrow || !verdict.items.is_empty();
     items.extend(verdict.items.iter().cloned());
+    let written_allow: Vec<String> = grants.iter().flat_map(|g| g.allow.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
+    let parents = kind == RunKind::Program && parents_written(&table, &written_allow, &mut items);
     if items.is_empty() {
         return None;
     }
-    let written_allow: Vec<String> = grants.iter().flat_map(|g| g.allow.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
     let written_native: Vec<String> = native.iter().map(|(entry, _)| entry.clone()).collect();
     let how = if crate::native_grant::is_direct(proj, fd) { "" } else { " (required by another dependency)" };
     let manifest = proj.root.join("almide.toml");
@@ -539,7 +562,7 @@ fn dependency_refusal(
     let (allow_now, allow_dropped) = exact(&written_allow, &unused, &missing);
     let wanted = Wanted {
         table: path,
-        allow: (!missing.is_empty() || !unused.is_empty()).then_some(allow_now),
+        allow: (!missing.is_empty() || !unused.is_empty() || parents).then_some(allow_now),
         native: (!missing_native.is_empty()).then(|| with_added(&written_native, missing_native)),
         places: verdict.wanted,
         dropped: Dropped { allow: allow_dropped, places: past },
