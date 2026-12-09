@@ -187,7 +187,7 @@ const NI_T_RFDROP: u32 = 27;
 const NI_T_WAIT: u32 = 28; // [async-lower] monotonic-clock.wait-for
 const NET_IMPORTS: u32 = 29;
 
-fn net_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<NetAbi> {
+fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow::Result<NetAbi> {
     use wit_parser::{Type, TypeDefKind};
     let (_, pkg) = resolve
         .packages
@@ -201,7 +201,7 @@ fn net_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<NetAbi> {
     let types = iface_of("types")?;
     let lookup = iface_of("ip-name-lookup")?;
     let mut sa = wit_parser::SizeAlign::default();
-    sa.fill(resolve)?;
+    sa.fill(resolve, world)?;
     let size = |t: &Type| sa.size(t).size_wasm32() as u64;
     // Follow `type x = y` aliases to the definition.
     fn def_of(resolve: &wit_parser::Resolve, mut t: Type) -> &TypeDefKind {
@@ -242,7 +242,7 @@ fn net_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<NetAbi> {
     let flat_width = |t: &Type| -> usize {
         let mut storage = [wit_parser::abi::WasmType::I32; 32];
         let mut flat = wit_parser::abi::FlatTypes::new(&mut storage);
-        assert!(resolve.push_flat(t, &mut flat), "a flat shape past 32 slots");
+        assert!(resolve.push_flat(world, t, &mut flat), "a flat shape past 32 slots");
         flat.to_vec().len()
     };
     let contiguous = |offs: &[u64], stride: u64, what: &str| -> anyhow::Result<()> {
@@ -342,7 +342,7 @@ fn net_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<NetAbi> {
     // Core signatures: the sync lowering of each func.
     let sig = |f: &wit_parser::Function| -> anyhow::Result<(Vec<ValType>, Vec<ValType>)> {
         use wit_parser::abi::{AbiVariant, WasmType};
-        let s = resolve.wasm_signature(AbiVariant::GuestImport, f);
+        let s = resolve.wasm_signature(world, AbiVariant::GuestImport, f);
         anyhow::ensure!(!s.indirect_params, "{} lowers its params indirectly", f.name);
         let vt = |w: &WasmType| match w {
             WasmType::I32 | WasmType::Pointer | WasmType::Length => ValType::I32,

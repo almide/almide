@@ -99,7 +99,7 @@ struct ServeAbi {
     tr_payload: u64,
 }
 
-fn serve_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<ServeAbi> {
+fn serve_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow::Result<ServeAbi> {
     use wit_parser::{Type, TypeDefKind};
     let (_, http_pkg) = resolve
         .packages
@@ -114,7 +114,7 @@ fn serve_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<ServeAbi> {
         anyhow::bail!("wasi:http method is not a variant");
     };
     let mut sa = wit_parser::SizeAlign::default();
-    sa.fill(resolve)?;
+    sa.fill(resolve, world)?;
     let method_names = mv.cases.iter().map(|c| c.ty.is_none().then(|| c.name.to_ascii_uppercase())).collect();
     let method_payload = sa.payload_offset(mv.tag(), mv.cases.iter().map(|c| c.ty.as_ref())).size_wasm32() as u64;
     let opt_payload = sa.payload_offset(wit_parser::Int::U8, [None, Some(&Type::String)]).size_wasm32() as u64;
@@ -128,7 +128,7 @@ fn serve_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<ServeAbi> {
         wit_parser::abi::WasmType::F64 => ValType::F64,
         _ => ValType::I32,
     };
-    let tr_params = if resolve.push_flat(&rty, &mut flat) { flat.to_vec().iter().map(vt).collect() } else { vec![ValType::I32] };
+    let tr_params = if resolve.push_flat(world, &rty, &mut flat) { flat.to_vec().iter().map(vt).collect() } else { vec![ValType::I32] };
     let tr_payload = 4u64.max(sa.align(&Type::Id(ec)).align_wasm32() as u64);
     Ok(ServeAbi { method_names, method_payload, opt_payload, tr_params, tr_payload })
 }

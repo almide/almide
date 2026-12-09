@@ -160,10 +160,10 @@ fn case_arms(
 
 /// The adapter's `@NAME@` holes, DERIVED from the vendored WIT (the fs_abi
 /// doctrine), plus the generated `$p3_errno` / `$p3_ftype` lookups.
-fn adapter_funcs(resolve: &wit_parser::Resolve, abi: &FsAbi) -> anyhow::Result<String> {
+fn adapter_funcs(resolve: &wit_parser::Resolve, world: wit_parser::WorldId, abi: &FsAbi) -> anyhow::Result<String> {
     use wit_parser::Type;
     let mut sa = wit_parser::SizeAlign::default();
-    sa.fill(resolve)?;
+    sa.fill(resolve, world)?;
     let stat = field_offsets(resolve, &sa, fs_type(resolve, "descriptor-stat")?)?;
     let entry_id = fs_type(resolve, "directory-entry")?;
     let entry = field_offsets(resolve, &sa, entry_id)?;
@@ -290,6 +290,7 @@ impl P3Fs {
         host_ops: &[i32],
         fsp: u32,
         resolve: &wit_parser::Resolve,
+        world: wit_parser::WorldId,
         abi: &FsAbi,
         has: &dyn Fn(&str, &str) -> bool,
     ) -> anyhow::Result<Option<Self>> {
@@ -298,7 +299,7 @@ impl P3Fs {
             return Ok(None);
         }
         let prefetch = ops.iter().any(|op| (40..=42).contains(op));
-        let wat = p3_service_wat(fsp, &ops, &adapter_funcs(resolve, abi)?, prefetch)?;
+        let wat = p3_service_wat(fsp, &ops, &adapter_funcs(resolve, world, abi)?, prefetch)?;
         let shared = |module: &str, name: &str| {
             (module == "shim" && matches!(name, "fs_call" | "await" | "alloc" | "reserve")) || has(module, name)
         };
