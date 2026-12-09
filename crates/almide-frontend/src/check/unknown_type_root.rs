@@ -93,14 +93,20 @@ impl Checker {
     }
 
     /// A declared type spelled within edit distance of the unknown `name`.
+    /// Only a type this code can see is offered: every bundled module's types
+    /// are registered on every compile, and a `local type` of a module nobody
+    /// imported (toml's `TomlEntry` for an unknown `Entry`) is no fix here.
     fn nearest_declared_type(&self, name: &str) -> Option<String> {
         let qualified = name.contains('.');
         let candidates: Vec<&str> = self
             .env
             .types
             .keys()
+            .filter(|k| {
+                let s = k.as_str();
+                qualified == s.contains('.') && !s.starts_with("__") && self.record_visible_for_field_guess(**k)
+            })
             .map(|k| k.as_str())
-            .filter(|k| qualified == k.contains('.') && !k.starts_with("__"))
             .collect();
         almide_base::diagnostic::suggest(name, candidates.into_iter())
     }
