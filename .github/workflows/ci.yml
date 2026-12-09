@@ -1089,15 +1089,15 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/wasmtime.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          key: wasmtime-v51.0.1-x86_64-linux
 
       - name: Install wasmtime
         run: |
           bash scripts/fetch-pinned.sh \
-            https://github.com/bytecodealliance/wasmtime/releases/download/v50.0.1/wasmtime-v50.0.1-x86_64-linux.tar.xz \
+            https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-linux.tar.xz \
             /tmp/wasmtime.tar.xz
           tar -xf /tmp/wasmtime.tar.xz -C /tmp
-          sudo mv /tmp/wasmtime-v50.0.1-x86_64-linux/wasmtime /usr/local/bin/
+          sudo mv /tmp/wasmtime-v51.0.1-x86_64-linux/wasmtime /usr/local/bin/
           wasmtime --version
 
       - name: Install wasm-opt (binaryen)
@@ -1482,15 +1482,15 @@ jobs:
       - name: Cache wasmtime tarball
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-x86_64-linux.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          path: wasmtime-v51.0.1-x86_64-linux.tar.xz
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime
         run: |
           # Pinned + cached + retried. On a cache hit the tarball is already here,
           # so the per-IP-rate-limited release download runs at most once per key.
           # `-f` turns a 403 rate-limit body into a retry instead of a 92-byte
           # "not a tar archive". Bump VERSION and the cache key together.
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"
@@ -1549,12 +1549,12 @@ jobs:
       - name: Cache wasmtime zip
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-x86_64-windows.zip
-          key: wasmtime-v50.0.1-x86_64-windows
+          path: wasmtime-v51.0.1-x86_64-windows.zip
+          key: wasmtime-v51.0.1-x86_64-windows
       - name: Install wasmtime
         shell: bash
         run: |
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           ZIP="wasmtime-${VERSION}-x86_64-windows.zip"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${ZIP}" "$ZIP"
           unzip -oq "$ZIP"
@@ -1714,15 +1714,15 @@ jobs:
       - name: Cache wasmtime tarball
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-x86_64-linux.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          path: wasmtime-v51.0.1-x86_64-linux.tar.xz
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime
         run: |
           # Pinned + cached + retried. On a cache hit the tarball is already here,
           # so the per-IP-rate-limited release download runs at most once per key.
           # `-f` turns a 403 rate-limit body into a retry instead of a 92-byte
           # "not a tar archive". Bump VERSION and the cache key together.
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"
@@ -1812,15 +1812,15 @@ jobs:
       - name: Cache wasmtime tarball
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-x86_64-linux.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          path: wasmtime-v51.0.1-x86_64-linux.tar.xz
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime
         run: |
           # Pinned + cached + retried. On a cache hit the tarball is already here,
           # so the per-IP-rate-limited release download runs at most once per key.
           # `-f` turns a 403 rate-limit body into a retry instead of a 92-byte
           # "not a tar archive". Bump VERSION and the cache key together.
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"
@@ -2635,11 +2635,11 @@ jobs:
         # the one job still exposed to the per-IP release rate limit.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-x86_64-linux.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          path: wasmtime-v51.0.1-x86_64-linux.tar.xz
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime (the wasm-leg gates)
         run: |
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"
@@ -2781,7 +2781,7 @@ jobs:
           #
           # An install that cannot install must fail its own step. The trailing
           # `wasmtime --version` is what makes that true.
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           case "${{ runner.os }}" in
             macOS) ARCH_TRIPLE="aarch64-macos" ;;
             *)     ARCH_TRIPLE="x86_64-linux"  ;;
@@ -2898,7 +2898,7 @@ jobs:
       - name: Install wasmtime
         run: |
           # The same pinned, verified install as build-cross (#1036).
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-aarch64-macos.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"
@@ -3062,11 +3062,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/wasmtime.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime (stock CLI — the WASI gate's third-party runtime)
         run: |
           set -euo pipefail
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL=/tmp/wasmtime.tar.xz
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/wasmtime-${VERSION}-x86_64-linux.tar.xz" "$TARBALL"
           tar -xf "$TARBALL" -C /tmp
@@ -3122,11 +3122,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/wasmtime.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime (stock CLI — the WASI gate's third-party runtime)
         run: |
           set -euo pipefail
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL=/tmp/wasmtime.tar.xz
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/wasmtime-${VERSION}-x86_64-linux.tar.xz" "$TARBALL"
           tar -xf "$TARBALL" -C /tmp
@@ -3169,11 +3169,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/wasmtime.tar.xz
-          key: wasmtime-v50.0.1-x86_64-linux
+          key: wasmtime-v51.0.1-x86_64-linux
       - name: Install wasmtime (stock CLI — the WASI gate's third-party runtime)
         run: |
           set -euo pipefail
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL=/tmp/wasmtime.tar.xz
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/wasmtime-${VERSION}-x86_64-linux.tar.xz" "$TARBALL"
           tar -xf "$TARBALL" -C /tmp

@@ -34,7 +34,7 @@ minor = "0.3.0"
 # `ci` is the release CI installs for the execution legs.
 floor = 46
 crate_major = 51
-ci = "v50.0.1"
+ci = "v51.0.1"
 # The flag surface the p3 execution legs pass (47.x, unchanged on 49.x and 50.x): NO feature flag
 # (ADR-0023 step 1). The shim uses only the baseline async builtins
 # (`waitable-set.*`, the `[async-lower]` stream/future copies), which

@@ -43,7 +43,7 @@ jobs:
 
       - name: Install wasmtime (the pin setup-test-leg uses)
         run: |
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-x86_64-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"
