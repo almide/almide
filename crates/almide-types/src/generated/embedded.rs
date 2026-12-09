@@ -42103,7 +42103,9 @@ fn __tm_keyval(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(List[String], Va
 
 
 
-local type TomlEntry = { depth: Int, parent: String, seq: Int, key: String, name: String, kind: Int, v: Value }
+
+
+local type TomlEntry = { tm_depth: Int, tm_parent: String, tm_seq: Int, tm_key: String, tm_name: String, tm_kind: Int, tm_v: Value }
 
 
 
@@ -42123,13 +42125,13 @@ fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: Stri
   list.push(
     entries,
     TomlEntry {
-      depth: list.len(parent),
-      parent: __tm_name(parent),
-      seq: seq,
-      key: key,
-      name: __tm_name(parent + [(key, -1)]),
-      kind: kind,
-      v: v,
+      tm_depth: list.len(parent),
+      tm_parent: __tm_name(parent),
+      tm_seq: seq,
+      tm_key: key,
+      tm_name: __tm_name(parent + [(key, -1)]),
+      tm_kind: kind,
+      tm_v: v,
     },
   )
 }
@@ -42138,22 +42140,22 @@ fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: Stri
 
 
 fn __tm_build(entries: List[TomlEntry], counts: Map[String, Int]) -> Value = {
-  let sorted = entries |> list.sort_by((e) => (0 - e.depth, e.parent, e.seq))
+  let sorted = entries |> list.sort_by((e) => (0 - e.tm_depth, e.tm_parent, e.tm_seq))
   var built: Map[String, Value] = [:]
   var pairs: List[(String, Value)] = []
   var current = ""
   var started = false
   for e in sorted {
-    if started and e.parent != current then {
+    if started and e.tm_parent != current then {
       built[current] = value.object(pairs)
       pairs = []
     } else ()
     started = true
-    current = e.parent
-    let v = if e.kind == 5 then value.array(list.range(0, counts[e.name] ?? 0) |> list.map((i) => built[e.name + "i" + int.to_string(i) + ";"] ?? value.object([])))
-    else if e.kind <= 3 then built[e.name] ?? value.object([])
-    else e.v
-    list.push(pairs, (e.key, v))
+    current = e.tm_parent
+    let v = if e.tm_kind == 5 then value.array(list.range(0, counts[e.tm_name] ?? 0) |> list.map((i) => built[e.tm_name + "i" + int.to_string(i) + ";"] ?? value.object([])))
+    else if e.tm_kind <= 3 then built[e.tm_name] ?? value.object([])
+    else e.tm_v
+    list.push(pairs, (e.tm_key, v))
   }
   if started then {
     built[current] = value.object(pairs)
