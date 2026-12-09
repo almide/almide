@@ -12,7 +12,7 @@ use super::Project;
 use crate::rng::SplitMix64;
 
 /// The functions this module probes.
-pub const RECIPES: &[&str] = &["process.current_exe", "process.output_bytes", "process.spawn_detached"];
+pub const RECIPES: &[&str] = &["process.current_exe", "process.output_bytes"];
 
 /// A command that does not exist: the spawn err path.
 const MISSING: &str = "/nonexistent/xtarget-fuzz-no-such-tool";

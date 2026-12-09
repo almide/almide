@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1344 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 54 stdlib modules, 1343 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -43,7 +43,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [net](#net) | 16 | 2 |
 | [option](#option) | 14 | 0 |
 | [path](#path) | 11 | 0 |
-| [process](#process) | 17 | 3 |
+| [process](#process) | 16 | 3 |
 | [random](#random) | 10 | 0 |
 | [regex](#regex) | 15 | 1 |
 | [result](#result) | 15 | 0 |
@@ -1195,7 +1195,6 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect process.exit(code: Int) -> Never` — Ends with code 0..=255; others abort, exit 1.
 - `effect process.pid() -> Int` — OS process ID of this program.
 - `effect process.output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> ProcessBytes` — Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none).
-- `effect process.spawn_detached(c: ProcessCommand, log: String) -> Int` — Starts c detached and returns its pid at once: the child has its own process group (a Ctrl-C at this terminal does not reach it), an empty stdin, and its stdout and stderr appended to the file log, made if missing.
 - `effect process.current_exe() -> String` — The path of the executable file this program runs from.
 
 ## random

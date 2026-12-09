@@ -621,7 +621,6 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_process___os_poll" => &[false],
         "almide_rt_process___os_read_new" => &[false, false],
         "almide_rt_process___os_run" => &[false, false, false, false, false],
-        "almide_rt_process___os_spawn_detached" => &[false, false, false, false, false, false],
         "almide_rt_process___os_start" => &[false, false, false, false, false],
         "almide_rt_process___os_stop" => &[false, false],
         "almide_rt_process___os_wait" => &[false],
