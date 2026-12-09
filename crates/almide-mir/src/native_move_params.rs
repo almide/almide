@@ -87,7 +87,7 @@ fn depths(func: &MirFunction) -> Vec<i32> {
 /// after a call moved it out is certified as the share-out of the copy's
 /// source (`certificate_b.rs` `dup_step`), never as an alias on the slot's
 /// own line.
-fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Vec<(usize, usize)> {
+fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool, owned: &Modes<'_>) -> Vec<(usize, usize)> {
     let depth = depths(func);
     let mut out = Vec::new();
     for (k, p) in func.params.iter().enumerate() {
@@ -97,15 +97,26 @@ fn movable_params(func: &MirFunction, takes: &dyn Fn(usize) -> bool) -> Vec<(usi
         let named: Vec<usize> =
             func.ops.iter().enumerate().filter(|(_, op)| values(op).contains(&p.value)).map(|(i, _)| i).collect();
         let [at] = named.as_slice() else { continue };
-        let Op::Dup { src, .. } = func.ops[*at] else { continue };
+        let Op::Dup { src, dst } = func.ops[*at] else { continue };
         // A copy that only lends stays the borrowed param's own reference.
         let lent = lent_copy(func, *at, &crate::render_native_borrow_read::roots(func),
-            &crate::native_capture_borrow::closure_lent_copies(func));
+            &crate::native_capture_borrow::closure_lent_copies(func))
+            && !handed_to_move(func, dst, owned);
         if depth[*at] == 0 && src == p.value && takes(k) && !lent {
             out.push((k, *at));
         }
     }
     out
+}
+
+fn handed_to_move(func: &MirFunction, v: ValueId, owned: &Modes<'_>) -> bool {
+    func.ops.iter().any(|op| match op {
+        Op::CallFn { args, .. } | Op::CallIndirect { args, .. } => args
+            .iter()
+            .enumerate()
+            .any(|(k, a)| matches!(a, crate::CallArg::Handle(x) if *x == v) && owned.moves(op, k)),
+        _ => false,
+    })
 }
 
 /// The parameters of `func` its body consumes (P step 2): every op naming the
@@ -345,7 +356,7 @@ fn own_params(
     hands: &dyn Fn(usize) -> bool,
     owned: &Modes<'_>,
 ) -> Option<MirFunction> {
-    let movable = movable_params(func, takes);
+    let movable = movable_params(func, takes, owned);
     let consumed: Vec<(usize, usize)> = consumed_params(func, takes, hands, owned)
         .into_iter()
         .filter(|(k, _)| !movable.iter().any(|m| m.0 == *k))
