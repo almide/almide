@@ -539,6 +539,34 @@ pub(crate) fn borrowed_options(
         };
         borrowed && matches!(elem, Some(NTy::Rec(_) | NTy::Str | NTy::Vec | NTy::VecStr))
     };
+    let reads = borrow_reads(func);
+    let lent_field = |v: ValueId| -> bool {
+        if !reads.contains(&v) {
+            return false;
+        }
+        let Some(addr) = func.ops.iter().find_map(|op| match op {
+            Op::Prim { kind: PrimKind::LoadHandle, dst: Some(d), args } if *d == v && args.len() == 1 => Some(args[0]),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let Some(&p) = root.get(&addr) else { return false };
+        let borrowed = func.params.iter().any(|q| q.value == p) && !func.owned_params.contains(&p) && !rebound.contains(&p);
+        let Some(NTy::RecRef(r)) = param_tys.get(&p).copied() else { return false };
+        let off = func.ops.iter().find_map(|op| match op {
+            Op::IntBinOp { dst, op: IntOp::Add, a, b } if *dst == addr => {
+                let c = if root.get(a) == Some(&p) { *b } else { *a };
+                func.ops.iter().find_map(|o| match o {
+                    Op::ConstInt { dst, value } if *dst == c => Some(*value),
+                    _ => None,
+                })
+            }
+            _ => None,
+        });
+        let Some(off) = off.filter(|o| *o >= 12 && (*o - 12) % 8 == 0) else { return false };
+        let Some(NTy::Rec(l)) = crate::render_native_rec::rec_field(r, ((off - 12) / 8) as usize) else { return false };
+        borrowed && matches!(crate::render_native_rec::list_elem(l), Some(NTy::Rec(_) | NTy::Str | NTy::Vec | NTy::VecStr))
+    };
     let mut out = BTreeSet::new();
     for (i, op) in func.ops.iter().enumerate() {
         let Op::CallFn { dst: Some(d), name, args, .. } = op else { continue };
@@ -554,7 +582,7 @@ pub(crate) fn borrowed_options(
             // whose element the program reads as a heap payload.
             (FloorParam::List(ListElem::Any), CallArg::Handle(v)) => {
                 lists += 1;
-                lent_elem(*v) || (heap_payload(func, *d, &root) && crate::native_held_list::held_while_lent(func, *v, i, *d, &root))
+                lent_elem(*v) || lent_field(*v) || (heap_payload(func, *d, &root) && crate::native_held_list::held_while_lent(func, *v, i, *d, &root))
             }
             (FloorParam::Int, _) => true,
             _ => false,
