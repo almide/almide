@@ -3749,7 +3749,7 @@ probe = "tests/decision-probes/witness.native-route-refusals"
 novel = "tests/decision_fixes_test.rs::novel_native_route_refuses_what_no_native_form_exists_for"
 control_patch = "proofs/decision-controls/witness.native-route-refusals.patch"
 control_test = "tests/decision_fixes_test.rs::novel_native_route_refuses_what_no_native_form_exists_for"
-control_seen = "0e28f10590 2026-11-25 bm-1: base green, patched red (scripts/run-decision-controls.sh); probe observed refusing on check_json, run, build, bench and native inside and outside the project, and every n.a. cell observed admitting (28th integrator)"
+control_seen = "8ed7f8a601 2026-12-09 declared-targets: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the refusal list, which now also carries the `@targets` refusals; before it 0e28f10590 2026-11-25"
 stamp = "0e28f10590 2026-11-25"
 
 [[site]]
@@ -3927,7 +3927,7 @@ novel = "tests/wasi_aborting_derivation_test.rs::novel_a_fresh_intrinsic_reachin
 control_test = "tests/wasi_aborting_derivation_test.rs::every_derived_fn_is_refused_by_check_on_the_wasi_route"
 control_patch = "proofs/decision-controls/verify.wasi-e081-availability.patch"
 probe = "tests/decision-probes/verify.wasi-e081-availability"
-control_seen = "c47892ca13 2026-11-24 ds-2 (tree = c47892ca13 + this row, the probe fix): base green, patched red (scripts/run-decision-controls.sh); route matrix observed every runs cell refusing the probe"
+control_seen = "8ed7f8a601 2026-12-09 declared-targets: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the scan call, which now also returns the `@targets` refusals; before it c47892ca13 2026-11-24"
 stamp = "c47892ca13 2026-11-24"
 
 [[site]]
