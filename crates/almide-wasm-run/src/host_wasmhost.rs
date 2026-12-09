@@ -122,7 +122,7 @@ pub(crate) fn dispatch(op: i32, b: &[u8], flush: &dyn Fn()) -> (i64, Vec<u8>) {
 /// string>` — `(frame_ptr, frame_len, retptr)`, the answer's bytes placed
 /// with the guest's `cabi_realloc` export, the discriminant at `retptr` and
 /// `(ptr, len)` at `retptr + 4`.
-pub fn link_run_import<T: 'static>(linker: &mut wasmtime::Linker<T>) -> anyhow::Result<()> {
+pub(crate) fn link_run_import<T: 'static>(linker: &mut wasmtime::Linker<T>) -> anyhow::Result<()> {
     let ty = wasmtime::FuncType::new(linker.engine(), std::iter::repeat_n(wasmtime::ValType::I32, 3), []);
     linker.func_new("almide:wasmhost/run", "call", ty, |mut caller, params, _results| {
         let [ptr, len, ret] = [params[0].unwrap_i32(), params[1].unwrap_i32(), params[2].unwrap_i32()];

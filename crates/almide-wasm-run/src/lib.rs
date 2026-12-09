@@ -25,9 +25,6 @@ pub use component_host::run_component;
 /// The private `almide:process/spawn` capability (#2589, ADR-0025): the
 /// `[permissions] proc` bound and the canonical-ABI import.
 pub use host_process::{link_spawn_import, set_allowlist as set_proc_allowlist, RunChildren, SpawnHost};
-/// `wasmhost` on wasm (ADR-0043): the canonical-ABI `almide:wasmhost/run`
-/// import a stock artifact of a program that runs a guest carries.
-pub use host_wasmhost::link_run_import as link_wasmhost_import;
 /// `[permissions] fs` (#4022): the directories the embedded host may touch,
 /// and the preopens of its p3 component host.
 pub use host_fs_scope::{scope as fs_scope, set_scope as set_fs_scope};

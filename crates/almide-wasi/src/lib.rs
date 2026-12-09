@@ -87,7 +87,7 @@ mod proc_service;
 mod prune;
 mod services;
 pub use services::P1Services;
-pub use proc_service::{is_proc_op, is_wasmhost_op, proc_case, proc_op_of_case, wants_proc, wants_wasmhost, PROC_CHILD_OPS, PROC_OPS};
+pub use proc_service::{is_proc_op, is_wasmhost_op, proc_case, proc_op_of_case, wants_proc, PROC_CHILD_OPS, PROC_OPS};
 pub use fs_service::{fs_op_name, FS_SERVICE_OPS};
 /// The last pass every shipped form runs (p1 here, p2/p3 in almide-wasm-run).
 pub use prune::prune;
