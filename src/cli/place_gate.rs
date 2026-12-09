@@ -218,26 +218,32 @@ pub(crate) fn kinds_granted(allowed: &std::collections::HashSet<Effect>) -> Vec<
     PlaceKind::ALL.into_iter().filter(|kind| allowed.iter().any(|e| PlaceKind::of(*e) == Some(*kind))).collect()
 }
 
+/// The places named in the reached functions and in the top-level `let`s.
+/// A top-level `let` is read by `map.top_levels` (`<top-level>`, or
+/// `m.<top-level>` in module `m`): `let counts = kv.store("counts")` is how
+/// the kv docs hold a handle, and its name is one the package names (#5152).
 pub(crate) fn uses(ir: &IrProgram, map: &EffectMap, kind: RunKind) -> BTreeMap<String, ScopedUses> {
     let mut out: BTreeMap<String, ScopedUses> = BTreeMap::new();
-    let mut scan = |name: String, body: &IrExpr| {
-        let Some(fe) = map.functions.get(&name) else { return };
+    let mut scan = |fe: Option<&almide::ir::effect::FunctionEffects>, bodies: &mut dyn Iterator<Item = &IrExpr>| {
+        let Some(fe) = fe else { return };
         if fe.library {
             return;
         }
         let Some(in_tests) = super::grant_gate::judged_in_tests(fe, kind) else { return };
         let mut uses = Uses { found: Vec::new() };
-        uses.visit_expr(body);
+        bodies.for_each(|body| uses.visit_expr(body));
         let scoped = out.entry(fe.package.clone()).or_default();
         if in_tests { scoped.tests.extend(uses.found) } else { scoped.program.extend(uses.found) }
     };
     for f in &ir.functions {
-        scan(f.name.to_string(), &f.body);
+        scan(map.functions.get(f.name.as_str()), &mut std::iter::once(&f.body));
     }
+    scan(map.top_levels.get("<top-level>"), &mut ir.top_lets.iter().map(|l| &l.value));
     for m in &ir.modules {
         for f in &m.functions {
-            scan(format!("{}.{}", m.name, f.name), &f.body);
+            scan(map.functions.get(&format!("{}.{}", m.name, f.name)), &mut std::iter::once(&f.body));
         }
+        scan(map.top_levels.get(&format!("{}.<top-level>", m.name)), &mut m.top_lets.iter().map(|l| &l.value));
     }
     out
 }

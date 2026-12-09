@@ -189,9 +189,18 @@ impl AddrState {
         // Chosen only where the push is sure: the list the window appends to
         // is of the block's own kind, and the window's result is the rebind's
         // alone.
+        let mut list_kinds = alloc_rec.clone();
+        if let Some((params, _)) = sigs.get(&func.name) {
+            for (param, kind) in func.params.iter().zip(params) {
+                let held = func.owned_params.contains(&param.value) || func.inout_params.contains(&param.value);
+                if let (true, crate::render_native::NativeSigKind::Rec(i)) = (held, kind) {
+                    list_kinds.entry(param.value).or_insert(*i);
+                }
+            }
+        }
         let single_rec = slots::single_elem_blocks(func, &base_of, &consts)
             .into_iter()
-            .filter(|b| pushed.contains(b) && generated(b) && pushes_onto_own_kind(func, *b, &alloc_rec))
+            .filter(|b| pushed.contains(b) && generated(b) && pushes_onto_own_kind(func, *b, &list_kinds))
             .map(|b| (b, false))
             .collect();
         let reassigned = stale_handles(func);

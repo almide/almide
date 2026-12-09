@@ -60,8 +60,9 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
                         None => !self.writes.get(name.as_str()).is_some_and(|ks| ks.contains(&i)),
                     },
                     CallTarget::Module { module, func, .. } => {
-                        !almide_ir::mut_args::stdlib_mut_positions(module.as_str(), func.as_str())
-                            .is_some_and(|ks| ks.contains(&i))
+                        (module.as_str() == "list" && func.as_str() == "pop" && i == 0)
+                            || !almide_ir::mut_args::stdlib_mut_positions(module.as_str(), func.as_str())
+                                .is_some_and(|ks| ks.contains(&i))
                     }
                     _ => false,
                 };
@@ -104,6 +105,14 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
                     self.read(index);
                 }
                 IrExprKind::StringInterp { parts } => self.interp(parts),
+                IrExprKind::ForIn { iterable, body, .. } if is_var(iterable, self.p) => {
+                    let inner = IrExpr { kind: IrExprKind::Block { stmts: body.clone(), expr: None }, ty: Ty::Unit, span: None, def_id: None };
+                    if mentions(&inner, self.p) {
+                        self.no("iterated while named in the loop");
+                    } else {
+                        self.visit_expr(&inner)
+                    }
+                }
                 IrExprKind::TailCall { .. } => {
                     if mentions(e, self.p) {
                         self.no("tail call");
@@ -190,10 +199,31 @@ fn bind_operands_before_lends(ir: &mut IrProgram, cands: &Cands) {
     struct B<'a> {
         cands: &'a Cands,
         vars: &'a mut almide_ir::VarTable,
+        places: Vec<VarId>,
+    }
+    impl B<'_> {
+        fn bind_mutator_operands(&mut self, e: &mut IrExpr) {
+            let Some(p) = crate::lower::inplace_rebind_target(e).filter(|p| self.places.contains(p)) else { return };
+            let IrExprKind::Call { target: CallTarget::Module { .. }, args, .. } = &mut e.kind else { return };
+            if args.len() < 2 || !args[1..].iter().all(|a| !mentions(a, p)) || args[1..].iter().all(simple_operand) {
+                return;
+            }
+            let mut binds = Vec::new();
+            for a in args[1..].iter_mut().filter(|a| !simple_operand(a)) {
+                let (ty, span) = (a.ty.clone(), a.span);
+                let id = self.vars.alloc(almide_base::intern::sym("__arg_before_lend"), ty.clone(), Mutability::Let, span);
+                let value = std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
+                binds.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
+            }
+            let (ty, span) = (e.ty.clone(), e.span);
+            let node = std::mem::take(e);
+            *e = IrExpr { kind: IrExprKind::Block { stmts: binds, expr: Some(Box::new(node)) }, ty, span, def_id: None };
+        }
     }
     impl IrMutVisitor for B<'_> {
         fn visit_expr_mut(&mut self, e: &mut IrExpr) {
             walk_expr_mut(self, e);
+            self.bind_mutator_operands(e);
             let IrExprKind::Call { target: CallTarget::Named { name }, args, .. } = &e.kind else { return };
             let Some(ks) = self.cands.get(name.as_str()) else { return };
             let roots: Vec<VarId> = ks.iter().filter_map(|&k| args.get(k).and_then(place_root)).collect();
@@ -235,8 +265,9 @@ fn bind_operands_before_lends(ir: &mut IrProgram, cands: &Cands) {
             *e = IrExpr { kind: IrExprKind::Block { stmts: binds, expr: Some(Box::new(node)) }, ty, span, def_id: None };
         }
     }
-    let mut b = B { cands, vars: &mut ir.var_table };
+    let mut b = B { cands, vars: &mut ir.var_table, places: Vec::new() };
     for f in ir.functions.iter_mut() {
+        b.places = cands.get(f.name.as_str()).map_or_else(Vec::new, |ks| ks.iter().filter_map(|&k| f.params.get(k).map(|p| p.var)).collect());
         b.visit_expr_mut(&mut f.body);
     }
 }
