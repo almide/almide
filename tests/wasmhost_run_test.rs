@@ -168,23 +168,30 @@ fn running_a_guest_is_the_wasm_capability_and_no_other_grant_implies_it() {
     assert!(ok, "{said}");
 }
 
+/// `wasmhost.run` is declared `@targets(native, embedded)`: a stock wasm
+/// build, core module or component, is refused at check time with E081
+/// naming the declaration, before any artifact is written.
 #[test]
-fn a_stock_build_carries_the_private_import_and_says_a_stock_runtime_refuses_it() {
+fn a_stock_build_is_refused_by_the_declared_targets() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("host.almd"),
         "import wasmhost\n\neffect fn main() -> Unit = {\n  let run = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!\n  println(\"${bytes.len(run.stdout)}\")\n}\n",
     )
     .unwrap();
-    let out = Command::new(almide()).current_dir(dir.path()).args(["build", "host.almd", "--target", "wasm", "-o", "host.wasm"]).output().expect("build");
-    let (stdout, stderr) = text(&out);
-    assert!(out.status.success(), "{stdout}{stderr}");
-    assert!(stderr.contains("imports almide:wasmhost/run (wasmhost.*, ADR-0043): a stock WASI runtime refuses it at load"), "{stderr}");
-    let artifact = std::fs::read(dir.path().join("host.wasm")).unwrap();
-    assert!(artifact.windows(b"almide:wasmhost/run".len()).any(|w| w == b"almide:wasmhost/run"), "the artifact names its import");
-    let out = Command::new(almide()).current_dir(dir.path()).args(["build", "host.almd", "--target", "wasm", "--component", "-o", "host.c.wasm"]).output().expect("build");
-    let (stdout, stderr) = text(&out);
-    assert!(!out.status.success() && stderr.contains("error[E081]: wasmhost.* (host op 158) needs the private almide:wasmhost/run capability"), "{stdout}{stderr}");
+    for extra in [&[][..], &["--component"][..]] {
+        let out = Command::new(almide())
+            .current_dir(dir.path())
+            .args(["build", "host.almd", "--target", "wasm", "-o", "host.wasm"])
+            .args(extra)
+            .output()
+            .expect("build");
+        let (stdout, stderr) = text(&out);
+        assert!(!out.status.success(), "{extra:?}: {stdout}{stderr}");
+        assert!(stderr.contains("error[E081]: `wasmhost.run` is not available on --target wasm"), "{extra:?}: {stderr}");
+        assert!(stderr.contains("declares it `@targets(native, embedded)`"), "{extra:?}: {stderr}");
+        assert!(!dir.path().join("host.wasm").exists(), "{extra:?}: an artifact was written");
+    }
 }
 
 /// `[permissions] fs` holds a guest's directories on both legs alike: a
