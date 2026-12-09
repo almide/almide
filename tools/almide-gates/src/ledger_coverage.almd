@@ -5,7 +5,7 @@
 // These three are the ledger's structural invariants. Each of them was added after the
 // property it guards had already been violated once, and the comment at each rule says which
 // violation, because a gate whose reason is lost gets weakened by the next person who trips it.
-import toml
+import ledger_toml
 
 // ── (j) A cited path names a RETIRED SUBSYSTEM ──────────────────────────────
 //
@@ -130,7 +130,7 @@ else [
   "flagged-for-revision count " + int.to_string(n_flagged) + " exceeds the ratchet ceiling " + int.to_string(ceiling) + " — a new behaviour must ship an active contract + a fixture (see docs/contracts/README.md)"
 ]
 
-fn count_flagged(tables: List[toml.Table]) -> Int = tables |> list.filter((t) => toml.table_get(t, "status") == "flagged-for-revision") |> list.len
+fn count_flagged(tables: List[ledger_toml.Table]) -> Int = tables |> list.filter((t) => ledger_toml.table_get(t, "status") == "flagged-for-revision") |> list.len
 
 // The histogram line: `printf '  %-16s %s\n'`. The class column is padded to 16 and the count
 // is not padded at all.
