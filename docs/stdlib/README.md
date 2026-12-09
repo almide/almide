@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 53 stdlib modules, 1341 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 53 stdlib modules, 1343 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -52,6 +52,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [set](#set) | 42 | 0 |
 | [string](#string) | 87 | 0 |
 | [testing](#testing) | 10 | 0 |
+| [toml](#toml) | 1 | 0 |
 | [uint16](#uint16) | 35 | 0 |
 | [uint32](#uint32) | 35 | 0 |
 | [uint64](#uint64) | 35 | 0 |
@@ -60,6 +61,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [url](#url) | 9 | 1 |
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
+| [wasm](#wasm) | 1 | 2 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
@@ -1417,6 +1419,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `testing.assert_err(r: Result[A, B]) -> Unit` — Fails when r is ok.
 - `testing.assert_snapshot(actual: String, expected: String) -> Unit` — Fails unless actual == expected; --update-snapshots rewrites.
 
+## toml
+
+[toml.md](toml.md)
+
+- `toml.parse(text: String) -> Result[Value, String]` — The TOML 1.0.0 document `text` as a Value; err names what is wrong, and the line and column.
+
 ## uint16
 
 [uint16.md](uint16.md)
@@ -1651,6 +1659,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `value.get_path(v: Value, p: Path) -> Option[Value]` — Value at p, or none if a step misses.
 - `value.set_path(v: Value, p: Path, x: Value) -> Result[Value, String]` — v with x at p; missing keys are created, a missed index leaves v as is; err when the result would nest past 1000.
 - `value.remove_path(v: Value, p: Path) -> Value` — v minus the entry at p; unchanged if absent; null for the root.
+
+## wasm
+
+[wasm.md](wasm.md)
+
+- `wasm.surface(b: Bytes) -> Result[WasmSurface, String]` — The surface of the WebAssembly binary `b`; err says what is wrong and at which byte.
 
 ## zlib
 

@@ -1,7 +1,9 @@
-// The UTF-8 producer evidence for zlib and ffi (#4005 A4,
-// proofs/utf8-producers.toml): both hand out Bytes, and Strings only in their
-// err texts, which must stay valid whatever invalid bytes they were fed.
+// The UTF-8 producer evidence for zlib, ffi and wasm (#4005 A4,
+// proofs/utf8-producers.toml): zlib and ffi hand out Bytes, and Strings only
+// in their err texts; wasm hands out the names a binary holds. Each must stay
+// valid whatever invalid bytes it was fed.
 import ffi
+import wasm
 import zlib
 
 // ── the oracle: RFC 3629 well-formedness of a String's bytes ──
@@ -131,5 +133,23 @@ test "ffi err texts stay valid on invalid input" {
   match ffi.alloc(4) {
     ok(w) => assert(err_ok(ffi.write(w, 3, bytes.from_list([0xFF, 0xFE]))) and err_ok(ffi.to_bytes(w))),
     err(e) => assert(utf8_ok(e)),
+  }
+}
+
+// A core module that exports memory 0 under `name`.
+fn wasm_named(name: Bytes) -> Bytes = {
+  let n = bytes.to_list(name)
+  let entry = [list.len(n)] + n + [2, 0]
+  bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7, list.len(entry) + 1, 1] + entry)
+}
+
+test "wasm.surface reads names as UTF-8 or refuses them" {
+  let names = invalid_corpus() + (edge_strings() |> list.map((s) => bytes.from_string(s)))
+  for b in names {
+    match wasm.surface(wasm_named(b)) {
+      ok(s) => assert(utf8_ok(s.kind) and list.all(s.imports + s.exports, (x) => utf8_ok(x))),
+      err(e) => assert(utf8_ok(e)),
+    }
+    assert(err_ok(wasm.surface(b)))
   }
 }

@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use almide_ir::*;
 use almide_lang::types::{Ty, TypeConstructorId};
+use almide_base::intern::Sym;
 use super::graph::{FnIx, Graph, NodeId};
 use super::scan::may_hold_fn;
 
@@ -199,41 +200,107 @@ impl Pools {
 }
 
 /// May a value of type `a` also have type `b`: the two unify once every type
-/// variable and unknown is free to be anything (each occurrence on its own,
-/// which only adds pairs). An `effect` slot's carrier `Result[B, String]`
-/// meets a plain `B` result too, as the checker's unify ignores the effect
-/// marker. A nominal type meets its structural form.
+/// variable and unknown is free to be anything. A type variable stands for
+/// one type on its side: `(A, A) -> Int` does not meet `(String, Int) -> Int`
+/// (#5154). An unknown is free at each occurrence. An `effect` slot's carrier
+/// `Result[B, String]` meets a plain `B` result too, as the checker's unify
+/// ignores the effect marker. A nominal type meets its structural form, and
+/// never a builtin, a fn, a tuple or an applied type: aliases are expanded
+/// before a pool is keyed, so a `Named` left here is a record or a variant
+/// (#5154: `Reply` met the `Int` a heap comparator returns).
 fn may_match(a: &Ty, b: &Ty) -> bool {
-    fn open(t: &Ty) -> bool {
-        matches!(t, Ty::TypeVar(_) | Ty::Unknown | Ty::Never | Ty::OpenRecord { .. } | Ty::Union(_) | Ty::ConstParam { .. } | Ty::ConstValue { .. })
-    }
-    fn all(xs: &[Ty], ys: &[Ty]) -> bool {
-        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| may_match(x, y))
-    }
-    fn last(s: &str) -> &str {
-        s.rsplit_once('.').map_or(s, |(_, n)| n)
-    }
-    fn carried(t: &Ty) -> &Ty {
-        match t {
-            Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && args[1] == Ty::String => &args[0],
-            _ => t,
+    Binds::default().may_match(a, b)
+}
+
+/// What each side's type variables stood for so far in one [`may_match`].
+/// A short list: a fn type names a few variables, and a reading that fails
+/// is undone by cutting the lists back.
+#[derive(Default)]
+struct Binds {
+    left: Vec<(Sym, Ty)>,
+    right: Vec<(Sym, Ty)>,
+}
+
+impl Binds {
+    fn may_match(&mut self, a: &Ty, b: &Ty) -> bool {
+        if let Some(met) = self.bound(a, b) {
+            return met;
+        }
+        match (a, b) {
+            _ if open(a) || open(b) => true,
+            (Ty::Named(x, xs), Ty::Named(y, ys)) => last(x.as_str()) == last(y.as_str()) && self.all(xs, ys),
+            (Ty::Named(..), _) => self.named(a, b, true),
+            (_, Ty::Named(..)) => self.named(b, a, false),
+            (Ty::Fn { params: p, ret: r, .. }, Ty::Fn { params: q, ret: s, .. }) => self.all(p, q) && self.results(r, s),
+            (Ty::Applied(c, xs), Ty::Applied(d, ys)) => c == d && self.all(xs, ys),
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => self.all(xs, ys),
+            (Ty::Record { fields: f }, Ty::Record { fields: g }) => {
+                f.len() == g.len() && f.iter().all(|(n, t)| g.iter().any(|(m, u)| n == m && self.may_match(t, u)))
+            }
+            (Ty::Variant { name: x, .. }, Ty::Variant { name: y, .. }) => last(x.as_str()) == last(y.as_str()),
+            (Ty::Int | Ty::Int64, Ty::Int | Ty::Int64) | (Ty::Float | Ty::Float64, Ty::Float | Ty::Float64) => true,
+            _ => std::mem::discriminant(a) == std::mem::discriminant(b) && a.children().is_empty() && b.children().is_empty(),
         }
     }
-    match (a, b) {
-        _ if open(a) || open(b) => true,
-        (Ty::Named(x, xs), Ty::Named(y, ys)) => last(x.as_str()) == last(y.as_str()) && all(xs, ys),
-        (Ty::Named(..), _) | (_, Ty::Named(..)) => true,
-        (Ty::Fn { params: p, ret: r, .. }, Ty::Fn { params: q, ret: s, .. }) => {
-            all(p, q) && (may_match(r, s) || may_match(carried(r), s) || may_match(r, carried(s)))
+
+    /// A type variable on either side: the first type it meets is kept, and
+    /// a later occurrence must meet that type too. The two types are
+    /// compared on their own (their variables free), which only adds pairs.
+    fn bound(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
+        let (seen, v, other) = match (a, b) {
+            (Ty::TypeVar(v), _) => (&mut self.left, v, b),
+            (_, Ty::TypeVar(v)) => (&mut self.right, v, a),
+            _ => return None,
+        };
+        Some(match seen.iter().find(|(w, _)| w == v) {
+            Some((_, first)) => may_match(first, other),
+            None => {
+                seen.push((*v, other.clone()));
+                true
+            }
+        })
+    }
+
+    /// `named` against a type that is not `Named` (`named_left`: on the
+    /// left). An alias is compared through its target; any other `Named` is
+    /// a record or a variant, and meets only their forms.
+    fn named(&mut self, named: &Ty, other: &Ty, named_left: bool) -> bool {
+        match super::scan::aliases::target(named) {
+            Some(t) if named_left => self.may_match(&t, other),
+            Some(t) => self.may_match(other, &t),
+            None => matches!(other, Ty::Record { .. } | Ty::Variant { .. }),
         }
-        (Ty::Applied(c, xs), Ty::Applied(d, ys)) => c == d && all(xs, ys),
-        (Ty::Tuple(xs), Ty::Tuple(ys)) => all(xs, ys),
-        (Ty::Record { fields: f }, Ty::Record { fields: g }) => {
-            f.len() == g.len() && f.iter().all(|(n, t)| g.iter().any(|(m, u)| n == m && may_match(t, u)))
-        }
-        (Ty::Variant { name: x, .. }, Ty::Variant { name: y, .. }) => last(x.as_str()) == last(y.as_str()),
-        (Ty::Int | Ty::Int64, Ty::Int | Ty::Int64) | (Ty::Float | Ty::Float64, Ty::Float | Ty::Float64) => true,
-        _ => std::mem::discriminant(a) == std::mem::discriminant(b) && a.children().is_empty() && b.children().is_empty(),
+    }
+
+    /// Two fn results, plain or with either side's `Result[B, String]`
+    /// carrier. Each reading starts from the bindings the parameters made,
+    /// so one that fails binds nothing for the next.
+    fn results(&mut self, r: &Ty, s: &Ty) -> bool {
+        let (left, right) = (self.left.len(), self.right.len());
+        [(r, s), (carried(r), s), (r, carried(s))].into_iter().any(|(x, y)| {
+            self.left.truncate(left);
+            self.right.truncate(right);
+            self.may_match(x, y)
+        })
+    }
+
+    fn all(&mut self, xs: &[Ty], ys: &[Ty]) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.may_match(x, y))
+    }
+}
+
+fn open(t: &Ty) -> bool {
+    matches!(t, Ty::TypeVar(_) | Ty::Unknown | Ty::Never | Ty::OpenRecord { .. } | Ty::Union(_) | Ty::ConstParam { .. } | Ty::ConstValue { .. })
+}
+
+fn last(s: &str) -> &str {
+    s.rsplit_once('.').map_or(s, |(_, n)| n)
+}
+
+fn carried(t: &Ty) -> &Ty {
+    match t {
+        Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && args[1] == Ty::String => &args[0],
+        _ => t,
     }
 }
 

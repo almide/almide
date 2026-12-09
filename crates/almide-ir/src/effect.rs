@@ -205,7 +205,9 @@ pub const STDLIB_MODULE_EFFECTS: &[(&str, ModuleEffects)] = &[
     // String and path/URL manipulation: no host access. `path` never touches
     // the file system and `url` never touches the network.
     ("path", ModuleEffects::Pure),
+    ("toml", ModuleEffects::Pure),
     ("url", ModuleEffects::Pure),
+    ("wasm", ModuleEffects::Pure),
     ("string", ModuleEffects::Pure),
     ("regex", ModuleEffects::Pure),
     ("html", ModuleEffects::Pure),

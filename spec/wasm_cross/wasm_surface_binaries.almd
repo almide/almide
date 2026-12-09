@@ -1,0 +1,31 @@
+// @contract: C-487
+// wasm.surface (#5125): a core module, a component holding it, and binaries
+// cut or damaged on the way. Pure Almide, so the native, wasm and interpreter
+// legs read the same surface and refuse at the same byte.
+import hex
+import wasm
+
+// (module (type (func)) (import "wasi" "f" (func)) (memory 1 2)
+//   (memory 1 4 shared) (export "m" (memory 0))), section by section.
+fn core_module() -> String = "0061736d01000000" + "010401600000" + "020a01047761736901660000" + "050702010102030104" + "070501016d0200"
+
+// A component holding that module (42 bytes), importing the instance
+// `a:b/c` and exporting the function `e`.
+fn component() -> String = "0061736d0d000100" + "012a" + core_module() + "0a0a010005613a622f630500" + "0b0701000165010000"
+
+fn memory(m: WasmMemory) -> String = "${m.memory64}/${m.shared}/${int.to_string(m.min)}/${int.to_string(m.max ?? -1)}"
+
+fn show(text: String) -> String = match wasm.surface(hex.decode(text) ?? bytes.new()) {
+  ok(s) => "${s.kind} ${s.imports} ${s.exports} ${s.memories |> list.map(memory)}",
+  err(e) => e,
+}
+
+effect fn main() -> Unit = {
+  println(show(core_module()))
+  println(show(component()))
+  println(show(string.slice(core_module(), 0, 60)))
+  println(show(string.slice(component(), 0, 80)))
+  println(show("0061736d01000000" + "050100" + "010100"))
+  println(show("0061736d02000000"))
+  println(show("0061736d01000000" + "07050101ff0200"))
+}

@@ -1,0 +1,103 @@
+// wasm (#5125): what a WebAssembly binary is, read without compiling it.
+// The binaries are written out in hex, section by section, so each
+// expectation is exact. The reader was also compared with wasmparser 0.258
+// over 40 real modules and components and 520 cut and damaged copies of them,
+// on native and on wasm, when it was written.
+import hex
+import wasm
+
+// (module (type (func)) (import "wasi" "f" (func)) (memory 1 2)
+//   (memory 1 4 shared) (export "m" (memory 0))), section by section.
+local fn core_module() -> String = "0061736d01000000" + "010401600000" + "020a01047761736901660000" + "050702010102030104" + "070501016d0200"
+
+// A component holding that module (42 bytes), importing the instance
+// `a:b/c` and exporting the function `e`.
+local fn component() -> String = "0061736d0d000100" + "012a" + core_module() + "0a0a010005613a622f630500" + "0b0701000165010000"
+
+local fn read(text: String) -> Result[WasmSurface, String] = wasm.surface(hex.decode(text) ?? bytes.new())
+
+local fn refused(text: String) -> Bool = match read(text) {
+  ok(_) => false,
+  err(_) => true,
+}
+
+test "a core module: its imports as module.name, its exports, its memories" {
+  let s = read(core_module())!
+  assert_eq(s.kind, "module")
+  assert_eq(s.imports, ["wasi.f"])
+  assert_eq(s.exports, ["m"])
+  assert_eq(
+    s.memories,
+    [
+      WasmMemory { memory64: false, shared: false, min: 1, max: some(2) },
+      WasmMemory { memory64: false, shared: true, min: 1, max: some(4) }
+    ],
+  )
+}
+
+test "an empty module has nothing" {
+  assert_eq(
+    read("0061736d01000000"),
+    ok(WasmSurface { kind: "module", imports: [], exports: [], memories: [] }),
+  )
+}
+
+test "a 64-bit memory with no greatest size" {
+  let s = read("0061736d01000000" + "0503010401")!
+  assert_eq(s.memories, [
+    WasmMemory { memory64: true, shared: false, min: 1, max: none }
+  ])
+}
+
+test "a component: its own imports and exports, and the memories of the modules inside it" {
+  let s = read(component())!
+  assert_eq(s.kind, "component")
+  assert_eq(s.imports, ["a:b/c"])
+  assert_eq(s.exports, ["e"])
+  assert_eq(list.len(s.memories), 2)
+}
+
+test "custom sections are passed over anywhere, and so is a section this reader does not know" {
+  let custom = "0003017807"
+  assert_eq(
+    read("0061736d01000000" + custom + "070501016d0200" + custom) |> result.map((s) => s.exports),
+    ok(["m"]),
+  )
+  assert_eq(read("0061736d01000000" + "0e00") |> result.map((s) => s.kind), ok("module"))
+  assert(refused("0061736d01000000" + "8000"))
+}
+
+test "what is not a WebAssembly binary is refused, with the byte" {
+  assert(refused(""))
+  assert(refused("006173"))
+  assert_eq(
+    read("0102030405060708"),
+    err("wasm: not WebAssembly: missing the \\0asm header at byte 0"),
+  )
+  assert_eq(read("0061736d02000000"), err("wasm: an unknown version 2 of layer 0 at byte 4"))
+}
+
+test "a binary cut short anywhere is refused" {
+  for text in [core_module(), component()] {
+    for cut in [9, 12, 20, 30, string.len(text) / 2 - 1] {
+      assert(refused(string.slice(text, 0, cut * 2)))
+    }
+  }
+}
+
+test "a core module's sections come in order, each once" {
+  assert_eq(
+    read("0061736d01000000" + "050100" + "010100"),
+    err("wasm: section 1 out of order at byte 11"),
+  )
+  assert(refused("0061736d01000000" + "010100" + "010100"))
+}
+
+test "a section longer than its layer, and bytes left after the last item, are refused" {
+  assert(refused("0061736d01000000" + "070901016d0200"))
+  assert(refused("0061736d01000000" + "070601016d020000"))
+}
+
+test "a name that is not UTF-8 is refused" {
+  assert(refused("0061736d01000000" + "07050101ff0200"))
+}

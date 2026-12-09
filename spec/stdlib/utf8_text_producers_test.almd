@@ -1,7 +1,7 @@
 // The UTF-8 producer evidence for the text formats: url, json and value,
-// jsonschema, html, path and regex (#4005 A4, proofs/utf8-producers.toml).
-// The decoders (percent escapes, JSON \u escapes) are fed every escape that spells an
-// invalid sequence; the rest are fed the invalid-byte corpus through the
+// jsonschema, html, path, regex and toml (#4005 A4,
+// proofs/utf8-producers.toml). The decoders (percent escapes, JSON and TOML
+// \u escapes) are fed every escape that spells an invalid sequence; the rest are fed the invalid-byte corpus through the
 // validating front door and the valid text beside every boundary.
 import hex
 import html
@@ -9,6 +9,7 @@ import json
 import jsonschema
 import path
 import regex
+import toml
 import url
 
 // ── the oracle: RFC 3629 well-formedness of a String's bytes ──
@@ -185,6 +186,29 @@ test "json.parse refuses escapes of unpaired surrogates and passes valid text" {
   for t in texts + (adversary() |> list.map((s) => "\"" + s + "\"")) + adversary() {
     match json.parse(t) {
       ok(v) => assert(utf8_ok(json.stringify(v)) and utf8_ok(json.stringify_pretty(v))),
+      err(e) => assert(utf8_ok(e)),
+    }
+  }
+}
+
+test "toml.parse refuses escapes that are not scalar values and passes valid text" {
+  let texts = [
+    "a = \"\\uD800\"",
+    "a = \"\\uDFFF\"",
+    "a = \"\\U0000D800\"",
+    "a = \"\\U00110000\"",
+    "a = \"\\u00e9\\u20AC\"",
+    "a = \"\\U0001F600\"",
+    "\"\\uD83D\" = 1",
+    "a = \"\\u",
+    "a = [\"b\", \"\\uZZZZ\"]"
+  ]
+  let quoted = adversary() |> list.map((s) => "a = \"" + s + "\"")
+  let literal = adversary() |> list.map((s) => "a = '" + s + "'")
+  let keys = adversary() |> list.map((s) => "\"" + s + "\" = 1")
+  for t in texts + quoted + literal + keys + adversary() {
+    match toml.parse(t) {
+      ok(v) => assert(value_ok(v)),
       err(e) => assert(utf8_ok(e)),
     }
   }

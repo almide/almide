@@ -14,6 +14,12 @@ pub const STDLIB_MODULES: &[&str] = &[
     "secret",
     // Cross-request state (ADR-0020 §4). Never auto-imported: `import kv`.
     "kv",
+    // TOML documents read into a Value (#5124). Never auto-imported:
+    // `import toml`, as for `json`.
+    "toml",
+    // What a WebAssembly binary is, read without compiling it (#5125).
+    // Never auto-imported: `import wasm`.
+    "wasm",
     // JSON Schema (draft 2020-12) validation of a Value (#5126). Never
     // auto-imported: `import jsonschema`.
     "jsonschema",
@@ -47,6 +53,10 @@ pub const BUNDLED_MODULES: &[&str] = &[
     // Cross-request state for `http.serve` handlers (ADR-0020 §4, #2699).
     // Never auto-imported: `kv` is a common local name.
     "kv",
+    // TOML documents read into a Value (#5124). Never auto-imported.
+    "toml",
+    // What a WebAssembly binary is (#5125). Never auto-imported.
+    "wasm",
     // JSON Schema validation of a Value (#5126). Never auto-imported.
     "jsonschema",
     "int8", "int16", "int32", "int64",
@@ -413,6 +423,8 @@ fn bundled_source_io(name: &str) -> Option<&'static str> {
         "http" => Some(crate::embedded::SRC_HTTP),
         "html" => Some(crate::embedded::SRC_HTML),
         "json" => Some(crate::embedded::SRC_JSON),
+        "toml" => Some(crate::embedded::SRC_TOML),
+        "wasm" => Some(crate::embedded::SRC_WASM),
         "jsonschema" => Some(crate::embedded::SRC_JSONSCHEMA),
         "matrix" => Some(crate::embedded::SRC_MATRIX),
         "math" => Some(crate::embedded::SRC_MATH),

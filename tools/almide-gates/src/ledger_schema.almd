@@ -3,14 +3,14 @@
 // right shape, and does every ACTIVE contract reach the evidence floor.
 //
 // The bash reconstructs a structure out of TAB-delimited records because awk cannot return
-// one. The port skips that protocol entirely and reads `toml.Table` values, which is the whole
+// one. The port skips that protocol entirely and reads `ledger_toml.Table` values, which is the whole
 // reason this subcommand was left for last rather than attempted first: six earlier ports
 // built the reader it needs.
 //
 // Ordering is part of the contract. The gate's output IS its list of `::error::` lines, so two
 // implementations that find the same problems in a different sequence are not byte-identical.
 // Every function here therefore returns a LIST in emission order rather than a set.
-import toml
+import ledger_toml
 
 // The evidence-class vocabulary is a FILE (`scripts/lib/contract-classes.txt`) shared with the
 // rt-oracle-registry gate, and the LINE ORDER is the rank — line 1 is rank 0. One list, two
@@ -37,20 +37,20 @@ fn is_semver(v: String) -> Bool = {
   list.len(parts) == 3 and (parts |> list.all((p) => p != "" and (p |> string.to_list |> list.all((c) => string.contains("0123456789", c)))))
 }
 
-fn schema_errors(t: toml.Table, doc_exists: Bool) -> List[String] = {
-  let id = toml.table_get(t, "id")
-  let status = toml.table_get(t, "status")
-  let doc = toml.table_get(t, "doc")
-  let since = toml.table_get(t, "since")
+fn schema_errors(t: ledger_toml.Table, doc_exists: Bool) -> List[String] = {
+  let id = ledger_toml.table_get(t, "id")
+  let status = ledger_toml.table_get(t, "status")
+  let doc = ledger_toml.table_get(t, "doc")
+  let since = ledger_toml.table_get(t, "since")
   let bad_id = if is_three_digit_id(id) then []
   else ["bad contract id '" + id + "' (must match ^C-[0-9]{3}$)"]
   let bad_status = if status == "active" or status == "flagged-for-revision" then []
   else [
     id + ": status '" + status + "' is not one of {active, flagged-for-revision}"
   ]
-  let no_title = if toml.table_get(t, "title") != "" then []
+  let no_title = if ledger_toml.table_get(t, "title") != "" then []
   else [id + ": REQUIRED key 'title' is missing"]
-  let no_stmt = if toml.table_get(t, "statement") != "" then []
+  let no_stmt = if ledger_toml.table_get(t, "statement") != "" then []
   else [id + ": REQUIRED key 'statement' is missing"]
   let bad_since = if since == "" then [
     id + ": REQUIRED key 'since' is missing (the version the contract became normative)"
@@ -180,10 +180,10 @@ test "the active floor exempts flagged contracts and nothing else" {
 test "the schema errors come out in the bash's emission order" {
   // The gate's OUTPUT is its error list, so a port that finds the same problems in a
   // different sequence is not byte-identical to the original.
-  let t = toml.Table {
+  let t = ledger_toml.Table {
     scalars: [
-      toml.Pair { key: "id", value: "C-1" },
-      toml.Pair { key: "status", value: "maybe" }
+      ledger_toml.Pair { key: "id", value: "C-1" },
+      ledger_toml.Pair { key: "status", value: "maybe" }
     ],
     array_key: "",
     array_items: [],

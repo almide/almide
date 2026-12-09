@@ -284,6 +284,7 @@ pub const PURE_MODULES: &[&str] = &[
     "string_to_upper",
     "string_trim",
     "testing_assert",
+    "toml",
     "uint16",
     "uint16_convert",
     "uint32",
@@ -296,6 +297,7 @@ pub const PURE_MODULES: &[&str] = &[
     "value",
     "value_core",
     "value_utils",
+    "wasm",
     "zlib_inflate",
 ];
 

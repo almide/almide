@@ -197,6 +197,24 @@ pub const NOMINALS: &[Nominal] = &[
         refuses_var: false,
         in_flight: false,
     },
+    // `wasm.surface` is the only constructor; these binaries are read whole.
+    Nominal {
+        name: "WasmSurface",
+        module: "wasm",
+        small: "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7, 5, 1, 1, 109, 2, 0])) { ok(s) => s, err(e) => panic(e) })",
+        sized: "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0] + (list.range(0, {n}) |> list.flat_map((i) => [0, 3, 1, 120, i % 256])))) { ok(s) => s, err(e) => panic(e) })",
+        leaves: &[
+            "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0])) { ok(s) => s, err(e) => panic(e) })",
+            "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7, 5, 1, 1, 109, 2, 0])) { ok(s) => s, err(e) => panic(e) })",
+            "(match wasm.surface(bytes.from_list([0, 97, 115, 109, 13, 0, 1, 0, 11, 7, 1, 0, 1, 101, 1, 0, 0])) { ok(s) => s, err(e) => panic(e) })",
+        ],
+        observe: "{v}.kind + \"|\" + list.join({v}.imports, \",\") + \"|\" + list.join({v}.exports, \",\") + \"|\" + int.to_string(list.len({v}.memories))",
+        observed: string,
+        digest: "list.len({v}.imports) + list.len({v}.exports) + list.len({v}.memories)",
+        observe_calls_effect: false,
+        refuses_var: false,
+        in_flight: false,
+    },
     // `url.parse` is the only constructor; these inputs parse.
     Nominal {
         name: "Url",

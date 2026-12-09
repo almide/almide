@@ -1,0 +1,217 @@
+// toml (#5124): TOML 1.0.0 read into a Value. Every kind of value, every
+// way a table is made, and the rules that say a table may be added to only
+// the way it was made; each refusal names its line and column. The whole
+// toml-test suite for 1.0.0 (208 valid documents, 501 invalid) was run
+// against this reader on native and wasm when it was written.
+import json
+import toml
+
+local fn read(text: String) -> String = match toml.parse(text) {
+  ok(v) => json.stringify(v),
+  err(e) => "err: ${e}",
+}
+
+local fn refused(text: String) -> Bool = match toml.parse(text) {
+  ok(_) => false,
+  err(_) => true,
+}
+
+test "an empty document, comments and blank lines are an empty table" {
+  assert_eq(read(""), "{}")
+  assert_eq(read("# a comment\n\n   \t\n# another\n"), "{}")
+  assert_eq(read("\u{FEFF}a = 1"), "{\"a\":1}")
+}
+
+test "keys: bare, quoted, dotted, in the order written" {
+  assert_eq(
+    read("b = 1\na = 2\n\"quoted key\" = 3\n'lit.eral' = 4\n\"\" = 5"),
+    "{\"b\":1,\"a\":2,\"quoted key\":3,\"lit.eral\":4,\"\":5}",
+  )
+  assert_eq(
+    read("site . \"google.com\" = true\na.b.c = 1\na.b.d = 2"),
+    "{\"site\":{\"google.com\":true},\"a\":{\"b\":{\"c\":1,\"d\":2}}}",
+  )
+  assert_eq(read("1234 = 'digits'\n-_ = 'marks'"), "{\"1234\":\"digits\",\"-_\":\"marks\"}")
+}
+
+test "integers in every base, with underscores, at the ends of the range" {
+  assert_eq(
+    read("a = +99\nb = -17\nc = 0\nd = 1_000\ne = 0xDEAD_beef\nf = 0o755\ng = 0b1101"),
+    "{\"a\":99,\"b\":-17,\"c\":0,\"d\":1000,\"e\":3735928559,\"f\":493,\"g\":13}",
+  )
+  assert_eq(
+    read("max = 9223372036854775807\nmin = -9223372036854775808"),
+    "{\"max\":9223372036854775807,\"min\":-9223372036854775808}",
+  )
+  assert(refused("a = 9223372036854775808"))
+  assert(refused("a = 0x8000000000000000"))
+  assert(refused("a = 012"))
+  assert(refused("a = 1__0"))
+  assert(refused("a = _1"))
+  assert(refused("a = 1_"))
+  assert(refused("a = 0x_1"))
+  assert(refused("a = +0x1"))
+}
+
+test "floats, with exponents, underscores, inf and nan" {
+  assert_eq(
+    read("a = 1.5\nb = -0.01\nc = 5e+22\nd = 1e06\ne = -2E-2\ng = 224_617.445_991"),
+    "{\"a\":1.5,\"b\":-0.01,\"c\":50000000000000000000000,\"d\":1000000,\"e\":-0.02,\"g\":224617.445991}",
+  )
+  assert_eq(
+    toml.parse("f = 6.626e-34") |> result.map((v) => value.get_float(v, "f")),
+    ok(some(6.626e-34)),
+  )
+  match toml.parse("a = inf\nb = -inf\nc = +nan") {
+    ok(v) => {
+      assert_eq(value.get_float(v, "a"), some(float.infinity()))
+      assert_eq(value.get_float(v, "b"), some(0.0 - float.infinity()))
+      assert(float.is_nan(value.get_float(v, "c") ?? 0.0))
+    },
+    err(e) => assert_eq(e, ""),
+  }
+  assert(refused("a = 1."))
+  assert(refused("a = .5"))
+  assert(refused("a = 1.e5"))
+  assert(refused("a = 01.5"))
+  assert(refused("a = 1e"))
+}
+
+test "booleans" {
+  assert_eq(read("t = true\nf = false"), "{\"t\":true,\"f\":false}")
+  assert(refused("a = True"))
+  assert(refused("a = truex"))
+}
+
+test "basic strings and their escapes" {
+  assert_eq(
+    read("s = \"tab\\tquote\\\"back\\\\slash\\u00e9\\U0001F600\""),
+    "{\"s\":\"tab\\tquote\\\"back\\\\slashé😀\"}",
+  )
+  assert(refused("s = \"\\x41\""))
+  assert(refused("s = \"\\uD800\""))
+  assert(refused("s = \"open"))
+  assert(refused("s = \"a\nb\""))
+  assert(refused("s = \"\u{7F}\""))
+}
+
+test "literal strings keep every backslash" {
+  assert_eq(read("p = 'C:\\Users\\nodejs'"), "{\"p\":\"C:\\\\Users\\\\nodejs\"}")
+  assert(refused("p = 'open"))
+}
+
+test "multi-line strings: the first newline, line-ending backslashes, quotes before the end" {
+  assert_eq(read("s = \"\"\"\nRoses\r\nViolets\"\"\""), "{\"s\":\"Roses\\nViolets\"}")
+  assert_eq(
+    read("s = \"\"\"The quick \\\n\n   brown fox.\"\"\""),
+    "{\"s\":\"The quick brown fox.\"}",
+  )
+  assert_eq(
+    read("s = \"\"\"Here are two quotes: \"\". Ends with one.\"\"\"\""),
+    "{\"s\":\"Here are two quotes: \\\"\\\". Ends with one.\\\"\"}",
+  )
+  assert_eq(read("s = '''\nfirst\n  second\\n'''"), "{\"s\":\"first\\n  second\\\\n\"}")
+  assert_eq(read("s = ''''That,' she said'''''"), "{\"s\":\"'That,' she said''\"}")
+  assert(refused("s = \"\"\"six\"\"\"\"\"\""))
+  assert(refused("s = '''open"))
+}
+
+test "dates and times are strings as RFC 3339 writes them" {
+  assert_eq(
+    read("a = 1979-05-27T07:32:00Z\nb = 1979-05-27 00:32:00.999-07:00\nc = 1979-05-27t07:32:00z"),
+    "{\"a\":\"1979-05-27T07:32:00Z\",\"b\":\"1979-05-27T00:32:00.999-07:00\",\"c\":\"1979-05-27T07:32:00Z\"}",
+  )
+  assert_eq(
+    read("ldt = 1979-05-27T07:32:00\nld = 1979-05-27\nlt = 00:32:00.5"),
+    "{\"ldt\":\"1979-05-27T07:32:00\",\"ld\":\"1979-05-27\",\"lt\":\"00:32:00.5\"}",
+  )
+  assert_eq(read("leap = 2000-02-29"), "{\"leap\":\"2000-02-29\"}")
+  assert(refused("a = 2001-02-29"))
+  assert(refused("a = 1979-13-01"))
+  assert(refused("a = 24:00:00"))
+  assert(refused("a = 07:32"))
+  assert(refused("a = 1979-05-27T07:32:00+25:00"))
+}
+
+test "arrays may mix kinds, span lines, hold comments and end with a comma" {
+  assert_eq(
+    read("a = [ 1, 'two', [3.0, true], { x = 4 }, ]\nb = [\n  1, # one\n  2,\n]\nc = []"),
+    "{\"a\":[1,\"two\",[3,true],{\"x\":4}],\"b\":[1,2],\"c\":[]}",
+  )
+  assert(refused("a = [1,,2]"))
+  assert(refused("a = [1 2]"))
+}
+
+test "inline tables are one line and complete as written" {
+  assert_eq(
+    read("p = { x = 1, y.z = 2, w = { v = 3 } }\ne = {}"),
+    "{\"p\":{\"x\":1,\"y\":{\"z\":2},\"w\":{\"v\":3}},\"e\":{}}",
+  )
+  assert(refused("p = { x = 1, }"))
+  assert(refused("p = { x = 1,\n y = 2 }"))
+  assert(refused("p = { x = 1, x = 2 }"))
+  assert(refused("p = { x = 1 }\np.y = 2"))
+  assert(refused("p = { x = 1 }\n[p]"))
+  assert(refused("p = { x = 1 }\n[p.q]"))
+}
+
+test "headers make tables, and a parent named by a header may be defined once later" {
+  assert_eq(
+    read("[a.b.c]\nx = 1\n[a]\ny = 2\n[a.d]\nz = 3"),
+    "{\"a\":{\"b\":{\"c\":{\"x\":1}},\"y\":2,\"d\":{\"z\":3}}}",
+  )
+  assert_eq(read("[ a . 'b' ]\nx = 1"), "{\"a\":{\"b\":{\"x\":1}}}")
+  assert(refused("[a]\n[a]"))
+  assert(refused("[a]\nb = 1\n[a.b]"))
+  assert(refused("[]"))
+  assert(refused("[a"))
+}
+
+test "a table made by dotted keys may not be defined by a header, and a header's table not added to by dotted keys" {
+  assert_eq(
+    read("[fruit]\napple.color = 'red'\napple.taste.sweet = true\n[fruit.apple.texture]\nsmooth = true"),
+    "{\"fruit\":{\"apple\":{\"color\":\"red\",\"taste\":{\"sweet\":true},\"texture\":{\"smooth\":true}}}}",
+  )
+  assert(refused("[fruit]\napple.color = 'red'\n[fruit.apple]"))
+  assert(refused("a.b = 1\n[a]"))
+  assert(refused("[a.b.c]\nz = 9\n[a]\nb.c.t = 1"))
+  assert(refused("a = 1\na.b = 2"))
+}
+
+test "arrays of tables" {
+  assert_eq(
+    read("[[p]]\nn = 1\n[p.d]\nx = 1\n[[p]]\nn = 2\n[[p.v]]\nk = 3"),
+    "{\"p\":[{\"n\":1,\"d\":{\"x\":1}},{\"n\":2,\"v\":[{\"k\":3}]}]}",
+  )
+  assert(refused("a = []\n[[a]]"))
+  assert(refused("[a]\n[[a]]"))
+  assert(refused("[[a]]\n[a]"))
+  assert(refused("[[a.b]]\n[a]\nb.y = 2"))
+  assert(refused("[[a]"))
+}
+
+test "a refusal names the line and the column" {
+  assert_eq(toml.parse("a = 1\nb = 2\nc = ?"), err("toml: expected a value at line 3, column 5"))
+  assert_eq(
+    toml.parse("a = 1\n\n[t]\nx = 1\n[t]"),
+    err("toml: the table `t` is defined twice at line 5, column 1"),
+  )
+  assert_eq(toml.parse("é = 1"), err("toml: expected a key at line 1, column 1"))
+  assert_eq(
+    toml.parse("k = \"é\" x"),
+    err("toml: expected the end of the line at line 1, column 9"),
+  )
+}
+
+test "line endings: a line feed, a carriage return and line feed, never a bare carriage return" {
+  assert_eq(read("a = 1\r\nb = 2\r\n"), "{\"a\":1,\"b\":2}")
+  assert(refused("a = 1\rb = 2"))
+  assert(refused("a = 1 # bell \u{7}"))
+}
+
+test "nesting is bounded" {
+  let deep = string.repeat("[", 1001) + string.repeat("]", 1001)
+  assert_eq(toml.parse("a = " + deep), err("toml: nesting deeper than 1000 at line 1, column 1005"))
+  let ok_deep = string.repeat("[", 50) + string.repeat("]", 50)
+  assert(not refused("a = " + ok_deep))
+}

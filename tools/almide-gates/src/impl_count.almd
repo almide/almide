@@ -24,7 +24,7 @@
 //   - a hole added, or a ledger row that is no longer a hole.
 import fs
 import process
-import toml
+import ledger_toml
 
 type Verdict = { lines: List[String], ok: Bool }
 
@@ -50,13 +50,13 @@ fn tsv_row(line: String) -> Row? = {
   })
 }
 
-fn ledger_row(t: toml.Table) -> Row = Row {
-  modname: toml.table_get(t, "module"),
-  name: toml.table_get(t, "name"),
-  native: num(toml.table_get(t, "native")),
-  emitter: num(toml.table_get(t, "emitter")),
-  selfhost: num(toml.table_get(t, "selfhost")),
-  total: num(toml.table_get(t, "total")),
+fn ledger_row(t: ledger_toml.Table) -> Row = Row {
+  modname: ledger_toml.table_get(t, "module"),
+  name: ledger_toml.table_get(t, "name"),
+  native: num(ledger_toml.table_get(t, "native")),
+  emitter: num(ledger_toml.table_get(t, "emitter")),
+  selfhost: num(ledger_toml.table_get(t, "selfhost")),
+  total: num(ledger_toml.table_get(t, "total")),
 }
 
 fn row_toml(r: Row) -> String = """
@@ -126,7 +126,7 @@ effect fn run(root: String, update: Bool) -> Verdict = {
     }
   } else {
     let text = fs.read_text(path)!
-    let pinned_rows = toml.parse_tables(text) |> list.filter((t) => toml.table_get(t, "module") != "") |> list.map((t) => ledger_row(t))
+    let pinned_rows = ledger_toml.parse_tables(text) |> list.filter((t) => ledger_toml.table_get(t, "module") != "") |> list.map((t) => ledger_row(t))
     let pinned = map.from_list(pinned_rows |> list.map((r) => (key(r), r)))
     let cur = map.from_list(current |> list.map((r) => (key(r), r)))
     let bad = (current |> list.filter_map((c) => drift(pinned, c))) + (pinned_rows |> list.filter_map((p) => gone(cur, p)))
