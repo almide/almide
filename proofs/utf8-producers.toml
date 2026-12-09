@@ -2004,6 +2004,12 @@ how = "construction"
 evidence = "spec/stdlib/utf8_text_producers_test.almd::value builders and readers stay valid"
 
 [[fn]]
+id = "wasm.surface"
+how = "validates"
+why = "every name is made by bytes.to_string, which refuses invalid bytes; the kind and the err texts are ASCII and int.to_string (stdlib/wasm.almd)"
+evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasm.surface reads names as UTF-8 or refuses them"
+
+[[fn]]
 id = "zlib.compress"
 how = "construction"
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::zlib err texts stay valid on invalid input"
