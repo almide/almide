@@ -20,3 +20,11 @@ webpki-roots = "0.26"
 rustls-native-certs = "0.8"
 libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
 almide-kernel = { path = "../../crates/almide-kernel" }
+# wasmhost (ADR-0043): the engine a program runs a guest on, as
+# crates/almide-codegen/src/runtime_crates.rs WASMHOST_CRATES spells it.
+wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }
+wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p1", "p2", "p3"] }
+wasmtime-wasi-http = { version = "50.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "macros"] }
+http = "1"
+sha2 = "0.10"
