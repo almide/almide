@@ -34010,7 +34010,7 @@ effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[Proc
   ok(ProcessBytes { code: t.0, stdout: t.1, stderr: t.2, cut: t.3 })
 }
 
-/// Starts c detached and returns its pid at once: the child has its own process group (a Ctrl-C at this terminal does not reach it), an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
+/// Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
 @ordered
 @targets(native)
 effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(log, c.cmd, c.args, c.dir, c.stdin, c.timeout_ms)
