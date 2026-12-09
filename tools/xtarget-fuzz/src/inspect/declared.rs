@@ -118,7 +118,7 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
 
 fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| (gen::call_program(name, m, k, true), gen::call_program(name, m, k, false));
-    marked(ctx.targets, judge(ctx, "call(n=guest payload bytes, k=runs)", order, n, &programs))
+    marked(ctx.targets, judge(ctx, if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
 }
 
 fn diamond(ctx: &Ctx, name: &str) -> String {
@@ -134,7 +134,7 @@ fn diamond(ctx: &Ctx, name: &str) -> String {
         };
         runs.push((leg, out));
     }
-    marked(ctx.targets, diamond_verdict(&runs, &gen::diamond_expected()))
+    marked(ctx.targets, diamond_verdict(&runs, &gen::diamond_expected(name)))
 }
 
 /// The diamond's runs, one per declared leg: each exits 0, its three paths
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn the_diamond_passes_only_on_the_expected_lines_on_every_leg() {
-        let want = gen::diamond_expected();
+        let want = gen::diamond_expected(name);
         let v = diamond_verdict(&[(Leg::Native, output(0, &want))], &want).unwrap();
         assert!(v.starts_with("direct = via left = via right (3 line(s) each) on native"), "{v}");
         assert!(!v.contains("both legs"), "{v}");
