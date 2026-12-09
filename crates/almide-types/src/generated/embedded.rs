@@ -47129,6 +47129,14 @@ fn __wasmhost_pairs(names: List[String], values: List[String]) -> Bytes = list.f
 )
 
 
+fn __wasmhost_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
+
 local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
 
 @implements("wasmhost.__os_run")
@@ -47235,7 +47243,7 @@ effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) ->
 }
 
 @implements("wasmhost.__os_run_with")
-effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[(Int, Int, String, Bytes, Bytes), String] = {
+effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
   let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,
@@ -47247,13 +47255,9 @@ effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: L
     let _ = __wasmhost_answer(handle + answer)!
     q = __wasmhost_next(handle)!
   }
+
   let (_, p0) = __wasmhost_at(q, 0)
-  let (kind, p1) = __wasmhost_at(q, p0)
-  let (code, p2) = __wasmhost_at(q, p1)
-  let (said, p3) = __wasmhost_at(q, p2)
-  let (written, p4) = __wasmhost_at(q, p3)
-  let (warned, _) = __wasmhost_at(q, p4)
-  ok((__wasmhost_number(kind), __wasmhost_number(code), bytes.to_string(said) ?? "", written, warned))
+  ok(bytes.slice(q, p0, bytes.len(q)))
 }
 "#;
 pub const SRC_ZLIB: &str = r#"
