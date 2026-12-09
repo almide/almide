@@ -755,6 +755,7 @@ call:string.to_upper
 call:string.trim
 call:string.trim_end
 call:string.trim_start
+call:toml.parse
 call:uint16.__almd_mono12_from_checked__Float
 call:uint16.__almd_mono13_from_wrapping__Int
 call:uint16.max_value

@@ -995,6 +995,7 @@
 2699	spec/wasm_cross/to_option_owned_carrier_release.almd
 2480	spec/wasm_cross/to_result_custom_e.almd
 3149	spec/wasm_cross/to_result_nested_share.almd
+57111	spec/wasm_cross/toml_parse_document.almd
 2924	spec/wasm_cross/top_let_case_distinct_names.almd
 2283	spec/wasm_cross/top_let_closure_eager.almd
 3238	spec/wasm_cross/top_let_closure_record.almd
