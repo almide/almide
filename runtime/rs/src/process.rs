@@ -355,9 +355,9 @@ pub fn almide_rt_process___os_output_bytes(
     __almide_r.map(|(code, out, err, cut)| (code, AlmideList::from(out), AlmideList::from(err), cut)).map_err(Into::into)
 }
 
-/// `process.spawn_detached`: a child in its own process group, its stdin
-/// empty and its stdout and stderr appended to `log`, never waited on by
-/// this program's exit (a thread reaps it if it ends first).
+/// `process.spawn_detached`: a grandchild in a session of its own (no
+/// controlling terminal), its stdin empty and its stdout and stderr appended
+/// to `log`, reparented to init by a double fork (sys.rs `spawn_detached`).
 pub fn almide_rt_process___os_spawn_detached(
     log: &str,
     cmd: &str,
@@ -393,14 +393,13 @@ pub fn almide_rt_process___os_spawn_detached(
         }
         #[cfg(unix)]
         {
-            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+            almide_rt_sys_ffi::spawn_detached(&mut command).map(i64::from).map_err(|e| almide_proc_call_err(call, &operand, e))
         }
-        let mut child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
-        let pid = child.id() as i64;
-        let _ = std::thread::Builder::new().spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(pid)
+        #[cfg(not(unix))]
+        {
+            let child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
+            Ok(child.id() as i64)
+        }
     })();
     __almide_r.map_err(Into::into)
 }

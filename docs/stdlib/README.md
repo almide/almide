@@ -1195,7 +1195,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect process.exit(code: Int) -> Never` — Ends with code 0..=255; others abort, exit 1.
 - `effect process.pid() -> Int` — OS process ID of this program.
 - `effect process.output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> ProcessBytes` — Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none).
-- `effect process.spawn_detached(c: ProcessCommand, log: String) -> Int` — Starts c detached and returns its pid at once: the child has its own process group (a Ctrl-C at this terminal does not reach it), an empty stdin, and its stdout and stderr appended to the file log, made if missing.
+- `effect process.spawn_detached(c: ProcessCommand, log: String) -> Int` — Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing.
 - `effect process.current_exe() -> String` — The path of the executable file this program runs from.
 
 ## random
