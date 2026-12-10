@@ -485,7 +485,7 @@ pub fn almide_rt_http___call_start(
 /// `http.start_to` (#5134): `http.start` to the given IP addresses, in
 /// order, with no name lookup and no proxy; the URL's host stays the TLS
 /// server name and `Host`.
-pub fn almide_rt_http___call_start_to(
+pub fn almide_rt_http___start_call_to(
     method: &str,
     url: &str,
     body: &AlmideList<u8>,

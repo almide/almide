@@ -11110,7 +11110,7 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
 @category("Net.fetch")
 @placed_by(__place_start_to)
 @targets(native, embedded)
-effect fn start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String] = __call_start_to(
+effect fn start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String] = __start_call_to(
   http.method(req),
   http.path(req),
   http.__http_request_body_bytes(req),
@@ -11120,10 +11120,10 @@ effect fn start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]
   addresses,
 )
 
-@intrinsic("almide_rt_http___call_start_to")
+@intrinsic("almide_rt_http___start_call_to")
 @borrow_ref(flat)
 @net_url(url)
-effect fn __call_start_to(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int, addresses: List[String]) -> Result[HttpCall, String] = _
+effect fn __start_call_to(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int, addresses: List[String]) -> Result[HttpCall, String] = _
 
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
@@ -11737,7 +11737,7 @@ effect fn __http_call_open_to(url: String, frame: Bytes) -> Result[HttpCall, Str
 
 
 
-@implements("http.__call_start_to")
+@implements("http.__start_call_to")
 effect fn __hc_start_to_impl(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int, addresses: List[String]) -> Result[HttpCall, String] = __http_call_open_to(
   url,
   bytes.from_string(list.fold(addresses, __hc_cell(int.to_string(list.len(addresses))), (acc, a) => acc + __hc_cell(a))) + __hc_frame(

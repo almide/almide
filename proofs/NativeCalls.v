@@ -248,7 +248,7 @@ Definition native_row_host_calls : list string :=
    "almide_http_get_response";
    "almide_http_request_response";
    "almide_rt_http___call_start";
-   "almide_rt_http___call_start_to";
+   "almide_rt_http___start_call_to";
    "almide_http_call_poll";
    "almide_http_call_read_new";
    "almide_http_call_wait";
