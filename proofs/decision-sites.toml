@@ -3749,7 +3749,7 @@ probe = "tests/decision-probes/witness.native-route-refusals"
 novel = "tests/decision_fixes_test.rs::novel_native_route_refuses_what_no_native_form_exists_for"
 control_patch = "proofs/decision-controls/witness.native-route-refusals.patch"
 control_test = "tests/decision_fixes_test.rs::novel_native_route_refuses_what_no_native_form_exists_for"
-control_seen = "8ed7f8a601 2026-12-09 declared-targets: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the refusal list, which now also carries the `@targets` refusals; before it 0e28f10590 2026-11-25"
+control_seen = "3a06553483 2026-12-11 linux-module: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived after the `@targets` refusals moved to `declared_refusals`; before it 8ed7f8a601 2026-12-09 declared-targets: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the refusal list, which now also carries the `@targets` refusals; before it 0e28f10590 2026-11-25"
 stamp = "0e28f10590 2026-11-25"
 
 [[site]]
