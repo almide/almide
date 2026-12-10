@@ -1320,3 +1320,9 @@ id = "src/cli/survive_legs.rs::contract_leg::table"
 class = "justified"
 names = 2
 why = "The array is the argv of an `almide run <fixture> --target wasm` subprocess for the wasm leg, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."
+
+[[site]]
+id = "crates/almide-wasm/src/fs_meta.rs::fs_result_file_stat::table"
+class = "justified"
+names = 2
+why = "The list names the fields of the fs.FileStat record (size, is_dir, is_file, modified, device, inode, modified_ns, changed_ns, #5133) whose slots the incumbent emitter fills from the stat host op's answer (OP_STAT); is_dir and is_file are field names that coincide with fs.is_dir and fs.is_file, not those functions. The record's declared layout is the authority: a renamed or dropped field makes the lookup refuse (`fs-stat-type:fields`), and spec/stdlib/fs_stat_test.almd reads the record's fields back on native and the wasm legs."
