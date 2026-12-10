@@ -173,13 +173,12 @@ local fn __width(ip: IpAddr) -> Int = match ip {
 }
 
 // A prefix length: decimal digits only, no leading zero, at most the width.
-local fn __prefix(t: String, width: Int) -> Int? =
-  if string.len(t) == 0 or string.len(t) > 3 or (string.len(t) > 1 and string.starts_with(t, "0")) then none
-  else if not (string.to_list(t) |> list.all((c) => string.contains("0123456789", c))) then none
-  else match int.parse(t) {
-    ok(n) => if n <= width then some(n) else none,
-    err(_) => none,
-  }
+// The text must be the number's own decimal spelling, which rules out a sign,
+// a leading zero, spaces and every other character without a loop over it.
+local fn __prefix(t: String, width: Int) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= width and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
 
 // The unit `width` bits wide at position `at` (counting from the top) with
 // only its first `bits - at` bits kept, as a value of that unit.
@@ -330,12 +329,11 @@ local fn __udp(u: UdpSocket) -> Int = match u {
 }
 
 // ── Address text ──
-local fn __octet(t: String) -> Int? =
-  if string.len(t) == 0 or string.len(t) > 3 or (string.len(t) > 1 and string.starts_with(t, "0")) then none
-  else match int.parse(t) {
-    ok(n) => if n >= 0 and n <= 255 and string.to_list(t) |> list.all((c) => string.contains("0123456789", c)) then some(n) else none,
-    err(_) => none,
-  }
+// An octet: 0..=255 spelled as its own decimal text (no sign, no leading zero).
+local fn __octet(t: String) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= 255 and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
 
 local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   let parts = string.split(t, ".") |> list.map((p) => __octet(p))
@@ -345,13 +343,14 @@ local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   }
 }
 
+// A group: one to four hex digits, either case, leading zeros allowed — the
+// value's lowercase hex padded with zeros to the text's length is the text.
 local fn __group(t: String) -> Int? =
   if string.len(t) == 0 or string.len(t) > 4 then none
-  else if string.to_list(string.to_lower(t)) |> list.all((c) => string.contains("0123456789abcdef", c)) then int.parse_radix(
-    t,
-    16,
-  )?
-  else none
+  else match int.parse_radix(t, 16) {
+    ok(n) => if n >= 0 and string.pad_start(int.to_hex(n), string.len(t), "0") == string.to_lower(t) then some(n) else none,
+    err(_) => none,
+  }
 
 // One side of a `::` (or the whole address without one) as its groups; an
 // IPv4 tail counts as two.
