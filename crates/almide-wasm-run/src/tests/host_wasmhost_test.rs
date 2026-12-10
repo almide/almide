@@ -29,6 +29,8 @@ fn frame(wasm: &[u8], dirs: &[(&str, &str, bool)]) -> Vec<u8> {
     for n in [0, 0, 64, 0, 0, 0] {
         int(&mut f, n);
     }
+    cell(&mut f, b"");
+    int(&mut f, 0);
     int(&mut f, 1);
     cell(&mut f, b"hello");
     int(&mut f, 0);

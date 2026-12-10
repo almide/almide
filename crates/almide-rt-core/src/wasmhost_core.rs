@@ -19,7 +19,8 @@
 // that change what is compiled (fuel and the deadline: each costs time in
 // every loop, so it is compiled in only for a run that asked for it). A
 // guest is compiled once per engine and found again by the SHA-256 of its
-// bytes. Each run still starts from nothing: its store, its instance and
+// bytes, across programs too when the run names a directory to keep compiled
+// code in (wasmhost_code_core.rs). Each run still starts from nothing: its store, its instance and
 // everything the guest is given are its own.
 //
 // The guest runs on the runtime's threads (wasmtime-wasi's tokio runtime);
@@ -95,6 +96,8 @@ pub(crate) mod almide_wasmhost {
         pub memory_bytes: usize,
         pub fuel: u64,
         pub timeout_ms: u64,
+        /// Where the guest's compiled code is kept between programs.
+        pub keep: Option<Keep>,
     }
 
     /// A run's operands as `wasmhost.run` passes them on every target.
@@ -109,13 +112,17 @@ pub(crate) mod almide_wasmhost {
         pub memory_bytes: i64,
         pub fuel: i64,
         pub timeout_ms: i64,
+        /// The directory compiled code is kept in (empty: none), and whether
+        /// code is only loaded from it.
+        pub compiled_dir: String,
+        pub compiled_readonly: bool,
     }
 
     impl Settings {
         /// The settings from a run's operands: stdin given wins over stdin
         /// inherited, and a negative capture or limit is no ceiling.
         pub fn from_operands(operands: Operands) -> Settings {
-            let Operands { args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms } = operands;
+            let Operands { args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly } = operands;
             let stdin = if given_stdin {
                 Input::Given(stdin)
             } else if inherit_stdin {
@@ -132,6 +139,7 @@ pub(crate) mod almide_wasmhost {
                 memory_bytes: usize::try_from(memory_bytes.max(0)).unwrap_or(usize::MAX),
                 fuel: fuel.max(0).unsigned_abs(),
                 timeout_ms: timeout_ms.max(0).unsigned_abs(),
+                keep: (!compiled_dir.is_empty()).then_some(Keep { dir: compiled_dir, readonly: compiled_readonly }),
             }
         }
     }
@@ -308,33 +316,8 @@ pub(crate) mod almide_wasmhost {
         });
     }
 
-    /// A few kinds of guest at most are run by one process; the cache is
-    /// emptied before it holds more than this many.
-    const KEPT: usize = 32;
-
-    type Cache<C> = LazyLock<Mutex<HashMap<(Ceilings, [u8; 32]), C>>>;
-
-    fn compiled<C: Clone>(cache: &Cache<C>, ceilings: Ceilings, bytes: &[u8], compile: impl FnOnce() -> Result<C, String>) -> Result<C, String> {
-        let key = (ceilings, Sha256::digest(bytes).into());
-        if let Some(code) = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
-            return Ok(code.clone());
-        }
-        // Compiled outside the lock: two runs that start together may both
-        // compile, and the second keeps its own.
-        let code = compile()?;
-        let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cache.len() >= KEPT {
-            cache.clear();
-        }
-        cache.insert(key, code.clone());
-        Ok(code)
-    }
-
-    /// Whether `bytes` is a component rather than a core module: the layer
-    /// field of the preamble (bytes 6 and 7) is 1 for a component.
-    fn is_component(bytes: &[u8]) -> bool {
-        bytes.len() >= 8 && bytes[0..4] == *b"\0asm" && bytes[6] == 1 && bytes[7] == 0
-    }
+    include!("wasmhost_code_core.rs");
+    include!("wasmhost_code_sys.rs");
 
     /// The deadline, kept two ways. A computing guest is stopped at its next
     /// loop or call once the epoch has passed the due time (`prepare`); a
@@ -622,29 +605,29 @@ pub(crate) mod almide_wasmhost {
         let limits = store_limits(&settings);
         let settings = Arc::new(settings);
         let deadline = Deadline::arm(settings.timeout_ms);
-        let task = if is_component(bytes) {
-            static COMPONENTS: Cache<Component> = LazyLock::new(Default::default);
-            let component = compiled(&COMPONENTS, ceilings, bytes, || Component::from_binary(&engine, bytes).map_err(|error| format!("wasmhost.run: not a runnable component: {error}")))?;
-            let ctx = ComponentCtx {
-                wasi: wasi.build(),
-                table: ResourceTable::new(),
-                limits,
-                http: WasiHttpCtx::new(),
-                outgoing: Outgoing { asker },
-                binds,
-                answers: HashMap::new(),
-            };
-            wasmtime_wasi::runtime::spawn(async move {
-                let _ = tx.send(Message::Done(run_component(engine, component, ctx, settings, deadline).await));
-            })
-        } else {
-            static MODULES: Cache<Module> = LazyLock::new(Default::default);
-            let module = compiled(&MODULES, ceilings, bytes, || Module::from_binary(&engine, bytes).map_err(|error| format!("wasmhost.run: not a runnable module: {error}")))?;
-            let wasi = wasi.build_p1();
-            drop((asker, binds));
-            wasmtime_wasi::runtime::spawn(async move {
-                let _ = tx.send(Message::Done(run_module(engine, module, wasi, limits, settings, deadline).await));
-            })
+        let code = compiled(ceilings, &engine, bytes, settings.keep.as_ref())?;
+        let task = match code {
+            Code::Component(component) => {
+                let ctx = ComponentCtx {
+                    wasi: wasi.build(),
+                    table: ResourceTable::new(),
+                    limits,
+                    http: WasiHttpCtx::new(),
+                    outgoing: Outgoing { asker },
+                    binds,
+                    answers: HashMap::new(),
+                };
+                wasmtime_wasi::runtime::spawn(async move {
+                    let _ = tx.send(Message::Done(run_component(engine, component, ctx, settings, deadline).await));
+                })
+            }
+            Code::Module(module) => {
+                let wasi = wasi.build_p1();
+                drop((asker, binds));
+                wasmtime_wasi::runtime::spawn(async move {
+                    let _ = tx.send(Message::Done(run_module(engine, module, wasi, limits, settings, deadline).await));
+                })
+            }
         };
         Ok(StartedRun { rx, capture, _task: task })
     }

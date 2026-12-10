@@ -12,7 +12,8 @@
 //
 // Both frames are cells: each an i64 LE length and that many bytes, a number
 // an eight-byte i64 LE cell. In: the guest's bytes, stdin, the stdin flags,
-// capture, the three limits, then the arguments, the environment's pairs and
+// capture, the three limits, the directory compiled code is kept in (empty:
+// none) and whether it is read-only, then the arguments, the environment's pairs and
 // the directories (host, guest, readonly), each list led by its length. Out:
 // the kind (0 exit, 1 deadline, 2 fuel, 3 trap), the exit code, the trap
 // text, stdout and stderr.
@@ -64,8 +65,8 @@ fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
 local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
 
 @implements("wasmhost.__os_run")
-effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = {
-  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_cell(bytes.from_string(compiled_dir)) + __wasmhost_flag(compiled_readonly) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,
   ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
@@ -167,8 +168,8 @@ effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) ->
 }
 
 @implements("wasmhost.__os_run_with")
-effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
-  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_cell(bytes.from_string(compiled_dir)) + __wasmhost_flag(compiled_readonly) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,
   ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly) + __wasmhost_flag(sockets) + __wasmhost_flag(lookups)

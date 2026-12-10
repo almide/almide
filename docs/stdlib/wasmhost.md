@@ -46,6 +46,8 @@ network and no limit.
   asks for memory past `memory_bytes` is refused it, as when a machine runs
   out. `fuel` counts the guest's work in wasmtime's units. A computing guest is
   stopped within 10 ms of `timeout_ms`, and a waiting one at once.
+- `compiled_dir`: a directory of this machine the guest's compiled code is kept
+  in, below.
 
 With `wasmhost.run`, a guest has no network: a socket, a name lookup and an
 outgoing `wasi:http` request are all refused. `wasmhost.run_with` gives it a
@@ -69,6 +71,49 @@ be opened.
 
 A guest is compiled once per process and found again by the SHA-256 of its
 bytes, so running the same guest again starts without compiling it.
+
+### Compiled code kept between programs
+
+Compiling is most of a large guest's start. With `compiled_dir`, what a guest
+compiles to is kept in a directory, and the next program that runs the same
+guest there loads it instead.
+
+```almd check
+import fs
+import wasmhost
+
+effect fn main() -> Unit = {
+  fs.mkdir_p("cache/compiled")!
+  let keep = fs.preopen_write("cache/compiled", "")!
+  let run = wasmhost.run(fs.read_bytes("database.wasm")!, wasmhost.GuestCommand { compiled_dir: some(keep) })!
+  println("${bytes.len(run.stdout)}")
+}
+```
+
+The directory is an `fs.Preopen`, so it is reached and judged by
+`[permissions] fs` like one a guest sees; its guest path is not used. With one
+made by `fs.preopen_read`, code is loaded and none is added.
+
+What is loaded is native code and runs as it is, so whoever can write it can
+run code as you. It is loaded only when:
+
+- the directory and the file belong to the user the program runs as, and
+  neither the group nor others can write either;
+- neither is a symbolic link;
+- the file holds what was written there, and wasmtime takes it as made by this
+  version of itself, for this machine and for an engine with these settings.
+
+Anything else is passed over: the guest is compiled, and the file replaced by
+one of your own, written whole under another name and renamed into place. The
+file is made with mode 0600. A directory others can write is not used at all,
+except one of your own that is still empty, as `fs.mkdir_p` makes it under a
+umask of 002: it is made 0700 first. Nothing tells the program which of these
+happened, since the run is the same but for the time it takes to start. A
+system without Unix owners and modes keeps nothing.
+
+The code is found by the guest's bytes and everything the engine's code
+depends on, so a new guest, a new Almide or other ceilings make a new file.
+Old ones stay until the program removes them; removing any file there is safe.
 
 ## A network the program decides
 
@@ -222,9 +267,9 @@ effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> G
 ## Type index (12 types)
 
 ```
-// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
+// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling. compiled_dir keeps the guest's compiled code in a directory of this machine (its guest path is not used), so the next program that runs the guest loads it: only from a directory and a file that are this user's and nobody else's to write.
 // @since unreleased
-type wasmhost.GuestCommand = { args: List[String], env: List[(String, String)], stdin: Option[Bytes], inherit_stdin: Bool, capture: Int, dirs: List[Preopen], memory_bytes: Int, fuel: Int, timeout_ms: Int }
+type wasmhost.GuestCommand = { args: List[String], env: List[(String, String)], stdin: Option[Bytes], inherit_stdin: Bool, capture: Int, dirs: List[Preopen], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: Option[Preopen] }
 
 // A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest. replace puts something else in place of each value (value, replacement) in all the response carries, its headers and its body, however the body is cut as it arrives, before sent or the guest sees it: for a value the program put in the request and the guest must not have. The response is then asked for unencoded, and one whose body is encoded all the same fails.
 // @since unreleased

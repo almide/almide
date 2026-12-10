@@ -284,6 +284,7 @@ dependencies = [
  "libc",
  "libcrux-ml-kem",
  "rcgen",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "sha2 0.10.9",
