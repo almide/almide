@@ -690,7 +690,12 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_output_bytes"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_spawn_detached"));
         assert!(super::is_ordered_stdlib_fn("fs", "append_text_synced"));
-        assert_eq!(t.len(), 60, "{t:?}");
+        // The workload, a mount and the network are the system's own state (ADR-0044).
+        for f in ["start_workload", "wait_workload", "power_off", "mount", "interface_up", "add_address", "set_default_route"] {
+            assert!(super::is_ordered_stdlib_fn("linux", f), "linux.{f}");
+        }
+        assert!(!super::is_ordered_stdlib_fn("linux", "since_boot_ns"));
+        assert_eq!(t.len(), 71, "{t:?}");
     }
 
     #[test]
