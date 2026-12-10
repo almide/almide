@@ -507,7 +507,7 @@ pub fn http_call_spawn(
             total_ms, idle_ms
         ));
     }
-    http_call_spawn_with(method, url, body.as_ref(), headers, (total_ms, idle_ms), false, None)
+    http_call_spawn_with(method, url, body.as_ref(), headers, (total_ms, idle_ms), HttpCallRoute { classic: false, to: None })
 }
 
 /// Start a call that connects to `addresses` in order (#5134, `http.start_to`):
@@ -520,8 +520,7 @@ pub fn http_call_spawn_to(
     url: &str,
     body: impl AsRef<[u8]>,
     headers: std::vec::Vec<(String, String)>,
-    total_ms: i64,
-    idle_ms: i64,
+    (total_ms, idle_ms): (i64, i64),
     addresses: &[impl AsRef<str>],
 ) -> Result<std::sync::Arc<AlmideHttpCallShared>, String> {
     if total_ms < 0 || idle_ms < 0 {
@@ -541,7 +540,7 @@ pub fn http_call_spawn_to(
                 .map_err(|_| format!("http.start_to: {} is not an IP address", almide_rt_errtext_quote(a)))
         })
         .collect::<Result<std::vec::Vec<_>, _>>()?;
-    http_call_spawn_with(method, url, body.as_ref(), headers, (total_ms, idle_ms), false, Some(to))
+    http_call_spawn_with(method, url, body.as_ref(), headers, (total_ms, idle_ms), HttpCallRoute { classic: false, to: Some(to) })
 }
 
 /// Start a CLASSIC call — plain `request_stream` on every leg: no wall
@@ -553,7 +552,14 @@ pub fn http_call_spawn_classic(
     headers: std::vec::Vec<(String, String)>,
 ) -> Result<std::sync::Arc<AlmideHttpCallShared>, String> {
     let idle_ms = client_read_timeout(120).map_or(0, |d| d.as_millis() as i64);
-    http_call_spawn_with(method, url, body.as_ref(), headers, (0, idle_ms), true, None)
+    http_call_spawn_with(method, url, body.as_ref(), headers, (0, idle_ms), HttpCallRoute { classic: true, to: None })
+}
+
+/// How a call is made: CLASSIC or not, and the addresses it connects to
+/// (`None`: the URL's host, through any proxy).
+struct HttpCallRoute {
+    classic: bool,
+    to: Option<std::vec::Vec<std::net::IpAddr>>,
 }
 
 // The request body is bytes and is sent exactly as given (#4744).
@@ -563,9 +569,9 @@ fn http_call_spawn_with(
     body: &[u8],
     headers: std::vec::Vec<(String, String)>,
     (total_ms, idle_ms): (i64, i64),
-    classic: bool,
-    to: Option<std::vec::Vec<std::net::IpAddr>>,
+    route: HttpCallRoute,
 ) -> Result<std::sync::Arc<AlmideHttpCallShared>, String> {
+    let HttpCallRoute { classic, to } = route;
     http_prepare(method, url, &headers)?;
     let shared = std::sync::Arc::new(AlmideHttpCallShared {
         state: std::sync::Mutex::new(AlmideHttpCallState {

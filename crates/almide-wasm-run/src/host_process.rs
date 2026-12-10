@@ -330,7 +330,7 @@ pub(crate) fn call_bytes(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<
             let args = c.texts()?;
             allowed("process.output_bytes", &cmd)?;
             flush();
-            let (code, out, err, cut) = core::almide_proc_output_bytes(&cmd, &args, &dir, stdin, ms, max, core::almide_proc_try_wait_poll)?;
+            let (code, out, err, cut) = core::almide_proc_output_bytes(&cmd, &args, &dir, stdin, core::AlmideProcBytesLimits { timeout_ms: ms, max }, core::almide_proc_try_wait_poll)?;
             let mut answer = Vec::with_capacity(24 + out.len() + err.len());
             answer.extend_from_slice(&code.to_le_bytes());
             answer.extend_from_slice(&i64::from(cut).to_le_bytes());

@@ -239,7 +239,7 @@ pub fn almide_rt_process___os_output_bytes(
 ) -> Result<(i64, AlmideList<u8>, AlmideList<u8>, bool), AlmideString> {
     almide_stdout_flush();
     let _quiet = AlmideSigpipeIgnored::new();
-    almide_proc_output_bytes(cmd, args, dir, AsRef::<[u8]>::as_ref(stdin), timeout_ms, max, almide_process_poll_child)
+    almide_proc_output_bytes(cmd, args, dir, AsRef::<[u8]>::as_ref(stdin), AlmideProcBytesLimits { timeout_ms, max }, almide_process_poll_child)
         .map(|(code, out, err, cut)| (code, AlmideList::from(out), AlmideList::from(err), cut))
         .map_err(Into::into)
 }
