@@ -6576,3 +6576,14 @@ status    = "active"
 evidence  = [
   { path = "spec/stdlib/http_start_to_test.almd", class = "fixture" },
 ]
+[[contract]]
+id        = "C-495"
+spec      = "ALS-R27"
+title     = "a wasmhost policy can make a guest's bind at another address: nothing is opened where the guest asked, and the guest is told the address it asked for"
+statement = "ALS-R27 (almide/almide#5197): when a guest of `wasmhost.run_with`, a WASI 0.2 or 0.3 component, binds a TCP or UDP socket, `GuestPolicy.socket` answers `Deny`, `Allow` or `BindAt(address, port)`. With `BindAt` the bind is made at that address and port, and nothing is opened at the address the guest asked for. The guest's local address is the one it asked for, with the port the socket got when it asked for port 0; the local address of a TCP connection that came in through the socket has the asked port, and the address the connection came to when the guest asked for `0.0.0.0` or `::`. `BindAt` with a text that is not an IP address, with a port outside 0..65535, or for a use that is not a bind the guest asked for (the implicit bind of a connect, a listen, a connect, a datagram) denies. It is the same on native and on the embedded host. Evidence: tests/wasmhost_bind_test.rs runs hand-written 0.2 and 0.3 guests on both, connects to and probes both addresses, and the guests end with 0 only when every address they were told is their own."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/wasmhost_bind_test.rs", name = "a_bind_the_policy_moves_is_made_there_and_the_guest_is_told_its_own_address", class = "fixture" },
+  { path = "tests/wasmhost_bind_test.rs", name = "a_bind_the_policy_denies_or_moves_nowhere_is_refused", class = "fixture" },
+]

@@ -1117,3 +1117,23 @@ ok で返す。
 `process.spawn_detached(<quoted cmd>` で始まる。
 
 テスト: `spec/stdlib/process_native_test.almd`（native）、`spec/stdlib/process_bytes_test.almd`（native と組み込みのホスト）。Contracts: C-490。
+
+## ALS-R27 wasmhost のゲストの通信
+
+`wasmhost.run_with` は `@targets(native, embedded)` と宣言する。native と
+`almide run --target wasm`（組み込みのホスト）が持ち、どちらでも次のとおりに
+動く。
+
+**bind の場所**: ゲスト（WASI 0.2 か 0.3 のコンポーネント）が TCP か UDP の
+ソケットを bind するとき、`GuestPolicy.socket` は `Deny`、`Allow`、
+`BindAt(address, port)` のどれかで答える。`BindAt` なら bind はその
+アドレスとポートで行い、ゲストが頼んだアドレスでは何も開かない。ゲストが
+ローカルアドレスを聞くと、頼んだアドレスを返す。そのソケットに来た TCP 接続の
+ローカルアドレスは、ポートが頼んだポート、アドレスは頼んだアドレスが
+`0.0.0.0` か `::` なら接続が実際に来たアドレスである。頼んだポートが 0 なら、
+ソケットが実際に得たポートを返す。`BindAt` のアドレスが IP アドレスでない
+とき、ポートが 0..65535 の外のとき、ゲストが頼んだ bind ではない使い方
+（接続の前の暗黙の bind、listen、接続、送受信）に `BindAt` で答えたときは、
+どれも拒む。
+
+テスト: `tests/wasmhost_bind_test.rs`（native と組み込みのホスト、WASI 0.2 と 0.3 のゲスト）。Contracts: C-495。
