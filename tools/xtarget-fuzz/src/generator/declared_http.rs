@@ -17,10 +17,13 @@ use crate::rng::SplitMix64;
 /// answer `ok <status> <echoed body length> <host kept>`. The server scans
 /// only the request head and counts the body off without keeping it, so its
 /// own cost stays linear in `n` and the complexity probe measures the call.
+/// It reads 4 KiB at a time, under the call's own 8 KiB reads, so the number
+/// of reads follows `n` rather than how loopback TCP batches a transfer (64
+/// KiB reads put a kink between 80 and 160 KB into every series).
 const HELPERS: &str = r#"local effect fn read_head(peer: net.TcpStream, got: Bytes) -> Result[Bytes, String] = {
   if string.contains(bytes.to_string(got) ?? "", "\r\n\r\n") then ok(got)
   else {
-    let more = net.tcp_read_timeout(peer, 65536, 5000)!
+    let more = net.tcp_read_timeout(peer, 4096, 5000)!
     if bytes.len(more) == 0 then err("eof before the head") else read_head(peer, got + more)
   }
 }
@@ -28,7 +31,7 @@ const HELPERS: &str = r#"local effect fn read_head(peer: net.TcpStream, got: Byt
 local effect fn drain(peer: net.TcpStream, left: Int) -> Result[Unit, String] = {
   if left <= 0 then ok(())
   else {
-    let more = net.tcp_read_timeout(peer, 65536, 5000)!
+    let more = net.tcp_read_timeout(peer, 4096, 5000)!
     if bytes.len(more) == 0 then err("eof in the body") else drain(peer, left - bytes.len(more))
   }
 }
