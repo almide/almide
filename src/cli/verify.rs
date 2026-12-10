@@ -120,6 +120,7 @@ enum Pin<'a> {
 
 /// Produce the bundle for `file` and write it to `out`.
 fn produce(file: &str, pin: Pin<'_>, out: &Path) -> Result<(), i32> {
+    super::mark_stock_artifact();
     almide_wasm::witness::start_collecting();
     let built = super::wasm_compile::compile_to_wasm_bytes_surfaced(file, false, false, true, false);
     let Ok((emitted, host_ops, _surface, _outside)) = built else {

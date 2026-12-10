@@ -103,6 +103,14 @@ pub(crate) fn emit_alloc(oom_msg: u32, counters: Option<u32>, canonical: bool, o
     // request taken by ceil; the churn gate measured 123 MB of misses).
     i.i32_const(28).local_get(want).i32_const(1).i32_sub().i32_clz().i32_sub().local_set(next);
     i.i32_const(16).local_get(next).i32_shl().local_set(want);
+    if crate::checked_alloc::armed() {
+        i.i32_const(0).local_set(5).i32_const(0).local_set(6);
+    }
+    crate::runtime_large::emit_ltake(&mut i, (want, len), (5, 6, 7, 8, 9), canonical, |i| {
+        if let Some(c) = counters {
+            bump_counter(i, c + crate::alloc_count::REUSED);
+        }
+    });
     // Above the ceiling (#3348): the exact-size large list first.
     i.else_();
     crate::runtime_large::emit_ltake(&mut i, (want, len), (5, 6, 7, 8, 9), canonical, |i| {
@@ -690,11 +698,12 @@ mod tests {
         // `SIf (EEq ETmp (EC (-1))) STrap`), by #4396 ($alloc's
         // length-wrap guard, `AIf (ALtU AWant ALen) [SOom]` in
         // proofs/StructuralAlloc.v), and by #5062 ($alloc's grow arm, the
-        // span proofs/StructuralDecode.v reads as `SGrow`). A mismatch means
+        // span proofs/StructuralDecode.v reads as `SGrow`, and the large-list
+        // take on the class path). A mismatch means
         // the emitted trees moved: update proofs/StructuralRuntime.v to the
         // new trees (re-proving what changed), then this constant.
         assert_eq!(
-            got, 0xd460cbdc3997f0f5,
+            got, 0x7f0427122a1e931b,
             "runtime tree bytes drifted from the proofs/StructuralRuntime.v transcription (got {got:#x})"
         );
     }

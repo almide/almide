@@ -35,6 +35,77 @@ fn escaped_width(line: &str, n: usize) -> usize {
     }).sum()
 }
 
+const ECHO_MAX: usize = 160;
+const ECHO_BEFORE: usize = 60;
+
+fn echo_window(line: &str, col0: usize) -> (String, usize) {
+    if line.len() <= ECHO_MAX {
+        return (line.to_string(), col0);
+    }
+    let (n, body) = if line.is_ascii() {
+        let n = line.len();
+        let start = col0.min(n).saturating_sub(ECHO_BEFORE).min(n - ECHO_MAX);
+        (n, (start, line[start..start + ECHO_MAX].to_string()))
+    } else {
+        let n = line.chars().count();
+        if n <= ECHO_MAX {
+            return (line.to_string(), col0);
+        }
+        let start = col0.min(n).saturating_sub(ECHO_BEFORE).min(n - ECHO_MAX);
+        (n, (start, line.chars().skip(start).take(ECHO_MAX).collect()))
+    };
+    let (start, text) = body;
+    let end = start + ECHO_MAX;
+    let mut out = String::new();
+    let lead = usize::from(start > 0);
+    if start > 0 {
+        out.push('…');
+    }
+    out.push_str(&text);
+    if end < n {
+        out.push('…');
+    }
+    (out, (col0 - start.min(col0)) + lead)
+}
+
+struct Lines<'a> {
+    source: &'a str,
+    starts: std::rc::Rc<Vec<usize>>,
+}
+
+type LineIndex = (std::rc::Rc<str>, std::rc::Rc<Vec<usize>>);
+
+thread_local! {
+    static LINE_INDEX: std::cell::RefCell<Option<LineIndex>> = const { std::cell::RefCell::new(None) };
+}
+
+impl<'a> Lines<'a> {
+    fn of(source: &'a str) -> Self {
+        let starts = LINE_INDEX.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some((text, starts)) = slot.as_ref()
+                && **text == *source
+            {
+                return starts.clone();
+            }
+            let mut starts = vec![0];
+            starts.extend(source.match_indices('\n').map(|(i, _)| i + 1).filter(|&i| i < source.len()));
+            let starts = std::rc::Rc::new(starts);
+            *slot = Some((std::rc::Rc::from(source), starts.clone()));
+            starts
+        });
+        Lines { source, starts }
+    }
+
+    fn get(&self, index: usize) -> Option<&'a str> {
+        let start = *self.starts.get(index)?;
+        let end = self.starts.get(index + 1).map_or(self.source.len(), |&next| next - 1);
+        let line = &self.source[start..end];
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        Some(line.strip_suffix('\r').unwrap_or(line))
+    }
+}
+
 fn use_color() -> bool {
     COLOR_ENABLED.load(Ordering::Relaxed)
 }
@@ -283,13 +354,15 @@ fn json_escape(s: &str) -> String {
 
 /// `display_with_source`'s `here_snippet` auto-population step. Extracted
 /// verbatim — writes only `d.here_snippet`, reads only `source_lines`.
-fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &[&str]) {
+fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &Lines) {
     if d.here_snippet.is_none() {
         if let Some(line_num) = d.line {
             if let Some(src) = source_lines.get(line_num.saturating_sub(1)) {
                 let trimmed = src.trim();
                 if !trimmed.is_empty() {
-                    d.here_snippet = Some(trimmed.to_string());
+                    let lead = src[..src.len() - src.trim_start().len()].chars().count();
+                    let col0 = d.col.unwrap_or(1).saturating_sub(1).saturating_sub(lead);
+                    d.here_snippet = Some(echo_window(trimmed, col0).0);
                 }
             }
         }
@@ -300,11 +373,13 @@ fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &[&str]) {
 /// etc.). Extracted verbatim — appends only to `out`, its `continue`s stay
 /// loop-local (they never exited the enclosing function in the original
 /// either, since this was itself a `for` loop body).
-fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &[&str], color: bool) {
+fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &Lines, color: bool) {
     for sec in &d.secondary {
         let Some(src_line) = source_lines.get(sec.line.saturating_sub(1)) else { continue; };
-        let raw_line = src_line.trim_end();
-        if raw_line.is_empty() { continue; }
+        let full_line = src_line.trim_end();
+        if full_line.is_empty() { continue; }
+        let (raw_line, shifted) = echo_window(full_line, sec.col.unwrap_or(1).saturating_sub(1));
+        let raw_line = raw_line.as_str();
         let trimmed = escape_bidi(raw_line);
         let max_line = d.line.unwrap_or(sec.line).max(sec.line);
         let width = format!("{}", max_line).len();
@@ -318,8 +393,8 @@ fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &[&str
             out.push_str(&format!("\n{:>width$} | {}", sec.line, trimmed, width = width));
         }
         // Dash underline with label for secondary
-        let Some(col) = sec.col else { continue; };
-        let col0 = escaped_width(raw_line, col.saturating_sub(1));
+        if sec.col.is_none() { continue; }
+        let col0 = escaped_width(raw_line, shifted);
         let dash_len = if !sec.label.is_empty() { sec.label.len().max(1) } else { 1 };
         let pad = " ".repeat(col0);
         let dashes = "-".repeat(dash_len);
@@ -387,11 +462,11 @@ fn render_span_source_line(out: &mut String, line_num: usize, trimmed: &str, wid
 /// of a 37-column line for "this expression with an unconstrained type". A
 /// span the checker could not measure is a span of unknown width, and the
 /// honest rendering of unknown width is to point at where it starts.
-fn render_span_carets(out: &mut String, d: &Diagnostic, col: usize, width: usize, line: &str, color: bool) {
+fn render_span_carets(out: &mut String, d: &Diagnostic, col: usize, end_col: Option<usize>, width: usize, line: &str, color: bool) {
     let gutter_pad = " ".repeat(width);
     let line_len = line.chars().count();
     let col0 = col.saturating_sub(1);
-    let caret_len = match d.end_col {
+    let caret_len = match end_col {
         Some(end_col) => { let end0 = end_col.saturating_sub(1); if end0 > col0 { end0 - col0 } else { 1 } }
         None => 1,
     };
@@ -423,24 +498,28 @@ fn render_span_carets(out: &mut String, d: &Diagnostic, col: usize, width: usize
     }
 }
 
-fn render_primary_span(out: &mut String, d: &Diagnostic, source_lines: &[&str], color: bool) {
+fn render_primary_span(out: &mut String, d: &Diagnostic, source_lines: &Lines, color: bool) {
     let Some(line_num) = d.line else { return; };
     let Some(source_line) = source_lines.get(line_num.saturating_sub(1)) else { return; };
-    let trimmed = source_line.trim_end();
-    if trimmed.is_empty() { return; }
+    let full_line = source_line.trim_end();
+    if full_line.is_empty() { return; }
     let width = format!("{}", line_num).len();
+    let col0 = d.col.unwrap_or(1).saturating_sub(1);
+    let (trimmed, shifted) = echo_window(full_line, col0);
+    let trimmed = trimmed.as_str();
 
     render_span_separator(out, d, line_num, width, color);
     render_span_source_line(out, line_num, &escape_bidi(trimmed), width, color);
 
     // Caret underline
-    let Some(col) = d.col else { return; };
-    render_span_carets(out, d, col, width, trimmed, color);
+    if d.col.is_none() { return; }
+    let end_col = d.end_col.map(|e| e.saturating_sub(col0.saturating_sub(shifted)));
+    render_span_carets(out, d, shifted + 1, end_col, width, trimmed, color);
 }
 
 pub fn display_with_source(d: &Diagnostic, source: &str) -> String {
     let color = use_color();
-    let source_lines: Vec<&str> = source.lines().collect();
+    let source_lines = Lines::of(source);
 
     // Auto-populate `here_snippet` from the primary span's source line
     // (if not already set) so plain `display()` consumers still see the
@@ -565,5 +644,39 @@ mod caret_tests {
         assert_eq!(v["message"], "say \"a\\nb\"");
         assert_eq!(v["here"], r#"let s = "\n""#);
         assert_eq!(v["context"], "ctx \\ \t");
+    }
+
+    #[test]
+    fn a_long_line_is_echoed_as_a_window_around_the_span() {
+        let pad = "a".repeat(1_000_000);
+        let src = format!("let s = \"{pad}\" + elif + \"{pad}\"");
+        let col = 10 + pad.len() + 4;
+        let mut d = Diagnostic::error("'elif' is not valid in Almide", "use 'else if'", "if");
+        d.line = Some(1);
+        d.col = Some(col);
+        d.end_col = Some(col + 4);
+        let out = display_with_source(&d, &src);
+        assert!(out.len() < 2_000, "a diagnostic on a 2 MB line rendered {} bytes", out.len());
+        let row = out.lines().rev().find(|l| l.contains("elif") && l.contains('|')).expect("the echoed source row");
+        let (c, len) = caret(&out);
+        let body = row.split_once("| ").expect("a gutter").1;
+        assert_eq!(body.chars().skip(c - 1).take(len).collect::<String>(), "elif", "the carets moved off the span:\n{out}");
+        let short = "let x = elif";
+        let mut s = Diagnostic::error("m", "h", "c");
+        s.line = Some(1);
+        s.col = Some(9);
+        s.end_col = Some(13);
+        assert!(display_with_source(&s, short).contains("1 | let x = elif"), "control: a short line is echoed whole");
+    }
+
+    #[test]
+    fn the_line_index_reads_the_lines_str_lines_reads() {
+        for src in ["", "a", "a\n", "a\nb", "a\r\nb\r\n", "\n\nc", "x\n\n"] {
+            let lines = super::Lines::of(src);
+            let want: Vec<&str> = src.lines().collect();
+            let got: Vec<&str> = (0..want.len()).map(|i| lines.get(i).expect("a line")).collect();
+            assert_eq!(got, want, "{src:?}");
+            assert!(lines.get(want.len()).is_none_or(str::is_empty), "{src:?}: a line past the end");
+        }
     }
 }

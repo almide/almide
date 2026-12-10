@@ -334,6 +334,53 @@ fn a_flat_run_ends_at_the_nesting_budget() {
     assert!(raised.ok, "`--budget nesting=700` did not admit a 600-link run:\n{}", tail(&raised.stderr));
 }
 
+#[test]
+fn many_diagnostics_on_one_long_line_print_a_bounded_amount() {
+    let pad = "a".repeat(1_400_000);
+    let source = format!("fn f(c: Bool) -> String = if c then \"a\"{} else \"{pad}\"\n", " elif c then \"a\"".repeat(300));
+    let run = check("many-diagnostics-one-line.almd", &source, &[]);
+    assert!(!run.ok, "300 `elif`s checked clean");
+    assert!(run.stderr.matches("'elif'").count() >= 300, "expected one diagnostic per `elif`:\n{}", tail(&run.stderr));
+    assert!(run.stderr.len() < 2_000_000, "300 diagnostics on a 1.4 MB line printed {} bytes (#5188)", run.stderr.len());
+}
+
+fn flat_repeats(n: usize) -> Vec<(&'static str, String)> {
+    vec![
+        ("let-statements", format!("fn f() -> Int = {{\n{}  1\n}}\n", "  let a = 1\n".repeat(n))),
+        ("attributes", format!("{}fn f() -> Int = 1\n", "@a\n".repeat(n))),
+        ("pub-prefixes", format!("{}fn f() -> Int = 1\n", "pub ".repeat(n))),
+        ("fn-in-fn", format!("{}1\n{}", "fn f() -> Int = {\n".repeat(n), "}\n".repeat(n))),
+        ("test-in-test", format!("{}{}", "test \"t\" {\n".repeat(n), "}\n".repeat(n))),
+        ("if-with-braces", format!("fn f(c: Bool) -> Unit = {{\n{}()\n{}}}\n", "if c {\n".repeat(n), "}\n".repeat(n))),
+        ("string-holes", format!("fn f(x: Int) -> String = \"{}\"\n", "${x}".repeat(n * 5))),
+    ]
+}
+
+fn timed(name: &str, text: &str) -> f64 {
+    (0..2)
+        .map(|_| {
+            let start = Instant::now();
+            check(name, text, &[]);
+            start.elapsed().as_secs_f64()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_flat_repeat_checks_in_time_linear_in_its_length() {
+    let small = flat_repeats(10_000);
+    let large = flat_repeats(20_000);
+    let mut slow = Vec::new();
+    for ((shape, a), (_, b)) in small.iter().zip(large.iter()) {
+        let t_small = timed(&format!("repeat-{shape}-small.almd"), a);
+        let t_large = timed(&format!("repeat-{shape}-large.almd"), b);
+        if t_large > 0.5 && t_large > t_small * 3.0 {
+            slow.push(format!("{shape}: {t_small:.2}s at 10,000, {t_large:.2}s at 20,000"));
+        }
+    }
+    assert!(slow.is_empty(), "doubling these inputs more than tripled `check`'s time (#5187):\n{}", slow.join("\n"));
+}
+
 fn tail(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().collect();
     lines[lines.len().saturating_sub(12)..].iter().map(|l| l.chars().take(300).collect::<String>()).collect::<Vec<_>>().join("\n")
