@@ -14,11 +14,11 @@
 97	62	781	97	spec/wasm_cross/arg_rebinds_earlier_arg.almd
 ~	spec/wasm_cross/args_surface.almd
 11	7	139	11	spec/wasm_cross/as_pattern.almd
-9	3	81	7	spec/wasm_cross/assert_abort_eq.almd
+13	6	91	11	spec/wasm_cross/assert_abort_eq.almd
 0	0	0	0	spec/wasm_cross/assert_abort_msg.almd
-207	171	1747	205	spec/wasm_cross/assert_abort_multiline.almd
-7	3	82	7	spec/wasm_cross/assert_abort_ne.almd
-72	51	572	70	spec/wasm_cross/assert_abort_operand_escape.almd
+125	90	1227	123	spec/wasm_cross/assert_abort_multiline.almd
+11	5	92	9	spec/wasm_cross/assert_abort_ne.almd
+48	28	448	46	spec/wasm_cross/assert_abort_operand_escape.almd
 3	0	16	3	spec/wasm_cross/assign_alias_rc.almd
 32	23	800	32	spec/wasm_cross/assign_concat_operand_release.almd
 21	8	824	21	spec/wasm_cross/assign_mut_callee_consumes_var.almd
@@ -54,7 +54,7 @@
 843	827	67961	843	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 127	119	4442	127	spec/wasm_cross/bytes_copy_within_offset_domain.almd
 788	739	27338	788	spec/wasm_cross/bytes_cursor_read_domain.almd
-96	55	941	81	spec/wasm_cross/bytes_display.almd
+100	57	1111	85	spec/wasm_cross/bytes_display.almd
 4	1	36	4	spec/wasm_cross/bytes_equality_call_operands.almd
 68	50	557	68	spec/wasm_cross/bytes_f16.almd
 52	32	661	52	spec/wasm_cross/bytes_f16_offset_overflow.almd
@@ -113,11 +113,11 @@
 459	355	5054	459	spec/wasm_cross/codec_decode_errors.almd
 1654	1307	19619	1654	spec/wasm_cross/codec_decode_field_order.almd
 243	180	2783	243	spec/wasm_cross/codec_deep_nesting.almd
-666	562	8044	666	spec/wasm_cross/codec_direction_split.almd
+678	574	8104	678	spec/wasm_cross/codec_direction_split.almd
 200	131	2501	200	spec/wasm_cross/codec_doc_array.almd
 289	203	3310	289	spec/wasm_cross/codec_empty_and_bool.almd
 99	63	1175	99	spec/wasm_cross/codec_extra_keys.almd
-1210	1160	16166	1210	spec/wasm_cross/codec_field_skip_matrix.almd
+1238	1188	16666	1238	spec/wasm_cross/codec_field_skip_matrix.almd
 145	95	1836	145	spec/wasm_cross/codec_float_int.almd
 173	124	2937	173	spec/wasm_cross/codec_int_float_boundaries.almd
 212	142	2632	212	spec/wasm_cross/codec_list_default.almd
@@ -155,12 +155,12 @@
 74	54	710	74	spec/wasm_cross/datetime_format.almd
 1400	1354	17452	1400	spec/wasm_cross/datetime_from_parts_strict.almd
 0	0	0	0	spec/wasm_cross/datetime_monotonic_ns.almd
-1662	1635	16110	1662	spec/wasm_cross/datetime_parse_iso_strict.almd
+1668	1640	16180	1668	spec/wasm_cross/datetime_parse_iso_strict.almd
 753	725	7753	753	spec/wasm_cross/datetime_parse_iso_year_range.almd
 183	159	3198	183	spec/wasm_cross/datetime_pre_epoch.almd
 19	8	218	19	spec/wasm_cross/declaration_forms.almd
 52	27	960	52	spec/wasm_cross/declaration_literal_domain.almd
-2126	2010	21723	2126	spec/wasm_cross/decode_strict_unknown_key_escape.almd
+1948	1833	20883	1948	spec/wasm_cross/decode_strict_unknown_key_escape.almd
 8	0	88	8	spec/wasm_cross/deep_eq_heap.almd
 156	88	696	156	spec/wasm_cross/deep_eq_nested_distinct.almd
 1	0	4	1	spec/wasm_cross/default_param_ref.almd
@@ -213,7 +213,7 @@
 ~	spec/wasm_cross/env_vars_remove.almd
 299	257	2972	299	spec/wasm_cross/equality_ops_every_equatable_element.almd
 28	17	342	28	spec/wasm_cross/err_arm_takes_let_match_type.almd
-710	639	6626	710	spec/wasm_cross/err_text_operand_escape_families.almd
+691	621	6547	691	spec/wasm_cross/err_text_operand_escape_families.almd
 4	0	56	4	spec/wasm_cross/error_operators.almd
 ~	spec/wasm_cross/exit_code_out_of_range.almd
 0	0	0	0	spec/wasm_cross/expr_stmt_comment.almd
@@ -388,7 +388,7 @@
 55	42	507	55	spec/wasm_cross/hof_closure_string_tail.almd
 62	46	608	62	spec/wasm_cross/hof_fn_value_callbacks.almd
 ~	spec/wasm_cross/host_floor_string_alloc.almd
-2361	2268	29489	2361	spec/wasm_cross/http_decode_json_input_type.almd
+2393	2300	30049	2393	spec/wasm_cross/http_decode_json_input_type.almd
 1041	996	8925	1041	spec/wasm_cross/http_query_params_decoder.almd
 1877	1806	9861	1877	spec/wasm_cross/http_response_headers.almd
 0	0	0	0	spec/wasm_cross/i64_min_literal.almd
@@ -441,10 +441,10 @@
 78702	72666	2351900	78702	spec/wasm_cross/json_many_keys.almd
 126	82	1722	126	spec/wasm_cross/json_number_unicode.almd
 35	21	607	35	spec/wasm_cross/json_parse_astral_before_u_escape.almd
-63623	58588	980129	63623	spec/wasm_cross/json_parse_depth_bound.almd
-231	213	3212	231	spec/wasm_cross/json_parse_lenient_edges.almd
+63625	58590	980134	63625	spec/wasm_cross/json_parse_depth_bound.almd
+238	219	3234	238	spec/wasm_cross/json_parse_lenient_edges.almd
 254	242	4462	254	spec/wasm_cross/json_parse_strict_strings.almd
-666	638	9352	666	spec/wasm_cross/json_parse_strict_structure.almd
+665	637	9344	665	spec/wasm_cross/json_parse_strict_structure.almd
 685	590	8282	685	spec/wasm_cross/json_path_edges.almd
 1601	1542	20153	1601	spec/wasm_cross/json_path_index_domain.almd
 110398	66359	2134680	110398	spec/wasm_cross/json_set_path_depth_bound.almd
@@ -741,7 +741,7 @@
 202	180	1348	202	spec/wasm_cross/protocol_bound_method_named_like_a_record_field.almd
 12	5	55	12	spec/wasm_cross/protocol_ufcs_inferred_lambda.almd
 17	10	181	17	spec/wasm_cross/pure_bang_propagation.almd
-9	3	82	7	spec/wasm_cross/pure_fn_output_and_assert_abort.almd
+13	6	92	11	spec/wasm_cross/pure_fn_output_and_assert_abort.almd
 10	2	112	10	spec/wasm_cross/qq_record_fallback.almd
 19	9	242	19	spec/wasm_cross/r5_lowmisc_param_try_err.almd
 10	0	170	10	spec/wasm_cross/r5_mod_global_init_order.almd
@@ -841,7 +841,7 @@
 2070	30	41548	2070	spec/wasm_cross/scoped_region_value.almd
 17	4	492	17	spec/wasm_cross/scoped_worker_in_and_out.almd
 189	124	2285	189	spec/wasm_cross/secret_eq_and_decode.almd
-323	237	3651	303	spec/wasm_cross/secret_never_rendered.almd
+327	240	4231	307	spec/wasm_cross/secret_never_rendered.almd
 58	40	416	58	spec/wasm_cross/self_call_swapped_params.almd
 21	5	154	21	spec/wasm_cross/sequential_match_two_arg_call.almd
 50001	49969	543345	50001	spec/wasm_cross/set_entries_reclaim.almd
@@ -908,13 +908,13 @@
 6	1	21	6	spec/wasm_cross/tco_multi_concat.almd
 12	6	272	12	spec/wasm_cross/tco_nested_list_accumulator.almd
 17	10	237	17	spec/wasm_cross/tco_over_match_result.almd
-30	20	211	27	spec/wasm_cross/testing_assert_abort_approx.almd
-83	60	801	82	spec/wasm_cross/testing_assert_abort_contains.almd
-27	10	264	24	spec/wasm_cross/testing_assert_abort_err.almd
-9	3	84	7	spec/wasm_cross/testing_assert_abort_gt.almd
-12	4	111	10	spec/wasm_cross/testing_assert_abort_lt.almd
-40	17	412	37	spec/wasm_cross/testing_assert_abort_none.almd
-42	17	453	37	spec/wasm_cross/testing_assert_abort_ok.almd
+36	24	256	33	spec/wasm_cross/testing_assert_abort_approx.almd
+55	31	577	53	spec/wasm_cross/testing_assert_abort_contains.almd
+29	11	314	26	spec/wasm_cross/testing_assert_abort_err.almd
+13	6	94	11	spec/wasm_cross/testing_assert_abort_gt.almd
+16	6	126	14	spec/wasm_cross/testing_assert_abort_lt.almd
+42	18	492	39	spec/wasm_cross/testing_assert_abort_none.almd
+44	18	533	39	spec/wasm_cross/testing_assert_abort_ok.almd
 4	1	60	2	spec/wasm_cross/testing_assert_abort_some.almd
 0	0	0	0	spec/wasm_cross/time_negative_scale.almd
 0	0	0	0	spec/wasm_cross/time_negative_trap.almd
@@ -1015,7 +1015,7 @@
 32	20	342	32	spec/wasm_cross/tuple_scrutinee_list_payload_into_ok.almd
 87	61	915	87	spec/wasm_cross/tuple_scrutinee_recursive_variants.almd
 1	0	8	1	spec/wasm_cross/tuple_single.almd
-311	223	3479	303	spec/wasm_cross/uint64_assert_display.almd
+315	226	4204	307	spec/wasm_cross/uint64_assert_display.almd
 28	20	495	28	spec/wasm_cross/uint64_upper_half.almd
 2	0	8	2	spec/wasm_cross/unannotated_toplet_generic_ctor.almd
 10	4	111	10	spec/wasm_cross/unicode_combining_marks.almd
@@ -1036,7 +1036,7 @@
 3	0	25	1	spec/wasm_cross/unwrap_or_strict_default.almd
 28	21	254	28	spec/wasm_cross/unwrap_or_tail_result.almd
 10	6	84	10	spec/wasm_cross/unwrap_or_tuple_payload_extract.almd
-249	217	2972	249	spec/wasm_cross/unwrap_or_unwrap_fallback.almd
+263	230	3007	263	spec/wasm_cross/unwrap_or_unwrap_fallback.almd
 47	34	576	47	spec/wasm_cross/unwrap_or_value_fn_named_parse.almd
 53	35	422	53	spec/wasm_cross/unzip_accumulator_rotate.almd
 18	8	190	18	spec/wasm_cross/uoe_heap_ok_share.almd

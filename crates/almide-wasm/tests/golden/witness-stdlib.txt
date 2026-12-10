@@ -1314,6 +1314,7 @@ http.__place_port
 http.__place_refusal
 http.__place_send
 http.__place_start
+http.__place_start_to
 http.__place_with
 http.__problems
 http.__query_of
@@ -1583,7 +1584,6 @@ math.expm1
 math.hypot
 math.m_log1p
 math.m_sq
-net.__group
 net.__octet
 net.__parse_v4
 net.__parse_v6
