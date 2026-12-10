@@ -45,6 +45,10 @@
         }
     }
 
+    /// The code this process has compiled or loaded, by engine and by the
+    /// guest's digest.
+    type CodeCache = HashMap<(Ceilings, [u8; 32]), Code>;
+
     /// A few kinds of guest at most are run by one process; the cache is
     /// emptied before it holds more than this many.
     const KEPT: usize = 32;
@@ -52,7 +56,7 @@
     /// The guest compiled for `engine`: as this process has it, as `keep` has
     /// it, or compiled now.
     fn compiled(ceilings: Ceilings, engine: &Engine, bytes: &[u8], keep: Option<&Keep>) -> Result<Code, String> {
-        static CODE: LazyLock<Mutex<HashMap<(Ceilings, [u8; 32]), Code>>> = LazyLock::new(Default::default);
+        static CODE: LazyLock<Mutex<CodeCache>> = LazyLock::new(Default::default);
         let digest: [u8; 32] = Sha256::digest(bytes).into();
         let key = (ceilings, digest);
         if let Some(code) = CODE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
