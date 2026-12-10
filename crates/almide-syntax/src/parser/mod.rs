@@ -185,17 +185,15 @@ impl Parser {
     fn drop_inline_comments(
         tokens: Vec<Token>,
     ) -> (Vec<Token>, std::collections::HashMap<usize, Vec<(String, CommentSide)>>) {
-        let mut kept: Vec<Token> = Vec::with_capacity(tokens.len());
+        let mut tokens = tokens;
         let mut inline: std::collections::HashMap<usize, Vec<(String, CommentSide)>> =
             std::collections::HashMap::new();
-        // The stream is consumed, never cloned (#4458): a token's type is all
-        // the lookahead reads.
-        let mut tokens = tokens.into_iter().peekable();
-        while let Some(tok) = tokens.next() {
-            let next_ty = tokens.peek().map(|t| t.token_type);
-            if tok.token_type == TokenType::Comment {
+        let mut kept = 0;
+        for i in 0..tokens.len() {
+            let next_ty = tokens.get(i + 1).map(|t| t.token_type);
+            if tokens[i].token_type == TokenType::Comment {
                 let own_line = matches!(
-                    kept.last().map(|t| &t.token_type),
+                    kept.checked_sub(1).map(|k: usize| tokens[k].token_type),
                     None | Some(TokenType::Newline) | Some(TokenType::Comment)
                 );
                 let end_of_line = matches!(
@@ -224,13 +222,15 @@ impl Parser {
                         }
                         _ => CommentSide::Leading,
                     };
-                    inline.entry(kept.len()).or_default().push((tok.value, side));
+                    inline.entry(kept).or_default().push((std::mem::take(&mut tokens[i].value), side));
                     continue;
                 }
             }
-            kept.push(tok);
+            tokens.swap(kept, i);
+            kept += 1;
         }
-        (kept, inline)
+        tokens.truncate(kept);
+        (tokens, inline)
     }
 
     pub(crate) fn next_id(&mut self) -> ExprId {
