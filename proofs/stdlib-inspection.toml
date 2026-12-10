@@ -17339,7 +17339,14 @@ diamond = "PASS (targets: native, embedded): direct = via left = via right (3 li
 name = "wasmhost.run_with"
 sig = "effect (wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun ! String"
 class = "effect"
-status = "uninspected"
+status = "inspected"
+impl = "fnv1a:7d294874961e7d78"
+stamp = "almide 0.71.1 (dev, 5a818b99b) at nautra-into-almide 5a818b99b1; xtarget-fuzz inspect at the same sha, declared targets (native, embedded): parity self-checked on native and the embedded wasm host, the counted judge (instructions:u + bytes moved) on both, seed 1796886410, 200 programs, --order n; GCE c4-standard-8 Spot almide-inspect-s1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time, us-central1-a), Ubuntu 26.10, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no scored crate code changed by this inspection"
+order = "n"
+parity = "PASS (targets: native, embedded): self-check on native and wasm, seed 1796886410, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: native, embedded): call(n=guest payload bytes, k=runs) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=64..128 7.555e7/7.873e7/8.665e7/1.015e8/1.313e8 fit n (rms 0.2%) moved 4.570e6/4.528e6/4.560e6/4.565e6/4.544e6B fit 1 (rms 0.3%) wall 0.015/0.015/0.010/0.015/0.025s wasm k=16..32 3.453e7/5.507e7/9.458e7/1.743e8/3.341e8 fit n (rms 0.4%) moved 5.990e6/1.080e7/2.039e7/3.959e7/7.799e7B fit n (rms 0.0%) wall 0.005/0.010/0.015/0.026/0.045s (order n ok)"
+alloc = "PASS (targets: native, embedded): call live=0"
+diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
 [[fn]]
 name = "net.canonical"
