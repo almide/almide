@@ -39,7 +39,8 @@ pub const RUNTIME_MODULE_CRATES: &[(&str, &[(&str, &str)])] = &[
 /// client over tokio-rustls, with rustls and webpki-roots as `http` names
 /// them. wasmtime-wasi-http is taken without `default-send-request`: a
 /// guest's request leaves only as the program's policy says, to the
-/// addresses it gives. sha2 finds a guest compiled before.
+/// addresses it gives. sha2 finds a guest compiled before, and rustix whose the file it was
+/// kept in is.
 const WASMHOST_CRATES: &[(&str, &str)] = &[
     ("wasmtime", r#"{ version = "51.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }"#),
     ("wasmtime-wasi", r#"{ version = "51.0.1", default-features = false, features = ["p1", "p2", "p3"] }"#),
@@ -52,6 +53,8 @@ const WASMHOST_CRATES: &[(&str, &str)] = &[
     ("rustls", r#"{ version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }"#),
     ("webpki-roots", "0.26"),
     ("sha2", "0.10"),
+    // wasmtime's own: whose a file of compiled code must be (geteuid).
+    ("rustix", r#"{ version = "1", features = ["process"] }"#),
     // The outgoing TLS offer is http's (http_kx_core.rs, included by
     // wasmhost_core.rs): its hybrid group's ML-KEM-768.
     ("libcrux-ml-kem", r#"{ version = "0.0.12", default-features = false, features = ["mlkem768"] }"#),

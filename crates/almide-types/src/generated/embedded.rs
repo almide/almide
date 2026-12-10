@@ -47612,8 +47612,8 @@ pub const SRC_WASMHOST: &str = r#"
 
 import fs
 
-/// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
-type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[fs.Preopen] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0 }
+/// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling. compiled_dir keeps the guest's compiled code in a directory of this machine (its guest path is not used), so the next program that runs the guest loads it: only from a directory and a file that are this user's and nobody else's to write.
+type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[fs.Preopen] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0, compiled_dir: fs.Preopen? = none }
 
 /// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest. replace puts something else in place of each value (value, replacement) in all the response carries, its headers and its body, however the body is cut as it arrives, before sent or the guest sees it: for a value the program put in the request and the guest must not have. The response is then asked for unencoded, and one whose body is encoded all the same fails.
 type GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool = false, replace: List[(Bytes, Bytes)] = [] }
@@ -47648,6 +47648,18 @@ local fn __dir_readonly(dirs: List[fs.Preopen]) -> List[Bool] = {
   out
 }
 
+
+
+local fn __compiled_host(dir: fs.Preopen?) -> String = match dir {
+  some(d) => fs.__preopen_host(d),
+  none => "",
+}
+
+local fn __compiled_readonly(dir: fs.Preopen?) -> Bool = match dir {
+  some(d) => fs.__preopen_readonly(d),
+  none => false,
+}
+
 /// Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
 @ordered
 @targets(native, embedded)
@@ -47667,6 +47679,8 @@ effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
     c.memory_bytes,
     c.fuel,
     c.timeout_ms,
+    __compiled_host(c.compiled_dir),
+    __compiled_readonly(c.compiled_dir),
   )!
   ok(__run_of(f))
 }
@@ -47720,6 +47734,8 @@ effect fn run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[
     c.memory_bytes,
     c.fuel,
     c.timeout_ms,
+    __compiled_host(c.compiled_dir),
+    __compiled_readonly(c.compiled_dir),
     policy.sockets,
     policy.lookups,
     (used, address, port) => __use_of(policy.socket(used, address, port)!),
@@ -47819,14 +47835,15 @@ local fn __reply_of(reply: GuestReply) -> (Int, Int, String, List[String], List[
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run_with")
 @category("Wasm", "Net.fetch")
-local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
+local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
 
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")
 @category("Wasm")
-local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = _
+local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = _
 "#;
 pub const SRC_WASMHOST_WASM: &str = r#"
+
 
 
 
@@ -47892,8 +47909,8 @@ fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
 local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
 
 @implements("wasmhost.__os_run")
-effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = {
-  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_cell(bytes.from_string(compiled_dir)) + __wasmhost_flag(compiled_readonly) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,
   ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
@@ -47995,8 +48012,8 @@ effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) ->
 }
 
 @implements("wasmhost.__os_run_with")
-effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
-  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_cell(bytes.from_string(compiled_dir)) + __wasmhost_flag(compiled_readonly) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,
   ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly) + __wasmhost_flag(sockets) + __wasmhost_flag(lookups)

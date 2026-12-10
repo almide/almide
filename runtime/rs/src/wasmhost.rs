@@ -30,6 +30,8 @@ fn almide_wasmhost_settings(
     memory_bytes: i64,
     fuel: i64,
     timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
 ) -> almide_wasmhost::Settings {
     let dirs = dir_hosts
         .iter()
@@ -48,6 +50,8 @@ fn almide_wasmhost_settings(
         memory_bytes,
         fuel,
         timeout_ms,
+        compiled_dir: compiled_dir.to_string(),
+        compiled_readonly,
     });
     settings
 }
@@ -94,8 +98,10 @@ pub fn almide_rt_wasmhost___os_run(
     memory_bytes: i64,
     fuel: i64,
     timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
 ) -> Result<AlmideList<u8>, AlmideString> {
-    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms);
+    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
     almide_wasmhost_ready(&settings)?;
     almide_wasmhost_end(almide_wasmhost::run(wasm, settings, None))
 }
@@ -241,6 +247,8 @@ pub fn almide_rt_wasmhost___os_run_with(
     memory_bytes: i64,
     fuel: i64,
     timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
     sockets: bool,
     lookups: bool,
     socket: std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<AlmideWasmhostUse, AlmideString>>,
@@ -248,7 +256,7 @@ pub fn almide_rt_wasmhost___os_run_with(
     request: std::rc::Rc<dyn Fn(AlmideWasmhostAsked) -> Result<AlmideWasmhostReply, AlmideString>>,
     sent: std::rc::Rc<dyn Fn(AlmideWasmhostAsked, AlmideWasmhostSent) -> Result<(), AlmideString>>,
 ) -> Result<AlmideList<u8>, AlmideString> {
-    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms);
+    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
     let policy = AlmideWasmhostPolicy { sockets, lookups, socket, lookup, request, sent };
     almide_wasmhost_ready(&settings)?;
     almide_wasmhost_end(almide_wasmhost::run(wasm, settings, Some(&policy)))

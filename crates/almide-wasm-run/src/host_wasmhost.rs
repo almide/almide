@@ -15,7 +15,8 @@
 //!
 //! The frame is stdlib/wasmhost_wasm.almd's: a run of cells, each an i64 LE
 //! length and that many bytes, numbers as i64 LE cells of eight bytes —
-//! the guest's bytes, stdin, the flags and limits, then the arguments, the
+//! the guest's bytes, stdin, the flags and limits, the directory compiled
+//! code is kept in, then the arguments, the
 //! environment and the directories, each list led by its length. The answer
 //! is cells too: the kind (0 exit, 1 deadline, 2 fuel, 3 trap), the exit
 //! code, the trap text, stdout and stderr. A run that cannot start answers
@@ -79,12 +80,14 @@ fn operands_from(c: &mut Cells<'_>) -> Result<(Vec<u8>, almide_wasmhost::Setting
     let memory_bytes = c.int()?;
     let fuel = c.int()?;
     let timeout_ms = c.int()?;
+    let compiled_dir = c.text()?;
+    let compiled_readonly = c.int()? != 0;
     let args = (0..c.count()?).map(|_| c.text()).collect::<Result<Vec<_>, _>>()?;
     let env = (0..c.count()?).map(|_| Ok((c.text()?, c.text()?))).collect::<Result<Vec<_>, String>>()?;
     let dirs = (0..c.count()?)
         .map(|_| Ok(almide_wasmhost::Dir { host: c.text()?, guest: c.text()?, readonly: c.int()? != 0 }))
         .collect::<Result<Vec<_>, String>>()?;
-    let settings = almide_wasmhost::Settings::from_operands(almide_wasmhost::Operands { args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms });
+    let settings = almide_wasmhost::Settings::from_operands(almide_wasmhost::Operands { args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly });
     Ok((wasm, settings))
 }
 

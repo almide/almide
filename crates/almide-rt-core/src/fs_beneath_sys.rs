@@ -191,6 +191,10 @@ mod almide_fs_beneath_sys {
         /// An entry to take the metadata of: read-only and non-blocking (a
         /// FIFO answers at once), whatever its type.
         Meta,
+        /// The entry itself, a symlink included, named without opening it for
+        /// I/O: no permission on it is needed, and fstat describes it.
+        #[cfg(target_os = "linux")]
+        Entry,
     }
 
     fn open_flags(how: Open) -> CInt {
@@ -202,6 +206,8 @@ mod almide_fs_beneath_sys {
             Open::CreateNew => base | flags::O_WRONLY | flags::O_CREAT | flags::O_EXCL,
             Open::Append => base | flags::O_WRONLY | flags::O_CREAT | flags::O_APPEND,
             Open::Meta => base | flags::O_NONBLOCK,
+            #[cfg(target_os = "linux")]
+            Open::Entry => base | flags::O_PATH,
         }
     }
 
@@ -327,11 +333,7 @@ mod almide_fs_beneath_sys {
     /// and its fstat. macOS: fstatat(AT_SYMLINK_NOFOLLOW) on `dir`.
     #[cfg(target_os = "linux")]
     pub fn meta_at(dir: &Handle, name: &str) -> std::io::Result<super::FsScopedMeta> {
-        let c = cname(name)?;
-        let how = flags::O_PATH | flags::O_NOFOLLOW | flags::O_CLOEXEC | flags::O_LARGEFILE;
-        // SAFETY: as in `open_at`; O_PATH reads no mode argument.
-        let fd = owned(unsafe { openat(raw(dir), c.as_ptr(), how) })?;
-        std::fs::File::from(fd).metadata().map(super::FsScopedMeta::from)
+        std::fs::File::from(open_at(dir, name, Open::Entry)?).metadata().map(super::FsScopedMeta::from)
     }
 
     #[cfg(target_os = "macos")]
