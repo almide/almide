@@ -275,8 +275,8 @@ pub const HOST_OPS: &[HostOp] = &[
     wrapper("http", "start", "__call_start", "almide_rt_http___call_start", NET).result(),
     op("http", "__call_start", "almide_rt_http___call_start", NET).result(),
     // http.start_to (#5134): start, to given addresses.
-    wrapper("http", "start_to", "__call_start_to", "almide_rt_http___call_start_to", NET).result(),
-    op("http", "__call_start_to", "almide_rt_http___call_start_to", NET).result(),
+    wrapper("http", "start_to", "__start_call_to", "almide_rt_http___start_call_to", NET).result(),
+    op("http", "__start_call_to", "almide_rt_http___start_call_to", NET).result(),
     op("http", "poll", "almide_http_call_poll", NET),
     op("http", "read_new", "almide_http_call_read_new", NET),
     op("http", "wait", "almide_http_call_wait", NET).result(),
