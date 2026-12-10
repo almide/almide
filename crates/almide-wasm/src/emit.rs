@@ -59,6 +59,12 @@ pub fn emit_library_with_ops(
     emit_with_ops(ir, true)
 }
 
+fn advance(cur: &mut std::borrow::Cow<'_, IrProgram>, pass: impl FnOnce(&IrProgram) -> Option<IrProgram>) {
+    if let Some(p) = pass(cur) {
+        *cur = std::borrow::Cow::Owned(p);
+    }
+}
+
 fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collections::BTreeSet<i32>), EmitError> {
     // Transparent newtypes erase FIRST, so both passes read one tree
     // (#1423 stage 4: the html SafeHtml row).
@@ -68,62 +74,36 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     // #4354: a Region parameter of an `@export(wasm)` fn is lent from the
     // host's (base, len) first, so a fn that also returns one is wrapped next.
     let mut cur: std::borrow::Cow<'_, IrProgram> = std::borrow::Cow::Borrowed(ir);
-    if let Some(p) = crate::extern_region::lend_region_params(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
-    if let Some(p) = crate::extern_region::wrap_region_exports(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
-    if let Some(p) = crate::extern_region::split_region_params(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
-    if let Some(p) = crate::newtype::erase_transparent_aliases(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
-    if let Some(p) = front_desugar::desugar(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, crate::extern_region::lend_region_params);
+    advance(&mut cur, crate::extern_region::wrap_region_exports);
+    advance(&mut cur, crate::extern_region::split_region_params);
+    advance(&mut cur, crate::newtype::erase_transparent_aliases);
+    advance(&mut cur, front_desugar::desugar);
     // #4944: a checked reader's Option taken apart on the spot is read in
     // place (inline_calls/readers.rs), before arg_temps names the Option.
-    if let Some(p) = crate::inline_calls::inline_checked_readers(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, crate::inline_calls::inline_checked_readers);
     // #2750: a fn VALUE as a HOF callback becomes the literal lambda the
     // arms inline (eta.rs) — one HOF lowering, never a second call path.
-    if let Some(p) = eta::eta_expand_callbacks(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, eta::eta_expand_callbacks);
     // #5013: a `mut` fn called from a loop runs in the loop (mut_inline.rs);
     // elsewhere its scalar answer rides a module-level register, not a heap
     // tuple (scalar_answer.rs) — both before arg_temps names the tuple.
-    if let Some(p) = crate::mut_inline::inline_mut_loop_sites(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
-    if let Some(p) = crate::scalar_answer::answer_scalars_by_register(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, crate::mut_inline::inline_mut_loop_sites);
+    advance(&mut cur, crate::scalar_answer::answer_scalars_by_register);
     // #5021: a loop over two byte windows while they agree takes 8 steps at once.
-    if let Some(p) = crate::equal_run::prefix_equal_runs(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, crate::equal_run::prefix_equal_runs);
     // #2004: a call result consumed by a module op's argument gets an
     // owner — bound first, released by the frame's exit plan.
     cur = std::borrow::Cow::Owned(crate::arg_temps::bind_native_temporaries(cur.into_owned()));
     // #2577: accumulator recursion elimination — the rewrite the native leg
     // gets from TailCallOpt, from the same shared precondition check.
-    if let Some(p) = accumulate_binary_recursion(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, accumulate_binary_recursion);
     // #2980: small scalar fns inline at their call sites, bound rather
     // than substituted (inline_calls.rs) — the stdlib's own kernels too.
-    if let Some(p) = crate::inline_calls::inline_small_scalar_calls(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, crate::inline_calls::inline_small_scalar_calls);
     // #3003 stage 1 (ADR-0011 §D2a): pure scalar `fan` chunk maps become
     // exported per-chunk fns the host may run on separate instances.
-    if let Some(p) = crate::fan_par::route(&cur) {
-        cur = std::borrow::Cow::Owned(p);
-    }
+    advance(&mut cur, crate::fan_par::route);
     let ir: &IrProgram = &cur;
     // Witness sweeps (#2754) see the pass boundaries and which pass shipped
     // (no-ops unless a sweep collects).
