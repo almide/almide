@@ -30,10 +30,14 @@ spec)
         printf 'SKIP %s (--target wasm: declared // wasm:skip: %s)\n' "$2" "$reason"; return 0
       fi
       local flag=(); [ "$1" = wasm ] && [ -n "$(incomplete_flag test "$2")" ] && flag=(--allow-incomplete-verification)
-      local o; o=$(ALMIDE_REGION_TRAP_STALE=1 "$ALMIDE" test "$2" --target "$1" ${flag[@]+"${flag[@]}"} 2>&1) && return 0
+      local o code=0; o=$(ALMIDE_REGION_TRAP_STALE=1 "$ALMIDE" test "$2" --target "$1" ${flag[@]+"${flag[@]}"} 2>&1) || code=$?
+      [ "$code" -eq 0 ] && return 0
+      if [ "$1" = wasm ] && wasm_targets_skip "$2" "$code" "$o"; then
+        printf 'SKIP %s (--target wasm: declared off wasm by @targets)\n' "$2"; return 0
+      fi
       printf 'FAIL %s (--target %s):\n%s\n' "$2" "$1" "$o" | head -60; return 1
     }
-    export -f one wasm_skip_reason incomplete_flag; export ALMIDE INCOMPLETE_LEDGER
+    export -f one wasm_skip_reason wasm_targets_skip incomplete_flag; export ALMIDE INCOMPLETE_LEDGER
     for leg in rust wasm; do
       echo "== spec/ CI slice ($n test files) on $leg, ALMIDE_REGION_TRAP_STALE=1"
       xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" -I{} bash -c 'one "$@"' _ "$leg" {} < "$sel" || fail=1

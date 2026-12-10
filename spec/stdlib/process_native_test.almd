@@ -1,4 +1,3 @@
-// wasm:skip — process.current_exe is declared @targets(native)
 // process.current_exe (#5127): declared `@targets(native)` (a wasm module
 // has no executable file of its own), so this file runs on the native leg
 // only. output_bytes and spawn_detached run on both legs:

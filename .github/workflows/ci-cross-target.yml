@@ -141,7 +141,14 @@ jobs:
             # bare non-zero command (the first exit 5) would end the whole loop.
             rust_code=0; $ALMIDE test "$f" > /dev/null 2>&1 || rust_code=$?
             # C-462: a listed INCOMPLETE program carries the flag (scripts/lib/incomplete-verification.sh).
-            wasm_code=0; $ALMIDE test "$f" --target wasm $(incomplete_flag test "$f") > /dev/null 2>&1 || wasm_code=$?
+            wasm_code=0; wasm_out=$($ALMIDE test "$f" --target wasm $(incomplete_flag test "$f") 2>&1) || wasm_code=$?
+
+            # A file whose calls are declared off wasm (`@targets`, E081) has no
+            # second lane to compare: it must still pass natively.
+            if [ "$rust_code" -eq 0 ] && wasm_targets_skip "$f" "$wasm_code" "$wasm_out"; then
+              echo "SKIP $f (declared off wasm by @targets; native passes)"
+              rust_pass=$((rust_pass + 1)); selected=$((selected - 1)); continue
+            fi
 
             if [ "$rust_code" -eq 0 ]; then rust_pass=$((rust_pass + 1)); else rust_fail=$((rust_fail + 1)); fi
             if [ "$wasm_code" -eq 0 ]; then wasm_pass=$((wasm_pass + 1)); else wasm_fail=$((wasm_fail + 1)); fi
