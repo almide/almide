@@ -31158,7 +31158,16 @@ fn parse_range(s: String) -> Result[IpRange, String] = match string.split_once(s
 fn range_holds(r: IpRange, ip: IpAddr) -> Bool = {
   let it = match (r.addr, ip) {
     (V4(_, _, _, _), V6(_)) => canonical(ip),
-    (V6(_), V4(a, b, c, d)) => V6([0, 0, 0, 0, 0, 65535, a * 256 + b, c * 256 + d]),
+    (V6(_), V4(a, b, c, d)) => V6([
+      0,
+      0,
+      0,
+      0,
+      0,
+      65535,
+      a * 256 + b,
+      c * 256 + d
+    ]),
     _ => ip,
   }
   let bits = int.clamp(r.bits, 0, __width(r.addr))
@@ -31173,7 +31182,14 @@ fn range_to_string(r: IpRange) -> String = "${ip_to_string(r.addr)}/${r.bits}"
 @category
 fn canonical(ip: IpAddr) -> IpAddr = match ip {
   V4(a, b, c, d) => V4(a, b, c, d),
-  V6(gs) => if list.len(gs) == 8 and list.take(gs, 6) == [0, 0, 0, 0, 0, 65535] then {
+  V6(gs) => if list.len(gs) == 8 and list.take(gs, 6) == [
+    0,
+    0,
+    0,
+    0,
+    0,
+    65535
+  ] then {
     let hi = list.get(gs, 6) ?? 0
     let lo = list.get(gs, 7) ?? 0
     V4(hi / 256, hi % 256, lo / 256, lo % 256)
@@ -31187,13 +31203,12 @@ local fn __width(ip: IpAddr) -> Int = match ip {
 }
 
 
-local fn __prefix(t: String, width: Int) -> Int? =
-  if string.len(t) == 0 or string.len(t) > 3 or (string.len(t) > 1 and string.starts_with(t, "0")) then none
-  else if not (string.to_list(t) |> list.all((c) => string.contains("0123456789", c))) then none
-  else match int.parse(t) {
-    ok(n) => if n <= width then some(n) else none,
-    err(_) => none,
-  }
+
+
+local fn __prefix(t: String, width: Int) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= width and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
 
 
 
@@ -31207,7 +31222,12 @@ local fn __keep(v: Int, at: Int, width: Int, bits: Int) -> Int =
 
 
 local fn __masked(ip: IpAddr, bits: Int) -> IpAddr = match ip {
-  V4(a, b, c, d) => V4(__keep(a, 0, 8, bits), __keep(b, 8, 8, bits), __keep(c, 16, 8, bits), __keep(d, 24, 8, bits)),
+  V4(a, b, c, d) => V4(
+    __keep(a, 0, 8, bits),
+    __keep(b, 8, 8, bits),
+    __keep(c, 16, 8, bits),
+    __keep(d, 24, 8, bits),
+  ),
   V6(gs) => V6(list.range(0, list.len(gs)) |> list.map((i) => __keep(list.get(gs, i) ?? 0, i * 16, 16, bits))),
 }
 
@@ -31344,12 +31364,11 @@ local fn __udp(u: UdpSocket) -> Int = match u {
 }
 
 
-local fn __octet(t: String) -> Int? =
-  if string.len(t) == 0 or string.len(t) > 3 or (string.len(t) > 1 and string.starts_with(t, "0")) then none
-  else match int.parse(t) {
-    ok(n) => if n >= 0 and n <= 255 and string.to_list(t) |> list.all((c) => string.contains("0123456789", c)) then some(n) else none,
-    err(_) => none,
-  }
+
+local fn __octet(t: String) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= 255 and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
 
 local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   let parts = string.split(t, ".") |> list.map((p) => __octet(p))
@@ -31359,13 +31378,14 @@ local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   }
 }
 
+
+
 local fn __group(t: String) -> Int? =
   if string.len(t) == 0 or string.len(t) > 4 then none
-  else if string.to_list(string.to_lower(t)) |> list.all((c) => string.contains("0123456789abcdef", c)) then int.parse_radix(
-    t,
-    16,
-  )?
-  else none
+  else match int.parse_radix(t, 16) {
+    ok(n) => if n >= 0 and string.pad_start(int.to_hex(n), string.len(t), "0") == string.to_lower(t) then some(n) else none,
+    err(_) => none,
+  }
 
 
 
@@ -34029,7 +34049,14 @@ effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[Proc
 @ordered
 @targets(native, embedded)
 @category("Proc", "FS.write")
-effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(log, c.cmd, c.args, c.dir, c.stdin, c.timeout_ms)
+effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(
+  log,
+  c.cmd,
+  c.args,
+  c.dir,
+  c.stdin,
+  c.timeout_ms,
+)
 
 /// The path of the executable file this program runs from.
 @targets(native)
@@ -34268,7 +34295,10 @@ local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
 effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
   let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
   let n = bytes.get_i64_le(f, 16) ?? 0
-  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(f, 8) ?? 0) != 0))
+  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(
+    f,
+    8,
+  ) ?? 0) != 0))
 }
 
 @implements("process.__os_spawn_detached")
@@ -40879,10 +40909,11 @@ fn __et_char(c: String, n: Int) -> String = match n {
   _ => if __et_escaped(n) then "\\u{" + int.to_hex(n) + "}" else c,
 }
 
+
+
+
 @implements("string.__err_text")
-fn err_text_escape(s: String) -> String =
-  if string.to_list(s) |> list.any((c) => __et_escaped(string.to_codepoint(c) ?? 0)) then string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")
-  else s
+fn err_text_escape(s: String) -> String = string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")
 "#;
 pub const SRC_STRING_FIRST_LAST: &str = r#"
 
