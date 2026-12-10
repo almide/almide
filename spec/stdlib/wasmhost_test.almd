@@ -28,3 +28,10 @@ test "bytes that are not a guest do not start" {
   let started = wasmhost.run(bytes.from_string("not wasm"), wasmhost.GuestCommand {})
   assert(result.is_err(started))
 }
+
+test "run_with runs a guest whose policy opens no network" {
+  let policy = wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () }
+  let run = wasmhost.run_with(hex.decode(HELLO)!, wasmhost.GuestCommand { capture: 1024 }, policy)!
+  assert_eq(run.ended, wasmhost.Exited(3))
+  assert_eq(bytes.to_string_lossy(run.stdout), "hello from guest\n")
+}

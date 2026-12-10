@@ -44,6 +44,11 @@ fn novel_a_fresh_intrinsic_reaching_an_aborting_call_is_derived_unavailable() {
 /// fall behind the derivation.
 const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
     ("process.pid", "process", "let _ = process.pid()"),
+    (
+        "process.__os_spawn_detached",
+        "process",
+        "let _ = process.spawn_detached(process.ProcessCommand { cmd: \"/bin/true\", args: [] }, \"detached.log\")!",
+    ),
     ("unix.__os_shm_create", "unix", "let _ = unix.shm_create(4096)!"),
     ("wasmhost.__os_run", "wasmhost", "let _ = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!"),
     (
