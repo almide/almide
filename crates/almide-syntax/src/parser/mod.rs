@@ -188,12 +188,12 @@ impl Parser {
         let mut tokens = tokens;
         let mut inline: std::collections::HashMap<usize, Vec<(String, CommentSide)>> =
             std::collections::HashMap::new();
-        let mut kept = 0;
+        let mut kept: usize = 0;
         for i in 0..tokens.len() {
             let next_ty = tokens.get(i + 1).map(|t| t.token_type);
             if tokens[i].token_type == TokenType::Comment {
                 let own_line = matches!(
-                    kept.checked_sub(1).map(|k: usize| tokens[k].token_type),
+                    kept.checked_sub(1).map(|k| tokens[k].token_type),
                     None | Some(TokenType::Newline) | Some(TokenType::Comment)
                 );
                 let end_of_line = matches!(
