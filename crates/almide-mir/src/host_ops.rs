@@ -493,9 +493,10 @@ pub fn native_host_id(symbol: &str) -> Option<usize> {
 
 /// The modules whose surface reaches the host. Each one's `@intrinsic`s form
 /// the audited matrix; a stdlib module outside this list must be wholly pure
-/// (`crate::purity::PURE_MODULES` — the contract test checks the partition).
-pub const CAP_MODULES: &[&str] =
-    &["args", "datetime", "env", "ffi", "fs", "http", "io", "kv", "net", "process", "random", "testing", "unix", "uuid", "wasmhost", "zlib"];
+/// (`crate::purity::is_pure_module`). Read from the modules' own `// @module`
+/// lines (#5148): the ones with effects, and the pure ones that declare
+/// `host_calls`.
+pub use almide_lang::stdlib_info::HOST_CALL_MODULES as CAP_MODULES;
 
 /// The capability-module intrinsics that are NEITHER a host op NOR pure: they
 /// are refused by the lowering outright, so they never reach a certificate.

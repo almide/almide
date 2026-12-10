@@ -1,3 +1,5 @@
+// @module(description = "what a WebAssembly binary is, read without compiling it", effects = "pure")
+//
 // wasm — what a WebAssembly binary is, read without compiling it (#5125), in
 // pure Almide: whether it is a core module or a component, the names its
 // outermost layer imports and exports, and the type of every memory it

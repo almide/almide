@@ -50,18 +50,14 @@
 //! capabilities) — see `lower::is_higher_order`. Purity here is necessary, not
 //! sufficient; both gates must pass.
 
-/// Stdlib modules whose every function is a pure data transformation (reaches no
-/// host capability). A `<module>.<func>` call into one of these — when also
-/// first-order — lowers into the value-semantics subset with an empty (and
-/// therefore complete) capability witness. Kept SORTED for auditability; the
-/// drift gate re-derives the effectful set from `stdlib/*.almd` and fails if any
-/// name here ever declares an `effect fn`.
+/// The stdlib sources that are parts of a module (`float_parse` serves
+/// `float.parse`) and whose every function is a pure data transformation
+/// (reaches no host capability). A public module says so itself, with
+/// `effects = "pure"` on its `// @module` line; [`is_pure_module`] reads both.
+/// Kept SORTED for auditability; the drift gate re-derives the effectful set
+/// from `stdlib/*.almd` and fails if any name here ever declares an `effect fn`.
 pub const PURE_MODULES: &[&str] = &[
-    "base64",
     "base64_encode",
-    "bigint",
-    "bool",
-    "bytes",
     "bytes_append_multi",
     "bytes_array",
     "bytes_core",
@@ -77,14 +73,10 @@ pub const PURE_MODULES: &[&str] = &[
     "datetime_calendar",
     "datetime_format",
     "datetime_parse_iso",
-    "deque",
     "env_os",
     "fan_any",
     "fan_map",
     "ffi_bridge",
-    "float",
-    "float32",
-    "float64",
     "float64_convert",
     "float_bits",
     "float_convert",
@@ -95,22 +87,13 @@ pub const PURE_MODULES: &[&str] = &[
     "float_round",
     "float_saturating",
     "float_to_string",
-    "hash",
     "hash_impl",
-    "heap",
-    "hex",
     "hex_encode",
-    "html",
     "http_request",
     "http_response",
-    "int",
-    "int16",
     "int16_convert",
-    "int32",
     "int32_convert",
-    "int64",
     "int64_convert",
-    "int8",
     "int8_convert",
     "int_bitcount",
     "int_bits",
@@ -123,12 +106,10 @@ pub const PURE_MODULES: &[&str] = &[
     "int_to_float",
     "int_to_string",
     "int_wrap",
-    "json",
     "json_ctor",
     "json_get_typed",
     "json_parse",
     "json_path",
-    "list",
     "list_anyall",
     "list_chunk",
     "list_concat",
@@ -192,7 +173,6 @@ pub const PURE_MODULES: &[&str] = &[
     "list_uniqueby",
     "list_whilep",
     "list_zipwith",
-    "map",
     "map_core",
     "map_fold_hacc",
     "map_hobj",
@@ -206,7 +186,6 @@ pub const PURE_MODULES: &[&str] = &[
     "map_to_string",
     "map_typechange",
     "map_vkey",
-    "math",
     "math_atan",
     "math_exp",
     "math_float",
@@ -216,13 +195,11 @@ pub const PURE_MODULES: &[&str] = &[
     "math_log",
     "math_tanh",
     "math_trig",
-    "matrix",
     "matrix_arith",
     "matrix_core",
     "matrix_ext",
     "matrix_fused",
     "matrix_shape",
-    "option",
     "option_collect",
     "option_collect_map",
     "option_map",
@@ -238,21 +215,15 @@ pub const PURE_MODULES: &[&str] = &[
     "option_to_string_oi",
     "option_to_string_s",
     "option_unwrap_or_str",
-    "path",
-    "regex",
     "regex_engine",
-    "result",
     "result_collect",
     "result_core",
     "result_map",
     "result_to_string",
-    "secret",
-    "set",
     "set_core",
     "set_str",
     "set_to_string",
     "set_to_string_s",
-    "string",
     "string_byte_slice",
     "string_capitalize",
     "string_chars",
@@ -283,28 +254,29 @@ pub const PURE_MODULES: &[&str] = &[
     "string_to_upper",
     "string_trim",
     "testing_assert",
-    "toml",
-    "uint16",
     "uint16_convert",
-    "uint32",
     "uint32_convert",
-    "uint64",
     "uint64_convert",
-    "uint8",
     "uint8_convert",
-    "url",
-    "value",
     "value_core",
     "value_utils",
-    "wasm",
     "zlib_inflate",
 ];
 
+/// Is every function of the stdlib module or module part `module` a pure data
+/// transformation? A first-order `<module>.<func>` call into one lowers into
+/// the value-semantics subset with an empty (and therefore complete)
+/// capability witness. `prim` is the floor the bodies are written over: its
+/// ops are not calls this predicate answers for.
+pub fn is_pure_module(module: &str) -> bool {
+    module != "prim" && (almide_lang::stdlib_info::PURE_MODULES.contains(&module) || PURE_MODULES.contains(&module))
+}
+
 /// Is `module` a provably-pure stdlib data module (reaches no host capability)?
-/// A module in `PURE_MODULES` is admitted whole; any other module's `func` is
+/// A pure module ([`is_pure_module`]) is admitted whole; any other module's `func` is
 /// admitted when its declarations derive it host-free (see the module doc).
 pub fn is_pure(module: &str, func: &str) -> bool {
-    PURE_MODULES.contains(&module)
+    is_pure_module(module)
         || is_pure_fn_in_impure_module(module, func)
         // A runtime-backed type's declared repr (#4204), derived from its row.
         || almide_lang::stdlib_info::is_runtime_backed_repr(module, func)

@@ -1,3 +1,17 @@
+// @module(description = "HTTP client", effects = "effect fns Net.fetch")
+// The crates the runtime module (and `sse`, whose streaming transport it is)
+// is written against. rustls from 0.23.43: the hybrid key exchange group
+// (almide-rt-core's http_kx_core.rs) is written against its
+// `hybrid_component` hooks. libcrux-ml-kem is that group's ML-KEM-768, pure
+// Rust, so the set still asks a build machine for nothing beyond what ring
+// already does.
+// @crate rustls = { version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+// @crate webpki-roots = "0.26"
+// @crate rustls-native-certs = "0.8"
+// @crate libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
+// The network. `http`'s plain fns are request/response builders and the
+// router — values, not traffic; `http.serve` declares `Net.listen`.
+//
 // http — bundled-Almide stdlib module.
 //
 // `HttpRequest` / `HttpResponse` are nominal types backed by Rust structs in

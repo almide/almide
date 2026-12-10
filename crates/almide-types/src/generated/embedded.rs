@@ -8,6 +8,8 @@ pub const SRC_ARGS: &str = r#"
 
 
 
+
+
 import env
 
 /// True on --name before `--`; a one-letter name also matches -name. No short form is derived. Err on a dash-written or empty name.
@@ -202,6 +204,8 @@ pub const SRC_BASE64: &str = r#"
 
 
 
+
+
 /// Standard base64 with + / and = padding.
 @intrinsic("almide_rt_base64_encode")
 fn encode(b: Bytes) -> String = _
@@ -382,6 +386,8 @@ fn base64_decode(s: String) -> Result[Bytes, String] = __b64d_decode(s, 43, 47)
 fn base64_decode_url(s: String) -> Result[Bytes, String] = __b64d_decode(s, 45, 95)
 "#;
 pub const SRC_BIGINT: &str = r#"
+
+
 
 
 
@@ -969,6 +975,8 @@ pub const SRC_BOOL: &str = r#"
 
 
 
+
+
 /// "true" or "false"; bool.parse reads it back.
 @scalar_text
 fn to_string(b: Bool) -> String = if b then "true" else "false"
@@ -985,6 +993,8 @@ fn compare(a: Bool, b: Bool) -> Int = if a == b then 0
 else if b then -1 else 1
 "#;
 pub const SRC_BYTES: &str = r#"
+
+
 
 
 
@@ -4587,6 +4597,9 @@ pub const SRC_DATETIME: &str = r#"
 
 
 
+
+
+
 /// ts + n * 86400; no DST or calendar logic.
 @intrinsic("almide_rt_datetime_add_days")
 fn add_days(ts: Int, n: Int) -> Int = _
@@ -5069,6 +5082,8 @@ pub const SRC_DEQUE: &str = r#"
 
 
 
+
+
 /// A double-ended queue, front to back.
 mod type Deque[A] = { front: List[A], back: List[A] }
 
@@ -5350,7 +5365,10 @@ fn sum[A: Numeric](d: Deque[A]) -> A = A.__sum(to_list(d))
 /// Product of the elements; 1 when empty; integers wrap on overflow.
 fn product[A: Numeric](d: Deque[A]) -> A = A.__product(to_list(d))
 "#;
-pub const SRC_ENV: &str = r#"import secret
+pub const SRC_ENV: &str = r#"
+
+
+import secret
 
 /// Program arguments, argv[0] excluded.
 @intrinsic("almide_rt_env_args")
@@ -5903,6 +5921,13 @@ pub const SRC_FFI: &str = r#"
 
 
 
+
+
+
+
+
+
+
 /// A view of memory: base, length, permission and owner (ADR-0031 D1). The
 /// view starts `off` bytes past `base`: 0 for every mint, the slice's offset
 /// for `slice`, so narrowing a region needs no address arithmetic.
@@ -6092,6 +6117,8 @@ fn ffi_store(base: Handle, off: Int, b: Bytes) -> Unit = {
 }
 "#;
 pub const SRC_FLOAT: &str = r#"
+
+
 
 
 
@@ -6334,7 +6361,8 @@ local fn double_from(l: List[Int], i: Int, carry: Int, acc: List[Int]) -> List[I
 
 local fn pad9(s: String) -> String = if string.len(s) >= 9 then s else pad9("0" + s)
 "#;
-pub const SRC_FLOAT32: &str = r#"/// Shortest f32 round-trip digits, no exponent; 0.1 stays 0.1, 2.0 keeps .0.
+pub const SRC_FLOAT32: &str = r#"
+/// Shortest f32 round-trip digits, no exponent; 0.1 stays 0.1, 2.0 keeps .0.
 @intrinsic("almide_rt_float32_to_string")
 fn to_string(x: Float32) -> String = _
 
@@ -6493,7 +6521,8 @@ fn __product(xs: List[Float32]) -> Float32 = {
   list.fold(xs, one, (a, b) => a * b)
 }
 "#;
-pub const SRC_FLOAT64: &str = r#"/// Nearest Float32; overflow becomes infinity.
+pub const SRC_FLOAT64: &str = r#"
+/// Nearest Float32; overflow becomes infinity.
 fn __raw_to_float32(x: Float64) -> Float32 = float.__raw_to_float32(float.__from_float64(x))
 
 /// Plain decimal, never an exponent; 2.0 keeps .0.
@@ -7759,6 +7788,8 @@ fn float_to_fixed(x: Float, nd: Int) -> String = {
 }
 "#;
 pub const SRC_FS: &str = r#"
+
+
 
 
 
@@ -9650,6 +9681,8 @@ pub const SRC_HASH: &str = r#"
 
 
 
+
+
 import secret
 
 /// 32-bit FNV-1a of b, in 0..4294967295.
@@ -10226,6 +10259,8 @@ pub const SRC_HEAP: &str = r#"
 
 
 
+
+
 /// A priority queue; the least element by its order comes out first.
 mod type Heap[A] = { slots: List[(A, Int)], next: Int, cmp: (A, A) -> Int }
 
@@ -10443,6 +10478,8 @@ pub const SRC_HEX: &str = r#"
 
 
 
+
+
 /// Lowercase hex, two chars per byte.
 @intrinsic("almide_rt_hex_encode")
 fn encode(b: Bytes) -> String = _
@@ -10528,6 +10565,8 @@ fn hex_decode(s: String) -> Result[Bytes, String] = {
 }
 "#;
 pub const SRC_HTML: &str = r##"
+
+
 
 
 
@@ -10701,6 +10740,20 @@ fn __safe_html_media_type(h: SafeHtml) -> String = "text/html; charset=utf-8"
 fn __safe_html_to_bytes(h: SafeHtml) -> Bytes = bytes.from_string(to_string(h))
 "##;
 pub const SRC_HTTP: &str = r##"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -12508,6 +12561,8 @@ pub const SRC_INT: &str = r#"
 
 
 
+
+
 /// Decimal digits, with - when negative.
 @intrinsic("almide_rt_int_to_string")
 @scalar_text
@@ -13006,7 +13061,8 @@ fn __sum(xs: List[Int]) -> Int = list.__sum_int(xs)
 
 fn __product(xs: List[Int]) -> Int = list.__product_int(xs)
 "#;
-pub const SRC_INT16: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT16: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int16) -> String = int.to_string(int.__from_int16(x))
 
 
@@ -13218,7 +13274,8 @@ fn int16_to_string(x: Int16) -> String = {
   int.to_string(i)
 }
 "#;
-pub const SRC_INT32: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT32: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int32) -> String = int.to_string(int.__from_int32(x))
 
 
@@ -13430,7 +13487,8 @@ fn int32_to_string(x: Int32) -> String = {
   int.to_string(i)
 }
 "#;
-pub const SRC_INT64: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT64: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int64) -> String = int.to_string(int.__from_int64(x))
 
 
@@ -13628,7 +13686,8 @@ fn int64_to_string(x: Int64) -> String = {
   int.to_string(v)
 }
 "#;
-pub const SRC_INT8: &str = r#"/// Decimal digits, with - when negative.
+pub const SRC_INT8: &str = r#"
+/// Decimal digits, with - when negative.
 fn to_string(x: Int8) -> String = int.to_string(int.__from_int8(x))
 
 
@@ -14342,6 +14401,8 @@ pub const SRC_IO: &str = r#"
 
 
 
+
+
 /// The standard input stream; a Read handle.
 mod type Stdin: Read = Int
 
@@ -14618,6 +14679,8 @@ fn io_write_stderr(data: Bytes) -> Unit = {
 }
 "#;
 pub const SRC_JSON: &str = r#"
+
+
 
 
 
@@ -16020,6 +16083,10 @@ pub const SRC_KV: &str = r#"
 
 
 
+
+
+
+
 /// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
 type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
 
@@ -16304,6 +16371,8 @@ effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, Str
 )
 "#;
 pub const SRC_LIST: &str = r#"
+
+
 
 
 
@@ -22456,6 +22525,8 @@ pub const SRC_MAP: &str = r#"
 
 
 
+
+
 /// An empty Map[K, V].
 @intrinsic("almide_rt_map_new")
 fn new[K, V]() -> Map[K, V] = _
@@ -26281,7 +26352,8 @@ fn set_insert_srec(s: Set[String], x: Value) -> Set[String] = set.insert(s, __sr
 
 fn set_contains_srec(s: Set[String], x: Value) -> Bool = set.contains(s, __srec_key(x))
 "#;
-pub const SRC_MATH: &str = r#"/// Arctangent in radians, within -pi/2..pi/2.
+pub const SRC_MATH: &str = r#"
+/// Arctangent in radians, within -pi/2..pi/2.
 @intrinsic("almide_rt_math_atan")
 fn atan(x: Float) -> Float = _
 
@@ -28668,6 +28740,8 @@ pub const SRC_MATRIX: &str = r#"
 
 
 
+
+
 /// rows x cols of 0.0; negatives clamp to 0.
 @intrinsic("almide_rt_matrix_zeros")
 fn zeros(rows: Int, cols: Int) -> Matrix = _
@@ -30052,6 +30126,12 @@ pub const SRC_NET: &str = r#"
 
 
 
+
+
+
+
+
+
 /// A connected TCP stream; Read, Write and Close.
 mod type TcpStream: Read, Write, Close = Int
 
@@ -30712,6 +30792,8 @@ effect fn __net_lookup_host_impl(host: String) -> Result[List[String], String] =
 }
 "#;
 pub const SRC_OPTION: &str = r#"
+
+
 
 
 
@@ -32156,6 +32238,10 @@ pub const SRC_PATH: &str = r#"
 
 
 
+
+
+
+
 local fn stays_inside(s: String) -> Bool = {
   let segs = string.split(string.replace(s, "\\", "/"), "/")
   let first = list.first(segs) ?? ""
@@ -32307,6 +32393,11 @@ fn with_extension(path: String, ext: String) -> String = {
 }
 "#;
 pub const SRC_PRIM: &str = r#"
+
+
+
+
+
 
 
 
@@ -32951,6 +33042,10 @@ pub const SRC_PROCESS: &str = r#"
 
 
 
+
+
+
+
 /// Exit code plus captured stdout and stderr; code -1 if a signal ended the child.
 type ProcessStatus = { code: Int, stdout: String, stderr: String }
 
@@ -33344,6 +33439,8 @@ pub const SRC_RANDOM: &str = r#"
 
 
 
+
+
 /// Random Int in [min, max]; min if max <= min. Not for secrets: use random.bytes.
 @intrinsic("almide_rt_random_int")
 effect fn int(min: Int, max: Int) -> Int = _
@@ -33662,6 +33759,8 @@ fn random_shuffle_pair(xs: List[(String, String)]) -> List[(String, String)] = {
 }
 "#;
 pub const SRC_REGEX: &str = r#"
+
+
 
 
 
@@ -36306,6 +36405,8 @@ pub const SRC_RESULT: &str = r#"
 
 
 
+
+
 /// ok(f(v)) for ok(v); err passes through.
 @intrinsic("almide_rt_result_map")
 @consume(r)
@@ -37487,6 +37588,8 @@ pub const SRC_SECRET: &str = r#"
 
 
 
+
+
 /// A value that prints as `Secret(***)` everywhere; `secret.reveal` reads it.
 mod type Secret[A] = { hidden: A }
 
@@ -37502,6 +37605,8 @@ fn reveal[A](s: Secret[A]) -> A = s.hidden
 mod fn Secret.repr[A](s: Secret[A]) -> String = "Secret(***)"
 "#;
 pub const SRC_SET: &str = r#"
+
+
 
 
 
@@ -39034,6 +39139,8 @@ fn set_to_string_s(s: Set[String]) -> String = {
 }
 "#;
 pub const SRC_STRING: &str = r#"
+
+
 
 
 
@@ -41972,6 +42079,11 @@ pub const SRC_TESTING: &str = r#"
 
 
 
+
+
+
+
+
 /// Fails unless f, run alone in a child, aborts with text containing expected.
 @category
 @halts
@@ -42172,6 +42284,8 @@ fn testing_assert_err_sc(r: Result[Int, String]) -> Unit = {
 }
 "#;
 pub const SRC_TOML: &str = r#"
+
+
 
 
 
@@ -43185,7 +43299,8 @@ fn __tm_number(b: Bytes, p: Int, end: Int) -> Result[(Value, Int), String] = {
   }
 }
 "#;
-pub const SRC_UINT16: &str = r#"/// Decimal digits; never a sign.
+pub const SRC_UINT16: &str = r#"
+/// Decimal digits; never a sign.
 fn to_string(x: UInt16) -> String = int.to_string(int.__from_uint16(x))
 
 
@@ -43376,7 +43491,8 @@ pub const SRC_UINT16_CONVERT: &str = r#"fn uint16_to_string(x: UInt16) -> String
   int.to_string(i)
 }
 "#;
-pub const SRC_UINT32: &str = r#"/// Decimal digits; never a sign.
+pub const SRC_UINT32: &str = r#"
+/// Decimal digits; never a sign.
 fn to_string(x: UInt32) -> String = int.to_string(int.__from_uint32(x))
 
 
@@ -43568,6 +43684,8 @@ pub const SRC_UINT32_CONVERT: &str = r#"fn uint32_to_string(x: UInt32) -> String
 }
 "#;
 pub const SRC_UINT64: &str = r#"
+
+
 
 /// Float32 value; may round when x > 2^24.
 fn __raw_to_float32(x: UInt64) -> Float32 =
@@ -43889,7 +44007,8 @@ fn int_from_uint64_saturating(x: UInt64) -> Int = {
   if i >= 0 then i else 9223372036854775807
 }
 "#;
-pub const SRC_UINT8: &str = r#"/// Decimal digits; never a sign.
+pub const SRC_UINT8: &str = r#"
+/// Decimal digits; never a sign.
 fn to_string(x: UInt8) -> String = int.to_string(int.__from_uint8(x))
 
 
@@ -44075,6 +44194,11 @@ pub const SRC_UINT8_CONVERT: &str = r#"fn uint8_to_string(x: UInt8) -> String = 
 }
 "#;
 pub const SRC_UNIX: &str = r#"
+
+
+
+
+
 
 
 
@@ -44337,6 +44461,8 @@ effect fn __unix_impl_shm_read_impl(fd: Int, offset: Int, len: Int) -> Result[By
 )
 "#;
 pub const SRC_URL: &str = r##"
+
+
 
 
 
@@ -44839,6 +44965,10 @@ pub const SRC_UUID: &str = r#"
 
 
 
+
+
+
+
 import hex
 import random
 
@@ -44966,7 +45096,8 @@ fn uuid_v7_stamp(ms: Int) -> Int = {
   next
 }
 "#;
-pub const SRC_VALUE: &str = r#"/// Wraps xs as an Array Value.
+pub const SRC_VALUE: &str = r#"
+/// Wraps xs as an Array Value.
 @intrinsic("almide_rt_value_array")
 @reuse(xs)
 @value_op("make", "array")
@@ -47122,6 +47253,8 @@ pub const SRC_WASM: &str = r#"
 
 
 
+
+
 /// One memory a binary defines: 64-bit or 32-bit, shared or not, its least and greatest size in pages.
 type WasmMemory = { memory64: Bool, shared: Bool, min: Int, max: Int? }
 
@@ -47610,6 +47743,30 @@ pub const SRC_WASMHOST: &str = r#"
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import fs
 
 /// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
@@ -47990,6 +48147,12 @@ effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: L
 }
 "#;
 pub const SRC_ZLIB: &str = r#"
+
+
+
+
+
+
 
 
 

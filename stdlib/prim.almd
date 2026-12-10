@@ -1,3 +1,8 @@
+// @module(description = "primitive memory and file-descriptor operations", effects = "pure", registry = "bundled")
+// The primitive floor is stdlib-internal (E085 outside it); its host ops
+// are classified at the public function that wraps them, so a stdlib
+// body over the floor does not charge its callers twice.
+//
 // prim — the PRIMITIVE FLOOR: raw memory access + the fd_write host call, the
 // minimal trusted surface the self-hosted runtime (print/string/list/…) is written
 // over. The bodies are v1 MIR PRIMITIVE OPS — never hand-written wasm. This is the

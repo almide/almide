@@ -568,10 +568,10 @@ Tests: `tests/review_rulings_test.rs` (`a_parent_name_is_refused_even_when_every
 | — | `KV` | `kv`: every operation on a store (`get`, `set`, `delete`, `take`, `update` and their `_secret` twins, and `incr`). Naming a store (`kv.store`, `kv.secrets`, the `_with_limits` forms, `kv.limits`) carries none. No parent grants it: a store outlives the request that wrote it (ADR-0040) |
 | — | `Wasm` | `wasmhost.run`: running a WebAssembly guest (ADR-0043). No parent grants it, and it grants nothing else: a guest reaches what its command opens to it |
 
-A module's row in `STDLIB_MODULE_EFFECTS` (`crates/almide-ir/src/effect.rs`)
+The `effects` of a module's `// @module` line in `stdlib/<module>.almd`
 is its default; a function whose operation differs declares its own leaves on
-its declaration, `@category("FS.write")`. The gate beside the table refuses a
-stdlib module with no row, an `@intrinsic` whose runtime symbol classifies
+its declaration, `@category("FS.write")`. The build refuses a module line
+with no `effects`, and the gate in `crates/almide-ir/src/effect.rs` an `@intrinsic` whose runtime symbol classifies
 unlike the function that declares it (#3246), a `@category` naming no leaf,
 and an `effect fn` of a classified module with no category.
 
