@@ -30,3 +30,4 @@ action actions/download-artifact  artifacts this run's own jobs uploaded; no exe
 action Swatinem/rust-cache  cache entries this repository's own runs saved; no executable from outside the repository
 action dtolnay/rust-toolchain  runs the runner's rustup for an exact toolchain (gated by action_supply `versions`); rustup checks every component against the sha256 in that release's channel manifest from static.rust-lang.org — bounded by the Rust release infrastructure, not by a digest stated here
 action actions/attest-build-provenance  no executable; signs through Sigstore (Fulcio / Rekor) and the GitHub attestations API
+3dc677006555b355ea2da5e82602065a161d5e83eaefd3f759afa00b96e83212  https://github.com/WebAssembly/binaryen/releases/download/version_117/binaryen-version_117-x86_64-linux.tar.gz
