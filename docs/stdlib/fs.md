@@ -567,9 +567,15 @@ effect fn main() -> Unit = {
 true
 ```
 
-### `fs.stat(path: String) -> Result[{size: Int, is_dir: Bool, is_file: Bool, modified: Int}, String]`
+### `fs.stat(path: String) -> Result[FileStat, String]`
 
-Get file metadata: size, type, and modification time
+Get file metadata: its size, its kind, its modification time in Unix
+seconds (`modified`), and (#5133) what names the file and when it changed to
+the nanosecond: `device` and `inode` (0 where the platform has none),
+`modified_ns` (the content's last change) and `changed_ns` (the metadata's
+last change, 0 where the platform has none). A file rewritten in the same
+second has a later `modified_ns`; another file renamed over the path has
+another `inode`.
 
 ```almd check
 import fs
@@ -577,8 +583,8 @@ import fs
 effect fn main() -> Unit = {
   let dir = fs.create_temp_dir("fs-doc-")!
   fs.write_text("${dir}/file.txt", "hello")!
-  let info = fs.stat("${dir}/file.txt")! // {size, is_dir, is_file, modified}
-  println("${info.size} ${info.is_dir} ${info.is_file} ${info.modified > 0}")
+  let info = fs.stat("${dir}/file.txt")!
+  println("${info.size} ${info.is_dir} ${info.is_file} ${info.modified > 0} ${info.modified_ns > 0}")
   fs.remove_all(dir)!
 }
 ```
@@ -780,7 +786,7 @@ effect fs.remove_all(path: String) -> Unit
 // @since 0.5.0 or earlier
 effect fs.temp_dir() -> String
 
-// Size, kind and mtime; err if missing.
+// Size, kind, times and identity; err if missing.
 // @since 0.5.0 or earlier
 effect fs.stat(path: String) -> FileStat
 
@@ -840,9 +846,9 @@ effect fs.root_remove(root: FsRoot, path: String) -> Unit
 ## Type index (1 types)
 
 ```
-// Path metadata; modified is Unix seconds.
+// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
 // @since 0.15.0 or earlier
-type fs.FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+type fs.FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

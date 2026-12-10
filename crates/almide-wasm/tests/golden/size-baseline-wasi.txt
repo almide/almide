@@ -288,7 +288,7 @@
 12303	spec/wasm_cross/fold_init_rebinds_source.almd
 2045	spec/wasm_cross/for_in_forms.almd
 3865	spec/wasm_cross/for_in_list_value_semantics.almd
-16248	spec/wasm_cross/fs_append_bytes_true_append.almd
+16332	spec/wasm_cross/fs_append_bytes_true_append.almd
 27777	spec/wasm_cross/fs_call_head_family.almd
 24217	spec/wasm_cross/fs_composition_family.almd
 8807	spec/wasm_cross/fs_error_path_escape.almd
@@ -296,7 +296,7 @@
 18049	spec/wasm_cross/fs_fallible_walker_call_head.almd
 17029	spec/wasm_cross/fs_glob_segments.almd
 14259	spec/wasm_cross/fs_list_dir_multipass.almd
-17149	spec/wasm_cross/fs_metadata_family.almd
+17356	spec/wasm_cross/fs_metadata_family.almd
 9883	spec/wasm_cross/fs_preopen_resolve.almd
 14523	spec/wasm_cross/fs_read_bytes_raw_call_head.almd
 17105	spec/wasm_cross/fs_read_directory_errno.almd

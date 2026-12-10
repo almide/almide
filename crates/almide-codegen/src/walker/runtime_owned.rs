@@ -53,7 +53,7 @@ const TABLE: &[RuntimeOwned] = &[
     RuntimeOwned { almd: "HttpRequest", rust: "AlmideHttpRequest", module: "http", twin: None },
     RuntimeOwned { almd: "HttpResponse", rust: "AlmideHttpResponse", module: "http", twin: None },
     RuntimeOwned { almd: "HttpCall", rust: "AlmideHttpCall", module: "http", twin: None },
-    RuntimeOwned { almd: "FileStat", rust: "AlmideFileStat", module: "fs", twin: Some(TwinShape::Record(&["size", "is_dir", "is_file", "modified"])) },
+    RuntimeOwned { almd: "FileStat", rust: "AlmideFileStat", module: "fs", twin: Some(TwinShape::Record(&["size", "is_dir", "is_file", "modified", "device", "inode", "modified_ns", "changed_ns"])) },
     RuntimeOwned { almd: "ProcessStatus", rust: "AlmideProcessStatus", module: "process", twin: Some(TwinShape::Record(&["code", "stdout", "stderr"])) },
 ];
 

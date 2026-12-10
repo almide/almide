@@ -294,14 +294,15 @@ fn fs_copy_or_rename(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
 fn fs_stat(op: i32, a: &str) -> (i64, Vec<u8>) {
     match sfs::metadata(a) {
         Ok(m) => {
-            let modified = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let mut buf = Vec::with_capacity(32);
-            for v in [m.len() as i64, i64::from(m.is_dir()), i64::from(m.is_file()), modified] {
+            let since = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            let modified = since.map(|d| d.as_secs() as i64).unwrap_or(0);
+            let modified_ns = since.map(|d| d.as_nanos() as i64).unwrap_or(0);
+            // #5133: identity and the metadata's change time, native's
+            // (runtime/rs/src/fs.rs almide_rt_fs_stat); 0 where none.
+            let (device, inode) = m.identity();
+            let (device, inode, changed_ns) = (device as i64, inode as i64, m.changed_ns());
+            let mut buf = Vec::with_capacity(64);
+            for v in [m.len() as i64, i64::from(m.is_dir()), i64::from(m.is_file()), modified, device, inode, modified_ns, changed_ns] {
                 buf.extend_from_slice(&v.to_le_bytes());
             }
             (pack(0, buf.len()), buf)

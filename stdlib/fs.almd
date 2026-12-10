@@ -11,8 +11,8 @@
 // owned form directly so no special-case stripping is needed.
 import env
 
-/// Path metadata; modified is Unix seconds.
-type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+/// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
+type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 
 // The whole-file readers (read_text / read_bytes / read_lines and
 // their _if_exists twins) read a REGULAR file of at most
@@ -228,7 +228,7 @@ effect fn remove_all(path: String) -> Result[Unit, String] = _
 @category("Env.read")
 effect fn temp_dir() -> String = _
 
-/// Size, kind and mtime; err if missing.
+/// Size, kind, times and identity; err if missing.
 @intrinsic("almide_rt_fs_stat")
 @fs_path(path)
 effect fn stat(path: String) -> Result[FileStat, String] = _

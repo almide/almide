@@ -63,7 +63,7 @@ pub fn almide_rt_fs___root_remove(at: &str) -> Result<(), AlmideString> { let (d
 fn fs_q(s: &str) -> String { almide_rt_errtext_quote(s) }
 
 // The runtime-side twin of stdlib/fs.almd's `type FileStat = { size, is_dir,
-// is_file, modified }`: the bundled decl types the surface at check time, this
+// is_file, modified, device, inode, modified_ns, changed_ns }` (#5133): the bundled decl types the surface at check time, this
 // struct is the value at run time. The emitter spells the type under this
 // reserved name and skips the bundled decl (walker/runtime_owned.rs, #1821), so
 // a user's own `type FileStat` keeps the bare spelling. The repr the emitted
@@ -74,12 +74,17 @@ pub struct AlmideFileStat {
     pub is_dir: bool,
     pub is_file: bool,
     pub modified: i64,
+    pub device: i64,
+    pub inode: i64,
+    pub modified_ns: i64,
+    pub changed_ns: i64,
 }
 impl AlmideRepr for AlmideFileStat {
     fn almide_repr(&self) -> String {
         format!(
-            "FileStat {{ size: {}, is_dir: {}, is_file: {}, modified: {} }}",
-            self.size.almide_repr(), self.is_dir.almide_repr(), self.is_file.almide_repr(), self.modified.almide_repr()
+            "FileStat {{ size: {}, is_dir: {}, is_file: {}, modified: {}, device: {}, inode: {}, modified_ns: {}, changed_ns: {} }}",
+            self.size.almide_repr(), self.is_dir.almide_repr(), self.is_file.almide_repr(), self.modified.almide_repr(),
+            self.device.almide_repr(), self.inode.almide_repr(), self.modified_ns.almide_repr(), self.changed_ns.almide_repr()
         )
     }
 }
@@ -515,10 +520,19 @@ pub fn almide_rt_fs_stat(path: &str) -> Result<AlmideFileStat, AlmideString> {
         let size = meta.len() as i64;
         let is_dir = meta.is_dir();
         let is_file = meta.is_file();
-        let modified = meta.modified().ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64).unwrap_or(0);
-        Ok(AlmideFileStat { size, is_dir, is_file, modified })
+        let since = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        let modified = since.map(|d| d.as_secs() as i64).unwrap_or(0);
+        let modified_ns = since.map(|d| d.as_nanos() as i64).unwrap_or(0);
+        // #5133: the file's identity and its metadata's change time, where the
+        // platform has them (0 elsewhere).
+        #[cfg(unix)]
+        let (device, inode, changed_ns) = {
+            use std::os::unix::fs::MetadataExt as _;
+            (meta.dev() as i64, meta.ino() as i64, meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()))
+        };
+        #[cfg(not(unix))]
+        let (device, inode, changed_ns) = (0i64, 0i64, 0i64);
+        Ok(AlmideFileStat { size, is_dir, is_file, modified, device, inode, modified_ns, changed_ns })
     })();
     __almide_r.map_err(Into::into)
 }

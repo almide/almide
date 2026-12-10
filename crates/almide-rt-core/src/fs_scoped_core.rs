@@ -722,19 +722,22 @@ pub struct FsScopedMeta {
     /// Device and inode (Windows: volume serial and file index, filled by
     /// `meta_at`; (0, 0) where the platform does not say).
     identity: (u64, u64),
+    /// The metadata's last change (ctime) in Unix nanoseconds, 0 where the
+    /// platform does not say (#5133).
+    changed_ns: i64,
 }
 
 impl FsScopedMeta {
     /// From a `st_mode` (its S_IFMT bits), a size, a modification time and
-    /// the device and inode.
-    pub fn from_mode(mode: u32, len: u64, modified: Option<std::time::SystemTime>, identity: (u64, u64)) -> Self {
+    /// the device and inode, and the change time in nanoseconds.
+    pub fn from_mode(mode: u32, len: u64, modified: Option<std::time::SystemTime>, identity: (u64, u64), changed_ns: i64) -> Self {
         let kind = match mode & 0o170000 {
             0o100000 => 1,
             0o040000 => 2,
             0o120000 => 3,
             _ => 0,
         };
-        FsScopedMeta { len, kind, modified, identity }
+        FsScopedMeta { len, kind, modified, identity, changed_ns }
     }
     pub fn len(&self) -> u64 {
         self.len
@@ -758,6 +761,10 @@ impl FsScopedMeta {
     pub fn identity(&self) -> (u64, u64) {
         self.identity
     }
+    /// The metadata's last change in Unix nanoseconds (0 where none).
+    pub fn changed_ns(&self) -> i64 {
+        self.changed_ns
+    }
 }
 
 impl From<std::fs::Metadata> for FsScopedMeta {
@@ -768,7 +775,13 @@ impl From<std::fs::Metadata> for FsScopedMeta {
         let identity = (std::os::unix::fs::MetadataExt::dev(&m), std::os::unix::fs::MetadataExt::ino(&m));
         #[cfg(not(unix))]
         let identity = (0, 0);
-        FsScopedMeta { len: m.len(), kind, modified: m.modified().ok(), identity }
+        #[cfg(unix)]
+        let changed_ns = std::os::unix::fs::MetadataExt::ctime(&m)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(std::os::unix::fs::MetadataExt::ctime_nsec(&m));
+        #[cfg(not(unix))]
+        let changed_ns = 0;
+        FsScopedMeta { len: m.len(), kind, modified: m.modified().ok(), identity, changed_ns }
     }
 }
 

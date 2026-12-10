@@ -897,12 +897,17 @@
     (if (local.get $e)
       (then (return (call $fail_e (local.get $op) (local.get $a) (local.get $al) (i32.const 0) (i32.const 0)
                                   (i32.const 0) (local.get $e)))))
-    (local.set $o (call $alloc (i32.const 32)))
+    (local.set $o (call $alloc (i32.const 64)))
     (i64.store (local.get $o) (i64.load offset=96 (global.get $fsp)))
     (i64.store offset=8 (local.get $o) (i64.extend_i32_u (i32.eq (call $ftype) (i32.const 3))))
     (i64.store offset=16 (local.get $o) (i64.extend_i32_u (i32.eq (call $ftype) (i32.const 4))))
     (i64.store offset=24 (local.get $o) (call $mtime_secs))
-    (call $ok (local.get $o) (i32.const 32)))
+    ;; #5133: dev@0, ino@8, mtim@48 and ctim@56 of the WASI filestat
+    (i64.store offset=32 (local.get $o) (i64.load offset=64 (global.get $fsp)))
+    (i64.store offset=40 (local.get $o) (i64.load offset=72 (global.get $fsp)))
+    (i64.store offset=48 (local.get $o) (i64.load offset=112 (global.get $fsp)))
+    (i64.store offset=56 (local.get $o) (i64.load offset=120 (global.get $fsp)))
+    (call $ok (local.get $o) (i32.const 64)))
 
   ;; ── writing ────────────────────────────────────────────────────────────
 

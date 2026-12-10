@@ -7771,8 +7771,8 @@ pub const SRC_FS: &str = r#"
 
 import env
 
-/// Path metadata; modified is Unix seconds.
-type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+/// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
+type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 
 
 
@@ -7988,7 +7988,7 @@ effect fn remove_all(path: String) -> Result[Unit, String] = _
 @category("Env.read")
 effect fn temp_dir() -> String = _
 
-/// Size, kind and mtime; err if missing.
+/// Size, kind, times and identity; err if missing.
 @intrinsic("almide_rt_fs_stat")
 @fs_path(path)
 effect fn stat(path: String) -> Result[FileStat, String] = _
@@ -9358,7 +9358,8 @@ pub const SRC_FS_STAT: &str = r#"
 
 
 
-effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bool, modified: Int }, String] = {
+
+effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }, String] = {
   let buf = prim.alloc_bytes(64)
   let p = prim.handle(buf) + 12
   let errno = prim.path_filestat(p, path)
@@ -9370,6 +9371,10 @@ effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bo
       is_dir: ftype == 3,
       is_file: ftype == 4,
       modified: prim.load64(p + 48) / 1000000000,
+      device: prim.load64(p),
+      inode: prim.load64(p + 8),
+      modified_ns: prim.load64(p + 48),
+      changed_ns: prim.load64(p + 56),
     })
   }
 }
