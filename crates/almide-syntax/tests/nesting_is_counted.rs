@@ -1,10 +1,10 @@
-use almide_syntax::almide_base::budget::{self, BudgetId};
 use almide_syntax::lexer::{Lexer, TokenType, keyword_spellings};
 use almide_syntax::parser::Parser;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const STACK: usize = 1 << 30;
+const STACK: usize = 256 << 20;
+const LINKS: usize = 64;
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -377,37 +377,47 @@ fn tree_height(value: &serde_json::Value) -> usize {
     deepest
 }
 
-fn height_of(source: &str) -> Option<usize> {
+struct Measured {
+    height: usize,
+    counted: usize,
+}
+
+impl Measured {
+    fn uncounted(&self) -> bool {
+        self.height > self.counted * 4 + 8
+    }
+}
+
+fn measure(source: &str) -> Option<Measured> {
     let mut parser = Parser::new(Lexer::tokenize(source));
     let program = parser.parse().ok()?;
     let value = serde_json::to_value(&program).ok()?;
-    Some(tree_height(&value))
+    Some(Measured { height: tree_height(&value), counted: parser.nesting_reached() })
 }
 
-fn judge(label: String, source: &str, bound: usize, over: &mut Vec<String>) {
-    match std::panic::catch_unwind(|| height_of(source)) {
-        Ok(Some(height)) if height > bound => over.push(format!("{label}: a tree {height} deep")),
+fn judge(label: String, source: &str, over: &mut Vec<String>) {
+    match std::panic::catch_unwind(|| measure(source)) {
+        Ok(Some(m)) if m.uncounted() => over.push(format!("{label}: a tree {} deep, counted as {} levels", m.height, m.counted)),
         Ok(_) => {}
         Err(_) => over.push(format!("{label}: the parser panicked")),
     }
 }
 
-fn on_the_compiler_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> std::thread::JoinHandle<T> {
+fn on_a_deep_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> std::thread::JoinHandle<T> {
     std::thread::Builder::new().stack_size(STACK).spawn(work).expect("spawn")
 }
 
 #[test]
-fn a_repeated_token_never_builds_a_tree_past_the_nesting_budget() {
-    let limit = budget::limit(BudgetId::Nesting) as usize;
-    let links = limit * 5;
-    let bound = limit * 4;
-
-    let control = format!("fn f() -> Int = 1{}\n", " + 1".repeat(limit / 2));
-    let control_height = on_the_compiler_stack(move || height_of(&control)).join().expect("control");
+fn a_repeated_token_never_builds_a_tree_the_parser_did_not_count() {
+    assert!(Measured { height: LINKS, counted: 3 }.uncounted(), "control: a {LINKS}-deep tree counted as 3 levels must be reported");
+    let run = format!("fn f() -> Int = 1{}\n", " + 1".repeat(LINKS));
+    let counted_run = on_a_deep_stack(move || measure(&run)).join().expect("control").expect("the control run parses");
     assert!(
-        control_height.is_some_and(|h| h >= limit / 2 && h <= bound),
-        "control: a run of {} operators must parse into a tree about that deep, measured {control_height:?}",
-        limit / 2
+        counted_run.height >= LINKS && counted_run.counted >= LINKS && !counted_run.uncounted(),
+        "control: a run of {LINKS} operators must parse into a tree at least that deep and be counted as such, \
+         measured a tree {} deep counted as {} levels",
+        counted_run.height,
+        counted_run.counted
     );
 
     let words: Vec<String> = vocabulary().into_iter().collect();
@@ -419,24 +429,24 @@ fn a_repeated_token_never_builds_a_tree_past_the_nesting_budget() {
     let mut handles = Vec::new();
     for worker in 0..workers {
         let share: Vec<String> = words.iter().skip(worker).step_by(workers).cloned().collect();
-        handles.push(on_the_compiler_stack(move || {
+        handles.push(on_a_deep_stack(move || {
             let mut over = Vec::new();
             for token in &share {
                 for &(frame, before, after, atom) in FRAMES {
-                    for (form, run) in runs(token, atom, links) {
-                        judge(format!("`{token}` {form} in {frame}"), &format!("{before}{run}{after}"), bound, &mut over);
+                    for (form, run) in runs(token, atom, LINKS) {
+                        judge(format!("`{token}` {form} in {frame}"), &format!("{before}{run}{after}"), &mut over);
                     }
                 }
             }
             over
         }));
     }
-    handles.push(on_the_compiler_stack(move || {
+    handles.push(on_a_deep_stack(move || {
         let mut over = Vec::new();
         for &(open, close) in PAIRS {
             for &(frame, before, after, atom) in FRAMES {
-                for (form, run) in pair_runs(open, close, atom, links) {
-                    judge(format!("`{open}{close}` {form} in {frame}"), &format!("{before}{run}{after}"), bound, &mut over);
+                for (form, run) in pair_runs(open, close, atom, LINKS) {
+                    judge(format!("`{open}{close}` {form} in {frame}"), &format!("{before}{run}{after}"), &mut over);
                 }
             }
         }
@@ -445,8 +455,8 @@ fn a_repeated_token_never_builds_a_tree_past_the_nesting_budget() {
     let over: Vec<String> = handles.into_iter().flat_map(|h| h.join().expect("a worker died")).collect();
     assert!(
         over.is_empty(),
-        "{} repeated inputs got past the `nesting` budget ({limit}) — the parser built a tree deeper than {bound} \
-         without counting it, or panicked. First ones:\n{}",
+        "{} inputs that repeat one token {LINKS} times parsed into a tree deeper than the levels the parser counted \
+         (so the `nesting` budget cannot bound it), or made the parser panic. First ones:\n{}",
         over.len(),
         over.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
     );

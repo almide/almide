@@ -241,6 +241,8 @@ impl Parser {
 
     pub fn expr_id_counter(&self) -> u32 { self.next_expr_id }
 
+    pub fn nesting_reached(&self) -> usize { self.peak }
+
     pub(crate) fn enter_depth(&mut self) -> Result<(), String> {
         self.depth += 1;
         let entered = self.reach(self.depth);
