@@ -340,7 +340,7 @@
             };
             // The tree's one TLS offer (http_kx_core.rs, below): the
             // hybrid post-quantum group first, the same as the `http` client.
-            let config = super::tls_offer::https_client_config(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.into() })
+            let config = tls_offer::https_client_config(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.into() })
                 .map_err(|error| HttpError::Tls(std::io::Error::other(error)))?;
             let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
             Box::new(connector.connect(name, stream).await.map_err(HttpError::Tls)?)

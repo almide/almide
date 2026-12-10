@@ -462,6 +462,16 @@ pub(crate) mod almide_wasmhost {
 
     include!("wasmhost_net_core.rs");
 
+    // The HTTPS offer and crypto provider the `http` client uses, so a
+    // guest's outgoing TLS is the same handshake (rustls's ring provider, the
+    // table's groups, X25519MLKEM768 first). Inlined at embed time like every
+    // runtime `include!`; nested here so the module carries it whole (the
+    // native floor's runtime index reads a module's own names, not a sibling's).
+    #[cfg(not(target_arch = "wasm32"))]
+    mod tls_offer {
+        include!("http_kx_core.rs");
+    }
+
     // ── The run ──────────────────────────────────────────────────────────
 
     /// How a run that reached its entry point ended, or why it did not.
@@ -688,11 +698,3 @@ pub(crate) mod almide_wasmhost {
     }
 }
 
-// The HTTPS offer and crypto provider the `http` client uses, so a guest's
-// outgoing TLS is the same handshake (rustls's ring provider, the table's
-// groups, X25519MLKEM768 first). Inlined at embed time like every runtime
-// `include!`.
-#[cfg(not(target_arch = "wasm32"))]
-mod tls_offer {
-include!("http_kx_core.rs");
-}
