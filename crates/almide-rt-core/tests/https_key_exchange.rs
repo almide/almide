@@ -34,9 +34,15 @@ const X25519_SHARE_LEN: usize = 32;
 
 type Groups = Vec<&'static dyn rustls::crypto::SupportedKxGroup>;
 
-/// The classical groups only: what the TLS library's ring provider offers.
+/// The classical groups only, X25519 first, as a peer without the hybrid
+/// group offers them. Named, not the ring provider's default list: rustls
+/// 0.23.48 moved SECP384R1 to the front of that list.
 fn classical_groups() -> Groups {
-    rustls::crypto::ring::DEFAULT_KX_GROUPS.to_vec()
+    vec![
+        rustls::crypto::ring::kx_group::X25519,
+        rustls::crypto::ring::kx_group::SECP256R1,
+        rustls::crypto::ring::kx_group::SECP384R1,
+    ]
 }
 
 // ── the table ──
