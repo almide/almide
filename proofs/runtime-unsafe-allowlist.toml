@@ -23,7 +23,11 @@
 # Per site (#4007): every counted line carries its own invariant, a `SAFETY:` comment (or a
 # `# Safety` doc section) on it or directly above it, and the gate refuses a line without
 # one. The total only goes down: CI runs the gate with --base, and a total above the base
-# tree's is refused (a row may move between files, the sum may not rise).
+# tree's is refused (a row may move between files, the sum may not rise) — except by an
+# owner ruling (2026-12-10): a row may carry `owner_ruling = "YYYY-MM-DD"`, and a rise
+# passes when it is exactly the lines of the rows that gained that field over the base
+# ledger (each row's count less the base row's), every such row counting what its file
+# holds. Any other rise is refused; a ruling already in the base excuses nothing new.
 
 [[file]]
 path = "runtime/rs/src/list.rs"
