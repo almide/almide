@@ -11,6 +11,9 @@ use almide_rt_core::wasmhost_core::Keep;
 #[test]
 fn a_directory_or_a_file_of_another_user_is_never_used() {
     let dir = tempfile::tempdir().unwrap();
+    // Whatever the umask: 002 would leave the group in, and a directory others
+    // can write is refused whoever's it is.
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let engine = wasmtime::Engine::default();
     let keep = Keep { dir: dir.path().to_str().unwrap().to_string(), readonly: false };
     let file = dir.path().join("code");
