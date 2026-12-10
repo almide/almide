@@ -401,11 +401,11 @@ pub fn cmd_build(args: BuildArgs) {
     // mimalloc and its `#[global_allocator]`) and `--heap-cap`, which sets
     // its own counting allocator, cannot both hold: a program has one.
     if heap_cap.is_some() && super::crate_inputs::CrateInputs::collect(source_root.as_deref()).is_ok_and(|i| i.sets_allocator()) {
-        eprintln!(
+        crate::err(
             "error: --heap-cap sets the program's allocator, and a native module of this project sets it too \
-             (a #[global_allocator] in native/*.rs): a program has one allocator\n  \
-             hint: build without --heap-cap, or without the native allocator, to measure the heap ceiling"
+             (a #[global_allocator] in native/*.rs): a program has one allocator",
         );
+        crate::err("  hint: build without --heap-cap, or without the native allocator, to measure the heap ceiling");
         std::process::exit(1);
     }
 
