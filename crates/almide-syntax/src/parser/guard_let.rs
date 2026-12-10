@@ -82,6 +82,7 @@ impl Parser {
         if path.len() < 2 || !self.peek_at(off).is_some_and(|t| t.token_type == TokenType::Else) {
             return Ok(None);
         }
+        self.reach(self.depth + path.len() - 1)?;
         let kw = if mutable { "var" } else { "let" };
         let last = path.last().cloned().unwrap_or_default();
         let spelled = format!("guard {kw} {last} = {} else …", path.join("."));

@@ -307,7 +307,7 @@ impl Parser {
             return self.parse_qualified_top_decl();
         }
         if self.respell_foreign_decl_keyword() {
-            return self.parse_top_decl();
+            return self.nested(|p| p.parse_top_decl());
         }
         Err(self.top_decl_error())
     }

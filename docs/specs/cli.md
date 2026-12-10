@@ -557,7 +557,7 @@ almide check app.almd --profile critical --allow IO  # critical profile (#567)
 <!-- almide budgets --md: begin -->
 | Budget | Default | Counts | Exceeding it |
 |---|---|---|---|
-| `nesting` | 500 levels | syntactic nesting of one expression or pattern, counted by the parser as it descends | parse error `expression nesting too deep (max N)` |
+| `nesting` | 500 levels | depth of the tree one expression, pattern or type parses into, counted by the parser as it builds it: a level per bracket, block or branch, and per link in a run of operators, calls, field accesses or pipes | parse error `expression nesting too deep (max N)` |
 | `type_size` | 256 nodes | nodes of one inferred type, counted as the checker builds an expression's type and as it resolves an inference variable — `let t1 = (t0, t0)` doubled 22 times was 3.7 GB (#4114) | E111 |
 | `generic_instances` | 1000 instances | specialized instances of protocol-bounded generic fns one program monomorphizes, each instance's type arguments also held to `type_size`; polymorphic recursion would add a larger one per round without end | E112 |
 | `manifest_bytes` | 1048576 bytes | size of one `almide.toml` or `almide.lock` read, the project's own or a dependency's, checked before and while it is read (#4194) | error `<file> is larger than N bytes` |

@@ -59,7 +59,7 @@ pub const BUDGETS: &[Budget] = &[
         default: 500,
         unit: "levels",
         diagnostic: "parse error `expression nesting too deep (max N)`",
-        doc: "syntactic nesting of one expression or pattern, counted by the parser as it descends",
+        doc: "depth of the tree one expression, pattern or type parses into, counted by the parser as it builds it: a level per bracket, block or branch, and per link in a run of operators, calls, field accesses or pipes",
     },
     Budget {
         name: "type_size",

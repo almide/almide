@@ -276,6 +276,69 @@ fn deep_nesting_ends_at_the_nesting_budget() {
     assert!(deep.stderr.contains("expression nesting too deep (max 500)"), "expected the nesting budget at 50,000:\n{}", deep.stderr);
 }
 
+fn flat_runs(links: usize) -> Vec<(&'static str, String)> {
+    let expr = |body: String| format!("fn f(x: Int, c: Bool, g: (Int) -> Int) -> Int = {body}\n");
+    vec![
+        ("left-operator", expr(format!("1{}", " + 1".repeat(links)))),
+        ("right-operator", expr(format!("1{}", " ^ 1".repeat(links)))),
+        ("mixed-precedence", expr(format!("1{}", " + 1 * 1".repeat(links)))),
+        ("and", format!("fn f(c: Bool) -> Bool = c{}\n", " and c".repeat(links))),
+        ("or-of-comparisons", format!("fn f(x: Int) -> Bool = x == 1{}\n", " or x == 1".repeat(links))),
+        ("string-concat", format!("fn f() -> String = \"a\"{}\n", " + \"a\"".repeat(links))),
+        ("coalesce", format!("fn f(o: Option[Int]) -> Int = {}0\n", "o ?? ".repeat(links))),
+        ("negation", expr(format!("{}1", "- ".repeat(links)))),
+        ("not", format!("fn f(c: Bool) -> Bool = {}c\n", "not ".repeat(links))),
+        ("bang-prefix", format!("fn f(c: Bool) -> Bool = {}c\n", "!".repeat(links))),
+        ("call", expr(format!("x{}", "()".repeat(links)))),
+        ("field", expr(format!("x{}", ".a".repeat(links)))),
+        ("index", expr(format!("x{}", "[0]".repeat(links)))),
+        ("method", expr(format!("x{}", ".g()".repeat(links)))),
+        ("method-per-line", expr(format!("x{}", "\n    .g()".repeat(links)))),
+        ("type-args-call", expr(format!("x{}", "[Int]()".repeat(links)))),
+        ("unwrap", expr(format!("x{}", "!".repeat(links)))),
+        ("to-option", expr(format!("x{}", " ?".repeat(links)))),
+        ("optional-chain", expr(format!("x{}", "?.a".repeat(links)))),
+        ("pipe", expr(format!("x{}", " |> g".repeat(links)))),
+        ("compose", format!("fn f(g: (Int) -> Int) -> (Int) -> Int = g{}\n", " >> g".repeat(links))),
+        ("elif", expr(format!("if c then 1{}\n  else 0", "\n  elif c then 1".repeat(links)))),
+        ("guard-let-path", format!("fn f(c: Bool) -> Int = {{\n  guard let a{} else 0\n  1\n}}\n", ".b".repeat(links))),
+        ("effect-prefix", format!("fn f(x: {}(Int) -> Int) -> Int = 1\n", "effect ".repeat(links))),
+        ("destructure", format!("fn f() -> Int = {{\n  let {}a{} = 1\n  1\n}}\n", "(".repeat(links), ", b)".repeat(links))),
+    ]
+}
+
+#[test]
+fn a_flat_run_ends_at_the_nesting_budget() {
+    let mut wrong = Vec::new();
+    for (shape, source) in flat_runs(100_000) {
+        let run = check(&format!("flat-run-{shape}.almd"), &source, &[]);
+        if run.stderr.contains("overflowed its stack") {
+            wrong.push(format!("{shape}: 100,000 links overflowed the stack:\n{}", tail(&run.stderr)));
+        } else if run.ok {
+            wrong.push(format!("{shape}: 100,000 links checked clean"));
+        } else if !run.stderr.contains("nesting too deep (max 500)") {
+            wrong.push(format!("{shape}: expected the nesting budget at 100,000 links:\n{}", tail(&run.stderr)));
+        }
+    }
+    for (shape, source) in flat_runs(40) {
+        let run = check(&format!("flat-run-short-{shape}.almd"), &source, &[]);
+        if run.stderr.contains("nesting too deep") {
+            wrong.push(format!("control: {shape} with 40 links hit the budget:\n{}", tail(&run.stderr)));
+        }
+    }
+    assert!(wrong.is_empty(), "{} flat-run shapes went wrong:\n{}", wrong.len(), wrong.join("\n\n"));
+    let chain = format!("fn f() -> Int = 1{}\n", " + 1".repeat(600));
+    let refused = check("flat-run-600.almd", &chain, &[]);
+    assert!(refused.stderr.contains("nesting too deep (max 500)"), "a 600-link run passed the default budget:\n{}", tail(&refused.stderr));
+    let raised = check("flat-run-600-raised.almd", &chain, &["--budget", "nesting=700"]);
+    assert!(raised.ok, "`--budget nesting=700` did not admit a 600-link run:\n{}", tail(&raised.stderr));
+}
+
+fn tail(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().collect();
+    lines[lines.len().saturating_sub(12)..].iter().map(|l| l.chars().take(300).collect::<String>()).collect::<Vec<_>>().join("\n")
+}
+
 /// #4818: a pattern draws on the same `nesting` budget — 200 000 levels
 /// checked clean and 3 000 000 overflowed the compiler's stack.
 #[test]

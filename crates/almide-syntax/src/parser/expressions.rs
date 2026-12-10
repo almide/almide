@@ -248,6 +248,10 @@ impl Parser {
     }
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr, String> {
+        self.run_scope(|p| p.parse_infix_run(min_bp))
+    }
+
+    fn parse_infix_run(&mut self, min_bp: u8) -> Result<Expr, String> {
         let mut left = self.parse_unary()?;
 
         loop {
@@ -290,6 +294,7 @@ impl Parser {
                 gap.push(super::GapComment { own_line: c.own_line || op_on_new_line, ..c });
             }
             self.attach_gap_comments(left.id, gap);
+            let below = self.peak;
 
             // ── Special: |> match { ... } ──
             if tt == TokenType::PipeArrow
@@ -297,6 +302,7 @@ impl Parser {
                 && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::LBrace)
             {
                 left = self.parse_pipe_match(left, span)?;
+                self.reach(below + 1)?;
                 continue;
             }
 
@@ -304,10 +310,11 @@ impl Parser {
                 continue;
             }
 
-            let right = self.parse_expr_bp(r_bp)?;
+            let right = self.nested(|p| p.parse_expr_bp(r_bp))?;
 
             // ── Build AST node ──
             left = self.build_infix_node(tt, span, &op_tok, left, right);
+            self.reach(below + 1)?;
 
             self.reject_chained_comparison(&tt)?;
             reject_chained_range(&left)?;
@@ -416,7 +423,7 @@ impl Parser {
         if self.check(TokenType::Minus) {
             let span = Some(self.current_span());
             self.advance();
-            let operand = self.parse_unary()?;
+            let operand = self.nested(|p| p.parse_unary())?;
             return Ok(Expr::new(self.next_id(), span, ExprKind::Unary {
                 op: sym("-"), operand: Box::new(operand),
             }));
@@ -424,7 +431,7 @@ impl Parser {
         if self.check(TokenType::Not) {
             let span = Some(self.current_span());
             self.advance();
-            let operand = self.parse_unary()?;
+            let operand = self.nested(|p| p.parse_unary())?;
             return Ok(Expr::new(self.next_id(), span, ExprKind::Unary {
                 op: sym("not"), operand: Box::new(operand),
             }));
@@ -437,6 +444,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_postfix(&mut self) -> Result<Expr, String> {
+        self.run_scope(|p| p.parse_postfix_run())
+    }
+
+    fn parse_postfix_run(&mut self) -> Result<Expr, String> {
         // #1404: this is the tightest bracket around ONE complete operand, so
         // it is where a removed comment finds its node. Leading comments are
         // taken at the operand's first token; trailing ones at the position
@@ -457,9 +468,11 @@ impl Parser {
                 gap.extend(self.skip_newlines_if_followed_by_any(&[TokenType::QuestionQuestion]));
             }
             self.attach_gap_comments(expr.id, gap);
+            let below = self.peak;
             let (next, consumed) = self.parse_one_postfix(expr)?;
             expr = next;
             if !consumed { break; }
+            self.reach(below + 1)?;
         }
         let trailing = self.take_inline_comments(self.pos, crate::parser::CommentSide::Trailing);
         self.attach_comments(expr.id, leading, trailing);

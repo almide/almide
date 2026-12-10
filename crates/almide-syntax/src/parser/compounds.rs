@@ -81,7 +81,7 @@ impl Parser {
             let elif_span = Some(self.current_span());
             self.advance();
             self.skip_newlines();
-            self.parse_if_rest(elif_span)?
+            self.nested(|p| p.parse_if_rest(elif_span))?
         } else {
             Expr::new(self.next_id(), span.clone(), ExprKind::Unit)
         };

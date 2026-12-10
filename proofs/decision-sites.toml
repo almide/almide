@@ -4207,17 +4207,17 @@ items = [
   "crates/almide-syntax/src/parser/mod.rs::Parser::enter_depth",
 ]
 keys = []
-decides = "expression and type nesting deeper than the `nesting` budget (500) is a parse error instead of a stack overflow"
+decides = "an expression, pattern or type tree deeper than the `nesting` budget (500) is a parse error instead of a stack overflow, whether the depth is written as nesting or as a flat run of operators, calls or field accesses"
 from = "type"
 unknown = "refuse"
-unknown_note = "every recursive production nests through parse_expr, parse_type or parse_pattern, and each counts against the one budget (expressions.rs:9, types.rs:21, patterns.rs:21, #4818); an interpolation hole's sub-parser starts at the enclosing depth (primary.rs:725, #4841); an AST .json entry is bounded by serde_json's recursion limit. A future production that recursed without entering one of the three would be uncounted"
+unknown_note = "the budget counts the depth of the tree the parser builds, not the entries it happens to recurse through: `Parser::reach` takes a level for every bracket, block or branch (`enter_depth` in parse_expr, parse_type_expr and parse_pattern_inner, and every other self-recursive production through `nested`) and for every link of a run the infix and postfix loops build without recursing (`run_scope`, #5180); an interpolation hole's sub-parser starts at the enclosing depth and hands its own back (#4841); an AST .json entry is bounded by serde_json's recursion limit. A production that recursed without counting is refused by crates/almide-syntax/tests/nesting_is_counted.rs (the parser's call graph, less the functions that count, has no cycle), and one that built a deep tree in a loop by the same file's repeated-token test, which compares the height of the tree the parser returns with the levels it counted"
 routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs (#4880 fixed 2026-11-20: the test lane workers run on the compiler stack, so the budget refuses instead of the stack aborting)", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "runs", mcp = "runs", emit = "runs: the .json entry is bounded by serde_json depth" }
-tests = ["tests/compile_budget_test.rs (nesting shape)", "tests/decision_batch1a_test.rs::novel_a_fresh_mix_of_nesting_ends_at_the_budget", "tests/compile_budget_test.rs::deep_interpolation_nesting_ends_at_the_nesting_budget", "tests/compile_budget_test.rs::deep_pattern_nesting_ends_at_the_nesting_budget", "tests/compile_budget_test.rs::almide_test_ends_deep_nesting_at_the_budget_on_every_lane"]
+tests = ["tests/compile_budget_test.rs (nesting shape)", "tests/decision_batch1a_test.rs::novel_a_fresh_mix_of_nesting_ends_at_the_budget", "tests/compile_budget_test.rs::deep_interpolation_nesting_ends_at_the_nesting_budget", "tests/compile_budget_test.rs::deep_pattern_nesting_ends_at_the_nesting_budget", "tests/compile_budget_test.rs::almide_test_ends_deep_nesting_at_the_budget_on_every_lane", "tests/compile_budget_test.rs::a_flat_run_ends_at_the_nesting_budget", "crates/almide-syntax/tests/nesting_is_counted.rs::every_parser_recursion_draws_on_the_nesting_budget", "crates/almide-syntax/tests/nesting_is_counted.rs::a_repeated_token_never_builds_a_tree_the_parser_did_not_count"]
 control_note = "tests/compile_budget_test.rs::nesting (parenthesised depth past the budget must refuse)"
-issues = [4818, 4841, 4880]
+issues = [4818, 4841, 4880, 5180]
 status = "STAMPED"
 reasons = []
-note = "#4841 closed (7b513b4959), #4818 closed (5681412c7f). unknown was `allow`; now `refuse` (failopen count -1) — a judgment on the three entry points, confirm."
+note = "#4841 closed (7b513b4959), #4818 closed (5681412c7f). unknown was `allow`; now `refuse` (failopen count -1) — a judgment on the three entry points, confirm. #5180: that judgment was wrong — seven recursions did not enter any of the three and three loops built depth without recursing, so a flat run of 100,000 links overflowed the stack. The count now follows the tree. The control below was not run again on this change (it needs a build machine); its patch still applies."
 novel = "tests/decision_batch1a_test.rs::novel_a_fresh_mix_of_nesting_ends_at_the_budget"
 control_test = "tests/decision_batch1a_test.rs::novel_a_fresh_mix_of_nesting_ends_at_the_budget"
 probe = "tests/decision-probes/front.nesting-budget"
