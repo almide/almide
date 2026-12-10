@@ -558,7 +558,6 @@ spec/wasm_cross/json_stringify_nonfinite.almd
 spec/wasm_cross/json_stringify_pretty.almd
 spec/wasm_cross/json_to_map_duplicate_keys.almd
 spec/wasm_cross/json_value.almd
-spec/wasm_cross/jsonschema_tool_arguments.almd
 spec/wasm_cross/kernel_conformance.almd
 spec/wasm_cross/koka_hqueens.almd
 spec/wasm_cross/lambda_captures_mut_param.almd

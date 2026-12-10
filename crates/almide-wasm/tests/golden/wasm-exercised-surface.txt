@@ -408,7 +408,6 @@ call:json.__spans
 call:json.parse
 call:json.stringify
 call:json.stringify_pretty
-call:jsonschema.errors
 call:list.__almd_mono13_binary_search__Int
 call:list.__almd_mono14___fallible_all__Int_cString
 call:list.__almd_mono14___fallible_any__Int_cString
