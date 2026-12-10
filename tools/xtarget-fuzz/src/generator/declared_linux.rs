@@ -80,7 +80,8 @@ fn case(func: &str, rng: &mut SplitMix64, c: u64) -> (String, String) {
                 format!("c{c} started running ended 0"),
             ),
             _ => {
-                let signal = *rng.pick(&[1u32, 9, 15]);
+                // Not SIGHUP: under `nohup` it is ignored, and a child inherits that.
+                let signal = *rng.pick(&[9u32, 10, 15]);
                 (
                     format!("  println(\"c{c} ${{started(linux.start_workload(\"/bin/sh\", [\"-c\", \"kill -{signal} $$\"]))}} ${{ended(linux.wait_workload(0))}}\")"),
                     format!("c{c} started ended {}", 128 + signal),
