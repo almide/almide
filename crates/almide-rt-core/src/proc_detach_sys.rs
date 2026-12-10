@@ -50,11 +50,13 @@ mod almide_proc_detach_sys {
 
     /// The forked child's half of [`spawn_detached`].
     fn detach_in_child(fd: i32) -> std::io::Result<()> {
-        // SAFETY: setsid takes nothing and touches no memory of ours; fork
-        // runs only once setsid succeeded, in a child that runs only
-        // async-signal-safe code until exec (the grandchild) or _exit (this
-        // child). Either failure is -1 with its own errno.
-        let pid = unsafe { if setsid() < 0 { -1 } else { fork() } };
+        // SAFETY: setsid takes nothing and touches no memory of ours.
+        if unsafe { setsid() } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: fork in a child that runs only async-signal-safe code until
+        // exec (the grandchild) or _exit (this child).
+        let pid = unsafe { fork() };
         if pid < 0 {
             return Err(std::io::Error::last_os_error());
         }
