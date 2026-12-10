@@ -1,0 +1,64 @@
+// wasmhost.run on native and on the embedded wasm host (ADR-0043, #5135):
+// both run the guest on one engine (crates/almide-rt-core/src/wasmhost_core.rs),
+// so tests/embedded_cross_test.rs finds `almide run` and `almide run --target
+// wasm` print this byte for byte alike, and tests/wasmhost_run_test.rs pins
+// the text: every way a run ends (exit, deadline, fuel, trap), a memory
+// ceiling the guest's own memory passes, a directory that cannot be opened,
+// captured and inherited output, and stdin.
+//
+// The guests are WASI 0.1 commands written out as bytes, so the file needs
+// no toolchain beyond the compiler:
+//   hello  writes "hello from guest\n" to stdout and exits 3
+//   spin   loops forever
+//   trap   runs `unreachable`
+//   echo   reads up to 64 bytes of stdin and writes them to stdout and stderr
+import fs
+import hex
+import wasmhost
+
+let HELLO = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a21011f004100411036020041044111" + "360200410141004101410810001a410310010b0b17010041100b1168656c6c6f2066726f" + "6d2067756573740a"
+
+let SPIN = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a0901070003400c000b0b"
+
+let TRAP = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a05010300000b"
+
+let ECHO = "0061736d0100000001100360047f7f7f7f017f60017f0060000002670316776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000116776173695f736e6170" + "73686f745f70726576696577310766645f72656164000003020102050301000107130206" + "5f73746172740003066d656d6f727902000a3f013d00410041c000360200410441c00036" + "0200410041004101410810021a41044108280200360200410141004101410c10001a4102" + "41004101410c10001a0b"
+
+local fn ending(e: wasmhost.GuestEnd) -> String = match e {
+  Exited(code) => "exited ${code}",
+  PastDeadline => "past its deadline",
+  OutOfFuel => "out of fuel",
+  Trapped(why) => if string.contains(why, "unreachable") then "trapped at unreachable" else "trapped: ${why}",
+}
+
+local effect fn show(label: String, guest: String, c: wasmhost.GuestCommand) -> Unit = {
+  let wasm = hex.decode(guest)!
+  match wasmhost.run(wasm, c) {
+    ok(run) => println("${label}: ${ending(run.ended)}; out [${string.trim(bytes.to_string_lossy(run.stdout))}]; err [${string.trim(bytes.to_string_lossy(run.stderr))}]"),
+    err(why) => println("${label}: not started: ${why}"),
+  }
+}
+
+effect fn main() -> Unit = {
+  show("captured", HELLO, wasmhost.GuestCommand { args: ["hello"], capture: 1024 })!
+  show("again, compiled once", HELLO, wasmhost.GuestCommand { capture: 1024 })!
+  show("cut at the capture limit", HELLO, wasmhost.GuestCommand { capture: 5 })!
+  show(
+    "stdin given",
+    ECHO,
+    wasmhost.GuestCommand { stdin: some(bytes.from_string("ping\n")), capture: 1024 },
+  )!
+  show("stdin closed", ECHO, wasmhost.GuestCommand { capture: 1024 })!
+  show("deadline", SPIN, wasmhost.GuestCommand { timeout_ms: 50 })!
+  show("fuel", SPIN, wasmhost.GuestCommand { fuel: 100000 })!
+  show("trap", TRAP, wasmhost.GuestCommand {})!
+  show("not a guest", "00010203", wasmhost.GuestCommand {})!
+  show("memory ceiling", HELLO, wasmhost.GuestCommand { memory_bytes: 1024, capture: 1024 })!
+  // A directory that is not there is refused when its preopen is made.
+  let missing: Result[fs.Preopen, String] = fs.preopen_read("no-such-directory-for-wasmhost", "/d")
+  println("missing directory: " + (missing |> result.map((_) => "opened") |> result.map_err((why) => "not opened: " + why) |> result.unwrap_or_else((e) => e)))
+  let here = fs.preopen_read(".", "/d")!
+  let at_here = wasmhost.GuestCommand { dirs: [here], capture: 1024 }
+  show("a directory", HELLO, at_here)!
+  show("inherited", HELLO, wasmhost.GuestCommand {})!
+}
