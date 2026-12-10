@@ -218,6 +218,42 @@ pub fn almide_rt_process___os_child_pid(h: i64) -> i64 {
     almide_proc_with(h, |c| c.pid()).unwrap_or(-1)
 }
 
+/// `process.current_exe`: the executable this program runs from.
+pub fn almide_rt_process_current_exe() -> Result<AlmideString, AlmideString> {
+    let __almide_r: Result<String, String> = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| format!("process.current_exe: {e}"));
+    __almide_r.map(Into::into).map_err(Into::into)
+}
 
+/// `process.output_bytes`: the shared core's (process_core.rs), with the
+/// stdout flush, SIGPIPE ignored while the input is written, and the
+/// `waitpid` stop probe.
+pub fn almide_rt_process___os_output_bytes(
+    cmd: &str,
+    args: &[AlmideString],
+    dir: &str,
+    stdin: &AlmideList<u8>,
+    timeout_ms: i64,
+    max: i64,
+) -> Result<(i64, AlmideList<u8>, AlmideList<u8>, bool), AlmideString> {
+    almide_stdout_flush();
+    let _quiet = AlmideSigpipeIgnored::new();
+    almide_proc_output_bytes(cmd, args, dir, AsRef::<[u8]>::as_ref(stdin), AlmideProcBytesLimits { timeout_ms, max }, almide_process_poll_child)
+        .map(|(code, out, err, cut)| (code, AlmideList::from(out), AlmideList::from(err), cut))
+        .map_err(Into::into)
+}
 
-
+/// `process.spawn_detached`: the shared core's double fork (process_core.rs,
+/// proc_detach_sys.rs), after the stdout flush.
+pub fn almide_rt_process___os_spawn_detached(
+    log: &str,
+    cmd: &str,
+    args: &[AlmideString],
+    dir: &str,
+    stdin: &str,
+    timeout_ms: i64,
+) -> Result<i64, AlmideString> {
+    almide_stdout_flush();
+    almide_proc_spawn_detached(log, cmd, args, dir, stdin, timeout_ms).map_err(Into::into)
+}

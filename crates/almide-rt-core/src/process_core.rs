@@ -13,7 +13,9 @@
 //
 // Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines,
 // no `unsafe` (the workspace forbids it; the native-only `waitpid` stop probe
-// stays in process.rs and is passed in as `poll`).
+// stays in process.rs and is passed in as `poll`). The one exception is the
+// included proc_detach_sys.rs, spawn_detached's posix_spawn start, a sanctioned
+// module of its own (#5128).
 
 /// `call(operand): host error` — #2090's form for a host call that fails at
 /// the syscall (the platform's text kept verbatim as the suffix).
@@ -682,3 +684,7 @@ pub fn almide_proc_start(cmd: &str, args: &[impl AsRef<str>], dir: &str, stdin: 
     t.push(Some(c));
     Ok((t.len() - 1) as i64)
 }
+
+include!("process_bytes_core.rs");
+
+include!("proc_detach_sys.rs");
