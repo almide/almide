@@ -334,6 +334,16 @@ fn a_flat_run_ends_at_the_nesting_budget() {
     assert!(raised.ok, "`--budget nesting=700` did not admit a 600-link run:\n{}", tail(&raised.stderr));
 }
 
+#[test]
+fn many_diagnostics_on_one_long_line_print_a_bounded_amount() {
+    let pad = "a".repeat(1_400_000);
+    let source = format!("fn f(c: Bool) -> String = if c then \"a\"{} else \"{pad}\"\n", " elif c then \"a\"".repeat(300));
+    let run = check("many-diagnostics-one-line.almd", &source, &[]);
+    assert!(!run.ok, "300 `elif`s checked clean");
+    assert!(run.stderr.matches("'elif'").count() >= 300, "expected one diagnostic per `elif`:\n{}", tail(&run.stderr));
+    assert!(run.stderr.len() < 2_000_000, "300 diagnostics on a 1.4 MB line printed {} bytes (#5188)", run.stderr.len());
+}
+
 fn tail(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().collect();
     lines[lines.len().saturating_sub(12)..].iter().map(|l| l.chars().take(300).collect::<String>()).collect::<Vec<_>>().join("\n")
