@@ -14,8 +14,9 @@
     /// The values of one forward, longest first, each with what replaces it.
     pub struct Replacements {
         pairs: Vec<(Vec<u8>, Vec<u8>)>,
-        /// Whether a value starts with this byte.
-        starts: [bool; 256],
+        /// Whether a value starts with this byte. Boxed: a reply that forwards
+        /// carries one, and the other replies are small.
+        starts: Box<[bool; 256]>,
     }
 
     impl Replacements {
@@ -23,7 +24,7 @@
         pub fn new(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Replacements {
             let mut pairs: Vec<_> = pairs.into_iter().filter(|(value, _)| !value.is_empty()).collect();
             pairs.sort_by_key(|(value, _)| std::cmp::Reverse(value.len()));
-            let mut starts = [false; 256];
+            let mut starts = Box::new([false; 256]);
             for (value, _) in &pairs {
                 starts[usize::from(value[0])] = true;
             }
