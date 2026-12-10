@@ -1289,10 +1289,8 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
     let mut locked = if lock_path.exists() { parse_lock_file(&lock_path)? } else { Vec::new() };
     let direct = |name: &str| project.dependencies.iter().any(|d| d.name == name);
     let advances = |l: &LockedDep| !direct(&l.name) && only.is_none_or(|name| name == l.name);
-    if let Some(name) = only {
-        if !direct(name) && !locked.iter().any(|l| l.name == name) {
-            return Err(format!("Dependency '{}' not found in almide.toml or almide.lock", name));
-        }
+    if let Some(name) = only.filter(|name| !direct(name) && !locked.iter().any(|l| l.name == **name)) {
+        return Err(format!("Dependency '{}' not found in almide.toml or almide.lock", name));
     }
     let targets: Vec<&Dependency> = project.dependencies.iter().filter(|d| only.is_none_or(|name| name == d.name)).collect();
     let mut changed = Vec::new();
