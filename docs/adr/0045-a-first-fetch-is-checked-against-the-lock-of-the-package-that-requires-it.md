@@ -1,0 +1,82 @@
+# ADR-0045: A first fetch is checked against the lock of the package that requires it
+
+- **Status**: Proposed. The direction (the hash comes from the lock a dependency publishes, never from `almide.toml`) was ruled on 2026-12-11; D1–D6 below are proposals.
+- **Date**: 2026-12-11
+- **Scope**: how a package required through another one is resolved and checked when the root's `almide.lock` does not name it yet. Not in scope: the first fetch of a direct dependency (decision C of the charter, the ledger), what enters the ledger (decision E).
+- **Related**: ADR-0035 (D4, the lock's `sum`; "What stays trusted", the host on the first fetch); the [dependency trust charter](../roadmap/active/dependencies-checked-not-trusted.md), rows 4 and 5, decision B; #5102 (the lock names every walked package); #5205 (`almide update` advances a branch required through another package).
+
+## Context
+
+The root's lock holds the commit and the tree hash of every package the walk reached, and each use is checked against it. The entry is written from the first fetch, and the first fetch believes the host.
+
+For a package `B` required by `A`, somebody knew the right hash earlier: whoever locked `A`. `A` publishes its own `almide.lock` in its tree, and since #5102 a lock names every package its walk reached. Version selection takes the maximum of the requested versions, so a selected version is always written in some package's manifest, and that package's lock has its entry. The compiler does not read it today.
+
+Measured on 2026-12-11, over the 22 packages of the embedded table:
+
+| | packages |
+|---|---|
+| no git dependency, so nothing to chain | 17 |
+| git dependencies and a published lock, every entry with a `sum` | 5 |
+| git dependencies and no published lock | 0 |
+
+Of the five, two require a tag (`bonsai`, `parsegen`) and three a branch (`almide_editors`, `dojo`, `lander`). A rule that covers tags only would leave the majority unchained.
+
+## Decision (proposed)
+
+### D1. The lock of the requiring package answers for what it requires
+
+When the root's lock has no entry for a request `(git, ref, subdir)`, the entry for the same triple in the requiring package's own `almide.lock` gives the commit and the `sum`. That commit is fetched directly, the ref is not resolved by the host, and a tree with another hash is refused before anything is written.
+
+`almide.toml` does not change, in the root or in a package.
+
+The requiring package's lock is inside its hashed tree, so its content is held by the package's own `sum`. From a checked direct dependency on, every link is checked.
+
+A dependency's lock is only looked up for a request that a manifest in the walk makes. An entry in it never causes a fetch, and it grants no trust: `[trust] owners` is still read from the root alone.
+
+### D2. For a tag, every lock in the walk has to agree
+
+One tag at one source has one content. When two locks in the walk, the root's included, name different commits or sums for the same tag, the build is refused, naming both packages and both values.
+
+This is checked on every resolution, not only on a first fetch. The locks are already on disk, so it costs no network access, and it finds a tag that was moved before the root locked it.
+
+### D3. For a branch, the published entry is the starting point, not a constraint
+
+A branch moves by design. On a first fetch the requiring package's entry gives the commit, the one its author built with. After that the root's entry stands, and `almide update` advances it to the remote head as it does today.
+
+When the packages that require one branch publish different commits, none is preferred over another: the branch is resolved to its remote head and counted under D4.
+
+This changes one behaviour: today the first lock of such a branch takes the remote head.
+
+### D4. What the chain cannot check is let through and said
+
+With no lock in the requiring package, no entry for the request, or an entry with no `sum`, the package is fetched as today, and the command that wrote the entry prints one line naming each such package and the package that requires it. It is never silent.
+
+A refusal here would stop a project for something only another package's author can repair. Once the ledger exists, a package cannot enter it without a complete lock (decision E), and the line becomes rare.
+
+### D5. A lock that does not read is refused, not treated as absent
+
+A dependency's lock goes through the same typed reader as the root's (ADR-0035 D4). A malformed entry is an error naming the package. Treating it as absent would let a damaged lock switch the check off.
+
+### D6. A published package keeps its lock complete
+
+A package with git dependencies commits `almide.lock`, with an entry and a `sum` for every request it walks. Its CI holds this with `--locked`. The ledger's entry check repeats it.
+
+## Gates and negative controls
+
+| Part | Gate | Negative control |
+|---|---|---|
+| D1 | root → A → B on the local git host, an empty cache, no root lock; the host serves another tree for B's tag | the tree today accepts it |
+| D1 | an entry in A's lock for a package nobody requires is not fetched | the host's request log |
+| D2 | two packages whose locks give one tag two commits are refused, both named; the same with the root's lock as one side | removing the comparison lets the build through |
+| D3 | A's branch entry is one commit behind the head: the first lock takes A's commit, `almide update` takes the head | — |
+| D4 | A with no lock, with a missing entry, and with a sum-less entry: each resolves and each is named in the output | removing the line turns the test red |
+| D5 | A's lock with a non-hash commit is refused, naming A | treating it as absent turns the test red |
+
+## What this does not cover
+
+- The first fetch of a **direct** dependency. There is no earlier lock to read; that is the ledger's job.
+- An author who locked bad content. The chain says "the same content the author built with", not "good content".
+
+## Considered and dropped
+
+**The hash on the dependency line of `almide.toml`.** People and models edit that line. Changing only the version would leave a stale hash and stop the build, and for a direct dependency it would repeat what the root's lock already holds.
