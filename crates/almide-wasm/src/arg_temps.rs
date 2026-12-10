@@ -32,15 +32,13 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, M
 use almide_types::types::constructor::TypeConstructorId;
 use almide_types::types::Ty;
 
-/// Rewrite the program's function bodies and initializers; `None` when
-/// nothing needed binding (the emitter then reads the original tree).
-pub(crate) fn bind_native_temporaries(ir: &IrProgram) -> Option<IrProgram> {
+/// Rewrite the program's function bodies and initializers.
+pub(crate) fn bind_native_temporaries(ir: IrProgram) -> IrProgram {
     // #3815: a read a later operand rebinds is bound first (arg_rebind.rs).
-    let ordered = crate::arg_rebind::bind_reads_before_rebinds(ir);
-    let mut changed = ordered.is_some();
-    let mut out = ordered.unwrap_or_else(|| ir.clone());
-    let yielders = address_yielder_names(ir);
+    let mut out = crate::arg_rebind::bind_reads_before_rebinds(&ir).unwrap_or(ir);
+    let yielders = address_yielder_names(&out);
     let yielders = &yielders;
+    let mut changed = false;
     {
         let mut v = Binder { vars: &mut out.var_table, changed: &mut changed, tail: false, yielders };
         for f in out.functions.iter_mut() {
@@ -59,7 +57,7 @@ pub(crate) fn bind_native_temporaries(ir: &IrProgram) -> Option<IrProgram> {
             v.visit_expr_mut(&mut tl.value);
         }
     }
-    changed.then_some(out)
+    out
 }
 
 /// #3420: the simple names of the fns an address can come out of — the
