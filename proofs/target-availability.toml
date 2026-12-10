@@ -706,11 +706,12 @@ issue = "#5136"
 
 [[unavailable]]
 fn = "process.current_exe"
-legs = ["stock-p1", "embedded"]
+legs = ["structural", "stock-p1", "embedded"]
 class = "native-only-forever"
 justification = "a wasm module has no executable file of its own: the program runs as a module inside a host, so there is no path to answer on any wasm target; declared @targets(native) (#5127)"
 reason-stock-p1 = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so --target wasm refuses it at check time (E081)"
 reason-embedded = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so the structural build refuses it at check time (E081) as every wasm build does"
 issue = "#5127"
 
 [[unavailable]]
