@@ -97,4 +97,4 @@ Negative control: disabling type sharing and the type-size budget makes the #411
 
 - The figure stays at 500. The tree height of the corpus is at most 40 (2,332 files of `spec/`, `stdlib/` and the exercises, measured as AST height with the 0.70.0 binary). `proofs/compile-budgets.toml` still shows the earlier measure for this row until the script is run again.
 - A program with a run of more than 500 links compiled before and is refused now. `--budget nesting=N` admits it.
-- Two tests in `crates/almide-syntax/tests/nesting_is_counted.rs` keep the count complete without listing shapes by hand: the parser's call graph, less the functions that count a level, has no cycle; and no token of the vocabulary, repeated, parses into a tree past the budget.
+- Two tests in `crates/almide-syntax/tests/nesting_is_counted.rs` keep the count complete without listing shapes by hand: the parser's call graph, less the functions that count a level, has no cycle; and no token of the vocabulary, repeated, parses into a tree deeper than the levels the parser counted for it.
