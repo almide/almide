@@ -6555,3 +6555,13 @@ evidence  = [
   { path = "spec/stdlib/process_native_test.almd", class = "fixture" },
   { path = "spec/stdlib/process_bytes_test.almd", class = "fixture" },
 ]
+[[contract]]
+id        = "C-491"
+spec      = "ALS-R5"
+title     = "fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg"
+statement = "ALS-R5 (almide/almide#5132): `fs.append_text_synced(path, content)` opens `path` for appending, creating the file when it is missing (never its parent), writes `content` after whatever the file holds, then waits for a data sync of the file (fdatasync natively, WASI fd_datasync on the stock WASI leg, the host's sync on the embedded wasm lane) before it answers `ok(())`. A failure to open, write or sync is an err that starts `fs.append_text_synced(<quoted path>): `. Evidence: spec/stdlib/fs_append_synced_test.almd on native and on the wasm legs."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/fs_append_synced_test.almd", class = "fixture" },
+]
