@@ -14,19 +14,32 @@ use crate::rng::SplitMix64;
 
 /// Almide text shared by the parity programs, the complexity probe and the
 /// diamond: one request of an `n`-byte body served by this program, the
-/// answer `ok <status> <echoed body length> <host kept>`.
-const HELPERS: &str = r#"local effect fn read_request(peer: net.TcpStream, n: Int, got: Bytes) -> Result[Bytes, String] = {
-  let text = bytes.to_string(got) ?? ""
-  let head = string.index_of(text, "\r\n\r\n") ?? -1
-  if head >= 0 and bytes.len(got) >= head + 4 + n then ok(got)
-  else read_request(peer, n, got + net.tcp_read_timeout(peer, 65536, 5000)!)
+/// answer `ok <status> <echoed body length> <host kept>`. The server scans
+/// only the request head and counts the body off without keeping it, so its
+/// own cost stays linear in `n` and the complexity probe measures the call.
+const HELPERS: &str = r#"local effect fn read_head(peer: net.TcpStream, got: Bytes) -> Result[Bytes, String] = {
+  if string.contains(bytes.to_string(got) ?? "", "\r\n\r\n") then ok(got)
+  else {
+    let more = net.tcp_read_timeout(peer, 65536, 5000)!
+    if bytes.len(more) == 0 then err("eof before the head") else read_head(peer, got + more)
+  }
+}
+
+local effect fn drain(peer: net.TcpStream, left: Int) -> Result[Unit, String] = {
+  if left <= 0 then ok(())
+  else {
+    let more = net.tcp_read_timeout(peer, 65536, 5000)!
+    if bytes.len(more) == 0 then err("eof in the body") else drain(peer, left - bytes.len(more))
+  }
 }
 
 local effect fn roundtrip(server: net.TcpListener, port: Int, n: Int, addresses: List[String]) -> Result[String, String] = {
   let url = "http://probe.invalid:${port}/echo"
   let call = http.start_to(http.new_request("POST", url, string.repeat("a", n), []), http.HttpLimits { total_ms: 0, idle_ms: 0 }, addresses)!
   let peer = net.tcp_accept(server)!
-  let asked = bytes.to_string(read_request(peer, n, bytes.new())!) ?? ""
+  let got = read_head(peer, bytes.new())!
+  let asked = bytes.to_string(got) ?? ""
+  drain(peer, (string.index_of(asked, "\r\n\r\n") ?? 0) + 4 + n - bytes.len(got))!
   let kept = string.contains(string.to_lower(asked), "host: probe.invalid:${port}\r\n")
   io.write(peer, bytes.from_string("HTTP/1.1 200 OK\r\nContent-Length: ${int.to_string(n)}\r\nConnection: close\r\n\r\n" + string.repeat("b", n)))!
   let resp = http.wait(call)!
