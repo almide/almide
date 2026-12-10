@@ -1109,18 +1109,6 @@ how = "construction"
 evidence = "spec/stdlib/utf8_text_producers_test.almd::json.parse refuses escapes of unpaired surrogates and passes valid text"
 
 [[fn]]
-id = "jsonschema.check"
-how = "validates"
-why = "pointer tokens are percent-decoded through bytes.to_string, which refuses invalid bytes, and kept as written otherwise; the rest is built from valid Strings and value.__stringify (stdlib/jsonschema.almd)"
-evidence = "spec/stdlib/utf8_text_producers_test.almd::jsonschema keeps paths and messages valid whatever the pointers spell"
-
-[[fn]]
-id = "jsonschema.errors"
-how = "validates"
-why = "pointer tokens are percent-decoded through bytes.to_string, which refuses invalid bytes, and kept as written otherwise; the rest is built from valid Strings and value.__stringify (stdlib/jsonschema.almd)"
-evidence = "spec/stdlib/utf8_text_producers_test.almd::jsonschema keeps paths and messages valid whatever the pointers spell"
-
-[[fn]]
 id = "kv.get"
 how = "host"
 ops = [152]

@@ -276,7 +276,7 @@ names = 38
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::MODULE_DESCRIPTIONS::table"
 class = "legacy"
-names = 54
+names = 53
 
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::comparison_operator_of::or-pattern"
@@ -381,7 +381,7 @@ names = 5
 [[site]]
 id = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS::table"
 class = "legacy"
-names = 54
+names = 53
 
 [[site]]
 id = "crates/almide-ir/src/fusion.rs::TOTAL_MODULES::table"
@@ -671,7 +671,7 @@ names = 9
 [[site]]
 id = "crates/almide-mir/src/purity.rs::PURE_MODULES::table"
 class = "legacy"
-names = 140
+names = 139
 
 [[site]]
 id = "crates/almide-mir/src/render_native_shims.rs::SHIMS::table"
@@ -721,7 +721,7 @@ names = 25
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::BUNDLED_MODULES::table"
 class = "legacy"
-names = 54
+names = 53
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::RUNTIME_BACKED_TYPES::table"
@@ -731,7 +731,7 @@ names = 1
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::STDLIB_MODULES::table"
 class = "legacy"
-names = 48
+names = 47
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::TIER1_ALWAYS_ACCESSIBLE::table"
@@ -1320,12 +1320,6 @@ id = "src/cli/survive_legs.rs::contract_leg::table"
 class = "justified"
 names = 2
 why = "The array is the argv of an `almide run <fixture> --target wasm` subprocess for the wasm leg, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."
-
-[[site]]
-id = "crates/almide-base/src/profile.rs::PHASE_NAMES::table"
-class = "justified"
-names = 2
-why = "PHASE_NAMES is the compiler's own phase labels for `--timings` (lex, parse, check), not a group of stdlib functions: `parse` and, since #5126, `check` (jsonschema.check) only happen to spell stdlib names. No property of any stdlib function is read from the list."
 
 [[site]]
 id = "crates/almide-wasm/src/fs_meta.rs::fs_result_file_stat::table"
