@@ -404,6 +404,25 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
   limits.idle_ms,
 )
 
+/// Begins sending req as start does, connecting only to addresses (IP literals, tried in order) with no name lookup and no proxy; the URL's host stays the TLS server name and the Host field.
+@category("Net.fetch")
+@placed_by(__place_start_to)
+@targets(native, embedded)
+effect fn start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String] = __call_start_to(
+  http.method(req),
+  http.path(req),
+  http.__http_request_body_bytes(req),
+  http.__http_request_headers_flat(req),
+  limits.total_ms,
+  limits.idle_ms,
+  addresses,
+)
+
+@intrinsic("almide_rt_http___call_start_to")
+@borrow_ref(flat)
+@net_url(url)
+effect fn __call_start_to(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int, addresses: List[String]) -> Result[HttpCall, String] = _
+
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
 @net_url(url)
@@ -413,6 +432,13 @@ effect fn __place_send(grant: String, req: HttpRequest) -> Result[HttpResponse, 
   let url = http.path(req)
   let refusal = __place_refusal(grant, "http.send", url)
   if refusal == "" then send(http.__with_path(req, __place_with(grant, url)))
+  else err(refusal)
+}
+
+effect fn __place_start_to(grant: String, req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String] = {
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.start_to", url)
+  if refusal == "" then start_to(http.__with_path(req, __place_with(grant, url)), limits, addresses)
   else err(refusal)
 }
 

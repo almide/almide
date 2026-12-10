@@ -31,11 +31,15 @@ enum HostLeaf {
     ServeNext,
     ServeReply,
     ServeRun,
-    CallOpen,
+    /// Open a call: op 53 (`http.start`) or 165 (`http.start_to`, #5134).
+    CallOpen(i32),
     /// A `__http_call_*` op on the handle's id.
     CallId(i32),
     /// A net / udp / unix / shm leaf (net_call.rs).
     Net(i32),
+    /// One Bytes frame in b, a Result[Bytes, String] answer: `wasmhost.run`
+    /// (ADR-0043).
+    Frame(i32),
 }
 
 fn host_leaf(name: &str) -> Option<HostLeaf> {
@@ -54,12 +58,23 @@ fn host_leaf(name: &str) -> Option<HostLeaf> {
         "__http_serve_reply" => ServeReply,
         "__http_serve_run" => ServeRun,
         // The http call handle's leaves (#2633).
-        "__http_call_open" => CallOpen,
+        "__http_call_open" => CallOpen(OP_HTTP_CALL_OPEN),
+        "__http_call_open_to" => CallOpen(*crate::host_ops::HTTP_CALL_TO.start()),
         "__http_call_state" => CallId(OP_HTTP_CALL_STATE),
         "__http_call_wait_raw" | "__http_call_result_raw" => CallId(OP_HTTP_CALL_WAIT),
         "__http_call_read_raw" => CallId(OP_HTTP_CALL_READ),
         "__http_call_cancel_raw" => CallId(OP_HTTP_CALL_CANCEL),
         "__http_call_step_raw" => CallId(OP_HTTP_CALL_STEP),
+        // `wasmhost.run`'s leaf (ADR-0043): the run's frame in, its end out.
+        "__wasmhost_run" => Frame(*crate::host_ops::WASMHOST.start()),
+        // `run_with`'s three: start the run, its next question or its end,
+        // the policy's answer — each a frame in, a frame out.
+        "__wasmhost_start" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 1)),
+        "__wasmhost_next" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 2)),
+        "__wasmhost_answer" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 3)),
+        // The subprocess ops a text operand cannot carry (#5129, #5128).
+        "__proc_output_bytes" => Frame(*crate::host_ops::PROC_BYTES.start()),
+        "__proc_spawn_detached" => Frame(crate::host_ops::nth(crate::host_ops::PROC_BYTES, 1)),
         // The subprocess leaves (#2589, ADR-0025) and kv's (ADR-0020 §4),
         // then the tcp family's (#3620).
         _ => {
@@ -172,12 +187,28 @@ impl Emitter<'_> {
                 self.release_serve_step_result()?;
                 self.fs_result_unit()?
             }
-            (HostLeaf::CallOpen, _) => self.lower_http_call_open(args)?,
+            (HostLeaf::CallOpen(op), _) => self.lower_http_call_open(args, op)?,
             (HostLeaf::CallId(op), [c]) => {
                 self.http_call_id_op(c, op)?;
                 if op == OP_HTTP_CALL_WAIT { self.fs_result_string_list()? } else { self.fs_result_string()? }
             }
             (HostLeaf::Net(op), _) => self.lower_net_leaf(op, args)?,
+            // The frame crosses as Bytes in b, exactly; the answer's cells
+            // are Bytes too (stdlib/wasmhost_wasm.almd reads them).
+            (HostLeaf::Frame(op), [frame]) => {
+                self.note_host_op(op);
+                self.lower_arg(frame, Some(crate::bytes::BYTES), ArgMode::Borrow)?;
+                let hf = self.hold_i32()?;
+                let mut i = self.f.instructions();
+                i.local_set(hf);
+                i.i32_const(op).i32_const(0).i32_const(0);
+                i.local_get(hf).i32_const(almide_layout::PAYLOAD as i32).i32_add();
+                i.local_get(hf).i32_load(len_memarg());
+                i.call(F_FS_CALL);
+                let _ = i;
+                self.release_i32();
+                self.fs_result_bytes()?
+            }
             _ => return unsup("host-leaf-arity"),
         })
     }
@@ -242,7 +273,7 @@ impl Emitter<'_> {
     /// `__http_call_open(url, frame) -> Result[HttpCall, String]`: status 1
     /// is err(message); otherwise the len half IS the call id, stored into
     /// a fresh `HttpCall` block wrapped in ok.
-    fn lower_http_call_open(&mut self, args: &[IrExpr]) -> Result<SliceTy, EmitError> {
+    fn lower_http_call_open(&mut self, args: &[IrExpr], op: i32) -> Result<SliceTy, EmitError> {
         let [url, frame] = args else { return unsup("http-call-open-arity") };
         let (t, off) = self.http_call_ty()?;
         let SliceTy::Named(ti) = t else { return unsup("http-call-ty") };
@@ -255,7 +286,7 @@ impl Emitter<'_> {
         let _ = self.dec_fn_of(t);
         // The start frame is Bytes: its body cell is the request's exact
         // bytes (#4744).
-        self.fs_call_two((url, STR), (frame, crate::bytes::BYTES), OP_HTTP_CALL_OPEN)?;
+        self.fs_call_two((url, STR), (frame, crate::bytes::BYTES), op)?;
         let hret = self.hold_i64()?;
         let hb = self.hold_i32()?;
         let mut i = self.f.instructions();
