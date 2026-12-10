@@ -726,14 +726,15 @@ issue = "#5129"
 fn = "process.spawn_detached"
 legs = ["stock-p1"]
 class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants a child process (native, and the embedded host through host op 163 on process_core's own double fork), declared @targets(native, embedded) (#5128)"
+justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants a child process (native, and the embedded host through host op 163 on process_core's own detached start), declared @targets(native, embedded) (#5128)"
 reason-stock-p1 = "process.spawn_detached is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
 issue = "#5128"
 
 [[unavailable]]
 fn = "http.start_to"
-legs = ["stock-p1"]
+legs = ["stock-p1", "structural"]
 class = "host-capability"
 justification = "wasi:http (0.2 and 0.3) chooses the address a request goes to itself, so a stock runtime cannot be told to connect only to given addresses; the fn runs where the host serves it (native, the embedded host through host op 165 on http_call_core's own dial), declared @targets(native, embedded) (#5134)"
 reason-stock-p1 = "http.start_to is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
+reason-structural = "the structural build of a program that uses http is the direct WASI 0.3 component, whose wasi:http chooses the address itself (E081)"
 issue = "#5134"
