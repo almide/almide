@@ -523,7 +523,7 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-485 | A table lists exactly the kinds that are reached: a kind that is granted and not reached is refused with the line to remove, for the program, for a dependency and for the tests | 0.71.0 | active | fixture | 0 |
 | C-486 | toml.parse reads a TOML 1.0.0 document into the same Value on every leg, and refuses what TOML 1.0.0 does not allow with the line and column | 0.72.0 | active | fixture | 1 |
 | C-487 | wasm.surface reads what a WebAssembly binary imports, exports and defines as memory, the same on every leg, and refuses a damaged binary at the byte where it is damaged | 0.72.0 | active | fixture | 1 |
-| C-488 | jsonschema.errors lists every place a Value does not meet a JSON Schema draft 2020-12 schema, the same on every leg, and jsonschema.check refuses a schema it cannot use | 0.72.0 | active | fixture | 1 |
+| C-488 | jsonschema is not a standard-library module — JSON Schema validation lives in the program that needs it | 0.72.0 | active | fixture | 0 |
 | C-489 | net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg | 0.72.0 | active | fixture | 0 |
 | C-490 | process.current_exe exists on the native target only, process.output_bytes and process.spawn_detached on native and the embedded host, and the other wasm legs refuse them at check time | 0.72.0 | active | fixture | 0 |
 | C-491 | fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg | 0.72.0 | active | fixture | 0 |

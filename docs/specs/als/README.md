@@ -49,7 +49,7 @@
 | [ALS-D7](./data-formats.md#als-d7-バイト列ブリッジ) | バイト列ブリッジ | C-062, C-090, C-376, C-446, C-451, C-452, C-453, C-454, C-461 |
 | [ALS-D8](./data-formats.md#als-d8-toml-文書の読み込み) | TOML 文書の読み込み | C-486 |
 | [ALS-D9](./data-formats.md#als-d9-webassembly-バイナリの表面の読み取り) | WebAssembly バイナリの表面の読み取り | C-487 |
-| [ALS-D10](./data-formats.md#als-d10-json-schema-による検査) | JSON Schema による検査 | C-488 |
+| [ALS-D10](./data-formats.md#als-d10-json-schema-による検査（削除）) | JSON Schema による検査（削除） | C-488 |
 
 ## deterministic-time.md — 5 section(s)
 

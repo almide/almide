@@ -6526,13 +6526,13 @@ evidence  = [
 [[contract]]
 id        = "C-488"
 spec      = "ALS-D10"
-title     = "jsonschema.errors lists every place a Value does not meet a JSON Schema draft 2020-12 schema, the same on every leg, and jsonschema.check refuses a schema it cannot use"
-statement = "ALS-D10 (almide/almide#5126): `jsonschema.errors(schema, instance)` answers `ok([])` when the instance meets the schema and otherwise every `SchemaError` with a JSON Pointer into the instance and a sentence, in the order the schema's keywords and the instance's members are written. It covers the draft 2020-12 validation vocabulary and applicators, `unevaluatedProperties` and `unevaluatedItems`, boolean schemas, and `$ref` to `#`, a JSON Pointer, an `$anchor` or an `$id` in the document. Numbers compare by value and `format` is an annotation. `jsonschema.check(schema)` answers `ok(())` for a schema the module can use and otherwise an err naming the first keyword it cannot use, including a reference outside the document; nothing is fetched. A schema that refers to itself without reading deeper into the instance stops with an err after 1000 nested schemas. Native, wasm and the reference evaluator answer the same errors in the same order and the same err text. Evidence: spec/wasm_cross/jsonschema_tool_arguments.almd prints a tool's input schema checked against arguments that meet it and miss it on every leg; spec/stdlib/jsonschema_test.almd pins each rule."
+title     = "jsonschema is not a standard-library module — JSON Schema validation lives in the program that needs it"
+statement = "ALS-D10: `jsonschema` is not a standard-library module, and `import jsonschema` is an unknown-module error on every leg (the module lookup precedes the target split, so native, wasm and the reference evaluator refuse it the same way). JSON Schema validation follows an external, versioned specification whose only user was Nautra's tool-argument check, so it lives in Nautra's own source rather than in the standard library. Evidence: tests/diagnostics/import-jsonschema-module-removed pins the unknown-module error and its hint; the stdlib module list (STDLIB_MODULES) carries no jsonschema."
 since     = "0.72.0"
 status    = "active"
 evidence  = [
-  { path = "spec/wasm_cross/jsonschema_tool_arguments.almd", class = "fixture" },
-  { path = "spec/stdlib/jsonschema_test.almd", class = "fixture" },
+  { path = "tests/diagnostics/import-jsonschema-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
 ]
 [[contract]]
 id        = "C-489"

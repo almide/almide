@@ -42,9 +42,6 @@ const JSON_NESTING: &str = "one frame per level of array/object nesting in the J
 /// Nested TOML values: one frame per level of array/inline-table nesting,
 /// which `toml.parse` refuses past 1000 (`__tm_max_depth`).
 const TOML_NESTING: &str = "one frame per level of array/inline-table nesting in the TOML text, not per element; refused past 1000";
-/// A JSON Schema walked over an instance: one frame per nested schema the
-/// walk enters, which `jsonschema` stops past 1000 (`SchemaScope.depth`).
-const SCHEMA_NESTING: &str = "one frame per nested schema the walk enters (through applicators and references), not per instance element; stopped past 1000";
 /// Nested `Value`: one frame per level of array/object nesting.
 const VALUE_NESTING: &str = "one frame per level of array/object nesting in the Value, not per element";
 /// A JSON path: one frame per segment of the path.
@@ -80,16 +77,6 @@ const BOUNDED: &[(&str, &str, &str, &str)] = &[
     ("int_to_string.almd", "__itos_fill_neg", "__itos_fill_neg", DIGITS),
     ("io_read_n_bytes.almd", "__read_n_chunked", "__read_n_chunked",
         "one frame per 64 MiB chunk of the requested length"),
-    ("jsonschema.almd", "__js_array", "__js_eval", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_check", "__js_check_keyword", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_check_keyword", "__js_check", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_eq", "__js_eq", VALUE_NESTING),
-    ("jsonschema.almd", "__js_eval", "__js_array", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_eval", "__js_eval", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_eval", "__js_logic", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_eval", "__js_object", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_logic", "__js_eval", SCHEMA_NESTING),
-    ("jsonschema.almd", "__js_object", "__js_eval", SCHEMA_NESTING),
     ("json_parse.almd", "__jp_array", "__jp_value", JSON_NESTING),
     ("json_parse.almd", "__jp_object", "__jp_value", JSON_NESTING),
     ("toml.almd", "__tm_array", "__tm_value", TOML_NESTING),

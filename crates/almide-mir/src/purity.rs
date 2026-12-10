@@ -128,7 +128,6 @@ pub const PURE_MODULES: &[&str] = &[
     "json_get_typed",
     "json_parse",
     "json_path",
-    "jsonschema",
     "list",
     "list_anyall",
     "list_chunk",

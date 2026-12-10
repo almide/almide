@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 56 stdlib modules, 1356 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 55 stdlib modules, 1354 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -35,7 +35,6 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [int8](#int8) | 37 | 0 |
 | [io](#io) | 12 | 0 |
 | [json](#json) | 3 | 0 |
-| [jsonschema](#jsonschema) | 2 | 1 |
 | [kv](#kv) | 16 | 1 |
 | [list](#list) | 74 | 0 |
 | [map](#map) | 37 | 0 |
@@ -919,13 +918,6 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `json.parse(text: String) -> Result[Value, String]` — Strict JSON Value or err; trailing non-whitespace text and nesting over 1000 are errors.
 - `json.stringify(v: Value) -> String` — Compact JSON; a Float 1.0 prints as 1, NaN/inf as null.
 - `json.stringify_pretty(v: Value) -> String` — JSON with 2-space indent; [] and {} inline, NaN/inf null.
-
-## jsonschema
-
-[jsonschema.md](jsonschema.md)
-
-- `jsonschema.check(schema: Value) -> Result[Unit, String]` — ok when `schema` is a JSON Schema this module can use; err names the first thing that is not.
-- `jsonschema.errors(schema: Value, instance: Value) -> Result[List[SchemaError], String]` — Every way `instance` does not meet `schema`, in document order; [] when it meets it.
 
 ## kv
 

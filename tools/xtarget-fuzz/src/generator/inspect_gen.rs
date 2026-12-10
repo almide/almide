@@ -297,22 +297,6 @@ const SHAPE_RECIPES: &[Recipe] = &[
             "((leb) => bytes.from_list([0, 97, 115, 109, 1, 0, 0, 0, 7] + leb(13 * {n} + 5) + leb({n}) + (list.range(0, {n}) |> list.flat_map((i) => [10] + bytes.to_list(bytes.from_string(\"e\" + int.to_string(100000000 + i))) + [2, 0]))))((x: Int) => [x % 128 + 128, x / 128 % 128 + 128, x / 16384 % 128 + 128, x / 2097152 % 128 + 128, x / 268435456])",
         )],
     },
-    // A schema of n properties, each a small schema: `check` reads every one.
-    Recipe {
-        func: "jsonschema.check",
-        size: "schema",
-        args: &[("schema", "value.object([(\"type\", value.string(\"object\")), (\"properties\", value.object(list.range(0, {n}) |> list.map((i) => (\"p\" + int.to_string(100000000 + i), value.object([(\"type\", value.string(\"integer\")), (\"minimum\", value.int(0))])))))])")],
-    },
-    // An array of n integers under a fixed schema that checks each item:
-    // every item is evaluated and meets it, so the whole walk runs.
-    Recipe {
-        func: "jsonschema.errors",
-        size: "instance",
-        args: &[
-            ("schema", "value.object([(\"type\", value.string(\"array\")), (\"items\", value.object([(\"type\", value.string(\"integer\")), (\"minimum\", value.int(0))]))])"),
-            ("instance", "value.array(list.range(0, {n}) |> list.map((i) => value.int(100000000 + i)))"),
-        ],
-    },
     // A JSON array of n fixed-width ints: its length is a·n + b.
     Recipe {
         func: "json.parse",

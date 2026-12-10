@@ -20,9 +20,6 @@ pub const STDLIB_MODULES: &[&str] = &[
     // What a WebAssembly binary is, read without compiling it (#5125).
     // Never auto-imported: `import wasm`.
     "wasm",
-    // JSON Schema (draft 2020-12) validation of a Value (#5126). Never
-    // auto-imported: `import jsonschema`.
-    "jsonschema",
     // Running a WebAssembly guest (ADR-0043). Never auto-imported: `import wasmhost`.
     "wasmhost",
     // Sized numeric types (Stage 3 of the sized-numeric-types arc).
@@ -59,8 +56,6 @@ pub const BUNDLED_MODULES: &[&str] = &[
     "toml",
     // What a WebAssembly binary is (#5125). Never auto-imported.
     "wasm",
-    // JSON Schema validation of a Value (#5126). Never auto-imported.
-    "jsonschema",
     // Running a WebAssembly guest (ADR-0043). Never auto-imported.
     "wasmhost",
     "int8", "int16", "int32", "int64",
@@ -429,7 +424,6 @@ fn bundled_source_io(name: &str) -> Option<&'static str> {
         "json" => Some(crate::embedded::SRC_JSON),
         "toml" => Some(crate::embedded::SRC_TOML),
         "wasm" => Some(crate::embedded::SRC_WASM),
-        "jsonschema" => Some(crate::embedded::SRC_JSONSCHEMA),
         "matrix" => Some(crate::embedded::SRC_MATRIX),
         "math" => Some(crate::embedded::SRC_MATH),
         "datetime" => Some(crate::embedded::SRC_DATETIME),
