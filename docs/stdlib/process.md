@@ -309,27 +309,12 @@ effect fn main() -> Unit = {
 }
 ```
 
-## Native only
+## Bytes and detached children
 
-These three are declared `@targets(native)`: a native build runs them, and
-`--target wasm` (stock or `almide run --target wasm`) refuses them at check
-time with E081.
-
-### `process.current_exe() -> Result[String, String]`
-
-The path of the executable file this program runs from, for starting this
-same program again (a background copy of itself, a helper mode). A wasm
-module has no executable file of its own, so no wasm target has it.
-
-```almd check
-import process
-
-effect fn main() -> Unit = {
-  let me = process.current_exe()!
-  let again = process.output(process.ProcessCommand { cmd: me, args: ["--version"] })!
-  println(again.stdout)
-}
-```
+These two are declared `@targets(native, embedded)`: a native build and
+`almide run --target wasm` (the embedded host, through its own host ops with
+the same process_core bodies) run them; a stock `--target wasm` build refuses
+them at check time with E081, as stock WASI has no subprocess API.
 
 ### `process.output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[ProcessBytes, String]`
 
@@ -371,6 +356,28 @@ effect fn main() -> Unit = {
   let me = process.current_exe()!
   let pid = process.spawn_detached(process.ProcessCommand { cmd: me, args: ["serve"] }, "serve.log")!
   println("started ${pid}")
+}
+```
+
+## Native only
+
+`current_exe` is declared `@targets(native)`: a native build runs it, and
+`--target wasm` (stock or `almide run --target wasm`) refuses it at check
+time with E081.
+
+### `process.current_exe() -> Result[String, String]`
+
+The path of the executable file this program runs from, for starting this
+same program again (a background copy of itself, a helper mode). A wasm
+module has no executable file of its own, so no wasm target has it.
+
+```almd check
+import process
+
+effect fn main() -> Unit = {
+  let me = process.current_exe()!
+  let again = process.output(process.ProcessCommand { cmd: me, args: ["--version"] })!
+  println(again.stdout)
 }
 ```
 

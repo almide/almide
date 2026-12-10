@@ -39,6 +39,18 @@ pub(crate) fn is_op(op: i32) -> bool {
     crate::wasi::is_proc_op(op)
 }
 
+/// `process.output_bytes` and `process.spawn_detached` (#5129, #5128): the
+/// two subprocess ops a text operand cannot carry, each a Bytes frame in and
+/// out (`host_ops::PROC_BYTES`). Served here alone: both functions are
+/// declared `@targets(native, embedded)`, so no stock artifact carries them.
+pub(crate) const OP_OUTPUT_BYTES: i32 = *almide_wasm::host_ops::PROC_BYTES.start();
+pub(crate) const OP_SPAWN_DETACHED: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::PROC_BYTES, 1);
+
+/// Is `op` one of the Bytes-frame subprocess ops?
+pub(crate) fn is_bytes_op(op: i32) -> bool {
+    almide_wasm::host_ops::PROC_BYTES.contains(&op)
+}
+
 /// The children `process.start` made on one run, by handle (their slot) —
 /// native's `almide_proc_handles` table, held per run so a run's children
 /// are its own (and stopped at its end, C-437's rule).
@@ -270,6 +282,86 @@ pub(crate) fn call(op: i32, a: &str, b: &str, flush: &dyn Fn(), procs: &ProcTabl
         151 => Ok(with_child(procs, a, |c| c.pid()).unwrap_or(-1).to_string()),
         _ => Err(format!("unknown process op {op}")),
     }
+}
+
+/// A Bytes frame's cells (stdlib/process_wasm.almd's `__proc_bytes_cell`):
+/// each an i64 LE length and that many bytes, a number an eight-byte cell.
+struct ByteCells<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> ByteCells<'a> {
+    fn bytes(&mut self) -> Result<&'a [u8], String> {
+        let malformed = || "malformed process frame".to_string();
+        let (head, tail) = self.rest.split_at_checked(8).ok_or_else(malformed)?;
+        let n = usize::try_from(i64::from_le_bytes(head.try_into().map_err(|_| malformed())?)).map_err(|_| malformed())?;
+        let (cell, rest) = tail.split_at_checked(n).ok_or_else(malformed)?;
+        self.rest = rest;
+        Ok(cell)
+    }
+    fn text(&mut self) -> Result<String, String> {
+        String::from_utf8(self.bytes()?.to_vec()).map_err(|_| "malformed process frame (text is not UTF-8)".to_string())
+    }
+    fn number(&mut self) -> Result<i64, String> {
+        let cell = self.bytes()?;
+        Ok(i64::from_le_bytes(cell.try_into().map_err(|_| "malformed process frame (bad number)".to_string())?))
+    }
+    /// A list of texts: its length, then each text.
+    fn texts(&mut self) -> Result<Vec<String>, String> {
+        let n = self.number()?;
+        (0..n).map(|_| self.text()).collect()
+    }
+}
+
+/// Serve one Bytes-frame op. 162: in = cmd, dir, stdin, timeout-ms, max,
+/// then the arguments; ok = the exit code and the cut flag (i64 LE each),
+/// stdout's length (i64 LE), stdout, then stderr. 163: in = log, cmd, dir,
+/// stdin, timeout-ms, then the arguments; ok = the pid (i64 LE).
+pub(crate) fn call_bytes(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, String> {
+    use almide_rt_core::process_core as core;
+    let mut c = ByteCells { rest: frame };
+    match op {
+        OP_OUTPUT_BYTES => {
+            let cmd = c.text()?;
+            let dir = c.text()?;
+            let stdin = c.bytes()?;
+            let ms = c.number()?;
+            let max = c.number()?;
+            let args = c.texts()?;
+            allowed("process.output_bytes", &cmd)?;
+            flush();
+            let (code, out, err, cut) = core::almide_proc_output_bytes(&cmd, &args, &dir, stdin, ms, max, core::almide_proc_try_wait_poll)?;
+            let mut answer = Vec::with_capacity(24 + out.len() + err.len());
+            answer.extend_from_slice(&code.to_le_bytes());
+            answer.extend_from_slice(&i64::from(cut).to_le_bytes());
+            answer.extend_from_slice(&(out.len() as i64).to_le_bytes());
+            answer.extend_from_slice(&out);
+            answer.extend_from_slice(&err);
+            Ok(answer)
+        }
+        OP_SPAWN_DETACHED => {
+            let log = c.text()?;
+            let cmd = c.text()?;
+            let dir = c.text()?;
+            let stdin = c.text()?;
+            let ms = c.number()?;
+            let args = c.texts()?;
+            allowed("process.spawn_detached", &cmd)?;
+            flush();
+            core::almide_proc_spawn_detached(&log, &cmd, &args, &dir, &stdin, ms).map(|pid| pid.to_le_bytes().to_vec())
+        }
+        _ => Err(format!("unknown process op {op}")),
+    }
+}
+
+/// [`call_bytes`]'s `fs_call` form: status 0 = ok, 1 = err, the answer parked
+/// for `host_read`.
+pub(crate) fn dispatch_bytes(op: i32, frame: &[u8], flush: &dyn Fn()) -> (i64, Vec<u8>) {
+    let (status, answer) = match call_bytes(op, frame, flush) {
+        Ok(a) => (0i64, a),
+        Err(m) => (1i64, m.into_bytes()),
+    };
+    ((status << 32) | (answer.len() as i64 & 0xFFFF_FFFF), answer)
 }
 
 /// The `fs_call` form: status 0 = ok, 1 = err, the text parked for

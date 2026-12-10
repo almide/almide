@@ -1,11 +1,9 @@
-// process.current_exe, process.output_bytes and process.spawn_detached
-// (#5127, #5129, #5128): declared `@targets(native)`, so this file runs on
-// the native leg only.
-import env
+// process.current_exe (#5127): declared `@targets(native)` (a wasm module
+// has no executable file of its own), so this file runs on the native leg
+// only. output_bytes and spawn_detached run on both legs:
+// spec/stdlib/process_bytes_test.almd.
 import fs
 import process
-
-fn sh(script: String) -> process.ProcessCommand = process.ProcessCommand { cmd: "/bin/sh", args: ["-c", script] }
 
 test "current_exe names a file that exists" {
   let exe = process.current_exe()!
@@ -13,68 +11,6 @@ test "current_exe names a file that exists" {
   assert(fs.exists(exe)!)
 }
 
-test "output_bytes passes bytes to stdin and keeps what the child writes" {
-  let r = process.output_bytes(sh("cat; echo err >&2; exit 3"), bytes.from_list([0, 1, 255, 10]), 0)!
-  assert_eq(r.code, 3)
-  assert_eq(bytes.to_list(r.stdout), [0, 1, 255, 10])
-  assert_eq(bytes.to_string(r.stderr) ?? "", "err\n")
-  assert(not r.cut)
-}
-
-test "output_bytes keeps at most max bytes and lets the child run on" {
-  let r = process.output_bytes(sh("head -c 300000 /dev/zero; echo done >&2"), bytes.new(), 1000)!
-  assert_eq(r.code, 0)
-  assert_eq(bytes.len(r.stdout), 1000)
-  assert_eq(bytes.to_string(r.stderr) ?? "", "done\n")
-  assert(r.cut)
-}
-
-test "output_bytes does not stop on a child that writes before it reads" {
-  let input = bytes.from_list(list.repeat(66, 400000))
-  let r = process.output_bytes(sh("head -c 400000 /dev/zero; cat"), input, 0)!
-  assert_eq(bytes.len(r.stdout), 800000)
-}
-
-test "output_bytes refuses a negative max and keeps the deadline" {
-  assert(result.is_err(process.output_bytes(sh("true"), bytes.new(), -1)))
-  assert(result.is_err(process.output_bytes(process.ProcessCommand { cmd: "/bin/sleep", args: ["5"], timeout_ms: 100 }, bytes.new(), 0)))
-}
-
-test "spawn_detached appends the child's output to its log and returns its pid" {
-  let dir = fs.create_temp_dir("almide-detached")!
-  let log = dir + "/run.log"
-  fs.write_text(log, "before\n")!
-  let pid = process.spawn_detached(sh("echo out; echo err >&2"), log)!
-  assert(pid > 0)
-  var text = ""
-  for _ in list.range(0, 200) {
-    text = fs.read_text(log) ?? ""
-    if string.contains(text, "out") and string.contains(text, "err") then break
-    env.sleep_ms(10)
-  }
-  assert(string.starts_with(text, "before\n"))
-  assert(string.contains(text, "out\n") and string.contains(text, "err\n"))
-  let long = process.spawn_detached(process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] }, log)!
-  process.kill(long, 15)!
-  fs.remove_all(dir)!
-}
-
-test "spawn_detached leaves a child that is not ours and has no terminal" {
-  let dir = fs.create_temp_dir("almide-detached")!
-  let pid = process.spawn_detached(process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] }, dir + "/run.log")!
-  let ps = process.output(process.ProcessCommand { cmd: "/bin/ps", args: ["-o", "ppid=,tty=", "-p", int.to_string(pid)] })!
-  let fields = string.split(string.trim(ps.stdout), " ") |> list.filter((f) => f != "")
-  assert(list.get(fields, 0) ?? "" != int.to_string(process.pid()))
-  assert(list.contains(["?", "??"], list.get(fields, 1) ?? ""))
-  process.kill(pid, 15)!
-  fs.remove_all(dir)!
-}
-
-test "spawn_detached refuses stdin, a deadline and a log it cannot open" {
-  assert(result.is_err(process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [], stdin: "x" }, "/tmp/x.log")))
-  assert(result.is_err(process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [], timeout_ms: 5 }, "/tmp/x.log")))
-  assert(result.is_err(process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [] }, "/nonexistent-dir/x.log")))
-}
 // ── the oracle: RFC 3629 well-formedness of a String's bytes ──
 fn utf8_in(bs: List[Int], i: Int, lo: Int, hi: Int) -> Bool = match list.get(bs, i) {
   some(b) => b >= lo and b <= hi,
@@ -150,16 +86,4 @@ fn invalid_corpus() -> List[Bytes] = [
 
 test "process native texts stay valid" {
   assert(utf8_ok(process.current_exe()!))
-  for b in invalid_corpus() {
-    let cat = process.output_bytes(sh("cat"), b, 0)!
-    assert_eq(bytes.to_list(cat.stdout), bytes.to_list(b))
-    match process.output_bytes(process.ProcessCommand { cmd: "/nonexistent/almide-no-such-tool", args: [] }, b, 0) {
-      ok(_) => assert(false),
-      err(e) => assert(utf8_ok(e)),
-    }
-    match process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [] }, "/nonexistent-dir/" + (bytes.to_string(b) ?? "x") + ".log") {
-      ok(_) => assert(false),
-      err(e) => assert(utf8_ok(e)),
-    }
-  }
 }

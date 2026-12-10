@@ -21,5 +21,5 @@
 | Section | Contracts | Fixtures (how CI runs each) |
 |---------|-----------|------------------------------|
 | ALS-D10 | C-488 | `spec/wasm_cross/jsonschema_tool_arguments.almd` (byte-compare)<br>`spec/stdlib/jsonschema_test.almd` (both-target test) |
-| ALS-R24 | C-490 | `spec/stdlib/process_native_test.almd` (both-target test) |
+| ALS-R24 | C-490 | `spec/stdlib/process_native_test.almd` (both-target test)<br>`spec/stdlib/process_bytes_test.almd` (both-target test) |
 | ALS-T32 | C-489 | `spec/stdlib/net_range_test.almd` (both-target test) |

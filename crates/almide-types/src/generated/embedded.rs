@@ -34004,7 +34004,7 @@ type ProcessBytes = { code: Int, stdout: Bytes, stderr: Bytes, cut: Bool }
 
 /// Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none). At most max bytes of stdout and of stderr are kept (0 keeps everything); the rest is read and dropped and the child runs on. The input is written while the output is read, so a child that writes before it reads never stops on a full pipe.
 @ordered
-@targets(native)
+@targets(native, embedded)
 effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[ProcessBytes, String] = {
   let t = __os_output_bytes(c.cmd, c.args, c.dir, stdin, c.timeout_ms, max)!
   ok(ProcessBytes { code: t.0, stdout: t.1, stderr: t.2, cut: t.3 })
@@ -34012,7 +34012,8 @@ effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[Proc
 
 /// Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
 @ordered
-@targets(native)
+@targets(native, embedded)
+@category("Proc", "FS.write")
 effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(log, c.cmd, c.args, c.dir, c.stdin, c.timeout_ms)
 
 /// The path of the executable file this program runs from.
@@ -34209,6 +34210,56 @@ fn __process_read_new_impl(h: Int, which: Int) -> String = __proc_read_new(
 fn __process_child_pid_impl(h: Int) -> Int = match __proc_child_pid(int.to_string(h), "") {
   ok(p) => int.parse(p) ?? -1,
   _ => -1,
+}
+
+
+
+
+
+
+
+
+
+fn __proc_bytes_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __proc_text_cell(s: String) -> Bytes = __proc_bytes_cell(bytes.from_string(s))
+
+fn __proc_int_cell(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __proc_bytes_cell(out)
+}
+
+fn __proc_text_cells(xs: List[String]) -> Bytes = list.fold(
+  xs,
+  __proc_int_cell(list.len(xs)),
+  (acc, x) => acc + __proc_text_cell(x),
+)
+
+
+
+
+local effect fn __proc_output_bytes(frame: Bytes) -> Result[Bytes, String] = _
+
+
+
+local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("process.__os_output_bytes")
+effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
+  let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
+  let n = bytes.get_i64_le(f, 16) ?? 0
+  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(f, 8) ?? 0) != 0))
+}
+
+@implements("process.__os_spawn_detached")
+effect fn __process_spawn_detached_impl(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = {
+  let f = __proc_spawn_detached(__proc_text_cell(log) + __proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_text_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_text_cells(args))!
+  ok(bytes.get_i64_le(f, 0) ?? -1)
 }
 "#;
 pub const SRC_RANDOM: &str = r#"

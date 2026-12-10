@@ -38,5 +38,5 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 |----|----------|-------|--------|--------------------|-----------:|
 | C-488 | jsonschema.errors lists every place a Value does not meet a JSON Schema draft 2020-12 schema, the same on every leg, and jsonschema.check refuses a schema it cannot use | 0.72.0 | active | fixture | 1 |
 | C-489 | net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg | 0.72.0 | active | fixture | 0 |
-| C-490 | process.current_exe, process.output_bytes and process.spawn_detached exist on the native target only, and wasm refuses them at check time | 0.72.0 | active | fixture | 0 |
+| C-490 | process.current_exe exists on the native target only, process.output_bytes and process.spawn_detached on native and the embedded host, and the other wasm legs refuse them at check time | 0.72.0 | active | fixture | 0 |
 

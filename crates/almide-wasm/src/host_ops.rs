@@ -111,6 +111,12 @@ fn wasmhost_caps(op: i32) -> Option<&'static [u32]> {
     Some(if op == 159 { &[WASM, NET] } else { &[WASM] })
 }
 
+/// `output_bytes` (162) starts a child; `spawn_detached` (163) starts one
+/// and creates or appends to its log file.
+fn proc_bytes_caps(op: i32) -> Option<&'static [u32]> {
+    Some(if op == 163 { &[CAP_PROC, FS_WRITE] } else { &[CAP_PROC] })
+}
+
 /// The capabilities `op` reaches, from its family's declaration; `None` for
 /// an op no family declares (or one its family leaves unassigned).
 pub fn caps_of(op: i32) -> Option<&'static [u32]> {
@@ -183,6 +189,13 @@ op_families! {
     /// them as the private `almide:wasmhost/run` import, which a stock runtime
     /// refuses at load.
     WASMHOST = 158..=161 => OpCaps::PerOp(wasmhost_caps);
+    /// The subprocess ops a text operand cannot carry (#5129, #5128):
+    /// `process.output_bytes` (162, Bytes in and out) and
+    /// `process.spawn_detached` (163, which also opens its log for append).
+    /// Each a Bytes frame in and out, served by the embedded host alone with
+    /// native's core (host_process.rs); both functions are declared
+    /// `@targets(native, embedded)`, so no stock artifact carries them.
+    PROC_BYTES = 162..=163 => OpCaps::PerOp(proc_bytes_caps);
 }
 
 /// The call [`FS_APPEND_BYTES`] answers for: every leg's error names it,

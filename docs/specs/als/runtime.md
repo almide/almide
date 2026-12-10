@@ -2,9 +2,11 @@
 
 ## ALS-R24 ネイティブだけのプロセス操作
 
-`process.current_exe`、`process.output_bytes`、`process.spawn_detached` は
-`@targets(native)` と宣言する。native のビルドだけが持ち、`--target wasm`
-（stock も `almide run --target wasm` も）はチェック時に E081 で拒む。
+`process.current_exe` は `@targets(native)` と宣言する。native のビルドだけが
+持ち、`--target wasm`（stock も `almide run --target wasm` も）はチェック時に
+E081 で拒む。`process.output_bytes` と `process.spawn_detached` は
+`@targets(native, embedded)` と宣言する。native と `almide run --target wasm`
+（組み込みのホスト）が持ち、stock の `--target wasm` はチェック時に E081 で拒む。
 
 `process.current_exe()` は、このプログラムが動いている実行ファイルのパスを
 ok で返す。
@@ -29,5 +31,5 @@ ok で返す。
 `log` を開けないとき、起動できないときは err で、どれも
 `process.spawn_detached(<quoted cmd>` で始まる。
 
-テスト: `spec/stdlib/process_native_test.almd`。Contracts: C-490。
+テスト: `spec/stdlib/process_native_test.almd`（native）、`spec/stdlib/process_bytes_test.almd`（native と組み込みのホスト）。Contracts: C-490。
 
