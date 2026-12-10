@@ -546,6 +546,11 @@ how = "host"
 ops = [16]
 
 [[fn]]
+id = "fs.append_text_synced"
+how = "host"
+ops = [164]
+
+[[fn]]
 id = "fs.copy"
 how = "host"
 ops = [19]

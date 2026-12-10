@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 56 stdlib modules, 1355 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 56 stdlib modules, 1356 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -22,7 +22,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [float](#float) | 26 | 0 |
 | [float32](#float32) | 24 | 0 |
 | [float64](#float64) | 24 | 0 |
-| [fs](#fs) | 39 | 1 |
+| [fs](#fs) | 40 | 1 |
 | [hash](#hash) | 11 | 0 |
 | [heap](#heap) | 16 | 0 |
 | [hex](#hex) | 3 | 0 |
@@ -540,6 +540,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.write_bytes(path: String, data: Bytes) -> Unit` — Writes data verbatim, replacing the file.
 - `effect fs.append_text(path: String, content: String) -> Unit` — Appends content; creates the file if missing.
 - `effect fs.append_bytes(path: String, data: Bytes) -> Unit` — Appends data verbatim; creates the file if missing.
+- `effect fs.append_text_synced(path: String, content: String) -> Unit` — Appends content as append_text does and returns once the data is on disk.
 - `effect fs.mkdir_p(path: String) -> Unit` — Creates dir and parents; ok if it exists.
 - `effect fs.exists(path: String) -> Bool` — False if missing or a dangling symlink.
 - `effect fs.read_lines(path: String) -> List[String]` — CRLF-aware lines of a regular file <= 1 GiB; a final newline adds no line.

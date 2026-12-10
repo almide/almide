@@ -703,7 +703,7 @@ scope's refusal, one that is not there or not a directory the listing's err.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (39 functions)
+## Signature index (40 functions)
 
 ```
 // Whole regular file (<= 1 GiB) as UTF-8; err if missing or not UTF-8.
@@ -729,6 +729,10 @@ effect fs.append_text(path: String, content: String) -> Unit
 // Appends data verbatim; creates the file if missing.
 // @since unreleased
 effect fs.append_bytes(path: String, data: Bytes) -> Unit
+
+// Appends content as append_text does and returns once the data is on disk.
+// @since unreleased
+effect fs.append_text_synced(path: String, content: String) -> Unit
 
 // Creates dir and parents; ok if it exists.
 // @since 0.5.0 or earlier
