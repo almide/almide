@@ -300,7 +300,7 @@ fn flat_runs(links: usize) -> Vec<(&'static str, String)> {
         ("optional-chain", expr(format!("x{}", "?.a".repeat(links)))),
         ("pipe", expr(format!("x{}", " |> g".repeat(links)))),
         ("compose", format!("fn f(g: (Int) -> Int) -> (Int) -> Int = g{}\n", " >> g".repeat(links))),
-        ("elif", expr(format!("if c then 1{} else 0", " elif c then 1".repeat(links)))),
+        ("elif", expr(format!("if c then 1{}\n  else 0", "\n  elif c then 1".repeat(links)))),
         ("guard-let-path", format!("fn f(c: Bool) -> Int = {{\n  guard let a{} else 0\n  1\n}}\n", ".b".repeat(links))),
         ("effect-prefix", format!("fn f(x: {}(Int) -> Int) -> Int = 1\n", "effect ".repeat(links))),
         ("destructure", format!("fn f() -> Int = {{\n  let {}a{} = 1\n  1\n}}\n", "(".repeat(links), ", b)".repeat(links))),
