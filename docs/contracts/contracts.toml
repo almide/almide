@@ -6564,6 +6564,7 @@ since     = "0.72.0"
 status    = "active"
 evidence  = [
   { path = "spec/stdlib/fs_append_synced_test.almd", class = "fixture" },
+  { path = "spec/embedded_cross/fs_with_net_synced_append.almd", class = "fixture" },
 ]
 [[contract]]
 id        = "C-492"
