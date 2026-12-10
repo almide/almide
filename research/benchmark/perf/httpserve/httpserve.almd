@@ -1,0 +1,11 @@
+// The server of the httpserve benchmark: the request body, sent back.
+// argv: <port>
+import env
+import http
+
+effect fn echo(req: HttpRequest) -> HttpResponse = http.response(200, http.body(req))
+
+effect fn main() -> Unit = {
+  let port = int.parse(list.get(env.args(), 0) ?? "") ?? 8080
+  http.serve_with_limits(port, (req) => echo(req)!, { ...http.serve_limits(), host: "127.0.0.1" })!
+}
