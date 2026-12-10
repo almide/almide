@@ -281,7 +281,7 @@ evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containe
 id = "process.current_exe"
 how = "validates"
 why = "the path is std::env::current_exe read with to_string_lossy, which repairs bytes that are not UTF-8; the err text is a Rust String (runtime/rs/src/process.rs); native only, declared @targets(native)"
-evidence = "spec/stdlib/process_native_test.almd::process native texts stay valid"
+evidence = "tests/process_current_exe_lossy_test.rs::current_exe_repairs_a_path_that_is_not_utf8"
 
 [[fn]]
 id = "process.output_bytes"
