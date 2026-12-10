@@ -294,6 +294,52 @@ fn a_program_with_a_file_place_list_verifies_against_the_module_build_wrote() {
     assert!(out.contains("x.wasm: MATCH"), "the verdict names the built file:\n{out}\n{errs}");
 }
 
+const MUT_PLACE_BESIDE_A_PROPAGATING_ARG: &str = r#"type Doc = { xs: List[Int], n: Int }
+
+type Comp = { hits: Int, seen: List[Int] }
+
+fn whole(mut c: Comp, s: Int) -> Result[List[Int], String] = {
+  c.hits = c.hits + 1
+  list.push(c.seen, s)
+  if s < 0 then err("negative") else ok([s, s + 1])
+}
+
+fn rebuilt(old: Doc, p: List[Int], mut c: Comp) -> Doc = {
+  c.hits = c.hits + 1
+  { xs: old.xs + p, n: old.n + 1 }
+}
+
+effect fn run(rows: List[Int]) -> Result[Int, String] = {
+  var c: Comp = { hits: 0, seen: [] }
+  var doc: Doc = { xs: [], n: 0 }
+  for r in rows {
+    if r % 2 == 0 then {
+      doc = rebuilt(doc, whole(c, r)!, c)
+    } else ()
+  }
+  ok(list.len(doc.xs) + doc.n + c.hits)
+}
+
+effect fn main() -> Unit = {
+  let a = run([0, 1, 2, 3, 4])!
+  println(int.to_string(a))
+  match run([2, -2, 4]) {
+    ok(v) => println(int.to_string(v)),
+    err(e) => println("err " + e),
+  }
+}
+"#;
+
+#[test]
+fn a_heap_argument_beside_a_propagating_writer_of_a_mut_place_certifies() {
+    let stage = Stage::new("bang-beside-place", true);
+    std::fs::write(stage.dir.join("app.almd"), MUT_PLACE_BESIDE_A_PROPAGATING_ARG).expect("source");
+    let o = stage.verify(&["app.almd", "--mir"]);
+    let (out, errs) = (text(&o.stdout), text(&o.stderr));
+    assert_eq!(o.status.code(), Some(0), "the native certificate was refused (#5146):\n{out}\n{errs}");
+    assert!(out.contains("CERTIFIED"), "{out}");
+}
+
 /// A plain `fn` calling a pure-declared `@extern` builds with the verifier
 /// installed (the checker admits it, and the certificate agrees), and its
 /// capability report still lists FOREIGN: foreign code is reachable, never
