@@ -127,7 +127,7 @@ fn sweep() -> Vec<Row> {
                         }
             }
             for (args, ret) in instantiations(&sig) {
-                let args = spread_entry_callbacks(module, func, args);
+                let args = spread_entry_callbacks(module, func, args.iter().map(effect_carrier).collect());
                 let raw = routers_call_name(module, func, &args, &ret, RouterHints::default());
                 let raw_fit = signature_fit(&raw, &args);
                 let fin = refuse_unless_fits(module, func, raw.clone(), &args);
@@ -136,6 +136,22 @@ fn sweep() -> Vec<Row> {
         }
     }
     rows
+}
+
+/// An argument as lowering hands it to the routers: every `effect (A) -> B`
+/// fn type (at any depth) in its runtime carrier `(A) -> Result[B, String]`
+/// (#1055, `normalize_effect_fn_types`), as the registered impl's declared
+/// signature also reads it (`stdlib_fn_ir_signatures`). Left in effect form,
+/// an effect callback returning a scalar (`wasmhost.run_with`'s `socket:
+/// effect (String, String, Int) -> Bool`) read as a scalar-returning slot
+/// against the impl's carrier-returning one.
+fn effect_carrier(ty: &Ty) -> Ty {
+    match ty.map_children(&effect_carrier) {
+        Ty::Fn { params, ret, is_effect: true } => {
+            Ty::Fn { params, ret: Box::new(Ty::Applied(TC::Result, vec![*ret, Ty::String].into())), is_effect: false }
+        }
+        other => other,
+    }
 }
 
 /// The callback a v1 / wasm leg actually routes: `almide_ir::entry_split`
