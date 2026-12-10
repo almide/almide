@@ -67,50 +67,64 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     // an `@export(wasm)` fn gets its adapter's wrapper (amendment A1).
     // #4354: a Region parameter of an `@export(wasm)` fn is lent from the
     // host's (base, len) first, so a fn that also returns one is wrapped next.
-    let lent = crate::extern_region::lend_region_params(ir);
-    let ir = lent.as_ref().unwrap_or(ir);
-    let wrapped = crate::extern_region::wrap_region_exports(ir);
-    let ir = wrapped.as_ref().unwrap_or(ir);
-    let split = crate::extern_region::split_region_params(ir);
-    let ir = split.as_ref().unwrap_or(ir);
-    let erased = crate::newtype::erase_transparent_aliases(ir);
-    let ir = erased.as_ref().unwrap_or(ir);
-    let desugared = front_desugar::desugar(ir);
-    let ir = desugared.as_ref().unwrap_or(ir);
+    let mut cur: std::borrow::Cow<'_, IrProgram> = std::borrow::Cow::Borrowed(ir);
+    if let Some(p) = crate::extern_region::lend_region_params(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
+    if let Some(p) = crate::extern_region::wrap_region_exports(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
+    if let Some(p) = crate::extern_region::split_region_params(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
+    if let Some(p) = crate::newtype::erase_transparent_aliases(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
+    if let Some(p) = front_desugar::desugar(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
     // #4944: a checked reader's Option taken apart on the spot is read in
     // place (inline_calls/readers.rs), before arg_temps names the Option.
-    let read_in_place = crate::inline_calls::inline_checked_readers(ir);
-    let ir = read_in_place.as_ref().unwrap_or(ir);
+    if let Some(p) = crate::inline_calls::inline_checked_readers(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
     // #2750: a fn VALUE as a HOF callback becomes the literal lambda the
     // arms inline (eta.rs) — one HOF lowering, never a second call path.
-    let expanded = eta::eta_expand_callbacks(ir);
-    let ir = expanded.as_ref().unwrap_or(ir);
+    if let Some(p) = eta::eta_expand_callbacks(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
     // #5013: a `mut` fn called from a loop runs in the loop (mut_inline.rs);
     // elsewhere its scalar answer rides a module-level register, not a heap
     // tuple (scalar_answer.rs) — both before arg_temps names the tuple.
-    let spliced = crate::mut_inline::inline_mut_loop_sites(ir);
-    let ir = spliced.as_ref().unwrap_or(ir);
-    let answered = crate::scalar_answer::answer_scalars_by_register(ir);
-    let ir = answered.as_ref().unwrap_or(ir);
+    if let Some(p) = crate::mut_inline::inline_mut_loop_sites(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
+    if let Some(p) = crate::scalar_answer::answer_scalars_by_register(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
     // #5021: a loop over two byte windows while they agree takes 8 steps at once.
-    let run = crate::equal_run::prefix_equal_runs(ir);
-    let ir = run.as_ref().unwrap_or(ir);
+    if let Some(p) = crate::equal_run::prefix_equal_runs(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
     // #2004: a call result consumed by a module op's argument gets an
     // owner — bound first, released by the frame's exit plan.
-    let bound = crate::arg_temps::bind_native_temporaries(ir);
-    let ir = bound.as_ref().unwrap_or(ir);
+    cur = std::borrow::Cow::Owned(crate::arg_temps::bind_native_temporaries(cur.into_owned()));
     // #2577: accumulator recursion elimination — the rewrite the native leg
     // gets from TailCallOpt, from the same shared precondition check.
-    let accumulated = accumulate_binary_recursion(ir);
-    let ir = accumulated.as_ref().unwrap_or(ir);
+    if let Some(p) = accumulate_binary_recursion(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
     // #2980: small scalar fns inline at their call sites, bound rather
     // than substituted (inline_calls.rs) — the stdlib's own kernels too.
-    let inlined = crate::inline_calls::inline_small_scalar_calls(ir);
-    let ir = inlined.as_ref().unwrap_or(ir);
+    if let Some(p) = crate::inline_calls::inline_small_scalar_calls(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
     // #3003 stage 1 (ADR-0011 §D2a): pure scalar `fan` chunk maps become
     // exported per-chunk fns the host may run on separate instances.
-    let routed = crate::fan_par::route(ir);
-    let ir = routed.as_ref().unwrap_or(ir);
+    if let Some(p) = crate::fan_par::route(&cur) {
+        cur = std::borrow::Cow::Owned(p);
+    }
+    let ir: &IrProgram = &cur;
     // Witness sweeps (#2754) see the pass boundaries and which pass shipped
     // (no-ops unless a sweep collects).
     use crate::witness::{mark_pass as mark, mark_shipped as ship};
