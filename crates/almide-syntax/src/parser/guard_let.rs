@@ -82,6 +82,7 @@ impl Parser {
         if path.len() < 2 || !self.peek_at(off).is_some_and(|t| t.token_type == TokenType::Else) {
             return Ok(None);
         }
+        self.reach(self.depth + path.len() - 1)?;
         let kw = if mutable { "var" } else { "let" };
         let last = path.last().cloned().unwrap_or_default();
         let spelled = format!("guard {kw} {last} = {} else …", path.join("."));
@@ -92,12 +93,9 @@ impl Parser {
         ).with_try(spelled);
         self.errors.push(diag);
         let mut object = Expr::new(self.next_id(), None, ExprKind::Ident { name: root });
-        let mut level = self.depth;
         while self.check(TokenType::Dot) {
             self.advance();
             let field = self.expect_ident()?;
-            level += 1;
-            self.reach(level)?;
             object = Expr::new(self.next_id(), None, ExprKind::Member { object: Box::new(object), field });
         }
         let name = crate::intern::sym(&last);
