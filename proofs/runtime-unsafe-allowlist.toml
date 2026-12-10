@@ -87,9 +87,9 @@ reason = "the call glue of a program's own @extern(c) fn: the program declares t
 
 [[file]]
 path = "crates/almide-base/src/native_stack_guard.rs"
-count = 12
+count = 10
 class = "emitted-prelude"
-reason = "the C-196 stack guard both native renders emit (module almide_stack_guard): sigaction, the faulting thread's stack bounds (pthread_get_stackaddr_np / pthread_get_stacksize_np on macOS), write(2) and _exit from the handler, the siginfo fault-address read and the chain to the previous handler"
+reason = "the C-196 stack guard both native renders emit (module almide_stack_guard): sigaction, the faulting thread's stack bounds (pthread_get_stackaddr_np / pthread_get_stacksize_np on macOS), write(2) and _exit from the handler, the siginfo fault-address read and the chain to the previous handler. 2026-12-10: 12 -> 10, the macOS bounds read (pthread_self and the two descriptor reads of that thread) is one block under one SAFETY comment, the same three calls in the same order, to offset process.spawn_detached's double fork (owner ruling: the total does not rise)"
 
 [[file]]
 path = "crates/almide-kernel/src/matmul.rs"

@@ -170,14 +170,14 @@ mod almide_stack_guard {
     // (highest stack address, stack size) of the current thread.
     #[cfg(target_os = "macos")]
     fn own_stack() -> (usize, usize) {
-        // SAFETY: no arguments; pthread_self cannot fail.
-        let t = unsafe { sys::pthread_self() };
-        // SAFETY: `t` is the calling thread, alive for the call; these two read its
-        // descriptor without locking or allocating (async-signal-safe in practice).
-        let top = unsafe { sys::pthread_get_stackaddr_np(t) };
-        // SAFETY: as above.
-        let size = unsafe { sys::pthread_get_stacksize_np(t) };
-        (top, size)
+        // SAFETY: pthread_self takes no arguments and cannot fail; the thread it
+        // names is the calling one, alive for both reads, which take its
+        // descriptor without locking or allocating (async-signal-safe in
+        // practice).
+        unsafe {
+            let t = sys::pthread_self();
+            (sys::pthread_get_stackaddr_np(t), sys::pthread_get_stacksize_np(t))
+        }
     }
     pub fn raw_write(fd: i32, mut bytes: &[u8]) {
         while !bytes.is_empty() {
