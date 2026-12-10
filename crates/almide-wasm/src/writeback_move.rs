@@ -205,6 +205,7 @@ impl Emitter<'_> {
         let mut settle: Option<MoveIn> = None;
         let outer = self.moves.move_in.take();
         let outer_judged = self.judged_global;
+        let scope = crate::carrier_release::ListScope::open();
         for (i, s) in stmts.iter().enumerate() {
             self.judged_global = i.checked_sub(1).and_then(|p| self.judged_run(&stmts[p], s)).or(outer_judged);
             let site = move_in_site(stmts, tail, i);
@@ -216,7 +217,9 @@ impl Emitter<'_> {
             self.moves = BlockMoves { temp: movable_temp(stmts, tail, i), move_in: MoveIn::joined(site, &outer) };
             // #4611: range facts follow the list's straight line (int_range.rs).
             self.ranges_enter_stmt(s);
+            self.release_dead_binds_before_carrier(s);
             lower(self, s)?;
+            scope.bound(s);
             self.ranges_leave_stmt(s);
             self.moves = BlockMoves::default();
             if settle.as_ref().is_some_and(|m| m.last == i) {

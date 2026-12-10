@@ -455,7 +455,8 @@ impl IrMutVisitor for Hoister<'_, '_> {
         let IrExprKind::Call { args, .. } = &mut e.kind else { return };
         let mut binds = Vec::new();
         for (j, a) in args.iter_mut().enumerate() {
-            if !is_place(j) && !stays(a) {
+            let unwritten_read = matches!(&a.kind, IrExprKind::Var { id } if !written.contains(&id.0));
+            if !is_place(j) && !stays(a) && !unwritten_read {
                 bind_first(self.vars, "__arg_before_mut_place", a, &mut binds);
             }
         }

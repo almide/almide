@@ -90,6 +90,7 @@ impl Emitter<'_> {
     /// exit block (while: 1; for-in: 2 — the inner block adds one).
     pub(crate) fn lower_loop_body(&mut self, body: &[IrStmt], for_in: bool) -> Result<(), EmitError> {
         let saved = self.loop_ctl.take();
+        let _in_loop = crate::carrier_release::InLoop::enter(body);
         let rest_floor = self.open_loop_rests();
         if for_in {
             self.f.instructions().block(BlockType::Empty);

@@ -1557,7 +1557,7 @@ jobs:
           VERSION=v51.0.1
           ZIP="wasmtime-${VERSION}-x86_64-windows.zip"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${ZIP}" "$ZIP"
-          unzip -oq "$ZIP"
+          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$ZIP"
           # NATIVE spelling, not git-bash's /d/... form: the runner prepends
           # this string to PATH verbatim, and the almide.exe → CreateProcess
           # lookup can only resolve Windows-form entries (bash resolving

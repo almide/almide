@@ -50,6 +50,7 @@ pub struct Parser {
     pub(crate) file: Option<String>,
     pub(crate) next_expr_id: u32,
     pub(crate) depth: usize,
+    pub(crate) peak: usize,
     /// Names of fn declarations whose body failed to parse. Downstream checker
     /// consults this set to suppress cascading "undefined function" diagnostics
     /// so LLMs see the real parse error on top instead of 3× E002 repeats.
@@ -139,7 +140,7 @@ impl Parser {
         let (mut tokens, inline_comments) = Self::drop_inline_comments(tokens);
         let caseless_type_names = caseless::declared_caseless_type_names(&tokens);
         caseless::reclassify(&mut tokens, &caseless_type_names);
-        Parser { caseless_type_names, tokens, pos: 0, inline_comments, expr_comments: std::collections::HashMap::new(), pending_gap: None, errors: Vec::new(), file: None, next_expr_id: 0, depth: 0, failed_fn_names: std::collections::HashSet::new(), delim_depth: 0, block_head_depth: None, last_fn_body: None, preceding_expr_fn: None, hidden_chars, idents, legacy_grouping: false }
+        Parser { caseless_type_names, tokens, pos: 0, inline_comments, expr_comments: std::collections::HashMap::new(), pending_gap: None, errors: Vec::new(), file: None, next_expr_id: 0, depth: 0, peak: 0, failed_fn_names: std::collections::HashSet::new(), delim_depth: 0, block_head_depth: None, last_fn_body: None, preceding_expr_fn: None, hidden_chars, idents, legacy_grouping: false }
     }
 
     /// #4092 / #4266: every raw E101 character in the tokens' verbatim text
@@ -240,16 +241,41 @@ impl Parser {
 
     pub fn expr_id_counter(&self) -> u32 { self.next_expr_id }
 
+    pub fn nesting_reached(&self) -> usize { self.peak }
+
     pub(crate) fn enter_depth(&mut self) -> Result<(), String> {
         self.depth += 1;
+        let entered = self.reach(self.depth);
+        if entered.is_err() {
+            self.depth -= 1;
+        }
+        entered
+    }
+
+    pub(crate) fn reach(&mut self, level: usize) -> Result<(), String> {
+        self.peak = self.peak.max(level);
         // The `nesting` row of the compile-cost budget table (ADR-0030).
         let max = almide_base::budget::limit(almide_base::budget::BudgetId::Nesting);
-        almide_base::budget::observe(almide_base::budget::BudgetId::Nesting, self.depth as u64);
-        if self.depth as u64 > max {
+        almide_base::budget::observe(almide_base::budget::BudgetId::Nesting, level as u64);
+        if level as u64 > max {
             Err(format!("expression nesting too deep (max {max})"))
         } else {
             Ok(())
         }
+    }
+
+    pub(crate) fn run_scope<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        let outer = std::mem::replace(&mut self.peak, self.depth);
+        let result = run(self);
+        self.peak = self.peak.max(outer);
+        result
+    }
+
+    pub(crate) fn nested<T>(&mut self, inner: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        self.enter_depth()?;
+        let result = inner(self);
+        self.exit_depth();
+        result
     }
 
     pub(crate) fn exit_depth(&mut self) {

@@ -33,7 +33,7 @@
 145	129	3433	145	spec/wasm_cross/base64_decode_canonical.almd
 191	163	1557	191	spec/wasm_cross/base64_encode.almd
 1688	1610	14359	1688	spec/wasm_cross/bigint_protocol_order.almd
-2832985	2823011	70066826	2832985	spec/wasm_cross/bigint_text_and_pow_limits.almd
+2832985	2830803	70066826	2832985	spec/wasm_cross/bigint_text_and_pow_limits.almd
 4	0	52	4	spec/wasm_cross/binary_operators.almd
 85	72	1138	85	spec/wasm_cross/binary_search_duplicate_keys.almd
 0	0	0	0	spec/wasm_cross/binding_stmts.almd
@@ -218,7 +218,7 @@
 ~	spec/wasm_cross/exit_code_out_of_range.almd
 0	0	0	0	spec/wasm_cross/expr_stmt_comment.almd
 67	42	722	67	spec/wasm_cross/fallible_hof_effect_callback_family.almd
-2266785	2266744	58299905	2266785	spec/wasm_cross/fallible_hof_large_input.almd
+2266785	2266760	58299905	2266785	spec/wasm_cross/fallible_hof_large_input.almd
 1843	1813	21762	1843	spec/wasm_cross/fallible_hof_matrix_containers.almd
 998	972	11108	998	spec/wasm_cross/fallible_hof_matrix_list.almd
 163	113	2308	163	spec/wasm_cross/fallible_hof_option_effect_callback.almd
@@ -441,13 +441,13 @@
 78702	72666	2351900	78702	spec/wasm_cross/json_many_keys.almd
 126	82	1722	126	spec/wasm_cross/json_number_unicode.almd
 35	21	607	35	spec/wasm_cross/json_parse_astral_before_u_escape.almd
-63625	58590	980134	63625	spec/wasm_cross/json_parse_depth_bound.almd
+63625	58591	980134	63625	spec/wasm_cross/json_parse_depth_bound.almd
 238	219	3234	238	spec/wasm_cross/json_parse_lenient_edges.almd
 254	242	4462	254	spec/wasm_cross/json_parse_strict_strings.almd
 665	637	9344	665	spec/wasm_cross/json_parse_strict_structure.almd
 685	590	8282	685	spec/wasm_cross/json_path_edges.almd
 1601	1542	20153	1601	spec/wasm_cross/json_path_index_domain.almd
-110398	66359	2134680	110398	spec/wasm_cross/json_set_path_depth_bound.almd
+110398	68408	2134680	110398	spec/wasm_cross/json_set_path_depth_bound.almd
 308	282	4476	308	spec/wasm_cross/json_string_span.almd
 1941	1881	27691	1941	spec/wasm_cross/json_stringify_control_chars.almd
 182	112	2360	182	spec/wasm_cross/json_stringify_nonfinite.almd
@@ -533,7 +533,7 @@
 0	0	0	0	spec/wasm_cross/literal_int_forms.almd
 0	0	0	0	spec/wasm_cross/literal_unit.almd
 0	0	0	0	spec/wasm_cross/loop_break_continue.almd
-186	152	5761600	186	spec/wasm_cross/loop_buffer_churn.almd
+186	156	5761600	186	spec/wasm_cross/loop_buffer_churn.almd
 21	14	207	21	spec/wasm_cross/loop_effect_match_stmt.almd
 17	10	119	17	spec/wasm_cross/loop_frame_exit_before_later_let.almd
 12	5	50	12	spec/wasm_cross/loop_outer_inplace_mutate_rc.almd
@@ -800,14 +800,14 @@
 11	5	168	11	spec/wasm_cross/ref_rust_or_pattern_guard_retry.almd
 18	13	174	18	spec/wasm_cross/ref_rust_or_pattern_heap_subject.almd
 1926	1889	135496	1926	spec/wasm_cross/regex_captures_accumulator_release.almd
-159	131	9819134	159	spec/wasm_cross/regex_counted_repetition.almd
+159	149	9819134	159	spec/wasm_cross/regex_counted_repetition.almd
 1020	954	330035	1020	spec/wasm_cross/regex_engine.almd
 2111	1868	577024	2111	spec/wasm_cross/regex_fuzz_batch.almd
 156	140	6137	142	spec/wasm_cross/regex_invalid_pattern.almd
 154	120	310094	154	spec/wasm_cross/regex_linear_time.almd
 3446	3283	2217033	3446	spec/wasm_cross/regex_many_patterns.almd
-122	94	119851390	122	spec/wasm_cross/regex_repetition_depth.almd
-1700116	819090	16841635	1700116	spec/wasm_cross/regex_scan_linear.almd
+122	105	119851390	122	spec/wasm_cross/regex_repetition_depth.almd
+1700105	1156239	16244763	1700105	spec/wasm_cross/regex_scan_linear.almd
 31	18	5434	20	spec/wasm_cross/regex_size_cap.almd
 ~	spec/wasm_cross/repeat_size_ceiling.almd
 7	3	32	7	spec/wasm_cross/replace_empty_pat.almd
@@ -881,7 +881,7 @@
 26	15	221	26	spec/wasm_cross/string_empty_pattern.almd
 4	3	14	4	spec/wasm_cross/string_float_stable.almd
 56	49	775	56	spec/wasm_cross/string_from_bytes.almd
-40	23	2045881	40	spec/wasm_cross/string_interp_large_hole.almd
+40	24	2045881	40	spec/wasm_cross/string_interp_large_hole.almd
 1	0	3	1	spec/wasm_cross/string_interpolation.almd
 11	9	176	11	spec/wasm_cross/string_is_alphanumeric.almd
 16	7	112	16	spec/wasm_cross/string_join_accumulator.almd
@@ -890,7 +890,7 @@
 44	27	284	44	spec/wasm_cross/string_ops_drain.almd
 3	0	36	1	spec/wasm_cross/string_pad_ceiling_oom.almd
 16	10	60	16	spec/wasm_cross/string_passthrough_share.almd
-37	9	11600400	37	spec/wasm_cross/string_position_large_offset.almd
+37	12	11600400	37	spec/wasm_cross/string_position_large_offset.almd
 400	387	9572	400	spec/wasm_cross/string_predicates.almd
 25	10	56	25	spec/wasm_cross/string_repeat_empty.almd
 42	16	421	42	spec/wasm_cross/string_reuse_pipeline.almd

@@ -136,7 +136,7 @@ impl Parser {
         ).with_try(format!("x {almide} 3"));
         self.errors.push(diag);
         self.advance();
-        Some(self.parse_primary())
+        Some(self.nested(|p| p.parse_primary()))
     }
 
     /// Literal tokens: one token in, one leaf node out.
@@ -613,7 +613,7 @@ impl Parser {
         // indent stripped — so `col_offset` counts characters that are not
         // on the string's first line at all.
         let raw_chars: Option<Vec<char>> = raw.map(|r| r.chars().collect());
-        let mut origin = LiteralOrigin { line: str_line, col: str_col, raw: raw_chars.as_deref(), cursor: 0 };
+        let mut origin = LiteralOrigin { line: str_line, col: str_col, raw: raw_chars.as_deref(), cursor: 0, newlines: 0, last_newline: None };
 
         while i < chars.len() {
             // #1076: `\\` and `\$` reach this splitter as undecoded pairs
@@ -689,10 +689,7 @@ impl Parser {
         // position to fix-it harnesses. The hole's own text is verbatim in the
         // source, so find it there (from the previous hole on) and count lines.
         let hole_text: Vec<char> = "${".chars().chain(expr_str.chars()).chain(std::iter::once('}')).collect();
-        let anchor = raw_chars.and_then(|raw| locate_hole(raw, origin.cursor, &hole_text, str_line, str_col));
-        if let Some((idx, _, _)) = anchor {
-            origin.cursor = idx + hole_text.len();
-        }
+        let anchor = origin.locate(&hole_text);
         // Sub-parse the expression with current id counter
         let mut tokens = crate::lexer::Lexer::tokenize(&expr_str);
         // Adjust spans: sub-lexer produces line=1,col=1-based; remap to parent source
@@ -745,6 +742,7 @@ impl Parser {
             Ok(parsed) => {
                 // Advance our id counter past sub-parser's allocations
                 self.next_expr_id = sub_parser.expr_id_counter();
+                self.peak = self.peak.max(sub_parser.peak);
                 // RECOVERABLE diagnostics the sub-parse pushed (an E031
                 // retired-range fix-it, an E038 fallback rule, …) must
                 // surface: dropping them made `"${list.len(1..=4)}"` parse
@@ -793,22 +791,38 @@ pub(crate) struct LiteralOrigin<'a> {
     pub col: usize,
     pub raw: Option<&'a [char]>,
     pub cursor: usize,
+    pub newlines: usize,
+    pub last_newline: Option<usize>,
 }
 
-/// #2250: find `hole` (a verbatim `${…}`) in the literal's source text `raw`
-/// (delimiters included, `raw[0]` being the opening quote at column
-/// `str_col` of line `str_line`), searching from char index `from`. Returns
-/// the hole's char index and the line and column of its `$`.
-fn locate_hole(raw: &[char], from: usize, hole: &[char], str_line: usize, str_col: usize) -> Option<(usize, usize, usize)> {
+impl LiteralOrigin<'_> {
+    fn advance_to(&mut self, raw: &[char], to: usize) {
+        for (offset, c) in raw[self.cursor..to].iter().enumerate() {
+            if *c == '\n' {
+                self.newlines += 1;
+                self.last_newline = Some(self.cursor + offset);
+            }
+        }
+        self.cursor = to;
+    }
+
+    fn locate(&mut self, hole: &[char]) -> Option<(usize, usize, usize)> {
+        let raw = self.raw?;
+        let idx = find_hole(raw, self.cursor, hole)?;
+        self.advance_to(raw, idx);
+        let col = match self.last_newline {
+            Option::None => self.col + idx,
+            Some(nl) => idx - nl,
+        };
+        let found = (idx, self.line + self.newlines, col);
+        self.advance_to(raw, idx + hole.len());
+        Some(found)
+    }
+}
+
+fn find_hole(raw: &[char], from: usize, hole: &[char]) -> Option<usize> {
     if hole.is_empty() || from >= raw.len() { return None; }
-    let idx = (from..raw.len().checked_sub(hole.len())? + 1)
-        .find(|&j| raw[j..j + hole.len()] == *hole)?;
-    let newlines = raw[..idx].iter().filter(|c| **c == '\n').count();
-    let col = match raw[..idx].iter().rposition(|c| *c == '\n') {
-        Option::None => str_col + idx,
-        Some(nl) => idx - nl,
-    };
-    Some((idx, str_line + newlines, col))
+    (from..raw.len().checked_sub(hole.len())? + 1).find(|&j| raw[j..j + hole.len()] == *hole)
 }
 
 /// #2250: how far a token on line `sub_line` (≥ 2) of a multi-line hole moves
