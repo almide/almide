@@ -39,19 +39,29 @@ const ECHO_MAX: usize = 160;
 const ECHO_BEFORE: usize = 60;
 
 fn echo_window(line: &str, col0: usize) -> (String, usize) {
-    let chars: Vec<char> = line.chars().collect();
-    let n = chars.len();
-    if n <= ECHO_MAX {
+    if line.len() <= ECHO_MAX {
         return (line.to_string(), col0);
     }
-    let start = col0.min(n).saturating_sub(ECHO_BEFORE).min(n - ECHO_MAX);
+    let (n, body) = if line.is_ascii() {
+        let n = line.len();
+        let start = col0.min(n).saturating_sub(ECHO_BEFORE).min(n - ECHO_MAX);
+        (n, (start, line[start..start + ECHO_MAX].to_string()))
+    } else {
+        let n = line.chars().count();
+        if n <= ECHO_MAX {
+            return (line.to_string(), col0);
+        }
+        let start = col0.min(n).saturating_sub(ECHO_BEFORE).min(n - ECHO_MAX);
+        (n, (start, line.chars().skip(start).take(ECHO_MAX).collect()))
+    };
+    let (start, text) = body;
     let end = start + ECHO_MAX;
     let mut out = String::new();
     let lead = usize::from(start > 0);
     if start > 0 {
         out.push('…');
     }
-    out.extend(&chars[start..end]);
+    out.push_str(&text);
     if end < n {
         out.push('…');
     }
@@ -63,32 +73,25 @@ struct Lines<'a> {
     starts: std::rc::Rc<Vec<usize>>,
 }
 
-type LineIndex = (usize, usize, u64, std::rc::Rc<Vec<usize>>);
+type LineIndex = (std::rc::Rc<str>, std::rc::Rc<Vec<usize>>);
 
 thread_local! {
     static LINE_INDEX: std::cell::RefCell<Option<LineIndex>> = const { std::cell::RefCell::new(None) };
 }
 
-fn sample(source: &str) -> u64 {
-    let bytes = source.as_bytes();
-    let step = (bytes.len() / 64).max(1);
-    bytes.iter().step_by(step).fold(bytes.len() as u64, |h, &b| h.wrapping_mul(1_099_511_628_211).wrapping_add(u64::from(b)))
-}
-
 impl<'a> Lines<'a> {
     fn of(source: &'a str) -> Self {
-        let key = (source.as_ptr() as usize, source.len(), sample(source));
         let starts = LINE_INDEX.with(|cell| {
             let mut slot = cell.borrow_mut();
-            if let Some((p, l, h, starts)) = slot.as_ref()
-                && (*p, *l, *h) == key
+            if let Some((text, starts)) = slot.as_ref()
+                && **text == *source
             {
                 return starts.clone();
             }
             let mut starts = vec![0];
             starts.extend(source.match_indices('\n').map(|(i, _)| i + 1).filter(|&i| i < source.len()));
             let starts = std::rc::Rc::new(starts);
-            *slot = Some((key.0, key.1, key.2, starts.clone()));
+            *slot = Some((std::rc::Rc::from(source), starts.clone()));
             starts
         });
         Lines { source, starts }
@@ -98,6 +101,7 @@ impl<'a> Lines<'a> {
         let start = *self.starts.get(index)?;
         let end = self.starts.get(index + 1).map_or(self.source.len(), |&next| next - 1);
         let line = &self.source[start..end];
+        let line = line.strip_suffix('\n').unwrap_or(line);
         Some(line.strip_suffix('\r').unwrap_or(line))
     }
 }
@@ -356,7 +360,7 @@ fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &Lines) {
             if let Some(src) = source_lines.get(line_num.saturating_sub(1)) {
                 let trimmed = src.trim();
                 if !trimmed.is_empty() {
-                    let lead = src.chars().count() - src.trim_start().chars().count();
+                    let lead = src[..src.len() - src.trim_start().len()].chars().count();
                     let col0 = d.col.unwrap_or(1).saturating_sub(1).saturating_sub(lead);
                     d.here_snippet = Some(echo_window(trimmed, col0).0);
                 }
@@ -646,7 +650,7 @@ mod caret_tests {
     fn a_long_line_is_echoed_as_a_window_around_the_span() {
         let pad = "a".repeat(1_000_000);
         let src = format!("let s = \"{pad}\" + elif + \"{pad}\"");
-        let col = 10 + pad.len() + 5;
+        let col = 10 + pad.len() + 4;
         let mut d = Diagnostic::error("'elif' is not valid in Almide", "use 'else if'", "if");
         d.line = Some(1);
         d.col = Some(col);
