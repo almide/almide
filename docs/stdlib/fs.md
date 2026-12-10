@@ -167,6 +167,30 @@ effect fn main() -> Unit = {
 [1, 2, 3]
 ```
 
+### `fs.append_text_synced(path: String, content: String) -> Result[Unit, String]`
+
+Append text as `fs.append_text` does, then wait until the data is on disk
+before answering `ok` (`fdatasync` natively, WASI `fd_datasync` on the wasm
+targets). For a log whose lines must be written before the program goes on:
+a run that stops in the middle leaves every line it was told about.
+
+```almd run
+import fs
+
+effect fn main() -> Unit = {
+  let dir = fs.create_temp_dir("fs-doc-")!
+  let log = "${dir}/run.log"
+  fs.append_text_synced(log, "started\n")!
+  fs.append_text_synced(log, "finished\n")!
+  println(string.trim_end(fs.read_text(log)!))
+  fs.remove_all(dir)!
+}
+```
+```output
+started
+finished
+```
+
 ### `fs.mkdir_p(path: String) -> Result[Unit, String]`
 
 Create a directory and all parent directories
@@ -567,9 +591,15 @@ effect fn main() -> Unit = {
 true
 ```
 
-### `fs.stat(path: String) -> Result[{size: Int, is_dir: Bool, is_file: Bool, modified: Int}, String]`
+### `fs.stat(path: String) -> Result[FileStat, String]`
 
-Get file metadata: size, type, and modification time
+Get file metadata: its size, its kind, its modification time in Unix
+seconds (`modified`), and (#5133) what names the file and when it changed to
+the nanosecond: `device` and `inode` (0 where the platform has none),
+`modified_ns` (the content's last change) and `changed_ns` (the metadata's
+last change, 0 where the platform has none). A file rewritten in the same
+second has a later `modified_ns`; another file renamed over the path has
+another `inode`.
 
 ```almd check
 import fs
@@ -577,8 +607,8 @@ import fs
 effect fn main() -> Unit = {
   let dir = fs.create_temp_dir("fs-doc-")!
   fs.write_text("${dir}/file.txt", "hello")!
-  let info = fs.stat("${dir}/file.txt")! // {size, is_dir, is_file, modified}
-  println("${info.size} ${info.is_dir} ${info.is_file} ${info.modified > 0}")
+  let info = fs.stat("${dir}/file.txt")!
+  println("${info.size} ${info.is_dir} ${info.is_file} ${info.modified > 0} ${info.modified_ns > 0}")
   fs.remove_all(dir)!
 }
 ```
@@ -659,9 +689,25 @@ effect fn main() -> Unit = {
 not a symlink
 ```
 
+### Preopens: a directory handed on whole
+
+`fs.preopen_read(host, guest)` and `fs.preopen_write(host, guest)` make an
+`fs.Preopen`: the directory `host`, as a WebAssembly guest sees it at `guest`
+(`wasmhost`'s `GuestCommand.dirs`, ADR-0043). Nothing else makes one, so a
+guest sees only directories the program itself reached:
+
+- `preopen_read` lists `host`, so it reaches FS.read and `[permissions] fs`
+  judges it as a read; the guest only reads it.
+- `preopen_write` also makes `host` again where it already is (which changes
+  nothing), so it reaches FS.write too and is judged as a write; the guest
+  may change it.
+
+An err is the err of that fs call: a directory outside the scope gets the
+scope's refusal, one that is not there or not a directory the listing's err.
+
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (37 functions)
+## Signature index (40 functions)
 
 ```
 // Whole regular file (<= 1 GiB) as UTF-8; err if missing or not UTF-8.
@@ -687,6 +733,10 @@ effect fs.append_text(path: String, content: String) -> Unit
 // Appends data verbatim; creates the file if missing.
 // @since unreleased
 effect fs.append_bytes(path: String, data: Bytes) -> Unit
+
+// Appends content as append_text does and returns once the data is on disk.
+// @since unreleased
+effect fs.append_text_synced(path: String, content: String) -> Unit
 
 // Creates dir and parents; ok if it exists.
 // @since 0.5.0 or earlier
@@ -764,7 +814,7 @@ effect fs.remove_all(path: String) -> Unit
 // @since 0.5.0 or earlier
 effect fs.temp_dir() -> String
 
-// Size, kind and mtime; err if missing.
+// Size, kind, times and identity; err if missing.
 // @since 0.5.0 or earlier
 effect fs.stat(path: String) -> FileStat
 
@@ -787,6 +837,14 @@ effect fs.is_symlink(path: String) -> Bool
 // dir as an FsRoot; err if dir is not a directory.
 // @since unreleased
 effect fs.open_root(dir: String) -> FsRoot
+
+// host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
+// @since unreleased
+effect fs.preopen_read(host: String, guest: String) -> Preopen
+
+// host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
+// @since unreleased
+effect fs.preopen_write(host: String, guest: String) -> Preopen
 
 // read_text of path inside root; err if it escapes.
 // @since unreleased
@@ -816,9 +874,9 @@ effect fs.root_remove(root: FsRoot, path: String) -> Unit
 ## Type index (1 types)
 
 ```
-// Path metadata; modified is Unix seconds.
+// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
 // @since 0.15.0 or earlier
-type fs.FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+type fs.FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

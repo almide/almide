@@ -91,6 +91,9 @@ fn writing(text: &str) -> String {
 /// The fs-reaching rewrite of one fn's text.
 fn rewrite(text: &str) -> String {
     let mut s = text.replace("std::fs::", "almide_sfs::");
+    // fs.stat's identity and change time (#5133): the facade's metadata
+    // answers MetadataExt's names itself, so the twin needs no `std::os`.
+    s = s.replace("use std::os::unix::fs::MetadataExt as _;", "");
     for m in ["exists", "is_dir", "is_file", "is_symlink"] {
         s = s.replace(&format!(".{m}()"), &format!(".__almide_s_{m}()"));
     }

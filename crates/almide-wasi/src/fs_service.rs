@@ -74,6 +74,8 @@ pub const FS_SERVICE_OPS: &[(i32, &str, i32)] = &[
     // 66: fs.append_bytes, op 16's append (fdflags APPEND) under its own
     // name (#4382).
     (66, "op_append", 66),
+    // 164: fs.append_text_synced, op 16's append then fd_datasync (#5132).
+    (164, "op_append_synced", 164),
     // 120..=125: the rooted family by descriptor (#4084) — a walk from the
     // root that follows no symlink, then the plain call's body.
     (120, "op_root_read", 120),
@@ -137,9 +139,13 @@ const FS_OP_NAMES: &[(i32, &str)] = &[
 
 /// The call name of an fs op (`"fs"` for one without its own row).
 pub fn fs_op_name(op: i32) -> &'static str {
-    // fs.append_bytes (#4382) declares its name beside its op family.
+    // fs.append_bytes (#4382) declares its name beside its op family, and
     if almide_wasm::host_ops::FS_APPEND_BYTES.contains(&op) {
         return almide_wasm::host_ops::FS_APPEND_BYTES_CALL;
+    }
+    // fs.append_text_synced (#5132) the same way.
+    if almide_wasm::host_ops::FS_APPEND_SYNCED.contains(&op) {
+        return almide_wasm::host_ops::FS_APPEND_SYNCED_CALL;
     }
     FS_OP_NAMES.iter().find(|(o, _)| *o == op).map_or("fs", |(_, n)| n)
 }
