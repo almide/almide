@@ -90,3 +90,11 @@ Negative control: disabling type sharing and the type-size budget makes the #411
 3. `almide fmt` shares the table. It only parses, so the budget it meets is `nesting`.
 4. "Emitted code size per function" is dropped from D1. Emitted code is linear in the IR, which `nesting` and `type_size` already bound.
 5. D5 lands with the budget, not instead of it. Composite types share their argument lists (`almide_types::TyVec`): a clone is a pointer copy, and each list caches its node count and whether it holds an inference variable. Resolution memoizes per variable and per shared list. With the type-size budget lifted, the #4114 chain checks in time and memory linear in its length (`tests/compile_budget_test.rs`). Its negative control, `ALMIDE_CONTROL_NO_TYPE_SHARING`, makes every clone copy the tree again.
+
+## Ruling (2026-12-10, #5180)
+
+`nesting` counts the depth of the tree the parser builds, not the parser's own recursion. A flat run — `a + a + …`, `x.f().f()…`, `not not …` — takes a level per link, the same as a bracket does. Before this a run was not counted at all: 100,000 links overflowed the stack, and 10,000 took `check` several seconds.
+
+- The figure stays at 500. The tree height of the corpus is at most 40 (2,332 files of `spec/`, `stdlib/` and the exercises, measured as AST height with the 0.70.0 binary). `proofs/compile-budgets.toml` still shows the earlier measure for this row until the script is run again.
+- A program with a run of more than 500 links compiled before and is refused now. `--budget nesting=N` admits it.
+- Two tests in `crates/almide-syntax/tests/nesting_is_counted.rs` keep the count complete without listing shapes by hand: the parser's call graph, less the functions that count a level, has no cycle; and no token of the vocabulary, repeated, parses into a tree past the budget.
