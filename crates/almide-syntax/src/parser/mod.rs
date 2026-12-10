@@ -136,7 +136,7 @@ impl Parser {
         // E101 (#4092): scanned BEFORE inline comments leave the stream, so a
         // bidi control in `f(1 /* … */, 2)` is seen like any other.
         let hidden_chars = Self::collect_hidden_chars(&tokens);
-        let idents = Self::collect_idents(&tokens);
+        let idents = if tokens.iter().all(|t| t.value.is_ascii() && t.raw.as_deref().is_none_or(str::is_ascii)) { Vec::new() } else { Self::collect_idents(&tokens) };
         let (mut tokens, inline_comments) = Self::drop_inline_comments(tokens);
         let caseless_type_names = caseless::declared_caseless_type_names(&tokens);
         caseless::reclassify(&mut tokens, &caseless_type_names);

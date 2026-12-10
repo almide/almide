@@ -1101,7 +1101,11 @@ jobs:
           wasmtime --version
 
       - name: Install wasm-opt (binaryen)
-        run: sudo apt-get update && sudo apt-get install -y binaryen && wasm-opt --version
+        run: |
+          bash scripts/fetch-pinned.sh "https://github.com/WebAssembly/binaryen/releases/download/version_117/binaryen-version_117-x86_64-linux.tar.gz" binaryen.tar.gz
+          sudo tar -xzf binaryen.tar.gz -C /opt
+          sudo ln -sf /opt/binaryen-version_117/bin/wasm-opt /usr/local/bin/wasm-opt
+          wasm-opt --version
 
       - name: Generated build tables match committed sources (regenerate and diff, #3361)
         # Every table a crate embeds from files OUTSIDE its package is committed
@@ -2203,7 +2207,11 @@ jobs:
           node-version: "24.22.3"  # exact (security row 16); JSPI needs >= 24.20
       - name: Install wasm-opt (binaryen) for the JS host gate's post-opt shim-set assertion (#2276)
         if: env.PROSE_LANE != 'true'
-        run: sudo apt-get update && sudo apt-get install -y binaryen && wasm-opt --version
+        run: |
+          bash scripts/fetch-pinned.sh "https://github.com/WebAssembly/binaryen/releases/download/version_117/binaryen-version_117-x86_64-linux.tar.gz" binaryen.tar.gz
+          sudo tar -xzf binaryen.tar.gz -C /opt
+          sudo ln -sf /opt/binaryen-version_117/bin/wasm-opt /usr/local/bin/wasm-opt
+          wasm-opt --version
       - name: JS host (#2265/#2276 — `--host js` glue runs the wasm_host_js fixtures under node, stdout byte-equal to expected and native; the module and glue ship only the program's surface)
         if: env.PROSE_LANE != 'true'
         run: ALMIDE_BIN=/tmp/almide-bin/almide bash scripts/check-js-host.sh

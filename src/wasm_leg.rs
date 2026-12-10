@@ -418,13 +418,13 @@ fn link_self_host(
 ) {
     use std::collections::{HashMap, HashSet};
 
-    let mut registry: HashMap<String, &'static str> = HashMap::new();
+    let mut registry: HashMap<&'static str, &'static str> = HashMap::new();
     // Each surface's implementing fn, by the self-host source that holds it.
-    let mut impls: HashMap<String, (&'static str, &'static str)> = HashMap::new();
+    let mut impls: HashMap<&'static str, (&'static str, &'static str)> = HashMap::new();
     for (src, maps) in almide_types::self_host_registry::self_host_runtime() {
         for (impl_fn, surface) in *maps {
-            registry.insert((*surface).to_string(), *src);
-            impls.insert((*surface).to_string(), (*src, *impl_fn));
+            registry.insert(*surface, *src);
+            impls.insert(*surface, (*src, *impl_fn));
         }
     }
 
@@ -629,7 +629,7 @@ fn link_self_host(
     /// never needed.
     fn scan_program(
         ir: &crate::ir::IrProgram,
-        impls: &HashMap<String, (&'static str, &'static str)>,
+        impls: &HashMap<&'static str, (&'static str, &'static str)>,
         loaded: &HashMap<&'static str, String>,
         out: &mut HashSet<String>,
     ) {
@@ -651,7 +651,7 @@ fn link_self_host(
             err_float |= s.err_float;
             for k in s.keys.iter().chain(s.refs.iter()) {
                 work.extend(by_key.get(k).copied());
-                if let Some((src, impl_fn)) = impls.get(k)
+                if let Some((src, impl_fn)) = impls.get(k.as_str())
                     && let Some(module) = loaded.get(src)
                 {
                     work.extend(by_key.get(&format!("{module}.{impl_fn}")).copied());
@@ -764,9 +764,9 @@ fn link_self_host(
     }
 
     // Each self-host source's (surface, impl fn) rows.
-    let mut by_src: HashMap<*const u8, Vec<(&String, &'static str)>> = HashMap::new();
+    let mut by_src: HashMap<*const u8, Vec<(&'static str, &'static str)>> = HashMap::new();
     for (surface, (src, impl_fn)) in &impls {
-        by_src.entry(src.as_ptr()).or_default().push((surface, impl_fn));
+        by_src.entry(src.as_ptr()).or_default().push((*surface, *impl_fn));
     }
     let mut loaded: HashMap<&'static str, String> = HashMap::new();
     // #4458: the functions each linked self-host source carries. A source
@@ -816,7 +816,7 @@ fn link_self_host(
         // the prim shapes of everything linkable, #4005; the program's own
         // reachability still prunes what ships).
         if almide_base::env::flag("ALMIDE_LINK_ALL_SELF_HOST") {
-            needed.extend(registry.keys().cloned());
+            needed.extend(registry.keys().map(|k| k.to_string()));
         }
         // Deterministic load order: module indices, names, and layouts
         // must not depend on hash-seed iteration order.
@@ -826,7 +826,7 @@ fn link_self_host(
         // to — the probe that caught #1675's missed __err_at demand.
         if almide_base::env::flag("ALMIDE_DBG_LINK") {
             for n in &needed {
-                crate::err(&format!("[link] demand {} -> {}", n, registry.get(n).map(|_| "registered").unwrap_or("UNREGISTERED")));
+                crate::err(&format!("[link] demand {} -> {}", n, registry.get(n.as_str()).map(|_| "registered").unwrap_or("UNREGISTERED")));
             }
         }
         let mut grew = false;
@@ -842,7 +842,7 @@ fn link_self_host(
         // pruned lowering.
         let mut missing: Vec<(String, HashSet<String>)> = Vec::new();
         for surface in &needed {
-            if registry.contains_key(surface) {
+            if registry.contains_key(surface.as_str()) {
                 continue;
             }
             let Some((module, func)) = surface.split_once('.') else { continue };
@@ -923,7 +923,7 @@ fn link_self_host(
         emitter_own.sort();
         emitter_own.dedup();
         for surface in needed.iter().chain(emitter_own.iter()) {
-            if let Some(&(src, _)) = impls.get(surface)
+            if let Some(&(src, _)) = impls.get(surface.as_str())
                 && !order.iter().any(|s| std::ptr::eq(*s, src))
             {
                 order.push(src);
@@ -959,7 +959,7 @@ fn link_self_host(
                     if keep_whole || almide_wasm::registry_impl_admitted(impl_fn) {
                         roots.insert(impl_fn.to_string());
                     }
-                    if surface.as_str() == almide_wasm::VALUE_HELPER_ANCHOR {
+                    if *surface == almide_wasm::VALUE_HELPER_ANCHOR {
                         roots.extend(almide_wasm::VALUE_SELFHOST_HELPERS.iter().map(|(_, h)| h.to_string()));
                     }
                 }
