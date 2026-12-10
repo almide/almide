@@ -350,8 +350,8 @@ fn native_calls_examples() {
             ("||| 30 31\nid", true),
             ("||| 32 33 34 35 36 37\nid", true),
             ("||| 38 43 49\nid", true),
-            ("||| 50 76 121\nid", true),
-            ("||| 122\nid", false),
+            ("||| 50 76 122\nid", true),
+            ("||| 123\nid", false),
         ],
     );
 }

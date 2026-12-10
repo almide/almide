@@ -175,6 +175,7 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_process___os_read_new",
     "almide_rt_process___os_child_pid",
     "almide_rt_process_pid",
+    "almide_rt_process_current_exe",
     "almide_rt_random_int",
     "almide_rt_random_float",
     "almide_rt_random_choice",
@@ -254,7 +255,7 @@ mod tests {
         assert!(c(b"||| 30 31\nid"));
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38 43 49\nid"));
-        assert!(c(b"||| 50 76 121\nid"));
-        assert!(!c(b"||| 122\nid"));
+        assert!(c(b"||| 50 76 122\nid"));
+        assert!(!c(b"||| 123\nid"));
     }
 }

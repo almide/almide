@@ -295,6 +295,7 @@ Definition native_row_host_calls : list string :=
    "almide_rt_process___os_read_new";
    "almide_rt_process___os_child_pid";
    "almide_rt_process_pid";
+   "almide_rt_process_current_exe";
    "almide_rt_random_int";
    "almide_rt_random_float";
    "almide_rt_random_choice";
@@ -539,16 +540,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 50 (`almide_rt_datetime_now`)
-   through 121 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
+   through 122 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 50 76 121
+  check_native_calls_cert "||| 50 76 122
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 122) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 123) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 122
+  check_native_calls_cert "||| 123
 id" = false.
 Proof. reflexivity. Qed.
 

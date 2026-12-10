@@ -282,6 +282,8 @@ pub const HOST_OPS: &[HostOp] = &[
     op("process", "__os_read_new", "almide_rt_process___os_read_new", PROCESS),
     op("process", "__os_child_pid", "almide_rt_process___os_child_pid", PROCESS),
     op("process", "pid", "almide_rt_process_pid", ENV),
+    // The path of this program's executable (#5127), read as env.cwd is.
+    op("process", "current_exe", "almide_rt_process_current_exe", ENV).result(),
     op("net", "__os_tcp_connect", "almide_rt_net___os_tcp_connect", NET).result(),
     op("net", "__os_tcp_read", "almide_rt_net___os_tcp_read", NET).result(),
     op("net", "__os_tcp_write", "almide_rt_net___os_tcp_write", NET).result(),
