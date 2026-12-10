@@ -5,7 +5,10 @@ import env
 import fs
 import process
 
-fn sh(script: String) -> process.ProcessCommand = process.ProcessCommand { cmd: "/bin/sh", args: ["-c", script] }
+fn sh(script: String) -> process.ProcessCommand = process.ProcessCommand {
+  cmd: "/bin/sh",
+  args: ["-c", script],
+}
 
 test "output_bytes passes bytes to stdin and keeps what the child writes" {
   let r = process.output_bytes(sh("cat; echo err >&2; exit 3"), bytes.from_list([0, 1, 255, 10]), 0)!
@@ -31,7 +34,11 @@ test "output_bytes does not stop on a child that writes before it reads" {
 
 test "output_bytes refuses a negative max and keeps the deadline" {
   assert(result.is_err(process.output_bytes(sh("true"), bytes.new(), -1)))
-  assert(result.is_err(process.output_bytes(process.ProcessCommand { cmd: "/bin/sleep", args: ["5"], timeout_ms: 100 }, bytes.new(), 0)))
+  assert(result.is_err(process.output_bytes(
+    process.ProcessCommand { cmd: "/bin/sleep", args: ["5"], timeout_ms: 100 },
+    bytes.new(),
+    0,
+  )))
 }
 
 test "spawn_detached appends the child's output to its log and returns its pid" {
@@ -44,6 +51,7 @@ test "spawn_detached appends the child's output to its log and returns its pid" 
   for _ in list.range(0, 200) {
     text = fs.read_text(log) ?? ""
     if string.contains(text, "out") and string.contains(text, "err") then break
+    else ()
     env.sleep_ms(10)
   }
   assert(string.starts_with(text, "before\n"))
@@ -55,7 +63,10 @@ test "spawn_detached appends the child's output to its log and returns its pid" 
 
 test "spawn_detached leaves a child that is not ours and has no terminal" {
   let dir = fs.create_temp_dir("almide-detached")!
-  let pid = process.spawn_detached(process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] }, dir + "/run.log")!
+  let pid = process.spawn_detached(
+    process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] },
+    dir + "/run.log",
+  )!
   let ps = process.output(process.ProcessCommand { cmd: "/bin/ps", args: ["-o", "ppid=,tty=", "-p", int.to_string(pid)] })!
   let fields = string.split(string.trim(ps.stdout), " ") |> list.filter((f) => f != "")
   assert(list.get(fields, 0) ?? "" != int.to_string(process.pid()))
@@ -65,10 +76,20 @@ test "spawn_detached leaves a child that is not ours and has no terminal" {
 }
 
 test "spawn_detached refuses stdin, a deadline and a log it cannot open" {
-  assert(result.is_err(process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [], stdin: "x" }, "/tmp/x.log")))
-  assert(result.is_err(process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [], timeout_ms: 5 }, "/tmp/x.log")))
-  assert(result.is_err(process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [] }, "/nonexistent-dir/x.log")))
+  assert(result.is_err(process.spawn_detached(
+    process.ProcessCommand { cmd: "/bin/echo", args: [], stdin: "x" },
+    "/tmp/x.log",
+  )))
+  assert(result.is_err(process.spawn_detached(
+    process.ProcessCommand { cmd: "/bin/echo", args: [], timeout_ms: 5 },
+    "/tmp/x.log",
+  )))
+  assert(result.is_err(process.spawn_detached(
+    process.ProcessCommand { cmd: "/bin/echo", args: [] },
+    "/nonexistent-dir/x.log",
+  )))
 }
+
 // ── the oracle: RFC 3629 well-formedness of a String's bytes ──
 fn utf8_in(bs: List[Int], i: Int, lo: Int, hi: Int) -> Bool = match list.get(bs, i) {
   some(b) => b >= lo and b <= hi,
@@ -146,11 +167,18 @@ test "process bytes texts stay valid" {
   for b in invalid_corpus() {
     let cat = process.output_bytes(sh("cat"), b, 0)!
     assert_eq(bytes.to_list(cat.stdout), bytes.to_list(b))
-    match process.output_bytes(process.ProcessCommand { cmd: "/nonexistent/almide-no-such-tool", args: [] }, b, 0) {
+    match process.output_bytes(
+      process.ProcessCommand { cmd: "/nonexistent/almide-no-such-tool", args: [] },
+      b,
+      0,
+    ) {
       ok(_) => assert(false),
       err(e) => assert(utf8_ok(e)),
     }
-    match process.spawn_detached(process.ProcessCommand { cmd: "/bin/echo", args: [] }, "/nonexistent-dir/" + (bytes.to_string(b) ?? "x") + ".log") {
+    match process.spawn_detached(
+      process.ProcessCommand { cmd: "/bin/echo", args: [] },
+      "/nonexistent-dir/" + (bytes.to_string(b) ?? "x") + ".log",
+    ) {
       ok(_) => assert(false),
       err(e) => assert(utf8_ok(e)),
     }
