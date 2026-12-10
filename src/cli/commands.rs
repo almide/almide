@@ -605,7 +605,7 @@ pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool)
 /// (E081 with its `declares it @targets(...)` note, #5149): the file calls a
 /// function its stdlib declaration keeps off the wasm leg, and nothing else
 /// stopped it.
-fn refused_by_declaration(detail: &str) -> bool {
+pub(crate) fn refused_by_declaration(detail: &str) -> bool {
     let errors = detail.matches("error[").count();
     errors > 0 && errors == detail.matches("error[E081]").count() && errors == detail.matches("declares it `@targets(").count()
 }
