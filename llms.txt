@@ -142,7 +142,7 @@ read here is what the current compiler accepts.
 | Topic | File |
 |---|---|
 | Syntax + stdlib idioms cheatsheet | [docs/CHEATSHEET.md](docs/CHEATSHEET.md) |
-| Design philosophy (ambiguity removal) | [docs/design/DESIGN.md](docs/design/DESIGN.md) |
+| Design philosophy (why Almide exists, its rules, where it is going) | [docs/design/DESIGN.md](docs/design/DESIGN.md) |
 | Full language spec | [docs/SPEC.md](docs/SPEC.md) |
 | Grammar | [docs/GRAMMAR.md](docs/GRAMMAR.md) |
 | Stdlib spec per module | [docs/specs/](docs/specs/) |

@@ -1,155 +1,208 @@
 # Design Philosophy
 
-Almide optimizes for **minimal thinking tokens**: the less an LLM has to branch over syntax, semantics, repair strategies, or missing abstractions, the faster, cheaper, and more reliable code generation becomes. This means reducing branching during generation, completion, and repair, while providing the right tools so the AI does not need to improvise around missing abstractions.
+> What Almide is for, and the rules its design follows from that. Rewritten in December 2026: the page it replaces argued for "minimal thinking tokens", and [What changed, and why](#what-changed-and-why) says why that goal was dropped. This page holds the reasons. The facts live in the [specification](../SPEC.md) and the [contract ledger](../contracts/README.md), and where this page disagrees with them, they are right.
 
-## Surface Ambiguity Removed
+## The problem
 
-| Ambiguity source | Other languages | Almide | Token branching impact |
-|---|---|---|---|
-| Null handling | `null`, `nil`, `None`, `undefined` | `Option[T]` only | Eliminates null-check hallucination |
-| Error handling | `throw`, `try/catch`, `panic`, error codes | `Result[T, E]` only | Error path always visible in types |
-| Generics | `<T>` (ambiguous with `<` `>`) | `[T]` | No parser ambiguity with comparisons |
-| Loops | `while`, `for`, `loop`, `forEach`, recursion | `for x in xs { }` for collection iteration, `while cond { ... }` for condition-based loops | Each form has one purpose |
-| Early exit | `return`, `break`, `continue`, `throw` | Last-expression function results; `guard ... else` for structured escape, `break`/`continue` inside loops | No early-return confusion |
-| Lambdas | `=>`, `->`, `lambda`, `fn`, `\x ->`, blocks | `(x) => expr` only | One syntax, zero alternatives |
-| Statement termination | `;`, optional `;`, ASI rules | Newline-separated | No insertion ambiguity |
-| Conditionals | `if` with optional `else`, ternary `?:` | `if/then/else`; an omitted `else` yields Unit | No dangling-else |
-| Side effects | Implicit anywhere | `effect fn` marks effect calls; output/abort builtins are also admissible in plain `fn` | Restricts callable set at each point |
-| Operator meaning | Custom operator syntax, implicit coercion | Fixed operator vocabulary; declared protocol conformance can dispatch operators to requirement methods. No implicit coercion | Resolution follows the operand type and protocol requirements |
-| Type conversions | Implicit widening, coercion | Explicit only | No hidden type changes |
+AI agents now write more code than the people responsible for it can read. Review was what made it safe to rely on code somebody else wrote, and review does not grow with the amount of code.
 
-## Semantic Ambiguity Removed
+Almide is built for that situation. The goal is that **you can rely on code you did not write and did not read**, because what you would have read it for is checked by a machine.
 
-| Ambiguity source | What Almide does | Why it matters for LLMs |
-|---|---|---|
-| Name resolution | Core modules (`int`, `string`, `list`, `map`, `math`, `datetime`, ...) are auto-imported; effectful platform modules (`fs`, `env`, `io`, `json`, `random`, ...) require explicit `import` | LLM never guesses at available names; core operations always work |
-| Type inference | Local only — annotations required on function signatures | No inference across distant definitions |
-| Overloading | None — names do not participate in ad-hoc overload resolution | No dispatch ambiguity |
-| Implicit conversions | None — `int.to_string(n)`, never auto-coerce | Every conversion visible in source |
-| Protocol lookup | Types declare protocol satisfaction; convention methods (`fn Type.method`) provide implementations — no global implicit instance resolution | No global instance search |
-| Method resolution | Canonical calls are module-qualified; receiver-aware UFCS is resolved by the checker | Resolution follows explicit receiver/scope rules |
-| Declaration order | Functions can reference each other freely | No forward-declaration confusion |
-| Import style | `import module` or `import self as alias` — one form per purpose; aliases only for self-imports and submodules; core modules are auto-imported | Two import forms, no `from`, no `*` |
+## The design in one chain
 
-## The `effect` System as Generation Space Reducer
+Relying on unread code means trusting three parties in turn: whoever wrote it, the compiler that translated it, and the project that describes both. The design tries to make each of those unnecessary.
 
-`effect fn` is not primarily a safety feature — it is a **search space reducer for code generation**.
-
-- A plain `fn` rejects direct effect calls; output/abort builtins and transparent callback parameters have the documented exceptions
-- An `effect fn` explicitly marks I/O boundaries → the LLM knows exactly where side effects are legal
-- Effect mismatch is caught at compile time → wrong calls are rejected before execution
-- Function signatures alone tell the LLM what is callable at each point, without reading function bodies
-
-This means the LLM can generate code by looking only at the current function's signature and its imports — no global analysis required.
-
-## Concurrency: `fan` — Boring on Purpose
-
-Almide uses explicit fork/join without exposing `async`/`await`. Ordinary
-`fan` joins every sibling and reports the first error in source/list order,
-not the first failure in wall-clock time.
-
-Two common forms:
-
-- **`fan { a(), b() }`** — run expressions as one scoped unit, wait for all, return results as a tuple in declaration order; the compiler and host choose the execution substrate
-- **`fan.map(xs, f)`** — run every element and collect results in list order; parallel execution depends on the callback and target
-
-The rules are minimal:
-
-- `fan { }` is only valid inside `effect fn` — pure functions cannot fork
-- If an arm returns `Err`, the block returns the first `Err` in arm order after joining all siblings
-- No `var` capture inside `fan` — only `let` bindings from outer scope are readable (prevents data races)
-- No unstructured `spawn` — all concurrency is scoped
-
-Ordinary `fan` does not cancel siblings. Budget/deadline forms have separate
-cooperative-cut rules; see [SPEC §13](../SPEC.md#13-concurrency-fan).
-
-## UFCS: Why Two Forms is Acceptable
-
-When UFCS resolution selects `f`, `x.f(y)` passes `x` as its first argument.
-This is not an unconditional parse-time rewrite:
-
-- **Canonical resolution is module-qualified function form**: `module.fn(args)` — the module prefix makes resolution unambiguous
-- **Auto-import makes a module available**, not every function name globally available; use `string.len(s)` or receiver syntax such as `s.len()`
-- **Method form is syntactic sugar for chaining only**: `x.f(y).g(z)` reads left-to-right
-- The checker resolves convention methods, local/imported functions, and builtin-module methods using receiver type and scope (`calls_ufcs.rs`)
-- A future formatter will normalize to canonical form, eliminating style drift
-
-## Iteration: `for...in` + `while`
-
-Two loop constructs, each with a clear purpose:
-
-- **`for x in xs { ... }`** — iterate over a collection. The natural choice for lists and map keys. Effect-compatible (I/O inside the loop body is fine).
-- **`while cond { ... }`** — condition-based loop. Runs while the condition is true. The straightforward choice when you have a simple loop condition.
-
-## Compiler Diagnostics: Single Likely Fix
-
-Almide's diagnostics are designed so that **each error points to exactly one repair**. This is critical for LLM fix-loops:
-
-- Rejected syntax (prefix `!x`, `return`, `class`, `null`) includes a hint naming the exact Almide equivalent
-- Expected tokens at each parse position are kept to a small, enumerable set
-- Parser recovery does not guess — it fails fast with a precise location and expectation
-- `_` holes and `todo()` mark incomplete code; they are not a guarantee that an unfinished program will compile or run successfully
-
-```
-Prefix '!x' is not boolean negation in Almide
-  Hint: Use 'not x' for boolean negation, not '!x'.
-
-'return' is not valid in Almide at line 12:5
-  Hint: Use the last expression as the return value, or 'guard ... else' for early exit.
-```
-
-## Stdlib Naming Conventions
-
-The standard library follows strict naming rules to minimize LLM guessing:
-
-| Convention | Rule | Example |
-|---|---|---|
-| Module prefix | Canonical form is `module.function()`; receiver syntax may replace a qualified call after UFCS resolution | `string.len(s)`, `list.get(xs, i)`, `map.get(m, k)` (core modules auto-imported) |
-| Predicate prefix | `is_` for boolean-returning functions | `string.is_empty(s)`, `list.is_empty(xs)`, `map.contains(m, key)` |
-| Return type consistency | Fallible lookups return `Option`, fallible I/O returns `Result`, infallible pure conversions return plain values | `list.get() -> Option[T]`, `fs.read_text() -> Result[String, String]` (effect fn) |
-| No synonyms | One name per operation, no aliases | `len` not `length`/`size`/`count` |
-| Symmetric pairs | Matching names for inverse operations | `read_text`/`write_text`, `split`/`join`, `to_string`/`to_int` |
-| No semantic name drift | Same operation names are reused only when the semantics match across modules | `string.len` and `list.len` both mean "count elements", not different operations hidden behind the same name |
-
-## What Almide Sacrifices
-
-These are intentional trade-offs — things we gave up to make LLM generation reliable:
-
-| Sacrificed | Why |
+| You would have to trust | Instead |
 |---|---|
-| Raw expressiveness | Each concept has one idiomatic way to write it. Almide provides the right abstraction (e.g., `map`, `for...in`) but not multiple ways to achieve the same thing. |
-| Custom operators | No custom operator syntax. Existing operators can dispatch through declared protocols (`Eq`, `Numeric`, ordering requirements); no implicit coercion. |
-| Metaprogramming | No macros, no reflection, no code generation. The language surface is fixed. |
-| Ad-hoc polymorphism | `protocol` defines required convention methods. Types declare satisfaction explicitly (`type Dog: Eq, Serializable`). Implementation via flat convention methods (`fn Dog.serialize(...)`), no `impl` blocks. Built-in conventions (Eq, Repr, Ord, Hash, Codec) are protocols. Generic bounds: `fn f[T: Protocol](x: T)` — monomorphized, no dynamic dispatch. No implicit instance resolution, no orphan rules. |
-| Named/default arguments | Default arguments supported (`fn f(x: Int, y: Int = 0)`); named arguments for clarity (`f(x: 1, y: 2)`). No variadic arguments. |
-| Multiple return styles | No `return` keyword. The last expression is always the value. No exceptions. |
-| Syntax sugar variety | A small canonical surface with documented sugar: for example `T?`, `T!E`, UFCS, and record-field shorthand. Concrete grammar takes precedence over the design slogan. |
-| DSL capabilities | No operator definition, no custom syntax. Almide code always looks like Almide. |
+| The author, human or model | The source states what the code can do, and the compiler holds the code to it |
+| The compiler | The compiler records evidence for what it built, and a separate checker judges that evidence |
+| The project's own claims | A claim is tied to a gate that runs, and the gates are tested too |
 
-These are not missing features — they are **intentional constraints that keep the generation space focused**. The goal is not minimalism for its own sake, but ensuring each abstraction has one clear path.
+The nine rules below are this chain, link by link. [Open edges](#open-edges) lists where a link does not hold yet.
 
-## The MSR rule (how features are added / rejected)
+## The source says what the code can do
 
-> **Design rule**: syntax that is beautiful to humans but a trap for LLMs is not adopted.
+### 1. What can go wrong is written
 
-Every language change is evaluated against its **MSR delta** — the change in retry-success rate on [almide-dojo](https://github.com/almide/almide-dojo) across `llama-3.3-70b`, `llama-3.1-8b`, and (when available) `Claude Sonnet 4.6`, measured at `T=0` over 3 runs.
+A reader who has only the signature and the line in front of them should be able to tell what a piece of code may do. So each kind of risk has a spelling, and leaving the spelling out is a compile error.
 
-A change is **rejected** if:
-- It drops median MSR by ≥ 3 percentage points on any model, OR
-- It introduces a second canonical form for something that already has one (fragments LLM training data), OR
-- It improves human aesthetics at the cost of generation predictability.
+| What can go wrong | How it is written | If it is left out |
+|---|---|---|
+| Touching the outside world | `effect fn`, in the signature | E006: an effect call from a plain `fn` |
+| A call that can fail | A `Result`; `expr!` passes the failure to the caller | E041 or E042: the failure would be dropped |
+| A value that may be absent | `Option[T]`, also spelled `T?` | There is no `null` to write |
+| A binding that changes | `var`; `let` cannot be reassigned | E009 |
+| Work that runs side by side | `fan { }`, inside an `effect fn` | E007; a `var` captured in `fan` is E008 |
+| A case nobody handled | `match` covers every case | E010, naming the missing case |
+| What the program may reach | `[permissions]` in `almide.toml`, per package | The build is refused as a capability violation |
 
-A change is **accepted** if:
-- It measurably raises MSR, **or**
-- It eliminates a class of errors that retry-with-diagnostic cannot repair (the ceiling effect).
+```almd
+import fs
 
-Release notes from `v0.14.5` onward include an **MSR delta table** so every release owns its impact. New feature proposals in `docs/roadmap/active/` must cite the failure pattern they address and the expected MSR shift.
+effect fn title(path: String) -> String = {
+  let text = fs.read_text(path)!
+  string.to_upper(text)
+}
+```
 
-## Beauty axis vs MSR axis
+`effect` says the function reads the outside world. `!` marks the one place a failure leaves it. Remove either and the program does not compile. A caller needs the signature and nothing else, because a return type is mandatory and the body cannot change what the signature says ([edit locality](../specs/edit-locality.md)).
 
-Almide does not compete on:
-- Pure-FP aesthetics (Elm, Haskell are stronger here — and they sacrifice LLM writability for that beauty).
-- Dependent types / linear types / first-class effects-as-types (research languages win here — at the cost of a writability cliff).
-- DSL expressiveness, macros, metaprogramming.
+Two limits. Printing and aborting are allowed in a plain `fn` ([ADR-0022](../adr/0022-output-and-abort-builtins-are-admissible-in-a-pure-fn.md)). And permissions are new in 0.71: a project that has a manifest and no `[permissions]` table is warned in that release and refused in the next ([ADR-0041](../adr/0041-a-dependency-with-no-grant-reaches-nothing.md)).
 
-Almide competes on exactly one thing: **an LLM sits down and writes correct code on the first try**. Every trade-off above, and every future one, is chosen with that axis as the arbiter.
+### 2. What the compiler can decide is not written
+
+Nothing in an Almide program says moved, borrowed, copied or freed. The compiler infers where each heap value is created, shared and released ([Perceus](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse/)-style), so there are no lifetimes and no ownership annotations for a writer to get wrong.
+
+This is the other half of rule 1. An operation is hidden only when it changes what a program costs and not what it does. Every operation Almide hides is listed in [HIDDEN_OPERATIONS.md](./HIDDEN_OPERATIONS.md).
+
+The price is that copies and reference-count operations are invisible in the source. Rust shows a `.clone()`, and Almide does not. There is no answer to that yet beyond measuring it.
+
+### 3. One way to write it
+
+Each concept has one form. There are no user-defined operators and no macros, a function name is defined once per module, no value changes type without a conversion being written, and nothing is imported by wildcard. A form brought over from another language is rejected with the Almide form in the hint:
+
+```text
+error: '!' is not valid in Almide
+  hint: Use 'not' for boolean negation. Write: not x
+```
+
+The reason is the reader, and a checker is a reader. When there is one way to say a thing, what a line means does not depend on a definition somewhere else, and an edit in one place cannot quietly change the meaning of another.
+
+Two spellings are allowed only where they mean exactly the same thing: `T?` and `Option[T]`, `x.f(y)` and `f(x, y)`. What was considered and turned down, with reasons, is in [REJECTED_PATTERNS.md](./REJECTED_PATTERNS.md).
+
+## The compiler answers for its output
+
+### 4. An error names the repair
+
+A diagnostic gives the place, the context and a hint. Where the repair is mechanical it carries the replacement text, and `almide fix` applies it. Where the repair is a guess about what the author meant, it is marked as a guess and is never applied automatically ([CLI spec](../specs/cli.md)).
+
+```text
+error[E041]: implicit propagation of this binding's value was removed — this value is a Result (ADR-0008)
+  --> title.almd:4:14
+  here: let text = fs.read_text(path)
+  hint: Write `expr!` to propagate, or consume the Result as a value (`??`, `?`, match ok/err).
+```
+
+Output of almide 0.71.1, abridged. Every code has a page: `almide explain E041`, or [docs/diagnostics/](../diagnostics/).
+
+### 5. One meaning on every target
+
+The same source builds a native binary and a WebAssembly module. For every behaviour in the contract ledger, the two must print the same bytes to stdout and stderr and exit with the same code. Each promise is a named contract tied to something that runs ([EQUIVALENCE.md](./EQUIVALENCE.md)).
+
+Two decisions follow. The specification is normative: where an implementation disagrees with it, the implementation is wrong ([STABILITY.md](../STABILITY.md)). And determinism is part of the meaning, not a property the targets happen to share: numeric results are specified once ([ADR-0016](../adr/0016-numeric-determinism-is-normative.md)), and `fan` returns results in source order whichever arm finishes first ([ADR-0024](../adr/0024-fan-effect-callbacks-run-concurrently-as-if-sequential.md)).
+
+This is checked on a finite corpus. It is evidence, not a proof about every program.
+
+### 6. Refuse, never guess
+
+When the compiler cannot produce something it can stand behind, it stops. A program the WebAssembly renderer cannot build is an error that names the construct, not a fall back to an unchecked path, and the unchecked emitter has been deleted. A build whose evidence is rejected or incomplete writes no file; the flag that overrides this warns and names every function it let through (C-462). An optimizer that would rewrite the bytes after they were checked is off by default.
+
+A refusal costs coverage: some programs do not build. A guess costs a wrong program that looks right, and nobody is reading it.
+
+### 7. A separate checker judges the build
+
+The compiler is large and was written with AI agents. It is not proven correct and there is no plan to prove it. Instead, every WebAssembly build records evidence of what the compiler did: where each value is shared and released, which index was checked before each access, which slots each construction wrote, which names and capabilities each function uses. Other programs read that evidence.
+
+```text
+$ almide verify orders.almd --artifact orders.wasm
+ARTIFACT  sha256 d997d7fb…dba5f6df2  orders.wasm: MATCH
+ACCEPT  ownership        main
+ACCEPT  bounds           (program)
+ACCEPT  caps             main
+almide-verify 0.2.0: 44 witness(es), 44 accepted, 0 rejected, 0 uncertified -> CERTIFIED
+```
+
+Output of almide 0.71.1 for a 16-line program, abridged.
+
+One checker would only move the trust, so there are several, built in different ways: a rule proven in Rocq, the same rule extracted and run over the test corpus, an independent implementation in Rust that runs at your build, and a tool that opens the finished file and holds each piece of evidence to the instruction it names. The theorems are about the checkers and their models: if a checker accepts, the property it models holds. They say nothing about whether the program computes what you wanted. The whole account is [TRUST-SPINE.md](../TRUST-SPINE.md), and the line between proven and trusted is [proven-vs-trusted.md](../contracts/proven-vs-trusted.md).
+
+## The project answers for its claims
+
+### 8. A promise has a gate
+
+The first reader of Almide's documentation is often a model, and a model cannot notice that a document and the compiler disagree. So what the documentation shows is treated as a promise and checked like one.
+
+- The [cheatsheet](../CHEATSHEET.md) and `llms.txt` are the stable surface. Their complete examples are compiled in CI, and a program written against them keeps its meaning until a dialect epoch says otherwise, with a migration diagnostic ([STABILITY.md](../STABILITY.md)).
+- A number on the [measurements page](../benchmarks/README.md) is derived by a script or carries the date it was measured. A pinned expectation is generated, never maintained by hand ([ADR-0014](../adr/0014-expectations-are-derived.md)).
+- A count that tracks a known weakness may only fall.
+- The gates are tested. Known compiler bugs are put back in on purpose, and each must be rejected. That practice dates from v0.40.0, when sixteen gates were found to be green while checking nothing.
+
+This page is prose, and no gate reads it. That is why its first paragraph says which documents win.
+
+### 9. A decision says what would reverse it
+
+Each design decision is an [ADR](../adr/README.md) with the evidence, the alternatives that lost and a falsifier: the observation that would withdraw it. A decision that cannot name one is a preference. Rejected alternatives are kept, because the reason for a rejection is what stops the same argument from being held again six months later.
+
+The record includes the reversals. `??` was rejected as a duplicate of `unwrap_or` and then adopted, and the function is the one now deprecated ([ADR-0005](../adr/0005-operators-desugar-to-stdlib.md)). Implicit error propagation shipped, was deprecated in v0.54.0 and was removed in v0.55.0 ([ADR-0008](../adr/0008-explicit-propagation-only.md)).
+
+## When rules collide
+
+These are collisions that have already happened, and what was chosen.
+
+| Collision | Chosen | Where |
+|---|---|---|
+| Shorter source, or a failure you can see | The visible failure. A fallible call needs `!`, one character more than before | ADR-0008, v0.55.0 |
+| Building more programs, or standing behind each build | Standing behind it. What the renderer cannot build is refused by name | v0.36.0 |
+| A faster build, or a checked one | The checked one | [TRUST-SPINE.md](../TRUST-SPINE.md#why-its-slower--on-purpose) |
+| The host's speed, or the same output everywhere | The same output. `fan` reports the first error in source order, not the first to happen | ADR-0024 |
+| A good number, or a true one | The true one. A 4.4× speedup and three measurements were withdrawn in release titles | v0.49.0, v0.46.0 |
+| One spelling, or the right one | The right one. Rule 3 is about one meaning, and it gave way when the single spelling was the worse one | ADR-0005 |
+
+## What changed, and why
+
+The first line of the README, over the project's life:
+
+| When | First line |
+|---|---|
+| March 2026, v0.1.0 | "A programming language designed for LLM code generation." |
+| August 2026, v0.60.0 | "The language where LLM edits survive." |
+| November 2026, v0.69.0 | "When the model is wrong, the compiler names the fix." |
+| December 2026, [the site](https://almide.github.io/) | "A language to bring peace of mind to a time when AI writes the code." |
+
+Almide began as a language for a model to write with as few tokens and as little branching as possible. Two things ended that as the goal.
+
+It could not be shown. With a strong model, the first comparison across languages came out near a full score for every language, so it could not tell them apart. A same-condition table against other languages still does not exist ([goal sheet](../roadmap/active/ship-without-reading.md)).
+
+And the compiler outgrew its reader. It was written with AI agents and grew past what one person can read. In July 2026 a code path that had just become the default was found to have shipped wrong values without any error (v0.30.0), and soon after, gates were found to be green while checking nothing (v0.40.0). The project had, with its own compiler, the problem its users have with their code. What was built in answer (evidence, separate checkers, gates that are themselves tested) turned out to be what the language is for.
+
+Rules 3 and 4 come from the first philosophy. Their reason changed. One way to write a thing was once about saving a model's tokens. Now it is about a reader and a checker being able to tell what a line means from the line.
+
+The full history, release by release, is on [the story page](https://almide.github.io/story/).
+
+## What Almide is not
+
+- **Not a claim that models write Almide better than other languages.** That has not been shown. It is measured in [almide-dojo](https://github.com/almide/almide-dojo), and it is one of the two goals below.
+- **Not a verified compiler.** The proofs cover the checkers and their models, not the compiler.
+- **Not a check of intent.** A program can pass every check here and still compute the wrong thing. That stays the job of tests and of the contract ledger.
+- **Not a language with nothing hidden.** See rule 2.
+- **Not a place for expressive power.** No macros, no user-defined operators, no higher-kinded types, no algebraic effects, no `async`/`await`. Each has its entry in [REJECTED_PATTERNS.md](./REJECTED_PATTERNS.md).
+
+## Open edges
+
+Where the chain does not hold yet.
+
+| | Today | Aim |
+|---|---|---|
+| What the evidence covers | Ownership, index bounds, construction of lists, records, tuples and variants, names, capabilities. Other heap accesses, such as map slots and the runtime's own routines, carry no evidence | No memory access in a shipped module is left unexplained ([goal sheet](../roadmap/active/ship-without-reading.md), goal T) |
+| Native builds | The evidence is judged in the project's own verification, not at your build. `rustc` is trusted. A program the checked renderer cannot handle falls back to the standard code generator and carries none | One checked intermediate form behind both targets ([native trust spine](../roadmap/active/native-trust-spine.md)) |
+| At your machine | One checker judges a WebAssembly build before the file is written. The proof kernel, the extracted checker and the byte-level tool run in CI, over the test corpus | Not decided |
+| Hidden cost | Copies and reference counts cannot be seen in the source | Not decided |
+| Writability | No same-condition comparison with other languages | A table measured under the same conditions, with Almide first in it ([goal sheet](../roadmap/active/ship-without-reading.md), goal W) |
+| Maturity | Pre-1.0, with known bugs | Six criteria held together for 30 days ([stability closure](../../proofs/stability-closure.toml)) |
+
+## Where it is going
+
+The destination is one sentence: **machine-written code ships without a person reading it.** That takes two things at once. A model has to write the language correctly, and fix it from the compiler's reply alone when it does not. And what ships has to have passed a small checker whose rule is proven, so that the compiler need not be trusted. Each has a way of being counted, a current value and milestones in the [goal sheet](../roadmap/active/ship-without-reading.md).
+
+Almide is pre-1.0 and is maintained by one person working with AI agents. Releases have shipped continuously since March 2026 ([release notes](../releases/)), and the code is dual-licensed MIT and Apache-2.0. Whether it will still be here next year was asked in [#5179](https://github.com/almide/almide/issues/5179), and the maintainer answered there.
+
+## Reading on
+
+| To know | Read |
+|---|---|
+| The language itself | [CHEATSHEET.md](../CHEATSHEET.md) · [SPEC.md](../SPEC.md) |
+| What was turned down, and what is hidden | [REJECTED_PATTERNS.md](./REJECTED_PATTERNS.md) · [HIDDEN_OPERATIONS.md](./HIDDEN_OPERATIONS.md) |
+| Why each decision was made | [docs/adr/](../adr/README.md) |
+| What is proven and what is trusted | [TRUST-SPINE.md](../TRUST-SPINE.md) · [proven-vs-trusted.md](../contracts/proven-vs-trusted.md) · [MEMORY-SAFETY.md](./MEMORY-SAFETY.md) |
+| What each promise is, and its evidence | [docs/contracts/](../contracts/README.md) · [EQUIVALENCE.md](./EQUIVALENCE.md) |
+| What stays stable | [STABILITY.md](../STABILITY.md) · [status](../status.md) |
