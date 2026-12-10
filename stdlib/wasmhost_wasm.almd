@@ -128,7 +128,7 @@ fn __wasmhost_asked_at(f: Bytes, pos: Int) -> ((String, String, String, Int, Str
 }
 
 // The answer to the question q (its kind in the first cell).
-effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Bytes = {
+effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Bytes = {
   let (kind, p0) = __wasmhost_int_at(q, 0)
   if kind == 0 then {
     let (used, p1) = __wasmhost_text_at(q, p0)
@@ -147,11 +147,11 @@ effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) ->
     }
   } else if kind == 2 then {
     let (asked, _) = __wasmhost_asked_at(q, p0)
-    let (k, number, message, addresses, names, values, keep, body) = match request(asked) {
+    let (k, number, message, addresses, names, values, keep, body, replace) = match request(asked) {
       ok(reply) => reply,
-      err(_) => (0, 0, "", [], [], [], false, bytes.new()),
+      err(_) => (0, 0, "", [], [], [], false, bytes.new(), bytes.new()),
     }
-    __wasmhost_int(k) + __wasmhost_int(number) + __wasmhost_cell(bytes.from_string(message)) + __wasmhost_texts(addresses) + __wasmhost_texts(names) + __wasmhost_texts(values) + __wasmhost_flag(keep) + __wasmhost_cell(body)
+    __wasmhost_int(k) + __wasmhost_int(number) + __wasmhost_cell(bytes.from_string(message)) + __wasmhost_texts(addresses) + __wasmhost_texts(names) + __wasmhost_texts(values) + __wasmhost_flag(keep) + __wasmhost_cell(body) + __wasmhost_cell(replace)
   } else {
     let (asked, p1) = __wasmhost_asked_at(q, p0)
     let (received, p2) = __wasmhost_int_at(q, p1)
@@ -167,7 +167,7 @@ effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) ->
 }
 
 @implements("wasmhost.__os_run_with")
-effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
+effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
   let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,

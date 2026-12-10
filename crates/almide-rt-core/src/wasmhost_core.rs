@@ -40,7 +40,9 @@
 //   addresses the policy gives, with the headers it gives, never to the name
 //   in the URL (the name is used for TLS only); or answered by the policy
 //   itself. A request sent is reported back once its response has arrived,
-//   with the whole body when the policy asked to keep it.
+//   with the whole body when the policy asked to keep it. Values the policy
+//   names are replaced in all the response carries before either the policy or
+//   the guest sees it (wasmhost_replace_core.rs).
 //
 // NOTE: no top-level `use` — the native runtime splices this flat into the
 // generated crate.
@@ -186,7 +188,7 @@ pub(crate) mod almide_wasmhost {
         NameNotFound,
         Fail(String),
         ReadBody(usize),
-        Forward { addresses: Vec<IpAddr>, headers: Vec<(String, String)>, keep: bool },
+        Forward { addresses: Vec<IpAddr>, headers: Vec<(String, String)>, keep: bool, replace: Replacements },
         Answer { status: u16, headers: Vec<(String, String)>, body: Vec<u8> },
     }
 
@@ -460,6 +462,7 @@ pub(crate) mod almide_wasmhost {
     }
 
     include!("wasmhost_bind_core.rs");
+    include!("wasmhost_replace_core.rs");
     include!("wasmhost_net_core.rs");
 
     // The HTTPS offer and crypto provider the `http` client uses, so a
@@ -673,7 +676,8 @@ pub(crate) mod almide_wasmhost {
     /// A reply as a policy function gives it: kind (0 refuse, 1 name not
     /// found, 2 fail, 3 read the body, 4 forward, 5 answer), a number (the
     /// body limit, or the answer's status), a message, the addresses, the
-    /// headers, keep, and the answer's body.
+    /// headers, keep, the answer's body, and what a forward replaces in the
+    /// response (cells: each value, then what replaces it).
     pub struct PolicyReply<'a> {
         pub kind: i64,
         pub number: i64,
@@ -682,16 +686,20 @@ pub(crate) mod almide_wasmhost {
         pub headers: Vec<(String, String)>,
         pub keep: bool,
         pub body: Vec<u8>,
+        pub replace: &'a [u8],
     }
 
     /// The [`Reply`] a policy function's [`PolicyReply`] stands for.
     pub fn reply_of(reply: PolicyReply<'_>) -> Reply {
-        let PolicyReply { kind, number, message, addresses, headers, keep, body } = reply;
+        let PolicyReply { kind, number, message, addresses, headers, keep, body, replace } = reply;
         match kind {
             1 => Reply::NameNotFound,
             2 => Reply::Fail(message),
             3 => Reply::ReadBody(usize::try_from(number.max(0)).unwrap_or(usize::MAX)),
-            4 => Reply::Forward { addresses: addresses_of(addresses), headers, keep },
+            4 => match Replacements::from_cells(replace) {
+                Some(replace) => Reply::Forward { addresses: addresses_of(addresses), headers, keep, replace },
+                None => Reply::Refuse,
+            },
             5 => Reply::Answer { status: u16::try_from(number).unwrap_or(500), headers, body },
             _ => Reply::Refuse,
         }

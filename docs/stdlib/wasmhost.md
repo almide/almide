@@ -107,7 +107,8 @@ function may start a run of another guest, and one that fails is a refusal.
   - `Forward(f)`: the request is sent to `f.addresses` in order, never to the
     name in its URL, which is used only for TLS (the server name and the
     certificate), with `f.headers` in place of the guest's. With `f.keep` the
-    response is read whole before the guest sees it.
+    response is read whole before the guest sees it. `f.replace` changes what
+    the response carries back, below.
   - `Answer(response)`: the guest gets `response`, and nothing is sent.
 - `sent` is told what became of a forwarded request: `Received` with the
   address, status, headers and, when kept, the body; or `NotSent` and why.
@@ -143,6 +144,35 @@ effect fn main() -> Unit = {
   println("${bytes.len(run.stdout)}")
 }
 ```
+
+### Values the guest must not have
+
+A program can keep a secret from its guest by giving it a placeholder, and
+putting the real value in `Forward`'s headers for the hosts it belongs to. A
+host that sends back what it was sent would then hand the guest the value.
+`replace` is the way back: each pair is a value and what is put in its place,
+in the response's headers, its body and its trailers.
+
+```almd
+Forward(wasmhost.GuestForward {
+  addresses: addresses,
+  headers: r.headers |> list.map((h) => (h.0, string.replace(h.1, "secret-1", token))),
+  replace: [(bytes.from_string(token), bytes.from_string("secret-1"))],
+})
+```
+
+Neither the guest nor `sent` sees the value. The body is replaced as it
+streams: only bytes a value could begin with wait for the next piece, so a
+value is found wherever the body is cut. At each place the longest value is
+the one replaced, and what was put there is not read again.
+
+What cannot be read cannot be replaced, so with a `replace` that is not empty
+the request asks for an unencoded response (`accept-encoding: identity`), and
+a response whose body is compressed all the same fails, for the guest and in
+`sent`. A header whose name holds a value is left out, and so is
+`content-length` where a replacement has another length than its value. A value
+a host changes before it sends it back, in base64 or split over two headers,
+is no longer the value and is not found.
 
 ## Permissions
 
@@ -196,6 +226,10 @@ effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> G
 // @since unreleased
 type wasmhost.GuestCommand = { args: List[String], env: List[(String, String)], stdin: Option[Bytes], inherit_stdin: Bool, capture: Int, dirs: List[Preopen], memory_bytes: Int, fuel: Int, timeout_ms: Int }
 
+// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest. replace puts something else in place of each value (value, replacement) in all the response carries, its headers and its body, however the body is cut as it arrives, before sent or the guest sees it: for a value the program put in the request and the guest must not have. The response is then asked for unencoded, and one whose body is encoded all the same fails.
+// @since unreleased
+type wasmhost.GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool, replace: List[(Bytes, Bytes)] }
+
 // How a guest's run ended: its own exit code, its deadline, its fuel used up, or a trap and what it says.
 // @since unreleased
 type wasmhost.GuestEnd = Exited(Int) | PastDeadline | OutOfFuel | Trapped(String)
@@ -215,10 +249,6 @@ type wasmhost.GuestBody = BodyNotRead | BodyRead(Bytes) | BodyTooLarge
 // A response the policy gives the guest itself.
 // @since unreleased
 type wasmhost.GuestResponse = { status: Int, headers: List[(String, String)], body: Bytes }
-
-// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest.
-// @since unreleased
-type wasmhost.GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool }
 
 // What a policy decides about one outgoing request: refuse it, fail it as a name that does not resolve or with a message, ask again with the body read whole up to a limit, send it on, or answer it.
 // @since unreleased

@@ -25,6 +25,9 @@ import fs
 /// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
 type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[fs.Preopen] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0 }
 
+/// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest. replace puts something else in place of each value (value, replacement) in all the response carries, its headers and its body, however the body is cut as it arrives, before sent or the guest sees it: for a value the program put in the request and the guest must not have. The response is then asked for unencoded, and one whose body is encoded all the same fails.
+type GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool = false, replace: List[(Bytes, Bytes)] = [] }
+
 /// How a guest's run ended: its own exit code, its deadline, its fuel used up, or a trap and what it says.
 type GuestEnd = | Exited(Int) | PastDeadline | OutOfFuel | Trapped(String)
 
@@ -86,9 +89,6 @@ type GuestBody = | BodyNotRead | BodyRead(Bytes) | BodyTooLarge
 
 /// A response the policy gives the guest itself.
 type GuestResponse = { status: Int, headers: List[(String, String)], body: Bytes }
-
-/// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest.
-type GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool }
 
 /// What a policy decides about one outgoing request: refuse it, fail it as a name that does not resolve or with a message, ask again with the body read whole up to a limit, send it on, or answer it.
 type GuestReply =
@@ -203,19 +203,33 @@ local fn __use_of(reply: GuestSocket) -> (Int, String, Int) = match reply {
   BindAt(address, port) => (2, address, port),
 }
 
-local fn __reply_of(reply: GuestReply) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes) = match reply {
-  Refuse => (0, 0, "", [], [], [], false, bytes.new()),
-  NameNotFound => (1, 0, "", [], [], [], false, bytes.new()),
-  Fail(message) => (2, 0, message, [], [], [], false, bytes.new()),
-  ReadBody(limit) => (3, limit, "", [], [], [], false, bytes.new()),
-  Forward(f) => (4, 0, "", f.addresses, f.headers |> list.map((h) => h.0), f.headers |> list.map((h) => h.1), f.keep, bytes.new()),
-  Answer(r) => (5, r.status, "", [], r.headers |> list.map((h) => h.0), r.headers |> list.map((h) => h.1), false, r.body),
+// What a forward replaces, as the engine reads it: cells, each value and then
+// what replaces it.
+local fn __replace_cells(pairs: List[(Bytes, Bytes)]) -> Bytes = list.fold(
+  pairs,
+  bytes.new(),
+  (acc, p) => acc + __cell_of(p.0) + __cell_of(p.1),
+)
+
+local fn __cell_of(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+local fn __reply_of(reply: GuestReply) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes) = match reply {
+  Refuse => (0, 0, "", [], [], [], false, bytes.new(), bytes.new()),
+  NameNotFound => (1, 0, "", [], [], [], false, bytes.new(), bytes.new()),
+  Fail(message) => (2, 0, message, [], [], [], false, bytes.new(), bytes.new()),
+  ReadBody(limit) => (3, limit, "", [], [], [], false, bytes.new(), bytes.new()),
+  Forward(f) => (4, 0, "", f.addresses, f.headers |> list.map((h) => h.0), f.headers |> list.map((h) => h.1), f.keep, bytes.new(), __replace_cells(f.replace)),
+  Answer(r) => (5, r.status, "", [], r.headers |> list.map((h) => h.0), r.headers |> list.map((h) => h.1), false, r.body, bytes.new()),
 }
 
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run_with")
 @category("Wasm", "Net.fetch")
-local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
+local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
 
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")

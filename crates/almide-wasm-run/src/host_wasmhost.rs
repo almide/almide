@@ -228,6 +228,7 @@ fn answer(kind: i64, c: &mut Cells<'_>) -> Result<almide_wasmhost::Answer, Strin
             let values = list(c)?;
             let keep = c.int()? != 0;
             let body = c.bytes()?.to_vec();
+            let replace = c.bytes()?;
             almide_wasmhost::Answer::Reply(almide_wasmhost::reply_of(almide_wasmhost::PolicyReply {
                 kind: k,
                 number,
@@ -236,6 +237,7 @@ fn answer(kind: i64, c: &mut Cells<'_>) -> Result<almide_wasmhost::Answer, Strin
                 headers: names.into_iter().zip(values).collect(),
                 keep,
                 body,
+                replace,
             }))
         }
         _ => almide_wasmhost::Answer::Noted,

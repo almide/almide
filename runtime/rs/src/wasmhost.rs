@@ -108,8 +108,9 @@ type AlmideWasmhostAsked = (AlmideString, AlmideString, AlmideString, i64, Almid
 /// A reply as the request closure gives it: kind (0 refuse, 1 name not
 /// found, 2 fail, 3 read the body, 4 forward, 5 answer), a number (the body
 /// limit, or the answer's status), a message, the addresses, header names,
-/// header values, keep, and the answer's body.
-type AlmideWasmhostReply = (i64, i64, AlmideString, AlmideList<AlmideString>, AlmideList<AlmideString>, AlmideList<AlmideString>, bool, AlmideRcCow<AlmideList<u8>>);
+/// header values, keep, the answer's body, and what a forward replaces in
+/// the response (cells: each value, then what replaces it).
+type AlmideWasmhostReply = (i64, i64, AlmideString, AlmideList<AlmideString>, AlmideList<AlmideString>, AlmideList<AlmideString>, bool, AlmideRcCow<AlmideList<u8>>, AlmideRcCow<AlmideList<u8>>);
 
 /// What became of a request: received, the address (or the error), the
 /// status, header names, header values, whether the body was kept, and it.
@@ -187,7 +188,7 @@ impl almide_wasmhost::Policy for AlmideWasmhostPolicy {
     }
 
     fn request(&self, head: &almide_wasmhost::Head, seen: &almide_wasmhost::Seen) -> almide_wasmhost::Reply {
-        let Ok((kind, number, message, addresses, names, values, keep, body)) = (self.request)(almide_wasmhost_asked(head, seen)) else {
+        let Ok((kind, number, message, addresses, names, values, keep, body, replace)) = (self.request)(almide_wasmhost_asked(head, seen)) else {
             return almide_wasmhost::Reply::Refuse;
         };
         almide_wasmhost::reply_of(almide_wasmhost::PolicyReply {
@@ -198,6 +199,7 @@ impl almide_wasmhost::Policy for AlmideWasmhostPolicy {
             headers: almide_wasmhost_pairs(&names, &values),
             keep,
             body: body.iter().copied().collect(),
+            replace: &replace,
         })
     }
 
