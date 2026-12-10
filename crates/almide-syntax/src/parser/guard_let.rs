@@ -92,9 +92,12 @@ impl Parser {
         ).with_try(spelled);
         self.errors.push(diag);
         let mut object = Expr::new(self.next_id(), None, ExprKind::Ident { name: root });
+        let mut level = self.depth;
         while self.check(TokenType::Dot) {
             self.advance();
             let field = self.expect_ident()?;
+            level += 1;
+            self.reach(level)?;
             object = Expr::new(self.next_id(), None, ExprKind::Member { object: Box::new(object), field });
         }
         let name = crate::intern::sym(&last);

@@ -136,7 +136,7 @@ impl Parser {
         ).with_try(format!("x {almide} 3"));
         self.errors.push(diag);
         self.advance();
-        Some(self.parse_primary())
+        Some(self.nested(|p| p.parse_primary()))
     }
 
     /// Literal tokens: one token in, one leaf node out.
@@ -745,6 +745,7 @@ impl Parser {
             Ok(parsed) => {
                 // Advance our id counter past sub-parser's allocations
                 self.next_expr_id = sub_parser.expr_id_counter();
+                self.peak = self.peak.max(sub_parser.peak);
                 // RECOVERABLE diagnostics the sub-parse pushed (an E031
                 // retired-range fix-it, an E038 fallback rule, …) must
                 // surface: dropping them made `"${list.len(1..=4)}"` parse

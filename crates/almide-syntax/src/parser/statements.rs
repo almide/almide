@@ -298,7 +298,7 @@ impl Parser {
         let mut elements = Vec::new();
         while !self.check(TokenType::RParen) {
             if self.check(TokenType::LParen) {
-                elements.push(self.parse_destructure_tuple()?);
+                elements.push(self.nested(|p| p.parse_destructure_tuple())?);
             } else if self.check(TokenType::Underscore) {
                 self.advance();
                 elements.push(Pattern::Wildcard);

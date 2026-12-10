@@ -41,7 +41,7 @@ impl Parser {
         // checked against it gets effect-fn body ergonomics.
         if self.check(TokenType::Effect) {
             self.advance();
-            let inner = self.parse_type_expr_inner()?;
+            let inner = self.nested(|p| p.parse_type_expr_inner())?;
             return match inner {
                 TypeExpr::Fn { params, ret, .. } => {
                     Ok(TypeExpr::Fn { params, ret, is_effect: true })
