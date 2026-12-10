@@ -102,27 +102,37 @@ fn almide_proc_bytes_threads(
     Ok(threads)
 }
 
+/// The call's operand for an error text: the directory, if one was given, and
+/// the program, each quoted by C-418's rule.
+fn almide_proc_bytes_operand(cmd: &str, dir: &str) -> String {
+    if dir.is_empty() {
+        almide_proc_q(cmd)
+    } else {
+        format!("{}, {}", almide_proc_q(dir), almide_proc_q(cmd))
+    }
+}
+
 /// One look at the child: its status once it has exited. A terminal stop or
 /// a failed look stops the child's tree and is the call's error.
 fn almide_proc_bytes_poll(
     child: &mut std::process::Child,
     poll: fn(&mut std::process::Child) -> std::io::Result<AlmideChildPoll>,
-    call: &str,
-    operand: &str,
+    (cmd, dir): (&str, &str),
 ) -> Result<Option<std::process::ExitStatus>, String> {
+    let operand = almide_proc_bytes_operand(cmd, dir);
     match poll(child) {
         Ok(AlmideChildPoll::Running) => Ok(None),
         Ok(AlmideChildPoll::Exited(s)) => Ok(Some(s)),
         Ok(AlmideChildPoll::TerminalStop(sig)) => {
             almide_proc_stop_tree(child);
             Err(format!(
-                "{call}({operand}): the child was stopped by {sig}: it tried to use the terminal from a \
+                "process.output_bytes({operand}): the child was stopped by {sig}: it tried to use the terminal from a \
                  background process group; run terminal programs with process.run"
             ))
         }
         Err(e) => {
             almide_proc_stop_tree(child);
-            Err(almide_proc_call_err(call, operand, e))
+            Err(almide_proc_call_err("process.output_bytes", &operand, e))
         }
     }
 }
@@ -141,7 +151,7 @@ pub fn almide_proc_output_bytes(
 ) -> Result<(i64, std::vec::Vec<u8>, std::vec::Vec<u8>, bool), String> {
     let AlmideProcBytesLimits { timeout_ms, max } = limits;
     let call = "process.output_bytes";
-    let operand = if dir.is_empty() { almide_proc_q(cmd) } else { format!("{}, {}", almide_proc_q(dir), almide_proc_q(cmd)) };
+    let operand = almide_proc_bytes_operand(cmd, dir);
     if max < 0 {
         return Err(format!("{call}({operand}): max is {max}, below 0"));
     }
@@ -163,7 +173,7 @@ pub fn almide_proc_output_bytes(
     let mut exited: Option<std::process::ExitStatus> = None;
     loop {
         if exited.is_none() {
-            exited = almide_proc_bytes_poll(&mut child, poll, call, &operand)?;
+            exited = almide_proc_bytes_poll(&mut child, poll, (cmd, dir))?;
         }
         if let Some(status) = exited.filter(|_| threads.iter().all(|t| t.is_finished())) {
             for t in threads.drain(..) {
