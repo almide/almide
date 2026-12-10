@@ -765,6 +765,21 @@ impl FsScopedMeta {
     pub fn changed_ns(&self) -> i64 {
         self.changed_ns
     }
+    /// `std::os::unix::fs::MetadataExt`'s names for the same fields, so the
+    /// runtime's `fs.stat` body reads them unchanged in the scoped twin
+    /// (#5133), whose rewrite drops that trait's import.
+    pub fn dev(&self) -> u64 {
+        self.identity.0
+    }
+    pub fn ino(&self) -> u64 {
+        self.identity.1
+    }
+    pub fn ctime(&self) -> i64 {
+        self.changed_ns.div_euclid(1_000_000_000)
+    }
+    pub fn ctime_nsec(&self) -> i64 {
+        self.changed_ns.rem_euclid(1_000_000_000)
+    }
 }
 
 impl From<std::fs::Metadata> for FsScopedMeta {
