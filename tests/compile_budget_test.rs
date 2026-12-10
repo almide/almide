@@ -309,16 +309,24 @@ fn flat_runs(links: usize) -> Vec<(&'static str, String)> {
 
 #[test]
 fn a_flat_run_ends_at_the_nesting_budget() {
+    let mut wrong = Vec::new();
     for (shape, source) in flat_runs(100_000) {
         let run = check(&format!("flat-run-{shape}.almd"), &source, &[]);
-        assert!(!run.stderr.contains("overflowed its stack"), "{shape}: 100,000 links overflowed the stack:\n{}", tail(&run.stderr));
-        assert!(!run.ok, "{shape}: 100,000 links checked clean");
-        assert!(run.stderr.contains("nesting too deep (max 500)"), "{shape}: expected the nesting budget at 100,000 links:\n{}", tail(&run.stderr));
+        if run.stderr.contains("overflowed its stack") {
+            wrong.push(format!("{shape}: 100,000 links overflowed the stack:\n{}", tail(&run.stderr)));
+        } else if run.ok {
+            wrong.push(format!("{shape}: 100,000 links checked clean"));
+        } else if !run.stderr.contains("nesting too deep (max 500)") {
+            wrong.push(format!("{shape}: expected the nesting budget at 100,000 links:\n{}", tail(&run.stderr)));
+        }
     }
     for (shape, source) in flat_runs(40) {
         let run = check(&format!("flat-run-short-{shape}.almd"), &source, &[]);
-        assert!(!run.stderr.contains("nesting too deep"), "control: {shape} with 40 links hit the budget:\n{}", tail(&run.stderr));
+        if run.stderr.contains("nesting too deep") {
+            wrong.push(format!("control: {shape} with 40 links hit the budget:\n{}", tail(&run.stderr)));
+        }
     }
+    assert!(wrong.is_empty(), "{} flat-run shapes went wrong:\n{}", wrong.len(), wrong.join("\n\n"));
     let chain = format!("fn f() -> Int = 1{}\n", " + 1".repeat(600));
     let refused = check("flat-run-600.almd", &chain, &[]);
     assert!(refused.stderr.contains("nesting too deep (max 500)"), "a 600-link run passed the default budget:\n{}", tail(&refused.stderr));
