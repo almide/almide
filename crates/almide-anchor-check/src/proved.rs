@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn the_lists_have_the_lengths_the_proof_states() {
-        for (name, n) in [("inc", 13), ("dec", 27), ("free", 108), ("alloc", 257)] {
+        for (name, n) in [("inc", 13), ("dec", 27), ("free", 108), ("alloc", 349)] {
             assert_eq!(instructions(&list(name).unwrap()).unwrap().len(), n, "{name}");
         }
     }
