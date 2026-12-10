@@ -454,6 +454,7 @@
 68432	spec/wasm_cross/json_stringify_pretty.almd
 69600	spec/wasm_cross/json_to_map_duplicate_keys.almd
 70800	spec/wasm_cross/json_value.almd
+81888	spec/wasm_cross/jsonschema_tool_arguments.almd
 66096	spec/wasm_cross/kernel_conformance.almd
 70624	spec/wasm_cross/koka_hqueens.almd
 66080	spec/wasm_cross/lambda_captures_mut_param.almd
