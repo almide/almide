@@ -22,6 +22,7 @@ mod catalogue;
 pub mod composition;
 pub mod declared_gen;
 mod declared_process;
+mod declared_http;
 mod denylist;
 pub mod identity;
 pub mod inspect_gen;

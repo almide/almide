@@ -126,7 +126,7 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
 
 fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| (gen::call_program(name, m, k, true), gen::call_program(name, m, k, false));
-    marked(ctx.targets, judge(ctx, if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
+    marked(ctx.targets, judge(ctx, if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
 }
 
 fn diamond(ctx: &Ctx, name: &str) -> String {

@@ -17445,3 +17445,8 @@ complexity = "PASS: call meter=instructions:u+bytes-moved alloc=canonical(wasm) 
 alloc = "PASS: call live=0"
 diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
 
+[[fn]]
+name = "http.start_to"
+sig = "effect (req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> HttpCall ! String"
+class = "effect"
+status = "uninspected"

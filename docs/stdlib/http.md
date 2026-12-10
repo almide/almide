@@ -1271,6 +1271,28 @@ that uses the handle together with the whole-response client runs natively
 and as that component, but not on `almide run --target wasm`, which serves
 the two on different hosts (E081 names both).
 
+### `http.start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String]`
+
+`http.start` that connects only to `addresses`, IP literals tried in order:
+the URL's host is never looked up and no proxy is used, so the request reaches
+only an address you checked yourself (for example after `net.lookup_host`
+and a check that it is not this machine or a private network: a second
+lookup could answer differently). The URL's host stays the TLS server name
+(SNI and the certificate check) and the `Host` field, as curl's `--resolve`
+does. An empty list, or an entry that is not an IP address, is an `err`
+before anything is sent. Declared `@targets(native, embedded)`: wasi:http
+chooses its own address, so a stock `--target wasm` build refuses it.
+
+```almd check
+import http
+
+effect fn main() -> Unit = {
+  let req = http.new_request("GET", "https://example.com/", "", [])
+  let call = http.start_to(req, http.HttpLimits { total_ms: 10000, idle_ms: 5000 }, ["93.184.215.14"])!
+  println("${http.status(http.wait(call)!)}")
+}
+```
+
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
 ## Signature index (39 functions)
