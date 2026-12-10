@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 54 stdlib modules, 1341 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 55 stdlib modules, 1354 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -22,12 +22,12 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [float](#float) | 26 | 0 |
 | [float32](#float32) | 24 | 0 |
 | [float64](#float64) | 24 | 0 |
-| [fs](#fs) | 37 | 1 |
+| [fs](#fs) | 40 | 1 |
 | [hash](#hash) | 11 | 0 |
 | [heap](#heap) | 16 | 0 |
 | [hex](#hex) | 3 | 0 |
 | [html](#html) | 8 | 0 |
-| [http](#http) | 38 | 5 |
+| [http](#http) | 39 | 5 |
 | [int](#int) | 45 | 0 |
 | [int16](#int16) | 37 | 0 |
 | [int32](#int32) | 37 | 0 |
@@ -40,10 +40,10 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [map](#map) | 37 | 0 |
 | [math](#math) | 27 | 0 |
 | [matrix](#matrix) | 27 | 0 |
-| [net](#net) | 16 | 2 |
+| [net](#net) | 20 | 3 |
 | [option](#option) | 14 | 0 |
 | [path](#path) | 11 | 0 |
-| [process](#process) | 14 | 2 |
+| [process](#process) | 17 | 3 |
 | [random](#random) | 10 | 0 |
 | [regex](#regex) | 15 | 1 |
 | [result](#result) | 15 | 0 |
@@ -61,6 +61,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
 | [wasm](#wasm) | 1 | 2 |
+| [wasmhost](#wasmhost) | 2 | 11 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
@@ -538,6 +539,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.write_bytes(path: String, data: Bytes) -> Unit` — Writes data verbatim, replacing the file.
 - `effect fs.append_text(path: String, content: String) -> Unit` — Appends content; creates the file if missing.
 - `effect fs.append_bytes(path: String, data: Bytes) -> Unit` — Appends data verbatim; creates the file if missing.
+- `effect fs.append_text_synced(path: String, content: String) -> Unit` — Appends content as append_text does and returns once the data is on disk.
 - `effect fs.mkdir_p(path: String) -> Unit` — Creates dir and parents; ok if it exists.
 - `effect fs.exists(path: String) -> Bool` — False if missing or a dangling symlink.
 - `effect fs.read_lines(path: String) -> List[String]` — CRLF-aware lines of a regular file <= 1 GiB; a final newline adds no line.
@@ -557,12 +559,14 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.walk(dir: String) -> List[String]` — Sorted paths below dir; links listed, not followed.
 - `effect fs.remove_all(path: String) -> Unit` — Deletes a tree or file; err if missing.
 - `effect fs.temp_dir() -> String` — Host temp dir; a location, not a safe name.
-- `effect fs.stat(path: String) -> FileStat` — Size, kind and mtime; err if missing.
+- `effect fs.stat(path: String) -> FileStat` — Size, kind, times and identity; err if missing.
 - `effect fs.glob(pattern: String) -> List[String]` — Sorted * and ** matches; links not followed.
 - `effect fs.create_temp_file(prefix: String) -> String` — New private file, random name; its path.
 - `effect fs.create_temp_dir(prefix: String) -> String` — New private dir, random name; its path.
 - `effect fs.is_symlink(path: String) -> Bool` — True for a symlink, even a dangling one.
 - `effect fs.open_root(dir: String) -> FsRoot` — dir as an FsRoot; err if dir is not a directory.
+- `effect fs.preopen_read(host: String, guest: String) -> Preopen` — host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
+- `effect fs.preopen_write(host: String, guest: String) -> Preopen` — host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
 - `effect fs.root_read_text(root: FsRoot, path: String) -> String` — read_text of path inside root; err if it escapes.
 - `effect fs.root_read_bytes(root: FsRoot, path: String) -> Bytes` — read_bytes of path inside root; err if it escapes.
 - `effect fs.root_write_text(root: FsRoot, path: String, content: String) -> Unit` — write of content to path inside root; err if it escapes.
@@ -659,6 +663,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect http.get_response(url: String) -> HttpResponse` — Whole reply, 404 included; redirects not followed.
 - `effect http.send(req: HttpRequest) -> HttpResponse` — Sends req to the URL its target names; the whole reply, any status; redirects not followed.
 - `effect http.start(req: HttpRequest, limits: HttpLimits) -> HttpCall` — Begins sending req; returns at once with a handle.
+- `effect http.start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> HttpCall` — Begins sending req as start does, connecting only to addresses (IP literals, tried in order) with no name lookup and no proxy; the URL's host stays the TLS server name and the Host field.
 - `effect http.poll(c: HttpCall) -> Option[Result[HttpResponse, String]]` — Never blocks: none while running, then the result.
 - `effect http.read_new(c: HttpCall) -> String` — Body text since the last read_new; never blocks.
 - `effect http.wait(c: HttpCall) -> HttpResponse` — Blocks until the call ends; any status is ok.
@@ -1140,6 +1145,10 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `net.parse_ip(s: String) -> Result[IpAddr, String]` — The IP address s spells: dotted IPv4, or IPv6 (`::` and an IPv4 tail allowed).
 - `net.ip_to_string(ip: IpAddr) -> String` — ip as text: dotted IPv4, or the RFC 5952 short IPv6 form.
 - `net.is_loopback(ip: IpAddr) -> Bool` — True for 127.0.0.0/8 and ::1.
+- `net.parse_range(s: String) -> Result[IpRange, String]` — The range s spells: an address, `/`, and its prefix length (0..=32 for IPv4, 0..=128 for IPv6); err if a bit after the prefix is set.
+- `net.range_holds(r: IpRange, ip: IpAddr) -> Bool` — True when ip is in r.
+- `net.range_to_string(r: IpRange) -> String` — r as text: its address as ip_to_string writes it, `/`, and its prefix length.
+- `net.canonical(ip: IpAddr) -> IpAddr` — The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
 
 ## option
 
@@ -1194,6 +1203,9 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect process.kill(pid: Int, signal: Int) -> Unit` — Sends signal (0..=31) to pid (> 0) by kill(2); err names why.
 - `effect process.exit(code: Int) -> Never` — Ends with code 0..=255; others abort, exit 1.
 - `effect process.pid() -> Int` — OS process ID of this program.
+- `effect process.output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> ProcessBytes` — Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none).
+- `effect process.spawn_detached(c: ProcessCommand, log: String) -> Int` — Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing.
+- `effect process.current_exe() -> String` — The path of the executable file this program runs from.
 
 ## random
 
@@ -1657,6 +1669,13 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 [wasm.md](wasm.md)
 
 - `wasm.surface(b: Bytes) -> Result[WasmSurface, String]` — The surface of the WebAssembly binary `b`; err says what is wrong and at which byte.
+
+## wasmhost
+
+[wasmhost.md](wasmhost.md)
+
+- `effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun` — Runs the guest `wasm` to its end under `c`.
+- `effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun` — Runs the guest `wasm` as `run` does, with the network `policy` decides.
 
 ## zlib
 

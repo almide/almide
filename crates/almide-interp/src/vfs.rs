@@ -238,14 +238,14 @@ pub(crate) fn read_bytes(vfs: &Vfs, path: &str) -> Result<Vec<u8>, String> {
 /// overlay entry stamps the CURRENT time: the backend legs write real files
 /// and stat them in the same run, so "now" is the faithful reading of the
 /// field they see (a fixture can only assert its shape, never its value).
-pub(crate) fn stat(vfs: &Vfs, path: &str) -> Option<(u8, u64, i64)> {
+pub(crate) fn stat(vfs: &Vfs, path: &str) -> Option<FileStatOf> {
     stat_with(vfs, path, true)
 }
 
 /// `prim.path_filestat_nofollow` — the same query without following a
 /// symlink at the leaf (filetype 7 = symbolic link on the real fs; the
 /// overlay holds no symlinks, so its answer is `stat`'s).
-pub(crate) fn stat_nofollow(vfs: &Vfs, path: &str) -> Option<(u8, u64, i64)> {
+pub(crate) fn stat_nofollow(vfs: &Vfs, path: &str) -> Option<FileStatOf> {
     stat_with(vfs, path, false)
 }
 
@@ -263,7 +263,20 @@ pub(crate) fn stat_err(vfs: &Vfs, path: &str) -> String {
     }
 }
 
-fn stat_with(vfs: &Vfs, path: &str, follow: bool) -> Option<(u8, u64, i64)> {
+/// One stat: the WASI filetype, the size, the content's change time in
+/// nanoseconds, then the identity (#5133): the device, the inode and the
+/// metadata's change time in nanoseconds (0 for an overlay entry, which has
+/// none, and on a platform without them).
+pub(crate) struct FileStatOf {
+    pub ftype: u8,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub dev: i64,
+    pub ino: i64,
+    pub ctime_ns: i64,
+}
+
+fn stat_with(vfs: &Vfs, path: &str, follow: bool) -> Option<FileStatOf> {
     let norm = normalize(path);
     let now_ns = || {
         std::time::SystemTime::now()
@@ -272,8 +285,8 @@ fn stat_with(vfs: &Vfs, path: &str, follow: bool) -> Option<(u8, u64, i64)> {
             .unwrap_or(0)
     };
     match vfs.get(norm.as_str()) {
-        Some(VfsEntry::File(content)) => Some((4, content.len() as u64, now_ns())),
-        Some(VfsEntry::Dir) => Some((3, 0, now_ns())),
+        Some(VfsEntry::File(content)) => Some(FileStatOf { ftype: 4, size: content.len() as u64, mtime_ns: now_ns(), dev: 0, ino: 0, ctime_ns: 0 }),
+        Some(VfsEntry::Dir) => Some(FileStatOf { ftype: 3, size: 0, mtime_ns: now_ns(), dev: 0, ino: 0, ctime_ns: 0 }),
         None => {
             let md = if follow {
                 std::fs::metadata(path).ok()?
@@ -295,7 +308,14 @@ fn stat_with(vfs: &Vfs, path: &str, follow: bool) -> Option<(u8, u64, i64)> {
                 .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_nanos() as i64)
                 .unwrap_or(0);
-            Some((ftype, md.len(), mtime))
+            #[cfg(unix)]
+            let (dev, ino, ctime_ns) = {
+                use std::os::unix::fs::MetadataExt as _;
+                (md.dev() as i64, md.ino() as i64, md.ctime().saturating_mul(1_000_000_000).saturating_add(md.ctime_nsec()))
+            };
+            #[cfg(not(unix))]
+            let (dev, ino, ctime_ns) = (0i64, 0i64, 0i64);
+            Some(FileStatOf { ftype, size: md.len(), mtime_ns: mtime, dev, ino, ctime_ns })
         }
     }
 }

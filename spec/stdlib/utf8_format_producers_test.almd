@@ -300,3 +300,24 @@ test "ip text and the os name stay valid" {
   }
   assert(utf8_ok(env.os()))
 }
+
+test "address range text stays valid" {
+  for s in parse_texts() + [
+    "10.0.0.0/8",
+    "fc00::/7",
+    "::ffff:0:0/96",
+    "10.0.0.1/8",
+    "1.2.3.4/33",
+    "::/x",
+    "é/8"
+  ] {
+    match net.parse_range(s) {
+      ok(r) => assert(utf8_ok(net.range_to_string(r))),
+      err(e) => assert(utf8_ok(e)),
+    }
+    match net.parse_range(s + "/8") {
+      ok(r) => assert(utf8_ok(net.range_to_string(r))),
+      err(e) => assert(utf8_ok(e)),
+    }
+  }
+}

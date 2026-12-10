@@ -213,8 +213,8 @@ jobs:
       - name: Cache wasmtime tarball
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: wasmtime-v50.0.1-${{ matrix.arch }}-linux.tar.xz
-          key: wasmtime-v50.0.1-${{ matrix.arch }}-linux
+          path: wasmtime-v51.0.1-${{ matrix.arch }}-linux.tar.xz
+          key: wasmtime-v51.0.1-${{ matrix.arch }}-linux
       - name: Install wasmtime
         # Pinned + cached + retried (matches develop's ci.yml): the exact-release
         # asset download is per-IP rate-limited (a 429 storm burned all retries
@@ -222,7 +222,7 @@ jobs:
         # rate-limit body into a retry instead of a garbage tarball. Bump VERSION
         # and the cache key together.
         run: |
-          VERSION=v50.0.1
+          VERSION=v51.0.1
           TARBALL="wasmtime-${VERSION}-${{ matrix.arch }}-linux.tar.xz"
           bash scripts/fetch-pinned.sh "https://github.com/bytecodealliance/wasmtime/releases/download/${VERSION}/${TARBALL}" "$TARBALL"
           tar -xf "$TARBALL"

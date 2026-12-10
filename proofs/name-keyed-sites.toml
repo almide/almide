@@ -158,7 +158,7 @@ names = 3
 [[site]]
 id = "crates/almide-codegen/src/runtime_crates.rs::RUNTIME_MODULE_CRATES::table"
 class = "legacy"
-names = 2
+names = 3
 
 [[site]]
 id = "crates/almide-codegen/src/walker/expressions.rs::render_expr_index_access::table"
@@ -276,7 +276,7 @@ names = 38
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::MODULE_DESCRIPTIONS::table"
 class = "legacy"
-names = 52
+names = 53
 
 [[site]]
 id = "crates/almide-frontend/src/stdlib.rs::comparison_operator_of::or-pattern"
@@ -381,7 +381,7 @@ names = 5
 [[site]]
 id = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS::table"
 class = "legacy"
-names = 52
+names = 53
 
 [[site]]
 id = "crates/almide-ir/src/fusion.rs::TOTAL_MODULES::table"
@@ -416,7 +416,7 @@ names = 6
 [[site]]
 id = "crates/almide-mir/src/host_ops.rs::CAP_MODULES::table"
 class = "legacy"
-names = 15
+names = 16
 
 [[site]]
 id = "crates/almide-mir/src/lower/binds_p2_c.rs::seed_call_module_heap_read_shape::or-pattern"
@@ -721,7 +721,7 @@ names = 25
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::BUNDLED_MODULES::table"
 class = "legacy"
-names = 52
+names = 53
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::RUNTIME_BACKED_TYPES::table"
@@ -731,7 +731,7 @@ names = 1
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::STDLIB_MODULES::table"
 class = "legacy"
-names = 46
+names = 47
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::TIER1_ALWAYS_ACCESSIBLE::table"
@@ -1320,3 +1320,9 @@ id = "src/cli/survive_legs.rs::contract_leg::table"
 class = "justified"
 names = 2
 why = "The array is the argv of an `almide run <fixture> --target wasm` subprocess for the wasm leg, not a group of stdlib functions: `run` is the subcommand and `wasm` the target, and they only happen to spell a stdlib function and, since #5125, the wasm module. No property of either is read from the list."
+
+[[site]]
+id = "crates/almide-wasm/src/fs_meta.rs::fs_result_file_stat::table"
+class = "justified"
+names = 2
+why = "The list names the fields of the fs.FileStat record (size, is_dir, is_file, modified, device, inode, modified_ns, changed_ns, #5133) whose slots the incumbent emitter fills from the stat host op's answer (OP_STAT); is_dir and is_file are field names that coincide with fs.is_dir and fs.is_file, not those functions. The record's declared layout is the authority: a renamed or dropped field makes the lookup refuse (`fs-stat-type:fields`), and spec/stdlib/fs_stat_test.almd reads the record's fields back on native and the wasm legs."

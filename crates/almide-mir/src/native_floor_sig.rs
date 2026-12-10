@@ -267,11 +267,12 @@ mod optional_bytes_tests {
         }
         assert!(!ret_agrees(FloorRet::ResFileStat, "Result<FileStat,AlmideString>"));
         assert!(!ret_agrees(FloorRet::ResFileStat, "Result<AlmideFileStat,i64>"));
-        let good = "type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }";
+        let good = "type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }";
         assert!(file_stat_decl_agrees(&almide_lang::parse_cached(good).unwrap().decls));
         for wrong in [good.replace("size: Int", "size: Bool"),
             good.replace("is_dir: Bool, is_file: Bool", "is_file: Bool, is_dir: Bool"),
-            good.replace("modified: Int", "mtime: Int"),
+            good.replace("modified: Int,", "mtime: Int,"),
+            good.replace(", changed_ns: Int", ""),
             good.replace("FileStat", "UserRecord")] {
             assert!(!file_stat_decl_agrees(&almide_lang::parse_cached(Box::leak(wrong.into_boxed_str())).unwrap().decls));
         }
@@ -294,6 +295,9 @@ fn file_stat_decl_agrees(decls: &[Decl]) -> bool {
     file_stat_fields(decls).is_some_and(|fields| fields == [
         ("size", Some("Int")), ("is_dir", Some("Bool")),
         ("is_file", Some("Bool")), ("modified", Some("Int")),
+        // #5133: the file's identity and its times to the nanosecond.
+        ("device", Some("Int")), ("inode", Some("Int")),
+        ("modified_ns", Some("Int")), ("changed_ns", Some("Int")),
     ])
 }
 

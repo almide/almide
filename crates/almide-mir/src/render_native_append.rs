@@ -53,7 +53,7 @@ pub(crate) fn self_append_window(func: &MirFunction, i: usize) -> Option<(ValueI
 /// drops the window admits.
 fn list_drop_of(op: &Op) -> Option<&ValueId> {
     match op {
-        Op::Drop { v } | Op::DropListStr { v } | Op::DropListListStr { v } => Some(v),
+        Op::Drop { v } | Op::DropListStr { v } | Op::DropListListStr { v } | Op::DropVariant { v, .. } => Some(v),
         _ => None,
     }
 }

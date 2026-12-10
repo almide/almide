@@ -121,3 +121,11 @@ Contracts: C-486。
 セクション ID、UTF-8 でない名前は `wasm: <内容> at byte N` の err になり、
 部分的な結果は返さない。入れ子は再帰ではなくセクションの終わりの一覧でたどる。
 Contracts: C-487。
+
+## ALS-D10 JSON Schema による検査（削除）
+
+`jsonschema` は標準ライブラリのモジュールではない。`import jsonschema` はすべての脚で
+未知のモジュールのエラーになる。JSON Schema は外部でバージョンを重ねる仕様で、
+使っていたのは Nautra のツール引数の検査だけだったため、検査は Nautra 自身の
+ソースに置く。
+Contracts: C-488。

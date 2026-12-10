@@ -39,7 +39,7 @@ pub enum OpCaps {
     PerOp(fn(i32) -> Option<&'static [u32]>),
 }
 
-use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT};
+use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT, WASM};
 
 /// The first block's ops (fs.rs, fs_meta.rs).
 fn fs_core_caps(op: i32) -> Option<&'static [u32]> {
@@ -104,6 +104,19 @@ fn fs_root_caps(op: i32) -> Option<&'static [u32]> {
     Some(if op >= 124 { &[FS_WRITE] } else { &[FS_READ] })
 }
 
+/// `run_with`'s start (159) lets the host send what the policy forwards, so
+/// it reaches the network beside running the guest; the rest of the family
+/// runs the guest only.
+fn wasmhost_caps(op: i32) -> Option<&'static [u32]> {
+    Some(if op == 159 { &[WASM, NET] } else { &[WASM] })
+}
+
+/// `output_bytes` (162) starts a child; `spawn_detached` (163) starts one
+/// and creates or appends to its log file.
+fn proc_bytes_caps(op: i32) -> Option<&'static [u32]> {
+    Some(if op == 163 { &[CAP_PROC, FS_WRITE] } else { &[CAP_PROC] })
+}
+
 /// The capabilities `op` reaches, from its family's declaration; `None` for
 /// an op no family declares (or one its family leaves unassigned).
 pub fn caps_of(op: i32) -> Option<&'static [u32]> {
@@ -136,6 +149,8 @@ op_families! {
     /// fs.append_bytes: op 16's true append under its own call name
     /// ([`FS_APPEND_BYTES_CALL`], #4382).
     FS_APPEND_BYTES = 66..=66 => OpCaps::All(&[FS_WRITE]);
+    /// fs.append_text_synced (#5132): op 16's append, then a data sync.
+    FS_APPEND_SYNCED = 164..=164 => OpCaps::All(&[FS_WRITE]);
     /// http.serve's bind / next / reply (#2650).
     SERVE = 70..=72 => OpCaps::All(&[NET]);
     /// The raw stderr append (#2769).
@@ -170,11 +185,33 @@ op_families! {
     /// per-block reset (ADR-0020 §4, ADR-0040, #2699): the embedded host
     /// keeps the stores; no stock artifact carries them.
     KV = 152..=157 => OpCaps::All(&[CAP_KV]);
+    /// `wasmhost` (ADR-0043): a WebAssembly guest run on the host's own
+    /// wasmtime, the engine native runs — `run` (158), and `run_with`'s start
+    /// (159), next question (160) and answer (161). A stock artifact carries
+    /// them as the private `almide:wasmhost/run` import, which a stock runtime
+    /// refuses at load.
+    WASMHOST = 158..=161 => OpCaps::PerOp(wasmhost_caps);
+    /// `http.start_to` (#5134): op 53's open, connecting only to the
+    /// addresses the frame leads with. The embedded host serves it with
+    /// native's call core; no stock artifact carries it (the function is
+    /// declared `@targets(native, embedded)`: wasi:http picks its own address).
+    HTTP_CALL_TO = 165..=165 => OpCaps::All(&[NET]);
+    /// The subprocess ops a text operand cannot carry (#5129, #5128):
+    /// `process.output_bytes` (162, Bytes in and out) and
+    /// `process.spawn_detached` (163, which also opens its log for append).
+    /// Each a Bytes frame in and out, served by the embedded host alone with
+    /// native's core (host_process.rs); both functions are declared
+    /// `@targets(native, embedded)`, so no stock artifact carries them.
+    PROC_BYTES = 162..=163 => OpCaps::PerOp(proc_bytes_caps);
 }
 
 /// The call [`FS_APPEND_BYTES`] answers for: every leg's error names it,
 /// declared here beside its op rather than in a table of fs call names.
 pub const FS_APPEND_BYTES_CALL: &str = "fs.append_bytes";
+
+/// The call [`FS_APPEND_SYNCED`] answers for (#5132): every leg's error names
+/// it, declared beside its op as [`FS_APPEND_BYTES_CALL`] is.
+pub const FS_APPEND_SYNCED_CALL: &str = "fs.append_text_synced";
 
 /// The first pair of families (indexes into [`FAMILIES`]) that share an op,
 /// or that declare an empty range (it is reported as overlapping itself).

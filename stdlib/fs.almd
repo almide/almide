@@ -11,8 +11,8 @@
 // owned form directly so no special-case stripping is needed.
 import env
 
-/// Path metadata; modified is Unix seconds.
-type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+/// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
+type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 
 // The whole-file readers (read_text / read_bytes / read_lines and
 // their _if_exists twins) read a REGULAR file of at most
@@ -65,6 +65,16 @@ effect fn append_text(path: String, content: String) -> Result[Unit, String] = _
 @fs_path(path)
 @category("FS.write")
 effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
+
+// append_text_synced (#5132) is append_text's true append followed by a data
+// sync (fdatasync natively, WASI fd_datasync on the wasm legs, host op 164),
+// so the text is on disk when it returns ok.
+/// Appends content as append_text does and returns once the data is on disk.
+@ordered
+@intrinsic("almide_rt_fs_append_synced")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_synced(path: String, content: String) -> Result[Unit, String] = _
 
 /// Creates dir and parents; ok if it exists.
 @ordered
@@ -228,7 +238,7 @@ effect fn remove_all(path: String) -> Result[Unit, String] = _
 @category("Env.read")
 effect fn temp_dir() -> String = _
 
-/// Size, kind and mtime; err if missing.
+/// Size, kind, times and identity; err if missing.
 @intrinsic("almide_rt_fs_stat")
 @fs_path(path)
 effect fn stat(path: String) -> Result[FileStat, String] = _
@@ -278,6 +288,54 @@ mod type FsRoot = String
 effect fn open_root(dir: String) -> Result[FsRoot, String] =
   if fs.is_dir(dir) then ok(FsRoot(__root_trim(dir)))
   else err("fs.open_root(\"" + dir + "\"): not a directory")
+
+// A directory handed on whole — to a WebAssembly guest, as wasmhost's
+// GuestCommand.dirs (ADR-0043). Only the two functions below make one, and
+// each judges the directory as the fs calls it stands for are judged: a
+// read-only one is read (listed), a read-write one is also written to (made
+// again, where it already is, which changes nothing), so `[permissions] fs`
+// refuses one outside its scope here, with the refusal every fs call gives,
+// and the capability it reaches (FS.read, FS.write) is charged to the program
+// that makes it.
+/// A directory of this machine as a guest sees it at its guest path; made by preopen_read or preopen_write.
+mod type Preopen = String
+
+/// host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
+effect fn preopen_read(host: String, guest: String) -> Result[Preopen, String] = {
+  let _ = fs.list_dir(host)!
+  ok(Preopen("r" + host + "\u{0}" + guest))
+}
+
+/// host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
+effect fn preopen_write(host: String, guest: String) -> Result[Preopen, String] = {
+  let _ = fs.list_dir(host)!
+  fs.mkdir_p(host)!
+  ok(Preopen("w" + host + "\u{0}" + guest))
+}
+
+// A preopen's parts, for the module that hands it on (wasmhost). They
+// declare no category of their own (`@category()`): the preopen is the
+// capability, charged where it was made. Its text is its mode
+// ("r" or "w"), then the host path and the guest path apart by a NUL, which
+// no path holds.
+local fn __preopen_text(p: Preopen) -> String = match p {
+  Preopen(t) => t
+}
+
+@category
+fn __preopen_host(p: Preopen) -> String = {
+  let t = string.drop(__preopen_text(p), 1)
+  string.take(t, string.index_of(t, "\u{0}") ?? string.len(t))
+}
+
+@category
+fn __preopen_guest(p: Preopen) -> String = {
+  let t = string.drop(__preopen_text(p), 1)
+  string.drop(t, (string.index_of(t, "\u{0}") ?? string.len(t)) + 1)
+}
+
+@category
+fn __preopen_readonly(p: Preopen) -> Bool = string.starts_with(__preopen_text(p), "r")
 
 local fn __root_trim(dir: String) -> String =
   if string.len(dir) > 1 and string.ends_with(dir, "/") then __root_trim(string.drop_end(dir, 1))

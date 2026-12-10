@@ -200,13 +200,16 @@ impl<'a> Interpreter<'a> {
                 } else {
                     crate::vfs::stat_nofollow(&self.vfs, &path)
                 };
-                let Some((ftype, size, mtime_ns)) = statted else {
+                let Some(st) = statted else {
                     return Some(Flow::val(Value::Int(44)));
                 };
                 let stores = [
-                    (16u32, 1u32, ftype as i64),
-                    (32, 8, size as i64),
-                    (48, 8, mtime_ns),
+                    (0u32, 8u32, st.dev),
+                    (8, 8, st.ino),
+                    (16, 1, st.ftype as i64),
+                    (32, 8, st.size as i64),
+                    (48, 8, st.mtime_ns),
+                    (56, 8, st.ctime_ns),
                 ];
                 for (off, w, val) in stores {
                     if self.heap.store(base + off, w, val).is_none() {
@@ -329,25 +332,38 @@ impl<'a> Interpreter<'a> {
     /// names the call and its operand on a failure (#2090), so the third vote
     /// is cast here over the overlay and not from a stdlib body no backend
     /// links. The record is the one a `{ size, is_dir, is_file, modified }`
-    /// literal evaluates to (`eval_record_literal`): the declared type of that
+    /// literal (with #5133's device, inode, modified_ns and changed_ns) evaluates to (`eval_record_literal`): the declared type of that
     /// shape in declaration order, or an anonymous record with sorted fields.
     fn fs_stat(&mut self, args: &[Value]) -> Flow {
         let path = match self.vfs_path_arg("stat", args.first()) {
             Ok(p) => p,
             Err(f) => return f,
         };
-        let Some((ftype, size, mtime_ns)) = crate::vfs::stat(&self.vfs, &path) else {
+        let Some(st) = crate::vfs::stat(&self.vfs, &path) else {
             let q = almide_base::err_text::almide_rt_errtext_quote;
             let e = crate::vfs::stat_err(&self.vfs, &path);
             return Flow::val(Value::Result(Err(Box::new(Value::str(format!("fs.stat({}): {e}", q(&path)))))));
         };
         let sym = almide_base::intern::sym;
-        let shape = [(sym("size"), Ty::Int), (sym("is_dir"), Ty::Bool), (sym("is_file"), Ty::Bool), (sym("modified"), Ty::Int)];
+        let shape = [
+            (sym("size"), Ty::Int),
+            (sym("is_dir"), Ty::Bool),
+            (sym("is_file"), Ty::Bool),
+            (sym("modified"), Ty::Int),
+            (sym("device"), Ty::Int),
+            (sym("inode"), Ty::Int),
+            (sym("modified_ns"), Ty::Int),
+            (sym("changed_ns"), Ty::Int),
+        ];
         let mut fields = vec![
-            (shape[0].0, Value::Int(size as i64)),
-            (shape[1].0, Value::Bool(ftype == 3)),
-            (shape[2].0, Value::Bool(ftype == 4)),
-            (shape[3].0, Value::Int(mtime_ns / 1_000_000_000)),
+            (shape[0].0, Value::Int(st.size as i64)),
+            (shape[1].0, Value::Bool(st.ftype == 3)),
+            (shape[2].0, Value::Bool(st.ftype == 4)),
+            (shape[3].0, Value::Int(st.mtime_ns / 1_000_000_000)),
+            (shape[4].0, Value::Int(st.dev)),
+            (shape[5].0, Value::Int(st.ino)),
+            (shape[6].0, Value::Int(st.mtime_ns)),
+            (shape[7].0, Value::Int(st.ctime_ns)),
         ];
         let declared = self.named_records.lookup(&shape).map(|(decl, _)| (decl.name, decl.fields.iter().map(|(f, _)| *f).collect::<Vec<Sym>>()));
         let name = match declared {

@@ -205,7 +205,8 @@ Definition native_fs_host_calls : list string :=
    "almide_rt_fs_fold_lines_effect";
    "almide_rt_fs_for_each_line_effect";
    "almide_rt_fs_fold_lines_range";
-   "almide_rt_fs_fold_lines_chunked"].
+   "almide_rt_fs_fold_lines_chunked";
+   "almide_rt_fs_append_synced"].
 
 (* The NATIVE UNIX HOST CALLS (owner ruling 2026-11-10, before rc1 on
    2026-11-13): the runtime unix functions a natively rendered program may
@@ -247,6 +248,7 @@ Definition native_row_host_calls : list string :=
    "almide_http_get_response";
    "almide_http_request_response";
    "almide_rt_http___call_start";
+   "almide_rt_http___start_call_to";
    "almide_http_call_poll";
    "almide_http_call_read_new";
    "almide_http_call_wait";
@@ -295,6 +297,7 @@ Definition native_row_host_calls : list string :=
    "almide_rt_process___os_read_new";
    "almide_rt_process___os_child_pid";
    "almide_rt_process_pid";
+   "almide_rt_process_current_exe";
    "almide_rt_random_int";
    "almide_rt_random_float";
    "almide_rt_random_choice";
@@ -302,7 +305,9 @@ Definition native_row_host_calls : list string :=
    "almide_rt_random_bytes";
    "almide_rt_test_abort_site_run";
    "almide_rt_test_abort_site_selected";
-   "almide_rt_uuid___v7_stamp"].
+   "almide_rt_uuid___v7_stamp";
+   "almide_rt_wasmhost___os_run";
+   "almide_rt_wasmhost___os_run_with"].
 
 (* Every named host call, by witness id: the fs set, then the unix set
    (`host_ops::NATIVE_HOST_CLASSES`), then the row calls. *)
@@ -529,24 +534,30 @@ Example nc_host_stream_callbacks_accept :
 id" = true.
 Proof. reflexivity. Qed.
 
-(* The unix set's ids follow the fs set's: 38 (`almide_rt_unix___os_connect`)
-   through 49 (`almide_rt_unix___os_shm_read`) — ACCEPTED. *)
-Example nc_host_unix_calls_accept :
-  check_native_calls_cert "||| 38 43 49
+(* The synced append (#5132), the fs set's last. *)
+Example nc_host_synced_append_accepts :
+  check_native_calls_cert "||| 38
 id" = true.
 Proof. reflexivity. Qed.
 
-(* The row calls' ids follow the unix set's: 50 (`almide_rt_datetime_now`)
-   through 119 (`almide_rt_uuid___v7_stamp`) — ACCEPTED. *)
+(* The unix set's ids follow the fs set's: 39 (`almide_rt_unix___os_connect`)
+   through 50 (`almide_rt_unix___os_shm_read`) — ACCEPTED. *)
+Example nc_host_unix_calls_accept :
+  check_native_calls_cert "||| 39 44 50
+id" = true.
+Proof. reflexivity. Qed.
+
+(* The row calls' ids follow the unix set's: 51 (`almide_rt_datetime_now`)
+   through 124 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 50 76 119
+  check_native_calls_cert "||| 51 77 124
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 120) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 125) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 120
+  check_native_calls_cert "||| 125
 id" = false.
 Proof. reflexivity. Qed.
 

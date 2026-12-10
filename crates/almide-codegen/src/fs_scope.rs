@@ -515,7 +515,7 @@ almide_rt_fs_write(x, y)
             "std::fs::remove_dir(", "std::fs::remove_dir_all(", "std::fs::rename(", "std::fs::copy(", "std::fs::read_dir(",
             "std::fs::read_link(", "std::fs::hard_link(", "std::fs::set_permissions(", "File::open(", "File::create(",
             "OpenOptions::new()", "UnixListener::bind(", "UnixStream::connect(", "UnixDatagram::bind(", "almide_sfs::",
-            "std::os::unix::fs::symlink(", ".current_dir(",
+            "std::os::unix::fs::symlink(", ".current_dir(", ".preopened_dir(",
         ];
         crate::runtime_reach::reaching_fns(modules, TOUCH)
     }
@@ -523,7 +523,10 @@ almide_rt_fs_write(x, y)
     /// C-460, the gate: every runtime fn that touches a filesystem entry and
     /// is an `@intrinsic` some declaration names carries an `FS` leaf — or
     /// is `Proc` (a child's program and working directory are bounded by
-    /// `[permissions] proc`, not `fs`). Enumerated from the runtime source,
+    /// `[permissions] proc`, not `fs`) — or is `Wasm` (the only directories
+    /// a guest is given are `fs.Preopen` values, and making one charges FS
+    /// and checks it against `[permissions] fs`; owner ruling, 2026-12-09).
+    /// Enumerated from the runtime source,
     /// so a new file-touching runtime fn whose declaration forgot its
     /// category fails here; calibrated by finding every guarded call.
     #[test]
@@ -543,7 +546,7 @@ almide_rt_fs_write(x, y)
             if !intrinsics.contains(f) { continue; }
             checked += 1;
             let effects = runtime_symbol_effect(f);
-            if !fs_syms.contains(f) && !effects.contains(&Effect::Proc) {
+            if !fs_syms.contains(f) && !effects.contains(&Effect::Proc) && !effects.contains(&Effect::Wasm) {
                 undeclared.push(format!("{f} ({module}: {effects:?})"));
             }
         }

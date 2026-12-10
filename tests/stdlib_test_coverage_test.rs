@@ -550,7 +550,10 @@ fn programs(root: &Path) -> Vec<Program> {
     for path in files {
         let rel = path.strip_prefix(root).expect("under root").to_string_lossy().replace('\\', "/");
         let text = std::fs::read_to_string(&path).expect("readable");
-        let skip = text.lines().take(3).any(|l| l.contains("// wasm:skip"));
+        // A file that calls a function declared off the wasm leg does not
+        // build for wasm (E081 at check time, #5149), so it runs on native
+        // only and needs no wasm:skip or fallback row.
+        let skip = text.lines().take(3).any(|l| l.contains("// wasm:skip")) || calls_off_wasm(&text);
         let legs = out.entry(rel.clone()).or_default();
         legs.insert(Leg::Native);
         if !skip && !fallback.contains(&rel) {
@@ -885,4 +888,14 @@ test "a Unit call in statement position, and a value that is dropped" {
     );
     assert!(observed.contains("fs.mkdir_p"), "a `Unit` call behind a written `!` was not counted: {observed:?}");
     assert!(!observed.contains("fs.read_text"), "a call whose value is unwrapped and dropped was counted: {observed:?}");
+}
+
+/// Whether `text` calls a stdlib function whose declaration leaves out the
+/// wasm leg the test lane runs (`almide test --target wasm`, the embedded
+/// host).
+fn calls_off_wasm(text: &str) -> bool {
+    almide::stdlib_info::targets::declared_stdlib_targets()
+        .iter()
+        .filter(|(_, _, t)| t.as_ref().is_ok_and(|t| !t.on_leg("embedded")))
+        .any(|(m, f, _)| text.contains(&format!("{m}.{f}(")))
 }

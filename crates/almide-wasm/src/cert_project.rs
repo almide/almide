@@ -71,10 +71,9 @@ pub mod cap {
     /// or not: every call of one records it, so the report always shows
     /// that foreign code is reachable.
     pub const FOREIGN: u32 = 8;
-    /// Starting and signalling child processes (ops 80..=90 and 146..=151,
-    /// the private `almide:process/spawn` capability, ADR-0025), and assert_aborts's
-    /// child run (op 117). `almide_mir::Capability::Process` has this id. Past [`super::SENTINEL`]
-    /// so the sentinel keeps its small value.
+    /// Starting and signalling child processes (ops 80..=90 and 146..=151, the private
+    /// `almide:process/spawn` capability, ADR-0025), and assert_aborts's child run (op 117).
+    /// `almide_mir::Capability::Process` has this id. Past [`super::SENTINEL`] so it stays small.
     pub const PROC: u32 = 10;
     /// The host effects of an `@extern(wasm, ..)` declared `effect fn`: such
     /// an import records FOREIGN and this. A pure-declared extern records
@@ -87,20 +86,20 @@ pub mod cap {
     /// arguments can do. Never hidden: the report names it, and every bound
     /// admits it, since it is no authority of its own.
     pub const PARAMETRIC: u32 = 12;
-    /// The key-value stores of `kv` (ops 152..=157, ADR-0020 §4): state that
-    /// outlives a request. `almide_mir::Capability::Kv` has this id.
+    /// `kv`'s stores (ops 152..=157, ADR-0020 §4), state that outlives a request. `Capability::Kv`'s id.
     pub const KV: u32 = 13;
+    /// Running a `wasmhost` guest (op 158, ADR-0043). `almide_mir::Capability::Wasm` has this id.
+    pub const WASM: u32 = 14;
 }
 
-/// A host operation the projector cannot name: no function declares it, so
-/// a declared function that reaches one is rejected. Small on purpose — the
-/// extracted checker's `nat` is Peano (Extract.v), so an id costs as many
-/// cells as its value, and a sentinel of 10^6 in every tainted node made
-/// one call-graph witness run for minutes.
+/// A host operation the projector cannot name: no function declares it, so a declared
+/// function that reaches one is rejected. Small on purpose — the extracted checker's `nat`
+/// is Peano (Extract.v), so an id costs as many cells as its value, and a sentinel of 10^6
+/// in every tainted node made one call-graph witness run for minutes.
 pub const SENTINEL: u32 = 9;
 
 /// What an `effect fn` declares: every modeled capability.
-const EFFECT_BOUND: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, cap::PROC, cap::FOREIGN_EFFECT, cap::PARAMETRIC, cap::KV];
+const EFFECT_BOUND: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, cap::PROC, cap::FOREIGN_EFFECT, cap::PARAMETRIC, cap::KV, cap::WASM];
 /// What a plain `fn` declares: the console output. `println` is admitted in
 /// any function (ADR-0022: a plain `fn` writes and aborts, never reads).
 /// Stdin, files, the clock, entropy, the environment, the network and an
@@ -471,6 +470,7 @@ pub fn manifest_bound(allow: &[String]) -> BTreeSet<u32> {
             Effect::Rand => Some(ENTROPY),
             Effect::NetFetch | Effect::NetListen => Some(NET),
             Effect::Kv => Some(KV),
+            Effect::Wasm => Some(WASM),
             Effect::Fan | Effect::Abort => None,
         })
         .collect()
