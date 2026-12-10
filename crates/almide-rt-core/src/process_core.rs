@@ -824,10 +824,12 @@ pub fn almide_proc_output_bytes(
     }
 }
 
-/// `process.spawn_detached`: a grandchild in a session of its own (no
-/// controlling terminal), its stdin empty and its stdout and stderr appended
-/// to `log`, reparented to init by a double fork (proc_detach_sys.rs).
-/// Answers the grandchild's pid.
+/// `process.spawn_detached`: a child in a session of its own (no
+/// controlling terminal), not ours (init reaps it), its stdin empty and its
+/// stdout and stderr appended to `log` (proc_detach_sys.rs). The program is
+/// found as every spawn finds it (the launch `PATH`, launch_core.rs) and must
+/// be an executable file, checked here so a name that runs nothing is an err
+/// as a failed exec is for the other spawns. Answers the child's pid.
 pub fn almide_proc_spawn_detached(
     log: &str,
     cmd: &str,
@@ -845,23 +847,35 @@ pub fn almide_proc_spawn_detached(
         return Err(format!("{call}({operand}): a detached child has no deadline, so c.timeout_ms must be 0"));
     }
     let logged = || format!("{operand}, {}", almide_proc_q(log));
+    // Opened here so a log the program could not write is this call's err.
     let file = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| almide_proc_call_err(call, &logged(), e))?;
-    let second = file.try_clone().map_err(|e| almide_proc_call_err(call, &logged(), e))?;
-    let mut command = almide_rt_launch_command(cmd);
-    command
-        .args(args.iter().map(|a| a.as_ref()))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(file))
-        .stderr(std::process::Stdio::from(second));
-    if !dir.is_empty() {
-        command.current_dir(dir);
-    }
     #[cfg(unix)]
     {
-        almide_proc_detach_sys::spawn_detached(&mut command).map(i64::from).map_err(|e| almide_proc_call_err(call, &operand, e))
+        drop(file);
+        let program = almide_rt_launch_program(cmd);
+        let runnable = std::path::Path::new(&program).is_absolute() || program.to_string_lossy().contains('/');
+        let found = runnable
+            && std::fs::metadata(std::path::Path::new(dir).join(&program))
+                .is_ok_and(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0);
+        if !found {
+            // ENOENT, the err a failed exec of a missing program gives the other spawns.
+            return Err(almide_proc_call_err(call, &operand, std::io::Error::from_raw_os_error(2)));
+        }
+        let args: Vec<&std::ffi::OsStr> = args.iter().map(|a| std::ffi::OsStr::new(a.as_ref())).collect();
+        almide_proc_detach_sys::spawn_detached(&program, &args, log, dir).map(i64::from).map_err(|e| almide_proc_call_err(call, &operand, e))
     }
     #[cfg(not(unix))]
     {
+        let second = file.try_clone().map_err(|e| almide_proc_call_err(call, &logged(), e))?;
+        let mut command = almide_rt_launch_command(cmd);
+        command
+            .args(args.iter().map(|a| a.as_ref()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::from(file))
+            .stderr(std::process::Stdio::from(second));
+        if !dir.is_empty() {
+            command.current_dir(dir);
+        }
         let child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
         Ok(child.id() as i64)
     }
