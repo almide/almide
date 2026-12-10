@@ -244,7 +244,7 @@ pub fn almide_rt_process___os_output_bytes(
         .map_err(Into::into)
 }
 
-/// `process.spawn_detached`: the shared core's double fork (process_core.rs,
+/// `process.spawn_detached`: the shared core's detached start (process_core.rs,
 /// proc_detach_sys.rs), after the stdout flush.
 pub fn almide_rt_process___os_spawn_detached(
     log: &str,

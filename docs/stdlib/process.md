@@ -339,10 +339,10 @@ effect fn main() -> Unit = {
 
 ### `process.spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String]`
 
-Starts `c` detached and returns its pid at once. It is a double fork: the
-child starts a session of its own, so it has no controlling terminal and a
-Ctrl-C or a hangup at this terminal does not reach it; it is reparented to
-init, which reaps it, so no zombie is left in this program. Its stdin is
+Starts `c` detached and returns its pid at once. The child starts in a session
+of its own, so it has no controlling terminal and a Ctrl-C or a hangup at this
+terminal does not reach it; it is reparented to init, which reaps it, so no
+zombie is left in this program. Its stdin is
 empty, and its stdout and stderr are appended to the file `log` (made if
 missing). It runs on after this program ends; stop it with `process.kill`.
 An `err` when it cannot start, when `log` cannot be opened, or when `c` sets
