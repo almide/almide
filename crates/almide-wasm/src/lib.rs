@@ -208,6 +208,7 @@ mod stmts;
 mod stmts_index;
 mod stmts_append;
 mod writeback_move;
+mod carrier_release;
 mod rebind_move;
 mod tail_append;
 mod concat_dying;
