@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 56 stdlib modules, 1354 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 56 stdlib modules, 1355 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -27,7 +27,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [heap](#heap) | 16 | 0 |
 | [hex](#hex) | 3 | 0 |
 | [html](#html) | 8 | 0 |
-| [http](#http) | 38 | 5 |
+| [http](#http) | 39 | 5 |
 | [int](#int) | 45 | 0 |
 | [int16](#int16) | 37 | 0 |
 | [int32](#int32) | 37 | 0 |
@@ -559,7 +559,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.walk(dir: String) -> List[String]` — Sorted paths below dir; links listed, not followed.
 - `effect fs.remove_all(path: String) -> Unit` — Deletes a tree or file; err if missing.
 - `effect fs.temp_dir() -> String` — Host temp dir; a location, not a safe name.
-- `effect fs.stat(path: String) -> FileStat` — Size, kind and mtime; err if missing.
+- `effect fs.stat(path: String) -> FileStat` — Size, kind, times and identity; err if missing.
 - `effect fs.glob(pattern: String) -> List[String]` — Sorted * and ** matches; links not followed.
 - `effect fs.create_temp_file(prefix: String) -> String` — New private file, random name; its path.
 - `effect fs.create_temp_dir(prefix: String) -> String` — New private dir, random name; its path.
@@ -663,6 +663,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect http.get_response(url: String) -> HttpResponse` — Whole reply, 404 included; redirects not followed.
 - `effect http.send(req: HttpRequest) -> HttpResponse` — Sends req to the URL its target names; the whole reply, any status; redirects not followed.
 - `effect http.start(req: HttpRequest, limits: HttpLimits) -> HttpCall` — Begins sending req; returns at once with a handle.
+- `effect http.start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> HttpCall` — Begins sending req as start does, connecting only to addresses (IP literals, tried in order) with no name lookup and no proxy; the URL's host stays the TLS server name and the Host field.
 - `effect http.poll(c: HttpCall) -> Option[Result[HttpResponse, String]]` — Never blocks: none while running, then the result.
 - `effect http.read_new(c: HttpCall) -> String` — Body text since the last read_new; never blocks.
 - `effect http.wait(c: HttpCall) -> HttpResponse` — Blocks until the call ends; any status is ok.

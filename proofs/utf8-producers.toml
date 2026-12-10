@@ -916,6 +916,11 @@ how = "host"
 ops = [53]
 
 [[fn]]
+id = "http.start_to"
+how = "host"
+ops = [165]
+
+[[fn]]
 id = "http.typed"
 how = "construction"
 evidence = "spec/stdlib/utf8_http_producers_test.almd::http messages built from invalid bytes read back valid"
@@ -2566,6 +2571,14 @@ p1 = "unserved"
 component = "unserved"
 why = "the call handle: the embedded host answers through the shared http_call_core, whose text is a lossily decoded Rust String"
 evidence = ["tests/utf8_host_boundary_test.rs::response_text_reaches_the_guest_valid"]
+
+[[op]]
+id = 165
+name = "http.start_to"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "op 53's open to given addresses (#5134): it answers the host call id in the len half and no text; an err is a Rust String over the quoted address or the shared http_call_core's dial and limit texts; declared @targets(native, embedded), so no stock artifact carries the op"
 
 [[op]]
 id = 54

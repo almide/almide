@@ -248,6 +248,7 @@ fn operation_name(op: i32) -> &'static str {
             104..=116 => "the unix-socket and shared-memory core (net.unix_* / net.shm_*)",
             140..=145 => "the net core's udp and name lookup (net.udp_* / net.lookup_host)",
             158..=161 => "wasmhost.run / wasmhost.run_with",
+            165 => "http.start_to",
             162 => "process.output_bytes", 163 => "process.spawn_detached",
             _ => "unknown operation",
         })

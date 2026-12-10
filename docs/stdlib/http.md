@@ -1273,7 +1273,7 @@ the two on different hosts (E081 names both).
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (38 functions)
+## Signature index (39 functions)
 
 ```
 // Serves 0.0.0.0:port until a stop signal; handler err is a 500. Up to 64 requests run at once natively.
@@ -1384,6 +1384,10 @@ effect http.send(req: HttpRequest) -> HttpResponse
 // Begins sending req; returns at once with a handle.
 // @since unreleased
 effect http.start(req: HttpRequest, limits: HttpLimits) -> HttpCall
+
+// Begins sending req as start does, connecting only to addresses (IP literals, tried in order) with no name lookup and no proxy; the URL's host stays the TLS server name and the Host field.
+// @since unreleased
+effect http.start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> HttpCall
 
 // Never blocks: none while running, then the result.
 // @since unreleased

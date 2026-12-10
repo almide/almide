@@ -128,6 +128,7 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_http_get_response",
     "almide_http_request_response",
     "almide_rt_http___call_start",
+    "almide_rt_http___call_start_to",
     "almide_http_call_poll",
     "almide_http_call_read_new",
     "almide_http_call_wait",
@@ -257,7 +258,7 @@ mod tests {
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38\nid"));
         assert!(c(b"||| 39 44 50\nid"));
-        assert!(c(b"||| 51 77 123\nid"));
-        assert!(!c(b"||| 124\nid"));
+        assert!(c(b"||| 51 77 124\nid"));
+        assert!(!c(b"||| 125\nid"));
     }
 }
