@@ -310,9 +310,12 @@ nothing is published that `bench.py` did not produce.
   `setsockopt`, a thread started and ended) because a connection passed through
   a new thread, the serving thread and a handler thread; it takes 9 since one
   worker does all of it, against hyper's 18. `check-perf-ratio.sh` gates
-  mode `close` at 1 and 8 connections. Mode `close` opens thousands of
-  connections a second: on macOS it runs out of the 16,000 local ports within
-  seconds, for every program on the machine, so run it on Linux.
+  mode `close` at 1 and 8 connections, in rounds of 2000 requests. Mode
+  `close` opens thousands of connections a second, and each leaves an entry in
+  the kernel's tables for a minute or two: on macOS it runs out of the 16,000
+  local ports within seconds, for every program on the machine, so run it on
+  Linux, and where connections are tracked (a CI runner keeps 262,144 of them)
+  bound the rounds with `--requests`.
 
 ## Run
 
