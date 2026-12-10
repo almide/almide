@@ -130,6 +130,21 @@ def stdlib_modules():
     return rust_str_list("STDLIB_MODULES")
 
 
+def declared_off_stock_wasm(module):
+    """The fns of stdlib/<module>.almd whose `@targets(...)` names no `wasm`:
+    the attribute block above `fn <name>(` (crates/almide-types
+    stdlib_info::targets reads the same declaration)."""
+    try:
+        src = open(os.path.join(REPO, "stdlib", f"{module}.almd"), encoding="utf-8").read()
+    except OSError:
+        return set()
+    out = set()
+    for m in re.finditer(r'@targets\(([^)]*)\)\s*\n((?:\s*@[^\n]*\n)*)\s*(?:pub |local )?(?:effect )?fn (\w+)\(', src):
+        if "wasm" not in [t.strip() for t in m.group(1).split(",")]:
+            out.add(m.group(3))
+    return out
+
+
 def surface(module_filter=None, modules=None):
     """Every PUBLIC stdlib fn, from the module-interface JSON — not the
     @intrinsic regex: the old enumeration missed every self-host-only fn
@@ -144,8 +159,15 @@ def surface(module_filter=None, modules=None):
                             capture_output=True, text=True, cwd=REPO)
         if rc.returncode != 0:
             continue
+        off_stock = declared_off_stock_wasm(module)
         for f in json.loads(rc.stdout)["result"]["functions"]:
             if f["name"].startswith("__"):
+                continue
+            # Declared on fewer targets without the stock wasm build
+            # (`@targets(native, embedded)`, owner ruling 2026-12-09): this
+            # sweep's wasm leg is not one of its targets, and check refuses
+            # the call there with E081 by declaration.
+            if f["name"] in off_stock:
                 continue
             out.append(dict(module=module, name=f["name"],
                             effect=bool(f.get("effect")),

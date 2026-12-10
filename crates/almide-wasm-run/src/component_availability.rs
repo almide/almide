@@ -94,7 +94,14 @@ pub const P3_EXCLUDED_P1_OPS: &[(i32, &str)] = &[
     (149, PROC_EXCLUDED),
     (150, PROC_EXCLUDED),
     (151, PROC_EXCLUDED),
+    (158, WASMHOST_EXCLUDED),
+    (159, WASMHOST_EXCLUDED),
+    (160, WASMHOST_EXCLUDED),
+    (161, WASMHOST_EXCLUDED),
 ];
+/// `wasmhost.run` (ADR-0043): the p1 core module carries it as the private
+/// `almide:wasmhost/run` import, which no component world declares.
+const WASMHOST_EXCLUDED: &str = "the private almide:wasmhost/run import has no place in a component world (ADR-0043)";
 
 /// The ops the WASI 0.3 shim serves and the embedded core-module host does
 /// not: ADR-0023 step 4 put them in the shim only (op 65, the full-response
@@ -232,6 +239,7 @@ fn operation_name(op: i32) -> &'static str {
             61 => "fs.fold_lines_range", 62 => "fs.fold_lines_chunked",
             63 => "fs.read_bytes", 64 => "fs.read_bytes_if_exists",
             66 => almide_wasm::host_ops::FS_APPEND_BYTES_CALL,
+            164 => "fs.append_text_synced",
             73 => "panic",
             77 => "env.vars",
             91..=103 => "the net core (net.tcp_*)",
@@ -239,6 +247,9 @@ fn operation_name(op: i32) -> &'static str {
             // sockets nor shared memory; they retire at ADR-0023 step 7.
             104..=116 => "the unix-socket and shared-memory core (net.unix_* / net.shm_*)",
             140..=145 => "the net core's udp and name lookup (net.udp_* / net.lookup_host)",
+            158..=161 => "wasmhost.run / wasmhost.run_with",
+            165 => "http.start_to",
+            162 => "process.output_bytes", 163 => "process.spawn_detached",
             _ => "unknown operation",
         })
 }

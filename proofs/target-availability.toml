@@ -96,7 +96,9 @@
 #                        import that a stock runtime refuses at load (the
 #                        probe reads the import off the artifact). The
 #                        subprocess family over `almide:process/spawn`
-#                        (#2589, #4308, ADR-0025) is the only member. The row
+#                        (#2589, #4308, ADR-0025) and `wasmhost.run` /
+#                        `wasmhost.run_with` over `almide:wasmhost/run`
+#                        (ADR-0043) are its members. The row
 #                        carries a `justification` sentence; no ceiling, and
 #                        a leg that starts serving is STALE as for every
 #                        class.
@@ -685,3 +687,53 @@ class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants the private almide:process/spawn capability (native, the embedded host, which keeps the started child as a host resource), and its stock artifact carries that import, which a stock runtime refuses at load (#4308, ADR-0025)"
 reason-stock-p1 = "the artifact imports the private almide:process/spawn capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0025)"
 issue = "#4308"
+
+[[unavailable]]
+fn = "wasmhost.run"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5135"
+
+[[unavailable]]
+fn = "wasmhost.run_with"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5136"
+
+[[unavailable]]
+fn = "process.current_exe"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "a wasm module has no executable file of its own: the program runs as a module inside a host, so there is no path to answer on any wasm target; declared @targets(native) (#5127)"
+reason-stock-p1 = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so --target wasm refuses it at check time (E081)"
+reason-embedded = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "process.current_exe is declared @targets(native): a wasm module has no executable file of its own, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5127"
+
+[[unavailable]]
+fn = "process.output_bytes"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants a child process (native, and the embedded host through host op 162 on process_core's own body), declared @targets(native, embedded) (#5129)"
+reason-stock-p1 = "process.output_bytes is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
+issue = "#5129"
+
+[[unavailable]]
+fn = "process.spawn_detached"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants a child process (native, and the embedded host through host op 163 on process_core's own double fork), declared @targets(native, embedded) (#5128)"
+reason-stock-p1 = "process.spawn_detached is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
+issue = "#5128"
+
+[[unavailable]]
+fn = "http.start_to"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "wasi:http (0.2 and 0.3) chooses the address a request goes to itself, so a stock runtime cannot be told to connect only to given addresses; the fn runs where the host serves it (native, the embedded host through host op 165 on http_call_core's own dial), declared @targets(native, embedded) (#5134)"
+reason-stock-p1 = "http.start_to is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
+issue = "#5134"

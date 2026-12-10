@@ -134,7 +134,10 @@ fn fs_dispatch_w(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
                 .create(true)
                 .append(true)
                 .open(a)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, b))
+                .and_then(|mut f| {
+                    std::io::Write::write_all(&mut f, b)?;
+                    if op == 164 { f.sync_data() } else { Ok(()) }
+                })
                 .map_err(|e| io_err(fs_op_name(op), &q(a), e)),
         ),
     }
@@ -294,14 +297,15 @@ fn fs_copy_or_rename(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
 fn fs_stat(op: i32, a: &str) -> (i64, Vec<u8>) {
     match sfs::metadata(a) {
         Ok(m) => {
-            let modified = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let mut buf = Vec::with_capacity(32);
-            for v in [m.len() as i64, i64::from(m.is_dir()), i64::from(m.is_file()), modified] {
+            let since = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            let modified = since.map(|d| d.as_secs() as i64).unwrap_or(0);
+            let modified_ns = since.map(|d| d.as_nanos() as i64).unwrap_or(0);
+            // #5133: identity and the metadata's change time, native's
+            // (runtime/rs/src/fs.rs almide_rt_fs_stat); 0 where none.
+            let (device, inode) = m.identity();
+            let (device, inode, changed_ns) = (device as i64, inode as i64, m.changed_ns());
+            let mut buf = Vec::with_capacity(64);
+            for v in [m.len() as i64, i64::from(m.is_dir()), i64::from(m.is_file()), modified, device, inode, modified_ns, changed_ns] {
                 buf.extend_from_slice(&v.to_le_bytes());
             }
             (pack(0, buf.len()), buf)
@@ -677,7 +681,8 @@ fn fs_dispatch(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
         return (pack(0, 0), Vec::new());
     }
     // 66 is `fs.append_bytes`: op 16's append under its own name (#4382).
-    if matches!(op, 2 | 3 | 7..=9 | 15 | 16 | 66) {
+    // 164 is `fs.append_text_synced`: op 16's append, then a data sync (#5132).
+    if matches!(op, 2 | 3 | 7..=9 | 15 | 16 | 66 | 164) {
         return fs_dispatch_w(op, a, b);
     }
     // 51/52 are `fold_lines` / `for_each_line`: the SAME framed-lines body as

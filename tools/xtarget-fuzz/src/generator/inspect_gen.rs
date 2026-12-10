@@ -478,6 +478,10 @@ const SHAPE_RECIPES: &[Recipe] = &[
     Recipe { func: "uuid.parse", size: "", args: &[("s", "\"0190a6e2-7c3b-7d4e-8f00-123456789abc\"")] },
     Recipe { func: "uuid.from_bytes", size: "", args: &[("b", "bytes.from_list(list.range(0, 16) |> list.map((i) => i * 17 % 256))")] },
     Recipe { func: "net.parse_ip", size: "", args: &[("s", "\"2001:db8::ff00:42:8329\"")] },
+    Recipe { func: "net.parse_range", size: "", args: &[("s", "\"2001:db8::/32\"")] },
+    Recipe { func: "net.range_to_string", size: "", args: &[("r", "(match net.parse_range(\"2001:db8::/32\") { ok(r) => r, err(e) => panic(e) })")] },
+    Recipe { func: "net.range_holds", size: "", args: &[("r", "(match net.parse_range(\"2001:db8::/32\") { ok(r) => r, err(e) => panic(e) })"), ("ip", "net.V6([8193, 3512, 0, 0, 0, 0, 0, 1])")] },
+    Recipe { func: "net.canonical", size: "", args: &[("ip", "net.V6([0, 0, 0, 0, 0, 65535, 2561, 1])")] },
     // The header the sized message holds last (`k<100000000 + i>`), so the
     // lookup walks every header and hits.
     Recipe { func: "http.header", size: "m", args: &[("name", "\"k${900000000 + {n}}\"")] },

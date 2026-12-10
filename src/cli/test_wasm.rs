@@ -721,6 +721,14 @@ pub fn cmd_test_wasm(file: &str, run_filter: Option<&str>, allow_no_tests: bool,
             }
             // Broken on every target — a FAIL verdict here, matching the
             // default harness; SKIP is reserved for honest walls (#957).
+            // A file refused only because what it calls is declared off
+            // wasm (`@targets(native)`, E081, #5149) has no wasm leg by
+            // declaration: a declared skip, as `almide test` without a
+            // target counts it (commands.rs).
+            WasmTestOutcome::CompileError { file, detail } if super::commands::refused_by_declaration(detail) => {
+                err(&format!("SKIP {} (what it calls is declared off wasm: `@targets`, E081)", file));
+                declared += 1;
+            }
             WasmTestOutcome::CompileError { file, detail } => {
                 err(&format!("FAIL {} (does not compile)", file));
                 err_no_nl(&format!("{}", detail));

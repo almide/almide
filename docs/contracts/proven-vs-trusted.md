@@ -85,7 +85,7 @@ records (Option and Result blocks, map slots, the inline equality and
 display bodies, the runtime's routines). The native leg (#4006) is
 unchanged. Per clause of `MemorySafe`, the proven / checked-per-build / trusted
 split is the gap table in
-[docs/design/MEMORY-SAFETY.md](../design/MEMORY-SAFETY.md#the-gap-table-2026-10-24-4011).
+[docs/design/MEMORY-SAFETY.md](../design/MEMORY-SAFETY.md#the-gap-table-2026-11-30-4011).
 Its other evidence is differential and CI-gated: byte-identity against native
 and the interpreter on the whole `spec/wasm_cross` corpus (grow-only),
 semantic-mutation nets over the emitter, per-fixture allocation and size

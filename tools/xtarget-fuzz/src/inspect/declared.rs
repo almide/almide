@@ -69,7 +69,15 @@ fn one_parity(ctx: &Ctx, src: &str) -> Option<String> {
         return Some("the program states no expected stdout".into());
     };
     for &leg in legs(ctx) {
-        match build(ctx, src, leg).and_then(|art| run_artifact(ctx, &art, leg)) {
+        // A parity program runs once: its artifact goes when it has run. A
+        // native wasmhost program links wasmtime, and 200 of them kept until
+        // the campaign ends filled a 96 GB disk.
+        let ran = build(ctx, src, leg).and_then(|art| {
+            let out = run_artifact(ctx, &art, leg);
+            let _ = std::fs::remove_file(&art);
+            out
+        });
+        match ran {
             Ok(out) if out == want => {}
             Ok(out) => return Some(format!("{}: expected {want:?}, printed {out:?}", tag(leg))),
             Err(e) => return Some(format!("{}: {e}", tag(leg))),
@@ -118,7 +126,7 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
 
 fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| (gen::call_program(name, m, k, true), gen::call_program(name, m, k, false));
-    marked(ctx.targets, judge(ctx, "call(n=guest payload bytes, k=runs)", order, n, &programs))
+    marked(ctx.targets, judge(ctx, if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
 }
 
 fn diamond(ctx: &Ctx, name: &str) -> String {
@@ -134,7 +142,7 @@ fn diamond(ctx: &Ctx, name: &str) -> String {
         };
         runs.push((leg, out));
     }
-    marked(ctx.targets, diamond_verdict(&runs, &gen::diamond_expected()))
+    marked(ctx.targets, diamond_verdict(&runs, &gen::diamond_expected(name)))
 }
 
 /// The diamond's runs, one per declared leg: each exits 0, its three paths
@@ -254,7 +262,7 @@ mod tests {
 
     #[test]
     fn the_diamond_passes_only_on_the_expected_lines_on_every_leg() {
-        let want = gen::diamond_expected();
+        let want = gen::diamond_expected("wasmhost.run");
         let v = diamond_verdict(&[(Leg::Native, output(0, &want))], &want).unwrap();
         assert!(v.starts_with("direct = via left = via right (3 line(s) each) on native"), "{v}");
         assert!(!v.contains("both legs"), "{v}");
