@@ -58,6 +58,50 @@ fn echo_window(line: &str, col0: usize) -> (String, usize) {
     (out, (col0 - start.min(col0)) + lead)
 }
 
+struct Lines<'a> {
+    source: &'a str,
+    starts: std::rc::Rc<Vec<usize>>,
+}
+
+type LineIndex = (usize, usize, u64, std::rc::Rc<Vec<usize>>);
+
+thread_local! {
+    static LINE_INDEX: std::cell::RefCell<Option<LineIndex>> = const { std::cell::RefCell::new(None) };
+}
+
+fn sample(source: &str) -> u64 {
+    let bytes = source.as_bytes();
+    let step = (bytes.len() / 64).max(1);
+    bytes.iter().step_by(step).fold(bytes.len() as u64, |h, &b| h.wrapping_mul(1_099_511_628_211).wrapping_add(u64::from(b)))
+}
+
+impl<'a> Lines<'a> {
+    fn of(source: &'a str) -> Self {
+        let key = (source.as_ptr() as usize, source.len(), sample(source));
+        let starts = LINE_INDEX.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some((p, l, h, starts)) = slot.as_ref()
+                && (*p, *l, *h) == key
+            {
+                return starts.clone();
+            }
+            let mut starts = vec![0];
+            starts.extend(source.match_indices('\n').map(|(i, _)| i + 1).filter(|&i| i < source.len()));
+            let starts = std::rc::Rc::new(starts);
+            *slot = Some((key.0, key.1, key.2, starts.clone()));
+            starts
+        });
+        Lines { source, starts }
+    }
+
+    fn get(&self, index: usize) -> Option<&'a str> {
+        let start = *self.starts.get(index)?;
+        let end = self.starts.get(index + 1).map_or(self.source.len(), |&next| next - 1);
+        let line = &self.source[start..end];
+        Some(line.strip_suffix('\r').unwrap_or(line))
+    }
+}
+
 fn use_color() -> bool {
     COLOR_ENABLED.load(Ordering::Relaxed)
 }
@@ -306,7 +350,7 @@ fn json_escape(s: &str) -> String {
 
 /// `display_with_source`'s `here_snippet` auto-population step. Extracted
 /// verbatim — writes only `d.here_snippet`, reads only `source_lines`.
-fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &[&str]) {
+fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &Lines) {
     if d.here_snippet.is_none() {
         if let Some(line_num) = d.line {
             if let Some(src) = source_lines.get(line_num.saturating_sub(1)) {
@@ -325,7 +369,7 @@ fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &[&str]) {
 /// etc.). Extracted verbatim — appends only to `out`, its `continue`s stay
 /// loop-local (they never exited the enclosing function in the original
 /// either, since this was itself a `for` loop body).
-fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &[&str], color: bool) {
+fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &Lines, color: bool) {
     for sec in &d.secondary {
         let Some(src_line) = source_lines.get(sec.line.saturating_sub(1)) else { continue; };
         let full_line = src_line.trim_end();
@@ -450,7 +494,7 @@ fn render_span_carets(out: &mut String, d: &Diagnostic, col: usize, end_col: Opt
     }
 }
 
-fn render_primary_span(out: &mut String, d: &Diagnostic, source_lines: &[&str], color: bool) {
+fn render_primary_span(out: &mut String, d: &Diagnostic, source_lines: &Lines, color: bool) {
     let Some(line_num) = d.line else { return; };
     let Some(source_line) = source_lines.get(line_num.saturating_sub(1)) else { return; };
     let full_line = source_line.trim_end();
@@ -471,7 +515,7 @@ fn render_primary_span(out: &mut String, d: &Diagnostic, source_lines: &[&str], 
 
 pub fn display_with_source(d: &Diagnostic, source: &str) -> String {
     let color = use_color();
-    let source_lines: Vec<&str> = source.lines().collect();
+    let source_lines = Lines::of(source);
 
     // Auto-populate `here_snippet` from the primary span's source line
     // (if not already set) so plain `display()` consumers still see the
@@ -619,5 +663,16 @@ mod caret_tests {
         s.col = Some(9);
         s.end_col = Some(13);
         assert!(display_with_source(&s, short).contains("1 | let x = elif"), "control: a short line is echoed whole");
+    }
+
+    #[test]
+    fn the_line_index_reads_the_lines_str_lines_reads() {
+        for src in ["", "a", "a\n", "a\nb", "a\r\nb\r\n", "\n\nc", "x\n\n"] {
+            let lines = super::Lines::of(src);
+            let want: Vec<&str> = src.lines().collect();
+            let got: Vec<&str> = (0..want.len()).map(|i| lines.get(i).expect("a line")).collect();
+            assert_eq!(got, want, "{src:?}");
+            assert!(lines.get(want.len()).is_none_or(str::is_empty), "{src:?}: a line past the end");
+        }
     }
 }
