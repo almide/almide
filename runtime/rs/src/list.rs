@@ -947,10 +947,12 @@ fn almide_fan_help(gate: *const AlmideFanGate) {
         // SAFETY: this helper is inside the gate (it entered through
         // `almide_fan_steal`), so the offer has not returned and the gate is
         // alive until the decrement below; this borrow is not used after it.
-        let gate = unsafe { &*gate };
-        // SAFETY: inside the gate, the closure is alive; it was written
-        // before the gate was published.
-        let take = unsafe { &*(*gate.take.get()).expect("set before the gate is published") };
+        // Inside the gate the closure is alive too; it was written before the
+        // gate was published.
+        let (gate, take) = unsafe {
+            let gate = &*gate;
+            (gate, &*(*gate.take.get()).expect("set before the gate is published"))
+        };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(take));
         // a helper that took a block leaves no element's sink or output behind
         if !matches!(outcome, Ok(false)) {
