@@ -246,6 +246,7 @@ pub const HOST_OPS: &[HostOp] = &[
     // A true append (#4382): opened O_APPEND, never read.
     op("fs", "append_text", "almide_rt_fs_append", WRITE).result(),
     op("fs", "append_bytes", "almide_rt_fs_append_bytes", WRITE).result(),
+    op("fs", "append_text_synced", "almide_rt_fs_append_synced", WRITE).result(),
     op("fs", "remove", "almide_rt_fs_remove", WRITE).subsumes(REMOVE_KIND_STAT).result(),
     op("fs", "__root_remove", "almide_rt_fs___root_remove", WRITE).subsumes(REMOVE_KIND_STAT).result(),
     op("fs", "create_temp_dir", "almide_rt_fs_create_temp_dir", WRITE).subsumes(TEMP_NAME_ENTROPY).result(),
@@ -381,6 +382,7 @@ pub const NATIVE_FS_HOST_CALLS: &[&str] = &[
     "almide_rt_fs_for_each_line_effect",
     "almide_rt_fs_fold_lines_range",
     "almide_rt_fs_fold_lines_chunked",
+    "almide_rt_fs_append_synced",
 ];
 
 /// The NATIVE UNIX HOST CALLS (proofs/TRUSTED_BASE.md, "Native unix host

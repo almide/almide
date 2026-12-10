@@ -413,6 +413,7 @@
 "fs.FileStat" = "<=0.15.0"
 "fs.append_bytes" = "unreleased"
 "fs.append_text" = "unreleased"
+"fs.append_text_synced" = "unreleased"
 "fs.copy" = "<=0.5.0"
 "fs.create_temp_dir" = "<=0.6.0"
 "fs.create_temp_file" = "<=0.6.0"

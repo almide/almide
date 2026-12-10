@@ -134,7 +134,10 @@ fn fs_dispatch_w(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
                 .create(true)
                 .append(true)
                 .open(a)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, b))
+                .and_then(|mut f| {
+                    std::io::Write::write_all(&mut f, b)?;
+                    if op == 164 { f.sync_data() } else { Ok(()) }
+                })
                 .map_err(|e| io_err(fs_op_name(op), &q(a), e)),
         ),
     }
@@ -678,7 +681,8 @@ fn fs_dispatch(op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
         return (pack(0, 0), Vec::new());
     }
     // 66 is `fs.append_bytes`: op 16's append under its own name (#4382).
-    if matches!(op, 2 | 3 | 7..=9 | 15 | 16 | 66) {
+    // 164 is `fs.append_text_synced`: op 16's append, then a data sync (#5132).
+    if matches!(op, 2 | 3 | 7..=9 | 15 | 16 | 66 | 164) {
         return fs_dispatch_w(op, a, b);
     }
     // 51/52 are `fold_lines` / `for_each_line`: the SAME framed-lines body as

@@ -2680,6 +2680,14 @@ component = "message"
 why = "op 16's append under its own name (#4382): the embedded host's fs_dispatch_w append arm, the p1 fs service's op_append (spliced into the component); answers Unit, an Int record or Bytes; err texts are Rust Strings (io::Error Display, format!), the guest's own path quoted (embedded), err texts are the static errno table (almide_base::fs_errno) and the guest's own path (p1 and the component, which splices the same service)"
 
 [[op]]
+id = 164
+name = "fs.append_text_synced"
+embedded = "message"
+p1 = "message"
+component = "message"
+why = "op 16's append then a data sync under its own name (#5132): the embedded host's fs_dispatch_w append arm with sync_data, the p1 fs service's op_append_synced (spliced into the component); answers Unit; err texts are Rust Strings (io::Error Display, format!), the guest's own path quoted (embedded), err texts are the static errno table (almide_base::fs_errno) and the guest's own path (p1 and the component, which splices the same service)"
+
+[[op]]
 id = 70
 name = "http.serve bind"
 embedded = "typed"

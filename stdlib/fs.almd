@@ -66,6 +66,16 @@ effect fn append_text(path: String, content: String) -> Result[Unit, String] = _
 @category("FS.write")
 effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
 
+// append_text_synced (#5132) is append_text's true append followed by a data
+// sync (fdatasync natively, WASI fd_datasync on the wasm legs, host op 164),
+// so the text is on disk when it returns ok.
+/// Appends content as append_text does and returns once the data is on disk.
+@ordered
+@intrinsic("almide_rt_fs_append_synced")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_synced(path: String, content: String) -> Result[Unit, String] = _
+
 /// Creates dir and parents; ok if it exists.
 @ordered
 @intrinsic("almide_rt_fs_mkdir_p")

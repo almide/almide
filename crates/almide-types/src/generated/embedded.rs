@@ -7826,6 +7826,16 @@ effect fn append_text(path: String, content: String) -> Result[Unit, String] = _
 @category("FS.write")
 effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
 
+
+
+
+/// Appends content as append_text does and returns once the data is on disk.
+@ordered
+@intrinsic("almide_rt_fs_append_synced")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_synced(path: String, content: String) -> Result[Unit, String] = _
+
 /// Creates dir and parents; ok if it exists.
 @ordered
 @intrinsic("almide_rt_fs_mkdir_p")

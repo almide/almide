@@ -17432,3 +17432,8 @@ complexity = "PASS (targets: native, embedded): call(n=stdin bytes, k=calls) met
 alloc = "PASS (targets: native, embedded): call live=0"
 diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
+[[fn]]
+name = "fs.append_text_synced"
+sig = "effect (path: String, content: String) -> Unit ! String"
+class = "effect"
+status = "uninspected"

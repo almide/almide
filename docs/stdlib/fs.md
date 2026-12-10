@@ -163,6 +163,26 @@ effect fn main() -> Unit = {
   fs.remove_all(dir)!
 }
 ```
+
+### `fs.append_text_synced(path: String, content: String) -> Result[Unit, String]`
+
+Append text as `fs.append_text` does, then wait until the data is on disk
+before answering `ok` (`fdatasync` natively, WASI `fd_datasync` on the wasm
+targets). For a log whose lines must be written before the program goes on:
+a run that stops in the middle leaves every line it was told about.
+
+```almd run
+import fs
+
+effect fn main() -> Unit = {
+  let dir = fs.create_temp_dir("fs-doc-")!
+  let log = "${dir}/run.log"
+  fs.append_text_synced(log, "started\n")!
+  fs.append_text_synced(log, "finished\n")!
+  print(fs.read_text(log)!)
+  fs.remove_all(dir)!
+}
+```
 ```output
 [1, 2, 3]
 ```
