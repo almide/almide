@@ -47695,8 +47695,11 @@ type GuestReceived = { address: String, status: Int, headers: List[(String, Stri
 /// What became of a request sent on: its response arrived, or it was not sent and why.
 type GuestSent = | Received(GuestReceived) | NotSent(String)
 
-/// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port); lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
-type GuestPolicy = { sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect (GuestRequest) -> GuestReply, sent: effect (GuestRequest, GuestSent) -> Unit }
+/// What a policy decides about one socket use: deny it, allow it, or make a bind ("TcpBind", "UdpBind") at this address and port instead. The guest is told the address it asked for, and nothing is opened there. BindAt for any other use denies it.
+type GuestSocket = | Deny | Allow | BindAt(String, Int)
+
+/// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port), which may make a bind somewhere else; lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+type GuestPolicy = { sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> GuestSocket, lookup: effect (String) -> List[String]?, request: effect (GuestRequest) -> GuestReply, sent: effect (GuestRequest, GuestSent) -> Unit }
 
 /// Runs the guest `wasm` as `run` does, with the network `policy` decides. The runtime sends a request the policy forwards, so a program that uses this holds Net.fetch as well as Wasm.
 @ordered
@@ -47719,7 +47722,7 @@ effect fn run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[
     c.timeout_ms,
     policy.sockets,
     policy.lookups,
-    policy.socket,
+    (used, address, port) => __use_of(policy.socket(used, address, port)!),
     policy.lookup,
     (asked) => __reply_of(policy.request(__request_of(asked))!),
     (asked, outcome) => policy.sent(__request_of(asked), __sent_of(outcome))!,
@@ -47784,6 +47787,12 @@ local fn __sent_of(outcome: (Bool, String, Int, List[String], List[String], Bool
   else NotSent(text)
 }
 
+local fn __use_of(reply: GuestSocket) -> (Int, String, Int) = match reply {
+  Deny => (0, "", 0),
+  Allow => (1, "", 0),
+  BindAt(address, port) => (2, address, port),
+}
+
 local fn __reply_of(reply: GuestReply) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes) = match reply {
   Refuse => (0, 0, "", [], [], [], false, bytes.new()),
   NameNotFound => (1, 0, "", [], [], [], false, bytes.new()),
@@ -47796,7 +47805,7 @@ local fn __reply_of(reply: GuestReply) -> (Int, Int, String, List[String], List[
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run_with")
 @category("Wasm", "Net.fetch")
-local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
+local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
 
 @ordered
 @intrinsic("almide_rt_wasmhost___os_run")
@@ -47933,17 +47942,17 @@ fn __wasmhost_asked_at(f: Bytes, pos: Int) -> ((String, String, String, Int, Str
 }
 
 
-effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Bytes = {
+effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Bytes = {
   let (kind, p0) = __wasmhost_int_at(q, 0)
   if kind == 0 then {
     let (used, p1) = __wasmhost_text_at(q, p0)
     let (address, p2) = __wasmhost_text_at(q, p1)
     let (port, _) = __wasmhost_int_at(q, p2)
-    let allowed = match socket(used, address, port) {
-      ok(yes) => yes,
-      err(_) => false,
+    let (decided, at, at_port) = match socket(used, address, port) {
+      ok(reply) => reply,
+      err(_) => (0, "", 0),
     }
-    __wasmhost_flag(allowed)
+    __wasmhost_int(decided) + __wasmhost_cell(bytes.from_string(at)) + __wasmhost_int(at_port)
   } else if kind == 1 then {
     let (name, _) = __wasmhost_text_at(q, p0)
     match lookup(name) {
@@ -47972,7 +47981,7 @@ effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) ->
 }
 
 @implements("wasmhost.__os_run_with")
-effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
+effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
   let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
     env_names,
     env_values,

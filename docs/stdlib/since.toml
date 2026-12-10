@@ -1384,6 +1384,7 @@
 "wasmhost.GuestResponse" = "unreleased"
 "wasmhost.GuestRun" = "unreleased"
 "wasmhost.GuestSent" = "unreleased"
+"wasmhost.GuestSocket" = "unreleased"
 "wasmhost.run" = "unreleased"
 "wasmhost.run_with" = "unreleased"
 "zlib.compress" = "<=0.20.0"

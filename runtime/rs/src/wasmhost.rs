@@ -115,7 +115,11 @@ type AlmideWasmhostReply = (i64, i64, AlmideString, AlmideList<AlmideString>, Al
 /// status, header names, header values, whether the body was kept, and it.
 type AlmideWasmhostSent = (bool, AlmideString, i64, AlmideList<AlmideString>, AlmideList<AlmideString>, bool, AlmideRcCow<AlmideList<u8>>);
 
-type AlmideWasmhostSocketFn = std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<bool, AlmideString>>;
+/// A socket use's answer as the socket closure gives it: kind (0 deny, 1
+/// allow, 2 bind elsewhere), and the address and port a bind is made at.
+type AlmideWasmhostUse = (i64, AlmideString, i64);
+
+type AlmideWasmhostSocketFn = std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<AlmideWasmhostUse, AlmideString>>;
 type AlmideWasmhostLookupFn = std::rc::Rc<dyn Fn(AlmideString) -> Result<Option<AlmideList<AlmideString>>, AlmideString>>;
 type AlmideWasmhostRequestFn = std::rc::Rc<dyn Fn(AlmideWasmhostAsked) -> Result<AlmideWasmhostReply, AlmideString>>;
 type AlmideWasmhostSentFn = std::rc::Rc<dyn Fn(AlmideWasmhostAsked, AlmideWasmhostSent) -> Result<(), AlmideString>>;
@@ -170,8 +174,11 @@ impl almide_wasmhost::Policy for AlmideWasmhostPolicy {
         self.lookups
     }
 
-    fn socket(&self, used: &str, address: std::net::IpAddr, port: u16) -> bool {
-        (self.socket)(used.into(), address.to_string().as_str().into(), i64::from(port)).unwrap_or(false)
+    fn socket(&self, used: &str, address: std::net::IpAddr, port: u16) -> almide_wasmhost::SocketReply {
+        match (self.socket)(used.into(), address.to_string().as_str().into(), i64::from(port)) {
+            Ok((kind, at, port)) => almide_wasmhost::socket_reply_of(kind, &at, port),
+            Err(_) => almide_wasmhost::SocketReply::Deny,
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<std::vec::Vec<std::net::IpAddr>> {
@@ -234,7 +241,7 @@ pub fn almide_rt_wasmhost___os_run_with(
     timeout_ms: i64,
     sockets: bool,
     lookups: bool,
-    socket: std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<bool, AlmideString>>,
+    socket: std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<AlmideWasmhostUse, AlmideString>>,
     lookup: std::rc::Rc<dyn Fn(AlmideString) -> Result<Option<AlmideList<AlmideString>>, AlmideString>>,
     request: std::rc::Rc<dyn Fn(AlmideWasmhostAsked) -> Result<AlmideWasmhostReply, AlmideString>>,
     sent: std::rc::Rc<dyn Fn(AlmideWasmhostAsked, AlmideWasmhostSent) -> Result<(), AlmideString>>,

@@ -82,7 +82,19 @@ function may start a run of another guest, and one that fails is a refusal.
 - `sockets: true` lets the guest open TCP and UDP sockets, and each use is
   asked of `socket(use, address, port)`. The use is wasmtime's name for it:
   `TcpConnect`, `TcpBind`, `TcpListen`, `TcpAccept`, `UdpBind`, `UdpSend`,
-  `UdpReceive`. A connect starts with a bind to `0.0.0.0` port 0.
+  `UdpReceive`. A connect starts with a bind to `0.0.0.0` port 0. `socket`
+  answers with a `GuestSocket`:
+  - `Allow` or `Deny`.
+  - `BindAt(address, port)`, for a `TcpBind` or `UdpBind` the guest asks for:
+    the bind is made there, and nothing is opened at the address the guest
+    asked for. The guest is told its own address whenever it asks where the
+    socket is, and a connection that comes in through the bind is at that
+    port too, so a guest that binds `0.0.0.0:6379` can be published at
+    `127.0.0.1:16379` without knowing it. `socket` is then asked about the
+    socket where it really is (`TcpListen 127.0.0.1:16379`). An address of
+    the other family than the socket's fails, as it would if the guest had
+    asked for it. Any other use answered with `BindAt` is denied, the bind a
+    connect starts with included: it is not one the guest asked for.
 - `lookups: true` lets the guest look names up, and each name is asked of
   `lookup(name)`. `none` refuses it; `some(addresses)` is what the guest is
   told. The policy finds the addresses itself, with `net.lookup_host` or any
@@ -105,8 +117,15 @@ import fs
 import net
 import wasmhost
 
-effect fn socket(used: String, address: String, port: Int) -> Bool =
-  (used == "TcpBind" and port == 0) or (used == "TcpConnect" and port == 443)
+effect fn socket(used: String, address: String, port: Int) -> wasmhost.GuestSocket =
+  match (used, port) {
+    ("TcpBind", 0) => Allow,
+    ("TcpConnect", 443) => Allow,
+    ("TcpBind", 6379) => BindAt("127.0.0.1", 16379),
+    ("TcpListen", 16379) => Allow,
+    ("TcpAccept", _) => Allow,
+    _ => Deny,
+  }
 
 effect fn lookup(name: String) -> Option[List[String]] = none
 
@@ -170,7 +189,7 @@ effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun
 effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun
 ```
 
-## Type index (11 types)
+## Type index (12 types)
 
 ```
 // A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
@@ -213,9 +232,13 @@ type wasmhost.GuestReceived = { address: String, status: Int, headers: List[(Str
 // @since unreleased
 type wasmhost.GuestSent = Received(GuestReceived) | NotSent(String)
 
-// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port); lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+// What a policy decides about one socket use: deny it, allow it, or make a bind ("TcpBind", "UdpBind") at this address and port instead. The guest is told the address it asked for, and nothing is opened there. BindAt for any other use denies it.
 // @since unreleased
-type wasmhost.GuestPolicy = { sockets: Bool, lookups: Bool, socket: (String, String, Int) -> Result[Bool, String], lookup: (String) -> Result[Option[List[String]], String], request: (GuestRequest) -> Result[GuestReply, String], sent: (GuestRequest, GuestSent) -> Result[Unit, String] }
+type wasmhost.GuestSocket = Deny | Allow | BindAt(String, Int)
+
+// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port), which may make a bind somewhere else; lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+// @since unreleased
+type wasmhost.GuestPolicy = { sockets: Bool, lookups: Bool, socket: (String, String, Int) -> Result[GuestSocket, String], lookup: (String) -> Result[Option[List[String]], String], request: (GuestRequest) -> Result[GuestReply, String], sent: (GuestRequest, GuestSent) -> Result[Unit, String] }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

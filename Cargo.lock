@@ -99,6 +99,7 @@ dependencies = [
  "wat",
  "webpki-roots",
  "wit-component 0.264.0",
+ "wit-parser 0.264.0",
 ]
 
 [[package]]

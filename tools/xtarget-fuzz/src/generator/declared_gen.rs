@@ -178,7 +178,7 @@ pub fn guest_output(n: u64, fill: u8) -> Vec<u8> {
 }
 
 /// A policy that refuses everything the guest could ask of the network.
-const REFUSING_POLICY: &str = "wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }";
+const REFUSING_POLICY: &str = "wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => Deny, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }";
 
 /// Whether `func` takes a policy. `wasmhost.run` takes none, and its probes
 /// bind a `Bool` where run_with's bind a policy, so they name no type that a
@@ -281,7 +281,7 @@ fn command(rng: &mut SplitMix64) -> (String, u64) {
 /// refuses. The guest asks nothing, so no draw changes the run.
 fn policy(rng: &mut SplitMix64) -> String {
     let (sockets, lookups) = (rng.chance(1, 2), rng.chance(1, 2));
-    format!("wasmhost.GuestPolicy {{ sockets: {sockets}, lookups: {lookups}, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }}")
+    format!("wasmhost.GuestPolicy {{ sockets: {sockets}, lookups: {lookups}, socket: (u, a, p) => Deny, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }}")
 }
 
 /// The err every leg of the runtime gives bytes that are not a module.

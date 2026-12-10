@@ -214,7 +214,7 @@ fn question(call: &almide_wasmhost::Call) -> (i64, Vec<u8>) {
 fn answer(kind: i64, c: &mut Cells<'_>) -> Result<almide_wasmhost::Answer, String> {
     let list = |c: &mut Cells<'_>| -> Result<Vec<String>, String> { (0..c.count()?).map(|_| c.text()).collect() };
     Ok(match kind {
-        0 => almide_wasmhost::Answer::Allowed(c.int()? != 0),
+        0 => almide_wasmhost::Answer::Socket(almide_wasmhost::socket_reply_of(c.int()?, &c.text()?, c.int()?)),
         1 => {
             let found = c.int()? != 0;
             almide_wasmhost::Answer::Addresses(if found { Some(almide_wasmhost::addresses_of(&list(c)?)) } else { None })

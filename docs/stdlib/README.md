@@ -61,7 +61,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
 | [wasm](#wasm) | 1 | 2 |
-| [wasmhost](#wasmhost) | 2 | 11 |
+| [wasmhost](#wasmhost) | 2 | 12 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
