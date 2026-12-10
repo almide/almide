@@ -16162,19 +16162,27 @@ fn __js_no_fragment(uri: String) -> String = match string.index_of(uri, "#") {
 
 fn __js_ctx(schema: Value) -> SchemaScope = {
   let root_id = __js_no_fragment(value.get_string(schema, "$id") ?? "")
-  var ids: List[(String, Value)] = [(root_id, schema)]
-  var anchors: List[(String, Value)] = []
 
 
-  var pending: List[(Value, String)] = [(schema, root_id)]
+
+  var id_keys: List[String] = [root_id]
+  var id_vals: List[Value] = [schema]
+  var anchor_keys: List[String] = []
+  var anchor_vals: List[Value] = []
+
+
+  var pending: List[Value] = [schema]
+  var bases: List[String] = [root_id]
   var next = 0
   while next < list.len(pending) {
-    let (s, base0) = list.get(pending, next) ?? (value.null(), "")
+    let s = list.get(pending, next) ?? value.null()
+    let base0 = list.get(bases, next) ?? ""
     next = next + 1
     let base = match value.get_string(s, "$id") {
       some(id) => {
         let here = __js_no_fragment(__js_resolve(base0, id))
-        ids = ids + [(here, s)]
+        id_keys = id_keys + [here]
+        id_vals = id_vals + [s]
         here
       },
       none => base0,
@@ -16182,7 +16190,9 @@ fn __js_ctx(schema: Value) -> SchemaScope = {
     for key in ["$anchor", "$dynamicAnchor"] {
       match value.get_string(s, key) {
         some(name) => {
-          anchors = anchors + [(base + "#" + name, s)]
+          let at = __js_anchor_key(base, name)
+          anchor_keys = anchor_keys + [at]
+          anchor_vals = anchor_vals + [s]
         },
         none => (),
       }
@@ -16191,13 +16201,15 @@ fn __js_ctx(schema: Value) -> SchemaScope = {
       if k == "enum" or k == "const" or k == "examples" or k == "default" then ()
       else match value.as_object(child) {
         ok(_) => {
-          pending = pending + [(child, base)]
+          pending = pending + [child]
+          bases = bases + [base]
         },
         err(_) => {
           for item in value.as_array(child) ?? [] {
             match value.as_object(item) {
               ok(_) => {
-                pending = pending + [(item, base)]
+                pending = pending + [item]
+                bases = bases + [base]
               },
               err(_) => (),
             }
@@ -16208,13 +16220,15 @@ fn __js_ctx(schema: Value) -> SchemaScope = {
   }
   SchemaScope {
     root: schema,
-    ids: ids,
-    anchors: anchors,
+    ids: list.zip(id_keys, id_vals),
+    anchors: list.zip(anchor_keys, anchor_vals),
     base: root_id,
     resource: schema,
     depth: 0,
   }
 }
+
+local fn __js_anchor_key(base: String, name: String) -> String = base + "#" + name
 
 
 
