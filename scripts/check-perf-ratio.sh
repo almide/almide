@@ -763,3 +763,48 @@ for leg in ("native", "wasm"):
           f"(ceiling {ceiling:.2f}, recorded {baseline[key]:.3f}x) ok")
 sys.exit(1 if failed else 0)
 PYGR
+
+# #5139: http.serve_with_limits against hyper's HTTP/1.1 server on one echo,
+# a new connection for each request (what the server's `Connection: close`
+# asks of a client). The floor is on requests a second, Almide / hyper.
+HTTPSERVE_FLOOR=0.80
+hs_out=$(mktemp -t perf-ratio-httpserve.XXXXXX.json)
+trap 'rm -f "$out" "$sb_out" "$wf_out" "$rx_out" "$fb_out" "$gr_out" "${mm_out:-}" "${mr_out:-}" "$hs_out"; rm -rf "$idiom_dir" "$vic_dir"' EXIT
+python3 research/benchmark/perf/httpserve/bench.py --runs "$RUNS" --seconds 1 --conns 1,8 --modes close --out "$hs_out"
+python3 - "$hs_out" "$BASELINE_FILE" "$HTTPSERVE_FLOOR" <<'PYHS'
+import json, sys
+
+out_path, baseline_path, floor = sys.argv[1:4]
+floor = float(floor)
+baseline = {}
+for line in open(baseline_path):
+    line = line.split("#", 1)[0].strip()
+    if line:
+        k, v = line.split()
+        baseline[k] = float(v)
+
+rows = {(r["server"], r["conns"]): r for r in json.load(open(out_path))["results"]}
+failed = False
+for conns in (1, 8):
+    key = f"httpserve-close-{conns}"
+    if key not in baseline:
+        sys.exit(f"::error::perf-ratio: baseline has no `{key}` row — the http.serve relation was "
+                 "added without its recorded value; add the line on purpose.")
+    almide, hyper = rows["almide", conns], rows["hyper", conns]
+    if almide["errors"] or hyper["errors"]:
+        sys.exit(f"::error::perf-ratio: {key}: {almide['errors']} requests to Almide and {hyper['errors']} to hyper "
+                 "failed, so the row measured something other than the two servers.")
+    ratio = almide["rps"]["median"] / hyper["rps"]["median"]
+    if ratio < floor:
+        print(f"::error::perf-ratio: http.serve_with_limits answers {ratio:.3f}x the requests a second hyper does "
+              f"at {conns} connection(s) (floor {floor:.2f}, {almide['rps']['median']:.0f} vs "
+              f"{hyper['rps']['median']:.0f}, recorded {baseline[key]:.3f}x). Before #5139 it read 0.4-0.6x: each "
+              "connection was passed through a new thread, the serving thread and a handler thread. Look at "
+              "whether HttpServerDesk (crates/almide-rt-core/src/http_server_core.rs) still does one connection "
+              "on one thread, and at the system calls of one request under strace. Do not lower the floor.")
+        failed = True
+        continue
+    print(f"perf-ratio: {key:20s} {ratio:.3f}x hyper's requests a second "
+          f"(floor {floor:.2f}, recorded {baseline[key]:.3f}x) ok")
+sys.exit(1 if failed else 0)
+PYHS
