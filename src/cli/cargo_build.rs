@@ -408,7 +408,9 @@ pub(super) fn cargo_build_generated_with_native(
     let written = std::fs::read_to_string(src_dir.join("main.rs"))
         .map_err(|e| format!("failed to read back {}: {}", src_dir.join("main.rs").display(), e))?;
 
-    let split = if release { release_split_for(rs_code) } else { None };
+    // A native module's `#[global_allocator]` (#5130) replaces the allocator
+    // as the program's own would: the split's printer must not be linked.
+    let split = if release && !inputs.sets_allocator() { release_split_for(rs_code) } else { None };
     let bin_path = run_cargo_build_and_locate_binary(project_dir, release, split)?;
     source_still_ours(&src_dir.join("main.rs"), &written)?;
     Ok(bin_path)
