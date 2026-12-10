@@ -107,6 +107,7 @@ pub struct LowerCtx<'a> {
     /// ([`almide_ir::escape_user_fn_name`]) — the entry program's, or a user
     /// module's (#3504); empty for the stdlib.
     escaped_fns: std::collections::HashSet<Sym>,
+    declaring_modules: HashMap<Sym, Option<String>>,
 }
 
 impl<'a> LowerCtx<'a> {
@@ -136,6 +137,7 @@ impl<'a> LowerCtx<'a> {
             bounded_counter: 0,
             abort_sites: Vec::new(),
             escaped_fns: std::collections::HashSet::new(),
+            declaring_modules: HashMap::new(),
         }
     }
 
