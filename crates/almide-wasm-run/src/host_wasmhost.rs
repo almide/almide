@@ -84,7 +84,7 @@ fn operands_from(c: &mut Cells<'_>) -> Result<(Vec<u8>, almide_wasmhost::Setting
     let dirs = (0..c.count()?)
         .map(|_| Ok(almide_wasmhost::Dir { host: c.text()?, guest: c.text()?, readonly: c.int()? != 0 }))
         .collect::<Result<Vec<_>, String>>()?;
-    let settings = almide_wasmhost::Settings::from_operands(args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms);
+    let settings = almide_wasmhost::Settings::from_operands(almide_wasmhost::Operands { args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms });
     Ok((wasm, settings))
 }
 
@@ -228,7 +228,15 @@ fn answer(kind: i64, c: &mut Cells<'_>) -> Result<almide_wasmhost::Answer, Strin
             let values = list(c)?;
             let keep = c.int()? != 0;
             let body = c.bytes()?.to_vec();
-            almide_wasmhost::Answer::Reply(almide_wasmhost::reply_of(k, number, message, &addresses, names.into_iter().zip(values).collect(), keep, body))
+            almide_wasmhost::Answer::Reply(almide_wasmhost::reply_of(almide_wasmhost::PolicyReply {
+                kind: k,
+                number,
+                message,
+                addresses: &addresses,
+                headers: names.into_iter().zip(values).collect(),
+                keep,
+                body,
+            }))
         }
         _ => almide_wasmhost::Answer::Noted,
     })

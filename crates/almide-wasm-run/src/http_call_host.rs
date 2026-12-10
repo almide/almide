@@ -184,7 +184,7 @@ pub(crate) fn open_to(calls: &Mutex<HttpCalls>, url: &str, frame: &[u8]) -> (i64
         }
         let (method, body, limits, headers) = parse_start_frame(rest)?;
         let (total_ms, idle_ms) = limits.ok_or_else(|| "malformed http call frame (no limits)".to_string())?;
-        core::http_call_spawn_to(&method, url, &body, headers, total_ms, idle_ms, &addresses)
+        core::http_call_spawn_to(&method, url, &body, headers, (total_ms, idle_ms), &addresses)
     })();
     match parsed {
         Ok(sh) => {
