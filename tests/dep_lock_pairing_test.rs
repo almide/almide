@@ -407,6 +407,42 @@ fn a_package_required_through_another_is_locked_and_held_to_its_entry() {
 }
 
 #[test]
+fn locked_accepts_its_own_lock_whatever_order_the_manifest_names_the_dependencies_in() {
+    if !tools_available() {
+        eprintln!("skipping: almide or git not available");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("almide-locked-order-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("mkdir");
+    let host = git_host::shared();
+    let url = |name: &str| format!("https://github.com/almide/{name}-{}", std::process::id());
+    for name in ["aorder", "zorder"] {
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n");
+        host.publish(&url(name), &root.join(name), &[("almide.toml", &manifest), ("src/mod.almd", "fn word() -> String = \"x\"\n")], &["v1.0.0"]);
+    }
+    for order in [["aorder", "zorder"], ["zorder", "aorder"]] {
+        let proj = root.join(format!("proj-{}", order[0]));
+        std::fs::create_dir_all(proj.join("src")).expect("mkdir");
+        std::fs::write(proj.join("src/main.almd"), "import aorder\nimport zorder\n\neffect fn main() -> Unit = println(aorder.word() + zorder.word())\n").expect("write entry");
+        let deps: String = order.iter().map(|name| format!("{name} = {{ git = \"{}\", tag = \"v1.0.0\" }}\n", url(name))).collect();
+        std::fs::write(
+            proj.join("almide.toml"),
+            format!("[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n[permissions]\nallow = [\"IO.stdout\"]\n"),
+        )
+        .expect("write manifest");
+        let (ok, text) = run_with(&proj, &home, false);
+        assert!(ok, "{order:?}, the run that writes the lock:\n{text}");
+        let written = std::fs::read(proj.join("almide.lock")).expect("read lock");
+        let (ok, text) = run_with(&proj, &home, true);
+        assert!(ok && text.contains("xx"), "{order:?}, --locked refused the lock the compiler had just written:\n{text}");
+        assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), written, "{order:?}, --locked rewrote the lock");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn update_advances_a_branch_required_through_another_package_and_leaves_its_tags() {
     if !tools_available() {
         eprintln!("skipping: almide or git not available");

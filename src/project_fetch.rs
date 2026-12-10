@@ -854,7 +854,7 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
     if !project.dependencies.is_empty() {
         if locked_mode {
             let would_write = resolved_lock_entries(&project.dependencies, &resolved, &fetched);
-            if !would_write.is_empty() && would_write != locked {
+            if !would_write.is_empty() && by_name(&would_write) != by_name(&locked) {
                 return Err("error: --locked: almide.lock does not match what the dependencies resolve to, and --locked writes no lock\n  \
                      hint: run the command without --locked to update almide.lock, review the diff, and commit it"
                     .to_string());
@@ -867,6 +867,12 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
     }
 
     Ok((fetched, resolved))
+}
+
+fn by_name(entries: &[LockedDep]) -> Vec<&LockedDep> {
+    let mut sorted: Vec<&LockedDep> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    sorted
 }
 
 static LOCKED_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

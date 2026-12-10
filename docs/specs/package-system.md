@@ -438,8 +438,9 @@ dependency included). It used to re-resolve silently.
 **`--locked`** on `build`, `run` and `test` refuses, before any network
 access, a direct git dependency that `almide.lock` does not name, refuses a
 resolution that would change the lock, and writes no lock. Use it in CI.
-(The lock records direct dependencies only; a transitive one is resolved by
-its ref, as before.)
+The entries are compared by name, so the order `almide.toml` or the walk names
+the dependencies in is not a change. A package required through another one is
+held to its entry too (§7).
 
 **The cache is keyed by content.** A package tree lives under
 `~/.almide/cache/trees/<sum>/`, named by its tree hash (§6.5), and the index
