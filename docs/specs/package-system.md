@@ -688,8 +688,9 @@ too), so two majors of one package, or a request and the version that raised
 it, are two lines. On a machine whose cache has never seen a package, every
 fetch is still the locked commit and tree: nothing in the graph is resolved
 by name from the host while the lock names it. A walked branch is pinned like
-a tag; `almide update <name>` advances a direct dependency, and deleting the
-lock re-resolves the rest.
+a tag. `almide update` advances every floating entry, those of packages reached
+through another one included; `almide update <name>` advances one, by its
+`almide.toml` name or its lock entry's name. A tag entry never moves (#5203).
 
 Under `--locked`, a walked git package with no entry is refused before it is
 fetched, naming the chain that requires it. An entry with no `sum` (a lock
