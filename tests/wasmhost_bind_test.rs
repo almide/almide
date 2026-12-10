@@ -277,7 +277,6 @@ fn guest(source: &str, wit: &[&str], world: &str, asked: u16, told: u16) -> Vec<
     let source = source.replace("COMMON", COMMON).replace("ADDRESS", ASKED).replace("ASKED", &asked.to_string()).replace("TOLD", &told.to_string());
     let mut module = wat::parse_str(&source).expect("the guest's WAT");
     let mut resolve = wit_parser::Resolve::default();
-    resolve.all_features = true;
     let mut package = None;
     for (i, text) in wit.iter().enumerate() {
         package = Some(resolve.push_str(format!("{i}.wit"), text).expect("the guest's WIT"));
