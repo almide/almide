@@ -51,7 +51,8 @@
 # crates/almide-types stdlib_info::targets. With no declaration it exists on
 # every target, and "both legs" above is native and wasm as written. A function
 # declared on fewer targets is inspected on exactly its declared ones
-# (`native`: the native leg; `embedded`: the wasm leg on Almide's host; `wasm`:
+# (`native`: the native leg; `linux`: the native leg on a Linux host;
+# `embedded`: the wasm leg on Almide's host; `wasm`:
 # the wasm leg as for every row), as a declared property of the function, and
 # its evidence names the declaration in its canonical spelling (`native`,
 # `native, embedded`):
@@ -68,7 +69,7 @@
 # Criterion 3 and the stamp, order and impl fields are as for every row; the
 # ceiling counts these rows as it counts every row and never rises. The
 # planned declarations are wasmhost.run and wasmhost.run_with (ADR-0043,
-# `native, embedded`) and the Linux first-process modules (#5140, #5141).
+# `native, embedded`) and the first-process module `linux` (ADR-0044, `linux`).
 # tests/stdlib_inspection_test.rs refuses a stamp of such a function whose
 # evidence names another set or reads weaker, and a target set in the evidence
 # of a function with no declaration.
@@ -17440,3 +17441,59 @@ complexity = "PASS (targets: native, embedded): call(n=body bytes, k=calls) mete
 alloc = "PASS (targets: native, embedded): call live=0"
 diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
+
+[[fn]]
+name = "linux.add_address"
+sig = "effect (interface: String, address: IpAddr, prefix: Int) -> Unit ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.add_address --order 1` on one to stamp it."
+
+[[fn]]
+name = "linux.interface_up"
+sig = "effect (interface: String) -> Unit ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.interface_up --order 1` on one to stamp it."
+
+[[fn]]
+name = "linux.mount"
+sig = "effect (m: Mount) -> Unit ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.mount --order 1` on one to stamp it."
+
+[[fn]]
+name = "linux.power_off"
+sig = "effect () -> Unit ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.power_off --order 1` on one to stamp it."
+
+[[fn]]
+name = "linux.set_default_route"
+sig = "effect (interface: String, gateway: IpAddr) -> Unit ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.set_default_route --order 1` on one to stamp it."
+
+[[fn]]
+name = "linux.since_boot_ns"
+sig = "effect () -> Int ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.since_boot_ns --order 1` on one to stamp it."
+
+[[fn]]
+name = "linux.start_workload"
+sig = "effect (program: String, args: List[String]) -> Int ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.start_workload --order 1` on one to stamp it."
+
+[[fn]]
+name = "linux.wait_workload"
+sig = "effect (timeout_ms: Int) -> Option[Int] ! String"
+class = "effect"
+status = "uninspected"
+blocked = "criterion 2 is counted on a Linux PMU host, and none was available when linux landed on its branch (#5140, #5141). Parity and the diamond pass on arm64 Linux (seed 1796951001, 12 programs); run `xtarget-fuzz inspect linux.wait_workload --order 1` on one to stamp it."
