@@ -70,8 +70,9 @@ pub(super) fn compile_native_tests(files: &[String], no_check: bool, scratch: &A
         let verdict = guard_worker_panic(
             // The per-file route's own error text: its diagnostics are printed.
             || crate::compile_driver::check_through_link(&file)
-                .map(|()| super::load_native_build_config(&file))
-                .map_err(|_| "compile failed".to_string()),
+                .map_err(|_| "compile failed".to_string())
+                .and_then(|ir| super::native_extern_gate::declared_off_this_host(ir.as_ref()))
+                .map(|()| super::load_native_build_config(&file)),
             Err,
         );
         (file, verdict)
