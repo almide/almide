@@ -268,6 +268,14 @@ Definition native_row_host_calls : list string :=
    "almide_rt_kv___begin";
    "almide_rt_kv___commit";
    "almide_rt_kv___scope";
+   "almide_rt_linux_start_workload";
+   "almide_rt_linux___os_wait_workload";
+   "almide_rt_linux_power_off";
+   "almide_rt_linux_since_boot_ns";
+   "almide_rt_linux___os_mount";
+   "almide_rt_linux_interface_up";
+   "almide_rt_linux___os_add_address";
+   "almide_rt_linux___os_set_default_route";
    "almide_rt_net___os_tcp_connect";
    "almide_rt_net___os_tcp_read";
    "almide_rt_net___os_tcp_write";
@@ -548,16 +556,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 51 (`almide_rt_datetime_now`)
-   through 124 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
+   through 132 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 51 77 124
+  check_native_calls_cert "||| 51 77 132
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 125) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 133) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 125
+  check_native_calls_cert "||| 133
 id" = false.
 Proof. reflexivity. Qed.
 

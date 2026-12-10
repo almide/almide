@@ -273,6 +273,48 @@ how = "host"
 ops = [11, 7]
 
 [[fn]]
+id = "linux.add_address"
+how = "construction"
+why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
+evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
+
+[[fn]]
+id = "linux.interface_up"
+how = "construction"
+why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
+evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
+
+[[fn]]
+id = "linux.mount"
+how = "construction"
+why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
+evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
+
+[[fn]]
+id = "linux.power_off"
+how = "construction"
+why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
+evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
+
+[[fn]]
+id = "linux.set_default_route"
+how = "construction"
+why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
+evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
+
+[[fn]]
+id = "linux.start_workload"
+how = "construction"
+why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
+evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
+
+[[fn]]
+id = "linux.wait_workload"
+how = "construction"
+why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
+evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
+
+[[fn]]
 id = "map.group_by"
 how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"

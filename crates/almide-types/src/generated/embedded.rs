@@ -16370,6 +16370,124 @@ effect fn __kv_scope_impl(unused: String, unused2: String) -> Result[String, Str
   unused2,
 )
 "#;
+pub const SRC_LINUX: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import net
+
+/// What to mount and where, in mount(8)'s words: source is a device or, for a kernel file system, a name; data is the file system's own options ("mode=0755").
+type Mount = { source: String, target: String, fstype: String, nosuid: Bool = false, nodev: Bool = false, noexec: Bool = false, readonly: Bool = false, data: String = "" }
+
+/// Starts program with args as this process's workload and returns its pid at once. From here until wait_workload answers its exit code, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2 and SIGTERM sent to this process are kept for the workload (one this process ignores stays ignored), and this process is the one a process whose parent ended is handed to, as process 1 always is. The workload has this process's terminal, environment and directory. err when the program cannot start, with the signals as they were, or when a workload is already running.
+@ordered
+@targets(linux)
+@intrinsic("almide_rt_linux_start_workload")
+@spawns_process(program)
+@category("Proc", "System")
+effect fn start_workload(program: String, args: List[String]) -> Result[Int, String] = _
+
+/// Passes the kept signals on to the workload and waits for every child that ends, for at most timeout_ms (0: until the workload ends). some(code) when the workload has ended, its exit code or 128 and the signal that ended it, as a shell reports it; none when the time is up first, and the next call goes on. Any other child of this process is waited for too, so a process.start child's outcome is not read beside it.
+@ordered
+@targets(linux)
+effect fn wait_workload(timeout_ms: Int) -> Result[Int?, String] = match __os_wait_workload(timeout_ms) {
+  ok(code) => ok(if code < 0 then none else some(code)),
+  err(e) => err(e),
+}
+
+/// Writes every file system's data to its disk and powers the machine off. Only process 1 may: from any other process it is an err. In a container or another pid namespace it ends that namespace and not the machine.
+@ordered
+@targets(linux)
+@intrinsic("almide_rt_linux_power_off")
+effect fn power_off() -> Result[Unit, String] = _
+
+/// Nanoseconds since the kernel started, the time it was suspended included.
+@targets(linux)
+@intrinsic("almide_rt_linux_since_boot_ns")
+@category("Time")
+effect fn since_boot_ns() -> Int = _
+
+/// Mounts m.source on the directory m.target.
+@ordered
+@targets(linux)
+effect fn mount(m: Mount) -> Result[Unit, String] = __os_mount(
+  m.source,
+  m.target,
+  m.fstype,
+  __mount_flags(m),
+  m.data,
+)
+
+/// Brings the network interface up. The loopback interface "lo" gets 127.0.0.1 with it.
+@ordered
+@targets(linux)
+@intrinsic("almide_rt_linux_interface_up")
+effect fn interface_up(interface: String) -> Result[Unit, String] = _
+
+/// Gives the interface the address, in a network of prefix bits (24 is the netmask 255.255.255.0). An address it already has is ok.
+@ordered
+@targets(linux)
+effect fn add_address(interface: String, address: net.IpAddr, prefix: Int) -> Result[Unit, String] = __os_add_address(
+  interface,
+  net.ip_to_string(address),
+  prefix,
+)
+
+/// Sends what has no route of its own through gateway, reached on the interface. A default route of the same metric is replaced.
+@ordered
+@targets(linux)
+effect fn set_default_route(interface: String, gateway: net.IpAddr) -> Result[Unit, String] = __os_set_default_route(
+  interface,
+  net.ip_to_string(gateway),
+)
+
+
+local fn __mount_flags(m: Mount) -> Int = (if m.readonly then 1 else 0) + (if m.nosuid then 2 else 0) + (if m.nodev then 4 else 0) + (if m.noexec then 8 else 0)
+
+@ordered
+@intrinsic("almide_rt_linux___os_wait_workload")
+local effect fn __os_wait_workload(timeout_ms: Int) -> Result[Int, String] = _
+
+@ordered
+@intrinsic("almide_rt_linux___os_mount")
+local effect fn __os_mount(source: String, target: String, fstype: String, flags: Int, data: String) -> Result[Unit, String] = _
+
+@ordered
+@intrinsic("almide_rt_linux___os_add_address")
+local effect fn __os_add_address(interface: String, address: String, prefix: Int) -> Result[Unit, String] = _
+
+@ordered
+@intrinsic("almide_rt_linux___os_set_default_route")
+local effect fn __os_set_default_route(interface: String, gateway: String) -> Result[Unit, String] = _
+"#;
 pub const SRC_LIST: &str = r#"
 
 
@@ -49223,6 +49341,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "json_path" => Some(SRC_JSON_PATH),
         "kv" => Some(SRC_KV),
         "kv_wasm" => Some(SRC_KV_WASM),
+        "linux" => Some(SRC_LINUX),
         "list" => Some(SRC_LIST),
         "list_anyall" => Some(SRC_LIST_ANYALL),
         "list_chunk" => Some(SRC_LIST_CHUNK),
