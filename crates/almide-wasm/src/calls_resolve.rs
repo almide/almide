@@ -4,8 +4,6 @@
 use crate::emitter::Emitter;
 use crate::*;
 
-use super::{VERIFIED, VERIFIED_SUM_BUILDERS};
-
 impl Emitter<'_> {
     /// The table entry a Named call to `name` lowers to — the one
     /// resolution `lower_call_at` uses, shared with the Assign release rule
@@ -55,19 +53,8 @@ impl Emitter<'_> {
     /// implementation index.
     pub(crate) fn resolve_qualified(&self, key: &str) -> Option<usize> {
         self.table.by_name.get(key).copied().or_else(|| {
-            let impl_fn = almide_types::self_host_registry::self_host_runtime()
-                .iter()
-                .flat_map(|(_, maps)| maps.iter())
-                .find(|(_, surface)| *surface == key)
-                .map(|(impl_fn, _)| *impl_fn)?;
-            // The local tiers first, then the audited families (whitelist.rs).
-            let exempt = if VERIFIED.contains(&impl_fn) {
-                false
-            } else if VERIFIED_SUM_BUILDERS.contains(&impl_fn) {
-                true
-            } else {
-                crate::whitelist::tier_of(impl_fn)?
-            };
+            let impl_fn = crate::whitelist::impl_of_surface(key)?;
+            let exempt = crate::whitelist::tier_of(impl_fn)?;
             let i = self.table.impl_index.get(impl_fn).copied()?;
             // LAYOUT BOUNDARY: self-host impls encode the INCUMBENT's
             // block layout. Scalars, strings and List[scalar] match our
