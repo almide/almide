@@ -307,16 +307,18 @@ mod almide_fs_beneath_sys {
     }
 
     fn set_errno(v: CInt) {
-        // SAFETY: the thread's own errno cell, which the C library keeps
-        // alive for the thread's life.
-        #[cfg(target_os = "linux")]
+        // SAFETY: the thread's own errno cell (glibc / musl's
+        // __errno_location, macOS's __error), which the C library keeps alive
+        // for the thread's life.
         unsafe {
-            *__errno_location() = v;
-        }
-        // SAFETY: as above.
-        #[cfg(target_os = "macos")]
-        unsafe {
-            *__error() = v;
+            #[cfg(target_os = "linux")]
+            {
+                *__errno_location() = v;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                *__error() = v;
+            }
         }
     }
 
