@@ -187,6 +187,8 @@ NAMED_CANDIDATES = {
     "Deque": ["deque.from_list([1, 2])"], "Heap": ["heap.from_list([1, 2])"],
     "BigInt": ['match bigint.parse("12") { ok(b) => b, err(e) => panic(e) }'],
     "Regex": ['regex.new("a")'],
+    "IpAddr": ['match net.parse_ip("10.0.0.1") { ok(a) => a, err(e) => panic(e) }'],
+    "IpRange": ['match net.parse_range("10.0.0.0/8") { ok(r) => r, err(e) => panic(e) }'],
 }
 
 
