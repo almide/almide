@@ -349,9 +349,10 @@ fn native_calls_examples() {
             ("||| 29\nid", true),
             ("||| 30 31\nid", true),
             ("||| 32 33 34 35 36 37\nid", true),
-            ("||| 38 43 49\nid", true),
-            ("||| 50 76 122\nid", true),
-            ("||| 123\nid", false),
+            ("||| 38\nid", true),
+            ("||| 39 44 50\nid", true),
+            ("||| 51 77 123\nid", true),
+            ("||| 124\nid", false),
         ],
     );
 }

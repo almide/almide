@@ -149,6 +149,8 @@ op_families! {
     /// fs.append_bytes: op 16's true append under its own call name
     /// ([`FS_APPEND_BYTES_CALL`], #4382).
     FS_APPEND_BYTES = 66..=66 => OpCaps::All(&[FS_WRITE]);
+    /// fs.append_text_synced (#5132): op 16's append, then a data sync.
+    FS_APPEND_SYNCED = 164..=164 => OpCaps::All(&[FS_WRITE]);
     /// http.serve's bind / next / reply (#2650).
     SERVE = 70..=72 => OpCaps::All(&[NET]);
     /// The raw stderr append (#2769).

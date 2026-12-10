@@ -429,6 +429,18 @@ pub fn almide_rt_fs_append(path: &str, content: &str) -> Result<(), AlmideString
 pub fn almide_rt_fs_append_bytes(path: &str, data: &AlmideList<u8>) -> Result<(), AlmideString> {
     almide_rt_fs_append_with("fs.append_bytes", path, data)
 }
+// `fs.append_text_synced` (#5132): the same append, then fdatasync, so the
+// text is on disk when this returns ok.
+pub fn almide_rt_fs_append_synced(path: &str, content: &str) -> Result<(), AlmideString> {
+    let __almide_r: Result<(), String> = (|| {
+        use std::io::Write;
+        let call = "fs.append_text_synced";
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(path).map_err(|e| io_err(call, &fs_q(path), e))?;
+        f.write_all(content.as_bytes()).map_err(|e| io_err(call, &fs_q(path), e))?;
+        f.sync_data().map_err(|e| io_err(call, &fs_q(path), e))
+    })();
+    __almide_r.map_err(Into::into)
+}
 fn almide_rt_fs_append_with(call: &'static str, path: &str, data: &[u8]) -> Result<(), AlmideString> {
     let __almide_r: Result<(), String> = (|| {
         use std::io::Write;

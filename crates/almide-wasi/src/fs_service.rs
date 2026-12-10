@@ -74,6 +74,8 @@ pub const FS_SERVICE_OPS: &[(i32, &str, i32)] = &[
     // 66: fs.append_bytes, op 16's append (fdflags APPEND) under its own
     // name (#4382).
     (66, "op_append", 66),
+    // 164: fs.append_text_synced, op 16's append then fd_datasync (#5132).
+    (164, "op_append_synced", 164),
     // 120..=125: the rooted family by descriptor (#4084) — a walk from the
     // root that follows no symlink, then the plain call's body.
     (120, "op_root_read", 120),
@@ -125,6 +127,7 @@ const FS_OP_NAMES: &[(i32, &str)] = &[
     (62, "fs.fold_lines_chunked"),
     (63, "fs.read_bytes"),
     (64, "fs.read_bytes_if_exists"),
+    (164, "fs.append_text_synced"),
     // 120..=125: the rooted family's descriptor ops (#4084), each under the
     // PLAIN call whose answer it gives on `<root>/<segments>` (123, exists,
     // answers no io error, so it needs no name).
