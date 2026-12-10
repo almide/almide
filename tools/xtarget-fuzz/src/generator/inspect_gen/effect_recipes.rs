@@ -77,6 +77,8 @@ pub(super) const EFFECT_RECIPES: &[Recipe] = &[
     // 3.021e7, exactly 9.5e3 + 5.4e3 per slice per call). Aligned, the series
     // is the per-slice (per-byte) cost.
     Recipe { func: "fs.append_text", size: "content", args: &[("path", "\"out.txt\""), ("content", "string.repeat(\"aé\\n\", {n} * 4096 / 5000)")] },
+    // The synced append (#5132): append_text's call, then a data sync.
+    Recipe { func: "fs.append_text_synced", size: "content", args: &[("path", "\"out.txt\""), ("content", "string.repeat(\"aé\\n\", {n} * 4096 / 5000)")] },
     Recipe {
         func: "fs.append_bytes",
         size: "data",
@@ -377,7 +379,7 @@ pub fn max_k(func: &str, effect: bool) -> Option<u64> {
         // run-to-run jitter and the marginal read 0 at three of five sizes.
         Some(("http", _)) if effect => Some(256),
         // Each append grows the one file: 2k calls of n bytes at 16n.
-        Some(("fs", "append_text" | "append_bytes")) => Some(256),
+        Some(("fs", "append_text" | "append_bytes" | "append_text_synced")) => Some(256),
         _ => None,
     }
 }
