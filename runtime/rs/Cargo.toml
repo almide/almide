@@ -23,8 +23,8 @@ almide-kernel = { path = "../../crates/almide-kernel" }
 # wasmhost (ADR-0043): the engine a program runs a guest on, as
 # crates/almide-codegen/src/runtime_crates.rs WASMHOST_CRATES spells it.
 wasmtime = { version = "51.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }
-wasmtime-wasi = { version = "51.0.0", default-features = false, features = ["p1", "p2", "p3"] }
-wasmtime-wasi-http = { version = "51.0.0", default-features = false, features = ["p2", "p3", "component-model-async"] }
+wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2", "p3"] }
+wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "macros", "sync"] }
 http = "1"
 http-body-util = "0.1"
