@@ -31,7 +31,8 @@ enum HostLeaf {
     ServeNext,
     ServeReply,
     ServeRun,
-    CallOpen,
+    /// Open a call: op 53 (`http.start`) or 165 (`http.start_to`, #5134).
+    CallOpen(i32),
     /// A `__http_call_*` op on the handle's id.
     CallId(i32),
     /// A net / udp / unix / shm leaf (net_call.rs).
@@ -57,7 +58,8 @@ fn host_leaf(name: &str) -> Option<HostLeaf> {
         "__http_serve_reply" => ServeReply,
         "__http_serve_run" => ServeRun,
         // The http call handle's leaves (#2633).
-        "__http_call_open" => CallOpen,
+        "__http_call_open" => CallOpen(OP_HTTP_CALL_OPEN),
+        "__http_call_open_to" => CallOpen(*crate::host_ops::HTTP_CALL_TO.start()),
         "__http_call_state" => CallId(OP_HTTP_CALL_STATE),
         "__http_call_wait_raw" | "__http_call_result_raw" => CallId(OP_HTTP_CALL_WAIT),
         "__http_call_read_raw" => CallId(OP_HTTP_CALL_READ),
@@ -185,7 +187,7 @@ impl Emitter<'_> {
                 self.release_serve_step_result()?;
                 self.fs_result_unit()?
             }
-            (HostLeaf::CallOpen, _) => self.lower_http_call_open(args)?,
+            (HostLeaf::CallOpen(op), _) => self.lower_http_call_open(args, op)?,
             (HostLeaf::CallId(op), [c]) => {
                 self.http_call_id_op(c, op)?;
                 if op == OP_HTTP_CALL_WAIT { self.fs_result_string_list()? } else { self.fs_result_string()? }
@@ -271,7 +273,7 @@ impl Emitter<'_> {
     /// `__http_call_open(url, frame) -> Result[HttpCall, String]`: status 1
     /// is err(message); otherwise the len half IS the call id, stored into
     /// a fresh `HttpCall` block wrapped in ok.
-    fn lower_http_call_open(&mut self, args: &[IrExpr]) -> Result<SliceTy, EmitError> {
+    fn lower_http_call_open(&mut self, args: &[IrExpr], op: i32) -> Result<SliceTy, EmitError> {
         let [url, frame] = args else { return unsup("http-call-open-arity") };
         let (t, off) = self.http_call_ty()?;
         let SliceTy::Named(ti) = t else { return unsup("http-call-ty") };
@@ -284,7 +286,7 @@ impl Emitter<'_> {
         let _ = self.dec_fn_of(t);
         // The start frame is Bytes: its body cell is the request's exact
         // bytes (#4744).
-        self.fs_call_two((url, STR), (frame, crate::bytes::BYTES), OP_HTTP_CALL_OPEN)?;
+        self.fs_call_two((url, STR), (frame, crate::bytes::BYTES), op)?;
         let hret = self.hold_i64()?;
         let hb = self.hold_i32()?;
         let mut i = self.f.instructions();

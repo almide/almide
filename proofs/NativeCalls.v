@@ -248,6 +248,7 @@ Definition native_row_host_calls : list string :=
    "almide_http_get_response";
    "almide_http_request_response";
    "almide_rt_http___call_start";
+   "almide_rt_http___call_start_to";
    "almide_http_call_poll";
    "almide_http_call_read_new";
    "almide_http_call_wait";
@@ -547,16 +548,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 51 (`almide_rt_datetime_now`)
-   through 123 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
+   through 124 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 51 77 123
+  check_native_calls_cert "||| 51 77 124
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 124) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 125) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 124
+  check_native_calls_cert "||| 125
 id" = false.
 Proof. reflexivity. Qed.
 

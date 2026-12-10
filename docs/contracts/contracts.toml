@@ -6565,3 +6565,13 @@ status    = "active"
 evidence  = [
   { path = "spec/stdlib/fs_append_synced_test.almd", class = "fixture" },
 ]
+[[contract]]
+id        = "C-492"
+spec      = "ALS-R5"
+title     = "http.start_to connects only to the IP addresses it is given, in order, while the URL's host stays the TLS server name and the Host field"
+statement = "ALS-R5 (almide/almide#5134): `http.start_to(req, limits, addresses)` starts the call `http.start(req, limits)` would, but connects only to `addresses`, IP literals tried in order: the URL's host is never looked up and no proxy is used, while that host stays the TLS server name and the `Host` field. An empty list is the err `http.start_to: no address to connect to`; an entry that is not an IP address is the err `http.start_to: <quoted entry> is not an IP address`, both before anything is sent. It is declared `@targets(native, embedded)`: native and `almide run --target wasm` run it, and a stock `--target wasm` build refuses it at check time with E081. Evidence: spec/stdlib/http_start_to_test.almd on native and on the embedded host."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/http_start_to_test.almd", class = "fixture" },
+]

@@ -1061,6 +1061,9 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
             // op 53 = open an http call (#2633): url in a, the start frame in b.
             let (ret, buf) = if op == 53 {
                 crate::http_call_host::open(&caller.data().calls.clone(), &a, &b)
+            } else if almide_wasm::host_ops::HTTP_CALL_TO.contains(&op) {
+                // op 165 = http.start_to (#5134): op 53 to given addresses.
+                crate::http_call_host::open_to(&caller.data().calls.clone(), &a, &b)
             } else {
                 // `[permissions] fs` (#4022): a path outside the granted roots is
                 // refused before the host touches it, with native's bytes.

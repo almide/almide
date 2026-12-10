@@ -191,6 +191,11 @@ op_families! {
     /// them as the private `almide:wasmhost/run` import, which a stock runtime
     /// refuses at load.
     WASMHOST = 158..=161 => OpCaps::PerOp(wasmhost_caps);
+    /// `http.start_to` (#5134): op 53's open, connecting only to the
+    /// addresses the frame leads with. The embedded host serves it with
+    /// native's call core; no stock artifact carries it (the function is
+    /// declared `@targets(native, embedded)`: wasi:http picks its own address).
+    HTTP_CALL_TO = 165..=165 => OpCaps::All(&[NET]);
     /// The subprocess ops a text operand cannot carry (#5129, #5128):
     /// `process.output_bytes` (162, Bytes in and out) and
     /// `process.spawn_detached` (163, which also opens its log for append).
