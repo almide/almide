@@ -123,7 +123,7 @@ almide run hello.almd --target wasm   # 同じバイト列を wasmtime で
 - **直し方を名指しする診断** —— どのエラーも位置と文脈を持ち、直し方がわかっているものには具体的な修正がつく（[コード一覧](./docs/diagnostics/)）
 - **明示的な effect** —— `effect fn` と `expr!` による伝播。裸の可謬呼び出しはエラーで、黙って進むことはない（[チートシート](./docs/CHEATSHEET.md)）
 - **型** —— ジェネリクス、レコード、網羅的な `match` つきの variant、双方向型推論、`Codec` の自動導出（[仕様](./docs/SPEC.md)）
-- **注釈のいらないメモリ管理** —— Perceus 式の所有権推論。GC もライフタイムもない（[メモリ安全性](./docs/design/MEMORY-SAFETY.md)）
+- **注釈のいらないメモリ管理** —— Perceus 式の所有権推論。GC もライフタイムもない（[メモリ安全性](./docs/design/MEMORY-SAFETY.ja.md)）
 - **Fan** —— 構造化並行性。ネイティブではスレッドで、wasm でも同じ出力順で動く（[ADR-0024](./docs/adr/0024-fan-effect-callbacks-run-concurrently-as-if-sequential.md)）
 - **標準ライブラリ** —— 自己ホストの `.almd` モジュール。公開関数はどれも両ターゲットで検品済み（[リファレンス](./docs/stdlib/)）
 - **組み込みのツール** —— `almide test`、`almide fmt`、`almide check`、ダイヤモンド依存を解決するモジュール（[仕組み](./docs/how-it-works.md)）
