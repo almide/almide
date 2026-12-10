@@ -35,12 +35,27 @@ test "parse_range reads IPv4 and IPv6 ranges and writes them back" {
 test "parse_range refuses what is not a range" {
   assert_eq(text("10.0.0.0"), "net.parse_range: no prefix length: \"10.0.0.0\"")
   assert_eq(text("10.0.0/8"), "net.parse_range: not an IP address: \"10.0.0/8\"")
-  assert_eq(text("10.0.0.0/33"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/33\"")
+  assert_eq(
+    text("10.0.0.0/33"),
+    "net.parse_range: not a prefix length for this address: \"10.0.0.0/33\"",
+  )
   assert_eq(text("::/129"), "net.parse_range: not a prefix length for this address: \"::/129\"")
-  assert_eq(text("10.0.0.0/08"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/08\"")
-  assert_eq(text("10.0.0.0/"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/\"")
-  assert_eq(text("10.0.0.0/-1"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/-1\"")
-  assert_eq(text("10.0.0.0/8/8"), "net.parse_range: not a prefix length for this address: \"10.0.0.0/8/8\"")
+  assert_eq(
+    text("10.0.0.0/08"),
+    "net.parse_range: not a prefix length for this address: \"10.0.0.0/08\"",
+  )
+  assert_eq(
+    text("10.0.0.0/"),
+    "net.parse_range: not a prefix length for this address: \"10.0.0.0/\"",
+  )
+  assert_eq(
+    text("10.0.0.0/-1"),
+    "net.parse_range: not a prefix length for this address: \"10.0.0.0/-1\"",
+  )
+  assert_eq(
+    text("10.0.0.0/8/8"),
+    "net.parse_range: not a prefix length for this address: \"10.0.0.0/8/8\"",
+  )
   assert_eq(text("10.0.0.1/8"), "net.parse_range: bits set after the prefix: \"10.0.0.1/8\"")
   assert_eq(text("fc00::1/7"), "net.parse_range: bits set after the prefix: \"fc00::1/7\"")
 }
