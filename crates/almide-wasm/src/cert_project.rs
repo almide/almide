@@ -90,6 +90,9 @@ pub mod cap {
     pub const KV: u32 = 13;
     /// Running a `wasmhost` guest (op 158, ADR-0043). `almide_mir::Capability::Wasm` has this id.
     pub const WASM: u32 = 14;
+    /// Changing the system the program runs on (`linux.mount`, ADR-0044). No wasm operation reaches
+    /// it; a manifest that grants it reads the same here as in `almide_mir::Capability::System`.
+    pub const SYSTEM: u32 = 15;
 }
 
 /// A host operation the projector cannot name: no function declares it, so a declared
@@ -471,6 +474,7 @@ pub fn manifest_bound(allow: &[String]) -> BTreeSet<u32> {
             Effect::NetFetch | Effect::NetListen => Some(NET),
             Effect::Kv => Some(KV),
             Effect::Wasm => Some(WASM),
+            Effect::System => Some(SYSTEM),
             Effect::Fan | Effect::Abort => None,
         })
         .collect()
@@ -774,27 +778,3 @@ fn reach(direct: &[BTreeSet<u32>], callees: &[BTreeSet<usize>], start: usize) ->
 #[cfg(test)]
 #[path = "cert_project_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-mod manifest_bound_tests {
-    use super::cap::*;
-    use super::manifest_bound;
-
-    fn of(names: &[&str]) -> Vec<u32> {
-        manifest_bound(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).into_iter().collect()
-    }
-
-    /// The structural projection grants what the MIR producer grants: `IO`
-    /// is the console, the files are `FS`, a leaf grants itself.
-    #[test]
-    fn the_manifest_bound_reads_the_grants_as_the_effect_system_does() {
-        assert!(!of(&["IO"]).contains(&FS_READ), "IO no longer grants the file system");
-        assert!(of(&["FS"]).contains(&FS_READ) && of(&["FS"]).contains(&FS_WRITE));
-        assert_eq!(of(&["FS.read"]), vec![FS_READ]);
-        assert_eq!(of(&["Env.read"]), vec![ENV]);
-        assert_eq!((of(&["Env.write"]), of(&["IO.stderr"])), (vec![ENV], vec![STDOUT]));
-        assert_eq!(of(&["Proc"]), vec![PROC]);
-        assert!(!of(&["Env"]).contains(&PROC), "Env does not grant processes");
-        assert!(of(&["Nonsense"]).is_empty());
-    }
-}

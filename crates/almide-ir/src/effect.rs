@@ -27,6 +27,11 @@ pub enum Effect {
     /// parent, as `Proc` is: a guest reaches what its program opens to it, so
     /// no other grant implies it.
     Wasm,
+    /// Changing the system the program runs on with `linux` (ADR-0044): its
+    /// mounts, its network interfaces, its power, and being the process its
+    /// orphans and signals go to. A leaf with no parent: a mount hides files
+    /// no `FS` place names, so no other grant implies it.
+    System,
 }
 
 impl std::fmt::Display for Effect {
@@ -51,11 +56,12 @@ impl Effect {
     /// A foreign body is opaque to inference and no bound can be declared on
     /// it yet (ADR-0027 §5), so `[permissions].allow` passes it only when it
     /// grants every leaf.
-    pub const ALL: [Effect; 16] = [
+    pub const ALL: [Effect; 17] = [
         Effect::FsRead, Effect::FsWrite, Effect::NetFetch, Effect::NetListen,
         Effect::IoStdin, Effect::IoStdout, Effect::IoStderr, Effect::EnvRead,
         Effect::EnvWrite, Effect::Proc, Effect::Time, Effect::Rand, Effect::Fan,
         Effect::Abort, Effect::Kv, Effect::Wasm,
+        Effect::System,
     ];
 
     /// The leaf's name as `[permissions].allow`, `--effects` and diagnostics
@@ -79,6 +85,7 @@ impl Effect {
             Effect::Abort => "Abort",
             Effect::Kv => "KV",
             Effect::Wasm => "Wasm",
+            Effect::System => "System",
         }
     }
 
