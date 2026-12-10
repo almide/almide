@@ -191,10 +191,6 @@ mod almide_fs_beneath_sys {
         /// An entry to take the metadata of: read-only and non-blocking (a
         /// FIFO answers at once), whatever its type.
         Meta,
-        /// The entry itself, a symlink included, named without opening it for
-        /// I/O: no permission on it is needed, and fstat describes it.
-        #[cfg(target_os = "linux")]
-        Entry,
     }
 
     fn open_flags(how: Open) -> CInt {
@@ -206,20 +202,23 @@ mod almide_fs_beneath_sys {
             Open::CreateNew => base | flags::O_WRONLY | flags::O_CREAT | flags::O_EXCL,
             Open::Append => base | flags::O_WRONLY | flags::O_CREAT | flags::O_APPEND,
             Open::Meta => base | flags::O_NONBLOCK,
-            #[cfg(target_os = "linux")]
-            Open::Entry => base | flags::O_PATH,
         }
     }
 
     /// `name` (one path segment) under `dir`, opened as `how` says; a symlink
     /// at `name` fails (ELOOP, or ENOTDIR for a directory open).
     pub fn open_at(dir: &Handle, name: &str, how: Open) -> std::io::Result<std::os::fd::OwnedFd> {
-        let c = cname(name)?;
         let mode: CInt = if matches!(how, Open::CreateNew) { 0o600 } else { 0o666 };
+        open_with(dir, name, open_flags(how), mode)
+    }
+
+    /// The module's one openat. Private: what may be opened, and how, is what
+    /// [`Open`] and `meta_at` say.
+    fn open_with(dir: &Handle, name: &str, how: CInt, mode: CInt) -> std::io::Result<std::os::fd::OwnedFd> {
+        let c = cname(name)?;
         // SAFETY: `c` is a NUL-terminated string alive for the call and `dir`
         // is borrowed from a held OwnedFd; the mode is read only with O_CREAT.
-        let fd = unsafe { openat(raw(dir), c.as_ptr(), open_flags(how), mode) };
-        owned(fd)
+        owned(unsafe { openat(raw(dir), c.as_ptr(), how, mode) })
     }
 
     /// Whether `name` under `dir` is itself a symlink: `Ok(true)` when it is,
@@ -333,7 +332,9 @@ mod almide_fs_beneath_sys {
     /// and its fstat. macOS: fstatat(AT_SYMLINK_NOFOLLOW) on `dir`.
     #[cfg(target_os = "linux")]
     pub fn meta_at(dir: &Handle, name: &str) -> std::io::Result<super::FsScopedMeta> {
-        std::fs::File::from(open_at(dir, name, Open::Entry)?).metadata().map(super::FsScopedMeta::from)
+        // No O_CREAT, so no mode is read.
+        let how = flags::O_PATH | flags::O_NOFOLLOW | flags::O_CLOEXEC | flags::O_LARGEFILE;
+        std::fs::File::from(open_with(dir, name, how, 0)?).metadata().map(super::FsScopedMeta::from)
     }
 
     #[cfg(target_os = "macos")]
