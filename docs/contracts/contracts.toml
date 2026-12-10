@@ -6587,3 +6587,13 @@ evidence  = [
   { path = "tests/wasmhost_bind_test.rs", name = "a_bind_the_policy_moves_is_made_there_and_the_guest_is_told_its_own_address", class = "fixture" },
   { path = "tests/wasmhost_bind_test.rs", name = "a_bind_the_policy_denies_or_moves_nowhere_is_refused", class = "fixture" },
 ]
+[[contract]]
+id        = "C-496"
+spec      = "ALS-R27"
+title     = "GuestForward.replace puts something else in place of each value in a forwarded response's headers and streamed body before the guest or the sent hook sees it"
+statement = "ALS-R27 (almide/almide#5199): `GuestForward.replace` lists (value, replacement) pairs of Bytes. Every occurrence of a value in the header values, the body and the trailers of the response to the forwarded request is replaced before the guest reads it and before `GuestPolicy.sent` is told of it, wherever the body is cut as it arrives; of values that begin at one place the longest is replaced, what was put there is not read again, and an empty value is ignored. A header whose name holds a value is left out, and so is `content-length` of a response with a body when a replacement differs in length from its value. With a pair that has a value, the request is sent with `accept-encoding: identity`, and a response whose body carries another `content-encoding` fails for the guest and reaches `sent` as `NotSent`. It is the same on native and on the embedded host. Evidence: tests/wasmhost_replace_test.rs echoes the real value in a header and in a body cut at every place in it, kept and streamed, to 0.2 and 0.3 guests on both."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/wasmhost_replace_test.rs", name = "values_in_a_forwarded_response_are_replaced_before_the_guest_or_the_record_sees_them", class = "fixture" },
+]

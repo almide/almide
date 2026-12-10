@@ -1136,4 +1136,14 @@ ok で返す。
 （接続の前の暗黙の bind、listen、接続、送受信）に `BindAt` で答えたときは、
 どれも拒む。
 
-テスト: `tests/wasmhost_bind_test.rs`（native と組み込みのホスト、WASI 0.2 と 0.3 のゲスト）。Contracts: C-495。
+**応答の置き換え**: `GuestForward.replace` は（値、置き換え）の組の列である。
+送った要求の応答の、ヘッダの値、本文、トレーラに現れる値は、ゲストにも
+`GuestPolicy.sent` にも、置き換えたあとのものだけが届く。本文がどこで区切れて
+届いても同じである。同じ場所から始まる値が 2 つ以上あれば、いちばん長いものを
+置き換える。置き換えて書いた部分は読み直さない。空の値は無視する。名前が値を
+含むヘッダは落とす。値と長さの違う置き換えがあるとき、本文のある応答からは
+`content-length` を落とす。`replace` が（空の値を除いて）空でないとき、要求の
+`accept-encoding` は `identity` になり、それでも `content-encoding` の付いた
+本文が返れば、ゲストの要求は失敗し、`sent` は `NotSent` を受け取る。
+
+テスト: `tests/wasmhost_bind_test.rs`、`tests/wasmhost_replace_test.rs`（どちらも native と組み込みのホスト、WASI 0.2 と 0.3 のゲスト）。Contracts: C-495、C-496。

@@ -143,7 +143,7 @@
 | [ALS-R22](./runtime.md#als-r22-permissions-を書かないプロジェクト) | `[permissions]` を書かないプロジェクト | C-484 |
 | [ALS-R23](./runtime.md#als-r23-許可は届くものとちょうど同じ) | 許可は届くものとちょうど同じ | C-485 |
 | [ALS-R24](./runtime.md#als-r24-ネイティブだけのプロセス操作) | ネイティブだけのプロセス操作 | C-490 |
-| [ALS-R27](./runtime.md#als-r27-wasmhost-のゲストの通信) | wasmhost のゲストの通信 | C-495 |
+| [ALS-R27](./runtime.md#als-r27-wasmhost-のゲストの通信) | wasmhost のゲストの通信 | C-495, C-496 |
 
 ## semantics.md — 15 section(s)
 

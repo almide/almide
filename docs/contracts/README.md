@@ -529,4 +529,5 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-491 | fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg | 0.72.0 | active | fixture | 0 |
 | C-492 | http.start_to connects only to the IP addresses it is given, in order, while the URL's host stays the TLS server name and the Host field | 0.72.0 | active | fixture | 0 |
 | C-495 | a wasmhost policy can make a guest's bind at another address: nothing is opened where the guest asked, and the guest is told the address it asked for | 0.72.0 | active | fixture | 0 |
+| C-496 | GuestForward.replace puts something else in place of each value in a forwarded response's headers and streamed body before the guest or the sent hook sees it | 0.72.0 | active | fixture | 0 |
 
