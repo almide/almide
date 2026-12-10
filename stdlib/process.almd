@@ -143,7 +143,14 @@ effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[Proc
 @ordered
 @targets(native, embedded)
 @category("Proc", "FS.write")
-effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(log, c.cmd, c.args, c.dir, c.stdin, c.timeout_ms)
+effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(
+  log,
+  c.cmd,
+  c.args,
+  c.dir,
+  c.stdin,
+  c.timeout_ms,
+)
 
 /// The path of the executable file this program runs from.
 @targets(native)

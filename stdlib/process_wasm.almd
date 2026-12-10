@@ -181,7 +181,10 @@ local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
 effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
   let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
   let n = bytes.get_i64_le(f, 16) ?? 0
-  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(f, 8) ?? 0) != 0))
+  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(
+    f,
+    8,
+  ) ?? 0) != 0))
 }
 
 @implements("process.__os_spawn_detached")

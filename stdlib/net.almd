@@ -144,7 +144,16 @@ fn parse_range(s: String) -> Result[IpRange, String] = match string.split_once(s
 fn range_holds(r: IpRange, ip: IpAddr) -> Bool = {
   let it = match (r.addr, ip) {
     (V4(_, _, _, _), V6(_)) => canonical(ip),
-    (V6(_), V4(a, b, c, d)) => V6([0, 0, 0, 0, 0, 65535, a * 256 + b, c * 256 + d]),
+    (V6(_), V4(a, b, c, d)) => V6([
+      0,
+      0,
+      0,
+      0,
+      0,
+      65535,
+      a * 256 + b,
+      c * 256 + d
+    ]),
     _ => ip,
   }
   let bits = int.clamp(r.bits, 0, __width(r.addr))
@@ -159,7 +168,14 @@ fn range_to_string(r: IpRange) -> String = "${ip_to_string(r.addr)}/${r.bits}"
 @category
 fn canonical(ip: IpAddr) -> IpAddr = match ip {
   V4(a, b, c, d) => V4(a, b, c, d),
-  V6(gs) => if list.len(gs) == 8 and list.take(gs, 6) == [0, 0, 0, 0, 0, 65535] then {
+  V6(gs) => if list.len(gs) == 8 and list.take(gs, 6) == [
+    0,
+    0,
+    0,
+    0,
+    0,
+    65535
+  ] then {
     let hi = list.get(gs, 6) ?? 0
     let lo = list.get(gs, 7) ?? 0
     V4(hi / 256, hi % 256, lo / 256, lo % 256)
@@ -192,7 +208,12 @@ local fn __keep(v: Int, at: Int, width: Int, bits: Int) -> Int =
 
 // ip with every bit after the first `bits` cleared.
 local fn __masked(ip: IpAddr, bits: Int) -> IpAddr = match ip {
-  V4(a, b, c, d) => V4(__keep(a, 0, 8, bits), __keep(b, 8, 8, bits), __keep(c, 16, 8, bits), __keep(d, 24, 8, bits)),
+  V4(a, b, c, d) => V4(
+    __keep(a, 0, 8, bits),
+    __keep(b, 8, 8, bits),
+    __keep(c, 16, 8, bits),
+    __keep(d, 24, 8, bits),
+  ),
   V6(gs) => V6(list.range(0, list.len(gs)) |> list.map((i) => __keep(list.get(gs, i) ?? 0, i * 16, 16, bits))),
 }
 
