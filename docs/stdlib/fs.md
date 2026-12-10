@@ -163,6 +163,9 @@ effect fn main() -> Unit = {
   fs.remove_all(dir)!
 }
 ```
+```output
+[1, 2, 3]
+```
 
 ### `fs.append_text_synced(path: String, content: String) -> Result[Unit, String]`
 
@@ -179,12 +182,13 @@ effect fn main() -> Unit = {
   let log = "${dir}/run.log"
   fs.append_text_synced(log, "started\n")!
   fs.append_text_synced(log, "finished\n")!
-  print(fs.read_text(log)!)
+  println(string.trim_end(fs.read_text(log)!))
   fs.remove_all(dir)!
 }
 ```
 ```output
-[1, 2, 3]
+started
+finished
 ```
 
 ### `fs.mkdir_p(path: String) -> Result[Unit, String]`
