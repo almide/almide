@@ -266,6 +266,34 @@ fn the_bundle_is_pinned_to_the_built_file_and_a_stale_file_is_refused() {
     assert!(o.stdout.is_empty(), "no verdict on a stale file: {}", text(&o.stdout));
 }
 
+#[test]
+fn a_program_with_a_file_place_list_verifies_against_the_module_build_wrote() {
+    let stage = Stage::new("places", true);
+    std::fs::write(
+        stage.dir.join("almide.toml"),
+        "[package]\nname = \"rv\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"./data\"] }\n",
+    )
+    .expect("manifest");
+    std::fs::create_dir_all(stage.dir.join("src")).expect("src");
+    std::fs::create_dir_all(stage.dir.join("data")).expect("data");
+    std::fs::write(stage.dir.join("data/a.txt"), "hello\n").expect("data file");
+    std::fs::write(
+        stage.dir.join("src/main.almd"),
+        "import fs\n\neffect fn main() -> Unit = {\n  let s = fs.read_text(\"./data/a.txt\")!\n  println(s)\n}\n",
+    )
+    .expect("source");
+    let built = Command::new(stage.dir.join(exe("almide")))
+        .args(["build", "src/main.almd", "--target", "wasm", "-o", "x.wasm"])
+        .current_dir(&stage.dir)
+        .output()
+        .expect("staged almide builds");
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let o = stage.verify(&["src/main.almd", "--artifact", "x.wasm"]);
+    let (out, errs) = (text(&o.stdout), text(&o.stderr));
+    assert!(!errs.contains("is not the module"), "verify rebuilt a different module than build wrote (#5120):\n{errs}");
+    assert!(out.contains("x.wasm: MATCH"), "the verdict names the built file:\n{out}\n{errs}");
+}
+
 /// A plain `fn` calling a pure-declared `@extern` builds with the verifier
 /// installed (the checker admits it, and the certificate agrees), and its
 /// capability report still lists FOREIGN: foreign code is reachable, never
