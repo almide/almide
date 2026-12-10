@@ -316,11 +316,40 @@ const TIERS: &[(&[&str], bool)] = &[
 /// surface this emitter lowers on its own layout, which is what each tier's
 /// audit establishes by hand. The tiers are legacy lists that only shrink.
 pub(crate) fn tier_of(impl_fn: &str) -> Option<bool> {
-    let mut hits = TIERS.iter().filter(|(members, _)| members.contains(&impl_fn)).peekable();
-    if hits.peek().is_none() {
-        return almide_types::implements::prim_free(impl_fn).then_some(true);
-    }
-    Some(hits.any(|(_, exempt)| *exempt))
+    admission_table().get(impl_fn).copied().or_else(|| almide_types::implements::prim_free(impl_fn).then_some(true))
+}
+
+fn admission_table() -> &'static std::collections::HashMap<&'static str, bool> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, bool>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = std::collections::HashMap::new();
+        for (members, exempt) in TIERS {
+            for f in members.iter() {
+                *table.entry(*f).or_insert(false) |= *exempt;
+            }
+        }
+        for f in crate::calls::VERIFIED_SUM_BUILDERS {
+            table.insert(*f, true);
+        }
+        for f in crate::calls::VERIFIED {
+            table.insert(*f, false);
+        }
+        table
+    })
+}
+
+pub(crate) fn impl_of_surface(surface: &str) -> Option<&'static str> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static str>> = std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            let mut table = std::collections::HashMap::new();
+            for (impl_fn, surface) in almide_types::self_host_registry::self_host_runtime().iter().flat_map(|(_, maps)| maps.iter()) {
+                table.entry(*surface).or_insert(*impl_fn);
+            }
+            table
+        })
+        .get(surface)
+        .copied()
 }
 
 /// Can a self-host registry implementation be resolved through its surface
@@ -329,5 +358,5 @@ pub(crate) fn tier_of(impl_fn: &str) -> Option<bool> {
 /// surface (`Emitter::resolve_qualified`), so the wasm link need not load it
 /// for that surface (#4458).
 pub fn registry_impl_admitted(impl_fn: &str) -> bool {
-    crate::calls::VERIFIED.contains(&impl_fn) || crate::calls::VERIFIED_SUM_BUILDERS.contains(&impl_fn) || tier_of(impl_fn).is_some()
+    tier_of(impl_fn).is_some()
 }

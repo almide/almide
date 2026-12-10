@@ -1078,13 +1078,15 @@ CLAUDE.md                 AI 向けプロジェクト説明
 
 ```bash
 almide update almai      # 指定の依存だけ
-almide update            # tag 固定でない全依存
+almide update            # tag 固定でない全依存(依存の先も含む)
 ```
 
 - `almide.lock` は意図的に sticky(`fetch_all_deps` が pin を再利用して再現性を守り、
   既存依存への `almide add` も同じ pin を書き戻す)。前進の唯一の正規手段が本コマンド。
 - **tag 固定の依存は動かさない**(マニフェストの要求そのものが変わるため。skip を報告)。
-- 変更した entry だけを書き換え、他の pin はバイト単位で不変。
+- 名前は `almide.toml` の依存名か、`almide.lock` の entry 名(他のパッケージを通じて入る依存。`"<name>@<ref>"` の形も可)。
+  名前を省くと、直接の依存に続けて、依存の先で tag 固定でないものも前進させる(#5203)。
+- 選ばれなかった pin は動かさない。前進した結果、新しく要るようになったパッケージは entry を足し、要らなくなった entry は落とす。
 - 前進先のコミットを取得し、その tree の `sum` も lock に書く(ADR-0035。[package-system.md §6.5](./package-system.md))。
 - ref の解決はプロセス内 git クライアントの ref 一覧 1 回(`git` プロセスは起動しない)。
 - ネットワークに触れる前に所有者を `[trust] owners` と照合する(#4093)。
