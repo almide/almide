@@ -15,8 +15,10 @@
 //! tables here are. A top-level item starts on a line with no indentation; a
 //! `type` item runs, with the `///` and `@` lines directly above it, up to the
 //! next line that starts an item. A type declaration that holds an expression
-//! (a record field's default) keeps the whole source as its view: its
-//! expressions would number differently in a view. The scan is held to the
+//! (a record field's default) keeps the whole source as its view when an item
+//! the view blanks comes before it: its expressions would number differently
+//! in a view. Declared above every such item (only `import` lines before it),
+//! its expressions number the same in both, and the view serves. The scan is held to the
 //! parser by `crates/almide-frontend/tests/decl_index_test.rs`, which parses
 //! every source both ways and refuses any difference.
 
@@ -84,6 +86,10 @@ fn index(text: &str) -> (Vec<String>, Vec<(usize, usize)>, bool) {
     let mut fns = Vec::new();
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     let mut whole = false;
+    // A blanked item (anything but a type, an import, or the doc and attribute
+    // lines above an item) has been read: a later field default would number
+    // differently in the view.
+    let mut blanked_before = false;
     for (i, line) in lines.iter().enumerate() {
         if !top(line) {
             continue;
@@ -92,6 +98,8 @@ fn index(text: &str) -> (Vec<String>, Vec<(usize, usize)>, bool) {
             fns.push(name.to_string());
         }
         if !is_type_start(line) {
+            let attached = line.starts_with('@') || line.starts_with("///") || line.starts_with("import ");
+            blanked_before |= starts_item(line) && !attached;
             continue;
         }
         let mut start = i;
@@ -106,7 +114,7 @@ fn index(text: &str) -> (Vec<String>, Vec<(usize, usize)>, bool) {
             }
             k += 1;
         }
-        whole |= holds_expression(&lines[i..=end].join("\n"));
+        whole |= blanked_before && holds_expression(&lines[i..=end].join("\n"));
         ranges.push((start + 1, end + 1));
     }
     (fns, ranges, whole)
