@@ -1,9 +1,9 @@
-//! The declared-targets probes of the native process functions (#5127,
-//! #5128, #5129): `process.current_exe`, `process.output_bytes` and
-//! `process.spawn_detached`, each declared `@targets(native)`. Every program
-//! states the stdout it must print, as the wasmhost probes in
-//! `declared_gen.rs` do, so the one declared leg is still checked against
-//! output.
+//! The declared-targets probes of the process functions off the stock wasm
+//! leg (#5127, #5128, #5129): `process.current_exe` (`@targets(native)`),
+//! `process.output_bytes` and `process.spawn_detached` (`@targets(native,
+//! embedded)`). Every program states the stdout it must print, as the
+//! wasmhost probes in `declared_gen.rs` do, so each declared leg is checked
+//! against output.
 
 use std::fmt::Write as _;
 
