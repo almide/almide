@@ -3,6 +3,7 @@ set -uo pipefail
 before="$1"; after="$2"; fixtures="$3"; out="$4"
 root="${RUNNER_TEMP:-/tmp}/defect-pairs-work"
 mkdir -p "$out" "$root"
+exec < /dev/null
 printf '{"before":"%s","after":"%s","wasmtime":"%s","rustc":"%s"}\n' \
   "$before" "$after" "$(wasmtime --version)" "$(rustc --version)" > "$out/meta.json"
 
@@ -45,7 +46,7 @@ for side in before after; do
   df -h / | tail -1 > "$out/disk-after-$side.txt"
 done
 
-echo "$fixtures" | jq -r '.[]' | while read -r f; do
+while read -r f <&3; do
   name="$(basename "$f" .almd)"; d="$out/$name"; mkdir -p "$d"
   if ! git show "$after:$f" > "$d/source.almd" 2> "$d/source.err"; then
     echo "the fixture does not exist at the after commit" > "$d/SKIPPED"; continue
@@ -119,5 +120,5 @@ echo "$fixtures" | jq -r '.[]' | while read -r f; do
       echo $? > "$d/$side.inrepo.anchor.code"
     fi
   done
-done
+done 3< <(echo "$fixtures" | jq -r '.[]')
 exit 0
