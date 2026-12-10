@@ -58,7 +58,7 @@ reason = "2026-12-10 (owner ruling, #5128, amended the same day): process.spawn_
 path = "crates/almide-rt-core/src/wasmhost_code_sys.rs"
 count = 1
 class = "c-call"
-reason = "2026-12-10 (#5198): loading the code wasmtime compiled a wasmhost guest to, kept from an earlier program (Component / Module::deserialize_file, which have no safe form: the file is native code). Reached only with a Checked file, which wasmhost_code_core.rs makes of one that is this user's own in a directory of this user's own, neither writable by anyone else nor a link, its content unchanged since it was written. The line is paid for by fs_beneath_sys.rs's second openat call site, folded into the first."
+reason = "2026-12-10 (#5198; owner ruling 2026-12-10: compiled code is kept in a directory and loaded by this one-line loader of our own, not by wasmtime's built-in cache): loading the code wasmtime compiled a wasmhost guest to, kept from an earlier program (Component / Module::deserialize_file, which have no safe form: the file is native code). Reached only with a Checked file, which wasmhost_code_core.rs makes of one that is this user's own in a directory of this user's own, neither writable by anyone else nor a link, its content unchanged since it was written. The line is paid for by fs_beneath_sys.rs's second openat call site, folded into the first."
 
 [[file]]
 path = "crates/almide-rt-core/src/net_unix_sys.rs"
