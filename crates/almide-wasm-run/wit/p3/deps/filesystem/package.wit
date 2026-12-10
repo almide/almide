@@ -6,7 +6,8 @@
 // original case/bit order — variant discriminants and flags bits are
 // ABI, a subset there would silently misdecode. The fs service's p1
 // adapter (#3140, `p3_fs_adapter.wat`) adds read-directory, rename-at
-// and stat, and with them the directory-entry record.
+// and stat, and with them the directory-entry record, and sync-data
+// (#5132, fs.append_text_synced's fd_datasync).
 package wasi:filesystem@0.3.0;
 
 interface types {
@@ -112,6 +113,7 @@ interface types {
     rename-at: async func(old-path: string, new-descriptor: borrow<descriptor>, new-path: string) -> result<_, error-code>;
     stat: async func() -> result<descriptor-stat, error-code>;
     stat-at: async func(path-flags: path-flags, path: string) -> result<descriptor-stat, error-code>;
+    sync-data: async func() -> result<_, error-code>;
     unlink-file-at: async func(path: string) -> result<_, error-code>;
   }
 }
