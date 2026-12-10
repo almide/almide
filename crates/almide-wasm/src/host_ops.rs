@@ -209,6 +209,10 @@ op_families! {
 /// declared here beside its op rather than in a table of fs call names.
 pub const FS_APPEND_BYTES_CALL: &str = "fs.append_bytes";
 
+/// The call [`FS_APPEND_SYNCED`] answers for (#5132): every leg's error names
+/// it, declared beside its op as [`FS_APPEND_BYTES_CALL`] is.
+pub const FS_APPEND_SYNCED_CALL: &str = "fs.append_text_synced";
+
 /// The first pair of families (indexes into [`FAMILIES`]) that share an op,
 /// or that declare an empty range (it is reported as overlapping itself).
 pub const fn first_overlap(f: &[(&str, RangeInclusive<i32>)]) -> Option<(usize, usize)> {
