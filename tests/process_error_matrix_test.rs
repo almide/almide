@@ -98,6 +98,14 @@ fn rows() -> Vec<(&'static str, String)> {
             format!("process.exec({MISSING:?}):"),
         ),
         (
+            "let _ = process.output_bytes(process.ProcessCommand { cmd: \"almide-no-such-binary-2090\", args: [] }, bytes.new(), 0)!",
+            format!("process.output_bytes({MISSING:?}):"),
+        ),
+        (
+            "let _ = process.spawn_detached(process.ProcessCommand { cmd: \"almide-no-such-binary-2090\", args: [] }, \"/dev/null\")!",
+            format!("process.spawn_detached({MISSING:?}):"),
+        ),
+        (
             "let _ = process.start(process.ProcessCommand { cmd: \"almide-no-such-binary-2090\", args: [] })!",
             format!("process.start({MISSING:?}):"),
         ),
@@ -286,8 +294,13 @@ fn the_subprocess_family_has_every_cell() {
         ("pid", "pid", "pid", "process.pid"),
     ];
     const HANDLE: &[&str] = &["start", "poll", "wait", "stop", "read_new_stdout", "read_new_stderr", "child_pid"];
+    // The two a text operand cannot carry (#5129, #5128): host ops 162 / 163,
+    // Bytes frames, served through their `@implements` body in process_wasm.almd.
+    const BYTES: &[(&str, &str)] = &[("output_bytes", "__os_output_bytes"), ("spawn_detached", "__os_spawn_detached")];
+    // Declared @targets(native): a wasm module has no executable file (#5127).
+    const NATIVE_ONLY: &[&str] = &["current_exe"];
     // (fn, the declaration that starts the child: itself or its runtime leaf)
-    const STARTS_A_CHILD: &[(&str, &str)] = &[("exec", "exec"), ("output", "__os_output"), ("run", "__os_run"), ("run_code", "__os_run"), ("start", "__os_start")];
+    const STARTS_A_CHILD: &[(&str, &str)] = &[("exec", "exec"), ("output", "__os_output"), ("run", "__os_run"), ("run_code", "__os_run"), ("start", "__os_start"), ("output_bytes", "__os_output_bytes"), ("spawn_detached", "__os_spawn_detached")];
     let root = env!("CARGO_MANIFEST_DIR");
     let read = |p: &str| std::fs::read_to_string(format!("{root}/{p}")).unwrap_or_else(|e| panic!("{p}: {e}"));
     let stdlib = read("stdlib/process.almd");
@@ -319,8 +332,8 @@ fn the_subprocess_family_has_every_cell() {
         .collect();
     let mut missing = Vec::new();
     for f in &public {
-        if !SERVED.iter().any(|(n, ..)| n == f) && !HANDLE.contains(&f.as_str()) {
-            missing.push(format!("  process.{f}: in neither the served group nor the handle"));
+        if !SERVED.iter().any(|(n, ..)| n == f) && !HANDLE.contains(&f.as_str()) && !BYTES.iter().any(|(n, _)| n == f) && !NATIVE_ONLY.contains(&f.as_str()) {
+            missing.push(format!("  process.{f}: in neither the served group, the handle, the Bytes ops nor the native-only"));
         }
     }
     for (f, case, leaf, surface) in SERVED {
@@ -334,7 +347,17 @@ fn the_subprocess_family_has_every_cell() {
             missing.push(format!("  process.{f}: self-host registry row for {surface}"));
         }
     }
-    for f in HANDLE {
+    let wasm_leaves = read("stdlib/process_wasm.almd");
+    let host_leaves = read("crates/almide-wasm/src/http_call.rs");
+    for (f, decl) in BYTES {
+        if !wasm_leaves.contains(&format!("@implements(\"process.{decl}\")")) {
+            missing.push(format!("  process.{f}: an @implements(\"process.{decl}\") body in process_wasm.almd"));
+        }
+        if !host_leaves.contains(&format!("\"__proc_{f}\" => Frame(")) {
+            missing.push(format!("  process.{f}: the __proc_{f} Frame leaf in http_call.rs"));
+        }
+    }
+    for f in NATIVE_ONLY.iter().chain(HANDLE) {
         if !availability.contains(&format!("fn = \"process.{f}\"")) {
             missing.push(format!("  process.{f}: target-availability row (native-only, E081)"));
         }

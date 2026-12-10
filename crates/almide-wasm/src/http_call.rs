@@ -70,6 +70,9 @@ fn host_leaf(name: &str) -> Option<HostLeaf> {
         "__wasmhost_start" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 1)),
         "__wasmhost_next" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 2)),
         "__wasmhost_answer" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 3)),
+        // The subprocess ops a text operand cannot carry (#5129, #5128).
+        "__proc_output_bytes" => Frame(*crate::host_ops::PROC_BYTES.start()),
+        "__proc_spawn_detached" => Frame(crate::host_ops::nth(crate::host_ops::PROC_BYTES, 1)),
         // The subprocess leaves (#2589, ADR-0025) and kv's (ADR-0020 §4),
         // then the tcp family's (#3620).
         _ => {

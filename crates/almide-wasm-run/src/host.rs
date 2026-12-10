@@ -1010,6 +1010,21 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
                 *caller.data().fs_buf.lock().expect("fs buf") = buf;
                 return Ok(ret);
             }
+            // ops 162..=163 = process.output_bytes / spawn_detached (#5129,
+            // #5128): Bytes frames, native's core; stdout flushed before the
+            // child starts.
+            if crate::host_process::is_bytes_op(op) {
+                let live = caller.data().live_out.clone();
+                let flush = move || {
+                    if let Some(w) = &live {
+                        use std::io::Write as _;
+                        let _ = w.lock().expect("live stdout").flush();
+                    }
+                };
+                let (ret, buf) = crate::host_process::dispatch_bytes(op, &b, &flush);
+                *caller.data().fs_buf.lock().expect("fs buf") = buf;
+                return Ok(ret);
+            }
             // op 158 = almide:wasmhost/run (ADR-0043): a guest run on the
             // engine native runs; stdout flushed before a guest that shares it.
             if crate::host_wasmhost::is_op(op) {

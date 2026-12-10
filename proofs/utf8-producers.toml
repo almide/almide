@@ -285,15 +285,13 @@ evidence = "spec/stdlib/process_native_test.almd::process native texts stay vali
 
 [[fn]]
 id = "process.output_bytes"
-how = "construction"
-why = "the outputs are Bytes; the err texts are Rust Strings over the quoted command (almide_proc_q) and the host error (runtime/rs/src/process.rs); native only, declared @targets(native)"
-evidence = "spec/stdlib/process_native_test.almd::process native texts stay valid"
+how = "host"
+ops = [162]
 
 [[fn]]
 id = "process.spawn_detached"
-how = "construction"
-why = "the answer is a pid; the err texts are Rust Strings over the quoted command and log (almide_proc_q) and the host error (runtime/rs/src/process.rs); native only, declared @targets(native)"
-evidence = "spec/stdlib/process_native_test.almd::process native texts stay valid"
+how = "host"
+ops = [163]
 
 [[fn]]
 id = "set.group_by"
@@ -4281,3 +4279,19 @@ embedded = "message"
 p1 = "message"
 component = "unserved"
 why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 162
+name = "process.output_bytes"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the answer is a frame of Bytes (the exit code, the cut flag, stdout and stderr), which the program keeps as Bytes; err texts are Rust Strings over the quoted command and the host error (process_core.rs almide_proc_output_bytes); declared @targets(native, embedded), so no stock artifact carries the op"
+
+[[op]]
+id = 163
+name = "process.spawn_detached"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the answer is the pid as an eight-byte integer; err texts are Rust Strings over the quoted command and log and the host error (process_core.rs almide_proc_spawn_detached); declared @targets(native, embedded), so no stock artifact carries the op"

@@ -139,3 +139,53 @@ fn __process_child_pid_impl(h: Int) -> Int = match __proc_child_pid(int.to_strin
   ok(p) => int.parse(p) ?? -1,
   _ => -1,
 }
+
+// ── output_bytes and spawn_detached (#5129, #5128) ──
+//
+// A text operand cannot carry Bytes, so these two are host ops of their own
+// (162 and 163, after wasmhost's): one Bytes frame in, one out. A frame is
+// cells, each an i64 LE length and that many bytes, a number an eight-byte
+// i64 LE cell; a list of texts is its length, then each text. The embedded
+// host runs native's core on them (process_core.rs); both functions are
+// declared @targets(native, embedded), so no stock artifact carries them.
+fn __proc_bytes_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __proc_text_cell(s: String) -> Bytes = __proc_bytes_cell(bytes.from_string(s))
+
+fn __proc_int_cell(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __proc_bytes_cell(out)
+}
+
+fn __proc_text_cells(xs: List[String]) -> Bytes = list.fold(
+  xs,
+  __proc_int_cell(list.len(xs)),
+  (acc, x) => acc + __proc_text_cell(x),
+)
+
+// in = cmd, dir, stdin, timeout_ms, max, then the arguments (op 162); ok =
+// the exit code and the cut flag (i64 LE each), stdout's length (i64 LE),
+// stdout, then stderr.
+local effect fn __proc_output_bytes(frame: Bytes) -> Result[Bytes, String] = _
+
+// in = log, cmd, dir, stdin, timeout_ms, then the arguments (op 163); ok =
+// the pid (i64 LE).
+local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("process.__os_output_bytes")
+effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
+  let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
+  let n = bytes.get_i64_le(f, 16) ?? 0
+  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(f, 8) ?? 0) != 0))
+}
+
+@implements("process.__os_spawn_detached")
+effect fn __process_spawn_detached_impl(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = {
+  let f = __proc_spawn_detached(__proc_text_cell(log) + __proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_text_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_text_cells(args))!
+  ok(bytes.get_i64_le(f, 0) ?? -1)
+}
