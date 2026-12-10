@@ -13,7 +13,9 @@
 //
 // Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines,
 // no `unsafe` (the workspace forbids it; the native-only `waitpid` stop probe
-// stays in process.rs and is passed in as `poll`).
+// stays in process.rs and is passed in as `poll`). The one exception is the
+// included proc_detach_sys.rs, spawn_detached's double fork, a sanctioned
+// module of its own (#5128).
 
 /// `call(operand): host error` — #2090's form for a host call that fails at
 /// the syscall (the platform's text kept verbatim as the suffix).
@@ -682,3 +684,187 @@ pub fn almide_proc_start(cmd: &str, args: &[impl AsRef<str>], dir: &str, stdin: 
     t.push(Some(c));
     Ok((t.len() - 1) as i64)
 }
+
+// ── output_bytes and spawn_detached (#5129, #5128) ──
+//
+// Both consumers run these: native's wrappers add the stdout flush, SIGPIPE
+// ignored around the stdin write and the `waitpid` stop probe; the embedded
+// host serves them as host ops 162 and 163 (host_process.rs).
+
+/// Copy `r` into `buf` until it ends, keeping at most `max` bytes (0: all)
+/// and reading the rest away, so the child never waits on a full pipe; `cut`
+/// is set when anything was dropped.
+fn almide_proc_capped_pump<R: std::io::Read + Send + 'static>(
+    r: Option<R>,
+    buf: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
+    max: usize,
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new().spawn(move || {
+        let Some(mut r) = r else { return };
+        let mut chunk = [0u8; 8192];
+        loop {
+            match r.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => {
+                    let mut held = buf.lock().unwrap_or_else(|p| p.into_inner());
+                    let room = if max == 0 { n } else { max.saturating_sub(held.len()).min(n) };
+                    held.extend_from_slice(&chunk[..room]);
+                    if room < n {
+                        cut.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    })
+}
+
+/// Write `input` into the child's stdin on a thread of its own, so a child
+/// that writes before it reads never deadlocks against the parent. A child
+/// that exits without reading makes the write fail (the caller ignores
+/// SIGPIPE), never the program end.
+fn almide_proc_stdin_writer(w: std::process::ChildStdin, input: std::vec::Vec<u8>) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new().spawn(move || {
+        let mut w = w;
+        let _ = std::io::Write::write_all(&mut w, &input);
+    })
+}
+
+/// `process.output_bytes`: `process.output` with stdin as bytes, written on a
+/// thread of its own while both outputs are read, and each output kept up to
+/// `max` bytes (0: all). Answers the exit code, stdout, stderr and whether
+/// anything was cut.
+pub fn almide_proc_output_bytes(
+    cmd: &str,
+    args: &[impl AsRef<str>],
+    dir: &str,
+    stdin: &[u8],
+    timeout_ms: i64,
+    max: i64,
+    poll: fn(&mut std::process::Child) -> std::io::Result<AlmideChildPoll>,
+) -> Result<(i64, std::vec::Vec<u8>, std::vec::Vec<u8>, bool), String> {
+    let call = "process.output_bytes";
+    let operand = if dir.is_empty() { almide_proc_q(cmd) } else { format!("{}, {}", almide_proc_q(dir), almide_proc_q(cmd)) };
+    if max < 0 {
+        return Err(format!("{call}({operand}): max is {max}, below 0"));
+    }
+    let mut command = almide_rt_launch_command(cmd);
+    command
+        .args(args.iter().map(|a| a.as_ref()))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .stdin(if stdin.is_empty() { std::process::Stdio::null() } else { std::process::Stdio::piped() });
+    if !dir.is_empty() {
+        command.current_dir(dir);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    let mut child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
+    almide_proc_take_killed(child.id());
+    let out = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
+    let err = std::sync::Arc::new(std::sync::Mutex::new(std::vec::Vec::new()));
+    let cut = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limit = max as usize;
+    let mut threads = ::std::vec::Vec::new();
+    let started = almide_proc_capped_pump(child.stdout.take(), out.clone(), limit, cut.clone())
+        .and_then(|o| almide_proc_capped_pump(child.stderr.take(), err.clone(), limit, cut.clone()).map(|e| (o, e)));
+    match started {
+        Ok((o, e)) => threads.extend([o, e]),
+        Err(e) => {
+            almide_proc_stop_tree(&mut child);
+            return Err(almide_proc_call_err(call, &operand, e));
+        }
+    }
+    if let Some(w) = child.stdin.take() {
+        match almide_proc_stdin_writer(w, stdin.to_vec()) {
+            Ok(t) => threads.push(t),
+            Err(e) => {
+                almide_proc_stop_tree(&mut child);
+                return Err(almide_proc_call_err(call, &operand, e));
+            }
+        }
+    }
+    let deadline = (timeout_ms > 0).then(|| std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64));
+    let mut exited: Option<std::process::ExitStatus> = None;
+    loop {
+        if exited.is_none() {
+            match poll(&mut child) {
+                Ok(AlmideChildPoll::Running) => {}
+                Ok(AlmideChildPoll::Exited(s)) => exited = Some(s),
+                Ok(AlmideChildPoll::TerminalStop(sig)) => {
+                    almide_proc_stop_tree(&mut child);
+                    return Err(format!(
+                        "{call}({operand}): the child was stopped by {sig}: it tried to use the terminal from a \
+                         background process group; run terminal programs with process.run"
+                    ));
+                }
+                Err(e) => {
+                    almide_proc_stop_tree(&mut child);
+                    return Err(almide_proc_call_err(call, &operand, e));
+                }
+            }
+        }
+        if let Some(status) = exited.filter(|_| threads.iter().all(|t| t.is_finished())) {
+            for t in threads.drain(..) {
+                let _ = t.join();
+            }
+            let code = almide_proc_child_code(child.id(), Some(status));
+            let take = |b: &std::sync::Mutex<std::vec::Vec<u8>>| std::mem::take(&mut *b.lock().unwrap_or_else(|p| p.into_inner()));
+            return Ok((code, take(&out), take(&err), cut.load(std::sync::atomic::Ordering::Relaxed)));
+        }
+        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            almide_proc_stop_tree(&mut child);
+            return Err(format!("exec timed out after {timeout_ms}ms"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// `process.spawn_detached`: a grandchild in a session of its own (no
+/// controlling terminal), its stdin empty and its stdout and stderr appended
+/// to `log`, reparented to init by a double fork (proc_detach_sys.rs).
+/// Answers the grandchild's pid.
+pub fn almide_proc_spawn_detached(
+    log: &str,
+    cmd: &str,
+    args: &[impl AsRef<str>],
+    dir: &str,
+    stdin: &str,
+    timeout_ms: i64,
+) -> Result<i64, String> {
+    let call = "process.spawn_detached";
+    let operand = if dir.is_empty() { almide_proc_q(cmd) } else { format!("{}, {}", almide_proc_q(dir), almide_proc_q(cmd)) };
+    if !stdin.is_empty() {
+        return Err(format!("{call}({operand}): a detached child reads no stdin, so c.stdin must be empty"));
+    }
+    if timeout_ms != 0 {
+        return Err(format!("{call}({operand}): a detached child has no deadline, so c.timeout_ms must be 0"));
+    }
+    let logged = || format!("{operand}, {}", almide_proc_q(log));
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| almide_proc_call_err(call, &logged(), e))?;
+    let second = file.try_clone().map_err(|e| almide_proc_call_err(call, &logged(), e))?;
+    let mut command = almide_rt_launch_command(cmd);
+    command
+        .args(args.iter().map(|a| a.as_ref()))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(file))
+        .stderr(std::process::Stdio::from(second));
+    if !dir.is_empty() {
+        command.current_dir(dir);
+    }
+    #[cfg(unix)]
+    {
+        almide_proc_detach_sys::spawn_detached(&mut command).map(i64::from).map_err(|e| almide_proc_call_err(call, &operand, e))
+    }
+    #[cfg(not(unix))]
+    {
+        let child = command.spawn().map_err(|e| almide_proc_call_err(call, &operand, e))?;
+        Ok(child.id() as i64)
+    }
+}
+
+include!("proc_detach_sys.rs");
