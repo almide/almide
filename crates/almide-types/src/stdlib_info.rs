@@ -853,7 +853,15 @@ mod ordered_tests {
         assert!(super::is_ordered_stdlib_fn("wasmhost", "run_with"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run_with"));
-        assert_eq!(t.len(), 55, "{t:?}");
+        // A child started with bytes on its stdin, a detached child that
+        // appends to its log (#5129, #5128), and an append that waits for the
+        // disk (#5132) write state a sibling arm can observe.
+        assert!(super::is_ordered_stdlib_fn("process", "output_bytes"));
+        assert!(super::is_ordered_stdlib_fn("process", "spawn_detached"));
+        assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_output_bytes"));
+        assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_spawn_detached"));
+        assert!(super::is_ordered_stdlib_fn("fs", "append_text_synced"));
+        assert_eq!(t.len(), 60, "{t:?}");
     }
 
     #[test]
