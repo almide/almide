@@ -1,7 +1,6 @@
 //! Runtime registry generation must not silently omit unreadable source.
 #[path = "../crates/almide-codegen/buildscript/runtime_registry.rs"]
 mod registry;
-#[allow(dead_code)]
 #[path = "../crates/almide-codegen/buildscript/in_checkout.rs"]
 mod in_checkout;
 
