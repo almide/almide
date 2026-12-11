@@ -3006,6 +3006,8 @@ evidence  = [
   { path = "spec/wasm_cross/interp_diverging_part.almd", class = "fixture" },
   { path = "spec/wasm_cross/never_fn_value_positions.almd", class = "fixture" },
   { path = "spec/wasm_cross/never_tail_of_result_effect_fn.almd", class = "fixture" },
+  { path = "spec/wasm_cross/nested_abort_arms.almd", class = "fixture" },
+  { path = "tests/nested_abort_certificate_test.rs", name = "an_aborting_match_in_the_ok_arm_of_another", class = "fixture" },
   { path = "tests/diverging_operand_matrix_test.rs", name = "a_diverging_value_aborts_identically_in_every_position_on_every_leg", class = "fixture" },
 ]
 
