@@ -190,6 +190,10 @@ fn open(port: u16) -> TcpStream {
 
 /// One response by its `Content-Length`; empty when the connection closed.
 fn next_answer(s: &mut TcpStream) -> String {
+    String::from_utf8_lossy(&next_answer_raw(s)).into_owned()
+}
+
+fn next_answer_raw(s: &mut TcpStream) -> Vec<u8> {
     let mut out = Vec::new();
     let mut byte = [0u8; 1];
     while !out.ends_with(b"\r\n\r\n") {
@@ -197,7 +201,7 @@ fn next_answer(s: &mut TcpStream) -> String {
             Ok(1) => out.push(byte[0]),
             end => {
                 assert!(out.is_empty(), "{end:?} inside a head: {:?}", String::from_utf8_lossy(&out));
-                return String::new();
+                return Vec::new();
             }
         }
     }
@@ -205,7 +209,8 @@ fn next_answer(s: &mut TcpStream) -> String {
     let len = head.split("\r\n").find_map(|l| l.strip_prefix("Content-Length: ")).map_or(0, |n| n.parse().expect("a length"));
     let mut body = vec![0u8; len];
     s.read_exact(&mut body).expect("the whole body");
-    head + &String::from_utf8_lossy(&body)
+    out.extend(body);
+    out
 }
 
 fn send(s: &mut TcpStream, raw: &str) -> String {
@@ -241,6 +246,42 @@ fn a_kept_connection_answers_the_same_conversation_on_native_and_the_embedded_la
     assert_eq!(closes, [false, false, false, false, false, true]);
     assert_eq!((after.as_str(), *code, out.as_str()), ("", Some(0), "listening\nstopped\n"));
     assert_eq!(said[0], said[1], "native and the embedded lane disagree");
+}
+
+/// The bytes of a body that is not UTF-8 reach the program's handler as they
+/// were sent on the second request of a kept connection, as on the first
+/// (#5230).
+#[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
+#[test]
+fn a_body_that_is_not_utf_8_arrives_byte_for_byte_on_the_second_request_of_a_kept_connection() {
+    const APP: &str = r#"import env
+import http
+
+fn app(req: HttpRequest) -> Result[HttpResponse, String] = ok(http.response(200, http.body_bytes(req)))
+
+effect fn main() -> Unit = {
+  let port = int.parse(env.args() |> list.get(0) ?? "") ?? 0
+  println("listening")
+  eprintln("ready")
+  http.serve_keep_alive(port, app, http.serve_limits(), 10000)!
+}
+"#;
+    let dir = tempfile::tempdir().expect("a directory");
+    let src = dir.path().join("kept_bytes.almd");
+    std::fs::write(&src, APP).expect("write the app");
+    let every: Vec<u8> = (0..=255).collect();
+    for wasm in [false, true] {
+        let server = run_fixture(&src, wasm, &[]);
+        let mut s = open(server.port);
+        for body in [b"plain".to_vec(), every.clone(), vec![b'a', 0xF0, 0x9F, 0x98, b'b']] {
+            s.write_all(&[format!("POST /b HTTP/1.1\r\nHost: t\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(), &body].concat()).expect("send");
+            let answer = next_answer_raw(&mut s);
+            let at = answer.windows(4).position(|w| w == b"\r\n\r\n").expect("a head") + 4;
+            assert_eq!(answer[at..], body, "wasm={wasm}");
+            assert!(!String::from_utf8_lossy(&answer[..at]).contains("Connection:"), "wasm={wasm}: the connection was not kept");
+        }
+        assert_eq!(server.stop().0, Some(0), "wasm={wasm}");
+    }
 }
 
 #[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]

@@ -74,6 +74,10 @@ fn connect(port: u16) -> TcpStream {
 /// One response off the connection: its head, then as many bytes as its
 /// `Content-Length` says. `None`: the connection closed before a first byte.
 fn read_one(s: &mut TcpStream) -> Option<String> {
+    read_one_raw(s).map(|raw| String::from_utf8(raw).expect("a UTF-8 response"))
+}
+
+fn read_one_raw(s: &mut TcpStream) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut byte = [0u8; 1];
     while !out.ends_with(b"\r\n\r\n") {
@@ -89,7 +93,7 @@ fn read_one(s: &mut TcpStream) -> Option<String> {
     let mut body = vec![0u8; len];
     s.read_exact(&mut body).expect("the whole body");
     out.extend(body);
-    Some(String::from_utf8(out).expect("a UTF-8 response"))
+    Some(out)
 }
 
 fn ask(s: &mut TcpStream, raw: &str) -> String {
@@ -126,6 +130,33 @@ fn a_connection_answers_one_request_after_another_until_the_client_says_close() 
         // `close` among other options, in any case.
         assert_eq!(ask(&mut c, "GET /d HTTP/1.1\r\nHost: a\r\nConnection: x, Close\r\n\r\n"), ok("/d", true), "{}", s.name);
         assert_eq!(read_one(&mut c), None, "{}", s.name);
+    }
+}
+
+/// A body is the bytes that arrived, on a kept connection's later requests as
+/// on its first, by its length and in chunks, and in pieces (#5230).
+#[test]
+fn a_body_that_is_not_utf_8_arrives_byte_for_byte_on_a_later_request() {
+    let every: Vec<u8> = (0..=255).collect();
+    let cut = vec![b'a', 0xF0, 0x9F, 0x98, b'b', b'\r', b'\n', 0xFF];
+    for s in servers(KEEP) {
+        let mut c = connect(s.port);
+        assert_eq!(ask(&mut c, "POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi"), ok("/ahi", false), "{}", s.name);
+        for body in [&every, &cut] {
+            let sized = [format!("POST /b HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(), body].concat();
+            let (first, rest) = body.split_at(3);
+            let chunk = |part: &[u8]| [format!("{:x}\r\n", part.len()).as_bytes(), part, b"\r\n"].concat();
+            let chunked = [b"POST /b HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec(), chunk(first), chunk(rest), b"0\r\n\r\n".to_vec()].concat();
+            let want = [format!("HTTP/1.1 200 OK\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {}\r\n\r\n/b", body.len() + 2).as_bytes(), body].concat();
+            for (raw, cut_at) in [(&sized, sized.len()), (&sized, sized.len() - 4), (&chunked, chunked.len())] {
+                c.write_all(&raw[..cut_at]).expect("send");
+                if cut_at < raw.len() {
+                    thread::sleep(Duration::from_millis(100));
+                    c.write_all(&raw[cut_at..]).expect("send");
+                }
+                assert_eq!(read_one_raw(&mut c).as_ref(), Some(&want), "{}", s.name);
+            }
+        }
     }
 }
 
