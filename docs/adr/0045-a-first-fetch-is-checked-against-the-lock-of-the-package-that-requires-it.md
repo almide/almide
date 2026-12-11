@@ -1,6 +1,6 @@
 # ADR-0045: A first fetch is checked against the lock of the package that requires it
 
-- **Status**: Proposed. The direction (the hash comes from the lock a dependency publishes, never from `almide.toml`) was ruled on 2026-12-11; D1–D6 below are proposals.
+- **Status**: Proposed. The direction (the hash comes from the lock a dependency publishes, never from `almide.toml`) and D4 were ruled on 2026-12-11; D1–D3, D5 and D6 are proposals.
 - **Date**: 2026-12-11
 - **Scope**: how a package required through another one is resolved and checked when the root's `almide.lock` does not name it yet. Not in scope: the first fetch of a direct dependency (decision C of the charter, the ledger), what enters the ledger (decision E).
 - **Related**: ADR-0035 (D4, the lock's `sum`; "What stays trusted", the host on the first fetch); the [dependency trust charter](../roadmap/active/dependencies-checked-not-trusted.md), rows 4 and 5, decision B; #5102 (the lock names every walked package); #5205 (`almide update` advances a branch required through another package).
@@ -21,7 +21,20 @@ Measured on 2026-12-11, over the 22 packages of the embedded table:
 
 Of the five, two require a tag (`bonsai`, `parsegen`) and three a branch (`almide_editors`, `dojo`, `lander`). A rule that covers tags only would leave the majority unchained.
 
-## Decision (proposed)
+### What other tools do when the requiring package gives no hash
+
+| Tool | Uses a record published by the requiring package | When there is none |
+|---|---|---|
+| Nix 2.34.7 (run) | yes: with the branch moved on, the root took the commit in the dependency's `flake.lock` | takes the branch head and writes it to the root's lock; does not say it was unchecked |
+| Zig 0.17.1 (run, on the root's own manifest) | the hash is in the manifest | stops: `dependency is missing hash field`, and prints the value to write |
+| Cargo 1.98.1 (run) | no: took the branch head although the dependency published a `Cargo.lock` | passes, says nothing |
+| npm (read) | a `package-lock.json` "will be ignored if found in any place other than the root project"; a published `npm-shrinkwrap.json` exists, and our runs did not show it taking effect | — |
+| Go 1.27rc2 (run, 2026-12-07) | no: checks the public checksum database instead | a module exempted from the database passes, and nothing records that it did |
+| Bazel (read) | the hash is in the rule | may be omitted; the reference calls it "a security risk" |
+
+Zig can stop because the person it stops can write the hash. Here the missing record belongs to another package's author. Go shows the other failure: an exemption nobody can see afterwards.
+
+## Decision
 
 ### D1. The lock of the requiring package answers for what it requires
 
@@ -43,15 +56,22 @@ This is checked on every resolution, not only on a first fetch. The locks are al
 
 A branch moves by design. On a first fetch the requiring package's entry gives the commit, the one its author built with. After that the root's entry stands, and `almide update` advances it to the remote head as it does today.
 
-When the packages that require one branch publish different commits, none is preferred over another: the branch is resolved to its remote head and counted under D4.
+When the packages that require one branch publish different commits, none is preferred over another: the branch is resolved to its remote head and marked under D4.
 
 This changes one behaviour: today the first lock of such a branch takes the remote head.
 
-### D4. What the chain cannot check is let through and said
+### D4. What the chain cannot check is let through, and the lock says so (ruled 2026-12-11)
 
-With no lock in the requiring package, no entry for the request, or an entry with no `sum`, the package is fetched as today, and the command that wrote the entry prints one line naming each such package and the package that requires it. It is never silent.
+The chain cannot check a package when the requiring package publishes no lock, its lock has no entry for the request, the entry has no `sum`, or D3 finds no agreed commit. Then:
 
-A refusal here would stop a project for something only another package's author can repair. Once the ledger exists, a package cannot enter it without a complete lock (decision E), and the line becomes rare.
+1. The build is not stopped. The package is fetched as today.
+2. Its entry in the root's lock carries a mark, `unchecked = true`, and the command that writes the entry names the package and the one that requires it. `almide deps` shows the mark at any later time.
+3. `--profile critical` refuses a marked entry.
+4. The ledger does not accept a package whose lock is missing or incomplete (decision E). That is where the person who can repair it is stopped.
+
+The mark is a function of the locked trees: whether the requiring package's lock answers for the request is fixed by that package's own commit. It is recomputed on every resolution, `--locked` compares it like any other field, and it goes away when the requiring package moves to a version whose lock has the entry. Editing the mark out by hand is a lock that does not match.
+
+The mark covers packages required through another one. The first fetch of a direct dependency has nothing to be checked against until the ledger exists; how that is recorded is decided with the ledger.
 
 ### D5. A lock that does not read is refused, not treated as absent
 
@@ -69,7 +89,8 @@ A package with git dependencies commits `almide.lock`, with an entry and a `sum`
 | D1 | an entry in A's lock for a package nobody requires is not fetched | the host's request log |
 | D2 | two packages whose locks give one tag two commits are refused, both named; the same with the root's lock as one side | removing the comparison lets the build through |
 | D3 | A's branch entry is one commit behind the head: the first lock takes A's commit, `almide update` takes the head | — |
-| D4 | A with no lock, with a missing entry, and with a sum-less entry: each resolves and each is named in the output | removing the line turns the test red |
+| D4 | A with no lock, with a missing entry, and with a sum-less entry: each resolves, is named in the output, is marked in the lock and shown by `almide deps` | deleting the mark by hand fails `--locked` |
+| D4 | `--profile critical` refuses a marked entry and passes once the requiring package publishes one | dropping the check lets it through |
 | D5 | A's lock with a non-hash commit is refused, naming A | treating it as absent turns the test red |
 
 ## What this does not cover
