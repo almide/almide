@@ -2067,6 +2067,12 @@ why = "every name is made by bytes.to_string, which refuses invalid bytes; the k
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasm.surface reads names as UTF-8 or refuses them"
 
 [[fn]]
+id = "wasmhost.answers"
+how = "validates"
+why = "the closure it answers reads every text with bytes.to_string, which refuses invalid bytes, and no text is taken then"
+evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasmhost.answers reads a question's text as UTF-8 or as none"
+
+[[fn]]
 id = "wasmhost.guest"
 how = "construction"
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasmhost.guest takes a name built from invalid bytes"
@@ -2082,6 +2088,11 @@ how = "host"
 ops = [160, 161, 168]
 
 [[fn]]
+id = "wasmhost.listen"
+how = "host"
+ops = [169]
+
+[[fn]]
 id = "wasmhost.prepare"
 how = "host"
 ops = [166]
@@ -2095,6 +2106,11 @@ ops = [158]
 id = "wasmhost.run_with"
 how = "host"
 ops = [159, 160, 161]
+
+[[fn]]
+id = "wasmhost.serve"
+how = "host"
+ops = [160, 161, 170]
 
 [[fn]]
 id = "zlib.compress"
@@ -4349,6 +4365,22 @@ why = "the end of a run in the frame op 158 answers, read by the same stdlib/was
 [[op]]
 id = 168
 name = "wasmhost.invoke_with's start (the guest's name and what the run is given in, its handle out)"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is one number, the handle op 160 and op 161 take; err texts are Rust Strings"
+
+[[op]]
+id = 169
+name = "wasmhost.listen"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is two numbers, the site's and its port; err texts are Rust Strings"
+
+[[op]]
+id = 170
+name = "wasmhost.serve's start (the site and the policy's switches in, the handle its questions are answered by out)"
 embedded = "message"
 p1 = "message"
 component = "unserved"
