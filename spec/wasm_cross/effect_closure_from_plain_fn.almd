@@ -1,0 +1,29 @@
+// @contract: C-221
+// A plain fn may make and return an `effect` closure (#5231): only an effect
+// fn can call it, so the capability certificate charges what it does to the
+// effect fn that holds it, not to the plain fn that made it.
+import env
+
+type Asker = { ask: effect (String) -> String, name: String }
+
+effect fn lookup(key: String) -> String = env.get(key) ?? "unset"
+
+fn named() -> Asker = Asker { ask: lookup, name: "named" }
+
+fn written() -> Asker = Asker {
+  ask: (key) => "${key} is ${env.get(key) ?? "unset"}",
+  name: "written",
+}
+
+fn bare() -> effect (String) -> String = lookup
+
+fn pick(first: Bool) -> Asker = if first then named() else written()
+
+effect fn show(a: Asker) -> Unit = println("${a.name}: ${a.ask("ALMIDE_NO_SUCH_VARIABLE")!}")
+
+effect fn main() -> Unit = {
+  show(pick(true))!
+  show(pick(false))!
+  let ask = bare()
+  println("bare: ${ask("ALMIDE_NO_SUCH_VARIABLE")!}")
+}

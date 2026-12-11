@@ -3039,6 +3039,7 @@ evidence  = [
   { path = "spec/wasm_cross/effect_fn_value.almd", class = "fixture" },
   { path = "spec/lang/fallible_user_hof_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_fn_value_slot_family.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_closure_from_plain_fn.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_never_err_bang.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_unit_block_tail.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_pure_named_fn.almd", class = "fixture" },
@@ -4986,6 +4987,7 @@ evidence  = [
   { path = "tests/http_serve_cross_test.rs", name = "a_response_header_holding_crlf_is_refused_with_500_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_bad_status_or_field_is_refused_and_the_handlers_framing_fields_are_dropped_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "tests/http_serve_export_test.rs", name = "a_request_body_reaches_the_handler_byte_for_byte_on_every_lane", class = "fixture" },
 ]
 [[contract]]
 id        = "C-368"
@@ -6516,7 +6518,7 @@ evidence  = [
 id        = "C-487"
 spec      = "ALS-D9"
 title     = "wasm.surface reads what a WebAssembly binary imports, exports and defines as memory, the same on every leg, and refuses a damaged binary at the byte where it is damaged"
-statement = "ALS-D9 (almide/almide#5125): `wasm.surface(b)` answers a `WasmSurface` for a core module (version 1) or a component (version 13, layer 1): `kind` is `module` or `component`, `imports` are a core module's imports as `module.name` and a component's import names, `exports` are the export names of the outermost layer, and `memories` lists every memory the binary defines at every depth with `memory64`, `shared`, `min` and `max` in pages (`max` is `none` when absent). A section id below 128 that the reader does not know is passed over. A missing or unknown header, a section or name that runs past its end, bytes left after a section's last item, a core module's sections out of order or repeated, a section id of 128 or more, a name that is not UTF-8, and the encodings behind optional proposals are an err `wasm: <what> at byte N`, never a partial surface. Nesting is walked with a list of section ends, not recursion. Native, wasm and the reference evaluator answer the same surface and the same err text. Evidence: spec/wasm_cross/wasm_surface_binaries.almd prints a core module, a component holding it and damaged binaries on every leg; spec/stdlib/wasm_test.almd pins each rule."
+statement = "ALS-D9 (almide/almide#5125): `wasm.surface(b)` answers a `WasmSurface` for a core module (version 1) or a component (version 13, layer 1): `kind` is `module` or `component`, `imports` are a core module's imports as `module.name` and a component's import names, `exports` are the export names of the outermost layer, and `memories` lists every memory the binary defines at every depth with `memory64`, `shared`, `min` and `max` in pages (`max` is `none` when absent), and `customs` lists the custom sections of the outermost layer in the order they come, each its name and its contents, repeated names kept apart. A section id below 128 that the reader does not know is passed over. A missing or unknown header, a section or name that runs past its end, bytes left after a section's last item, a core module's sections out of order or repeated, a section id of 128 or more, a name that is not UTF-8, and the encodings behind optional proposals are an err `wasm: <what> at byte N`, never a partial surface. Nesting is walked with a list of section ends, not recursion. Native, wasm and the reference evaluator answer the same surface and the same err text. Evidence: spec/wasm_cross/wasm_surface_binaries.almd prints a core module, a component holding it and damaged binaries on every leg; spec/stdlib/wasm_test.almd pins each rule."
 since     = "0.72.0"
 status    = "active"
 evidence  = [

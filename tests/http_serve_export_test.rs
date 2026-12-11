@@ -626,3 +626,77 @@ effect fn main() -> Unit = {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_request_body_reaches_the_handler_byte_for_byte_on_every_lane() {
+    const APP: &str = r#"import env
+import http
+
+effect fn app(req: HttpRequest) -> HttpResponse = match http.path(req) {
+  "/echo" => http.response(200, http.body_bytes(req)),
+  "/text" => http.response(200, http.body(req)),
+  "/header" => http.response(200, http.header(req, "X-Last") ?? "none"),
+  _ => http.response(404, "no"),
+}
+
+effect fn main() -> Unit = {
+  let port = env.args() |> list.get(0) ?? "0"
+  http.serve(int.parse(port) ?? 0, app)!
+}
+"#;
+    let every: Vec<u8> = (0..=255u8).collect();
+    let high_first: Vec<u8> = (128..=255u8).chain(0..128u8).collect();
+    let same_length = vec![b'a', 0xF0, 0x9F, 0x98, b'b'];
+    let large: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
+    let text = "héllo 日本語".as_bytes().to_vec();
+    let bodies = [every.clone(), high_first, same_length, large, vec![0xFF], text.clone(), b"plain".to_vec(), Vec::new()];
+    let mut chunked = b"POST /echo HTTP/1.1\r\nHost: t\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for part in every.chunks(100) {
+        chunked.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
+        chunked.extend_from_slice(part);
+        chunked.extend_from_slice(b"\r\n");
+    }
+    chunked.extend_from_slice(b"0\r\n\r\n");
+
+    let dir = scratch("request-bytes");
+    let src = dir.join("request_bytes.almd");
+    std::fs::write(&src, APP).expect("write the app");
+    let mut lanes = Vec::new();
+    for (lane, flags) in [("native", &[][..]), ("embedded", &["--target", "wasm"][..])] {
+        let port = free_port();
+        let mut c = Command::new(almide_bin());
+        c.arg("run").arg(&src).args(flags).arg("--").arg(port.to_string());
+        lanes.push((lane, port, spawn(c, &dir.join(format!("{lane}.log")))));
+    }
+    let wasm = dir.join("app.wasm");
+    let r = Command::new(almide_bin()).arg("build").arg(&src).args(["--target", "wasm", "-o"]).arg(&wasm).output().expect("almide build runs");
+    assert!(r.status.success(), "almide build --target wasm failed:\n{}", String::from_utf8_lossy(&r.stderr));
+    if wasmtime_serves_p3() {
+        let (port, served) = serve_artifact(&dir, &wasm, &[]);
+        lanes.push(("component", port, served));
+    }
+    let mut wrong = Vec::new();
+    for (lane, port, _) in &lanes {
+        let body_of = |raw: &[u8]| observe(&ask(*port, raw)).map(|o| o.body);
+        for (n, body) in bodies.iter().enumerate() {
+            if body_of(&request("POST", "/echo", &[("X-Last", "kept")], body)).as_ref() != Ok(body) {
+                wrong.push(format!("{lane}: body {n} of {} bytes came back changed", body.len()));
+            }
+            let lossy = String::from_utf8_lossy(body).into_owned().into_bytes();
+            if body_of(&request("POST", "/text", &[], body)) != Ok(lossy) {
+                wrong.push(format!("{lane}: http.body of body {n} is not its lossy text"));
+            }
+        }
+        if body_of(&chunked).as_ref() != Ok(&every) {
+            wrong.push(format!("{lane}: a chunked body came back changed"));
+        }
+        if body_of(&request("POST", "/header", &[("X-Last", "kept")], &every)) != Ok(b"kept".to_vec()) {
+            wrong.push(format!("{lane}: the last header is lost beside a raw body"));
+        }
+    }
+    for (_, _, child) in &mut lanes {
+        kill_group(child);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
