@@ -1,6 +1,6 @@
 # ADR-0045: A first fetch is checked against the lock of the package that requires it
 
-- **Status**: Proposed. The direction (the hash comes from the lock a dependency publishes, never from `almide.toml`), D2 and D4 were ruled on 2026-12-11; D1, D3, D5 and D6 are proposals.
+- **Status**: Accepted (design), 2026-12-11. The owner ruled the direction (the hash comes from the lock a dependency publishes, never from `almide.toml`) and D2–D6; D1 is that direction written out.
 - **Date**: 2026-12-11
 - **Scope**: how a package required through another one is resolved and checked when the root's `almide.lock` does not name it yet. Not in scope: the first fetch of a direct dependency (decision C of the charter, the ledger), what enters the ledger (decision E).
 - **Related**: ADR-0035 (D4, the lock's `sum`; "What stays trusted", the host on the first fetch); the [dependency trust charter](../roadmap/active/dependencies-checked-not-trusted.md), rows 4 and 5, decision B; #5102 (the lock names every walked package); #5205 (`almide update` advances a branch required through another package).
@@ -46,9 +46,9 @@ The requiring package's lock is inside its hashed tree, so its content is held b
 
 A dependency's lock is only looked up for a request that a manifest in the walk makes. An entry in it never causes a fetch, and it grants no trust: `[trust] owners` is still read from the root alone.
 
-### D2. For a tag, every lock in the walk has to agree (ruled 2026-12-11)
+### D2. For a tag, every lock in the walk has to agree
 
-One tag at one source has one content. When two locks in the walk, the root's included, name different commits or sums for the same tag, the build is refused, naming both packages and both values.
+One tag at one source has one content. When two locks in the walk, the root's included, name different sums for the same tag, the build is refused, naming both packages and both values. Two commits with one tree are one content and pass.
 
 This is checked on every resolution, not only on a first fetch. The locks are already on disk, so it costs no network access, and it finds a tag that was moved before the root locked it.
 
@@ -60,11 +60,13 @@ A branch moves by design. On a first fetch the requiring package's entry gives t
 
 When the packages that require one branch publish different commits, none is preferred over another: the branch is resolved to its remote head and marked under D4.
 
+Once `almide update` has moved such a branch past what the requiring packages publish, no lock answers for its content, and it is marked under D4.
+
 This changes one behaviour: today the first lock of such a branch takes the remote head.
 
-### D4. What the chain cannot check is let through, and the lock says so (ruled 2026-12-11)
+### D4. What the chain cannot check is let through, and the lock says so
 
-The chain cannot check a package when the requiring package publishes no lock, its lock has no entry for the request, the entry has no `sum`, or D3 finds no agreed commit. Then:
+The chain cannot check a package when the requiring package publishes no lock, its lock has no entry for the request, the entry has no `sum`, or no requiring package's lock has the content in use (D3). Then:
 
 1. The build is not stopped. The package is fetched as today.
 2. Its entry in the root's lock carries a mark, `unchecked = true`, and the command that writes the entry names the package and the one that requires it. `almide deps` shows the mark at any later time.
@@ -72,6 +74,8 @@ The chain cannot check a package when the requiring package publishes no lock, i
 4. The ledger does not accept a package whose lock is missing or incomplete (decision E). That is where the person who can repair it is stopped.
 
 The mark is a function of the locked trees: whether the requiring package's lock answers for the request is fixed by that package's own commit. It is recomputed on every resolution, `--locked` compares it like any other field, and it goes away when the requiring package moves to a version whose lock has the entry. Editing the mark out by hand is a lock that does not match.
+
+A package the root, or a local `path =` package of the root, requires is not marked: the root's own lock is its record.
 
 The mark covers packages required through another one. The first fetch of a direct dependency has nothing to be checked against until the ledger exists; how that is recorded is decided with the ledger.
 
