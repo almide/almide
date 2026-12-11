@@ -227,6 +227,7 @@ pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::call_program(func, n, k, with_call);
+    }
     if func.starts_with("fs.") {
         return super::declared_fs::call_program(func, n, k, with_call);
     }
@@ -317,6 +318,7 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::parity_program(func, seed, index);
+    }
     if func.starts_with("fs.") {
         return super::declared_fs::parity_program(func, seed, index);
     }
@@ -414,6 +416,7 @@ pub fn diamond_project(func: &str) -> Project {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::diamond_project(func);
+    }
     if func.starts_with("fs.") {
         return super::declared_fs::diamond_project(func);
     }
@@ -468,6 +471,7 @@ pub fn diamond_expected(func: &str) -> String {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::diamond_expected(func);
+    }
     if func.starts_with("fs.") {
         return super::declared_fs::diamond_expected(func);
     }
