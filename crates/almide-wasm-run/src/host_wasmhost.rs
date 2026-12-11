@@ -300,7 +300,7 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
             let handle = Cells { rest: frame }.int()?;
             let run = answering(handle)?;
             let mut run = run.lock().unwrap_or_else(|p| p.into_inner());
-            match run.running.next() {
+            match run.running.next_step() {
                 almide_wasmhost::Step::Ask(call, reply) => {
                     let (kind, asked) = question(&call);
                     run.pending = Some((kind, reply));
