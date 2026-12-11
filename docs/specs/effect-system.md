@@ -818,8 +818,19 @@ the list of the package whose source writes the call, then the program's.
 | `fs` | `FS.read`, `FS.write` | a directory (or file); `fs = [..]` is both sides, `fs = { read = [..], write = [..] }` one each | where the path lands (below) |
 | `net` | `Net.fetch` | `host` or `host:port` | the url's host and port; a url is read only as `scheme://host[:port]/…` with no user part, any other form is refused |
 | `env` | `Env.read`, `Env.write` | a variable's name | the name, exactly; `env.vars()` returns only the listed names |
-| `proc` | `Proc` | a command | the build only: a command that is not a literal is refused under a list. `proc = ["*"]` is every command, which `--profile critical` refuses |
+| `proc` | `Proc` | a command | the build only: a command that is not a literal is refused under a list, but for `"."` (below). `proc = ["*"]` is every command, which `--profile critical` refuses |
 | `kv` | `KV` | a store's name | the build only: a store's name is a literal (E123). The list is exact (below) |
+
+**The program itself.** `proc = ["."]` lets a program start itself again, written
+`process.current_exe()!` where the command goes: the argument, or the `cmd` field
+of a record written in the call. The same path held in a variable, given a
+fallback or passed through a function is a computed command, and is refused as
+one. A path is read before the program at it is started, so the entry says what
+the source starts, not what is at that path by then. `"."` is the program's own
+entry: `[permissions.of.<package>]` cannot hold it, and a dependency that starts
+`process.current_exe()!` is refused unless its own list is every command. Tests:
+`tests/proc_allowlist_test.rs`, `tests/package_grants_test.rs`
+(`a_dependency_is_never_granted_the_program_itself`).
 
 **Stores (D16).** `kv` lists the stores the package names in its own source,
 and nothing else: a store it names and the list lacks is refused, and so is a

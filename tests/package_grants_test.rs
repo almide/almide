@@ -1470,3 +1470,27 @@ fn a_wasm_module_built_for_another_host_holds_the_file_places_itself() {
     assert!(only_writes.exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `"."` in a `proc` list is the program itself (#5202). A dependency's table
+/// cannot hold it, and a dependency that starts `process.current_exe()!`
+/// starts the program it was built into, which its grant cannot allow.
+#[test]
+fn a_dependency_is_never_granted_the_program_itself() {
+    let root = scratch("self-start");
+    package(&root, "again", &[], "import process\n\neffect fn twice() -> String = process.exec(process.current_exe()!, [\"again\"])!\n");
+    let main = "import again\n\neffect fn main() -> Unit = println(again.twice()!)\n";
+    let with = |proc: &str| {
+        format!(
+            "\n[permissions]\nallow = [\"Env.read\", \"IO.stdout\", \"Proc\"]\nenv = []\nproc = [\".\"]\n\n[permissions.of.again]\nallow = [\"Env.read\", \"Proc\"]\nenv = []\nproc = {proc}\n"
+        )
+    };
+    let dir = app(&root, &["again"], &with("[\".\"]"), main);
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("only the program's own [permissions] proc may name"), "{}", text(&o));
+    let dir = app(&root, &["again"], &with("[\"sh\"]"), main);
+    let o = almide(&dir, &root, &["check", "src/main.almd"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("process.exec (line 3): starts the program again, which [permissions.of.again] proc cannot allow"), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
