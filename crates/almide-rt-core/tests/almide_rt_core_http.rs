@@ -936,6 +936,36 @@ fn pool_serving(listener: TcpListener, limits: server::HttpServerLimits) {
     });
 }
 
+/// Serve `listener` through a desk (#5139), as the native runtime does: a
+/// worker starts another when it was the last one accepting. A request for
+/// `/nap` is answered after `nap`, any other at once, with its target.
+fn desk_serving(listener: TcpListener, limits: server::HttpServerLimits, nap: Duration) {
+    fn start(desk: &std::sync::Arc<server::HttpServerDesk>, nap: Duration) {
+        let Some(seat) = desk.seat() else { return };
+        let desk = desk.clone();
+        thread::spawn(move || {
+            while let Some((conn, req)) = desk.next(&seat, &|| start(&desk, nap)) {
+                if req.1 == "/nap" {
+                    thread::sleep(nap);
+                }
+                let _ = server::http_server_write(conn, 200, &[], &req.1);
+            }
+        });
+    }
+    let desk = std::sync::Arc::new(server::HttpServerDesk::new(listener, limits));
+    start(&desk, nap);
+    thread::spawn(move || desk.watch(&|| true));
+}
+
+/// Start each way a server takes its connections, on a port of its own.
+fn each_serving(limits: server::HttpServerLimits) -> [u16; 2] {
+    let (pool, desk) = (server::http_server_bind(0).expect("bind"), server::http_server_bind(0).expect("bind"));
+    let ports = [port_of(&pool), port_of(&desk)];
+    pool_serving(pool, limits);
+    desk_serving(desk, limits, Duration::ZERO);
+    ports
+}
+
 /// A client that sends `head` one byte every `gap`, then waits for the
 /// server's answer: answers it and how long after connecting it arrived.
 fn trickle(port: u16, head: &'static [u8], gap: Duration) -> thread::JoinHandle<(String, Duration)> {
@@ -965,9 +995,12 @@ fn trickle(port: u16, head: &'static [u8], gap: Duration) -> thread::JoinHandle<
 
 #[test]
 fn a_client_trickling_its_head_does_not_hold_up_the_next_client() {
-    let listener = server::http_server_bind(0).expect("bind");
-    let port = port_of(&listener);
-    pool_serving(listener, server::HTTP_SERVER_DEFAULT_LIMITS);
+    for port in each_serving(server::HTTP_SERVER_DEFAULT_LIMITS) {
+        a_trickling_client_holds_up_nobody(port);
+    }
+}
+
+fn a_trickling_client_holds_up_nobody(port: u16) {
     // 40 bytes at 50 ms: two seconds of head, well under the 10 s deadline.
     let slow = trickle(port, b"GET /slow HTTP/1.1\r\nHost: a\r\nX-A: 1\r\n\r\n", Duration::from_millis(50));
     thread::sleep(Duration::from_millis(200));
@@ -984,9 +1017,20 @@ fn a_client_trickling_its_head_does_not_hold_up_the_next_client() {
 #[test]
 fn a_head_not_whole_by_the_header_deadline_is_408_and_a_silent_client_is_closed_unanswered() {
     let limits = server::HttpServerLimits { header_timeout_ms: 300, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let listener = server::http_server_bind(0).expect("bind");
-    let port = port_of(&listener);
-    pool_serving(listener, limits);
+    for port in each_serving(limits) {
+        a_late_head_is_408_and_silence_is_not_answered(port);
+    }
+    // The sequential reader applies the same deadline.
+    let limits = server::HttpServerLimits { header_timeout_ms: 200, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let resp = exchange(b"GET /x HTTP/1.1\r\nHost: a\r\n", false, limits, |_, r| panic!("the handler saw {r:?}"));
+    assert_eq!(status_line(&resp), "HTTP/1.1 408 Request Timeout");
+    // A stalled body is still the request timeout's 503, not a 408.
+    let limits = server::HttpServerLimits { header_timeout_ms: 200, request_timeout_ms: 400, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let resp = exchange(b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc", false, limits, |_, r| panic!("the handler saw {r:?}"));
+    assert_eq!(status_line(&resp), "HTTP/1.1 503 Service Unavailable");
+}
+
+fn a_late_head_is_408_and_silence_is_not_answered(port: u16) {
     // One byte every 50 ms for six seconds: the deadline cuts it at 300 ms.
     let slow = trickle(port, &[b'G'; 120], Duration::from_millis(50));
     let silent = thread::spawn(move || {
@@ -1000,22 +1044,17 @@ fn a_head_not_whole_by_the_header_deadline_is_408_and_a_silent_client_is_closed_
     assert!(resp.contains("\r\nConnection: close\r\n"), "{resp:?}");
     assert!(took >= Duration::from_millis(300) && took < Duration::from_secs(3), "the 408 came after {took:?}");
     assert!(join(silent).is_empty(), "a client that sent nothing gets no answer");
-    // The sequential reader applies the same deadline.
-    let limits = server::HttpServerLimits { header_timeout_ms: 200, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let resp = exchange(b"GET /x HTTP/1.1\r\nHost: a\r\n", false, limits, |_, r| panic!("the handler saw {r:?}"));
-    assert_eq!(status_line(&resp), "HTTP/1.1 408 Request Timeout");
-    // A stalled body is still the request timeout's 503, not a 408.
-    let limits = server::HttpServerLimits { header_timeout_ms: 200, request_timeout_ms: 400, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let resp = exchange(b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc", false, limits, |_, r| panic!("the handler saw {r:?}"));
-    assert_eq!(status_line(&resp), "HTTP/1.1 503 Service Unavailable");
 }
 
 #[test]
-fn at_max_in_flight_the_pool_stops_accepting_until_a_connection_closes() {
+fn at_max_in_flight_the_server_stops_accepting_until_a_connection_closes() {
     let limits = server::HttpServerLimits { header_timeout_ms: 500, max_in_flight: 2, ..server::HTTP_SERVER_DEFAULT_LIMITS };
-    let listener = server::http_server_bind(0).expect("bind");
-    let port = port_of(&listener);
-    pool_serving(listener, limits);
+    for port in each_serving(limits) {
+        a_third_connection_waits_for_a_place(port);
+    }
+}
+
+fn a_third_connection_waits_for_a_place(port: u16) {
     // Two silent connections take both places until the header deadline
     // closes them.
     let held: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(("127.0.0.1", port)).expect("connect")).collect();
@@ -1026,4 +1065,24 @@ fn at_max_in_flight_the_pool_stops_accepting_until_a_connection_closes() {
     assert!(third.ends_with("\r\n\r\n/third"), "{third:?}");
     assert!(took >= Duration::from_millis(300), "the third connection was read at {took:?}, past the bound of 2");
     drop(held);
+}
+
+/// The desk's clock (#5139): the handler runs on the thread that holds the
+/// connection, and its client is still answered `503` at the deadline, once.
+/// The place stays taken until the handler has ended, and the worker then
+/// serves the next connection.
+#[test]
+fn at_the_request_timeout_the_desk_answers_503_while_the_handler_runs_on() {
+    let limits = server::HttpServerLimits { request_timeout_ms: 300, max_in_flight: 1, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let listener = server::http_server_bind(0).expect("bind");
+    let port = port_of(&listener);
+    desk_serving(listener, limits, Duration::from_millis(1200));
+    let started = std::time::Instant::now();
+    let late = fetch(port, b"GET /nap HTTP/1.1\r\nHost: a\r\n\r\n").expect("the late request is answered");
+    let took = started.elapsed();
+    assert_eq!(late, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 19\r\n\r\nService Unavailable");
+    assert!(took >= Duration::from_millis(300) && took < Duration::from_millis(1000), "the 503 came after {took:?}");
+    let next = fetch(port, b"GET /next HTTP/1.1\r\nHost: a\r\n\r\n").expect("the next request is answered");
+    assert!(next.ends_with("\r\n\r\n/next"), "{next:?}");
+    assert!(started.elapsed() >= Duration::from_millis(1150), "the place was given away while its handler ran");
 }

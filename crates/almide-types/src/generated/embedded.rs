@@ -47376,8 +47376,8 @@ pub const SRC_WASM: &str = r#"
 /// One memory a binary defines: 64-bit or 32-bit, shared or not, its least and greatest size in pages.
 type WasmMemory = { memory64: Bool, shared: Bool, min: Int, max: Int? }
 
-/// What a binary is: `kind` is "module" or "component"; the outer imports and exports; every memory it defines.
-type WasmSurface = { kind: String, imports: List[String], exports: List[String], memories: List[WasmMemory] }
+/// What a binary is: `kind` is "module" or "component"; the outer imports and exports; every memory it defines; the outer custom sections in order, each its name and contents.
+type WasmSurface = { kind: String, imports: List[String], exports: List[String], memories: List[WasmMemory], customs: List[(String, Bytes)] }
 
 /// The surface of the WebAssembly binary `b`; err says what is wrong and at which byte.
 fn surface(b: Bytes) -> Result[WasmSurface, String] = {
@@ -47386,6 +47386,7 @@ fn surface(b: Bytes) -> Result[WasmSurface, String] = {
   var imports: List[String] = []
   var exports: List[String] = []
   var memories: List[WasmMemory] = []
+  var customs: List[(String, Bytes)] = []
 
   var ends: List[Int] = [n]
   var layers: List[Bool] = [top]
@@ -47435,7 +47436,8 @@ fn surface(b: Bytes) -> Result[WasmSurface, String] = {
             failure = e
           },
         } else {
-          let read = if not component and id == 5 then __wb_memories(b, body, next)
+          let read = if outer and id == 0 then __wb_custom(b, body, next)
+          else if not component and id == 5 then __wb_memories(b, body, next)
           else if outer and not component and id == 2 then __wb_core_imports(b, body, next)
           else if outer and not component and id == 7 then __wb_core_exports(b, body, next)
           else if outer and component and id == 10 then __wb_component_imports(b, body, next)
@@ -47446,9 +47448,20 @@ fn surface(b: Bytes) -> Result[WasmSurface, String] = {
               if not component and id != 0 then {
                 ranks = list.take(ranks, list.len(ranks) - 1) + [rank]
               } else ()
-              imports = imports + found.imports
-              exports = exports + found.exports
-              memories = memories + found.memories
+
+
+              for x in found.imports {
+                list.push(imports, x)
+              }
+              for x in found.exports {
+                list.push(exports, x)
+              }
+              for x in found.memories {
+                list.push(memories, x)
+              }
+              for x in found.customs {
+                list.push(customs, x)
+              }
               p = next
             },
             err(e) => {
@@ -47465,6 +47478,7 @@ fn surface(b: Bytes) -> Result[WasmSurface, String] = {
     imports: imports,
     exports: exports,
     memories: memories,
+    customs: customs,
   })
 }
 
@@ -47495,7 +47509,13 @@ fn __wb_rank(id: Int, component: Bool) -> Int =
     _ => -1,
   }
 
-fn __wb_nothing() -> WasmSurface = WasmSurface { kind: "", imports: [], exports: [], memories: [] }
+fn __wb_nothing() -> WasmSurface = WasmSurface {
+  kind: "",
+  imports: [],
+  exports: [],
+  memories: [],
+  customs: [],
+}
 
 fn __wb_err(p: Int, what: String) -> String = "wasm: ${what} at byte ${int.to_string(p)}"
 
@@ -47571,6 +47591,14 @@ fn __wb_name(b: Bytes, p: Int, end: Int) -> Result[(String, Int), String] = {
     ok(s) => ok((s, q + len)),
     err(_) => err(__wb_err(p, "a name that is not UTF-8")),
   }
+}
+
+
+fn __wb_custom(b: Bytes, p: Int, end: Int) -> Result[WasmSurface, String] = {
+  let (name, q) = __wb_name(b, p, end)!
+  ok({ ...__wb_nothing(), customs: [
+    (name, bytes.slice(b, q, end))
+  ] })
 }
 
 
