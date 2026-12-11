@@ -17428,6 +17428,12 @@ diamond = "PASS (targets: native, embedded): direct = via left = via right (3 li
 
 
 [[fn]]
+name = "wasmhost.answers"
+sig = "(policy: GuestPolicy) -> GuestAnswers"
+class = "pure"
+status = "uninspected"
+
+[[fn]]
 name = "wasmhost.guest"
 sig = "(name: String) -> Guest"
 class = "pure"
@@ -17446,7 +17452,19 @@ class = "effect"
 status = "uninspected"
 
 [[fn]]
+name = "wasmhost.listen"
+sig = "effect (wasm: Bytes, c: GuestCommand, at: GuestService) -> GuestSite ! String"
+class = "effect"
+status = "uninspected"
+
+[[fn]]
 name = "wasmhost.prepare"
 sig = "effect (g: Guest, wasm: Bytes, c: GuestCommand, slots: Int) -> GuestFit ! String"
+class = "effect"
+status = "uninspected"
+
+[[fn]]
+name = "wasmhost.serve"
+sig = "effect (site: GuestSite, answers: GuestAnswers) -> Unit ! String"
 class = "effect"
 status = "uninspected"
