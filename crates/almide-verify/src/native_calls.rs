@@ -272,8 +272,9 @@ mod tests {
         assert!(c(b"||| 30 31\nid"));
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38\nid"));
-        assert!(c(b"||| 39 44 50\nid"));
-        assert!(c(b"||| 51 77 138\nid"));
-        assert!(!c(b"||| 139\nid"));
+        assert!(c(b"||| 39\nid"));
+        assert!(c(b"||| 40 45 51\nid"));
+        assert!(c(b"||| 52 78 139\nid"));
+        assert!(!c(b"||| 140\nid"));
     }
 }

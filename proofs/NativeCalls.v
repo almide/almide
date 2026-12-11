@@ -549,30 +549,36 @@ Example nc_host_stream_callbacks_accept :
 id" = true.
 Proof. reflexivity. Qed.
 
-(* The synced append (#5132), the fs set's last. *)
+(* The synced append (#5132). *)
 Example nc_host_synced_append_accepts :
   check_native_calls_cert "||| 38
 id" = true.
 Proof. reflexivity. Qed.
 
-(* The unix set's ids follow the fs set's: 39 (`almide_rt_unix___os_connect`)
-   through 50 (`almide_rt_unix___os_shm_read`) — ACCEPTED. *)
-Example nc_host_unix_calls_accept :
-  check_native_calls_cert "||| 39 44 50
+(* The private append (#5200), the fs set's last. *)
+Example nc_host_private_append_accepts :
+  check_native_calls_cert "||| 39
 id" = true.
 Proof. reflexivity. Qed.
 
-(* The row calls' ids follow the unix set's: 51 (`almide_rt_datetime_now`)
-   through 138 (`almide_rt_wasmhost___serve`) — ACCEPTED. *)
+(* The unix set's ids follow the fs set's: 40 (`almide_rt_unix___os_connect`)
+   through 51 (`almide_rt_unix___os_shm_read`) — ACCEPTED. *)
+Example nc_host_unix_calls_accept :
+  check_native_calls_cert "||| 40 45 51
+id" = true.
+Proof. reflexivity. Qed.
+
+(* The row calls' ids follow the unix set's: 52 (`almide_rt_datetime_now`)
+   through 139 (`almide_rt_wasmhost___serve`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 51 77 138
+  check_native_calls_cert "||| 52 78 139
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 139) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 140) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 139
+  check_native_calls_cert "||| 140
 id" = false.
 Proof. reflexivity. Qed.
 
