@@ -67,10 +67,8 @@
             }
         };
         let linked = link(&engine, &code)?;
-        if let Linked::Module(pre) = &linked {
-            if pre.module().get_export("_start").is_none() {
-                return Err("wasmhost.prepare: the module exports no `_start`; a guest is a WASI command".to_string());
-            }
+        if matches!(&linked, Linked::Module(pre) if pre.module().get_export("_start").is_none()) {
+            return Err("wasmhost.prepare: the module exports no `_start`; a guest is a WASI command".to_string());
         }
         let slots = usize::try_from(slots).ok().filter(|slots| *slots > 0).unwrap_or(usize::MAX);
         let prepared = Arc::new(Prepared { engine, linked, settings, slots, used: std::sync::atomic::AtomicUsize::new(0) });
@@ -149,7 +147,7 @@
         /// progress, else on a runner's. `None` is a step lost with its thread. The turn is over
         /// while a question is answered, since the hook may take long, or run
         /// a guest that needs one.
-        fn next(mut self) -> Option<(InHand, Message)> {
+        fn advance(mut self) -> Option<(InHand, Message)> {
             {
                 let mut now = turns();
                 if now.running >= few() || !now.waiting.is_empty() {
@@ -227,11 +225,10 @@
                 Err(mpsc::RecvTimeoutError::Disconnected) => return None,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let mut now = turns();
-                    if now.moved.elapsed() >= STALL {
-                        if let Some(first) = now.waiting.pop_front() {
-                            now.running += 1;
-                            give(now, first);
-                        }
+                    let stalled = now.moved.elapsed() >= STALL;
+                    if let Some(first) = stalled.then(|| now.waiting.pop_front()).flatten() {
+                        now.running += 1;
+                        give(now, first);
                     }
                 }
             }

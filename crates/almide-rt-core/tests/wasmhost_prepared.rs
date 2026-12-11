@@ -58,7 +58,7 @@ fn runs_that_take_every_turn_hold_up_no_other() {
 #[test]
 fn an_instance_is_given_back_when_its_run_ends_or_is_dropped() {
     prepare_guest("one", &command(SPIN), settings(0, 20), 1).unwrap();
-    let ended = |run: Result<almide_rt_core::wasmhost_core::StartedRun, String>| match run.unwrap().next() {
+    let ended = |run: Result<almide_rt_core::wasmhost_core::StartedRun, String>| match run.unwrap().next_step() {
         Step::Done(outcome) => outcome.unwrap().ended,
         Step::Ask(..) => panic!("a core module asks nothing"),
     };

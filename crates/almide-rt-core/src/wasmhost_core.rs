@@ -642,7 +642,7 @@ pub(crate) mod almide_wasmhost {
     }
 
     /// A run started and not yet ended: its questions for the policy, then
-    /// its end, come out of [`StartedRun::next`].
+    /// its end, come out of [`StartedRun::next_step`].
     pub struct StartedRun {
         guest: Guest,
         capture: Option<Capture>,
@@ -672,10 +672,10 @@ pub(crate) mod almide_wasmhost {
 
     impl StartedRun {
         /// Waits for the run's next question or its end.
-        pub fn next(&mut self) -> Step {
+        pub fn next_step(&mut self) -> Step {
             let said = match &mut self.guest {
                 Guest::Away { rx, .. } => rx.recv().ok(),
-                Guest::Here(held) => held.take().and_then(InHand::next).map(|(in_hand, said)| {
+                Guest::Here(held) => held.take().and_then(InHand::advance).map(|(in_hand, said)| {
                     *held = Some(in_hand);
                     said
                 }),
@@ -702,7 +702,7 @@ pub(crate) mod almide_wasmhost {
         /// thread. Without a policy a run asks nothing.
         fn finish(mut self, policy: Option<&dyn Policy>) -> Result<Outcome, String> {
             loop {
-                match self.next() {
+                match self.next_step() {
                     Step::Ask(call, reply) => {
                         let answered = match policy {
                             Some(policy) => answer(policy, call),
@@ -722,7 +722,7 @@ pub(crate) mod almide_wasmhost {
 
     /// Starts `bytes` under `settings`. `net` is the policy's two switches
     /// (sockets, lookups) when the run has a policy, whose questions then
-    /// come out of [`StartedRun::next`]; without one the guest has no network.
+    /// come out of [`StartedRun::next_step`]; without one the guest has no network.
     /// `Err` is a run that could not start: bytes that are not a guest, a
     /// directory that cannot be opened, a guest that is not a WASI command.
     pub fn start(bytes: &[u8], mut settings: Settings, net: Option<(bool, bool)>) -> Result<StartedRun, String> {
