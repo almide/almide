@@ -219,6 +219,79 @@ a response whose body is compressed all the same fails, for the guest and in
 a host changes before it sends it back, in base64 or split over two headers,
 is no longer the value and is not found.
 
+## A guest prepared once and run for each request
+
+Compiling, linking and setting up an instance is most of the time a small
+guest takes. A program that runs the same guest again and again, a server for
+one, prepares it once and gives each request an instance of its own:
+
+```almd check
+import env
+import fs
+import http
+import wasmhost
+
+let AGENT = wasmhost.guest("agent")
+
+effect fn answer(req: HttpRequest) -> HttpResponse =
+  match wasmhost.invoke(AGENT, wasmhost.GuestCall { stdin: some(http.body_bytes(req)) })! {
+    Finished(run) => http.response(200, run.stdout),
+    PoolFull => http.response(503, "busy"),
+  }
+
+effect fn main() -> Unit = {
+  let wasm = fs.read_bytes(list.get(env.args(), 0) ?? "agent.wasm")!
+  let c = wasmhost.GuestCommand { args: ["agent"], capture: 1048576, timeout_ms: 25000 }
+  match wasmhost.prepare(AGENT, wasm, c, 0)! {
+    Ready => (),
+    DoesNotFit(why) => panic("the guest does not fit the pool: ${why}"),
+  }
+  http.serve(8080, (req) => answer(req)!)!
+}
+```
+
+### `wasmhost.guest(name: String) -> Guest`
+
+The handle of the calling package's guest called `name`. It is pure, so a
+top-level `let` can hold it, where a handler given to `http.serve` reaches it.
+A package names its own guests only.
+
+### `wasmhost.prepare(g: Guest, wasm: Bytes, c: GuestCommand, slots: Int) -> Result[GuestFit, String]`
+
+Compiles and links the guest. Every run of `g` is then under `c`, its limits,
+its directories and its `capture` included; only stdin comes with each call,
+and the `stdin` and `inherit_stdin` of `c` are not used. At most `slots` runs
+of it may be in progress at once, 0 for as many as the pool holds (1000
+instances, shared by all guests). Preparing `g` again replaces the guest for
+the runs after it.
+
+`DoesNotFit(why)` is a guest that can run but whose instances the pool cannot
+hold: one with a 64-bit memory, or with larger tables than a slot has. Run it
+with `run`. `err` is a guest `run` could not start either.
+
+### `wasmhost.invoke(g: Guest, call: GuestCall) -> Result[GuestInvoked, String]`
+
+Runs the guest in a fresh instance, with the stdin in `call` and its `env`
+added to the environment in the command. Nothing of one run is seen by the
+next. `Finished(run)` says how it ended, as `run` does. `PoolFull` means as
+many of its instances as there may be were in use, and nothing was run.
+
+It returns when the run has ended, so guests run at once when the program
+calls it from several threads, as `http.serve` calls its handler. As many
+guests run at a time as there are cores and the rest wait. A guest with no
+deadline cannot be interrupted, so when runs wait and none has begun or ended
+for 10 ms, one more is started: a guest that computes for long holds up the
+others no longer than that. A guest's deadline is counted from when it starts.
+
+An instance that has been used keeps up to 1 MiB of its memory resident, and
+the next run starts from it without faulting its pages in again.
+
+### `wasmhost.invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> Result[GuestInvoked, String]`
+
+The same, with the network `policy` decides, as `run_with` has it decided. Its
+functions are called on the thread that called `invoke_with`, one at a time,
+and may invoke guests themselves.
+
 ## Permissions
 
 Running a guest is the `Wasm` capability, granted in `[permissions] allow`. It
@@ -252,7 +325,7 @@ on both.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (2 functions)
+## Signature index (6 functions)
 
 ```
 // Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
@@ -262,9 +335,25 @@ effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun
 // Runs the guest `wasm` as `run` does, with the network `policy` decides. The runtime sends a request the policy forwards, so a program that uses this holds Net.fetch as well as Wasm.
 // @since unreleased
 effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun
+
+// The calling package's guest called name. Pure: a top-level `let` can hold it, where a served app reaches it; `prepare` puts a guest there.
+// @since unreleased
+wasmhost.guest(name: String) -> Guest
+
+// Compiles and links the guest `wasm` once, to be run under `c` by each `invoke` of `g`: at most `slots` at a time, 0 for as many as the pool holds. Its stdin comes with each call, not from `c`. Preparing `g` again replaces its guest for the runs after it. err when `run` could not start it either.
+// @since unreleased
+effect wasmhost.prepare(g: Guest, wasm: Bytes, c: GuestCommand, slots: Int) -> GuestFit
+
+// Runs the guest prepared as `g` to its end in a fresh instance, with no network. It runs on the calling thread, so a server that handles requests on several threads runs as many guests at once. err when no guest is prepared as `g`, or the run cannot start.
+// @since unreleased
+effect wasmhost.invoke(g: Guest, call: GuestCall) -> GuestInvoked
+
+// Runs the guest prepared as `g` as `invoke` does, with the network `policy` decides, as `run_with` has it decided: each question is answered on the calling thread.
+// @since unreleased
+effect wasmhost.invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> GuestInvoked
 ```
 
-## Type index (12 types)
+## Type index (15 types)
 
 ```
 // A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling. compiled_dir keeps the guest's compiled code in a directory of this machine (its guest path is not used), so the next program that runs the guest loads it: only from a directory and a file that are this user's and nobody else's to write.
@@ -314,6 +403,18 @@ type wasmhost.GuestSocket = Deny | Allow | BindAt(String, Int)
 // A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port), which may make a bind somewhere else; lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
 // @since unreleased
 type wasmhost.GuestPolicy = { sockets: Bool, lookups: Bool, socket: (String, String, Int) -> Result[GuestSocket, String], lookup: (String) -> Result[Option[List[String]], String], request: (GuestRequest) -> Result[GuestReply, String], sent: (GuestRequest, GuestSent) -> Result[Unit, String] }
+
+// Whether a guest was prepared: it is ready to be invoked, or it does not fit the pool its instances would come from and why (a 64-bit memory, or more memories, tables or instances than a slot has). One that does not fit can still be run with `run`.
+// @since unreleased
+type wasmhost.GuestFit = Ready | DoesNotFit(String)
+
+// What one run of a prepared guest is given besides its command: its stdin (none: empty), and variables added to its environment.
+// @since unreleased
+type wasmhost.GuestCall = { stdin: Option[Bytes], env: List[(String, String)] }
+
+// What came of invoking a prepared guest: a finished run, or nothing was run because as many of its instances as there may be are in use.
+// @since unreleased
+type wasmhost.GuestInvoked = Finished(GuestRun) | PoolFull
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

@@ -142,6 +142,8 @@ NOMINAL = {
     # (a literal name, E123) make one.
     "KvStore": ('kv.store("probe")', "kv.store", "kv"),
     "KvSecrets": ('kv.secrets("probe")', "kv.secrets", "kv"),
+    # ADR-0043: a prepared guest's handle; only `wasmhost.guest` makes one.
+    "Guest": ('wasmhost.guest("probe")', "wasmhost.guest", "wasmhost"),
     # ADR-0031: a writable Region is a fresh allocation; only `ffi.alloc`
     # (and the read-only `ffi.region` over a Bytes) makes one.
     "Region": ("ffi.alloc(8)!", "ffi.alloc", "ffi"),

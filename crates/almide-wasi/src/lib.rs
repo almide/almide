@@ -77,7 +77,7 @@ pub const P1_SERVED_OPS: &[i32] = &[
     146, 147, 148, 149, 150, 151,
     // `wasmhost` (ADR-0043): forwarded to the private `almide:wasmhost/run`
     // import, which a stock runtime refuses at load.
-    158, 159, 160, 161,
+    158, 159, 160, 161, 166, 167, 168,
     // The rooted fs family by descriptor (#4084): the fs service's segment
     // walk from the root, lookupflags 0 at every step.
     120, 121, 122, 123, 124, 125,
@@ -552,7 +552,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         .into_iter()
         .filter_map(|(c, t)| t.map(|t| (c, t)))
         .chain(f_proc.into_iter().flat_map(|t| PROC_OPS.chain(PROC_CHILD_OPS).filter(|op| host_ops.contains(op)).map(move |op| (op, t))))
-        .chain(f_wasmhost.into_iter().flat_map(|t| almide_wasm::host_ops::WASMHOST.filter(|op| host_ops.contains(op)).map(move |op| (op, t))))
+        .chain(f_wasmhost.into_iter().flat_map(|t| almide_wasm::host_ops::WASMHOST.chain(almide_wasm::host_ops::WASMHOST_PREPARED).filter(|op| host_ops.contains(op)).map(move |op| (op, t))))
         .chain(fs.as_ref().zip(f_fs).map(|(f, d)| f.forward(d)).unwrap_or_default())
         .collect();
 

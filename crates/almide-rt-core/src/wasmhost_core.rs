@@ -150,18 +150,21 @@ pub(crate) mod almide_wasmhost {
         PastDeadline,
         OutOfFuel,
         Trapped(String),
+        /// Not run: every instance a prepared guest may have was in use.
+        PoolFull,
     }
 
     impl Ended {
         /// The end as `wasmhost.run` reads it on every target: (kind, exit
         /// code, trap text), kind 0 an exit, 1 the deadline, 2 the fuel, 3 a
-        /// trap.
+        /// trap, 4 a prepared guest with no instance free.
         pub fn parts(self) -> (i64, i64, String) {
             match self {
                 Ended::Exited(code) => (0, code, String::new()),
                 Ended::PastDeadline => (1, 0, String::new()),
                 Ended::OutOfFuel => (2, 0, String::new()),
                 Ended::Trapped(text) => (3, 0, text),
+                Ended::PoolFull => (4, 0, String::new()),
             }
         }
     }
@@ -243,32 +246,43 @@ pub(crate) mod almide_wasmhost {
         Done(Reached),
     }
 
-    /// The guest's side of the channel to the policy.
+    /// The guest's side of the channel to the policy: to the thread that
+    /// waits for a run on the runtime's threads, or, for a prepared guest, to
+    /// the thread that runs it.
     #[derive(Clone)]
-    struct Asker(mpsc::Sender<Message>);
+    enum Asker {
+        Waiting(mpsc::Sender<Message>),
+        Running(tokio::sync::mpsc::UnboundedSender<Message>),
+    }
 
     impl Asker {
         /// Puts the question to the calling thread; the answer arrives on
         /// the receiver. A run whose calling thread has gone gets no answer.
         fn ask(&self, call: Call) -> tokio::sync::oneshot::Receiver<Answer> {
             let (tx, rx) = tokio::sync::oneshot::channel();
-            let _ = self.0.send(Message::Ask(call, tx));
+            let asked = Message::Ask(call, tx);
+            let _ = match self {
+                Asker::Waiting(to) => to.send(asked).is_ok(),
+                Asker::Running(to) => to.send(asked).is_ok(),
+            };
             rx
-        }
-
-        /// The same, waited for from code that cannot await (a WASI 0.2
-        /// lookup is a synchronous call).
-        fn ask_blocking(&self, call: Call) -> Option<Answer> {
-            let rx = self.ask(call);
-            tokio::task::block_in_place(|| rx.blocking_recv().ok())
         }
     }
 
-    /// The ceilings that change what is compiled: fuel, and the deadline.
+    /// What an engine is made for: the ceilings that change what is compiled
+    /// (fuel, and the deadline), and whether its instances are a pool's
+    /// (wasmhost_prepared_core.rs).
     #[derive(Clone, Copy, PartialEq, Eq, Hash)]
     struct Ceilings {
         fuel: bool,
         epoch: bool,
+        pooled: bool,
+    }
+
+    impl Ceilings {
+        fn of(settings: &Settings, pooled: bool) -> Ceilings {
+            Ceilings { fuel: settings.fuel > 0, epoch: settings.timeout_ms > 0, pooled }
+        }
     }
 
     /// The component model's async ABI is always on: a core module or a
@@ -282,6 +296,9 @@ pub(crate) mod almide_wasmhost {
         config.wasm_component_model_async(true);
         config.wasm_component_model_more_async_builtins(true);
         config.concurrency_support(true);
+        if ceilings.pooled {
+            pool(&mut config);
+        }
         config
     }
 
@@ -317,6 +334,7 @@ pub(crate) mod almide_wasmhost {
     }
 
     include!("wasmhost_code_core.rs");
+    include!("wasmhost_prepared_core.rs");
     include!("wasmhost_code_sys.rs");
 
     /// The deadline, kept two ways. A computing guest is stopped at its next
@@ -376,21 +394,21 @@ pub(crate) mod almide_wasmhost {
         }
     }
 
-    /// The guest's whole view of the host, built from the settings and
-    /// nothing else.
-    fn wasi_builder(settings: &Settings, capture: Option<&Capture>, binds: Option<&Arc<Binds>>, lookups: bool) -> Result<WasiCtxBuilder, String> {
+    /// The guest's whole view of the host, built from the settings and its
+    /// stdin and nothing else.
+    fn wasi_builder(settings: &Settings, stdin: Input, capture: Option<&Capture>, binds: Option<&Arc<Binds>>, lookups: bool) -> Result<WasiCtxBuilder, String> {
         let mut wasi = WasiCtxBuilder::new();
         wasi.args(&settings.args);
         for (name, value) in &settings.env {
             wasi.env(name, value);
         }
-        match &settings.stdin {
+        match stdin {
             Input::Closed => {}
             Input::Inherited => {
                 wasi.inherit_stdin();
             }
             Input::Given(bytes) => {
-                wasi.stdin(MemoryInputPipe::new(bytes.clone()));
+                wasi.stdin(MemoryInputPipe::new(bytes));
             }
         }
         match capture {
@@ -460,21 +478,28 @@ pub(crate) mod almide_wasmhost {
 
     // ── The run ──────────────────────────────────────────────────────────
 
-    /// How a run that reached its entry point ended, or why it did not.
-    type Reached = Result<Result<(), Error>, String>;
+    /// Why a guest's entry point was not reached.
+    enum NotRun {
+        /// Every instance of the pool is in use: nothing of the guest ran.
+        PoolFull,
+        Because(String),
+    }
 
-    /// A core module: WASI preview 1, entered at `_start`.
-    async fn run_module(engine: Engine, module: Module, wasi: WasiP1Ctx, limits: StoreLimits, settings: Arc<Settings>, deadline: Deadline) -> Reached {
-        let mut store = Store::new(&engine, ModuleCtx { wasi, limits });
-        store.limiter(|ctx| &mut ctx.limits);
-        prepare(&mut store, &settings, deadline);
-        let mut linker: Linker<ModuleCtx> = Linker::new(&engine);
-        wasmtime_wasi::p1::add_to_linker_async(&mut linker, |ctx| &mut ctx.wasi).map_err(|error| format!("wasmhost.run: linker setup failed: {error}"))?;
-        let instance = linker.instantiate_async(&mut store, &module).await.map_err(|error| format!("wasmhost.run: cannot instantiate: {error:#}"))?;
-        let start = instance
-            .get_typed_func::<(), ()>(&mut store, "_start")
-            .map_err(|_| "wasmhost.run: the module exports no `_start`; a guest is a WASI command".to_string())?;
-        Ok(deadline.hold(start.call_async(&mut store, ())).await)
+    /// How a run that reached its entry point ended, or why it did not.
+    type Reached = Result<Result<(), Error>, NotRun>;
+
+    /// A guest linked to everything it may import, ready to be instantiated.
+    enum Linked {
+        /// A core module: WASI preview 1, entered at `_start`.
+        Module(wasmtime::InstancePre<ModuleCtx>),
+        Component(Command),
+    }
+
+    /// A component's `wasi:cli/run`, through the WASI 0.3 interfaces when it
+    /// imports them and the 0.2 ones otherwise.
+    enum Command {
+        P2(wasmtime_wasi::p2::bindings::CommandPre<ComponentCtx>),
+        P3(wasmtime_wasi::p3::bindings::CommandPre<ComponentCtx>),
     }
 
     /// Whether a component imports the WASI 0.3 interfaces (else 0.2).
@@ -497,31 +522,92 @@ pub(crate) mod almide_wasmhost {
         Ok(linker)
     }
 
-    /// A component: `wasi:cli/run`, through the WASI 0.3 interfaces when it
-    /// imports them and the 0.2 ones otherwise. `run` returning its own
-    /// error is the component's exit 1, not a trap.
-    async fn run_component(engine: Engine, component: Component, ctx: ComponentCtx, settings: Arc<Settings>, deadline: Deadline) -> Reached {
-        let p3 = imports_p3(&engine, &component);
-        let mut store = Store::new(&engine, ctx);
-        store.limiter(|ctx| &mut ctx.limits);
-        prepare(&mut store, &settings, deadline);
-        let linker = component_linker(&engine, p3)?;
-        let not_a_command = |error: Error| format!("wasmhost.run: cannot instantiate: {error:#}");
-        let ran: Result<Result<(), ()>, Error> = if p3 {
-            use wasmtime_wasi::p3::bindings::Command;
-            let command = Command::instantiate_async(&mut store, &component, &linker).await.map_err(not_a_command)?;
-            let run = async {
-                match store.run_concurrent(async |accessor| command.wasi_cli_run().call_run(accessor).await).await {
-                    Ok(inner) => inner,
-                    Err(error) => Err(error),
-                }
-            };
-            deadline.hold(run).await
+    fn link(engine: &Engine, code: &Code) -> Result<Linked, String> {
+        let cannot = |error: Error| format!("wasmhost.run: cannot instantiate: {error:#}");
+        match code {
+            Code::Module(module) => {
+                let mut linker: Linker<ModuleCtx> = Linker::new(engine);
+                wasmtime_wasi::p1::add_to_linker_async(&mut linker, |ctx| &mut ctx.wasi).map_err(|error| format!("wasmhost.run: linker setup failed: {error}"))?;
+                linker.instantiate_pre(module).map(Linked::Module).map_err(cannot)
+            }
+            Code::Component(component) => {
+                let p3 = imports_p3(engine, component);
+                let linked = component_linker(engine, p3)?.instantiate_pre(component).map_err(cannot)?;
+                let command = if p3 {
+                    wasmtime_wasi::p3::bindings::CommandPre::new(linked).map(Command::P3)
+                } else {
+                    wasmtime_wasi::p2::bindings::CommandPre::new(linked).map(Command::P2)
+                };
+                command.map(Linked::Component).map_err(cannot)
+            }
+        }
+    }
+
+    fn not_instantiated(error: Error) -> NotRun {
+        if error.downcast_ref::<wasmtime::PoolConcurrencyLimitError>().is_some() {
+            NotRun::PoolFull
         } else {
-            use wasmtime_wasi::p2::bindings::Command;
-            let command = Command::instantiate_async(&mut store, &component, &linker).await.map_err(not_a_command)?;
-            deadline.hold(command.wasi_cli_run().call_run(&mut store)).await
+            NotRun::Because(format!("wasmhost.run: cannot instantiate: {error:#}"))
+        }
+    }
+
+    /// What one run of a guest is given: its view of the host and, for a
+    /// component, its network.
+    struct Given {
+        wasi: WasiCtxBuilder,
+        asker: Option<Asker>,
+        binds: Option<Arc<Binds>>,
+    }
+
+    /// One run of a linked guest, in a store and an instance of its own.
+    async fn run_linked(engine: &Engine, linked: &Linked, given: Given, settings: &Settings, deadline: Deadline) -> Reached {
+        match linked {
+            Linked::Module(pre) => run_module(engine, pre, given, settings, deadline).await,
+            Linked::Component(command) => run_component(engine, command, given, settings, deadline).await,
+        }
+    }
+
+    async fn run_module(engine: &Engine, pre: &wasmtime::InstancePre<ModuleCtx>, mut given: Given, settings: &Settings, deadline: Deadline) -> Reached {
+        let mut store = Store::new(engine, ModuleCtx { wasi: given.wasi.build_p1(), limits: store_limits(settings) });
+        store.limiter(|ctx| &mut ctx.limits);
+        prepare(&mut store, settings, deadline);
+        let instance = pre.instantiate_async(&mut store).await.map_err(not_instantiated)?;
+        let start = instance
+            .get_typed_func::<(), ()>(&mut store, "_start")
+            .map_err(|_| NotRun::Because("wasmhost.run: the module exports no `_start`; a guest is a WASI command".to_string()))?;
+        Ok(deadline.hold(start.call_async(&mut store, ())).await)
+    }
+
+    async fn run_component(engine: &Engine, command: &Command, mut given: Given, settings: &Settings, deadline: Deadline) -> Reached {
+        let ctx = ComponentCtx {
+            wasi: given.wasi.build(),
+            table: ResourceTable::new(),
+            limits: store_limits(settings),
+            http: WasiHttpCtx::new(),
+            outgoing: Outgoing { asker: given.asker },
+            binds: given.binds,
+            answers: HashMap::new(),
         };
+        let mut store = Store::new(engine, ctx);
+        store.limiter(|ctx| &mut ctx.limits);
+        prepare(&mut store, settings, deadline);
+        let ran: Result<Result<(), ()>, Error> = match command {
+            Command::P3(pre) => {
+                let command = pre.instantiate_async(&mut store).await.map_err(not_instantiated)?;
+                let run = async {
+                    match store.run_concurrent(async |accessor| command.wasi_cli_run().call_run(accessor).await).await {
+                        Ok(inner) => inner,
+                        Err(error) => Err(error),
+                    }
+                };
+                deadline.hold(run).await
+            }
+            Command::P2(pre) => {
+                let command = pre.instantiate_async(&mut store).await.map_err(not_instantiated)?;
+                deadline.hold(command.wasi_cli_run().call_run(&mut store)).await
+            }
+        };
+        // `run` returning its own error is the component's exit 1, not a trap.
         Ok(match ran {
             Ok(Ok(())) => Ok(()),
             Ok(Err(())) => Err(Error::new(I32Exit(1))),
@@ -558,10 +644,23 @@ pub(crate) mod almide_wasmhost {
     /// A run started and not yet ended: its questions for the policy, then
     /// its end, come out of [`StartedRun::next`].
     pub struct StartedRun {
-        rx: mpsc::Receiver<Message>,
+        guest: Guest,
         capture: Option<Capture>,
-        // Held until the run ends: dropping it stops the run.
-        _task: wasmtime_wasi::runtime::AbortOnDropJoinHandle<()>,
+    }
+
+    /// Where a run's guest runs.
+    enum Guest {
+        /// On the runtime's threads, the calling thread waiting on a channel.
+        Away {
+            rx: mpsc::Receiver<Message>,
+            // Held until the run ends: dropping it stops the run.
+            _task: wasmtime_wasi::runtime::AbortOnDropJoinHandle<()>,
+        },
+        /// Nowhere between two steps, each taken when it is asked for; empty
+        /// once a step was lost.
+        Here(Option<InHand>),
+        /// Nowhere: every instance was in use.
+        NoPlace,
     }
 
     /// What a run says next: a question for the policy, answered with the
@@ -573,19 +672,52 @@ pub(crate) mod almide_wasmhost {
 
     impl StartedRun {
         /// Waits for the run's next question or its end.
-        pub fn next(&self) -> Step {
-            match self.rx.recv() {
-                Ok(Message::Ask(call, reply)) => Step::Ask(call, reply),
-                Ok(Message::Done(reached)) => Step::Done(reached.map(|result| {
-                    let (stdout, stderr) = match &self.capture {
-                        Some(capture) => (capture.out.contents().to_vec(), capture.err.contents().to_vec()),
-                        None => (Vec::new(), Vec::new()),
-                    };
-                    Outcome { ended: ended(result), stdout, stderr }
-                })),
-                Err(_) => Step::Done(Err("wasmhost.run: the run stopped without an outcome".to_string())),
+        pub fn next(&mut self) -> Step {
+            let said = match &mut self.guest {
+                Guest::Away { rx, .. } => rx.recv().ok(),
+                Guest::Here(held) => held.take().and_then(InHand::next).map(|(in_hand, said)| {
+                    *held = Some(in_hand);
+                    said
+                }),
+                Guest::NoPlace => Some(Message::Done(Err(NotRun::PoolFull))),
+            };
+            match said {
+                Some(Message::Ask(call, reply)) => Step::Ask(call, reply),
+                Some(Message::Done(Ok(result))) => Step::Done(Ok(self.outcome(ended(result)))),
+                Some(Message::Done(Err(NotRun::PoolFull))) => Step::Done(Ok(self.outcome(Ended::PoolFull))),
+                Some(Message::Done(Err(NotRun::Because(why)))) => Step::Done(Err(why)),
+                None => Step::Done(Err("wasmhost.run: the run stopped without an outcome".to_string())),
             }
         }
+
+        fn outcome(&self, ended: Ended) -> Outcome {
+            let (stdout, stderr) = match &self.capture {
+                Some(capture) => (capture.out.contents().to_vec(), capture.err.contents().to_vec()),
+                None => (Vec::new(), Vec::new()),
+            };
+            Outcome { ended, stdout, stderr }
+        }
+
+        /// The run to its end, each question answered with `policy` on this
+        /// thread. Without a policy a run asks nothing.
+        fn finish(mut self, policy: Option<&dyn Policy>) -> Result<Outcome, String> {
+            loop {
+                match self.next() {
+                    Step::Ask(call, reply) => {
+                        let answered = match policy {
+                            Some(policy) => answer(policy, call),
+                            None => Answer::Socket(SocketReply::Deny),
+                        };
+                        let _ = reply.send(answered);
+                    }
+                    Step::Done(outcome) => return outcome,
+                }
+            }
+        }
+    }
+
+    fn capture_of(settings: &Settings) -> Option<Capture> {
+        (settings.capture > 0).then(|| Capture { out: MemoryOutputPipe::new(settings.capture), err: MemoryOutputPipe::new(settings.capture) })
     }
 
     /// Starts `bytes` under `settings`. `net` is the policy's two switches
@@ -593,61 +725,37 @@ pub(crate) mod almide_wasmhost {
     /// come out of [`StartedRun::next`]; without one the guest has no network.
     /// `Err` is a run that could not start: bytes that are not a guest, a
     /// directory that cannot be opened, a guest that is not a WASI command.
-    pub fn start(bytes: &[u8], settings: Settings, net: Option<(bool, bool)>) -> Result<StartedRun, String> {
-        let ceilings = Ceilings { fuel: settings.fuel > 0, epoch: settings.timeout_ms > 0 };
+    pub fn start(bytes: &[u8], mut settings: Settings, net: Option<(bool, bool)>) -> Result<StartedRun, String> {
+        let ceilings = Ceilings::of(&settings, false);
         let engine = shared_engine(ceilings)?;
-        let capture = (settings.capture > 0).then(|| Capture { out: MemoryOutputPipe::new(settings.capture), err: MemoryOutputPipe::new(settings.capture) });
+        let capture = capture_of(&settings);
+        let stdin = std::mem::replace(&mut settings.stdin, Input::Closed);
         let (tx, rx) = mpsc::channel::<Message>();
-        let asker = net.map(|_| Asker(tx.clone()));
-        let (sockets, lookups) = net.unwrap_or((false, false));
-        let binds = asker.clone().filter(|_| sockets).map(|asker| Arc::new(Binds::new(asker)));
-        let mut wasi = wasi_builder(&settings, capture.as_ref(), binds.as_ref(), lookups)?;
-        let limits = store_limits(&settings);
-        let settings = Arc::new(settings);
+        let given = given(&settings, stdin, capture.as_ref(), net, net.map(|_| Asker::Waiting(tx.clone())))?;
         let deadline = Deadline::arm(settings.timeout_ms);
         let code = compiled(ceilings, &engine, bytes, settings.keep.as_ref())?;
-        let task = match code {
-            Code::Component(component) => {
-                let ctx = ComponentCtx {
-                    wasi: wasi.build(),
-                    table: ResourceTable::new(),
-                    limits,
-                    http: WasiHttpCtx::new(),
-                    outgoing: Outgoing { asker },
-                    binds,
-                    answers: HashMap::new(),
-                };
-                wasmtime_wasi::runtime::spawn(async move {
-                    let _ = tx.send(Message::Done(run_component(engine, component, ctx, settings, deadline).await));
-                })
-            }
-            Code::Module(module) => {
-                let wasi = wasi.build_p1();
-                drop((asker, binds));
-                wasmtime_wasi::runtime::spawn(async move {
-                    let _ = tx.send(Message::Done(run_module(engine, module, wasi, limits, settings, deadline).await));
-                })
-            }
-        };
-        Ok(StartedRun { rx, capture, _task: task })
+        let task = wasmtime_wasi::runtime::spawn(async move {
+            let reached = match link(&engine, &code) {
+                Ok(linked) => run_linked(&engine, &linked, given, &settings, deadline).await,
+                Err(why) => Err(NotRun::Because(why)),
+            };
+            let _ = tx.send(Message::Done(reached));
+        });
+        Ok(StartedRun { guest: Guest::Away { rx, _task: task }, capture })
+    }
+
+    /// A run's view of the host and its network, `net` the policy's switches.
+    fn given(settings: &Settings, stdin: Input, capture: Option<&Capture>, net: Option<(bool, bool)>, asker: Option<Asker>) -> Result<Given, String> {
+        let (sockets, lookups) = net.unwrap_or((false, false));
+        let binds = asker.clone().filter(|_| sockets).map(|asker| Arc::new(Binds::new(asker)));
+        let wasi = wasi_builder(settings, stdin, capture, binds.as_ref(), lookups)?;
+        Ok(Given { wasi, asker, binds })
     }
 
     /// Runs `bytes` to its end under `settings`, its network decided by
     /// `policy` (none: no network), each question answered on this thread.
     pub fn run(bytes: &[u8], settings: Settings, policy: Option<&dyn Policy>) -> Result<Outcome, String> {
-        let running = start(bytes, settings, policy.map(|policy| (policy.sockets(), policy.lookups())))?;
-        loop {
-            match running.next() {
-                Step::Ask(call, reply) => {
-                    let answered = match policy {
-                        Some(policy) => answer(policy, call),
-                        None => Answer::Socket(SocketReply::Deny),
-                    };
-                    let _ = reply.send(answered);
-                }
-                Step::Done(outcome) => return outcome,
-            }
-        }
+        start(bytes, settings, policy.map(|policy| (policy.sockets(), policy.lookups())))?.finish(policy)
     }
 
     /// Addresses as a policy writes them, `[` `]` around an IPv6 one

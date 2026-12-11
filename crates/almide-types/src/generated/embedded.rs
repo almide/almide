@@ -47747,6 +47747,88 @@ effect fn run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[
 }
 
 
+/// A guest of the calling package, by name; `wasmhost.guest(name)` makes the handle.
+mod type Guest = { at: String }
+
+/// The calling package's guest called name. Pure: a top-level `let` can hold it, where a served app reaches it; `prepare` puts a guest there.
+@caller_package("__guest_of")
+fn guest(name: String) -> Guest = panic("wasmhost.guest: not lowered to wasmhost.__guest_of")
+
+
+
+local fn __guest_of(owner: String, name: String) -> Guest = { at: "${owner}/${name}" }
+
+/// Whether a guest was prepared: it is ready to be invoked, or it does not fit the pool its instances would come from and why (a 64-bit memory, or more memories, tables or instances than a slot has). One that does not fit can still be run with `run`.
+type GuestFit = | Ready | DoesNotFit(String)
+
+/// What one run of a prepared guest is given besides its command: its stdin (none: empty), and variables added to its environment.
+type GuestCall = { stdin: Bytes? = none, env: List[(String, String)] = [] }
+
+/// What came of invoking a prepared guest: a finished run, or nothing was run because as many of its instances as there may be are in use.
+type GuestInvoked = | Finished(GuestRun) | PoolFull
+
+/// Compiles and links the guest `wasm` once, to be run under `c` by each `invoke` of `g`: at most `slots` at a time, 0 for as many as the pool holds. Its stdin comes with each call, not from `c`. Preparing `g` again replaces its guest for the runs after it. err when `run` could not start it either.
+@ordered
+@targets(native, embedded)
+effect fn prepare(g: Guest, wasm: Bytes, c: GuestCommand, slots: Int) -> Result[GuestFit, String] = {
+  let why = wasmhost.__os_prepare(
+    g.at,
+    wasm,
+    c.args,
+    c.env |> list.map((pair) => pair.0),
+    c.env |> list.map((pair) => pair.1),
+    c.capture,
+    __dir_hosts(c.dirs),
+    __dir_guests(c.dirs),
+    __dir_readonly(c.dirs),
+    c.memory_bytes,
+    c.fuel,
+    c.timeout_ms,
+    __compiled_host(c.compiled_dir),
+    __compiled_readonly(c.compiled_dir),
+    slots,
+  )!
+  ok(if why == "" then Ready else DoesNotFit(why))
+}
+
+/// Runs the guest prepared as `g` to its end in a fresh instance, with no network. It runs on the calling thread, so a server that handles requests on several threads runs as many guests at once. err when no guest is prepared as `g`, or the run cannot start.
+@ordered
+@targets(native, embedded)
+effect fn invoke(g: Guest, call: GuestCall) -> Result[GuestInvoked, String] = {
+  let f = wasmhost.__os_invoke(
+    g.at,
+    call.stdin ?? bytes.new(),
+    call.env |> list.map((pair) => pair.0),
+    call.env |> list.map((pair) => pair.1),
+  )!
+  ok(__invoked_of(f))
+}
+
+/// Runs the guest prepared as `g` as `invoke` does, with the network `policy` decides, as `run_with` has it decided: each question is answered on the calling thread.
+@ordered
+@targets(native, embedded)
+effect fn invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> Result[GuestInvoked, String] = {
+  let f = wasmhost.__os_invoke_with(
+    g.at,
+    call.stdin ?? bytes.new(),
+    call.env |> list.map((pair) => pair.0),
+    call.env |> list.map((pair) => pair.1),
+    policy.sockets,
+    policy.lookups,
+    (used, address, port) => __use_of(policy.socket(used, address, port)!),
+    policy.lookup,
+    (asked) => __reply_of(policy.request(__request_of(asked))!),
+    (asked, outcome) => policy.sent(__request_of(asked), __sent_of(outcome))!,
+  )!
+  ok(__invoked_of(f))
+}
+
+
+local fn __invoked_of(f: Bytes) -> GuestInvoked =
+  if __cell_number(__cell_at(f, 0).0) == 4 then PoolFull
+  else Finished(__run_of(f))
+
+
 
 
 local fn __run_of(f: Bytes) -> GuestRun = {
@@ -47841,6 +47923,21 @@ local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[S
 @intrinsic("almide_rt_wasmhost___os_run")
 @category("Wasm")
 local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = _
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_prepare")
+@category("Wasm")
+local effect fn __os_prepare(at: String, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool, slots: Int) -> Result[String, String] = _
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_invoke")
+@category("Wasm")
+local effect fn __os_invoke(at: String, stdin: Bytes, env_names: List[String], env_values: List[String]) -> Result[Bytes, String] = _
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_invoke_with")
+@category("Wasm", "Net.fetch")
+local effect fn __os_invoke_with(at: String, stdin: Bytes, env_names: List[String], env_values: List[String], sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
 "#;
 pub const SRC_WASMHOST_WASM: &str = r#"
 
@@ -48025,6 +48122,47 @@ effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: L
     q = __wasmhost_next(handle)!
   }
 
+  let (_, p0) = __wasmhost_at(q, 0)
+  ok(bytes.slice(q, p0, bytes.len(q)))
+}
+
+
+
+
+local effect fn __wasmhost_prepare(frame: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_invoke(frame: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_invoke_start(frame: Bytes) -> Result[Bytes, String] = _
+
+
+fn __wasmhost_call(at: String, stdin: Bytes, env_names: List[String], env_values: List[String]) -> Bytes = __wasmhost_cell(bytes.from_string(at)) + __wasmhost_cell(stdin) + __wasmhost_pairs(
+  env_names,
+  env_values,
+)
+
+@implements("wasmhost.__os_prepare")
+effect fn __wasmhost_prepare_impl(at: String, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool, slots: Int) -> Result[String, String] = {
+  let frame = __wasmhost_cell(bytes.from_string(at)) + __wasmhost_int(slots) + __wasmhost_cell(wasm) + __wasmhost_cell(bytes.new()) + __wasmhost_flag(false) + __wasmhost_flag(false) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_cell(bytes.from_string(compiled_dir)) + __wasmhost_flag(compiled_readonly) + __wasmhost_texts(args) + __wasmhost_pairs(
+    env_names,
+    env_values,
+  ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
+  let why = __wasmhost_prepare(frame)!
+  ok(bytes.to_string(why) ?? "")
+}
+
+@implements("wasmhost.__os_invoke")
+effect fn __wasmhost_invoke_impl(at: String, stdin: Bytes, env_names: List[String], env_values: List[String]) -> Result[Bytes, String] = __wasmhost_invoke(__wasmhost_call(at, stdin, env_names, env_values))
+
+@implements("wasmhost.__os_invoke_with")
+effect fn __wasmhost_invoke_with_impl(at: String, stdin: Bytes, env_names: List[String], env_values: List[String], sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
+  let handle = __wasmhost_invoke_start(__wasmhost_call(at, stdin, env_names, env_values) + __wasmhost_flag(sockets) + __wasmhost_flag(lookups))!
+  var q = __wasmhost_next(handle)!
+  while __wasmhost_number(__wasmhost_at(q, 0).0) != 4 {
+    let answer = __wasmhost_answer_of(q, socket, lookup, request, sent)!
+    let _ = __wasmhost_answer(handle + answer)!
+    q = __wasmhost_next(handle)!
+  }
   let (_, p0) = __wasmhost_at(q, 0)
   ok(bytes.slice(q, p0, bytes.len(q)))
 }

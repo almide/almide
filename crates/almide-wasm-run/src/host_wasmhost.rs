@@ -31,9 +31,15 @@ use almide_rt_core::wasmhost_core as almide_wasmhost;
 /// The run operation's host op (`host_ops::WASMHOST`).
 pub(crate) const OP_RUN: i32 = *almide_wasm::host_ops::WASMHOST.start();
 
+/// A prepared guest's operations (`host_ops::WASMHOST_PREPARED`), as their
+/// distance from [`OP_RUN`].
+const OP_PREPARE: i32 = *almide_wasm::host_ops::WASMHOST_PREPARED.start() - OP_RUN;
+const OP_INVOKE: i32 = OP_PREPARE + 1;
+const OP_INVOKE_START: i32 = OP_PREPARE + 2;
+
 /// Is `op` one of `wasmhost`'s operations?
 pub(crate) fn is_op(op: i32) -> bool {
-    almide_wasm::host_ops::WASMHOST.contains(&op)
+    almide_wasm::host_ops::WASMHOST.contains(&op) || almide_wasm::host_ops::WASMHOST_PREPARED.contains(&op)
 }
 
 /// The frame's cells, read in order.
@@ -60,6 +66,10 @@ impl<'a> Cells<'a> {
         String::from_utf8(self.bytes()?.to_vec()).map_err(|_| "wasmhost.run: malformed operand frame".to_string())
     }
 
+    fn pairs(&mut self) -> Result<Vec<(String, String)>, String> {
+        (0..self.count()?).map(|_| Ok((self.text()?, self.text()?))).collect()
+    }
+
     fn count(&mut self) -> Result<usize, String> {
         usize::try_from(self.int()?).map_err(|_| "wasmhost.run: malformed operand frame".to_string())
     }
@@ -83,7 +93,7 @@ fn operands_from(c: &mut Cells<'_>) -> Result<(Vec<u8>, almide_wasmhost::Setting
     let compiled_dir = c.text()?;
     let compiled_readonly = c.int()? != 0;
     let args = (0..c.count()?).map(|_| c.text()).collect::<Result<Vec<_>, _>>()?;
-    let env = (0..c.count()?).map(|_| Ok((c.text()?, c.text()?))).collect::<Result<Vec<_>, String>>()?;
+    let env = c.pairs()?;
     let dirs = (0..c.count()?)
         .map(|_| Ok(almide_wasmhost::Dir { host: c.text()?, guest: c.text()?, readonly: c.int()? != 0 }))
         .collect::<Result<Vec<_>, String>>()?;
@@ -131,6 +141,17 @@ static ANSWERING: std::sync::Mutex<Vec<Option<std::sync::Arc<std::sync::Mutex<An
 fn answering(handle: i64) -> Result<std::sync::Arc<std::sync::Mutex<Answering>>, String> {
     let runs = ANSWERING.lock().unwrap_or_else(|p| p.into_inner());
     usize::try_from(handle).ok().and_then(|i| runs.get(i).cloned().flatten()).ok_or_else(|| format!("wasmhost.run_with: no run {handle}"))
+}
+
+/// The handle the program answers `running` by.
+fn open(running: almide_wasmhost::StartedRun) -> i64 {
+    let mut runs = ANSWERING.lock().unwrap_or_else(|p| p.into_inner());
+    let place = runs.iter().position(Option::is_none).unwrap_or(runs.len());
+    if place == runs.len() {
+        runs.push(None);
+    }
+    runs[place] = Some(std::sync::Arc::new(std::sync::Mutex::new(Answering { running, pending: None })));
+    place as i64
 }
 
 fn finish(handle: i64) {
@@ -259,12 +280,7 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
                 flush();
             }
             let outcome = almide_wasmhost::run(&wasm, settings, None)?;
-            let (kind, code, text) = outcome.ended.parts();
-            cell(&mut out, &kind.to_le_bytes());
-            cell(&mut out, &code.to_le_bytes());
-            cell(&mut out, text.as_bytes());
-            cell(&mut out, &outcome.stdout);
-            cell(&mut out, &outcome.stderr);
+            end_cells(&mut out, outcome);
         }
         // run_with's start: the frame and the policy's two switches in, the
         // run's handle out.
@@ -277,10 +293,7 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
                 flush();
             }
             let running = almide_wasmhost::start(&wasm, settings, Some((sockets, lookups)))?;
-            let mut runs = ANSWERING.lock().unwrap_or_else(|p| p.into_inner());
-            let handle = runs.len() as i64;
-            runs.push(Some(std::sync::Arc::new(std::sync::Mutex::new(Answering { running, pending: None }))));
-            int(&mut out, handle);
+            int(&mut out, open(running));
         }
         // The next question, or (kind 4) the run's end.
         2 => {
@@ -309,6 +322,35 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
             let mut run = run.lock().unwrap_or_else(|p| p.into_inner());
             let (kind, reply) = run.pending.take().ok_or_else(|| "wasmhost.run_with: an answer with no question".to_string())?;
             let _ = reply.send(answer(kind, &mut c)?);
+        }
+        // prepare: the guest's name and slots, then a run's frame in; why the
+        // pool cannot hold it out, empty when it is ready.
+        OP_PREPARE => {
+            let mut c = Cells { rest: frame };
+            let name = c.text()?;
+            let slots = c.int()?;
+            let (wasm, settings) = operands_from(&mut c)?;
+            out = almide_wasmhost::prepare_guest(&name, &wasm, settings, slots)?.unwrap_or_default().into_bytes();
+        }
+        // invoke: the guest's name, stdin and added environment in, the end out.
+        OP_INVOKE => {
+            let mut c = Cells { rest: frame };
+            let (name, stdin, env) = (c.text()?, c.bytes()?.to_vec(), c.pairs()?);
+            if almide_wasmhost::prepared_shares_stdout(&name) {
+                flush();
+            }
+            end_cells(&mut out, almide_wasmhost::invoke(&name, stdin, &env, None)?);
+        }
+        // invoke_with's start: the same, and the policy's two switches in, the
+        // run's handle out; its questions and its end are run_with's.
+        OP_INVOKE_START => {
+            let mut c = Cells { rest: frame };
+            let (name, stdin, env) = (c.text()?, c.bytes()?.to_vec(), c.pairs()?);
+            let net = (c.int()? != 0, c.int()? != 0);
+            if almide_wasmhost::prepared_shares_stdout(&name) {
+                flush();
+            }
+            int(&mut out, open(almide_wasmhost::start_prepared(&name, stdin, &env, Some(net))?));
         }
         _ => return Err(format!("unknown wasmhost op {op}")),
     }

@@ -4,6 +4,7 @@
 // valid whatever invalid bytes it was fed.
 import ffi
 import wasm
+import wasmhost
 import zlib
 
 // ── the oracle: RFC 3629 well-formedness of a String's bytes ──
@@ -164,4 +165,15 @@ test "wasm.surface reads names as UTF-8 or refuses them" {
     }
     assert(err_ok(wasm.surface(b)))
   }
+}
+
+// A guest's name may come from bytes that are not UTF-8: it is made valid
+// before it is a name, and names the same guest each time.
+test "wasmhost.guest takes a name built from invalid bytes" {
+  let name = bytes.to_string_lossy(bytes.from_list([0x67, 0xff, 0xfe]))
+  let other = wasmhost.invoke(wasmhost.guest(name), wasmhost.GuestCall {})
+  assert_eq(utf8_ok(name), true)
+  assert_eq(other |> result.is_err, true)
+  assert_eq(wasmhost.guest(name) == wasmhost.guest(name), true)
+  assert_eq(wasmhost.guest(name) == wasmhost.guest("g"), false)
 }

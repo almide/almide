@@ -50,11 +50,18 @@ const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
         "let _ = process.spawn_detached(process.ProcessCommand { cmd: \"/bin/true\", args: [] }, \"detached.log\")!",
     ),
     ("unix.__os_shm_create", "unix", "let _ = unix.shm_create(4096)!"),
+    ("wasmhost.__os_prepare", "wasmhost", "let _ = wasmhost.prepare(wasmhost.guest(\"g\"), bytes.new(), wasmhost.GuestCommand {}, 0)!"),
+    ("wasmhost.__os_invoke", "wasmhost", "let _ = wasmhost.invoke(wasmhost.guest(\"g\"), wasmhost.GuestCall {})!"),
+    (
+        "wasmhost.__os_invoke_with",
+        "wasmhost",
+        "let _ = wasmhost.invoke_with(wasmhost.guest(\"g\"), wasmhost.GuestCall {}, wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => wasmhost.Deny, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () })!",
+    ),
     ("wasmhost.__os_run", "wasmhost", "let _ = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!"),
     (
         "wasmhost.__os_run_with",
         "wasmhost",
-        "let _ = wasmhost.run_with(bytes.new(), wasmhost.GuestCommand {}, wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () })!",
+        "let _ = wasmhost.run_with(bytes.new(), wasmhost.GuestCommand {}, wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => wasmhost.Deny, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () })!",
     ),
 ];
 
