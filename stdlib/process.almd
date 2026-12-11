@@ -128,6 +128,36 @@ effect fn exit(code: Int) -> Never = _
 @category("Env.read")
 effect fn pid() -> Int = _
 
+/// A finished child's exit code (-1 if a signal ended it) and the bytes it wrote, each kept up to a limit; cut is true when either stream wrote more than was kept.
+type ProcessBytes = { code: Int, stdout: Bytes, stderr: Bytes, cut: Bool }
+
+/// Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none). At most max bytes of stdout and of stderr are kept (0 keeps everything); the rest is read and dropped and the child runs on. The input is written while the output is read, so a child that writes before it reads never stops on a full pipe.
+@ordered
+@targets(native, embedded)
+effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[ProcessBytes, String] = {
+  let t = __os_output_bytes(c.cmd, c.args, c.dir, stdin, c.timeout_ms, max)!
+  ok(ProcessBytes { code: t.0, stdout: t.1, stderr: t.2, cut: t.3 })
+}
+
+/// Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
+@ordered
+@targets(native, embedded)
+@category("Proc", "FS.write")
+effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(
+  log,
+  c.cmd,
+  c.args,
+  c.dir,
+  c.stdin,
+  c.timeout_ms,
+)
+
+/// The path of the executable file this program runs from.
+@targets(native)
+@intrinsic("almide_rt_process_current_exe")
+@category("Env.read")
+effect fn current_exe() -> Result[String, String] = _
+
 // ── Kept until their judge contracts move (C-096 and the stdin_lines and
 local fn __child(c: ProcessChild) -> Int = match c {
   ProcessChild(h) => h
@@ -163,3 +193,15 @@ effect fn __os_read_new(h: Int, which: Int) -> String = _
 
 @intrinsic("almide_rt_process___os_child_pid")
 effect fn __os_child_pid(h: Int) -> Int = _
+
+@ordered
+@intrinsic("almide_rt_process___os_output_bytes")
+@spawns_process(cmd)
+local effect fn __os_output_bytes(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = _
+
+@ordered
+@intrinsic("almide_rt_process___os_spawn_detached")
+@spawns_process(cmd)
+@fs_path(log)
+@category("Proc", "FS.write")
+local effect fn __os_spawn_detached(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _

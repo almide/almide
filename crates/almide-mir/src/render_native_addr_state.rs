@@ -101,6 +101,7 @@ pub(crate) struct AddrState {
     /// append pushes it, instead of a `vec![…]` allocated and appended per
     /// iteration. `true` once the element is stored.
     single_rec: BTreeMap<ValueId, bool>,
+    single_rec_typed_late: BTreeMap<ValueId, ValueId>,
     building_enum: BTreeMap<ValueId, (u32, Vec<Option<NTy>>)>,
     /// List blocks filled in slot order right after their allocation
     /// (`render_native_slots::filled_in_order`): reserved, then pushed.
@@ -198,10 +199,15 @@ impl AddrState {
                 }
             }
         }
-        let single_rec = slots::single_elem_blocks(func, &base_of, &consts)
+        let candidates: Vec<ValueId> = slots::single_elem_blocks(func, &base_of, &consts)
             .into_iter()
-            .filter(|b| pushed.contains(b) && generated(b) && pushes_onto_own_kind(func, *b, &list_kinds))
-            .map(|b| (b, false))
+            .filter(|b| pushed.contains(b) && generated(b))
+            .collect();
+        let single_rec = candidates.iter().filter(|b| pushes_onto_own_kind(func, **b, &list_kinds)).map(|b| (*b, false)).collect();
+        let single_rec_typed_late = candidates
+            .iter()
+            .filter(|b| !pushes_onto_own_kind(func, **b, &list_kinds))
+            .filter_map(|b| appended_to_untyped(func, *b, &list_kinds).map(|s| (*b, s)))
             .collect();
         let reassigned = stale_handles(func);
         // A carrier can share DynListStr's physical layout, but is not a
@@ -268,6 +274,7 @@ impl AddrState {
             building_enum: BTreeMap::new(),
             single,
             single_rec,
+            single_rec_typed_late,
             pushed,
             literal: BTreeMap::new(),
             borrowed_list_slots: slots::borrowed_stores(func, &handle_of, &base_of),

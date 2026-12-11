@@ -48,9 +48,9 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let world = resolve
         .select_world(&[pkg], Some(world_name))
         .map_err(|e| anyhow::anyhow!("world: {e}"))?;
-    let abi = fs_abi(&resolve)?;
-    let habi = if http_types { Some(http_abi(&resolve)?) } else { None };
-    let sabi = if service { Some(serve_abi(&resolve)?) } else { None };
+    let abi = fs_abi(&resolve, world)?;
+    let habi = if http_types { Some(http_abi(&resolve, world)?) } else { None };
+    let sabi = if service { Some(serve_abi(&resolve, world)?) } else { None };
     // UDP and name lookup (#4306): the sockets block ships when the op set
     // names the udp family; the serve world imports no sockets.
     let wants_udp = host_ops.iter().any(|op| almide_wasm::host_ops::UDP.contains(op));
@@ -59,7 +59,7 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     if service && wants_net {
         anyhow::bail!("the serve export reaches wasi:sockets, which its world does not import (check_service refuses it)");
     }
-    let nabi = if wants_net { Some(net_abi(&resolve)?) } else { None };
+    let nabi = if wants_net { Some(net_abi(&resolve, world)?) } else { None };
     // The stat result's WIT-derived footprint must fit its park slot.
     assert!(STATRET + abi.stat_size <= MSG2, "STATRET reaches the messages");
 
@@ -137,7 +137,7 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     // The fs service (#3140): its page sits right past the park, and its
     // imports the artifact does not already carry follow the env block.
     let has = |m: &str, n: &str| blocks.iter().flat_map(|b| b.iter()).any(|(_, bm, bn, _)| *bm == m && *bn == n);
-    let fs = P3Fs::plan(host_ops, (park + PARK_SPAN) as u32, &resolve, &abi, &has)?;
+    let fs = P3Fs::plan(host_ops, (park + PARK_SPAN) as u32, &resolve, world, &abi, &has)?;
     if service && fs.is_some() {
         anyhow::bail!("the serve export reaches the filesystem, which its world does not import (check_service refuses it)");
     }

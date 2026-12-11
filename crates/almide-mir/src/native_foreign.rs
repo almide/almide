@@ -220,6 +220,10 @@ impl ForeignArgs {
             self.actuals.push(format!("({r}.f{len}).max(0) as usize"));
             return Ok(());
         }
+        if let Some(lent) = lent(v, &p.ty, k).filter(|_| !p.is_mut) {
+            self.actuals.push(lent);
+            return Ok(());
+        }
         let value = convert(&format!("&{}", var(v)), &p.ty, k, true, 0)?;
         let borrowed = matches!(&p.ty, Ty::String | Ty::Bytes | Ty::Applied(C::List | C::Set | C::Map, _)) || crate::render_native_rec::is_matrix_ty(&p.ty);
         if p.is_mut {
@@ -259,6 +263,16 @@ impl ForeignArgs {
         });
         Ok(())
     }
+}
+
+fn lent(v: ValueId, ty: &Ty, k: NTy) -> Option<String> {
+    let whole = match ty {
+        Ty::String => k == NTy::Str,
+        Ty::Bytes => crate::render_native_rec::is_bytes(k),
+        Ty::Applied(C::List, a) => k == NTy::Vec && matches!(a[..], [Ty::Int | Ty::Int64]),
+        _ => false,
+    };
+    whole.then(|| format!("&({})[..]", var(v)))
 }
 
 /// The slots of a Region value lent to a Rust host: its block, its offset and

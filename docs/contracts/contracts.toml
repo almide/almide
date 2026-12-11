@@ -6523,3 +6523,56 @@ evidence  = [
   { path = "spec/wasm_cross/wasm_surface_binaries.almd", class = "fixture" },
   { path = "spec/stdlib/wasm_test.almd", class = "fixture" },
 ]
+[[contract]]
+id        = "C-488"
+spec      = "ALS-D10"
+title     = "jsonschema is not a standard-library module — JSON Schema validation lives in the program that needs it"
+statement = "ALS-D10: `jsonschema` is not a standard-library module, and `import jsonschema` is an unknown-module error on every leg (the module lookup precedes the target split, so native, wasm and the reference evaluator refuse it the same way). JSON Schema validation follows an external, versioned specification whose only user was Nautra's tool-argument check, so it lives in Nautra's own source rather than in the standard library. Evidence: tests/diagnostics/import-jsonschema-module-removed pins the unknown-module error and its hint; the stdlib module list (STDLIB_MODULES) carries no jsonschema."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/diagnostics/import-jsonschema-module-removed/broken.almd", class = "fixture" },
+  { path = "tests/diagnostic_harness_test.rs", name = "broken_files_produce_expected_diagnostics", class = "fixture" },
+]
+[[contract]]
+id        = "C-489"
+spec      = "ALS-T32"
+title     = "net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg"
+statement = "ALS-T32 (almide/almide#5131): `net.parse_range(s)` reads an address as `net.parse_ip` does, `/`, and a decimal prefix length (0..=32 for IPv4, 0..=128 for IPv6, no leading zero) into `IpRange { addr, bits }`; a bit set after the prefix, a missing prefix length, a text that is not an address, and a length out of range or not decimal are each an err that starts `net.parse_range:` and quotes `s`, never a range rounded down. `net.range_holds(r, ip)` is true exactly when the first `r.bits` bits of `ip` are those of `r.addr`: a zero-bit range holds every address of its family and a full-width range only its address. An IPv4 address and its IPv4-mapped IPv6 form (`::ffff:a.b.c.d`) are the same address both ways (`10.0.0.0/8` holds `::ffff:10.0.0.1`, `::ffff:0:0/96` holds `10.0.0.1`), and no other IPv6 address is in an IPv4 range; a hand-built `bits` below 0 or past the width reads as the nearer end. `net.range_to_string(r)` is `net.ip_to_string(r.addr)`, `/` and `r.bits`, which `net.parse_range` reads back, and `net.canonical(ip)` turns an IPv4-mapped address into its IPv4 address and keeps every other address. All four are pure and answer the same on native and wasm. Evidence: spec/stdlib/net_range_test.almd pins the zero-bit and full-width ranges, IPv4 and IPv6 mixed, the IPv4-mapped cases and every refusal on both legs."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/net_range_test.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-490"
+spec      = "ALS-R24"
+title     = "process.current_exe exists on the native target only, process.output_bytes and process.spawn_detached on native and the embedded host, and the other wasm legs refuse them at check time"
+statement = "ALS-R24 (almide/almide#5127, #5128, #5129): `process.current_exe` is declared `@targets(native)`, and `--target wasm` (stock, and `almide run --target wasm`) refuses it at check time with E081; `process.output_bytes` and `process.spawn_detached` are declared `@targets(native, embedded)`, so native and `almide run --target wasm` run them and a stock `--target wasm` build refuses each at check time with E081. `process.current_exe()` answers the path of the executable this program runs from. `process.output_bytes(c, stdin, max)` runs `c` to its end with `stdin` as its standard input (`c.stdin` is not read; empty bytes give it none) and answers `ProcessBytes { code, stdout, stderr, cut }`: the exit code (-1 for a signal), at most `max` bytes of each output (0 keeps all), the rest read and dropped while the child runs on, and `cut` true when either stream wrote more than was kept. The input is written while the outputs are read, so a child that fills its output before it reads its input never stops; past `c.timeout_ms` the child is stopped with the err `exec timed out after <ms>ms`, and a negative `max` is the err `process.output_bytes(<quoted cmd>): max is <max>, below 0`. `process.spawn_detached(c, log)` starts `c` by a double fork in a session of its own, so it has no controlling terminal and is reparented to init, which reaps it (no zombie is left in this program), with an empty stdin and its stdout and stderr appended to `log` (made if missing) and answers its pid; the child runs on after this program ends. A non-empty `c.stdin`, a non-zero `c.timeout_ms`, a log that cannot be opened and a failed start are each an err starting `process.spawn_detached(<quoted cmd>`. Evidence: spec/stdlib/process_native_test.almd on the native leg, spec/stdlib/process_bytes_test.almd on native and on the embedded host."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/process_native_test.almd", class = "fixture" },
+  { path = "spec/stdlib/process_bytes_test.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-491"
+spec      = "ALS-R5"
+title     = "fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg"
+statement = "ALS-R5 (almide/almide#5132): `fs.append_text_synced(path, content)` opens `path` for appending, creating the file when it is missing (never its parent), writes `content` after whatever the file holds, then waits for a data sync of the file (fdatasync natively, WASI fd_datasync on the stock WASI leg, the host's sync on the embedded wasm lane) before it answers `ok(())`. A failure to open, write or sync is an err that starts `fs.append_text_synced(<quoted path>): `. Evidence: spec/stdlib/fs_append_synced_test.almd on native and on the wasm legs."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/fs_append_synced_test.almd", class = "fixture" },
+  { path = "spec/embedded_cross/fs_with_net_synced_append.almd", class = "fixture" },
+]
+[[contract]]
+id        = "C-492"
+spec      = "ALS-R5"
+title     = "http.start_to connects only to the IP addresses it is given, in order, while the URL's host stays the TLS server name and the Host field"
+statement = "ALS-R5 (almide/almide#5134): `http.start_to(req, limits, addresses)` starts the call `http.start(req, limits)` would, but connects only to `addresses`, IP literals tried in order: the URL's host is never looked up and no proxy is used, while that host stays the TLS server name and the `Host` field. An empty list is the err `http.start_to: no address to connect to`; an entry that is not an IP address is the err `http.start_to: <quoted entry> is not an IP address`, both before anything is sent. It is declared `@targets(native, embedded)`: native and `almide run --target wasm` run it, and a stock `--target wasm` build refuses it at check time with E081. Evidence: spec/stdlib/http_start_to_test.almd on native and on the embedded host."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/http_start_to_test.almd", class = "fixture" },
+]

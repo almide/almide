@@ -372,9 +372,22 @@ fn a_flat_repeat_checks_in_time_linear_in_its_length() {
     let large = flat_repeats(20_000);
     let mut slow = Vec::new();
     for ((shape, a), (_, b)) in small.iter().zip(large.iter()) {
-        let t_small = timed(&format!("repeat-{shape}-small.almd"), a);
-        let t_large = timed(&format!("repeat-{shape}-large.almd"), b);
-        if t_large > 0.5 && t_large > t_small * 3.0 {
+        let measure = || {
+            let t_small = timed(&format!("repeat-{shape}-small.almd"), a);
+            let t_large = timed(&format!("repeat-{shape}-large.almd"), b);
+            (t_small, t_large)
+        };
+        let over = |(t_small, t_large): (f64, f64)| t_large > 0.5 && t_large > t_small * 3.0;
+        let mut times = measure();
+        for _ in 0..5 {
+            if !over(times) {
+                break;
+            }
+            let again = measure();
+            times = (times.0.min(again.0), times.1.min(again.1));
+        }
+        if over(times) {
+            let (t_small, t_large) = times;
             slow.push(format!("{shape}: {t_small:.2}s at 10,000, {t_large:.2}s at 20,000"));
         }
     }

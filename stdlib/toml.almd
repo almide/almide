@@ -226,9 +226,7 @@ fn __tm_keyval(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(List[String], Va
 // key put into a table, in the order written. __tm_build makes the Value once
 // the whole text is read, so a key costs a few map lookups and not a copy of
 // its table.
-// The fields carry the module's prefix: a local record type of a bundled
-// module is visible to the field lookup of user code (#5161).
-local type TomlEntry = { tm_depth: Int, tm_parent: String, tm_seq: Int, tm_key: String, tm_name: String, tm_kind: Int, tm_v: Value }
+local type TomlEntry = { depth: Int, parent: String, seq: Int, key: String, name: String, kind: Int, v: Value }
 
 // The name of a place in the map of kinds: every key length-prefixed, so
 // that no two places share a name whatever their keys hold.
@@ -248,13 +246,13 @@ fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: Stri
   list.push(
     entries,
     TomlEntry {
-      tm_depth: list.len(parent),
-      tm_parent: __tm_name(parent),
-      tm_seq: seq,
-      tm_key: key,
-      tm_name: __tm_name(parent + [(key, -1)]),
-      tm_kind: kind,
-      tm_v: v,
+      depth: list.len(parent),
+      parent: __tm_name(parent),
+      seq: seq,
+      key: key,
+      name: __tm_name(parent + [(key, -1)]),
+      kind: kind,
+      v: v,
     },
   )
 }
@@ -263,22 +261,22 @@ fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: Stri
 // table is made once, from entries already made, in the order its keys were
 // written.
 fn __tm_build(entries: List[TomlEntry], counts: Map[String, Int]) -> Value = {
-  let sorted = entries |> list.sort_by((e) => (0 - e.tm_depth, e.tm_parent, e.tm_seq))
+  let sorted = entries |> list.sort_by((e) => (0 - e.depth, e.parent, e.seq))
   var built: Map[String, Value] = [:]
   var pairs: List[(String, Value)] = []
   var current = ""
   var started = false
   for e in sorted {
-    if started and e.tm_parent != current then {
+    if started and e.parent != current then {
       built[current] = value.object(pairs)
       pairs = []
     } else ()
     started = true
-    current = e.tm_parent
-    let v = if e.tm_kind == 5 then value.array(list.range(0, counts[e.tm_name] ?? 0) |> list.map((i) => built[e.tm_name + "i" + int.to_string(i) + ";"] ?? value.object([])))
-    else if e.tm_kind <= 3 then built[e.tm_name] ?? value.object([])
-    else e.tm_v
-    list.push(pairs, (e.tm_key, v))
+    current = e.parent
+    let v = if e.kind == 5 then value.array(list.range(0, counts[e.name] ?? 0) |> list.map((i) => built[e.name + "i" + int.to_string(i) + ";"] ?? value.object([])))
+    else if e.kind <= 3 then built[e.name] ?? value.object([])
+    else e.v
+    list.push(pairs, (e.key, v))
   }
   if started then {
     built[current] = value.object(pairs)

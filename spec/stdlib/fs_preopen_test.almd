@@ -1,0 +1,25 @@
+// fs.preopen_read / fs.preopen_write (ADR-0043): a directory handed on to a
+// wasmhost guest. Making one judges the directory and touches nothing: a
+// directory that is not there is refused, and refusing it creates nothing.
+import fs
+
+test "a preopen of a directory is made, read-only or read-write" {
+  let d = fs.create_temp_dir("preopen")!
+  let r = fs.preopen_read(d, "/r")!
+  let w = fs.preopen_write(d, "/w")!
+  assert_eq(fs.__preopen_host(r), d)
+  assert_eq(fs.__preopen_guest(r), "/r")
+  assert(fs.__preopen_readonly(r))
+  assert_eq(fs.__preopen_guest(w), "/w")
+  assert(not fs.__preopen_readonly(w))
+  fs.remove_all(d)!
+}
+
+test "a missing directory is refused and is not created" {
+  let d = fs.create_temp_dir("preopen-missing")!
+  let missing = d + "/not-there"
+  assert(result.is_err(fs.preopen_read(missing, "/r")))
+  assert(result.is_err(fs.preopen_write(missing, "/w")))
+  assert(not fs.exists(missing))
+  fs.remove_all(d)!
+}

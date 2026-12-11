@@ -365,18 +365,18 @@ mod file_stat_ret_tests {
     #[test]
     fn the_declared_record_is_returned_only_when_it_is_the_runtime_layout() {
         {
-            let _guard = install(vec![record(&["size", "is_dir", "is_file", "modified"], vec![NTy::I64; 4])]);
+            let _guard = install(vec![record(&["size", "is_dir", "is_file", "modified", "device", "inode", "modified_ns", "changed_ns"], vec![NTy::I64; 8])]);
             let (code, kind) = file_stat_ret("c".into(), None);
-            assert!(code.contains("f0: s.size, f1: s.is_dir as i64, f2: s.is_file as i64, f3: s.modified"), "{code}");
+            assert!(code.contains("f0: s.size, f1: s.is_dir as i64, f2: s.is_file as i64, f3: s.modified, f4: s.device, f5: s.inode, f6: s.modified_ns, f7: s.changed_ns"), "{code}");
             let result = kind.and_then(NTy::rec).expect("a generated result type");
             assert_eq!(crate::render_native_rec::result_payloads(result), Some((NTy::Rec(0), NTy::Str)));
         }
         // A record of the same name with another layout (a user's own type) is
         // not the runtime struct: the slot list stays.
-        for other in [record(&["name", "n"], vec![NTy::Str, NTy::I64]), record(&["size", "is_dir", "is_file", "mtime"], vec![NTy::I64; 4])] {
+        for other in [record(&["name", "n"], vec![NTy::Str, NTy::I64]), record(&["size", "is_dir", "is_file", "mtime", "device", "inode", "modified_ns", "changed_ns"], vec![NTy::I64; 8])] {
             let _guard = install(vec![other]);
             let (code, kind) = file_stat_ret("c".into(), None);
-            assert!(code.contains("almide_list![s.size, s.is_dir as i64, s.is_file as i64, s.modified]"), "{code}");
+            assert!(code.contains("almide_list![s.size, s.is_dir as i64, s.is_file as i64, s.modified, s.device, s.inode, s.modified_ns, s.changed_ns]"), "{code}");
             let result = kind.and_then(NTy::rec).expect("a generated result type");
             assert_eq!(crate::render_native_rec::result_payloads(result), Some((NTy::Vec, NTy::Str)));
         }

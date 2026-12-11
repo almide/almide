@@ -68,19 +68,22 @@ fn embedded_lane_fixtures_match_native_byte_for_byte() {
         if path.extension().and_then(|e| e.to_str()) != Some("almd") {
             continue;
         }
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // A fixture that never returns fails here by name (120 s per run,
-        // build included) instead of holding the job until its timeout.
+        // build included) instead of holding the job until its timeout. A
+        // native program that runs a guest links wasmtime (ADR-0043), whose
+        // first build on a fresh runner takes minutes: 600 s for those.
+        let cap = if source.contains("import wasmhost") { 600 } else { 120 };
         let run = |extra: &[&str]| {
             let mut c = Command::new(almide_bin());
             c.arg("run").arg(&path).args(extra);
-            capped_run::output_capped(c, Duration::from_secs(120))
+            capped_run::output_capped(c, Duration::from_secs(cap))
                 .unwrap_or_else(|e| panic!("{} {:?}: {e}", path.display(), extra))
         };
         // #4350: a fixture that does not check fails the same way on both
         // legs (empty stdout, exit 1), so the comparison below would pass
         // and prove nothing. Check it first: it must check clean unless its
         // own header declares it a compile-error fixture (`// @check-error:`).
-        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let mut check = Command::new(almide_bin());
         check.arg("check").arg(&path);
         let checked_out = capped_run::output_capped(check, Duration::from_secs(120))

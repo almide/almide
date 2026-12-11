@@ -123,7 +123,7 @@ almide run hello.almd --target wasm   # 相同的字节，在 wasmtime 上
 - **点名修复的诊断** —— 每条错误都带有位置和上下文，已知修法的错误还附带一个具体的修改（[错误码](./docs/diagnostics/)）
 - **显式 effect** —— `effect fn` 与 `expr!` 传播；裸的可失败调用是错误，绝不静默（[速查表](./docs/CHEATSHEET.md)）
 - **类型** —— 泛型、记录、带穷尽 `match` 的 variant、双向类型推导、`Codec` 自动派生（[规范](./docs/SPEC.md)）
-- **无需注解的内存管理** —— Perceus 式所有权推导，没有 GC，没有生命周期（[内存安全](./docs/design/MEMORY-SAFETY.md)）
+- **无需注解的内存管理** —— Perceus 式所有权推导，没有 GC，没有生命周期（[内存安全](./docs/design/MEMORY-SAFETY.zh-CN.md)）
 - **Fan** —— 结构化并发：原生上用线程，在 wasm 上输出顺序相同（[ADR-0024](./docs/adr/0024-fan-effect-callbacks-run-concurrently-as-if-sequential.md)）
 - **标准库** —— 自举的 `.almd` 模块，每个公开函数都在两个目标上检验过（[参考](./docs/stdlib/)）
 - **内建工具** —— `almide test`、`almide fmt`、`almide check`，以及解析菱形依赖的模块系统（[工作原理](./docs/how-it-works.md)）

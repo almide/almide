@@ -23,3 +23,29 @@ test "fs.stat on nonexistent path returns err" {
     err(_) => assert(true),
   }
 }
+
+// #5133: the file's identity and its times to the nanosecond.
+test "fs.stat names the file and its times to the nanosecond" {
+  let dir = fs.create_temp_dir("almide-stat")!
+  let a = dir + "/a"
+  let b = dir + "/b"
+  fs.write_text(a, "one")!
+  let first = fs.stat(a)!
+  assert(first.inode != 0)
+  assert(first.modified_ns >= first.modified * 1000000000)
+  assert(first.modified_ns < (first.modified + 1) * 1000000000)
+  assert(first.changed_ns > 0)
+  // A rewrite in the same second moves modified_ns, never back.
+  fs.write_text(a, "two")!
+  let again = fs.stat(a)!
+  assert(again.modified_ns >= first.modified_ns)
+  assert_eq(again.inode, first.inode)
+  assert_eq(again.device, first.device)
+  // Another file renamed over this one has another inode.
+  fs.write_text(b, "three")!
+  let other = fs.stat(b)!.inode
+  fs.rename(b, a)!
+  assert_eq(fs.stat(a)!.inode, other)
+  assert(other != first.inode)
+  fs.remove_all(dir)!
+}

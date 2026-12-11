@@ -3237,6 +3237,26 @@ Declared, not probed (host-capability): the Int answered is the child's EXIT
 CODE, -1 when a signal ended it.
 """
 
+[[process.fn]]
+name = "output_bytes"
+index_unit = "byte-count"
+probe = "1"
+expect = "1"
+note = """
+Declared, not probed (host-capability): `max` is a BYTE COUNT kept of stdout
+and of stderr each (0 keeps everything), not a count of lines or characters.
+"""
+
+[[process.fn]]
+name = "spawn_detached"
+index_unit = "value"
+probe = "1"
+expect = "1"
+note = """
+Declared, not probed (host-capability): the Int answered is the detached
+child's OS pid, strictly positive on every supported host.
+"""
+
 [testing]
 default_index_unit = "value"
 

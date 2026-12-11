@@ -665,6 +665,12 @@ fn store_list_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, ix: &str) -> Result<bo
             let b = var(ad.base);
             list_literal::elem_local(out, indent, (&b, k), &crate::render_native_rec::owned_ty(e), &rhs, pair.is_some());
             st.literal.insert(ad.base, (n, k + 1));
+            if let Some(target) = st.single_rec_typed_late.remove(&ad.base) {
+                let own = ty(tys, &ad.base);
+                if matches!(own, Some(NTy::Rec(_))) && ty(tys, &target) == own {
+                    st.single_rec.insert(ad.base, false);
+                }
+            }
             if let Some(stored) = st.single_rec.get_mut(&ad.base) {
                 // Its one element waits for the append that pushes it.
                 *stored = true;

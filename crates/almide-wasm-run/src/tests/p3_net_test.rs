@@ -5,7 +5,7 @@
 use super::*;
 use wasm_encoder::{DataSection, ExportSection, Module, TypeSection};
 
-fn resolve() -> wit_parser::Resolve {
+fn resolve() -> (wit_parser::Resolve, wit_parser::WorldId) {
     let mut r = wit_parser::Resolve::default();
     for (name, text) in [
         ("clocks.wit", include_str!("../../wit/p3/deps/clocks/package.wit")),
@@ -18,8 +18,8 @@ fn resolve() -> wit_parser::Resolve {
         r.push_str(name, text).unwrap_or_else(|e| panic!("wit {name}: {e}"));
     }
     let pkg = r.push_str("world.wit", include_str!("../../wit/p3/world.wit")).expect("world.wit");
-    r.select_world(&[pkg], Some("p3-command")).expect("p3-command");
-    r
+    let world = r.select_world(&[pkg], Some("p3-command")).expect("p3-command");
+    (r, world)
 }
 
 const IN: usize = 1024;
@@ -41,7 +41,7 @@ struct H {
 /// need the sockets imports, are `unreachable` stand-ins at their
 /// indices), with the texts at park 0.
 fn harness() -> H {
-    let abi = net_abi(&resolve()).expect("the sockets ABI");
+    let abi = { let (r, w) = resolve(); net_abi(&r, w) }.expect("the sockets ABI");
     let texts = NetTexts::new(0, &abi);
     let fns = NetFns::at(0);
     let mut types: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
@@ -296,7 +296,7 @@ fn decimals_render_and_read_as_rust_does() {
 #[test]
 fn the_net_block_validates_against_its_derived_imports() {
     use wasm_encoder::{GlobalSection, MemorySection, MemoryType};
-    let abi = net_abi(&resolve()).expect("abi");
+    let abi = { let (r, w) = resolve(); net_abi(&r, w) }.expect("abi");
     let texts = NetTexts::new(0, &abi);
     let mut types: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
     // The real p3 import table first (the shims call its fixed indices:
@@ -362,7 +362,7 @@ fn the_net_block_validates_against_its_derived_imports() {
 /// cuts against the texts C-443's fixture prints.
 #[test]
 fn the_texts_are_the_net_cores() {
-    let abi = net_abi(&resolve()).expect("abi");
+    let abi = { let (r, w) = resolve(); net_abi(&r, w) }.expect("abi");
     let t = NetTexts::new(0, &abi);
     let piece = |p: NetPiece| {
         let at = p.at as usize - t.base as usize;

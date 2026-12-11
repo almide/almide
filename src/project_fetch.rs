@@ -719,6 +719,8 @@ fn remote_head_once(src: &GitSource, branch: Option<&str>) -> Result<Option<Comm
 /// and the selected fetch is what the lock records (#2532).
 #[derive(Debug, Clone)]
 pub struct Resolution {
+    pub request: Dependency,
+    pub required_through: Vec<String>,
     pub lock: LockedDep,
     pub pkg_id: PkgId,
     pub source_dir: PathBuf,
@@ -822,6 +824,10 @@ fn resolve_dep_version(dep: &Dependency) -> String {
 /// Same-name deps with same major version are unified; different majors coexist.
 /// If almide.lock exists, uses locked commit hashes and sums for reproducibility.
 pub fn fetch_all_deps(project: &Project) -> Result<Vec<FetchedDep>, String> {
+    resolve_all_deps(project).map(|(fetched, _)| fetched)
+}
+
+fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolution>), String> {
     let lock_path = project.root.join("almide.lock");
     // A corrupt lock is an ERROR, never an empty set: swallowing it here used
     // to silently re-resolve every dependency from the network, defeating the
@@ -848,7 +854,7 @@ pub fn fetch_all_deps(project: &Project) -> Result<Vec<FetchedDep>, String> {
     if !project.dependencies.is_empty() {
         if locked_mode {
             let would_write = resolved_lock_entries(&project.dependencies, &resolved, &fetched);
-            if !would_write.is_empty() && would_write != locked {
+            if !would_write.is_empty() && by_name(&would_write) != by_name(&locked) {
                 return Err("error: --locked: almide.lock does not match what the dependencies resolve to, and --locked writes no lock\n  \
                      hint: run the command without --locked to update almide.lock, review the diff, and commit it"
                     .to_string());
@@ -860,7 +866,13 @@ pub fn fetch_all_deps(project: &Project) -> Result<Vec<FetchedDep>, String> {
         }
     }
 
-    Ok(fetched)
+    Ok((fetched, resolved))
+}
+
+fn by_name(entries: &[LockedDep]) -> Vec<&LockedDep> {
+    let mut sorted: Vec<&LockedDep> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    sorted
 }
 
 static LOCKED_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1077,6 +1089,8 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String]) 
     // and the tree it produced are both in hand (#2529).
     if let (Some(git), Some((commit, sum))) = (&dep.git, lockable) {
         resolved.push(Resolution {
+            request: dep.clone(),
+            required_through: shown.clone(),
             lock: LockedDep {
                 name: dep.name.clone(),
                 git: git.clone(),
@@ -1279,16 +1293,12 @@ pub fn add_dep_to_toml(name: &str, git: &GitSource, tag: Option<&str>, subdir: O
 pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(String, String, String)>, String> {
     let lock_path = project.root.join("almide.lock");
     let mut locked = if lock_path.exists() { parse_lock_file(&lock_path)? } else { Vec::new() };
-    let targets: Vec<&Dependency> = match only {
-        Some(name) => {
-            let found: Vec<&Dependency> = project.dependencies.iter().filter(|d| d.name == name).collect();
-            if found.is_empty() {
-                return Err(format!("Dependency '{}' not found in almide.toml", name));
-            }
-            found
-        }
-        None => project.dependencies.iter().collect(),
-    };
+    let direct = |name: &str| project.dependencies.iter().any(|d| d.name == name);
+    let advances = |l: &LockedDep| !direct(&l.name) && only.is_none_or(|name| name == l.name);
+    if let Some(name) = only.filter(|name| !direct(name) && !locked.iter().any(|l| l.name == **name)) {
+        return Err(format!("Dependency '{}' not found in almide.toml or almide.lock", name));
+    }
+    let targets: Vec<&Dependency> = project.dependencies.iter().filter(|d| only.is_none_or(|name| name == d.name)).collect();
     let mut changed = Vec::new();
     let mut relock = Vec::new();
     for dep in targets {
@@ -1350,16 +1360,58 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
     if !changed.is_empty() || !relock.is_empty() {
         write_lock_file(&lock_path, &locked)?;
     }
-    if !relock.is_empty() {
-        // Resolve the new sources and write their pins, as a build would.
-        fetch_all_deps(project)?;
-        let fresh = parse_lock_file(&lock_path)?;
+    if changed.is_empty() && relock.is_empty() && !locked.iter().any(advances) {
+        return Ok(changed);
+    }
+    let (_, resolved) = resolve_all_deps(project)?;
+    if lock_path.exists() {
+        let mut fresh = parse_lock_file(&lock_path)?;
         for (name, before) in relock {
             let after = fresh.iter().find(|l| l.name == name).map(|l| l.commit.to_string()).unwrap_or_default();
             changed.push((name, before, after));
         }
+        let moved = advance_indirect_pins(&mut fresh, &resolved, advances)?;
+        if !moved.is_empty() {
+            write_lock_file(&lock_path, &fresh)?;
+            resolve_all_deps(project)?;
+            changed.extend(moved);
+        }
     }
     Ok(changed)
+}
+
+fn advance_indirect_pins(
+    locked: &mut [LockedDep],
+    resolved: &[Resolution],
+    advances: impl Fn(&LockedDep) -> bool,
+) -> Result<Vec<(String, String, String)>, String> {
+    let mut moved = Vec::new();
+    for entry in locked.iter_mut().filter(|l| advances(l)) {
+        let Some(r) = resolved.iter().find(|r| r.lock.git == entry.git && r.lock.ref_name == entry.ref_name && r.lock.subdir == entry.subdir) else {
+            continue;
+        };
+        if r.request.tag.is_some() {
+            err(&format!("{} is pinned to tag {} — not updated", entry.name, entry.ref_name));
+            continue;
+        }
+        let head = match remote_head_once(&entry.git, r.request.branch.as_deref()) {
+            Ok(Some(head)) => head,
+            Ok(None) => {
+                return Err(missing_ref_error(&r.request, &entry.ref_name, &r.required_through, &remote_refs(&entry.git).unwrap_or_default()));
+            }
+            Err(e) => return Err(format!("listing the refs of {} failed: {}", entry.git, e)),
+        };
+        if entry.commit == head {
+            err(&format!("{} already at {} ({})", entry.name, head.short(), entry.ref_name));
+            continue;
+        }
+        let tree = use_tree(&entry.name, &entry.git, &head, None)?;
+        write_index(&index_ref_file(&entry.git, &entry.ref_name), &format!("{head}\n"));
+        moved.push((entry.name.clone(), entry.commit.to_string(), head.to_string()));
+        entry.commit = head;
+        entry.sum = Some(tree.sum);
+    }
+    Ok(moved)
 }
 
 /// `almide update --sums`: write the tree sum of every `almide.lock` entry

@@ -89,7 +89,7 @@ pub(super) fn cmd_build_wasm_direct(req: &WasmBuild) {
         Ok(b) => b,
         Err(()) => std::process::exit(1),
     };
-    let proc_op = refuse_unpackageable(file, &host_ops, req.component, js_host);
+    let (proc_op, wasmhost_op) = refuse_unpackageable(file, &host_ops, req.component, js_host);
     let shape = WasmPackage::decide(&host_ops, req.component);
     let (bytes, fmap) = shape.package(file, &emitted, &host_ops);
     super::phase_lap("package");
@@ -128,6 +128,12 @@ pub(super) fn cmd_build_wasm_direct(req: &WasmBuild) {
              it runs on a host that implements that import — `almide run {file} --target wasm` is one"
         ));
     }
+    if wasmhost_op.is_some() {
+        err(&format!(
+            "note: {output} imports almide:wasmhost/run (wasmhost.*, ADR-0043): a stock WASI runtime refuses it at load; \
+             it runs on a host that implements that import — `almide run {file} --target wasm` is one"
+        ));
+    }
     // The JS host is derived from the bytes that SHIP (#2276): after the
     // optional `wasm-opt` rewrite below, never from the pre-opt module.
     let host_from_shipped = |shipped: &[u8]| if js_host { write_js_host(output, file, shipped, &surface) } else { String::new() };
@@ -163,13 +169,15 @@ pub(super) fn default_wasm_output(file: &str) -> String {
 }
 
 /// Refuse the two host-op shapes no requested packaging can carry, before
-/// anything is written; returns the subprocess op the module imports, if any.
+/// anything is written; returns the subprocess op and the `wasmhost` op the
+/// module imports, if any.
 ///
 /// #2589 (ADR-0025): the subprocess family rides the private
 /// `almide:process/spawn` import, which the p1 core module carries and no
 /// component world declares — refuse the component build by name rather
-/// than let a transform fail on an import it cannot place.
-fn refuse_unpackageable(file: &str, host_ops: &[i32], component: bool, js_host: bool) -> Option<i32> {
+/// than let a transform fail on an import it cannot place. `wasmhost`
+/// (ADR-0043) rides `almide:wasmhost/run` the same way.
+fn refuse_unpackageable(file: &str, host_ops: &[i32], component: bool, js_host: bool) -> (Option<i32>, Option<i32>) {
     let proc_op = host_ops.iter().copied().find(|op| almide_wasm_run::wasi::is_proc_op(*op));
     if component && let Some(op) = proc_op {
         err(&format!(
@@ -178,11 +186,19 @@ fn refuse_unpackageable(file: &str, host_ops: &[i32], component: bool, js_host: 
         ));
         std::process::exit(1);
     }
+    let wasmhost_op = host_ops.iter().copied().find(|op| almide_wasm_run::wasi::is_wasmhost_op(*op));
+    if component && let Some(op) = wasmhost_op {
+        err(&format!(
+            "error[E081]: wasmhost.* (host op {op}) needs the private almide:wasmhost/run capability, which no component world declares (ADR-0043)\n  \
+             hint: build the core module (drop --component) for a host that implements almide:wasmhost/run, or run it with `almide run {file} --target wasm`"
+        ));
+        std::process::exit(1);
+    }
     if serves_http(host_ops) && js_host {
         err("error[E081]: `http.serve` builds as a wasi:http/handler@0.3.0 component, which --host js does not write");
         std::process::exit(1);
     }
-    proc_op
+    (proc_op, wasmhost_op)
 }
 
 /// #2659 (C-375): a program that reaches `http.serve` (its main

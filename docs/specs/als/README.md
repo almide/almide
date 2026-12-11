@@ -36,7 +36,7 @@
 | [ALS-C10](./collections.md#als-c10-空コレクションの型要件（静的規範）) | 空コレクションの型要件（静的規範） | C-052, C-058, C-277 |
 | [ALS-C11](./collections.md#als-c11-コレクションのキー等価) | コレクションのキー等価 | C-466 |
 
-## data-formats.md — 7 section(s)
+## data-formats.md — 10 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -47,6 +47,9 @@
 | [ALS-D5](./data-formats.md#als-d5-半精度浮動小数のデコード) | 半精度浮動小数のデコード | C-037 |
 | [ALS-D6](./data-formats.md#als-d6-codec-と-json-デコード) | Codec と JSON デコード | C-084, C-085, C-095, C-098, C-103, C-209, C-211, C-216, C-217, C-357, C-427, C-428, C-429, C-435 |
 | [ALS-D7](./data-formats.md#als-d7-バイト列ブリッジ) | バイト列ブリッジ | C-062, C-090, C-376, C-446, C-451, C-452, C-453, C-454, C-461 |
+| [ALS-D8](./data-formats.md#als-d8-toml-文書の読み込み) | TOML 文書の読み込み | C-486 |
+| [ALS-D9](./data-formats.md#als-d9-webassembly-バイナリの表面の読み取り) | WebAssembly バイナリの表面の読み取り | C-487 |
+| [ALS-D10](./data-formats.md#als-d10-json-schema-による検査（削除）) | JSON Schema による検査（削除） | C-488 |
 
 ## deterministic-time.md — 5 section(s)
 
@@ -112,7 +115,7 @@
 | [ALS-I4](./implementation.md#als-i4-コンパイルコストの予算) | コンパイルコストの予算 | C-440 |
 | [ALS-I5](./implementation.md#als-i5-不完全な証明書のビルドは既定で拒否される) | 不完全な証明書のビルドは既定で拒否される | C-462, C-463, C-464 |
 
-## runtime.md — 23 section(s)
+## runtime.md — 24 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -120,7 +123,7 @@
 | [ALS-R2](./runtime.md#als-r2-補間の表示形) | 補間の表示形 | C-008, C-009, C-010, C-011, C-222, C-457 |
 | [ALS-R3](./runtime.md#als-r3-fan-並行コンビネータの決定性) | fan 並行コンビネータの決定性 | C-004, C-005, C-006, C-199, C-321, C-349, C-386 |
 | [ALS-R4](./runtime.md#als-r4-非有限浮動小数の定数表示) | 非有限浮動小数の定数表示 | C-012 |
-| [ALS-R5](./runtime.md#als-r5-プロセス環境) | プロセス環境 | C-096, C-112, C-118, C-133, C-189, C-214, C-215, C-290, C-327, C-330, C-328, C-329, C-331, C-366, C-367, C-370, C-374, C-375, C-377, C-378, C-379, C-382, C-383, C-385, C-389, C-390, C-394, C-404, C-405, C-407, C-408, C-409, C-415, C-416, C-417, C-418, C-420, C-421, C-431, C-434, C-437, C-438, C-439, C-441, C-442, C-443, C-445, C-447, C-448, C-449, C-455, C-459, C-474, C-475 |
+| [ALS-R5](./runtime.md#als-r5-プロセス環境) | プロセス環境 | C-096, C-112, C-118, C-133, C-189, C-214, C-215, C-290, C-327, C-330, C-328, C-329, C-331, C-366, C-367, C-370, C-374, C-375, C-377, C-378, C-379, C-382, C-383, C-385, C-389, C-390, C-394, C-404, C-405, C-407, C-408, C-409, C-415, C-416, C-417, C-418, C-420, C-421, C-431, C-434, C-437, C-438, C-439, C-441, C-442, C-443, C-445, C-447, C-448, C-449, C-455, C-459, C-474, C-475, C-491, C-492 |
 | [ALS-R6](./runtime.md#als-r6-ファイルシステムのパス解決) | ファイルシステムのパス解決 | C-042, C-137, C-220, C-225, C-227, C-228, C-229, C-230, C-270, C-272, C-273, C-278, C-282, C-283, C-284, C-392, C-393, C-396, C-397, C-398, C-450, C-460 |
 | [ALS-R7](./runtime.md#als-r7-ストリーミング行走査の可謬コールバック) | ストリーミング行走査の可謬コールバック | C-274, C-335 |
 | [ALS-R8](./runtime.md#als-r8-http-レスポンスヘッダの規範) | HTTP レスポンスヘッダの規範 | C-275, C-368, C-406, C-432, C-436, C-465 |
@@ -139,6 +142,7 @@
 | [ALS-R21](./runtime.md#als-r21-ほかのホスト向けに作った-wasm-モジュールの場所) | ほかのホスト向けに作った wasm モジュールの場所 | C-483 |
 | [ALS-R22](./runtime.md#als-r22-permissions-を書かないプロジェクト) | `[permissions]` を書かないプロジェクト | C-484 |
 | [ALS-R23](./runtime.md#als-r23-許可は届くものとちょうど同じ) | 許可は届くものとちょうど同じ | C-485 |
+| [ALS-R24](./runtime.md#als-r24-ネイティブだけのプロセス操作) | ネイティブだけのプロセス操作 | C-490 |
 
 ## semantics.md — 15 section(s)
 
@@ -171,7 +175,7 @@
 | [ALS-S5](./strings.md#als-s5-split-の区切り規範) | split の区切り規範 | C-050 |
 | [ALS-S6](./strings.md#als-s6-規模不変性) | 規模不変性 | C-074 |
 
-## text-and-numbers.md — 31 section(s)
+## text-and-numbers.md — 32 section(s)
 
 | ID | Section | Contracts |
 |----|---------|-----------|
@@ -206,5 +210,6 @@
 | [ALS-T29](./text-and-numbers.md#als-t29-float32-の表示) | Float32 の表示 | C-372 |
 | [ALS-T30](./text-and-numbers.md#als-t30-testingassert_aborts-—-子で走る-abort-表明) | testing.assert_aborts — 子で走る abort 表明 | C-384 |
 | [ALS-T31](./text-and-numbers.md#als-t31-hmac-と定数時間比較) | HMAC と定数時間比較 | C-422, C-423 |
+| [ALS-T32](./text-and-numbers.md#als-t32-ip-アドレスの範囲) | IP アドレスの範囲 | C-489 |
 
-154 sections across 11 chapters.
+159 sections across 11 chapters.

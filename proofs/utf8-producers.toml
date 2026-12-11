@@ -263,9 +263,35 @@ how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
 
 [[fn]]
+id = "fs.preopen_read"
+how = "host"
+ops = [11]
+
+[[fn]]
+id = "fs.preopen_write"
+how = "host"
+ops = [11, 7]
+
+[[fn]]
 id = "map.group_by"
 how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
+
+[[fn]]
+id = "process.current_exe"
+how = "validates"
+why = "the path is std::env::current_exe read with to_string_lossy, which repairs bytes that are not UTF-8; the err text is a Rust String (runtime/rs/src/process.rs); native only, declared @targets(native)"
+evidence = "tests/process_current_exe_lossy_test.rs::current_exe_repairs_a_path_that_is_not_utf8"
+
+[[fn]]
+id = "process.output_bytes"
+how = "host"
+ops = [162]
+
+[[fn]]
+id = "process.spawn_detached"
+how = "host"
+ops = [163]
 
 [[fn]]
 id = "set.group_by"
@@ -518,6 +544,11 @@ ops = [4, 63, 15]
 id = "fs.append_text"
 how = "host"
 ops = [16]
+
+[[fn]]
+id = "fs.append_text_synced"
+how = "host"
+ops = [164]
 
 [[fn]]
 id = "fs.copy"
@@ -890,6 +921,11 @@ how = "host"
 ops = [53]
 
 [[fn]]
+id = "http.start_to"
+how = "host"
+ops = [165]
+
+[[fn]]
 id = "http.typed"
 how = "construction"
 evidence = "spec/stdlib/utf8_http_producers_test.almd::http messages built from invalid bytes read back valid"
@@ -1141,6 +1177,16 @@ ops = [93]
 id = "net.parse_ip"
 how = "construction"
 evidence = "spec/stdlib/utf8_format_producers_test.almd::ip text and the os name stay valid"
+
+[[fn]]
+id = "net.parse_range"
+how = "construction"
+evidence = "spec/stdlib/utf8_format_producers_test.almd::address range text stays valid"
+
+[[fn]]
+id = "net.range_to_string"
+how = "construction"
+evidence = "spec/stdlib/utf8_format_producers_test.almd::address range text stays valid"
 
 [[fn]]
 id = "net.tcp_accept"
@@ -2021,6 +2067,16 @@ why = "every name is made by bytes.to_string, which refuses invalid bytes; the k
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasm.surface reads names as UTF-8 or refuses them"
 
 [[fn]]
+id = "wasmhost.run"
+how = "host"
+ops = [158]
+
+[[fn]]
+id = "wasmhost.run_with"
+how = "host"
+ops = [159, 160, 161]
+
+[[fn]]
 id = "zlib.compress"
 how = "construction"
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::zlib err texts stay valid on invalid input"
@@ -2510,6 +2566,14 @@ why = "the call handle: the embedded host answers through the shared http_call_c
 evidence = ["tests/utf8_host_boundary_test.rs::response_text_reaches_the_guest_valid"]
 
 [[op]]
+id = 165
+name = "http.start_to"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "op 53's open to given addresses (#5134): it answers the host call id in the len half and no text; an err is a Rust String over the quoted address or the shared http_call_core's dial and limit texts; declared @targets(native, embedded), so no stock artifact carries the op"
+
+[[op]]
 id = 54
 name = "http.poll"
 embedded = "validates"
@@ -2620,6 +2684,14 @@ embedded = "message"
 p1 = "message"
 component = "message"
 why = "op 16's append under its own name (#4382): the embedded host's fs_dispatch_w append arm, the p1 fs service's op_append (spliced into the component); answers Unit, an Int record or Bytes; err texts are Rust Strings (io::Error Display, format!), the guest's own path quoted (embedded), err texts are the static errno table (almide_base::fs_errno) and the guest's own path (p1 and the component, which splices the same service)"
+
+[[op]]
+id = 164
+name = "fs.append_text_synced"
+embedded = "message"
+p1 = "message"
+component = "message"
+why = "op 16's append then a data sync under its own name (#5132): the embedded host's fs_dispatch_w append arm with sync_data, the p1 fs service's op_append_synced (spliced into the component); answers Unit; err texts are Rust Strings (io::Error Display, format!), the guest's own path quoted (embedded), err texts are the static errno table (almide_base::fs_errno) and the guest's own path (p1 and the component, which splices the same service)"
 
 [[op]]
 id = 70
@@ -4189,3 +4261,51 @@ how = "construction"
 why = "character-index cuts"
 reached_by = ["string.slice"]
 evidence = ["spec/stdlib/utf8_string_producers_test.almd::index cuts land on character boundaries"]
+
+[[op]]
+id = 158
+name = "wasmhost.run"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "a guest run (ADR-0043): the answer is a frame of Bytes cells; its only text, the trap text, is a Rust String from wasmtime, and stdlib/wasmhost.almd reads it with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and the function is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 159
+name = "wasmhost.run_with's start (the run's frame in, its handle out)"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 160
+name = "wasmhost.run_with's next question"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 161
+name = "wasmhost.run_with's answer"
+embedded = "message"
+p1 = "message"
+component = "unserved"
+why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
+
+[[op]]
+id = 162
+name = "process.output_bytes"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the answer is a frame of Bytes (the exit code, the cut flag, stdout and stderr), which the program keeps as Bytes; err texts are Rust Strings over the quoted command and the host error (process_core.rs almide_proc_output_bytes); declared @targets(native, embedded), so no stock artifact carries the op"
+
+[[op]]
+id = 163
+name = "process.spawn_detached"
+embedded = "message"
+p1 = "unserved"
+component = "unserved"
+why = "the answer is the pid as an eight-byte integer; err texts are Rust Strings over the quoted command and log and the host error (process_core.rs almide_proc_spawn_detached); declared @targets(native, embedded), so no stock artifact carries the op"

@@ -62,6 +62,12 @@ struct Ctx {
     /// source; every target when it has none): the judges measure exactly
     /// their legs ([`legs`]).
     targets: Targets,
+    /// Count only the program's own task (`perf stat --no-inherit`): its
+    /// threads and the processes it starts are left out. A call that starts
+    /// a process which outlives the program (`process.spawn_detached`)
+    /// would otherwise be charged that process's work whenever it happens
+    /// to end before the count is read.
+    own_task_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +104,7 @@ pub fn cmd_inspect(args: &[String]) {
             1.0
         },
         targets: Targets::ALL,
+        own_task_only: name == "process.spawn_detached",
     };
     // A function declared on fewer than every target (`@targets`, owner
     // ruling 2026-12-09) is inspected on exactly its declared legs, before
@@ -1621,7 +1628,11 @@ fn run_counted(ctx: &Ctx, art: &Path, leg: Leg) -> Result<(String, Counts), Stri
     let _ = std::fs::remove_file(&moved_file);
     let world = World::for_program(&ctx.dir, &source_of(art))?;
     let mut cmd = Command::new("perf");
-    cmd.args(["stat", "-x", ",", "-e", "instructions:u", "-o"])
+    cmd.arg("stat");
+    if ctx.own_task_only {
+        cmd.arg("--no-inherit");
+    }
+    cmd.args(["-x", ",", "-e", "instructions:u", "-o"])
         .arg(&stat)
         .arg("--");
     if let Some(shim) = &ctx.memshim {

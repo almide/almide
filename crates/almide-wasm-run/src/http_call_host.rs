@@ -169,6 +169,35 @@ pub(crate) fn open(calls: &Mutex<HttpCalls>, url: &str, frame: &[u8]) -> (i64, V
     }
 }
 
+/// Op 165 (`http.start_to`, #5134): the address count and the addresses lead
+/// op 53's start frame; the call connects only to them.
+pub(crate) fn open_to(calls: &Mutex<HttpCalls>, url: &str, frame: &[u8]) -> (i64, Vec<u8>) {
+    let parsed = (|| {
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let (n, mut rest) = take_cell(frame)?;
+        let n: usize = text(n).parse().map_err(|_| "malformed http call frame (bad address count)".to_string())?;
+        let mut addresses = Vec::with_capacity(n);
+        for _ in 0..n {
+            let (a, r) = take_cell(rest)?;
+            addresses.push(text(a));
+            rest = r;
+        }
+        let (method, body, limits, headers) = parse_start_frame(rest)?;
+        let (total_ms, idle_ms) = limits.ok_or_else(|| "malformed http call frame (no limits)".to_string())?;
+        core::http_call_spawn_to(&method, url, &body, headers, (total_ms, idle_ms), &addresses)
+    })();
+    match parsed {
+        Ok(sh) => {
+            let mut t = calls.lock().unwrap_or_else(|p| p.into_inner());
+            t.next += 1;
+            let id = t.next;
+            t.live.insert(id, sh);
+            (pack(0, id as usize), Vec::new())
+        }
+        Err(m) => err_text(m),
+    }
+}
+
 /// Ops 54..=59 on the call `id`. The table lock is never held across a
 /// blocking wait.
 pub(crate) fn by_id(calls: &Mutex<HttpCalls>, op: i32, id: u32) -> (i64, Vec<u8>) {

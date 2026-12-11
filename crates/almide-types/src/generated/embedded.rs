@@ -7771,8 +7771,8 @@ pub const SRC_FS: &str = r#"
 
 import env
 
-/// Path metadata; modified is Unix seconds.
-type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int }
+/// Path metadata; modified is Unix seconds. device and inode name the file (0 where the platform has none); modified_ns and changed_ns are the content's and the metadata's last change in Unix nanoseconds (changed_ns 0 where the platform has none).
+type FileStat = { size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }
 
 
 
@@ -7825,6 +7825,16 @@ effect fn append_text(path: String, content: String) -> Result[Unit, String] = _
 @fs_path(path)
 @category("FS.write")
 effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
+
+
+
+
+/// Appends content as append_text does and returns once the data is on disk.
+@ordered
+@intrinsic("almide_rt_fs_append_synced")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_synced(path: String, content: String) -> Result[Unit, String] = _
 
 /// Creates dir and parents; ok if it exists.
 @ordered
@@ -7988,7 +7998,7 @@ effect fn remove_all(path: String) -> Result[Unit, String] = _
 @category("Env.read")
 effect fn temp_dir() -> String = _
 
-/// Size, kind and mtime; err if missing.
+/// Size, kind, times and identity; err if missing.
 @intrinsic("almide_rt_fs_stat")
 @fs_path(path)
 effect fn stat(path: String) -> Result[FileStat, String] = _
@@ -8038,6 +8048,54 @@ mod type FsRoot = String
 effect fn open_root(dir: String) -> Result[FsRoot, String] =
   if fs.is_dir(dir) then ok(FsRoot(__root_trim(dir)))
   else err("fs.open_root(\"" + dir + "\"): not a directory")
+
+
+
+
+
+
+
+
+
+/// A directory of this machine as a guest sees it at its guest path; made by preopen_read or preopen_write.
+mod type Preopen = String
+
+/// host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
+effect fn preopen_read(host: String, guest: String) -> Result[Preopen, String] = {
+  let _ = fs.list_dir(host)!
+  ok(Preopen("r" + host + "\u{0}" + guest))
+}
+
+/// host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
+effect fn preopen_write(host: String, guest: String) -> Result[Preopen, String] = {
+  let _ = fs.list_dir(host)!
+  fs.mkdir_p(host)!
+  ok(Preopen("w" + host + "\u{0}" + guest))
+}
+
+
+
+
+
+
+local fn __preopen_text(p: Preopen) -> String = match p {
+  Preopen(t) => t
+}
+
+@category
+fn __preopen_host(p: Preopen) -> String = {
+  let t = string.drop(__preopen_text(p), 1)
+  string.take(t, string.index_of(t, "\u{0}") ?? string.len(t))
+}
+
+@category
+fn __preopen_guest(p: Preopen) -> String = {
+  let t = string.drop(__preopen_text(p), 1)
+  string.drop(t, (string.index_of(t, "\u{0}") ?? string.len(t)) + 1)
+}
+
+@category
+fn __preopen_readonly(p: Preopen) -> Bool = string.starts_with(__preopen_text(p), "r")
 
 local fn __root_trim(dir: String) -> String =
   if string.len(dir) > 1 and string.ends_with(dir, "/") then __root_trim(string.drop_end(dir, 1))
@@ -9310,7 +9368,8 @@ pub const SRC_FS_STAT: &str = r#"
 
 
 
-effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bool, modified: Int }, String] = {
+
+effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bool, modified: Int, device: Int, inode: Int, modified_ns: Int, changed_ns: Int }, String] = {
   let buf = prim.alloc_bytes(64)
   let p = prim.handle(buf) + 12
   let errno = prim.path_filestat(p, path)
@@ -9322,6 +9381,10 @@ effect fn fs_stat(path: String) -> Result[{ size: Int, is_dir: Bool, is_file: Bo
       is_dir: ftype == 3,
       is_file: ftype == 4,
       modified: prim.load64(p + 48) / 1000000000,
+      device: prim.load64(p),
+      inode: prim.load64(p + 8),
+      modified_ns: prim.load64(p + 48),
+      changed_ns: prim.load64(p + 56),
     })
   }
 }
@@ -11043,6 +11106,25 @@ effect fn start(req: HttpRequest, limits: HttpLimits) -> Result[HttpCall, String
   limits.idle_ms,
 )
 
+/// Begins sending req as start does, connecting only to addresses (IP literals, tried in order) with no name lookup and no proxy; the URL's host stays the TLS server name and the Host field.
+@category("Net.fetch")
+@placed_by(__place_start_to)
+@targets(native, embedded)
+effect fn start_to(req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String] = __start_call_to(
+  http.method(req),
+  http.path(req),
+  http.__http_request_body_bytes(req),
+  http.__http_request_headers_flat(req),
+  limits.total_ms,
+  limits.idle_ms,
+  addresses,
+)
+
+@intrinsic("almide_rt_http___start_call_to")
+@borrow_ref(flat)
+@net_url(url)
+effect fn __start_call_to(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int, addresses: List[String]) -> Result[HttpCall, String] = _
+
 @intrinsic("almide_rt_http___call_start")
 @borrow_ref(flat)
 @net_url(url)
@@ -11052,6 +11134,13 @@ effect fn __place_send(grant: String, req: HttpRequest) -> Result[HttpResponse, 
   let url = http.path(req)
   let refusal = __place_refusal(grant, "http.send", url)
   if refusal == "" then send(http.__with_path(req, __place_with(grant, url)))
+  else err(refusal)
+}
+
+effect fn __place_start_to(grant: String, req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String] = {
+  let url = http.path(req)
+  let refusal = __place_refusal(grant, "http.start_to", url)
+  if refusal == "" then start_to(http.__with_path(req, __place_with(grant, url)), limits, addresses)
   else err(refusal)
 }
 
@@ -11643,6 +11732,22 @@ fn __http_call_read_raw(c: HttpCall) -> Result[String, String] = _
 effect fn __http_call_cancel_raw(c: HttpCall) -> Result[String, String] = _
 
 effect fn __http_call_step_raw(c: HttpCall) -> Result[String, String] = _
+
+effect fn __http_call_open_to(url: String, frame: Bytes) -> Result[HttpCall, String] = _
+
+
+
+@implements("http.__start_call_to")
+effect fn __hc_start_to_impl(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int, addresses: List[String]) -> Result[HttpCall, String] = __http_call_open_to(
+  url,
+  bytes.from_string(list.fold(addresses, __hc_cell(int.to_string(list.len(addresses))), (acc, a) => acc + __hc_cell(a))) + __hc_frame(
+    method,
+    body,
+    flat,
+    total_ms,
+    idle_ms,
+  ),
+)
 
 
 effect fn __hc_start_impl(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = __http_call_open(
@@ -30063,6 +30168,101 @@ fn is_loopback(ip: IpAddr) -> Bool = match ip {
   ],
 }
 
+/// An address range: the first `bits` bits of `addr` are fixed and the rest are free (`10.0.0.0/8` is V4(10, 0, 0, 0) and 8).
+type IpRange = { addr: IpAddr, bits: Int }
+
+/// The range s spells: an address, `/`, and its prefix length (0..=32 for IPv4, 0..=128 for IPv6); err if a bit after the prefix is set.
+@category
+fn parse_range(s: String) -> Result[IpRange, String] = match string.split_once(s, "/") {
+  none => err("net.parse_range: no prefix length: \"${s}\""),
+  some((head, tail)) => match parse_ip(head) {
+    err(_) => err("net.parse_range: not an IP address: \"${s}\""),
+    ok(ip) => match __prefix(tail, __width(ip)) {
+      none => err("net.parse_range: not a prefix length for this address: \"${s}\""),
+      some(bits) => if __masked(ip, bits) == ip then ok(IpRange { addr: ip, bits: bits })
+      else err("net.parse_range: bits set after the prefix: \"${s}\""),
+    },
+  },
+}
+
+/// True when ip is in r. An IPv4 address and its IPv4-mapped IPv6 form (`::ffff:10.0.0.1`) are the same address here.
+@category
+fn range_holds(r: IpRange, ip: IpAddr) -> Bool = {
+  let it = match (r.addr, ip) {
+    (V4(_, _, _, _), V6(_)) => canonical(ip),
+    (V6(_), V4(a, b, c, d)) => V6([
+      0,
+      0,
+      0,
+      0,
+      0,
+      65535,
+      a * 256 + b,
+      c * 256 + d
+    ]),
+    _ => ip,
+  }
+  let bits = int.clamp(r.bits, 0, __width(r.addr))
+  __width(r.addr) == __width(it) and __masked(r.addr, bits) == __masked(it, bits)
+}
+
+/// r as text: its address as ip_to_string writes it, `/`, and its prefix length.
+@category
+fn range_to_string(r: IpRange) -> String = "${ip_to_string(r.addr)}/${r.bits}"
+
+/// The address ip reaches: an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is its IPv4 address; every other address is itself.
+@category
+fn canonical(ip: IpAddr) -> IpAddr = match ip {
+  V4(a, b, c, d) => V4(a, b, c, d),
+  V6(gs) => if list.len(gs) == 8 and list.take(gs, 6) == [
+    0,
+    0,
+    0,
+    0,
+    0,
+    65535
+  ] then {
+    let hi = list.get(gs, 6) ?? 0
+    let lo = list.get(gs, 7) ?? 0
+    V4(hi / 256, hi % 256, lo / 256, lo % 256)
+  } else V6(gs),
+}
+
+
+local fn __width(ip: IpAddr) -> Int = match ip {
+  V4(_, _, _, _) => 32,
+  V6(_) => 128,
+}
+
+
+
+
+local fn __prefix(t: String, width: Int) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= width and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
+
+
+
+local fn __keep(v: Int, at: Int, width: Int, bits: Int) -> Int =
+  if bits <= at then 0
+  else if bits >= at + width then v
+  else {
+    let drop = int.pow(2, at + width - bits)
+    v / drop * drop
+  }
+
+
+local fn __masked(ip: IpAddr, bits: Int) -> IpAddr = match ip {
+  V4(a, b, c, d) => V4(
+    __keep(a, 0, 8, bits),
+    __keep(b, 8, 8, bits),
+    __keep(c, 16, 8, bits),
+    __keep(d, 24, 8, bits),
+  ),
+  V6(gs) => V6(list.range(0, list.len(gs)) |> list.map((i) => __keep(list.get(gs, i) ?? 0, i * 16, 16, bits))),
+}
+
 
 @category("Net.fetch")
 effect fn __tcp_stream_read(h: TcpStream, max: Int) -> Result[Bytes, String] = ok(net.__os_tcp_read(
@@ -30196,12 +30396,11 @@ local fn __udp(u: UdpSocket) -> Int = match u {
 }
 
 
-local fn __octet(t: String) -> Int? =
-  if string.len(t) == 0 or string.len(t) > 3 or (string.len(t) > 1 and string.starts_with(t, "0")) then none
-  else match int.parse(t) {
-    ok(n) => if n >= 0 and n <= 255 and string.to_list(t) |> list.all((c) => string.contains("0123456789", c)) then some(n) else none,
-    err(_) => none,
-  }
+
+local fn __octet(t: String) -> Int? = match int.parse(t) {
+  ok(n) => if n >= 0 and n <= 255 and int.to_string(n) == t then some(n) else none,
+  err(_) => none,
+}
 
 local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   let parts = string.split(t, ".") |> list.map((p) => __octet(p))
@@ -30211,13 +30410,14 @@ local fn __parse_v4(t: String, whole: String) -> Result[IpAddr, String] = {
   }
 }
 
+
+
 local fn __group(t: String) -> Int? =
   if string.len(t) == 0 or string.len(t) > 4 then none
-  else if string.to_list(string.to_lower(t)) |> list.all((c) => string.contains("0123456789abcdef", c)) then int.parse_radix(
-    t,
-    16,
-  )?
-  else none
+  else match int.parse_radix(t, 16) {
+    ok(n) => if n >= 0 and string.pad_start(int.to_hex(n), string.len(t), "0") == string.to_lower(t) then some(n) else none,
+    err(_) => none,
+  }
 
 
 
@@ -32866,6 +33066,36 @@ effect fn exit(code: Int) -> Never = _
 @category("Env.read")
 effect fn pid() -> Int = _
 
+/// A finished child's exit code (-1 if a signal ended it) and the bytes it wrote, each kept up to a limit; cut is true when either stream wrote more than was kept.
+type ProcessBytes = { code: Int, stdout: Bytes, stderr: Bytes, cut: Bool }
+
+/// Runs c to its end as output does, with stdin given as bytes (c.stdin is not read; empty bytes give it none). At most max bytes of stdout and of stderr are kept (0 keeps everything); the rest is read and dropped and the child runs on. The input is written while the output is read, so a child that writes before it reads never stops on a full pipe.
+@ordered
+@targets(native, embedded)
+effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[ProcessBytes, String] = {
+  let t = __os_output_bytes(c.cmd, c.args, c.dir, stdin, c.timeout_ms, max)!
+  ok(ProcessBytes { code: t.0, stdout: t.1, stderr: t.2, cut: t.3 })
+}
+
+/// Starts c detached and returns its pid at once: the child runs in a session of its own with no controlling terminal (a Ctrl-C or hangup at this terminal does not reach it), is reparented to init (no zombie is left here), has an empty stdin, and its stdout and stderr appended to the file log, made if missing. It runs on after this program ends; stop it with kill. err if it cannot start, if log cannot be opened, or if c sets stdin or timeout_ms.
+@ordered
+@targets(native, embedded)
+@category("Proc", "FS.write")
+effect fn spawn_detached(c: ProcessCommand, log: String) -> Result[Int, String] = __os_spawn_detached(
+  log,
+  c.cmd,
+  c.args,
+  c.dir,
+  c.stdin,
+  c.timeout_ms,
+)
+
+/// The path of the executable file this program runs from.
+@targets(native)
+@intrinsic("almide_rt_process_current_exe")
+@category("Env.read")
+effect fn current_exe() -> Result[String, String] = _
+
 
 local fn __child(c: ProcessChild) -> Int = match c {
   ProcessChild(h) => h
@@ -32901,6 +33131,18 @@ effect fn __os_read_new(h: Int, which: Int) -> String = _
 
 @intrinsic("almide_rt_process___os_child_pid")
 effect fn __os_child_pid(h: Int) -> Int = _
+
+@ordered
+@intrinsic("almide_rt_process___os_output_bytes")
+@spawns_process(cmd)
+local effect fn __os_output_bytes(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = _
+
+@ordered
+@intrinsic("almide_rt_process___os_spawn_detached")
+@spawns_process(cmd)
+@fs_path(log)
+@category("Proc", "FS.write")
+local effect fn __os_spawn_detached(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = _
 "#;
 pub const SRC_PROCESS_WASM: &str = r#"
 
@@ -33042,6 +33284,59 @@ fn __process_read_new_impl(h: Int, which: Int) -> String = __proc_read_new(
 fn __process_child_pid_impl(h: Int) -> Int = match __proc_child_pid(int.to_string(h), "") {
   ok(p) => int.parse(p) ?? -1,
   _ => -1,
+}
+
+
+
+
+
+
+
+
+
+fn __proc_bytes_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __proc_text_cell(s: String) -> Bytes = __proc_bytes_cell(bytes.from_string(s))
+
+fn __proc_int_cell(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __proc_bytes_cell(out)
+}
+
+fn __proc_text_cells(xs: List[String]) -> Bytes = list.fold(
+  xs,
+  __proc_int_cell(list.len(xs)),
+  (acc, x) => acc + __proc_text_cell(x),
+)
+
+
+
+
+local effect fn __proc_output_bytes(frame: Bytes) -> Result[Bytes, String] = _
+
+
+
+local effect fn __proc_spawn_detached(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("process.__os_output_bytes")
+effect fn __process_output_bytes_impl(cmd: String, args: List[String], dir: String, stdin: Bytes, timeout_ms: Int, max: Int) -> Result[(Int, Bytes, Bytes, Bool), String] = {
+  let f = __proc_output_bytes(__proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_bytes_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_int_cell(max) + __proc_text_cells(args))!
+  let n = bytes.get_i64_le(f, 16) ?? 0
+  ok((bytes.get_i64_le(f, 0) ?? -1, bytes.slice(f, 24, 24 + n), bytes.slice(f, 24 + n, bytes.len(f)), (bytes.get_i64_le(
+    f,
+    8,
+  ) ?? 0) != 0))
+}
+
+@implements("process.__os_spawn_detached")
+effect fn __process_spawn_detached_impl(log: String, cmd: String, args: List[String], dir: String, stdin: String, timeout_ms: Int) -> Result[Int, String] = {
+  let f = __proc_spawn_detached(__proc_text_cell(log) + __proc_text_cell(cmd) + __proc_text_cell(dir) + __proc_text_cell(stdin) + __proc_int_cell(timeout_ms) + __proc_text_cells(args))!
+  ok(bytes.get_i64_le(f, 0) ?? -1)
 }
 "#;
 pub const SRC_RANDOM: &str = r#"
@@ -39646,10 +39941,11 @@ fn __et_char(c: String, n: Int) -> String = match n {
   _ => if __et_escaped(n) then "\\u{" + int.to_hex(n) + "}" else c,
 }
 
+
+
+
 @implements("string.__err_text")
-fn err_text_escape(s: String) -> String =
-  if string.to_list(s) |> list.any((c) => __et_escaped(string.to_codepoint(c) ?? 0)) then string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")
-  else s
+fn err_text_escape(s: String) -> String = string.to_list(s) |> list.map((c) => __et_char(c, string.to_codepoint(c) ?? 0)) |> list.join("")
 "#;
 pub const SRC_STRING_FIRST_LAST: &str = r#"
 
@@ -42103,9 +42399,7 @@ fn __tm_keyval(b: Bytes, n: Int, p: Int, depth: Int) -> Result[(List[String], Va
 
 
 
-
-
-local type TomlEntry = { tm_depth: Int, tm_parent: String, tm_seq: Int, tm_key: String, tm_name: String, tm_kind: Int, tm_v: Value }
+local type TomlEntry = { depth: Int, parent: String, seq: Int, key: String, name: String, kind: Int, v: Value }
 
 
 
@@ -42125,13 +42419,13 @@ fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: Stri
   list.push(
     entries,
     TomlEntry {
-      tm_depth: list.len(parent),
-      tm_parent: __tm_name(parent),
-      tm_seq: seq,
-      tm_key: key,
-      tm_name: __tm_name(parent + [(key, -1)]),
-      tm_kind: kind,
-      tm_v: v,
+      depth: list.len(parent),
+      parent: __tm_name(parent),
+      seq: seq,
+      key: key,
+      name: __tm_name(parent + [(key, -1)]),
+      kind: kind,
+      v: v,
     },
   )
 }
@@ -42140,22 +42434,22 @@ fn __tm_add(mut entries: List[TomlEntry], parent: List[(String, Int)], key: Stri
 
 
 fn __tm_build(entries: List[TomlEntry], counts: Map[String, Int]) -> Value = {
-  let sorted = entries |> list.sort_by((e) => (0 - e.tm_depth, e.tm_parent, e.tm_seq))
+  let sorted = entries |> list.sort_by((e) => (0 - e.depth, e.parent, e.seq))
   var built: Map[String, Value] = [:]
   var pairs: List[(String, Value)] = []
   var current = ""
   var started = false
   for e in sorted {
-    if started and e.tm_parent != current then {
+    if started and e.parent != current then {
       built[current] = value.object(pairs)
       pairs = []
     } else ()
     started = true
-    current = e.tm_parent
-    let v = if e.tm_kind == 5 then value.array(list.range(0, counts[e.tm_name] ?? 0) |> list.map((i) => built[e.tm_name + "i" + int.to_string(i) + ";"] ?? value.object([])))
-    else if e.tm_kind <= 3 then built[e.tm_name] ?? value.object([])
-    else e.tm_v
-    list.push(pairs, (e.tm_key, v))
+    current = e.parent
+    let v = if e.kind == 5 then value.array(list.range(0, counts[e.name] ?? 0) |> list.map((i) => built[e.name + "i" + int.to_string(i) + ";"] ?? value.object([])))
+    else if e.kind <= 3 then built[e.name] ?? value.object([])
+    else e.v
+    list.push(pairs, (e.key, v))
   }
   if started then {
     built[current] = value.object(pairs)
@@ -47322,6 +47616,407 @@ fn __wb_component_exports(b: Bytes, p0: Int, end: Int) -> Result[WasmSurface, St
   else ok({ ...__wb_nothing(), exports: names })
 }
 "#;
+pub const SRC_WASMHOST: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import fs
+
+/// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
+type GuestCommand = { args: List[String] = [], env: List[(String, String)] = [], stdin: Bytes? = none, inherit_stdin: Bool = false, capture: Int = 0, dirs: List[fs.Preopen] = [], memory_bytes: Int = 0, fuel: Int = 0, timeout_ms: Int = 0 }
+
+/// How a guest's run ended: its own exit code, its deadline, its fuel used up, or a trap and what it says.
+type GuestEnd = | Exited(Int) | PastDeadline | OutOfFuel | Trapped(String)
+
+/// A finished run: how it ended, and what the guest wrote when the command captured it (empty otherwise).
+type GuestRun = { ended: GuestEnd, stdout: Bytes, stderr: Bytes }
+
+local fn __dir_hosts(dirs: List[fs.Preopen]) -> List[String] = {
+  var out: List[String] = []
+  for d in dirs {
+    list.push(out, fs.__preopen_host(d))
+  }
+  out
+}
+
+local fn __dir_guests(dirs: List[fs.Preopen]) -> List[String] = {
+  var out: List[String] = []
+  for d in dirs {
+    list.push(out, fs.__preopen_guest(d))
+  }
+  out
+}
+
+local fn __dir_readonly(dirs: List[fs.Preopen]) -> List[Bool] = {
+  var out: List[Bool] = []
+  for d in dirs {
+    list.push(out, fs.__preopen_readonly(d))
+  }
+  out
+}
+
+/// Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
+@ordered
+@targets(native, embedded)
+effect fn run(wasm: Bytes, c: GuestCommand) -> Result[GuestRun, String] = {
+  let f = wasmhost.__os_run(
+    wasm,
+    c.args,
+    c.env |> list.map((pair) => pair.0),
+    c.env |> list.map((pair) => pair.1),
+    c.inherit_stdin,
+    c.stdin != none,
+    c.stdin ?? bytes.new(),
+    c.capture,
+    __dir_hosts(c.dirs),
+    __dir_guests(c.dirs),
+    __dir_readonly(c.dirs),
+    c.memory_bytes,
+    c.fuel,
+    c.timeout_ms,
+  )!
+  ok(__run_of(f))
+}
+
+/// A guest's outgoing HTTP request: what it asked for, and its body when the policy asked to read it.
+type GuestRequest = { method: String, scheme: String, host: String, port: Int, path: String, query: String, headers: List[(String, String)], body: GuestBody }
+
+/// A request's body as the policy has seen it: not read yet, read whole, or larger than the policy's limit.
+type GuestBody = | BodyNotRead | BodyRead(Bytes) | BodyTooLarge
+
+/// A response the policy gives the guest itself.
+type GuestResponse = { status: Int, headers: List[(String, String)], body: Bytes }
+
+/// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest.
+type GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool }
+
+/// What a policy decides about one outgoing request: refuse it, fail it as a name that does not resolve or with a message, ask again with the body read whole up to a limit, send it on, or answer it.
+type GuestReply =
+  | Refuse
+  | NameNotFound
+  | Fail(String)
+  | ReadBody(Int)
+  | Forward(GuestForward)
+  | Answer(GuestResponse)
+
+/// A response that arrived for a request sent on: the address it came from, and its body when the forward kept it.
+type GuestReceived = { address: String, status: Int, headers: List[(String, String)], body: Bytes? }
+
+/// What became of a request sent on: its response arrived, or it was not sent and why.
+type GuestSent = | Received(GuestReceived) | NotSent(String)
+
+/// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port); lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+type GuestPolicy = { sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect (GuestRequest) -> GuestReply, sent: effect (GuestRequest, GuestSent) -> Unit }
+
+/// Runs the guest `wasm` as `run` does, with the network `policy` decides. The runtime sends a request the policy forwards, so a program that uses this holds Net.fetch as well as Wasm.
+@ordered
+@targets(native, embedded)
+effect fn run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[GuestRun, String] = {
+  let f = wasmhost.__os_run_with(
+    wasm,
+    c.args,
+    c.env |> list.map((pair) => pair.0),
+    c.env |> list.map((pair) => pair.1),
+    c.inherit_stdin,
+    c.stdin != none,
+    c.stdin ?? bytes.new(),
+    c.capture,
+    __dir_hosts(c.dirs),
+    __dir_guests(c.dirs),
+    __dir_readonly(c.dirs),
+    c.memory_bytes,
+    c.fuel,
+    c.timeout_ms,
+    policy.sockets,
+    policy.lookups,
+    policy.socket,
+    policy.lookup,
+    (asked) => __reply_of(policy.request(__request_of(asked))!),
+    (asked, outcome) => policy.sent(__request_of(asked), __sent_of(outcome))!,
+  )!
+  ok(__run_of(f))
+}
+
+
+
+
+local fn __run_of(f: Bytes) -> GuestRun = {
+  let (kind, p1) = __cell_at(f, 0)
+  let (code, p2) = __cell_at(f, p1)
+  let (said, p3) = __cell_at(f, p2)
+  let (written, p4) = __cell_at(f, p3)
+  let (warned, _) = __cell_at(f, p4)
+  let text = bytes.to_string(said) ?? ""
+  let ended: GuestEnd = match __cell_number(kind) {
+    0 => Exited(__cell_number(code)),
+    1 => PastDeadline,
+    2 => OutOfFuel,
+    _ => Trapped(text),
+  }
+  GuestRun { ended: ended, stdout: written, stderr: warned }
+}
+
+
+local fn __cell_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+local fn __cell_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
+local fn __request_of(asked: (String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> GuestRequest = {
+  let (method, scheme, host, port, path, query, names, values, state, body) = asked
+  let seen: GuestBody = match state {
+    1 => BodyRead(body),
+    2 => BodyTooLarge,
+    _ => BodyNotRead,
+  }
+  GuestRequest {
+    method: method,
+    scheme: scheme,
+    host: host,
+    port: port,
+    path: path,
+    query: query,
+    headers: list.zip(names, values),
+    body: seen,
+  }
+}
+
+local fn __sent_of(outcome: (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> GuestSent = {
+  let (received, text, status, names, values, kept, body) = outcome
+  if received then Received(GuestReceived {
+    address: text,
+    status: status,
+    headers: list.zip(names, values),
+    body: if kept then some(body) else none,
+  })
+  else NotSent(text)
+}
+
+local fn __reply_of(reply: GuestReply) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes) = match reply {
+  Refuse => (0, 0, "", [], [], [], false, bytes.new()),
+  NameNotFound => (1, 0, "", [], [], [], false, bytes.new()),
+  Fail(message) => (2, 0, message, [], [], [], false, bytes.new()),
+  ReadBody(limit) => (3, limit, "", [], [], [], false, bytes.new()),
+  Forward(f) => (4, 0, "", f.addresses, f.headers |> list.map((h) => h.0), f.headers |> list.map((h) => h.1), f.keep, bytes.new()),
+  Answer(r) => (5, r.status, "", [], r.headers |> list.map((h) => h.0), r.headers |> list.map((h) => h.1), false, r.body),
+}
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_run_with")
+@category("Wasm", "Net.fetch")
+local effect fn __os_run_with(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_run")
+@category("Wasm")
+local effect fn __os_run(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = _
+"#;
+pub const SRC_WASMHOST_WASM: &str = r#"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+fn __wasmhost_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __wasmhost_int(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __wasmhost_cell(out)
+}
+
+fn __wasmhost_flag(x: Bool) -> Bytes = __wasmhost_int(if x then 1 else 0)
+
+fn __wasmhost_texts(xs: List[String]) -> Bytes = list.fold(
+  xs,
+  __wasmhost_int(list.len(xs)),
+  (acc, x) => acc + __wasmhost_cell(bytes.from_string(x)),
+)
+
+fn __wasmhost_dirs(hosts: List[String], guests: List[String], readonly: List[Bool]) -> Bytes = list.fold(
+  list.zip(list.zip(hosts, guests), readonly),
+  __wasmhost_int(list.len(hosts)),
+  (acc, d) => {
+    let (place, readonly) = d
+    let (host, guest) = place
+    acc + __wasmhost_cell(bytes.from_string(host)) + __wasmhost_cell(bytes.from_string(guest)) + __wasmhost_flag(readonly)
+  },
+)
+
+fn __wasmhost_pairs(names: List[String], values: List[String]) -> Bytes = list.fold(
+  list.zip(names, values),
+  __wasmhost_int(list.len(names)),
+  (acc, p) => acc + __wasmhost_cell(bytes.from_string(p.0)) + __wasmhost_cell(bytes.from_string(p.1)),
+)
+
+
+fn __wasmhost_at(f: Bytes, pos: Int) -> (Bytes, Int) = {
+  let n = bytes.get_i64_le(f, pos) ?? 0
+  (bytes.slice(f, pos + 8, pos + 8 + n), pos + 8 + n)
+}
+
+fn __wasmhost_number(cell: Bytes) -> Int = bytes.get_i64_le(cell, 0) ?? 0
+
+
+local effect fn __wasmhost_run(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("wasmhost.__os_run")
+effect fn __wasmhost_run_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int) -> Result[Bytes, String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+    env_names,
+    env_values,
+  ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly)
+  __wasmhost_run(frame)
+}
+
+
+
+
+
+
+
+
+
+
+
+
+local effect fn __wasmhost_start(frame: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_next(handle: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_answer(frame: Bytes) -> Result[Bytes, String] = _
+
+fn __wasmhost_text_at(f: Bytes, pos: Int) -> (String, Int) = {
+  let (cell, next) = __wasmhost_at(f, pos)
+  (bytes.to_string(cell) ?? "", next)
+}
+
+fn __wasmhost_int_at(f: Bytes, pos: Int) -> (Int, Int) = {
+  let (cell, next) = __wasmhost_at(f, pos)
+  (__wasmhost_number(cell), next)
+}
+
+fn __wasmhost_texts_from(f: Bytes, pos: Int, left: Int, acc: List[String]) -> (List[String], Int) =
+  if left <= 0 then (acc, pos)
+  else {
+    let (t, next) = __wasmhost_text_at(f, pos)
+    __wasmhost_texts_from(f, next, left - 1, acc + [t])
+  }
+
+
+fn __wasmhost_list_at(f: Bytes, pos: Int) -> (List[String], Int) = {
+  let (n, next) = __wasmhost_int_at(f, pos)
+  __wasmhost_texts_from(f, next, n, [])
+}
+
+
+fn __wasmhost_asked_at(f: Bytes, pos: Int) -> ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), Int) = {
+  let (method, p1) = __wasmhost_text_at(f, pos)
+  let (scheme, p2) = __wasmhost_text_at(f, p1)
+  let (host, p3) = __wasmhost_text_at(f, p2)
+  let (port, p4) = __wasmhost_int_at(f, p3)
+  let (path, p5) = __wasmhost_text_at(f, p4)
+  let (query, p6) = __wasmhost_text_at(f, p5)
+  let (names, p7) = __wasmhost_list_at(f, p6)
+  let (values, p8) = __wasmhost_list_at(f, p7)
+  let (state, p9) = __wasmhost_int_at(f, p8)
+  let (body, p10) = __wasmhost_at(f, p9)
+  ((method, scheme, host, port, path, query, names, values, state, body), p10)
+}
+
+
+effect fn __wasmhost_answer_of(q: Bytes, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Bytes = {
+  let (kind, p0) = __wasmhost_int_at(q, 0)
+  if kind == 0 then {
+    let (used, p1) = __wasmhost_text_at(q, p0)
+    let (address, p2) = __wasmhost_text_at(q, p1)
+    let (port, _) = __wasmhost_int_at(q, p2)
+    let allowed = match socket(used, address, port) {
+      ok(yes) => yes,
+      err(_) => false,
+    }
+    __wasmhost_flag(allowed)
+  } else if kind == 1 then {
+    let (name, _) = __wasmhost_text_at(q, p0)
+    match lookup(name) {
+      ok(some(addresses)) => __wasmhost_flag(true) + __wasmhost_texts(addresses),
+      _ => __wasmhost_flag(false),
+    }
+  } else if kind == 2 then {
+    let (asked, _) = __wasmhost_asked_at(q, p0)
+    let (k, number, message, addresses, names, values, keep, body) = match request(asked) {
+      ok(reply) => reply,
+      err(_) => (0, 0, "", [], [], [], false, bytes.new()),
+    }
+    __wasmhost_int(k) + __wasmhost_int(number) + __wasmhost_cell(bytes.from_string(message)) + __wasmhost_texts(addresses) + __wasmhost_texts(names) + __wasmhost_texts(values) + __wasmhost_flag(keep) + __wasmhost_cell(body)
+  } else {
+    let (asked, p1) = __wasmhost_asked_at(q, p0)
+    let (received, p2) = __wasmhost_int_at(q, p1)
+    let (text, p3) = __wasmhost_text_at(q, p2)
+    let (status, p4) = __wasmhost_int_at(q, p3)
+    let (names, p5) = __wasmhost_list_at(q, p4)
+    let (values, p6) = __wasmhost_list_at(q, p5)
+    let (kept, p7) = __wasmhost_int_at(q, p6)
+    let (body, _) = __wasmhost_at(q, p7)
+    let _ = sent(asked, (received != 0, text, status, names, values, kept != 0, body))
+    bytes.new()
+  }
+}
+
+@implements("wasmhost.__os_run_with")
+effect fn __wasmhost_run_with_impl(wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], inherit_stdin: Bool, given_stdin: Bool, stdin: Bytes, capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> Bool, lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = {
+  let frame = __wasmhost_cell(wasm) + __wasmhost_cell(stdin) + __wasmhost_flag(inherit_stdin) + __wasmhost_flag(given_stdin) + __wasmhost_int(capture) + __wasmhost_int(memory_bytes) + __wasmhost_int(fuel) + __wasmhost_int(timeout_ms) + __wasmhost_texts(args) + __wasmhost_pairs(
+    env_names,
+    env_values,
+  ) + __wasmhost_dirs(dir_hosts, dir_guests, dir_readonly) + __wasmhost_flag(sockets) + __wasmhost_flag(lookups)
+  let handle = __wasmhost_start(frame)!
+  var q = __wasmhost_next(handle)!
+  while __wasmhost_number(__wasmhost_at(q, 0).0) != 4 {
+    let answer = __wasmhost_answer_of(q, socket, lookup, request, sent)!
+    let _ = __wasmhost_answer(handle + answer)!
+    q = __wasmhost_next(handle)!
+  }
+
+  let (_, p0) = __wasmhost_at(q, 0)
+  ok(bytes.slice(q, p0, bytes.len(q)))
+}
+"#;
 pub const SRC_ZLIB: &str = r#"
 
 
@@ -48579,6 +49274,8 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "value_core" => Some(SRC_VALUE_CORE),
         "value_utils" => Some(SRC_VALUE_UTILS),
         "wasm" => Some(SRC_WASM),
+        "wasmhost" => Some(SRC_WASMHOST),
+        "wasmhost_wasm" => Some(SRC_WASMHOST_WASM),
         "zlib" => Some(SRC_ZLIB),
         "zlib_deflate" => Some(SRC_ZLIB_DEFLATE),
         "zlib_inflate" => Some(SRC_ZLIB_INFLATE),

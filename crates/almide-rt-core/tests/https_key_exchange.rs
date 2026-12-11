@@ -34,9 +34,15 @@ const X25519_SHARE_LEN: usize = 32;
 
 type Groups = Vec<&'static dyn rustls::crypto::SupportedKxGroup>;
 
-/// The classical groups only: what the TLS library's ring provider offers.
+/// The classical groups only, X25519 first, as a peer without the hybrid
+/// group offers them. Named, not the ring provider's default list: rustls
+/// 0.23.48 moved SECP384R1 to the front of that list.
 fn classical_groups() -> Groups {
-    rustls::crypto::ring::default_provider().kx_groups
+    vec![
+        rustls::crypto::ring::kx_group::X25519,
+        rustls::crypto::ring::kx_group::SECP256R1,
+        rustls::crypto::ring::kx_group::SECP384R1,
+    ]
 }
 
 // ── the table ──
@@ -216,7 +222,7 @@ fn tls_material(groups: Groups) -> Result<(String, rustls::pki_types::Certificat
     let leaf = leaf_params.signed_by(&leaf_key, &issuer)?;
     let chain = vec![leaf.der().clone()];
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into());
-    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..rustls::crypto::ring::default_provider() };
+    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..client::https_crypto_provider() };
     let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
@@ -308,7 +314,7 @@ fn child_request() {
 fn plain_get(port: u16, ca: rustls::pki_types::CertificateDer<'static>, groups: Groups) -> String {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca).expect("the test CA is a certificate");
-    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..rustls::crypto::ring::default_provider() };
+    let provider = rustls::crypto::CryptoProvider { kx_groups: groups, ..client::https_crypto_provider() };
     let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .expect("the ring provider supports the default versions")

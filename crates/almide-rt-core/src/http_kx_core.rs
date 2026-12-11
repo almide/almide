@@ -62,15 +62,20 @@ pub fn https_cipher_suites() -> Vec<rustls::SupportedCipherSuite> {
     ]
 }
 
-/// The crypto provider behind every HTTPS client in the tree: the table's
+/// The crypto provider behind every TLS endpoint in the tree: the table's
 /// suites and groups, with signature checking, key loading and randomness
-/// from the TLS library's ring provider.
+/// from the TLS library's ring provider. rustls 0.23.48 deprecates
+/// `ring::default_provider` because its key exchange groups have no
+/// post-quantum one; this is the one place the tree reads it, and only for the
+/// other three parts: the groups are always the table's, hybrid ML-KEM first.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn https_crypto_provider() -> rustls::crypto::CryptoProvider {
+    #[allow(deprecated)]
+    let ring = rustls::crypto::ring::default_provider();
     rustls::crypto::CryptoProvider {
         cipher_suites: https_cipher_suites(),
         kx_groups: https_kx_groups(),
-        ..rustls::crypto::ring::default_provider()
+        ..ring
     }
 }
 
@@ -92,7 +97,7 @@ fn https_invalid_key_share() -> rustls::Error {
 /// Fill `buf` from the TLS library's system random source.
 #[cfg(not(target_arch = "wasm32"))]
 fn https_fill_random(buf: &mut [u8]) -> Result<(), rustls::Error> {
-    rustls::crypto::ring::default_provider()
+    https_crypto_provider()
         .secure_random
         .fill(buf)
         .map_err(|_| rustls::Error::FailedToGetRandomBytes)
