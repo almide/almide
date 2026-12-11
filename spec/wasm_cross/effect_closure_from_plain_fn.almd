@@ -1,3 +1,4 @@
+// @contract: C-221
 // A plain fn may make and return an `effect` closure (#5231): only an effect
 // fn can call it, so the capability certificate charges what it does to the
 // effect fn that holds it, not to the plain fn that made it.
