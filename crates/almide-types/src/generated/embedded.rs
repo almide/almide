@@ -12524,7 +12524,16 @@ local effect fn __http_serve_bind(operand: String) -> Result[Unit, String] = _
 @implements("http.__serve_keep_alive")
 effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = {
   __http_serve_bind("keep ${keep_alive_ms}")!
-  http.__serve_with(port, f, max_in_flight, request_timeout_ms, max_body_bytes, host)!
+  http.serve_with_limits(
+    port,
+    f,
+    {
+      max_in_flight: max_in_flight,
+      request_timeout_ms: request_timeout_ms,
+      max_body_bytes: max_body_bytes,
+      host: host,
+    },
+  )!
 }
 "#;
 pub const SRC_INT: &str = r#"
