@@ -3,7 +3,7 @@
 //! Analyzes which stdlib modules each function calls (directly and transitively)
 //! and maps them to effect categories (IO, Net, Env, Time, Rand, Fan — the
 //! `almide_ir::effect::Effect` enum; there is no `Log` category). The
-//! module table is `almide_ir::effect::STDLIB_MODULE_EFFECTS`; an `@extern`
+//! module table is `almide_ir::effect::stdlib_module_effects`; an `@extern`
 //! fn is every category (⊤).
 //!
 //! This is the foundation for Security Layer 2-3:
@@ -25,7 +25,7 @@ use super::pass::{NanoPass, PassResult, Target};
 pub use almide_ir::effect::{Effect, FunctionEffects, EffectMap};
 
 /// The category of a source-level stdlib call `module.func` — the one table
-/// in `almide_ir::effect::STDLIB_MODULE_EFFECTS` (#3246). With
+/// in `almide_ir::effect::stdlib_module_effects` (#3246). With
 /// [`runtime_name_to_effect`], the only per-operation input of
 /// `crate::effect_flow`.
 ///

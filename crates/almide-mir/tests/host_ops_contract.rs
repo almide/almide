@@ -326,10 +326,9 @@ fn an_unlisted_capability_bearing_intrinsic_fails_the_matrix() {
 #[test]
 fn stdlib_modules_partition_into_pure_and_capability() {
     use almide_lang::stdlib_info::{BUNDLED_MODULES, STDLIB_MODULES};
-    let pure = almide_mir::purity::PURE_MODULES;
     let cap = almide_mir::host_ops::CAP_MODULES;
     for m in STDLIB_MODULES.iter().chain(BUNDLED_MODULES).filter(|m| **m != "prim") {
-        assert!(pure.contains(m) != cap.contains(m), "module `{m}` must be in exactly one of PURE_MODULES / CAP_MODULES");
+        assert!(almide_mir::purity::is_pure_module(m) != cap.contains(m), "module `{m}` must be exactly one of pure / CAP_MODULES");
     }
 }
 

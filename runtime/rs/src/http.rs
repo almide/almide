@@ -697,25 +697,27 @@ fn almide_http_serve_on(
     // requests in flight are answered first, for at most the request timeout.
     let signals = almide_http_signals::almide_http_signals_arm();
     let watch = http_server_watch(&listener, limits.request_timeout_ms, Box::new(almide_http_signals::almide_http_force_stop));
-    // Connections are accepted, read and written by the pool's own threads
-    // (`max_in_flight` in flight, a 10 s request-head deadline, #4021), so a
-    // slow client holds one of them and never a handler.
-    let pool = http_server_pool(listener, limits);
     match factory {
         // ADR-0020 §5.5 (#2665, C-474): the handler runs for the requests in
-        // flight at once, each worker thread with an app of its own.
-        Some(factory) => almide_http_serve_workers(&pool, limits.max_in_flight.max(1), &*factory),
+        // flight at once, each worker thread with an app of its own. The
+        // worker that accepted a connection does all of it (#5139), so a slow
+        // client holds that one only.
+        Some(factory) => almide_http_serve_workers(HttpServerDesk::new(listener, limits), &*factory),
         // A call that came with no factory (the serve fn held as a value):
         // the one app the caller built runs here, one request at a time.
+        // Connections are accepted, read and written by the pool's own
+        // threads (`max_in_flight` in flight, a 10 s request-head deadline,
+        // #4021), so a slow client holds one of them and never the handler.
         None => {
+            let pool = http_server_pool(listener, limits);
             while let Some((conn, req)) = pool.next() {
                 almide_http_answer(conn, req, handler);
             }
+            // The responses handed to the pool are written before `serve`
+            // returns (the listener closed when the accept thread stopped).
+            drop(pool);
         }
     }
-    // The responses handed to the pool are written before `serve` returns
-    // (the listener closed when the accept thread stopped).
-    drop(pool);
     drop(watch);
     almide_http_signals::almide_http_signals_disarm(signals);
     // A second signal that raced the last response: the forced stop.
@@ -773,124 +775,74 @@ fn almide_http_answer(
 
 // ── Handlers on worker threads (ADR-0020 §5.5, #2665, C-474) ──
 //
-// The thread that called `serve` takes each request the pool read whole and
-// queues it; a worker thread runs the handler and hands the answer back to
-// the pool. A worker is started when a request finds none idle, up to
-// `max_in_flight`: the pool admits no more connections than that, so every
-// queued request finds a worker. Each worker builds its own app with the
-// call's factory, once, on its own thread — the app is instance-closed and
-// reaches no `var` (E095, E008), so how many there are is not observable.
-// What handlers share is the kv store (process-wide, `update` atomic) and
-// stdout (one buffer behind a lock, a print call's bytes contiguous). The
-// random stream is seeded per thread (random.rs), so no two workers share one.
+// A worker serves one connection after another, whole: it accepts, reads the
+// request, runs the handler and writes the answer (`HttpServerDesk`, #5139). A
+// worker is started when the last one accepting got a connection, up to
+// `max_in_flight`. Each worker builds its own app with the call's factory,
+// once, on its own thread — the app is instance-closed and reaches no `var`
+// (E095, E008), so how many there are is not observable. What handlers share
+// is the kv store (process-wide, `update` atomic) and stdout (one buffer
+// behind a lock, a print call's bytes contiguous). The random stream is seeded
+// per thread (random.rs), so no two workers share one.
 
-type AlmideHttpJob = (HttpServerConn, HttpServerRequest);
+type AlmideHttpFactory = dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync;
 
-struct AlmideHttpJobsState {
-    queue: std::collections::VecDeque<AlmideHttpJob>,
-    /// Workers waiting for a request.
-    idle: usize,
-    /// Workers started and not gone.
-    workers: usize,
-    /// No more requests will come: the server is stopping.
-    closed: bool,
+/// What the workers of one serve call share.
+struct AlmideHttpWork<'a> {
+    desk: HttpServerDesk,
+    factory: &'a AlmideHttpFactory,
+    /// Workers started and not ended.
+    working: std::sync::atomic::AtomicUsize,
 }
 
-struct AlmideHttpJobs {
-    state: std::sync::Mutex<AlmideHttpJobsState>,
-    wake: std::sync::Condvar,
-}
-
-impl AlmideHttpJobs {
-    fn lock(&self) -> std::sync::MutexGuard<'_, AlmideHttpJobsState> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// The next request, waiting for one; `None` once the server is stopping
-    /// and every queued request has been taken.
-    fn take(&self) -> Option<AlmideHttpJob> {
-        let mut st = self.lock();
-        loop {
-            if let Some(job) = st.queue.pop_front() {
-                return Some(job);
-            }
-            if st.closed {
-                return None;
-            }
-            st.idle += 1;
-            st = self.wake.wait(st).unwrap_or_else(std::sync::PoisonError::into_inner);
-            st.idle -= 1;
-        }
-    }
-}
-
-fn almide_http_serve_workers(pool: &HttpServerPool, most: usize, factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync)) {
-    let jobs = AlmideHttpJobs {
-        state: std::sync::Mutex::new(AlmideHttpJobsState { queue: std::collections::VecDeque::new(), idle: 0, workers: 0, closed: false }),
-        wake: std::sync::Condvar::new(),
-    };
+fn almide_http_serve_workers(desk: HttpServerDesk, factory: &AlmideHttpFactory) {
+    let work = AlmideHttpWork { desk, factory, working: std::sync::atomic::AtomicUsize::new(0) };
     std::thread::scope(|scope| {
-        while let Some(job) = pool.next() {
-            let start = {
-                let mut st = jobs.lock();
-                st.queue.push_back(job);
-                let start = st.queue.len() > st.idle && st.workers < most;
-                if start {
-                    st.workers += 1;
-                }
-                start
-            };
-            jobs.wake.notify_one();
-            if start && almide_host_worker_thread().name("almide-serve-worker".into()).spawn_scoped(scope, || almide_http_worker(&jobs, factory)).is_err() {
-                // The OS gave no thread. With other workers running, the
-                // request waits for one of them; with none, it is answered
-                // here.
-                let alone = {
-                    let mut st = jobs.lock();
-                    st.workers -= 1;
-                    st.workers == 0
-                };
-                if alone {
-                    almide_http_run_queued(&jobs, factory);
-                }
-            }
+        // Stopping: each worker answers the request it has, then ends; the
+        // scope waits for them (the watcher bounds the wait, ADR-0020 §5.6).
+        if almide_http_start_worker(scope, &work) {
+            work.desk.watch(&|| work.working.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        } else if let Some(seat) = work.desk.seat() {
+            // The OS gave no thread: requests are answered here, one by one.
+            almide_http_run_seat(&work, &seat, &|| {});
         }
-        // Stopping: the workers answer what is queued, then end; the scope
-        // waits for them (the watcher bounds the wait, ADR-0020 §5.6).
-        jobs.lock().closed = true;
-        jobs.wake.notify_all();
     });
 }
 
-fn almide_http_worker(jobs: &AlmideHttpJobs, factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync)) {
-    // The render's worker-thread setup (the stack-overflow handler).
-    almide_host_worker_enter();
-    let mut app: Option<AlmideHttpApp> = None;
-    while let Some(job) = jobs.take() {
-        almide_http_run_job(job, &mut app, factory);
+/// Start one more worker, if `max_in_flight` and the OS allow it.
+fn almide_http_start_worker<'s>(scope: &'s std::thread::Scope<'s, '_>, work: &'s AlmideHttpWork<'_>) -> bool {
+    let Some(seat) = work.desk.seat() else { return false };
+    let seat = std::sync::Arc::new(seat);
+    let own = seat.clone();
+    work.working.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let run = move || {
+        // The render's worker-thread setup (the stack-overflow handler).
+        almide_host_worker_enter();
+        almide_http_run_seat(work, &own, &|| {
+            almide_http_start_worker(scope, work);
+        });
+        work.working.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    };
+    if almide_host_worker_thread().name("almide-serve-worker".into()).spawn_scoped(scope, run).is_ok() {
+        return true;
     }
+    work.working.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    work.desk.leave(&seat);
+    false
 }
 
-/// Answer what is queued now on the calling thread, with an app built here.
-fn almide_http_run_queued(jobs: &AlmideHttpJobs, factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync)) {
+/// Serve connections from `seat` until the server is stopping.
+fn almide_http_run_seat(work: &AlmideHttpWork<'_>, seat: &HttpServerSeat, grow: &dyn Fn()) {
     let mut app: Option<AlmideHttpApp> = None;
-    loop {
-        let job = jobs.lock().queue.pop_front();
-        match job {
-            Some(job) => almide_http_run_job(job, &mut app, factory),
-            None => return,
-        }
+    while let Some((conn, req)) = work.desk.next(seat, grow) {
+        almide_http_run_job(conn, req, &mut app, work.factory);
     }
 }
 
 /// One request on this thread: build this thread's app if it has none, then
 /// run it. An app that does not build here answers the request as a handler
 /// err does, and the next request tries again.
-fn almide_http_run_job(
-    (conn, req): AlmideHttpJob,
-    app: &mut Option<AlmideHttpApp>,
-    factory: &(dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync),
-) {
+fn almide_http_run_job(conn: HttpServerConn, req: HttpServerRequest, app: &mut Option<AlmideHttpApp>, factory: &AlmideHttpFactory) {
     if app.is_none() {
         match factory() {
             Ok(built) => *app = Some(built),

@@ -233,8 +233,13 @@ pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_t
     let results = run_test_binaries_parallel(compiled, &program_args);
 
     let mut failed = 0;
+    let mut skipped = 0;
     let mut counts = TestCounts::default();
     for (file, code, stdout, stderr) in &results {
+        if *code != 0 && skipped_by_declaration(file, stdout) {
+            skipped += 1;
+            continue;
+        }
         counts.add(libtest_counts(&format!("{stdout}{stderr}")).unwrap_or_default());
         if *code != 0 {
             report_test_failure_io(file, stdout, stderr, show_output);
@@ -250,11 +255,21 @@ pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_t
         scratch.finish();
         std::process::exit(1);
     }
-    err(&format!("All {} test file(s) passed", test_files.len()));
+    err(&format!("All {} test file(s) passed", test_files.len() - skipped));
     scratch.finish();
-    finish_test_run(counts, test_files.len(), 0, allow_no_tests);
+    finish_test_run(counts, test_files.len(), skipped, allow_no_tests);
 }
 
+/// A file refused only because what it calls is declared off this host's
+/// native build (`@targets(linux)` anywhere but Linux, ADR-0044) has no test
+/// to run here: say so and count it as skipped, as the wasm leg does (#5149).
+fn skipped_by_declaration(file: &str, printed: &str) -> bool {
+    let off = refused_by_declaration(printed);
+    if off {
+        err(&format!("SKIP {file} (what it calls is declared off this platform's native build: `@targets`, E081)"));
+    }
+    off
+}
 
 /// Default `almide test`: run each file on the fast rustc-free WASM path; for
 /// any file the WASM path can't pass (emitter gap, wasm:skip, or a trap), fall
@@ -337,7 +352,12 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
     let trap_detail: std::collections::HashMap<&String, &String> = trapped.iter().map(|(f, d)| (f, d)).collect();
 
     let mut failed = 0;
+    let mut skipped = 0;
     for (file, code, stdout, stderr) in &native_results {
+        if *code != 0 && !trap_detail.contains_key(file) && skipped_by_declaration(file, stdout) {
+            skipped += 1;
+            continue;
+        }
         counts.add(libtest_counts(&format!("{stdout}{stderr}")).unwrap_or_default());
         // A test that RAN on wasm and failed has its verdict already. The
         // native re-run is there to tell a failing test from a wasm
@@ -389,7 +409,7 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
         format!(" ({} after a wasm TRAP)", diverged.len())
     };
     err(&format!("\n{} via WASM, {} via native fallback{}, {} failed (of {} files)",
-        wasm_pass, fallback.len().saturating_sub(failed), trap_note, failed, test_files.len()));
+        wasm_pass, fallback.len().saturating_sub(failed + skipped), trap_note, failed, test_files.len()));
     scratch.finish();
     if failed > 0 {
         std::process::exit(1);
@@ -414,10 +434,10 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
             std::process::exit(1);
         }
     }
-    err(&format!("All {} test file(s) passed", test_files.len()));
-    // Nothing is declined on this lane: a wasm wall routes the file to the
-    // native leg, so every discovered file was actually run somewhere.
-    finish_test_run(counts, test_files.len(), 0, allow_no_tests);
+    err(&format!("All {} test file(s) passed", test_files.len() - skipped));
+    // A wasm wall routes the file to the native leg, so every discovered file
+    // was run somewhere but the ones declared off both legs of this host.
+    finish_test_run(counts, test_files.len(), skipped, allow_no_tests);
 }
 
 /// `almide test --update-snapshots` (#1314): the accept step. Each file runs
@@ -601,9 +621,9 @@ pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool)
     }
 }
 
-/// Whether every error a wasm compile gave is the declared-targets refusal
+/// Whether every error a compile for one leg gave is the declared-targets refusal
 /// (E081 with its `declares it @targets(...)` note, #5149): the file calls a
-/// function its stdlib declaration keeps off the wasm leg, and nothing else
+/// function its stdlib declaration keeps off that leg, and nothing else
 /// stopped it.
 pub(crate) fn refused_by_declaration(detail: &str) -> bool {
     let errors = detail.matches("error[").count();

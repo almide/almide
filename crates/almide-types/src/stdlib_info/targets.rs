@@ -11,7 +11,11 @@
 //!
 //! The words, one per target:
 //!
-//! - `native`   the native build (`almide build`, `almide run`, `--target rust`)
+//! - `native`   the native build (`almide build`, `almide run`, `--target rust`),
+//!   for every operating system
+//! - `linux`    the native build for Linux, and no other native build
+//!   (ADR-0044): a function over something only the Linux kernel has. `native`
+//!   includes it
 //! - `embedded` Almide's own wasm host: `almide run --target wasm`,
 //!   `almide test --target wasm` (the matrix's `embedded` leg)
 //! - `wasm`     every wasm target: Almide's host and every stock artifact
@@ -44,23 +48,46 @@ pub enum Wasm {
     All,
 }
 
+/// The native targets a declaration includes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Native {
+    /// No native target.
+    None,
+    /// The native build for Linux only (`linux`).
+    Linux,
+    /// The native build for every operating system (`native`).
+    All,
+}
+
+impl Native {
+    /// Whether the native build for the operating system `os` is included.
+    /// `os` is spelled as `std::env::consts::OS` spells it.
+    pub fn includes(self, os: &str) -> bool {
+        match self {
+            Native::None => false,
+            Native::Linux => os == "linux",
+            Native::All => true,
+        }
+    }
+}
+
 /// The targets a stdlib function exists on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Targets {
-    pub native: bool,
+    pub native: Native,
     pub wasm: Wasm,
 }
 
 /// The words `@targets(...)` takes.
-pub const WORDS: &[&str] = &["native", "embedded", "wasm"];
+const WORDS: &str = "native, linux, embedded, wasm";
 
 impl Targets {
     /// The default: every target.
-    pub const ALL: Targets = Targets { native: true, wasm: Wasm::All };
+    pub const ALL: Targets = Targets { native: Native::All, wasm: Wasm::All };
 
     /// Read the words of one `@targets(...)` declaration.
     pub fn parse<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Targets, String> {
-        let mut out = Targets { native: false, wasm: Wasm::None };
+        let mut out = Targets { native: Native::None, wasm: Wasm::None };
         let mut seen: Vec<&str> = Vec::new();
         for w in words {
             let w = w.trim();
@@ -69,19 +96,23 @@ impl Targets {
             }
             seen.push(w);
             match w {
-                "native" => out.native = true,
+                "native" => out.native = Native::All,
+                "linux" => out.native = out.native.max(Native::Linux),
                 "embedded" => out.wasm = out.wasm.max(Wasm::Embedded),
                 "wasm" => out.wasm = Wasm::All,
                 other => {
-                    return Err(format!("`@targets` has no target `{other}`; it takes {}", WORDS.join(", ")));
+                    return Err(format!("`@targets` has no target `{other}`; it takes {}", WORDS));
                 }
             }
         }
         if seen.is_empty() {
-            return Err(format!("`@targets` names no target; it takes {}", WORDS.join(", ")));
+            return Err(format!("`@targets` names no target; it takes {}", WORDS));
         }
         if seen.contains(&"embedded") && seen.contains(&"wasm") {
             return Err("`@targets` names `embedded` and `wasm`; `wasm` already includes `embedded`".into());
+        }
+        if seen.contains(&"linux") && seen.contains(&"native") {
+            return Err("`@targets` names `linux` and `native`; `native` already includes `linux`".into());
         }
         Ok(out)
     }
@@ -97,10 +128,13 @@ impl Targets {
 
     /// Whether the declaration includes the service leg `leg`: `native`, or
     /// one of the legs of proofs/target-availability.toml (`embedded`,
-    /// `structural`, `stock-p1`, `p3-component`, `rustc-wasip1`).
+    /// `structural`, `stock-p1`, `p3-component`, `rustc-wasip1`). The native
+    /// leg of a `linux` function is the native build for Linux: its tests and
+    /// its inspection run there. Whether one native build may call it is
+    /// [`Native::includes`].
     pub fn on_leg(&self, leg: &str) -> bool {
         match leg {
-            "native" => self.native,
+            "native" => self.native != Native::None,
             "embedded" => self.wasm != Wasm::None,
             _ => self.wasm == Wasm::All,
         }
@@ -109,8 +143,10 @@ impl Targets {
     /// The canonical spelling of the declaration: `native, embedded`.
     pub fn spelling(&self) -> String {
         let mut words = Vec::new();
-        if self.native {
-            words.push("native");
+        match self.native {
+            Native::None => {}
+            Native::Linux => words.push("linux"),
+            Native::All => words.push("native"),
         }
         match self.wasm {
             Wasm::None => {}
@@ -125,12 +161,15 @@ impl Targets {
     pub fn reason(&self, key: &str) -> String {
         const HOST: &str = "Almide's host (`almide run --target wasm`, `almide test --target wasm`)";
         match (self.native, self.wasm) {
-            (true, Wasm::Embedded) => format!("`{key}` needs Almide's host: it runs on the native target and under {HOST}"),
-            (true, Wasm::None) => format!("`{key}` exists only on the native target"),
-            (false, Wasm::Embedded) => format!("`{key}` exists only on {HOST}"),
-            (false, Wasm::All) => format!("`{key}` exists only on the wasm targets"),
-            (true, Wasm::All) => format!("`{key}` exists on every target"),
-            (false, Wasm::None) => format!("`{key}` exists on no target"),
+            (Native::Linux, Wasm::None) => format!("`{key}` exists only on the native target for Linux"),
+            (Native::Linux, Wasm::Embedded) => format!("`{key}` exists only on the native target for Linux and on {HOST}"),
+            (Native::Linux, Wasm::All) => format!("`{key}` exists only on the native target for Linux and on the wasm targets"),
+            (Native::All, Wasm::Embedded) => format!("`{key}` needs Almide's host: it runs on the native target and under {HOST}"),
+            (Native::All, Wasm::None) => format!("`{key}` exists only on the native target"),
+            (Native::None, Wasm::Embedded) => format!("`{key}` exists only on {HOST}"),
+            (Native::None, Wasm::All) => format!("`{key}` exists only on the wasm targets"),
+            (Native::All, Wasm::All) => format!("`{key}` exists on every target"),
+            (Native::None, Wasm::None) => format!("`{key}` exists on no target"),
         }
     }
 
@@ -210,7 +249,7 @@ mod tests {
     #[test]
     fn the_words_read_as_their_targets() {
         let t = Targets::parse_args("native, embedded").unwrap();
-        assert_eq!(t, Targets { native: true, wasm: Wasm::Embedded });
+        assert_eq!(t, Targets { native: Native::All, wasm: Wasm::Embedded });
         assert!(t.on_leg("native") && t.on_leg("embedded"));
         for leg in ["structural", "stock-p1", "p3-component", "rustc-wasip1"] {
             assert!(!t.on_leg(leg), "{leg}");
@@ -220,6 +259,20 @@ mod tests {
         assert!(Targets::parse_args("wasm, native").unwrap().is_all());
         assert_eq!(Targets::parse_args("embedded").unwrap().spelling(), "embedded");
         assert_eq!(Targets::ALL.spelling(), "native, wasm");
+    }
+
+    #[test]
+    fn linux_is_the_native_build_for_linux_alone() {
+        let t = Targets::parse_args("linux").unwrap();
+        assert_eq!(t, Targets { native: Native::Linux, wasm: Wasm::None });
+        assert!(t.native.includes("linux") && !t.native.includes("macos") && !t.native.includes("windows") && !t.native.includes("android"));
+        assert!(t.on_leg("native") && !t.on_leg("embedded") && !t.on_leg("rustc-wasip1"));
+        assert_eq!(t.spelling(), "linux");
+        assert_eq!(t.reason("linux.mount"), "`linux.mount` exists only on the native target for Linux");
+        assert!(Targets::parse_args("native").unwrap().native.includes("macos"));
+        assert!(!Targets::parse_args("wasm").unwrap().native.includes("linux"));
+        assert_eq!(Targets::parse_args("linux, embedded").unwrap().spelling(), "linux, embedded");
+        assert!(Targets::parse_args("native, linux").unwrap_err().contains("already includes `linux`"));
     }
 
     #[test]
@@ -244,8 +297,8 @@ mod tests {
         let src = "/// doc\n@targets(native, embedded)\n@intrinsic(\"x\")\neffect fn run(a: Int) -> Int\n\nfn other() -> Int = 1\n@targets(native)\n// note\nfn only() -> Int = 2\n@targets native\nfn bad() -> Int = 3\n";
         let got = declarations_in(src);
         assert_eq!(got.len(), 3, "{got:?}");
-        assert_eq!(got[0], ("run".into(), Ok(Targets { native: true, wasm: Wasm::Embedded })));
-        assert_eq!(got[1], ("only".into(), Ok(Targets { native: true, wasm: Wasm::None })));
+        assert_eq!(got[0], ("run".into(), Ok(Targets { native: Native::All, wasm: Wasm::Embedded })));
+        assert_eq!(got[1], ("only".into(), Ok(Targets { native: Native::All, wasm: Wasm::None })));
         assert!(got[2].1.is_err());
     }
 
