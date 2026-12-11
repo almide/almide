@@ -57,6 +57,16 @@ const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
         "wasmhost",
         "let _ = wasmhost.invoke_with(wasmhost.guest(\"g\"), wasmhost.GuestCall {}, wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => wasmhost.Deny, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () })!",
     ),
+    (
+        "wasmhost.__os_listen",
+        "wasmhost",
+        "let _ = wasmhost.listen(bytes.new(), wasmhost.GuestCommand {}, wasmhost.GuestService { port: 0 })!",
+    ),
+    (
+        "wasmhost.__serve",
+        "wasmhost",
+        "wasmhost.serve(wasmhost.GuestSite { id: 1, port: 1 }, wasmhost.answers(wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => wasmhost.Deny, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () }))!",
+    ),
     ("wasmhost.__os_run", "wasmhost", "let _ = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!"),
     (
         "wasmhost.__os_run_with",
