@@ -1,0 +1,13 @@
+// `http.serve_keep_alive` on the embedded wasm lane (#5139, C-475). The bind op
+// given `keep <ms>` binds nothing: it tells the host's server core how long the
+// connections of the next bind are kept. The rest is `http.serve_with_limits`
+// (http_serve.almd), its bind failure's abort and its serve loop included.
+import http
+
+local effect fn __http_serve_bind(operand: String) -> Result[Unit, String] = _
+
+@implements("http.__serve_keep_alive")
+effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = {
+  __http_serve_bind("keep ${keep_alive_ms}")!
+  http.__serve_with(port, f, max_in_flight, request_timeout_ms, max_body_bytes, host)!
+}

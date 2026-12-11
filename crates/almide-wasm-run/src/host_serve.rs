@@ -11,8 +11,9 @@
 //!
 //! Ops (fs_call, a/b buffers, the usual `status<<32 | len` answer):
 //!   70 bind   a = the port in decimal, or the port, the three limits and
-//!             the host of `http.serve_with_limits` ([`bind_operand`], C-475),
-//!             behind `keep <ms> ` for `http.serve_keep_alive`
+//!             the host of `http.serve_with_limits` ([`bind_operand`], C-475);
+//!             or `keep <ms>`, which binds nothing and has the next bind keep
+//!             its connections (`http.serve_keep_alive`)
 //!             → ok / err("bind failed: …")
 //!   71 next   → ok(frames [method, target, body, k1, v1, …]), blocking
 //!             until a request arrives; the connection is held for 72.
@@ -49,6 +50,8 @@ pub(crate) const OP_SERVE_RUN: i32 = *almide_wasm::host_ops::SERVE_RUN.start();
 #[derive(Default)]
 pub(crate) struct ServeState {
     pool: Option<HttpServerPool>,
+    /// How long the next bind's connections are kept (`keep <ms>`).
+    pub(crate) keep_alive_ms: i64,
     pending: Option<HttpServerConn>,
     /// The pending request's C-409 id (#4203): an abort answers it by name.
     pending_id: String,
@@ -108,13 +111,8 @@ fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
 ///
 /// The one-cell form is read as it was before the limits existed: the whole
 /// operand trimmed, so a port with blanks around it is still that port. An
-/// operand that is not the five-cell form is the one-cell form. `keep <ms> `
-/// before the five cells is `http.serve_keep_alive`'s.
+/// operand that is not the five-cell form is the one-cell form.
 pub(crate) fn bind_operand(a: &str) -> (i64, HttpServerLimits, &str) {
-    if let Some((ms, rest)) = a.strip_prefix("keep ").and_then(|r| r.split_once(' ')) {
-        let (port, limits, host) = bind_operand(rest);
-        return (port, limits.keeping(ms.parse().unwrap_or(0)), host);
-    }
     let mut cells = a.splitn(5, ' ');
     let port = cells.next().unwrap_or("");
     let mut int = || cells.next().and_then(|c| c.parse::<i64>().ok());
@@ -153,7 +151,12 @@ pub(crate) fn dispatch(
     let mut st = state.lock().expect("serve state");
     match op {
         OP_SERVE_BIND => {
+            if let Some(ms) = a.strip_prefix("keep ") {
+                st.keep_alive_ms = ms.parse().unwrap_or(0);
+                return (pack(0, 0), Vec::new());
+            }
             let (port, limits, host) = bind_operand(a);
+            let limits = limits.keeping(std::mem::take(&mut st.keep_alive_ms));
             match almide_rt_core::http_server_core::http_server_bind_on(host, port) {
                 Ok(l) => {
                     st.watch = live.map(|out| arm(&l, limits.request_timeout_ms, out.clone()));
