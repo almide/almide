@@ -1,12 +1,16 @@
 //! The dependency fetch (ADR-0035 D2): an in-process git client.
 //!
-//! Two operations, both taking a typed [`GitSource`]:
+//! Three operations, each taking a typed [`GitSource`]:
 //! - [`list_refs`]: the remote's branches and tags (git's `ls-refs`);
 //! - [`fetch_commit`]: one commit, shallow, read into a [`PackageTree`]. The
 //!   pack's objects are re-hashed ([`pack::read`]), so the tree is bound to
 //!   the commit id, and the tree is built from git's own entry modes
 //!   ([`objects::tree_of_commit`]), so a link or a submodule is refused
-//!   before anything is written.
+//!   before anything is written;
+//! - [`history_contains`]: whether a commit is in a branch's own history,
+//!   read from the branch head's re-hashed commits. A host that shares one
+//!   object store between a repository and its forks serves a fork's commit
+//!   under the repository's URL, so being served is not being in it.
 //!
 //! An https source is fetched over [`http`] in this process. An ssh source
 //! starts exactly one program, through [`ssh::launch`]. Nothing else on the
@@ -366,9 +370,34 @@ impl<'a> Session<'a> {
             pktline::flush(&mut req);
             pktline::line(&mut req, "done\n");
         }
+        let objs = self.read_pack(&req, commit)?;
+        objects::tree_of_commit(&objs, commit.as_str()).map_err(|e| match e {
+            objects::TreeError::Remote(s) => remote(format!("{src}: {s}")),
+            objects::TreeError::Format(f) => FetchError::Format(f),
+        })
+    }
+
+    fn history_contains(&mut self, head: &CommitId, commit: &CommitId) -> Result<bool, FetchError> {
+        let filters = self.v2 && self.cap("fetch").is_some_and(|f| f.split(' ').any(|x| x == "filter"));
+        if !filters || head.as_str().len() != 2 * self.format.len() {
+            return Err(remote(format!("{}: the server does not send a history without its files", self.src)));
+        }
+        let mut req = self.v2_command("fetch");
+        for l in ["ofs-delta\n", "no-progress\n", "filter tree:0\n"] {
+            pktline::line(&mut req, l);
+        }
+        pktline::line(&mut req, &format!("want {head}\n"));
+        pktline::line(&mut req, "done\n");
+        pktline::flush(&mut req);
+        let objs = self.read_pack(&req, head)?;
+        Ok(objects::reaches(&objs, head.as_str(), commit.as_str()))
+    }
+
+    fn read_pack(&mut self, req: &[u8], commit: &CommitId) -> Result<pack::Objects, FetchError> {
+        let src = self.src.to_string();
         let v2 = self.v2;
         let format = self.format;
-        let mut r = PktReader::new(self.call(&req)?);
+        let mut r = PktReader::new(self.call(req)?);
         let err_line = |d: &[u8]| d.strip_prefix(b"ERR ").map(|m| FetchError::NotFound(format!("{src}: the remote refused commit {commit}: {}", pktline::shown(m))));
         // Up to the pack: v2 sections before `packfile`, or v0 shallow
         // lines and the NAK.
@@ -408,12 +437,12 @@ impl<'a> Session<'a> {
                 },
             }
         }
-        let objs = pack::read(&pack_bytes, format).map_err(|e| remote(format!("{src}: {e}")))?;
-        objects::tree_of_commit(&objs, commit.as_str()).map_err(|e| match e {
-            objects::TreeError::Remote(s) => remote(format!("{src}: {s}")),
-            objects::TreeError::Format(f) => FetchError::Format(f),
-        })
+        pack::read(&pack_bytes, format).map_err(|e| remote(format!("{src}: {e}")))
     }
+}
+
+pub fn history_contains(src: &GitSource, head: &CommitId, commit: &CommitId) -> Result<bool, FetchError> {
+    Session::open(src)?.history_contains(head, commit)
 }
 
 /// The branches and tags of `src` (and its default branch as `HEAD`).

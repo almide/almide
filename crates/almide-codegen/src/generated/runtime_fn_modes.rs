@@ -295,6 +295,7 @@ pub fn runtime_param_mutability(name: &str) -> Option<&'static [bool]> {
         "almide_rt_http___http_response_ascii_lower" => &[false],
         "almide_rt_http___http_response_flat" => &[false, false, false],
         "almide_rt_http___new_request" => &[false, false, false, false],
+        "almide_rt_http___serve_keep_alive" => &[false, false, false, false, false, false, false],
         "almide_rt_http___serve_with" => &[false, false, false, false, false, false],
         "almide_rt_http___start_call_to" => &[false, false, false, false, false, false, false],
         "almide_rt_http___with_headers" => &[false, false, false],

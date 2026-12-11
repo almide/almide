@@ -1,11 +1,16 @@
 // The server of the httpserve benchmark: the request body, sent back.
-// argv: <port>
+// argv: <port> [<keep_alive_ms>]
 import env
 import http
 
 effect fn echo(req: HttpRequest) -> HttpResponse = http.response(200, http.body(req))
 
 effect fn main() -> Unit = {
-  let port = int.parse(list.get(env.args(), 0) ?? "") ?? 8080
-  http.serve_with_limits(port, (req) => echo(req)!, { ...http.serve_limits(), host: "127.0.0.1" })!
+  let args = env.args()
+  let port = int.parse(list.get(args, 0) ?? "") ?? 8080
+  let limits = { ...http.serve_limits(), host: "127.0.0.1" }
+  match list.get(args, 1) {
+    some(ms) => http.serve_keep_alive(port, (req) => echo(req)!, limits, int.parse(ms) ?? 0)!,
+    none => http.serve_with_limits(port, (req) => echo(req)!, limits)!,
+  }
 }

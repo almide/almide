@@ -752,7 +752,35 @@ and does not build it, but what it requires decides the selection, so its tree
 is pinned too. Changing a request in `almide.toml` re-resolves as before, and
 the lock is rewritten from the new walk.
 
-Test: `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
+**A first fetch is checked against the locks dependencies publish** (ADR-0045).
+A package required through another one has no entry in the project's lock the
+first time. The `almide.lock` in the requiring package's own tree has one, and
+that tree is held by its own sum.
+
+- **A tag.** The host resolves it as before, and the `sum` of what it served is
+  compared with every `almide.lock` in the walk that records the same source,
+  tag and subdir, on every resolution. A different sum is refused, naming both
+  sides and both values. There is no setting that picks one.
+- **A branch.** The first lock takes the commit the requiring package locked, if
+  that commit is in the branch's own history on the host. A host that keeps a
+  repository and its forks in one object store serves a fork's commit under the
+  repository's URL, so being served is not enough. When the commit is not in the
+  history, the host cannot say, or the requiring packages locked different
+  commits, the branch's head is taken. `almide update` moves the entry to the
+  head as for any branch.
+- **No record.** When no requiring package's lock has the content in use (no
+  lock, no entry, an entry with no `sum`, or a branch moved past it), the build
+  goes on and the entry carries `unchecked = true`. The command that first
+  writes the mark says so on stderr, `almide deps` shows it, `--locked` compares
+  it, and `almide check --profile critical` refuses it. A package the project
+  itself requires is not marked.
+- **A damaged lock** in a package that has dependencies is refused, naming the
+  package. It is not read as a missing one.
+
+A dependency's lock is read only for what a manifest in the walk requires. It
+causes no fetch and grants no trust.
+
+Test: `tests/published_lock_test.rs`, `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
 `tests/dep_lock_pairing_test.rs`
 (`a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built`,
 `a_package_required_through_another_is_locked_and_held_to_its_entry`).

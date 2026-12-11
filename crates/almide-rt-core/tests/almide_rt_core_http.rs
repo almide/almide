@@ -750,7 +750,7 @@ fn a_chunked_body_is_decoded_and_bounded() {
         b"POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2;ext=1\r\nhe\r\n3\r\nllo\r\n0\r\nX-Trailer: t\r\n\r\n",
         false,
         server::HTTP_SERVER_DEFAULT_LIMITS,
-        |conn, (method, _, body, _)| server::http_server_write(conn, 200, &[], format!("{method} {body}")).expect("written"),
+        |conn, (method, _, body, _)| server::http_server_write(conn, 200, &[], format!("{method} {}", String::from_utf8_lossy(&body))).expect("written"),
     );
     assert!(resp.ends_with("\r\n\r\nPOST hello"), "{resp:?}");
     let limits = server::HttpServerLimits { max_body_bytes: 4, request_timeout_ms: 30_000, ..server::HTTP_SERVER_DEFAULT_LIMITS };
@@ -896,7 +896,7 @@ fn the_server_skips_an_unparsable_request_and_answers_the_next() {
             .expect("the second connection is answered")
     });
     let (stream, (method, target, body, headers)) = server::http_server_next(&listener).expect("no shutdown signal in this test");
-    assert_eq!((method.as_str(), target.as_str(), body.as_str()), ("POST", "/echo?x=1", "ping"));
+    assert_eq!((method.as_str(), target.as_str(), body.as_slice()), ("POST", "/echo?x=1", b"ping".as_slice()));
     assert_eq!(
         headers,
         vec![
@@ -912,7 +912,7 @@ fn the_server_skips_an_unparsable_request_and_answers_the_next() {
 #[test]
 fn a_request_without_a_body_reads_as_empty_and_a_garbled_length_is_400() {
     let resp = exchange(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", false, server::HTTP_SERVER_DEFAULT_LIMITS, |conn, (method, target, body, _)| {
-        assert_eq!((method.as_str(), target.as_str(), body.as_str()), ("GET", "/", ""));
+        assert_eq!((method.as_str(), target.as_str(), body.as_slice()), ("GET", "/", b"".as_slice()));
         server::http_server_write(conn, 200, &[], "").expect("written");
     });
     assert_eq!(resp, "HTTP/1.1 200 OK\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -940,17 +940,18 @@ fn pool_serving(listener: TcpListener, limits: server::HttpServerLimits) {
 /// worker starts another when it was the last one accepting. A request for
 /// `/nap` is answered after `nap`, any other at once, with its target.
 fn desk_serving(listener: TcpListener, limits: server::HttpServerLimits, nap: Duration) {
-    fn start(desk: &std::sync::Arc<server::HttpServerDesk>, nap: Duration) {
-        let Some(seat) = desk.seat() else { return };
+    fn start(desk: &std::sync::Arc<server::HttpServerDesk>, nap: Duration) -> bool {
+        let Some(seat) = desk.seat() else { return false };
         let desk = desk.clone();
         thread::spawn(move || {
-            while let Some((conn, req)) = desk.next(&seat, &|| start(&desk, nap)) {
+            desk.serve(&seat, &|| start(&desk, nap), &mut |conn, req| {
                 if req.1 == "/nap" {
                     thread::sleep(nap);
                 }
                 let _ = server::http_server_write(conn, 200, &[], &req.1);
-            }
+            });
         });
+        true
     }
     let desk = std::sync::Arc::new(server::HttpServerDesk::new(listener, limits));
     start(&desk, nap);

@@ -230,8 +230,8 @@ pub struct AlmideHttpRequest {
     /// Path parameters bound by `http.router` (#2588): `{id}` in the route
     /// pattern → `("id", "42")`. Empty for a request the listener parsed.
     pub params: AlmideList<(String, String)>,
-    /// The body's bytes when `set_body_bytes` was given bytes that are not
-    /// valid UTF-8, so `body` holds their lossy decoding while `body_bytes`
+    /// The body's bytes when `set_body_bytes` was given, or `http.serve`
+    /// received (#5230), bytes that are not valid UTF-8, so `body` holds their lossy decoding while `body_bytes`
     /// and `http.send` / `http.start` carry these exactly (#4744) — the
     /// response's `body_raw` rule. `None` whenever `body` IS the body.
     pub body_raw: Option<AlmideList<u8>>,
@@ -674,6 +674,20 @@ pub fn almide_http_serve_with(
     almide_http_serve_on(host, port, HttpServerLimits::of(max_in_flight, request_timeout_ms, max_body_bytes), &*handler)
 }
 
+/// `http.serve_keep_alive` (#5139, C-475): `http.serve_with_limits`, its
+/// connections kept `keep_alive_ms` for a next request.
+pub fn almide_http_serve_keep_alive(
+    port: i64,
+    handler: std::rc::Rc<dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>>,
+    max_in_flight: i64,
+    request_timeout_ms: i64,
+    max_body_bytes: i64,
+    host: &str,
+    keep_alive_ms: i64,
+) {
+    almide_http_serve_on(host, port, HttpServerLimits::of(max_in_flight, request_timeout_ms, max_body_bytes).keeping(keep_alive_ms), &*handler)
+}
+
 fn almide_http_serve_on(
     host: &str,
     port: i64,
@@ -744,11 +758,13 @@ fn almide_http_answer(
     (method, path, body, headers): HttpServerRequest,
     handler: &dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>,
 ) {
+    let (body, raw) = http_server_body_text(body);
+    let body_raw = raw.map(|b| AlmideList::from(b.as_slice()));
     let (method, path, body): (AlmideString, AlmideString, AlmideString) = (method.into(), path.into(), body.into());
     // The id reads every byte of the request, so only a failure takes it.
     let asked = (method.clone(), path.clone(), body.clone());
     let id = || http_server_request_id(&asked.0, &asked.1, &asked.2);
-    let req = AlmideHttpRequest { method, path, body, headers: headers.into(), params: AlmideList::new(), body_raw: None };
+    let req = AlmideHttpRequest { method, path, body, headers: headers.into(), params: AlmideList::new(), body_raw };
     almide_request_hooks(0);
     almide_containment(true);
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(req)));
@@ -805,7 +821,6 @@ fn almide_http_feeders() -> usize {
     *CORES + CORES.div_ceil(2)
 }
 
-
 type AlmideHttpFactory = dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync;
 
 /// What the workers of one serve call share.
@@ -830,7 +845,7 @@ fn almide_http_serve_workers(desk: HttpServerDesk, factory: &AlmideHttpFactory) 
             });
         } else if let Some(seat) = work.desk.seat() {
             // The OS gave no thread: requests are answered here, one by one.
-            almide_http_run_seat(&work, &seat, &|| {});
+            almide_http_run_seat(&work, &seat, &|| false);
         }
     });
 }
@@ -845,9 +860,7 @@ fn almide_http_start_worker<'s>(scope: &'s std::thread::Scope<'s, '_>, work: &'s
         // The render's worker-thread setup (the stack-overflow handler).
         almide_host_worker_enter();
         almide_http_run_seat(work, &own, &|| {
-            if work.desk.seated() < almide_http_feeders() || !almide_cores_taken_lately() {
-                almide_http_start_worker(scope, work);
-            }
+            (work.desk.seated() < almide_http_feeders() || !almide_cores_taken_lately()) && almide_http_start_worker(scope, work)
         });
         work.working.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     };
@@ -860,14 +873,10 @@ fn almide_http_start_worker<'s>(scope: &'s std::thread::Scope<'s, '_>, work: &'s
 }
 
 /// Serve connections from `seat` until the server is stopping.
-fn almide_http_run_seat(work: &AlmideHttpWork<'_>, seat: &HttpServerSeat, grow: &dyn Fn()) {
+fn almide_http_run_seat(work: &AlmideHttpWork<'_>, seat: &HttpServerSeat, grow: &dyn Fn() -> bool) {
     let mut app: Option<AlmideHttpApp> = None;
-    while let Some((conn, req)) = work.desk.next(seat, grow) {
-        almide_http_run_job(conn, req, &mut app, work.factory);
-        if almide_cores_taken_lately() && work.desk.step_down(seat, almide_http_feeders()) {
-            return;
-        }
-    }
+    let over = || almide_cores_taken_lately() && work.desk.step_down(seat, almide_http_feeders());
+    work.desk.serve_until(seat, grow, &over, &mut |conn, req| almide_http_run_job(conn, req, &mut app, work.factory));
 }
 
 /// One request on this thread: build this thread's app if it has none, then
@@ -1007,4 +1016,18 @@ pub fn almide_rt_http___serve_with(
     host: &str,
 ) {
     almide_http_serve_with(port, handler, max_in_flight, request_timeout_ms, max_body_bytes, host)
+}
+
+/// `http.__serve_keep_alive`: what `http.serve_keep_alive` is lowered to, its
+/// `ServeLimits` passed as `__serve_with`'s are.
+pub fn almide_rt_http___serve_keep_alive(
+    port: i64,
+    handler: std::rc::Rc<dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>>,
+    max_in_flight: i64,
+    request_timeout_ms: i64,
+    max_body_bytes: i64,
+    host: &str,
+    keep_alive_ms: i64,
+) {
+    almide_http_serve_keep_alive(port, handler, max_in_flight, request_timeout_ms, max_body_bytes, host, keep_alive_ms)
 }

@@ -519,6 +519,7 @@
 "http.router" = "unreleased"
 "http.send" = "unreleased"
 "http.serve" = "<=0.5.0"
+"http.serve_keep_alive" = "unreleased"
 "http.serve_limits" = "unreleased"
 "http.serve_with_limits" = "unreleased"
 "http.set_body" = "unreleased"

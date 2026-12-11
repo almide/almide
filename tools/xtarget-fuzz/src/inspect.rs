@@ -108,10 +108,12 @@ pub fn cmd_inspect(args: &[String]) {
     };
     // A function declared on fewer than every target (`@targets`, owner
     // ruling 2026-12-09) is inspected on exactly its declared legs, before
-    // the catalogue.
+    // the catalogue; one that serves, by its own recipe on those legs.
     let declared = declared::declared_targets(&repo, &name);
-    if !declared.is_all() || crate::generator::declared_wasmhost::EVERYWHERE.contains(&name.as_str()) {
-        ctx.targets = declared;
+    let is_served = serve::SERVED.contains(&name.as_str());
+    let everywhere = crate::generator::declared_wasmhost::EVERYWHERE.contains(&name.as_str());
+    ctx.targets = declared;
+    if (!declared.is_all() || everywhere) && !is_served {
         ctx.max_k = crate::generator::inspect_max_k(&name, true).unwrap_or(MAX_K);
         return declared::inspect(&mut ctx, &name, args);
     }
@@ -121,7 +123,7 @@ pub fn cmd_inspect(args: &[String]) {
     if aborts::TESTED.contains(&name.as_str()) {
         return aborts::inspect(&mut ctx, &engine, &name, args);
     }
-    if serve::SERVED.contains(&name.as_str()) {
+    if is_served {
         return serve::inspect(&mut ctx, &engine, &name, args);
     }
     // An `@input_sink` takes a user-declared input type the catalogue does

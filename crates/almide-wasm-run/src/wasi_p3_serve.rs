@@ -41,6 +41,8 @@
 // The request reaches the guest as native's server core reads it: header
 // values, the target and the body decoded as UTF-8 with replacement (Rust's
 // `from_utf8_lossy`, the maximal-subpart rule), headers in the host's order.
+// A body that decoding changed is also sent as it arrived, in a last cell
+// `/<hex>` (#5230), the embedded host's frame.
 
 // The service import block, appended after the http block (indices follow
 // IMPORTS_HTTP; position-checked by `serve_import_list`).
@@ -570,6 +572,39 @@ fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, a
     i.local_get(L::CB_TX).call(S_REQ_CB_FDROPW);
 }
 
+fn serve_raw_body_cell(i: &mut wasm_encoder::InstructionSink<'_>) {
+    use HandleLocals as L;
+    i.local_get(L::CUR).i32_load(mem(0)).local_get(L::TOTAL).i32_ne().local_set(L::END);
+    i.i32_const(0).local_set(L::K);
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
+    i.local_get(L::END).br_if(1);
+    i.local_get(L::K).local_get(L::TOTAL).i32_ge_u().br_if(1);
+    i.local_get(L::CUR).local_get(L::K).i32_add().i32_load8_u(mem8(4));
+    i.local_get(L::BUF).local_get(L::K).i32_add().i32_load8_u(mem8(0));
+    i.i32_ne().local_set(L::END);
+    i.local_get(L::K).i32_const(1).i32_add().local_set(L::K);
+    i.br(0).end().end();
+    i.local_get(L::END).if_(BlockType::Empty);
+    i.local_get(L::OUT).local_get(L::TOTAL).i32_const(1).i32_shl().i32_const(1).i32_add().i32_store(mem(0));
+    i.local_get(L::OUT).i32_const(i32::from(b'/')).i32_store8(mem8(4));
+    i.local_get(L::OUT).i32_const(5).i32_add().local_set(L::OUT);
+    i.i32_const(0).local_set(L::K);
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
+    i.local_get(L::K).local_get(L::TOTAL).i32_ge_u().br_if(1);
+    i.local_get(L::BUF).local_get(L::K).i32_add().i32_load8_u(mem8(0)).local_set(L::TMP);
+    for (at, shift) in [(0u64, 4), (1, 0)] {
+        i.local_get(L::OUT);
+        i.local_get(L::TMP).i32_const(shift).i32_shr_u().i32_const(15).i32_and().local_tee(L::N);
+        i.i32_const(48).i32_add();
+        i.local_get(L::N).i32_const(9).i32_gt_u().i32_const(39).i32_mul().i32_add();
+        i.i32_store8(mem8(at));
+    }
+    i.local_get(L::OUT).i32_const(2).i32_add().local_set(L::OUT);
+    i.local_get(L::K).i32_const(1).i32_add().local_set(L::K);
+    i.br(0).end().end();
+    i.end();
+}
+
 /// Frame the request for op 71 — `[method, target, body, k1, v1, …]` as
 /// guest list frames, each decoded with replacement — and run `main`; the
 /// reply it leaves becomes `CUR..END`.
@@ -578,10 +613,11 @@ fn serve_run_guest(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, s: S
     let entry = |i: &mut wasm_encoder::InstructionSink<'_>, field: u64| {
         i.local_get(L::H_LIST).local_get(L::K).i32_const(16).i32_mul().i32_add().i32_load(mem(field));
     };
-    // size = 12 + 3 * (m + t + body) + Σ (8 + 3 * (name + value)): a
+    // size = 12 + 5 + 2 * body + 3 * (m + t + body) + Σ (8 + 3 * (name + value)): a
     // replaced byte grows to the three of U+FFFD.
     i.local_get(L::M_LEN).local_get(L::T_LEN).i32_add().local_get(L::TOTAL).i32_add();
-    i.i32_const(3).i32_mul().i32_const(12).i32_add().local_set(L::SIZE);
+    i.i32_const(3).i32_mul().i32_const(12 + 5).i32_add();
+    i.local_get(L::TOTAL).i32_const(1).i32_shl().i32_add().local_set(L::SIZE);
     i.i32_const(0).local_set(L::K);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(L::K).local_get(L::H_N).i32_ge_u().br_if(1);
@@ -593,6 +629,7 @@ fn serve_run_guest(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, s: S
     i.br(0).end().end();
     i.i32_const(0).i32_const(0).i32_const(8).local_get(L::SIZE).call(g.f_alloc).local_tee(L::OUT).global_set(s.req_ptr);
     for (p, n) in [(L::M_PTR, L::M_LEN), (L::T_PTR, L::T_LEN), (L::BUF, L::TOTAL)] {
+        i.local_get(L::OUT).local_set(L::CUR);
         i.local_get(L::OUT).local_get(p).local_get(n).call(fns.cell).local_set(L::OUT);
     }
     i.i32_const(0).local_set(L::K);
@@ -606,6 +643,7 @@ fn serve_run_guest(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, s: S
     }
     i.local_get(L::K).i32_const(1).i32_add().local_set(L::K);
     i.br(0).end().end();
+    serve_raw_body_cell(i);
     i.local_get(L::OUT).global_get(s.req_ptr).i32_sub().global_set(s.req_len);
     i.i32_const(1).global_set(s.state);
     i.call(main);

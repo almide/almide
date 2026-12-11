@@ -1259,6 +1259,8 @@ Tests: `scripts/check-installer-attestation.sh` (the installers' twin of the rul
 `@extern(rust|c)` fn)と、それが `[permissions].native` で許可されているかを表示する(#4093)。
 許可の無いネイティブコードを持つ依存は `build` / `run` / `test` / `bench` が拒否する
 (`docs/specs/package-system.md` §6.4)。
+別のパッケージを通じて入る依存のうち、求めたパッケージの `almide.lock` に中身の記録が無いものには
+`unchecked:` の行が付く(ADR-0045、同 §7)。
 
 ```bash
 almide deps

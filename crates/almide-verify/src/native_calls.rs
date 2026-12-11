@@ -135,6 +135,7 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_http_call_cancel",
     "almide_rt_http_serve",
     "almide_rt_http___serve_with",
+    "almide_rt_http___serve_keep_alive",
     "almide_rt_io_print",
     "almide_rt_io_eprint",
     "almide_rt_io___write_stdout",
@@ -271,7 +272,7 @@ mod tests {
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38\nid"));
         assert!(c(b"||| 39 44 50\nid"));
-        assert!(c(b"||| 51 77 137\nid"));
-        assert!(!c(b"||| 138\nid"));
+        assert!(c(b"||| 51 77 138\nid"));
+        assert!(!c(b"||| 139\nid"));
     }
 }

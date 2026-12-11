@@ -10834,6 +10834,34 @@ local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int
 
 
 
+/// `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
+@concurrent(handler)
+@instance_closed(handler)
+@spread_record(limits, "__serve_keep_alive")
+@category("Net.listen")
+@targets(native, embedded)
+effect fn serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit = http.__serve_keep_alive(
+  port,
+  handler,
+  limits.max_in_flight,
+  limits.request_timeout_ms,
+  limits.max_body_bytes,
+  limits.host,
+  keep_alive_ms,
+)
+
+@intrinsic("almide_rt_http___serve_keep_alive")
+@concurrent(handler)
+@instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
+@category("Net.listen")
+local effect fn __serve_keep_alive(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = _
+
+
+
+
+
+
 
 
 
@@ -12537,6 +12565,29 @@ effect fn __hs_loop(f: effect (List[String]) -> List[String]) -> Unit = {
       )!
     }
   }
+}
+"#;
+pub const SRC_HTTP_SERVE_KEEP: &str = r#"
+
+
+
+import http
+
+local effect fn __http_serve_bind(operand: String) -> Result[Unit, String] = _
+
+@implements("http.__serve_keep_alive")
+effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = {
+  __http_serve_bind("keep ${keep_alive_ms}")!
+  http.serve_with_limits(
+    port,
+    f,
+    {
+      max_in_flight: max_in_flight,
+      request_timeout_ms: request_timeout_ms,
+      max_body_bytes: max_body_bytes,
+      host: host,
+    },
+  )!
 }
 "#;
 pub const SRC_INT: &str = r#"
@@ -49757,6 +49808,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "http_request" => Some(SRC_HTTP_REQUEST),
         "http_response" => Some(SRC_HTTP_RESPONSE),
         "http_serve" => Some(SRC_HTTP_SERVE),
+        "http_serve_keep" => Some(SRC_HTTP_SERVE_KEEP),
         "int" => Some(SRC_INT),
         "int16" => Some(SRC_INT16),
         "int16_convert" => Some(SRC_INT16_CONVERT),

@@ -271,6 +271,18 @@ fn the_bind_operand_is_a_port_alone_or_a_port_three_limits_and_a_host() {
     }
 }
 
+/// `keep <ms>` (`http.serve_keep_alive`) binds nothing and holds for the next
+/// bind alone, whether that bind succeeds or not.
+#[test]
+fn the_keep_operand_is_for_the_next_bind_alone() {
+    let st = Mutex::new(ServeState::default());
+    assert_eq!(text(serve(&st, OP_SERVE_BIND, "keep 5000")), (0, String::new()));
+    assert_eq!(text(serve(&st, OP_SERVE_NEXT, "")), (1, "http.serve: no listener bound".to_string()));
+    assert_eq!(st.lock().expect("state").keep_alive_ms, 5000);
+    assert_eq!(text(serve(&st, OP_SERVE_BIND, "99999")).0, 1);
+    assert_eq!(st.lock().expect("state").keep_alive_ms, 0);
+}
+
 /// A PUT whose answer is read to the close, then a GET left unanswered
 /// (its reply carries unparsable cells).
 fn put_then_get(port: u16) -> std::io::Result<Vec<u8>> {
