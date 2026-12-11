@@ -18,6 +18,7 @@ nothing is published that `bench.py` did not produce.
 | `native/` | The README binary-size/CLI measurement (`measure.sh`, separate from the scoreboard) |
 | `string-gap-1004.md` | The #1004 attribution: where the string row's gap actually goes |
 | `strchurn/ladder.py` | The differential ladder that produced it (re-runnable) |
+| `httpserve/` | `http.serve_with_limits` against hyper on one echo: both servers, the client and its own `bench.py` |
 
 ## Method
 
@@ -286,6 +287,32 @@ nothing is published that `bench.py` did not produce.
   per round (`check-perf-ratio.sh`, MUT READ). The wasm leg shared the buffer
   into the `mut` call while that argument read it, so the callee copied the
   whole buffer on every call.
+- **`httpserve/` is the server row** (#5139): `http.serve_with_limits` against
+  the smallest hyper HTTP/1.1 server, both sending a 300-byte POST body back,
+  driven by one std-only client (`load/load.rs`) that checks every answer. It
+  has its own `bench.py`, because a server is measured in requests a second and
+  the p50 / p99 of one request, not in the wall clock of a process. Mode
+  `close` gives each request a connection of its own on both servers; mode
+  `keep` offers persistent connections, which hyper uses and Almide refuses
+  with `Connection: close` (C-367's host fields, `docs/stdlib/http.md`), so
+  there its requests also pay for a new connection. Medians of 7 rounds of 2 s
+  (2026-12-10, `results/2026-12-10-httpserve-gce-*.json`), in requests a
+  second, at 1 / 8 / 32 connections:
+
+  | Machine, mode | Almide before | Almide | hyper |
+  |---|---|---|---|
+  | t2a-standard-8 (Arm), close | 5,432 / 17,520 / 17,760 | 13,772 / 54,654 / 66,404 | 10,842 / 38,554 / 64,826 |
+  | n2-standard-8 (Intel), close | 5,081 / 14,310 / 13,000 | 14,116 / 51,902 / 57,136 | 10,393 / 40,967 / 56,380 |
+  | t2a-standard-8 (Arm), keep | 5,398 / 17,028 / 17,120 | 13,534 / 52,608 / 63,838 | 27,296 / 115,862 / 171,018 |
+  | n2-standard-8 (Intel), keep | 4,938 / 13,682 / 13,675 | 13,554 / 50,972 / 57,955 | 33,199 / 111,744 / 160,233 |
+
+  What changed: one request took 45 system calls (10 of them `futex`, 10
+  `setsockopt`, a thread started and ended) because a connection passed through
+  a new thread, the serving thread and a handler thread; it takes 9 since one
+  worker does all of it, against hyper's 18. `check-perf-ratio.sh` gates
+  mode `close` at 1 and 8 connections. Mode `close` opens thousands of
+  connections a second: on macOS it runs out of the 16,000 local ports within
+  seconds, for every program on the machine, so run it on Linux.
 
 ## Run
 
