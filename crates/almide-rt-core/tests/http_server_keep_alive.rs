@@ -190,6 +190,61 @@ fn a_later_requests_time_limits_count_from_its_first_byte() {
     }
 }
 
+/// A kept connection's reads wait under its idle time until a head turns out
+/// to be incomplete. From then on the head's own limit holds, counted from its
+/// first byte: neither a second piece nor a trickle starts it again. A request
+/// that came in pieces leaves the idle time of the next wait as it was.
+#[test]
+fn a_head_in_two_pieces_on_a_kept_connection_keeps_every_limit() {
+    const HEAD_MS: u64 = 1200;
+    const IDLE_MS: u64 = 2500;
+    let limits = server::HttpServerLimits { header_timeout_ms: HEAD_MS, keep_alive_ms: IDLE_MS, ..KEEP };
+    for s in servers(limits) {
+        let mut c = connect(s.port);
+        assert_eq!(ask(&mut c, &get("/a")), ok("/a", false), "{}", s.name);
+        // In two pieces, and a body in two more: answered, and kept.
+        for piece in ["POST /b HT", "TP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n", "ab"] {
+            c.write_all(piece.as_bytes()).expect("send");
+            thread::sleep(Duration::from_millis(150));
+        }
+        assert_eq!(ask(&mut c, "cd"), ok("/babcd", false), "{}", s.name);
+        // Whole again, after longer than the head may take.
+        thread::sleep(Duration::from_millis(HEAD_MS + 300));
+        assert_eq!(ask(&mut c, &get("/c")), ok("/c", false), "{}", s.name);
+
+        // A head that trickles is late when its first byte is HEAD_MS old,
+        // before the idle time would be and whatever came since.
+        let began = Instant::now();
+        let mut slow = c.try_clone().expect("the connection again");
+        let trickle = thread::spawn(move || {
+            for piece in ["GET ", "/d ", "HTTP/1.1\r\n", "Host", ": a", "\r\nX-A: ", "1", "2", "3", "4"] {
+                if slow.write_all(piece.as_bytes()).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+        });
+        let late = read_one(&mut c).expect("an answer");
+        let took = began.elapsed();
+        assert!(late.starts_with("HTTP/1.1 408 ") && late.contains("\r\nConnection: close\r\n"), "{}: {late:?}", s.name);
+        assert!(took >= Duration::from_millis(HEAD_MS - 50) && took < Duration::from_millis(IDLE_MS - 200), "{}: 408 after {took:?}", s.name);
+        trickle.join().expect("the trickle");
+
+        // The idle time holds after a request in pieces, and not what is left
+        // of that request's 30 s for its body.
+        let mut c = connect(s.port);
+        assert_eq!(ask(&mut c, &get("/a")), ok("/a", false), "{}", s.name);
+        c.write_all(b"POST /e HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nh").expect("send");
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(ask(&mut c, "i"), ok("/ehi", false), "{}", s.name);
+        let answered = Instant::now();
+        assert_eq!(read_one(&mut c), None, "{}", s.name);
+        let idle = answered.elapsed();
+        assert!(idle >= Duration::from_millis(IDLE_MS - 50) && idle < Duration::from_millis(IDLE_MS + 2500), "{}: closed after {idle:?}", s.name);
+        assert_eq!(s.ran.load(Ordering::SeqCst), 5, "{}: a cut request reached the handler", s.name);
+    }
+}
+
 #[test]
 fn a_handler_past_the_request_timeout_is_503_and_closes_a_kept_connection() {
     for s in servers(server::HttpServerLimits { request_timeout_ms: 150, ..KEEP }) {
