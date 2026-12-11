@@ -67,7 +67,7 @@ codegen-units = 1
     // `write_generated_cargo_project`: every manifest edit is made in memory,
     // then the manifest is written once (#4521).
     let mut lib_code = rs_code.to_string();
-    let inputs = CrateInputs::collect(source_root)?;
+    let inputs = CrateInputs::collect_for_library(source_root)?;
     inputs.apply(&mut lib_code, &src_dir, &mut cargo_toml)?;
     std::fs::write(project_dir.join("Cargo.toml"), &cargo_toml)
         .map_err(|e| format!("failed to write Cargo.toml: {}", e))?;
@@ -311,6 +311,7 @@ fn run_cargo_build_and_locate_binary(
     project_dir: &std::path::Path,
     release: bool,
     split: Option<&super::std_split::StdSplit>,
+    inputs: &CrateInputs,
 ) -> Result<std::path::PathBuf, String> {
     let triple = super::native_target::cross_target();
     let profile = if release { "release" } else { "debug" };
@@ -346,6 +347,7 @@ fn run_cargo_build_and_locate_binary(
         cmd.arg("--release");
     }
     append_codegen_rustflags(&mut cmd, release, split);
+    inputs.set_cargo_env(&mut cmd);
     // Suppress cargo's chatty output
     cmd.arg("--quiet");
     // #2772: the target is stated (`--target` for a cross build) and an
@@ -408,10 +410,11 @@ pub(super) fn cargo_build_generated_with_native(
     let written = std::fs::read_to_string(src_dir.join("main.rs"))
         .map_err(|e| format!("failed to read back {}: {}", src_dir.join("main.rs").display(), e))?;
 
-    // A native module's `#[global_allocator]` (#5130) replaces the allocator
-    // as the program's own would: the split's printer must not be linked.
+    // `[build] allocator` or a native module's `#[global_allocator]` (#5130)
+    // replaces the allocator as the program's own would: the split's printer
+    // must not be linked.
     let split = if release && !inputs.sets_allocator() { release_split_for(rs_code) } else { None };
-    let bin_path = run_cargo_build_and_locate_binary(project_dir, release, split)?;
+    let bin_path = run_cargo_build_and_locate_binary(project_dir, release, split, inputs)?;
     source_still_ours(&src_dir.join("main.rs"), &written)?;
     Ok(bin_path)
 }
@@ -718,7 +721,7 @@ fn render_cargo_json_errors(stdout: &str, stderr: &str, verbose: bool) -> String
 /// Run `cargo test --no-run` in `project_dir` and locate the resulting test
 /// binary from its `--message-format=json` output. Extracted verbatim from
 /// `cargo_build_test_with_native`'s tail.
-fn run_cargo_test_no_run_and_locate_binary(project_dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+fn run_cargo_test_no_run_and_locate_binary(project_dir: &std::path::Path, inputs: &CrateInputs) -> Result<std::path::PathBuf, String> {
     // Use `cargo test --no-run` to build the test binary without running it
     let mut cmd = super::rustc_floor::cargo_command()?;
     inject_almide_par_if_rayon(&mut cmd, project_dir);
@@ -732,6 +735,7 @@ fn run_cargo_test_no_run_and_locate_binary(project_dir: &std::path::Path) -> Res
     // tests. The lock that orders a build and its copy-out is per crate dir.
     cmd.arg("--target-dir").arg(project_dir.join("target"));
     append_codegen_rustflags(&mut cmd, false, None);
+    inputs.set_cargo_env(&mut cmd);
     // A test binary must run on this machine: never inherit a cross target.
     super::native_target::pin_cargo_target(&mut cmd, None);
 
@@ -787,7 +791,7 @@ pub(super) fn cargo_build_test_with_native(
 
     write_generated_cargo_project(rs_code, project_dir, native_deps, inputs)?;
 
-    run_cargo_test_no_run_and_locate_binary(project_dir)
+    run_cargo_test_no_run_and_locate_binary(project_dir, inputs)
 }
 
 /// Detect rustc-style `error[E\d{4}]` codes leaking through our checker.

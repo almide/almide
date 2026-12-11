@@ -305,7 +305,7 @@ pub(crate) fn exe_file_name(stem: &str, triple: Option<&str>) -> String {
 }
 
 /// A cross build that failed because the TOOLCHAIN lacks the target — the
-/// target's standard library is not installed, or no linker for it — is the
+/// target's standard library is not installed, or no linker or C compiler for it — is the
 /// user's setup, not an Almide codegen bug, and must not be reported under the
 /// "codegen produced invalid Rust" banner (E0463 carries a rustc code, which
 /// is what that banner keys on). Returns the actionable message, or `None`
@@ -313,8 +313,17 @@ pub(crate) fn exe_file_name(stem: &str, triple: Option<&str>) -> String {
 pub(crate) fn cross_toolchain_error(stderr: &str, triple: &str) -> Option<String> {
     let missing_std = stderr.contains("E0463") && stderr.contains("can't find crate for `std`");
     let link_failed = stderr.contains("error: linking with") || stderr.contains("linker `");
+    // The `cc` crate's words for a C compiler that is not there: a crate with C
+    // sources (`[build] allocator = "mimalloc"` brings one) needs the target's.
+    let missing_cc = stderr.contains("failed to find tool");
     let hint = if missing_std {
         format!("the standard library for `{triple}` is not installed\n  hint: `rustup target add {triple}`")
+    } else if missing_cc {
+        format!(
+            "a crate of this build has C sources, and there is no C compiler for that target\n  \
+             hint: install one (for musl on Linux: `musl-tools`), or name it with CC_{}",
+            triple.replace('-', "_")
+        )
     } else if link_failed {
         format!(
             "linking for `{triple}` failed — the host has no linker for that target\n  \
@@ -454,6 +463,9 @@ mod tests {
         assert!(msg.contains("rustup target add aarch64-unknown-linux-musl"), "{msg}");
         let link = "error: linking with `cc` failed: exit status: 1";
         assert!(cross_toolchain_error(link, "x86_64-unknown-linux-musl").unwrap().contains("musl-tools"));
+        let cc = "error occurred in cc-rs: failed to find tool \"x86_64-linux-musl-gcc\": No such file or directory (os error 2)";
+        let msg = cross_toolchain_error(cc, "x86_64-unknown-linux-musl").unwrap();
+        assert!(msg.contains("no C compiler for") && msg.contains("musl-tools") && msg.contains("CC_x86_64_unknown_linux_musl"), "{msg}");
         assert_eq!(cross_toolchain_error("error[E0308]: mismatched types", "x86_64-unknown-linux-musl"), None);
     }
 
