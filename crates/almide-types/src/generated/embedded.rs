@@ -12468,14 +12468,6 @@ effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], m
   f,
 )!
 
-
-
-@implements("http.__serve_keep_alive")
-effect fn http_serve_keep_alive(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = __hs_serve(
-  "keep ${keep_alive_ms} ${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
-  f,
-)!
-
 effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
   match __http_serve_bind(bind) {
     ok(_) => (),
@@ -12519,6 +12511,20 @@ effect fn __hs_loop(f: effect (List[String]) -> List[String]) -> Unit = {
       )!
     }
   }
+}
+"#;
+pub const SRC_HTTP_SERVE_KEEP: &str = r#"
+
+
+
+import http
+
+local effect fn __http_serve_bind(operand: String) -> Result[Unit, String] = _
+
+@implements("http.__serve_keep_alive")
+effect fn http_serve_keep_alive(port: Int, f: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = {
+  __http_serve_bind("keep ${keep_alive_ms}")!
+  http.__serve_with(port, f, max_in_flight, request_timeout_ms, max_body_bytes, host)!
 }
 "#;
 pub const SRC_INT: &str = r#"
@@ -49062,6 +49068,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "http_request" => Some(SRC_HTTP_REQUEST),
         "http_response" => Some(SRC_HTTP_RESPONSE),
         "http_serve" => Some(SRC_HTTP_SERVE),
+        "http_serve_keep" => Some(SRC_HTTP_SERVE_KEEP),
         "int" => Some(SRC_INT),
         "int16" => Some(SRC_INT16),
         "int16_convert" => Some(SRC_INT16_CONVERT),
