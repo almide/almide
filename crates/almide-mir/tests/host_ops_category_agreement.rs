@@ -81,7 +81,7 @@ fn a_row_whose_capabilities_drift_from_its_categories_is_caught() {
     let all = [
         Capability::Stdout, Capability::Entropy, Capability::CliArgs, Capability::FsRead,
         Capability::FsWrite, Capability::Clock, Capability::Stdin, Capability::Net, Capability::Process,
-        Capability::Kv,
+        Capability::Kv, Capability::System,
     ];
     for (i, (m, f, caps)) in rows.iter().enumerate() {
         let extra = all.iter().copied().find(|c| !caps.contains(c)).expect("a capability the row lacks");

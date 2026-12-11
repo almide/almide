@@ -1,3 +1,5 @@
+// @module(description = "double-ended queue", effects = "pure")
+//
 // deque — a double-ended queue (R-deque-01, R-L1-01), in pure Almide.
 //
 // Two lists: `front` holds the front part REVERSED (its last element is the

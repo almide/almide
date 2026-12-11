@@ -1,0 +1,109 @@
+// @contract: C-493, C-494
+// linux (ADR-0044, #5140, #5141): what an ordinary user's process can see of
+// it, with no privilege: the workload's whole life, and the err each call that
+// changes the system answers. What needs process 1 or a system to change runs
+// in namespaces of its own in tests/linux_first_process_test.rs. The file runs
+// on Linux; anywhere else `almide test` skips it (E081, `@targets`).
+import fs
+import linux
+import net
+import process
+
+fn said(r: Result[Unit, String]) -> String = match r {
+  ok(_) => "ok",
+  err(e) => e,
+}
+
+test "the boot clock goes forward" {
+  let a = linux.since_boot_ns()
+  let b = linux.since_boot_ns()
+  assert(a > 0)
+  assert(b >= a)
+}
+
+// One block: a process has one workload at a time, and the blocks of a file
+// may run beside each other.
+test "a workload is started, signalled, waited for, and its end is a shell's exit code" {
+  assert_eq(linux.wait_workload(0), err("linux.wait_workload(0): no workload is running"))
+  let pid = linux.start_workload("/bin/sh", ["-c", "exit 7"])!
+  assert(pid > 1)
+  assert_eq(linux.wait_workload(0)!, some(7))
+  assert_eq(linux.wait_workload(10), err("linux.wait_workload(10): no workload is running"))
+  // A signal that ends it is 128 and the signal; the time limit passes first.
+  let sleeper = linux.start_workload("/bin/sleep", ["30"])!
+  assert_eq(linux.wait_workload(20)!, none)
+  assert_eq(
+    linux.start_workload("/bin/true", []),
+    err("linux.start_workload(\"/bin/true\"): the workload ${sleeper} is still running"),
+  )
+  assert_eq(linux.wait_workload(-1), err("linux.wait_workload(-1): the time limit -1 is negative"))
+  process.kill(sleeper, 9)!
+  assert_eq(linux.wait_workload(0)!, some(137))
+  // A signal to this process is passed on, and does not end this process.
+  let dir = fs.create_temp_dir("almide-linux")!
+  let trap = linux.start_workload(
+    "/bin/sh",
+    [
+      "-c",
+      "trap 'exit 9' TERM; : > \"$1/ready\"; while :; do sleep 0.02; done",
+      "sh",
+      dir
+    ],
+  )!
+  while not fs.exists("${dir}/ready")! {
+    assert_eq(linux.wait_workload(10)!, none)
+  }
+  process.kill(process.pid(), 15)!
+  assert_eq(linux.wait_workload(0)!, some(9))
+  assert(trap > 1)
+  fs.remove_all(dir)!
+  // A program that cannot start is an err, and the next one starts.
+  assert_eq(
+    linux.start_workload("/nonexistent/almide-workload", []),
+    err("linux.start_workload(\"/nonexistent/almide-workload\"): No such file or directory (os error 2)"),
+  )
+  let after = linux.start_workload("/bin/true", [])!
+  assert(after > 1)
+  assert_eq(linux.wait_workload(0)!, some(0))
+}
+
+test "only process 1 powers the machine off" {
+  assert_eq(
+    said(linux.power_off()),
+    "linux.power_off(): only process 1 may power the machine off, and this is process ${process.pid()}",
+  )
+}
+
+test "a mount the kernel refuses is an err" {
+  assert_eq(
+    said(linux.mount(linux.Mount {
+      source: "proc",
+      target: "/nonexistent/almide-mount",
+      fstype: "proc",
+      nosuid: true,
+      nodev: true,
+      noexec: true,
+    })),
+    "linux.mount(\"proc\", \"/nonexistent/almide-mount\"): No such file or directory (os error 2)",
+  )
+}
+
+test "an interface that does not exist is an err" {
+  let ip = net.parse_ip("10.0.0.2")!
+  assert_eq(
+    said(linux.interface_up("almide-none0")),
+    "linux.interface_up(\"almide-none0\"): No such device (os error 19)",
+  )
+  assert_eq(
+    said(linux.add_address("almide-none0", ip, 24)),
+    "linux.add_address(\"almide-none0\", 10.0.0.2/24): No such device (os error 19)",
+  )
+  assert_eq(
+    said(linux.add_address("lo", ip, 33)),
+    "linux.add_address(\"lo\", 10.0.0.2/33): the prefix 33 is not 0 to 32",
+  )
+  assert_eq(
+    said(linux.set_default_route("almide-none0", ip)),
+    "linux.set_default_route(\"almide-none0\", 10.0.0.2): No such device (os error 19)",
+  )
+}

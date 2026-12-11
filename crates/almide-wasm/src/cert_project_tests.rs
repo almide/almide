@@ -96,3 +96,26 @@ fn fs_call_ops_reads_constant_ops_and_refuses_a_computed_one() {
     assert_eq!(fs_call_ops_visible(&constant).unwrap(), [35].into());
     assert_eq!(fs_call_ops_visible(&computed).unwrap(), BTreeSet::new());
 }
+
+mod manifest_bound_tests {
+    use super::cap::*;
+    use super::manifest_bound;
+
+    fn of(names: &[&str]) -> Vec<u32> {
+        manifest_bound(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).into_iter().collect()
+    }
+
+    /// The structural projection grants what the MIR producer grants: `IO`
+    /// is the console, the files are `FS`, a leaf grants itself.
+    #[test]
+    fn the_manifest_bound_reads_the_grants_as_the_effect_system_does() {
+        assert!(!of(&["IO"]).contains(&FS_READ), "IO no longer grants the file system");
+        assert!(of(&["FS"]).contains(&FS_READ) && of(&["FS"]).contains(&FS_WRITE));
+        assert_eq!(of(&["FS.read"]), vec![FS_READ]);
+        assert_eq!(of(&["Env.read"]), vec![ENV]);
+        assert_eq!((of(&["Env.write"]), of(&["IO.stderr"])), (vec![ENV], vec![STDOUT]));
+        assert_eq!((of(&["Proc"]), of(&["System"])), (vec![PROC], vec![SYSTEM]));
+        assert!(!of(&["Env"]).contains(&PROC), "Env does not grant processes");
+        assert!(of(&["Nonsense"]).is_empty());
+    }
+}

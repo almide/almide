@@ -1,3 +1,5 @@
+// @module(description = "hash set operations", effects = "pure")
+//
 // set — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 3d).
 //
 // Migrated mechanically from `stdlib/defs/set.toml` (19 fns). The

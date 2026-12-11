@@ -1,3 +1,7 @@
+// @module(description = "bounded key-value stores for state that outlives a request", effects = "effect fns KV")
+// The key-value stores: every `effect fn` reads or writes one. `kv.store`
+// only names a store, so it is a plain fn and reaches nothing.
+//
 // kv — state that outlives one request (ADR-0020 §4, ADR-0040, #2699).
 // Requires `import kv`.
 //

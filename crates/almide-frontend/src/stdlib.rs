@@ -53,72 +53,9 @@ fn is_auto_imported(name: &str) -> bool {
         || AUTO_IMPORT_BUNDLED.contains(&name)
 }
 
-/// One-line description of each stdlib module, for error hints.
-///
-/// Covers every entry in `BUNDLED_MODULES` — `stdlib_module_descriptions_are_complete`
-/// in this file's tests fails if a module is added without one, because the
-/// fallback ("standard library module") makes the hint say nothing and a silent
-/// fallback is indistinguishable from a deliberate omission.
-const MODULE_DESCRIPTIONS: &[(&str, &str)] = &[
-    ("string", "string manipulation"),
-    ("list", "list operations"),
-    ("int", "integer utilities"),
-    ("float", "floating-point utilities"),
-    ("bigint", "arbitrary-precision integers"),
-    ("bool", "boolean parsing and comparison"),
-    ("bytes", "byte buffer operations"),
-    ("matrix", "matrix operations"),
-    ("fs", "file system operations"),
-    ("env", "environment variables"),
-    ("map", "hash map operations"),
-    ("json", "JSON parsing and querying"),
-    ("toml", "TOML documents read into a Value"),
-    ("wasm", "what a WebAssembly binary is, read without compiling it"),
-    ("http", "HTTP client"),
-    ("process", "process execution"),
-    ("math", "mathematical functions"),
-    ("random", "random number generation"),
-    ("regex", "regular expressions"),
-    ("io", "input/output"),
-    ("result", "Result type utilities"),
-    ("option", "Option type utilities"),
-    ("datetime", "date and time operations"),
-    ("testing", "test assertion utilities"),
-    ("value", "dynamic value operations"),
-    ("set", "hash set operations"),
-    ("deque", "double-ended queue"),
-    ("heap", "priority queue (least first)"),
-    ("secret", "a value every renderer prints as Secret(***)"),
-    ("args", "command-line arguments"),
-    ("path", "file path manipulation"),
-    ("base64", "Base64 encoding and decoding"),
-    ("hex", "hexadecimal encoding and decoding"),
-    ("hash", "non-cryptographic digests and SHA-256"),
-    ("html", "HTML escaping and construction"),
-    ("kv", "bounded key-value stores for state that outlives a request"),
-    ("net", "TCP and UDP sockets, name lookup and IP addresses"),
-    ("unix", "Unix-domain sockets and shared memory"),
-    ("wasmhost", "running a WebAssembly guest under limits"),
-    ("uuid", "RFC 9562 identifiers (v4 random, v7 time-ordered)"),
-    ("url", "URL parsing, building, and percent-encoding (RFC 3986-lite)"),
-    ("zlib", "zlib compression and decompression"),
-    ("ffi", "bounds-checked memory regions shared with foreign functions"),
-    ("prim", "primitive memory and file-descriptor operations"),
-    ("int8", "8-bit signed integer conversions"),
-    ("int16", "16-bit signed integer conversions"),
-    ("int32", "32-bit signed integer conversions"),
-    ("int64", "64-bit signed integer conversions"),
-    ("uint8", "8-bit unsigned integer conversions"),
-    ("uint16", "16-bit unsigned integer conversions"),
-    ("uint32", "32-bit unsigned integer conversions"),
-    ("uint64", "64-bit unsigned integer conversions"),
-    ("float32", "32-bit floating-point conversions"),
-    ("float64", "64-bit floating-point conversions"),
-];
-
 /// Short description of a stdlib module (for error hints).
 pub fn module_description(name: &str) -> &'static str {
-    MODULE_DESCRIPTIONS
+    almide_lang::stdlib_info::MODULE_DESCRIPTIONS
         .iter()
         .find(|(m, _)| *m == name)
         .map(|(_, d)| *d)
@@ -445,7 +382,7 @@ mod tests {
     /// exist — a stale row is a description nothing can ever show.
     #[test]
     fn stdlib_module_descriptions_have_no_stale_rows() {
-        let stale: Vec<&str> = MODULE_DESCRIPTIONS
+        let stale: Vec<&str> = almide_lang::stdlib_info::MODULE_DESCRIPTIONS
             .iter()
             .map(|(m, _)| *m)
             .filter(|m| !BUNDLED_MODULES.contains(m) && !STDLIB_MODULES.contains(m))

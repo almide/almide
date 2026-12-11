@@ -163,7 +163,7 @@ mod category_agreement {
             Effect::Time => CLOCK,
             Effect::Rand => ENTROPY,
             Effect::Kv => KV,
-            Effect::Wasm => return None,
+            Effect::Wasm | Effect::System => return None,
             Effect::Fan | Effect::Abort => return None,
         })
     }
