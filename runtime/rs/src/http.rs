@@ -230,8 +230,8 @@ pub struct AlmideHttpRequest {
     /// Path parameters bound by `http.router` (#2588): `{id}` in the route
     /// pattern → `("id", "42")`. Empty for a request the listener parsed.
     pub params: AlmideList<(String, String)>,
-    /// The body's bytes when `set_body_bytes` was given bytes that are not
-    /// valid UTF-8, so `body` holds their lossy decoding while `body_bytes`
+    /// The body's bytes when `set_body_bytes` was given, or `http.serve`
+    /// received (#5230), bytes that are not valid UTF-8, so `body` holds their lossy decoding while `body_bytes`
     /// and `http.send` / `http.start` carry these exactly (#4744) — the
     /// response's `body_raw` rule. `None` whenever `body` IS the body.
     pub body_raw: Option<AlmideList<u8>>,
@@ -758,8 +758,10 @@ fn almide_http_answer(
     (method, path, body, headers): HttpServerRequest,
     handler: &dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>,
 ) {
+    let (body, raw) = http_server_body_text(body);
     let id = http_server_request_id(&method, &path, &body);
-    let req = AlmideHttpRequest { method: method.into(), path: path.into(), body: body.into(), headers: headers.into(), params: AlmideList::new(), body_raw: None };
+    let body_raw = raw.map(|b| AlmideList::from(b.as_slice()));
+    let req = AlmideHttpRequest { method: method.into(), path: path.into(), body: body.into(), headers: headers.into(), params: AlmideList::new(), body_raw };
     almide_request_hooks(0);
     almide_containment(true);
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(req)));

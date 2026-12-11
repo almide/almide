@@ -140,7 +140,7 @@ fn a_host_that_is_not_an_address_aborts_as_a_bind_failure_on_native_and_the_embe
     {
         let seen = on_both(&[host, "1024", "5000", "4"], |server| {
             let port = server.port;
-            let (code, out, err) = server.stop();
+            let (code, out, err) = server.ended();
             // Nothing was served: the port is not bound.
             assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "wasm: a listener is up on {port}");
             (code, out, err)

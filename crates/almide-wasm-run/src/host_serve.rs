@@ -15,7 +15,8 @@
 //!             or `keep <ms>`, which binds nothing and has the next bind keep
 //!             its connections (`http.serve_keep_alive`)
 //!             → ok / err("bind failed: …")
-//!   71 next   → ok(frames [method, target, body, k1, v1, …]), blocking
+//!   71 next   → ok(frames [method, target, body, k1, v1, …]), and one last
+//!             cell `/<hex>` when the body is not UTF-8 (#5230), blocking
 //!             until a request arrives; the connection is held for 72.
 //!             ok(no frames) once a shutdown signal arrived: the guest's
 //!             serve loop returns (ADR-0020 §5.6, #2692)
@@ -124,6 +125,17 @@ pub(crate) fn bind_operand(a: &str) -> (i64, HttpServerLimits, &str) {
     }
 }
 
+fn raw_body_cell(body: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut cell = String::with_capacity(1 + 2 * body.len());
+    cell.push('/');
+    for b in body {
+        cell.push(DIGITS[usize::from(b >> 4)] as char);
+        cell.push(DIGITS[usize::from(b & 15)] as char);
+    }
+    cell
+}
+
 fn pack(status: i64, len: usize) -> i64 {
     (status << 32) | (len as i64 & 0xFFFF_FFFF)
 }
@@ -182,12 +194,14 @@ pub(crate) fn dispatch(
                 return (pack(0, 0), Vec::new());
             };
             st.pending = Some(stream);
+            let (body, raw) = almide_rt_core::http_server_core::http_server_body_text(body);
             st.pending_id = almide_rt_core::http_server_core::http_server_request_id(&method, &path, &body);
             let mut cells = vec![method, path, body];
             for (k, v) in headers {
                 cells.push(k);
                 cells.push(v);
             }
+            cells.extend(raw.map(|b| raw_body_cell(&b)));
             let buf = frames(&cells);
             (pack(0, buf.len()), buf)
         }

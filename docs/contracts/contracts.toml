@@ -3039,6 +3039,7 @@ evidence  = [
   { path = "spec/wasm_cross/effect_fn_value.almd", class = "fixture" },
   { path = "spec/lang/fallible_user_hof_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_fn_value_slot_family.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_closure_from_plain_fn.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_never_err_bang.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_unit_block_tail.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_pure_named_fn.almd", class = "fixture" },
@@ -4986,6 +4987,7 @@ evidence  = [
   { path = "tests/http_serve_cross_test.rs", name = "a_response_header_holding_crlf_is_refused_with_500_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_bad_status_or_field_is_refused_and_the_handlers_framing_fields_are_dropped_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_serve_cross_test.rs", name = "a_router_kept_in_a_top_level_let_answers_the_same_on_native_and_the_embedded_lane", class = "fixture" },
+  { path = "tests/http_serve_export_test.rs", name = "a_request_body_reaches_the_handler_byte_for_byte_on_every_lane", class = "fixture" },
 ]
 [[contract]]
 id        = "C-368"

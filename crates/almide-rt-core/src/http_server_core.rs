@@ -16,8 +16,19 @@
 // path is written fully qualified, so this text imports nothing that could
 // collide with http.rs's or the client core's imports in the flat module.
 
-/// A parsed request: (method, target, body, headers in wire order).
-pub type HttpServerRequest = (String, String, String, std::vec::Vec<(String, String)>);
+/// A parsed request: (method, target, the body's bytes as they arrived,
+/// headers in wire order).
+pub type HttpServerRequest = (String, String, std::vec::Vec<u8>, std::vec::Vec<(String, String)>);
+
+pub fn http_server_body_text(body: std::vec::Vec<u8>) -> (String, Option<std::vec::Vec<u8>>) {
+    match String::from_utf8(body) {
+        Ok(text) => (text, None),
+        Err(e) => {
+            let raw = e.into_bytes();
+            (String::from_utf8_lossy(&raw).into_owned(), Some(raw))
+        }
+    }
+}
 
 /// Bind the listener `http.serve(port, _)` accepts on: every interface
 /// (`0.0.0.0`), as C-367 states. A loopback-only default would break every
@@ -1318,7 +1329,7 @@ fn http_server_read_request(
         return Err(HttpServerReject::Status(400));
     }
     let body = http_server_read_body(reader, body_clock, limits.max_body_bytes, &framing)?;
-    Ok(((method, path, String::from_utf8_lossy(&body).to_string(), headers), body_clock.at, http11))
+    Ok(((method, path, body, headers), body_clock.at, http11))
 }
 
 // ── Writing a response ──

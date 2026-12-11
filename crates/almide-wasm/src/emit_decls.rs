@@ -21,6 +21,7 @@ pub(super) struct Creators<'a> {
     pub(super) lambdas: &'a [Range<usize>],
     /// Each funcref-table entry's function index, in `work.entries` order.
     pub(super) entry_fn_indices: &'a [u32],
+    pub(super) types: &'a types_table::TypeTable,
 }
 
 impl Creators<'_> {
@@ -108,6 +109,13 @@ pub(super) fn record_decls(
         }
     }
     let creations = creators.creations(work, main_index);
-    crate::witness::decls::record(PassDecls { fns, stubs, stub_declared, creations, bytes: bytes.to_vec(), pre_declare });
+    let lifted = work.lifted.borrow();
+    let is_carrier = |ret: Option<SliceTy>| matches!(ret, Some(SliceTy::Result(_, e)) if creators.types.el(e) == STR);
+    let carrier_closures = (work.entries.borrow().iter())
+        .zip(creators.entry_fn_indices)
+        .filter(|(e, _)| matches!(e, TableEntry::Lambda(j) if lifted.get(*j as usize).is_some_and(|l| is_carrier(l.ret))))
+        .map(|(_, &index)| index)
+        .collect();
+    crate::witness::decls::record(PassDecls { fns, stubs, stub_declared, creations, carrier_closures, bytes: bytes.to_vec(), pre_declare });
 }
 

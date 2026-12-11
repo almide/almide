@@ -43,6 +43,7 @@ fn hostile_ref_round_trips() {
             commit: cid("aaaa1111"),
             sum: tsum(),
             subdir: None,
+            unchecked: false,
         },
         // A comma, a closing brace, a quote and a space — each one broke the
         // old splitter in a different way.
@@ -53,6 +54,7 @@ fn hostile_ref_round_trips() {
             commit: cid("bbbb2222"),
             sum: tsum(),
             subdir: None,
+            unchecked: false,
         },
         // #3381: a package in a subdirectory of the repository.
         LockedDep {
@@ -62,6 +64,7 @@ fn hostile_ref_round_trips() {
             commit: cid("cccc3333"),
             sum: Some(almide::package_tree::TreeSum::of(std::iter::once(("a", [7u8; 32])))),
             subdir: Some("pkgs/ceangal".into()),
+            unchecked: false,
         },
     ];
     write_lock_file(&path, &deps).expect("write");
@@ -111,6 +114,7 @@ fn one_dep(commit: &str) -> Vec<LockedDep> {
         commit: cid(commit),
         sum: tsum(),
         subdir: None,
+        unchecked: false,
     }]
 }
 

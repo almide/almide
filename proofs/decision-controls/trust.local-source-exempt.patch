@@ -3,7 +3,7 @@
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -1107,7 +1107,7 @@
+@@ -1228,7 +1228,7 @@
      }
  
      if !transitive_deps.is_empty() {
@@ -11,4 +11,4 @@ diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 +        if dep.git.is_some() && chain.is_empty() {
              refuse_escaping_path_deps(&dep.name, &declaring_dir, &transitive_deps, chain)?;
          }
-         walk.deps(&transitive_deps, chain)?;
+         let by = if dep.git.is_some() { walk.published.read(&dep.name, &declaring_dir, &shown)? } else { by };

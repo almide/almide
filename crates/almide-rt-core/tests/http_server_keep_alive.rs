@@ -28,7 +28,7 @@ fn answer(conn: server::HttpServerConn, (_, target, body, _): server::HttpServer
     let _ = match target.as_str() {
         "/none" => server::http_server_write(conn, 204, &[], ""),
         "/split" => server::http_server_write(conn, 200, &evil, "x"),
-        _ => server::http_server_write(conn, 200, &[], target + &body),
+        _ => server::http_server_write(conn, 200, &[], [target.as_bytes(), &body].concat()),
     };
 }
 
