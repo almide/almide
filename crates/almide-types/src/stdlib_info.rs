@@ -700,7 +700,8 @@ mod ordered_tests {
             assert!(super::is_ordered_stdlib_fn("linux", f), "linux.{f}");
         }
         assert!(!super::is_ordered_stdlib_fn("linux", "since_boot_ns"));
-        assert_eq!(t.len(), 81, "{t:?}");
+        assert!(super::is_ordered_stdlib_fn("fs", "append_text_private"));
+        assert_eq!(t.len(), 82, "{t:?}");
     }
 
     #[test]

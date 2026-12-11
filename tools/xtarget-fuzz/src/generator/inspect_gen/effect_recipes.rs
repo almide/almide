@@ -383,7 +383,7 @@ pub fn max_k(func: &str, effect: bool) -> Option<u64> {
         // run-to-run jitter and the marginal read 0 at three of five sizes.
         Some(("http", _)) if effect => Some(256),
         // Each append grows the one file: 2k calls of n bytes at 16n.
-        Some(("fs", "append_text" | "append_bytes" | "append_text_synced")) => Some(256),
+        Some(("fs", "append_text" | "append_bytes" | "append_text_synced" | "append_text_private")) => Some(256),
         _ => None,
     }
 }
