@@ -903,19 +903,7 @@ jobs:
         # and runs this shard's share. `shard-coverage` below proves the four
         # shards' union is the whole set, so a partition bug reads as a RED
         # build rather than a fast green one.
-        run: |
-          (
-            for _ in $(seq 1 60); do
-              echo "--- $(date -u +%H:%M:%S) load $(cut -d' ' -f1-3 /proc/loadavg) rx $(awk '/eth0|ens|enp/{print $2; exit}' /proc/net/dev) registry $(du -sm "${CARGO_HOME:-$HOME/.cargo}/registry" 2>/dev/null | cut -f1)M"
-              ps -eo etimes,pcpu,stat,args --sort=-pcpu | grep -E "cargo|rustc|almide" | grep -vE "grep|nextest" | cut -c1-230 | head -9
-              sleep 10
-            done
-          ) > "$RUNNER_TEMP/sampler.log" 2>&1 &
-          SHARD_LABEL="shard ${{ matrix.shard }}/6" bash scripts/ci-test-shard.sh --run-rows "$(dirname "$TEST_ARCHIVE_FILE")/rows.tsv" "$TEST_ARCHIVE_FILE"
-
-      - name: What ran during the first minutes
-        if: env.DOCS_ONLY != 'true' && !cancelled()
-        run: cat "$RUNNER_TEMP/sampler.log"
+        run: SHARD_LABEL="shard ${{ matrix.shard }}/6" bash scripts/ci-test-shard.sh --run-rows "$(dirname "$TEST_ARCHIVE_FILE")/rows.tsv" "$TEST_ARCHIVE_FILE"
 
       # #4006: the native walls gate over the programs the CLI test files
       # build, which the corpus gate (checks job) never sees: the walled
