@@ -816,6 +816,33 @@ fn http_server_line(
     }
 }
 
+/// The most of a body read at once.
+const HTTP_SERVER_BODY_STEP: usize = 64 * 1024;
+
+/// Some bytes of body from the socket itself, the reader's buffer being
+/// empty; a peer that has gone is the cut-short body [`http_server_exact`]
+/// refuses.
+fn http_server_read_into(
+    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    clock: HttpServerClock,
+    out: &mut [u8],
+) -> Result<usize, HttpServerReject> {
+    let late = || HttpServerReject::Status(clock.late);
+    loop {
+        let left = http_server_timeout(clock.at).ok_or_else(late)?;
+        reader.get_ref().set_read_timeout(Some(left)).map_err(|_| HttpServerReject::Drop)?;
+        match std::io::Read::read(reader.get_mut(), out) {
+            Ok(0) => return Err(HttpServerReject::Status(400)),
+            Ok(n) => return Ok(n),
+            Err(e) => match e.kind() {
+                std::io::ErrorKind::Interrupted => {}
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => return Err(late()),
+                _ => return Err(HttpServerReject::Drop),
+            },
+        }
+    }
+}
+
 /// Exactly `n` bytes of body (`n` is already within the limit).
 fn http_server_exact(
     reader: &mut std::io::BufReader<&std::net::TcpStream>,
@@ -825,6 +852,17 @@ fn http_server_exact(
 ) -> Result<(), HttpServerReject> {
     let mut left = n;
     while left > 0 {
+        // A body larger than the buffer is read straight into its place, up
+        // to `HTTP_SERVER_BODY_STEP` of it at a time: what is allocated is
+        // what has arrived and one step more.
+        if reader.buffer().is_empty() && left > HTTP_SERVER_BODY_STEP / 8 {
+            let at = out.len();
+            out.resize(at + left.min(HTTP_SERVER_BODY_STEP), 0);
+            let got = http_server_read_into(reader, clock, &mut out[at..]);
+            out.truncate(at + got.as_ref().copied().unwrap_or(0));
+            left -= got?;
+            continue;
+        }
         let buf = http_server_fill(reader, clock, true)?;
         if buf.is_empty() {
             // Fewer bytes than Content-Length, then EOF: the handler never
