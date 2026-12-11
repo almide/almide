@@ -489,14 +489,15 @@ at = "src/cli/place_gate.rs::judge"
 items = [
   "src/cli/place_gate.rs::judge",
   "src/cli/place_gate.rs::Uses::record",
+  "src/cli/place_gate.rs::is_this_program",
 ]
 keys = []
-decides = "every call that reaches a process spawn must name its command as a string literal on [permissions] proc; the spawning fns are read off the @spawns_process leaves and what each bundled fn reaches (src/cli/proc_spawn.rs, #4817); a computed command, or a spawning fn passed as a value, is refused"
+decides = "every call that reaches a process spawn must name its command as a string literal on [permissions] proc, or start this program itself (`process.current_exe()!` written as the command) under `\".\"`, which only the program's own list may hold (#5202); the spawning fns are read off the @spawns_process leaves and what each bundled fn reaches (src/cli/proc_spawn.rs, #4817); a computed command, or a spawning fn passed as a value, is refused"
 from = "reach"
 unknown = "refuse"
 unknown_note = "Stale draft (PROC_SPAWNING name table) superseded by #4817: the spawning fns are read off @spawns_process and reach (src/cli/proc_spawn.rs). Driven 2026-11-21 (ds-2): every route but lsp refuses the probe inside and outside the project."
 routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs (only bound on native)", wasm = "runs (+ host bound perm.proc-host-bound)", wasi = "runs", component = "runs", lsp = "n.a.: produces and runs no code", mcp = "runs", emit = "runs" }
-tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing"]
+tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing", "tests/proc_allowlist_test.rs::naming_itself_opens_no_other_command", "tests/package_grants_test.rs::a_dependency_is_never_granted_the_program_itself"]
 control_note = "NONE"
 issues = [4817, 4815]
 status = "STAMPED"
