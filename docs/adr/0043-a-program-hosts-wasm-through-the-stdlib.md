@@ -56,7 +56,7 @@ println("on port ${site.port}")
 wasmhost.serve(site, wasmhost.answers(policy()))!
 ```
 
-- **Two calls.** `listen` compiles, links and binds, and everything that can be wrong is an error value there; a port of 0 asks for a free one, and the site says which. `serve` runs until a stop signal. The capabilities are `Wasm` and `Net.listen` for the first, `Net.listen` and `Net.fetch` for the second.
+- **Two calls.** `listen` compiles, links and binds, and everything that can be wrong is an error value there; a port of 0 asks for a free one, and the site says which. `serve` runs until a stop signal. The capabilities are `Wasm` and `Net.listen`, and `Net.fetch` for the second as for `run_with`.
 - **The bytes stay in Rust.** The engine binds, and hands each request to wasmtime-wasi-http's `ProxyHandler`: a fresh instance for each request of a 0.2 component, from the pool prepared guests use; one instance side by side for 0.3; a deadline for each request, and an instance whose requests are all past it dropped from outside its event loop. No request or body becomes an Almide value.
 - **Both targets.** The embedded host serves with the same engine over two ops (bind, start) and the existing next-question and answer ops, so the program answers its policy as it does for `run_with`. It is one instance, so it answers one question at a time; the requests themselves are side by side there too, and the answers are native's.
 - **Which thread answers the policy** is the open question, since requests ask at once and a hook may take seconds (a tool call that runs another guest):
