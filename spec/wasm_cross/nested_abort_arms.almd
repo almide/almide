@@ -1,0 +1,175 @@
+// @contract: C-219
+// #5252: a branch arm that ends the process, inside the surviving arm of
+// another one. Native refused its own certificate for it: a value live across
+// both aborts has two nested branches on its line, and the line was written as
+// the one that always rejects. The first report was two `match` arguments in a
+// `let`; the same match nested by hand was refused as well.
+//
+// Every shape runs its surviving path, so no line of the output is an abort.
+// The `err(..)` arms leave the function instead of the process. The paths that
+// abort, and the errors out of an argument, are in
+// tests/nested_abort_certificate_test.rs.
+import process
+
+fn mk(s: String) -> Result[String, String] = if s == "" then err("empty") else ok(s + "x")
+
+fn pick(s: String) -> String? = if s == "" then none else some(s + "o")
+
+fn cmp(a: String, b: String) -> Int = string.len(a) - string.len(b)
+
+fn cmp3(a: String, b: String, c: String) -> Int = string.len(a) + string.len(b) * string.len(c)
+
+fn two(s: String) -> Result[Int, String] = {
+  let n = cmp(
+    (match mk(s) {
+      ok(v) => v,
+      err(e) => panic(e),
+    }),
+    (match mk(s + "1") {
+      ok(v) => v,
+      err(e) => panic(e),
+    }),
+  )
+  ok(n)
+}
+
+fn three(s: String) -> Result[Int, String] = {
+  let n = cmp3(
+    (match mk(s) {
+      ok(v) => v,
+      err(e) => panic(e),
+    }),
+    (match pick(s) {
+      some(v) => v,
+      none => panic("none"),
+    }),
+    (match mk(s) {
+      ok(v) => v,
+      err(e) => panic(e + s),
+    }),
+  )
+  ok(n)
+}
+
+fn nested_calls(s: String) -> Result[String, String] = {
+  let n = cmp(
+    (match mk(s) {
+      ok(v) => v,
+      err(e) => panic(e),
+    }),
+    int.to_string(cmp((match mk(s) {
+      ok(v) => v,
+      err(e) => panic(e),
+    }), s)),
+  )
+  ok("n=${n}")
+}
+
+fn more_after(s: String) -> Result[Int, String] = {
+  let held = s + "held"
+  let n = cmp(
+    (match mk(s) {
+      ok(v) => v,
+      err(e) => panic(e),
+    }),
+    (match mk(held) {
+      ok(v) => v,
+      err(e) => panic(e + held),
+    }),
+  )
+  let t = held + int.to_string(n)
+  let k = string.len(t)
+  ok(k + n)
+}
+
+effect fn in_effect(s: String) -> Result[Int, String] = {
+  let n = cmp(
+    (match mk(s) {
+      ok(v) => v,
+      err(_) => process.exit(3),
+    }),
+    (match mk(s) {
+      ok(v) => v,
+      err(e) => panic(e),
+    }),
+  )
+  println("in effect")
+  ok(n)
+}
+
+fn by_hand(s: String) -> String? = match mk(s) {
+  ok(a) => match mk(a) {
+    ok(b) => match mk(b) {
+      ok(c) => some(a + b + c),
+      err(e) => panic(e + a),
+    },
+    err(e) => panic(e + a),
+  },
+  err(e) => panic(e),
+}
+
+fn abort_in_abort(s: String) -> Result[Int, String] = match mk(s) {
+  ok(a) => ok(string.len(a)),
+  err(e) => {
+    let h = match mk(e) {
+      ok(v) => v,
+      err(x) => panic(x),
+    }
+    panic(h + e)
+  },
+}
+
+fn err_beside_abort(s: String) -> Result[Int, String] = match mk(s) {
+  ok(a) => match mk(s) {
+    ok(b) => ok(cmp(a, b)),
+    err(e) => panic(e + a),
+  },
+  err(e) => err(e + s),
+}
+
+// `err(..)` in an argument: the arguments to its left run first, then the
+// function returns the error.
+fn err_args(s: String, t: String) -> Result[Int, String] = {
+  let n = cmp3(
+    string.to_upper(s),
+    (match mk(s) {
+      ok(v) => v,
+      err(e) => err(e + " s"),
+    }),
+    (match mk(t) {
+      ok(v) => v,
+      err(e) => err(e + " t"),
+    }),
+  )
+  ok(n + 1)
+}
+
+fn err_arg_tail(s: String) -> Result[Int, String] = ok(cmp(
+  (match mk(s) {
+    ok(v) => v,
+    err(e) => err(e + " tail"),
+  }),
+  (match mk("z") {
+    ok(v) => v,
+    err(e) => panic(e),
+  }),
+))
+
+fn show(label: String, r: Result[Int, String]) -> String = match r {
+  ok(n) => "${label}: ${n}",
+  err(e) => "${label}: err ${e}",
+}
+
+effect fn main() -> Unit = {
+  println(show("two", two("q")))
+  println(show("three", three("q")))
+  println(nested_calls("q") ?? "err")
+  println(show("more_after", more_after("q")))
+  println(show("in_effect", in_effect("q")))
+  println(by_hand("q") ?? "none")
+  println(show("abort_in_abort", abort_in_abort("qq")))
+  println(show("err_beside_abort", err_beside_abort("q")))
+  println(show("err_beside_abort", err_beside_abort("")))
+  println(show("err_args", err_args("q", "r")))
+  println(show("err_arg_tail", err_arg_tail("qqq")))
+}
