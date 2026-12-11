@@ -159,6 +159,9 @@
                     } else {
                         now.waiting.push_back(step);
                         drop(now);
+                        if let Some(told) = CROWDED.get() {
+                            told();
+                        }
                     }
                     return wait(&taken);
                 }
@@ -197,6 +200,15 @@
     }
 
     const STALL: Duration = Duration::from_millis(10);
+
+    /// Told each time a step has to wait for a core ([`tell_when_crowded`]).
+    static CROWDED: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+    /// Has `told` called whenever guests have every core and another waits:
+    /// threads of the program that only feed them do better to be few.
+    pub fn tell_when_crowded(told: fn()) {
+        let _ = CROWDED.set(told);
+    }
 
     static TURNS: LazyLock<Mutex<Turns>> = LazyLock::new(|| Mutex::new(Turns { running: 0, waiting: VecDeque::new(), idle: Vec::new(), moved: Instant::now() }));
 
