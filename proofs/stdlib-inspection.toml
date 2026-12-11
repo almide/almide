@@ -17111,7 +17111,7 @@ name = "http.serve_keep_alive"
 sig = "effect (port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit ! String"
 class = "effect"
 status = "uninspected"
-blocked = "new in #5139 (C-475). The serve harness sends one request on each connection and drives `http.serve` only; it needs the `serve_with_limits` form of #5000 and, for this row, several requests on one connection with keep_alive_ms drawn per program: #5000"
+blocked = "new in #5139 (C-475). The serve harness inspects it on its declared targets with its requests on one kept connection (tools/xtarget-fuzz/src/inspect/serve.rs); it needs a counted run on a PMU host: #5000"
 
 [[fn]]
 name = "http.serve_limits"
