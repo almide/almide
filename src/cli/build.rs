@@ -160,9 +160,9 @@ fn install_artifact(built: &std::path::Path, dest: &std::path::Path) -> std::io:
 /// write it to `dest`. Exits the process on a compile error, otherwise prints
 /// the written path and returns.
 fn cmd_build_cdylib(rs_code: &str, crate_name: &str, dest: &std::path::Path, use_release: bool, native_deps: &[project::NativeDep], source_root: Option<&std::path::Path>, note: &str) {
-    let project_dir = super::build_dir::cache_base().join("build-cdylib");
     // Strip fn main() from the code — cdylib has no entry point
     let lib_code = rs_code.replace("fn main()", "fn __almide_unused_main()");
+    let project_dir = super::build_dir::dir_for_program(super::build_dir::cache_base().join("build-cdylib"), &lib_code);
     // Serialize across processes: the shared scratch dir's src + target would
     // otherwise be corrupted by a concurrent `almide build`. The lock is held
     // through the install so the library copied out is this build's.
@@ -197,7 +197,7 @@ fn cmd_build_cdylib(rs_code: &str, crate_name: &str, dest: &std::path::Path, use
 /// to `output` are one critical section: a concurrent build, run or cache
 /// sweep of that dir waits instead of changing the binary under the copy.
 fn cmd_build_native(rs_code: &str, output: &str, use_release: bool, native_deps: &[project::NativeDep], source_root: Option<&std::path::Path>, note: &str) {
-    let project_dir = super::build_dir::shared_run_project_dir();
+    let project_dir = super::build_dir::dir_for_program(super::build_dir::shared_run_project_dir(), rs_code);
     let _ = std::fs::create_dir_all(&project_dir);
     let flock = super::build_dir::BuildDirLock::acquire(&project_dir)
         .unwrap_or_else(|e| { err(&e); std::process::exit(1); });

@@ -129,6 +129,9 @@ native バイナリに時間制限が無いのと同じく、`--target wasm` の
 `target/<profile>/almide-<hash>` にバイナリを置く。同じ生成コードは `almide run` / `almide build`
 のどちらから来てもこの 1 本を再利用し、cargo を呼ばない。dir 内の書き込み（ビルド・退避・掃除）は
 すべて `.almide-build.lock` の下で直列化され、キャッシュヒットだけがロック無しで走る。
+ゲストを動かすエンジン（`wasmhost` の wasmtime）を組み込むプログラムだけは、その中の `guest-engine/` で
+ビルドし、lock も別に持つ。エンジンの初回コンパイルは数分かかることがあり、その間も他のプログラムの
+ビルドは待たない（`tests/build_holds_dir_lock_test.rs`）。
 
 - **置き場所**（#4180）: native のビルドキャッシュ（`run`、`build-cdylib`、ランタイムの rlib
   `almide-rtlib-<key>`、`almide test` のワーカー `test/native`）は、すべて利用者ごとの非公開の土台
@@ -1304,7 +1307,7 @@ Tests: `tests/dep_git_subdir_test.rs`, `tests/dep_relative_transitive_path_test.
 | 依存キャッシュ | `~/.almide/cache/` |
 | インクリメンタルキャッシュ | `./.almide/cache/` |
 | コンパイルキャッシュ | `./target/compile/` |
-| native ビルドスクラッチ(#2500) | `ALMIDE_RUN_PROJECT_DIR`（既定 `<cache base>/run`）と `<cache base>/build-cdylib` |
+| native ビルドスクラッチ(#2500) | `ALMIDE_RUN_PROJECT_DIR`（既定 `<cache base>/run`）と `<cache base>/build-cdylib`、およびそれぞれの中の `guest-engine/`（`wasmhost` の wasmtime を組み込むプログラムのビルド先。lock は別） |
 | `almide test` の worker dir(#2504) | `<cache base>/test/native/<key>/` を 1 つずつ |
 | ランタイム rlib(#2504) | `<cache base>/almide-rtlib-<key>/` を 1 つずつ |
 
