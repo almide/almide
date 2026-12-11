@@ -549,16 +549,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 51 (`almide_rt_datetime_now`)
-   through 124 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
+   through 125 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 51 77 124
+  check_native_calls_cert "||| 51 77 125
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 125) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 126) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 125
+  check_native_calls_cert "||| 126
 id" = false.
 Proof. reflexivity. Qed.
 
