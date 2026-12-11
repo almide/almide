@@ -1,3 +1,4 @@
+// @module(description = "dynamic value operations", effects = "pure")
 /// Wraps xs as an Array Value.
 @intrinsic("almide_rt_value_array")
 @reuse(xs)

@@ -1,3 +1,8 @@
+// @module(description = "Unix-domain sockets and shared memory", effects = "all Net.fetch, Net.listen", registry = "bundled")
+// Unix-domain sockets and shared memory (R-unix-01): connecting is
+// `Net.fetch`, listening and accepting `Net.listen`, as in `net`; an
+// operation on an open descriptor carries both.
+//
 // unix — Unix-domain sockets and shared-memory files (R-unix-01, #3853): the
 // descriptor-passing floor Wayland, PipeWire and D-Bus need. Moved out of
 // `net`, whose subject is the network. Requires `import unix`.

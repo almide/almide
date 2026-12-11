@@ -1,3 +1,5 @@
+// @module(description = "list operations", effects = "pure")
+//
 // list — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 3c).
 //
 // Migrated mechanically from `stdlib/defs/list.toml` (60 fns). Closure-

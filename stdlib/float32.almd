@@ -1,3 +1,4 @@
+// @module(description = "32-bit floating-point conversions", effects = "pure")
 /// Shortest f32 round-trip digits, no exponent; 0.1 stays 0.1, 2.0 keeps .0.
 @intrinsic("almide_rt_float32_to_string")
 fn to_string(x: Float32) -> String = _

@@ -1,3 +1,5 @@
+// @module(description = "TOML documents read into a Value", effects = "pure")
+//
 // toml — TOML 1.0.0 read into a Value (#5124), in pure Almide.
 //
 // A table is an object, an array an array, a string a string, an integer an

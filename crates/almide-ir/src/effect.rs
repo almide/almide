@@ -27,6 +27,11 @@ pub enum Effect {
     /// parent, as `Proc` is: a guest reaches what its program opens to it, so
     /// no other grant implies it.
     Wasm,
+    /// Changing the system the program runs on with `linux` (ADR-0044): its
+    /// mounts, its network interfaces, its power, and being the process its
+    /// orphans and signals go to. A leaf with no parent: a mount hides files
+    /// no `FS` place names, so no other grant implies it.
+    System,
 }
 
 impl std::fmt::Display for Effect {
@@ -51,11 +56,12 @@ impl Effect {
     /// A foreign body is opaque to inference and no bound can be declared on
     /// it yet (ADR-0027 §5), so `[permissions].allow` passes it only when it
     /// grants every leaf.
-    pub const ALL: [Effect; 16] = [
+    pub const ALL: [Effect; 17] = [
         Effect::FsRead, Effect::FsWrite, Effect::NetFetch, Effect::NetListen,
         Effect::IoStdin, Effect::IoStdout, Effect::IoStderr, Effect::EnvRead,
         Effect::EnvWrite, Effect::Proc, Effect::Time, Effect::Rand, Effect::Fan,
         Effect::Abort, Effect::Kv, Effect::Wasm,
+        Effect::System,
     ];
 
     /// The leaf's name as `[permissions].allow`, `--effects` and diagnostics
@@ -79,6 +85,7 @@ impl Effect {
             Effect::Abort => "Abort",
             Effect::Kv => "KV",
             Effect::Wasm => "Wasm",
+            Effect::System => "System",
         }
     }
 
@@ -161,113 +168,47 @@ pub enum ModuleEffects {
 }
 
 /// THE classification of every stdlib module, by what its functions do to the
-/// host (#3246). One row per module in `STDLIB_MODULES` ∪ `BUNDLED_MODULES`,
-/// plus the `fan` language module; the gate in this file's tests refuses a
-/// module without a row, a row without a module, a `Pure` module that declares
-/// an unexplained `effect fn`, and an `@intrinsic` symbol whose classification
-/// disagrees with the function that declares it.
+/// host (#3246): the `effects` of its `// @module(...)` line in
+/// `stdlib/<module>.almd` (#5148), plus the `fan` language module. The gate in
+/// this file's tests refuses a declaration naming no leaf, a `pure` module
+/// that declares an unexplained `effect fn`, and an `@intrinsic` symbol whose
+/// classification disagrees with the function that declares it.
 ///
 /// A row is the module's default; a function whose operation differs says so
 /// with `@category(…)` in its own declaration (`fs.write_text` is `FS.write`,
 /// `process.pid` `Env.read`), never in a list here (#4155).
-pub const STDLIB_MODULE_EFFECTS: &[(&str, ModuleEffects)] = &[
-    // Files. A function that changes the file system declares `FS.write`.
-    ("fs", ModuleEffects::All(&[Effect::FsRead])),
-    // The standard streams: each function declares its stream.
-    ("io", ModuleEffects::All(&[Effect::IoStdin])),
-    // The network. `http`'s plain fns are request/response builders and the
-    // router — values, not traffic; `http.serve` declares `Net.listen`.
-    ("http", ModuleEffects::EffectFns(&[Effect::NetFetch])),
-    // Sockets: connecting is `Net.fetch`, listening and accepting
-    // `Net.listen` (declared on those fns). An operation on an open stream or
-    // a shared-memory region cannot tell which side opened it, so it carries
-    // both.
-    ("net", ModuleEffects::All(&[Effect::NetFetch, Effect::NetListen])),
-    // Unix-domain sockets and shared memory (R-unix-01): connecting is
-    // `Net.fetch`, listening and accepting `Net.listen`, as in `net`; an
-    // operation on an open descriptor carries both.
-    ("unix", ModuleEffects::All(&[Effect::NetFetch, Effect::NetListen])),
-    // `uuid.v4` draws entropy; `v7` reads the clock too (declared there).
-    // parse / to_string / the byte conversions / compare are pure.
-    ("uuid", ModuleEffects::EffectFns(&[Effect::Rand])),
-    // The process environment: variables and argv. `env.set` and
-    // `env.remove` declare `Env.write`; the clock readers declare `Time`.
-    ("env", ModuleEffects::All(&[Effect::EnvRead])),
-    // Starting and signalling processes. The reader `process.pid`
-    // declares `Env.read`, `process.exit` `Abort`.
-    ("process", ModuleEffects::All(&[Effect::Proc])),
-    ("args", ModuleEffects::All(&[Effect::EnvRead])),
-    // The clock: `datetime.now` / `monotonic_ns`; the calendar math is pure.
-    ("datetime", ModuleEffects::EffectFns(&[Effect::Time])),
-    // Entropy.
-    ("random", ModuleEffects::All(&[Effect::Rand])),
-    // The key-value stores: every `effect fn` reads or writes one. `kv.store`
-    // only names a store, so it is a plain fn and reaches nothing.
-    ("kv", ModuleEffects::EffectFns(&[Effect::Kv])),
-    // Running a WebAssembly guest (ADR-0043); the types are plain data.
-    ("wasmhost", ModuleEffects::EffectFns(&[Effect::Wasm])),
-    // `fan` is a language form, not a stdlib module; `fan.map` and friends
-    // lower to Module calls on it.
-    ("fan", ModuleEffects::All(&[Effect::Fan])),
-    // String and path/URL manipulation: no host access. `path` never touches
-    // the file system and `url` never touches the network.
-    ("path", ModuleEffects::Pure),
-    ("toml", ModuleEffects::Pure),
-    ("url", ModuleEffects::Pure),
-    ("wasm", ModuleEffects::Pure),
-    ("string", ModuleEffects::Pure),
-    ("regex", ModuleEffects::Pure),
-    ("html", ModuleEffects::Pure),
-    // Codecs.
-    ("json", ModuleEffects::Pure),
-    ("value", ModuleEffects::Pure),
-    ("base64", ModuleEffects::Pure),
-    ("hex", ModuleEffects::Pure),
-    ("hash", ModuleEffects::Pure),
-    // `zlib`'s `effect fn`s are compress/decompress over in-memory bytes:
-    // `effect` there buys the error channel (ADR-0002 §D6), not host access.
-    ("zlib", ModuleEffects::Pure),
-    // `ffi.read` / `ffi.write` touch memory outside Almide's values (R-ffi-02)
-    // but reach no host capability: the address is the program's own memory,
-    // or one an `@extern` fn handed back (and an `@extern` is already every
-    // category). Memory safety is not a category: the fns say so with
-    // `@memory_unsafe`, which `--profile critical` refuses (#4008).
-    ("ffi", ModuleEffects::Pure),
-    // Collections and scalars.
-    ("list", ModuleEffects::Pure),
-    ("map", ModuleEffects::Pure),
-    ("set", ModuleEffects::Pure),
-    ("deque", ModuleEffects::Pure),
-    ("heap", ModuleEffects::Pure),
-    ("secret", ModuleEffects::Pure),
-    ("option", ModuleEffects::Pure),
-    ("result", ModuleEffects::Pure),
-    ("bytes", ModuleEffects::Pure),
-    ("matrix", ModuleEffects::Pure),
-    ("math", ModuleEffects::Pure),
-    ("bool", ModuleEffects::Pure),
-    ("int", ModuleEffects::Pure),
-    ("float", ModuleEffects::Pure),
-    ("bigint", ModuleEffects::Pure),
-    ("int8", ModuleEffects::Pure),
-    ("int16", ModuleEffects::Pure),
-    ("int32", ModuleEffects::Pure),
-    ("int64", ModuleEffects::Pure),
-    ("uint8", ModuleEffects::Pure),
-    ("uint16", ModuleEffects::Pure),
-    ("uint32", ModuleEffects::Pure),
-    ("uint64", ModuleEffects::Pure),
-    ("float32", ModuleEffects::Pure),
-    ("float64", ModuleEffects::Pure),
-    // Assertion helpers: a failing one aborts through the builtins it calls,
-    // which carry `Abort` themselves. The two abort-site leaves are effect
-    // fns with their own `@category` (a child process, the selected site).
-    ("testing", ModuleEffects::EffectFns(&[])),
-    // The primitive floor is stdlib-internal (E085 outside it); its host ops
-    // are classified at the public function that wraps them, so a stdlib
-    // body over the floor does not charge its callers twice.
-    ("prim", ModuleEffects::Pure),
-];
+pub fn stdlib_module_effects() -> &'static [(&'static str, ModuleEffects)] {
+    static ROWS: std::sync::OnceLock<Vec<(&'static str, ModuleEffects)>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| {
+        let mut rows: Vec<_> = almide_lang::stdlib_info::MODULE_EFFECTS.iter().map(|(m, text)| (*m, declared_module_effects(m, text))).collect();
+        // `fan` is a language form, not a stdlib module; `fan.map` and friends
+        // lower to Module calls on it.
+        rows.push(("fan", ModuleEffects::All(&[Effect::Fan])));
+        rows
+    })
+}
+
+/// The `effects` of one `@module` line: `pure`, `all A, B`, `effect fns A, B`.
+/// The shipped declarations are held to read by this file's tests and, for
+/// their shape, by the build (`crates/almide-types/buildscript/modules.rs`).
+fn declared_module_effects(module: &str, text: &str) -> ModuleEffects {
+    let leaves = |names: &str| -> &'static [Effect] {
+        let leaves: Vec<Effect> = names
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(|n| Effect::from_name(n).unwrap_or_else(|| panic!("stdlib/{module}.almd: `@module` effects name no category `{n}`")))
+            .collect();
+        Box::leak(leaves.into_boxed_slice())
+    };
+    if let Some(names) = text.strip_prefix("effect fns") {
+        ModuleEffects::EffectFns(leaves(names))
+    } else if let Some(names) = text.strip_prefix("all ") {
+        ModuleEffects::All(leaves(names))
+    } else {
+        ModuleEffects::Pure
+    }
+}
 
 /// `effect fn`s in a `Pure` module, each with no host access. The gate refuses
 /// any other `effect fn` in a `Pure` module: a new one must be classified.
@@ -280,7 +221,7 @@ pub const HOST_FREE_EFFECT_FNS: &[&str] = &[
 const RUNTIME_PREFIX_ALIASES: &[(&str, &str)] = &[("test", "testing")];
 
 pub fn module_effects(module: &str) -> Option<ModuleEffects> {
-    STDLIB_MODULE_EFFECTS.iter().find(|(m, _)| *m == module).map(|(_, e)| *e)
+    stdlib_module_effects().iter().find(|(m, _)| *m == module).map(|(_, e)| *e)
 }
 
 /// The parsed declarations of a stdlib module's own source.
@@ -402,7 +343,7 @@ pub fn stdlib_call_effect(module: &str, func: &str) -> Vec<Effect> {
 /// entry (or alias) after `almide_rt_` / `almide_`, `None` when it names none.
 fn runtime_symbol_module(symbol: &str) -> Option<&'static str> {
     let rest = symbol.strip_prefix("almide_rt_").or_else(|| symbol.strip_prefix("almide_"))?;
-    STDLIB_MODULE_EFFECTS
+    stdlib_module_effects()
         .iter()
         .map(|(m, _)| (*m, *m))
         .chain(RUNTIME_PREFIX_ALIASES.iter().copied())
@@ -415,7 +356,7 @@ fn runtime_symbol_module(symbol: &str) -> Option<&'static str> {
 /// with its module: the declaration a runtime symbol is classified by,
 /// wherever its head points (`value.__decode_list_string` is
 /// `almide_rt___decode_list_string`). The first module in
-/// [`STDLIB_MODULE_EFFECTS`] order that declares it answers.
+/// [`stdlib_module_effects`] order that declares it answers.
 ///
 /// Only a module whose source text names the symbol in an `@intrinsic(..)`
 /// attribute is parsed (#4458: a program parses only the stdlib it reaches);
@@ -425,7 +366,7 @@ fn intrinsic_declaration(symbol: &str) -> Option<(&'static str, &'static almide_
     static CANDIDATES: std::sync::OnceLock<HashMap<&'static str, Vec<&'static str>>> = std::sync::OnceLock::new();
     let candidates = CANDIDATES.get_or_init(|| {
         let mut map: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
-        for (m, _) in STDLIB_MODULE_EFFECTS {
+        for (m, _) in stdlib_module_effects() {
             let Some(src) = almide_lang::stdlib_info::bundled_source(m) else { continue };
             for sym in intrinsic_literals(src) {
                 let ms = map.entry(sym).or_default();
@@ -540,7 +481,7 @@ fn derived_helper_effect_from_bodies(call: &str) -> Option<Vec<Effect>> {
 pub fn uncharged_fns_reaching_a_category(extra: Option<(&str, &'static almide_lang::ast::Program)>) -> (Vec<String>, usize) {
     let mut bad = Vec::new();
     let mut judged = 0;
-    for (m, row) in STDLIB_MODULE_EFFECTS {
+    for (m, row) in stdlib_module_effects() {
         let Some(bundled) = almide_lang::stdlib_info::bundled_source(m).and_then(almide_lang::parse_cached) else { continue };
         let replaced = extra.filter(|(em, _)| em == m).map(|(_, p)| p);
         let prog = replaced.unwrap_or(bundled);
@@ -596,7 +537,7 @@ fn fn_only_aborts(decl: &almide_lang::ast::Decl) -> bool {
 /// (#4151)? Found by the declaring function's `@intrinsic` symbol, over
 /// every classified module.
 pub fn runtime_symbol_is_effect(symbol: &str) -> bool {
-    STDLIB_MODULE_EFFECTS
+    stdlib_module_effects()
         .iter()
         // A module whose source never spells the symbol as a string literal
         // cannot declare it: only those that do are parsed (#4458). The quotes
@@ -827,9 +768,9 @@ mod classification_gate {
     fn every_stdlib_module_is_classified_once() {
         let mods = stdlib_modules();
         let missing: Vec<_> = mods.iter().filter(|m| module_effects(m).is_none()).collect();
-        assert!(missing.is_empty(), "stdlib modules with no STDLIB_MODULE_EFFECTS row: {missing:?}");
+        assert!(missing.is_empty(), "stdlib modules with no `@module` effects: {missing:?}");
         let mut seen = HashSet::new();
-        for (m, _) in STDLIB_MODULE_EFFECTS {
+        for (m, _) in stdlib_module_effects() {
             assert!(seen.insert(*m), "`{m}` has two rows");
             assert!(*m == "fan" || mods.contains(m), "row `{m}` names no stdlib module");
         }
@@ -838,7 +779,7 @@ mod classification_gate {
     /// The module the stdlib source of a classified module actually has.
     #[test]
     fn every_classified_stdlib_module_has_a_source() {
-        for (m, _) in STDLIB_MODULE_EFFECTS {
+        for (m, _) in stdlib_module_effects() {
             if *m == "fan" { continue; }
             assert!(module_fns(m).next().is_some(), "`{m}` has no parsable source with fns");
         }
@@ -849,7 +790,7 @@ mod classification_gate {
     /// needs a category.
     #[test]
     fn a_pure_module_declares_no_unexplained_effect_fn() {
-        for (m, e) in STDLIB_MODULE_EFFECTS {
+        for (m, e) in stdlib_module_effects() {
             if *e != ModuleEffects::Pure { continue; }
             for d in module_fns(m).filter(|d| fn_is_effect(d)) {
                 let q = format!("{m}.{}", fn_name(d));
@@ -882,7 +823,7 @@ mod classification_gate {
     #[test]
     fn a_pure_module_reaches_no_declared_host_op() {
         let mut bad = Vec::new();
-        for (m, e) in STDLIB_MODULE_EFFECTS {
+        for (m, e) in stdlib_module_effects() {
             if *e != ModuleEffects::Pure { continue; }
             if let Some(prog) = almide_lang::stdlib_info::bundled_source(m).and_then(almide_lang::parse_cached) {
                 bad.extend(host_reaching_fns(m, prog).into_iter().map(|f| format!("{m}.{f}")));
@@ -952,7 +893,7 @@ mod classification_gate {
     #[test]
     fn every_intrinsic_symbol_classifies_like_its_function() {
         let mut checked = 0;
-        for (m, _) in STDLIB_MODULE_EFFECTS {
+        for (m, _) in stdlib_module_effects() {
             for d in module_fns(m) {
                 let Some(sym) = intrinsic_symbol(d) else { continue };
                 assert_eq!(runtime_symbol_effect(sym), stdlib_call_effect(m, fn_name(d)),
@@ -969,7 +910,7 @@ mod classification_gate {
     #[test]
     fn the_intrinsic_lookup_parses_only_where_the_text_names_the_symbol_and_misses_none() {
         let mut first: HashMap<&str, &str> = HashMap::new();
-        for (m, _) in STDLIB_MODULE_EFFECTS {
+        for (m, _) in stdlib_module_effects() {
             for d in module_fns(m) {
                 if let Some(sym) = intrinsic_symbol(d) {
                     first.entry(sym).or_insert(m);
@@ -1070,7 +1011,7 @@ mod classification_gate {
     /// plain fn anywhere declares a host category.
     #[test]
     fn a_public_plain_fn_of_an_effect_module_reaches_no_host() {
-        for (m, row) in STDLIB_MODULE_EFFECTS {
+        for (m, row) in stdlib_module_effects() {
             if *m == "fan" { continue; }
             for d in module_fns(m) {
                 let almide_lang::ast::Decl::Fn { visibility, .. } = d else { continue };
@@ -1092,7 +1033,7 @@ mod classification_gate {
     /// category (an abort-only one has `Abort`).
     #[test]
     fn every_declared_category_is_a_leaf_and_every_effect_fn_has_one() {
-        for (m, row) in STDLIB_MODULE_EFFECTS {
+        for (m, row) in stdlib_module_effects() {
             if *m == "fan" { continue; }
             for d in module_fns(m) {
                 let almide_lang::ast::Decl::Fn { attrs, .. } = d else { continue };
