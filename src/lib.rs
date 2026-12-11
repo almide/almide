@@ -64,6 +64,7 @@ pub mod wasm_leg;
 pub mod wasm_route;
 pub mod serve_export;
 pub mod project_fetch;
+mod published_locks;
 pub mod native_grant;
 // The native build gate over the linked verifier (#4828, W2).
 pub mod certificate_gate_native;

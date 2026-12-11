@@ -1718,6 +1718,7 @@ pub struct LockedDep {
     /// manifest's normalized `subdir`; `None` = the repository root. Several
     /// entries may share one `(git, commit)` — one clone, distinct packages.
     pub subdir: Option<String>,
+    pub unchecked: bool,
 }
 
 /// Parse almide.lock. The write format below is valid TOML (one inline table
@@ -1823,7 +1824,13 @@ fn read_lock_file(path: &Path, sumless_ok: bool) -> Result<Vec<LockedDep>, Strin
                 })
             })
             .transpose()?;
-        locked.push(LockedDep { name, git, ref_name, commit, sum, subdir });
+        let unchecked = match entry.get("unchecked") {
+            None => false,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| format!("{}: lock entry '{}' has an `unchecked` that is not true or false\n  {regenerate}", path.display(), name))?,
+        };
+        locked.push(LockedDep { name, git, ref_name, commit, sum, subdir, unchecked });
     }
     Ok(locked)
 }
@@ -1848,13 +1855,14 @@ pub fn write_lock_file(path: &Path, locked: &[LockedDep]) -> Result<(), String> 
         let sum = dep.sum.map(|s| format!(", sum = {}", toml_quoted(&s.to_string()))).unwrap_or_default();
         let bare = !dep.name.is_empty() && dep.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         content.push_str(&format!(
-            "{} = {{ git = {}, ref = {}, commit = {}{}{} }}\n",
+            "{} = {{ git = {}, ref = {}, commit = {}{}{}{} }}\n",
             if bare { dep.name.clone() } else { toml_quoted(&dep.name) },
             toml_quoted(&dep.git.to_string()),
             toml_quoted(&dep.ref_name),
             toml_quoted(dep.commit.as_str()),
             sum,
-            subdir
+            subdir,
+            if dep.unchecked { ", unchecked = true" } else { "" }
         ));
     }
     replace_lock_file(path, &content)

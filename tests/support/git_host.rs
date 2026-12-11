@@ -299,7 +299,7 @@ fn serve(s: Arc<Shared>, mut tcp: TcpStream) {
         return;
     };
     let mut cmd = Command::new("git");
-    cmd.arg("upload-pack").arg("--stateless-rpc");
+    cmd.args(["-c", "uploadpack.allowFilter=true", "upload-pack", "--stateless-rpc"]);
     if advert {
         cmd.arg("--advertise-refs");
     }

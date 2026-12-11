@@ -224,6 +224,18 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
     Err("`Proc` granted for every command under --profile critical".to_string())
 }
 
+pub fn unchecked_dependencies(proj: &crate::project::Project) -> Result<(), String> {
+    let found = crate::project_fetch::unchecked_deps(proj).inspect_err(|e| err(e))?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    for (_, why) in &found {
+        err(&format!("error: --profile critical refuses a dependency nobody vouches for: {why}"));
+    }
+    err("  hint: use a version of the package that requires it whose repository has a complete almide.lock, or name the dependency in this project's own almide.toml (ADR-0045)");
+    Err("an unchecked dependency under --profile critical".to_string())
+}
+
 fn every_command(list: Option<&[String]>) -> bool {
     list.is_some_and(|l| l.iter().any(|c| c == crate::project::EVERY_PLACE))
 }

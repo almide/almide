@@ -302,7 +302,7 @@ fn check_one(file: &str, deny_warnings: bool, timings: bool, stamp: bool, critic
     // Security Layer 2: the `[permissions]` of the entry file's project
     // (the nearest almide.toml at or above it, else the working directory's).
     if let Some(proj) = project::permissions_project_for(file) {
-        if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
+        if critical.is_some() && (super::proc_grant_of_every_command(&proj).is_err() || super::unchecked_dependencies(&proj).is_err()) {
             std::process::exit(1);
         }
         let ir = whole_ir.unwrap_or_else(|| almide::lower::lower_program(&program, &checker.env, &checker.type_map));
@@ -487,7 +487,7 @@ fn check_json_one(file: &str, critical: Option<&[String]>, target: CheckTarget) 
         // #4815: the `[permissions]` gate `check` runs (rows 17/18, 26), on
         // the same whole-program IR — `check --json` is the MCP `almide_check`.
         if let Some(proj) = project::permissions_project_for(file) {
-            if critical.is_some() && super::proc_grant_of_every_command(&proj).is_err() {
+            if critical.is_some() && (super::proc_grant_of_every_command(&proj).is_err() || super::unchecked_dependencies(&proj).is_err()) {
                 clean = false;
             } else {
                 clean &= super::enforce_project_permissions_as(whole.as_ref().unwrap_or(&ir), &proj, super::run_kind_of_entry(file)).is_ok();
