@@ -11,11 +11,11 @@
 # build is derived from the binary's `almide --version` line (#2384): a develop
 # build is named by its sha and the release it follows, never by the bare
 # version number it carries.
-version          = almide 0.68.0 (dev, 437b8f127)
-build            = the develop build at 437b8f127, before v0.68.0 is tagged
-date             = 2026-10-20
+version          = almide 0.71.1 (dev)
+build            = the build of #5254, before v0.71.2 is tagged
+date             = 2026-12-11
 program          = fn main() -> Unit = { println("Hello, world!") }
-structural_bytes = 325
+structural_bytes = 311
 release_version  = almide 0.68.0 (release, fcba2bcd5)
 release_bytes    = 325
 release_date     = 2026-10-20

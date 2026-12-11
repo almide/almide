@@ -35,6 +35,7 @@ struct State {
     /// conversion, tco.rs): its recorded end offsets, mapped to the end
     /// offsets of the instructions they became.
     remaps: HashMap<u64, HashMap<usize, usize>>,
+    renames: HashMap<u64, HashMap<u32, u32>>,
     /// The emission pass the bodies being sealed belong to.
     pass: usize,
     /// Per sealed body of a source function, its pass and the function's
@@ -159,7 +160,7 @@ fn ends(raw: &[u8]) -> Option<Vec<usize>> {
 /// from). Every body sealed as `old` now names `new`, and each recorded end
 /// offset maps to the end of the LAST instruction its instruction became —
 /// a rewritten self tail call's `br`, any other instruction itself.
-pub(crate) fn retarget(old: &wasm_encoder::Function, new: &wasm_encoder::Function, origin: &[u32]) {
+pub(crate) fn retarget(old: &wasm_encoder::Function, new: &wasm_encoder::Function, origin: &[u32], renames: Option<&HashMap<u32, u32>>) {
     let mut g = state().lock().expect("anchor sink");
     let Some(s) = g.as_mut() else { return };
     let (ro, rn) = (encoded(old), encoded(new));
@@ -185,7 +186,14 @@ pub(crate) fn retarget(old: &wasm_encoder::Function, new: &wasm_encoder::Functio
     let dn = body_digest(&rn);
     for k in serials {
         s.sealed.insert(k, dn);
-        s.remaps.insert(k, map.clone());
+        let through = match s.remaps.remove(&k) {
+            Some(first) => first.into_iter().filter_map(|(from, mid)| Some((from, *map.get(&mid)?))).collect(),
+            None => map.clone(),
+        };
+        s.remaps.insert(k, through);
+        if let Some(r) = renames {
+            s.renames.insert(k, r.clone());
+        }
     }
 }
 
@@ -196,6 +204,7 @@ pub(crate) fn retarget(old: &wasm_encoder::Function, new: &wasm_encoder::Functio
 pub(crate) struct Sealed {
     pub(crate) sealed: HashMap<u64, u64>,
     pub(crate) remaps: HashMap<u64, HashMap<usize, usize>>,
+    pub(crate) renames: HashMap<u64, HashMap<u32, u32>>,
     pub(crate) names: HashMap<u64, (usize, String)>,
 }
 
@@ -205,7 +214,7 @@ pub(crate) fn take_all() -> Sealed {
         .lock()
         .expect("anchor sink")
         .take()
-        .map(|s| Sealed { sealed: s.sealed, remaps: s.remaps, names: s.names })
+        .map(|s| Sealed { sealed: s.sealed, remaps: s.remaps, renames: s.renames, names: s.names })
         .unwrap_or_default()
 }
 
