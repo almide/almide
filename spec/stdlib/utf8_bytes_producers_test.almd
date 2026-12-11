@@ -184,7 +184,9 @@ fn told_names() -> wasmhost.GuestPolicy = {
   sockets: false,
   lookups: true,
   socket: (_, _, _) => wasmhost.Deny,
-  lookup: (name) => some([if utf8_ok(name) then "valid ${name}" else "invalid"]),
+  lookup: (name) => some([
+    if utf8_ok(name) then "valid ${name}" else "invalid"
+  ]),
   request: (_) => wasmhost.Refuse,
   sent: (_, _) => (),
 }
@@ -204,14 +206,24 @@ fn number(n: Int) -> Bytes = {
 test "wasmhost.answers reads a question's text as UTF-8 or as none" {
   let answers = wasmhost.answers(told_names())
   for b in invalid_corpus() {
-    assert_eq(answers(number(1) + cell(b))!, number(1) + number(1) + cell(bytes.from_string("valid ")))
+    assert_eq(
+      answers(number(1) + cell(b))!,
+      number(1) + number(1) + cell(bytes.from_string("valid ")),
+    )
   }
-  assert_eq(answers(number(1) + cell(bytes.from_string("h\u{e9}")))!, number(1) + number(1) + cell(bytes.from_string("valid h\u{e9}")))
+  assert_eq(
+    answers(number(1) + cell(bytes.from_string("h\u{e9}")))!,
+    number(1) + number(1) + cell(bytes.from_string("valid h\u{e9}")),
+  )
 }
 
 test "wasmhost.listen refuses bytes that are no component, and serve a site not listened on" {
-  let listened = wasmhost.listen(bytes.from_list([0xff, 0xfe]), wasmhost.GuestCommand {}, wasmhost.GuestService { port: 0 })
+  let listened = wasmhost.listen(
+    bytes.from_list([0xff, 0xfe]),
+    wasmhost.GuestCommand {},
+    wasmhost.GuestService { port: 0 },
+  )
   assert_eq(listened |> result.is_err, true)
-  let served = wasmhost.serve(wasmhost.GuestSite { id: -1, port: 0 }, wasmhost.answers(told_names()))
+  let served = wasmhost.serve(wasmhost.GuestSite { id: -1, port: 0 }, (question) => question)
   assert_eq(served |> result.is_err, true)
 }
