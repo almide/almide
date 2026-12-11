@@ -76,14 +76,26 @@
         Ok(None)
     }
 
+    /// Counts one more of at most `most`, when there is room. (A CAS loop, not
+    /// `fetch_update`: newer toolchains deprecate it, as list.rs notes.)
+    pub fn take_one(count: &std::sync::atomic::AtomicUsize, most: usize) -> bool {
+        use std::sync::atomic::Ordering::{Relaxed, SeqCst};
+        let mut now = count.load(Relaxed);
+        while now < most {
+            match count.compare_exchange_weak(now, now + 1, SeqCst, Relaxed) {
+                Ok(_) => return true,
+                Err(other) => now = other,
+            }
+        }
+        false
+    }
+
     /// One run's place among the instances its guest may have.
     struct Slot(Arc<Prepared>);
 
     impl Slot {
         fn take(prepared: Arc<Prepared>) -> Option<Slot> {
-            use std::sync::atomic::Ordering::Relaxed;
-            let taken = prepared.used.fetch_update(Relaxed, Relaxed, |used| (used < prepared.slots).then(|| used + 1));
-            taken.is_ok().then(|| Slot(prepared))
+            take_one(&prepared.used, prepared.slots).then(|| Slot(prepared))
         }
     }
 

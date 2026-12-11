@@ -571,7 +571,7 @@ fn almide_wasmhost_attend<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s A
 fn almide_wasmhost_join_in<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s AlmideWasmhostDesk<'_>) {
     use std::sync::atomic::Ordering::SeqCst;
     let Some(factory) = desk.factory.clone() else { return };
-    if desk.threads.fetch_update(SeqCst, SeqCst, |n| (n < ALMIDE_WASMHOST_ANSWERING).then_some(n + 1)).is_err() {
+    if !almide_wasmhost::take_one(&desk.threads, ALMIDE_WASMHOST_ANSWERING) {
         return;
     }
     let run = move || {

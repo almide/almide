@@ -406,7 +406,7 @@ effect wasmhost.listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> GuestS
 // @since unreleased
 wasmhost.answers(policy: GuestPolicy) -> GuestAnswers
 
-// Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns. No request or response becomes a value of this program. What a guest asks of its network is asked of `answers`: natively on several threads, each evaluating the argument again for itself as `http.serve` does with its handler, so it reads top-level items only.
+// Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns; a second signal, then or later, ends the program, as for `http.serve`. No request or response becomes a value of this program. What a guest asks of its network is asked of `answers`: natively on several threads, each evaluating the argument again for itself as `http.serve` does with its handler, so it reads top-level items only.
 // @since unreleased
 effect wasmhost.serve(site: GuestSite, answers: GuestAnswers) -> Unit
 ```
@@ -474,9 +474,9 @@ type wasmhost.GuestCall = { stdin: Option[Bytes], env: List[(String, String)] }
 // @since unreleased
 type wasmhost.GuestInvoked = Finished(GuestRun) | PoolFull
 
-// Where a component is served: port (0 for one the system picks), host (an IP address), and whether a client may send more than one request on a connection.
+// Where a component is served: port (0 for one the system picks), host (an IP address), whether a client may send more than one request on a connection, and how many requests are in flight at once (0: 1000, the places there are for instances); one more waits for a place, and past timeout_ms is answered 503.
 // @since unreleased
-type wasmhost.GuestService = { port: Int, host: String, keep_alive: Bool }
+type wasmhost.GuestService = { port: Int, host: String, keep_alive: Bool, max_in_flight: Int }
 
 // A component bound to its address by `listen`, not yet served; port is the one it is bound to.
 // @since unreleased

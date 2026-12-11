@@ -1682,7 +1682,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect wasmhost.invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> GuestInvoked` — Runs the guest prepared as `g` as `invoke` does, with the network `policy` decides, as `run_with` has it decided: each question is answered on the calling thread.
 - `effect wasmhost.listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> GuestSite` — Compiles and links the component `wasm`, which exports a `wasi:http` handler, and binds the address of `at`.
 - `wasmhost.answers(policy: GuestPolicy) -> GuestAnswers` — The network `policy` decides, for `serve`.
-- `effect wasmhost.serve(site: GuestSite, answers: GuestAnswers) -> Unit` — Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns.
+- `effect wasmhost.serve(site: GuestSite, answers: GuestAnswers) -> Unit` — Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns; a second signal, then or later, ends the program, as for `http.serve`.
 
 ## zlib
 
