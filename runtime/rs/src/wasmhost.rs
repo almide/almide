@@ -284,6 +284,7 @@ pub fn almide_rt_wasmhost___os_prepare(
 ) -> Result<AlmideString, AlmideString> {
     let none = AlmideList::from(std::vec::Vec::<u8>::new());
     let settings = almide_wasmhost_settings(args, env_names, env_values, false, false, &none, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
+    almide_wasmhost::tell_when_crowded(almide_cores_taken);
     let why = almide_wasmhost::prepare_guest(at, wasm, settings, slots).map_err(AlmideString::from)?;
     Ok(AlmideString::from(why.unwrap_or_default()))
 }
