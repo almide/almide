@@ -47824,6 +47824,145 @@ effect fn invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> Result[
 }
 
 
+/// Where a component is served: port (0 for one the system picks), host (an IP address), and whether a client may send more than one request on a connection.
+type GuestService = { port: Int, host: String = "127.0.0.1", keep_alive: Bool = false }
+
+/// A component bound to its address by `listen`, not yet served; port is the one it is bound to.
+type GuestSite = { id: Int, port: Int }
+
+/// A policy as `serve` takes it; `wasmhost.answers(policy)` makes one.
+type GuestAnswers = effect (Bytes) -> Bytes
+
+/// Compiles and links the component `wasm`, which exports a `wasi:http` handler, and binds the address of `at`. Connections wait there until `serve`. Each request runs under `c` with an instance of its own (a WASI 0.3 handler, which is async, takes requests side by side in one); its timeout_ms is the time one request may take. err when the component cannot be served or the address cannot be bound.
+@ordered
+@targets(native, embedded)
+effect fn listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> Result[GuestSite, String] = {
+  let f = wasmhost.__os_listen(
+    at.host,
+    at.port,
+    at.keep_alive,
+    wasm,
+    c.args,
+    c.env |> list.map((pair) => pair.0),
+    c.env |> list.map((pair) => pair.1),
+    c.capture,
+    __dir_hosts(c.dirs),
+    __dir_guests(c.dirs),
+    __dir_readonly(c.dirs),
+    c.memory_bytes,
+    c.fuel,
+    c.timeout_ms,
+    __compiled_host(c.compiled_dir),
+    __compiled_readonly(c.compiled_dir),
+  )!
+  let (id, p1) = __cell_at(f, 0)
+  let (port, _) = __cell_at(f, p1)
+  ok(GuestSite { id: __cell_number(id), port: __cell_number(port) })
+}
+
+/// The network `policy` decides, for `serve`.
+fn answers(policy: GuestPolicy) -> GuestAnswers = (question) => __answer_to(policy, question)
+
+/// Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns. No request or response becomes a value of this program. What a guest asks of its network is asked of `answers`: natively on several threads, each evaluating the argument again for itself as `http.serve` does with its handler, so it reads top-level items only.
+@concurrent(answers)
+@instance_closed(answers)
+@spread_record(site, "__serve")
+@category("Net.listen", "Net.fetch")
+@targets(native, embedded)
+effect fn serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String] = wasmhost.__serve(site.id, site.port, answers)
+
+
+
+
+local effect fn __answer_to(policy: GuestPolicy, q: Bytes) -> Bytes = {
+  let (kind, p0) = __int_at(q, 0)
+  if kind == 0 then {
+    let (used, p1) = __text_at(q, p0)
+    let (address, p2) = __text_at(q, p1)
+    let (port, _) = __int_at(q, p2)
+    let (decided, at, at_port) = match policy.socket(used, address, port) {
+      ok(reply) => __use_of(reply),
+      err(_) => (0, "", 0),
+    }
+    __int_cell(decided) + __cell_of(bytes.from_string(at)) + __int_cell(at_port)
+  } else if kind == 1 then {
+    let (name, _) = __text_at(q, p0)
+    match policy.lookup(name) {
+      ok(some(addresses)) => __int_cell(1) + __text_cells(addresses),
+      _ => __int_cell(0),
+    }
+  } else if kind == 2 then {
+    let (asked, _) = __asked_at(q, p0)
+    let (k, number, message, addresses, names, values, keep, body, replace) = match policy.request(__request_of(asked)) {
+      ok(reply) => __reply_of(reply),
+      err(_) => __reply_of(Refuse),
+    }
+    __int_cell(k) + __int_cell(number) + __cell_of(bytes.from_string(message)) + __text_cells(addresses) + __text_cells(names) + __text_cells(values) + __int_cell(if keep then 1 else 0) + __cell_of(body) + __cell_of(replace)
+  } else if kind == 3 then {
+    let (asked, p1) = __asked_at(q, p0)
+    let (received, p2) = __int_at(q, p1)
+    let (text, p3) = __text_at(q, p2)
+    let (status, p4) = __int_at(q, p3)
+    let (names, p5) = __texts_at(q, p4)
+    let (values, p6) = __texts_at(q, p5)
+    let (kept, p7) = __int_at(q, p6)
+    let (body, _) = __cell_at(q, p7)
+    let _ = policy.sent(__request_of(asked), __sent_of((received != 0, text, status, names, values, kept != 0, body)))
+    bytes.new()
+  } else __int_cell(if policy.sockets then 1 else 0) + __int_cell(if policy.lookups then 1 else 0)
+}
+
+local fn __int_at(f: Bytes, pos: Int) -> (Int, Int) = {
+  let (cell, next) = __cell_at(f, pos)
+  (__cell_number(cell), next)
+}
+
+local fn __text_at(f: Bytes, pos: Int) -> (String, Int) = {
+  let (cell, next) = __cell_at(f, pos)
+  (bytes.to_string(cell) ?? "", next)
+}
+
+
+local fn __texts_at(f: Bytes, pos: Int) -> (List[String], Int) = {
+  let (n, first) = __int_at(f, pos)
+  var at = first
+  var out: List[String] = []
+  for _ in 0..<n {
+    let (text, next) = __text_at(f, at)
+    list.push(out, text)
+    at = next
+  }
+  (out, at)
+}
+
+
+local fn __asked_at(f: Bytes, pos: Int) -> ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), Int) = {
+  let (method, p1) = __text_at(f, pos)
+  let (scheme, p2) = __text_at(f, p1)
+  let (host, p3) = __text_at(f, p2)
+  let (port, p4) = __int_at(f, p3)
+  let (path, p5) = __text_at(f, p4)
+  let (query, p6) = __text_at(f, p5)
+  let (names, p7) = __texts_at(f, p6)
+  let (values, p8) = __texts_at(f, p7)
+  let (state, p9) = __int_at(f, p8)
+  let (body, p10) = __cell_at(f, p9)
+  ((method, scheme, host, port, path, query, names, values, state, body), p10)
+}
+
+local fn __int_cell(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __cell_of(out)
+}
+
+local fn __text_cells(texts: List[String]) -> Bytes = list.fold(
+  texts,
+  __int_cell(list.len(texts)),
+  (acc, text) => acc + __cell_of(bytes.from_string(text)),
+)
+
+
 local fn __invoked_of(f: Bytes) -> GuestInvoked =
   if __cell_number(__cell_at(f, 0).0) == 4 then PoolFull
   else Finished(__run_of(f))
@@ -47938,6 +48077,92 @@ local effect fn __os_invoke(at: String, stdin: Bytes, env_names: List[String], e
 @intrinsic("almide_rt_wasmhost___os_invoke_with")
 @category("Wasm", "Net.fetch")
 local effect fn __os_invoke_with(at: String, stdin: Bytes, env_names: List[String], env_values: List[String], sockets: Bool, lookups: Bool, socket: effect (String, String, Int) -> (Int, String, Int), lookup: effect (String) -> List[String]?, request: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes)) -> (Int, Int, String, List[String], List[String], List[String], Bool, Bytes, Bytes), sent: effect ((String, String, String, Int, String, String, List[String], List[String], Int, Bytes), (Bool, String, Int, List[String], List[String], Bool, Bytes)) -> Unit) -> Result[Bytes, String] = _
+
+@ordered
+@intrinsic("almide_rt_wasmhost___os_listen")
+@category("Wasm", "Net.listen")
+local effect fn __os_listen(host: String, port: Int, keep_alive: Bool, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = _
+
+@intrinsic("almide_rt_wasmhost___serve")
+@concurrent(answers)
+@instance_closed(answers)
+@instance_factory(answers, "almide_wasmhost_answers")
+@category("Net.listen", "Net.fetch")
+local effect fn __serve(id: Int, port: Int, answers: GuestAnswers) -> Result[Unit, String] = _
+"#;
+pub const SRC_WASMHOST_SERVE_WASM: &str = r#"
+
+
+
+
+
+
+
+
+
+
+fn __wasmhost_serve_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __wasmhost_serve_int(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __wasmhost_serve_cell(out)
+}
+
+fn __wasmhost_serve_text(s: String) -> Bytes = __wasmhost_serve_cell(bytes.from_string(s))
+
+fn __wasmhost_serve_flag(x: Bool) -> Bytes = __wasmhost_serve_int(if x then 1 else 0)
+
+
+
+local effect fn __wasmhost_listen(frame: Bytes) -> Result[Bytes, String] = _
+
+
+
+local effect fn __wasmhost_serve(frame: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_next(handle: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_answer(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("wasmhost.__os_listen")
+effect fn __wasmhost_listen_impl(host: String, port: Int, keep_alive: Bool, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
+  let address = __wasmhost_serve_text(host) + __wasmhost_serve_int(port) + __wasmhost_serve_flag(keep_alive)
+  let settings = __wasmhost_serve_cell(wasm) + __wasmhost_serve_cell(bytes.new()) + __wasmhost_serve_flag(false) + __wasmhost_serve_flag(false) + __wasmhost_serve_int(capture) + __wasmhost_serve_int(memory_bytes) + __wasmhost_serve_int(fuel) + __wasmhost_serve_int(timeout_ms) + __wasmhost_serve_text(compiled_dir) + __wasmhost_serve_flag(compiled_readonly)
+  let given = list.fold(args, __wasmhost_serve_int(list.len(args)), (acc, arg) => acc + __wasmhost_serve_text(arg))
+  let env = list.fold(
+    list.zip(env_names, env_values),
+    __wasmhost_serve_int(list.len(env_names)),
+    (acc, pair) => acc + __wasmhost_serve_text(pair.0) + __wasmhost_serve_text(pair.1),
+  )
+  let dirs = list.fold(
+    list.zip(list.zip(dir_hosts, dir_guests), dir_readonly),
+    __wasmhost_serve_int(list.len(dir_hosts)),
+    (acc, d) => {
+      let (place, readonly) = d
+      let (on_host, in_guest) = place
+      acc + __wasmhost_serve_text(on_host) + __wasmhost_serve_text(in_guest) + __wasmhost_serve_flag(readonly)
+    },
+  )
+  __wasmhost_listen(address + settings + given + env + dirs)
+}
+
+@implements("wasmhost.__serve")
+effect fn __wasmhost_serve_impl(id: Int, port: Int, answers: effect (Bytes) -> Bytes) -> Result[Unit, String] = {
+
+  let handle = __wasmhost_serve(__wasmhost_serve_int(id) + answers(__wasmhost_serve_int(5))!)!
+  var q = __wasmhost_next(handle)!
+
+  while (bytes.get_i64_le(q, 8) ?? 4) != 4 {
+    let _ = __wasmhost_answer(handle + answers(q)!)!
+    q = __wasmhost_next(handle)!
+  }
+  ok(())
+}
 "#;
 pub const SRC_WASMHOST_WASM: &str = r#"
 
@@ -49425,6 +49650,7 @@ pub fn source_of(stem: &str) -> Option<&'static str> {
         "value_utils" => Some(SRC_VALUE_UTILS),
         "wasm" => Some(SRC_WASM),
         "wasmhost" => Some(SRC_WASMHOST),
+        "wasmhost_serve_wasm" => Some(SRC_WASMHOST_SERVE_WASM),
         "wasmhost_wasm" => Some(SRC_WASMHOST_WASM),
         "zlib" => Some(SRC_ZLIB),
         "zlib_deflate" => Some(SRC_ZLIB_DEFLATE),

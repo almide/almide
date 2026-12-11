@@ -52,15 +52,18 @@ fn spread_record_param(ctx: &mut LowerCtx, target: &mut CallTarget, ir_args: &mu
 /// fn with a body, whose call is that value's carrier. The leaf call is
 /// therefore `ok(<leaf call>)` wherever the carrier is expected, exactly what
 /// the declaring fn's body evaluates to, and a `!` on it takes the value
-/// straight back (`unwrapped_ok`, expressions.rs).
+/// straight back (`unwrapped_ok`, expressions.rs). A sibling that declares a
+/// Result (`wasmhost.__serve`) can fail: its call is the carrier itself.
 fn spread_call(ctx: &mut LowerCtx, call: IrExprKind, bound: Vec<IrStmt>, ty: Ty, span: Option<ast::Span>) -> IrExpr {
+    let fails = matches!(&call, IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
+        if ctx.env.functions.get(&sym(&format!("{module}.{func}"))).is_some_and(|sig| sig.ret.is_result()));
     let value = match ty.result_ok_ty() {
-        Some(leaf) => {
+        Some(leaf) if !fails => {
             let leaf = leaf.clone();
             let call = ctx.mk(call, leaf, span);
             ctx.mk(IrExprKind::ResultOk { expr: Box::new(call) }, ty.clone(), span)
         }
-        None => ctx.mk(call, ty.clone(), span),
+        _ => ctx.mk(call, ty.clone(), span),
     };
     if bound.is_empty() {
         return value;

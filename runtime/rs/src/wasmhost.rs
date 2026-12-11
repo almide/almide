@@ -319,3 +319,195 @@ pub fn almide_rt_wasmhost___os_invoke_with(
     let policy = AlmideWasmhostPolicy { sockets, lookups, socket, lookup, request, sent };
     almide_wasmhost_invoke(at, stdin, env_names, env_values, Some(&policy))
 }
+
+/// `wasmhost.__os_listen` (#5138): a component bound to an address. Answers
+/// its number and its port as two cells.
+#[allow(clippy::too_many_arguments)]
+pub fn almide_rt_wasmhost___os_listen(
+    host: &str,
+    port: i64,
+    keep_alive: bool,
+    wasm: &AlmideList<u8>,
+    args: &[AlmideString],
+    env_names: &[AlmideString],
+    env_values: &[AlmideString],
+    capture: i64,
+    dir_hosts: &[AlmideString],
+    dir_guests: &[AlmideString],
+    dir_readonly: &[bool],
+    memory_bytes: i64,
+    fuel: i64,
+    timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
+) -> Result<AlmideList<u8>, AlmideString> {
+    let none = AlmideList::from(std::vec::Vec::<u8>::new());
+    let settings = almide_wasmhost_settings(args, env_names, env_values, false, false, &none, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
+    let site = almide_wasmhost::listen(wasm, settings, host, port, keep_alive).map_err(AlmideString::from)?;
+    let mut out = std::vec::Vec::new();
+    let bound = i64::from(site.port());
+    almide_wasmhost::int(&mut out, almide_wasmhost::keep_site(site));
+    almide_wasmhost::int(&mut out, bound);
+    Ok(AlmideList::from(out))
+}
+
+// ── A served component's answers, one closure for each thread ──
+//
+// The closure `wasmhost.serve` is given is an `Rc` and crosses no thread, so
+// a thread that answers evaluates the served expression again, as `http.serve`
+// does for its handler (http.rs, ADR-0020 §5.5): the hooks below are
+// `@instance_factory`'s, and what they mean is written there.
+
+type AlmideWasmhostAnswers = std::rc::Rc<dyn Fn(AlmideRcCow<AlmideList<u8>>) -> Result<AlmideRcCow<AlmideList<u8>>, AlmideString>>;
+type AlmideWasmhostAnswersFactory = std::sync::Arc<dyn Fn() -> Result<AlmideWasmhostAnswers, AlmideString> + Send + Sync>;
+
+enum AlmideWasmhostAnswersEntry {
+    Here(Option<AlmideWasmhostAnswersFactory>),
+    Offered(AlmideWasmhostAnswers, AlmideWasmhostAnswersFactory),
+}
+
+thread_local! {
+    static ALMIDE_WASMHOST_ANSWERS_ENTRIES: std::cell::RefCell<std::vec::Vec<AlmideWasmhostAnswersEntry>> = const { std::cell::RefCell::new(std::vec::Vec::new()) };
+}
+
+pub struct AlmideWasmhostAnswersScope {
+    depth: usize,
+}
+
+impl Drop for AlmideWasmhostAnswersScope {
+    fn drop(&mut self) {
+        // Dropped outside the borrow: an entry's closure may hold anything.
+        let gone = ALMIDE_WASMHOST_ANSWERS_ENTRIES.with(|all| {
+            let mut all = all.borrow_mut();
+            let at = self.depth.min(all.len());
+            all.split_off(at)
+        });
+        drop(gone);
+    }
+}
+
+pub fn almide_wasmhost_answers_factory_mark() -> AlmideWasmhostAnswersScope {
+    AlmideWasmhostAnswersScope { depth: ALMIDE_WASMHOST_ANSWERS_ENTRIES.with(|all| all.borrow().len()) }
+}
+
+fn almide_wasmhost_answers_enter(entry: AlmideWasmhostAnswersEntry) {
+    ALMIDE_WASMHOST_ANSWERS_ENTRIES.with(|all| all.borrow_mut().push(entry));
+}
+
+pub fn almide_wasmhost_answers_factory_scope(build: impl Fn() -> Result<AlmideWasmhostAnswers, AlmideString> + Send + Sync + 'static) -> AlmideWasmhostAnswersScope {
+    let scope = almide_wasmhost_answers_factory_mark();
+    almide_wasmhost_answers_enter(AlmideWasmhostAnswersEntry::Here(Some(std::sync::Arc::new(build))));
+    scope
+}
+
+pub fn almide_wasmhost_answers_here(answers: AlmideWasmhostAnswers, build: impl Fn() -> Result<AlmideWasmhostAnswers, AlmideString> + Send + Sync + 'static) -> AlmideWasmhostAnswers {
+    almide_wasmhost_answers_enter(AlmideWasmhostAnswersEntry::Here(Some(std::sync::Arc::new(build))));
+    answers
+}
+
+pub fn almide_wasmhost_answers_offered(answers: AlmideWasmhostAnswers, build: impl Fn() -> Result<AlmideWasmhostAnswers, AlmideString> + Send + Sync + 'static) -> AlmideWasmhostAnswers {
+    almide_wasmhost_answers_enter(AlmideWasmhostAnswersEntry::Offered(answers.clone(), std::sync::Arc::new(build)));
+    answers
+}
+
+pub trait AlmideWasmhostAnswersView {
+    fn almide_wasmhost_answers(&self) -> &AlmideWasmhostAnswers;
+}
+
+impl AlmideWasmhostAnswersView for AlmideWasmhostAnswers {
+    fn almide_wasmhost_answers(&self) -> &AlmideWasmhostAnswers {
+        self
+    }
+}
+
+impl<T: AlmideWasmhostAnswersView + ?Sized> AlmideWasmhostAnswersView for &T {
+    fn almide_wasmhost_answers(&self) -> &AlmideWasmhostAnswers {
+        (**self).almide_wasmhost_answers()
+    }
+}
+
+pub fn almide_wasmhost_answers_selected(answers: impl AlmideWasmhostAnswersView) -> AlmideWasmhostAnswers {
+    let answers = answers.almide_wasmhost_answers().clone();
+    let factory = ALMIDE_WASMHOST_ANSWERS_ENTRIES.with(|all| {
+        all.borrow().iter().rev().find_map(|entry| match entry {
+            AlmideWasmhostAnswersEntry::Offered(offered, factory) if std::rc::Rc::ptr_eq(offered, &answers) => Some(factory.clone()),
+            _ => None,
+        })
+    });
+    almide_wasmhost_answers_enter(AlmideWasmhostAnswersEntry::Here(factory));
+    answers
+}
+
+/// One question to the program, and its answer as the engine's cells.
+fn almide_wasmhost_put(answers: &AlmideWasmhostAnswers, question: std::vec::Vec<u8>) -> Result<std::vec::Vec<u8>, String> {
+    let answer = answers(AlmideRcCow::from(AlmideList::from(question))).map_err(|error| error.to_string())?;
+    Ok(answer.iter().copied().collect())
+}
+
+/// The threads of one served component that answer its guests' questions.
+struct AlmideWasmhostDesk<'a> {
+    service: &'a almide_wasmhost::Service,
+    factory: Option<AlmideWasmhostAnswersFactory>,
+    threads: std::sync::atomic::AtomicUsize,
+    /// How many of them wait for a question.
+    free: std::sync::atomic::AtomicUsize,
+}
+
+/// As many questions are answered at once as `http.serve` runs handlers.
+const ALMIDE_WASMHOST_ANSWERING: usize = 64;
+
+/// Answers questions with `answers` until the service has stopped, and starts
+/// another thread when a question leaves none waiting for the next one.
+fn almide_wasmhost_attend<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s AlmideWasmhostDesk<'_>, answers: &AlmideWasmhostAnswers) {
+    use std::sync::atomic::Ordering::SeqCst;
+    loop {
+        desk.free.fetch_add(1, SeqCst);
+        let asked = desk.service.next();
+        let others = desk.free.fetch_sub(1, SeqCst) - 1;
+        let Some((call, reply)) = asked else { return };
+        if others == 0 {
+            almide_wasmhost_join_in(scope, desk);
+        }
+        let (kind, question) = almide_wasmhost::question(&call);
+        let decided = almide_wasmhost_put(answers, question).and_then(|cells| almide_wasmhost::answer_of(kind, &mut almide_wasmhost::Cells { rest: &cells }));
+        // With no answer the engine refuses what was asked.
+        if let Ok(decided) = decided {
+            let _ = reply.send(decided);
+        }
+    }
+}
+
+fn almide_wasmhost_join_in<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s AlmideWasmhostDesk<'_>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let Some(factory) = desk.factory.clone() else { return };
+    if desk.threads.fetch_update(SeqCst, SeqCst, |n| (n < ALMIDE_WASMHOST_ANSWERING).then_some(n + 1)).is_err() {
+        return;
+    }
+    let run = move || {
+        almide_host_worker_enter();
+        if let Ok(answers) = factory() {
+            almide_wasmhost_attend(scope, desk, &answers);
+        }
+        desk.threads.fetch_sub(1, SeqCst);
+    };
+    if almide_host_worker_thread().name("almide-wasmhost-answer".into()).spawn_scoped(scope, run).is_err() {
+        desk.threads.fetch_sub(1, SeqCst);
+    }
+}
+
+/// `wasmhost.__serve`: what `wasmhost.serve` is lowered to, its `GuestSite`
+/// passed as the record's fields.
+pub fn almide_rt_wasmhost___serve(id: i64, _port: i64, answers: std::rc::Rc<dyn Fn(AlmideRcCow<AlmideList<u8>>) -> Result<AlmideRcCow<AlmideList<u8>>, AlmideString>>) -> Result<(), AlmideString> {
+    // Taken before anything can fail, so it is this call's or nobody's.
+    let factory = ALMIDE_WASMHOST_ANSWERS_ENTRIES.with(|all| match all.borrow_mut().last_mut() {
+        Some(AlmideWasmhostAnswersEntry::Here(factory)) => factory.take(),
+        _ => None,
+    });
+    let switches = almide_wasmhost_put(&answers, almide_wasmhost::ask_switches())?;
+    let net = almide_wasmhost::switches(&mut almide_wasmhost::Cells { rest: &switches })?;
+    almide_stdout_flush();
+    let service = almide_wasmhost::serve_kept(id, net)?;
+    let desk = AlmideWasmhostDesk { service: &service, factory, threads: 1.into(), free: 0.into() };
+    std::thread::scope(|scope| almide_wasmhost_attend(scope, &desk, &answers));
+    Ok(())
+}

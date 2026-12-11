@@ -188,9 +188,11 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_uuid___v7_stamp",
     "almide_rt_wasmhost___os_invoke",
     "almide_rt_wasmhost___os_invoke_with",
+    "almide_rt_wasmhost___os_listen",
     "almide_rt_wasmhost___os_prepare",
     "almide_rt_wasmhost___os_run",
     "almide_rt_wasmhost___os_run_with",
+    "almide_rt_wasmhost___serve",
 ];
 
 /// `hosts_ok`: every host id names a function of `native_host_calls`, the

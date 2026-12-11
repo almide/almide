@@ -101,6 +101,8 @@ pub const P3_EXCLUDED_P1_OPS: &[(i32, &str)] = &[
     (166, WASMHOST_EXCLUDED),
     (167, WASMHOST_EXCLUDED),
     (168, WASMHOST_EXCLUDED),
+    (169, WASMHOST_EXCLUDED),
+    (170, WASMHOST_EXCLUDED),
 ];
 /// `wasmhost.run` (ADR-0043): the p1 core module carries it as the private
 /// `almide:wasmhost/run` import, which no component world declares.
@@ -252,6 +254,7 @@ fn operation_name(op: i32) -> &'static str {
             140..=145 => "the net core's udp and name lookup (net.udp_* / net.lookup_host)",
             158..=161 => "wasmhost.run / wasmhost.run_with",
             166 => "wasmhost.prepare", 167..=168 => "wasmhost.invoke / wasmhost.invoke_with",
+            169 => "wasmhost.listen", 170 => "wasmhost.serve",
             165 => "http.start_to",
             162 => "process.output_bytes", 163 => "process.spawn_detached",
             _ => "unknown operation",
