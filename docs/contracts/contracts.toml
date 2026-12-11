@@ -6578,3 +6578,25 @@ status    = "active"
 evidence  = [
   { path = "spec/stdlib/http_start_to_test.almd", class = "fixture" },
 ]
+
+[[contract]]
+id        = "C-493"
+spec      = "ALS-R25"
+title     = "linux's functions exist on the native build for Linux only, and a first process starts, signals and waits for its workload and powers off without a fork or a panic"
+statement = "ALS-R25 (almide/almide#5140): every function of `linux` is declared `@targets(linux)`: the native build for Linux has it, and a native build for another system and every wasm build refuse it at check time with E081. `linux.start_workload(program, args)` starts `program` as this process's child without a fork and answers its pid; until `linux.wait_workload` answers its exit code, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2 and SIGTERM sent to this process are kept for the workload (one this process ignores stays ignored) and an orphaned descendant becomes this process's child. A second start while one runs is an err, and so is a program that cannot start, which leaves the signals as they were. `linux.wait_workload(timeout_ms)` passes the kept signals on, waits for every child that ended, and answers `some(code)` (the exit code, or 128 and the signal) when the workload ended or `none` when the time passed first; 0 is no limit, and a negative limit or no workload is an err. `linux.power_off()` syncs and powers off in process 1 and is an err in any other. `linux.since_boot_ns()` is CLOCK_BOOTTIME. No function panics: what the kernel refuses is the err `linux.<fn>(<operand>): <the system's text>`. Every one but `since_boot_ns` (`Time`) carries the parentless capability `System`, and `start_workload` `Proc` too."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/linux_test.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-494"
+spec      = "ALS-R26"
+title     = "linux.mount, interface_up, add_address and set_default_route set a Linux system up, an address or a default route already there being ok, and answer the kernel's refusal as an err"
+statement = "ALS-R26 (almide/almide#5141): `linux.mount(m)` mounts `m.source` of type `m.fstype` on `m.target` with `m.data` and the flags `nosuid`, `nodev`, `noexec`, `readonly`, each false by default. `linux.interface_up(interface)` brings an interface up. `linux.add_address(interface, address, prefix)` gives it an IPv4 or IPv6 address in a network of `prefix` bits, with the broadcast address for IPv4 up to 30 bits; an address it has is ok, and a prefix outside 0..=32 (IPv4) or 0..=128 (IPv6) is an err. `linux.set_default_route(interface, gateway)` sets the default route, replacing one of the same metric. A refusal is the err `linux.<fn>(<operand>): <the system's text>`, never a panic."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/linux_test.almd", class = "fixture" },
+]

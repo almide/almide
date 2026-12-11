@@ -49,7 +49,7 @@
 //! a function exists on every target unless its declaration in
 //! `stdlib/<module>.almd` says otherwise (`@targets(...)`, crates/almide-types
 //! `stdlib_info::targets`). A function declared on fewer targets needs a test
-//! on each leg its declaration includes (native for `native`, the wasm leg for
+//! on each leg its declaration includes (native for `native`; on Linux for `linux`; the wasm leg for
 //! `embedded` or `wasm`) and none on a leg it leaves out, where the check
 //! refuses the call (E081). A missing declared leg is a row as for every
 //! function; a test on a leg outside the declaration fails.
@@ -692,7 +692,7 @@ fn declared_on(f: &str, leg: Leg) -> bool {
     let (module, func) = f.split_once('.').unwrap_or((f, ""));
     let t = almide::stdlib_info::targets::stdlib_fn_targets(module, func);
     match leg {
-        Leg::Native => t.native,
+        Leg::Native => t.on_leg("native"),
         Leg::Wasm => t.wasm != almide::stdlib_info::targets::Wasm::None,
     }
 }

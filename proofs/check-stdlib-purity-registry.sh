@@ -5,7 +5,10 @@
 # host capability), because the proven capability checker derives `used` caps
 # only from `Op::Call`'s typed RtFn — an effectful stdlib call lowered as a bare
 # `Op::CallFn` would silently omit its capability = accept-but-unsafe. The set of
-# pure modules is `crates/almide-mir/src/purity.rs::PURE_MODULES`.
+# pure modules is what `crates/almide-mir/src/purity.rs::is_pure_module` admits:
+# the public modules whose `// @module` line says `effects = "pure"` (#5148;
+# generated/modules.rs's `PURE_MODULES` in crates/almide-types) and the module
+# parts of purity.rs's own `PURE_MODULES`. Below, PURE_MODULES is the two together.
 #
 # This gate makes the DANGEROUS DRIFT structurally impossible to ship:
 #
@@ -38,6 +41,7 @@ source "$ROOT/proofs/lib/stamp.sh"
 stamp_toolchain "$ROOT" || exit 1
 
 PURITY_RS="$ROOT/crates/almide-mir/src/purity.rs"
+MODULES_RS="$ROOT/crates/almide-types/src/generated/modules.rs"
 STDLIB="$ROOT/stdlib"
 
 fail=0
@@ -66,17 +70,18 @@ declare -A IMPURE_PLAIN=(
   [io_read_n_bytes]="the self-hosted stdin read under io.read(io.stdin(), n) (the io.__read_stdin_bytes leaf, v1 runtime) — reads up to n bytes of standard input via prim.read_n_bytes, so it reaches Capability::Stdin (the SAME cap as io.read_line, NOT a new one), and packs them into Bytes. Not a user-facing module; auto-linked when a program reads stdin bytes."
 )
 
-# (A) Extract PURE_MODULES from the Rust const (the single source of the admit-set).
-pure_modules=$(
-  awk '/pub const PURE_MODULES/{f=1} f{print} f&&/\];/{exit}' "$PURITY_RS" \
-    | grep -oE '"[a-z0-9_]+"' | tr -d '"' | sort -u
-)
-if [ -z "$pure_modules" ]; then
-  err "could not extract PURE_MODULES from $PURITY_RS"
+# (A) Extract the admit-set from the two Rust consts. `prim`, the floor, declares
+# itself pure (it charges nothing) and is_pure_module leaves it out.
+names_of() { awk "/pub const $1:/{f=1} f{print} f&&/\\];/{exit}" "$2" | grep -oE '"[a-z0-9_]+"' | tr -d '"' | sort -u; }
+declared_pure=$(names_of PURE_MODULES "$MODULES_RS" | grep -vx prim)
+pure_parts=$(names_of PURE_MODULES "$PURITY_RS")
+pure_modules=$(printf '%s\n' "$declared_pure" "$pure_parts" | sort -u)
+if [ -z "$declared_pure" ] || [ -z "$pure_parts" ]; then
+  err "could not extract PURE_MODULES from $MODULES_RS and PURE_MODULES from $PURITY_RS"
   echo; echo "STDLIB PURITY GATE: FAILED (registry unreadable)"; exit 1
 fi
 n_pure=$(echo "$pure_modules" | wc -l | tr -d ' ')
-note "PURE_MODULES: $n_pure modules extracted from purity.rs"
+note "PURE_MODULES: $n_pure modules and module parts extracted"
 
 has_effect_fn() { grep -qE '^[[:space:]]*effect[[:space:]]+fn[[:space:]]' "$1"; }
 
@@ -111,7 +116,7 @@ for m in $pure_modules; do
   fi
   if has_effect_fn "$src"; then
     n=$(grep -cE '^[[:space:]]*effect[[:space:]]+fn[[:space:]]' "$src")
-    err "PURE module '$m' declares $n 'effect fn' — it reaches a host capability and must NOT be admitted (drop it from PURE_MODULES or wall the effectful fns)"
+    err "PURE module '$m' declares $n 'effect fn' — it reaches a host capability and must NOT be admitted (change its @module effects, or drop it from PURE_MODULES, or wall the effectful fns)"
   fi
   if hits=$(reaches_host_op "$src"); then
     err "PURE module '$m' calls a host op the floor declares (@prim_op(host)) — it reaches the host and must NOT be admitted: $(head -3 <<<"$hits" | tr '\n' ' ')"
@@ -134,7 +139,7 @@ for src in "$STDLIB"/*.almd; do
   elif [ -n "${IMPURE_PLAIN[$m]+x}" ]; then
     : # IMPURE-PLAIN (walled, justified)
   else
-    err "stdlib module '$m' is UNCLASSIFIED — add it to PURE_MODULES (if every fn is a pure data transform) or to IMPURE_PLAIN with a justification (it reaches the host without the 'effect' keyword)"
+    err "stdlib module '$m' is UNCLASSIFIED — add it to PURE_MODULES, or write its @module line (if every fn is a pure data transform) or to IMPURE_PLAIN with a justification (it reaches the host without the 'effect' keyword)"
     n_unclassified=$((n_unclassified + 1))
   fi
 done

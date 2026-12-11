@@ -37,8 +37,11 @@ pub(super) fn bit(e: Effect) -> u64 {
     1 << (e as u32)
 }
 
-const NATIVE_BASE: usize = 16;
-pub(super) const NATIVE_SLOTS: usize = 47;
+/// The bits after the categories', up to [`EFFECT_FN`]'s: one per package with
+/// native code, the last shared by those past the end. Counted from
+/// [`Effect::ALL`], so a new category cannot read as a package's native code.
+const NATIVE_BASE: usize = Effect::ALL.len();
+pub(super) const NATIVE_SLOTS: usize = 63 - NATIVE_BASE;
 
 pub(super) fn native_bit(slot: usize) -> u64 {
     1 << (NATIVE_BASE + slot.min(NATIVE_SLOTS - 1))

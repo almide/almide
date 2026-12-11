@@ -1,3 +1,4 @@
+// @module(description = "8-bit unsigned integer conversions", effects = "pure")
 /// Decimal digits; never a sign.
 fn to_string(x: UInt8) -> String = int.to_string(int.__from_uint8(x))
 

@@ -125,7 +125,7 @@ const REMOVE_KIND_STAT: &[(Capability, &str)] = &[(FsRead, "the kind lookup of t
 /// only the created path, never the random value, and cannot draw on it.
 const TEMP_NAME_ENTROPY: &[(Capability, &str)] = &[(Entropy, "the random name is part of creating the temp entry; the program sees only the created path")];
 
-use Capability::{CliArgs, Clock, Entropy, FsRead, FsWrite, Kv, Net, Process, Stdin, Stdout, Wasm};
+use Capability::{CliArgs, Clock, Entropy, FsRead, FsWrite, Kv, Net, Process, Stdin, Stdout, System, Wasm};
 
 const ENV: &[Capability] = &[CliArgs];
 const CLOCK: &[Capability] = &[Clock];
@@ -142,6 +142,8 @@ const PROCESS: &[Capability] = &[Process];
 const KV: &[Capability] = &[Kv];
 const WASM: &[Capability] = &[Wasm];
 const WASM_NET: &[Capability] = &[Wasm, Net];
+const SYSTEM: &[Capability] = &[System];
+const SYSTEM_PROCESS: &[Capability] = &[System, Process];
 
 /// Every admitted host op. Adding one is adding a row; the contract gate then
 /// checks it against the stdlib declaration and the runtime signature.
@@ -193,6 +195,15 @@ pub const HOST_OPS: &[HostOp] = &[
     // A run whose network a policy decides: the runtime sends what the
     // policy forwards, so the call reaches the network too (#5136).
     op("wasmhost", "__os_run_with", "almide_rt_wasmhost___os_run_with", WASM_NET).result(),
+    // ── linux: a system's first process (ADR-0044), native for Linux only ──
+    op("linux", "start_workload", "almide_rt_linux_start_workload", SYSTEM_PROCESS).result(),
+    op("linux", "__os_wait_workload", "almide_rt_linux___os_wait_workload", SYSTEM).result(),
+    op("linux", "power_off", "almide_rt_linux_power_off", SYSTEM).result(),
+    op("linux", "since_boot_ns", "almide_rt_linux_since_boot_ns", CLOCK),
+    op("linux", "__os_mount", "almide_rt_linux___os_mount", SYSTEM).result(),
+    op("linux", "interface_up", "almide_rt_linux_interface_up", SYSTEM).result(),
+    op("linux", "__os_add_address", "almide_rt_linux___os_add_address", SYSTEM).result(),
+    op("linux", "__os_set_default_route", "almide_rt_linux___os_set_default_route", SYSTEM).result(),
     // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),
     // stderr rides the output capability, as the eprintln self-host does.
@@ -493,9 +504,10 @@ pub fn native_host_id(symbol: &str) -> Option<usize> {
 
 /// The modules whose surface reaches the host. Each one's `@intrinsic`s form
 /// the audited matrix; a stdlib module outside this list must be wholly pure
-/// (`crate::purity::PURE_MODULES` — the contract test checks the partition).
-pub const CAP_MODULES: &[&str] =
-    &["args", "datetime", "env", "ffi", "fs", "http", "io", "kv", "net", "process", "random", "testing", "unix", "uuid", "wasmhost", "zlib"];
+/// (`crate::purity::is_pure_module`). Read from the modules' own `// @module`
+/// lines (#5148): the ones with effects, and the pure ones that declare
+/// `host_calls`.
+pub use almide_lang::stdlib_info::HOST_CALL_MODULES as CAP_MODULES;
 
 /// The capability-module intrinsics that are NEITHER a host op NOR pure: they
 /// are refused by the lowering outright, so they never reach a certificate.

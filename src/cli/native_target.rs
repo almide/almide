@@ -56,6 +56,29 @@ pub(crate) fn cross_target() -> Option<String> {
     CROSS_TARGET.with(|c| c.borrow().clone())
 }
 
+/// The operating system the current native build is for, as
+/// `std::env::consts::OS` spells it: the cross target's, else this host's.
+pub(crate) fn target_os() -> String {
+    cross_target().map_or_else(|| std::env::consts::OS.to_string(), |t| os_of_triple(&t))
+}
+
+/// The operating system a target triple names: `x86_64-unknown-linux-musl` is
+/// `linux`, `aarch64-linux-android` is `android`, `aarch64-apple-darwin` is
+/// `macos`. A triple this does not know answers its own system part, which no
+/// `@targets` word names.
+fn os_of_triple(triple: &str) -> String {
+    let parts: Vec<&str> = triple.split('-').skip(1).collect();
+    for part in &parts {
+        match *part {
+            p if p.starts_with("android") => return "android".into(),
+            p if p.starts_with("darwin") || p.starts_with("macos") => return "macos".into(),
+            _ => {}
+        }
+    }
+    let known = ["linux", "windows", "ios", "freebsd", "netbsd", "openbsd"];
+    parts.iter().find(|p| known.contains(p)).or(parts.last()).map_or_else(String::new, |p| p.to_string())
+}
+
 thread_local! {
     static TARGET_CPU: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -314,6 +337,26 @@ mod tests {
         assert_eq!(resolve_native_target(None, Some(""), "aarch64"), Ok(None));
         assert_eq!(resolve_native_target(Some("rust"), None, "x86_64"), Ok(None));
         assert_eq!(resolve_native_target(Some("native"), None, "x86_64"), Ok(None));
+    }
+
+    #[test]
+    fn the_system_a_triple_names() {
+        for (triple, os) in [
+            ("x86_64-unknown-linux-gnu", "linux"),
+            ("aarch64-unknown-linux-musl", "linux"),
+            ("aarch64-linux-android", "android"),
+            ("armv7-linux-androideabi", "android"),
+            ("aarch64-apple-darwin", "macos"),
+            ("aarch64-apple-ios", "ios"),
+            ("x86_64-pc-windows-msvc", "windows"),
+            ("x86_64-unknown-freebsd", "freebsd"),
+            ("thumbv7em-none-eabihf", "eabihf"),
+        ] {
+            assert_eq!(os_of_triple(triple), os, "{triple}");
+        }
+        assert_eq!(target_os(), std::env::consts::OS);
+        let _cross = CrossTargetGuard::set(Some("x86_64-unknown-linux-musl".into()));
+        assert_eq!(target_os(), "linux");
     }
 
     #[test]
