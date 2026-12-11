@@ -220,6 +220,10 @@ impl ForeignArgs {
             self.actuals.push(format!("({r}.f{len}).max(0) as usize"));
             return Ok(());
         }
+        if let Some(lent) = lent(v, &p.ty, k).filter(|_| !p.is_mut) {
+            self.actuals.push(lent);
+            return Ok(());
+        }
         let value = convert(&format!("&{}", var(v)), &p.ty, k, true, 0)?;
         let borrowed = matches!(&p.ty, Ty::String | Ty::Bytes | Ty::Applied(C::List | C::Set | C::Map, _)) || crate::render_native_rec::is_matrix_ty(&p.ty);
         if p.is_mut {
@@ -258,6 +262,16 @@ impl ForeignArgs {
             CConv::Region => return Err(wall("native: missing foreign Region adapter")),
         });
         Ok(())
+    }
+}
+
+fn lent(v: ValueId, ty: &Ty, k: NTy) -> Option<String> {
+    let v = var(v);
+    match ty {
+        Ty::String if k == NTy::Str => Some(format!("({v}).as_str()")),
+        Ty::Bytes if crate::render_native_rec::is_bytes(k) => Some(format!("&({v})[..]")),
+        Ty::Applied(C::List, a) if k == NTy::Vec && matches!(a[..], [Ty::Int | Ty::Int64]) => Some(format!("&({v})[..]")),
+        _ => None,
     }
 }
 
