@@ -26,6 +26,10 @@ pub(super) struct CrateInputs {
     /// The `[native-deps]` of dependency packages, in visit order. (The
     /// building package's own are passed separately as `native_deps`.)
     dep_native_deps: Vec<crate::project::NativeDep>,
+    /// `[build] allocator` of the building package, when this build's target
+    /// takes it (`build_allocator::for_this_build`). A dependency's `[build]`
+    /// decides nothing: a program has one allocator, and it is the program's.
+    allocator: Option<crate::project::Allocator>,
 }
 
 #[derive(Default, Debug)]
@@ -37,16 +41,27 @@ struct PackageNatives {
 }
 
 impl CrateInputs {
-    /// Nothing to copy into the crate and no dependency to declare.
+    /// Whether this build replaces the default allocator (#5130): by the
+    /// manifest's key, or by a native module.
+    pub(super) fn sets_allocator(&self) -> bool {
+        self.allocator.is_some() || self.native_sets_allocator()
+    }
+
+    /// Whether `[build] allocator` sets the allocator of this build.
+    pub(super) fn manifest_sets_allocator(&self) -> bool {
+        self.allocator.is_some()
+    }
+
     /// Whether a native module sets the program's allocator — a
     /// `#[global_allocator]` in a `native/*.rs` shim, as a `[native-deps]`
     /// allocator such as mimalloc is installed (#5130).
-    pub(super) fn sets_allocator(&self) -> bool {
+    fn native_sets_allocator(&self) -> bool {
         self.packages.iter().flat_map(|p| p.files.iter()).any(|(_, text)| text.windows(16).any(|w| w == b"global_allocator"))
     }
 
+    /// Nothing to copy into the crate and no dependency to declare.
     pub(super) fn is_empty(&self) -> bool {
-        self.packages.iter().all(|p| p.files.is_empty() && p.mod_stems.is_empty()) && self.dep_native_deps.is_empty()
+        self.allocator.is_none() && self.packages.iter().all(|p| p.files.is_empty() && p.mod_stems.is_empty()) && self.dep_native_deps.is_empty()
     }
 
     /// Read the `native/` trees and dependency `[native-deps]` reachable from
@@ -67,7 +82,8 @@ impl CrateInputs {
         let toml_path = root.join("almide.toml");
         if !toml_path.exists() { return Ok(inputs); }
         let proj = crate::project::parse_toml(&toml_path).map_err(|e| format!("parse almide.toml: {}", e))?;
-        if proj.dependencies.is_empty() { return Ok(inputs); }
+        inputs.allocator = super::build_allocator::for_this_build(proj.allocator);
+        if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj); }
         let fetched = crate::project_fetch::fetch_all_deps(&proj)?;
         // The injection point itself refuses an ungranted dependency's native
         // code (#4093), whichever command reached it; `dispatch` refuses the
@@ -80,7 +96,29 @@ impl CrateInputs {
                 inputs.dep_native_deps.extend(dep_proj.native_deps);
             }
         }
-        Ok(inputs)
+        inputs.with_one_allocator(&proj)
+    }
+
+    /// [`Self::collect`] for a `--cdylib` build: a library is loaded into a
+    /// program that has its own allocator and its own huge-page setting, so
+    /// the manifest's key installs nothing in it.
+    pub(super) fn collect_for_library(source_root: Option<&std::path::Path>) -> Result<Self, String> {
+        Ok(CrateInputs { allocator: None, ..Self::collect(source_root)? })
+    }
+
+    /// Refuse a manifest that names an allocator beside a native module that
+    /// installs one (#5130): rustc would report two `#[global_allocator]`s in
+    /// generated code. Refused for every target, not only the musl ones the
+    /// key acts on, so the contradiction is found where the program is
+    /// written and not first in its release build.
+    fn with_one_allocator(self, proj: &crate::project::Project) -> Result<Self, String> {
+        if proj.allocator.is_some() && self.native_sets_allocator() {
+            return Err("[build] allocator in almide.toml sets the program's allocator, and a native module of this build sets it too \
+                 (a #[global_allocator] in native/*.rs): a program has one allocator\n  \
+                 hint: delete the key, or the native module's #[global_allocator]"
+                .to_string());
+        }
+        Ok(self)
     }
 
     /// The cache-key component for these inputs: every file's crate path and
@@ -95,6 +133,9 @@ impl CrateInputs {
             }
             acc.push_str(&format!("mods={}", pkg.mod_stems.join(",")));
             acc.push(']');
+        }
+        if let Some(a) = self.allocator {
+            acc.push_str(&format!("allocator:{a:?};"));
         }
         for nd in &self.dep_native_deps {
             acc.push_str(&format!("dep:{}={}@{};", nd.name, nd.spec, nd.target.as_deref().unwrap_or("")));
@@ -118,7 +159,21 @@ impl CrateInputs {
         for nd in &self.dep_native_deps {
             insert_cargo_dep(cargo_toml, nd);
         }
+        if self.allocator.is_some() {
+            for nd in super::build_allocator::crates() {
+                insert_cargo_dep(cargo_toml, &nd);
+            }
+            let pos = crate_root_insert_pos(code);
+            code.insert_str(pos, super::build_allocator::ITEM);
+        }
         Ok(())
+    }
+
+    /// What these inputs need in the environment of the cargo that builds them.
+    pub(super) fn set_cargo_env(&self, cmd: &mut std::process::Command) {
+        if self.allocator.is_some() {
+            super::build_allocator::pass_to_cargo(cmd);
+        }
     }
 }
 
@@ -246,7 +301,7 @@ fn read_tree(dir: &std::path::Path, rel: &std::path::Path, out: &mut Vec<(std::p
 /// environment, next to [`CrateInputs::cache_key`] for its contents (#3091).
 ///
 /// - **The recipe**: this file, `cargo_build.rs`, `cargo_toml.rs`,
-///   `cargo_ice.rs`, `native_target.rs` and `std_split.rs` as compiled into this
+///   `build_allocator.rs`, `cargo_ice.rs`, `native_target.rs` and `std_split.rs` as compiled into this
 ///   almide — the Cargo.toml templates (opt-level is load-bearing for
 ///   correctness, see [`GENERATED_CARGO_TOML`]), the rustc/cargo invocations
 ///   of every build path, the injection. The sources themselves are hashed,
@@ -267,6 +322,7 @@ pub(super) fn build_environment_key(project_dir: &std::path::Path) -> String {
             include_str!("cargo_build.rs"),
             include_str!("cargo_toml.rs"),
             include_str!("crate_inputs.rs"),
+            include_str!("build_allocator.rs"),
             include_str!("cargo_ice.rs"),
             include_str!("native_target.rs"),
             include_str!("std_split.rs"),

@@ -301,6 +301,10 @@ pub struct Project {
     /// Native Rust crate dependencies added to generated Cargo.toml.
     /// e.g., [("wasmtime", "42.0.0")]
     pub native_deps: Vec<NativeDep>,
+    /// `[build] allocator = "mimalloc"` (#5130): the allocator a musl binary
+    /// of this package is built with. `None` (no key) = the target's own.
+    /// Only the building package's manifest decides it.
+    pub allocator: Option<Allocator>,
     /// Directory containing this project's almide.toml. almide.lock lives here,
     /// never in the invoking process's cwd.
     pub root: PathBuf,
@@ -314,6 +318,12 @@ pub struct NativeDep {
     /// `cfg(...)` expression or a target triple, as written and validated —
     /// or `None` for `[native-deps]`, which every target gets.
     pub target: Option<String>,
+}
+
+/// The allocators `[build] allocator` can name (#5130).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Allocator {
+    Mimalloc,
 }
 
 /// `almide.toml` as the `toml` crate reads it (#3253). The manifest used to
@@ -629,6 +639,25 @@ impl Manifest<'_> {
                 Ok(MediaGrant { key, media, line: line_of(content, at) })
             })
             .collect()
+    }
+
+    /// `[build].allocator` (#5130). Any value but the one allocator there is
+    /// to name is refused on its line, with what leaving the key out does.
+    fn allocator(&self, path: &Path, content: &str) -> Result<Option<Allocator>, String> {
+        let Some(build) = spanned_entry(&self.spans, "build") else { return Ok(None) };
+        let Some(table) = build.get_ref().as_table() else {
+            return Err(located(path, content, build.span().start, "[build] must be a table"));
+        };
+        let Some(value) = spanned_entry(table, "allocator") else { return Ok(None) };
+        if value.get_ref().as_str() == Some("mimalloc") {
+            return Ok(Some(Allocator::Mimalloc));
+        }
+        let written = self.values.get("build").and_then(|b| b.get("allocator")).map(value_text).unwrap_or_default();
+        Err(located(path, content, value.span().start, &format!(
+            "[build].allocator cannot be `{}` — the allocator it can name is \"mimalloc\"\n  \
+             hint: write `allocator = \"mimalloc\"`, or delete the key to keep the target's own allocator",
+            shown(&written)
+        )))
     }
 
     /// `[<table>].<key>` as an array of strings, as in [`Self::permission_list`].
@@ -954,7 +983,7 @@ fn find_duplicate_key(content: &str, tables: Option<&[&str]>) -> Option<Duplicat
 }
 
 /// The tables `parse_toml` reads — a duplicate in any of them is refused.
-const MANIFEST_TABLES: &[&str] = &["package", "dependencies", "permissions", "native-deps", "trust"];
+const MANIFEST_TABLES: &[&str] = &["package", "dependencies", "permissions", "native-deps", "trust", "build"];
 
 /// Refuse an `almide.toml` that writes a key twice in a table the manifest
 /// reader reads, naming both lines and the fix (#2583).
@@ -1175,7 +1204,7 @@ fn naming(path: &Path, e: String) -> String {
 // nobody listed) fails a test instead of drifting.
 
 /// The top-level tables `parse_toml` reads.
-pub const TOP_LEVEL_KEYS: &[&str] = &["package", "dependencies", "native-deps", "permissions", "target", "trust"];
+pub const TOP_LEVEL_KEYS: &[&str] = &["package", "dependencies", "native-deps", "permissions", "target", "trust", "build"];
 /// The keys `[package]` has.
 pub const PACKAGE_KEYS: &[&str] = &["name", "version", "almide"];
 /// `[package]` keys that describe the package and that no reader reads, so
@@ -1194,6 +1223,8 @@ pub const FS_PLACE_KEYS: &[&str] = &["read", "write"];
 pub const EXCEPT_KEYS: &[&str] = &["fs", "net", "env"];
 /// The keys `[trust]` has (#4093).
 pub const TRUST_KEYS: &[&str] = &["owners", "media"];
+/// The keys `[build]` has (#5130).
+pub const BUILD_KEYS: &[&str] = &["allocator"];
 /// The tables a `[target.<platform>]` table may hold.
 pub const TARGET_PLATFORM_KEYS: &[&str] = &["native-deps"];
 
@@ -1236,6 +1267,7 @@ pub const MANIFEST_SCHEMA: &[Section] = &[
     Section { at: SectionAt::Table("package"), keys: PACKAGE_KEYS, inert: PACKAGE_METADATA_KEYS },
     Section { at: SectionAt::Table("permissions"), keys: PERMISSION_KEYS, inert: &[] },
     Section { at: SectionAt::Table("trust"), keys: TRUST_KEYS, inert: &[] },
+    Section { at: SectionAt::Table("build"), keys: BUILD_KEYS, inert: &[] },
     Section { at: SectionAt::DependencyEntry, keys: DEPENDENCY_KEYS, inert: &[] },
     Section { at: SectionAt::TargetPlatform, keys: TARGET_PLATFORM_KEYS, inert: &[] },
     Section { at: SectionAt::PackageGrant, keys: PACKAGE_GRANT_KEYS, inert: &[] },
@@ -1656,6 +1688,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         trust_owners,
         media_grants,
         native_deps,
+        allocator: manifest.allocator(path, &content)?,
         root,
     })
 }

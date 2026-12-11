@@ -1,0 +1,12 @@
+[package]
+name = "musl_allocator"
+version = "0.1.0"
+
+# No native/ and no [native-deps]: the allocator comes from the manifest alone
+# (#5130).
+[build]
+allocator = "mimalloc"
+
+[permissions]
+allow = ["IO.stdout", "FS.read"]
+fs = { read = ["/proc"] }

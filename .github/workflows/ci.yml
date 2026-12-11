@@ -1287,6 +1287,13 @@ jobs:
           echo "musl-tools install: $(( $(date +%s) - start ))s"
           bash scripts/check-native-musl.sh tests/native_musl/tls
           echo "step wall time: $(( $(date +%s) - start ))s"
+      # #5130: `[build] allocator = "mimalloc"` for a program with no Rust of
+      # its own: the static binary allocates through mimalloc and runs without
+      # transparent huge pages, and MIMALLOC_ALLOW_THP=1 gives them back.
+      - name: The manifest's allocator in a musl binary (mimalloc, huge pages off, #5130)
+        env:
+          ALMIDE_BIN: /tmp/almide-bin/almide
+        run: bash scripts/check-native-musl.sh tests/native_musl/allocator
 
   test-arm:
     name: Test ARM (NEON, Apple Silicon)

@@ -47,6 +47,7 @@ mod module_files;
 pub(crate) mod rustc_floor;
 mod cargo_ice;
 mod cargo_toml;
+mod build_allocator;
 mod crate_inputs;
 pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
@@ -608,7 +609,8 @@ pub(crate) fn fs_scope_for(file: &str) -> Option<Vec<String>> {
 /// `src/main.almd` entry got no `source_root` and the `CrateInputs` native-
 /// grant backstop never ran). `source_root` (the directory containing
 /// `almide.toml`, where `native/*.rs` lives) is `Some` whenever there's
-/// anything to inject — native deps or `[dependencies]` — `None` otherwise.
+/// anything to inject — native deps, `[dependencies]`, or an allocator for
+/// this build's target — `None` otherwise.
 /// Shared by `cmd_build` (`build.rs`) and `compile_to_binary_with` (`run.rs`).
 pub(crate) fn load_native_build_config(file: &str) -> (Vec<crate::project::NativeDep>, Option<std::path::PathBuf>) {
     let Some(toml_path) = crate::project::manifest_for_entry(file) else { return (Vec::new(), None) };
@@ -625,8 +627,9 @@ pub(crate) fn load_native_build_config(file: &str) -> (Vec<crate::project::Nativ
     // opaque `E0433: could not find <mod> in the crate root` pointing at
     // generated code the user cannot see.
     let has_native_dir = toml_dir.join("native").is_dir();
+    let has_allocator = build_allocator::for_this_build(parsed.allocator).is_some();
     let source_root =
-        if !native_deps.is_empty() || has_deps || has_native_dir { Some(toml_dir) } else { None };
+        if !native_deps.is_empty() || has_deps || has_native_dir || has_allocator { Some(toml_dir) } else { None };
     (native_deps, source_root)
 }
 
