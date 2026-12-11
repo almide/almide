@@ -132,7 +132,7 @@ fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     // A probe whose loop sets up more than the call on each turn has that
     // set-up's marginal taken off (`judge_less_setup`).
     let judge = if crate::generator::declared_wasmhost::sets_up_each_turn(name) { judge_less_setup } else { judge };
-    marked(ctx.targets, judge(ctx, if crate::generator::declared_wasmhost::RECIPES.contains(&name) { crate::generator::declared_wasmhost::meter(name) } else if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else if name.starts_with("linux.") { "call(no size, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
+    marked(ctx.targets, judge(ctx, if crate::generator::declared_wasmhost::RECIPES.contains(&name) { crate::generator::declared_wasmhost::meter(name) } else if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else if name.starts_with("linux.") { "call(no size, k=calls)" } else if name.starts_with("fs.") { "call(n=text bytes appended, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
 }
 
 fn diamond(ctx: &Ctx, name: &str) -> String {
