@@ -744,8 +744,11 @@ fn almide_http_answer(
     (method, path, body, headers): HttpServerRequest,
     handler: &dyn Fn(AlmideHttpRequest) -> Result<AlmideHttpResponse, AlmideString>,
 ) {
-    let id = http_server_request_id(&method, &path, &body);
-    let req = AlmideHttpRequest { method: method.into(), path: path.into(), body: body.into(), headers: headers.into(), params: AlmideList::new(), body_raw: None };
+    let (method, path, body): (AlmideString, AlmideString, AlmideString) = (method.into(), path.into(), body.into());
+    // The id reads every byte of the request, so only a failure takes it.
+    let asked = (method.clone(), path.clone(), body.clone());
+    let id = || http_server_request_id(&asked.0, &asked.1, &asked.2);
+    let req = AlmideHttpRequest { method, path, body, headers: headers.into(), params: AlmideList::new(), body_raw: None };
     almide_request_hooks(0);
     almide_containment(true);
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(req)));
@@ -755,6 +758,7 @@ fn almide_http_answer(
     let resp = match ran {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
+            let id = id();
             eprintln!("{}", http_server_handler_error_line(&id, &e));
             AlmideHttpResponse::new(500, http_server_handler_error_body(&id))
         }
@@ -765,6 +769,7 @@ fn almide_http_answer(
                 .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "panic".to_string());
+            let id = id();
             eprintln!("{}", http_server_handler_abort_line(&id, &text));
             AlmideHttpResponse::new(500, http_server_handler_error_body(&id))
         }
