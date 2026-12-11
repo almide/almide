@@ -10781,6 +10781,33 @@ local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int
 
 
 
+/// `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
+@concurrent(handler)
+@instance_closed(handler)
+@spread_record(limits, "__serve_keep_alive")
+@category("Net.listen")
+effect fn serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit = http.__serve_keep_alive(
+  port,
+  handler,
+  limits.max_in_flight,
+  limits.request_timeout_ms,
+  limits.max_body_bytes,
+  limits.host,
+  keep_alive_ms,
+)
+
+@intrinsic("almide_rt_http___serve_keep_alive")
+@concurrent(handler)
+@instance_closed(handler)
+@instance_factory(handler, "almide_http_app")
+@category("Net.listen")
+local effect fn __serve_keep_alive(port: Int, handler: HttpHandler, max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = _
+
+
+
+
+
+
 
 
 
@@ -12438,6 +12465,14 @@ effect fn http_serve(port: Int, f: effect (List[String]) -> List[String]) -> Uni
 @implements("http.__serve_with")
 effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String) -> Unit = __hs_serve(
   "${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
+  f,
+)!
+
+
+
+@implements("http.__serve_keep_alive")
+effect fn http_serve_keep_alive(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = __hs_serve(
+  "keep ${keep_alive_ms} ${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
   f,
 )!
 
