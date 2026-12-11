@@ -90,6 +90,7 @@ pub const NATIVE_FS_HOST_CALLS: &[&str] = &[
     "almide_rt_fs_fold_lines_range",
     "almide_rt_fs_fold_lines_chunked",
     "almide_rt_fs_append_synced",
+    "almide_rt_fs_append_private",
 ];
 
 /// `native_unix_host_calls` (NativeCalls.v): the trusted base's named set of

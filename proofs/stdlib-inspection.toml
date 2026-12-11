@@ -17440,3 +17440,9 @@ complexity = "PASS (targets: native, embedded): call(n=body bytes, k=calls) mete
 alloc = "PASS (targets: native, embedded): call live=0"
 diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
+[[fn]]
+name = "fs.append_text_private"
+sig = "effect (path: String, content: String) -> Result[Unit, String]"
+class = "effect"
+status = "uninspected"
+blocked = "new in #5200: declared @targets(native), a true append (order n in the content). The counted run needs a PMU host."

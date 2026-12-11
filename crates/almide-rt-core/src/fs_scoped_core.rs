@@ -601,6 +601,18 @@ impl FsScoped {
         almide_fs_beneath_sys::open_at(&dir, last, almide_fs_beneath_sys::Open::CreateNew).map(std::fs::File::from)
     }
 
+    /// The file at `path` to append to, made 0o600 when missing; a symlink
+    /// there is refused, not followed (#5200).
+    #[cfg(not(windows))]
+    pub fn append_private(&self, path: &str) -> std::io::Result<std::fs::File> {
+        let (i, segs) = self.place(path, false, Some(true))?.segs()?;
+        let Some((last, parents)) = segs.split_last() else {
+            return Err(almide_fs_beneath_sys::err_exists());
+        };
+        let dir = self.dir(i, parents)?;
+        almide_fs_beneath_sys::open_at(&dir, last, almide_fs_beneath_sys::Open::AppendPrivate).map(std::fs::File::from)
+    }
+
     /// A NEW directory at `path` with `mode`: an existing entry is EEXIST.
     pub fn create_dir(&self, path: &str, mode: u16) -> std::io::Result<()> {
         let (i, segs) = self.place(path, false, Some(true))?.segs()?;
@@ -632,6 +644,8 @@ fn fs_scoped_open_path(p: &std::path::Path, how: almide_fs_beneath_sys::Open) ->
         almide_fs_beneath_sys::Open::Dir | almide_fs_beneath_sys::Open::Read | almide_fs_beneath_sys::Open::Meta => o.read(true),
         almide_fs_beneath_sys::Open::WriteTrunc => o.write(true).create(true).truncate(true),
         almide_fs_beneath_sys::Open::Append => o.append(true).create(true),
+        #[cfg(not(windows))]
+        almide_fs_beneath_sys::Open::AppendPrivate => o.append(true),
         almide_fs_beneath_sys::Open::CreateNew => o.write(true).create_new(true),
     };
     o.open(p)
@@ -1101,6 +1115,30 @@ pub mod almide_sfs {
             }
             Some(sc) => sc.create_new(&s(p.as_ref())),
         }
+    }
+
+    /// The file at `p` to append to, private to its owner when this makes it
+    /// (0o600); a symlink at `p` is refused, never followed, while one in a
+    /// directory on the way is (as any path's is, outside a scope). A file
+    /// already there keeps its mode. Where a file cannot be made private to
+    /// its owner as it is made, the call is refused (#5200).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn append_private_file<P: AsRef<std::path::Path>>(p: P) -> std::io::Result<std::fs::File> {
+        match scope() {
+            None => {
+                let mut o = std::fs::OpenOptions::new();
+                o.append(true).create(true);
+                std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+                std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, super::almide_fs_beneath_sys::NOFOLLOW);
+                o.open(p)
+            }
+            Some(sc) => sc.append_private(&s(p.as_ref())),
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub fn append_private_file<P: AsRef<std::path::Path>>(_p: P) -> std::io::Result<std::fs::File> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "this platform cannot make a file private to its owner as it makes it"))
     }
 
     /// A NEW directory with `mode` on unix (not recursive): an existing

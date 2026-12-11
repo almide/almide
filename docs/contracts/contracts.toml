@@ -6578,3 +6578,13 @@ status    = "active"
 evidence  = [
   { path = "spec/stdlib/http_start_to_test.almd", class = "fixture" },
 ]
+[[contract]]
+id        = "C-499"
+spec      = "ALS-R5"
+title     = "fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only"
+statement = "ALS-R5 (almide/almide#5200): `fs.append_text_private(path, content)` is declared `@targets(native)`: WASI gives a file no mode, so `--target wasm` (stock, and `almide run --target wasm`) refuses it at check time with E081. On Linux and macOS it opens `path` for appending, creating the file with mode 0600 when it is missing (never its parent), and writes `content` after whatever the file holds. A file already there keeps its mode. A symbolic link at `path` is an err, whatever it points to, and nothing is written or created through it; a link in a directory on the way is followed outside a `[permissions] fs` scope and judged as every scoped path is under one. The mode and the refused link hold under a scope and without one. On a platform where a file cannot be made private as it is created the call is an err and makes no file. A failure to open or write is an err that starts `fs.append_text_private(<quoted path>): `. Evidence: spec/stdlib/fs_append_private_test.almd on native; crates/almide-rt-core/tests/fs_append_private.rs for the mode and the links, with a scope and without."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/fs_append_private_test.almd", class = "fixture" },
+]

@@ -188,10 +188,16 @@ mod almide_fs_beneath_sys {
         CreateNew,
         /// A file to append to: created (0o666 before the umask) when missing.
         Append,
+        /// A file to append to: created private to its owner (0o600) when
+        /// missing (#5200).
+        AppendPrivate,
         /// An entry to take the metadata of: read-only and non-blocking (a
         /// FIFO answers at once), whatever its type.
         Meta,
     }
+
+    /// O_NOFOLLOW, for an open by path that refuses a symlink at its last name.
+    pub const NOFOLLOW: i32 = flags::O_NOFOLLOW;
 
     fn open_flags(how: Open) -> CInt {
         let base = flags::O_NOFOLLOW | flags::O_CLOEXEC | flags::O_LARGEFILE;
@@ -200,7 +206,7 @@ mod almide_fs_beneath_sys {
             Open::Read => base,
             Open::WriteTrunc => base | flags::O_WRONLY | flags::O_CREAT | flags::O_TRUNC,
             Open::CreateNew => base | flags::O_WRONLY | flags::O_CREAT | flags::O_EXCL,
-            Open::Append => base | flags::O_WRONLY | flags::O_CREAT | flags::O_APPEND,
+            Open::Append | Open::AppendPrivate => base | flags::O_WRONLY | flags::O_CREAT | flags::O_APPEND,
             Open::Meta => base | flags::O_NONBLOCK,
         }
     }
@@ -209,7 +215,7 @@ mod almide_fs_beneath_sys {
     /// at `name` fails (ELOOP, or ENOTDIR for a directory open).
     pub fn open_at(dir: &Handle, name: &str, how: Open) -> std::io::Result<std::os::fd::OwnedFd> {
         let c = cname(name)?;
-        let mode: CInt = if matches!(how, Open::CreateNew) { 0o600 } else { 0o666 };
+        let mode: CInt = if matches!(how, Open::CreateNew | Open::AppendPrivate) { 0o600 } else { 0o666 };
         // SAFETY: `c` is a NUL-terminated string alive for the call and `dir`
         // is borrowed from a held OwnedFd; the mode is read only with O_CREAT.
         let fd = unsafe { openat(raw(dir), c.as_ptr(), open_flags(how), mode) };
