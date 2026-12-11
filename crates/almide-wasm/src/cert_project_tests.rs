@@ -1,4 +1,5 @@
 //! cert_project.rs's unit tests (a child module: it reads the private items).
+use super::callgraph::components;
 use super::*;
 
 #[test]
