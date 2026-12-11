@@ -17111,14 +17111,8 @@ blocked = "#4311 moved the body to Bytes; the re-inspection on bm-1 (GCE c4-stan
 name = "http.serve_keep_alive"
 sig = "effect (port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit ! String"
 class = "effect"
-status = "inspected"
-impl = "fnv1a:f3c8294cf21302bc"
-stamp = "almide 0.71.1 (dev, 557cdf538) at http-serve-keep-before-merge 557cdf53847739121c38f313fec0e3c4b4ab9c7c (first inspection: http.serve_keep_alive is new in #5139; http_server_core.rs, runtime http.rs, host_serve.rs, http_serve.almd and http_serve_keep.almd are unchanged since, and stdlib/http.almd differs in header comments only); xtarget-fuzz inspect at the same sha, declared targets (native, embedded), seed 1796980510, 200 programs, --order n; not covered: idle expiry, eviction at max_in_flight, several kept connections at once, pipelined requests, the limits' own 413 and 503 (#5000); GCE c4-standard-8 Spot keep-insp-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-11; codopsy: no crate code changed by this inspection"
-order = "n"
-parity = "PASS (targets: native, embedded): seed 1796980510, 200 programs (generated handlers, keep_alive_ms drawn): 145 over a 9-request script on one kept connection, 55 with keep_alive_ms <= 0 over a 8-request script whose every answer closes; legs native, embedded (stock is not declared: E081); 144 served, 144 clean on every leg, 0 trapped alike on the socket hosts; 56 generator rejects (first: error[E116]: `http.set_header` writes `content-type` by name, and a response's `content-type` is written from its body's type); unique findings 0"
-complexity = "PASS (targets: native, embedded): serve(n=request body bytes, k=requests on one kept connection) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=16384..262144 native k=1024..2048 6.032e8/1.174e9/2.317e9/4.602e9/9.173e9 fit n (rms 0.0%) moved 5.097e7/1.013e8/2.020e8/4.033e8/8.059e8B fit n (rms 0.0%) wall 0.129/0.175/0.330/0.577/1.127s wasm k=256..512 2.225e8/4.154e8/8.024e8/1.575e9/3.120e9 fit n (rms 0.0%) moved 2.590e7/5.107e7/1.014e8/2.021e8/4.034e8B fit n (rms 0.0%) wall 0.050/0.075/0.101/0.220/0.385s (order n ok)"
-alloc = "PASS (targets: native, embedded): probe-app live=0 after 16 requests and the SIGTERM, constant-app live=0 after 16 requests and the SIGTERM"
-diamond = "PASS (targets: native, embedded): direct = via left = via right on both legs (10 transcript line(s) per path: 9 responses and exit 0)"
+status = "uninspected"
+blocked = "the inspection at 557cdf538 measured the server before #5236 handed the request body over as bytes and before a kept connection's read timeout was set only when it changes. The recipe is tools/xtarget-fuzz/src/inspect/serve.rs; it needs a counted run on a PMU host: #5000"
 
 [[fn]]
 name = "http.serve_limits"
