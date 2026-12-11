@@ -20,7 +20,7 @@
 //! (E090) and a `Set` whose element holds a nested `Float` (E081).
 //!
 //! They also refuse a reachable call into a fn whose `@targets` declaration
-//! leaves out `native` (E081, owner ruling 2026-12-09; crates/almide-types
+//! leaves out the native build being made (E081, owner ruling 2026-12-09; crates/almide-types
 //! `stdlib_info::targets`).
 
 use almide::ir::{IrExprKind, IrFunction, IrProgram};
@@ -56,10 +56,37 @@ fn unbound(ir: &IrProgram) -> Vec<(String, String, Option<usize>)> {
     top.chain(modules).collect()
 }
 
+/// For a test run, which builds for this host: the refusal of every call a
+/// test reaches into a fn whose `@targets` leaves this host's native build out
+/// (a `linux` fn on macOS, ADR-0044). The run skips such a file, as the wasm
+/// leg skips one its declarations keep off wasm (#5149).
+pub(crate) fn declared_off_this_host(ir: Option<&IrProgram>) -> Result<(), String> {
+    let Some(ir) = ir else { return Ok(()) };
+    let off = declared_refusals(fns_among(ir, &almide::codegen::reachability::reachable_fn_names(ir)));
+    if off.is_empty() { Ok(()) } else { Err(off.join("\n")) }
+}
+
+/// The refusal text of each fn whose `@targets` leaves out the native build
+/// being made (owner ruling 2026-12-09; `linux` is the build for Linux alone,
+/// ADR-0044).
+fn declared_refusals(fns: Vec<(String, &IrFunction, Option<usize>)>) -> Vec<String> {
+    let os = super::native_target::target_os();
+    let route = if os == std::env::consts::OS { "the native target".to_string() } else { format!("the native target for {os}") };
+    fns.into_iter()
+        .filter_map(|(name, f, _)| {
+            let d = almide_frontend::attr_vocab::declared_targets(&f.attrs)?;
+            (!matches!(d, Ok(t) if t.native.includes(&os))).then(|| super::wasm_compile::declared_refusal(&name, &d, &route))
+        })
+        .collect()
+}
+
 /// The fns the native program reaches, as `(display name, fn, line in the
 /// entry file)`, in declaration order.
 fn reachable_fns(ir: &IrProgram) -> Vec<(String, &IrFunction, Option<usize>)> {
-    let reachable = almide::codegen::reachability::reachable_native_program(ir);
+    fns_among(ir, &almide::codegen::reachability::reachable_native_program(ir))
+}
+
+fn fns_among<'a>(ir: &'a IrProgram, reachable: &std::collections::HashSet<String>) -> Vec<(String, &'a IrFunction, Option<usize>)> {
     let is_reachable = |module: Option<&str>, name: &str| {
         almide::codegen::reachability::registered_keys(module, name).iter().any(|k| reachable.contains(k))
     };
@@ -233,12 +260,7 @@ pub(crate) fn refusals(ir: &IrProgram, file: &str) -> Vec<(&'static str, String)
             at(line)
         ))
     });
-    // A function declared on targets without `native` (`@targets`, owner
-    // ruling 2026-12-09) is refused here, before any render.
-    let declared = reachable_fns(ir).into_iter().filter_map(|(name, f, _)| {
-        let d = almide_frontend::attr_vocab::declared_targets(&f.attrs)?;
-        (!matches!(d, Ok(t) if t.native)).then(|| ("E081", super::wasm_compile::declared_refusal(&name, &d, "the native target")))
-    });
+    let declared = declared_refusals(reachable_fns(ir)).into_iter().map(|text| ("E081", text));
     unbound.chain(regions).chain(sets).chain(declared).collect()
 }
 

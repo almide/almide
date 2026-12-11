@@ -1,3 +1,5 @@
+// @module(description = "hash map operations", effects = "pure")
+//
 // map — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 3d).
 //
 // Migrated mechanically from `stdlib/defs/map.toml` (24 fns). The

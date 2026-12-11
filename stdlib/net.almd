@@ -1,3 +1,9 @@
+// @module(description = "TCP and UDP sockets, name lookup and IP addresses", effects = "all Net.fetch, Net.listen")
+// Sockets: connecting is `Net.fetch`, listening and accepting
+// `Net.listen` (declared on those fns). An operation on an open stream or
+// a shared-memory region cannot tell which side opened it, so it carries
+// both.
+//
 // net — TCP, UDP, name lookup and IP addresses: what wasi:sockets carries
 // (R-L1-26). Unix-domain sockets and shared memory are `unix`. Requires
 // `import net`.

@@ -1,3 +1,5 @@
+// @module(description = "floating-point utilities", effects = "pure")
+//
 // float — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 2b).
 //
 // Float arithmetic + conversion. Templates mirror the shape the

@@ -28,9 +28,9 @@ BUNDLED_ARM = re.compile(r'"([a-z0-9_]+)"\s*=>\s*Some\(\s*crate::embedded::SRC_(
 EMBEDDED_SRC = re.compile(r"crate::embedded::SRC_([A-Z0-9_]+)")
 
 
-def module_map(stdlib_info_text, registry_text):
+def module_map(modules_text, registry_text):
     owners = {}
-    for m in BUNDLED_ARM.finditer(stdlib_info_text):
+    for m in BUNDLED_ARM.finditer(modules_text):
         owners.setdefault(m.group(2).lower(), set()).add(m.group(1))
     spans = list(EMBEDDED_SRC.finditer(registry_text))
     for k, m in enumerate(spans):
@@ -85,13 +85,13 @@ with tempfile.TemporaryDirectory() as tmp:
     if got != want:
         sys.exit(f"impl-count-enumerate: sub-file self-check failed: got {got!r}, want {want!r}")
 
-with open(os.path.join(root, "crates", "almide-types", "src", "stdlib_info.rs"), encoding="utf-8") as f:
-    _stdlib_info = f.read()
+with open(os.path.join(root, "crates", "almide-types", "src", "generated", "modules.rs"), encoding="utf-8") as f:
+    _modules = f.read()
 with open(os.path.join(root, "crates", "almide-types", "src", "self_host_registry.rs"), encoding="utf-8") as f:
     _registry = f.read()
 with open(os.path.join(root, "crates", "almide-types", "src", "generated", "implements.rs"), encoding="utf-8") as f:
     _registry += f.read()
-holes = enumerate_holes(os.path.join(root, "stdlib"), module_map(_stdlib_info, _registry))
+holes = enumerate_holes(os.path.join(root, "stdlib"), module_map(_modules, _registry))
 
 lower_names = []
 wasm_src = os.path.join(root, "crates", "almide-wasm", "src")
