@@ -1067,7 +1067,7 @@
 4	2	96	4	spec/wasm_cross/variant_record_literal_equality.almd
 25750	25659	405100	25750	spec/wasm_cross/variant_result_credit_shapes.almd
 1638000	1629810	104832000	1638000	spec/wasm_cross/variant_result_one_credit_churn.almd
-510	458	6364	510	spec/wasm_cross/wasm_surface_binaries.almd
+719	661	8794	719	spec/wasm_cross/wasm_surface_binaries.almd
 0	0	0	0	spec/wasm_cross/while_loops.almd
 11	5	62	11	spec/wasm_cross/whilep_str.almd
 140	0	1120	140	spec/wasm_cross/wide_function_body.almd

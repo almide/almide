@@ -27,6 +27,8 @@ pub const RECIPES: &[&str] = &[
     "wasmhost.run", "wasmhost.run_with", "process.current_exe", "process.output_bytes", "process.spawn_detached", "http.start_to",
     "wasmhost.prepare", "wasmhost.invoke", "wasmhost.invoke_with", "wasmhost.listen", "wasmhost.serve",
     "wasmhost.guest", "wasmhost.answers",
+    "linux.start_workload", "linux.wait_workload", "linux.power_off", "linux.since_boot_ns", "linux.mount",
+    "linux.interface_up", "linux.add_address", "linux.set_default_route",
 ];
 
 /// Where the guest's message is placed in its memory: directly before the
@@ -223,6 +225,9 @@ pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
     if super::declared_wasmhost::RECIPES.contains(&func) {
         return super::declared_wasmhost::call_program(func, n, k, with_call);
     }
+    if func.starts_with("linux.") {
+        return super::declared_linux::call_program(func, n, k, with_call);
+    }
     let mut s = String::from("import hex\nimport wasmhost\n\neffect fn main() -> Unit = {\n");
     let _ = writeln!(s, "  let wasm = {}", guest_expr(n, b'a'));
     let _ = writeln!(s, "  let policy = {}", refusing(func));
@@ -307,6 +312,9 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
     }
     if super::declared_wasmhost::RECIPES.contains(&func) {
         return super::declared_wasmhost::parity_program(func, seed, index);
+    }
+    if func.starts_with("linux.") {
+        return super::declared_linux::parity_program(func, seed, index);
     }
     let mut rng = SplitMix64::for_program(seed, index);
     let mut body = String::new();
@@ -400,6 +408,9 @@ pub fn diamond_project(func: &str) -> Project {
     if super::declared_wasmhost::RECIPES.contains(&func) {
         return super::declared_wasmhost::diamond_project(func);
     }
+    if func.starts_with("linux.") {
+        return super::declared_linux::diamond_project(func);
+    }
     let base = format!(
         "import wasmhost\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: {}) -> Result[wasmhost.GuestRun, String] = {}\n",
         policy_ty(func),
@@ -448,6 +459,9 @@ pub fn diamond_expected(func: &str) -> String {
     }
     if super::declared_wasmhost::RECIPES.contains(&func) {
         return super::declared_wasmhost::diamond_expected(func);
+    }
+    if func.starts_with("linux.") {
+        return super::declared_linux::diamond_expected(func);
     }
     let mut out = String::new();
     for v in ["d", "l", "r"] {

@@ -148,6 +148,14 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_kv___begin",
     "almide_rt_kv___commit",
     "almide_rt_kv___scope",
+    "almide_rt_linux_start_workload",
+    "almide_rt_linux___os_wait_workload",
+    "almide_rt_linux_power_off",
+    "almide_rt_linux_since_boot_ns",
+    "almide_rt_linux___os_mount",
+    "almide_rt_linux_interface_up",
+    "almide_rt_linux___os_add_address",
+    "almide_rt_linux___os_set_default_route",
     "almide_rt_net___os_tcp_connect",
     "almide_rt_net___os_tcp_read",
     "almide_rt_net___os_tcp_write",
@@ -263,7 +271,7 @@ mod tests {
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38\nid"));
         assert!(c(b"||| 39 44 50\nid"));
-        assert!(c(b"||| 51 77 129\nid"));
-        assert!(!c(b"||| 130\nid"));
+        assert!(c(b"||| 51 77 137\nid"));
+        assert!(!c(b"||| 138\nid"));
     }
 }

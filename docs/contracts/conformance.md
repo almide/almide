@@ -135,6 +135,8 @@
 | ALS-R22 | C-484 | `tests/package_grants_test.rs` (cargo gate) |
 | ALS-R23 | C-485 | `tests/package_grants_test.rs` (cargo gate)<br>`tests/permission_table_attack_test.rs` (cargo gate) |
 | ALS-R24 | C-490 | `spec/stdlib/process_native_test.almd` (both-target test)<br>`spec/stdlib/process_bytes_test.almd` (both-target test) |
+| ALS-R25 | C-493 | `spec/stdlib/linux_test.almd` (both-target test) |
+| ALS-R26 | C-494 | `spec/stdlib/linux_test.almd` (both-target test) |
 | ALS-R27 | C-495, C-496 | `tests/wasmhost_bind_test.rs` (cargo gate)<br>`tests/wasmhost_replace_test.rs` (cargo gate) |
 | ALS-R28 | C-497 | `spec/embedded_cross/wasmhost_prepared.almd` (both-target test)<br>`tests/wasmhost_prepared_test.rs` (cargo gate) |
 | ALS-R29 | C-498 | `tests/wasmhost_serve_test.rs` (cargo gate)<br>`crates/almide-wasm-run/tests/wasmhost_serve.rs` (other) |

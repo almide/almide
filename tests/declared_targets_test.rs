@@ -84,6 +84,74 @@ fn a_function_declared_native_is_refused_on_every_wasm_target() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `linux` is the native build for Linux alone (ADR-0044), whatever machine
+/// makes it: the system is the target triple's, else this host's.
+#[test]
+fn a_function_declared_linux_is_refused_on_every_other_native_target() {
+    let root = project("linux", "linux");
+    for triple in ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-linux-android"] {
+        let o = almide(&root, true, &["build", "src/main.almd", "--target", triple, "-o", "out"]);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(1), "{triple}: {t}");
+        assert!(t.contains("error[E081]: `limited.f` is not available on the native target"), "{triple}: {t}");
+        assert!(t.contains("reason: `limited.f` exists only on the native target for Linux"), "{triple}: {t}");
+        assert!(t.contains("declares it `@targets(linux)`"), "{triple}: {t}");
+    }
+    for target in ["wasm", "wasi"] {
+        let o = almide(&root, true, &["check", "src/main.almd", "--target", target]);
+        assert!(text(&o).contains("`limited.f` exists only on the native target for Linux"), "{target}: {}", text(&o));
+    }
+    // Plain `check` is the language check every target shares.
+    assert!(almide(&root, true, &["check", "src/main.almd"]).status.success());
+    let o = almide(&root, true, &["run", "src/main.almd"]);
+    if cfg!(target_os = "linux") {
+        assert!(o.status.success() && String::from_utf8_lossy(&o.stdout) == "42\n", "{}", text(&o));
+    } else {
+        assert!(!o.status.success() && text(&o).contains("exists only on the native target for Linux"), "{}", text(&o));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A test file its declarations keep off this host is skipped and counted as
+/// skipped on the native lane too, never failed and never passed.
+#[test]
+fn a_test_declared_off_this_host_is_a_declared_skip() {
+    let root = project("linux-test", "linux");
+    write(root.join("src/limited_test.almd"), "import self.limited\n\ntest \"f doubles\" {\n  assert_eq(limited.f(21), 42)\n}\n");
+    write(root.join("src/free_test.almd"), "test \"one\" {\n  assert_eq(1, 1)\n}\n");
+    for lane in [&["test"][..], &["test", "--target", "rust"][..]] {
+        let o = almide(&root, true, lane);
+        let t = text(&o);
+        assert!(o.status.success(), "{lane:?}: {t}");
+        let skipped = t.contains("SKIP ./src/limited_test.almd") || t.contains("SKIP src/limited_test.almd");
+        if cfg!(target_os = "linux") {
+            assert!(!skipped && t.contains("2 tests in 2 files"), "{lane:?}: {t}");
+        } else {
+            assert!(skipped && t.contains("1 file skipped") && t.contains("All 1 test file(s) passed"), "{lane:?}: {t}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A program for several systems keeps an entry file for each: the refusal is
+/// about what the entry reaches, and a grant the other entry uses is not an
+/// unused one.
+#[test]
+fn an_entry_file_per_system_shares_one_manifest() {
+    let root = project("entries", "linux");
+    write(root.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"System\"]\n");
+    write(root.join("src/main.almd"), "fn main() -> Unit = println(\"any system\")\n");
+    write(
+        root.join("src/main_linux.almd"),
+        "import linux\n\neffect fn main() -> Unit = {\n  println(\"${linux.interface_up(\"almide-none0\")? == none}\")\n}\n",
+    );
+    let o = almide(&root, false, &["check", "src/main.almd", "--target", "native"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let o = almide(&root, false, &["check", "src/main_linux.almd", "--target", "native"]);
+    assert_eq!(o.status.success(), cfg!(target_os = "linux"), "{}", text(&o));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_function_declared_without_native_is_refused_on_the_native_target() {
     let root = project("wasm", "wasm");

@@ -1118,6 +1118,70 @@ ok で返す。
 
 テスト: `spec/stdlib/process_native_test.almd`（native）、`spec/stdlib/process_bytes_test.almd`（native と組み込みのホスト）。Contracts: C-490。
 
+## ALS-R25 Linux の最初のプロセス
+
+`linux` モジュールの関数はすべて `@targets(linux)` と宣言する。Linux 向けの
+native のビルドだけが持つ。ほかの OS 向けの native のビルド（`--target` の三つ組が
+Linux でないもの、三つ組がなければこのマシンが Linux でないとき）と、すべての
+wasm のビルドは、チェック時に E081 で拒む。理由は
+`` `linux.<fn>` exists only on the native target for Linux`` と書く。`almide test`
+は、この宣言だけが理由で動かせないファイルを飛ばし、飛ばしたことを表示する。
+
+どの関数もプログラムを止めない（panic しない）。カーネルが断ったときは
+`linux.<fn>(<対象>): <OS の文>` の err である。文字列の対象は ALS-R5 の規則で
+引用する。`since_boot_ns` だけが `Time` に属する。ほかはすべて、親のない `System`
+に属する。`start_workload` は `Proc` にも属し、`program` は `proc` の一覧で許可する。
+
+`linux.start_workload(program, args)` は、`program` をこのプロセスの子として
+起動し、pid を ok で返す。このプロセスは fork しない。子は端末、環境変数、
+作業ディレクトリを受け継ぐ。ここから `linux.wait_workload` が終了コードを返すまで、
+このプロセスに届いた SIGHUP・SIGINT・SIGQUIT・SIGUSR1・SIGUSR2・SIGTERM は
+このプロセスを終わらせず、子のために取っておく。このプロセスが無視している
+シグナルは無視したままである。また、親が終わったプロセスはこのプロセスの子になる
+（`PR_SET_CHILD_SUBREAPER`）。子が動いている間の 2 回目の呼び出しは
+`the workload <pid> is still running` の err である。起動できないときは err で、
+シグナルの扱いは元に戻る。
+
+`linux.wait_workload(timeout_ms)` は、取っておいたシグナルを子に送り、終わった子を
+すべて回収する。子が終わっていれば `some(code)` を返す。`code` は終了コードで、
+シグナルで終わったときは 128 とそのシグナルの番号の和である。先に `timeout_ms`
+ミリ秒が過ぎたら `none` を返し、次の呼び出しが続きを待つ。0 は、終わるまで待つ。
+負の値は `the time limit <ms> is negative`、子がいないときは
+`no workload is running` の err である。
+
+`linux.power_off()` は、書き込みをディスクに移してから電源を切る。プロセス 1
+だけができる。ほかのプロセスでは
+`only process 1 may power the machine off, and this is process <pid>` の err である。
+pid の名前空間の中では、その名前空間が終わる。`linux.since_boot_ns()` は、
+カーネルが起動してからのナノ秒を、止まっていた（サスペンドの）時間も含めて返す。
+
+テスト: `spec/stdlib/linux_test.almd`（Linux の native）。プロセス 1 としての動作は、
+実装の名前空間のテスト（almide/almide の `tests/linux_first_process_test.rs`）で
+確かめる。Contracts: C-493。
+
+## ALS-R26 Linux のマウントとネットワークのインターフェース
+
+宣言、権限、err の形は ALS-R25 のとおりである。
+
+`linux.mount(m)` は、`m.source` を `m.target` のディレクトリにマウントする。
+`m.fstype` はファイルシステムの種類、`m.data` はその種類が決めるオプションである。
+`nosuid`・`nodev`・`noexec`・`readonly` は mount(2) の `MS_NOSUID`・`MS_NODEV`・
+`MS_NOEXEC`・`MS_RDONLY` で、既定はどれも false である。
+
+`linux.interface_up(interface)` は、インターフェースを起動する。`lo` は同時に
+127.0.0.1 を持つ。`linux.add_address(interface, address, prefix)` は、`prefix`
+ビットのネットワークの中のアドレスとして `address` を与える。IPv4 で `prefix` が
+30 以下なら、ブロードキャストアドレスも与える。すでに持っているアドレスは ok である。
+`prefix` が範囲（IPv4 は 0 から 32、IPv6 は 0 から 128）の外なら
+`the prefix <n> is not 0 to <最大>` の err である。
+`linux.set_default_route(interface, gateway)` は、ほかに経路のない宛先を
+`gateway` に送る。同じメトリックの既定の経路は置き換える。存在しない
+インターフェースは `No such device (os error 19)` の err である。
+
+テスト: `spec/stdlib/linux_test.almd`（Linux の native）。実際にマウントし、
+インターフェースを設定するテストは ALS-R25 と同じ名前空間のテストである。
+Contracts: C-494。
+
 ## ALS-R27 wasmhost のゲストの通信
 
 `wasmhost.run_with` は `@targets(native, embedded)` と宣言する。native と

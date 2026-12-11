@@ -1,7 +1,7 @@
 //! The inspection of a function declared on fewer than every target: its
 //! `@targets(...)` in `stdlib/<module>.almd` names the targets it exists on
 //! (owner ruling 2026-12-09), and the criteria are measured on exactly those
-//! legs: `native` the native leg, `embedded` the wasm leg on Almide's host,
+//! legs: `native` the native leg, `linux` the native leg on a Linux host, `embedded` the wasm leg on Almide's host,
 //! `wasm` the wasm leg as for every function.
 //!
 //! - parity: each generated program states its expected stdout in its own
@@ -129,7 +129,7 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
 
 fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| (gen::call_program(name, m, k, true), gen::call_program(name, m, k, false));
-    marked(ctx.targets, judge(ctx, if crate::generator::declared_wasmhost::RECIPES.contains(&name) { crate::generator::declared_wasmhost::meter(name) } else if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
+    marked(ctx.targets, judge(ctx, if crate::generator::declared_wasmhost::RECIPES.contains(&name) { crate::generator::declared_wasmhost::meter(name) } else if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else if name.starts_with("linux.") { "call(no size, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
 }
 
 fn diamond(ctx: &Ctx, name: &str) -> String {

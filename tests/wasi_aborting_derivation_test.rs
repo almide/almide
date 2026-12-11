@@ -43,6 +43,7 @@ fn novel_a_fresh_intrinsic_reaching_an_aborting_call_is_derived_unavailable() {
 /// wraps it. A derived fn with no row here fails the test — the table cannot
 /// fall behind the derivation.
 const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
+    ("linux.power_off", "linux", "linux.power_off()!"),
     ("process.pid", "process", "let _ = process.pid()"),
     (
         "process.__os_spawn_detached",

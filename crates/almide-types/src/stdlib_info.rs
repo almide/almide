@@ -2,68 +2,21 @@
 ///
 /// Pure data with no dependencies — shared by checker (main crate) and codegen.
 
-/// All built-in stdlib module names (hardcoded in the compiler).
-pub const STDLIB_MODULES: &[&str] = &[
-    "string", "list", "int", "float", "bool", "bytes", "matrix", "fs", "env", "map",
-    "json", "http", "process", "math", "random", "regex", "io", "result",
-    "option", "datetime", "testing", "value", "set", "deque", "heap",
-    "base64", "hex", "hash", "net", "url", "zlib",
-    // Arbitrary-precision integers (R-L1-03). Never auto-imported: `import bigint`.
-    "bigint",
-    // Never auto-imported: `import secret` is the opt-in (#4107).
-    "secret",
-    // Cross-request state (ADR-0020 §4). Never auto-imported: `import kv`.
-    "kv",
-    // TOML documents read into a Value (#5124). Never auto-imported:
-    // `import toml`, as for `json`.
-    "toml",
-    // What a WebAssembly binary is, read without compiling it (#5125).
-    // Never auto-imported: `import wasm`.
-    "wasm",
-    // Running a WebAssembly guest (ADR-0043). Never auto-imported: `import wasmhost`.
-    "wasmhost",
-    // Sized numeric types (Stage 3 of the sized-numeric-types arc).
-    // Each hosts its conversions (`int32.from(x)`, ...). Auto-imported
-    // alongside `int` / `float` so users never need `import int32`.
-    "int8", "int16", "int32", "int64",
-    "uint8", "uint16", "uint32", "uint64",
-    "float32", "float64",
-];
-
-/// Bundled stdlib modules written in Almide (.almd files embedded in the compiler binary).
-pub const BUNDLED_MODULES: &[&str] = &[
-    "args", "path", "list", "int", "base64", "hex", "hash", "float", "bool", "bytes",
-    "math", "datetime", "value", "option", "result",
-    "map", "set", "string", "deque", "heap",
-    "env", "io", "random", "regex", "testing",
-    "process", "fs", "http", "html", "json", "matrix", "net", "url", "zlib",
-    // Raw addresses at the foreign-function boundary (R-ffi-01). Never
-    // auto-imported: `import ffi` is the opt-in.
-    "ffi",
-    // Unix-domain sockets and shared memory (R-unix-01, #3853) and RFC 9562
-    // identifiers (R-uuid-01). Never auto-imported.
-    "unix", "uuid",
-    // Arbitrary-precision integers (R-L1-03). Never auto-imported: `import bigint`.
-    "bigint",
-    // A value every renderer hides (#4107). Never auto-imported: a local
-    // named `secret` is common exactly where the module is used, so the
-    // `import secret` line is the visible opt-in.
-    "secret",
-    // Cross-request state for `http.serve` handlers (ADR-0020 §4, #2699).
-    // Never auto-imported: `kv` is a common local name.
-    "kv",
-    // TOML documents read into a Value (#5124). Never auto-imported.
-    "toml",
-    // What a WebAssembly binary is (#5125). Never auto-imported.
-    "wasm",
-    // Running a WebAssembly guest (ADR-0043). Never auto-imported.
-    "wasmhost",
-    "int8", "int16", "int32", "int64",
-    "uint8", "uint16", "uint32", "uint64",
-    "float32", "float64",
-    // The v1 primitive floor (raw memory + fd_write); v1 maps `prim.*` to MIR ops.
-    "prim",
-];
+/// The module tables, generated from each module's own `// @module(...)` line
+/// in `stdlib/<module>.almd` (#5148; the keys are in
+/// `crates/almide-types/buildscript/modules.rs`). A module is added by adding
+/// its source:
+///
+/// - `BUNDLED_MODULES` every module, each embedded in the compiler binary;
+/// - `STDLIB_MODULES` those but the ones declared `registry = "bundled"`;
+/// - `bundled_source` a module's embedded source. It lives here (not in
+///   `almide-frontend::stdlib`) so that every consumer (type checker, codegen
+///   passes, tooling) reaches it without gaining a dep on the frontend crate.
+///   `almide-frontend::bundled_sigs` (FnSig extraction) and
+///   `almide-codegen::pass_stdlib_lowering` (`@inline_rust` templates) feed
+///   the same source into `almide_syntax::parse_cached`, so a single parse per
+///   source pointer backs both and the two cannot drift.
+pub use crate::modules::{bundled_source, BUNDLED_MODULES, HOST_CALL_MODULES, MODULE_CRATES, MODULE_DESCRIPTIONS, MODULE_EFFECTS, PURE_MODULES, STDLIB_MODULES};
 
 /// Tier-1 modules every file can reach without writing an `import`: the seed
 /// of `almide-frontend::import_table::ImportTable::new`. Held here, beside
@@ -356,124 +309,6 @@ pub fn is_bundled_module(name: &str) -> bool {
 /// Check if a module name is any kind of stdlib (hardcoded or bundled).
 pub fn is_any_stdlib(name: &str) -> bool {
     is_stdlib_module(name) || is_bundled_module(name)
-}
-
-/// Return the embedded source text of a bundled stdlib module.
-///
-/// The source strings live here (not in `almide-frontend::stdlib`) so
-/// that every consumer — type checker, codegen passes, tooling — can
-/// reach them without gaining a dep on the frontend crate.
-///
-/// Both downstream consumers (`almide-frontend::bundled_sigs` for
-/// FnSig extraction, `almide-codegen::pass_stdlib_lowering` for
-/// `@inline_rust` template extraction) feed the returned source into
-/// `almide_syntax::parse_cached`, a process-wide AST cache. A single
-/// parse per source pointer backs both views, so the FnSig table the
-/// type checker queries and the templates codegen emits cannot drift
-/// out of step as bundled `.almd` modules evolve.
-pub fn bundled_source(name: &str) -> Option<&'static str> {
-    bundled_source_core(name)
-        .or_else(|| bundled_source_collections(name))
-        .or_else(|| bundled_source_io(name))
-        .or_else(|| bundled_source_sized_numeric(name))
-}
-
-fn bundled_source_core(name: &str) -> Option<&'static str> {
-    match name {
-        "args" => Some(crate::embedded::SRC_ARGS),
-        "path" => Some(crate::embedded::SRC_PATH),
-        "list" => Some(crate::embedded::SRC_LIST),
-        "int" => Some(crate::embedded::SRC_INT),
-        "base64" => Some(crate::embedded::SRC_BASE64),
-        "hex" => Some(crate::embedded::SRC_HEX),
-        "url" => Some(crate::embedded::SRC_URL),
-        "hash" => Some(crate::embedded::SRC_HASH),
-        "float" => Some(crate::embedded::SRC_FLOAT),
-        "bool" => Some(crate::embedded::SRC_BOOL),
-        "bytes" => Some(crate::embedded::SRC_BYTES),
-        "value" => Some(crate::embedded::SRC_VALUE),
-        "secret" => Some(crate::embedded::SRC_SECRET),
-        _ => None,
-    }
-}
-
-fn bundled_source_collections(name: &str) -> Option<&'static str> {
-    match name {
-        "option" => Some(crate::embedded::SRC_OPTION),
-        "result" => Some(crate::embedded::SRC_RESULT),
-        "map" => Some(crate::embedded::SRC_MAP),
-        "set" => Some(crate::embedded::SRC_SET),
-        "deque" => Some(crate::embedded::SRC_DEQUE),
-        "heap" => Some(crate::embedded::SRC_HEAP),
-        "string" => Some(crate::embedded::SRC_STRING),
-        "env" => Some(crate::embedded::SRC_ENV),
-        "io" => Some(crate::embedded::SRC_IO),
-        "random" => Some(crate::embedded::SRC_RANDOM),
-        "regex" => Some(crate::embedded::SRC_REGEX),
-        "testing" => Some(crate::embedded::SRC_TESTING),
-        _ => None,
-    }
-}
-
-fn bundled_source_io(name: &str) -> Option<&'static str> {
-    match name {
-        "process" => Some(crate::embedded::SRC_PROCESS),
-        "fs" => Some(crate::embedded::SRC_FS),
-        "http" => Some(crate::embedded::SRC_HTTP),
-        "html" => Some(crate::embedded::SRC_HTML),
-        "json" => Some(crate::embedded::SRC_JSON),
-        "toml" => Some(crate::embedded::SRC_TOML),
-        "wasm" => Some(crate::embedded::SRC_WASM),
-        "matrix" => Some(crate::embedded::SRC_MATRIX),
-        "math" => Some(crate::embedded::SRC_MATH),
-        "datetime" => Some(crate::embedded::SRC_DATETIME),
-        _ => None,
-    }
-}
-
-fn bundled_source_sized_numeric(name: &str) -> Option<&'static str> {
-    match name {
-        "int8" => Some(crate::embedded::SRC_INT8),
-        "int16" => Some(crate::embedded::SRC_INT16),
-        "int32" => Some(crate::embedded::SRC_INT32),
-        "int64" => Some(crate::embedded::SRC_INT64),
-        "uint8" => Some(crate::embedded::SRC_UINT8),
-        "uint16" => Some(crate::embedded::SRC_UINT16),
-        "uint32" => Some(crate::embedded::SRC_UINT32),
-        "uint64" => Some(crate::embedded::SRC_UINT64),
-        "float32" => Some(crate::embedded::SRC_FLOAT32),
-        "float64" => Some(crate::embedded::SRC_FLOAT64),
-        "net" => Some(crate::embedded::SRC_NET),
-        "zlib" => Some(crate::embedded::SRC_ZLIB),
-        "ffi" => Some(crate::embedded::SRC_FFI),
-        "unix" => Some(crate::embedded::SRC_UNIX),
-        "uuid" => Some(crate::embedded::SRC_UUID),
-        "bigint" => Some(crate::embedded::SRC_BIGINT),
-        "kv" => Some(crate::embedded::SRC_KV),
-        "wasmhost" => Some(crate::embedded::SRC_WASMHOST),
-        // The v1 primitive floor (raw memory + fd_write). v1 maps `prim.*` to MIR
-        // primitive ops by module name; the @intrinsic symbols are v0 placeholders.
-        "prim" => Some(crate::embedded::SRC_PRIM),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod bundled_source_coverage {
-    /// Every declared bundled module must actually carry a source. `html` sat in
-    /// `BUNDLED_MODULES` with no `bundled_source` arm, so `almide compile html`
-    /// reported "no bundled source wired in stdlib_info" for a module the binary
-    /// was otherwise treating as bundled (#863). The two lists are hand-written
-    /// and in different functions, so nothing but this test keeps them in step.
-    #[test]
-    fn every_bundled_module_has_a_source() {
-        let missing: Vec<&str> = super::BUNDLED_MODULES
-            .iter()
-            .copied()
-            .filter(|m| super::bundled_source(m).is_none())
-            .collect();
-        assert!(missing.is_empty(), "BUNDLED_MODULES with no bundled_source arm: {missing:?}");
-    }
 }
 
 /// Resolve a method name to its stdlib module (for UFCS / dot syntax).
@@ -860,7 +695,12 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_output_bytes"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_spawn_detached"));
         assert!(super::is_ordered_stdlib_fn("fs", "append_text_synced"));
-        assert_eq!(t.len(), 70, "{t:?}");
+        // The workload, a mount and the network are the system's own state (ADR-0044).
+        for f in ["start_workload", "wait_workload", "power_off", "mount", "interface_up", "add_address", "set_default_route"] {
+            assert!(super::is_ordered_stdlib_fn("linux", f), "linux.{f}");
+        }
+        assert!(!super::is_ordered_stdlib_fn("linux", "since_boot_ns"));
+        assert_eq!(t.len(), 81, "{t:?}");
     }
 
     #[test]

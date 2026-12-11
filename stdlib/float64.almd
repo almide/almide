@@ -1,3 +1,4 @@
+// @module(description = "64-bit floating-point conversions", effects = "pure")
 /// Nearest Float32; overflow becomes infinity.
 fn __raw_to_float32(x: Float64) -> Float32 = float.__raw_to_float32(float.__from_float64(x))
 

@@ -16,6 +16,8 @@ local fn component() -> String = "0061736d0d000100" + "012a" + core_module() + "
 
 local fn read(text: String) -> Result[WasmSurface, String] = wasm.surface(hex.decode(text) ?? bytes.new())
 
+local fn kind_of(text: String) -> Result[String, String] = read(text) |> result.map((s) => s.kind)
+
 local fn refused(text: String) -> Bool = match read(text) {
   ok(_) => false,
   err(_) => true,
@@ -36,10 +38,12 @@ test "a core module: its imports as module.name, its exports, its memories" {
 }
 
 test "an empty module has nothing" {
-  assert_eq(
-    read("0061736d01000000"),
-    ok(WasmSurface { kind: "module", imports: [], exports: [], memories: [] }),
-  )
+  let s = read("0061736d01000000")!
+  assert_eq(s.kind, "module")
+  assert_eq(s.imports, [])
+  assert_eq(s.exports, [])
+  assert_eq(list.len(s.memories), 0)
+  assert_eq(list.len(s.customs), 0)
 }
 
 test "a 64-bit memory with no greatest size" {
@@ -57,24 +61,46 @@ test "a component: its own imports and exports, and the memories of the modules 
   assert_eq(list.len(s.memories), 2)
 }
 
-test "custom sections are passed over anywhere, and so is a section this reader does not know" {
+test "custom sections may come anywhere, and a section this reader does not know is passed over" {
   let custom = "0003017807"
   assert_eq(
     read("0061736d01000000" + custom + "070501016d0200" + custom) |> result.map((s) => s.exports),
     ok(["m"]),
   )
-  assert_eq(read("0061736d01000000" + "0e00") |> result.map((s) => s.kind), ok("module"))
+  assert_eq(kind_of("0061736d01000000" + "0e00"), ok("module"))
   assert(refused("0061736d01000000" + "8000"))
+}
+
+test "the outer custom sections, by name and contents, in the order they come" {
+  let tagged = "0003017807"
+  let empty = "00020179"
+  let s = read("0061736d01000000" + tagged + "070501016d0200" + empty + tagged)!
+  assert_eq(
+    s.customs |> list.map(((name, contents)) => (name, hex.encode(contents))),
+    [("x", "07"), ("y", ""), ("x", "07")],
+  )
+}
+
+test "a component gives its own custom sections, not those of a module inside it" {
+  let inner = "0061736d01000000" + "0003017807"
+  let s = read("0061736d0d000100" + "010d" + inner + "0003017a01")!
+  assert_eq(s.customs |> list.map(((name, _)) => name), ["z"])
+}
+
+test "a custom section whose name is not UTF-8, or runs past it, is refused" {
+  assert(refused("0061736d01000000" + "000201ff"))
+  assert(refused("0061736d01000000" + "00020578"))
+  assert(refused("0061736d01000000" + "0000"))
 }
 
 test "what is not a WebAssembly binary is refused, with the byte" {
   assert(refused(""))
   assert(refused("006173"))
   assert_eq(
-    read("0102030405060708"),
+    kind_of("0102030405060708"),
     err("wasm: not WebAssembly: missing the \\0asm header at byte 0"),
   )
-  assert_eq(read("0061736d02000000"), err("wasm: an unknown version 2 of layer 0 at byte 4"))
+  assert_eq(kind_of("0061736d02000000"), err("wasm: an unknown version 2 of layer 0 at byte 4"))
 }
 
 test "a binary cut short anywhere is refused" {
@@ -87,7 +113,7 @@ test "a binary cut short anywhere is refused" {
 
 test "a core module's sections come in order, each once" {
   assert_eq(
-    read("0061736d01000000" + "050100" + "010100"),
+    kind_of("0061736d01000000" + "050100" + "010100"),
     err("wasm: section 1 out of order at byte 11"),
   )
   assert(refused("0061736d01000000" + "010100" + "010100"))

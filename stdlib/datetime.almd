@@ -1,3 +1,6 @@
+// @module(description = "date and time operations", effects = "effect fns Time")
+// The clock: `datetime.now` / `monotonic_ns`; the calendar math is pure.
+//
 // datetime — bundled-Almide stdlib module.
 //
 // Fully `@intrinsic`-backed. `runtime/rs/src/datetime.rs` carries the

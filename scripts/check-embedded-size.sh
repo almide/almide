@@ -10,7 +10,8 @@ SOURCE_FLOOR=250
 
 sources() {
   {
-    grep -rho --exclude-dir=generated 'SRC_[A-Z0-9_]*' crates/almide-types/src/ \
+    { grep -rho --exclude-dir=generated 'SRC_[A-Z0-9_]*' crates/almide-types/src/
+      grep -ho 'SRC_[A-Z0-9_]*' crates/almide-types/src/generated/modules.rs; } \
       | sed 's/^SRC_//' | tr 'A-Z' 'a-z' | sed 's|^|stdlib/|; s|$|.almd|'
     grep -rho 'include_str!("[^"]*stdlib/[^"]*\.almd")' crates/ \
       | sed 's|.*stdlib/|stdlib/|; s|")$||'

@@ -1,3 +1,5 @@
+// @module(description = "string manipulation", effects = "pure")
+//
 // string — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 4a).
 //
 // Migrated mechanically from `stdlib/defs/string.toml` (45 fns). All

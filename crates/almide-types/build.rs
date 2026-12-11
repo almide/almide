@@ -85,6 +85,7 @@ fn main() {
     reuse::generate(&root, &files, &manifest.join("src/generated/reuse.rs"));
     implements::generate(&root, &files, &manifest.join("src/generated/implements.rs"));
     capability_bounds::generate(&root, &files, &manifest.join("src/generated/capability_bounds.rs"));
+    modules::generate(&files, &manifest.join("src/generated/modules.rs"));
     decl_index::generate(&stripped_sources, &manifest.join("src/generated/decl_index.rs"));
 }
 
@@ -93,6 +94,9 @@ mod decl_index;
 
 #[path = "buildscript/capability_bounds.rs"]
 mod capability_bounds;
+
+#[path = "buildscript/modules.rs"]
+mod modules;
 
 #[path = "buildscript/reuse.rs"]
 mod reuse;

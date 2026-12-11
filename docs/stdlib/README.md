@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 55 stdlib modules, 1361 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 56 stdlib modules, 1369 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -36,6 +36,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [io](#io) | 12 | 0 |
 | [json](#json) | 3 | 0 |
 | [kv](#kv) | 16 | 1 |
+| [linux](#linux) | 8 | 1 |
 | [list](#list) | 74 | 0 |
 | [map](#map) | 37 | 0 |
 | [math](#math) | 27 | 0 |
@@ -939,6 +940,19 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect kv.delete_secret(s: KvSecrets, key: String) -> Unit` — Removes key; nothing happens if it is absent.
 - `effect kv.take_secret(s: KvSecrets, key: String) -> Option[Secret[String]]` — Removes key and returns the Secret it held, or none.
 - `effect kv.update_secret(s: KvSecrets, key: String, f: (Option[Secret[String]]) -> Option[Secret[String]]) -> Option[Secret[String]]` — Atomic per key, as kv.update: f gets the Secret (none if absent); its result is stored (none removes the key) and returned.
+
+## linux
+
+[linux.md](linux.md)
+
+- `effect linux.start_workload(program: String, args: List[String]) -> Int` — Starts program with args as this process's workload and returns its pid at once.
+- `effect linux.wait_workload(timeout_ms: Int) -> Option[Int]` — Passes the kept signals on to the workload and waits for every child that ends, for at most timeout_ms (0: until the workload ends).
+- `effect linux.power_off() -> Unit` — Writes every file system's data to its disk and powers the machine off.
+- `effect linux.since_boot_ns() -> Int` — Nanoseconds since the kernel started, the time it was suspended included.
+- `effect linux.mount(m: Mount) -> Unit` — Mounts m.source on the directory m.target.
+- `effect linux.interface_up(interface: String) -> Unit` — Brings the network interface up.
+- `effect linux.add_address(interface: String, address: IpAddr, prefix: Int) -> Unit` — Gives the interface the address, in a network of prefix bits (24 is the netmask 255.255.255.0).
+- `effect linux.set_default_route(interface: String, gateway: IpAddr) -> Unit` — Sends what has no route of its own through gateway, reached on the interface.
 
 ## list
 
