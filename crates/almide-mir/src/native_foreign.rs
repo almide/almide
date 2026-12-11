@@ -266,13 +266,13 @@ impl ForeignArgs {
 }
 
 fn lent(v: ValueId, ty: &Ty, k: NTy) -> Option<String> {
-    let v = var(v);
-    match ty {
-        Ty::String if k == NTy::Str => Some(format!("({v}).as_str()")),
-        Ty::Bytes if crate::render_native_rec::is_bytes(k) => Some(format!("&({v})[..]")),
-        Ty::Applied(C::List, a) if k == NTy::Vec && matches!(a[..], [Ty::Int | Ty::Int64]) => Some(format!("&({v})[..]")),
-        _ => None,
-    }
+    let whole = match ty {
+        Ty::String => k == NTy::Str,
+        Ty::Bytes => crate::render_native_rec::is_bytes(k),
+        Ty::Applied(C::List, a) => k == NTy::Vec && matches!(a[..], [Ty::Int | Ty::Int64]),
+        _ => false,
+    };
+    whole.then(|| format!("&({})[..]", var(v)))
 }
 
 /// The slots of a Region value lent to a Rust host: its block, its offset and
