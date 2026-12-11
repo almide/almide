@@ -681,6 +681,14 @@ reason-stock-p1 = "the stock wasm artifact of a server is a wasi:http handler wh
 issue = "#4997"
 
 [[unavailable]]
+fn = "http.serve_keep_alive"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "keeping a client's connection is the act of whoever owns the socket: the stock wasm artifact of a server is a wasi:http handler that sees one request at a time, and its host keeps or closes the connection by its own configuration, whatever the guest asks. The fn runs where the program is the socket host (native, the embedded host)"
+reason-stock-p1 = "the stock wasm artifact of a server is a wasi:http handler whose host owns the connections and decides how long each is kept — write `main` as one `http.serve(port, app)` call and configure the host, or run natively or with `almide run --target wasm`"
+issue = "#5139"
+
+[[unavailable]]
 fn = "process.child_pid"
 legs = ["stock-p1"]
 class = "host-capability"

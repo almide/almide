@@ -63,6 +63,7 @@ http.read_new :: UNPROBEABLE :: parameter type outside the synthesizer
 http.route :: UNPROBEABLE :: parameter type outside the synthesizer
 http.router :: UNPROBEABLE :: parameter type outside the synthesizer
 http.serve :: UNPROBEABLE :: parameter type outside the synthesizer
+http.serve_keep_alive :: UNPROBEABLE :: parameter type outside the synthesizer
 http.serve_with_limits :: UNPROBEABLE :: parameter type outside the synthesizer
 http.start :: UNPROBEABLE :: parameter type outside the synthesizer
 http.wait :: UNPROBEABLE :: parameter type outside the synthesizer

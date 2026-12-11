@@ -17107,6 +17107,13 @@ status = "uninspected"
 blocked = "#4311 moved the body to Bytes; the re-inspection on bm-1 (GCE c4-standard-8, PMU, seed 1115001, 200 programs, 2026-11-20) passes parity, alloc and diamond, and every bytes-moved series fits its order (call n, loop/tail/fold 1), but the native instruction series of the loop and fold rebinds wobble about +-0.3% run to run on one binary (loop probe k=16384: 133.38M-133.86M; the tail probe of the same binary reads 133.955M +-1K), so they fit no class within 3% and the call row reads nlogn at 1.8% (Bytes 1.967/1.977/1.981/2.061 per doubling, String 1.993/1.995/2.010/1.971; bytes moved identical for both and exactly linear, wasm exactly linear). Cause not identified: glibc malloc trimming (fixed by the #4620 mallopt prelude) and HashMap seeding (measured: at most ~5K instructions) are ruled out. Unblocked by finding the source of the native loop wobble, then a clean counted run."
 
 [[fn]]
+name = "http.serve_keep_alive"
+sig = "effect (port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit ! String"
+class = "effect"
+status = "uninspected"
+blocked = "new in #5139 (C-475). The serve harness sends one request on each connection and drives `http.serve` only; it needs the `serve_with_limits` form of #5000 and, for this row, several requests on one connection with keep_alive_ms drawn per program: #5000"
+
+[[fn]]
 name = "http.serve_limits"
 sig = "() -> ServeLimits"
 class = "pure"

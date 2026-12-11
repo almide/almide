@@ -255,6 +255,7 @@ Definition native_row_host_calls : list string :=
    "almide_http_call_cancel";
    "almide_rt_http_serve";
    "almide_rt_http___serve_with";
+   "almide_rt_http___serve_keep_alive";
    "almide_rt_io_print";
    "almide_rt_io_eprint";
    "almide_rt_io___write_stdout";

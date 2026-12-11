@@ -886,6 +886,11 @@ how = "host"
 ops = [70, 71, 72, 75]
 
 [[fn]]
+id = "http.serve_keep_alive"
+how = "host"
+ops = [70, 71, 72, 75]
+
+[[fn]]
 id = "http.serve_limits"
 how = "construction"
 evidence = "spec/stdlib/utf8_http_producers_test.almd::serve limits hold a valid host, the default and one built from invalid bytes"
