@@ -284,6 +284,13 @@ pub fn meter(func: &str) -> &'static str {
     }
 }
 
+/// Whether [`call_program`]'s loop does more than the call on each turn, that
+/// more growing with n: a site is served once, so each service listens on a
+/// fresh one first. Its judge takes the loop without the call off.
+pub fn sets_up_each_turn(func: &str) -> bool {
+    func == "wasmhost.serve"
+}
+
 /// The complexity probe: `k` calls on a size of `n` ([`meter`]). Without the
 /// call the loop does all the rest, a served site's `listen` included.
 pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {

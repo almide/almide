@@ -29,6 +29,7 @@ pub const RECIPES: &[&str] = &[
     "wasmhost.guest", "wasmhost.answers",
     "linux.start_workload", "linux.wait_workload", "linux.power_off", "linux.since_boot_ns", "linux.mount",
     "linux.interface_up", "linux.add_address", "linux.set_default_route",
+    "fs.append_text_private",
 ];
 
 /// Where the guest's message is placed in its memory: directly before the
@@ -601,6 +602,17 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A function with probes in its own module is listed here too: one that
+    /// is not is reported as not inspectable (fs.append_text_private once
+    /// was, its probes written and dispatched but never listed).
+    #[test]
+    fn every_module_probe_is_listed() {
+        let modules = [super::super::declared_wasmhost::RECIPES, super::super::declared_linux::RECIPES, super::super::declared_process::RECIPES, &["fs.append_text_private"]];
+        for func in modules.concat() {
+            assert!(RECIPES.contains(&func), "{func} has probes but is not in RECIPES");
         }
     }
 

@@ -24,7 +24,7 @@ use std::process::Command;
 
 use almide::stdlib_info::targets::{declarations_in, Targets, Wasm};
 
-use super::{build, judge, legs, run_artifact, run_diamond, toml_str, Ctx, Leg};
+use super::{build, judge, judge_less_setup, legs, run_artifact, run_diamond, toml_str, Ctx, Leg};
 use crate::generator::declared_gen as gen;
 use crate::generator::identity::expected_from_source;
 
@@ -129,6 +129,9 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
 
 fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| (gen::call_program(name, m, k, true), gen::call_program(name, m, k, false));
+    // A probe whose loop sets up more than the call on each turn has that
+    // set-up's marginal taken off (`judge_less_setup`).
+    let judge = if crate::generator::declared_wasmhost::sets_up_each_turn(name) { judge_less_setup } else { judge };
     marked(ctx.targets, judge(ctx, if crate::generator::declared_wasmhost::RECIPES.contains(&name) { crate::generator::declared_wasmhost::meter(name) } else if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else if name.starts_with("linux.") { "call(no size, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
 }
 
