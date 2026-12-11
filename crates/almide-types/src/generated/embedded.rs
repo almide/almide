@@ -10786,6 +10786,7 @@ local effect fn __serve_with(port: Int, handler: HttpHandler, max_in_flight: Int
 @instance_closed(handler)
 @spread_record(limits, "__serve_keep_alive")
 @category("Net.listen")
+@targets(native, embedded)
 effect fn serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit = http.__serve_keep_alive(
   port,
   handler,
