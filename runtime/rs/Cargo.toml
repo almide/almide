@@ -31,3 +31,4 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 sha2 = "0.10"
+rustix = { version = "1", features = ["process"] }
