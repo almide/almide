@@ -122,7 +122,9 @@ fn records_inner(
     let heap_params = super::bounds::take_heaps();
     let (rc_frames, rc_releases, rc_arms, rc_routines, rc_window_ids, rc_helpers, rc_layouts) = super::rc::take(pass);
     let init_anchors = super::init::take_anchors();
+    let init_sites = init_anchors.clone();
     let super::anchor::Sealed { sealed: seals, remaps, renames, names: body_names } = super::anchor::take_all();
+    let init_renames = renames.clone();
     let decls = super::decls::take_for(emitted).ok_or("no declaration table for the shipped module")?;
 
     let mut records = Vec::new();
@@ -244,6 +246,7 @@ fn records_inner(
     let b = bounds.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
     records.push(Record { property: "bounds", function: "(program)".into(), bytes: b });
     let i = init.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
+    let i = crate::used_locals::rename_init(&i, &pick(init_sites), &init_renames);
     records.push(Record { property: "init", function: "(program)".into(), bytes: i });
     let fw = fields.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
     records.push(Record { property: "fields", function: "(program)".into(), bytes: fw });

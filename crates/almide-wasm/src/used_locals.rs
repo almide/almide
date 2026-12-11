@@ -81,6 +81,30 @@ fn local_of(op: &Operator<'_>) -> Option<u32> {
     }
 }
 
+pub(crate) fn rename_init(sites: &str, anchors: &str, renames: &HashMap<u64, HashMap<u32, u32>>) -> String {
+    let places: Vec<&str> = anchors.split(';').collect();
+    sites
+        .split(';')
+        .enumerate()
+        .map(|(n, site)| {
+            let serial = places
+                .get(n)
+                .and_then(|a| a.split_whitespace().next())
+                .and_then(|a| a.split_once('@'))
+                .and_then(|(k, _)| k.parse::<u64>().ok());
+            let Some(map) = serial.and_then(|k| renames.get(&k)) else { return site.to_string() };
+            site.split(' ')
+                .map(|t| match (t.chars().next(), t.get(1..).and_then(|v| v.parse::<u32>().ok())) {
+                    (Some(c @ ('v' | 'f')), Some(l)) => format!("{c}{}", map.get(&l).copied().unwrap_or(l)),
+                    _ => t.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +135,14 @@ mod tests {
         f.instructions().i32_const(1).local_set(0).end();
         let before = f.clone().into_raw_body();
         assert_eq!(declare_used(f, 0).into_raw_body(), before);
+    }
+
+    #[test]
+    fn a_fill_site_names_its_locals_by_their_new_numbers() {
+        let renames = HashMap::from([(7, HashMap::from([(40, 3), (41, 4)]))]);
+        let sites = "h12 w8 n2 r0 s0 s1;h12 w8 v40 r0 f40 t8;h12 w8 v41 r0 f41 t8";
+        let anchors = "7@10 7@20 7@30;7@40 7@50;-";
+        assert_eq!(rename_init(sites, anchors, &renames), "h12 w8 n2 r0 s0 s1;h12 w8 v3 r0 f3 t8;h12 w8 v41 r0 f41 t8");
     }
 
     #[test]
