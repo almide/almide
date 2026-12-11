@@ -56,6 +56,9 @@ fn tag(leg: Leg) -> &'static str {
 
 /// A verdict from a judge, marked with the declaration it was measured on.
 fn marked(t: Targets, v: Result<String, String>) -> String {
+    if t.is_all() {
+        return v.map_or_else(|s| format!("FAIL: {s}"), |s| format!("PASS: {s}"));
+    }
     match v {
         Ok(s) => format!("PASS (targets: {}): {s}", t.spelling()),
         Err(s) => format!("FAIL (targets: {}): {s}", t.spelling()),
@@ -126,7 +129,7 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
 
 fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| (gen::call_program(name, m, k, true), gen::call_program(name, m, k, false));
-    marked(ctx.targets, judge(ctx, if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
+    marked(ctx.targets, judge(ctx, if crate::generator::declared_wasmhost::RECIPES.contains(&name) { crate::generator::declared_wasmhost::meter(name) } else if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
 }
 
 fn diamond(ctx: &Ctx, name: &str) -> String {

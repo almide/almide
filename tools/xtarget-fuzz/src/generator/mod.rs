@@ -23,6 +23,7 @@ pub mod composition;
 pub mod declared_gen;
 mod declared_process;
 mod declared_http;
+pub mod declared_wasmhost;
 mod denylist;
 pub mod identity;
 pub mod inspect_gen;

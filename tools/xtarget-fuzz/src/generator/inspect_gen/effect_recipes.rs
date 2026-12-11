@@ -355,6 +355,10 @@ pub fn max_k(func: &str, effect: bool) -> Option<u64> {
         {
             Some(64)
         }
+        // A listener held per call (#5138); a service is a child, a request
+        // and a signal too, some tens of milliseconds each.
+        Some(("wasmhost", "listen")) => Some(64),
+        Some(("wasmhost", "serve")) => Some(16),
         // A stream (or a child) per call.
         Some(("io", "close")) => Some(64),
         // A reader's Fd conformer is a connection of its own per call.

@@ -110,8 +110,9 @@ pub fn cmd_inspect(args: &[String]) {
     // ruling 2026-12-09) is inspected on exactly its declared legs, before
     // the catalogue.
     let declared = declared::declared_targets(&repo, &name);
-    if !declared.is_all() {
+    if !declared.is_all() || crate::generator::declared_wasmhost::EVERYWHERE.contains(&name.as_str()) {
         ctx.targets = declared;
+        ctx.max_k = crate::generator::inspect_max_k(&name, true).unwrap_or(MAX_K);
         return declared::inspect(&mut ctx, &name, args);
     }
     let engine = Engine::with_family(&repo, Family::Synthesis);
