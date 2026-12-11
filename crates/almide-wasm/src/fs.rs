@@ -36,6 +36,8 @@ const OP_APPEND: i32 = 16;
 // fs.append_bytes (#4382): op 16's true append, carrying the Bytes payload
 // raw under its own number so an error names `fs.append_bytes`.
 const OP_APPEND_BYTES: i32 = crate::host_ops::nth(crate::host_ops::FS_APPEND_BYTES, 0);
+// fs.append_text_synced (#5132): op 16's append, then fd_datasync.
+const OP_APPEND_SYNCED: i32 = crate::host_ops::nth(crate::host_ops::FS_APPEND_SYNCED, 0);
 // #2090 — `fold_lines` / `for_each_line` are implemented on this leg as
 // read_lines + a walk, so they used to hand the host OP_READ_LINES. That was
 // invisible while every failure printed errno alone; once the message names the
@@ -72,6 +74,10 @@ impl Emitter<'_> {
             }
             ("append_text", [p, c]) => {
                 self.fs_call_str2(p, c, OP_APPEND)?;
+                self.fs_result_unit()?
+            }
+            ("append_text_synced", [p, c]) => {
+                self.fs_call_str2(p, c, OP_APPEND_SYNCED)?;
                 self.fs_result_unit()?
             }
             ("write_bytes", [p, bs]) => {

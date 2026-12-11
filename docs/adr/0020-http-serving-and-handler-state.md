@@ -691,6 +691,15 @@ its handler has ended, so the handlers running never outnumber
 `max_in_flight`. A stock wasm build of a program that calls
 `serve_with_limits` is refused; the export host's limits stay the host's.
 
+**Status (2026-12-10, #5139).** Natively a worker now does the whole of one
+connection: it accepts it, reads the request, runs its handler, writes the
+answer and closes (`HttpServerDesk` in the shared core). A worker that was the
+last one accepting starts another, up to `max_in_flight`. The thread that
+called `serve` holds the clock: at `request_timeout_ms` it answers `503` for a
+handler still running, and the connection's slot stays taken until that
+handler has ended. No answer, limit or connection rule changed. The embedded
+lane, and a serve fn called as a value, keep the pool of reading threads.
+
 **The listening address (#2826, #2829).** `http.serve` keeps binding
 `0.0.0.0:<port>`. C-367 states that address, and a server deployed in a
 container or on a VM is reached from outside its host. A silent switch to

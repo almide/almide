@@ -107,8 +107,9 @@ pub(crate) const OP_HTTP_SERVE_RUN: i32 = 75;
 /// Every other host answers 0.
 pub(crate) const OP_EXIT_MARK: i32 = 76;
 /// fs.stat / fs.glob (#1423 stage 4): the two metadata surfaces the
-/// structural leg had no arm for. 38 answers the four FileStat fields as
-/// a 32-byte LE buffer (size, is_dir, is_file, modified — each an i64);
+/// structural leg had no arm for. 38 answers the eight FileStat fields as
+/// a 64-byte LE buffer (size, is_dir, is_file, modified, device, inode,
+/// modified_ns, changed_ns — each an i64, #5133);
 /// 39 answers the sorted match list as frames, the walk/list_dir shape.
 /// The embedded host runs the native runtime's own algorithm for both
 /// (runtime/rs/src/fs.rs stat / segment-wise glob, C-137 / C-228).
@@ -341,9 +342,8 @@ impl Emitter<'_> {
             return unsup("fs-stat-type:not-a-record");
         };
         let slot = |name: &str| def.fields.iter().find(|f| f.name == name).map(|f| (f.ty, f.offset));
-        let (Some(f_size), Some(f_dir), Some(f_file), Some(f_mod)) =
-            (slot("size"), slot("is_dir"), slot("is_file"), slot("modified"))
-        else {
+        let names = ["size", "is_dir", "is_file", "modified", "device", "inode", "modified_ns", "changed_ns"];
+        let Some(slots) = names.iter().map(|n| slot(n)).collect::<Option<Vec<_>>>() else {
             return unsup("fs-stat-type:fields");
         };
         let hret = self.hold_i64()?;
@@ -367,12 +367,12 @@ impl Emitter<'_> {
             i.local_get(hr).local_get(hb).i32_store(slot_memarg(almide_layout::SUM_FIELD));
             i.local_get(hr);
             i.else_();
-            // ok: pull the 32 LE bytes into scratch, build the record
-            i.i32_const(32).call(F_ALLOC).local_set(hb);
+            // ok: pull the 64 LE bytes into scratch, build the record
+            i.i32_const(64).call(F_ALLOC).local_set(hb);
             i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add().call(F_HOST_READ);
             i.i32_const(def.size as i32).call(F_ALLOC).local_set(hr);
         }
-        for (k, (fty, off)) in [f_size, f_dir, f_file, f_mod].into_iter().enumerate() {
+        for (k, (fty, off)) in slots.into_iter().enumerate() {
             self.f.instructions().local_get(hr).local_get(hb).i64_load(slot_memarg(k as u32 * 8));
             match fty {
                 INT => {}
@@ -385,7 +385,7 @@ impl Emitter<'_> {
         }
         {
             let mut i = self.f.instructions();
-            // #3677: the 32-byte stat scratch is read out; it goes before
+            // #3677: the 64-byte stat scratch is read out; it goes before
             // its hold is reused for the Result block.
             i.local_get(hb).call(F_DEC_FLAT);
             let _ = i;

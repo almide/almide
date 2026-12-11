@@ -241,7 +241,7 @@ from `almide-mir` was deleted by #2761.
   `proofs/structural-wall.sh`. This is not a proof of semantic correctness
   or whole-artifact memory safety: coverage and recording assumptions remain.
   See [proven vs trusted](./contracts/proven-vs-trusted.md) and the
-  [memory-safety gap table](./design/MEMORY-SAFETY.md#the-gap-table-2026-10-24-4011).
+  [memory-safety gap table](./design/MEMORY-SAFETY.md#the-gap-table-2026-11-30-4011).
 - Stdlib calls are *self-hosted*: implementations from `stdlib/*.almd` are
   compiled along with user code. New self-hosted bodies declare
   `@implements("module.fn")`; the build generates

@@ -40,7 +40,8 @@ pub(super) fn requirement_call_target(ctx: &mut LowerCtx, ty: &Ty, method: &str)
     if let Some(key) = ctx.find_convention_fn(ty, method) {
         return Some(CallTarget::Named { name: key });
     }
-    let module = crate::canonicalize::protocols::declaring_module(ctx.env, name.as_str())?;
+    let env = ctx.env;
+    let module = ctx.declaring_modules.entry(*name).or_insert_with(|| crate::canonicalize::protocols::declaring_module(env, name.as_str())).clone()?;
     let key = almide_base::intern::sym(&format!("{}.{}", module, method));
     ctx.env.functions.contains_key(&key).then(|| CallTarget::Module {
         module: almide_base::intern::sym(&module),

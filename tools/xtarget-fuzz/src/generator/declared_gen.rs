@@ -23,7 +23,7 @@ use crate::rng::SplitMix64;
 
 /// The functions this module has probes for. A function declared on fewer
 /// targets that is not here is reported as not inspectable, never passed.
-pub const RECIPES: &[&str] = &["wasmhost.run", "wasmhost.run_with"];
+pub const RECIPES: &[&str] = &["wasmhost.run", "wasmhost.run_with", "process.current_exe", "process.output_bytes", "process.spawn_detached", "http.start_to"];
 
 /// Where the guest's message is placed in its memory: directly before the
 /// payload, so one iovec covers the message and the payload's first bytes.
@@ -180,6 +180,23 @@ pub fn guest_output(n: u64, fill: u8) -> Vec<u8> {
 /// A policy that refuses everything the guest could ask of the network.
 const REFUSING_POLICY: &str = "wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }";
 
+/// Whether `func` takes a policy. `wasmhost.run` takes none, and its probes
+/// bind a `Bool` where run_with's bind a policy, so they name no type that a
+/// tree without run_with lacks.
+fn takes_policy(func: &str) -> bool {
+    func == "wasmhost.run_with"
+}
+
+/// The type of the probes' policy binding.
+fn policy_ty(func: &str) -> &'static str {
+    if takes_policy(func) { "wasmhost.GuestPolicy" } else { "Bool" }
+}
+
+/// A policy that refuses everything, or `false` for a function with none.
+fn refusing(func: &str) -> &'static str {
+    if takes_policy(func) { REFUSING_POLICY } else { "false" }
+}
+
 /// The probed call on `wasm` and `command` (Almide expressions).
 fn call(func: &str, wasm: &str, command: &str, policy: &str) -> String {
     match func {
@@ -193,9 +210,15 @@ fn call(func: &str, wasm: &str, command: &str, policy: &str) -> String {
 /// (`with_call` false) the loop only counts. A run that returns err stops the
 /// probe with the inspection's error-path marker.
 pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
+    if func.starts_with("process.") {
+        return super::declared_process::call_program(func, n, k, with_call);
+    }
+    if func.starts_with("http.") {
+        return super::declared_http::call_program(func, n, k, with_call);
+    }
     let mut s = String::from("import hex\nimport wasmhost\n\neffect fn main() -> Unit = {\n");
     let _ = writeln!(s, "  let wasm = {}", guest_expr(n, b'a'));
-    let _ = writeln!(s, "  let policy = {REFUSING_POLICY}");
+    let _ = writeln!(s, "  let policy = {}", refusing(func));
     let _ = writeln!(s, "  var acc = 0\n  var i = 0\n  while i < {k} {{");
     if with_call {
         let _ = writeln!(
@@ -205,7 +228,8 @@ pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
             super::inspect_gen::ERR_PATH
         );
     }
-    s.push_str("    acc = acc + 1\n    i = i + 1\n  }\n  let _keep = bytes.len(wasm) + (if policy.sockets then 1 else 0)\n  println(\"${acc}\")\n}\n");
+    let flag = if takes_policy(func) { "policy.sockets" } else { "policy" };
+    let _ = write!(s, "    acc = acc + 1\n    i = i + 1\n  }}\n  let _keep = bytes.len(wasm) + (if {flag} then 1 else 0)\n  println(\"${{acc}}\")\n}}\n");
     s
 }
 
@@ -268,6 +292,12 @@ pub const NOT_A_MODULE: &str = "wasmhost.run: not a runnable module: failed to p
 /// drawn command, composed with a drawn shape. Returns the source, whose
 /// `// @expect` lines are the stdout it must print.
 pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
+    if func.starts_with("process.") {
+        return super::declared_process::parity_program(func, seed, index);
+    }
+    if func.starts_with("http.") {
+        return super::declared_http::parity_program(func, seed, index);
+    }
     let mut rng = SplitMix64::for_program(seed, index);
     let mut body = String::new();
     let mut expected: Vec<String> = Vec::new();
@@ -275,7 +305,8 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
         let n = *rng.pick(&[0u64, 1, 7, 8, 9, 127, 128, 300, 16383, 16384, 70000]);
         let fill = b'a' + rng.below(26) as u8;
         let (cmd, capture) = command(&mut rng);
-        let pol = policy(&mut rng);
+        let drawn = policy(&mut rng);
+        let pol = if takes_policy(func) { drawn.as_str() } else { "false" };
         let _ = writeln!(body, "  let w{c} = {}", guest_expr(n, fill));
         // Bound for both functions (the program's own `twice_len` takes it),
         // so a seed draws the same guests and commands for each.
@@ -325,7 +356,8 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
         }
     }
     let helper = format!(
-        "local effect fn twice_len(w: Bytes, p: wasmhost.GuestPolicy) -> Result[String, String] = {{\n  let a = {}!\n  let b = {}!\n  ok(\"${{bytes.len(a.stdout) + bytes.len(b.stdout)}}\")\n}}\n",
+        "local effect fn twice_len(w: Bytes, p: {}) -> Result[String, String] = {{\n  let a = {}!\n  let b = {}!\n  ok(\"${{bytes.len(a.stdout) + bytes.len(b.stdout)}}\")\n}}\n",
+        policy_ty(func),
         call(func, "w", "wasmhost.GuestCommand { capture: 64 }", "p"),
         call(func, "w", "wasmhost.GuestCommand { capture: 64 }", "p"),
     );
@@ -349,11 +381,18 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
 /// wrap its `call`, `main` calls directly and through both paths on three
 /// guests, printing each path's lines in turn.
 pub fn diamond_project(func: &str) -> Project {
+    if func.starts_with("process.") {
+        return super::declared_process::diamond_project(func);
+    }
+    if func.starts_with("http.") {
+        return super::declared_http::diamond_project(func);
+    }
     let base = format!(
-        "import wasmhost\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: wasmhost.GuestPolicy) -> Result[wasmhost.GuestRun, String] = {}\n",
+        "import wasmhost\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: {}) -> Result[wasmhost.GuestRun, String] = {}\n",
+        policy_ty(func),
         call(func, "w", "c", "p")
     );
-    let path = "import wasmhost\nimport self.base\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: wasmhost.GuestPolicy) -> Result[wasmhost.GuestRun, String] = base.call(w, c, p)\n".to_string();
+    let path = format!("import wasmhost\nimport self.base\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: {}) -> Result[wasmhost.GuestRun, String] = base.call(w, c, p)\n", policy_ty(func));
     let mut main = String::from("import hex\nimport wasmhost\nimport self.base\nimport self.left\nimport self.right\n\n");
     main.push_str(SHOW);
     main.push_str("\neffect fn main() -> Unit = {\n");
@@ -361,7 +400,7 @@ pub fn diamond_project(func: &str) -> Project {
     for (g, (n, fill)) in guests.iter().enumerate() {
         let _ = writeln!(main, "  let w{g} = {}", guest_expr(*n, *fill));
     }
-    let _ = writeln!(main, "  let p = {REFUSING_POLICY}");
+    let _ = writeln!(main, "  let p = {}", refusing(func));
     let _ = writeln!(main, "  let c = wasmhost.GuestCommand {{ capture: 64 }}");
     let direct = call(func, "w{g}", "c", "p");
     for (v, f) in [("d", None), ("l", Some("left.call")), ("r", Some("right.call"))] {
@@ -387,7 +426,13 @@ pub fn diamond_project(func: &str) -> Project {
 }
 
 /// What the diamond's main must print: each path's three lines, in turn.
-pub fn diamond_expected() -> String {
+pub fn diamond_expected(func: &str) -> String {
+    if func.starts_with("process.") {
+        return super::declared_process::diamond_expected(func);
+    }
+    if func.starts_with("http.") {
+        return super::declared_http::diamond_expected(func);
+    }
     let mut out = String::new();
     for v in ["d", "l", "r"] {
         for (n, fill) in [(0u64, b'q'), (5, b'x'), (64, b'z')] {
@@ -490,7 +535,7 @@ mod tests {
 
     #[test]
     fn a_parity_program_states_its_expected_stdout_and_is_reproducible() {
-        for func in RECIPES {
+        for func in RECIPES.iter().filter(|f| f.starts_with("wasmhost.")) {
             let p = parity_program(func, 7, 3);
             let want = super::super::identity::expected_from_source(&p).expect("expect lines");
             assert!(want.lines().count() >= 3, "{p}");
@@ -504,7 +549,7 @@ mod tests {
     /// both functions (`run` once named a policy it had not bound).
     #[test]
     fn every_name_a_case_uses_is_bound() {
-        for func in RECIPES {
+        for func in RECIPES.iter().filter(|f| f.starts_with("wasmhost.")) {
             for i in 0..60 {
                 let p = parity_program(func, 11, i);
                 for c in 0..6 {
@@ -529,6 +574,6 @@ mod tests {
         let main = &diamond_project("wasmhost.run").files[4].1;
         let (d, l, r) = (main.find("println(\"d = "), main.find("println(\"l = "), main.find("println(\"r = "));
         assert!(d < l && l < r && main.rfind("println(\"d = ") < l, "{main}");
-        assert_eq!(diamond_expected().lines().count(), 9);
+        assert_eq!(diamond_expected("wasmhost.run").lines().count(), 9);
     }
 }

@@ -38,6 +38,13 @@ struct PackageNatives {
 
 impl CrateInputs {
     /// Nothing to copy into the crate and no dependency to declare.
+    /// Whether a native module sets the program's allocator — a
+    /// `#[global_allocator]` in a `native/*.rs` shim, as a `[native-deps]`
+    /// allocator such as mimalloc is installed (#5130).
+    pub(super) fn sets_allocator(&self) -> bool {
+        self.packages.iter().flat_map(|p| p.files.iter()).any(|(_, text)| text.windows(16).any(|w| w == b"global_allocator"))
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.packages.iter().all(|p| p.files.is_empty() && p.mod_stems.is_empty()) && self.dep_native_deps.is_empty()
     }

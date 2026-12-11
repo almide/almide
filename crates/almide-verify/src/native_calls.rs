@@ -89,6 +89,7 @@ pub const NATIVE_FS_HOST_CALLS: &[&str] = &[
     "almide_rt_fs_for_each_line_effect",
     "almide_rt_fs_fold_lines_range",
     "almide_rt_fs_fold_lines_chunked",
+    "almide_rt_fs_append_synced",
 ];
 
 /// `native_unix_host_calls` (NativeCalls.v): the trusted base's named set of
@@ -127,6 +128,7 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_http_get_response",
     "almide_http_request_response",
     "almide_rt_http___call_start",
+    "almide_rt_http___start_call_to",
     "almide_http_call_poll",
     "almide_http_call_read_new",
     "almide_http_call_wait",
@@ -175,6 +177,7 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_process___os_read_new",
     "almide_rt_process___os_child_pid",
     "almide_rt_process_pid",
+    "almide_rt_process_current_exe",
     "almide_rt_random_int",
     "almide_rt_random_float",
     "almide_rt_random_choice",
@@ -183,6 +186,8 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_test_abort_site_run",
     "almide_rt_test_abort_site_selected",
     "almide_rt_uuid___v7_stamp",
+    "almide_rt_wasmhost___os_run",
+    "almide_rt_wasmhost___os_run_with",
 ];
 
 /// `hosts_ok`: every host id names a function of `native_host_calls`, the
@@ -251,8 +256,9 @@ mod tests {
         assert!(c(b"||| 29\nid"));
         assert!(c(b"||| 30 31\nid"));
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
-        assert!(c(b"||| 38 43 49\nid"));
-        assert!(c(b"||| 50 76 119\nid"));
-        assert!(!c(b"||| 120\nid"));
+        assert!(c(b"||| 38\nid"));
+        assert!(c(b"||| 39 44 50\nid"));
+        assert!(c(b"||| 51 77 124\nid"));
+        assert!(!c(b"||| 125\nid"));
     }
 }

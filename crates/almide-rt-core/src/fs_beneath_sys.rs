@@ -354,7 +354,9 @@ mod almide_fs_beneath_sys {
         };
         let dev = i32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as u64;
         let ino = at(flags::STAT_INO) as u64;
-        Ok(super::FsScopedMeta::from_mode(u32::from(mode), at(flags::STAT_SIZE_AT).max(0) as u64, modified, (dev, ino)))
+        // st_ctimespec follows st_mtimespec (#5133).
+        let changed_ns = at(flags::STAT_MTIME + 16).saturating_mul(1_000_000_000).saturating_add(at(flags::STAT_MTIME + 24));
+        Ok(super::FsScopedMeta::from_mode(u32::from(mode), at(flags::STAT_SIZE_AT).max(0) as u64, modified, (dev, ino), changed_ns))
     }
 
     /// Linux openat2(2): `rel` (segments joined by `/`) under `dir` as a

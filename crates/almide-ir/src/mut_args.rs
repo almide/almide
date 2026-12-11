@@ -56,8 +56,9 @@ pub fn stdlib_mut_positions(module: &str, func: &str) -> Option<Vec<usize>> {
         return None;
     }
     let program = almide_lang::parse_cached(almide_lang::stdlib_info::bundled_source(module)?)?;
+    let func = almide_base::intern::sym(func);
     program.decls.iter().find_map(|d| match d {
-        Decl::Fn { name, params, attrs, .. } if name.as_str() == func => {
+        Decl::Fn { name, params, attrs, .. } if *name == func => {
             let idxs = declared_mut_positions(params, attrs);
             (!idxs.is_empty()).then_some(idxs)
         }
@@ -75,10 +76,10 @@ pub fn stdlib_fn_has_almide_body(module: &str, func: &str) -> bool {
     let Some(program) = almide_lang::stdlib_info::bundled_source(module).and_then(almide_lang::parse_cached) else {
         return false;
     };
-    let base = crate::mono_base_or_self(func);
+    let base = almide_base::intern::sym(crate::mono_base_or_self(func));
     program.decls.iter().any(|d| {
         matches!(d, Decl::Fn { name, attrs, .. }
-            if name.as_str() == base && !attrs.iter().any(|a| a.name.as_str() == "intrinsic"))
+            if *name == base && !attrs.iter().any(|a| a.name.as_str() == "intrinsic"))
     })
 }
 

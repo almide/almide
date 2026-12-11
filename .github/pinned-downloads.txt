@@ -8,10 +8,10 @@
 # Bumping a version = add the new line (digest from the exact release asset:
 # `curl -fsSL -o f <url> && shasum -a 256 f`) in the same commit that changes
 # the version, and drop the old line once nothing names it.
-685466455dd42a14774a86c36c8f2e45cbb9bd6d92a850139315df60a75498a5  https://github.com/bytecodealliance/wasmtime/releases/download/v50.0.1/wasmtime-v50.0.1-x86_64-linux.tar.xz
-d737e077416d78fbfb0a008229ec27d6a0fd5a4924874b8c38b293c850cf4094  https://github.com/bytecodealliance/wasmtime/releases/download/v50.0.1/wasmtime-v50.0.1-aarch64-linux.tar.xz
-960e5216c7ebd7e9b45e6561d15821b8b801b7d54aee28c7b91921aeb30c65c8  https://github.com/bytecodealliance/wasmtime/releases/download/v50.0.1/wasmtime-v50.0.1-aarch64-macos.tar.xz
-c3646ee2de8cfcefe532e75852e1fd2728d78c3fcc43251794803a698d1c30ca  https://github.com/bytecodealliance/wasmtime/releases/download/v50.0.1/wasmtime-v50.0.1-x86_64-windows.zip
+8c811009ab8a6eb455848db88de26b4f907fda6369327eb8f836e2c1c05f48f8  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-linux.tar.xz
+84646ecd42823fb3cbec4479d0c0c629f0e99bf441a73e3bbee0366658ca729a  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-aarch64-linux.tar.xz
+6f6de2edcc20725a531ecd148e33e6ec548eb498d99aaf9040829e2c54738790  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-aarch64-macos.tar.xz
+061da7dbbe4ddba72b531e9b7b151e43dfb9136a45e1da440843937f37e2fec5  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-windows.zip
 c539d91ccab2591a7e975bcf82c82e1911b03335c80aa83d67ad25ed2ad06539  https://github.com/rustwasm/wasm-pack/releases/download/v0.13.1/wasm-pack-v0.13.1-x86_64-unknown-linux-musl.tar.gz
 32aa82416099eb12fffae9cf1a279ad201fecbd3f74826c613e32e9006b29867  https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.145/cargo-nextest-0.9.145-x86_64-unknown-linux-gnu.tar.gz
 42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz

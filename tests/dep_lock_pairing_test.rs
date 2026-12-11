@@ -405,3 +405,128 @@ fn a_package_required_through_another_is_locked_and_held_to_its_entry() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn locked_accepts_its_own_lock_whatever_order_the_manifest_names_the_dependencies_in() {
+    if !tools_available() {
+        eprintln!("skipping: almide or git not available");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("almide-locked-order-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("mkdir");
+    let host = git_host::shared();
+    let url = |name: &str| format!("https://github.com/almide/{name}-{}", std::process::id());
+    for name in ["aorder", "zorder"] {
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n");
+        host.publish(&url(name), &root.join(name), &[("almide.toml", &manifest), ("src/mod.almd", "fn word() -> String = \"x\"\n")], &["v1.0.0"]);
+    }
+    for order in [["aorder", "zorder"], ["zorder", "aorder"]] {
+        let proj = root.join(format!("proj-{}", order[0]));
+        std::fs::create_dir_all(proj.join("src")).expect("mkdir");
+        std::fs::write(proj.join("src/main.almd"), "import aorder\nimport zorder\n\neffect fn main() -> Unit = println(aorder.word() + zorder.word())\n").expect("write entry");
+        let deps: String = order.iter().map(|name| format!("{name} = {{ git = \"{}\", tag = \"v1.0.0\" }}\n", url(name))).collect();
+        std::fs::write(
+            proj.join("almide.toml"),
+            format!("[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n[permissions]\nallow = [\"IO.stdout\"]\n"),
+        )
+        .expect("write manifest");
+        let (ok, text) = run_with(&proj, &home, false);
+        assert!(ok, "{order:?}, the run that writes the lock:\n{text}");
+        let written = std::fs::read(proj.join("almide.lock")).expect("read lock");
+        let (ok, text) = run_with(&proj, &home, true);
+        assert!(ok && text.contains("xx"), "{order:?}, --locked refused the lock the compiler had just written:\n{text}");
+        assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), written, "{order:?}, --locked rewrote the lock");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_advances_a_branch_required_through_another_package_and_leaves_its_tags() {
+    if !tools_available() {
+        eprintln!("skipping: almide or git not available");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("almide-issue5203-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).expect("mkdir");
+    let host = git_host::shared();
+    let url = |name: &str| format!("https://github.com/almide/{name}-{}", std::process::id());
+    let publish = |name: &str, deps: &str, body: &str| {
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n{deps}");
+        host.publish(&url(name), &root.join(name), &[("almide.toml", &manifest), ("src/mod.almd", body)], &["v1.0.0"])
+    };
+    let floating_old = publish("floating5203", "", "fn word() -> String = \"old\"\n");
+    let tagged_old = publish("tagged5203", "", "fn word() -> String = \"tag\"\n");
+    publish(
+        "mid5203",
+        &format!(
+            "\n[dependencies]\nfloating5203 = {{ git = \"{}\" }}\ntagged5203 = {{ git = \"{}\", tag = \"v1.0.0\" }}\n",
+            url("floating5203"),
+            url("tagged5203")
+        ),
+        "import floating5203\nimport tagged5203\n\nfn word() -> String = floating5203.word() + tagged5203.word()\n",
+    );
+    let proj = root.join("proj");
+    std::fs::create_dir_all(proj.join("src")).expect("mkdir");
+    std::fs::write(proj.join("src/main.almd"), "import mid5203\n\neffect fn main() -> Unit = println(mid5203.word())\n").expect("write entry");
+    std::fs::write(
+        proj.join("almide.toml"),
+        format!(
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid5203 = {{ git = \"{}\", tag = \"v1.0.0\" }}\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
+            url("mid5203")
+        ),
+    )
+    .expect("write manifest");
+    let update = |args: &[&str]| {
+        let mut cmd = Command::new(almide_bin());
+        cmd.arg("update").args(args).current_dir(&proj).env("HOME", &home);
+        let out = host.env(&mut cmd).output().expect("spawn almide");
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let pins = || {
+        let entries = lock_entries(&proj);
+        (commit_of(&entries, "floating5203"), commit_of(&entries, "tagged5203"))
+    };
+
+    let (ok, text) = check(&proj, &home);
+    assert!(ok, "the first check:\n{text}");
+    assert_eq!(pins(), (floating_old.clone(), tagged_old.clone()));
+
+    let added = publish("added5203", "", "fn word() -> String = \"added\"\n");
+    let floating_new = publish(
+        "floating5203",
+        &format!("\n[dependencies]\nadded5203 = {{ git = \"{}\", tag = \"v1.0.0\" }}\n", url("added5203")),
+        "import added5203\n\nfn word() -> String = added5203.word()\n",
+    );
+    let tagged_new = publish("tagged5203", "", "fn word() -> String = \"retagged\"\n");
+    assert!(floating_new != floating_old && tagged_new != tagged_old);
+
+    let (ok, text) = check(&proj, &home);
+    assert!(ok, "{text}");
+    assert_eq!(pins(), (floating_old.clone(), tagged_old.clone()), "a check moved a locked package");
+
+    let (ok, text) = update(&["tagged5203"]);
+    assert!(ok && text.contains("pinned to tag"), "{text}");
+    assert_eq!(pins(), (floating_old.clone(), tagged_old.clone()), "a tag moved");
+
+    let (ok, text) = update(&["nothing5203"]);
+    assert!(!ok && text.contains("not found in almide.toml or almide.lock"), "{text}");
+
+    let before = std::fs::read(proj.join("almide.lock")).expect("read lock");
+    let (ok, text) = update(&[]);
+    assert!(ok && text.contains("floating5203"), "{text}");
+    assert_eq!(pins(), (floating_new.clone(), tagged_old.clone()), "update without a name:\n{text}");
+    assert_eq!(commit_of(&lock_entries(&proj), "added5203"), added, "the package the new head requires has no entry");
+    let (ok, text) = run_with(&proj, &home, true);
+    assert!(ok && text.contains("addedtag"), "the updated lock does not satisfy --locked:\n{text}");
+
+    std::fs::write(proj.join("almide.lock"), before).expect("restore lock");
+    let (ok, text) = update(&["floating5203"]);
+    assert!(ok, "{text}");
+    assert_eq!(pins(), (floating_new, tagged_old), "update by the name of the lock entry:\n{text}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

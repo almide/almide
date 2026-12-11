@@ -277,6 +277,7 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
 
     let mut wasm_pass = 0usize;
     let mut fallback: Vec<String> = Vec::new();
+    let mut declared_native: Vec<String> = Vec::new();
     let mut trapped: Vec<(String, String)> = Vec::new();
     // What a failing wasm run printed, for the files in `trapped`.
     let mut wasm_verdicts: std::collections::HashMap<String, super::test_output::TestOutput> = std::collections::HashMap::new();
@@ -314,8 +315,17 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
             // CompileError routes to the fallback like everything else here:
             // the native leg re-runs it and reports the diagnostics
             // authoritatively (#862), turning it into a counted FAILED.
-            WasmTestOutcome::CompileError { file, .. }
-            | WasmTestOutcome::Skip { file, .. } => fallback.push(file),
+            // A file the wasm leg refuses only because what it calls is
+            // declared off that leg (`@targets(native)`, #5149) has no wasm
+            // leg by declaration: it runs on native as every fallback does,
+            // and it is not a file that fell off the wasm leg.
+            WasmTestOutcome::CompileError { file, detail } => {
+                if refused_by_declaration(&detail) {
+                    declared_native.push(file.clone());
+                }
+                fallback.push(file)
+            }
+            WasmTestOutcome::Skip { file, .. } => fallback.push(file),
         }
     }
 
@@ -367,7 +377,7 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
     // proofs/check-wasm-fallback.sh can diff the set against its shrink-only
     // baseline. Names only under the flag — the summary line stays stable.
     if almide_base::env::flag("ALMIDE_FALLBACK_NAMES") {
-        let mut sorted = fallback.clone();
+        let mut sorted: Vec<String> = fallback.iter().filter(|f| !declared_native.contains(f)).cloned().collect();
         sorted.sort();
         for f in &sorted {
             err(&format!("FALLBACK {}", f));
@@ -589,4 +599,13 @@ pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool)
         }
         std::process::exit(NO_TESTS_EXIT);
     }
+}
+
+/// Whether every error a wasm compile gave is the declared-targets refusal
+/// (E081 with its `declares it @targets(...)` note, #5149): the file calls a
+/// function its stdlib declaration keeps off the wasm leg, and nothing else
+/// stopped it.
+pub(crate) fn refused_by_declaration(detail: &str) -> bool {
+    let errors = detail.matches("error[").count();
+    errors > 0 && errors == detail.matches("error[E081]").count() && errors == detail.matches("declares it `@targets(").count()
 }

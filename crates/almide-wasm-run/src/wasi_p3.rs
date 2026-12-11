@@ -285,7 +285,7 @@ fn fs_type(resolve: &wit_parser::Resolve, name: &str) -> anyhow::Result<wit_pars
         .ok_or_else(|| anyhow::anyhow!("wit type {name} not found in wasi:filesystem/types"))
 }
 
-fn fs_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<FsAbi> {
+fn fs_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow::Result<FsAbi> {
     use wit_parser::Type;
     let find = |name: &str| fs_type(resolve, name);
     let ec = find("error-code")?;
@@ -295,7 +295,7 @@ fn fs_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<FsAbi> {
     // map short, and every `sa.size`/`sa.align` below would then read a stale
     // entry. The offsets are what we lay the host's records out on, so the
     // failure has to travel, not be dropped.
-    sa.fill(resolve)?;
+    sa.fill(resolve, world)?;
     // result<T, error-code> payload offset = discriminant (1 byte for
     // <=255 cases) aligned up to max(align(T), align(error-code)).
     let ec_align = sa.align(&Type::Id(ec)).align_wasm32() as u64;
@@ -412,7 +412,7 @@ struct HttpAbi {
     ec_opt_str: u64,
 }
 
-fn http_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<HttpAbi> {
+fn http_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow::Result<HttpAbi> {
     use wit_parser::{Type, TypeDefKind};
     let (_, http_pkg) = resolve
         .packages
@@ -446,7 +446,7 @@ fn http_abi(resolve: &wit_parser::Resolve) -> anyhow::Result<HttpAbi> {
     let scheme = find("scheme")?;
     let ec = find("error-code")?;
     let mut sa = wit_parser::SizeAlign::default();
-    sa.fill(resolve)?;
+    sa.fill(resolve, world)?;
     let ec_align = sa.align(&Type::Id(ec)).align_wasm32() as u64;
     let TypeDefKind::Variant(ecv) = &resolve.types[ec].kind else {
         anyhow::bail!("wasi:http error-code is not a variant");
@@ -679,7 +679,7 @@ mod wit_tests {
             .expect("p3-command-http");
         // The stock serve export's world (#2659): its handler's ABI facts
         // derive from the same resolve.
-        resolve2.select_world(&[pkg2], Some("p3-service")).expect("p3-service");
-        super::serve_abi(&resolve2).expect("the serve export's ABI facts");
+        let service = resolve2.select_world(&[pkg2], Some("p3-service")).expect("p3-service");
+        super::serve_abi(&resolve2, service).expect("the serve export's ABI facts");
     }
 }
