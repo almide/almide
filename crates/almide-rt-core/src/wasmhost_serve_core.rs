@@ -264,7 +264,11 @@
         }
         drop(listener);
         let _ = stopping.send(true);
-        let _ = tokio::time::timeout(drain, async { while connections.join_next().await.is_some() {} }).await;
+        // A second signal does not wait for them.
+        tokio::select! {
+            _ = tokio::time::timeout(drain, async { while connections.join_next().await.is_some() {} }) => {}
+            _ = stop_signal() => {}
+        }
         Ok(())
     }
 
