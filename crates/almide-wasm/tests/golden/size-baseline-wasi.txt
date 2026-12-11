@@ -175,6 +175,7 @@
 3161	spec/wasm_cross/effect_assign_unwrap.almd
 3605	spec/wasm_cross/effect_branch_keeps_result.almd
 7503	spec/wasm_cross/effect_call_arg_credit.almd
+5186	spec/wasm_cross/effect_closure_from_plain_fn.almd
 12342	spec/wasm_cross/effect_dispatcher_many_arms.almd
 5075	spec/wasm_cross/effect_fn_value.almd
 17498	spec/wasm_cross/effect_fn_value_slot_family.almd

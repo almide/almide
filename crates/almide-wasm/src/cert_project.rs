@@ -31,7 +31,12 @@
 //!   the site's type that no body is recorded creating; a created closure is
 //!   instead an edge from its CREATOR (`PassDecls::creations`), so a fn that
 //!   only calls a closure argument reaches [`cap::PARAMETRIC`], not the
-//!   closure's capabilities, which its creator's bound must hold. A
+//!   closure's capabilities, which its creator's bound must hold. A plain fn
+//!   may make an `effect (..) -> T` closure without performing what it does
+//!   (#5231), so one it makes that answers the effect carrier is charged
+//!   past it: to the nearest effect fns the value goes back to, and to every
+//!   body on the way, or called from there, that calls a function value of
+//!   its type (`hand_on`). A
 //!   function's DECLARED bound comes from its source
 //!   (witness_decls.rs): a plain `fn` declares the console output (it never
 //!   reads, ADR-0022: stdin and argv readers are `effect fn`), an `effect fn` every
@@ -53,6 +58,10 @@ use wasmparser::{
 };
 
 use crate::witness::decls::{Declared, PassDecls};
+
+#[path = "cert_callgraph.rs"]
+mod callgraph;
+use callgraph::{call_graph, condensed_graph};
 
 /// The capability ids the witness speaks (STDOUT..=NET and PROC are the
 /// registry `almide_mir::Capability::id` fixes; FOREIGN extends it for the
@@ -485,7 +494,7 @@ pub fn caps_allowed(decls: &PassDecls, allow: Option<&[String]>) -> Result<(Vec<
     let m = decode(&decls.bytes)?;
     let ix = DeclIndex::new(&m, decls);
     let (declared, meter) = source_declarations(&ix, decls);
-    let callees = call_graph(&m, &ix, decls);
+    let callees = call_graph(&m, &ix, decls, &declared);
     let pure_import = |f: u32| ix.pure_import(decls, f);
     let direct: Vec<BTreeSet<u32>> = m
         .bodies
@@ -550,107 +559,6 @@ fn source_declarations(ix: &DeclIndex<'_>, decls: &PassDecls) -> Declarations {
     (declared, meter)
 }
 
-/// Every body's callees: its direct calls and the `call_indirect` targets no
-/// body is recorded creating, plus the closures it creates — a created
-/// closure is charged to its creator through that edge, not to its caller.
-fn call_graph(m: &Module, ix: &DeclIndex<'_>, decls: &PassDecls) -> Vec<BTreeSet<usize>> {
-    let mut creates: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); m.bodies.len()];
-    let mut attributed: BTreeSet<usize> = BTreeSet::new();
-    for &(owner, closure) in &decls.creations {
-        if let (Some(o), Some(c)) = (ix.defined(owner), ix.defined(closure)) {
-            creates[o].insert(c);
-            attributed.insert(c);
-        }
-    }
-    m.bodies.iter().zip(creates).map(|(b, made)| &graph_edges(m, b, &attributed) | &made).collect()
-}
-
-/// One condensed node: the members' bound intersection, direct
-/// capabilities and callee components.
-type Node = (Option<BTreeSet<u32>>, BTreeSet<u32>, BTreeSet<usize>);
-
-/// The call graph for `check_prog_cert`, one node per STRONGLY CONNECTED
-/// COMPONENT. The proof computes a node's reach by re-expanding its callees
-/// to a depth of the node count, with no memo, so a cycle with a branch in
-/// it multiplies the work at every level: the raw graph of one 79-function
-/// fixture expands to 5.6 x 10^10 terms, its condensation to 118. Members
-/// of a component reach exactly what the component reaches, so a node
-/// carries the union of its members' direct capabilities, the components
-/// its members call, and the INTERSECTION of their bounds — accepted iff
-/// the reach is within every member's bound, the per-function claim.
-fn condensed_graph(direct: &[BTreeSet<u32>], callees: &[BTreeSet<usize>], bound: &[BTreeSet<u32>]) -> String {
-    let comp = components(callees);
-    let n = comp.iter().copied().max().map_or(0, |c| c + 1);
-    let mut nodes: Vec<Node> = vec![(None, BTreeSet::new(), BTreeSet::new()); n];
-    for (j, &c) in comp.iter().enumerate() {
-        let node = &mut nodes[c];
-        node.0 = Some(match node.0.take() {
-            None => bound[j].clone(),
-            Some(b) => b.intersection(&bound[j]).copied().collect(),
-        });
-        node.1.extend(direct[j].iter().copied());
-        node.2.extend(callees[j].iter().map(|&k| comp[k]).filter(|&k| k != c));
-    }
-    nodes
-        .iter()
-        .map(|(b, d, cs)| {
-            let b = b.as_ref().map(|b| ids(b.iter().copied())).unwrap_or_default();
-            format!("{b}|{}|{}", ids(d.iter().copied()), ids(cs.iter().map(|&c| c as u32)))
-        })
-        .collect::<Vec<_>>()
-        .join(";")
-}
-
-/// Each function's strongly connected component (Tarjan, iterative — a
-/// module's call chains are deeper than a comfortable recursion).
-fn components(callees: &[BTreeSet<usize>]) -> Vec<usize> {
-    let n = callees.len();
-    let (mut index, mut low, mut comp) = (vec![usize::MAX; n], vec![0usize; n], vec![usize::MAX; n]);
-    let (mut on_stack, mut stack, mut next, mut count) = (vec![false; n], Vec::new(), 0usize, 0usize);
-    for root in 0..n {
-        if index[root] != usize::MAX {
-            continue;
-        }
-        let mut work: Vec<(usize, Vec<usize>)> = vec![(root, callees[root].iter().copied().collect())];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some((v, pending)) = work.last_mut() {
-            let v = *v;
-            if let Some(w) = pending.pop() {
-                if index[w] == usize::MAX {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    work.push((w, callees[w].iter().copied().collect()));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-                continue;
-            }
-            work.pop();
-            if let Some((parent, _)) = work.last() {
-                low[*parent] = low[*parent].min(low[v]);
-            }
-            if low[v] == index[v] {
-                while let Some(w) = stack.pop() {
-                    on_stack[w] = false;
-                    comp[w] = count;
-                    if w == v {
-                        break;
-                    }
-                }
-                count += 1;
-            }
-        }
-    }
-    comp
-}
-
 /// The host capabilities one body calls directly. The first `meter_reads`
 /// meter-clock reads (op [`OP_METER_CLOCK`], monotonic since #3781) are the fuel meter's deadline test,
 /// which the declaration table charges to the region opener, not this frame
@@ -693,28 +601,6 @@ fn direct_caps(m: &Module, b: &Body, meter_reads: u32, pure_import: &dyn Fn(u32)
 
 /// The fuel meter's clock read (`fs_meta.rs` `OP_METER_CLOCK`).
 const OP_METER_CLOCK: i32 = crate::fs_meta::OP_METER_CLOCK;
-
-/// The defined functions one body can transfer control to (positions in
-/// the defined-function list).
-fn graph_edges(m: &Module, b: &Body, attributed: &BTreeSet<usize>) -> BTreeSet<usize> {
-    let n_imports = m.imports.len() as u32;
-    let mut out: BTreeSet<usize> = b.funcs.iter().filter_map(|&f| f.checked_sub(n_imports)).map(|j| j as usize).collect();
-    let ty_of = |t: u32| m.types.get(t as usize).cloned().flatten();
-    for &t in &b.indirect {
-        let want = ty_of(t);
-        for &f in &m.elem_funcs {
-            let Some(j) = f.checked_sub(n_imports) else { continue };
-            if attributed.contains(&(j as usize)) {
-                continue;
-            }
-            let ft = m.func_types.get(j as usize).and_then(|&ti| ty_of(ti));
-            if ft.is_some() && ft == want {
-                out.insert(j as usize);
-            }
-        }
-    }
-    out
-}
 
 /// Each function's declared bound: its source declaration when it has one,
 /// else the least set covering its direct capabilities and its callees'

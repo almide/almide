@@ -73,6 +73,11 @@ pub struct PassDecls {
     /// capability witness charges a closure's reach to its creator, not to a
     /// fn that only calls it as an argument (cert_project.rs).
     pub creations: Vec<(u32, u32)>,
+    /// The closures of `creations` whose type answers `Result[_, String]`, as
+    /// an `effect (..) -> T` slot does once lowered (the frontend's
+    /// `norm_effect_fn`): the ones a plain fn may make without being charged
+    /// with what they do (cert_project.rs).
+    pub carrier_closures: Vec<u32>,
     /// The pass's finished module (post-declare, pre-`to_wasi`).
     pub bytes: Vec<u8>,
     /// The same module BEFORE the `imports::declare` post-pass, when it
@@ -290,6 +295,49 @@ effect fn main() -> Unit = {
             let w = &flat.iter().find(|(n, _)| n == plain).expect("the re-declared fn's witness").1;
             assert!(!accepts(almide_verify::Property::Caps, w), "{plain} declared plain must be refused: {w:?}");
             assert!(!accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
+        }
+    }
+
+    /// #5231: only an effect fn calls an effect closure, so a plain fn that
+    /// makes one is accepted, and the read is charged to the effect fn it
+    /// goes back to, through the plain `relay` between them. The controls: a
+    /// manifest without FS.read refuses that effect fn, and a plain fn that
+    /// holds the read itself is refused above.
+    #[test]
+    fn an_effect_closure_a_plain_fn_makes_is_charged_to_the_effect_fn_that_holds_it() {
+        let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+        let src = "import fs\n\ntype Reader = { read: effect (String) -> String }\n\nfn reader() -> Reader = Reader { read: (p) => fs.read_text(p)! }\n\nfn relay() -> Reader = reader()\n\neffect fn main() -> Unit = {\n  let r = relay()\n  println(r.read(\"x\")!)\n}\n";
+        let (_, d) = emit_recorded("effect_closure.almd", src);
+        assert!(!d.carrier_closures.is_empty(), "the lambda is recorded as a carrier closure: {:?}", d.creations);
+        let (flat, graph) = cert_project::caps(&d).expect("caps");
+        for f in ["reader", "relay"] {
+            assert!(!reach_of(&flat, f).contains(&cap::FS_READ), "{f} performs nothing: {flat:?}");
+        }
+        assert!(reach_of(&flat, "main").contains(&cap::FS_READ), "main holds the closure: {flat:?}");
+        assert!(flat.iter().all(|(_, w)| accepts(almide_verify::Property::Caps, w)), "{flat:?}");
+        assert!(accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
+        let (flat, graph) = cert_project::caps_allowed(&d, Some(&["IO.stdout".to_string()])).expect("caps");
+        let main = &flat.iter().find(|(n, _)| n == "main").expect("main's witness").1;
+        assert!(!accepts(almide_verify::Property::Caps, main), "a manifest without FS.read refuses main: {main}");
+        assert!(!accepts(almide_verify::Property::CapsTransitive, &graph), "{graph}");
+    }
+
+    /// The checker keeps a plain fn from calling an effect closure (E005,
+    /// E006); the certificate does not take its word for it. `lau` makes one
+    /// through `reader` and calls it, itself or through `use_it`, and is
+    /// refused once its declaration is forged plain.
+    #[test]
+    fn a_plain_fn_that_calls_an_effect_closure_it_was_handed_is_refused() {
+        let _g = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+        for call in ["reader()(\"x\")!", "use_it(reader())!"] {
+            let src = format!("import fs\n\nfn reader() -> effect (String) -> String = (p) => fs.read_text(p)!\n\neffect fn use_it(f: effect (String) -> String) -> String = f(\"x\")!\n\neffect fn lau() -> String = {call}\n\neffect fn main() -> Unit = println(lau()!)\n");
+            let (_, mut d) = emit_recorded("effect_closure_neg.almd", &src);
+            let (_, graph) = cert_project::caps(&d).expect("caps");
+            assert!(accepts(almide_verify::Property::CapsTransitive, &graph), "the control is accepted as declared: {graph}");
+            d.fns.iter_mut().filter(|f| f.name == "lau" || f.name == "use_it").for_each(|f| f.declared = Some(Declared::Pure));
+            let (flat, graph) = cert_project::caps(&d).expect("caps");
+            assert!(reach_of(&flat, "lau").contains(&cap::FS_READ), "{call}: {flat:?}");
+            assert!(!accepts(almide_verify::Property::CapsTransitive, &graph), "{call}: {graph}");
         }
     }
 
