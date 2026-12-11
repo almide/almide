@@ -38,7 +38,9 @@ Zig can stop because the person it stops can write the hash. Here the missing re
 
 ### D1. The lock of the requiring package answers for what it requires
 
-When the root's lock has no entry for a request `(git, ref, subdir)`, the entry for the same triple in the requiring package's own `almide.lock` gives the commit and the `sum`. That commit is fetched directly, the ref is not resolved by the host, and a tree with another hash is refused before anything is written.
+When the root's lock has no entry for a request `(git, ref, subdir)`, the entry for the same triple in the requiring package's own `almide.lock` gives the `sum` the content has to have. Content with another hash is refused before the root's lock is written.
+
+The commit in that entry is not fetched on the publisher's word alone. GitHub and other hosts keep a repository and its forks in one object store and serve a fork's commit under the repository's URL. A package could name such a commit in its lock, and its own code would enter under another package's name, with that package's grants. So a tag is still resolved by the host and then compared (D2), and a branch commit is used only when it is in the branch's own history (D3).
 
 `almide.toml` does not change, in the root or in a package.
 
@@ -56,7 +58,7 @@ There is no setting that picks one side. An author who re-creates a tag in good 
 
 ### D3. For a branch, the published entry is the starting point, not a constraint
 
-A branch moves by design. On a first fetch the requiring package's entry gives the commit, the one its author built with. After that the root's entry stands, and `almide update` advances it to the remote head as it does today.
+A branch moves by design. On a first fetch the requiring package's entry gives the commit, the one its author built with, when that commit is in the history of the branch on the host. The history is read as commits only and re-hashed. When it is not there, or the host cannot send a history without files, the remote head is taken and D4 applies. After that the root's entry stands, and `almide update` advances it to the remote head as it does today.
 
 When the packages that require one branch publish different commits, none is preferred over another: the branch is resolved to its remote head and marked under D4.
 
@@ -92,7 +94,7 @@ A package with git dependencies commits `almide.lock`, with an entry and a `sum`
 | Part | Gate | Negative control |
 |---|---|---|
 | D1 | root → A → B on the local git host, an empty cache, no root lock; the host serves another tree for B's tag | the tree today accepts it |
-| D1 | an entry in A's lock for a package nobody requires is not fetched | the host's request log |
+| D1, D3 | A's lock names, for B's `main`, a commit of another branch of B: the first lock takes B's head and marks it | skipping the history check takes the foreign commit |
 | D2 | two packages whose locks give one tag two commits are refused, both named; the same with the root's lock as one side | removing the comparison lets the build through |
 | D3 | A's branch entry is one commit behind the head: the first lock takes A's commit, `almide update` takes the head | — |
 | D4 | A with no lock, with a missing entry, and with a sum-less entry: each resolves, is named in the output, is marked in the lock and shown by `almide deps` | deleting the mark by hand fails `--locked` |
