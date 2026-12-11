@@ -181,7 +181,7 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) -> io::Result<()> {
     let kernel_inline = build_kernel_inline(workspace_root)?;
     rust_out.push_str(&format!("pub const ALMIDE_KERNEL_INLINE: &str = {kernel_inline:?};\n"));
 
-    fs::write(out_dir.join("rust_runtime.rs"), &rust_out)?;
+    crate::in_checkout::write_if_changed(&out_dir.join("rust_runtime.rs"), &rust_out);
 
     write_runtime_fn_modes(&rust_entries, out_dir)?;
 
@@ -389,7 +389,8 @@ fn write_runtime_fn_modes(rust_entries: &[fs::DirEntry], out_dir: &Path) -> io::
         modes_out.push_str(&format!("        \"{}\"{}\n", n, sep));
     }
     modes_out.push_str("    )\n}\n");
-    fs::write(out_dir.join("runtime_fn_modes.rs"), &modes_out)
+    crate::in_checkout::write_if_changed(&out_dir.join("runtime_fn_modes.rs"), &modes_out);
+    Ok(())
 }
 
 /// Per-parameter `&mut`-ness of every `pub fn almide_rt_*` in the native
