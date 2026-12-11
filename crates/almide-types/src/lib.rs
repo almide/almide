@@ -85,6 +85,13 @@ pub mod reuse {
     }
 }
 
+/// What each stdlib module declares about itself on its `// @module(...)` and
+/// `// @crate` lines (#5148), read by `buildscript/modules.rs` and committed
+/// (#3361): the module tables, with no module listed anywhere by hand.
+pub mod modules {
+    include!("generated/modules.rs");
+}
+
 /// Which type parameters of a native-intrinsic stdlib function need equality
 /// or ordering, read off the runtime fn's generic bounds
 /// (`almide_rt_list_dedup<T: Clone + PartialEq>`) by

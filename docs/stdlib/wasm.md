@@ -4,7 +4,8 @@ What a WebAssembly binary is, read without compiling it. import wasm.
 
 `wasm.surface` reads the header and the sections a host needs to know before
 it runs anything: whether the binary is a core module or a component, the
-names its outermost layer imports and exports, and every memory it defines.
+names its outermost layer imports and exports, every memory it defines, and
+the custom sections of its outermost layer.
 Nothing is compiled or validated beyond that, so it is fast on a large
 binary and works where no runtime is at hand. Pure Almide, the same on every
 target.
@@ -39,9 +40,10 @@ wasm: not WebAssembly: missing the \0asm header at byte 0
 | `imports` | a core module's imports as `module.name`; a component's as their names (`wasi:cli/run@0.2.0`) |
 | `exports` | the export names of the outermost layer |
 | `memories` | every memory the binary defines, at every depth: `memory64`, `shared`, `min` and `max` in pages (`max` is `none` when there is none) |
+| `customs` | the custom sections of the outermost layer, in order: each its name and its contents, as `Bytes`. A name that comes twice is listed twice |
 
-Only the outermost layer meets the host, so a component's imports and
-exports are its own and not those of the modules inside it. Its memories are
+Only the outermost layer meets the host, so a component's imports,
+exports and custom sections are its own and not those of the modules inside it. Its memories are
 read from every module inside it, since each is a memory the runtime makes.
 A memory a module imports is not listed: it is defined where it comes from.
 
@@ -74,9 +76,9 @@ wasm.surface(b: Bytes) -> Result[WasmSurface, String]
 // @since unreleased
 type wasm.WasmMemory = { memory64: Bool, shared: Bool, min: Int, max: Option[Int] }
 
-// What a binary is: `kind` is "module" or "component"; the outer imports and exports; every memory it defines.
+// What a binary is: `kind` is "module" or "component"; the outer imports and exports; every memory it defines; the outer custom sections in order, each its name and contents.
 // @since unreleased
-type wasm.WasmSurface = { kind: String, imports: List[String], exports: List[String], memories: List[WasmMemory] }
+type wasm.WasmSurface = { kind: String, imports: List[String], exports: List[String], memories: List[WasmMemory], customs: List[(String, Bytes)] }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

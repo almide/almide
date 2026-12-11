@@ -222,25 +222,30 @@
                     *response.headers_mut() = header_map(&headers)?;
                     return Ok((response, Box::new(async { Ok(()) })));
                 }
-                Reply::Forward { addresses, headers, keep } => {
+                Reply::Forward { addresses, headers, keep, replace } => {
                     let body = match (read.take(), body.take()) {
                         (Some(bytes), _) => whole(bytes),
                         (None, Some(stream)) => stream,
                         (None, None) => return Err(HttpError::HttpRequestDenied),
                     };
                     parts.headers = header_map(&headers)?;
+                    if !replace.is_empty() {
+                        ask_plain(&mut parts.headers);
+                    }
                     let request = http::Request::from_parts(parts, body);
-                    return forward(Asked { asker: &asker, head: &head, seen: &seen }, request, options, &addresses, keep).await;
+                    return forward(Asked { asker: &asker, head: &head, seen: &seen }, request, options, &addresses, keep, Arc::new(replace)).await;
                 }
             }
         }
     }
 
     /// Sends a request the policy let go, to the addresses it gave, and
-    /// reports what became of it.
-    async fn forward(asked: Asked<'_>, request: http::Request<WasiBody>, options: Option<RequestOptions>, addresses: &[IpAddr], keep: bool) -> Sending {
+    /// reports what became of it. From here on the response is the one with
+    /// `replace` done.
+    async fn forward(asked: Asked<'_>, request: http::Request<WasiBody>, options: Option<RequestOptions>, addresses: &[IpAddr], keep: bool, replace: Arc<Replacements>) -> Sending {
         let Asked { asker, head, seen } = asked;
-        let (response, io, address) = match send(request, options, addresses, head.port).await {
+        let sent = send(request, options, addresses, head.port).await;
+        let (response, io, address) = match sent.and_then(|(response, io, address)| Ok((replace_in(response, replace)?, io, address))) {
             Ok(sent) => sent,
             Err(error) => {
                 report(asker, head, seen, Sent::NotSent(error.to_string())).await;

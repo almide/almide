@@ -23,7 +23,11 @@ use crate::rng::SplitMix64;
 
 /// The functions this module has probes for. A function declared on fewer
 /// targets that is not here is reported as not inspectable, never passed.
-pub const RECIPES: &[&str] = &["wasmhost.run", "wasmhost.run_with", "process.current_exe", "process.output_bytes", "process.spawn_detached", "http.start_to"];
+pub const RECIPES: &[&str] = &[
+    "wasmhost.run", "wasmhost.run_with", "process.current_exe", "process.output_bytes", "process.spawn_detached", "http.start_to",
+    "linux.start_workload", "linux.wait_workload", "linux.power_off", "linux.since_boot_ns", "linux.mount",
+    "linux.interface_up", "linux.add_address", "linux.set_default_route",
+];
 
 /// Where the guest's message is placed in its memory: directly before the
 /// payload, so one iovec covers the message and the payload's first bytes.
@@ -178,7 +182,7 @@ pub fn guest_output(n: u64, fill: u8) -> Vec<u8> {
 }
 
 /// A policy that refuses everything the guest could ask of the network.
-const REFUSING_POLICY: &str = "wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }";
+const REFUSING_POLICY: &str = "wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => Deny, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }";
 
 /// Whether `func` takes a policy. `wasmhost.run` takes none, and its probes
 /// bind a `Bool` where run_with's bind a policy, so they name no type that a
@@ -215,6 +219,9 @@ pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
     }
     if func.starts_with("http.") {
         return super::declared_http::call_program(func, n, k, with_call);
+    }
+    if func.starts_with("linux.") {
+        return super::declared_linux::call_program(func, n, k, with_call);
     }
     let mut s = String::from("import hex\nimport wasmhost\n\neffect fn main() -> Unit = {\n");
     let _ = writeln!(s, "  let wasm = {}", guest_expr(n, b'a'));
@@ -281,7 +288,7 @@ fn command(rng: &mut SplitMix64) -> (String, u64) {
 /// refuses. The guest asks nothing, so no draw changes the run.
 fn policy(rng: &mut SplitMix64) -> String {
     let (sockets, lookups) = (rng.chance(1, 2), rng.chance(1, 2));
-    format!("wasmhost.GuestPolicy {{ sockets: {sockets}, lookups: {lookups}, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }}")
+    format!("wasmhost.GuestPolicy {{ sockets: {sockets}, lookups: {lookups}, socket: (u, a, p) => Deny, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }}")
 }
 
 /// The err every leg of the runtime gives bytes that are not a module.
@@ -297,6 +304,9 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
     }
     if func.starts_with("http.") {
         return super::declared_http::parity_program(func, seed, index);
+    }
+    if func.starts_with("linux.") {
+        return super::declared_linux::parity_program(func, seed, index);
     }
     let mut rng = SplitMix64::for_program(seed, index);
     let mut body = String::new();
@@ -387,6 +397,9 @@ pub fn diamond_project(func: &str) -> Project {
     if func.starts_with("http.") {
         return super::declared_http::diamond_project(func);
     }
+    if func.starts_with("linux.") {
+        return super::declared_linux::diamond_project(func);
+    }
     let base = format!(
         "import wasmhost\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: {}) -> Result[wasmhost.GuestRun, String] = {}\n",
         policy_ty(func),
@@ -432,6 +445,9 @@ pub fn diamond_expected(func: &str) -> String {
     }
     if func.starts_with("http.") {
         return super::declared_http::diamond_expected(func);
+    }
+    if func.starts_with("linux.") {
+        return super::declared_linux::diamond_expected(func);
     }
     let mut out = String::new();
     for v in ["d", "l", "r"] {

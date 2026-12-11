@@ -46,6 +46,8 @@ network and no limit.
   asks for memory past `memory_bytes` is refused it, as when a machine runs
   out. `fuel` counts the guest's work in wasmtime's units. A computing guest is
   stopped within 10 ms of `timeout_ms`, and a waiting one at once.
+- `compiled_dir`: a directory of this machine the guest's compiled code is kept
+  in, below.
 
 With `wasmhost.run`, a guest has no network: a socket, a name lookup and an
 outgoing `wasi:http` request are all refused. `wasmhost.run_with` gives it a
@@ -70,6 +72,49 @@ be opened.
 A guest is compiled once per process and found again by the SHA-256 of its
 bytes, so running the same guest again starts without compiling it.
 
+### Compiled code kept between programs
+
+Compiling is most of a large guest's start. With `compiled_dir`, what a guest
+compiles to is kept in a directory, and the next program that runs the same
+guest there loads it instead.
+
+```almd check
+import fs
+import wasmhost
+
+effect fn main() -> Unit = {
+  fs.mkdir_p("cache/compiled")!
+  let keep = fs.preopen_write("cache/compiled", "")!
+  let run = wasmhost.run(fs.read_bytes("database.wasm")!, wasmhost.GuestCommand { compiled_dir: some(keep) })!
+  println("${bytes.len(run.stdout)}")
+}
+```
+
+The directory is an `fs.Preopen`, so it is reached and judged by
+`[permissions] fs` like one a guest sees; its guest path is not used. With one
+made by `fs.preopen_read`, code is loaded and none is added.
+
+What is loaded is native code and runs as it is, so whoever can write it can
+run code as you. It is loaded only when:
+
+- the directory and the file belong to the user the program runs as, and
+  neither the group nor others can write either;
+- neither is a symbolic link;
+- the file holds what was written there, and wasmtime takes it as made by this
+  version of itself, for this machine and for an engine with these settings.
+
+Anything else is passed over: the guest is compiled, and the file replaced by
+one of your own, written whole under another name and renamed into place. The
+file is made with mode 0600. A directory others can write is not used at all,
+except one of your own that is still empty, as `fs.mkdir_p` makes it under a
+umask of 002: it is made 0700 first. Nothing tells the program which of these
+happened, since the run is the same but for the time it takes to start. A
+system without Unix owners and modes keeps nothing.
+
+The code is found by the guest's bytes and everything the engine's code
+depends on, so a new guest, a new Almide or other ceilings make a new file.
+Old ones stay until the program removes them; removing any file there is safe.
+
 ## A network the program decides
 
 ### `wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> Result[GuestRun, String]`
@@ -82,7 +127,19 @@ function may start a run of another guest, and one that fails is a refusal.
 - `sockets: true` lets the guest open TCP and UDP sockets, and each use is
   asked of `socket(use, address, port)`. The use is wasmtime's name for it:
   `TcpConnect`, `TcpBind`, `TcpListen`, `TcpAccept`, `UdpBind`, `UdpSend`,
-  `UdpReceive`. A connect starts with a bind to `0.0.0.0` port 0.
+  `UdpReceive`. A connect starts with a bind to `0.0.0.0` port 0. `socket`
+  answers with a `GuestSocket`:
+  - `Allow` or `Deny`.
+  - `BindAt(address, port)`, for a `TcpBind` or `UdpBind` the guest asks for:
+    the bind is made there, and nothing is opened at the address the guest
+    asked for. The guest is told its own address whenever it asks where the
+    socket is, and a connection that comes in through the bind is at that
+    port too, so a guest that binds `0.0.0.0:6379` can be published at
+    `127.0.0.1:16379` without knowing it. `socket` is then asked about the
+    socket where it really is (`TcpListen 127.0.0.1:16379`). An address of
+    the other family than the socket's fails, as it would if the guest had
+    asked for it. Any other use answered with `BindAt` is denied, the bind a
+    connect starts with included: it is not one the guest asked for.
 - `lookups: true` lets the guest look names up, and each name is asked of
   `lookup(name)`. `none` refuses it; `some(addresses)` is what the guest is
   told. The policy finds the addresses itself, with `net.lookup_host` or any
@@ -95,7 +152,8 @@ function may start a run of another guest, and one that fails is a refusal.
   - `Forward(f)`: the request is sent to `f.addresses` in order, never to the
     name in its URL, which is used only for TLS (the server name and the
     certificate), with `f.headers` in place of the guest's. With `f.keep` the
-    response is read whole before the guest sees it.
+    response is read whole before the guest sees it. `f.replace` changes what
+    the response carries back, below.
   - `Answer(response)`: the guest gets `response`, and nothing is sent.
 - `sent` is told what became of a forwarded request: `Received` with the
   address, status, headers and, when kept, the body; or `NotSent` and why.
@@ -105,8 +163,15 @@ import fs
 import net
 import wasmhost
 
-effect fn socket(used: String, address: String, port: Int) -> Bool =
-  (used == "TcpBind" and port == 0) or (used == "TcpConnect" and port == 443)
+effect fn socket(used: String, address: String, port: Int) -> wasmhost.GuestSocket =
+  match (used, port) {
+    ("TcpBind", 0) => Allow,
+    ("TcpConnect", 443) => Allow,
+    ("TcpBind", 6379) => BindAt("127.0.0.1", 16379),
+    ("TcpListen", 16379) => Allow,
+    ("TcpAccept", _) => Allow,
+    _ => Deny,
+  }
 
 effect fn lookup(name: String) -> Option[List[String]] = none
 
@@ -124,6 +189,35 @@ effect fn main() -> Unit = {
   println("${bytes.len(run.stdout)}")
 }
 ```
+
+### Values the guest must not have
+
+A program can keep a secret from its guest by giving it a placeholder, and
+putting the real value in `Forward`'s headers for the hosts it belongs to. A
+host that sends back what it was sent would then hand the guest the value.
+`replace` is the way back: each pair is a value and what is put in its place,
+in the response's headers, its body and its trailers.
+
+```almd
+Forward(wasmhost.GuestForward {
+  addresses: addresses,
+  headers: r.headers |> list.map((h) => (h.0, string.replace(h.1, "secret-1", token))),
+  replace: [(bytes.from_string(token), bytes.from_string("secret-1"))],
+})
+```
+
+Neither the guest nor `sent` sees the value. The body is replaced as it
+streams: only bytes a value could begin with wait for the next piece, so a
+value is found wherever the body is cut. At each place the longest value is
+the one replaced, and what was put there is not read again.
+
+What cannot be read cannot be replaced, so with a `replace` that is not empty
+the request asks for an unencoded response (`accept-encoding: identity`), and
+a response whose body is compressed all the same fails, for the guest and in
+`sent`. A header whose name holds a value is left out, and so is
+`content-length` where a replacement has another length than its value. A value
+a host changes before it sends it back, in base64 or split over two headers,
+is no longer the value and is not found.
 
 ## Permissions
 
@@ -170,12 +264,16 @@ effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun
 effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun
 ```
 
-## Type index (11 types)
+## Type index (12 types)
 
 ```
-// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling.
+// A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling. compiled_dir keeps the guest's compiled code in a directory of this machine (its guest path is not used), so the next program that runs the guest loads it: only from a directory and a file that are this user's and nobody else's to write.
 // @since unreleased
-type wasmhost.GuestCommand = { args: List[String], env: List[(String, String)], stdin: Option[Bytes], inherit_stdin: Bool, capture: Int, dirs: List[Preopen], memory_bytes: Int, fuel: Int, timeout_ms: Int }
+type wasmhost.GuestCommand = { args: List[String], env: List[(String, String)], stdin: Option[Bytes], inherit_stdin: Bool, capture: Int, dirs: List[Preopen], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: Option[Preopen] }
+
+// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest. replace puts something else in place of each value (value, replacement) in all the response carries, its headers and its body, however the body is cut as it arrives, before sent or the guest sees it: for a value the program put in the request and the guest must not have. The response is then asked for unencoded, and one whose body is encoded all the same fails.
+// @since unreleased
+type wasmhost.GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool, replace: List[(Bytes, Bytes)] }
 
 // How a guest's run ended: its own exit code, its deadline, its fuel used up, or a trap and what it says.
 // @since unreleased
@@ -197,10 +295,6 @@ type wasmhost.GuestBody = BodyNotRead | BodyRead(Bytes) | BodyTooLarge
 // @since unreleased
 type wasmhost.GuestResponse = { status: Int, headers: List[(String, String)], body: Bytes }
 
-// A request sent on: to these addresses in order (never to the name in its URL, which is used for TLS only), with these headers in place of the guest's. keep reads the response whole and gives it to the sent hook before the guest sees it; otherwise it streams to the guest.
-// @since unreleased
-type wasmhost.GuestForward = { addresses: List[String], headers: List[(String, String)], keep: Bool }
-
 // What a policy decides about one outgoing request: refuse it, fail it as a name that does not resolve or with a message, ask again with the body read whole up to a limit, send it on, or answer it.
 // @since unreleased
 type wasmhost.GuestReply = Refuse | NameNotFound | Fail(String) | ReadBody(Int) | Forward(GuestForward) | Answer(GuestResponse)
@@ -213,9 +307,13 @@ type wasmhost.GuestReceived = { address: String, status: Int, headers: List[(Str
 // @since unreleased
 type wasmhost.GuestSent = Received(GuestReceived) | NotSent(String)
 
-// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port); lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+// What a policy decides about one socket use: deny it, allow it, or make a bind ("TcpBind", "UdpBind") at this address and port instead. The guest is told the address it asked for, and nothing is opened there. BindAt for any other use denies it.
 // @since unreleased
-type wasmhost.GuestPolicy = { sockets: Bool, lookups: Bool, socket: (String, String, Int) -> Result[Bool, String], lookup: (String) -> Result[Option[List[String]], String], request: (GuestRequest) -> Result[GuestReply, String], sent: (GuestRequest, GuestSent) -> Result[Unit, String] }
+type wasmhost.GuestSocket = Deny | Allow | BindAt(String, Int)
+
+// A guest's network, decided by Almide functions. sockets opens TCP and UDP, each use asked of socket (its wasmtime name such as "TcpConnect", the address, the port), which may make a bind somewhere else; lookups opens name lookup, each name asked of lookup (none refuses it, some gives the addresses the guest is told); every outgoing wasi:http request is asked of request, and sent is told what became of one sent on. A function that fails refuses.
+// @since unreleased
+type wasmhost.GuestPolicy = { sockets: Bool, lookups: Bool, socket: (String, String, Int) -> Result[GuestSocket, String], lookup: (String) -> Result[Option[List[String]], String], request: (GuestRequest) -> Result[GuestReply, String], sent: (GuestRequest, GuestSent) -> Result[Unit, String] }
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->

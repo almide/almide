@@ -746,3 +746,83 @@ justification = "wasi:http (0.2 and 0.3) chooses the address a request goes to i
 reason-stock-p1 = "http.start_to is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
 reason-structural = "the structural build of a program that uses http is the direct WASI 0.3 component, whose wasi:http chooses the address itself (E081)"
 issue = "#5134"
+
+[[unavailable]]
+fn = "linux.start_workload"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "starting and supervising a workload as a system's first process belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.start_workload is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.start_workload is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.start_workload is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5140"
+
+[[unavailable]]
+fn = "linux.wait_workload"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "waiting for every child of a system's first process and passing signals on belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.wait_workload is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.wait_workload is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.wait_workload is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5140"
+
+[[unavailable]]
+fn = "linux.power_off"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "turning the machine off belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.power_off is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.power_off is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.power_off is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5140"
+
+[[unavailable]]
+fn = "linux.since_boot_ns"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "the Linux boot clock belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.since_boot_ns is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.since_boot_ns is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.since_boot_ns is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5140"
+
+[[unavailable]]
+fn = "linux.mount"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "mount(2) belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.mount is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.mount is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.mount is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5141"
+
+[[unavailable]]
+fn = "linux.interface_up"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "a network interface's state belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.interface_up is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.interface_up is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.interface_up is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5141"
+
+[[unavailable]]
+fn = "linux.add_address"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "a network interface's address belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.add_address is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.add_address is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.add_address is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5141"
+
+[[unavailable]]
+fn = "linux.set_default_route"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "the machine's routing table belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
+reason-stock-p1 = "linux.set_default_route is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
+reason-embedded = "linux.set_default_route is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "linux.set_default_route is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5141"

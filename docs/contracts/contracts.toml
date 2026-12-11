@@ -6522,7 +6522,7 @@ evidence  = [
 id        = "C-487"
 spec      = "ALS-D9"
 title     = "wasm.surface reads what a WebAssembly binary imports, exports and defines as memory, the same on every leg, and refuses a damaged binary at the byte where it is damaged"
-statement = "ALS-D9 (almide/almide#5125): `wasm.surface(b)` answers a `WasmSurface` for a core module (version 1) or a component (version 13, layer 1): `kind` is `module` or `component`, `imports` are a core module's imports as `module.name` and a component's import names, `exports` are the export names of the outermost layer, and `memories` lists every memory the binary defines at every depth with `memory64`, `shared`, `min` and `max` in pages (`max` is `none` when absent). A section id below 128 that the reader does not know is passed over. A missing or unknown header, a section or name that runs past its end, bytes left after a section's last item, a core module's sections out of order or repeated, a section id of 128 or more, a name that is not UTF-8, and the encodings behind optional proposals are an err `wasm: <what> at byte N`, never a partial surface. Nesting is walked with a list of section ends, not recursion. Native, wasm and the reference evaluator answer the same surface and the same err text. Evidence: spec/wasm_cross/wasm_surface_binaries.almd prints a core module, a component holding it and damaged binaries on every leg; spec/stdlib/wasm_test.almd pins each rule."
+statement = "ALS-D9 (almide/almide#5125): `wasm.surface(b)` answers a `WasmSurface` for a core module (version 1) or a component (version 13, layer 1): `kind` is `module` or `component`, `imports` are a core module's imports as `module.name` and a component's import names, `exports` are the export names of the outermost layer, and `memories` lists every memory the binary defines at every depth with `memory64`, `shared`, `min` and `max` in pages (`max` is `none` when absent), and `customs` lists the custom sections of the outermost layer in the order they come, each its name and its contents, repeated names kept apart. A section id below 128 that the reader does not know is passed over. A missing or unknown header, a section or name that runs past its end, bytes left after a section's last item, a core module's sections out of order or repeated, a section id of 128 or more, a name that is not UTF-8, and the encodings behind optional proposals are an err `wasm: <what> at byte N`, never a partial surface. Nesting is walked with a list of section ends, not recursion. Native, wasm and the reference evaluator answer the same surface and the same err text. Evidence: spec/wasm_cross/wasm_surface_binaries.almd prints a core module, a component holding it and damaged binaries on every leg; spec/stdlib/wasm_test.almd pins each rule."
 since     = "0.72.0"
 status    = "active"
 evidence  = [
@@ -6581,4 +6581,48 @@ since     = "0.72.0"
 status    = "active"
 evidence  = [
   { path = "spec/stdlib/http_start_to_test.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-493"
+spec      = "ALS-R25"
+title     = "linux's functions exist on the native build for Linux only, and a first process starts, signals and waits for its workload and powers off without a fork or a panic"
+statement = "ALS-R25 (almide/almide#5140): every function of `linux` is declared `@targets(linux)`: the native build for Linux has it, and a native build for another system and every wasm build refuse it at check time with E081. `linux.start_workload(program, args)` starts `program` as this process's child without a fork and answers its pid; until `linux.wait_workload` answers its exit code, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2 and SIGTERM sent to this process are kept for the workload (one this process ignores stays ignored) and an orphaned descendant becomes this process's child. A second start while one runs is an err, and so is a program that cannot start, which leaves the signals as they were. `linux.wait_workload(timeout_ms)` passes the kept signals on, waits for every child that ended, and answers `some(code)` (the exit code, or 128 and the signal) when the workload ended or `none` when the time passed first; 0 is no limit, and a negative limit or no workload is an err. `linux.power_off()` syncs and powers off in process 1 and is an err in any other. `linux.since_boot_ns()` is CLOCK_BOOTTIME. No function panics: what the kernel refuses is the err `linux.<fn>(<operand>): <the system's text>`. Every one but `since_boot_ns` (`Time`) carries the parentless capability `System`, and `start_workload` `Proc` too."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/linux_test.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-494"
+spec      = "ALS-R26"
+title     = "linux.mount, interface_up, add_address and set_default_route set a Linux system up, an address or a default route already there being ok, and answer the kernel's refusal as an err"
+statement = "ALS-R26 (almide/almide#5141): `linux.mount(m)` mounts `m.source` of type `m.fstype` on `m.target` with `m.data` and the flags `nosuid`, `nodev`, `noexec`, `readonly`, each false by default. `linux.interface_up(interface)` brings an interface up. `linux.add_address(interface, address, prefix)` gives it an IPv4 or IPv6 address in a network of `prefix` bits, with the broadcast address for IPv4 up to 30 bits; an address it has is ok, and a prefix outside 0..=32 (IPv4) or 0..=128 (IPv6) is an err. `linux.set_default_route(interface, gateway)` sets the default route, replacing one of the same metric. A refusal is the err `linux.<fn>(<operand>): <the system's text>`, never a panic."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/stdlib/linux_test.almd", class = "fixture" },
+]
+
+[[contract]]
+id        = "C-495"
+spec      = "ALS-R27"
+title     = "a wasmhost policy can make a guest's bind at another address: nothing is opened where the guest asked, and the guest is told the address it asked for"
+statement = "ALS-R27 (almide/almide#5197): when a guest of `wasmhost.run_with`, a WASI 0.2 or 0.3 component, binds a TCP or UDP socket, `GuestPolicy.socket` answers `Deny`, `Allow` or `BindAt(address, port)`. With `BindAt` the bind is made at that address and port, and nothing is opened at the address the guest asked for. The guest's local address is the one it asked for, with the port the socket got when it asked for port 0; the local address of a TCP connection that came in through the socket has the asked port, and the address the connection came to when the guest asked for `0.0.0.0` or `::`. `BindAt` with a text that is not an IP address, with a port outside 0..65535, or for a use that is not a bind the guest asked for (the implicit bind of a connect, a listen, a connect, a datagram) denies. It is the same on native and on the embedded host. Evidence: tests/wasmhost_bind_test.rs runs hand-written 0.2 and 0.3 guests on both, connects to and probes both addresses, and the guests end with 0 only when every address they were told is their own."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/wasmhost_bind_test.rs", name = "a_bind_the_policy_moves_is_made_there_and_the_guest_is_told_its_own_address", class = "fixture" },
+  { path = "tests/wasmhost_bind_test.rs", name = "a_bind_the_policy_denies_or_moves_nowhere_is_refused", class = "fixture" },
+]
+[[contract]]
+id        = "C-496"
+spec      = "ALS-R27"
+title     = "GuestForward.replace puts something else in place of each value in a forwarded response's headers and streamed body before the guest or the sent hook sees it"
+statement = "ALS-R27 (almide/almide#5199): `GuestForward.replace` lists (value, replacement) pairs of Bytes. Every occurrence of a value in the header values, the body and the trailers of the response to the forwarded request is replaced before the guest reads it and before `GuestPolicy.sent` is told of it, wherever the body is cut as it arrives; of values that begin at one place the longest is replaced, what was put there is not read again, and an empty value is ignored. A header whose name holds a value is left out, and so is `content-length` of a response with a body when a replacement differs in length from its value. With a pair that has a value, the request is sent with `accept-encoding: identity`, and a response whose body carries another `content-encoding` fails for the guest and reaches `sent` as `NotSent`. It is the same on native and on the embedded host. Evidence: tests/wasmhost_replace_test.rs echoes the real value in a header and in a body cut at every place in it, kept and streamed, to 0.2 and 0.3 guests on both."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/wasmhost_replace_test.rs", name = "values_in_a_forwarded_response_are_replaced_before_the_guest_or_the_record_sees_them", class = "fixture" },
 ]

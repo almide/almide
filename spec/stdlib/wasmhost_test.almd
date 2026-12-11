@@ -33,7 +33,7 @@ test "run_with runs a guest whose policy opens no network" {
   let policy = wasmhost.GuestPolicy {
     sockets: false,
     lookups: false,
-    socket: (u, a, p) => false,
+    socket: (u, a, p) => wasmhost.Deny,
     lookup: (n) => none,
     request: (r) => wasmhost.Refuse,
     sent: (r, s) => (),

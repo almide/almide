@@ -1,3 +1,5 @@
+// @module(description = "Result type utilities", effects = "pure")
+//
 // result — bundled-Almide stdlib module.
 //
 // Migrated from `@inline_rust("({r}).map({f})")`-style templates to

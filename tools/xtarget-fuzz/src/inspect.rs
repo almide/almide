@@ -1277,7 +1277,7 @@ fn judge_counted(
 /// The legs the judges measure: those of the function's declared targets,
 /// native and wasm for every function with no declaration.
 fn legs(ctx: &Ctx) -> &'static [Leg] {
-    match (ctx.targets.native, ctx.targets.wasm != Wasm::None) {
+    match (ctx.targets.on_leg("native"), ctx.targets.wasm != Wasm::None) {
         (true, true) => &[Leg::Native, Leg::Wasm],
         (true, false) => &[Leg::Native],
         (false, _) => &[Leg::Wasm],

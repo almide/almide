@@ -30,6 +30,8 @@ fn almide_wasmhost_settings(
     memory_bytes: i64,
     fuel: i64,
     timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
 ) -> almide_wasmhost::Settings {
     let dirs = dir_hosts
         .iter()
@@ -48,6 +50,8 @@ fn almide_wasmhost_settings(
         memory_bytes,
         fuel,
         timeout_ms,
+        compiled_dir: compiled_dir.to_string(),
+        compiled_readonly,
     });
     settings
 }
@@ -94,8 +98,10 @@ pub fn almide_rt_wasmhost___os_run(
     memory_bytes: i64,
     fuel: i64,
     timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
 ) -> Result<AlmideList<u8>, AlmideString> {
-    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms);
+    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
     almide_wasmhost_ready(&settings)?;
     almide_wasmhost_end(almide_wasmhost::run(wasm, settings, None))
 }
@@ -108,14 +114,19 @@ type AlmideWasmhostAsked = (AlmideString, AlmideString, AlmideString, i64, Almid
 /// A reply as the request closure gives it: kind (0 refuse, 1 name not
 /// found, 2 fail, 3 read the body, 4 forward, 5 answer), a number (the body
 /// limit, or the answer's status), a message, the addresses, header names,
-/// header values, keep, and the answer's body.
-type AlmideWasmhostReply = (i64, i64, AlmideString, AlmideList<AlmideString>, AlmideList<AlmideString>, AlmideList<AlmideString>, bool, AlmideRcCow<AlmideList<u8>>);
+/// header values, keep, the answer's body, and what a forward replaces in
+/// the response (cells: each value, then what replaces it).
+type AlmideWasmhostReply = (i64, i64, AlmideString, AlmideList<AlmideString>, AlmideList<AlmideString>, AlmideList<AlmideString>, bool, AlmideRcCow<AlmideList<u8>>, AlmideRcCow<AlmideList<u8>>);
 
 /// What became of a request: received, the address (or the error), the
 /// status, header names, header values, whether the body was kept, and it.
 type AlmideWasmhostSent = (bool, AlmideString, i64, AlmideList<AlmideString>, AlmideList<AlmideString>, bool, AlmideRcCow<AlmideList<u8>>);
 
-type AlmideWasmhostSocketFn = std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<bool, AlmideString>>;
+/// A socket use's answer as the socket closure gives it: kind (0 deny, 1
+/// allow, 2 bind elsewhere), and the address and port a bind is made at.
+type AlmideWasmhostUse = (i64, AlmideString, i64);
+
+type AlmideWasmhostSocketFn = std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<AlmideWasmhostUse, AlmideString>>;
 type AlmideWasmhostLookupFn = std::rc::Rc<dyn Fn(AlmideString) -> Result<Option<AlmideList<AlmideString>>, AlmideString>>;
 type AlmideWasmhostRequestFn = std::rc::Rc<dyn Fn(AlmideWasmhostAsked) -> Result<AlmideWasmhostReply, AlmideString>>;
 type AlmideWasmhostSentFn = std::rc::Rc<dyn Fn(AlmideWasmhostAsked, AlmideWasmhostSent) -> Result<(), AlmideString>>;
@@ -170,8 +181,11 @@ impl almide_wasmhost::Policy for AlmideWasmhostPolicy {
         self.lookups
     }
 
-    fn socket(&self, used: &str, address: std::net::IpAddr, port: u16) -> bool {
-        (self.socket)(used.into(), address.to_string().as_str().into(), i64::from(port)).unwrap_or(false)
+    fn socket(&self, used: &str, address: std::net::IpAddr, port: u16) -> almide_wasmhost::SocketReply {
+        match (self.socket)(used.into(), address.to_string().as_str().into(), i64::from(port)) {
+            Ok((kind, at, port)) => almide_wasmhost::socket_reply_of(kind, &at, port),
+            Err(_) => almide_wasmhost::SocketReply::Deny,
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<std::vec::Vec<std::net::IpAddr>> {
@@ -180,7 +194,7 @@ impl almide_wasmhost::Policy for AlmideWasmhostPolicy {
     }
 
     fn request(&self, head: &almide_wasmhost::Head, seen: &almide_wasmhost::Seen) -> almide_wasmhost::Reply {
-        let Ok((kind, number, message, addresses, names, values, keep, body)) = (self.request)(almide_wasmhost_asked(head, seen)) else {
+        let Ok((kind, number, message, addresses, names, values, keep, body, replace)) = (self.request)(almide_wasmhost_asked(head, seen)) else {
             return almide_wasmhost::Reply::Refuse;
         };
         almide_wasmhost::reply_of(almide_wasmhost::PolicyReply {
@@ -191,6 +205,7 @@ impl almide_wasmhost::Policy for AlmideWasmhostPolicy {
             headers: almide_wasmhost_pairs(&names, &values),
             keep,
             body: body.iter().copied().collect(),
+            replace: &replace,
         })
     }
 
@@ -232,14 +247,16 @@ pub fn almide_rt_wasmhost___os_run_with(
     memory_bytes: i64,
     fuel: i64,
     timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
     sockets: bool,
     lookups: bool,
-    socket: std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<bool, AlmideString>>,
+    socket: std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<AlmideWasmhostUse, AlmideString>>,
     lookup: std::rc::Rc<dyn Fn(AlmideString) -> Result<Option<AlmideList<AlmideString>>, AlmideString>>,
     request: std::rc::Rc<dyn Fn(AlmideWasmhostAsked) -> Result<AlmideWasmhostReply, AlmideString>>,
     sent: std::rc::Rc<dyn Fn(AlmideWasmhostAsked, AlmideWasmhostSent) -> Result<(), AlmideString>>,
 ) -> Result<AlmideList<u8>, AlmideString> {
-    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms);
+    let settings = almide_wasmhost_settings(args, env_names, env_values, inherit_stdin, given_stdin, stdin, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
     let policy = AlmideWasmhostPolicy { sockets, lookups, socket, lookup, request, sent };
     almide_wasmhost_ready(&settings)?;
     almide_wasmhost_end(almide_wasmhost::run(wasm, settings, Some(&policy)))

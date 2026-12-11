@@ -51,7 +51,8 @@
 # crates/almide-types stdlib_info::targets. With no declaration it exists on
 # every target, and "both legs" above is native and wasm as written. A function
 # declared on fewer targets is inspected on exactly its declared ones
-# (`native`: the native leg; `embedded`: the wasm leg on Almide's host; `wasm`:
+# (`native`: the native leg; `linux`: the native leg on a Linux host;
+# `embedded`: the wasm leg on Almide's host; `wasm`:
 # the wasm leg as for every row), as a declared property of the function, and
 # its evidence names the declaration in its canonical spelling (`native`,
 # `native, embedded`):
@@ -68,7 +69,7 @@
 # Criterion 3 and the stamp, order and impl fields are as for every row; the
 # ceiling counts these rows as it counts every row and never rises. The
 # planned declarations are wasmhost.run and wasmhost.run_with (ADR-0043,
-# `native, embedded`) and the Linux first-process modules (#5140, #5141).
+# `native, embedded`) and the first-process module `linux` (ADR-0044, `linux`).
 # tests/stdlib_inspection_test.rs refuses a stamp of such a function whose
 # evidence names another set or reads weaker, and a target set in the evidence
 # of a function with no declaration.
@@ -17270,11 +17271,11 @@ name = "wasm.surface"
 sig = "(b: Bytes) -> Result[WasmSurface, String]"
 class = "pure"
 status = "inspected"
-impl = "fnv1a:014ccfb7cd950525"
-stamp = "almide 0.71.0 (dev, d5bdf365a) at stdlib-wasm d5bdf365a923bc69d5dfc13da3ba8d6d59cfc908 (first inspection: wasm.surface is new in #5125); xtarget-fuzz inspect at the same sha (counted judge: instructions:u + bytes moved, marginal k..2k with k calibrated on each leg, n..16n; wasm counts under the canonical allocator ALMIDE_WASM_CANONICAL_ALLOC), 200 programs per fn; GCE c4-standard-8 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time, us-central1-a), Ubuntu 26.10, rustc 1.97.1, wasmtime 51.0.1; 2026-12-09; codopsy: no scored crate code changed by this inspection"
+impl = "fnv1a:560acc63c47d5744"
+stamp = "almide 0.71.1 (dev, ed76c1c63) at wasm-custom-sections-before-split ed76c1c63a68aa130b45c7b2e52b1b4537016524, whose tree is the same as f2c5f4a02 on wasm-custom-sections (re-inspection: the surface lists the outermost custom sections, and the generator grows n of them); xtarget-fuzz inspect at the same sha (counted judge: instructions:u + bytes moved, marginal k..2k with k calibrated on each leg, n..16n; wasm counts under the canonical allocator ALMIDE_WASM_CANONICAL_ALLOC), seed 1796970545, 200 programs, --order n; GCE c4-standard-8 Spot customs5206 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time, us-central1-a), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-11; codopsy: no crate code changed by this inspection"
 order = "n"
-parity = "PASS: seed 1796789922, 200 programs; 200 program(s) call it, 167 of them clean on every leg; unique findings 0; INCOMPLETE 0 program(s) judged INCOMPLETE (wasm legs ran under --allow-incomplete-verification)"
-complexity = "PASS: call meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=1..2 2.708e7/5.426e7/1.086e8/2.174e8/4.350e8 fit n (rms 0.0%) moved 6.000e5/1.200e6/2.400e6/4.800e6/9.600e6B fit n (rms 0.0%) wall 0.005/0.053/0.005/0.034/0.178s wasm k=1..2 4.589e7/9.168e7/1.834e8/3.668e8/7.336e8 fit n (rms 0.0%) moved 4.107e5/8.215e5/1.644e6/3.288e6/6.577e6B fit n (rms 0.0%) wall 0.000/0.000/0.062/0.047/0.137s (order n ok)"
+parity = "PASS: seed 1796970545, 200 programs; 200 program(s) call it, 166 of them clean on every leg; unique findings 0; INCOMPLETE 0 program(s) judged INCOMPLETE (wasm legs ran under --allow-incomplete-verification)"
+complexity = "PASS: call meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=1..2 7.651e7/1.530e8/3.065e8/6.118e8/1.224e9 fit n (rms 0.1%) moved 6.800e5/1.360e6/2.720e6/5.440e6/1.088e7B fit n (rms 0.0%) wall 0.005/0.010/0.020/0.035/0.066s wasm k=1..2 1.622e8/3.245e8/6.489e8/1.298e9/2.596e9 fit n (rms 0.0%) moved 1.033e6/2.065e6/4.132e6/8.265e6/1.653e7B fit n (rms 0.0%) wall 0.025/0.035/0.071/0.147/0.296s (order n ok)"
 alloc = "PASS: call live=0"
 diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
 
@@ -17309,11 +17310,11 @@ name = "wasmhost.run"
 sig = "effect (wasm: Bytes, c: GuestCommand) -> GuestRun ! String"
 class = "effect"
 status = "inspected"
-impl = "fnv1a:b3bc527df4575a66"
-stamp = "almide 0.71.0 (dev, 5efd17419) at nautra-into-almide 5efd17419; xtarget-fuzz inspect, declared targets (native, embedded): parity self-checked on native and the embedded wasm host, the counted judge (instructions:u + bytes moved) on both, seed 1796868729, 200 programs; GCE c4-standard-8 Spot almide-inspect-s3 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, PMU architectural, us-central1-a, one fn at a time), Ubuntu 24.04, rustc 1.97.0, wasmtime crates 51 (CLI 50.0.1); 2026-12-10; codopsy: no crate code changed by this inspection"
+impl = "fnv1a:77a5e3e063b0978f"
+stamp = "almide 0.71.1 (dev, 483ead4a5) at wasmhost-compiled-dir 483ead4a5f833ebadce6eaf763b277476f929bcc; xtarget-fuzz inspect at the same sha, declared targets (native, embedded): parity self-checked on native and the embedded wasm host, the counted judge (instructions:u + bytes moved) on both, seed 1796942872, 200 programs, --order n; GCE VM wh5198-run, c4-standard-8 Spot, us-central1-a (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no scored crate code changed by this inspection"
 order = "n"
-parity = "PASS (targets: native, embedded): self-check on native and wasm, seed 1796868729, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
-complexity = "PASS (targets: native, embedded): call(n=guest payload bytes, k=runs) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=64..128 7.554e7/7.935e7/8.636e7/1.015e8/1.312e8 fit n (rms 0.2%) moved 4.570e6/4.588e6/4.554e6/4.561e6/4.571e6B fit 1 (rms 0.3%) wall 0.015/0.010/0.010/0.015/0.020s wasm k=16..32 3.208e7/4.876e7/8.405e7/1.537e8/2.940e8 fit n (rms 0.7%) moved 5.338e6/9.492e6/1.782e7/3.445e7/6.774e7B fit n (rms 0.0%) wall 0.005/0.010/0.015/0.020/0.035s (order n ok)"
+parity = "PASS (targets: native, embedded): self-check on native and wasm, seed 1796942872, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: native, embedded): call(n=guest payload bytes, k=runs) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=64..128 7.949e7/8.328e7/9.028e7/1.056e8/1.354e8 fit n (rms 0.2%) moved 4.583e6/4.592e6/4.551e6/4.587e6/4.588e6B fit 1 (rms 0.3%) wall 0.010/0.015/0.015/0.015/0.025s wasm k=16..32 3.553e7/5.536e7/9.534e7/1.761e8/3.355e8 fit n (rms 0.2%) moved 5.997e6/1.080e7/2.039e7/3.959e7/7.799e7B fit n (rms 0.0%) wall 0.005/0.010/0.011/0.026/0.050s (order n ok)"
 alloc = "PASS (targets: native, embedded): call live=0"
 diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
@@ -17322,11 +17323,11 @@ name = "wasmhost.run_with"
 sig = "effect (wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun ! String"
 class = "effect"
 status = "inspected"
-impl = "fnv1a:7d294874961e7d78"
-stamp = "almide 0.71.1 (dev, 5a818b99b) at nautra-into-almide 5a818b99b1; xtarget-fuzz inspect at the same sha, declared targets (native, embedded): parity self-checked on native and the embedded wasm host, the counted judge (instructions:u + bytes moved) on both, seed 1796886410, 200 programs, --order n; GCE c4-standard-8 Spot almide-inspect-s1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time, us-central1-a), Ubuntu 26.10, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no scored crate code changed by this inspection"
+impl = "fnv1a:1973e2286b93e13a"
+stamp = "almide 0.71.1 (dev, 483ead4a5) at wasmhost-compiled-dir 483ead4a5f833ebadce6eaf763b277476f929bcc; xtarget-fuzz inspect at the same sha, declared targets (native, embedded): parity self-checked on native and the embedded wasm host, the counted judge (instructions:u + bytes moved) on both, seed 1796942996, 200 programs, --order n; GCE VM wh5198-with, c4-standard-8 Spot, us-central1-a (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no scored crate code changed by this inspection"
 order = "n"
-parity = "PASS (targets: native, embedded): self-check on native and wasm, seed 1796886410, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
-complexity = "PASS (targets: native, embedded): call(n=guest payload bytes, k=runs) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=64..128 7.555e7/7.873e7/8.665e7/1.015e8/1.313e8 fit n (rms 0.2%) moved 4.570e6/4.528e6/4.560e6/4.565e6/4.544e6B fit 1 (rms 0.3%) wall 0.015/0.015/0.010/0.015/0.025s wasm k=16..32 3.453e7/5.507e7/9.458e7/1.743e8/3.341e8 fit n (rms 0.4%) moved 5.990e6/1.080e7/2.039e7/3.959e7/7.799e7B fit n (rms 0.0%) wall 0.005/0.010/0.015/0.026/0.045s (order n ok)"
+parity = "PASS (targets: native, embedded): self-check on native and wasm, seed 1796942996, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: native, embedded): call(n=guest payload bytes, k=runs) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=64..128 7.966e7/8.319e7/9.088e7/1.057e8/1.352e8 fit n (rms 0.1%) moved 4.591e6/4.579e6/4.596e6/4.581e6/4.578e6B fit 1 (rms 0.2%) wall 0.010/0.015/0.005/0.046/0.040s wasm k=16..32 3.803e7/6.110e7/1.057e8/1.962e8/3.768e8 fit n (rms 0.3%) moved 6.666e6/1.208e7/2.298e7/4.473e7/8.826e7B fit n (rms 0.1%) wall 0.010/0.014/0.024/0.013/0.115s (order n ok)"
 alloc = "PASS (targets: native, embedded): call live=0"
 diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
@@ -17447,3 +17448,107 @@ complexity = "PASS (targets: native, embedded): call(n=body bytes, k=calls) mete
 alloc = "PASS (targets: native, embedded): call live=0"
 diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
+
+[[fn]]
+name = "linux.add_address"
+sig = "effect (interface: String, address: IpAddr, prefix: Int) -> Unit ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:0cb9c8eb462e343a"
+stamp = "almide 0.71.1 (dev, c59d7f7a2) at linux-module c59d7f7a217372fec59f5b1c894d06d605a41c5c (the branch was split into smaller commits afterwards; 623bfecf9fc2e081133890c171ca9eb0ba38be8c has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796927845, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796927845, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=4096..8192 4.471e7/4.471e7/4.471e7/4.471e7/4.471e7 fit 1 (rms 0.0%) moved 1.978e6/1.978e6/1.978e6/1.978e6/1.978e6B fit 1 (rms 0.0%) wall 0.015/0.015/0.010/0.015/0.010s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "linux.interface_up"
+sig = "effect (interface: String) -> Unit ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:48556d6248218c7a"
+stamp = "almide 0.71.1 (dev, c59d7f7a2) at linux-module c59d7f7a217372fec59f5b1c894d06d605a41c5c (the branch was split into smaller commits afterwards; 623bfecf9fc2e081133890c171ca9eb0ba38be8c has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796927476, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796927476, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=4096..8192 2.769e7/2.769e7/2.769e7/2.769e7/2.769e7 fit 1 (rms 0.0%) moved 6.144e5/6.144e5/6.144e5/6.144e5/6.144e5B fit 1 (rms 0.0%) wall 0.010/0.010/0.010/0.010/0.010s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "linux.mount"
+sig = "effect (m: Mount) -> Unit ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:8a519e1043149631"
+stamp = "almide 0.71.1 (dev, c59d7f7a2) at linux-module c59d7f7a217372fec59f5b1c894d06d605a41c5c (the branch was split into smaller commits afterwards; 623bfecf9fc2e081133890c171ca9eb0ba38be8c has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796927057, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796927057, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=4096..8192 5.594e7/5.602e7/5.604e7/5.604e7/5.604e7 fit 1 (rms 0.1%) moved 1.188e6/1.188e6/1.188e6/1.188e6/1.188e6B fit 1 (rms 0.0%) wall 0.010/0.005/0.005/0.005/0.010s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "linux.power_off"
+sig = "effect () -> Unit ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:a1680cf04b21599b"
+stamp = "almide 0.71.1 (dev, c59d7f7a2) at linux-module c59d7f7a217372fec59f5b1c894d06d605a41c5c (the branch was split into smaller commits afterwards; 623bfecf9fc2e081133890c171ca9eb0ba38be8c has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796926861, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796926861, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=4096..8192 2.496e7/2.496e7/2.496e7/2.496e7/2.496e7 fit 1 (rms 0.0%) moved 9.789e5/9.789e5/9.789e5/9.789e5/9.789e5B fit 1 (rms 0.0%) wall 0.005/0.005/0.005/0.005/0.005s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "linux.set_default_route"
+sig = "effect (interface: String, gateway: IpAddr) -> Unit ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:01dd17a0ad334ed9"
+stamp = "almide 0.71.1 (dev, c59d7f7a2) at linux-module c59d7f7a217372fec59f5b1c894d06d605a41c5c (the branch was split into smaller commits afterwards; 623bfecf9fc2e081133890c171ca9eb0ba38be8c has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796928255, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796928255, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=4096..8192 4.489e7/4.489e7/4.489e7/4.489e7/4.489e7 fit 1 (rms 0.0%) moved 2.023e6/2.023e6/2.023e6/2.023e6/2.023e6B fit 1 (rms 0.0%) wall 0.015/0.010/0.015/0.015/0.015s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "linux.since_boot_ns"
+sig = "effect () -> Int ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:8751ff75f26122cd"
+stamp = "almide 0.71.1 (dev, c59d7f7a2) at linux-module c59d7f7a217372fec59f5b1c894d06d605a41c5c (the branch was split into smaller commits afterwards; 623bfecf9fc2e081133890c171ca9eb0ba38be8c has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796926948, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796926948, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=262144..524288 2.124e7/2.123e7/2.123e7/2.123e7/2.123e7 fit 1 (rms 0.0%) moved 3.000e0/3.000e0/3.000e0/3.000e0/3.000e0B fit 1 (rms 0.0%) wall 0.010/0.010/0.005/0.005/0.005s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "linux.start_workload"
+sig = "effect (program: String, args: List[String]) -> Int ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:41c4304d2dee06fa"
+stamp = "almide 0.71.1 (dev, c59d7f7a2) at linux-module c59d7f7a217372fec59f5b1c894d06d605a41c5c (the branch was split into smaller commits afterwards; 623bfecf9fc2e081133890c171ca9eb0ba38be8c has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796926144, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796926144, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=256..512 4.449e7/4.449e7/4.450e7/4.450e7/4.450e7 fit 1 (rms 0.0%) moved 5.837e4/5.837e4/5.837e4/5.837e4/5.837e4B fit 1 (rms 0.0%) wall 0.117/0.117/0.126/0.127/0.117s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+
+[[fn]]
+name = "linux.wait_workload"
+sig = "effect (timeout_ms: Int) -> Option[Int] ! String"
+class = "effect"
+status = "inspected"
+impl = "fnv1a:9e32da0b26f49ba0"
+stamp = "almide 0.71.1 (dev, 2dcf15fa4) at linux-module 2dcf15fa460a6a0db42fe162b00b85b08a599b99 (the branch was split into smaller commits afterwards; 0159a457383052f2a565137bed28ce391f8add15 has the identical tree); xtarget-fuzz inspect at the same sha, declared targets (linux), seed 1796931021, 200 programs, --order 1; GCE c4-standard-8 Spot linux-inspect-1 (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, us-east1-b), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no crate code changed by this inspection"
+order = "1"
+parity = "PASS (targets: linux): self-check on native, seed 1796931021, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
+complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=256..512 4.449e7/4.450e7/4.450e7/4.450e7/4.450e7 fit 1 (rms 0.0%) moved 5.837e4/5.837e4/5.837e4/5.837e4/5.837e4B fit 1 (rms 0.0%) wall 0.117/0.167/0.132/0.117/0.121s (order 1 ok)"
+alloc = "n/a: no wasm target declared"
+diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"

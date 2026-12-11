@@ -77,12 +77,51 @@ fn closure_contents_using(
 /// (#4514), the way a floor body takes its callees. A declared type nobody
 /// operates on is reached by no body, so without this its alias would name a
 /// definition that never arrives. `Err` names one the header cannot carry.
+///
+/// A type or a variant `text` declares is the program's own, whatever the
+/// runtime calls its private ones: the index knows every name defined inside a
+/// runtime module, none of which a bare name outside it can mean, so a
+/// program's `Moved` or `Message` is not the runtime's.
 pub(crate) fn runtime_items_named_by(text: &str) -> Result<Vec<&'static str>, String> {
     let mut out = Vec::new();
-    for name in references(text).map_err(|n| format!("the generated types reach `{n}`, which the native header cannot carry"))? {
+    for name in references_seeded(runtime_index(), text, &declared_types(text)).map_err(|n| format!("the generated types reach `{n}`, which the native header cannot carry"))? {
         out.extend(closure(&name, runtime_index())?);
     }
     Ok(out)
+}
+
+/// The types `text` declares at its top level, and the variants of its enums.
+fn declared_types(text: &str) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for (kind, name, item, _) in top_level_items(text) {
+        if kind != ItemKind::Type {
+            continue;
+        }
+        out.insert(name);
+        let toks = lex(item);
+        let Some(at) = toks.iter().position(|t| t.text == "enum" && t.depth == 0) else { continue };
+        let Some(open) = toks[at..].iter().position(|t| t.text == "{").map(|i| at + i) else { continue };
+        // A variant opens the body or follows the comma that ends the one
+        // before, outside its payload's `()`, its fields' `{}` and any
+        // attribute's `[]`.
+        let (mut nest, mut opens) = (0i32, true);
+        for t in &toks[open + 1..] {
+            match t.text {
+                "(" | "[" => nest += 1,
+                ")" | "]" => nest -= 1,
+                _ if nest != 0 || t.depth != toks[open].depth + 1 => {}
+                "#" => {}
+                "," => opens = true,
+                s => {
+                    if opens && is_ident(s) {
+                        out.insert(s);
+                    }
+                    opens = false;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The runtime item names `text` reaches that need a definition beside it,
@@ -209,6 +248,34 @@ mod host_tests {
         for host in crate::host_ops::NATIVE_UNIX_HOST_CALLS {
             let items = closure(host, runtime_index()).unwrap_or_else(|e| panic!("{host}: {e}"));
             assert!(items.iter().any(|t| t.contains("impl AlmideUnixTables")), "{host}: the table's impls travel");
+        }
+    }
+
+    /// A generated type or variant spelled like a type private to a runtime
+    /// module is the program's; the same name where the text does not declare
+    /// it, a payload's type included, still refuses.
+    #[test]
+    fn a_declared_type_is_the_programs_whatever_the_runtime_calls_its_own() {
+        let private = ["Moved", "Message", "Answer"];
+        for name in private {
+            assert!(runtime_index().defined.contains(name) && !runtime_index().items.contains_key(name), "{name}: no longer a private runtime name");
+            let reached = |text: String| runtime_items_named_by(&text).map(|items| items.len());
+            for own in [
+                format!("#[derive(Clone)]\npub enum E {{ A(i64, Vec<i64>), {name}(i64), B }}"),
+                format!("pub enum E {{ {name} {{ x: i64, y: i64 }}, B }}"),
+                format!("pub enum E {{ A {{ x: i64 }}, #[default] {name} }}"),
+                format!("pub struct {name} {{ pub x: i64 }}\npub struct Holds {{ pub held: {name} }}"),
+            ] {
+                assert_eq!(reached(own.clone()), Ok(0), "{own}");
+            }
+            for foreign in [
+                format!("pub struct Holds {{ pub held: {name} }}"),
+                format!("pub enum E {{ A(i64, {name}), B }}"),
+                format!("pub enum E {{ A {{ x: {name} }}, B }}"),
+                format!("pub type Alias = Vec<{name}>;"),
+            ] {
+                assert!(reached(foreign.clone()).is_err_and(|why| why.contains(name)), "{foreign}");
+            }
         }
     }
 

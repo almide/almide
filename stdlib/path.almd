@@ -1,3 +1,7 @@
+// @module(description = "file path manipulation", effects = "pure", registry = "bundled")
+// String and path/URL manipulation: no host access. `path` never touches
+// the file system and `url` never touches the network.
+//
 // path — file path manipulation (secure-by-design Layer 3)
 // Bundled stdlib module (written in Almide, auto multi-target)
 // Whether `s` stays inside the directory it is joined to: relative (no

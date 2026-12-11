@@ -656,6 +656,11 @@ pub enum Capability {
     /// On wasm, host op 158 carries it (`almide:wasmhost/run`).
     /// Its id is 14, `cap::WASM` in almide-wasm's cert projection.
     Wasm,
+    /// Changing the system — `linux`, the manifest's `System` (ADR-0044): mounts,
+    /// interfaces, power, a first process's signals and orphans. Its id is 15.
+    /// Native for Linux only: no wasm host op carries it, so almide-wasm's cert
+    /// projection names none.
+    System,
 }
 
 impl Capability {
@@ -664,7 +669,7 @@ impl Capability {
     /// no per-capability enumeration), so it needs no edit to admit a new id — only
     /// this mapping must stay injective + stable (Stdout = 0, Entropy = 1, CliArgs = 2,
     /// FsRead = 3, FsWrite = 4, Clock = 5, Stdin = 6, Net = 7, Foreign = 8,
-    /// Process = 10, ForeignEffect = 11, Kv = 13, Wasm = 14; 9 is the wasm projection's SENTINEL
+    /// Process = 10, ForeignEffect = 11, Kv = 13, Wasm = 14, System = 15; 9 is the wasm projection's SENTINEL
     /// and 12 its PARAMETRIC).
     pub const fn id(self) -> u32 {
         match self {
@@ -681,6 +686,7 @@ impl Capability {
             Capability::ForeignEffect => 11,
             Capability::Kv => 13,
             Capability::Wasm => 14,
+            Capability::System => 15,
         }
     }
 }

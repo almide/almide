@@ -228,6 +228,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "libcrux-ml-kem",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "sha2 0.10.9",

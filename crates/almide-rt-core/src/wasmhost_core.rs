@@ -19,7 +19,8 @@
 // that change what is compiled (fuel and the deadline: each costs time in
 // every loop, so it is compiled in only for a run that asked for it). A
 // guest is compiled once per engine and found again by the SHA-256 of its
-// bytes. Each run still starts from nothing: its store, its instance and
+// bytes, across programs too when the run names a directory to keep compiled
+// code in (wasmhost_code_core.rs). Each run still starts from nothing: its store, its instance and
 // everything the guest is given are its own.
 //
 // The guest runs on the runtime's threads (wasmtime-wasi's tokio runtime);
@@ -31,7 +32,8 @@
 //
 // What a policy decides (#5136):
 // - a socket use: the use and the address, allowed or not. Listening is
-//   asked like any other use.
+//   asked like any other use. A bind may be made at another address than the
+//   guest asked for, and the guest is told its own (wasmhost_bind_core.rs).
 // - a name lookup: refused, or the addresses the guest is told. The policy
 //   finds them itself, so a name is never looked up behind its back.
 // - an outgoing wasi:http request: refused; failed as a name that does not
@@ -39,7 +41,9 @@
 //   addresses the policy gives, with the headers it gives, never to the name
 //   in the URL (the name is used for TLS only); or answered by the policy
 //   itself. A request sent is reported back once its response has arrived,
-//   with the whole body when the policy asked to keep it.
+//   with the whole body when the policy asked to keep it. Values the policy
+//   names are replaced in all the response carries before either the policy or
+//   the guest sees it (wasmhost_replace_core.rs).
 //
 // NOTE: no top-level `use` — the native runtime splices this flat into the
 // generated crate.
@@ -92,6 +96,8 @@ pub(crate) mod almide_wasmhost {
         pub memory_bytes: usize,
         pub fuel: u64,
         pub timeout_ms: u64,
+        /// Where the guest's compiled code is kept between programs.
+        pub keep: Option<Keep>,
     }
 
     /// A run's operands as `wasmhost.run` passes them on every target.
@@ -106,13 +112,17 @@ pub(crate) mod almide_wasmhost {
         pub memory_bytes: i64,
         pub fuel: i64,
         pub timeout_ms: i64,
+        /// The directory compiled code is kept in (empty: none), and whether
+        /// code is only loaded from it.
+        pub compiled_dir: String,
+        pub compiled_readonly: bool,
     }
 
     impl Settings {
         /// The settings from a run's operands: stdin given wins over stdin
         /// inherited, and a negative capture or limit is no ceiling.
         pub fn from_operands(operands: Operands) -> Settings {
-            let Operands { args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms } = operands;
+            let Operands { args, env, inherit_stdin, given_stdin, stdin, capture, dirs, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly } = operands;
             let stdin = if given_stdin {
                 Input::Given(stdin)
             } else if inherit_stdin {
@@ -129,6 +139,7 @@ pub(crate) mod almide_wasmhost {
                 memory_bytes: usize::try_from(memory_bytes.max(0)).unwrap_or(usize::MAX),
                 fuel: fuel.max(0).unsigned_abs(),
                 timeout_ms: timeout_ms.max(0).unsigned_abs(),
+                keep: (!compiled_dir.is_empty()).then_some(Keep { dir: compiled_dir, readonly: compiled_readonly }),
             }
         }
     }
@@ -185,7 +196,7 @@ pub(crate) mod almide_wasmhost {
         NameNotFound,
         Fail(String),
         ReadBody(usize),
-        Forward { addresses: Vec<IpAddr>, headers: Vec<(String, String)>, keep: bool },
+        Forward { addresses: Vec<IpAddr>, headers: Vec<(String, String)>, keep: bool, replace: Replacements },
         Answer { status: u16, headers: Vec<(String, String)>, body: Vec<u8> },
     }
 
@@ -202,7 +213,8 @@ pub(crate) mod almide_wasmhost {
         fn sockets(&self) -> bool;
         /// Whether the guest may look names up at all; each name is asked.
         fn lookups(&self) -> bool;
-        fn socket(&self, used: &str, address: IpAddr, port: u16) -> bool;
+        /// Only a bind the guest itself asks for can be moved.
+        fn socket(&self, used: &str, address: IpAddr, port: u16) -> SocketReply;
         /// `None` refuses the name; otherwise the addresses the guest is told.
         fn lookup(&self, name: &str) -> Option<Vec<IpAddr>>;
         fn request(&self, head: &Head, body: &Seen) -> Reply;
@@ -219,7 +231,7 @@ pub(crate) mod almide_wasmhost {
 
     /// The policy's answer.
     pub enum Answer {
-        Allowed(bool),
+        Socket(SocketReply),
         Addresses(Option<Vec<IpAddr>>),
         Reply(Reply),
         Noted,
@@ -304,33 +316,8 @@ pub(crate) mod almide_wasmhost {
         });
     }
 
-    /// A few kinds of guest at most are run by one process; the cache is
-    /// emptied before it holds more than this many.
-    const KEPT: usize = 32;
-
-    type Cache<C> = LazyLock<Mutex<HashMap<(Ceilings, [u8; 32]), C>>>;
-
-    fn compiled<C: Clone>(cache: &Cache<C>, ceilings: Ceilings, bytes: &[u8], compile: impl FnOnce() -> Result<C, String>) -> Result<C, String> {
-        let key = (ceilings, Sha256::digest(bytes).into());
-        if let Some(code) = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
-            return Ok(code.clone());
-        }
-        // Compiled outside the lock: two runs that start together may both
-        // compile, and the second keeps its own.
-        let code = compile()?;
-        let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cache.len() >= KEPT {
-            cache.clear();
-        }
-        cache.insert(key, code.clone());
-        Ok(code)
-    }
-
-    /// Whether `bytes` is a component rather than a core module: the layer
-    /// field of the preamble (bytes 6 and 7) is 1 for a component.
-    fn is_component(bytes: &[u8]) -> bool {
-        bytes.len() >= 8 && bytes[0..4] == *b"\0asm" && bytes[6] == 1 && bytes[7] == 0
-    }
+    include!("wasmhost_code_core.rs");
+    include!("wasmhost_code_sys.rs");
 
     /// The deadline, kept two ways. A computing guest is stopped at its next
     /// loop or call once the epoch has passed the due time (`prepare`); a
@@ -391,7 +378,7 @@ pub(crate) mod almide_wasmhost {
 
     /// The guest's whole view of the host, built from the settings and
     /// nothing else.
-    fn wasi_builder(settings: &Settings, capture: Option<&Capture>, net: Option<(&Asker, bool, bool)>) -> Result<WasiCtxBuilder, String> {
+    fn wasi_builder(settings: &Settings, capture: Option<&Capture>, binds: Option<&Arc<Binds>>, lookups: bool) -> Result<WasiCtxBuilder, String> {
         let mut wasi = WasiCtxBuilder::new();
         wasi.args(&settings.args);
         for (name, value) in &settings.env {
@@ -419,17 +406,12 @@ pub(crate) mod almide_wasmhost {
             let perms = if dir.readonly { FsPerms::ReadOnly } else { FsPerms::ReadWrite };
             wasi.preopened_dir(&dir.host, &dir.guest, perms).map_err(|error| format!("wasmhost.run: cannot open the directory {}: {error}", dir.host))?;
         }
-        if let Some((asker, sockets, lookups)) = net {
-            if sockets {
-                let asker = asker.clone();
-                wasi.allow_tcp(true).allow_udp(true);
-                wasi.socket_addr_check(move |addr, used| {
-                    let answer = asker.ask(Call::Socket(use_name(used), addr));
-                    Box::pin(async move { matches!(answer.await, Ok(Answer::Allowed(true))) })
-                });
-            }
-            wasi.allow_ip_name_lookup(lookups);
+        if let Some(binds) = binds {
+            let binds = binds.clone();
+            wasi.allow_tcp(true).allow_udp(true);
+            wasi.socket_addr_check(move |addr, used| binds.check(use_name(used), addr));
         }
+        wasi.allow_ip_name_lookup(lookups);
         Ok(wasi)
     }
 
@@ -444,6 +426,8 @@ pub(crate) mod almide_wasmhost {
         limits: StoreLimits,
         http: WasiHttpCtx,
         outgoing: Outgoing,
+        /// The guest's binds, when the policy lets it have sockets.
+        binds: Option<Arc<Binds>>,
         /// The addresses each open WASI 0.2 lookup has still to hand out.
         answers: HashMap<u32, VecDeque<IpAddr>>,
     }
@@ -460,6 +444,8 @@ pub(crate) mod almide_wasmhost {
         }
     }
 
+    include!("wasmhost_bind_core.rs");
+    include!("wasmhost_replace_core.rs");
     include!("wasmhost_net_core.rs");
 
     // The HTTPS offer and crypto provider the `http` client uses, so a
@@ -507,6 +493,7 @@ pub(crate) mod almide_wasmhost {
             wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker).map_err(setup)?;
         }
         guard_lookups(&mut linker, p3).map_err(setup)?;
+        guard_binds(&mut linker, p3).map_err(setup)?;
         Ok(linker)
     }
 
@@ -558,7 +545,7 @@ pub(crate) mod almide_wasmhost {
     /// Answers one question with the policy, on this thread.
     fn answer(policy: &dyn Policy, call: Call) -> Answer {
         match call {
-            Call::Socket(used, addr) => Answer::Allowed(policy.socket(used, addr.ip(), addr.port())),
+            Call::Socket(used, addr) => Answer::Socket(policy.socket(used, addr.ip(), addr.port())),
             Call::Lookup(name) => Answer::Addresses(policy.lookup(&name)),
             Call::Request(head, seen) => Answer::Reply(policy.request(&head, &seen)),
             Call::Sent(head, seen, sent) => {
@@ -612,36 +599,35 @@ pub(crate) mod almide_wasmhost {
         let capture = (settings.capture > 0).then(|| Capture { out: MemoryOutputPipe::new(settings.capture), err: MemoryOutputPipe::new(settings.capture) });
         let (tx, rx) = mpsc::channel::<Message>();
         let asker = net.map(|_| Asker(tx.clone()));
-        let switches = match (&asker, net) {
-            (Some(asker), Some((sockets, lookups))) => Some((asker, sockets, lookups)),
-            _ => None,
-        };
-        let mut wasi = wasi_builder(&settings, capture.as_ref(), switches)?;
+        let (sockets, lookups) = net.unwrap_or((false, false));
+        let binds = asker.clone().filter(|_| sockets).map(|asker| Arc::new(Binds::new(asker)));
+        let mut wasi = wasi_builder(&settings, capture.as_ref(), binds.as_ref(), lookups)?;
         let limits = store_limits(&settings);
         let settings = Arc::new(settings);
         let deadline = Deadline::arm(settings.timeout_ms);
-        let task = if is_component(bytes) {
-            static COMPONENTS: Cache<Component> = LazyLock::new(Default::default);
-            let component = compiled(&COMPONENTS, ceilings, bytes, || Component::from_binary(&engine, bytes).map_err(|error| format!("wasmhost.run: not a runnable component: {error}")))?;
-            let ctx = ComponentCtx {
-                wasi: wasi.build(),
-                table: ResourceTable::new(),
-                limits,
-                http: WasiHttpCtx::new(),
-                outgoing: Outgoing { asker },
-                answers: HashMap::new(),
-            };
-            wasmtime_wasi::runtime::spawn(async move {
-                let _ = tx.send(Message::Done(run_component(engine, component, ctx, settings, deadline).await));
-            })
-        } else {
-            static MODULES: Cache<Module> = LazyLock::new(Default::default);
-            let module = compiled(&MODULES, ceilings, bytes, || Module::from_binary(&engine, bytes).map_err(|error| format!("wasmhost.run: not a runnable module: {error}")))?;
-            let wasi = wasi.build_p1();
-            drop(asker);
-            wasmtime_wasi::runtime::spawn(async move {
-                let _ = tx.send(Message::Done(run_module(engine, module, wasi, limits, settings, deadline).await));
-            })
+        let code = compiled(ceilings, &engine, bytes, settings.keep.as_ref())?;
+        let task = match code {
+            Code::Component(component) => {
+                let ctx = ComponentCtx {
+                    wasi: wasi.build(),
+                    table: ResourceTable::new(),
+                    limits,
+                    http: WasiHttpCtx::new(),
+                    outgoing: Outgoing { asker },
+                    binds,
+                    answers: HashMap::new(),
+                };
+                wasmtime_wasi::runtime::spawn(async move {
+                    let _ = tx.send(Message::Done(run_component(engine, component, ctx, settings, deadline).await));
+                })
+            }
+            Code::Module(module) => {
+                let wasi = wasi.build_p1();
+                drop((asker, binds));
+                wasmtime_wasi::runtime::spawn(async move {
+                    let _ = tx.send(Message::Done(run_module(engine, module, wasi, limits, settings, deadline).await));
+                })
+            }
         };
         Ok(StartedRun { rx, capture, _task: task })
     }
@@ -655,7 +641,7 @@ pub(crate) mod almide_wasmhost {
                 Step::Ask(call, reply) => {
                     let answered = match policy {
                         Some(policy) => answer(policy, call),
-                        None => Answer::Allowed(false),
+                        None => Answer::Socket(SocketReply::Deny),
                     };
                     let _ = reply.send(answered);
                 }
@@ -673,7 +659,8 @@ pub(crate) mod almide_wasmhost {
     /// A reply as a policy function gives it: kind (0 refuse, 1 name not
     /// found, 2 fail, 3 read the body, 4 forward, 5 answer), a number (the
     /// body limit, or the answer's status), a message, the addresses, the
-    /// headers, keep, and the answer's body.
+    /// headers, keep, the answer's body, and what a forward replaces in the
+    /// response (cells: each value, then what replaces it).
     pub struct PolicyReply<'a> {
         pub kind: i64,
         pub number: i64,
@@ -682,16 +669,20 @@ pub(crate) mod almide_wasmhost {
         pub headers: Vec<(String, String)>,
         pub keep: bool,
         pub body: Vec<u8>,
+        pub replace: &'a [u8],
     }
 
     /// The [`Reply`] a policy function's [`PolicyReply`] stands for.
     pub fn reply_of(reply: PolicyReply<'_>) -> Reply {
-        let PolicyReply { kind, number, message, addresses, headers, keep, body } = reply;
+        let PolicyReply { kind, number, message, addresses, headers, keep, body, replace } = reply;
         match kind {
             1 => Reply::NameNotFound,
             2 => Reply::Fail(message),
             3 => Reply::ReadBody(usize::try_from(number.max(0)).unwrap_or(usize::MAX)),
-            4 => Reply::Forward { addresses: addresses_of(addresses), headers, keep },
+            4 => match Replacements::from_cells(replace) {
+                Some(replace) => Reply::Forward { addresses: addresses_of(addresses), headers, keep, replace },
+                None => Reply::Refuse,
+            },
             5 => Reply::Answer { status: u16::try_from(number).unwrap_or(500), headers, body },
             _ => Reply::Refuse,
         }

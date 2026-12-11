@@ -469,9 +469,10 @@ include!("compile_driver_native.rs");
 /// prints a diagnostic or refuses the program (type errors, warnings, E109,
 /// `[permissions]`, the instance budget) — for a caller that wants a file's
 /// verdict without its Rust: the native test run judges each file alone and
-/// then generates one program for all of them (#4441).
-pub(crate) fn check_through_link(file: &str) -> Result<(), String> {
-    compile_to_linked_ir(file, false, &cli::PhaseTimer::start()).map(|_| ())
+/// then generates one program for all of them (#4441). Answers the linked
+/// program, for the verdicts the run gives a file itself.
+pub(crate) fn check_through_link(file: &str) -> Result<Option<almide::ir::IrProgram>, String> {
+    compile_to_linked_ir(file, false, &cli::PhaseTimer::start()).map(|(ir, _)| ir)
 }
 
 fn compile_to_linked_ir(file: &str, no_check: bool, t: &cli::PhaseTimer) -> Result<(Option<almide::ir::IrProgram>, Vec<String>), String> {
