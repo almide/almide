@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 55 stdlib modules, 1354 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 55 stdlib modules, 1358 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -61,7 +61,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [uuid](#uuid) | 7 | 0 |
 | [value](#value) | 29 | 0 |
 | [wasm](#wasm) | 1 | 2 |
-| [wasmhost](#wasmhost) | 2 | 12 |
+| [wasmhost](#wasmhost) | 6 | 15 |
 | [zlib](#zlib) | 11 | 0 |
 
 ## args
@@ -1676,6 +1676,10 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 
 - `effect wasmhost.run(wasm: Bytes, c: GuestCommand) -> GuestRun` — Runs the guest `wasm` to its end under `c`.
 - `effect wasmhost.run_with(wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun` — Runs the guest `wasm` as `run` does, with the network `policy` decides.
+- `wasmhost.guest(name: String) -> Guest` — The calling package's guest called name.
+- `effect wasmhost.prepare(g: Guest, wasm: Bytes, c: GuestCommand, slots: Int) -> GuestFit` — Compiles and links the guest `wasm` once, to be run under `c` by each `invoke` of `g`: at most `slots` at a time, 0 for as many as the pool holds.
+- `effect wasmhost.invoke(g: Guest, call: GuestCall) -> GuestInvoked` — Runs the guest prepared as `g` to its end in a fresh instance, with no network.
+- `effect wasmhost.invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> GuestInvoked` — Runs the guest prepared as `g` as `invoke` does, with the network `policy` decides, as `run_with` has it decided: each question is answered on the calling thread.
 
 ## zlib
 

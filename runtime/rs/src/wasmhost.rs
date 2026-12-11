@@ -261,3 +261,60 @@ pub fn almide_rt_wasmhost___os_run_with(
     almide_wasmhost_ready(&settings)?;
     almide_wasmhost_end(almide_wasmhost::run(wasm, settings, Some(&policy)))
 }
+
+/// `wasmhost.__os_prepare`: a guest compiled and linked under a name. Empty
+/// when it is ready; else why the pool cannot hold it.
+#[allow(clippy::too_many_arguments)]
+pub fn almide_rt_wasmhost___os_prepare(
+    at: &str,
+    wasm: &AlmideList<u8>,
+    args: &[AlmideString],
+    env_names: &[AlmideString],
+    env_values: &[AlmideString],
+    capture: i64,
+    dir_hosts: &[AlmideString],
+    dir_guests: &[AlmideString],
+    dir_readonly: &[bool],
+    memory_bytes: i64,
+    fuel: i64,
+    timeout_ms: i64,
+    compiled_dir: &str,
+    compiled_readonly: bool,
+    slots: i64,
+) -> Result<AlmideString, AlmideString> {
+    let none = AlmideList::from(std::vec::Vec::<u8>::new());
+    let settings = almide_wasmhost_settings(args, env_names, env_values, false, false, &none, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
+    let why = almide_wasmhost::prepare_guest(at, wasm, settings, slots).map_err(AlmideString::from)?;
+    Ok(AlmideString::from(why.unwrap_or_default()))
+}
+
+fn almide_wasmhost_invoke(at: &str, stdin: &AlmideList<u8>, env_names: &[AlmideString], env_values: &[AlmideString], policy: Option<&dyn almide_wasmhost::Policy>) -> Result<AlmideList<u8>, AlmideString> {
+    if almide_wasmhost::prepared_shares_stdout(at) {
+        almide_stdout_flush();
+    }
+    let env: std::vec::Vec<(String, String)> = env_names.iter().zip(env_values).map(|(name, value)| (name.to_string(), value.to_string())).collect();
+    almide_wasmhost_end(almide_wasmhost::invoke(at, stdin.as_slice().to_vec(), &env, policy))
+}
+
+/// `wasmhost.__os_invoke`: one run of a prepared guest, with no network.
+pub fn almide_rt_wasmhost___os_invoke(at: &str, stdin: &AlmideList<u8>, env_names: &[AlmideString], env_values: &[AlmideString]) -> Result<AlmideList<u8>, AlmideString> {
+    almide_wasmhost_invoke(at, stdin, env_names, env_values, None)
+}
+
+/// `wasmhost.__os_invoke_with`: the same, its network the policy's.
+#[allow(clippy::too_many_arguments)]
+pub fn almide_rt_wasmhost___os_invoke_with(
+    at: &str,
+    stdin: &AlmideList<u8>,
+    env_names: &[AlmideString],
+    env_values: &[AlmideString],
+    sockets: bool,
+    lookups: bool,
+    socket: std::rc::Rc<dyn Fn(AlmideString, AlmideString, i64) -> Result<AlmideWasmhostUse, AlmideString>>,
+    lookup: std::rc::Rc<dyn Fn(AlmideString) -> Result<Option<AlmideList<AlmideString>>, AlmideString>>,
+    request: std::rc::Rc<dyn Fn(AlmideWasmhostAsked) -> Result<AlmideWasmhostReply, AlmideString>>,
+    sent: std::rc::Rc<dyn Fn(AlmideWasmhostAsked, AlmideWasmhostSent) -> Result<(), AlmideString>>,
+) -> Result<AlmideList<u8>, AlmideString> {
+    let policy = AlmideWasmhostPolicy { sockets, lookups, socket, lookup, request, sent };
+    almide_wasmhost_invoke(at, stdin, env_names, env_values, Some(&policy))
+}

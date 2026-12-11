@@ -193,6 +193,10 @@ pub const HOST_OPS: &[HostOp] = &[
     // A run whose network a policy decides: the runtime sends what the
     // policy forwards, so the call reaches the network too (#5136).
     op("wasmhost", "__os_run_with", "almide_rt_wasmhost___os_run_with", WASM_NET).result(),
+    // A guest prepared once, and its runs (#5137).
+    op("wasmhost", "__os_prepare", "almide_rt_wasmhost___os_prepare", WASM).result(),
+    op("wasmhost", "__os_invoke", "almide_rt_wasmhost___os_invoke", WASM).result(),
+    op("wasmhost", "__os_invoke_with", "almide_rt_wasmhost___os_invoke_with", WASM_NET).result(),
     // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),
     // stderr rides the output capability, as the eprintln self-host does.

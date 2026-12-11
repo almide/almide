@@ -186,6 +186,9 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_test_abort_site_run",
     "almide_rt_test_abort_site_selected",
     "almide_rt_uuid___v7_stamp",
+    "almide_rt_wasmhost___os_invoke",
+    "almide_rt_wasmhost___os_invoke_with",
+    "almide_rt_wasmhost___os_prepare",
     "almide_rt_wasmhost___os_run",
     "almide_rt_wasmhost___os_run_with",
 ];
@@ -258,7 +261,7 @@ mod tests {
         assert!(c(b"||| 32 33 34 35 36 37\nid"));
         assert!(c(b"||| 38\nid"));
         assert!(c(b"||| 39 44 50\nid"));
-        assert!(c(b"||| 51 77 124\nid"));
-        assert!(!c(b"||| 125\nid"));
+        assert!(c(b"||| 51 77 127\nid"));
+        assert!(!c(b"||| 128\nid"));
     }
 }

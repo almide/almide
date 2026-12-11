@@ -33,6 +33,13 @@ interface run {
   // the run's handle); 2 its next question or (kind 4) its end, for the
   // handle; 3 the program's answer to that question, after the handle
   // (stdlib/wasmhost_wasm.almd). Host op = 158 + op.
+  //
+  // A guest prepared once (stdlib/wasmhost_wasm.almd): 8 prepare (its
+  // name, how many of its instances there may be, then a run's frame; ok why
+  // the pool cannot hold it, empty when it is ready); 9 invoke (its name,
+  // stdin, the environment's pairs added; ok the end's cells, kind 4 when no
+  // instance was free); 10 invoke_with's start (the same, then sockets and
+  // lookups; ok the run's handle, for 2 and 3). 4 to 7 are not used.
   call: func(op: u32, frame: list<u8>) -> result<list<u8>, string>;
 }
 

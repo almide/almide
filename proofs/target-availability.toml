@@ -705,6 +705,30 @@ reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capabili
 issue = "#5136"
 
 [[unavailable]]
+fn = "wasmhost.prepare"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5137"
+
+[[unavailable]]
+fn = "wasmhost.invoke"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5137"
+
+[[unavailable]]
+fn = "wasmhost.invoke_with"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5137"
+
+[[unavailable]]
 fn = "process.current_exe"
 legs = ["structural", "stock-p1", "embedded"]
 class = "native-only-forever"

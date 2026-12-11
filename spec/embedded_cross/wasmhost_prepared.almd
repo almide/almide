@@ -1,0 +1,82 @@
+// A prepared guest (#5137) on native and on the embedded wasm host: both run
+// it on one engine (crates/almide-rt-core/src/wasmhost_prepared_core.rs), so
+// `almide run` and `almide run --target wasm` print this byte for byte alike
+// (tests/embedded_cross_test.rs); tests/wasmhost_prepared_test.rs pins the
+// text. Every run is a fresh instance that ends as `wasmhost.run` ends, its
+// stdin its own; a guest the pool cannot hold is known when it is prepared,
+// and one prepared again is the new one.
+//
+// The guests are WASI 0.1 commands written out as bytes, so the file needs
+// no toolchain beyond the compiler:
+//   hello  writes "hello from guest\n" to stdout and exits 3
+//   spin   loops forever
+//   trap   runs `unreachable`
+//   echo   reads up to 64 bytes of stdin and writes them to stdout and stderr
+//   wide   has a 64-bit memory, and exits 0
+import hex
+import wasmhost
+
+let HELLO = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a21011f004100411036020041044111" + "360200410141004101410810001a410310010b0b17010041100b1168656c6c6f2066726f" + "6d2067756573740a"
+
+let SPIN = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a0901070003400c000b0b"
+
+let TRAP = "0061736d0100000001100360047f7f7f7f017f60017f0060000002460216776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000103020102050301000107" + "1302065f73746172740002066d656d6f727902000a05010300000b"
+
+let ECHO = "0061736d0100000001100360047f7f7f7f017f60017f0060000002670316776173695f73" + "6e617073686f745f70726576696577310866645f7772697465000016776173695f736e61" + "7073686f745f70726576696577310970726f635f65786974000116776173695f736e6170" + "73686f745f70726576696577310766645f72656164000003020102050301000107130206" + "5f73746172740003066d656d6f727902000a3f013d00410041c000360200410441c00036" + "0200410041004101410810021a41044108280200360200410141004101410c10001a4102" + "41004101410c10001a0b"
+
+let WIDE = "0061736d01000000010401600000030201000503010401070a01065f737461727400000a040102000b"
+
+let AGENT = wasmhost.guest("agent")
+
+local fn ending(e: wasmhost.GuestEnd) -> String = match e {
+  Exited(code) => "exited ${code}",
+  PastDeadline => "past its deadline",
+  OutOfFuel => "out of fuel",
+  Trapped(why) => if string.contains(why, "unreachable") then "trapped at unreachable" else "trapped: ${why}",
+}
+
+local effect fn prepared(label: String, wasm: Bytes, c: wasmhost.GuestCommand) -> Unit = match wasmhost.prepare(
+  AGENT,
+  wasm,
+  c,
+  0,
+) {
+  ok(Ready) => println("${label}: ready"),
+  ok(DoesNotFit(_)) => println("${label}: does not fit the pool"),
+  err(why) => println("${label}: cannot be prepared: ${why}"),
+}
+
+local effect fn called(stdin: String) -> Unit = match wasmhost.invoke(
+  AGENT,
+  wasmhost.GuestCall { stdin: some(bytes.from_string(stdin)) },
+) {
+  ok(Finished(run)) => println("  ${ending(run.ended)}; out [${string.trim(bytes.to_string_lossy(run.stdout))}]; err [${string.trim(bytes.to_string_lossy(run.stderr))}]"),
+  ok(PoolFull) => println("  no instance was free"),
+  err(why) => println("  not started: ${why}"),
+}
+
+effect fn main() -> Unit = {
+  called("too early")!
+  prepared("echo", hex.decode(ECHO)!, wasmhost.GuestCommand { capture: 1024 })!
+  called("one")!
+  called("two")!
+  called("")!
+  prepared("hello", hex.decode(HELLO)!, wasmhost.GuestCommand { args: ["hello"], capture: 1024 })!
+  called("")!
+  prepared("cut at the capture limit", hex.decode(HELLO)!, wasmhost.GuestCommand { capture: 5 })!
+  called("")!
+  prepared("deadline", hex.decode(SPIN)!, wasmhost.GuestCommand { timeout_ms: 50 })!
+  called("")!
+  called("")!
+  prepared("fuel", hex.decode(SPIN)!, wasmhost.GuestCommand { fuel: 100000 })!
+  called("")!
+  called("")!
+  prepared("trap", hex.decode(TRAP)!, wasmhost.GuestCommand {})!
+  called("")!
+  prepared("not a guest", bytes.from_list([0, 1, 2, 3]), wasmhost.GuestCommand {})!
+  prepared("a 64-bit memory", hex.decode(WIDE)!, wasmhost.GuestCommand {})!
+  // What was prepared last and did fit is what is run.
+  called("")!
+  prepared("sharing stdout", hex.decode(HELLO)!, wasmhost.GuestCommand {})!
+  called("")!
+}

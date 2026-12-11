@@ -17297,31 +17297,18 @@ complexity = "PASS: no size parameter — constant-size arguments only (the plai
 alloc = "PASS: call live=0"
 diamond = "PASS: direct = via left = via right on both legs (1 line(s) each)"
 
+
 [[fn]]
 name = "wasmhost.run"
 sig = "effect (wasm: Bytes, c: GuestCommand) -> GuestRun ! String"
 class = "effect"
-status = "inspected"
-impl = "fnv1a:77a5e3e063b0978f"
-stamp = "almide 0.71.1 (dev, 483ead4a5) at wasmhost-compiled-dir 483ead4a5f833ebadce6eaf763b277476f929bcc; xtarget-fuzz inspect at the same sha, declared targets (native, embedded): parity self-checked on native and the embedded wasm host, the counted judge (instructions:u + bytes moved) on both, seed 1796942872, 200 programs, --order n; GCE VM wh5198-run, c4-standard-8 Spot, us-central1-a (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no scored crate code changed by this inspection"
-order = "n"
-parity = "PASS (targets: native, embedded): self-check on native and wasm, seed 1796942872, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
-complexity = "PASS (targets: native, embedded): call(n=guest payload bytes, k=runs) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=64..128 7.949e7/8.328e7/9.028e7/1.056e8/1.354e8 fit n (rms 0.2%) moved 4.583e6/4.592e6/4.551e6/4.587e6/4.588e6B fit 1 (rms 0.3%) wall 0.010/0.015/0.015/0.015/0.025s wasm k=16..32 3.553e7/5.536e7/9.534e7/1.761e8/3.355e8 fit n (rms 0.2%) moved 5.997e6/1.080e7/2.039e7/3.959e7/7.799e7B fit n (rms 0.0%) wall 0.005/0.010/0.011/0.026/0.050s (order n ok)"
-alloc = "PASS (targets: native, embedded): call live=0"
-diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
+status = "uninspected"
 
 [[fn]]
 name = "wasmhost.run_with"
 sig = "effect (wasm: Bytes, c: GuestCommand, policy: GuestPolicy) -> GuestRun ! String"
 class = "effect"
-status = "inspected"
-impl = "fnv1a:1973e2286b93e13a"
-stamp = "almide 0.71.1 (dev, 483ead4a5) at wasmhost-compiled-dir 483ead4a5f833ebadce6eaf763b277476f929bcc; xtarget-fuzz inspect at the same sha, declared targets (native, embedded): parity self-checked on native and the embedded wasm host, the counted judge (instructions:u + bytes moved) on both, seed 1796942996, 200 programs, --order n; GCE VM wh5198-with, c4-standard-8 Spot, us-central1-a (INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz, 8 vCPU, PMU architectural, one fn at a time), Ubuntu 24.04.5 LTS, rustc 1.97.0, wasmtime 51.0.1; 2026-12-10; codopsy: no scored crate code changed by this inspection"
-order = "n"
-parity = "PASS (targets: native, embedded): self-check on native and wasm, seed 1796942996, 200 programs; 200 program(s) call it, 200 of them print their expected stdout; unique findings 0"
-complexity = "PASS (targets: native, embedded): call(n=guest payload bytes, k=runs) meter=instructions:u+bytes-moved alloc=canonical(wasm) n=20000..320000 native k=64..128 7.966e7/8.319e7/9.088e7/1.057e8/1.352e8 fit n (rms 0.1%) moved 4.591e6/4.579e6/4.596e6/4.581e6/4.578e6B fit 1 (rms 0.2%) wall 0.010/0.015/0.005/0.046/0.040s wasm k=16..32 3.803e7/6.110e7/1.057e8/1.962e8/3.768e8 fit n (rms 0.3%) moved 6.666e6/1.208e7/2.298e7/4.473e7/8.826e7B fit n (rms 0.1%) wall 0.010/0.014/0.024/0.013/0.115s (order n ok)"
-alloc = "PASS (targets: native, embedded): call live=0"
-diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
+status = "uninspected"
 
 [[fn]]
 name = "net.canonical"
@@ -17440,3 +17427,27 @@ complexity = "PASS (targets: native, embedded): call(n=body bytes, k=calls) mete
 alloc = "PASS (targets: native, embedded): call live=0"
 diamond = "PASS (targets: native, embedded): direct = via left = via right (3 line(s) each) on native and wasm, each the expected line"
 
+
+[[fn]]
+name = "wasmhost.guest"
+sig = "(name: String) -> Guest"
+class = "pure"
+status = "uninspected"
+
+[[fn]]
+name = "wasmhost.invoke"
+sig = "effect (g: Guest, call: GuestCall) -> GuestInvoked ! String"
+class = "effect"
+status = "uninspected"
+
+[[fn]]
+name = "wasmhost.invoke_with"
+sig = "effect (g: Guest, call: GuestCall, policy: GuestPolicy) -> GuestInvoked ! String"
+class = "effect"
+status = "uninspected"
+
+[[fn]]
+name = "wasmhost.prepare"
+sig = "effect (g: Guest, wasm: Bytes, c: GuestCommand, slots: Int) -> GuestFit ! String"
+class = "effect"
+status = "uninspected"
