@@ -309,7 +309,11 @@ fn answers(policy: GuestPolicy) -> GuestAnswers = (question) => __answer_to(poli
 @spread_record(site, "__serve")
 @category("Wasm", "Net.listen", "Net.fetch")
 @targets(native, embedded)
-effect fn serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String] = wasmhost.__serve(site.id, site.port, answers)
+effect fn serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String] = wasmhost.__serve(
+  site.id,
+  site.port,
+  answers,
+)
 
 // The answer to one question a served component asks, both in the engine's
 // frame (wasmhost_frame_core.rs): the question's kind, then what the policy's
@@ -347,7 +351,10 @@ local effect fn __answer_to(policy: GuestPolicy, q: Bytes) -> Bytes = {
     let (values, p6) = __texts_at(q, p5)
     let (kept, p7) = __int_at(q, p6)
     let (body, _) = __cell_at(q, p7)
-    let _ = policy.sent(__request_of(asked), __sent_of((received != 0, text, status, names, values, kept != 0, body)))
+    let _ = policy.sent(
+      __request_of(asked),
+      __sent_of((received != 0, text, status, names, values, kept != 0, body)),
+    )
     bytes.new()
   } else __int_cell(if policy.sockets then 1 else 0) + __int_cell(if policy.lookups then 1 else 0)
 }

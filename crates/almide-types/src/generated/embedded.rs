@@ -48178,7 +48178,11 @@ fn answers(policy: GuestPolicy) -> GuestAnswers = (question) => __answer_to(poli
 @spread_record(site, "__serve")
 @category("Wasm", "Net.listen", "Net.fetch")
 @targets(native, embedded)
-effect fn serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String] = wasmhost.__serve(site.id, site.port, answers)
+effect fn serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String] = wasmhost.__serve(
+  site.id,
+  site.port,
+  answers,
+)
 
 
 
@@ -48216,7 +48220,10 @@ local effect fn __answer_to(policy: GuestPolicy, q: Bytes) -> Bytes = {
     let (values, p6) = __texts_at(q, p5)
     let (kept, p7) = __int_at(q, p6)
     let (body, _) = __cell_at(q, p7)
-    let _ = policy.sent(__request_of(asked), __sent_of((received != 0, text, status, names, values, kept != 0, body)))
+    let _ = policy.sent(
+      __request_of(asked),
+      __sent_of((received != 0, text, status, names, values, kept != 0, body)),
+    )
     bytes.new()
   } else __int_cell(if policy.sockets then 1 else 0) + __int_cell(if policy.lookups then 1 else 0)
 }
@@ -48443,7 +48450,11 @@ local effect fn __wasmhost_answer(frame: Bytes) -> Result[Bytes, String] = _
 effect fn __wasmhost_listen_impl(host: String, port: Int, keep_alive: Bool, max_in_flight: Int, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
   let address = __wasmhost_serve_text(host) + __wasmhost_serve_int(port) + __wasmhost_serve_flag(keep_alive) + __wasmhost_serve_int(max_in_flight)
   let settings = __wasmhost_serve_cell(wasm) + __wasmhost_serve_cell(bytes.new()) + __wasmhost_serve_flag(false) + __wasmhost_serve_flag(false) + __wasmhost_serve_int(capture) + __wasmhost_serve_int(memory_bytes) + __wasmhost_serve_int(fuel) + __wasmhost_serve_int(timeout_ms) + __wasmhost_serve_text(compiled_dir) + __wasmhost_serve_flag(compiled_readonly)
-  let given = list.fold(args, __wasmhost_serve_int(list.len(args)), (acc, arg) => acc + __wasmhost_serve_text(arg))
+  let given = list.fold(
+    args,
+    __wasmhost_serve_int(list.len(args)),
+    (acc, arg) => acc + __wasmhost_serve_text(arg),
+  )
   let env = list.fold(
     list.zip(env_names, env_values),
     __wasmhost_serve_int(list.len(env_names)),
