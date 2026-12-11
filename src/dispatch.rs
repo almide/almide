@@ -600,15 +600,23 @@ fn dispatch_deps() {
         .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
     let natives = crate::native_grant::survey(&proj, &fetched);
     let caps = dependency_capabilities_report(&proj);
+    let unchecked = project_fetch::unchecked_deps(&proj).unwrap_or_else(|e| { err(&e); std::process::exit(1); });
+    let print_unchecked = |name: &str| {
+        for (_, why) in unchecked.iter().filter(|(n, _)| n == name) {
+            out(&format!("  unchecked: {why}"));
+        }
+    };
     for dep in &proj.dependencies {
         out(&dependency_source_line(dep));
         if let Some(n) = natives.iter().find(|n| n.name == dep.name) {
             print_dependency_details(n, caps.as_ref());
+            print_unchecked(&n.name);
         }
     }
     for n in natives.iter().filter(|n| !n.direct) {
         out(&format!("{} (required by another dependency) = {}", n.name, n.package_dir.display()));
         print_dependency_details(n, caps.as_ref());
+        print_unchecked(&n.name);
     }
     // ADR-0032 D7 (Q23): every media owner, and what grants it.
     for line in crate::media_grant::owner_lines(&proj, &crate::media_grant::survey(&proj, &fetched)) {

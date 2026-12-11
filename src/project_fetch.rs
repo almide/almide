@@ -15,6 +15,7 @@ use crate::err;
 use crate::fetch::{self, FetchError};
 use crate::git_source::{CommitId, GitSource};
 use crate::package_tree::{self, TreeSum};
+use crate::published_locks::{FetchKey, PublishedLocks, RequiredBy};
 use crate::project::{Dependency, FetchedDep, LockedDep, PkgId, Project, cache_dir, parse_lock_file, parse_toml, write_lock_file};
 
 /// Fetch a dependency (or use the cache). Returns its package directory.
@@ -722,6 +723,7 @@ pub struct Resolution {
     pub request: Dependency,
     pub required_through: Vec<String>,
     pub lock: LockedDep,
+    pub unrecorded_by: Vec<String>,
     pub pkg_id: PkgId,
     pub source_dir: PathBuf,
 }
@@ -839,17 +841,15 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
         refuse_unlocked_direct_deps(project, &locked)?;
     }
 
-    let mut walk = Walk {
-        root: &project.package.name,
-        locked: &locked,
-        trusted: &project.trust_owners,
-        fetched: Vec::new(),
-        visited: std::collections::HashSet::new(),
-        resolved: Vec::new(),
-    };
-    walk.deps(&project.dependencies, &[])?;
-    let Walk { fetched, resolved, .. } = walk;
+    let Walk { fetched, mut resolved, published, .. } = walk_graph(project, &locked)?;
     refuse_changed_sources(project, &locked, &resolved)?;
+    for r in resolved.iter_mut() {
+        if r.request.tag.is_some() {
+            published.refuse_two_contents(&r.lock, pin_of(&locked, &r.lock.git, &r.lock.ref_name, &r.lock.subdir).is_some())?;
+        }
+        r.unrecorded_by = published.unrecorded_by(&r.lock);
+        r.lock.unchecked = !r.unrecorded_by.is_empty();
+    }
 
     if !project.dependencies.is_empty() {
         if locked_mode {
@@ -863,10 +863,59 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
             // Update lock file if it doesn't exist or deps changed. A
             // cache-only resolve (`resolve_cached_deps`) never writes it (#4128).
             let _ = update_lock_file(&project.root, &project.dependencies, &resolved, &fetched);
+            say_newly_unchecked(&locked, &resolved);
         }
     }
 
     Ok((fetched, resolved))
+}
+
+fn walk_graph<'a>(project: &'a Project, locked: &'a [LockedDep]) -> Result<Walk<'a>, String> {
+    let mut disputed: Vec<FetchKey> = Vec::new();
+    loop {
+        let mut walk = Walk {
+            root: &project.package.name,
+            locked,
+            trusted: &project.trust_owners,
+            fetched: Vec::new(),
+            visited: std::collections::HashSet::new(),
+            resolved: Vec::new(),
+            published: PublishedLocks::default(),
+            disputed: disputed.clone(),
+        };
+        walk.deps(&project.dependencies, &[], RequiredBy::Root)?;
+        let found: Vec<FetchKey> = walk
+            .resolved
+            .iter()
+            .filter(|r| r.request.tag.is_none() && pin_of(locked, &r.lock.git, &r.lock.ref_name, &r.lock.subdir).is_none())
+            .map(|r| FetchKey::of_entry(&r.lock))
+            .filter(|key| !disputed.contains(key) && walk.published.disagrees_on_branch(key))
+            .collect();
+        if found.is_empty() {
+            return Ok(walk);
+        }
+        disputed.extend(found);
+    }
+}
+
+fn say_newly_unchecked(before: &[LockedDep], resolved: &[Resolution]) {
+    for r in resolved.iter().filter(|r| r.lock.unchecked) {
+        if pin_of(before, &r.lock.git, &r.lock.ref_name, &r.lock.subdir).is_some_and(|l| l.unchecked) {
+            continue;
+        }
+        err(&format!("note: {}; almide.lock marks it `unchecked`", unchecked_text(r)));
+    }
+}
+
+fn unchecked_text(r: &Resolution) -> String {
+    let by: Vec<String> = r.unrecorded_by.iter().map(|n| format!("`{n}`")).collect();
+    format!("the content of `{}` ({} {}) was not checked: no almide.lock published by {} records it", r.lock.name, r.lock.git, r.lock.ref_name, by.join(", "))
+}
+
+pub fn unchecked_deps(project: &Project) -> Result<Vec<(String, String)>, String> {
+    let _restore = OfflineGuard(OFFLINE.with(|o| o.replace(true)));
+    let (_, resolved) = resolve_all_deps(project)?;
+    Ok(resolved.iter().filter(|r| r.lock.unchecked).map(|r| (r.pkg_id.name.clone(), unchecked_text(r))).collect())
 }
 
 fn by_name(entries: &[LockedDep]) -> Vec<&LockedDep> {
@@ -984,11 +1033,13 @@ struct Walk<'a> {
     /// What each dependency RESOLVED to, recorded as the walk fetches it
     /// (#2529).
     resolved: Vec<Resolution>,
+    published: PublishedLocks,
+    disputed: Vec<FetchKey>,
 }
 
 impl Walk<'_> {
     /// `deps`, required through `chain` (the dependency names from the root).
-    fn deps(&mut self, deps: &[Dependency], chain: &[String]) -> Result<(), String> {
+    fn deps(&mut self, deps: &[Dependency], chain: &[String], by: RequiredBy) -> Result<(), String> {
         for dep in deps {
             let mut chain = chain.to_vec();
             chain.push(dep.name.clone());
@@ -1001,13 +1052,39 @@ impl Walk<'_> {
                     return Err(crate::trust::fetch_refusal(&chain, src));
                 }
             }
-            fetch_one_dep_recursive(dep, self, &chain)?;
+            self.published.request(dep, by);
+            fetch_one_dep_recursive(dep, self, &chain, by)?;
         }
         Ok(())
     }
+
+    fn from_published_branch(&self, dep: &Dependency, by: RequiredBy, chain: &[String]) -> Result<Option<Fetched>, String> {
+        let Some(src) = dep.git.as_ref().filter(|_| dep.tag.is_none() && !offline()) else { return Ok(None) };
+        let Some(record) = self.published.record(dep, by).filter(|r| !self.disputed.contains(&FetchKey::of_entry(r))) else { return Ok(None) };
+        let Ok(Some(head)) = remote_head_once(src, dep.branch.as_deref()) else { return Ok(None) };
+        if head != record.commit && !fetch::history_contains(src, &head, &record.commit).unwrap_or(false) {
+            return Ok(None);
+        }
+        let tree = use_tree(&dep.name, src, &record.commit, None)?;
+        if Some(tree.sum) != record.sum {
+            return Err(format!(
+                "error: dependency `{}` (required through {}): {src} at {} hashes to {}, but the almide.lock `{}` publishes records {}\n  \
+                 note: a commit has one content, so that almide.lock was not written from this commit\n  \
+                 hint: the fault is in `{}`, not in this project: use a version of it whose almide.lock is right",
+                dep.name,
+                chain.join(" → "),
+                record.commit.short(),
+                tree.sum,
+                self.published.publisher_name(by).unwrap_or_default(),
+                record.sum.map(|s| s.to_string()).unwrap_or_default(),
+                self.published.publisher_name(by).unwrap_or_default(),
+            ));
+        }
+        Ok(Some(Fetched { dir: package_dir_in(dep, &tree.dir)?, lockable: Some((tree.commit, tree.sum)) }))
+    }
 }
 
-fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String]) -> Result<(), String> {
+fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], by: RequiredBy) -> Result<(), String> {
     let locked = walk.locked;
     let (fetched, visited) = (&walk.fetched, &mut walk.visited);
     let version_str = resolve_dep_version(dep);
@@ -1078,7 +1155,11 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String]) 
             shown.join(" → "),
         ));
     }
-    let Fetched { dir: path, lockable } = fetch_dep_in_chain(dep, pin, &shown)?;
+    let started = if pin.is_none() { walk.from_published_branch(dep, by, &shown)? } else { None };
+    let Fetched { dir: path, lockable } = match started {
+        Some(f) => f,
+        None => fetch_dep_in_chain(dep, pin, &shown)?,
+    };
     let declaring_dir = path.clone();
     let (fetched, resolved) = (&mut walk.fetched, &mut walk.resolved);
 
@@ -1098,7 +1179,9 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String]) 
                 commit,
                 sum: Some(sum),
                 subdir: dep.subdir.clone(),
+                unchecked: false,
             },
+            unrecorded_by: Vec::new(),
             pkg_id: actual_pkg_id.clone(),
             source_dir: source_dir.clone(),
         });
@@ -1148,7 +1231,8 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String]) 
         if dep.git.is_some() {
             refuse_escaping_path_deps(&dep.name, &declaring_dir, &transitive_deps, chain)?;
         }
-        walk.deps(&transitive_deps, chain)?;
+        let by = if dep.git.is_some() { walk.published.read(&dep.name, &declaring_dir, &shown)? } else { by };
+        walk.deps(&transitive_deps, chain, by)?;
     }
     Ok(())
 }
@@ -1353,6 +1437,7 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
                 commit: head.clone(),
                 sum: Some(tree.sum),
                 subdir: dep.subdir.clone(),
+                unchecked: false,
             }),
         }
         changed.push((dep.name.clone(), before.map(|c| c.to_string()).unwrap_or_default(), head.to_string()));
