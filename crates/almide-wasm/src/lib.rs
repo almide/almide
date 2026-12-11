@@ -256,6 +256,7 @@ mod fs_range;
 mod testing;
 mod tco;
 mod types_table;
+mod used_locals;
 mod value;
 pub use value::{EMITTER_IMPLIED_SURFACES, VALUE_HELPER_ANCHOR, VALUE_SELFHOST_HELPERS};
 pub use whitelist::registry_impl_admitted;

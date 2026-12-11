@@ -122,7 +122,7 @@ fn records_inner(
     let heap_params = super::bounds::take_heaps();
     let (rc_frames, rc_releases, rc_arms, rc_routines, rc_window_ids, rc_helpers, rc_layouts) = super::rc::take(pass);
     let init_anchors = super::init::take_anchors();
-    let super::anchor::Sealed { sealed: seals, remaps, names: body_names } = super::anchor::take_all();
+    let super::anchor::Sealed { sealed: seals, remaps, renames, names: body_names } = super::anchor::take_all();
     let decls = super::decls::take_for(emitted).ok_or("no declaration table for the shipped module")?;
 
     let mut records = Vec::new();
@@ -162,7 +162,7 @@ fn records_inner(
     let anchor_file = match anchors {
         false => String::new(),
         true => {
-    let locate = Locator::new(anchored, shipped, seals, remaps, &anchored_map)?;
+    let locate = Locator::new(anchored, shipped, seals, (remaps, renames), &anchored_map)?;
     format!(
         "almide-anchors 1\nalloc {}\ninit {}\nbounds {}\nfields {}\njudges {}\nholds {}\n",
         {
@@ -439,7 +439,7 @@ fn rc_lines(
         .filter_map(|(k, ev)| {
             let ev: Vec<String> = ev
                 .split_whitespace()
-                .map(|t| locate.shipped_holder(t))
+                .map(|t| locate.shipped_holder(*k, t))
                 .filter_map(|t| match t.split_once('#') {
                     // A move into a window this body does not ship (pruned)
                     // is dropped with it.
@@ -513,6 +513,7 @@ struct Locator {
     /// Per serial of a body rewritten after sealing (tco.rs), its recorded
     /// end offsets -> the rewritten body's (witness_anchor.rs `retarget`).
     remaps: std::collections::HashMap<u64, std::collections::HashMap<usize, usize>>,
+    renames: std::collections::HashMap<u64, std::collections::HashMap<u32, u32>>,
 }
 
 /// Each emitted instruction's index in the shipped body: the two walk in
@@ -553,6 +554,11 @@ fn align(emitted: &[u8], shipped: &[u8], globals: &mut std::collections::HashMap
     Ok(out)
 }
 
+type Rewrites = (
+    std::collections::HashMap<u64, std::collections::HashMap<usize, usize>>,
+    std::collections::HashMap<u64, std::collections::HashMap<u32, u32>>,
+);
+
 /// A defined body's bytes and its instructions' end offsets.
 type Body = (Vec<u8>, Vec<usize>);
 
@@ -580,7 +586,7 @@ impl Locator {
         emitted: &[u8],
         shipped: &[u8],
         seals: std::collections::HashMap<u64, u64>,
-        remaps: std::collections::HashMap<u64, std::collections::HashMap<usize, usize>>,
+        (remaps, renames): Rewrites,
         fmap: &[Option<u32>],
     ) -> Result<Self, String> {
         let em = bodies(emitted)?;
@@ -604,7 +610,7 @@ impl Locator {
                 ords.insert(i, align(&em[i].0, sraw, &mut globals)?);
             }
         }
-        Ok(Locator { pos, ends: em.into_iter().map(|(_, e)| e).collect(), ships_at: fmap.to_vec(), ords, globals, remaps })
+        Ok(Locator { pos, ends: em.into_iter().map(|(_, e)| e).collect(), ships_at: fmap.to_vec(), ords, globals, remaps, renames })
     }
 
     /// Body `serial`'s instructions between byte offsets `from` and `to`, as
@@ -626,8 +632,10 @@ impl Locator {
     /// An rc event token whose variable is an outer global holder
     /// (`0xC000_0000 | g`, the recorder's emitted global index) renamed to
     /// the global's shipped index.
-    fn shipped_holder(&self, t: &str) -> String {
+    fn shipped_holder(&self, serial: u64, t: &str) -> String {
         const GLOBAL_HOLDER: u32 = 0xC000_0000;
+        const CELL_HOLDER: u32 = 0xA000_0000;
+        let local = |l: u32| self.renames.get(&serial).and_then(|r| r.get(&l)).copied();
         let kind = &t[..1];
         let (num, rest) = t[1..].split_at(t[1..].find(['#', '@']).unwrap_or(t.len() - 1));
         match num.parse::<u32>() {
@@ -635,7 +643,15 @@ impl Locator {
                 Some(g) => format!("{kind}{}{rest}", GLOBAL_HOLDER | g),
                 None => t.to_string(),
             },
-            _ => t.to_string(),
+            Ok(v) if v & 0xF000_0000 == CELL_HOLDER => match local(v & !CELL_HOLDER) {
+                Some(l) => format!("{kind}{}{rest}", CELL_HOLDER | l),
+                None => t.to_string(),
+            },
+            Ok(v) => match local(v) {
+                Some(l) => format!("{kind}{l}{rest}"),
+                None => t.to_string(),
+            },
+            Err(_) => t.to_string(),
         }
     }
 

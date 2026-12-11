@@ -36,7 +36,7 @@ pub(crate) fn lower(
         .inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))
         .map(|(f, calls)| {
             main_calls.extend(calls);
-            Some(f)
+            Some(crate::used_locals::declare_used(f, 0))
         })
 }
 
