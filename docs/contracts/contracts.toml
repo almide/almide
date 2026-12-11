@@ -6651,6 +6651,7 @@ evidence  = [
   { path = "tests/wasmhost_serve_test.rs", name = "answers_that_read_a_local_are_refused_at_the_call", class = "fixture" },
   { path = "crates/almide-wasm-run/tests/wasmhost_serve.rs", name = "a_request_past_the_limit_waits_for_a_place_or_is_answered_503", class = "fixture" },
   { path = "crates/almide-wasm-run/tests/wasmhost_serve.rs", name = "a_request_past_its_deadline_is_answered_and_holds_up_no_other", class = "fixture" },
+]
 [[contract]]
 id        = "C-499"
 spec      = "ALS-R5"
