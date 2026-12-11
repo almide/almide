@@ -105,6 +105,31 @@ pub(crate) fn shared_run_project_dir() -> std::path::PathBuf {
     }
 }
 
+/// The directory, inside a shared build scratch dir, that programs linking the
+/// guest engine build in.
+const ENGINE_DIR: &str = "guest-engine";
+
+/// The dir `rs_code` builds in, given the scratch dir its route shares: a
+/// program that links the guest engine (`wasmhost`'s wasmtime) gets a dir,
+/// and so a [`BuildDirLock`], of its own inside it.
+///
+/// A build holds its dir's lock through cargo. The engine's first compile
+/// takes a minute on a fast machine and over four on a four-core runner, and
+/// in the one shared dir every other program's build waited for it: a
+/// `println` one ran after 49 s instead of 0.5.
+pub(crate) fn dir_for_program(shared: std::path::PathBuf, rs_code: &str) -> std::path::PathBuf {
+    // The substring only spares the identifier scan for the programs that
+    // cannot need the engine; the crate list decides.
+    let links_engine = rs_code.contains("wasmtime")
+        && almide_codegen::runtime_crate_deps(rs_code).iter().any(|(name, _)| *name == "wasmtime");
+    if links_engine { engine_dir(&shared) } else { shared }
+}
+
+/// Where [`dir_for_program`] puts the engine's programs under `shared`.
+pub(crate) fn engine_dir(shared: &std::path::Path) -> std::path::PathBuf {
+    shared.join(ENGINE_DIR)
+}
+
 /// `dir`, when it exists, is a real directory (not a symlink) owned by the
 /// effective uid that no group or other user can write to: the
 /// `ALMIDE_RUN_PROJECT_DIR` override (#4842).
@@ -251,14 +276,15 @@ pub(crate) fn clear_build_dir_if_idle(
     remove_build_dir_contents(dir).unwrap_or(false)
 }
 
-/// Every entry of a build scratch dir except its lockfile. The caller holds
-/// the lock.
+/// Every entry of a build scratch dir except its lockfile and the engine's dir
+/// inside it, which has a lock of its own ([`engine_dir`]): a build may be
+/// running there. The caller holds the lock.
 fn remove_build_dir_contents(dir: &std::path::Path) -> Result<bool, String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("Failed to read {}: {}", dir.display(), e))?;
     let mut removed = false;
     for entry in entries {
         let entry = entry.map_err(|e| format!("Failed to read {}: {}", dir.display(), e))?;
-        if entry.file_name() == BUILD_LOCK_FILE {
+        if entry.file_name() == BUILD_LOCK_FILE || entry.file_name() == ENGINE_DIR {
             continue;
         }
         let path = entry.path();
