@@ -206,7 +206,8 @@ Definition native_fs_host_calls : list string :=
    "almide_rt_fs_for_each_line_effect";
    "almide_rt_fs_fold_lines_range";
    "almide_rt_fs_fold_lines_chunked";
-   "almide_rt_fs_append_synced"].
+   "almide_rt_fs_append_synced";
+   "almide_rt_fs_append_private"].
 
 (* The NATIVE UNIX HOST CALLS (owner ruling 2026-11-10, before rc1 on
    2026-11-13): the runtime unix functions a natively rendered program may

@@ -588,6 +588,12 @@ how = "host"
 ops = [16]
 
 [[fn]]
+id = "fs.append_text_private"
+how = "construction"
+why = "answers Unit; an err is the call's own name, the caller's path and an io::Error's Display, all Rust Strings (runtime/rs/src/fs.rs); native only, declared @targets(native) (#5200)"
+evidence = "spec/stdlib/fs_append_private_test.almd::append_text_private texts stay valid"
+
+[[fn]]
 id = "fs.append_text_synced"
 how = "host"
 ops = [164]

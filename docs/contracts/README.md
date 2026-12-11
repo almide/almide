@@ -534,4 +534,5 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-496 | GuestForward.replace puts something else in place of each value in a forwarded response's headers and streamed body before the guest or the sent hook sees it | 0.72.0 | active | fixture | 0 |
 | C-497 | a prepared wasmhost guest runs in a fresh instance for each invoke, ends as wasmhost.run ends, and a full set of instances is a value | 0.72.0 | active | fixture | 0 |
 | C-498 | wasmhost.serve publishes a wasi:http component on the address wasmhost.listen bound, its guest's network asked of the program's policy, until a stop signal | 0.72.0 | active | fixture | 0 |
+| C-499 | fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only | 0.72.0 | active | fixture | 0 |
 

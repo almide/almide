@@ -541,6 +541,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect fs.append_text(path: String, content: String) -> Unit` — Appends content; creates the file if missing.
 - `effect fs.append_bytes(path: String, data: Bytes) -> Unit` — Appends data verbatim; creates the file if missing.
 - `effect fs.append_text_synced(path: String, content: String) -> Unit` — Appends content as append_text does and returns once the data is on disk.
+- `effect fs.append_text_private(path: String, content: String) -> Unit` — Appends content to a file only its owner can read (made so if missing); err at a symlink.
 - `effect fs.mkdir_p(path: String) -> Unit` — Creates dir and parents; ok if it exists.
 - `effect fs.exists(path: String) -> Bool` — False if missing or a dangling symlink.
 - `effect fs.read_lines(path: String) -> List[String]` — CRLF-aware lines of a regular file <= 1 GiB; a final newline adds no line.

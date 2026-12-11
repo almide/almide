@@ -17581,3 +17581,9 @@ parity = "PASS (targets: linux): self-check on native, seed 1796931021, 200 prog
 complexity = "PASS (targets: linux): call(no size, k=calls) meter=instructions:u+bytes-moved n=20000..320000 native k=256..512 4.449e7/4.450e7/4.450e7/4.450e7/4.450e7 fit 1 (rms 0.0%) moved 5.837e4/5.837e4/5.837e4/5.837e4/5.837e4B fit 1 (rms 0.0%) wall 0.117/0.167/0.132/0.117/0.121s (order 1 ok)"
 alloc = "n/a: no wasm target declared"
 diamond = "PASS (targets: linux): direct = via left = via right (3 line(s) each) on native, each the expected line"
+[[fn]]
+name = "fs.append_text_private"
+sig = "effect (path: String, content: String) -> Result[Unit, String]"
+class = "effect"
+status = "uninspected"
+blocked = "new in #5200: declared @targets(native), a true append (order n in the content). The counted run needs a PMU host."

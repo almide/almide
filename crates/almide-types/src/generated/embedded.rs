@@ -7867,6 +7867,17 @@ effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
 @category("FS.write")
 effect fn append_text_synced(path: String, content: String) -> Result[Unit, String] = _
 
+
+
+
+/// Appends content to a file only its owner can read (made so if missing); err at a symlink.
+@ordered
+@targets(native)
+@intrinsic("almide_rt_fs_append_private")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_private(path: String, content: String) -> Result[Unit, String] = _
+
 /// Creates dir and parents; ok if it exists.
 @ordered
 @intrinsic("almide_rt_fs_mkdir_p")

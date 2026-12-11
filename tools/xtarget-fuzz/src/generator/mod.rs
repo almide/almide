@@ -25,6 +25,7 @@ mod declared_process;
 mod declared_http;
 pub mod declared_wasmhost;
 mod declared_linux;
+mod declared_fs;
 mod denylist;
 pub mod identity;
 pub mod inspect_gen;

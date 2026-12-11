@@ -227,6 +227,8 @@ pub fn call_program(func: &str, n: u64, k: u64, with_call: bool) -> String {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::call_program(func, n, k, with_call);
+    if func.starts_with("fs.") {
+        return super::declared_fs::call_program(func, n, k, with_call);
     }
     let mut s = String::from("import hex\nimport wasmhost\n\neffect fn main() -> Unit = {\n");
     let _ = writeln!(s, "  let wasm = {}", guest_expr(n, b'a'));
@@ -315,6 +317,8 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::parity_program(func, seed, index);
+    if func.starts_with("fs.") {
+        return super::declared_fs::parity_program(func, seed, index);
     }
     let mut rng = SplitMix64::for_program(seed, index);
     let mut body = String::new();
@@ -410,6 +414,8 @@ pub fn diamond_project(func: &str) -> Project {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::diamond_project(func);
+    if func.starts_with("fs.") {
+        return super::declared_fs::diamond_project(func);
     }
     let base = format!(
         "import wasmhost\n\npub effect fn call(w: Bytes, c: wasmhost.GuestCommand, p: {}) -> Result[wasmhost.GuestRun, String] = {}\n",
@@ -462,6 +468,8 @@ pub fn diamond_expected(func: &str) -> String {
     }
     if func.starts_with("linux.") {
         return super::declared_linux::diamond_expected(func);
+    if func.starts_with("fs.") {
+        return super::declared_fs::diamond_expected(func);
     }
     let mut out = String::new();
     for v in ["d", "l", "r"] {
