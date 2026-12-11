@@ -789,6 +789,22 @@ fn almide_http_answer(
 // is the kv store (process-wide, `update` atomic) and stdout (one buffer
 // behind a lock, a print call's bytes contiguous). The random stream is seeded
 // per thread (random.rs), so no two workers share one.
+//
+// While computing work has every core (`almide_cores_taken_lately`: guests of
+// `wasmhost.invoke`), more workers are more threads that wait for a core: a
+// request read or an answer ready then waits for its thread, not for the work,
+// and at 32 requests at a time the slowest took twice as long. So there are
+// `almide_http_feeders` workers then: one over that ends with its connection,
+// and none is added unless nobody accepts (`unattended`), as when every worker
+// has a slow client or a long run. At any other time nothing changes.
+
+/// The workers that keep every core busy with computing work: half as many
+/// again as there are cores.
+fn almide_http_feeders() -> usize {
+    static CORES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
+    *CORES + CORES.div_ceil(2)
+}
+
 
 type AlmideHttpFactory = dyn Fn() -> Result<AlmideHttpApp, AlmideString> + Send + Sync;
 
@@ -806,7 +822,12 @@ fn almide_http_serve_workers(desk: HttpServerDesk, factory: &AlmideHttpFactory) 
         // Stopping: each worker answers the request it has, then ends; the
         // scope waits for them (the watcher bounds the wait, ADR-0020 §5.6).
         if almide_http_start_worker(scope, &work) {
-            work.desk.watch(&|| work.working.load(std::sync::atomic::Ordering::SeqCst) > 0);
+            work.desk.watch(&|| {
+                if work.desk.unattended() {
+                    almide_http_start_worker(scope, &work);
+                }
+                work.working.load(std::sync::atomic::Ordering::SeqCst) > 0
+            });
         } else if let Some(seat) = work.desk.seat() {
             // The OS gave no thread: requests are answered here, one by one.
             almide_http_run_seat(&work, &seat, &|| {});
@@ -824,7 +845,9 @@ fn almide_http_start_worker<'s>(scope: &'s std::thread::Scope<'s, '_>, work: &'s
         // The render's worker-thread setup (the stack-overflow handler).
         almide_host_worker_enter();
         almide_http_run_seat(work, &own, &|| {
-            almide_http_start_worker(scope, work);
+            if work.desk.seated() < almide_http_feeders() || !almide_cores_taken_lately() {
+                almide_http_start_worker(scope, work);
+            }
         });
         work.working.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     };
@@ -841,6 +864,9 @@ fn almide_http_run_seat(work: &AlmideHttpWork<'_>, seat: &HttpServerSeat, grow: 
     let mut app: Option<AlmideHttpApp> = None;
     while let Some((conn, req)) = work.desk.next(seat, grow) {
         almide_http_run_job(conn, req, &mut app, work.factory);
+        if almide_cores_taken_lately() && work.desk.step_down(seat, almide_http_feeders()) {
+            return;
+        }
     }
 }
 
