@@ -6598,3 +6598,27 @@ status    = "active"
 evidence  = [
   { path = "tests/wasmhost_replace_test.rs", name = "values_in_a_forwarded_response_are_replaced_before_the_guest_or_the_record_sees_them", class = "fixture" },
 ]
+[[contract]]
+id        = "C-497"
+spec      = "ALS-R28"
+title     = "a prepared wasmhost guest runs in a fresh instance for each invoke, ends as wasmhost.run ends, and a full set of instances is a value"
+statement = "ALS-R28 (almide/almide#5137): `wasmhost.prepare(g, wasm, c, slots)` compiles and links a guest once, under the handle `wasmhost.guest(name)` gives the calling package; `wasmhost.invoke(g, call)` and `wasmhost.invoke_with(g, call, policy)` run it, each time in an instance that holds nothing of an earlier run, under the limits, directories and capture of `c`, with the stdin of `call` (empty when none) and its `env` added to that of `c`. A run ends as `wasmhost.run` ends: its exit code, its deadline, its fuel, or a trap. With `slots` runs of `g` in progress (0: as many as the pool holds), the answer is `ok(PoolFull)` and nothing is run. A guest whose instances the pool cannot hold is `ok(DoesNotFit(why))` when it is prepared, and bytes that are no guest are an err. Preparing `g` again replaces its guest for the runs after it. It is the same on native and on the embedded host. Evidence: spec/embedded_cross/wasmhost_prepared.almd and tests/wasmhost_prepared_test.rs on both."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "spec/embedded_cross/wasmhost_prepared.almd", class = "fixture" },
+  { path = "tests/wasmhost_prepared_test.rs", name = "a_prepared_guest_runs_fresh_each_time_and_ends_as_run_ends", class = "fixture" },
+]
+[[contract]]
+id        = "C-498"
+spec      = "ALS-R29"
+title     = "wasmhost.serve publishes a wasi:http component on the address wasmhost.listen bound, its guest's network asked of the program's policy, until a stop signal"
+statement = "ALS-R29 (almide/almide#5138): `wasmhost.listen(wasm, c, at)` binds `at.host`, an IP address, and `at.port` (0: one the system picks) for a component that exports `wasi:http/incoming-handler` 0.2 or `wasi:http/handler` 0.3, and answers the port; a component with no such handler, a core module and an address that cannot be bound are errs. `wasmhost.serve(site, wasmhost.answers(policy))` answers HTTP requests there with the guest's own responses: a 0.2 handler in a fresh instance for each request, a 0.3 handler in one that takes them side by side. What the guest asks of its network is asked of `policy`, as for `wasmhost.run_with`, and a function of it that fails refuses. A request past the `timeout_ms` of `c` is answered 500; at most `at.max_in_flight` requests (0: 1000) are in flight, one more waits, and one that waits past `timeout_ms` is answered 503. A connection carries one request unless `at.keep_alive`. The first SIGTERM or SIGINT stops accepting, the requests in flight are answered and `serve` returns `ok(())`; a second one, then or later, writes out stdout and ends the program with exit 1 (C-367's rule). A site is served once, and again is an err. Native answers the policy on up to 64 threads, each with a policy it evaluated for itself; the embedded host answers one question at a time. Everything else is the same on both. Evidence: tests/wasmhost_serve_test.rs on both, crates/almide-wasm-run/tests/wasmhost_serve.rs for the 0.2 handler, the limit and the deadline."
+since     = "0.72.0"
+status    = "active"
+evidence  = [
+  { path = "tests/wasmhost_serve_test.rs", name = "a_served_component_is_answered_and_stopped_alike_natively_and_on_the_embedded_host", class = "fixture" },
+  { path = "tests/wasmhost_serve_test.rs", name = "answers_that_read_a_local_are_refused_at_the_call", class = "fixture" },
+  { path = "crates/almide-wasm-run/tests/wasmhost_serve.rs", name = "a_request_past_the_limit_waits_for_a_place_or_is_answered_503", class = "fixture" },
+  { path = "crates/almide-wasm-run/tests/wasmhost_serve.rs", name = "a_request_past_its_deadline_is_answered_and_holds_up_no_other", class = "fixture" },
+]

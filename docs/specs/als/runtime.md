@@ -1147,3 +1147,49 @@ ok で返す。
 本文が返れば、ゲストの要求は失敗し、`sent` は `NotSent` を受け取る。
 
 テスト: `tests/wasmhost_bind_test.rs`、`tests/wasmhost_replace_test.rs`（どちらも native と組み込みのホスト、WASI 0.2 と 0.3 のゲスト）。Contracts: C-495、C-496。
+
+## ALS-R28 wasmhost の用意したゲスト
+
+`wasmhost.prepare`、`wasmhost.invoke`、`wasmhost.invoke_with` は
+`@targets(native, embedded)` と宣言する。どちらでも次のとおりに動く。
+
+`prepare(g, wasm, c, slots)` はゲストを一度だけコンパイルして結び付ける。`g` は
+`wasmhost.guest(name)` の値で、呼び出したパッケージのゲストだけを指す。
+`invoke(g, call)` は、前の実行の何も残っていない新しいインスタンスでゲストを
+最後まで動かす。制限、ディレクトリ、`capture` は `c` のもの、標準入力は `call` の
+もの（無ければ空）で、`call.env` は `c.env` に加わる。終わり方は `wasmhost.run` と
+同じである。`g` の実行が `slots` 個（0 ならプールに入るだけ）進んでいるときは
+`ok(PoolFull)` を返し、何も動かさない。プールに入らないゲストは、`prepare` が
+`ok(DoesNotFit(理由))` で知らせる。ゲストでないバイト列は err である。同じ `g` を
+もう一度 `prepare` すると、それより後の実行は新しいゲストになる。
+
+テスト: `spec/embedded_cross/wasmhost_prepared.almd`、`tests/wasmhost_prepared_test.rs`（native と組み込みのホスト）。Contracts: C-497。
+
+## ALS-R29 wasmhost のコンポーネントの公開
+
+`wasmhost.listen` と `wasmhost.serve` は `@targets(native, embedded)` と宣言する。
+
+`listen(wasm, c, at)` は、`wasi:http/incoming-handler` 0.2 か
+`wasi:http/handler` 0.3 を書き出しているコンポーネントのために、`at` の IP
+アドレスとポート（0 なら空いているもの）を bind し、ポートを返す。handler の無い
+コンポーネント、コアモジュール、bind できないアドレスは err である。
+`serve(site, answers(policy))` はそこに来た要求にゲストの応答で答える。0.2 の
+handler は要求ごとに新しいインスタンスで、0.3 の handler は 1 つのインスタンスで
+並べて動かす。ゲストが通信で頼むことは、`wasmhost.run_with` と同じように
+`policy` が決める。失敗した関数は拒んだものとする。
+
+`c.timeout_ms` を過ぎた要求には 500 を返す。同時に進む要求は
+`at.max_in_flight` 個（0 なら 1000 個）までで、それを越えた要求は待ち、
+`c.timeout_ms` だけ待っても入れなければ 503 を返す。1 つの接続で 2 つ以上の
+要求を受けるのは、`at.keep_alive` のときだけである。
+
+1 回目の SIGTERM か SIGINT で接続を受けるのをやめ、進んでいる要求に答えてから
+`serve` は ok を返す。2 回目のシグナルは、そのあいだでも `serve` が返ったあとでも、
+標準出力を書き出して終了コード 1 でプログラムを終える。同じ `site` をもう一度
+`serve` すると err である。
+
+native は `policy` に 64 本までのスレッドで同時に尋ね、スレッドはそれぞれ自分で
+式を評価した `policy` を持つ。だから式が読めるのはトップレベルのものだけである
+（E095）。組み込みのホストは 1 つずつ尋ねる。ほかは同じである。
+
+テスト: `tests/wasmhost_serve_test.rs`（native と組み込みのホスト）、`crates/almide-wasm-run/tests/wasmhost_serve.rs`（0.2 の handler）。Contracts: C-498。
