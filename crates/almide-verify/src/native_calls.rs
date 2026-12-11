@@ -186,12 +186,12 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_test_abort_site_run",
     "almide_rt_test_abort_site_selected",
     "almide_rt_uuid___v7_stamp",
+    "almide_rt_wasmhost___os_run",
+    "almide_rt_wasmhost___os_run_with",
+    "almide_rt_wasmhost___os_prepare",
     "almide_rt_wasmhost___os_invoke",
     "almide_rt_wasmhost___os_invoke_with",
     "almide_rt_wasmhost___os_listen",
-    "almide_rt_wasmhost___os_prepare",
-    "almide_rt_wasmhost___os_run",
-    "almide_rt_wasmhost___os_run_with",
     "almide_rt_wasmhost___serve",
 ];
 

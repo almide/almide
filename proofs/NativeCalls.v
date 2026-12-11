@@ -306,12 +306,12 @@ Definition native_row_host_calls : list string :=
    "almide_rt_test_abort_site_run";
    "almide_rt_test_abort_site_selected";
    "almide_rt_uuid___v7_stamp";
+   "almide_rt_wasmhost___os_run";
+   "almide_rt_wasmhost___os_run_with";
+   "almide_rt_wasmhost___os_prepare";
    "almide_rt_wasmhost___os_invoke";
    "almide_rt_wasmhost___os_invoke_with";
    "almide_rt_wasmhost___os_listen";
-   "almide_rt_wasmhost___os_prepare";
-   "almide_rt_wasmhost___os_run";
-   "almide_rt_wasmhost___os_run_with";
    "almide_rt_wasmhost___serve"].
 
 (* Every named host call, by witness id: the fs set, then the unix set

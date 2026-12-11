@@ -292,6 +292,50 @@ The same, with the network `policy` decides, as `run_with` has it decided. Its
 functions are called on the thread that called `invoke_with`, one at a time,
 and may invoke guests themselves.
 
+## A component served on an address
+
+Not settled: this part is a prototype (#5138), and its names may change.
+
+A component that exports a `wasi:http` handler (`wasi:http/incoming-handler` 0.2 or `wasi:http/handler` 0.3, what `almide build --target wasm` makes of a program that calls `http.serve`) can be served by the program itself. No request or response becomes a value of the program: what it decides is the guest's network.
+
+```almide
+import fs
+import wasmhost
+
+effect fn forward(r: wasmhost.GuestRequest) -> wasmhost.GuestReply =
+  if r.host == "api.example.com" then Forward(wasmhost.GuestForward { addresses: ["192.0.2.10"], headers: r.headers })
+  else Refuse
+
+fn policy() -> wasmhost.GuestPolicy = {
+  sockets: false,
+  lookups: false,
+  socket: (_, _, _) => wasmhost.Deny,
+  lookup: (_) => none,
+  request: forward,
+  sent: (_, _) => (),
+}
+
+effect fn main() -> Unit = {
+  let site = wasmhost.listen(fs.read_bytes("web.wasm")!, wasmhost.GuestCommand { timeout_ms: 30000 }, wasmhost.GuestService { port: 8080 })!
+  println("on port ${site.port}")
+  wasmhost.serve(site, wasmhost.answers(policy()))!
+}
+```
+
+### `wasmhost.listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> Result[GuestSite, String]`
+
+Compiles and links the component and binds the address; connections wait until `serve`. `GuestService` is the port (0: one the system picks, which the site's `port` tells), the host, an IP address (`127.0.0.1` when not given), and `keep_alive`, whether a client may send more than one request on a connection.
+
+`c` is what each request runs under, as for `run`; its `timeout_ms` is the time one request may take, past which the client is answered 500. A 0.2 handler has a fresh instance for each request. A 0.3 handler is async and one instance takes requests side by side, so what a request leaves in the guest's memory the next one finds.
+
+### `wasmhost.serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String]`
+
+Serves until SIGTERM or SIGINT: accepting ends, the requests in flight are answered, and the call returns. A second signal does not wait for them. A site is served once.
+
+### `wasmhost.answers(policy: GuestPolicy) -> GuestAnswers`
+
+The network `policy` decides, as `serve` takes it. Guests ask at once, so natively their questions are answered on several threads, and each evaluates the argument of `serve` again for itself, as `http.serve` does with its handler: the argument may read top-level items only (E095). Compiled to wasm the program has one thread, and answers one question at a time.
+
 ## Permissions
 
 Running a guest is the `Wasm` capability, granted in `[permissions] allow`. It
@@ -325,7 +369,7 @@ on both.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (6 functions)
+## Signature index (9 functions)
 
 ```
 // Runs the guest `wasm` to its end under `c`. Any ending is ok, a trap included; err when the run cannot start: bytes that are not a guest, a guest that is not a WASI command, a directory that cannot be opened.
@@ -351,9 +395,21 @@ effect wasmhost.invoke(g: Guest, call: GuestCall) -> GuestInvoked
 // Runs the guest prepared as `g` as `invoke` does, with the network `policy` decides, as `run_with` has it decided: each question is answered on the calling thread.
 // @since unreleased
 effect wasmhost.invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> GuestInvoked
+
+// Compiles and links the component `wasm`, which exports a `wasi:http` handler, and binds the address of `at`. Connections wait there until `serve`. Each request runs under `c` with an instance of its own (a WASI 0.3 handler, which is async, takes requests side by side in one); its timeout_ms is the time one request may take. err when the component cannot be served or the address cannot be bound.
+// @since unreleased
+effect wasmhost.listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> GuestSite
+
+// The network `policy` decides, for `serve`.
+// @since unreleased
+wasmhost.answers(policy: GuestPolicy) -> GuestAnswers
+
+// Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns. No request or response becomes a value of this program. What a guest asks of its network is asked of `answers`: natively on several threads, each evaluating the argument again for itself as `http.serve` does with its handler, so it reads top-level items only.
+// @since unreleased
+effect wasmhost.serve(site: GuestSite, answers: GuestAnswers) -> Unit
 ```
 
-## Type index (15 types)
+## Type index (18 types)
 
 ```
 // A guest's settings. Each field opens one thing and its default opens nothing: no arguments (args[0] is the guest's own name), no environment, a closed stdin, no directory (dirs takes fs.preopen_read / fs.preopen_write values), no limit. capture 0 gives the guest this process's stdout and stderr; above 0 each is kept, up to that many bytes, and returned. memory_bytes, fuel and timeout_ms 0 mean no ceiling. compiled_dir keeps the guest's compiled code in a directory of this machine (its guest path is not used), so the next program that runs the guest loads it: only from a directory and a file that are this user's and nobody else's to write.
@@ -415,6 +471,18 @@ type wasmhost.GuestCall = { stdin: Option[Bytes], env: List[(String, String)] }
 // What came of invoking a prepared guest: a finished run, or nothing was run because as many of its instances as there may be are in use.
 // @since unreleased
 type wasmhost.GuestInvoked = Finished(GuestRun) | PoolFull
+
+// Where a component is served: port (0 for one the system picks), host (an IP address), and whether a client may send more than one request on a connection.
+// @since unreleased
+type wasmhost.GuestService = { port: Int, host: String, keep_alive: Bool }
+
+// A component bound to its address by `listen`, not yet served; port is the one it is bound to.
+// @since unreleased
+type wasmhost.GuestSite = { id: Int, port: Int }
+
+// A policy as `serve` takes it; `wasmhost.answers(policy)` makes one.
+// @since unreleased
+type wasmhost.GuestAnswers = (Bytes) -> Result[Bytes, String]
 ```
 
 <!-- END GENERATED SIGNATURE INDEX -->
