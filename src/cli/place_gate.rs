@@ -7,7 +7,7 @@ use almide::ir::{CallTarget, IrExpr, IrExprKind, IrProgram};
 
 use super::grant_gate::RunKind;
 use super::proc_spawn::{marked, CommandAt};
-use crate::project::{Exceptions, Places, EVERY_PLACE};
+use crate::project::{Exceptions, Places, EVERY_PLACE, SELF_COMMAND};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum PlaceKind {
@@ -122,18 +122,31 @@ fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
     }
 }
 
-fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a str> {
-    let value = match at {
-        CommandAt::Arg(i) => &args.get(*i)?.kind,
+fn value_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a IrExprKind> {
+    match at {
+        CommandAt::Arg(i) => Some(&args.get(*i)?.kind),
         CommandAt::Field(i, f) => match &args.get(*i)?.kind {
-            IrExprKind::Record { fields, .. } => &fields.iter().find(|(n, _)| n.as_str() == f)?.1.kind,
-            _ => return None,
+            IrExprKind::Record { fields, .. } => Some(&fields.iter().find(|(n, _)| n.as_str() == f)?.1.kind),
+            _ => None,
         },
-    };
-    match value {
+    }
+}
+
+fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a str> {
+    match value_at(at, args)? {
         IrExprKind::LitStr { value } => Some(value.as_str()),
         _ => None,
     }
+}
+
+/// The command is `process.current_exe()!`, written where the command goes:
+/// this program itself (#5202). Through a variable, a fallback or a function
+/// it is a computed command like any other, since nothing then ties the value
+/// that is started to this call.
+fn is_this_program(at: &CommandAt, args: &[IrExpr]) -> bool {
+    let Some(IrExprKind::Unwrap { expr } | IrExprKind::Try { expr }) = value_at(at, args) else { return false };
+    matches!(&expr.kind, IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
+        if module.as_str() == "process" && func.as_str() == "current_exe")
 }
 
 const STORE_NAME: &str = "store_name";
@@ -172,7 +185,10 @@ impl Uses {
         }
         for (mark, index) in MARKS {
             let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
-            let place = args.and_then(|args| at.as_ref().and_then(|at| literal_at(at, args))).map(str::to_string);
+            let place = args.zip(at.as_ref()).and_then(|(args, at)| {
+                if *mark == "spawns_process" && is_this_program(at, args) { Some(SELF_COMMAND) } else { literal_at(at, args) }
+            });
+            let place = place.map(str::to_string);
             for kind in kinds_of(mark, module, func) {
                 self.found.push(PlaceUse { kind, place: place.clone(), callee: format!("{module}.{func}"), line });
             }
@@ -422,6 +438,8 @@ fn with_fs_sides(mut wanted: Vec<WantedPlace>, places: &Places) -> Vec<WantedPla
 pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, except: &Exceptions, uses: &[PlaceUse]) -> PlaceVerdict {
     let mut verdict = PlaceVerdict::default();
     for kind in PlaceKind::ALL {
+        // `.` is the program, so it is never a dependency's to be granted.
+        let anothers_program = |place: &str| kind == PlaceKind::Proc && program.is_some() && place == SELF_COMMAND;
         let mine: Vec<&PlaceUse> = uses.iter().filter(|u| u.kind == kind).collect();
         if kind == PlaceKind::Kv {
             judge_stores(bound, &mine, &mut verdict);
@@ -432,7 +450,7 @@ pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, ex
         let wanted = || {
             let mut items: Vec<String> = list.cloned().unwrap_or_default();
             let mut everything = Vec::new();
-            for place in mine.iter().filter_map(|u| u.place.as_deref()).map(|p| written(kind, p)) {
+            for place in mine.iter().filter_map(|u| u.place.as_deref()).filter(|p| !anothers_program(p)).map(|p| written(kind, p)) {
                 if items.iter().any(|e| covers(kind, root, e, &place)) {
                     continue;
                 }
@@ -470,6 +488,10 @@ pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, ex
                 }
                 continue;
             };
+            if anothers_program(place) && list.is_some() && !every {
+                verdict.items.push(format!("  {}{at}: starts the program again, which [{}] proc cannot allow: only the program's own code may, under [permissions] proc = [\"{SELF_COMMAND}\"]", u.callee, bound.table));
+                continue;
+            }
             if let Some(excepted) = kind.excepted(except).iter().find(|e| covers(kind, root, e, place)) {
                 verdict.items.push(format!("  {}(\"{place}\"){at}: `{excepted}` is excepted by [permissions.except]", u.callee));
                 continue;

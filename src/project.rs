@@ -130,6 +130,10 @@ pub struct Exceptions {
 
 pub const EVERY_PLACE: &str = "*";
 
+/// The `proc` entry that is this program itself, started as
+/// `process.current_exe()!` (#5202); `native` spells the project's own code so.
+pub const SELF_COMMAND: &str = ".";
+
 /// Where a package comes from (#4834): the typed git source and the
 /// directory in it, or the canonical local directory of a `path`
 /// dependency. Two packages with one declared name but different origins
@@ -1464,6 +1468,11 @@ fn places_of(path: &Path, content: &str, table: &toml::de::DeTable<'_>, site: &s
             (both.clone(), both)
         }
     };
+    if site.starts_with("[permissions.of.")
+        && let Some((_, at)) = strings_at(path, content, table, site, "proc")?.unwrap_or_default().iter().find(|(item, _)| item == SELF_COMMAND)
+    {
+        return Err(located(path, content, *at, &format!("{site}.proc lists `\".\"`: `\".\"` is the program itself, which only the program's own [permissions] proc may name")));
+    }
     Ok(Places { fs_read, fs_write, net: list("net")?, env: list("env")?, kv: list("kv")?, proc: list("proc")? })
 }
 

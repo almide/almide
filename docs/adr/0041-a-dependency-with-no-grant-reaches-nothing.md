@@ -471,7 +471,7 @@ fs  = [".env"]
 
 **Tests and places (D13).** A test run's file scope is the program's joined with `[permissions.test]`'s. A function only the tests reach is left out of the wasm module of a `run` when it reaches past the program's `allow`: the module's certificate judges every function it holds against that list.
 
-**Commands.** `proc = ["*"]` is every command. `--profile critical` refuses it.
+**Commands.** `proc = ["*"]` is every command. `--profile critical` refuses it. `"."` is the program itself, started as `process.current_exe()!` (#5202); it is the program's own entry and no dependency's.
 
 **Stores (D16).** The store list is exact both ways and `"*"` is not read in it. A package's names are read at each `kv.store` call in its own code; the program's list is the application's own names, never a dependency's. The command adds a missing name and does not remove one the list should not hold. Nothing is checked at run time: a store's name is a literal.
 
