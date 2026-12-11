@@ -31,7 +31,12 @@
 //!   the site's type that no body is recorded creating; a created closure is
 //!   instead an edge from its CREATOR (`PassDecls::creations`), so a fn that
 //!   only calls a closure argument reaches [`cap::PARAMETRIC`], not the
-//!   closure's capabilities, which its creator's bound must hold. A
+//!   closure's capabilities, which its creator's bound must hold. A plain fn
+//!   may make an `effect (..) -> T` closure without performing what it does
+//!   (#5231), so one it makes that answers the effect carrier is charged
+//!   past it: to the nearest effect fns the value goes back to, and to every
+//!   body on the way, or called from there, that calls a function value of
+//!   its type (`hand_on`). A
 //!   function's DECLARED bound comes from its source
 //!   (witness_decls.rs): a plain `fn` declares the console output (it never
 //!   reads, ADR-0022: stdin and argv readers are `effect fn`), an `effect fn` every
@@ -485,7 +490,7 @@ pub fn caps_allowed(decls: &PassDecls, allow: Option<&[String]>) -> Result<(Vec<
     let m = decode(&decls.bytes)?;
     let ix = DeclIndex::new(&m, decls);
     let (declared, meter) = source_declarations(&ix, decls);
-    let callees = call_graph(&m, &ix, decls);
+    let callees = call_graph(&m, &ix, decls, &declared);
     let pure_import = |f: u32| ix.pure_import(decls, f);
     let direct: Vec<BTreeSet<u32>> = m
         .bodies
@@ -553,16 +558,81 @@ fn source_declarations(ix: &DeclIndex<'_>, decls: &PassDecls) -> Declarations {
 /// Every body's callees: its direct calls and the `call_indirect` targets no
 /// body is recorded creating, plus the closures it creates — a created
 /// closure is charged to its creator through that edge, not to its caller.
-fn call_graph(m: &Module, ix: &DeclIndex<'_>, decls: &PassDecls) -> Vec<BTreeSet<usize>> {
+/// A carrier closure a plain fn creates is charged as [`hand_on`] says.
+fn call_graph(m: &Module, ix: &DeclIndex<'_>, decls: &PassDecls, declared: &BTreeMap<usize, (String, Declared)>) -> Vec<BTreeSet<usize>> {
     let mut creates: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); m.bodies.len()];
     let mut attributed: BTreeSet<usize> = BTreeSet::new();
+    let mut handed_on: Vec<(usize, usize)> = Vec::new();
     for &(owner, closure) in &decls.creations {
-        if let (Some(o), Some(c)) = (ix.defined(owner), ix.defined(closure)) {
+        let (Some(o), Some(c)) = (ix.defined(owner), ix.defined(closure)) else { continue };
+        attributed.insert(c);
+        if is_declared(declared, o, Declared::Pure) && decls.carrier_closures.contains(&closure) {
+            handed_on.push((o, c));
+        } else {
             creates[o].insert(c);
-            attributed.insert(c);
         }
     }
-    m.bodies.iter().zip(creates).map(|(b, made)| &graph_edges(m, b, &attributed) | &made).collect()
+    let edges = |creates: &[BTreeSet<usize>], attributed: &BTreeSet<usize>| -> Vec<BTreeSet<usize>> {
+        m.bodies.iter().zip(creates).map(|(b, made)| &graph_edges(m, b, attributed) | made).collect()
+    };
+    if handed_on.is_empty() {
+        return edges(&creates, &attributed);
+    }
+    let called = edges(&creates, &attributed);
+    for (o, c) in handed_on {
+        match hand_on(&called, declared, o, &|j| calls_value_of(m, &m.bodies[j], c)) {
+            Some(charged) => charged.into_iter().for_each(|j| {
+                creates[j].insert(c);
+            }),
+            None => {
+                attributed.remove(&c);
+            }
+        }
+    }
+    edges(&creates, &attributed)
+}
+
+fn is_declared(declared: &BTreeMap<usize, (String, Declared)>, j: usize, as_: Declared) -> bool {
+    declared.get(&j).is_some_and(|(_, d)| *d == as_)
+}
+
+/// Who is charged with a closure the plain fn `maker` makes and performs
+/// nothing of: the first effect fns above it, up through the bodies that are
+/// not declared effect (they hold the value, and what they do with it is
+/// theirs), and each body it passes on the way, or that one of those reaches,
+/// that `calls` a value of its type. `None` with no effect fn above: then it
+/// is charged to whoever calls its type, as a closure no body creates.
+fn hand_on(callees: &[BTreeSet<usize>], declared: &BTreeMap<usize, (String, Declared)>, maker: usize, calls: &dyn Fn(usize) -> bool) -> Option<BTreeSet<usize>> {
+    let mut way = BTreeSet::from([maker]);
+    let mut up = vec![maker];
+    let mut charged = BTreeSet::new();
+    while let Some(j) = up.pop() {
+        for (k, _) in callees.iter().enumerate().filter(|(_, cs)| cs.contains(&j)) {
+            if is_declared(declared, k, Declared::Effect) {
+                charged.insert(k);
+            } else if way.insert(k) {
+                up.push(k);
+            }
+        }
+    }
+    if charged.is_empty() {
+        return None;
+    }
+    let mut down: Vec<usize> = way.iter().copied().collect();
+    while let Some(j) = down.pop() {
+        if calls(j) {
+            charged.insert(j);
+        }
+        down.extend(callees[j].iter().copied().filter(|&k| way.insert(k)));
+    }
+    Some(charged)
+}
+
+/// Does the body call a function value of defined function `f`'s type?
+fn calls_value_of(m: &Module, b: &Body, f: usize) -> bool {
+    let ty_of = |t: u32| m.types.get(t as usize).cloned().flatten();
+    let own = m.func_types.get(f).and_then(|&t| ty_of(t));
+    own.is_some() && b.indirect.iter().any(|&t| ty_of(t) == own)
 }
 
 /// One condensed node: the members' bound intersection, direct
