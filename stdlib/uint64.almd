@@ -1,3 +1,5 @@
+// @module(description = "64-bit unsigned integer conversions", effects = "pure")
+//
 // The upper half (`x > i64::MAX`) cannot pivot through the signed `Int`
 // reinterpret — see stdlib/uint64_convert.almd for the split (#872).
 /// Float32 value; may round when x > 2^24.

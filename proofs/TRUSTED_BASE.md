@@ -106,8 +106,9 @@ changes a trusted component, so before it lands:
    two versions. Write in the PR which of them the generated Rust or the
    emitted wasm can reach. The generated Rust keeps its `unsafe` to
    `runtime/rs` and two compiler-emitted preludes (the region arena and the
-   SIGPIPE setup, #4007), and to wasmtime itself in a program that uses
-   `wasmhost`, so a soundness bug in safe-Rust checking is the
+   SIGPIPE setup, #4007), to wasmtime itself in a program that uses
+   `wasmhost`, and to rustix's system calls in one that uses `linux`
+   (ADR-0044), so a soundness bug in safe-Rust checking is the
    case that matters most.
 2. Run the cross-target corpus and REQ-VM-9 on the new version. A difference
    is a finding, not noise.

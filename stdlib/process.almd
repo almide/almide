@@ -1,3 +1,7 @@
+// @module(description = "process execution", effects = "all Proc")
+// Starting and signalling processes. The reader `process.pid`
+// declares `Env.read`, `process.exit` `Abort`.
+//
 // process — child processes and this process's own exit and pid.
 //
 // A child's settings are ONE record, `ProcessCommand` (R-process-02): the

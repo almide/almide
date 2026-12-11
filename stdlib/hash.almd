@@ -1,3 +1,5 @@
+// @module(description = "non-cryptographic digests and SHA-256", effects = "pure")
+//
 // hash — bundled-Almide stdlib module: non-cryptographic digests, SHA-256/512 and HMAC
 // (#1467, the one category the small-language cohort filled and we did not).
 //
