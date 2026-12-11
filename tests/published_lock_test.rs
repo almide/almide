@@ -173,7 +173,8 @@ fn a_package_no_published_lock_records_is_let_through_and_marked() {
     assert!(ok && !text.contains("was not checked"), "a marked entry is announced again:\n{text}");
     let (ok, text) = w.almide("user", &proj, &["deps"]);
     assert!(ok && text.contains("unchecked: the content of `leaf`"), "{text}");
-    let (ok, text) = w.almide("user", &proj, &["check", "src/main.almd", "--profile", "critical", "--allow", "IO"]);
+    std::fs::write(proj.join("src/bounded.almd"), "effect fn main() -> Unit = println(\"ok\")\n").expect("write the critical entry");
+    let (ok, text) = w.almide("user", &proj, &["check", "src/bounded.almd", "--profile", "critical", "--allow", "IO"]);
     assert!(!ok && text.contains("--profile critical refuses a dependency nobody vouches for"), "{text}");
 
     let (ok, text) = w.almide("user", &proj, &["run", "--locked", "src/main.almd"]);
@@ -186,7 +187,7 @@ fn a_package_no_published_lock_records_is_let_through_and_marked() {
 
     std::fs::remove_file(&lock).expect("remove the lock");
     w.locked_requirer("mid", &w.tagged("leaf"));
-    let (ok, text) = w.almide("third-user", &proj, &["check", "src/main.almd", "--profile", "critical", "--allow", "IO"]);
+    let (ok, text) = w.almide("third-user", &proj, &["check", "src/bounded.almd", "--profile", "critical", "--allow", "IO"]);
     assert!(ok, "{text}");
     assert!(!leaf_entry(&proj).unchecked);
 }

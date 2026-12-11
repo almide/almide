@@ -1058,7 +1058,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn from_published_branch(&self, dep: &Dependency, by: RequiredBy, chain: &[String]) -> Result<Option<Fetched>, String> {
+    fn published_branch(&self, dep: &Dependency, by: RequiredBy, chain: &[String]) -> Result<Option<Fetched>, String> {
         let Some(src) = dep.git.as_ref().filter(|_| dep.tag.is_none() && !offline()) else { return Ok(None) };
         let Some(record) = self.published.record(dep, by).filter(|r| !self.disputed.contains(&FetchKey::of_entry(r))) else { return Ok(None) };
         let Ok(Some(head)) = remote_head_once(src, dep.branch.as_deref()) else { return Ok(None) };
@@ -1155,7 +1155,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
             shown.join(" → "),
         ));
     }
-    let started = if pin.is_none() { walk.from_published_branch(dep, by, &shown)? } else { None };
+    let started = if pin.is_none() { walk.published_branch(dep, by, &shown)? } else { None };
     let Fetched { dir: path, lockable } = match started {
         Some(f) => f,
         None => fetch_dep_in_chain(dep, pin, &shown)?,
