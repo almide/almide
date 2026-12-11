@@ -184,8 +184,10 @@ struct Running {
 }
 
 /// Starts `fixture` with `<port> <args…>` and waits for its "ready" line on
-/// stderr. A leg that exits first (a bind failure) is handed back as it is:
-/// [`Running::stop`] answers its exit code and streams.
+/// stderr. A leg that exits first (a bind failure) is handed back as it is. The
+/// line comes before the bind, so a leg about to fail there can still be
+/// running: [`Running::ended`] waits for it, where a [`Running::stop`] would
+/// signal it.
 #[allow(dead_code)]
 fn run_fixture(fixture: &Path, wasm: bool, args: &[&str]) -> Running {
     let port = free_port();
@@ -221,6 +223,18 @@ impl Running {
             let sent = Command::new("kill").args(["-TERM", &pid]).status();
             assert!(sent.as_ref().is_ok_and(|s| s.success()), "wasm={}: could not signal the server: {sent:?}", self.wasm);
         }
+        self.exit("did not stop within 60 s of SIGTERM")
+    }
+
+    /// The exit of a program that ends by itself, as [`Running::stop`] answers
+    /// it, with nothing sent: the embedded lane takes some milliseconds to end
+    /// after its last line, and a SIGTERM in them took its exit code (a death
+    /// by signal, `None`). One still running after 60 s fails the test.
+    fn ended(mut self) -> (Option<i32>, String, String) {
+        self.exit("did not end by itself within 60 s")
+    }
+
+    fn exit(&mut self, late: &str) -> (Option<i32>, String, String) {
         let deadline = Instant::now() + Duration::from_secs(60);
         let status = loop {
             if let Some(status) = self.child.try_wait().expect("poll the fixture") {
@@ -228,7 +242,7 @@ impl Running {
             }
             if Instant::now() > deadline {
                 kill_group(&mut self.child);
-                panic!("wasm={}: the server did not stop within 60 s of SIGTERM", self.wasm);
+                panic!("wasm={}: the server {late}", self.wasm);
             }
             std::thread::sleep(Duration::from_millis(20));
         };
