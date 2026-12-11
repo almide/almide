@@ -1,6 +1,6 @@
 # ADR-0045: A first fetch is checked against the lock of the package that requires it
 
-- **Status**: Proposed. The direction (the hash comes from the lock a dependency publishes, never from `almide.toml`) and D4 were ruled on 2026-12-11; D1–D3, D5 and D6 are proposals.
+- **Status**: Proposed. The direction (the hash comes from the lock a dependency publishes, never from `almide.toml`), D2 and D4 were ruled on 2026-12-11; D1, D3, D5 and D6 are proposals.
 - **Date**: 2026-12-11
 - **Scope**: how a package required through another one is resolved and checked when the root's `almide.lock` does not name it yet. Not in scope: the first fetch of a direct dependency (decision C of the charter, the ledger), what enters the ledger (decision E).
 - **Related**: ADR-0035 (D4, the lock's `sum`; "What stays trusted", the host on the first fetch); the [dependency trust charter](../roadmap/active/dependencies-checked-not-trusted.md), rows 4 and 5, decision B; #5102 (the lock names every walked package); #5205 (`almide update` advances a branch required through another package).
@@ -46,11 +46,13 @@ The requiring package's lock is inside its hashed tree, so its content is held b
 
 A dependency's lock is only looked up for a request that a manifest in the walk makes. An entry in it never causes a fetch, and it grants no trust: `[trust] owners` is still read from the root alone.
 
-### D2. For a tag, every lock in the walk has to agree
+### D2. For a tag, every lock in the walk has to agree (ruled 2026-12-11)
 
 One tag at one source has one content. When two locks in the walk, the root's included, name different commits or sums for the same tag, the build is refused, naming both packages and both values.
 
 This is checked on every resolution, not only on a first fetch. The locks are already on disk, so it costs no network access, and it finds a tag that was moved before the root locked it.
+
+There is no setting that picks one side. An author who re-creates a tag in good faith stops the projects that see both contents, until one of the requiring packages publishes a version with the other lock. A switch would let a substitution through the same way.
 
 ### D3. For a branch, the published entry is the starting point, not a constraint
 
