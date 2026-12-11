@@ -28,49 +28,51 @@ fn a_descriptor_the_run_does_not_hold_is_refused() {
 }
 
 #[test]
-fn closing_a_socket_closes_the_descriptors_it_received_and_nobody_took() {
+fn closing_a_socket_closes_the_descriptors_it_received_and_nobody_took() -> Result<(), String> {
     let path = sock_path("untaken");
-    let p = path.to_str().unwrap();
+    let p = path.to_str().ok_or("socket path is not UTF-8")?;
     let mut t = AlmideUnixTables::default();
-    let l = t.unix_listen(p).unwrap();
-    let c = t.unix_connect(p).unwrap();
-    let s = t.unix_accept(l).unwrap();
-    let a = t.shm_create(8).unwrap();
-    t.unix_send(c, b"x", &[a]).unwrap();
-    assert_eq!(t.unix_recv(s, 4).unwrap(), b"x");
+    let l = t.unix_listen(p)?;
+    let c = t.unix_connect(p)?;
+    let s = t.unix_accept(l)?;
+    let a = t.shm_create(8)?;
+    t.unix_send(c, b"x", &[a])?;
+    assert_eq!(t.unix_recv(s, 4)?, b"x");
     let held_before = t.held();
-    t.unix_close(s).unwrap();
+    t.unix_close(s)?;
     // s and the one descriptor that arrived on it.
     assert_eq!(t.held(), held_before - 2);
     for fd in [c, l, a] {
-        t.unix_close(fd).unwrap();
+        t.unix_close(fd)?;
     }
     assert_eq!(t.held(), 0);
     let _ = std::fs::remove_file(&path);
+    Ok(())
 }
 
 #[test]
-fn received_descriptors_are_held_once_taken() {
+fn received_descriptors_are_held_once_taken() -> Result<(), String> {
     let path = sock_path("taken");
-    let p = path.to_str().unwrap();
+    let p = path.to_str().ok_or("socket path is not UTF-8")?;
     let mut t = AlmideUnixTables::default();
-    let l = t.unix_listen(p).unwrap();
-    let c = t.unix_connect(p).unwrap();
-    let s = t.unix_accept(l).unwrap();
-    let a = t.shm_create(8).unwrap();
-    t.shm_write(a, 0, b"abc").unwrap();
-    t.unix_send(c, b"hi", &[a, a]).unwrap();
-    assert_eq!(t.unix_recv(s, 10).unwrap(), b"hi");
+    let l = t.unix_listen(p)?;
+    let c = t.unix_connect(p)?;
+    let s = t.unix_accept(l)?;
+    let a = t.shm_create(8)?;
+    t.shm_write(a, 0, b"abc")?;
+    t.unix_send(c, b"hi", &[a, a])?;
+    assert_eq!(t.unix_recv(s, 10)?, b"hi");
     let got = t.unix_take_fds(s);
     assert_eq!(got.len(), 2);
     assert!(got.iter().all(|f| *f != a && *f >= 0));
-    assert_eq!(t.shm_read(got[1], 0, 3).unwrap(), b"abc");
+    assert_eq!(t.shm_read(got[1], 0, 3)?, b"abc");
     assert!(t.unix_take_fds(s).is_empty());
     for fd in got.into_iter().chain([s, c, l, a]) {
-        t.unix_close(fd).unwrap();
+        t.unix_close(fd)?;
     }
     assert_eq!(t.held(), 0);
     let _ = std::fs::remove_file(&path);
+    Ok(())
 }
 
 /// The descriptors this process has open, counted from /dev/fd (both Linux and
@@ -156,14 +158,14 @@ fn a_huge_read_length_answers_the_bytes_there_are() -> Result<(), String> {
 /// double fork of process.spawn_detached), and the loading of code wasmtime
 /// compiled before in wasmhost_code_sys.rs, alone, every block under a SAFETY line.
 #[test]
-fn unsafe_lives_in_the_one_sanctioned_module() {
+fn unsafe_lives_in_the_one_sanctioned_module() -> std::io::Result<()> {
     // Every .rs file under src/, subdirectories included (src/generated/
     // holds the inlined snapshots, #3361): a directory is walked, not read.
     let mut files = Vec::new();
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
+        for entry in std::fs::read_dir(&dir)? {
+            let path = entry?.path();
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") {
@@ -173,8 +175,8 @@ fn unsafe_lives_in_the_one_sanctioned_module() {
     }
     assert!(files.iter().any(|p| p.ends_with("net_unix_sys.rs")), "the walk found no sources");
     for path in files {
-        let text = std::fs::read_to_string(&path).unwrap();
-        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        let text = std::fs::read_to_string(&path)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let lines: Vec<&str> = text.lines().collect();
         for (i, line) in lines.iter().enumerate() {
             let code = line.split("//").next().unwrap_or("");
@@ -191,4 +193,5 @@ fn unsafe_lives_in_the_one_sanctioned_module() {
             }
         }
     }
+    Ok(())
 }

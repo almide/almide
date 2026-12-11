@@ -9,17 +9,17 @@ use almide_rt_core::wasmhost_core::kept::{is_own, place, user, Sum};
 use almide_rt_core::wasmhost_core::Keep;
 
 #[test]
-fn a_directory_or_a_file_of_another_user_is_never_used() {
-    let dir = tempfile::tempdir().unwrap();
+fn a_directory_or_a_file_of_another_user_is_never_used() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
     // Whatever the umask: 002 would leave the group in, and a directory others
     // can write is refused whoever's it is.
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
     let engine = wasmtime::Engine::default();
-    let keep = Keep { dir: dir.path().to_str().unwrap().to_string(), readonly: false };
+    let keep = Keep { dir: dir.path().to_string_lossy().into_owned(), readonly: false };
     let file = dir.path().join("code");
-    std::fs::write(&file, "code").unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let entry = std::fs::symlink_metadata(&file).unwrap();
+    std::fs::write(&file, "code")?;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+    let entry = std::fs::symlink_metadata(&file)?;
     assert!(place(&keep, &engine, false, &[0; 32], user()).is_some(), "this user's own directory");
     assert!(is_own(&entry, user()), "this user's own file");
     // Seen as any other user, both are somebody else's, root included.
@@ -28,10 +28,11 @@ fn a_directory_or_a_file_of_another_user_is_never_used() {
         assert!(!is_own(&entry, other));
     }
     // And a wide one of somebody else's is left as it is.
-    std::fs::remove_file(&file).unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    std::fs::remove_file(&file)?;
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777))?;
     assert!(place(&keep, &engine, false, &[0; 32], user() + 1).is_none());
-    assert_eq!(std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777, 0o777);
+    assert_eq!(std::fs::metadata(dir.path())?.permissions().mode() & 0o777, 0o777);
+    Ok(())
 }
 
 #[test]

@@ -5,7 +5,7 @@
 #![cfg(feature = "wasmhost")]
 use std::time::{Duration, Instant};
 
-use almide_rt_core::wasmhost_core::{invoke, prepare_guest, start_prepared, Ended, Operands, Settings, Step};
+use almide_rt_core::wasmhost_core::{invoke, prepare_guest, start_prepared, Ended, Operands, Settings, StartedRun, Step};
 
 /// A module whose `_start` is `body`.
 fn command(body: &[u8]) -> Vec<u8> {
@@ -37,38 +37,40 @@ fn settings(fuel: i64, timeout_ms: i64) -> Settings {
 const SPIN: &[u8] = &[0x03, 0x40, 0x0c, 0x00, 0x0b];
 
 #[test]
-fn runs_that_take_every_turn_hold_up_no_other() {
-    let cores = std::thread::available_parallelism().unwrap().get();
+fn runs_that_take_every_turn_hold_up_no_other() -> Result<(), String> {
+    let cores = std::thread::available_parallelism().map_err(|error| error.to_string())?.get();
     // Long enough to outlast the quick run, and ended by fuel, not a deadline:
     // such a run never yields.
-    prepare_guest("long", &command(SPIN), settings(3_000_000_000, 0), 0).unwrap();
-    prepare_guest("quick", &command(&[]), settings(0, 0), 0).unwrap();
-    let long: Vec<_> = (0..cores * 2).map(|_| std::thread::spawn(|| invoke("long", vec![], &[], None).unwrap().ended)).collect();
+    prepare_guest("long", &command(SPIN), settings(3_000_000_000, 0), 0)?;
+    prepare_guest("quick", &command(&[]), settings(0, 0), 0)?;
+    let long: Vec<_> = (0..cores * 2).map(|_| std::thread::spawn(|| invoke("long", vec![], &[], None).map(|run| run.ended))).collect();
     std::thread::sleep(Duration::from_millis(100));
     let asked = Instant::now();
-    assert!(matches!(invoke("quick", vec![], &[], None).unwrap().ended, Ended::Exited(0)));
+    assert!(matches!(invoke("quick", vec![], &[], None)?.ended, Ended::Exited(0)));
     let waited = asked.elapsed();
     let still_running = long.iter().any(|run| !run.is_finished());
     for run in long {
-        assert!(matches!(run.join().unwrap(), Ended::OutOfFuel));
+        assert!(matches!(run.join().expect("a long run's thread ends")?, Ended::OutOfFuel));
     }
     assert!(still_running, "the long runs ended before the quick one was asked for: {waited:?}");
+    Ok(())
 }
 
 #[test]
-fn an_instance_is_given_back_when_its_run_ends_or_is_dropped() {
-    prepare_guest("one", &command(SPIN), settings(0, 20), 1).unwrap();
-    let ended = |run: Result<almide_rt_core::wasmhost_core::StartedRun, String>| match run.unwrap().next_step() {
-        Step::Done(outcome) => outcome.unwrap().ended,
+fn an_instance_is_given_back_when_its_run_ends_or_is_dropped() -> Result<(), String> {
+    prepare_guest("one", &command(SPIN), settings(0, 20), 1)?;
+    let ended = |run: Result<StartedRun, String>| match run?.next_step() {
+        Step::Done(outcome) => Ok::<_, String>(outcome?.ended),
         Step::Ask(..) => panic!("a core module asks nothing"),
     };
     let held = start_prepared("one", vec![], &[], None);
-    assert!(matches!(ended(start_prepared("one", vec![], &[], None)), Ended::PoolFull));
-    assert!(matches!(ended(held), Ended::PastDeadline));
+    assert!(matches!(ended(start_prepared("one", vec![], &[], None))?, Ended::PoolFull));
+    assert!(matches!(ended(held)?, Ended::PastDeadline));
     let held = start_prepared("one", vec![], &[], None);
-    assert!(matches!(ended(start_prepared("one", vec![], &[], None)), Ended::PoolFull));
+    assert!(matches!(ended(start_prepared("one", vec![], &[], None))?, Ended::PoolFull));
     drop(held);
-    assert!(matches!(ended(start_prepared("one", vec![], &[], None)), Ended::PastDeadline));
+    assert!(matches!(ended(start_prepared("one", vec![], &[], None))?, Ended::PastDeadline));
+    Ok(())
 }
 
 #[test]
