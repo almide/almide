@@ -1,19 +1,19 @@
 # Stdlib-linking size ladder (#2141): shipped (to_wasi) bytes per rung, pinned exactly.
 # Regenerate (claims every move): ALMIDE_UPDATE_SIZE_LADDER=1 cargo test --release -p almide-wasm --test size_ladder
 # shipped<TAB>rung<TAB>program; the last row is the ladder's total.
-325	T0 nothing	research/benchmark/perf/wasm-size/hello.almd
-543	T1 Int print	research/benchmark/perf/wasm-size/fibonacci.almd
-7618	T1 Int print	research/benchmark/perf/binarytrees/binarytrees.almd
-9551	T2 Float print	research/benchmark/perf/spectralnorm/spectralnorm.almd
-6506	T3 String	research/benchmark/perf/strchurn/strchurn.almd
-6229	T3 String	research/benchmark/perf/strbuild/strbuild_append.almd
-14142	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
-18812	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
-19143	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
-12076	T5 Map	research/benchmark/perf/mapbuild/mapbuild.almd
-13024	T5 Map	research/benchmark/perf/wordfreq/wordfreq.almd
-12627	T5 Map	research/benchmark/perf/wordfreq/wordfreq_group.almd
-42934	T6 JSON	research/benchmark/perf/decode/decode.almd
-36846	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
-43400	T7 regex	spec/wasm_cross/regex_engine.almd
-243776	Σ	total
+311	T0 nothing	research/benchmark/perf/wasm-size/hello.almd
+507	T1 Int print	research/benchmark/perf/wasm-size/fibonacci.almd
+7382	T1 Int print	research/benchmark/perf/binarytrees/binarytrees.almd
+8917	T2 Float print	research/benchmark/perf/spectralnorm/spectralnorm.almd
+6260	T3 String	research/benchmark/perf/strchurn/strchurn.almd
+6053	T3 String	research/benchmark/perf/strbuild/strbuild_append.almd
+13678	T3 String	research/benchmark/perf/strchurn/strchurn_case.almd
+17336	T4 List	research/benchmark/perf/listbuild/listbuild_append.almd
+17627	T4 List	research/benchmark/perf/listbuild/listbuild_combinator.almd
+11884	T5 Map	research/benchmark/perf/mapbuild/mapbuild.almd
+12655	T5 Map	research/benchmark/perf/wordfreq/wordfreq.almd
+12260	T5 Map	research/benchmark/perf/wordfreq/wordfreq_group.almd
+40868	T6 JSON	research/benchmark/perf/decode/decode.almd
+35114	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
+39808	T7 regex	spec/wasm_cross/regex_engine.almd
+230660	Σ	total
