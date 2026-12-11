@@ -3039,6 +3039,7 @@ evidence  = [
   { path = "spec/wasm_cross/effect_fn_value.almd", class = "fixture" },
   { path = "spec/lang/fallible_user_hof_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_fn_value_slot_family.almd", class = "fixture" },
+  { path = "spec/wasm_cross/effect_closure_from_plain_fn.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_never_err_bang.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_unit_block_tail.almd", class = "fixture" },
   { path = "spec/wasm_cross/effect_slot_pure_named_fn.almd", class = "fixture" },

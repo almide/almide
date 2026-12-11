@@ -7,12 +7,15 @@ Builds httpserve.almd (native, --release), hyper-ref/ (cargo) and load/load.rs
 request as the median of the rounds with the least and the most of them.
 
   bench.py [--runs 5] [--seconds 2] [--conns 1,8,32] [--body 300]
-           [--modes keep,close] [--out FILE.json]
+           [--modes keep,close] [--requests N] [--out FILE.json]
            [--server NAME=BINARY ...]   more servers, for an A/B of two builds
 
 Mode keep asks for persistent connections; a server that answers
 `Connection: close` pays for a new connection on each request, which is what
 its clients pay. Mode close asks every server for one request a connection.
+Each of those leaves an entry in the kernel's tables for a minute or two;
+--requests ends a round early, so that a machine with small tables (a CI
+runner) does not start dropping connections.
 """
 import argparse, json, os, platform, socket, statistics, subprocess, sys, tempfile, time
 
@@ -39,7 +42,7 @@ def free_port():
         return s.getsockname()[1]
 
 
-def measure(binary, client, conns, seconds, body, mode):
+def measure(binary, client, conns, seconds, body, mode, requests):
     """One server process under one load; its tally as the client printed it."""
     port = free_port()
     server = subprocess.Popen([binary, str(port)], stdout=subprocess.DEVNULL)
@@ -52,11 +55,15 @@ def measure(binary, client, conns, seconds, body, mode):
                 time.sleep(0.02)
         else:
             sys.exit(f"{binary} never listened")
-        out = subprocess.run([client, str(port), str(conns), str(seconds), str(body), mode], check=True, stdout=subprocess.PIPE).stdout
+        out = subprocess.run([client, str(port), str(conns), str(seconds), str(body), mode, str(requests)], check=True, stdout=subprocess.PIPE).stdout
     finally:
         server.terminate()
         server.wait()
-    return json.loads(out)
+    tally = json.loads(out)
+    if tally["requests"] == 0:
+        sys.exit(f"{binary}: no request was answered in a round ({mode}, {conns} connections, {tally['errors']} errors): "
+                 "the machine is refusing connections, so this run measures nothing")
+    return tally
 
 
 def main():
@@ -66,6 +73,7 @@ def main():
     p.add_argument("--conns", default="1,8,32")
     p.add_argument("--body", type=int, default=300)
     p.add_argument("--modes", default="keep,close")
+    p.add_argument("--requests", type=int, default=0, help="measured requests a round, at most (0: no bound)")
     p.add_argument("--out")
     p.add_argument("--server", action="append", default=[], metavar="NAME=BINARY")
     a = p.parse_args()
@@ -78,7 +86,7 @@ def main():
                 rounds = {name: [] for name in servers}
                 for _ in range(a.runs):
                     for name, binary in servers.items():
-                        rounds[name].append(measure(binary, client, conns, a.seconds, a.body, mode))
+                        rounds[name].append(measure(binary, client, conns, a.seconds, a.body, mode, a.requests))
                 for name, runs in rounds.items():
                     row = {"mode": mode, "conns": conns, "server": name, "errors": sum(r["errors"] for r in runs), "runs": runs}
                     for k in ("rps", "p50_us", "p99_us"):
@@ -89,7 +97,7 @@ def main():
                     print(f"{mode:5} c={conns:<3} {name:12} rps {cell('rps')}  p50 us {cell('p50_us')}  p99 us {cell('p99_us')}  errors {row['errors']}", flush=True)
     if a.out:
         with open(a.out, "w") as f:
-            json.dump({"host": platform.platform(), "cpus": os.cpu_count(), "seconds": a.seconds, "body": a.body, "results": results}, f, indent=1)
+            json.dump({"host": platform.platform(), "cpus": os.cpu_count(), "seconds": a.seconds, "body": a.body, "requests": a.requests, "results": results}, f, indent=1)
 
 
 if __name__ == "__main__":

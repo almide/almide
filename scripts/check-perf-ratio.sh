@@ -766,11 +766,13 @@ PYGR
 
 # #5139: http.serve_with_limits against hyper's HTTP/1.1 server on one echo,
 # a new connection for each request (what the server's `Connection: close`
-# asks of a client). The floor is on requests a second, Almide / hyper.
+# asks of a client). The floor is on requests a second, Almide / hyper. A round
+# is 2000 requests: unbounded rounds opened some 600,000 connections in all,
+# and on the CI runner whole rounds then got no connection through.
 HTTPSERVE_FLOOR=0.80
 hs_out=$(mktemp -t perf-ratio-httpserve.XXXXXX.json)
 trap 'rm -f "$out" "$sb_out" "$wf_out" "$rx_out" "$fb_out" "$gr_out" "${mm_out:-}" "${mr_out:-}" "$hs_out"; rm -rf "$idiom_dir" "$vic_dir"' EXIT
-python3 research/benchmark/perf/httpserve/bench.py --runs "$RUNS" --seconds 1 --conns 1,8 --modes close --out "$hs_out"
+python3 research/benchmark/perf/httpserve/bench.py --runs "$RUNS" --seconds 1 --requests 2000 --conns 1,8 --modes close --out "$hs_out"
 python3 - "$hs_out" "$BASELINE_FILE" "$HTTPSERVE_FLOOR" <<'PYHS'
 import json, sys
 
