@@ -465,6 +465,8 @@ pub(crate) mod almide_wasmhost {
     include!("wasmhost_bind_core.rs");
     include!("wasmhost_replace_core.rs");
     include!("wasmhost_net_core.rs");
+    include!("wasmhost_frame_core.rs");
+    include!("wasmhost_serve_core.rs");
 
     // The HTTPS offer and crypto provider the `http` client uses, so a
     // guest's outgoing TLS is the same handshake (rustls's ring provider, the
@@ -578,8 +580,8 @@ pub(crate) mod almide_wasmhost {
         Ok(deadline.hold(start.call_async(&mut store, ())).await)
     }
 
-    async fn run_component(engine: &Engine, command: &Command, mut given: Given, settings: &Settings, deadline: Deadline) -> Reached {
-        let ctx = ComponentCtx {
+    fn component_ctx(mut given: Given, settings: &Settings) -> ComponentCtx {
+        ComponentCtx {
             wasi: given.wasi.build(),
             table: ResourceTable::new(),
             limits: store_limits(settings),
@@ -587,8 +589,11 @@ pub(crate) mod almide_wasmhost {
             outgoing: Outgoing { asker: given.asker },
             binds: given.binds,
             answers: HashMap::new(),
-        };
-        let mut store = Store::new(engine, ctx);
+        }
+    }
+
+    async fn run_component(engine: &Engine, command: &Command, given: Given, settings: &Settings, deadline: Deadline) -> Reached {
+        let mut store = Store::new(engine, component_ctx(given, settings));
         store.limiter(|ctx| &mut ctx.limits);
         prepare(&mut store, settings, deadline);
         let ran: Result<Result<(), ()>, Error> = match command {

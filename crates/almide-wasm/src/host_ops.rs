@@ -108,7 +108,7 @@ fn fs_root_caps(op: i32) -> Option<&'static [u32]> {
 /// the policy forwards, so each reaches the network beside running the guest; the rest of the family
 /// runs the guest only.
 fn wasmhost_caps(op: i32) -> Option<&'static [u32]> {
-    Some(if matches!(op, 159 | 168) { &[WASM, NET] } else { &[WASM] })
+    Some(if matches!(op, 159 | 168..=170) { &[WASM, NET] } else { &[WASM] })
 }
 
 /// `output_bytes` (162) starts a child; `spawn_detached` (163) starts one
@@ -195,6 +195,10 @@ op_families! {
     /// and `invoke_with`'s start (168), whose run is answered with 160 and
     /// 161. Carried and refused as [`WASMHOST`] is.
     WASMHOST_PREPARED = 166..=168 => OpCaps::PerOp(wasmhost_caps);
+    /// `wasmhost`'s served component (#5138): `listen` (169) and `serve`
+    /// (170), answered with 160 and 161. Carried and refused as [`WASMHOST`]
+    /// is.
+    WASMHOST_SERVED = 169..=170 => OpCaps::PerOp(wasmhost_caps);
     /// `http.start_to` (#5134): op 53's open, connecting only to the
     /// addresses the frame leads with. The embedded host serves it with
     /// native's call core; no stock artifact carries it (the function is

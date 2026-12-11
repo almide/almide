@@ -308,9 +308,11 @@ Definition native_row_host_calls : list string :=
    "almide_rt_uuid___v7_stamp";
    "almide_rt_wasmhost___os_invoke";
    "almide_rt_wasmhost___os_invoke_with";
+   "almide_rt_wasmhost___os_listen";
    "almide_rt_wasmhost___os_prepare";
    "almide_rt_wasmhost___os_run";
-   "almide_rt_wasmhost___os_run_with"].
+   "almide_rt_wasmhost___os_run_with";
+   "almide_rt_wasmhost___serve"].
 
 (* Every named host call, by witness id: the fs set, then the unix set
    (`host_ops::NATIVE_HOST_CLASSES`), then the row calls. *)
@@ -551,16 +553,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 51 (`almide_rt_datetime_now`)
-   through 127 (`almide_rt_wasmhost___os_run_with`) — ACCEPTED. *)
+   through 129 (`almide_rt_wasmhost___serve`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 51 77 127
+  check_native_calls_cert "||| 51 77 129
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 128) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 130) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 128
+  check_native_calls_cert "||| 130
 id" = false.
 Proof. reflexivity. Qed.
 

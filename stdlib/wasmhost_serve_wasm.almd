@@ -1,0 +1,73 @@
+// wasmhost_serve_wasm — the WASM lowering of `wasmhost.listen` and
+// `wasmhost.serve` (#5138). Native keeps its direct intrinsics
+// (runtime/rs/src/wasmhost.rs); this file only ever links on the wasm legs.
+//
+// The embedded host binds the address and serves the component with the engine
+// native serves it with (crates/almide-rt-core/src/wasmhost_serve_core.rs):
+// requests are side by side there. A program compiled to wasm has one thread,
+// so what the guests ask is asked and answered one question at a time, over
+// the operations `run_with` uses (160, 161).
+//
+// Frames are wasmhost_wasm.almd's cells.
+fn __wasmhost_serve_cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn __wasmhost_serve_int(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  __wasmhost_serve_cell(out)
+}
+
+fn __wasmhost_serve_text(s: String) -> Bytes = __wasmhost_serve_cell(bytes.from_string(s))
+
+fn __wasmhost_serve_flag(x: Bool) -> Bytes = __wasmhost_serve_int(if x then 1 else 0)
+
+// listen (op 169): the address and a run's frame in, the site's number and
+// its port out.
+local effect fn __wasmhost_listen(frame: Bytes) -> Result[Bytes, String] = _
+
+// serve (op 170): the site's number and the policy's two switches in, the
+// handle its questions are answered by out.
+local effect fn __wasmhost_serve(frame: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_next(handle: Bytes) -> Result[Bytes, String] = _
+
+local effect fn __wasmhost_answer(frame: Bytes) -> Result[Bytes, String] = _
+
+@implements("wasmhost.__os_listen")
+effect fn __wasmhost_listen_impl(host: String, port: Int, keep_alive: Bool, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
+  let address = __wasmhost_serve_text(host) + __wasmhost_serve_int(port) + __wasmhost_serve_flag(keep_alive)
+  let settings = __wasmhost_serve_cell(wasm) + __wasmhost_serve_cell(bytes.new()) + __wasmhost_serve_flag(false) + __wasmhost_serve_flag(false) + __wasmhost_serve_int(capture) + __wasmhost_serve_int(memory_bytes) + __wasmhost_serve_int(fuel) + __wasmhost_serve_int(timeout_ms) + __wasmhost_serve_text(compiled_dir) + __wasmhost_serve_flag(compiled_readonly)
+  let given = list.fold(args, __wasmhost_serve_int(list.len(args)), (acc, arg) => acc + __wasmhost_serve_text(arg))
+  let env = list.fold(
+    list.zip(env_names, env_values),
+    __wasmhost_serve_int(list.len(env_names)),
+    (acc, pair) => acc + __wasmhost_serve_text(pair.0) + __wasmhost_serve_text(pair.1),
+  )
+  let dirs = list.fold(
+    list.zip(list.zip(dir_hosts, dir_guests), dir_readonly),
+    __wasmhost_serve_int(list.len(dir_hosts)),
+    (acc, d) => {
+      let (place, readonly) = d
+      let (on_host, in_guest) = place
+      acc + __wasmhost_serve_text(on_host) + __wasmhost_serve_text(in_guest) + __wasmhost_serve_flag(readonly)
+    },
+  )
+  __wasmhost_listen(address + settings + given + env + dirs)
+}
+
+@implements("wasmhost.__serve")
+effect fn __wasmhost_serve_impl(id: Int, port: Int, answers: effect (Bytes) -> Bytes) -> Result[Unit, String] = {
+  // Kind 5: the policy's switches.
+  let handle = __wasmhost_serve(__wasmhost_serve_int(id) + answers(__wasmhost_serve_int(5))!)!
+  var q = __wasmhost_next(handle)!
+  // Kind 4: the service has stopped.
+  while (bytes.get_i64_le(q, 8) ?? 4) != 4 {
+    let _ = __wasmhost_answer(handle + answers(q)!)!
+    q = __wasmhost_next(handle)!
+  }
+  ok(())
+}

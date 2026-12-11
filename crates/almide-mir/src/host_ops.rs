@@ -197,6 +197,10 @@ pub const HOST_OPS: &[HostOp] = &[
     op("wasmhost", "__os_prepare", "almide_rt_wasmhost___os_prepare", WASM).result(),
     op("wasmhost", "__os_invoke", "almide_rt_wasmhost___os_invoke", WASM).result(),
     op("wasmhost", "__os_invoke_with", "almide_rt_wasmhost___os_invoke_with", WASM_NET).result(),
+    // A component on an address (#5138): bound, then served by the program's
+    // own answers to what its guest asks.
+    op("wasmhost", "__os_listen", "almide_rt_wasmhost___os_listen", WASM_NET).result(),
+    op("wasmhost", "__serve", "almide_rt_wasmhost___serve", NET).result().by_value(&[2]),
     // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),
     // stderr rides the output capability, as the eprintln self-host does.

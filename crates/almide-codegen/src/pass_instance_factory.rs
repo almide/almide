@@ -254,11 +254,14 @@ fn selected(app: IrExpr, stem: &str) -> IrExpr {
     IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("__almide_app"), app)] }, ty, ..Default::default() }
 }
 
-/// `{ let _scope = <stem>_factory_mark(); <call> }`.
+/// `{ let _scope = <stem>_factory_mark(); <call> }`, in parentheses when the
+/// call answers a Result: a `?` after a statement that begins with `{` is not
+/// read as that block's.
 fn scoped(call: IrExpr, stem: &str) -> IrExpr {
     let ty = call.ty.clone();
     let span = call.span;
-    let template = format!("{{ let __almide_app_scope = {stem}_factory_mark(); {{__almide_serving}} }}");
+    let block = format!("{{ let __almide_app_scope = {stem}_factory_mark(); {{__almide_serving}} }}");
+    let template = if ty.is_result() { format!("({block})") } else { block };
     IrExpr { kind: IrExprKind::InlineRust { template, args: vec![(sym("__almide_serving"), call)] }, ty, span, ..Default::default() }
 }
 

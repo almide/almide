@@ -63,7 +63,7 @@ pub fn wants_proc(host_ops: &[i32]) -> bool {
 
 /// The `wasmhost` ops (ADR-0043): `almide:wasmhost/run`'s one `call`.
 pub fn is_wasmhost_op(op: i32) -> bool {
-    almide_wasm::host_ops::WASMHOST.contains(&op) || almide_wasm::host_ops::WASMHOST_PREPARED.contains(&op)
+    [almide_wasm::host_ops::WASMHOST, almide_wasm::host_ops::WASMHOST_PREPARED, almide_wasm::host_ops::WASMHOST_SERVED].iter().any(|ops| ops.contains(&op))
 }
 
 /// Does the op set run a guest?
