@@ -292,10 +292,12 @@ nothing is published that `bench.py` did not produce.
   driven by one std-only client (`load/load.rs`) that checks every answer. It
   has its own `bench.py`, because a server is measured in requests a second and
   the p50 / p99 of one request, not in the wall clock of a process. Mode
-  `close` gives each request a connection of its own on both servers; mode
-  `keep` offers persistent connections, which hyper uses and Almide refuses
-  with `Connection: close` (C-367's host fields, `docs/stdlib/http.md`), so
-  there its requests also pay for a new connection. Medians of 7 rounds of 2 s
+  `close` gives each request a connection of its own on both servers, Almide
+  serving with `http.serve_with_limits`; mode `keep` is persistent connections,
+  Almide serving with `http.serve_keep_alive`, and the run stops if a server
+  closes one. The table is from before `serve_keep_alive`: its `keep` rows are
+  a client that offers to keep the connection to `serve_with_limits`, which
+  closes it. Medians of 7 rounds of 2 s
   (2026-12-10, `results/2026-12-10-httpserve-gce-*.json`), in requests a
   second, at 1 / 8 / 32 connections:
 
@@ -316,6 +318,21 @@ nothing is published that `bench.py` did not produce.
   local ports within seconds, for every program on the machine, so run it on
   Linux, and where connections are tracked (a CI runner keeps 262,144 of them)
   bound the rounds with `--requests`.
+
+  With `serve_keep_alive` (2026-12-11, M4 Pro, 9 rounds of 1 s, median and
+  range, `results/2026-12-11-httpserve-keep-m4pro.json`; other builds ran on
+  the machine, so read the ratios and not the rates):
+
+  | Connections | Almide, requests a second | hyper | Almide / hyper per round |
+  |---|---|---|---|
+  | 1 | 55,474 (34,303-61,299) | 48,319 (37,959-67,031) | 1.13 (0.70-1.51) |
+  | 8 | 145,717 (140,856-160,760) | 148,418 (147,498-149,948) | 0.99 (0.95-1.09) |
+  | 32 | 146,785 (144,472-153,777) | 165,476 (164,211-167,464) | 0.89 (0.87-0.92) |
+
+  No gate holds mode `keep`: no reading exists from a quiet Linux machine, and
+  a floor guessed from this one would fail at random. What a persistent
+  connection must do is held by tests that count connections and not time
+  (`crates/almide-rt-core/tests/http_server_keep_alive.rs`).
 
 ## Run
 
