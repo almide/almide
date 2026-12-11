@@ -1086,3 +1086,21 @@ fn at_the_request_timeout_the_desk_answers_503_while_the_handler_runs_on() {
     assert!(next.ends_with("\r\n\r\n/next"), "{next:?}");
     assert!(started.elapsed() >= Duration::from_millis(1150), "the place was given away while its handler ran");
 }
+
+/// Workers that find themselves too many step down together, and only as many
+/// go as there are too many: a server never loses its last ones that way.
+#[test]
+fn workers_stepping_down_at_once_leave_as_many_as_are_wanted() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let desk = server::HttpServerDesk::new(listener, server::HTTP_SERVER_DEFAULT_LIMITS);
+    let seats: Vec<_> = (0..40).map(|_| desk.seat().unwrap()).collect();
+    let start = std::sync::Barrier::new(seats.len());
+    let left: usize = std::thread::scope(|scope| {
+        let asked: Vec<_> = seats.iter().map(|seat| scope.spawn(|| { start.wait(); usize::from(desk.step_down(seat, 7)) })).collect();
+        asked.into_iter().map(|one| one.join().unwrap()).sum()
+    });
+    assert_eq!((left, desk.seated()), (33, 7));
+    // One is kept whatever is asked for.
+    let kept: usize = seats.iter().map(|seat| usize::from(desk.step_down(seat, 0))).sum();
+    assert_eq!((kept >= 6, desk.seated()), (true, 1));
+}

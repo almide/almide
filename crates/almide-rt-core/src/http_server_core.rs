@@ -500,8 +500,9 @@ pub struct HttpServerDesk {
 struct HttpServerDeskState {
     /// Gone once the server is stopping; a worker holds it while it accepts.
     listener: Option<std::sync::Arc<std::net::TcpListener>>,
-    /// Workers waiting in `accept`.
+    /// Workers waiting in `accept`, and when one last left it.
     accepting: usize,
+    accepted: std::time::Instant,
     /// One for each worker started.
     owed: std::vec::Vec<std::sync::Arc<HttpServerOwed>>,
 }
@@ -512,7 +513,7 @@ pub struct HttpServerSeat(std::sync::Arc<HttpServerOwed>);
 impl HttpServerDesk {
     pub fn new(listener: std::net::TcpListener, limits: HttpServerLimits) -> HttpServerDesk {
         let address = listener.local_addr().ok();
-        let state = HttpServerDeskState { listener: Some(std::sync::Arc::new(listener)), accepting: 0, owed: std::vec::Vec::new() };
+        let state = HttpServerDeskState { listener: Some(std::sync::Arc::new(listener)), accepting: 0, accepted: std::time::Instant::now(), owed: std::vec::Vec::new() };
         HttpServerDesk { limits, address, state: std::sync::Mutex::new(state) }
     }
 
@@ -529,6 +530,31 @@ impl HttpServerDesk {
         let owed = std::sync::Arc::new(HttpServerOwed(std::sync::Mutex::new(HttpServerDebt::default())));
         st.owed.push(owed.clone());
         Some(HttpServerSeat(owed))
+    }
+
+    /// The workers there are.
+    pub fn seated(&self) -> usize {
+        self.lock().owed.len()
+    }
+
+    /// No worker waits for a connection, and none has got one for a while:
+    /// those there are have their hands full.
+    pub fn unattended(&self) -> bool {
+        let st = self.lock();
+        st.listener.is_some() && st.accepting == 0 && st.accepted.elapsed() >= std::time::Duration::from_millis(10)
+    }
+
+    /// Gives the seat up when there are more than `most`, its connection
+    /// done first; whether it did. Judged and given up in one step, so of the
+    /// workers that ask together only as many leave as there are too many.
+    pub fn step_down(&self, seat: &HttpServerSeat, most: usize) -> bool {
+        seat.0.settle();
+        let mut st = self.lock();
+        let over = st.owed.len() > most.max(1);
+        if over {
+            st.owed.retain(|o| !std::sync::Arc::ptr_eq(o, &seat.0));
+        }
+        over
     }
 
     /// The seat's worker could not be started.
@@ -552,6 +578,7 @@ impl HttpServerDesk {
             let alone = {
                 let mut st = self.lock();
                 st.accepting -= 1;
+                st.accepted = at;
                 st.accepting == 0
             };
             if http_server_stopping() {
