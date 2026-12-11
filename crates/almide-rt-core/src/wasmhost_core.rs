@@ -522,7 +522,7 @@ pub(crate) mod almide_wasmhost {
         Ok(linker)
     }
 
-    fn link(engine: &Engine, code: &Code) -> Result<Linked, String> {
+    fn link_guest(engine: &Engine, code: &Code) -> Result<Linked, String> {
         let cannot = |error: Error| format!("wasmhost.run: cannot instantiate: {error:#}");
         match code {
             Code::Module(module) => {
@@ -735,7 +735,7 @@ pub(crate) mod almide_wasmhost {
         let deadline = Deadline::arm(settings.timeout_ms);
         let code = compiled(ceilings, &engine, bytes, settings.keep.as_ref())?;
         let task = wasmtime_wasi::runtime::spawn(async move {
-            let reached = match link(&engine, &code) {
+            let reached = match link_guest(&engine, &code) {
                 Ok(linked) => run_linked(&engine, &linked, given, &settings, deadline).await,
                 Err(why) => Err(NotRun::Because(why)),
             };

@@ -66,7 +66,7 @@
                 return Ok(Some(why));
             }
         };
-        let linked = link(&engine, &code)?;
+        let linked = link_guest(&engine, &code)?;
         if matches!(&linked, Linked::Module(pre) if pre.module().get_export("_start").is_none()) {
             return Err("wasmhost.prepare: the module exports no `_start`; a guest is a WASI command".to_string());
         }
