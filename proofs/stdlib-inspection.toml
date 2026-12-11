@@ -17442,7 +17442,7 @@ diamond = "PASS (targets: native, embedded): direct = via left = via right (3 li
 
 [[fn]]
 name = "fs.append_text_private"
-sig = "effect (path: String, content: String) -> Result[Unit, String]"
+sig = "effect (path: String, content: String) -> Unit ! String"
 class = "effect"
 status = "uninspected"
 blocked = "new in #5200: declared @targets(native), a true append (order n in the content). The counted run needs a PMU host."

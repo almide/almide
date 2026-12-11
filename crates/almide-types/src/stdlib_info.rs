@@ -855,7 +855,8 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_output_bytes"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_spawn_detached"));
         assert!(super::is_ordered_stdlib_fn("fs", "append_text_synced"));
-        assert_eq!(t.len(), 60, "{t:?}");
+        assert!(super::is_ordered_stdlib_fn("fs", "append_text_private"));
+        assert_eq!(t.len(), 61, "{t:?}");
     }
 
     #[test]
