@@ -11,7 +11,8 @@
 //!
 //! Ops (fs_call, a/b buffers, the usual `status<<32 | len` answer):
 //!   70 bind   a = the port in decimal, or the port, the three limits and
-//!             the host of `http.serve_with_limits` ([`bind_operand`], C-475)
+//!             the host of `http.serve_with_limits` ([`bind_operand`], C-475),
+//!             behind `keep <ms> ` for `http.serve_keep_alive`
 //!             → ok / err("bind failed: …")
 //!   71 next   → ok(frames [method, target, body, k1, v1, …]), blocking
 //!             until a request arrives; the connection is held for 72.
@@ -19,7 +20,8 @@
 //!             serve loop returns (ADR-0020 §5.6, #2692)
 //!   72 reply  a = `<len>\n<payload>` cells (status, body, k1, v1, …) —
 //!             the http_framed cell format — written to the held
-//!             connection, which then closes
+//!             connection, which then closes, or is kept by the pool under
+//!             `http.serve_keep_alive`
 //!   75 run    a_len = the env of the guest's serve-loop closure: the host
 //!             calls it and contains a handler abort to its request
 //!             (#4203; host.rs `serve_contained`, [`abort_pending`])
@@ -106,8 +108,13 @@ fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
 ///
 /// The one-cell form is read as it was before the limits existed: the whole
 /// operand trimmed, so a port with blanks around it is still that port. An
-/// operand that is not the five-cell form is the one-cell form.
+/// operand that is not the five-cell form is the one-cell form. `keep <ms> `
+/// before the five cells is `http.serve_keep_alive`'s.
 pub(crate) fn bind_operand(a: &str) -> (i64, HttpServerLimits, &str) {
+    if let Some((ms, rest)) = a.strip_prefix("keep ").and_then(|r| r.split_once(' ')) {
+        let (port, limits, host) = bind_operand(rest);
+        return (port, limits.keeping(ms.parse().unwrap_or(0)), host);
+    }
     let mut cells = a.splitn(5, ' ');
     let port = cells.next().unwrap_or("");
     let mut int = || cells.next().and_then(|c| c.parse::<i64>().ok());

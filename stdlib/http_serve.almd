@@ -166,6 +166,14 @@ effect fn http_serve_with(port: Int, f: effect (List[String]) -> List[String], m
   f,
 )!
 
+// `http.serve_keep_alive` (#5139, C-475): the operand above behind
+// `keep <keep_alive_ms> `, which no port begins with.
+@implements("http.__serve_keep_alive")
+effect fn http_serve_keep_alive(port: Int, f: effect (List[String]) -> List[String], max_in_flight: Int, request_timeout_ms: Int, max_body_bytes: Int, host: String, keep_alive_ms: Int) -> Unit = __hs_serve(
+  "keep ${keep_alive_ms} ${port} ${max_in_flight} ${request_timeout_ms} ${max_body_bytes} ${host}",
+  f,
+)!
+
 effect fn __hs_serve(bind: String, f: effect (List[String]) -> List[String]) -> Unit = {
   match __http_serve_bind(bind) {
     ok(_) => (),

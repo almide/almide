@@ -282,16 +282,43 @@ effect fn main() -> Unit = {
 - native と埋め込みレーンは同じ答えを返す。埋め込みレーンではハンドラは 1 件ずつ
   走る。
 
+**接続を次の要求まで残す**（C-475、almide/almide#5139）。
+`http.serve_keep_alive(port, app, limits, keep_alive_ms)` は
+`http.serve_with_limits(port, app, limits)` と同じように serve し、答えを書いたあと、
+その接続で次の要求を `keep_alive_ms` ミリ秒まで待つ。`http.serve` と
+`http.serve_with_limits` は接続を残さない。どの答えにも `Connection: close` を付けて
+閉じる。`keep_alive_ms` が 1 未満のときも同じである。
+
+- 接続を残す答えは `Connection` を持たない。閉じる答えは `Connection: close` を持つ。
+- 次のときは、答えたあとに閉じる。要求が `Connection: close` を持つとき。HTTP/1.0 の
+  要求のとき（`Connection` の値によらない）。サーバー自身が要求を断ったとき、または
+  `503` で答えたとき。次の要求の先頭が、この要求と一緒に読まれていたとき（その要求は
+  実行も応答もされない）。停止中のとき。`max_in_flight` の空きがないとき。
+- ハンドラの `err`、ハンドラの中断、断られた応答（`500`）では接続を残す。
+- 1 本の接続の要求は 1 件ずつ走り、来た順に答える。答えている最中に届いた要求には、
+  その次に答える。
+- 最初の要求の時間は受理から、2 件目からは最初の 1 バイトから数える。
+- 残した接続も `max_in_flight` の 1 つを使う。最後の 1 つは残さない。新しい接続が
+  最後の 1 つを取ると、いちばん長く待っている接続を閉じる。`max_in_flight` が 1 なら
+  どの接続も残らない。
+- `keep_alive_ms` のあいだ何も届かなければ、何も送らずに閉じる。停止のシグナルは、
+  待っている接続をすぐに閉じる。
+- 閉じる瞬間に届いた要求は応答されない。そのハンドラは走っていない。
+
 対象外: `503` が出る正確な瞬間（スケジューラのゆとりの範囲）、
-`http.serve_with_limits` を呼ぶプログラムの標準 wasm ビルド、export ホスト
-（アドレス・受理・タイムアウトはホストの設定）。
+`http.serve_with_limits` か `http.serve_keep_alive` を呼ぶプログラムの標準 wasm
+ビルド、export ホスト（アドレス・受理・タイムアウト・接続の再利用はホストの設定）。
 テスト: `spec/serve_cross/http_serve_with_limits.almd`（終了しないサーバー fixture
 で、汎用ランナーは実行しない。実装側のドライバ
 `tests/http_serve_with_limits_test.rs` が上限を引数で渡して native と埋め込み
 レーンで起動する。`max_body_bytes` が 16 のとき 17 バイトの本文が `413` で
 ハンドラの行が出ないこと、`request_timeout_ms` が 500 のとき 1.5 秒眠る `/nap` が
 `503` になること、`host` が `127.0.0.1` のとき loopback 以外のアドレスからは
-届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）
+届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）、
+`spec/serve_cross/http_serve_keep_alive.almd`（同じドライバが両方のレーンで起動し、
+1 本の接続で送った 6 件の要求への答えがレーン間で一致すること、`keep_alive_ms` が 0 の
+とき接続が閉じること、停止のシグナルで待機中の接続が閉じ、処理中の要求が答えられることを
+確かめる）
 
 serve の形のプログラム（`main` の本体がちょうど 1 つの `http.serve(port, app)`
 呼び出しで、その前には `port` だけが読む `let` しか置かない）を

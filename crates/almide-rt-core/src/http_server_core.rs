@@ -68,6 +68,9 @@ pub struct HttpServerLimits {
     /// `max_in_flight`). When that many are in flight the server stops
     /// accepting and new connections wait in the kernel's backlog.
     pub max_in_flight: usize,
+    /// How long a connection is kept for its next request once an answer is
+    /// written (#5139, C-475). 0: every answer closes its connection.
+    pub keep_alive_ms: u64,
 }
 
 impl HttpServerLimits {
@@ -81,7 +84,14 @@ impl HttpServerLimits {
             request_timeout_ms: u64::try_from(request_timeout_ms.max(1)).unwrap_or(1),
             header_timeout_ms: HTTP_SERVER_HEADER_TIMEOUT_MS,
             max_in_flight: usize::try_from(max_in_flight.max(1)).unwrap_or(1),
+            keep_alive_ms: 0,
         }
+    }
+
+    /// These limits with connections kept for `keep_alive_ms`, as
+    /// `http.serve_keep_alive` asks: below 1, none is kept.
+    pub fn keeping(self, keep_alive_ms: i64) -> HttpServerLimits {
+        HttpServerLimits { keep_alive_ms: u64::try_from(keep_alive_ms).unwrap_or(0), ..self }
     }
 }
 
@@ -98,6 +108,7 @@ pub const HTTP_SERVER_DEFAULT_LIMITS: HttpServerLimits = HttpServerLimits {
     request_timeout_ms: HTTP_SERVER_DRAIN_MS,
     header_timeout_ms: HTTP_SERVER_HEADER_TIMEOUT_MS,
     max_in_flight: HTTP_SERVER_MAX_IN_FLIGHT,
+    keep_alive_ms: 0,
 };
 
 /// The longest request line and header line (`414` / `431` beyond), and the
@@ -112,6 +123,9 @@ pub struct HttpServerConn {
     out: HttpServerOut,
     head: bool,
     deadline: std::time::Instant,
+    /// Set when the request lets its connection be kept; whether it is kept
+    /// is decided when the answer is written.
+    keep: Option<std::sync::Arc<HttpServerRest>>,
 }
 
 /// Where a response's bytes go: straight onto the socket (the sequential
@@ -120,11 +134,14 @@ pub struct HttpServerConn {
 /// that worker, never the thread running the handler (#4021).
 enum HttpServerOut {
     Stream(std::net::TcpStream),
-    Worker(std::sync::mpsc::SyncSender<std::vec::Vec<u8>>, std::sync::Arc<HttpServerGate>),
+    Worker(std::sync::mpsc::SyncSender<HttpServerBytes>, std::sync::Arc<HttpServerGate>),
     /// The thread that read the request runs its handler and writes the
     /// answer itself, unless the clock answered first ([`HttpServerDesk`]).
     Owed(std::sync::Arc<HttpServerOwed>),
 }
+
+/// A response on the wire, and whether its connection is kept.
+type HttpServerBytes = (std::vec::Vec<u8>, bool);
 
 /// The time a read may take and the answer when it runs out: `408` for the
 /// request head under the header deadline, `503` under the request timeout.
@@ -189,10 +206,11 @@ pub fn http_server_next_with(listener: &std::net::TcpListener, limits: &HttpServ
             Err(_) => continue,
         };
         let accepted = std::time::Instant::now();
-        match http_server_read_request(&stream, accepted, limits) {
-            Ok((req, deadline)) => {
+        let read = http_server_read_request(&mut std::io::BufReader::new(&stream), accepted, limits);
+        match read {
+            Ok((req, deadline, _)) => {
                 let head = req.0 == "HEAD";
-                return Some((HttpServerConn { out: HttpServerOut::Stream(stream), head, deadline }, req));
+                return Some((HttpServerConn { out: HttpServerOut::Stream(stream), head, deadline, keep: None }, req));
             }
             Err(HttpServerReject::Drop) => {}
             Err(HttpServerReject::Status(status)) => {
@@ -207,6 +225,212 @@ pub fn http_server_next_with(listener: &std::net::TcpListener, limits: &HttpServ
 fn http_server_refusal_bytes(status: i64) -> std::vec::Vec<u8> {
     let headers = [("Content-Type".to_string(), "text/plain".to_string())];
     http_server_response_bytes_for(false, status, &headers, http_server_reason(status))
+}
+
+// ── Connections kept open (#5139, C-475) ──
+//
+// Under `keep_alive_ms` a connection whose answer is written waits that long
+// for another request, on the thread that served it. Only a request that can
+// be followed by another keeps it: HTTP/1.1, no `close` in its `Connection`
+// field, and no byte read past its own end (a pipelined request read with it
+// meets `Connection: close` and is the client's to send again, as it is
+// without keep-alive; one that arrives later is simply the next request).
+//
+// A connection kept holds a place under `max_in_flight`, so the last place is
+// never given to one. When a connection takes the last place, the one that has
+// waited longest is closed; with none waiting, the next answer says
+// `Connection: close`. A client that keeps its connection can therefore delay
+// a new one by a request at most, never by its idle time.
+
+/// The connections of one server that wait for their next request.
+///
+/// A request takes no lock another connection's request takes: each connection
+/// has a [`HttpServerWaiting`] of its own, and the list of them is touched when
+/// one is first kept and when it closes. A connection that starts to wait
+/// shows itself first and then looks at the flags, and whoever raises a flag
+/// looks at the connections after it, so one of the two sees the other.
+#[derive(Default)]
+pub struct HttpServerRest {
+    /// Every place is taken: keep none.
+    wanted: std::sync::atomic::AtomicBool,
+    /// The server has stopped.
+    closed: std::sync::atomic::AtomicBool,
+    kept: std::sync::Mutex<std::vec::Vec<std::sync::Arc<HttpServerWaiting>>>,
+}
+
+/// One kept connection: since when it waits, and its stream, while it does.
+#[derive(Default)]
+struct HttpServerWaiting(std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<std::net::TcpStream>)>>);
+
+impl HttpServerWaiting {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(std::time::Instant, std::sync::Arc<std::net::TcpStream>)>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Give up its place, if it waits: its thread's read ends.
+    fn wake(&self) -> bool {
+        let waiting = self.lock().take();
+        if let Some((_, stream)) = &waiting {
+            http_server_wake(stream);
+        }
+        waiting.is_some()
+    }
+}
+
+impl HttpServerRest {
+    /// Whether a connection may be kept now.
+    fn room(&self) -> bool {
+        let order = std::sync::atomic::Ordering::SeqCst;
+        !(self.wanted.load(order) || self.closed.load(order) || http_server_stopping())
+    }
+
+    fn all(&self) -> std::sync::MutexGuard<'_, std::vec::Vec<std::sync::Arc<HttpServerWaiting>>> {
+        self.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Every place is taken (`true`: the connection that has waited longest
+    /// gives its own up), or one is free again.
+    fn want(&self, wanted: bool) {
+        self.wanted.store(wanted, std::sync::atomic::Ordering::SeqCst);
+        if !wanted {
+            return;
+        }
+        let mut waiting: std::vec::Vec<_> = self.all().iter().filter_map(|w| w.lock().as_ref().map(|(since, _)| (*since, w.clone()))).collect();
+        waiting.sort_by_key(|(since, _)| *since);
+        // One that has its request by now keeps its place: ask the next.
+        let _ = waiting.iter().any(|(_, w)| w.wake());
+    }
+
+    /// The server is stopping: no connection waits any more.
+    fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        for waiting in self.all().iter() {
+            waiting.wake();
+        }
+    }
+}
+
+/// One connection's requests, from accept to close.
+struct HttpServerVisit<'a> {
+    rest: &'a std::sync::Arc<HttpServerRest>,
+    /// When it was accepted, until its first request has been read.
+    accepted: Option<std::time::Instant>,
+    waiting: Option<std::sync::Arc<HttpServerWaiting>>,
+}
+
+impl<'a> HttpServerVisit<'a> {
+    fn new(accepted: std::time::Instant, rest: &'a std::sync::Arc<HttpServerRest>) -> HttpServerVisit<'a> {
+        HttpServerVisit { rest, accepted: Some(accepted), waiting: None }
+    }
+
+    /// Wait up to `ms` for the first byte of the next request; answers when it
+    /// came. `None` closes the connection: nothing came, the client left, or
+    /// its place was given up. A request that arrives at that very moment goes
+    /// unanswered, and its handler has not run.
+    fn wait(&mut self, stream: &std::sync::Arc<std::net::TcpStream>, reader: &mut std::io::BufReader<&std::net::TcpStream>, ms: u64) -> Option<std::time::Instant> {
+        let rest = self.rest;
+        let waiting = self.waiting.get_or_insert_with(|| {
+            let waiting = std::sync::Arc::new(HttpServerWaiting::default());
+            rest.all().push(waiting.clone());
+            waiting
+        });
+        let since = std::time::Instant::now();
+        *waiting.lock() = Some((since, stream.clone()));
+        let came = rest.room() && http_server_first_byte(reader, http_server_after(since, ms));
+        // Gone: its place was given up.
+        waiting.lock().take()?;
+        came.then(std::time::Instant::now)
+    }
+}
+
+impl Drop for HttpServerVisit<'_> {
+    fn drop(&mut self) {
+        if let Some(mine) = self.waiting.take() {
+            self.rest.all().retain(|w| !std::sync::Arc::ptr_eq(w, &mine));
+        }
+    }
+}
+
+/// End the read a thread is waiting in on `stream`. Windows ends it only with
+/// the whole connection.
+fn http_server_wake(stream: &std::net::TcpStream) {
+    let _ = stream.shutdown(if cfg!(windows) { std::net::Shutdown::Both } else { std::net::Shutdown::Read });
+}
+
+/// Whether a byte arrives before `until`; it stays in the buffer.
+fn http_server_first_byte(reader: &mut std::io::BufReader<&std::net::TcpStream>, until: std::time::Instant) -> bool {
+    while let Some(left) = http_server_timeout(until) {
+        if reader.get_ref().set_read_timeout(Some(left)).is_err() {
+            return false;
+        }
+        match std::io::BufRead::fill_buf(reader) {
+            Ok(bytes) => return !bytes.is_empty(),
+            Err(e) => match e.kind() {
+                // Interrupted, or out of time: the loop looks at the clock.
+                std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {}
+                _ => return false,
+            },
+        }
+    }
+    false
+}
+
+/// A request read whole, with the connection it came on.
+struct HttpServerReceived {
+    stream: std::net::TcpStream,
+    req: HttpServerRequest,
+    deadline: std::time::Instant,
+    keep: Option<std::sync::Arc<HttpServerRest>>,
+}
+
+/// The next request on `stream`: the first one's clocks run from its accept, a
+/// later one's from its first byte. A request the limits refuse is
+/// answered here and closes the connection; `None` when the connection is done.
+fn http_server_receive(
+    stream: std::net::TcpStream,
+    visit: &mut HttpServerVisit<'_>,
+    limits: &HttpServerLimits,
+) -> Option<HttpServerReceived> {
+    let accepted = visit.accepted.take();
+    // Once for the whole connection: how long a kept answer's write may take.
+    if accepted.is_some() && limits.keep_alive_ms > 0 {
+        let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(HTTP_SERVER_DRAIN_MS)));
+    }
+    let stream = std::sync::Arc::new(stream);
+    let (read, alone) = {
+        let mut reader = std::io::BufReader::new(&*stream);
+        let at = match accepted {
+            Some(at) => at,
+            None => visit.wait(&stream, &mut reader, limits.keep_alive_ms)?,
+        };
+        let read = http_server_read_request(&mut reader, at, limits);
+        (read, reader.buffer().is_empty())
+    };
+    let stream = std::sync::Arc::into_inner(stream)?;
+    match read {
+        Ok((req, deadline, http11)) => {
+            let keep = limits.keep_alive_ms > 0 && http11 && alone && !http_server_asks_close(&req.3);
+            Some(HttpServerReceived { stream, req, deadline, keep: keep.then(|| visit.rest.clone()) })
+        }
+        Err(HttpServerReject::Drop) => None,
+        Err(HttpServerReject::Status(status)) => {
+            let _ = http_server_put(stream, &http_server_refusal_bytes(status));
+            None
+        }
+    }
+}
+
+/// `close` among the options of the request's `Connection` fields (RFC 9110
+/// §7.6.1).
+fn http_server_asks_close(headers: &[(String, String)]) -> bool {
+    headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("connection")).flat_map(|(_, v)| v.split(',')).any(|o| o.trim().eq_ignore_ascii_case("close"))
+}
+
+/// Write `bytes` on a connection that is kept; `None` when the client did not
+/// take them, which closes it. [`http_server_receive`] bounded the write.
+fn http_server_put_kept(mut stream: std::net::TcpStream, bytes: &[u8]) -> Option<std::net::TcpStream> {
+    std::io::Write::write_all(&mut stream, bytes).ok()?;
+    Some(stream)
 }
 
 // ── The connection pool (#4021, ADR-0020 §5.5) ──
@@ -265,19 +489,21 @@ type HttpServerArrival = Option<(HttpServerConn, HttpServerRequest)>;
 pub struct HttpServerPool {
     ready: std::sync::mpsc::Receiver<HttpServerArrival>,
     gate: std::sync::Arc<HttpServerGate>,
+    rest: std::sync::Arc<HttpServerRest>,
 }
 
 /// Start serving `listener` under `limits` (see the section comment).
 pub fn http_server_pool(listener: std::net::TcpListener, limits: HttpServerLimits) -> HttpServerPool {
     let gate = std::sync::Arc::new(HttpServerGate { counts: std::sync::Mutex::new((0, 0)), changed: std::sync::Condvar::new() });
     let (tx, ready) = std::sync::mpsc::channel::<HttpServerArrival>();
-    let shared = gate.clone();
+    let rest = std::sync::Arc::new(HttpServerRest::default());
+    let shared = (gate.clone(), rest.clone());
     // No accept thread (the OS refused one): its sender is gone with it, so
     // `next` answers `None` at once.
     let _ = std::thread::Builder::new()
         .name("almide-serve-accept".into())
         .spawn(move || http_server_accept_loop(listener, limits, shared, tx));
-    HttpServerPool { ready, gate }
+    HttpServerPool { ready, gate, rest }
 }
 
 impl HttpServerPool {
@@ -300,6 +526,7 @@ impl HttpServerPool {
 
 impl Drop for HttpServerPool {
     fn drop(&mut self) {
+        self.rest.close();
         let Ok(mut c) = self.gate.counts.lock() else { return };
         while c.1 > 0 {
             c = match self.gate.changed.wait(c) {
@@ -313,7 +540,7 @@ impl Drop for HttpServerPool {
 fn http_server_accept_loop(
     listener: std::net::TcpListener,
     limits: HttpServerLimits,
-    gate: std::sync::Arc<HttpServerGate>,
+    (gate, rest): (std::sync::Arc<HttpServerGate>, std::sync::Arc<HttpServerRest>),
     tx: std::sync::mpsc::Sender<HttpServerArrival>,
 ) {
     let max = limits.max_in_flight.max(1);
@@ -331,6 +558,7 @@ fn http_server_accept_loop(
         if http_server_stopping() {
             break;
         }
+        rest.want(false);
         let accepted = listener.accept();
         if http_server_stopping() {
             break;
@@ -344,69 +572,81 @@ fn http_server_accept_loop(
             }
         };
         let at = std::time::Instant::now();
-        gate.update(|c| c.0 += 1);
+        let mut full = false;
+        gate.update(|c| {
+            c.0 += 1;
+            full = c.0 >= max;
+        });
+        if full {
+            rest.want(true);
+        }
         let slot = HttpServerSlot(gate.clone());
         let worker_tx = tx.clone();
         let worker_gate = gate.clone();
+        let worker_rest = rest.clone();
         // A worker that cannot start drops its slot and its stream: that
         // connection closes unanswered.
         let _ = std::thread::Builder::new()
             .name("almide-serve-conn".into())
-            .spawn(move || http_server_worker(stream, at, limits, slot, worker_gate, worker_tx));
+            .spawn(move || {
+                let _slot = slot;
+                let mut visit = HttpServerVisit::new(at, &worker_rest);
+                let mut next = Some(stream);
+                while let Some(stream) = next {
+                    next = http_server_exchange(stream, &mut visit, &limits, &worker_gate, &worker_tx);
+                }
+            });
     }
     // The listener closes here: connections not yet accepted are refused.
     drop(listener);
     let _ = tx.send(None);
 }
 
-/// One connection: read its request, hand it over, write its answer.
-fn http_server_worker(
+/// One request of a connection: read it, hand it over, write its answer.
+/// Answers the connection when it is kept for another.
+fn http_server_exchange(
     stream: std::net::TcpStream,
-    accepted: std::time::Instant,
-    limits: HttpServerLimits,
-    _slot: HttpServerSlot,
-    gate: std::sync::Arc<HttpServerGate>,
-    tx: std::sync::mpsc::Sender<HttpServerArrival>,
-) {
-    match http_server_read_request(&stream, accepted, &limits) {
-        Ok((req, deadline)) => {
-            let (reply, answer) = std::sync::mpsc::sync_channel::<std::vec::Vec<u8>>(1);
-            let head = req.0 == "HEAD";
-            let conn = HttpServerConn { out: HttpServerOut::Worker(reply, gate.clone()), head, deadline };
-            if tx.send(Some((conn, req))).is_err() {
-                return;
-            }
-            drop(tx);
-            // The answer, or the request timeout (ADR-0020 §5.7, C-475): at
-            // the deadline the client is answered `503` and the connection
-            // closes, whatever the handler is still doing — a handler that
-            // never returns holds no client.
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            match answer.recv_timeout(left) {
-                Ok(bytes) => {
-                    let _ = http_server_put(stream, &bytes);
-                    gate.update(|c| c.1 -= 1);
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    let plain = [("Content-Type".to_string(), "text/plain".to_string())];
-                    let _ = http_server_put(stream, &http_server_response_bytes_for(head, 503, &plain, http_server_reason(503)));
-                    // The late answer is dropped, but it is still waited for:
-                    // this connection's slot stays taken until its handler
-                    // has ended, so the handlers running never outnumber
-                    // `max_in_flight`, and the write it counted is uncounted.
-                    if answer.recv().is_ok() {
-                        gate.update(|c| c.1 -= 1);
-                    }
-                }
-                // No bytes: the server stopped before handling it, or dropped
-                // the connection — it closes unanswered.
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
-            }
+    visit: &mut HttpServerVisit<'_>,
+    limits: &HttpServerLimits,
+    gate: &std::sync::Arc<HttpServerGate>,
+    tx: &std::sync::mpsc::Sender<HttpServerArrival>,
+) -> Option<std::net::TcpStream> {
+    let HttpServerReceived { stream, req, deadline, keep } = http_server_receive(stream, visit, limits)?;
+    let (reply, answer) = std::sync::mpsc::sync_channel::<HttpServerBytes>(1);
+    let head = req.0 == "HEAD";
+    let conn = HttpServerConn { out: HttpServerOut::Worker(reply, gate.clone()), head, deadline, keep };
+    tx.send(Some((conn, req))).ok()?;
+    // The answer, or the request timeout (ADR-0020 §5.7, C-475): at the
+    // deadline the client is answered `503` and the connection closes,
+    // whatever the handler is still doing — a handler that never returns holds
+    // no client.
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    match answer.recv_timeout(left) {
+        Ok((bytes, keep)) => {
+            let kept = if keep {
+                http_server_put_kept(stream, &bytes)
+            } else {
+                let _ = http_server_put(stream, &bytes);
+                None
+            };
+            gate.update(|c| c.1 -= 1);
+            kept
         }
-        Err(HttpServerReject::Drop) => {}
-        Err(HttpServerReject::Status(status)) => {
-            let _ = http_server_put(stream, &http_server_refusal_bytes(status));
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            let plain = [("Content-Type".to_string(), "text/plain".to_string())];
+            let _ = http_server_put(stream, &http_server_response_bytes_for(head, 503, &plain, http_server_reason(503)));
+            // The late answer is dropped, but it is still waited for: this
+            // connection's slot stays taken until its handler has ended, so
+            // the handlers running never outnumber `max_in_flight`, and the
+            // write it counted is uncounted.
+            if answer.recv().is_ok() {
+                gate.update(|c| c.1 -= 1);
+            }
+            None
         }
+        // No bytes: the server stopped before handling it, or dropped the
+        // connection — it closes unanswered.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
     }
 }
 
@@ -434,11 +674,12 @@ pub struct HttpServerOwed(std::sync::Mutex<HttpServerDebt>);
 
 /// `due` (the deadline, the stream, is it a HEAD) is there while the handler
 /// runs and nobody has answered; `late` is the thread writing the clock's
-/// `503`.
+/// `503`; `kept` is the connection once an answer that keeps it is written.
 #[derive(Default)]
 struct HttpServerDebt {
     due: Option<(std::time::Instant, std::net::TcpStream, bool)>,
     late: Option<std::thread::JoinHandle<()>>,
+    kept: Option<std::net::TcpStream>,
 }
 
 impl HttpServerOwed {
@@ -447,10 +688,15 @@ impl HttpServerOwed {
     }
 
     /// Write `bytes`, when the clock has not answered already.
-    fn pay(&self, bytes: &[u8]) -> Result<(), String> {
+    fn pay(&self, (bytes, keep): HttpServerBytes) -> Result<(), String> {
         let due = self.lock().due.take();
         match due {
-            Some((_, stream, _)) => http_server_put(stream, bytes),
+            Some((_, stream, _)) if keep => {
+                let kept = http_server_put_kept(stream, &bytes);
+                self.lock().kept = kept;
+                Ok(())
+            }
+            Some((_, stream, _)) => http_server_put(stream, &bytes),
             None => Err("the request timeout answered this connection".to_string()),
         }
     }
@@ -477,16 +723,15 @@ impl HttpServerOwed {
 
     /// The handler has ended: the connection is this worker's until the
     /// clock's answer, if it gave one, is written too, and a connection the
-    /// handler's side never answered closes here.
-    fn settle(&self) {
-        let (due, late) = {
-            let mut debt = self.lock();
-            (debt.due.take(), debt.late.take())
-        };
-        drop(due);
-        if let Some(late) = late {
+    /// handler's side never answered closes here. Answers the connection when
+    /// it is kept.
+    fn settle(&self) -> Option<std::net::TcpStream> {
+        let debt = std::mem::take(&mut *self.lock());
+        drop(debt.due);
+        if let Some(late) = debt.late {
             let _ = late.join();
         }
+        debt.kept
     }
 }
 
@@ -494,6 +739,7 @@ impl HttpServerOwed {
 pub struct HttpServerDesk {
     limits: HttpServerLimits,
     address: Option<std::net::SocketAddr>,
+    rest: std::sync::Arc<HttpServerRest>,
     state: std::sync::Mutex<HttpServerDeskState>,
 }
 
@@ -513,7 +759,7 @@ impl HttpServerDesk {
     pub fn new(listener: std::net::TcpListener, limits: HttpServerLimits) -> HttpServerDesk {
         let address = listener.local_addr().ok();
         let state = HttpServerDeskState { listener: Some(std::sync::Arc::new(listener)), accepting: 0, owed: std::vec::Vec::new() };
-        HttpServerDesk { limits, address, state: std::sync::Mutex::new(state) }
+        HttpServerDesk { limits, address, rest: std::sync::Arc::new(HttpServerRest::default()), state: std::sync::Mutex::new(state) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HttpServerDeskState> {
@@ -537,13 +783,15 @@ impl HttpServerDesk {
     }
 
     /// Accept one connection. `None` once the server is stopping. `grow` is
-    /// called when no other worker is accepting any more.
-    fn accept(&self, grow: &dyn Fn()) -> Option<(std::net::TcpStream, std::time::Instant)> {
+    /// called when no other worker is accepting any more, and answers whether
+    /// it started one.
+    fn accept(&self, grow: &dyn Fn() -> bool) -> Option<(std::net::TcpStream, std::time::Instant)> {
         loop {
             let listener = {
                 let mut st = self.lock();
                 let listener = st.listener.clone()?;
                 st.accepting += 1;
+                self.rest.want(false);
                 listener
             };
             let accepted = listener.accept();
@@ -559,8 +807,11 @@ impl HttpServerDesk {
             }
             match accepted {
                 Ok((stream, _)) => {
-                    if alone {
-                        grow();
+                    if alone && !grow() {
+                        let st = self.lock();
+                        if st.accepting == 0 {
+                            self.rest.want(true);
+                        }
                     }
                     return Some((stream, at));
                 }
@@ -570,28 +821,37 @@ impl HttpServerDesk {
         }
     }
 
-    /// The seat's next request, read whole; the connection before it is done.
-    /// A request the limits refuse is answered here, as the pool does, and
-    /// `None` is the pool's: a shutdown signal arrived (ADR-0020 §5.6).
-    pub fn next(&self, seat: &HttpServerSeat, grow: &dyn Fn()) -> Option<(HttpServerConn, HttpServerRequest)> {
-        loop {
-            seat.0.settle();
-            let (stream, accepted) = self.accept(grow)?;
-            match http_server_read_request(&stream, accepted, &self.limits) {
-                Ok((req, deadline)) => {
-                    if http_server_stopping() {
-                        return None;
-                    }
-                    let head = req.0 == "HEAD";
-                    seat.0.lock().due = Some((deadline, stream, head));
-                    return Some((HttpServerConn { out: HttpServerOut::Owed(seat.0.clone()), head, deadline }, req));
-                }
-                Err(HttpServerReject::Drop) => {}
-                Err(HttpServerReject::Status(status)) => {
-                    let _ = http_server_put(stream, &http_server_refusal_bytes(status));
-                }
+    /// Serve connections from `seat` until a shutdown signal (ADR-0020 §5.6):
+    /// `answer` is called with each request read whole and has sent its
+    /// response ([`http_server_write`]) when it returns. A request read but not
+    /// yet handed over when the signal arrived is closed unanswered, as the
+    /// pool does.
+    pub fn serve(&self, seat: &HttpServerSeat, grow: &dyn Fn() -> bool, answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest)) {
+        while let Some((stream, accepted)) = self.accept(grow) {
+            let mut visit = HttpServerVisit::new(accepted, &self.rest);
+            let mut next = Some(stream);
+            while let Some(stream) = next {
+                next = self.exchange(seat, stream, &mut visit, answer);
             }
         }
+    }
+
+    /// One request of a connection; answers the connection when it is kept.
+    fn exchange(
+        &self,
+        seat: &HttpServerSeat,
+        stream: std::net::TcpStream,
+        visit: &mut HttpServerVisit<'_>,
+        answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
+    ) -> Option<std::net::TcpStream> {
+        let HttpServerReceived { stream, req, deadline, keep } = http_server_receive(stream, visit, &self.limits)?;
+        if http_server_stopping() {
+            return None;
+        }
+        let head = req.0 == "HEAD";
+        seat.0.lock().due = Some((deadline, stream, head));
+        answer(HttpServerConn { out: HttpServerOut::Owed(seat.0.clone()), head, deadline, keep }, req);
+        seat.0.settle()
     }
 
     /// The clock, on the thread that called `serve`: answer for the handlers
@@ -606,6 +866,7 @@ impl HttpServerDesk {
             let next = owed.iter().filter_map(|o| o.check(now)).min();
             let wait = next.map_or(tick, |at| at.saturating_duration_since(now).min(tick));
             if http_server_stopping() {
+                self.rest.close();
                 let accepting = {
                     let mut st = self.lock();
                     st.listener = None;
@@ -1035,30 +1296,29 @@ pub fn http_server_request_line(line: &str) -> Option<(String, String, bool)> {
     Some((method.to_string(), origin, http11))
 }
 
-/// The request on `stream`, accepted at `accepted`: its head under the header
-/// deadline, its body under the request timeout. Answers the request and the
-/// instant its response is due by.
+/// The next request of `reader`, its clocks counted from `from`: its head under
+/// the header deadline, its body under the request timeout. Answers the
+/// request, the instant its response is due by, and whether it is HTTP/1.1.
 fn http_server_read_request(
-    stream: &std::net::TcpStream,
-    accepted: std::time::Instant,
+    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    from: std::time::Instant,
     limits: &HttpServerLimits,
-) -> Result<(HttpServerRequest, std::time::Instant), HttpServerReject> {
-    let (head, body_clock) = HttpServerClock::for_request(accepted, limits);
-    let mut reader = std::io::BufReader::new(stream);
-    let first_line = http_server_line(&mut reader, head, false, HttpServerReject::Status(414))?;
+) -> Result<(HttpServerRequest, std::time::Instant, bool), HttpServerReject> {
+    let (head, body_clock) = HttpServerClock::for_request(from, limits);
+    let first_line = http_server_line(reader, head, false, HttpServerReject::Status(414))?;
     if first_line.is_empty() {
         return Err(HttpServerReject::Drop);
     }
     let (method, path, http11) = http_server_request_line(&first_line).ok_or(HttpServerReject::Status(400))?;
-    let (headers, framing) = http_server_read_headers(&mut reader, head)?;
+    let (headers, framing) = http_server_read_headers(reader, head)?;
     // RFC 9112 §3.2: an HTTP/1.1 request carries exactly one Host field, and
     // no request carries two.
     let hosts = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("host")).count();
     if hosts > 1 || (http11 && hosts == 0) {
         return Err(HttpServerReject::Status(400));
     }
-    let body = http_server_read_body(&mut reader, body_clock, limits.max_body_bytes, &framing)?;
-    Ok(((method, path, String::from_utf8_lossy(&body).to_string(), headers), body_clock.at))
+    let body = http_server_read_body(reader, body_clock, limits.max_body_bytes, &framing)?;
+    Ok(((method, path, String::from_utf8_lossy(&body).to_string(), headers), body_clock.at, http11))
 }
 
 // ── Writing a response ──
@@ -1235,12 +1495,18 @@ pub fn http_server_response_bytes(status: i64, headers: &[(String, String)], bod
 /// The response bytes: status line, the response's headers in order (a
 /// handler's `Connection` field dropped — the core owns the connection),
 /// `X-Content-Type-Options: nosniff` (a handler's own field dropped),
-/// `Connection: close` (one response per connection; keep-alive is #2665),
+/// `Connection: close` (unless `keep_alive_ms` keeps the connection, C-475),
 /// Content-Length, the body. A HEAD request, a 1xx, a 204 and a 304 get no
 /// body (RFC 9110 §6.4.1); 1xx and 204 get no Content-Length either
 /// (§8.6). The headers must already have passed [`http_server_bad_header`].
 /// The body is bytes: a `Body`'s bytes are sent exactly (#4311).
 pub fn http_server_response_bytes_for(head: bool, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> std::vec::Vec<u8> {
+    http_server_response_bytes_on(false, head, status, headers, body)
+}
+
+/// [`http_server_response_bytes_for`] on a connection that is kept or closed:
+/// a kept one's response is the same without its `Connection` line.
+fn http_server_response_bytes_on(keep: bool, head: bool, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> std::vec::Vec<u8> {
     let body = body.as_ref();
     let mut out = format!("HTTP/1.1 {} {}\r\n", status, http_server_reason(status));
     for (k, v) in headers {
@@ -1253,7 +1519,9 @@ pub fn http_server_response_bytes_for(head: bool, status: i64, headers: &[(Strin
     // says `X-Content-Type-Options: nosniff`; a handler's own is dropped above,
     // so a script-capable body the application granted itself is never sniffed.
     out.push_str("X-Content-Type-Options: nosniff\r\n");
-    out.push_str("Connection: close\r\n");
+    if !keep {
+        out.push_str("Connection: close\r\n");
+    }
     let informational = (100..200).contains(&status);
     if !(informational || status == 204) {
         out.push_str(&format!("Content-Length: {}\r\n", body.len()));
@@ -1270,13 +1538,14 @@ pub fn http_server_response_bytes_for(head: bool, status: i64, headers: &[(Strin
 /// replace it: a header that would split the response (#2822) is a `500`
 /// plus one stderr line, and a response that arrives after the request
 /// timeout (ADR-0020 §5.7) is a `503`.
-pub fn http_server_write(conn: HttpServerConn, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> Result<(), String> {
+pub fn http_server_write(mut conn: HttpServerConn, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> Result<(), String> {
     let plain = [("Content-Type".to_string(), "text/plain".to_string())];
     if let Some(why) = headers.iter().find_map(|(k, v)| http_server_bad_header(k, v)).or_else(|| http_server_bad_status(status)) {
         eprintln!("http.serve: refused the response: {why}");
         return http_server_send(conn, 500, &plain, "Internal Server Error");
     }
     if std::time::Instant::now() >= conn.deadline {
+        conn.keep = None;
         return http_server_send(conn, 503, &plain, http_server_reason(503));
     }
     http_server_send(conn, status, headers, body)
@@ -1285,15 +1554,16 @@ pub fn http_server_write(conn: HttpServerConn, status: i64, headers: &[(String, 
 /// Send the response: on the socket directly, or through the pool worker
 /// that holds the connection (it writes while the serving thread goes on).
 fn http_server_send(conn: HttpServerConn, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> Result<(), String> {
-    let bytes = http_server_response_bytes_for(conn.head, status, headers, body);
+    let keep = conn.keep.is_some_and(|rest| rest.room());
+    let bytes = http_server_response_bytes_on(keep, conn.head, status, headers, body);
     match conn.out {
         HttpServerOut::Stream(stream) => http_server_put(stream, &bytes),
-        HttpServerOut::Owed(owed) => owed.pay(&bytes),
+        HttpServerOut::Owed(owed) => owed.pay((bytes, keep)),
         HttpServerOut::Worker(reply, gate) => {
             // Counted before it is handed over, so a pool dropped right after
             // still waits for this write.
             gate.update(|c| c.1 += 1);
-            reply.send(bytes).map_err(|_| {
+            reply.send((bytes, keep)).map_err(|_| {
                 gate.update(|c| c.1 -= 1);
                 "the connection's worker is gone".to_string()
             })

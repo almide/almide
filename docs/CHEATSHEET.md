@@ -1444,7 +1444,9 @@ effect fn main() -> Unit = {
 
 `host` is an IP address (`"127.0.0.1"`: this machine only), never a name: a
 `host` such as `"localhost"` stops the program before it serves. The other two
-fields are `max_in_flight` and `request_timeout_ms`.
+fields are `max_in_flight` and `request_timeout_ms`. Every answer closes its
+connection; `http.serve_keep_alive(8080, hello, limits, 5000)!` keeps it up to
+5000 ms for the same client's next request.
 
 ## Verifying a webhook signature (HMAC)
 

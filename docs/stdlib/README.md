@@ -2,7 +2,7 @@
 
 # Standard library
 
-Every public function of the 55 stdlib modules, 1354 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
+Every public function of the 55 stdlib modules, 1355 in all, with its signature and the first sentence of its doc. Each module's page has the full doc, examples and the `@since` release.
 
 A `mut` parameter is written in place: the caller passes a `var` binding and sees the change (a `let`, a non-`mut` parameter or a temporary is E032). Every other parameter is read only, and a function that changes a value without `mut` returns a new one.
 
@@ -27,7 +27,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 | [heap](#heap) | 16 | 0 |
 | [hex](#hex) | 3 | 0 |
 | [html](#html) | 8 | 0 |
-| [http](#http) | 39 | 5 |
+| [http](#http) | 40 | 5 |
 | [int](#int) | 45 | 0 |
 | [int16](#int16) | 37 | 0 |
 | [int32](#int32) | 37 | 0 |
@@ -639,6 +639,7 @@ A `mut` parameter is written in place: the caller passes a `var` binding and see
 - `effect http.serve(port: Int, handler: HttpHandler) -> Unit` — Serves 0.0.0.0:port until a stop signal; handler err is a 500.
 - `http.serve_limits() -> ServeLimits` — What `http.serve` runs under: 64 in flight, 30 s, 1 MiB, every IPv4 interface.
 - `effect http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit` — `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
+- `effect http.serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit` — `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
 - `http.response(status: Int, body: B) -> HttpResponse` — Reply with body; its type gives the Content-Type (String: text/plain; charset=utf-8).
 - `http.json(status: Int, body: String) -> HttpResponse` — Reply with Content-Type application/json; body is JSON text.
 - `http.with_headers(status: Int, body: B, headers: List[(String, String)]) -> HttpResponse` — Reply with body and these headers in order after its Content-Type; a repeated name keeps its first spelling and last value.

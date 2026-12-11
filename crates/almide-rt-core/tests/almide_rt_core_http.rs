@@ -940,17 +940,18 @@ fn pool_serving(listener: TcpListener, limits: server::HttpServerLimits) {
 /// worker starts another when it was the last one accepting. A request for
 /// `/nap` is answered after `nap`, any other at once, with its target.
 fn desk_serving(listener: TcpListener, limits: server::HttpServerLimits, nap: Duration) {
-    fn start(desk: &std::sync::Arc<server::HttpServerDesk>, nap: Duration) {
-        let Some(seat) = desk.seat() else { return };
+    fn start(desk: &std::sync::Arc<server::HttpServerDesk>, nap: Duration) -> bool {
+        let Some(seat) = desk.seat() else { return false };
         let desk = desk.clone();
         thread::spawn(move || {
-            while let Some((conn, req)) = desk.next(&seat, &|| start(&desk, nap)) {
+            desk.serve(&seat, &|| start(&desk, nap), &mut |conn, req| {
                 if req.1 == "/nap" {
                     thread::sleep(nap);
                 }
                 let _ = server::http_server_write(conn, 200, &[], &req.1);
-            }
+            });
         });
+        true
     }
     let desk = std::sync::Arc::new(server::HttpServerDesk::new(listener, limits));
     start(&desk, nap);
